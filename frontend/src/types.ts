@@ -44,6 +44,8 @@ export type Job = { id: string; action: JobAction; status: 'queued' | 'running' 
 export type Commit = { hash: string; author: string; date: string; subject: string }
 export type Info = { version: string; workspace: string; secrets_file: string; secrets_present: boolean }
 
+export type AuthStatus = { auth_enabled: boolean; configured: boolean; logged_in: boolean; min_password: number }
+
 export const emptyVM = (): VM => ({
   name: '', description: '', template: 'debian-12', cores: 2, memory_mb: 2048,
   disk: { size_gb: 32 }, network: { mode: 'dhcp' }, user: 'proxer', ssh_keys: [], tags: [],

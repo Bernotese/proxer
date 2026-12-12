@@ -2,29 +2,34 @@
 from __future__ import annotations
 
 import asyncio
-import os
 from contextlib import asynccontextmanager
-from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import __version__
+from .auth import COOKIE, MIN_PASSWORD, SESSION_TTL, Auth, LoginLimiter
 from .catalog import load_catalog
+from .config import (
+    AUTH_DISABLED,
+    PASSWORD_FILE,
+    SECRETS_ENV,
+    SESSION_KEY_FILE,
+    STATIC_DIR,
+    WORKSPACE,
+)
 from .jobs import Action, JobRunner
 from .models import VM, Settings
 from .proxmox import ProxmoxError, StatusReport, StatusService
 from .render import UnknownTemplate, preview_vm, render_workspace
 from .store import Store
 
-WORKSPACE = Path(os.environ.get("PROXER_WORKSPACE", "./workspace")).resolve()
-SECRETS_ENV = Path(os.environ.get("PROXER_SECRETS", "/etc/proxer/secrets.env"))
-STATIC_DIR = Path(os.environ.get("PROXER_STATIC", Path(__file__).parent / "static"))
-
 store = Store(WORKSPACE)
 status = StatusService(SECRETS_ENV)
+auth = Auth(PASSWORD_FILE, SESSION_KEY_FILE)
+limiter = LoginLimiter()
 
 
 def rerender() -> list[str]:
@@ -51,6 +56,93 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Proxer", version=__version__, lifespan=lifespan)
+
+PUBLIC_API = {"/api/auth/login", "/api/auth/status", "/api/health"}
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+
+def _same_origin(request: Request) -> bool:
+    """Reject cross-site writes (CSRF). Browsers always send Origin on POST/PUT/DELETE."""
+    origin = request.headers.get("origin")
+    if origin is None or request.method in SAFE_METHODS:
+        return True
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host", "")
+    return origin.split("://", 1)[-1].rstrip("/") == host
+
+
+@app.middleware("http")
+async def require_login(request: Request, call_next):
+    path = request.url.path
+    if path.startswith("/api/"):
+        if not _same_origin(request):
+            return JSONResponse({"detail": "cross-origin request refused"}, status_code=403)
+        if not AUTH_DISABLED and path not in PUBLIC_API and not auth.valid(request.cookies.get(COOKIE)):
+            return JSONResponse({"detail": "login required"}, status_code=401)
+    return await call_next(request)
+
+
+def _set_session(response: Response, request: Request) -> None:
+    response.set_cookie(COOKIE, auth.issue(), max_age=SESSION_TTL, httponly=True, samesite="strict",
+                        secure=request.url.scheme == "https", path="/")
+
+
+# --- auth ----------------------------------------------------------------------
+class LoginIn(BaseModel):
+    password: str
+
+
+class PasswordIn(BaseModel):
+    current: str
+    new: str
+
+
+@app.get("/api/health")
+def health() -> dict:
+    return {"ok": True}
+
+
+@app.get("/api/auth/status")
+def auth_status(request: Request) -> dict:
+    return {"auth_enabled": not AUTH_DISABLED, "configured": auth.configured,
+            "logged_in": AUTH_DISABLED or auth.valid(request.cookies.get(COOKIE)),
+            "min_password": MIN_PASSWORD}
+
+
+@app.post("/api/auth/login")
+async def login(body: LoginIn, request: Request, response: Response) -> dict:
+    if not auth.configured:
+        raise HTTPException(409, "No admin password set yet. Run `proxer passwd` inside the container.")
+    client = request.client.host if request.client else "?"
+    wait = limiter.retry_after(client)
+    if wait:
+        raise HTTPException(429, f"Too many failed logins. Try again in {wait // 60 + 1} min.",
+                            headers={"Retry-After": str(wait)})
+    if not await asyncio.to_thread(auth.check_password, body.password):
+        limiter.failed(client)
+        await asyncio.sleep(1)  # slow down guessing
+        raise HTTPException(401, "Wrong password.")
+    limiter.succeeded(client)
+    _set_session(response, request)
+    return {"ok": True}
+
+
+@app.post("/api/auth/logout")
+def logout(response: Response) -> dict:
+    response.delete_cookie(COOKIE, path="/")
+    return {"ok": True}
+
+
+@app.post("/api/auth/password")
+async def change_password(body: PasswordIn, request: Request, response: Response) -> dict:
+    """Change the admin password. Logs out every other session; this one gets a fresh cookie."""
+    if not await asyncio.to_thread(auth.check_password, body.current):
+        raise HTTPException(403, "Current password is wrong.")
+    try:
+        auth.set_password(body.new)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    _set_session(response, request)
+    return {"ok": True}
 
 
 def _save_and_commit(message: str) -> None:
@@ -251,7 +343,7 @@ if STATIC_DIR.exists():
 
 
 def run() -> None:
-    import uvicorn
+    """Kept for older entry points; `proxer` now goes through proxer.cli."""
+    from .cli import main
 
-    uvicorn.run("proxer.main:app", host=os.environ.get("PROXER_HOST", "0.0.0.0"),
-                port=int(os.environ.get("PROXER_PORT", "8080")))
+    raise SystemExit(main(["serve"]))

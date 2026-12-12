@@ -1,4 +1,7 @@
-import type { CatalogApp, Commit, Info, Job, JobAction, Settings, StatusReport, VM, VMOut } from './types'
+import type { AuthStatus, CatalogApp, Commit, Info, Job, JobAction, Settings, StatusReport, VM, VMOut } from './types'
+
+/** Fired when the API answers 401, so the app can show the login page. */
+export const UNAUTHORIZED = 'proxer:unauthorized'
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
@@ -6,6 +9,7 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
     headers: body ? { 'Content-Type': 'application/json' } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   })
+  if (res.status === 401 && !url.startsWith('/api/auth/')) window.dispatchEvent(new Event(UNAUTHORIZED))
   if (!res.ok) {
     let msg = `${res.status} ${res.statusText}`
     try {
@@ -20,6 +24,11 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
 }
 
 export const api = {
+  authStatus: () => req<AuthStatus>('GET', '/api/auth/status'),
+  login: (password: string) => req<{ ok: boolean }>('POST', '/api/auth/login', { password }),
+  logout: () => req<{ ok: boolean }>('POST', '/api/auth/logout', {}),
+  changePassword: (current: string, next: string) =>
+    req<{ ok: boolean }>('POST', '/api/auth/password', { current, new: next }),
   info: () => req<Info>('GET', '/api/info'),
   catalog: () => req<CatalogApp[]>('GET', '/api/catalog'),
   settings: () => req<Settings>('GET', '/api/settings'),

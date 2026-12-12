@@ -70,6 +70,8 @@ every 5 s and shows a hint when the real state differs from `started` in the spe
 
 | Method | Path | Purpose |
 |---|---|---|
+| GET | `/api/auth/status`, `/api/health` | Public: login state, liveness |
+| POST | `/api/auth/login`, `/api/auth/logout`, `/api/auth/password` | Admin session; every other `/api/*` route needs it |
 | GET/PUT | `/api/settings` | Settings (`proxer.yaml`) |
 | GET | `/api/catalog` | Available apps and their fields |
 | GET | `/api/vms`, `/api/vms/{name}` | VMs with deployed address |
@@ -82,11 +84,20 @@ every 5 s and shows a hint when the real state differs from `started` in the spe
 | POST | `/api/jobs` `{action: plan\|apply\|configure\|deploy\|destroy}` | Start a run |
 | GET | `/api/jobs/{id}/stream` | Live log (Server-Sent Events) |
 
+## Authentication
+
+One admin account. `proxer passwd` writes a scrypt hash to `/etc/proxer/admin.hash`. A login
+sets an HttpOnly, SameSite=Strict cookie holding `admin.<expiry>.<HMAC-SHA256>`, signed with
+`/etc/proxer/session.key`; sessions last 12 hours and survive restarts. Changing the password
+rotates the key, which ends every session. Writes with a foreign `Origin` header are refused
+(CSRF), and five failed logins lock that client out for 15 minutes. `PROXER_AUTH=off` hands
+login to a reverse proxy.
+
 ## Not in the MVP yet (next milestones)
 
 1. LXC installer script (`bash -c "$(curl …)"` in the style of the community scripts):
    creates the container, installs Terraform/Ansible/Proxer, a systemd unit, and an SSH key for Ansible.
-2. Authentication for the UI (at least a single admin password, ideally Proxmox realm login).
+2. Proxmox realm login (PAM/PVE users) as an alternative to the single admin password.
 3. Node/storage/bridge pickers from the Proxmox API (live status is done).
 4. Template builder: create the cloud-init templates from the UI.
 5. Optional push of the workspace repo to a remote (GitHub/Gitea) and drift detection.

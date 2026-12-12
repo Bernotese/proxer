@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { api } from './api'
+import { api, UNAUTHORIZED } from './api'
 import { useRoute } from './router'
-import type { Info } from './types'
+import type { AuthStatus, Info } from './types'
+import Login from './pages/Login'
 import VmList from './pages/VmList'
 import VmEditor from './pages/VmEditor'
 import CodeBrowser from './pages/CodeBrowser'
@@ -18,6 +19,23 @@ const NAV = [
 ] as const
 
 export default function App() {
+  const [auth, setAuth] = useState<AuthStatus | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const check = () => api.authStatus().then((a) => { setAuth(a); setError(null) }).catch((e) => setError(e.message))
+
+  useEffect(() => {
+    check()
+    const onUnauthorized = () => setAuth((a) => (a ? { ...a, logged_in: false } : a))
+    window.addEventListener(UNAUTHORIZED, onUnauthorized)
+    return () => window.removeEventListener(UNAUTHORIZED, onUnauthorized)
+  }, [])
+
+  if (!auth) return <div className="login-wrap">{error ? <div className="error">Cannot reach Proxer: {error}</div> : null}</div>
+  if (!auth.logged_in) return <Login configured={auth.configured} onLogin={check} />
+  return <Shell authEnabled={auth.auth_enabled} onLogout={async () => { await api.logout().catch(() => {}); check() }} />
+}
+
+function Shell({ authEnabled, onLogout }: { authEnabled: boolean; onLogout: () => void }) {
   const route = useRoute()
   const [info, setInfo] = useState<Info | null>(null)
   useEffect(() => { api.info().then(setInfo).catch(() => setInfo(null)) }, [])
@@ -29,7 +47,7 @@ export default function App() {
     case 'code': page = <CodeBrowser initial={route.slice(1).join('/')} />; break
     case 'jobs': page = <Jobs selected={route[1]} />; break
     case 'history': page = <History />; break
-    case 'settings': page = <SettingsPage />; break
+    case 'settings': page = <SettingsPage authEnabled={authEnabled} />; break
     default: page = <VmList />
   }
 
@@ -46,7 +64,10 @@ export default function App() {
           {info && !info.secrets_present && (
             <div className="warn small">No Proxmox token yet. Add it to <code>{info.secrets_file}</code>.</div>
           )}
-          <div className="muted small">v{info?.version ?? '…'}</div>
+          <div className="row between center">
+            <span className="muted small">v{info?.version ?? '…'}</span>
+            {authEnabled && <button className="link small" onClick={onLogout}>Log out</button>}
+          </div>
         </div>
       </aside>
       <main className="content">{page}</main>
