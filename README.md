@@ -8,11 +8,44 @@ change to git, and runs `terraform apply` / `ansible-playbook` for you.
 
 See [docs/architecture.md](docs/architecture.md) for the design and [docs/ci.md](docs/ci.md) for CI and the branch workflow.
 
+## Install on Proxmox
+
+Run this on the Proxmox VE host (8 or 9) as root:
+
+```bash
+bash -c "$(curl -fsSL https://github.com/Bernotese/proxer/-/raw/main/install/proxer.sh)"
+```
+
+It asks for default or advanced settings (ID, hostname, CPU/RAM/disk, storage, bridge,
+VLAN, static IP, port), then:
+
+1. creates an unprivileged Debian LXC (`nesting=1`, starts on boot, tag `proxer`),
+2. creates the Proxmox user `proxer@pve`, a role `Proxer` with the privileges Terraform
+   needs, and an API token, and stores the token in `/etc/proxer/secrets.env` in the container,
+3. installs Terraform (official release, checksum-verified), Ansible (`ansible-core` in a
+   venv), builds the UI and installs Proxer as `proxer.service`,
+4. generates an SSH key for Ansible (`/etc/proxer/ssh/id_ed25519`) and seeds the settings
+   (Proxmox endpoint, node, storage, bridge, that SSH key),
+5. sets a random admin password when the build has a login, and prints the URL and password.
+
+Unattended: `bash proxer.sh -y` with `PROXER_*` variables (see `proxer.sh --help`), e.g.
+`PROXER_CTID=150 PROXER_IP=192.168.1.20/24 PROXER_GW=192.168.1.1`. From a local checkout
+(also works when the repository is private): `bash install/proxer.sh --source .`.
+
+Inside the container: `proxer-update` updates to the latest `main` (workspace and secrets
+stay), `proxer passwd` changes the admin password, logs are in `journalctl -u proxer`.
+
+| Path | What |
+|---|---|
+| `/opt/proxer/{src,venv,ansible}` | source, Proxer venv, Ansible venv |
+| `/etc/proxer/` | `proxer.env`, `secrets.env` (API token), `ssh/`, `admin.hash` |
+| `/var/lib/proxer/workspace` | the git repo with the specs and generated Terraform + Ansible |
+
 ## Status
 
 MVP of the web UI: machines list, VM builder (hardware, network, cloud-init access, apps),
 live IaC preview, IaC browser, git history, settings, and plan/deploy/configure runs with
-live logs. The LXC installer script is the next milestone.
+live logs. Installer: `install/proxer.sh`.
 
 ## Development
 

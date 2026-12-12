@@ -95,9 +95,21 @@ login to a reverse proxy.
 
 ## Not in the MVP yet (next milestones)
 
-1. LXC installer script (`bash -c "$(curl …)"` in the style of the community scripts):
-   creates the container, installs Terraform/Ansible/Proxer, a systemd unit, and an SSH key for Ansible.
+1. ~~LXC installer script~~ done: `install/proxer.sh` (host) + `install/proxer-install.sh`
+   (container). See "Installer" below.
 2. Proxmox realm login (PAM/PVE users) as an alternative to the single admin password.
 3. Node/storage/bridge pickers from the Proxmox API (live status is done).
 4. Template builder: create the cloud-init templates from the UI.
 5. Optional push of the workspace repo to a remote (GitHub/Gitea) and drift detection.
+
+## Installer
+
+`install/proxer.sh` runs on the Proxmox host. It creates the LXC with `pct`, creates the
+`proxer@pve` user, `Proxer` role (privileges intersected with what the PVE version knows)
+and API token with `pveum`, pushes the token into `/etc/proxer/secrets.env`, then pushes and
+runs `install/proxer-install.sh` inside the container. That script is idempotent and is
+what `proxer-update` re-runs: apt packages, a `proxer` system user, Terraform from
+releases.hashicorp.com (SHA256-checked), `ansible-core` in `/opt/proxer/ansible`, the UI
+built with a temporary Node.js (removed afterwards), the backend in `/opt/proxer/venv`,
+and `proxer.service` running as `proxer`. The workspace is seeded once and never touched
+by updates.
