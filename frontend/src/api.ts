@@ -1,4 +1,4 @@
-import type { CatalogApp, Commit, Info, Job, JobAction, Settings, VM, VMOut } from './types'
+import type { CatalogApp, Commit, Info, Job, JobAction, Settings, StatusReport, VM, VMOut } from './types'
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
@@ -28,6 +28,9 @@ export const api = {
   vm: (name: string) => req<VMOut>('GET', `/api/vms/${encodeURIComponent(name)}`),
   saveVm: (vm: VM) => req<VMOut>('PUT', `/api/vms/${encodeURIComponent(vm.name)}`, vm),
   deleteVm: (name: string) => req<{ ok: boolean }>('DELETE', `/api/vms/${encodeURIComponent(name)}`),
+  status: () => req<StatusReport>('GET', '/api/status'),
+  vmStatus: (name: string) => req<StatusReport>('GET', `/api/vms/${encodeURIComponent(name)}/status`),
+  checkProxmox: () => req<{ ok: boolean; error?: string; version?: string; release?: string }>('GET', '/api/proxmox/check'),
   preview: (vm: VM) => req<Record<string, string>>('POST', '/api/preview', vm),
   files: () => req<string[]>('GET', '/api/files'),
   file: (path: string) => req<{ path: string; content: string }>('GET', `/api/files/content?path=${encodeURIComponent(path)}`),

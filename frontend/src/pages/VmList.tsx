@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { Badge, Card, ErrorBox } from '../components/ui'
 import RunButtons from '../components/RunButtons'
+import { MiniUsage, StateBadge, useLiveStatus } from '../components/LiveStatus'
 import { go } from '../router'
 import type { CatalogApp, VMOut } from '../types'
 
@@ -9,6 +10,7 @@ export default function VmList() {
   const [vms, setVms] = useState<VMOut[] | null>(null)
   const [catalog, setCatalog] = useState<Record<string, CatalogApp>>({})
   const [error, setError] = useState<string | null>(null)
+  const live = useLiveStatus()
 
   useEffect(() => {
     api.vms().then(setVms).catch((e) => setError(e.message))
@@ -28,6 +30,7 @@ export default function VmList() {
         </div>
       </header>
       <ErrorBox error={error} />
+      {live && !live.ok && vms && vms.length > 0 && <p className="muted status-line">Live status unavailable: {live.error}</p>}
       {vms && vms.length === 0 && (
         <Card>
           <div className="empty">
@@ -39,11 +42,17 @@ export default function VmList() {
       )}
       {vms && vms.length > 0 && (
         <div className="grid">
-          {vms.map(({ vm, address }) => (
+          {vms.map(({ vm, address }) => {
+            const st = live?.vms[vm.name]
+            const ip = st?.ipv4[0] ?? address
+            return (
             <a key={vm.name} className="vm-card" href={`#/vms/${vm.name}`}>
               <div className="row between">
                 <h3>{vm.name}</h3>
-                {address ? <Badge tone="ok">{address}</Badge> : <Badge>not deployed</Badge>}
+                <div className="row gap center">
+                  {ip && <Badge>{ip}</Badge>}
+                  <StateBadge st={st} vm={vm} report={live} />
+                </div>
               </div>
               {vm.description && <p className="muted small">{vm.description}</p>}
               <div className="specs">
@@ -54,8 +63,10 @@ export default function VmList() {
                 {vm.apps.map((a) => <span key={a.id} className="chip">{catalog[a.id]?.name ?? a.id}</span>)}
                 {vm.tags.map((t) => <span key={t} className="chip tag">#{t}</span>)}
               </div>
+              <MiniUsage st={st} />
             </a>
-          ))}
+            )
+          })}
         </div>
       )}
     </>

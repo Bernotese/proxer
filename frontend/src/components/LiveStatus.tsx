@@ -1,0 +1,110 @@
+import { useEffect, useState } from 'react'
+import { api } from '../api'
+import { Badge } from './ui'
+import type { StatusReport, VM, VMStatus } from '../types'
+
+const POLL_MS = 5000
+
+/** Polls live status from Proxmox. Pass a name to watch one VM only. */
+export function useLiveStatus(name?: string) {
+  const [report, setReport] = useState<StatusReport | null>(null)
+  useEffect(() => {
+    let stop = false
+    let timer: number | undefined
+    const tick = () => {
+      if (document.hidden) { timer = window.setTimeout(tick, POLL_MS); return }
+      ;(name ? api.vmStatus(name) : api.status())
+        .then((r) => { if (!stop) setReport(r) })
+        .catch((e) => { if (!stop) setReport({ configured: true, ok: false, error: (e as Error).message, checked: Date.now() / 1000, vms: {} }) })
+        .finally(() => { if (!stop) timer = window.setTimeout(tick, POLL_MS) })
+    }
+    tick()
+    return () => { stop = true; window.clearTimeout(timer) }
+  }, [name])
+  return report
+}
+
+export const fmtBytes = (b: number) => {
+  if (!b) return '0 B'
+  const u = ['B', 'KB', 'MB', 'GB', 'TB']
+  const i = Math.min(u.length - 1, Math.floor(Math.log(b) / Math.log(1024)))
+  const v = b / 1024 ** i
+  return `${v.toFixed(v < 10 && i > 0 ? 1 : 0)} ${u[i]}`
+}
+
+export const fmtUptime = (s: number) => {
+  if (!s) return '–'
+  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60)
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`
+}
+
+const pct = (part: number, whole: number) => (whole ? Math.min(100, Math.round((part / whole) * 100)) : 0)
+
+/** Running / stopped / not created, plus a hint when it differs from the spec. */
+export function StateBadge({ st, vm, report }: { st?: VMStatus; vm: VM; report: StatusReport | null }) {
+  if (!report) return <Badge>checking…</Badge>
+  if (!report.ok) return <Badge>{report.configured ? 'status unavailable' : 'no token'}</Badge>
+  if (!st || !st.found) return <Badge>not created</Badge>
+  if (st.lock) return <Badge tone="busy">{st.lock}…</Badge>
+  const s = st.status ?? 'unknown'
+  const tone = s === 'running' ? 'ok' : s === 'paused' ? 'busy' : 'bad'
+  const drift = vm.started !== (s === 'running')
+  return <Badge tone={tone}>{s}{drift ? ` · should be ${vm.started ? 'running' : 'stopped'}` : ''}</Badge>
+}
+
+export function Meter({ label, value, text }: { label: string; value: number; text: string }) {
+  return (
+    <div className="meter" title={`${label}: ${text}`}>
+      <div className="meter-head"><span className="muted">{label}</span><span>{text}</span></div>
+      <div className="meter-track"><div className={`meter-fill${value >= 90 ? ' hot' : ''}`} style={{ width: `${value}%` }} /></div>
+    </div>
+  )
+}
+
+/** Compact CPU / memory meters for a machine card. */
+export function MiniUsage({ st }: { st?: VMStatus }) {
+  if (!st?.found || st.status !== 'running') return null
+  return (
+    <div className="meters">
+      <Meter label="CPU" value={Math.round(st.cpu * 100)} text={`${Math.round(st.cpu * 100)}% of ${st.cpus}`} />
+      <Meter label="RAM" value={pct(st.mem, st.maxmem)} text={`${fmtBytes(st.mem)} / ${fmtBytes(st.maxmem)}`} />
+    </div>
+  )
+}
+
+/** Full live panel for the VM editor. */
+export function LivePanel({ vm, report }: { vm: VM; report: StatusReport | null }) {
+  const st = report?.vms[vm.name]
+  return (
+    <div className="live">
+      <div className="row between">
+        <div className="row gap center">
+          <strong>On Proxmox</strong>
+          <StateBadge st={st} vm={vm} report={report} />
+        </div>
+        {report?.ok && <span className="muted small">updated {new Date(report.checked * 1000).toLocaleTimeString()}</span>}
+      </div>
+      {report && !report.ok && <p className="muted small">{report.error}</p>}
+      {report?.ok && st && !st.found && (
+        <p className="muted small">No VM {vm.vmid ? `with ID ${vm.vmid}` : `named ${vm.name}`} on Proxmox yet. Run Deploy to create it.</p>
+      )}
+      {st?.found && (
+        <>
+          <div className="live-facts">
+            <span><span className="muted">VM ID</span> {st.vmid}</span>
+            <span><span className="muted">Node</span> {st.node}</span>
+            <span><span className="muted">Uptime</span> {fmtUptime(st.uptime)}</span>
+            <span><span className="muted">IP</span> {st.ipv4.length ? st.ipv4.join(', ') : st.status === 'running' ? 'no guest agent' : '–'}</span>
+            <span><span className="muted">Net</span> ↓{fmtBytes(st.netin)} ↑{fmtBytes(st.netout)}</span>
+          </div>
+          {st.status === 'running' && (
+            <div className="meters">
+              <Meter label="CPU" value={Math.round(st.cpu * 100)} text={`${Math.round(st.cpu * 100)}% of ${st.cpus} vCPU`} />
+              <Meter label="Memory" value={pct(st.mem, st.maxmem)} text={`${fmtBytes(st.mem)} / ${fmtBytes(st.maxmem)}`} />
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
+}

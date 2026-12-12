@@ -9,6 +9,14 @@ export default function SettingsPage() {
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const [newKey, setNewKey] = useState('')
+  const [check, setCheck] = useState<string | null>(null)
+  const testConnection = async () => {
+    setCheck('Checking…')
+    try {
+      const r = await api.checkProxmox()
+      setCheck(r.ok ? `Connected: Proxmox VE ${r.version}` : `Failed: ${r.error}`)
+    } catch (e) { setCheck(`Failed: ${(e as Error).message}`) }
+  }
 
   useEffect(() => {
     api.settings().then(setS).catch((e) => setError(e.message))
@@ -32,7 +40,7 @@ export default function SettingsPage() {
       </header>
       <ErrorBox error={error} />
       <div className="stack">
-        <Card title="Proxmox connection">
+        <Card title="Proxmox connection" actions={<button onClick={testConnection} title="Uses the saved settings">Test connection</button>}>
           <div className="form">
             <Field label="API endpoint"><input value={s.proxmox_endpoint} onChange={(e) => set({ proxmox_endpoint: e.target.value })} /></Field>
             <label className="check"><input type="checkbox" checked={s.proxmox_insecure} onChange={(e) => set({ proxmox_insecure: e.target.checked })} /> Accept self-signed certificate</label>
@@ -41,6 +49,7 @@ export default function SettingsPage() {
               <code>{info?.secrets_file ?? '/etc/proxer/secrets.env'}</code>{' '}
               {info && (info.secrets_present ? <span className="ok-text">(found)</span> : <span className="bad-text">(missing)</span>)}
             </p>
+            {check && <p className={check.startsWith('Connected') ? 'ok-text small' : check.startsWith('Failed') ? 'bad-text small' : 'muted small'}>{check}</p>}
           </div>
         </Card>
         <Card title="Defaults">
