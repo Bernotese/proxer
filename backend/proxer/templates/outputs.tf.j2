@@ -1,0 +1,12 @@
+# Managed by Proxer.
+output "vms" {
+  description = "Addresses reported by the QEMU guest agent, used to build the Ansible inventory."
+  value = {
+{%- for vm in vms %}
+    {{ vm.name | hcl }} = {
+      vm_id = proxmox_virtual_environment_vm.{{ vm.name }}.vm_id
+      ipv4  = try([for ip in flatten(proxmox_virtual_environment_vm.{{ vm.name }}.ipv4_addresses) : ip if ip != "127.0.0.1"][0], null)
+    }
+{%- endfor %}
+  }
+}

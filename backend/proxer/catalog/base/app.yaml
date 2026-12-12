@@ -1,0 +1,8 @@
+name: Base system
+description: Updates packages, sets timezone, installs common tools and unattended upgrades.
+category: System
+order: 0
+vars:
+  - {key: timezone, label: Timezone, type: string, default: Europe/Berlin}
+  - {key: extra_packages, label: Extra packages, type: list, default: [curl, htop, vim]}
+  - {key: unattended_upgrades, label: Unattended upgrades, type: bool, default: true}

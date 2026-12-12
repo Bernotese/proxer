@@ -1,0 +1,8 @@
+name: PostgreSQL
+description: PostgreSQL server from the distribution repositories with one database and user.
+category: Databases
+vars:
+  - {key: db_name, label: Database, type: string, default: app}
+  - {key: db_user, label: User, type: string, default: app}
+  - {key: db_password, label: Password, type: secret, default: ""}
+  - {key: listen_all, label: Listen on all interfaces, type: bool, default: false}

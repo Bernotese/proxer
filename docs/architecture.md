@@ -1,0 +1,81 @@
+# Proxer architecture
+
+## Goal
+
+One LXC container on Proxmox. Inside it, a web UI where you click together VMs and the
+software on them. Under the hood every click becomes plain Terraform and Ansible in a git
+repository, so the setup stays reviewable, diffable and usable without Proxer.
+
+## Stack
+
+| Part | Choice | Why |
+|---|---|---|
+| API | Python 3.11+, FastAPI | Ansible is Python; a small typed API with Pydantic validation; one process. |
+| UI | React + TypeScript + Vite | Built to static files and served by the API, so the LXC runs one service. |
+| Provisioning | Terraform + `bpg/proxmox` provider | The most complete, actively maintained Proxmox provider (clone, cloud-init, tags). |
+| Configuration | Ansible (roles from a built-in catalog) | Idempotent installs; roles are readable and editable. |
+| Storage | A git repository on disk (the "workspace") | No database. The repo *is* the state; history is `git log`. |
+
+## Data flow
+
+```
+ UI form ──PUT /api/vms/web01──▶ vms/web01.yaml   (desired state, hand-editable)
+                                      │ render (deterministic)
+                                      ▼
+                     terraform/vm_web01.tf   ansible/host_vars/web01.yml
+                     ansible/inventory.yml   ansible/site.yml, roles/…
+                                      │ git commit "proxer: add vm web01"
+                                      ▼
+ Deploy ─▶ terraform apply ─▶ terraform output (guest IPs) ─▶ inventory ─▶ ansible-playbook
+```
+
+## Workspace layout (`/var/lib/proxer/workspace`)
+
+```
+proxer.yaml                 settings: Proxmox endpoint, defaults, templates
+vms/<name>.yaml             one file per VM: the source of truth the UI edits
+terraform/                  generated: versions.tf, vm_<name>.tf, outputs.tf
+ansible/                    generated: inventory.yml, site.yml, host_vars/, roles/
+.proxer/                    runtime only, git-ignored: outputs.json, secrets.yml
+```
+
+Rules:
+
+- Generated files carry a `Managed by Proxer` header and are rewritten on every change.
+  To customise, edit `vms/*.yaml` (by hand or UI) or add an app to the catalog.
+- Secrets never enter git. The Proxmox token lives in `/etc/proxer/secrets.env`
+  (`PROXMOX_VE_API_TOKEN=…`). Secret app fields (e.g. a DB password) are stored in
+  `.proxer/secrets.yml` and rendered to git-ignored `ansible/host_vars/<vm>/secrets.yml`.
+- Terraform state is local in `terraform/terraform.tfstate` and git-ignored. A remote
+  backend can be added later.
+
+## App catalog
+
+Each folder in `backend/proxer/catalog/` is an Ansible role plus an `app.yaml` that
+describes its form fields. Variables are namespaced `<role>_<key>` (e.g. `nginx_proxy_pass`).
+Adding an app = adding a folder; the UI picks it up automatically.
+
+Shipped: Base system, Docker, Nginx, PostgreSQL, Node exporter.
+
+## API (all JSON)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET/PUT | `/api/settings` | Settings (`proxer.yaml`) |
+| GET | `/api/catalog` | Available apps and their fields |
+| GET | `/api/vms`, `/api/vms/{name}` | VMs with deployed address |
+| PUT/DELETE | `/api/vms/{name}` | Create/update/remove, then render + commit |
+| POST | `/api/preview` | Render one VM without writing (live preview) |
+| GET | `/api/files`, `/api/files/content?path=` | Browse the generated IaC |
+| GET | `/api/history` | git log of the workspace |
+| POST | `/api/jobs` `{action: plan\|apply\|configure\|deploy\|destroy}` | Start a run |
+| GET | `/api/jobs/{id}/stream` | Live log (Server-Sent Events) |
+
+## Not in the MVP yet (next milestones)
+
+1. LXC installer script (`bash -c "$(curl …)"` in the style of the community scripts):
+   creates the container, installs Terraform/Ansible/Proxer, a systemd unit, and an SSH key for Ansible.
+2. Authentication for the UI (at least a single admin password, ideally Proxmox realm login).
+3. Live status from the Proxmox API (running/stopped, CPU/RAM) and node/storage/bridge pickers.
+4. Template builder: create the cloud-init templates from the UI.
+5. Optional push of the workspace repo to a remote (GitHub/Gitea) and drift detection.

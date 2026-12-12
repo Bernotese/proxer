@@ -1,0 +1,70 @@
+# Managed by Proxer. Source: vms/{{ vm.name }}.yaml
+resource "proxmox_virtual_environment_vm" "{{ vm.name }}" {
+  name        = {{ vm.name | hcl }}
+{%- if vm.description %}
+  description = {{ vm.description | hcl }}
+{%- endif %}
+  node_name   = {{ node | hcl }}
+{%- if vm.vmid %}
+  vm_id       = {{ vm.vmid }}
+{%- endif %}
+  tags        = {{ tags | hcl }}
+  started     = {{ vm.started | hcl }}
+  on_boot     = true
+
+  clone {
+    vm_id     = {{ template.vmid }}
+    node_name = {{ (template.node or node) | hcl }}
+    full      = true
+  }
+
+  agent {
+    enabled = true
+  }
+
+  cpu {
+    cores = {{ vm.cores }}
+    type  = "x86-64-v2-AES"
+  }
+
+  memory {
+    dedicated = {{ vm.memory_mb }}
+  }
+
+  disk {
+    datastore_id = {{ storage | hcl }}
+    interface    = "scsi0"
+    size         = {{ vm.disk.size_gb }}
+  }
+
+  network_device {
+    bridge = {{ bridge | hcl }}
+{%- if vm.network.vlan %}
+    vlan_id = {{ vm.network.vlan }}
+{%- endif %}
+  }
+
+  operating_system {
+    type = "l26"
+  }
+
+  initialization {
+    datastore_id = {{ storage | hcl }}
+    ip_config {
+      ipv4 {
+{%- if vm.network.mode == "static" %}
+        address = {{ vm.network.address | hcl }}
+{%- if vm.network.gateway %}
+        gateway = {{ vm.network.gateway | hcl }}
+{%- endif %}
+{%- else %}
+        address = "dhcp"
+{%- endif %}
+      }
+    }
+    user_account {
+      username = {{ vm.user | hcl }}
+      keys     = {{ ssh_keys | hcl }}
+    }
+  }
+}

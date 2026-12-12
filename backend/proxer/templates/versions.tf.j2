@@ -1,0 +1,17 @@
+# Managed by Proxer. Changes here are overwritten; edit vms/*.yaml or use the UI.
+terraform {
+  required_version = ">= 1.6"
+  required_providers {
+    proxmox = {
+      source  = "bpg/proxmox"
+      version = ">= 0.70.0"
+    }
+  }
+}
+
+# Credentials come from the environment (PROXMOX_VE_API_TOKEN),
+# loaded by Proxer from /etc/proxer/secrets.env. They are never written to this repo.
+provider "proxmox" {
+  endpoint = {{ s.proxmox_endpoint | hcl }}
+  insecure = {{ s.proxmox_insecure | hcl }}
+}

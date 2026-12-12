@@ -1,0 +1,6 @@
+name: Nginx
+description: Nginx web server with an optional reverse proxy site.
+category: Web
+vars:
+  - {key: server_name, label: Server name, type: string, default: "_"}
+  - {key: proxy_pass, label: "Reverse proxy target (empty = static site)", type: string, default: ""}

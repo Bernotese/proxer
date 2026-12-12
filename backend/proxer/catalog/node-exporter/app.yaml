@@ -1,0 +1,4 @@
+name: Node exporter
+description: Prometheus node exporter for host metrics on port 9100.
+category: Monitoring
+vars: []

@@ -1,0 +1,5 @@
+name: Docker
+description: Docker Engine and the compose plugin from the official Docker repository.
+category: Containers
+vars:
+  - {key: users, label: Users in docker group, type: list, default: [proxer]}

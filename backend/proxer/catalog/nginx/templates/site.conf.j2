@@ -1,0 +1,18 @@
+# Managed by Proxer
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    server_name {{ nginx_server_name }};
+{% if nginx_proxy_pass %}
+    location / {
+        proxy_pass {{ nginx_proxy_pass }};
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+{% else %}
+    root /var/www/html;
+    index index.html;
+{% endif %}
+}
