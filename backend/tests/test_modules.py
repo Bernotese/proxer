@@ -1,0 +1,310 @@
+"""Module format, linting, ordering and the runner (check, fix, handlers, drift)."""
+import grp
+import os
+import pwd
+import shlex
+import textwrap
+from pathlib import Path
+
+from proxer.engine import NullReporter
+from proxer.engine.modules import (
+    build_step,
+    load_module,
+    load_modules,
+    make_env,
+    order_modules,
+    resolve_inputs,
+    run_modules,
+)
+from proxer.engine.ssh import LocalConnection, Result
+from proxer.engine.steps import AptRepo, Package, Service, User
+
+ME = pwd.getpwuid(os.getuid()).pw_name
+MYGROUP = grp.getgrgid(os.getgid()).gr_name
+
+
+class LocalWithFacts(LocalConnection):
+    """Runs everything locally, but answers the facts script like an Ubuntu 24.04 guest."""
+
+    def __init__(self):
+        self.scripts: list[str] = []
+
+    def run(self, script, timeout=900):
+        self.scripts.append(script)
+        if "/etc/os-release" in script:
+            return Result(0, "ubuntu\n24.04\nnoble\namd64\ntesthost\n2\n2048\n", "")
+        return super().run(script, timeout)
+
+
+class Scripted:
+    """Answers scripts from (substring -> Result) rules; records every script."""
+    host = "fake"
+
+    def __init__(self, rules=None):
+        self.rules = rules or []
+        self.scripts: list[str] = []
+
+    def run(self, script, timeout=900):
+        self.scripts.append(script)
+        for needle, res in self.rules:
+            if needle in script:
+                return res
+        return Result(0, "", "")
+
+
+def write_module(root: Path, mid: str, body: str, templates: dict | None = None) -> Path:
+    d = root / mid
+    (d / "templates").mkdir(parents=True)
+    (d / "module.yaml").write_text(textwrap.dedent(body))
+    for k, v in (templates or {}).items():
+        (d / "templates" / k).write_text(v)
+    return d
+
+
+def test_builtin_modules_load_cleanly():
+    mods = load_modules()
+    assert {"base", "docker", "nginx", "postgresql", "node-exporter", "apache", "mariadb", "compose-app"} <= set(mods)
+    for m in mods.values():
+        assert m.errors == [], (m.id, m.errors)
+        assert m.source == "builtin"
+
+
+def test_broken_module_reports_errors(tmp_path):
+    d = write_module(tmp_path, "bad", """
+        id: other
+        name: Bad
+        steps:
+          - name: two types
+            package: {name: x}
+            service: {name: x}
+          - frobnicate: {}
+          - template: {src: missing.j2, dest: /x}
+            notify: nope
+          - file: {content: x}
+            colour: blue
+    """)
+    errs = load_module(d, "workspace").errors
+    text = "\n".join(errs)
+    assert "must match the folder name" in text
+    assert "found package, service" in text
+    assert "step 2: needs exactly one step type" in text
+    assert "template missing.j2 not found" in text and "unknown handler 'nope'" in text
+    assert "unknown keys colour" in text and "file needs 'dest'" in text
+    (tmp_path / "yaml").mkdir()
+    (tmp_path / "yaml" / "module.yaml").write_text("steps: [")
+    assert load_module(tmp_path / "yaml", "workspace").errors
+
+
+def test_workspace_module_overrides_builtin(tmp_path):
+    write_module(tmp_path, "nginx", "name: My nginx\nsteps: []\n")
+    mods = load_modules(tmp_path)
+    assert mods["nginx"].name == "My nginx" and mods["nginx"].source == "workspace"
+    assert mods["docker"].source == "builtin"
+
+
+def test_order_modules():
+    mods = load_modules()
+    order, warn = order_modules(["compose-app", "nginx", "docker", "base"], mods)
+    assert order == ["base", "docker", "compose-app", "nginx"] and warn == []
+    order, warn = order_modules(["compose-app", "nope"], mods)
+    assert order == ["compose-app"]
+    assert any("expects 'docker'" in w for w in warn) and any("'nope' does not exist" in w for w in warn)
+
+
+def test_resolve_inputs_types_and_secrets():
+    mods = load_modules()
+    pg = mods["postgresql"]
+    got = resolve_inputs(pg, {"db_name": "shop", "listen_all": "yes"}, {"postgresql_db_password": "s3"})
+    assert got == {"db_name": "shop", "db_user": "app", "db_password": "s3", "listen_all": True,
+                   "allow_from": "0.0.0.0/0"}
+    got = resolve_inputs(mods["docker"], {"users": "a, b\nc"}, {})
+    assert got["users"] == ["a", "b", "c"]
+
+
+def test_file_template_directory_line_and_handlers(tmp_path):
+    root = tmp_path / "guest"
+    mods_dir = tmp_path / "mods"
+    write_module(mods_dir, "demo", f"""
+        id: demo
+        name: Demo
+        os: [ubuntu]
+        inputs:
+          greeting: {{type: string, default: hello}}
+          names: {{type: list, default: [a, b]}}
+          extra: {{type: bool, default: false}}
+        steps:
+          - directory: {{path: "{root}/etc", owner: {ME}, group: {MYGROUP}, mode: "0750"}}
+          - template: {{src: app.conf.j2, dest: "{root}/etc/app.conf", owner: {ME}, group: {MYGROUP}}}
+            notify: restart
+          - name: per name
+            loop: "{{{{ inputs.names }}}}"
+            file: {{dest: "{root}/etc/{{{{ item }}}}.txt", content: "{{{{ item }}}} on {{{{ facts.hostname }}}}",
+                    owner: {ME}, group: {MYGROUP}}}
+          - line: {{path: "{root}/etc/list", line: "key=1", regexp: "^key="}}
+          - name: only when extra
+            when: inputs.extra
+            file: {{dest: "{root}/extra", content: x, owner: {ME}, group: {MYGROUP}}}
+          - name: guarded command
+            command: {{cmd: "touch {root}/made", creates: "{root}/made"}}
+          - name: unguarded command
+            command: {{cmd: "echo ran >> {root}/log"}}
+        handlers:
+          restart:
+            command: {{cmd: "echo restarted >> {root}/handler"}}
+    """, {"app.conf.j2": "greeting={{ inputs.greeting }}\nhost={{ vm.name }}\n"})
+    root.mkdir()
+    (root / "etc").mkdir()
+    (root / "etc" / "list").write_text("a=1\nkey=0\n")
+    mods = load_modules(mods_dir)
+    assert mods["demo"].errors == []
+    conn = LocalWithFacts()
+
+    r = NullReporter()
+    res = run_modules(conn, {"name": "web01"}, [("demo", {"greeting": "hi"})], mods, {}, r)
+    assert not res.failed, r.lines
+    assert (root / "etc" / "app.conf").read_text() == "greeting=hi\nhost=web01\n"
+    assert oct((root / "etc").stat().st_mode & 0o777) == "0o750"
+    assert (root / "etc" / "a.txt").read_text() == "a on testhost" and (root / "etc" / "b.txt").exists()
+    assert (root / "etc" / "list").read_text() == "a=1\nkey=1\n"
+    assert not (root / "extra").exists()
+    assert (root / "made").exists() and (root / "handler").read_text() == "restarted\n"
+    assert res.facts["os_id"] == "ubuntu"
+    statuses = {x.step: x.status for x in res.results}
+    assert statuses["guarded command"] == "changed" and statuses["handler restart"] == "changed"
+
+    # second run: only the unguarded command runs, the handler is not notified
+    r = NullReporter()
+    res = run_modules(conn, {"name": "web01"}, [("demo", {"greeting": "hi"})], mods, {}, r)
+    changed = [x.step for x in res.results if x.status == "changed"]
+    assert changed == ["unguarded command"]
+    assert (root / "handler").read_text() == "restarted\n"
+
+    # drift: change things by hand, then check only
+    (root / "etc" / "app.conf").write_text("greeting=manual\n")
+    (root / "etc" / "b.txt").unlink()
+    os.chmod(root / "etc", 0o755)
+    r = NullReporter()
+    res = run_modules(conn, {"name": "web01"}, [("demo", {"greeting": "hi"})], mods, {}, r, check_only=True)
+    drift = {x.step: x.detail for x in res.results if x.status == "drift"}
+    tpl = f"template {root}/etc/app.conf"
+    assert set(drift) == {f"directory {root}/etc", tpl, "per name (b)"}, drift
+    assert "-greeting=manual" in drift[tpl] and "+greeting=hi" in drift[tpl]
+    assert (root / "etc" / "app.conf").read_text() == "greeting=manual\n"  # nothing changed
+    assert all(e["type"] == "task" for e in r.events)
+
+
+def test_os_mismatch_skips_and_failures_stop_module(tmp_path):
+    mods_dir = tmp_path / "mods"
+    write_module(mods_dir, "deb", "name: D\nos: [debian]\nsteps:\n  - command: {cmd: 'true'}\n")
+    write_module(mods_dir, "boom", f"""
+        name: B
+        steps:
+          - command: {{cmd: "exit 3", creates: "{tmp_path}/never"}}
+          - command: {{cmd: "touch {tmp_path}/after"}}
+          - file: {{dest: /x, content: "{{{{ inputs.nope }}}}"}}
+    """)
+    mods = load_modules(mods_dir)
+    r = NullReporter()
+    res = run_modules(LocalWithFacts(), {"name": "a"}, [("deb", {}), ("boom", {})], mods, {}, r)
+    st = [(x.module, x.status) for x in res.results]
+    assert ("deb", "skipped") in st and ("boom", "failed") in st
+    assert not (tmp_path / "after").exists() and res.failed
+    assert any("exit 3" in x.detail for x in res.results if x.status == "failed")
+
+
+def test_unreachable_host():
+    class Down:
+        host = "10.9.9.9"
+
+        def run(self, script, timeout=900):
+            return Result(255, "", "ssh: connect to host 10.9.9.9 port 22: No route to host")
+
+    r = NullReporter()
+    res = run_modules(Down(), {"name": "a"}, [("base", {})], load_modules(), {}, r)
+    assert res.failed and "No route to host" in res.error
+
+
+def test_package_step_scripts():
+    conn = Scripted([("dpkg-query", Result(0, "curl\n", ""))])
+    step = Package({"name": ["curl", "it's-odd"]})
+    assert step.check(conn) == "not installed: it's-odd"
+    assert "'it'\"'\"'s-odd'" in conn.scripts[-1]
+    step.fix(conn)
+    assert "apt-get $APT_OPTS install curl 'it'\"'\"'s-odd'" in conn.scripts[-1]
+    assert "DEBIAN_FRONTEND=noninteractive" in conn.scripts[-1] and "Lock::Timeout" in conn.scripts[-1]
+    absent = Package({"name": "curl", "state": "absent"})
+    assert absent.check(conn) == "installed: curl"
+    absent.fix(conn)
+    assert "remove curl" in conn.scripts[-1]
+
+
+def test_service_step():
+    conn = Scripted([("is-active", Result(3, "", "")), ("is-enabled", Result(0, "", ""))])
+    s = Service({"name": "nginx", "state": "started", "enabled": True})
+    assert s.check(conn) == "nginx: not running"
+    s.fix(conn)
+    assert "systemctl enable nginx" in conn.scripts[-1] and "systemctl start nginx" in conn.scripts[-1]
+    assert Service({"name": "x", "state": "restarted"}).unguarded
+
+
+def test_user_step():
+    conn = Scripted([("id -nG", Result(0, "proxer sudo\n/bin/bash\n", ""))])
+    u = User({"name": "proxer", "groups": ["docker"], "shell": "/bin/zsh"})
+    assert u.check(conn) == "user proxer: not in docker; shell /bin/bash → /bin/zsh"
+    u.fix(conn)
+    assert "usermod -a -G docker proxer" in conn.scripts[-1] and "usermod -s /bin/zsh proxer" in conn.scripts[-1]
+    conn = Scripted([("id -nG", Result(1, "", "no such user"))])
+    assert User({"name": "bob"}).check(conn) == "user bob missing"
+
+
+def test_apt_repo_step():
+    repo = AptRepo({"name": "docker", "uri": "https://download.docker.com/linux/ubuntu",
+                    "key_url": "https://download.docker.com/linux/ubuntu/gpg", "suites": "noble",
+                    "components": ["stable"]})
+    src = repo.sources()
+    assert "Suites: noble" in src and "Components: stable" in src
+    assert "Signed-By: /etc/apt/keyrings/docker.asc" in src
+    missing = repo.check(Scripted([("sha256sum", Result(0, "", ""))]))
+    assert missing == "signing key /etc/apt/keyrings/docker.asc missing"
+    import hashlib
+    digest = hashlib.sha256(src.encode()).hexdigest()
+    ok = Scripted([("sha256sum", Result(0, f"key\n{digest}  /etc/apt/sources.list.d/docker.sources\n", ""))])
+    assert repo.check(ok) is None
+    conn = Scripted()
+    repo.fix(conn)
+    assert "curl -fsSL --retry 3" in conn.scripts[-1] and "apt-get -q" in conn.scripts[-1]
+
+
+def _cmd(module_id, step_name, inputs):
+    mods = load_modules()
+    mod = mods[module_id]
+    raw = next(s for s in mod.steps if s.get("name") == step_name)
+    env = make_env(Path(mod.path))
+    ctx = {"inputs": resolve_inputs(mod, inputs, {}), "vm": {"name": "a"}, "facts": {"os_id": "ubuntu"},
+           "registered": {}, "item": None}
+    return build_step(raw, env, ctx, Path(mod.path))
+
+
+def test_database_commands_are_quoted():
+    evil = "x'; DROP TABLE users; --"
+    step = _cmd("postgresql", "Database user", {"db_user": "app", "db_password": evil})
+    argv = shlex.split(step.params["cmd"])
+    assert argv[:4] == ["runuser", "-u", "postgres", "--"]
+    assert argv[-1] == "CREATE ROLE \"app\" LOGIN PASSWORD 'x''; DROP TABLE users; --'"
+    unless = shlex.split(step.params["unless"].split("|")[0])
+    assert unless[-1] == "SELECT 1 FROM pg_roles WHERE rolname='app'"
+
+    step = _cmd("mariadb", "Database user", {"db_user": "o'neil", "db_password": "p'w", "db_name": "shop"})
+    sql = shlex.split(step.params["cmd"])[-1]
+    assert "'o''neil'@'%' IDENTIFIED BY 'p''w'" in sql and "GRANT ALL ON `shop`.*" in sql
+
+
+def test_compose_app_renders_files():
+    mods = load_modules()
+    mod = mods["compose-app"]
+    env = make_env(Path(mod.path))
+    ctx = {"inputs": resolve_inputs(mod, {"name": "web", "compose": "services: {}\n"}, {}), "vm": {}, "facts": {},
+           "registered": {}, "item": None}
+    raw = next(s for s in mod.steps if s.get("name") == "compose.yaml")
+    step = build_step(raw, env, ctx, Path(mod.path))
+    assert step.params["dest"] == "/opt/stacks/web/compose.yaml" and step.content() == b"services: {}\n"

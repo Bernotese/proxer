@@ -2,9 +2,9 @@
 
 The spec in ``vms/*.yaml`` is what *should* exist. This module asks the Proxmox API what
 *does* exist (running state, CPU, memory, guest IPs) so the UI can show both side by side.
-Nothing here writes to Proxmox; changes still go through Terraform.
+The client below is also what the engine (``proxer.engine``) uses to write.
 
-Authentication uses the same API token Terraform uses (``PROXMOX_VE_API_TOKEN`` in
+Authentication uses an API token (``PROXMOX_VE_API_TOKEN`` in
 ``/etc/proxer/secrets.env``, format ``user@realm!tokenid=secret``).
 """
 
@@ -53,23 +53,62 @@ class ProxmoxClient:
     def close(self) -> None:
         self._http.close()
 
-    def get(self, path: str, **params: Any) -> Any:
+    def _req(self, method: str, path: str, params: dict | None = None, data: dict | None = None,
+             timeout: float | None = None) -> Any:
         try:
-            r = self._http.get(path, params=params or None)
+            r = self._http.request(method, path, params=params or None,
+                                   data=_form(data) if data is not None else None,
+                                   timeout=timeout or self._http.timeout)
         except httpx.HTTPError as e:
             raise ProxmoxError(f"cannot reach Proxmox: {e}") from e
         if r.status_code == 401:
             raise ProxmoxError("Proxmox rejected the API token (401)")
         if r.status_code == 403:
-            raise ProxmoxError(
-                "the API token lacks permission (403); it needs at least VM.Audit"
-            )
+            need = "at least VM.Audit" if method == "GET" else "the privileges of the Proxer role"
+            raise ProxmoxError(f"the API token lacks permission for {method} {path} (403, it needs {need}): "
+                               f"{_reason(r)}")
         if r.status_code >= 400:
-            raise ProxmoxError(f"Proxmox answered {r.status_code} for {path}")
+            raise ProxmoxError(f"Proxmox answered {r.status_code} for {method} {path}: {_reason(r)}")
         try:
             return r.json().get("data")
         except ValueError as e:
             raise ProxmoxError(f"unexpected answer from Proxmox for {path}") from e
+
+    def get(self, path: str, **params: Any) -> Any:
+        return self._req("GET", path, params=params)
+
+    def post(self, path: str, **data: Any) -> Any:
+        return self._req("POST", path, data=data)
+
+    def put(self, path: str, **data: Any) -> Any:
+        return self._req("PUT", path, data=data)
+
+    def delete(self, path: str, **params: Any) -> Any:
+        return self._req("DELETE", path, params=params)
+
+    def wait_task(self, node: str, upid: Any, timeout: float = 600, poll: float = 1.0) -> None:
+        """Wait for a Proxmox task (the UPID a write call returned). Raises on failure."""
+        if not isinstance(upid, str) or not upid.startswith("UPID:"):
+            return  # synchronous call, nothing to wait for
+        deadline = time.monotonic() + timeout
+        while True:
+            st = self.get(f"/nodes/{node}/tasks/{upid}/status") or {}
+            if st.get("status") == "stopped":
+                if st.get("exitstatus") != "OK":
+                    tail = self.task_log_tail(node, upid)
+                    raise ProxmoxError(f"Proxmox task {st.get('type', '')} failed: {st.get('exitstatus')}"
+                                       + (f"\n{tail}" if tail else ""))
+                return
+            if time.monotonic() > deadline:
+                raise ProxmoxError(f"Proxmox task {upid} did not finish within {int(timeout)}s")
+            time.sleep(poll)
+
+    def task_log_tail(self, node: str, upid: str, lines: int = 15) -> str:
+        try:
+            rows = self.get(f"/nodes/{node}/tasks/{upid}/log", limit=500) or []
+        except ProxmoxError:
+            return ""
+        return "\n".join(r.get("t", "") for r in rows[-lines:])
 
     def version(self) -> dict:
         return self.get("/version") or {}
@@ -103,6 +142,27 @@ class ProxmoxClient:
                 if not (addr.is_loopback or addr.is_link_local) and ip not in ips:
                     ips.append(ip)
         return ips
+
+
+def _form(data: dict) -> dict:
+    """Proxmox wants form fields; booleans as 0/1, None values left out."""
+    out = {}
+    for k, v in data.items():
+        if v is None:
+            continue
+        out[k] = int(v) if isinstance(v, bool) else v
+    return out
+
+
+def _reason(r: httpx.Response) -> str:
+    try:
+        body = r.json()
+    except ValueError:
+        return r.reason_phrase or ""
+    errors = body.get("errors") if isinstance(body, dict) else None
+    if errors:
+        return "; ".join(f"{k}: {v}" for k, v in errors.items())
+    return (body.get("message") if isinstance(body, dict) else None) or r.reason_phrase or ""
 
 
 class VMStatus(BaseModel):
@@ -189,7 +249,7 @@ class StatusService:
             or None
         )
 
-    def client(self, settings: Settings) -> ProxmoxClient:
+    def client(self, settings: Settings, timeout: float = 5.0) -> ProxmoxClient:
         token = self.token()
         if not token:
             raise ProxmoxError(
@@ -199,6 +259,7 @@ class StatusService:
             settings.proxmox_endpoint,
             token,
             settings.proxmox_insecure,
+            timeout=timeout,
             transport=self.transport,
         )
 

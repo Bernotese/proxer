@@ -1,0 +1,187 @@
+# Modules
+
+A module configures something inside a guest: install Docker, run a Compose stack, set up
+PostgreSQL. It is a folder with one `module.yaml` and, if needed, `templates/` and `files/`.
+It works like a small Ansible role, with a fixed vocabulary of ten step types.
+
+```
+modules/<id>/
+  module.yaml        metadata, inputs, steps, handlers
+  templates/*.j2     Jinja2 templates for `template` steps
+  files/*            static files for `file` steps with `src`
+```
+
+Built-in modules ship with Proxer (`backend/proxer/modules/`): `base`, `docker`,
+`compose-app`, `nginx`, `apache`, `postgresql`, `mariadb`, `node-exporter`. Your own go in the
+workspace under `modules/<id>/`. A workspace folder with the same id as a built-in module
+replaces it, so copying a built-in folder is the easiest way to customise it.
+
+Targets: Debian and Ubuntu (apt, systemd). Steps run as root (through `sudo -n` when the SSH
+user is not root).
+
+## How a run works
+
+1. Proxer connects over SSH, waits for `cloud-init status --wait`, and gathers **facts**.
+2. Modules are ordered: `requires` first, then `order` (lower first), then the order on the VM.
+3. Every step is rendered (Jinja2), then **checked**. If the guest already matches, the step is
+   `ok`. If not, the step is **fixed** and reported as `changed`, with what differed.
+4. A failed step stops that module (`failed`); the other modules still run.
+5. Handlers that were notified by a changed step run once each at the end of the module.
+
+In **check mode** (job `check`, and guest drift checks) nothing is fixed: a differing step is
+reported as `drift`. Steps without a real check are left out of drift reports: plain
+`command` steps without `creates`/`unless`/`onlyif`, and `service` steps with
+`state: restarted|reloaded`.
+
+Step results are `ok`, `changed`, `drift`, `failed` or `skipped` and show up per VM, module
+and step in the job view.
+
+## module.yaml reference
+
+```yaml
+id: myapp                 # must equal the folder name
+name: My app              # shown in the UI
+description: One line about what it does.
+category: Web             # groups modules in the UI
+version: 1
+os: [ubuntu, debian]      # facts.os_id must be one of these, else the module is skipped
+requires: [docker]        # run after these (they must be on the same VM; a warning otherwise)
+order: 50                 # lower runs first (base is 0, docker is 10)
+inputs: {}                # see below
+steps: []                 # see below
+handlers: {}              # name -> one step
+```
+
+### Inputs
+
+```yaml
+inputs:
+  port:     {type: int, default: 8080, label: Port}
+  domain:   {type: string, default: "", label: Domain, help: "e.g. app.lab"}
+  users:    {type: list, default: [proxer], label: Users}
+  debug:    {type: bool, default: false, label: Debug logging}
+  config:   {type: text, default: "", label: Extra config}      # multi-line text area
+  edition:  {type: choice, options: [community, pro], default: community}
+  password: {type: secret, label: Admin password, required: true}
+```
+
+Types: `string`, `text`, `int`, `bool`, `list`, `choice`, `secret`. Values set on the VM
+override defaults. A `list` given as text is split on commas and newlines. **Secret** inputs
+are never written into `vms/*.yaml`: the API moves them into `.proxer/secrets.yml` (git-ignored)
+and passes them to the module at run time. Leaving a secret empty in the UI keeps the stored one.
+
+### Steps
+
+Each step is a mapping with exactly one step type plus optional common keys:
+
+| Key | Meaning |
+|---|---|
+| `name` | Label in logs and the UI (default: type and main parameter) |
+| `when` | Jinja expression; the step is skipped when it is false, e.g. `when: inputs.listen_all` |
+| `notify` | Handler name (or list) to run at the end of the module if this step changed something |
+| `loop` | List (or an expression giving one); the step runs once per element as `item` |
+| `register` | Name; `registered.<name>` is true in later steps when this step changed something |
+
+#### Step types
+
+| Type | Parameters | Check / fix |
+|---|---|---|
+| `package` | `name` (string or list), `state: present\|absent`, `update: true` | dpkg status; `apt-get install/remove` (apt lists refreshed if older than 1 h) |
+| `apt_repo` | `name`, `uri`, `key_url`, `suites`, `components: [main]`, `arch` | key in `/etc/apt/keyrings/<name>.asc` and a deb822 `/etc/apt/sources.list.d/<name>.sources`; then `apt-get update` |
+| `file` | `dest` (or `path`), `content` or `src` (from `files/`), `owner: root`, `group: root`, `mode: "0644"`, `state: present\|absent` | sha256, owner and mode; shows a diff of the content |
+| `template` | `src` (from `templates/`), `dest`, `owner`, `group`, `mode` | like `file`, the content is the rendered template |
+| `directory` | `path`, `owner: root`, `group: root`, `mode: "0755"` | exists with owner and mode |
+| `line` | `path`, `line`, `regexp`, `state: present\|absent` | the exact line is present (and nothing else matches `regexp`), or absent |
+| `download` | `url`, `dest`, `sha256`, `owner`, `group`, `mode` | file exists (with that checksum); `curl`, verify, move into place |
+| `service` | `name`, `state: started\|stopped\|restarted\|reloaded`, `enabled`, `daemon_reload` | `systemctl is-active` / `is-enabled`; restarted/reloaded always act |
+| `user` | `name`, `groups` (added, never removed), `shell`, `home`, `system` | `id`, `getent`; `useradd` / `usermod -aG` |
+| `command` | `cmd`, `creates`, `unless`, `onlyif`, `chdir`, `env` | runs `cmd` with bash only when `creates` is missing, `unless` fails or `onlyif` succeeds; without a guard it runs every time |
+
+Always give a `command` a guard. That keeps runs idempotent and drift reports meaningful.
+
+### Templates and values
+
+Every string in a step is a Jinja2 template. Undefined names are errors (typos do not pass
+silently). A value that is a single expression keeps its type, so
+`name: "{{ ['git'] + inputs.packages }}"` is a list and `when`-style booleans stay booleans.
+
+Context:
+
+| Name | What |
+|---|---|
+| `inputs` | This module's inputs with defaults applied |
+| `vm` | The VM spec (`vm.name`, `vm.cores`, `vm.tags`, `vm.network`, …) plus `vm.address` |
+| `facts` | `os_id`, `os_version`, `codename`, `arch`, `hostname`, `cpus`, `memory_mb` from the guest |
+| `item` | The current element inside a `loop` |
+| `registered` | Names set by `register` on steps that changed something |
+
+Filters: `quote` (shell-quote), `sql` (SQL string literal, `'` doubled), `to_json`, `to_yaml`,
+plus the Jinja2 built-ins. Use `| quote` for every value that goes into a shell command.
+
+### Handlers
+
+```yaml
+handlers:
+  reload:
+    command: {cmd: nginx -t && systemctl reload nginx}
+  restart:
+    service: {name: myapp, state: restarted}
+```
+
+A handler is one step (same types and keys). It runs once at the end of the module, only when a
+step that notified it changed something.
+
+## Complete example
+
+```yaml
+# modules/uptime-kuma/module.yaml
+id: uptime-kuma
+name: Uptime Kuma
+description: Uptime Kuma monitoring in Docker, optionally behind nginx.
+category: Monitoring
+requires: [docker]
+inputs:
+  port: {type: int, default: 3001, label: Port}
+  version: {type: string, default: "1", label: Image tag}
+steps:
+  - name: Data folder
+    directory: {path: /opt/uptime-kuma, mode: "0750"}
+  - name: compose.yaml
+    template: {src: compose.yaml.j2, dest: /opt/uptime-kuma/compose.yaml, mode: "0640"}
+    notify: up
+  - name: Running
+    command:
+      cmd: docker compose up -d
+      chdir: /opt/uptime-kuma
+      unless: test -n "$(docker compose ps -q --status running)"
+handlers:
+  up:
+    command: {cmd: docker compose pull -q && docker compose up -d, chdir: /opt/uptime-kuma}
+```
+
+```yaml
+# modules/uptime-kuma/templates/compose.yaml.j2
+# Managed by Proxer
+services:
+  kuma:
+    image: louislam/uptime-kuma:{{ inputs.version }}
+    ports: ["{{ inputs.port }}:3001"]
+    volumes: ["./data:/app/data"]
+    restart: unless-stopped
+```
+
+## Write a new module in 5 minutes
+
+1. Create `modules/<id>/module.yaml` in the workspace (in the UI under Code, or with git/an
+   editor; `id` must equal the folder name).
+2. List the inputs the user should fill in, with defaults.
+3. Write steps from the table above: packages first, then repos/files/templates, then services.
+   Notify a handler from config files instead of restarting every time.
+4. Check it: `GET /api/modules/<id>` lists any errors (unknown step type, missing parameter,
+   missing template, unknown handler). `GET /api/schema/module` is the JSON Schema.
+5. Add it to a VM and run **Check** (job `check`, nothing is changed) to see what it would do,
+   then **Configure**.
+
+Tips: keep one module per service; put shared base setup into `base` via `requires`; make every
+`command` guarded; use `secret` inputs for passwords; `when: facts.os_id == 'ubuntu'` for
+distro differences.

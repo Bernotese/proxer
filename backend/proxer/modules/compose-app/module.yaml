@@ -1,0 +1,36 @@
+id: compose-app
+name: Docker Compose app
+description: Runs one Docker Compose stack from a compose file you paste in. Needs the docker module.
+category: Containers
+requires: [docker]
+inputs:
+  name: {type: string, default: app, label: Stack name}
+  compose:
+    type: text
+    label: compose.yaml
+    default: |
+      services:
+        whoami:
+          image: traefik/whoami
+          ports: ["8080:80"]
+          restart: unless-stopped
+  env: {type: text, default: "", label: ".env file (optional)"}
+steps:
+  - name: Stack folder
+    directory: {path: "/opt/stacks/{{ inputs.name }}", mode: "0750"}
+  - name: compose.yaml
+    file: {dest: "/opt/stacks/{{ inputs.name }}/compose.yaml", content: "{{ inputs.compose }}", mode: "0640"}
+    notify: up
+  - name: .env
+    file: {dest: "/opt/stacks/{{ inputs.name }}/.env", content: "{{ inputs.env }}", mode: "0600"}
+    notify: up
+  - name: Stack running
+    command:
+      cmd: docker compose up -d --remove-orphans
+      chdir: "/opt/stacks/{{ inputs.name }}"
+      unless: test -n "$(docker compose ps -q --status running 2>/dev/null)"
+handlers:
+  up:
+    command:
+      cmd: docker compose pull -q && docker compose up -d --remove-orphans
+      chdir: "/opt/stacks/{{ inputs.name }}"

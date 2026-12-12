@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Proxer in-container installer (Debian 12/13).
 #
-# Installs Proxer, Terraform, Ansible and a systemd service inside the LXC. The host
+# Installs Proxer (native engine: Proxmox API + SSH) and a systemd service inside the LXC. The host
 # script (install/proxer.sh) pushes this file into a fresh container and runs it, but it
 # is safe to run again: every step is idempotent, so `proxer-update` simply re-runs it.
 #
@@ -10,7 +10,6 @@
 #   PROXER_REF               branch or tag to install (default: main)
 #   PROXER_SOURCE_TARBALL    install from this .tar.gz instead of cloning PROXER_REPO
 #   PROXER_PORT              web UI port (default: 8080)
-#   PROXER_TERRAFORM_VERSION pin Terraform (default: latest release)
 #   PROXER_NODE_MAJOR        Node.js major used to build the UI (default: 22)
 #   PROXER_SEED_ENDPOINT, PROXER_SEED_NODE, PROXER_SEED_STORAGE, PROXER_SEED_BRIDGE
 #                            first-run settings written to proxer.yaml (only on a new workspace)
@@ -20,15 +19,15 @@ PROXER_REPO="${PROXER_REPO:-https://github.com/Bernotese/proxer.git}"
 PROXER_REF="${PROXER_REF:-main}"
 PROXER_SOURCE_TARBALL="${PROXER_SOURCE_TARBALL:-}"
 PROXER_PORT="${PROXER_PORT:-8080}"
-PROXER_TERRAFORM_VERSION="${PROXER_TERRAFORM_VERSION:-}"
 PROXER_NODE_MAJOR="${PROXER_NODE_MAJOR:-22}"
 
 APP_DIR=/opt/proxer
 SRC_DIR="$APP_DIR/src"
 VENV="$APP_DIR/venv"
-ANSIBLE_VENV="$APP_DIR/ansible"
 CONF_DIR=/etc/proxer
 DATA_DIR=/var/lib/proxer
+# The host's "proxer" directory storage (snippets, import), bind-mounted by install/proxer.sh.
+STORAGE_MOUNT="${PROXER_STORAGE_MOUNT:-/mnt/proxer-storage}"
 WORKSPACE="$DATA_DIR/workspace"
 SSH_KEY="$CONF_DIR/ssh/id_ed25519"
 CREDS=/root/proxer.creds
@@ -88,54 +87,6 @@ create_user() {
   install -d -o "$SVC_USER" -g "$SVC_USER" -m 0750 "$DATA_DIR" "$CONF_DIR" "$CONF_DIR/ssh"
   install -d -m 0755 "$APP_DIR"
   msg_ok "Service user '$SVC_USER' ready"
-}
-
-install_terraform() {
-  local version="$PROXER_TERRAFORM_VERSION" a current="" tmp
-  a="$(arch)"
-  if [[ -z "$version" ]]; then
-    version="$(curl -fsSL https://checkpoint-api.hashicorp.com/v1/check/terraform 2>/dev/null | jq -r .current_version || true)"
-    if [[ -z "$version" || "$version" == null ]]; then # fall back to the release listing
-      version="$(curl -fsSL https://releases.hashicorp.com/terraform/ | grep -oE 'terraform_[0-9]+\.[0-9]+\.[0-9]+<' |
-        tr -d '<' | cut -d_ -f2 | sort -V | tail -1)"
-    fi
-    [[ -n "$version" ]] || { msg_error "could not find the latest Terraform version; set PROXER_TERRAFORM_VERSION"; exit 1; }
-  fi
-  if command -v terraform >/dev/null 2>&1; then
-    current="$(terraform version -json 2>/dev/null | jq -r .terraform_version || true)"
-  fi
-  if [[ "$current" == "$version" ]]; then
-    msg_ok "Terraform $version already installed"
-    return
-  fi
-  msg_info "Installing Terraform $version"
-  tmp="$(mktemp -d)"
-  local base="https://releases.hashicorp.com/terraform/$version"
-  local zip="terraform_${version}_linux_${a}.zip"
-  curl -fsSL -o "$tmp/$zip" "$base/$zip"
-  curl -fsSL -o "$tmp/SHA256SUMS" "$base/terraform_${version}_SHA256SUMS"
-  (cd "$tmp" && grep " $zip\$" SHA256SUMS | sha256sum -c --quiet -)
-  unzip -qo "$tmp/$zip" terraform -d "$tmp"
-  install -m 0755 "$tmp/terraform" /usr/local/bin/terraform
-  rm -rf "$tmp"
-  msg_ok "Installed Terraform $version"
-}
-
-install_ansible() {
-  msg_info "Installing Ansible"
-  [[ -x "$ANSIBLE_VENV/bin/python" ]] || python3 -m venv "$ANSIBLE_VENV"
-  quiet "$ANSIBLE_VENV/bin/pip" install --upgrade pip
-  quiet "$ANSIBLE_VENV/bin/pip" install --upgrade ansible-core
-  local b
-  for b in ansible ansible-playbook ansible-galaxy ansible-inventory ansible-config ansible-doc ansible-vault; do
-    ln -sf "$ANSIBLE_VENV/bin/$b" "/usr/local/bin/$b"
-  done
-  # The collections the generated playbooks need, so the first run works offline-ish and fast.
-  if ! as_proxer ansible-galaxy collection install --upgrade community.general community.postgresql ansible.posix \
-    >/dev/null 2>&1; then
-    msg_warn "Could not pre-install the Ansible collections (Galaxy unreachable?); runs will retry"
-  fi
-  msg_ok "Installed $(ansible --version | head -1)"
 }
 
 fetch_source() {
@@ -205,18 +156,16 @@ PROXER_HOST=0.0.0.0
 PROXER_PORT=$PROXER_PORT
 HOME=$DATA_DIR
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-ANSIBLE_PRIVATE_KEY_FILE=$SSH_KEY
-ANSIBLE_HOST_KEY_CHECKING=False
-TF_PLUGIN_CACHE_DIR=$DATA_DIR/.terraform.d/plugin-cache
 PROXER_BACKUP_DIR=$DATA_DIR/backups
 EOF
-  install -d -o "$SVC_USER" -g "$SVC_USER" -m 0750 "$DATA_DIR/.terraform.d" "$DATA_DIR/.terraform.d/plugin-cache"
+  # Left over from Proxer 0.1 (Terraform + Ansible); no longer used.
+  rm -rf "$DATA_DIR/.terraform.d"
   chmod 0644 "$CONF_DIR/proxer.env"
 
   # Proxmox API token. The host script fills it in; otherwise leave a template.
   if [[ ! -s "$CONF_DIR/secrets.env" ]]; then
     cat >"$CONF_DIR/secrets.env" <<'EOF'
-# Proxmox API token for Terraform (bpg/proxmox). Format:
+# Proxmox API token for Proxer. Format:
 # PROXMOX_VE_API_TOKEN=proxer@pve!proxer=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
 EOF
     msg_warn "No Proxmox API token yet: add it to $CONF_DIR/secrets.env"
@@ -224,10 +173,10 @@ EOF
   chown "$SVC_USER:$SVC_USER" "$CONF_DIR/secrets.env"
   chmod 0600 "$CONF_DIR/secrets.env"
 
-  # SSH key Ansible uses to log in to the VMs; its public half goes into every VM via cloud-init.
+  # SSH key Proxer uses to log in to the VMs; its public half goes into every VM via cloud-init.
   if [[ ! -f "$SSH_KEY" ]]; then
     as_proxer ssh-keygen -q -t ed25519 -N "" -C "proxer@$(hostname)" -f "$SSH_KEY"
-    msg_ok "Generated the Ansible SSH key"
+    msg_ok "Generated the Proxer SSH key"
   fi
 
   seed_workspace
@@ -279,7 +228,7 @@ seed_workspace() {
 install_service() {
   cat >/etc/systemd/system/proxer.service <<EOF
 [Unit]
-Description=Proxer web UI (Terraform + Ansible for Proxmox)
+Description=Proxer (web UI, API and engine for Proxmox)
 After=network-online.target
 Wants=network-online.target
 
@@ -320,7 +269,7 @@ set_admin_password() {
 install_backup_timer() {
   cat >/etc/systemd/system/proxer-backup.service <<EOF
 [Unit]
-Description=Proxer backup (workspace incl. Terraform state, and $CONF_DIR)
+Description=Proxer backup (workspace and $CONF_DIR)
 
 [Service]
 Type=oneshot
@@ -343,16 +292,13 @@ EOF
   msg_ok "Daily backups to $DATA_DIR/backups (proxer-backup.timer, 14 kept)"
 }
 
-# Download the Terraform provider now, so the first plan in the UI is quick and works
-# even if registry.terraform.io is slow. The service has rendered the workspace by now.
-prefetch_provider() {
-  [[ -f "$WORKSPACE/terraform/versions.tf" ]] || return 0
-  msg_info "Downloading the Terraform provider (bpg/proxmox)"
-  if as_proxer env TF_PLUGIN_CACHE_DIR="$DATA_DIR/.terraform.d/plugin-cache" TF_IN_AUTOMATION=1 \
-    terraform -chdir="$WORKSPACE/terraform" init -input=false -no-color >/dev/null 2>&1; then
-    msg_ok "Terraform provider ready"
+check_storage_mount() {
+  if [[ -d "$STORAGE_MOUNT" ]] && runuser -u "$SVC_USER" -- test -w "$STORAGE_MOUNT/snippets" 2>/dev/null; then
+    msg_ok "Shared storage at $STORAGE_MOUNT is writable"
+  elif [[ -d "$STORAGE_MOUNT" ]]; then
+    msg_warn "$STORAGE_MOUNT is mounted but $SVC_USER cannot write to snippets/ yet (the host installer fixes the owner)"
   else
-    msg_warn "Could not download the Terraform provider now; the first run will try again"
+    msg_warn "$STORAGE_MOUNT is not mounted; image builds need it (re-run install/proxer.sh or see docs/first-deploy.md)"
   fi
 }
 
@@ -375,9 +321,10 @@ motd() {
 
   Proxer: http://$(hostname -I | awk '{print $1}'):$PROXER_PORT
   Service:  systemctl status proxer   Logs: journalctl -u proxer -f
-  Update:   proxer-update             Token: $CONF_DIR/secrets.env
+  Update:   proxer-update             Proxmox token: $CONF_DIR/secrets.env
   Check:    proxer doctor             Backup: proxer backup (daily timer, $DATA_DIR/backups)
-  Workspace (git, Terraform + Ansible): $WORKSPACE
+  API:      proxer token create NAME  (then: curl -H "Authorization: Bearer pxr_..." .../api/vms)
+  Workspace (git: vms/, images/, modules/, schedules.yaml): $WORKSPACE
 
 EOF
 }
@@ -386,8 +333,6 @@ main() {
   [[ $(id -u) -eq 0 ]] || { msg_error "run as root"; exit 1; }
   install_packages
   create_user
-  install_terraform
-  install_ansible
   fetch_source
   build_ui
   install_app
@@ -396,7 +341,7 @@ main() {
   install_service
   wait_healthy
   install_backup_timer
-  prefetch_provider
+  check_storage_mount
   motd
   msg_ok "Proxer is installed"
 }

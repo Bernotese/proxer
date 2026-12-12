@@ -116,3 +116,68 @@ class LoginLimiter:
 
     def succeeded(self, client: str) -> None:
         self._fails.pop(client, None)
+
+
+class TokenStore:
+    """API tokens for scripts, the CLI and AI agents: ``Authorization: Bearer pxr_...``.
+
+    Only a SHA-256 of each token is stored (CONFIG_DIR/api-tokens.json); the token itself is
+    shown once when it is created.
+    """
+
+    PREFIX = "pxr_"
+
+    def __init__(self, path: Path):
+        self.path = path
+
+    def _load(self) -> dict[str, dict]:
+        import json
+
+        try:
+            return json.loads(self.path.read_text()) if self.path.exists() else {}
+        except (ValueError, OSError):
+            return {}
+
+    def _save(self, data: dict) -> None:
+        import json
+
+        _write_private(self.path, json.dumps(data, indent=2))
+
+    def create(self, name: str) -> str:
+        if not name or len(name) > 64 or not all(c.isalnum() or c in "-_." for c in name):
+            raise ValueError("token name: letters, digits, - _ . (max 64)")
+        data = self._load()
+        if name in data:
+            raise ValueError(f"a token named '{name}' already exists")
+        token = self.PREFIX + secrets.token_urlsafe(32)
+        data[name] = {"sha256": hashlib.sha256(token.encode()).hexdigest(), "created": time.time(), "last_used": None}
+        self._save(data)
+        return token
+
+    def list(self) -> list[dict]:
+        return [{"name": k, "created": v.get("created"), "last_used": v.get("last_used")}
+                for k, v in sorted(self._load().items())]
+
+    def revoke(self, name: str) -> bool:
+        data = self._load()
+        if data.pop(name, None) is None:
+            return False
+        self._save(data)
+        return True
+
+    def check(self, token: str | None) -> str | None:
+        """The token's name if it is valid."""
+        if not token or not token.startswith(self.PREFIX):
+            return None
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        data = self._load()
+        for name, v in data.items():
+            if hmac.compare_digest(v.get("sha256", ""), digest):
+                if not v.get("last_used") or time.time() - v["last_used"] > 60:
+                    v["last_used"] = time.time()
+                    try:
+                        self._save(data)
+                    except OSError:
+                        pass
+                return name
+        return None

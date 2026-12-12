@@ -1,0 +1,13 @@
+# Managed by Proxer
+<VirtualHost *:80>
+    ServerName {{ inputs.server_name }}
+{% if inputs.proxy_pass %}
+    ProxyPreserveHost On
+    ProxyPass / {{ inputs.proxy_pass }}/
+    ProxyPassReverse / {{ inputs.proxy_pass }}/
+{% else %}
+    DocumentRoot /var/www/html
+{% endif %}
+    ErrorLog ${APACHE_LOG_DIR}/error.log
+    CustomLog ${APACHE_LOG_DIR}/access.log combined
+</VirtualHost>

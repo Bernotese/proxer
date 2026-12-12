@@ -1,6 +1,7 @@
 # First deploy
 
-A checklist from an empty Proxmox host to a configured VM. Every step can be re-run.
+A checklist from an empty Proxmox host (VE 8.4+ or 9, single node) to a configured Ubuntu VM.
+Every step can be re-run.
 
 ## 1. Install Proxer on the Proxmox host
 
@@ -33,77 +34,127 @@ pct exec <CTID> -- env PROXER_SOURCE_TARBALL=/root/proxer-src.tar.gz bash /root/
 
 Option (b) is easier to keep up to date: `pct exec <CTID> -- proxer-update`.
 
-The installer asks for defaults or advanced settings, creates the LXC, the `proxer@pve`
-API token, installs everything, offers to build the cloud-init templates (step 2), and ends
-with a `proxer doctor` report and the admin password.
+The installer asks for defaults or advanced settings, then:
 
-## 2. Cloud-init templates
+- creates the directory storage `proxer` at `/var/lib/proxer-storage` (content `snippets` and
+  `import`) and bind-mounts it into the LXC at `/mnt/proxer-storage`,
+- creates the LXC, the Proxmox user `proxer@pve` with the role `Proxer` and an API token,
+- installs Proxer, makes `/mnt/proxer-storage/snippets` writable for the container's `proxer`
+  user, and ends with a `proxer doctor` report and the admin password.
 
-New VMs are full clones of a template. Proxer's default settings expect:
+Why the shared storage: Proxmox cannot upload cloud-init snippets through its API. Proxer
+writes the vendor data that bakes `qemu-guest-agent` into images there, and Proxmox downloads
+cloud images into the same storage (`import` content).
 
-| Key | VM ID | Image |
-|---|---|---|
-| `debian-12` | 9000 | Debian 12 genericcloud |
-| `ubuntu-24.04` | 9001 | Ubuntu 24.04 server cloudimg |
-
-If you skipped it in the installer, run on the host:
+If you already have a storage called `proxer`, the installer adds the missing content types
+and mounts its path. To set it up by hand on an existing container:
 
 ```bash
-bash /root/proxer/install/proxer-template.sh            # both
-bash /root/proxer/install/proxer-template.sh debian-13 --id 9002
+pvesm add dir proxer --path /var/lib/proxer-storage --content snippets,import
+mkdir -p /var/lib/proxer-storage/{snippets,import}
+pct set <CTID> -mp0 /var/lib/proxer-storage,mp=/mnt/proxer-storage   # restart the container
+uid=$(pct exec <CTID> -- id -u proxer); gid=$(pct exec <CTID> -- id -g proxer)
+chown $((100000+uid)):$((100000+gid)) /var/lib/proxer-storage/snippets
 ```
 
-It verifies the image checksum, installs `qemu-guest-agent` into the image with
-`virt-customize` (installs `libguestfs-tools` once), and creates the template. The guest
-agent matters: for DHCP machines Terraform learns the IP address from it, and Ansible needs
-that address. Without it, `apply` waits for the agent and times out.
+## 2. API token for scripts and AIs (optional)
 
-Using your own templates is fine: change the VM IDs under Settings > Templates. They need
-cloud-init, a cloud-init drive and the guest agent.
+The UI logs in with the admin password. For `curl`, scripts or an AI agent create a token
+(shown once) under **Settings > API tokens**, with `pct exec <CTID> -- proxer token create
+laptop`, or through the API:
+
+```bash
+curl -s -X POST http://<ip>:8080/api/tokens -H 'Content-Type: application/json' \
+  --cookie "proxer_session=…" -d '{"name": "laptop"}'
+export PROXER_TOKEN=pxr_…
+curl -s -H "Authorization: Bearer $PROXER_TOKEN" http://<ip>:8080/api/plan
+```
 
 ## 3. Check readiness
 
 Open the web UI (`http://<container-ip>:8080`), log in, and look at **Settings > Ready to
 deploy?**. The same checks run on the CLI with `pct exec <CTID> -- proxer doctor`:
 
-- Terraform and Ansible installed, Ansible SSH key present, admin password set
+- OpenSSH client, Proxer SSH key, admin password
+- shared storage mounted and writable at `/mnt/proxer-storage`
 - API token present, Proxmox API reachable
 - default node, storage (holds disk images) and bridge exist
-- each template VM ID exists and is a template
+- storage `proxer` has `snippets` and `import` content
+- at least one built image (or a static template)
 
-## 4. First VM
+## 4. Build the Ubuntu 24.04 image
 
-1. Machines > New machine. Keep `debian-12`, DHCP, and the `base` app.
-2. Save. The spec lands in `vms/<name>.yaml` and the generated Terraform/Ansible in the
-   workspace; both are committed (History page).
-3. **Plan** shows what Terraform would do. **Deploy** runs `terraform apply`, reads the guest
-   addresses (`terraform output`), writes them into the Ansible inventory, and runs the
-   playbook. The playbook first waits for SSH and for cloud-init to finish.
+**Images > ubuntu-24.04 > Build** (or `POST /api/jobs {"action": "image-build", "target":
+"ubuntu-24.04"}`). The job:
+
+1. reads the checksum from `SHA256SUMS`, and Proxmox downloads and verifies the cloud image
+   into `proxer:import/`,
+2. creates a build VM (ID from 9000–9999) that imports the disk, boots once with vendor data
+   (upgrade, `qemu-guest-agent`, new machine-id) and powers itself off,
+3. turns it into the template `ubuntu-24-04-<date>` tagged `proxer-image`, `img-ubuntu-24.04`.
+
+It takes a few minutes. Older versions beyond `keep` (default 2) are deleted. Add a schedule
+on the image (e.g. `0 4 * * 0`, Sundays 04:00) to rebuild it weekly.
+
+## 5. First VM
+
+1. **Machines > New machine.** Image `ubuntu-24.04`, DHCP, modules `base` (and e.g. `docker`).
+2. Save. The spec lands in `vms/<name>.yaml` and is committed (History page). The preview shows
+   the Proxmox settings and the module steps.
+3. **Plan** lists the changes (`create web01: clone template …`). Nothing is changed yet.
+4. **Deploy** clones the template, sets CPU/RAM/network/cloud-init, grows the disk, starts the
+   VM, waits for the guest agent to report an address, writes the VM ID back into the spec,
+   then runs the modules over SSH (after cloud-init has finished).
 
 Proxer's own SSH key (`/etc/proxer/ssh/id_ed25519.pub`, shown in Settings) is always added to
-every VM, next to your keys, so Ansible can log in even when a machine has its own keys.
+every VM next to your keys, so Proxer can log in even when a machine has its own keys.
+
+## Proxmox VE 9 notes
+
+- PVE 9 dropped the `VM.Monitor` privilege; reading guest IPs needs `VM.GuestAgent.Audit`. The
+  installer only grants privileges your version knows, so re-running it fixes the role after an
+  upgrade from 8.
+- Disk import from the `import` content type (`import-from=`) needs PVE 8.4 or newer.
+- VMs and build VMs use `q35`, CPU `x86-64-v2-AES`, `virtio-scsi-single`, a serial console
+  (Ubuntu cloud images expect it) and the guest agent.
+- Single node for now: `default_node` in Settings. Cluster support is a later release.
 
 ## Safety nets
 
-- **Terraform state**: `workspace/terraform/terraform.tfstate` (not in git). A copy goes to
-  `workspace/.proxer/state-backups/` before every apply and destroy; the newest 30 are kept.
+- **No state file.** Proxmox is read live on every plan. VMs are found by their VM ID (written
+  into `vms/<name>.yaml` after creation) and must carry the `proxer` tag to be changed.
+- **Destructive changes need a flag.** A VM removed from the spec shows up as `destroy`; it is
+  only destroyed by an apply with **allow destroy**. Moving a VM to another node is a `replace`
+  and needs **allow replace**. Disks never shrink. Remove the `proxer` tag in Proxmox to stop
+  managing a VM without deleting it.
+- **Drift checks** run every 15 minutes (Settings: `drift_interval_min`) and show what was
+  changed outside Proxer. Adopt a value into the spec, or apply to revert it.
 - **Backups**: `proxer backup` writes `/var/lib/proxer/backups/proxer-<date>.tar.gz` with the
-  workspace (git history, state, app secrets, job logs) and `/etc/proxer` (API token, SSH key,
+  workspace (git history, module secrets, job logs) and `/etc/proxer` (API token, SSH key,
   login). A systemd timer runs it daily and keeps 14. Copy them off the host, or back up the
-  whole container with Proxmox's vzdump.
+  whole container with vzdump.
 - **Restore** into a fresh container: `systemctl stop proxer; proxer restore <file> --force;
   systemctl start proxer`.
 - **Job logs** are saved under `workspace/.proxer/jobs/` and survive restarts. A job that was
-  running when Proxer stopped is shown as failed; check the state with Plan before re-running.
-- **Removing a VM** from the spec destroys it on Proxmox at the next Deploy/Apply. Terraform's
-  plan in the log shows `destroy` lines first; run Plan if unsure.
+  running when Proxer stopped is shown as failed; run Plan before re-running.
+
+## Upgrading from 0.1 (Terraform + Ansible)
+
+`vms/*.yaml` keeps working (`template` is read as `image`, `apps` as `modules`). VMs created by
+Terraform already carry the `proxer` tag and are matched by the VM ID in `.proxer/outputs.json`
+or by name on the first plan. Templates from `install/proxer-template.sh` keep working when they
+are listed under Settings > static templates. The old `terraform/` and `ansible/` folders are
+no longer used and can be deleted from the workspace.
 
 ## Troubleshooting
 
 | Symptom | Cause / fix |
 |---|---|
-| `apply` hangs, then times out waiting for the agent | Template without `qemu-guest-agent`. Rebuild with `proxer-template.sh --replace`. |
-| 403 from Proxmox | Token lacks a privilege. Re-run the installer's role step or check the `Proxer` role. |
-| Ansible: `UNREACHABLE` | No address yet (DHCP + no agent), wrong VLAN/bridge, or the VM has no route to the container. |
-| `ansible-galaxy` fails | Galaxy unreachable. Not fatal: the installer pre-installs the collections. |
+| Image build: `cannot write the cloud-init snippet` | `/mnt/proxer-storage/snippets` is missing or not writable. Check `pct config <CTID>` for the `mp0` line and fix the owner (step 1). |
+| Image build: `download-url` 400 / "wrong content type" | Storage `proxer` lacks `import` content (`pvesm set proxer --content snippets,import`) or PVE is older than 8.4. |
+| Image build: "did not power off" | The build VM could not reach the package mirrors (bridge/VLAN/DHCP). Open its console; it is kept for debugging. |
+| No address after deploy, configure says "no address yet" | No guest agent in the template (static templates), or DHCP failed. Use an image built by Proxer or give the VM a static IP. |
+| `Host key verification failed` after recreating a VM | Delete `workspace/.proxer/ssh/known_hosts/<name>-<vmid>` (inside the container). |
+| 403 from Proxmox | The token lacks a privilege. Re-run the installer's role step or check the `Proxer` role. |
+| `VM <id> exists but is not managed by Proxer` | The VM ID in the spec belongs to a VM without the `proxer` tag. Pick another ID or tag it. |
 | Login locked | 5 wrong passwords lock that address for 15 min. `proxer passwd` resets the password. |

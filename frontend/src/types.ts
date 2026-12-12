@@ -1,13 +1,18 @@
-export type AppVar = { key: string; label: string; type: 'string' | 'bool' | 'int' | 'list' | 'secret'; default: unknown }
-export type CatalogApp = { id: string; name: string; description: string; category: string; vars: AppVar[] }
+export type InputType = 'string' | 'text' | 'bool' | 'int' | 'list' | 'secret' | 'choice'
+export type ModuleInput = { type: InputType; label: string; help: string; default: unknown; options: string[]; required: boolean }
+export type Module = {
+  id: string; name: string; description: string; category: string; version: number; os: string[]; requires: string[]
+  order: number; inputs: Record<string, ModuleInput>; steps: string[]; source: 'builtin' | 'workspace'; errors: string[]
+}
+export type ModuleDetail = Module & { yaml: string; files: string[] }
 
-export type AppSelection = { id: string; vars: Record<string, unknown> }
+export type ModuleSelection = { id: string; inputs: Record<string, unknown> }
 export type VM = {
   name: string
   description: string
   node?: string | null
   vmid?: number | null
-  template: string
+  image: string
   cores: number
   memory_mb: number
   disk: { size_gb: number; storage?: string | null }
@@ -16,9 +21,11 @@ export type VM = {
   ssh_keys: string[]
   tags: string[]
   started: boolean
-  apps: AppSelection[]
+  on_boot: boolean
+  modules: ModuleSelection[]
+  guest_drift: boolean
 }
-export type VMOut = { vm: VM; secrets_set: string[]; address: string | null }
+export type VMOut = { vm: VM; secrets_set: string[]; address: string | null; drift: number }
 
 export type VMStatus = {
   found: boolean; vmid: number | null; node: string | null; status: string | null; uptime: number
@@ -34,13 +41,50 @@ export type Settings = {
   default_node: string
   default_storage: string
   default_bridge: string
-  ansible_user: string
+  ssh_user: string
   default_ssh_keys: string[]
+  proxer_storage: string
+  storage_mount: string
+  template_vmid_min: number
+  template_vmid_max: number
+  drift_interval_min: number
   templates: Record<string, Template>
 }
 
-export type JobAction = 'plan' | 'apply' | 'configure' | 'deploy' | 'destroy'
-export type Job = { id: string; action: JobAction; status: 'queued' | 'running' | 'succeeded' | 'failed'; created: number; finished: number | null; lines: number }
+export type Change = {
+  vm: string; kind: string; field: string | null; spec_field: string | null; current: unknown; desired: unknown
+  note: string; destructive: boolean; vmid: number | null; status?: string
+}
+export type Plan = { checked: number; summary: Record<string, number>; changes: Change[] }
+export type DriftItem = Partial<Change> & { level: 'infra' | 'guest'; vm: string; kind: string; module?: string; step?: string; note?: string }
+export type Drift = { checked: number | null; ok: boolean; error: string | null; items: DriftItem[] }
+
+export type ImageVersion = { vmid: number; name: string; node: string }
+export type Image = {
+  id: string; name: string; url: string; checksum_url?: string | null; checksum?: string | null
+  os: 'ubuntu' | 'debian' | 'other'; packages: string[]; upgrade: boolean; keep: number; schedule?: string | null
+  node?: string | null; storage?: string | null
+}
+export type ImageOut = Image & { versions: ImageVersion[] }
+
+export type ScheduleAction = 'image-build' | 'drift' | 'configure' | 'apply' | 'backup'
+export type Schedule = { id: string; cron: string; action: ScheduleAction; target?: string | null; enabled: boolean }
+export type ScheduleRow = Schedule & {
+  next: number | null; error: string | null; builtin: boolean
+  last: { due?: number; status?: string; job?: string; at?: number; error?: string } | null
+}
+
+export type ApiToken = { name: string; created: number; last_used: number | null }
+export type NodesInfo = { ok: boolean; error?: string; nodes?: Record<string, unknown>[]; storages?: { storage: string; content?: string }[]; bridges?: string[] }
+
+export type JobAction = 'plan' | 'apply' | 'configure' | 'check' | 'deploy' | 'destroy' | 'drift' | 'image-build' | 'power'
+export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed'
+export type Job = {
+  id: string; action: JobAction; target: string | null; options: Record<string, unknown>; source: string
+  status: JobStatus; created: number; finished: number | null; lines: number
+}
+export type JobEvent = { type: string; kind?: string; t: number; [k: string]: unknown }
+export type JobFull = Job & { log: string[]; events: JobEvent[] }
 export type Commit = { hash: string; author: string; date: string; subject: string }
 export type Info = { version: string; workspace: string; secrets_file: string; secrets_present: boolean; ssh_public_key: string | null }
 export type Check = { id: string; label: string; ok: boolean; detail: string; hint: string; warn_only: boolean }
@@ -48,7 +92,7 @@ export type Check = { id: string; label: string; ok: boolean; detail: string; hi
 export type AuthStatus = { auth_enabled: boolean; configured: boolean; logged_in: boolean; min_password: number }
 
 export const emptyVM = (): VM => ({
-  name: '', description: '', template: 'debian-12', cores: 2, memory_mb: 2048,
+  name: '', description: '', image: 'ubuntu-24.04', cores: 2, memory_mb: 2048,
   disk: { size_gb: 32 }, network: { mode: 'dhcp' }, user: 'proxer', ssh_keys: [], tags: [],
-  started: true, apps: [{ id: 'base', vars: {} }],
+  started: true, on_boot: true, guest_drift: false, modules: [{ id: 'base', inputs: {} }],
 })

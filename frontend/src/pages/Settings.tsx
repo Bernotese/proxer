@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { Card, ErrorBox, Field } from '../components/ui'
-import type { Check, Info, Settings } from '../types'
+import type { ApiToken, Check, Info, Settings } from '../types'
 
 export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) {
   const [s, setS] = useState<Settings | null>(null)
@@ -60,16 +60,33 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
               <Field label="Storage"><input value={s.default_storage} onChange={(e) => set({ default_storage: e.target.value })} /></Field>
               <Field label="Bridge"><input value={s.default_bridge} onChange={(e) => set({ default_bridge: e.target.value })} /></Field>
             </div>
-            <Field label="Default SSH public keys" hint="One per line. Used when a machine has no keys of its own. Proxer's own key (below) is always added so Ansible can log in.">
+            <Field label="SSH user" hint="Default login user created on new machines.">
+              <input value={s.ssh_user} onChange={(e) => set({ ssh_user: e.target.value })} />
+            </Field>
+            <Field label="Default SSH public keys" hint="One per line. Used when a machine has no keys of its own. Proxer's own key (below) is always added so it can configure the guest.">
               <textarea rows={3} value={s.default_ssh_keys.join('\n')} onChange={(e) => set({ default_ssh_keys: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} />
             </Field>
             {info?.ssh_public_key && (
-              <p className="muted small">Proxer's Ansible key: <code className="break">{info.ssh_public_key}</code></p>
+              <p className="muted small">Proxer's SSH key: <code className="break">{info.ssh_public_key}</code></p>
             )}
           </div>
         </Card>
+        <Card title="Engine">
+          <div className="form">
+            <div className="row gap">
+              <Field label="Proxer storage" hint="Directory storage on the host with content snippets + import"><input value={s.proxer_storage} onChange={(e) => set({ proxer_storage: e.target.value })} /></Field>
+              <Field label="Mounted in the container at"><input value={s.storage_mount} onChange={(e) => set({ storage_mount: e.target.value })} /></Field>
+            </div>
+            <div className="row gap">
+              <Field label="Template VM IDs from"><input type="number" value={s.template_vmid_min} onChange={(e) => set({ template_vmid_min: Number(e.target.value) })} /></Field>
+              <Field label="to"><input type="number" value={s.template_vmid_max} onChange={(e) => set({ template_vmid_max: Number(e.target.value) })} /></Field>
+              <Field label="Drift check every (min)" hint="0 = off"><input type="number" min={0} value={s.drift_interval_min} onChange={(e) => set({ drift_interval_min: Number(e.target.value) })} /></Field>
+            </div>
+          </div>
+        </Card>
+        <TokensCard />
         {authEnabled && <PasswordCard />}
-        <Card title="Templates" actions={<span className="muted small">cloud-init template VMs on Proxmox</span>}>
+        <Card title="Static templates" actions={<span className="muted small">existing cloud-init templates; usually you build images instead</span>}>
           <table className="table">
             <thead><tr><th>Key</th><th>Label</th><th>VM ID</th><th>Node</th><th /></tr></thead>
             <tbody>
@@ -91,6 +108,42 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
         </Card>
       </div>
     </>
+  )
+}
+
+function TokensCard() {
+  const [tokens, setTokens] = useState<ApiToken[]>([])
+  const [name, setName] = useState('')
+  const [created, setCreated] = useState<{ name: string; token: string } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const load = () => api.tokens().then(setTokens).catch((e) => setError(e.message))
+  useEffect(() => { load() }, [])
+  const create = async () => {
+    setError(null)
+    try { setCreated(await api.createToken(name)); setName(''); load() } catch (e) { setError((e as Error).message) }
+  }
+  const revoke = async (n: string) => {
+    if (!confirm(`Revoke token ${n}? Scripts using it stop working.`)) return
+    try { await api.revokeToken(n); load() } catch (e) { setError((e as Error).message) }
+  }
+  return (
+    <Card title="API tokens" actions={<a className="small" href="/api/docs" target="_blank" rel="noreferrer">API docs</a>}>
+      <ErrorBox error={error} />
+      <p className="muted small">For scripts, the CLI and AI agents: <code>Authorization: Bearer &lt;token&gt;</code>. Everything the UI does works through the API.</p>
+      {created && (
+        <div className="warn small">Token <strong>{created.name}</strong> (shown once, copy it now): <code className="break">{created.token}</code></div>
+      )}
+      {tokens.map((t) => (
+        <div key={t.name} className="list-row">
+          <span><code>{t.name}</code> <span className="muted small">created {new Date(t.created * 1000).toLocaleDateString()} · {t.last_used ? `last used ${new Date(t.last_used * 1000).toLocaleString()}` : 'never used'}</span></span>
+          <button onClick={() => revoke(t.name)}>Revoke</button>
+        </div>
+      ))}
+      <div className="row gap" style={{ marginTop: 12 }}>
+        <input placeholder="token name, e.g. laptop-cli" value={name} onChange={(e) => setName(e.target.value)} />
+        <button disabled={!name} onClick={create}>Create token</button>
+      </div>
+    </Card>
   )
 }
 

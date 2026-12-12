@@ -1,0 +1,7 @@
+id: node-exporter
+name: Node exporter
+description: Prometheus node exporter for host metrics on port 9100.
+category: Monitoring
+steps:
+  - package: {name: prometheus-node-exporter}
+  - service: {name: prometheus-node-exporter, state: started, enabled: true}

@@ -1,0 +1,206 @@
+"""VM reconciler against the fake Proxmox VE 9 API."""
+from urllib.parse import unquote
+
+import pytest
+from fakepve import FakePVE
+
+from proxer.engine import NullReporter
+from proxer.engine.vms import ApplyOptions, VMApplier, adopt, plan
+from proxer.models import VM, Network, Settings, Template
+from proxer.proxmox import ProxmoxClient
+
+KEY = "ssh-ed25519 AAAAPROXERKEY proxer@ct"
+
+
+@pytest.fixture
+def pve():
+    f = FakePVE()
+    f.add_image_template()
+    return f
+
+
+@pytest.fixture
+def client(pve):
+    c = ProxmoxClient("https://pve:8006", "a@pve!b=c", transport=pve.transport())
+    yield c
+    c.close()
+
+
+def apply(client, s, vms, opts=None, known=None):
+    r = NullReporter()
+    ids: dict[str, int] = {}
+    addrs: dict[str, list[str]] = {}
+    p = plan(client, s, vms, KEY, known)
+    ok = VMApplier(client, s, KEY, r, lambda n, i: ids.__setitem__(n, i),
+                   lambda n, i, ips: addrs.__setitem__(n, ips),
+                   opts or ApplyOptions(ip_timeout=1)).run(p)
+    return ok, r, ids, addrs, p
+
+
+def kinds(p):
+    return sorted((c.kind, c.field) for c in p.changes)
+
+
+def test_create_from_built_image_then_no_changes(pve, client):
+    s = Settings()
+    vm = VM(name="web01", cores=4, memory_mb=4096, tags=["web"], ssh_keys=["ssh-ed25519 AAAAMY me"],
+            network=Network(vlan=20))
+    p = plan(client, s, [vm], KEY)
+    assert kinds(p) == [("create", None)]
+    assert p.vms[0].source == (9000, "pve")
+
+    ok, r, ids, addrs, _ = apply(client, s, [vm])
+    assert ok, r.lines
+    vmid = ids["web01"]
+    assert vmid == 100 and addrs["web01"] == ["10.0.0.100"]
+    cfg = pve.vms[vmid]["config"]
+    assert cfg["cores"] == "4" and cfg["memory"] == "4096" and cfg["tags"] == "proxer;web"
+    assert "bridge=vmbr0" in cfg["net0"] and "tag=20" in cfg["net0"]
+    assert unquote(cfg["sshkeys"]).splitlines() == ["ssh-ed25519 AAAAMY me", KEY]
+    assert "size=32G" in cfg["scsi0"] and pve.vms[vmid]["status"] == "running"
+    assert cfg["agent"] == "enabled=1"
+    clone = pve.data_for("POST", r"/qemu/9000/clone$")[0]
+    assert clone["full"] == "1" and clone["storage"] == "local-lvm" and clone["target"] == "pve"
+
+    vm = vm.model_copy(update={"vmid": vmid})
+    p = plan(client, s, [vm], KEY)
+    assert p.changes == [], [c.to_dict() for c in p.changes]
+
+
+def test_create_from_static_template(pve, client):
+    pve.add_vm(9100, "my-template", template=True)
+    s = Settings(templates={"custom": Template(label="Custom", vmid=9100)})
+    p = plan(client, s, [VM(name="a", image="custom")], KEY)
+    assert p.vms[0].source == (9100, "pve")
+    p = plan(client, Settings(templates={"x": Template(label="X", vmid=9555)}), [VM(name="a", image="x")], KEY)
+    assert p.errors and "does not exist" in p.errors[0].note
+    p = plan(client, s, [VM(name="a", image="nope")], KEY)
+    assert "no template for image 'nope'" in p.errors[0].note
+
+
+def test_newest_image_template_wins(pve, client):
+    pve.add_image_template(9001, name="ubuntu-24.04-20261212-0400")
+    p = plan(client, Settings(), [VM(name="a")], KEY)
+    assert p.vms[0].source == (9001, "pve")
+
+
+def test_field_diffs_and_update(pve, client):
+    s = Settings()
+    vm = VM(name="web01")
+    ok, _, ids, _, _ = apply(client, s, [vm])
+    vm = vm.model_copy(update={"vmid": ids["web01"]})
+    mac = pve.vms[100]["config"]["net0"].split(",")[0]
+    changed = VM(**{**vm.model_dump(), "cores": 3, "memory_mb": 1024, "disk": {"size_gb": 40},
+                    "network": {"bridge": "vmbr1", "vlan": 5, "mode": "static", "address": "192.168.1.5/24",
+                                "gateway": "192.168.1.1"},
+                    "tags": ["db"], "description": "hi", "on_boot": False, "ssh_keys": ["ssh-rsa NEW x"],
+                    "user": "admin"})
+    p = plan(client, s, [changed], KEY)
+    assert kinds(p) == sorted([("update", "cores"), ("update", "memory"), ("resize", "disk_gb"),
+                               ("update", "bridge"), ("update", "vlan"), ("update", "ipconfig0"),
+                               ("update", "ciuser"), ("update", "sshkeys"), ("update", "tags"),
+                               ("update", "description"), ("update", "onboot")])
+    assert any("after a reboot" in c.note for c in p.changes if c.field == "cores")
+    ok, r, *_ = apply(client, s, [changed])
+    assert ok, r.lines
+    cfg = pve.vms[100]["config"]
+    assert cfg["net0"].startswith(mac + ",bridge=vmbr1") and "tag=5" in cfg["net0"]
+    assert cfg["ipconfig0"] == "ip=192.168.1.5/24,gw=192.168.1.1" and cfg["onboot"] == "0"
+    assert "size=40G" in cfg["scsi0"] and cfg["description"] == "hi" and cfg["ciuser"] == "admin"
+    assert plan(client, s, [changed], KEY).changes == []
+    assert any(p.endswith("/cloudinit") for p in pve.paths("PUT"))
+
+    smaller = changed.model_copy(update={"disk": changed.disk.model_copy(update={"size_gb": 10}),
+                                         "network": Network(), "started": False})
+    p = plan(client, s, [smaller], KEY)
+    errs = [c for c in p.changes if c.kind == "error"]
+    assert errs and "only grow" in errs[0].note
+    assert ("update", "ipconfig0") in kinds(p) and ("stop", "started") in kinds(p)
+    ok, r, *_ = apply(client, s, [smaller])
+    assert not ok  # the VM with an error is skipped as a whole
+    assert pve.vms[100]["status"] == "running"
+
+
+def test_stop_and_start(pve, client):
+    s = Settings()
+    _, _, ids, _, _ = apply(client, s, [VM(name="a")])
+    vm = VM(name="a", vmid=ids["a"], started=False)
+    ok, r, *_ = apply(client, s, [vm])
+    assert ok and pve.vms[ids["a"]]["status"] == "stopped"
+    assert any(p.endswith("/status/shutdown") for p in pve.paths("POST"))
+
+
+def test_unmanaged_vm_with_same_id_is_an_error(pve, client):
+    pve.add_vm(150, "someone-else", status="running")
+    p = plan(client, Settings(), [VM(name="a", vmid=150)], KEY)
+    assert p.errors and "not managed by Proxer" in p.errors[0].note
+    ok, r, *_ = apply(client, Settings(), [VM(name="a", vmid=150)])
+    assert not ok and pve.vms[150]["config"]["name"] == "someone-else"
+
+
+def test_found_by_name_when_vmid_unknown(pve, client):
+    pve.add_vm(120, "a", tags="proxer", status="running")
+    p = plan(client, Settings(), [VM(name="a")], KEY)
+    assert p.vms[0].exists and p.vms[0].vmid == 120
+
+
+def test_node_change_needs_allow_replace(pve, client):
+    pve.add_vm(120, "a", tags="proxer", status="running", node="pve")
+    vm = VM(name="a", vmid=120, node="pve2")
+    p = plan(client, Settings(), [vm], KEY)
+    assert kinds(p) == [("replace", "node")]
+    ok, r, *_ = apply(client, Settings(), [vm])
+    assert ok and 120 in pve.vms and any("allow replace" in line for line in r.lines)
+
+
+def test_orphans_destroyed_only_when_allowed(pve, client):
+    pve.add_vm(130, "old", tags="proxer", status="running")
+    pve.add_vm(131, "theirs", status="running")
+    p = plan(client, Settings(), [], KEY)
+    assert [(c.kind, c.vmid) for c in p.changes] == [("destroy", 130)]
+    ok, r, *_ = apply(client, Settings(), [])
+    assert ok and 130 in pve.vms
+    ok, r, *_ = apply(client, Settings(), [], ApplyOptions(allow_destroy=True))
+    assert ok and 130 not in pve.vms and 131 in pve.vms and 9000 in pve.vms
+    assert pve.data_for("DELETE", r"/qemu/130$")[0]["purge"] == "1"
+
+
+def test_failed_task_is_reported(pve, client):
+    pve.fail_tasks.add("qmclone")
+    ok, r, *_ = apply(client, Settings(), [VM(name="a")])
+    assert not ok and any("failed" in line and "ERROR" in line for line in r.lines)
+
+
+@pytest.mark.parametrize("field,current,check", [
+    ("cores", 6, lambda v: v.cores == 6),
+    ("memory", 1024, lambda v: v.memory_mb == 1024),
+    ("disk_gb", 64, lambda v: v.disk.size_gb == 64),
+    ("bridge", "vmbr9", lambda v: v.network.bridge == "vmbr9"),
+    ("vlan", 7, lambda v: v.network.vlan == 7),
+    ("tags", ["proxer", "x"], lambda v: v.tags == ["x"]),
+    ("description", "d", lambda v: v.description == "d"),
+    ("onboot", False, lambda v: v.on_boot is False),
+    ("started", False, lambda v: v.started is False),
+    ("ciuser", "root", lambda v: v.user == "root"),
+    ("ipconfig0", "ip=10.1.1.1/24,gw=10.1.1.254",
+     lambda v: v.network.mode == "static" and v.network.address == "10.1.1.1/24" and v.network.gateway == "10.1.1.254"),
+    ("ipconfig0", "ip=dhcp", lambda v: v.network.mode == "dhcp" and v.network.address is None),
+])
+def test_adopt(field, current, check):
+    vm = VM(name="a", network=Network(mode="static", address="10.0.0.1/24"))
+    assert check(adopt(vm, {"field": field, "current": current}))
+
+
+def test_adopt_refuses_sshkeys():
+    from proxer.engine import EngineError
+    with pytest.raises(EngineError):
+        adopt(VM(name="a"), {"field": "sshkeys", "current": []})
+
+
+def test_clearing_description_deletes_it(pve, client):
+    s = Settings()
+    _, _, ids, _, _ = apply(client, s, [VM(name="a", description="x")])
+    assert pve.vms[ids["a"]]["config"]["description"] == "x"
+    ok, *_ = apply(client, s, [VM(name="a", vmid=ids["a"])])
+    assert ok and "description" not in pve.vms[ids["a"]]["config"]
+    assert pve.data_for("POST", r"/config$")[-1]["delete"] == "description"

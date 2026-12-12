@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# Proxer cloud-init templates. Run on the Proxmox VE host as root:
+# Proxer cloud-init templates, the legacy host-side way. Run on the Proxmox VE host as root.
+# Normally Proxer builds versioned templates itself (web UI > Images); use this script only on
+# hosts without the 'import' storage content (Proxmox VE < 8.4) or when you prefer it. Register
+# the result in Settings as a static template (key -> VM ID), e.g. ubuntu-24.04 -> 9001.
 #
-#   bash proxer-template.sh                  # both templates Proxer's settings expect
+#   bash proxer-template.sh                  # debian-12 and ubuntu-24.04
 #   bash proxer-template.sh debian-12        # just one
 #   bash proxer-template.sh --id 9100 --storage local-zfs ubuntu-24.04
 #
 # Downloads the official cloud image, checks its checksum, installs the QEMU guest agent into
-# it (needed so Terraform learns the address of DHCP machines), and turns it into a template
-# VM that Proxer clones. Template keys and default VM IDs match Proxer's default settings:
+# it (needed so Proxer learns the address of DHCP machines), and turns it into a template
+# VM that Proxer clones. Template keys and default VM IDs:
 #   debian-12     -> 9000     ubuntu-24.04 -> 9001     debian-13 -> 9002
 #
 # Options / environment:

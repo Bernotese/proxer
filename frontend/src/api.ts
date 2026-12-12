@@ -1,4 +1,7 @@
-import type { AuthStatus, CatalogApp, Check, Commit, Info, Job, JobAction, Settings, StatusReport, VM, VMOut } from './types'
+import type {
+  ApiToken, AuthStatus, Check, Commit, Drift, Image, ImageOut, Info, Job, JobAction, JobFull, Module, ModuleDetail,
+  NodesInfo, Plan, Schedule, ScheduleRow, Settings, StatusReport, VM, VMOut,
+} from './types'
 
 /** Fired when the API answers 401, so the app can show the login page. */
 export const UNAUTHORIZED = 'proxer:unauthorized'
@@ -30,7 +33,8 @@ export const api = {
   changePassword: (current: string, next: string) =>
     req<{ ok: boolean }>('POST', '/api/auth/password', { current, new: next }),
   info: () => req<Info>('GET', '/api/info'),
-  catalog: () => req<CatalogApp[]>('GET', '/api/catalog'),
+  modules: () => req<Module[]>('GET', '/api/modules'),
+  module: (id: string) => req<ModuleDetail>('GET', `/api/modules/${encodeURIComponent(id)}`),
   settings: () => req<Settings>('GET', '/api/settings'),
   saveSettings: (s: Settings) => req<Settings>('PUT', '/api/settings', s),
   vms: () => req<VMOut[]>('GET', '/api/vms'),
@@ -46,6 +50,19 @@ export const api = {
   file: (path: string) => req<{ path: string; content: string }>('GET', `/api/files/content?path=${encodeURIComponent(path)}`),
   history: () => req<Commit[]>('GET', '/api/history'),
   jobs: () => req<Job[]>('GET', '/api/jobs'),
-  job: (id: string) => req<Job & { log: string[] }>('GET', `/api/jobs/${id}`),
-  startJob: (action: JobAction) => req<Job>('POST', '/api/jobs', { action }),
+  job: (id: string) => req<JobFull>('GET', `/api/jobs/${id}`),
+  startJob: (action: JobAction, target?: string | null, options?: Record<string, unknown>) =>
+    req<Job>('POST', '/api/jobs', { action, target: target ?? null, options: options ?? {} }),
+  plan: () => req<Plan>('GET', '/api/plan'),
+  drift: () => req<Drift>('GET', '/api/drift'),
+  adopt: (vm: string, field: string) => req<VMOut>('POST', '/api/drift/adopt', { vm, field }),
+  images: () => req<{ error: string | null; images: ImageOut[] }>('GET', '/api/images'),
+  saveImage: (img: Image) => req<Image>('PUT', `/api/images/${encodeURIComponent(img.id)}`, img),
+  deleteImage: (id: string) => req<{ ok: boolean }>('DELETE', `/api/images/${encodeURIComponent(id)}`),
+  schedules: () => req<ScheduleRow[]>('GET', '/api/schedules'),
+  saveSchedules: (schedules: Schedule[]) => req<ScheduleRow[]>('PUT', '/api/schedules', { schedules }),
+  tokens: () => req<ApiToken[]>('GET', '/api/tokens'),
+  createToken: (name: string) => req<{ name: string; token: string }>('POST', '/api/tokens', { name }),
+  revokeToken: (name: string) => req<{ ok: boolean }>('DELETE', `/api/tokens/${encodeURIComponent(name)}`),
+  nodes: () => req<NodesInfo>('GET', '/api/nodes'),
 }

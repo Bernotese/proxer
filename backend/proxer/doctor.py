@@ -1,9 +1,10 @@
-"""Preflight checks: is this container ready to create VMs on Proxmox?
+"""Preflight checks: is this container ready to create VMs on Proxmox (VE 8.4+/9)?
 
 Used by `proxer doctor` and the Settings page. Each check is read-only.
 """
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -38,21 +39,20 @@ def run_checks(settings: Settings, status: StatusService, ssh_key: Path, passwor
     checks: list[Check] = []
     add = checks.append
 
-    tf = _tool_version(["terraform", "version"])
-    add(Check(id="terraform", label="Terraform installed", ok=bool(tf), detail=tf or "not on PATH",
-              hint="Re-run proxer-update inside the container."))
-    an = _tool_version(["ansible-playbook", "--version"])
-    add(Check(id="ansible", label="Ansible installed", ok=bool(an), detail=an or "not on PATH",
-              hint="Re-run proxer-update inside the container."))
+    ssh = _tool_version(["ssh", "-V"]) or (shutil.which("ssh") and "installed")
+    add(Check(id="ssh", label="OpenSSH client", ok=bool(ssh), detail=ssh or "not on PATH",
+              hint="apt-get install openssh-client (inside the container)"))
     pub = ssh_key.with_name(ssh_key.name + ".pub")
-    add(Check(id="ssh_key", label="Ansible SSH key", ok=ssh_key.exists() and pub.exists(),
+    add(Check(id="ssh_key", label="Proxer SSH key", ok=ssh_key.exists() and pub.exists(),
               detail=str(ssh_key) if ssh_key.exists() else f"{ssh_key} is missing",
               hint=f"ssh-keygen -t ed25519 -N '' -f {ssh_key} (as the proxer user)"))
     add(Check(id="password", label="Admin password set", ok=password_set,
               hint="Run `proxer passwd` inside the container."))
-    providers = workspace / "terraform" / ".terraform" / "providers"
-    add(Check(id="providers", label="Terraform provider downloaded", ok=providers.exists(),
-              detail="" if providers.exists() else "the first run downloads it from registry.terraform.io",
+    mount = Path(settings.storage_mount)
+    writable = mount.is_dir() and os.access(mount, os.W_OK)
+    add(Check(id="mount", label=f"Shared storage mounted at {mount}", ok=writable,
+              detail="" if writable else ("not writable" if mount.is_dir() else "missing"),
+              hint="Re-run the host installer (it adds the bind mount), or see docs/first-deploy.md.",
               warn_only=True))
 
     token = status.token()
@@ -95,6 +95,7 @@ def _proxmox_checks(c: ProxmoxClient, s: Settings) -> list[Check]:
         return out
     node = s.default_node
 
+    storages: dict = {}
     try:
         storages = {x.get("storage"): x for x in (c.get(f"/nodes/{node}/storage") or [])}
         st = storages.get(s.default_storage)
@@ -105,6 +106,15 @@ def _proxmox_checks(c: ProxmoxClient, s: Settings) -> list[Check]:
                          hint="Pick a storage with content 'Disk image' in Settings."))
     except ProxmoxError as e:
         out.append(Check(id="storage", label=f"Default storage '{s.default_storage}'", ok=False, detail=str(e)))
+
+    ps = storages.get(s.proxer_storage)
+    content = str((ps or {}).get("content", ""))
+    ok = bool(ps) and "snippets" in content and "import" in content
+    out.append(Check(id="proxer_storage", label=f"Storage '{s.proxer_storage}' (snippets, import)", ok=ok,
+                     detail="" if ok else (f"content is '{content}'" if ps else "not found on this node"),
+                     hint="Image builds and cloud-init vendor data need it. The host installer creates it: "
+                          f"pvesm add dir {s.proxer_storage} --path /var/lib/proxer-storage --content snippets,import",
+                     warn_only=True))
 
     try:
         bridges = {x.get("iface") for x in (c.get(f"/nodes/{node}/network", type="any_bridge") or [])}
@@ -129,7 +139,11 @@ def _proxmox_checks(c: ProxmoxClient, s: Settings) -> list[Check]:
             ok, detail = False, f"VM {t.vmid} ({r.get('name')}) exists but is not a template"
         else:
             ok, detail = True, f"VM {t.vmid} '{r.get('name')}' on {r.get('node')}"
-        out.append(Check(id=f"template:{key}", label=f"Template {t.label}", ok=ok, detail=detail, warn_only=True,
-                         hint="Create it on the Proxmox host with install/proxer-template.sh, or change its "
-                              "VM ID in Settings. Only needed if a VM uses this template."))
+        out.append(Check(id=f"template:{key}", label=f"Static template {t.label}", ok=ok, detail=detail,
+                         warn_only=True, hint="Change its VM ID in Settings, or build an image under Images."))
+    built = sorted({t[4:] for r in rows.values() if r.get("template")
+                    for t in str(r.get("tags") or "").split(";") if t.startswith("img-")})
+    out.append(Check(id="images", label="Built images", ok=bool(built), warn_only=True,
+                     detail=", ".join(built) if built else "none yet",
+                     hint="Build one under Images (e.g. ubuntu-24.04) before creating VMs."))
     return out

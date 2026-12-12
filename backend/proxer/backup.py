@@ -1,5 +1,5 @@
-"""Backups of everything Proxer cannot re-create: the workspace repo (spec, generated IaC,
-Terraform state, app secrets, job logs) and the config dir (API token, SSH key, login).
+"""Backups of everything Proxer cannot re-create: the workspace repo (spec, modules,
+drift and job logs, module secrets) and the config dir (API token, SSH key, login).
 
     proxer backup [--dest DIR] [--keep N]     -> DIR/proxer-YYYYmmdd-HHMMSS.tar.gz
     proxer restore FILE [--force]

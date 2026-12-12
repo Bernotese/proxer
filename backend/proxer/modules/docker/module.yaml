@@ -1,0 +1,24 @@
+id: docker
+name: Docker
+description: Docker Engine and the compose plugin from the official Docker repository.
+category: Containers
+order: 10
+inputs:
+  users: {type: list, default: [proxer], label: Users in the docker group}
+steps:
+  - name: Prerequisites
+    package: {name: [ca-certificates, curl]}
+  - name: Docker repository
+    apt_repo:
+      name: docker
+      key_url: https://download.docker.com/linux/{{ facts.os_id }}/gpg
+      uri: https://download.docker.com/linux/{{ facts.os_id }}
+      suites: "{{ facts.codename }}"
+      components: [stable]
+  - name: Docker Engine
+    package: {name: [docker-ce, docker-ce-cli, containerd.io, docker-buildx-plugin, docker-compose-plugin]}
+  - name: Docker running
+    service: {name: docker, state: started, enabled: true}
+  - name: Users in the docker group
+    loop: "{{ inputs.users }}"
+    user: {name: "{{ item }}", groups: [docker]}

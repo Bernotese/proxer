@@ -1,0 +1,24 @@
+id: apache
+name: Apache
+description: Apache HTTP server with one site (static or reverse proxy).
+category: Web
+inputs:
+  server_name: {type: string, default: localhost, label: Server name}
+  proxy_pass: {type: string, default: "", label: "Reverse proxy target (empty = static site)"}
+steps:
+  - name: Install Apache
+    package: {name: apache2}
+  - name: Proxy modules
+    when: inputs.proxy_pass != ""
+    command:
+      cmd: a2enmod proxy proxy_http headers
+      creates: /etc/apache2/mods-enabled/proxy_http.load
+    notify: reload
+  - name: Site
+    template: {src: site.conf.j2, dest: /etc/apache2/sites-available/000-default.conf}
+    notify: reload
+  - name: Apache running
+    service: {name: apache2, state: started, enabled: true}
+handlers:
+  reload:
+    command: {cmd: apache2ctl configtest && systemctl reload apache2}

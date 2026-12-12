@@ -9,7 +9,8 @@ WORKSPACE = Path(os.environ.get("PROXER_WORKSPACE", "./workspace")).resolve()
 SECRETS_ENV = Path(os.environ.get("PROXER_SECRETS", CONFIG_DIR / "secrets.env"))
 PASSWORD_FILE = Path(os.environ.get("PROXER_PASSWORD_FILE", CONFIG_DIR / "admin.hash"))
 SESSION_KEY_FILE = Path(os.environ.get("PROXER_SESSION_KEY_FILE", CONFIG_DIR / "session.key"))
-# Ansible logs in to the VMs with this key; its public half is added to every VM.
+TOKENS_FILE = Path(os.environ.get("PROXER_TOKENS_FILE", CONFIG_DIR / "api-tokens.json"))
+# Proxer logs in to the VMs with this key; its public half is added to every VM.
 SSH_KEY = Path(os.environ.get("PROXER_SSH_KEY", CONFIG_DIR / "ssh" / "id_ed25519"))
 STATIC_DIR = Path(os.environ.get("PROXER_STATIC", Path(__file__).parent / "static"))
 # Only for setups where a reverse proxy (Authelia, Authentik, ...) already does the login.

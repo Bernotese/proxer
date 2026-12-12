@@ -1,17 +1,28 @@
 # Proxer
 
-Click together VMs on Proxmox, get clean Terraform + Ansible.
+The brain of your Proxmox homelab: VMs, OS images and the software on them, from one web UI,
+one API and one git repository.
 
-Proxer runs in one LXC container on your Proxmox host. The web UI writes a declarative
-spec (`vms/*.yaml`), renders it into a Terraform + Ansible repository, commits every
-change to git, and runs `terraform apply` / `ansible-playbook` for you.
+Proxer runs in one LXC container on your Proxmox host. You click a VM together (or write
+`vms/web01.yaml`, or call the API), Proxer shows a plan of what will change on Proxmox, then
+applies it through the Proxmox API and configures the guest over SSH with small, readable
+modules. Every change is a git commit. Drift checks show what was changed by hand.
+
+- **Native engine.** No Terraform, no Ansible, no state file: Proxmox is read live, the spec in
+  git is the desired state. Proxmox VE 8.4+ and 9, Ubuntu and Debian guests.
+- **Images.** Ubuntu 24.04/22.04 and Debian 13/12 cloud images become versioned templates with
+  the guest agent baked in, rebuilt on a schedule if you like.
+- **Modules.** `base`, `docker`, `compose-app`, `nginx`, `apache`, `postgresql`, `mariadb`,
+  `node-exporter`, and your own in a few lines of YAML ([docs/modules.md](docs/modules.md)).
+- **Drift, schedules, live status, API tokens.** Everything in the UI is also in the API.
 
 **Deploying for the first time? Follow [docs/first-deploy.md](docs/first-deploy.md).**
-See [docs/architecture.md](docs/architecture.md) for the design and [docs/ci.md](docs/ci.md) for CI and the branch workflow.
+Design: [docs/architecture.md](docs/architecture.md), plan and roadmap:
+[docs/engine-plan.md](docs/engine-plan.md), CI: [docs/ci.md](docs/ci.md).
 
 ## Install on Proxmox
 
-Run this on the Proxmox VE host (8 or 9) as root:
+Run this on the Proxmox VE host (8.4+ or 9) as root:
 
 ```bash
 bash -c "$(curl -fsSL https://github.com/Bernotese/proxer/-/raw/main/install/proxer.sh)"
@@ -20,39 +31,51 @@ bash -c "$(curl -fsSL https://github.com/Bernotese/proxer/-/raw/main/install/pro
 It asks for default or advanced settings (ID, hostname, CPU/RAM/disk, storage, bridge,
 VLAN, static IP, port), then:
 
-1. creates an unprivileged Debian LXC (`nesting=1`, starts on boot, tag `proxer`),
-2. creates the Proxmox user `proxer@pve`, a role `Proxer` with the privileges Terraform
-   needs, and an API token, and stores the token in `/etc/proxer/secrets.env` in the container,
-3. installs Terraform (official release, checksum-verified), Ansible (`ansible-core` in a
-   venv), builds the UI and installs Proxer as `proxer.service`,
-4. generates an SSH key for Ansible (`/etc/proxer/ssh/id_ed25519`) and seeds the settings
-   (Proxmox endpoint, node, storage, bridge, that SSH key),
-5. sets a random admin password, installs a daily backup timer, downloads the Terraform provider,
-6. offers to build the cloud-init templates 9000/9001 (`install/proxer-template.sh`), and prints
-   the URL, the password and a `proxer doctor` readiness report.
+1. creates the directory storage `proxer` (`/var/lib/proxer-storage`, content `snippets` and
+   `import`) for cloud-init snippets and image downloads,
+2. creates an unprivileged Debian LXC (`nesting=1`, starts on boot, tag `proxer`) with that
+   storage bind-mounted at `/mnt/proxer-storage`,
+3. creates the Proxmox user `proxer@pve`, a role `Proxer` with the privileges the engine needs
+   on your PVE version, and an API token, stored in `/etc/proxer/secrets.env` in the container,
+4. builds the UI and installs Proxer as `proxer.service`, generates Proxer's SSH key
+   (`/etc/proxer/ssh/id_ed25519`) and seeds the settings (endpoint, node, storage, bridge),
+5. sets a random admin password, installs a daily backup timer, and prints the URL, the
+   password and a `proxer doctor` readiness report.
+
+Then build the `ubuntu-24.04` image under **Images** and create your first VM.
 
 Unattended: `bash proxer.sh -y` with `PROXER_*` variables (see `proxer.sh --help`), e.g.
 `PROXER_CTID=150 PROXER_IP=192.168.1.20/24 PROXER_GW=192.168.1.1`. From a local checkout
-(also works when the repository is private): `bash install/proxer.sh --source .`. See
-[docs/first-deploy.md](docs/first-deploy.md) for installing from the private repository.
+(also works when the repository is private): `bash install/proxer.sh --source .`.
 
 Inside the container: `proxer-update` updates to the latest `main` (workspace and secrets
 stay), `proxer passwd` changes the admin password, logs are in `journalctl -u proxer`.
 
 | Path | What |
 |---|---|
-| `/opt/proxer/{src,venv,ansible}` | source, Proxer venv, Ansible venv |
-| `/etc/proxer/` | `proxer.env`, `secrets.env` (API token), `ssh/`, `admin.hash` |
-| `/var/lib/proxer/workspace` | the git repo with the specs and generated Terraform + Ansible |
+| `/opt/proxer/{src,venv}` | source and Proxer venv |
+| `/etc/proxer/` | `proxer.env`, `secrets.env` (Proxmox token), `ssh/`, `admin.hash`, `api-tokens.json` |
+| `/var/lib/proxer/workspace` | the git repo: `vms/`, `images/`, `modules/`, `schedules.yaml`, `proxer.yaml` |
+| `/mnt/proxer-storage` | the host's `proxer` storage (snippets, image imports) |
 
-## Status
+## API
 
-Web UI: machines list with live status from Proxmox, VM builder (hardware, network,
-cloud-init access, apps), live IaC preview, IaC browser, git history, settings with
-readiness checks, admin login, and plan/deploy/configure/destroy runs with live logs that
-survive restarts. Installer `install/proxer.sh`, template builder `install/proxer-template.sh`,
-daily backups. Not yet tested against a real Proxmox; see the open points in
-[docs/architecture.md](docs/architecture.md).
+Everything the UI does goes through the REST API (OpenAPI at `/api/docs`). For scripts and AI
+agents, create a token (Settings > API tokens, or `proxer token create NAME` in the container):
+
+```bash
+export PROXER=http://192.168.1.20:8080 TOKEN=pxr_…
+curl -s -H "Authorization: Bearer $TOKEN" $PROXER/api/plan
+curl -s -H "Authorization: Bearer $TOKEN" -X PUT $PROXER/api/vms/web01 \
+  -H 'Content-Type: application/json' \
+  -d '{"name": "web01", "image": "ubuntu-24.04", "cores": 2, "memory_mb": 2048,
+       "modules": [{"id": "base"}, {"id": "docker"}]}'
+curl -s -H "Authorization: Bearer $TOKEN" -X POST $PROXER/api/jobs \
+  -H 'Content-Type: application/json' -d '{"action": "deploy", "target": "web01"}'
+```
+
+JSON Schemas for every file type: `/api/schema/{vm,image,module,settings,schedules}`. The
+workspace's `AGENTS.md` explains the layout and rules for AI agents.
 
 ## Development
 
@@ -70,11 +93,11 @@ make test               # backend tests
 make build              # UI into backend/proxer/static, then `proxer serve` serves everything on :8080
 ```
 
-Runs need `terraform` and `ansible-playbook` on the PATH and a Proxmox API token in
-`/etc/proxer/secrets.env` (override with `PROXER_SECRETS`):
+Runs need `ssh` on the PATH and a Proxmox API token in `/etc/proxer/secrets.env` (override
+with `PROXER_SECRETS`):
 
 ```
-PROXMOX_VE_API_TOKEN=terraform@pve!proxer=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+PROXMOX_VE_API_TOKEN=proxer@pve!proxer=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
 ```
 
 ## Login
@@ -92,7 +115,9 @@ turn the built-in login off with `PROXER_AUTH=off`. Never do that on a port othe
 
 Environment variables: `PROXER_WORKSPACE` (default `./workspace`), `PROXER_CONFIG_DIR`
 (default `/etc/proxer`), `PROXER_SECRETS` (default `$PROXER_CONFIG_DIR/secrets.env`),
-`PROXER_AUTH` (`on`/`off`), `PROXER_HOST` (default `0.0.0.0`), `PROXER_PORT` (default `8080`).
+`PROXER_SSH_KEY`, `PROXER_TOKENS_FILE`, `PROXER_AUTH` (`on`/`off`), `PROXER_HOST` (default
+`0.0.0.0`), `PROXER_PORT` (default `8080`).
 
 CLI: `proxer serve` (default), `proxer passwd [--stdin]`, `proxer doctor` (readiness checks),
-`proxer backup [--dest DIR] [--keep N]`, `proxer restore FILE [--force]`, `proxer version`.
+`proxer token create|list|revoke`, `proxer backup [--dest DIR] [--keep N]`,
+`proxer restore FILE [--force]`, `proxer version`.

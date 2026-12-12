@@ -9,11 +9,17 @@ import CodeBrowser from './pages/CodeBrowser'
 import Jobs from './pages/Jobs'
 import History from './pages/History'
 import SettingsPage from './pages/Settings'
+import Images from './pages/Images'
+import Modules from './pages/Modules'
+import Schedules from './pages/Schedules'
 
 const NAV = [
   ['', 'Machines'],
-  ['code', 'Infrastructure code'],
-  ['jobs', 'Runs'],
+  ['images', 'Images'],
+  ['modules', 'Modules'],
+  ['schedules', 'Schedules'],
+  ['jobs', 'Jobs'],
+  ['code', 'Code'],
   ['history', 'History'],
   ['settings', 'Settings'],
 ] as const
@@ -46,6 +52,9 @@ function Shell({ authEnabled, onLogout }: { authEnabled: boolean; onLogout: () =
     case 'vms': page = <VmEditor key={route[1]} name={route[1] === 'new' ? undefined : route[1]} />; break
     case 'code': page = <CodeBrowser initial={route.slice(1).join('/')} />; break
     case 'jobs': page = <Jobs selected={route[1]} />; break
+    case 'images': page = <Images />; break
+    case 'modules': page = <Modules selected={route[1]} />; break
+    case 'schedules': page = <Schedules />; break
     case 'history': page = <History />; break
     case 'settings': page = <SettingsPage authEnabled={authEnabled} />; break
     default: page = <VmList />
