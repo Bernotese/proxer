@@ -9,9 +9,13 @@ from fastapi.testclient import TestClient
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("PROXER_WORKSPACE", str(tmp_path / "ws"))
     monkeypatch.setenv("PROXER_SECRETS", str(tmp_path / "secrets.env"))
-    import proxer.main as main
+    monkeypatch.setenv("PROXER_CONFIG_DIR", str(tmp_path / "etc"))
+    from proxer import config, main
+    importlib.reload(config)
     importlib.reload(main)
+    main.auth.set_password("correct horse")
     with TestClient(main.app) as c:
+        assert c.post("/api/auth/login", json={"password": "correct horse"}).status_code == 200
         c.ws = tmp_path / "ws"
         yield c
 

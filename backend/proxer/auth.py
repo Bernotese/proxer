@@ -1,0 +1,118 @@
+"""Single admin login.
+
+The password hash (scrypt) lives in CONFIG_DIR/admin.hash and is set with `proxer passwd`
+(the installer does this) or changed from the UI. Sessions are HMAC-signed cookies, so they
+survive restarts and need no database. Changing the password rotates the signing key, which
+logs out every session.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import os
+import secrets
+import time
+from collections import defaultdict, deque
+from pathlib import Path
+
+COOKIE = "proxer_session"
+SESSION_TTL = 12 * 3600
+MIN_PASSWORD = 8
+_N, _R, _P = 2**14, 8, 1
+
+
+def hash_password(password: str) -> str:
+    salt = os.urandom(16)
+    dk = hashlib.scrypt(password.encode(), salt=salt, n=_N, r=_R, p=_P, dklen=32)
+    return f"scrypt${_N}${_R}${_P}${base64.b64encode(salt).decode()}${base64.b64encode(dk).decode()}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        algo, n, r, p, salt, dk = stored.strip().split("$")
+        if algo != "scrypt":
+            return False
+        expected = base64.b64decode(dk)
+        calc = hashlib.scrypt(password.encode(), salt=base64.b64decode(salt), n=int(n), r=int(r), p=int(p),
+                              dklen=len(expected))
+        return hmac.compare_digest(calc, expected)
+    except (ValueError, TypeError):
+        return False
+
+
+def _write_private(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(content)
+    os.replace(tmp, path)
+
+
+class Auth:
+    def __init__(self, password_file: Path, key_file: Path):
+        self.password_file = password_file
+        self.key_file = key_file
+
+    @property
+    def configured(self) -> bool:
+        return self.password_file.exists() and self.password_file.read_text().strip() != ""
+
+    def set_password(self, password: str) -> None:
+        if len(password) < MIN_PASSWORD:
+            raise ValueError(f"password must be at least {MIN_PASSWORD} characters")
+        _write_private(self.password_file, hash_password(password) + "\n")
+        _write_private(self.key_file, secrets.token_hex(32) + "\n")  # invalidates all sessions
+
+    def check_password(self, password: str) -> bool:
+        return self.configured and verify_password(password, self.password_file.read_text())
+
+    def _key(self) -> bytes:
+        if not self.key_file.exists():
+            _write_private(self.key_file, secrets.token_hex(32) + "\n")
+        return self.key_file.read_text().strip().encode()
+
+    def _sign(self, payload: str) -> str:
+        return hmac.new(self._key(), payload.encode(), hashlib.sha256).hexdigest()
+
+    def issue(self) -> str:
+        payload = f"admin.{int(time.time()) + SESSION_TTL}"
+        return f"{payload}.{self._sign(payload)}"
+
+    def valid(self, token: str | None) -> bool:
+        if not token or token.count(".") != 2:
+            return False
+        user, exp, sig = token.split(".")
+        if not hmac.compare_digest(sig, self._sign(f"{user}.{exp}")):
+            return False
+        return exp.isdigit() and int(exp) > time.time()
+
+
+class LoginLimiter:
+    """Locks out a client after too many failed logins in a time window."""
+
+    def __init__(self, max_failures: int = 5, window: float = 15 * 60):
+        self.max_failures = max_failures
+        self.window = window
+        self._fails: dict[str, deque[float]] = defaultdict(deque)
+
+    def _recent(self, client: str) -> deque[float]:
+        q = self._fails[client]
+        cutoff = time.monotonic() - self.window
+        while q and q[0] < cutoff:
+            q.popleft()
+        return q
+
+    def retry_after(self, client: str) -> int:
+        """Seconds until the client may try again, 0 if not locked out."""
+        q = self._recent(client)
+        if len(q) < self.max_failures:
+            return 0
+        return max(1, int(q[0] + self.window - time.monotonic()))
+
+    def failed(self, client: str) -> None:
+        self._recent(client).append(time.monotonic())
+
+    def succeeded(self, client: str) -> None:
+        self._fails.pop(client, None)

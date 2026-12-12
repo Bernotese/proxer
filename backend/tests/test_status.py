@@ -104,12 +104,16 @@ def env(tmp_path, monkeypatch):
     monkeypatch.delenv("PROXMOX_VE_API_TOKEN", raising=False)
     monkeypatch.setenv("PROXER_WORKSPACE", str(tmp_path / "ws"))
     monkeypatch.setenv("PROXER_SECRETS", str(tmp_path / "secrets.env"))
-    from proxer import main
+    monkeypatch.setenv("PROXER_CONFIG_DIR", str(tmp_path / "etc"))
+    from proxer import config, main
 
+    importlib.reload(config)
     importlib.reload(main)
+    main.auth.set_password("correct horse")
     fake = FakeProxmox()
     main.status.transport = httpx.MockTransport(fake)
     with TestClient(main.app) as c:
+        assert c.post("/api/auth/login", json={"password": "correct horse"}).status_code == 200
         c.put("/api/vms/web01", json={"name": "web01"})
         c.put("/api/vms/db01", json={"name": "db01", "vmid": 102})
         c.put("/api/vms/app01", json={"name": "app01"})

@@ -3,7 +3,7 @@ import { api } from '../api'
 import { Card, ErrorBox, Field } from '../components/ui'
 import type { Info, Settings } from '../types'
 
-export default function SettingsPage() {
+export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) {
   const [s, setS] = useState<Settings | null>(null)
   const [info, setInfo] = useState<Info | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -64,6 +64,7 @@ export default function SettingsPage() {
             </Field>
           </div>
         </Card>
+        {authEnabled && <PasswordCard />}
         <Card title="Templates" actions={<span className="muted small">cloud-init template VMs on Proxmox</span>}>
           <table className="table">
             <thead><tr><th>Key</th><th>Label</th><th>VM ID</th><th>Node</th><th /></tr></thead>
@@ -86,5 +87,41 @@ export default function SettingsPage() {
         </Card>
       </div>
     </>
+  )
+}
+
+function PasswordCard() {
+  const [current, setCurrent] = useState('')
+  const [next, setNext] = useState('')
+  const [repeat, setRepeat] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [done, setDone] = useState(false)
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setError(null)
+    setDone(false)
+    if (next !== repeat) { setError('The new passwords do not match.'); return }
+    try {
+      await api.changePassword(current, next)
+      setCurrent(''); setNext(''); setRepeat(''); setDone(true)
+    } catch (err) { setError((err as Error).message) }
+  }
+
+  return (
+    <Card title="Admin password">
+      <form className="form" onSubmit={save}>
+        <ErrorBox error={error} />
+        <Field label="Current password"><input type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} /></Field>
+        <div className="row gap">
+          <Field label="New password" hint="At least 8 characters."><input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} /></Field>
+          <Field label="Repeat new password"><input type="password" autoComplete="new-password" value={repeat} onChange={(e) => setRepeat(e.target.value)} /></Field>
+        </div>
+        <div className="row gap center">
+          <button type="submit" disabled={!current || !next || !repeat}>Change password</button>
+          {done && <span className="ok-text small">Changed. Other browsers are now logged out.</span>}
+        </div>
+      </form>
+    </Card>
   )
 }
