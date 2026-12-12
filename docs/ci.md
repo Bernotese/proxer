@@ -21,13 +21,14 @@ Pipelines run for merge requests, for pushes to branches without an open MR, and
 ## Workflow
 
 - `main` stays green. Work goes on a branch, then a merge request, and is merged once the pipeline passes.
-- To release, bump `__version__` in `backend/proxer/__init__.py`, merge, then tag `vX.Y.Z`.
-  The installer downloads the wheel from the package registry.
+- To release, bump `__version__` in `backend/proxer/__init__.py` (and `pyproject.toml`), merge,
+  then tag `vX.Y.Z` on `main`. The pipeline uploads the wheel to the package registry. The
+  installer still builds from git; install a release with `PROXER_REF=vX.Y.Z`.
 
 ## Running the checks locally
 
 ```bash
-cd backend && ruff check . && pytest -q
+cd backend && ruff check . && pytest -q   # tests/test_flow.py runs the whole deploy flow with fake terraform/ansible
 python scripts/render_sample.py /tmp/sample
 terraform -chdir=/tmp/sample/terraform fmt -check -recursive
 (cd /tmp/sample/ansible && ansible-playbook --syntax-check site.yml && ansible-lint --offline site.yml roles/)

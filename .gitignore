@@ -10,3 +10,5 @@ workspace/
 backend/build/
 *.egg-info/
 dev-config/
+dist/
+.cache/

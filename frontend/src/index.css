@@ -126,3 +126,12 @@ input.num { width: 96px; flex: none; }
 .login .error { margin: 0; }
 button.link { background: none; border: none; padding: 0; color: var(--muted); }
 button.link:hover:not(:disabled) { color: var(--text); text-decoration: underline; }
+
+/* preflight checks (Settings) */
+.checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.checks li { display: flex; gap: 10px; align-items: flex-start; }
+.checks .mark { width: 16px; flex: none; text-align: center; font-weight: 600; }
+.checks li.ok .mark { color: var(--ok); }
+.checks li.bad .mark { color: var(--bad); }
+.checks li.warn-item .mark { color: var(--accent); }
+code.break { word-break: break-all; }

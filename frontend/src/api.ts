@@ -1,4 +1,4 @@
-import type { AuthStatus, CatalogApp, Commit, Info, Job, JobAction, Settings, StatusReport, VM, VMOut } from './types'
+import type { AuthStatus, CatalogApp, Check, Commit, Info, Job, JobAction, Settings, StatusReport, VM, VMOut } from './types'
 
 /** Fired when the API answers 401, so the app can show the login page. */
 export const UNAUTHORIZED = 'proxer:unauthorized'
@@ -40,6 +40,7 @@ export const api = {
   status: () => req<StatusReport>('GET', '/api/status'),
   vmStatus: (name: string) => req<StatusReport>('GET', `/api/vms/${encodeURIComponent(name)}/status`),
   checkProxmox: () => req<{ ok: boolean; error?: string; version?: string; release?: string }>('GET', '/api/proxmox/check'),
+  doctor: () => req<Check[]>('GET', '/api/doctor'),
   preview: (vm: VM) => req<Record<string, string>>('POST', '/api/preview', vm),
   files: () => req<string[]>('GET', '/api/files'),
   file: (path: string) => req<{ path: string; content: string }>('GET', `/api/files/content?path=${encodeURIComponent(path)}`),

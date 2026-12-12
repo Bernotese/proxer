@@ -6,6 +6,7 @@ Proxer runs in one LXC container on your Proxmox host. The web UI writes a decla
 spec (`vms/*.yaml`), renders it into a Terraform + Ansible repository, commits every
 change to git, and runs `terraform apply` / `ansible-playbook` for you.
 
+**Deploying for the first time? Follow [docs/first-deploy.md](docs/first-deploy.md).**
 See [docs/architecture.md](docs/architecture.md) for the design and [docs/ci.md](docs/ci.md) for CI and the branch workflow.
 
 ## Install on Proxmox
@@ -26,11 +27,14 @@ VLAN, static IP, port), then:
    venv), builds the UI and installs Proxer as `proxer.service`,
 4. generates an SSH key for Ansible (`/etc/proxer/ssh/id_ed25519`) and seeds the settings
    (Proxmox endpoint, node, storage, bridge, that SSH key),
-5. sets a random admin password when the build has a login, and prints the URL and password.
+5. sets a random admin password, installs a daily backup timer, downloads the Terraform provider,
+6. offers to build the cloud-init templates 9000/9001 (`install/proxer-template.sh`), and prints
+   the URL, the password and a `proxer doctor` readiness report.
 
 Unattended: `bash proxer.sh -y` with `PROXER_*` variables (see `proxer.sh --help`), e.g.
 `PROXER_CTID=150 PROXER_IP=192.168.1.20/24 PROXER_GW=192.168.1.1`. From a local checkout
-(also works when the repository is private): `bash install/proxer.sh --source .`.
+(also works when the repository is private): `bash install/proxer.sh --source .`. See
+[docs/first-deploy.md](docs/first-deploy.md) for installing from the private repository.
 
 Inside the container: `proxer-update` updates to the latest `main` (workspace and secrets
 stay), `proxer passwd` changes the admin password, logs are in `journalctl -u proxer`.
@@ -43,9 +47,12 @@ stay), `proxer passwd` changes the admin password, logs are in `journalctl -u pr
 
 ## Status
 
-MVP of the web UI: machines list, VM builder (hardware, network, cloud-init access, apps),
-live IaC preview, IaC browser, git history, settings, and plan/deploy/configure runs with
-live logs. Installer: `install/proxer.sh`.
+Web UI: machines list with live status from Proxmox, VM builder (hardware, network,
+cloud-init access, apps), live IaC preview, IaC browser, git history, settings with
+readiness checks, admin login, and plan/deploy/configure/destroy runs with live logs that
+survive restarts. Installer `install/proxer.sh`, template builder `install/proxer-template.sh`,
+daily backups. Not yet tested against a real Proxmox; see the open points in
+[docs/architecture.md](docs/architecture.md).
 
 ## Development
 
@@ -87,4 +94,5 @@ Environment variables: `PROXER_WORKSPACE` (default `./workspace`), `PROXER_CONFI
 (default `/etc/proxer`), `PROXER_SECRETS` (default `$PROXER_CONFIG_DIR/secrets.env`),
 `PROXER_AUTH` (`on`/`off`), `PROXER_HOST` (default `0.0.0.0`), `PROXER_PORT` (default `8080`).
 
-CLI: `proxer serve` (default), `proxer passwd [--stdin]`, `proxer version`.
+CLI: `proxer serve` (default), `proxer passwd [--stdin]`, `proxer doctor` (readiness checks),
+`proxer backup [--dest DIR] [--keep N]`, `proxer restore FILE [--force]`, `proxer version`.

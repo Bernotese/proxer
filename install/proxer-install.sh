@@ -207,7 +207,10 @@ HOME=$DATA_DIR
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ANSIBLE_PRIVATE_KEY_FILE=$SSH_KEY
 ANSIBLE_HOST_KEY_CHECKING=False
+TF_PLUGIN_CACHE_DIR=$DATA_DIR/.terraform.d/plugin-cache
+PROXER_BACKUP_DIR=$DATA_DIR/backups
 EOF
+  install -d -o "$SVC_USER" -g "$SVC_USER" -m 0750 "$DATA_DIR/.terraform.d" "$DATA_DIR/.terraform.d/plugin-cache"
   chmod 0644 "$CONF_DIR/proxer.env"
 
   # Proxmox API token. The host script fills it in; otherwise leave a template.
@@ -314,6 +317,45 @@ set_admin_password() {
   msg_ok "Generated an admin password (saved in $CREDS)"
 }
 
+install_backup_timer() {
+  cat >/etc/systemd/system/proxer-backup.service <<EOF
+[Unit]
+Description=Proxer backup (workspace incl. Terraform state, and $CONF_DIR)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/proxer backup --keep 14
+EOF
+  cat >/etc/systemd/system/proxer-backup.timer <<EOF
+[Unit]
+Description=Daily Proxer backup
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+  systemctl daemon-reload
+  systemctl enable -q --now proxer-backup.timer
+  msg_ok "Daily backups to $DATA_DIR/backups (proxer-backup.timer, 14 kept)"
+}
+
+# Download the Terraform provider now, so the first plan in the UI is quick and works
+# even if registry.terraform.io is slow. The service has rendered the workspace by now.
+prefetch_provider() {
+  [[ -f "$WORKSPACE/terraform/versions.tf" ]] || return 0
+  msg_info "Downloading the Terraform provider (bpg/proxmox)"
+  if as_proxer env TF_PLUGIN_CACHE_DIR="$DATA_DIR/.terraform.d/plugin-cache" TF_IN_AUTOMATION=1 \
+    terraform -chdir="$WORKSPACE/terraform" init -input=false -no-color >/dev/null 2>&1; then
+    msg_ok "Terraform provider ready"
+  else
+    msg_warn "Could not download the Terraform provider now; the first run will try again"
+  fi
+}
+
 wait_healthy() {
   local code
   for _ in $(seq 1 30); do
@@ -334,6 +376,7 @@ motd() {
   Proxer: http://$(hostname -I | awk '{print $1}'):$PROXER_PORT
   Service:  systemctl status proxer   Logs: journalctl -u proxer -f
   Update:   proxer-update             Token: $CONF_DIR/secrets.env
+  Check:    proxer doctor             Backup: proxer backup (daily timer, $DATA_DIR/backups)
   Workspace (git, Terraform + Ansible): $WORKSPACE
 
 EOF
@@ -352,6 +395,8 @@ main() {
   set_admin_password
   install_service
   wait_healthy
+  install_backup_timer
+  prefetch_provider
   motd
   msg_ok "Proxer is installed"
 }

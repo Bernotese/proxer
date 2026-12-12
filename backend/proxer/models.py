@@ -1,6 +1,7 @@
 """Desired-state models. These are what the UI edits and what lives in spec/*.yaml."""
 from __future__ import annotations
 
+import ipaddress
 import re
 from typing import Any, Literal
 
@@ -20,6 +21,31 @@ class Network(BaseModel):
     mode: Literal["dhcp", "static"] = "dhcp"
     address: str | None = None  # CIDR, e.g. 192.168.1.50/24
     gateway: str | None = None
+
+    @field_validator("address")
+    @classmethod
+    def _address(cls, v: str | None) -> str | None:
+        if not v:
+            return None
+        v = v.strip()
+        if "/" not in v:
+            raise ValueError("needs a prefix length, e.g. 192.168.1.50/24")
+        try:
+            ipaddress.IPv4Interface(v)
+        except ValueError as e:
+            raise ValueError(f"not an IPv4 address in CIDR form: {v}") from e
+        return v
+
+    @field_validator("gateway")
+    @classmethod
+    def _gateway(cls, v: str | None) -> str | None:
+        if not v:
+            return None
+        try:
+            ipaddress.IPv4Address(v.strip())
+        except ValueError as e:
+            raise ValueError(f"not an IPv4 address: {v}") from e
+        return v.strip()
 
 
 class AppSelection(BaseModel):

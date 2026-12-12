@@ -42,7 +42,8 @@ export type Settings = {
 export type JobAction = 'plan' | 'apply' | 'configure' | 'deploy' | 'destroy'
 export type Job = { id: string; action: JobAction; status: 'queued' | 'running' | 'succeeded' | 'failed'; created: number; finished: number | null; lines: number }
 export type Commit = { hash: string; author: string; date: string; subject: string }
-export type Info = { version: string; workspace: string; secrets_file: string; secrets_present: boolean }
+export type Info = { version: string; workspace: string; secrets_file: string; secrets_present: boolean; ssh_public_key: string | null }
+export type Check = { id: string; label: string; ok: boolean; detail: string; hint: string; warn_only: boolean }
 
 export type AuthStatus = { auth_enabled: boolean; configured: boolean; logged_in: boolean; min_password: number }
 

@@ -17,9 +17,12 @@ from .config import (
     PASSWORD_FILE,
     SECRETS_ENV,
     SESSION_KEY_FILE,
+    SSH_KEY,
     STATIC_DIR,
     WORKSPACE,
+    proxer_public_key,
 )
+from .doctor import run_checks
 from .jobs import Action, JobRunner
 from .models import VM, Settings
 from .proxmox import ProxmoxError, StatusReport, StatusService
@@ -34,7 +37,7 @@ limiter = LoginLimiter()
 
 def rerender() -> list[str]:
     return render_workspace(store.root, store.load_settings(), store.list_vms(),
-                            store.load_outputs(), store.load_secrets())
+                            store.load_outputs(), store.load_secrets(), proxer_key=proxer_public_key())
 
 
 def after_apply(outputs: dict) -> None:
@@ -44,7 +47,15 @@ def after_apply(outputs: dict) -> None:
     store.commit("proxer: update inventory after apply")
 
 
-runner = JobRunner(WORKSPACE, prepare=rerender, after_apply=after_apply, secrets_env=SECRETS_ENV)
+def after_destroy() -> None:
+    store.save_outputs({})
+    status.clear()
+    rerender()
+    store.commit("proxer: clear inventory after destroy")
+
+
+runner = JobRunner(WORKSPACE, prepare=rerender, after_apply=after_apply, secrets_env=SECRETS_ENV,
+                   after_destroy=after_destroy)
 
 
 @asynccontextmanager
@@ -52,6 +63,7 @@ async def lifespan(_: FastAPI):
     store.init()
     rerender()
     store.commit("proxer: render workspace")
+    runner.load()
     yield
 
 
@@ -157,7 +169,8 @@ def _save_and_commit(message: str) -> None:
 @app.get("/api/info")
 def info() -> dict:
     return {"version": __version__, "workspace": str(WORKSPACE),
-            "secrets_file": str(SECRETS_ENV), "secrets_present": SECRETS_ENV.exists()}
+            "secrets_file": str(SECRETS_ENV), "secrets_present": SECRETS_ENV.exists(),
+            "ssh_public_key": proxer_public_key()}
 
 
 @app.get("/api/catalog")
@@ -213,6 +226,14 @@ def put_vm(name: str, vm: VM) -> VMOut:
         raise HTTPException(422, f"unknown template '{vm.template}'")
     if vm.network.mode == "static" and not vm.network.address:
         raise HTTPException(422, "static network needs an address in CIDR form")
+    for other in store.list_vms():
+        if other.name == name:
+            continue
+        if vm.vmid and other.vmid == vm.vmid:
+            raise HTTPException(422, f"VM ID {vm.vmid} is already used by {other.name}")
+        if vm.network.mode == "static" and other.network.mode == "static" and \
+                (other.network.address or "").split("/")[0] == vm.network.address.split("/")[0]:  # type: ignore[union-attr]
+            raise HTTPException(422, f"address {vm.network.address} is already used by {other.name}")
     existed = store.get_vm(name) is not None
     store.save_vm(vm)
     _save_and_commit(f"proxer: {'update' if existed else 'add'} vm {name}")
@@ -230,7 +251,7 @@ def delete_vm(name: str) -> dict:
 @app.post("/api/preview")
 def preview(vm: VM) -> dict[str, str]:
     try:
-        return preview_vm(vm, store.load_settings())
+        return preview_vm(vm, store.load_settings(), proxer_public_key())
     except UnknownTemplate as e:
         raise HTTPException(422, str(e)) from e
 
@@ -258,6 +279,13 @@ def proxmox_check() -> dict:
     except ProxmoxError as e:
         return {"ok": False, "error": str(e)}
     return {"ok": True, "version": v.get("version"), "release": v.get("release")}
+
+
+@app.get("/api/doctor")
+def doctor() -> list[dict]:
+    """Preflight checks for the Settings page (same as `proxer doctor`)."""
+    return [c.model_dump() for c in run_checks(store.load_settings(), status, SSH_KEY,
+                                                AUTH_DISABLED or auth.configured, WORKSPACE)]
 
 
 # --- IaC files & history ---------------------------------------------------------
