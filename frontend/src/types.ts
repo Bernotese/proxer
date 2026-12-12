@@ -20,6 +20,13 @@ export type VM = {
 }
 export type VMOut = { vm: VM; secrets_set: string[]; address: string | null }
 
+export type VMStatus = {
+  found: boolean; vmid: number | null; node: string | null; status: string | null; uptime: number
+  cpu: number; cpus: number; mem: number; maxmem: number; maxdisk: number; netin: number; netout: number
+  ipv4: string[]; lock: string | null
+}
+export type StatusReport = { configured: boolean; ok: boolean; error: string | null; checked: number; vms: Record<string, VMStatus> }
+
 export type Template = { label: string; vmid: number; node?: string | null }
 export type Settings = {
   proxmox_endpoint: string

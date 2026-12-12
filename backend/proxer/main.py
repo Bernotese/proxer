@@ -15,6 +15,7 @@ from . import __version__
 from .catalog import load_catalog
 from .jobs import Action, JobRunner
 from .models import VM, Settings
+from .proxmox import ProxmoxError, StatusReport, StatusService
 from .render import UnknownTemplate, preview_vm, render_workspace
 from .store import Store
 
@@ -23,6 +24,7 @@ SECRETS_ENV = Path(os.environ.get("PROXER_SECRETS", "/etc/proxer/secrets.env"))
 STATIC_DIR = Path(os.environ.get("PROXER_STATIC", Path(__file__).parent / "static"))
 
 store = Store(WORKSPACE)
+status = StatusService(SECRETS_ENV)
 
 
 def rerender() -> list[str]:
@@ -32,6 +34,7 @@ def rerender() -> list[str]:
 
 def after_apply(outputs: dict) -> None:
     store.save_outputs(outputs)
+    status.clear()
     rerender()
     store.commit("proxer: update inventory after apply")
 
@@ -79,6 +82,7 @@ def get_settings() -> Settings:
 @app.put("/api/settings")
 def put_settings(s: Settings) -> Settings:
     store.save_settings(s, commit=False)
+    status.clear()
     _save_and_commit("proxer: update settings")
     return s
 
@@ -137,6 +141,31 @@ def preview(vm: VM) -> dict[str, str]:
         return preview_vm(vm, store.load_settings())
     except UnknownTemplate as e:
         raise HTTPException(422, str(e)) from e
+
+
+# --- live status (read-only, from the Proxmox API) --------------------------------
+@app.get("/api/status")
+def vm_status() -> StatusReport:
+    """What is actually running on Proxmox for each VM in the spec."""
+    return status.report(store.load_settings(), store.list_vms(), store.load_outputs())
+
+
+@app.get("/api/vms/{name}/status")
+def one_vm_status(name: str) -> StatusReport:
+    vm = store.get_vm(name)
+    if not vm:
+        raise HTTPException(404, "VM not found")
+    return status.report(store.load_settings(), [vm], store.load_outputs(), only=name)
+
+
+@app.get("/api/proxmox/check")
+def proxmox_check() -> dict:
+    """Connection test for the Settings page."""
+    try:
+        v = status.version(store.load_settings())
+    except ProxmoxError as e:
+        return {"ok": False, "error": str(e)}
+    return {"ok": True, "version": v.get("version"), "release": v.get("release")}
 
 
 # --- IaC files & history ---------------------------------------------------------

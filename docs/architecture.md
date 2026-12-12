@@ -57,6 +57,15 @@ Adding an app = adding a folder; the UI picks it up automatically.
 
 Shipped: Base system, Docker, Nginx, PostgreSQL, Node exporter.
 
+## Live status
+
+`proxmox.py` reads (never writes) the Proxmox API with the same token Terraform uses.
+`GET /cluster/resources?type=vm` gives state, CPU, memory and uptime for every VM in one
+call; guest IPs come from the QEMU guest agent for running VMs only. A spec VM is matched by
+its `vmid`, else by the `vm_id` Terraform reported, else by name (preferring its node).
+The token needs at least `VM.Audit` (plus `VM.Monitor` for guest-agent IPs). The UI polls
+every 5 s and shows a hint when the real state differs from `started` in the spec.
+
 ## API (all JSON)
 
 | Method | Path | Purpose |
@@ -68,6 +77,8 @@ Shipped: Base system, Docker, Nginx, PostgreSQL, Node exporter.
 | POST | `/api/preview` | Render one VM without writing (live preview) |
 | GET | `/api/files`, `/api/files/content?path=` | Browse the generated IaC |
 | GET | `/api/history` | git log of the workspace |
+| GET | `/api/status`, `/api/vms/{name}/status` | Live state from the Proxmox API (read-only, cached ~3 s) |
+| GET | `/api/proxmox/check` | Connection test: Proxmox version with the configured endpoint and token |
 | POST | `/api/jobs` `{action: plan\|apply\|configure\|deploy\|destroy}` | Start a run |
 | GET | `/api/jobs/{id}/stream` | Live log (Server-Sent Events) |
 
@@ -76,6 +87,6 @@ Shipped: Base system, Docker, Nginx, PostgreSQL, Node exporter.
 1. LXC installer script (`bash -c "$(curl …)"` in the style of the community scripts):
    creates the container, installs Terraform/Ansible/Proxer, a systemd unit, and an SSH key for Ansible.
 2. Authentication for the UI (at least a single admin password, ideally Proxmox realm login).
-3. Live status from the Proxmox API (running/stopped, CPU/RAM) and node/storage/bridge pickers.
+3. Node/storage/bridge pickers from the Proxmox API (live status is done).
 4. Template builder: create the cloud-init templates from the UI.
 5. Optional push of the workspace repo to a remote (GitHub/Gitea) and drift detection.

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { Card, CodeBlock, ErrorBox, Field, listToText, textToList } from '../components/ui'
 import { go } from '../router'
+import { LivePanel, useLiveStatus } from '../components/LiveStatus'
 import { emptyVM, type AppVar, type CatalogApp, type Settings, type VM } from '../types'
 
 type Tab = 'general' | 'hardware' | 'network' | 'access' | 'apps'
@@ -19,6 +20,7 @@ export default function VmEditor({ name }: { name?: string }) {
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
+  const live = useLiveStatus(name)
 
   useEffect(() => {
     api.settings().then(setSettings).catch((e) => setError(e.message))
@@ -79,6 +81,7 @@ export default function VmEditor({ name }: { name?: string }) {
         </div>
       </header>
       <ErrorBox error={error} />
+      {!isNew && <div className="stack-gap"><Card><LivePanel vm={vm} report={live} /></Card></div>}
       <div className="split">
         <Card>
           <div className="tabs">
