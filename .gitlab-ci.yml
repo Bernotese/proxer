@@ -1,0 +1,143 @@
+# Proxer CI: lint and test on every merge request and on main; build a release on tags.
+# Assumes a Docker executor runner. Image versions are pinned to majors so updates stay predictable.
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never            # avoid duplicate branch + MR pipelines
+    - if: $CI_COMMIT_BRANCH
+    - if: $CI_COMMIT_TAG
+
+stages: [lint, test, build, release]
+
+variables:
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+  npm_config_cache: "$CI_PROJECT_DIR/.cache/npm"
+  PYTHON_IMAGE: "python:3.12"
+  NODE_IMAGE: "node:22-alpine"
+  TERRAFORM_IMAGE: "hashicorp/terraform:1.17"
+
+.python:
+  image: $PYTHON_IMAGE
+  cache:
+    key: pip-$CI_COMMIT_REF_SLUG
+    paths: [.cache/pip]
+  before_script:
+    - cd backend
+    - pip install -q -e '.[dev]'
+
+.node:
+  image: $NODE_IMAGE
+  cache:
+    key:
+      files: [frontend/package-lock.json]
+    paths: [.cache/npm]
+  before_script:
+    - cd frontend
+    - npm ci --no-audit --no-fund
+
+# --- lint -----------------------------------------------------------------------
+backend:lint:
+  extends: .python
+  stage: lint
+  script:
+    - ruff check .
+
+frontend:lint:
+  extends: .node
+  stage: lint
+  script:
+    - npm run lint
+    - npx tsc -b
+
+# --- test -----------------------------------------------------------------------
+backend:test:
+  extends: .python
+  stage: test
+  needs: []
+  script:
+    - git config --global user.email ci@proxer.local && git config --global user.name "Proxer CI"
+    - pytest -q --junitxml=report.xml
+  artifacts:
+    when: always
+    reports:
+      junit: backend/report.xml
+
+iac:render:
+  extends: .python
+  stage: test
+  needs: []
+  script:
+    - git config --global user.email ci@proxer.local && git config --global user.name "Proxer CI"
+    - python scripts/render_sample.py "$CI_PROJECT_DIR/sample-workspace"
+  artifacts:
+    paths: [sample-workspace/]
+    expire_in: 1 week
+
+iac:terraform:
+  stage: test
+  image:
+    name: $TERRAFORM_IMAGE
+    entrypoint: [""]
+  needs: [iac:render]
+  script:
+    - cd sample-workspace/terraform
+    - terraform fmt -check -diff -recursive
+    - terraform init -backend=false -input=false
+    - terraform validate
+
+iac:ansible:
+  stage: test
+  image: $PYTHON_IMAGE
+  needs: [iac:render]
+  cache:
+    key: pip-ansible
+    paths: [.cache/pip]
+  script:
+    - pip install -q ansible ansible-lint
+    - cd sample-workspace/ansible
+    - ansible-playbook --syntax-check site.yml
+    - ansible-lint --offline site.yml roles/
+
+# --- build ----------------------------------------------------------------------
+frontend:build:
+  extends: .node
+  stage: build
+  needs: [frontend:lint]
+  script:
+    - npm run build
+  artifacts:
+    paths: [backend/proxer/static/]
+    expire_in: 1 week
+
+package:
+  stage: build
+  image: $PYTHON_IMAGE
+  needs: [frontend:build, backend:test]
+  script:
+    - pip install -q build
+    - test -f backend/proxer/static/index.html
+    - cd backend && python -m build --wheel --outdir "$CI_PROJECT_DIR/dist"
+    - python -m zipfile -l "$CI_PROJECT_DIR"/dist/*.whl | grep -q 'proxer/static/index.html'
+    - cd "$CI_PROJECT_DIR" && ls -l dist/
+  artifacts:
+    paths: [dist/]
+    expire_in: 1 month
+
+# --- release (tags only) --------------------------------------------------------
+release:upload:
+  stage: release
+  image: curlimages/curl:latest
+  needs: [package]
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+  script:
+    - VERSION="${CI_COMMIT_TAG#v}"
+    - ls dist/proxer-${VERSION}-*.whl || { echo "Tag $CI_COMMIT_TAG does not match the version in backend/proxer/__init__.py"; exit 1; }
+    - |
+      for f in dist/*.whl; do
+        curl --fail -sS --header "JOB-TOKEN: $CI_JOB_TOKEN" --upload-file "$f" \
+          "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/proxer/${VERSION}/$(basename "$f")"
+      done
+    - echo "Uploaded to ${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/proxer/${VERSION}/"

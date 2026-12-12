@@ -6,7 +6,7 @@ Proxer runs in one LXC container on your Proxmox host. The web UI writes a decla
 spec (`vms/*.yaml`), renders it into a Terraform + Ansible repository, commits every
 change to git, and runs `terraform apply` / `ansible-playbook` for you.
 
-See [docs/architecture.md](docs/architecture.md) for the design.
+See [docs/architecture.md](docs/architecture.md) for the design and [docs/ci.md](docs/ci.md) for CI and the branch workflow.
 
 ## Status
 

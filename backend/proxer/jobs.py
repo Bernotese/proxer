@@ -11,9 +11,10 @@ import subprocess
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Literal
+from typing import Literal
 
 Action = Literal["plan", "apply", "configure", "deploy", "destroy"]
 Status = Literal["queued", "running", "succeeded", "failed"]
