@@ -64,8 +64,15 @@ def align_hcl(text: str) -> str:
     return "\n".join(out)
 
 
+class _IndentDumper(yaml.SafeDumper):
+    """Indent list items under their key, as yamllint / ansible-lint expect."""
+
+    def increase_indent(self, flow: bool = False, indentless: bool = False) -> None:
+        return super().increase_indent(flow, False)
+
+
 def _yaml(data: Any) -> str:
-    return HEADER + yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
+    return "---\n" + HEADER + yaml.dump(data, Dumper=_IndentDumper, sort_keys=False, allow_unicode=True)
 
 
 def _render_tf(name: str, **ctx: Any) -> str:

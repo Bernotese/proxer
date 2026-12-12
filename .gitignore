@@ -6,3 +6,6 @@ __pycache__/
 backend/proxer/static/
 backend/workspace/
 workspace/
+
+backend/build/
+*.egg-info/
