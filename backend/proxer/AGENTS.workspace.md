@@ -8,12 +8,13 @@ use the API, which validates input and commits for you.
 
 | Path | What | Edit? |
 |---|---|---|
-| `proxer.yaml` | Settings: `proxmox_endpoint`, `default_node`, `default_storage`, `default_bridge`, `ssh_user`, `default_ssh_keys`, `proxer_storage`, `storage_mount`, `template_vmid_min/max`, `drift_interval_min`, `templates` (static templates: key -> `{label, vmid, node}`) | yes |
+| `proxer.yaml` | Settings: `proxmox_endpoint`, `default_node`, `default_storage`, `default_bridge`, `ssh_user`, `default_ssh_keys`, `proxer_storage`, `storage_mount`, `template_vmid_min/max`, `drift_interval_min`, `public_url` (link base for notifications), `templates` (static templates: key -> `{label, vmid, node}`) | yes |
 | `vms/<name>.yaml` | One VM each (fields below) | yes |
 | `images/<id>.yaml` | OS images: `id`, `name`, `url`, `checksum_url` or `checksum`, `os`, `packages`, `upgrade`, `keep`, `schedule` (cron), `node`, `storage` | yes |
 | `modules/<id>/module.yaml` | Your own modules; same id as a built-in replaces it. Format: `GET /api/modules/<id>` for an example, `/api/schema/module`, step types: `GET /api/step-types` | yes (or `PUT /api/modules/<id>`) |
 | `baseline.yaml` | `enabled`, `modules: [{id, inputs}]`, `exclude: [vm names]`: modules every VM gets before its own | yes (or `PUT /api/baseline`) |
-| `schedules.yaml` | `schedules: [{id, cron, action: image-build\|drift\|configure\|apply\|updates\|upgrade\|backup, target, enabled, options}]` (`options` e.g. `{reboot: true}` for `upgrade`) | yes |
+| `jobs/<id>.yaml` | Job definitions (pipelines), see below; `/api/schema/job` | yes (or `PUT /api/job-defs/<id>`) |
+| `schedules.yaml` | Old (0.3) schedules; moved into `jobs/` on start and left empty. Do not add entries: write a job | no |
 | `.proxer/` | Runtime (git-ignored): jobs, drift report, update status (`updates.json`), addresses, the encrypted secret store (`vault.enc`) and its audit log, SSH known hosts | **no** |
 
 ## VM file (`vms/<name>.yaml`)
@@ -42,6 +43,34 @@ modules:
     inputs: {server_name: web01.lab, proxy_pass: "http://127.0.0.1:3000"}
 ```
 
+## Job file (`jobs/<id>.yaml`)
+
+```yaml
+id: nightly                 # = file name
+name: Nightly config
+description: ""
+enabled: true
+stages:                     # run in order; the steps of a stage one after the other
+  - name: configure
+    steps:
+      - name: web servers
+        action: configure     # configure|check|deploy|apply|plan|drift|updates|upgrade|power|image-build|backup
+        hosts: {all: false, names: [], tags: [web], exclude: []}
+        modules: null         # null = each VM's own modules (+ baseline); a list = exactly these, on every host:
+                              #   [{id: nginx, inputs: {server_name: "${domain}"}}]  (secret inputs via the API only)
+        target: null          # image-build only: the image id (null = every image)
+        options: {}           # strict per action: upgrade {apt, docker, stacks, prune, reboot},
+                              #   apply/deploy {allow_replace}, drift {guests}, power {action}; booleans are true/false
+        continue_on_error: false
+triggers:
+  schedules: ["0 3 * * *"]   # cron, any number
+  api: false                 # allow POST /api/hooks/jobs/<id> with the job's trigger token
+notify:
+  discord: {webhook_secret: discord/alerts, on: [failure], mention: null}   # vault entry (kind url)
+params:                      # variables a run may set; used as ${name} in module inputs and options
+  domain: {description: "", default: web.lab}
+```
+
 ## Rules
 
 - **Never put secrets in git.** Inputs of type `secret` (passwords, tokens) must be sent
@@ -62,6 +91,8 @@ modules:
   Moving nodes needs `allow_replace`. Disks cannot shrink.
 - **Tokens have scopes.** A `write` token (the usual one for agents) cannot manage tokens or
   change settings; a `read` token only reads. Ask the user for more instead of working around it.
+- **Jobs never destroy VMs.** Options are strict: `"false"` as a string is refused. A run fails when
+  anything in it failed or was skipped for safety (e.g. a replacement without `allow_replace`).
 - **Always plan first** (`GET /api/plan`) and read the changes before an apply.
 - Modules: every `command` step should have `creates`, `unless` or `onlyif`; quote shell values
   with `| quote`. See docs/modules.md in the Proxer repository.
@@ -83,11 +114,15 @@ curl -s -H "$H" -H "$J" -X POST $P/api/jobs -d '{"action":"image-build","target"
 curl -s -H "$H" -H "$J" -X POST $P/api/jobs -d '{"action":"updates"}'            # check pending updates
 curl -s -H "$H" $P/api/updates                               # apt packages, reboot, docker images per VM
 curl -s -H "$H" -H "$J" -X POST $P/api/jobs -d '{"action":"upgrade","target":"web01","options":{"apt":true,"docker":true,"reboot":false}}'
+curl -s -H "$H" $P/api/job-defs                              # job definitions, last runs, next run
+curl -s -H "$H" -H "$J" -X PUT $P/api/job-defs/nightly -d @nightly.json   # create/update a job
+curl -s -H "$H" -H "$J" -X POST $P/api/job-defs/nightly/run -d '{"params":{}}'
+curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webhook (job's own token)
 ```
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/schema/{vm,image,module,settings,schedules,baseline}` | JSON Schema of each file type |
+| `GET /api/schema/{vm,image,module,settings,schedules,baseline,job}` | JSON Schema of each file type |
 | `GET/PUT /api/settings` | settings |
 | `GET /api/modules`, `GET /api/modules/{id}` | modules, inputs, lint errors, YAML, usage |
 | `PUT/DELETE /api/modules/{id}`, `POST /api/modules/validate`, `GET /api/step-types` | write and lint workspace modules |
@@ -96,11 +131,15 @@ curl -s -H "$H" -H "$J" -X POST $P/api/jobs -d '{"action":"upgrade","target":"we
 | `GET /api/plan`, `GET /api/drift`, `POST /api/drift/adopt` | plan and drift |
 | `GET /api/updates`, `GET /api/vms/{name}/updates` | last update check (apt, reboot, docker) |
 | `GET /api/images`, `PUT/DELETE /api/images/{id}` | images with built versions |
-| `GET/PUT /api/schedules` | schedules with next/last run |
+| `GET /api/schedules` | every cron trigger (jobs, image rebuilds, drift) with next/last run |
+| `GET/PUT/DELETE /api/job-defs/{id}`, `POST /api/job-defs/{id}/run` | job definitions and runs (`{"params": {...}}`) |
+| `POST/DELETE /api/job-defs/{id}/token` | the job's trigger token (shown once) for `POST /api/hooks/jobs/{id}` |
+| `POST /api/job-defs/preview-hosts`, `POST /api/cron/preview` | which hosts a scope matches; next cron runs |
+| `GET/POST /api/discord/webhooks`, `POST /api/discord/test` | Discord webhook URLs in the vault (names only) |
 | `GET /api/status`, `GET /api/vms/{name}/status`, `GET /api/nodes` | live status |
 | `GET /api/doctor` | readiness checks |
 | `POST /api/jobs {action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `image-build`, `power` (`options.action`: start, stop, shutdown, reboot, reset), `updates`, `upgrade` (target VM or `options.all`; options `apt`, `docker`, `stacks`, `prune`, `reboot`) |
-| `GET /api/jobs`, `GET /api/jobs/{id}`, `GET /api/jobs/{id}/stream` | jobs (SSE stream) |
+| `GET /api/jobs`, `GET /api/jobs/{id}`, `GET /api/jobs/{id}/stream`, `POST /api/jobs/{id}/cancel\|rerun` | runs (SSE stream; `pipeline` = stage/step/host status) |
 | `GET /api/files`, `GET /api/history` | workspace files, git log |
 
-Only one job runs at a time; a second `POST /api/jobs` answers 409 until the first finishes.
+Only one job runs at a time; a second `POST /api/jobs` (or job run) answers 409 until the first finishes.

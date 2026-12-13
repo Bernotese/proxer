@@ -195,6 +195,7 @@ def run_pipeline(job: Any, engine: Engine, jd: JobDef, params: dict[str, Any]) -
         if job.cancelled():
             stage_status = "cancelled"
         job.event("stage", stage=si, status=stage_status)
+    job.event("section", stage=None, step=None, host=None, line=len(job.lines))  # the run's own lines again
     return ok
 
 

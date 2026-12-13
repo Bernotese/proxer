@@ -14,7 +14,7 @@ export function RunStrip({ runs, max = 10 }: { runs: Job[]; max?: number }) {
   const list = runs.slice(0, max).reverse()
   return (
     <span className="run-strip" aria-label="last runs">
-      {Array.from({ length: max - list.length }).map((_, i) => <span key={`e${i}`} className="run-dot empty" />)}
+      {Array.from({ length: max - list.length }).map((_, i) => <span key={`e${i}`} className="run-dot slot" />)}
       {list.map((r) => (
         <a key={r.id} href={`#/jobs/${r.id}`} className={`run-dot rt-${tone(r.status)}`}
           title={`${r.status} · ${when(r.created)} · ${r.source}`} />

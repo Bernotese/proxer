@@ -42,7 +42,8 @@ vms/<name>.yaml       one VM: hardware, network, image, modules and their inputs
 images/<id>.yaml      one OS image: source URL, checksum URL, baked packages, versions to keep, schedule
 modules/<id>/         your own modules; a folder with a built-in id replaces the built-in one
 baseline.yaml         modules every machine gets before its own
-schedules.yaml        cron schedules (image-build, drift, configure, apply, updates, upgrade, backup)
+jobs/<id>.yaml        job definitions: stages of steps (action + host scope + modules), triggers, Discord
+schedules.yaml        cron schedules of 0.3; moved into jobs/ on the first start, then empty
 AGENTS.md             guide for people and AIs; rewritten on every start
 .proxer/              runtime, git-ignored: jobs/, drift.json, updates.json, outputs.json (addresses),
                       vault.enc (secret store), vault-audit.jsonl, ssh/
@@ -110,8 +111,23 @@ field=None)` and `vault:<name>` input references read the vault; generated entri
 | `cron.py` | Five-field cron plus `@hourly/@daily/@weekly/@monthly`. |
 | `service.py` | The `Engine` object that jobs, the scheduler and the API call. |
 
-`jobs.py` runs one job at a time and keeps the last 200 jobs (log and events) across restarts.
-`scheduler.py` starts due schedules (yours, image `schedule:` fields, and the drift interval).
+`jobs.py` runs one job at a time and keeps the last 200 jobs (log and events) across restarts. A job is
+an ad-hoc action or a run of a job definition (`action: pipeline`). Options are validated per action
+with strict models (`models.check_options`); a skipped replacement, plan errors, a failed drift check
+or a failed git commit afterwards fail the run. Cancel is cooperative (between machines and steps).
+
+`pipelines.py` runs a job definition: it emits a `pipeline` event with the structure (stages, steps,
+resolved hosts), then `stage`, `step` and `step_host` events with a status each, and a `section`
+event (stage, step, host, line index) whenever the log switches to another box, so the UI can draw
+the graph and show one box's log. Events from the engine inside a step carry `ctx: {stage, step,
+host}`. It also holds the host-scope resolution, the per-job trigger tokens
+(`.proxer/job-tokens.json`, SHA-256 only) and the rate limiter of `POST /api/hooks/jobs/{id}`.
+`notify.py` posts a Discord embed at the end of a run (webhook URL from the vault, Discord hosts
+only, 10 s timeout, no redirects, URL never logged).
+
+`scheduler.py` starts due triggers: job schedules, image `schedule:` fields and the drift interval
+(`@every <n>m` when it does not fit a cron). Waiting triggers are kept in `.proxer/schedules.json`
+(status `pending`) across restarts; a started trigger gets its run's final status.
 
 ### Drift
 
@@ -147,7 +163,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/info`, `/api/health` | Version, SSH public key |
-| GET | `/api/schema/{vm,image,module,settings,schedules}` | JSON Schema of each file type |
+| GET | `/api/schema/{vm,image,module,settings,schedules,baseline,job}` | JSON Schema of each file type |
 | GET/PUT | `/api/settings` | `proxer.yaml` (PUT: session or admin token; the endpoint stays the bound one) |
 | GET | `/api/settings/connection` | Endpoint the Proxmox token is bound to, TLS mode (`ca`, `system`, `off`) |
 | GET | `/api/modules`, `/api/modules/{id}` | Modules with inputs, steps as data, usage (`used_by`, `in_baseline`, `drift_on`); one module with its YAML, spec and templates |
@@ -163,7 +179,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/drift`, POST `/api/drift/adopt` | Last drift report; adopt one field into the spec |
 | GET | `/api/updates`, `/api/vms/{name}/updates` | Last update check per VM (apt, reboot, docker stacks and images) |
 | GET/PUT/DELETE | `/api/images`, `/api/images/{id}` | Images with their built versions |
-| GET/PUT | `/api/schedules` | All schedules with next and last run |
+| GET | `/api/schedules` | All cron triggers (jobs, images, drift) with next and last run; `PUT` (deprecated) upserts job definitions |
 | GET | `/api/status`, `/api/vms/{name}/status`, `/api/nodes` | Live status, node usage, storages, bridges |
 | GET | `/api/doctor`, `/api/proxmox/check` | Readiness checks |
 | GET/POST/DELETE | `/api/tokens`, `/api/tokens/{name}` | API tokens with `scope` (read, write, admin) and `expires_days` (session or admin token) |
@@ -175,7 +191,14 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/docs`, `/api/openapi.json` | Swagger UI and the OpenAPI schema (login required) |
 | GET | `/api/files`, `/api/files/content?path=`, `/api/history` | Workspace files and git log |
 | POST | `/api/jobs` `{action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `image-build`, `power`, `updates`, `upgrade` |
-| GET | `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/stream` | Jobs, one job with log and events, live SSE |
+| GET | `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/stream` | Jobs, one job with log, events and pipeline state, live SSE |
+| POST | `/api/jobs/{id}/cancel`, `/api/jobs/{id}/rerun` | Cooperative cancel; run again |
+| GET/PUT/DELETE | `/api/job-defs`, `/api/job-defs/{id}` | Job definitions with last runs, next run, token state |
+| POST | `/api/job-defs/{id}/run` `{params}` | Start a run (session or write token) |
+| POST/DELETE | `/api/job-defs/{id}/token` | Create/rotate (shown once) or revoke the job's trigger token |
+| POST | `/api/hooks/jobs/{id}` | Start a run with `X-Proxer-Token` (or `?token=`); no session; rate-limited |
+| POST | `/api/job-defs/preview-hosts`, `/api/cron/preview` | Which machines a scope matches; a cron's next runs (read-only) |
+| GET/POST | `/api/discord/webhooks`, POST `/api/discord/test` | Discord webhook URLs in the vault (names only); send a test |
 
 ## Authentication
 

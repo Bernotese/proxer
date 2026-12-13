@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { Badge, Card, Empty, ErrorBox, Led, Modal } from '../components/ui'
+import { Icon } from '../components/icons'
 import RunButtons from '../components/RunButtons'
 import PlanTable from '../components/PlanTable'
 import { go } from '../router'
@@ -43,9 +44,9 @@ function TriggerIcons({ out }: { out: JobDefOut }) {
   const j = out.job
   return (
     <span className="chips small">
-      {j.triggers.schedules.length > 0 && <span className="chip" title={j.triggers.schedules.map(describeCron).join('\n')}>⏱ {j.triggers.schedules.length === 1 ? describeCron(j.triggers.schedules[0]) : `${j.triggers.schedules.length} schedules`}</span>}
-      {j.triggers.api && <span className="chip" title={out.token ? 'API trigger with token' : 'API trigger on, but no token yet'}>⚡ API{out.token ? '' : ' (no token)'}</span>}
-      {j.notify.discord && <span className="chip" title={`Discord on ${j.notify.discord.on.join(', ')}`}>🔔 Discord</span>}
+      {j.triggers.schedules.length > 0 && <span className="chip" title={j.triggers.schedules.map(describeCron).join('\n')}><Icon name="clock" /> {j.triggers.schedules.length === 1 ? describeCron(j.triggers.schedules[0]) : `${j.triggers.schedules.length} schedules`}</span>}
+      {j.triggers.api && <span className="chip" title={out.token ? 'API trigger with token' : 'API trigger on, but no token yet'}><Icon name="link" /> API{out.token ? '' : ' (no token)'}</span>}
+      {j.notify.discord && <span className="chip" title={`Discord on ${j.notify.discord.on.join(', ')}`}><Icon name="bell" /> Discord</span>}
     </span>
   )
 }
@@ -222,7 +223,7 @@ function JobDetail({ id }: { id: string }) {
                 <h4 className="muted">Schedules</h4>
                 {(out.schedules ?? []).length === 0 ? <p className="muted small">None: runs only by hand{j.triggers.api ? ' or via the API' : ''}.</p> : (out.schedules ?? []).map((s) => (
                   <div key={s.cron} className="small">
-                    ⏱ <code>{s.cron}</code> {describeCron(s.cron) !== s.cron && <span>({describeCron(s.cron)})</span>}
+                    <Icon name="clock" /> <code>{s.cron}</code> {describeCron(s.cron) !== s.cron && <span>({describeCron(s.cron)})</span>}
                     {s.error ? <span className="bad-text"> {s.error}</span> : <div className="muted">next: {s.next.map((t) => when(t)).join(' · ')}</div>}
                   </div>
                 ))}
@@ -239,7 +240,7 @@ function JobDetail({ id }: { id: string }) {
               <div>
                 <h4 className="muted">Notifications</h4>
                 {j.notify.discord
-                  ? <p className="small">🔔 Discord (<code>{j.notify.discord.webhook_secret}</code>) on {j.notify.discord.on.join(', ')}{j.notify.discord.mention ? `, mentions ${j.notify.discord.mention}` : ''}</p>
+                  ? <p className="small"><Icon name="bell" /> Discord (<code>{j.notify.discord.webhook_secret}</code>) on {j.notify.discord.on.join(', ')}{j.notify.discord.mention ? `, mentions ${j.notify.discord.mention}` : ''}</p>
                   : <p className="muted small">None.</p>}
               </div>
             </div>
@@ -279,7 +280,7 @@ function JobDetail({ id }: { id: string }) {
 }
 
 // --- one run ---------------------------------------------------------------------------------------
-type Section = { stage: number; step: number; host: string | null; line: number }
+type Section = { stage: number | null; step: number | null; host: string | null; line: number }
 
 function RunView({ id }: { id: string }) {
   const [job, setJob] = useState<JobFull | null>(null)
@@ -384,10 +385,11 @@ function LogView({ lines, sections, pipeline, sel, filter, follow }: {
     let ctx: Section | null = null
     lines.forEach((line, i) => {
       while (si < sections.length && sections[si].line <= i) { ctx = sections[si]; si++ }
-      const key = ctx ? `${ctx.stage}/${ctx.step}/${ctx.host ?? ''}` : 'start'
+      const run = !ctx || ctx.stage === null
+      const key = run ? 'run' : `${ctx!.stage}/${ctx!.step}/${ctx!.host ?? ''}`
       const last = out[out.length - 1]
       if (last && last.key === key) last.lines.push(line)
-      else out.push({ key, ctx, from: i, lines: [line] })
+      else out.push({ key, ctx: run ? null : ctx, from: i, lines: [line] })
     })
     return out
   }, [lines, sections])
@@ -401,10 +403,11 @@ function LogView({ lines, sections, pipeline, sel, filter, follow }: {
     return <div ref={ref} className="code log">{shown.flatMap((g) => g.lines).join('\n')}</div>
   }
   const label = (c: Section | null) => {
-    if (!c) return { text: 'start', status: undefined }
-    const st = pipeline.stages[c.stage]?.steps[c.step]
+    if (!c || c.stage === null || c.step === null) return { text: 'run', status: undefined }
+    const stage = pipeline.stages[c.stage]
+    const st = stage?.steps[c.step]
     const status = c.host ? st?.host_status?.[c.host] : st?.status
-    return { text: `${pipeline.stages[c.stage]?.name ?? c.stage} › ${st?.name ?? c.step}${c.host ? ` › ${c.host}` : ''}`, status }
+    return { text: `${stage?.name ?? c.stage} › ${st?.name ?? c.step}${c.host ? ` › ${c.host}` : ''}`, status }
   }
   return (
     <div ref={ref} className="log-sections">
