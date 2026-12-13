@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import copy
 import os
+import shutil
 import tarfile
+import tempfile
 import time
 from pathlib import Path
 
@@ -51,23 +53,51 @@ def create_backup(workspace: Path, config_dir: Path, dest: Path, keep: int = 14)
 
 
 def restore_backup(archive: Path, workspace: Path, config_dir: Path, force: bool = False) -> None:
+    """Make the workspace exactly the backup's, and put the backup's config files in place.
+
+    Everything is extracted into staging folders first, so a broken archive changes nothing.
+    Overwriting goes by rename: git objects are read-only, so writing over them fails.
+    """
     if workspace.exists() and any(workspace.iterdir()) and not force:
         raise FileExistsError(f"{workspace} is not empty; stop proxer and pass --force to overwrite it")
+    workspace.parent.mkdir(parents=True, exist_ok=True)
     with tarfile.open(archive, "r:gz") as tar:
         members = tar.getmembers()
         for m in members:
             top = Path(m.name).parts[0] if m.name else ""
             if top not in {"workspace", "config"} or m.issym() or m.islnk() or ".." in Path(m.name).parts:
                 raise ValueError(f"unexpected entry in backup: {m.name}")
-        for top, target in (("workspace", workspace), ("config", config_dir)):
-            target.mkdir(parents=True, exist_ok=True)
-            for m in members:
-                parts = Path(m.name).parts
-                if parts[0] != top or len(parts) == 1:
-                    continue
-                m = copy.copy(m)
-                m.name = str(Path(*parts[1:]))
-                try:
-                    tar.extract(m, target, filter="data")
-                except TypeError:  # Python without extraction filters; entries were checked above
-                    tar.extract(m, target)
+        staged: dict[str, Path] = {}
+        try:
+            for top, target in (("workspace", workspace), ("config", config_dir)):
+                target.mkdir(parents=True, exist_ok=True)
+                # next to the workspace: the service user cannot create folders in /etc
+                stage = Path(tempfile.mkdtemp(prefix=f".restore-{top}-", dir=workspace.parent))
+                staged[top] = stage
+                for m in members:
+                    parts = Path(m.name).parts
+                    if parts[0] != top or len(parts) == 1:
+                        continue
+                    m = copy.copy(m)
+                    m.name = str(Path(*parts[1:]))
+                    try:
+                        tar.extract(m, stage, filter="data")
+                    except TypeError:  # Python without extraction filters; entries were checked above
+                        tar.extract(m, stage)
+            # The workspace becomes the backup (no files left over from after it was made).
+            for child in list(workspace.iterdir()):
+                shutil.rmtree(child) if child.is_dir() and not child.is_symlink() else child.unlink()
+            for child in staged["workspace"].iterdir():
+                shutil.move(child, workspace / child.name)
+            # Config: replace what the backup has, keep the rest (proxer.env is the installer's).
+            for src in sorted(staged["config"].rglob("*")):
+                dst = config_dir / src.relative_to(staged["config"])
+                if src.is_dir():
+                    dst.mkdir(exist_ok=True)
+                    os.chmod(dst, src.stat().st_mode & 0o7777)
+                else:
+                    dst.unlink(missing_ok=True)
+                    shutil.move(src, dst)
+        finally:
+            for stage in staged.values():
+                shutil.rmtree(stage, ignore_errors=True)

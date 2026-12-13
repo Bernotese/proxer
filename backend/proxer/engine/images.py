@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
 
@@ -80,8 +81,11 @@ def vendor_data(img: Image) -> str:
             # Every clone must get its own machine-id (DHCP leases, journald).
             ["sh", "-c", "truncate -s 0 /etc/machine-id; rm -f /var/lib/dbus/machine-id"],
         ],
+        # Power off only when every package made it in: a template without qemu-guest-agent gives
+        # VMs no address. Otherwise the VM stays up and the build fails with "did not power off".
         "power_state": {"mode": "poweroff", "message": "Proxer image build done", "timeout": 30,
-                        "condition": True},
+                        "condition": ["dpkg", "-s", *img.packages] if img.packages and img.os in ("ubuntu", "debian")
+                        else True},
     }
     return "#cloud-config\n# Managed by Proxer: image build for " + img.id + "\n" + \
         yaml.safe_dump(cfg, sort_keys=False)
@@ -157,14 +161,17 @@ class ImageBuilder:
         self.c.wait_task(node, upid, timeout=1800, poll=2)
         base = f"/nodes/{node}/qemu/{vmid}"
         try:
+            self.grow_disk(node, vmid, img.build_disk_gb)
             self.c.wait_task(node, self.c.post(f"{base}/status/start"), timeout=300)
             self.r.log(f"… {img.id}: first boot (installing {', '.join(img.packages) or 'nothing'}"
                        f"{', upgrading' if img.upgrade else ''}); the VM powers off when done")
             deadline = time.monotonic() + self.build_timeout
             while (self.c.get(f"{base}/status/current") or {}).get("status") != "stopped":
                 if time.monotonic() > deadline:
-                    raise EngineError(f"build VM {vmid} did not power off within {int(self.build_timeout)}s; "
-                                      f"open its console in Proxmox to see why (it is kept for debugging)")
+                    raise EngineError(f"build VM {vmid} did not power off within {int(self.build_timeout)}s: "
+                                      f"a package was not installed (mirrors unreachable, disk full) or the "
+                                      f"boot hangs. Open its console in Proxmox to see why (it is kept for "
+                                      f"debugging, /var/log/cloud-init.log)")
                 time.sleep(self.poll)
             self.c.wait_task(node, self.c.post(f"{base}/config", delete="cicustom",
                                                name=f"{img.id.replace('.', '-')}-{stamp}",
@@ -178,6 +185,16 @@ class ImageBuilder:
         self.r.event("image", image=img.id, step="template", status="done", vmid=vmid)
         self.prune(img)
         return vmid
+
+    def grow_disk(self, node: str, vmid: int, size_gb: int) -> None:
+        """Give the first boot room for the upgrade; never shrinks a larger image."""
+        disk = (self.c.get(f"/nodes/{node}/qemu/{vmid}/config") or {}).get("scsi0", "")
+        m = re.search(r"size=(\d+(?:\.\d+)?)([KMGT])", disk)
+        current = float(m.group(1)) * {"K": 2**-20, "M": 2**-10, "G": 1, "T": 1024}[m.group(2)] if m else 0
+        if current >= size_gb:
+            return
+        self.r.log(f"… build VM {vmid}: growing scsi0 to {size_gb} GB for the first upgrade")
+        self.c.wait_task(node, self.c.put(f"/nodes/{node}/qemu/{vmid}/resize", disk="scsi0", size=f"{size_gb}G"))
 
     def prune(self, img: Image) -> None:
         versions = image_templates(self.rows(), img.id)

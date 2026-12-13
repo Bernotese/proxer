@@ -49,6 +49,7 @@ def test_create_from_built_image_then_no_changes(pve, client):
     assert kinds(p) == [("create", None)]
     assert p.vms[0].source == (9000, "pve")
 
+    pve.vms[9000]["config"]["description"] = "Proxer template ubuntu-24.04, built …"  # cloned along
     ok, r, ids, addrs, _ = apply(client, s, [vm])
     assert ok, r.lines
     vmid = ids["web01"]

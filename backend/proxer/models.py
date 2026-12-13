@@ -149,6 +149,9 @@ class Image(BaseModel):
     packages: list[str] = Field(default_factory=lambda: ["qemu-guest-agent"])
     upgrade: bool = True
     keep: int = Field(2, ge=1, le=20)
+    # The build VM's disk. Cloud images ship nearly full (Ubuntu: 3.5 GiB), so the first upgrade
+    # (a new kernel) can fill it and the packages are then not installed. VMs grow it further.
+    build_disk_gb: int = Field(6, ge=2, le=1024)
     schedule: str | None = None  # cron, e.g. "0 4 * * 0" for Sunday 04:00
     node: str | None = None
     storage: str | None = None

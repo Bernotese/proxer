@@ -162,6 +162,7 @@ checksum_url: https://cloud-images.ubuntu.com/noble/current/SHA256SUMS
 packages: [qemu-guest-agent]   # baked into the template
 upgrade: true
 keep: 2                        # template versions to keep
+build_disk_gb: 6               # build VM disk; room for the first upgrade
 schedule: "0 4 * * 0"          # optional: weekly rebuild
 ```
 

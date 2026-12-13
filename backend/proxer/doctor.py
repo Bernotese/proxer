@@ -49,9 +49,12 @@ def run_checks(settings: Settings, status: StatusService, ssh_key: Path, passwor
     add(Check(id="password", label="Admin password set", ok=password_set,
               hint="Run `proxer passwd` inside the container."))
     mount = Path(settings.storage_mount)
-    writable = mount.is_dir() and os.access(mount, os.W_OK)
+    # Proxer only writes cloud-init snippets; the mount itself stays owned by the host's root.
+    snippets = mount / "snippets"
+    writable = snippets.is_dir() and os.access(snippets, os.W_OK)
     add(Check(id="mount", label=f"Shared storage mounted at {mount}", ok=writable,
-              detail="" if writable else ("not writable" if mount.is_dir() else "missing"),
+              detail="" if writable else (f"{snippets} is not writable" if snippets.is_dir()
+                                          else ("snippets/ is missing" if mount.is_dir() else "missing")),
               hint="Re-run the host installer (it adds the bind mount), or see docs/first-deploy.md.",
               warn_only=True))
 

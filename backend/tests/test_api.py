@@ -280,6 +280,12 @@ def test_doctor_and_nodes(env):
     c = env
     (c.tmp / "mnt").mkdir()
     checks = {x["id"]: x for x in c.get("/api/doctor").json()}
+    assert not checks["mount"]["ok"] and "snippets/ is missing" in checks["mount"]["detail"]
+    # Only snippets/ must be writable: on the host the mount itself is root-owned.
+    (c.tmp / "mnt" / "snippets").mkdir()
+    (c.tmp / "mnt").chmod(0o555)
+    checks = {x["id"]: x for x in c.get("/api/doctor").json()}
+    (c.tmp / "mnt").chmod(0o755)
     assert "terraform" not in checks and "ansible" not in checks
     for k in ("ssh_key", "password", "mount", "token", "api", "node", "storage", "proxer_storage", "bridge",
               "images"):
@@ -322,6 +328,17 @@ def test_backup_and_restore(env):
     restore_backup(out, ws2, etc2)
     assert (ws2 / "vms" / "web01.yaml").exists() and (ws2 / ".proxer" / "secrets.yml").exists()
     assert (etc2 / "ssh" / "id_ed25519").exists()
+
+    # --force over a live workspace: read-only git objects, files added after the backup
+    c.put("/api/vms/db01", json={**WEB, "name": "db01"})
+    (etc2 / "proxer.env").write_text("KEEP=1\n")
+    with pytest.raises(FileExistsError):
+        restore_backup(out, ws, etc2)
+    restore_backup(out, ws, etc2, force=True)
+    assert (ws / "vms" / "web01.yaml").exists() and not (ws / "vms" / "db01.yaml").exists()
+    assert (etc2 / "proxer.env").read_text() == "KEEP=1\n"
+    assert not list(ws.parent.glob(".restore-*"))
+    assert subprocess.run(["git", "-C", str(ws), "fsck"], capture_output=True).returncode == 0
 
 
 def test_cli_tokens_and_jobs(env, monkeypatch, capsys):
