@@ -621,7 +621,7 @@ Views:
 Filter chips narrow the list by source, *secrets* shows only secret inputs, and *Only values set
 somewhere* hides the defaults. Secret values are never shown (the page reads only the secret
 store's entry names): only *set* or *not set* and the entry that holds the value
-(`inputs/<machine>/<module>_<key>`, `inputs/_baseline/…`, or the entry a `vault:<name>` value
+(`inputs/<machine>/<module>/<key>` for the machine's own modules, `inputs/_baseline/<module>/<key>` for baseline ones, or the entry a `vault:<name>` value
 points to), with a link to it on the Secrets page. Each machine also lists dependency and conflict
 warnings for the modules it really gets (baseline included, exclusions respected).
 

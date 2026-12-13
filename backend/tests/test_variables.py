@@ -131,3 +131,16 @@ def test_variables_vault_reference(env):  # noqa: F811
     assert "ref-secret-999" not in r.text
     pw = _inp(_mod(next(m for m in r.json()["machines"] if m["name"] == "db01"), "mariadb"), "db_password")
     assert pw["set"] and pw["source"] == "machine" and pw["vault_entry"] == "db/main" and pw["value"] is None
+
+
+def test_variables_secret_scope_follows_the_module_origin(env):  # noqa: F811
+    c = env
+    _setup(c)  # baseline: mariadb with a stored password
+    assert c.put("/api/vms/own", json={"name": "own", "modules": [{"id": "mariadb", "inputs": {"db_name": "x"}}]}
+                 ).status_code == 200
+    machines = {m["name"]: m for m in c.get("/api/variables").json()["machines"]}
+    from_base = _inp(_mod(machines["web01"], "mariadb"), "db_password")
+    assert from_base["set"] and from_base["vault_entry"] == "inputs/_baseline/mariadb/db_password"
+    # The machine lists mariadb itself: the baseline's stored password is not used for it.
+    mine = _inp(_mod(machines["own"], "mariadb"), "db_password")
+    assert not mine["set"] and mine["source"] == "unset" and mine["missing"]

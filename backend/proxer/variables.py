@@ -13,7 +13,7 @@ from typing import Any
 
 from .engine.modules import Module, check_inputs, order_modules
 from .models import VM, Baseline, ModuleSelection, Settings
-from .store import BASELINE_SECRETS, INPUTS_PREFIX, VAULT_REF, Store
+from .store import BASELINE_SECRETS, VAULT_REF, Store, input_secret_name
 
 SETTINGS_HELP: dict[str, str] = {
     "proxmox_endpoint": "Proxmox VE API URL; the token is bound to it",
@@ -81,11 +81,12 @@ def _templated(v: Any) -> bool:
     return isinstance(v, str) and ("{{" in v or "{%" in v)
 
 
-def _inputs(mod: Module, given: dict[str, Any], given_source: str, secret_where: dict[str, tuple[str, str]],
+def _inputs(mod: Module, given: dict[str, Any], given_source: str, scope: str,
             exists: Callable[[str], bool]) -> list[dict[str, Any]]:
     """Each input of ``mod`` with its effective value and source. ``given_source``: who wrote ``given``
-    (machine or baseline). ``secret_where``: secret key -> (source, vault entry) for stored secret inputs.
-    ``exists``: whether a vault entry exists (metadata only, no value is read)."""
+    (machine or baseline); ``scope``: whose stored secret inputs the module gets (the VM's name for its own
+    modules, ``_baseline`` for baseline ones, as in Store.run_secrets). ``exists``: whether a vault entry
+    exists (metadata only, no value is read)."""
     rows = []
     for key, spec in mod.inputs.items():
         row: dict[str, Any] = {
@@ -93,15 +94,15 @@ def _inputs(mod: Module, given: dict[str, Any], given_source: str, secret_where:
             "help": spec.help, "expr": f"{{{{ inputs.{key} }}}}", "secret": spec.type == "secret",
         }
         if spec.type == "secret":
-            sk = mod.secret_key(key)
+            own = input_secret_name(scope, mod.id, key)
             g = given.get(key)
             entry = ""
             if isinstance(g, str) and g.startswith(VAULT_REF):
                 entry = g[len(VAULT_REF):]
                 source, stored, is_set = given_source, f"vault: {entry}", exists(entry)
-            elif sk in secret_where:
-                source, entry = secret_where[sk]
-                stored, is_set = f"vault: {entry}", True
+            elif exists(own):
+                entry = own
+                source, stored, is_set = given_source, f"vault: {entry}", True
             elif g:
                 source, stored, is_set = given_source, "spec file (move it to the secret store)", True
             elif spec.default not in (None, ""):
@@ -109,7 +110,7 @@ def _inputs(mod: Module, given: dict[str, Any], given_source: str, secret_where:
             else:
                 source, stored, is_set = "unset", "", False
             row.update(value=None, set=is_set, source=source if is_set else "unset", stored=stored,
-                       secret_key=sk, vault_entry=entry, default=None, templated=False)
+                       secret_key=f"{mod.id}/{key}", vault_entry=entry, default=None, templated=False)
         else:
             if key in given:
                 value, source = given[key], given_source
@@ -128,14 +129,9 @@ def collect(store: Store) -> dict[str, Any]:
     settings: Settings = store.load_settings()
     baseline: Baseline = store.load_baseline()
     # Names only (vault metadata): no secret value is decrypted for this view.
-    stored: dict[str, set[str]] = {}
-    for e in store.vault.list(INPUTS_PREFIX):
-        scope, _, key = e["name"][len(INPUTS_PREFIX):].partition("/")
-        if key and "/" not in key:
-            stored.setdefault(scope, set()).add(key)
     entries = {e["name"] for e in store.vault.list()}
     exists = entries.__contains__
-    base_keys = stored.get(BASELINE_SECRETS, set())
+    base_keys = set(store.secret_keys(BASELINE_SECRETS))
     drift: dict[tuple[str, str], int] = {}
     for it in store.load_drift().get("items", []):
         if it.get("level") == "guest" and it.get("module"):
@@ -143,9 +139,7 @@ def collect(store: Store) -> dict[str, Any]:
             drift[k] = drift.get(k, 0) + 1
 
     base_ids = {m.id for m in baseline.modules}
-    base_where = {k: ("baseline", f"{INPUTS_PREFIX}{BASELINE_SECRETS}/{k}") for k in base_keys}
-
-    def selection(sel: ModuleSelection | tuple[str, dict, str], where: dict[str, tuple[str, str]],
+    def selection(sel: ModuleSelection | tuple[str, dict, str], scope: str,
                   keys: set[str], given_source: str, vm: str | None = None) -> dict[str, Any]:
         mid, given = (sel.id, sel.inputs) if isinstance(sel, ModuleSelection) else (sel[0], sel[1])
         mod = mods.get(mid)
@@ -154,7 +148,7 @@ def collect(store: Store) -> dict[str, Any]:
         if not mod:
             out.update(inputs=[], errors=[f"module '{mid}' does not exist"], vault_refs=[])
             return out
-        out["inputs"] = _inputs(mod, given or {}, given_source, where, exists)
+        out["inputs"] = _inputs(mod, given or {}, given_source, scope, exists)
         out["errors"] = check_inputs(mod, dict(given or {}), keys)
         out["vault_refs"] = vault_refs(mod)
         if vm is not None:
@@ -166,22 +160,23 @@ def collect(store: Store) -> dict[str, Any]:
 
     base_out = {
         "enabled": baseline.enabled, "exclude": baseline.exclude,
-        "modules": [selection(s, base_where, base_keys, "baseline") for s in baseline.modules],
+        "modules": [selection(s, BASELINE_SECRETS, base_keys, "baseline") for s in baseline.modules],
     }
 
     machines = []
     for vm in store.list_vms():
-        vm_keys = stored.get(vm.name, set())
-        where = {**base_where, **{k: ("machine", f"{INPUTS_PREFIX}{vm.name}/{k}") for k in vm_keys}}
-        keys = base_keys | vm_keys
+        vm_keys = set(store.secret_keys(vm.name))
         gets_baseline = baseline.enabled and vm.baseline and vm.name not in baseline.exclude
         why = "" if gets_baseline else "baseline is off" if not baseline.enabled else \
             "opted out (baseline: false)" if not vm.baseline else "excluded in baseline.yaml"
         mods_out = []
         for mid, given, origin in store.selections(vm, baseline):
             # A module from the baseline gets the baseline's values; one the VM lists gets the VM's only.
-            entry = selection((mid, given, origin), where, keys, "baseline" if origin == "baseline" else "machine",
-                              vm=vm.name)
+            # Secrets too: a baseline module gets the baseline's stored secrets, the VM's own modules its own.
+            if origin == "baseline":
+                entry = selection((mid, given, origin), BASELINE_SECRETS, base_keys, "baseline", vm=vm.name)
+            else:
+                entry = selection((mid, given, origin), vm.name, vm_keys, "machine", vm=vm.name)
             entry["origin"] = origin
             entry["overrides_baseline"] = origin == "vm" and gets_baseline and mid in base_ids
             mods_out.append(entry)
