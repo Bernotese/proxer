@@ -3,7 +3,8 @@
     vms/<name>.yaml      VM
     images/<id>.yaml     Image
     baseline.yaml        Baseline
-    schedules.yaml       Schedules
+    jobs/<id>.yaml       JobDef (pipelines: stages, steps, triggers, notifications)
+    schedules.yaml       Schedules (old format; moved into jobs/ on start)
     proxer.yaml          Settings
 
 Older files written by the Terraform version (``template``, ``apps``, ``vars``) still load.
@@ -36,6 +37,19 @@ def _match(rx: re.Pattern, what: str, v: str | None) -> str | None:
     if not rx.match(v):
         raise ValueError(f"not a valid {what}: {v!r}")
     return v
+
+
+def _clean_tags(v: list[str]) -> list[str]:
+    out = []
+    for t in v:
+        t = t.strip().lower()
+        if not t:
+            continue
+        if not TAG_RE.match(t):
+            raise ValueError(f"tag '{t}': only a-z, 0-9, _ + . - allowed")
+        if t not in out:
+            out.append(t)
+    return out
 
 
 def _https(v: str | None, field: str) -> str | None:
@@ -169,16 +183,7 @@ class VM(BaseModel):
     @field_validator("tags")
     @classmethod
     def _tags(cls, v: list[str]) -> list[str]:
-        out = []
-        for t in v:
-            t = t.strip().lower()
-            if not t:
-                continue
-            if not TAG_RE.match(t):
-                raise ValueError(f"tag '{t}': only a-z, 0-9, _ + . - allowed")
-            if t not in out:
-                out.append(t)
-        return out
+        return _clean_tags(v)
 
 
 class Baseline(BaseModel):
@@ -269,6 +274,133 @@ class Schedules(BaseModel):
     schedules: list[Schedule] = Field(default_factory=list)
 
 
+# --- job definitions (pipelines) -----------------------------------------------------------------
+JobDefAction = Literal["configure", "check", "apply", "deploy", "plan", "drift", "updates", "upgrade",
+                       "image-build", "power", "backup"]
+# Names in the secret store (proxer/vault.py)
+VAULT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,127}$")
+PARAM_RE = re.compile(r"^[a-z_][a-z0-9_]{0,39}$")
+MENTION_RE = re.compile(r"^(@here|@everyone|<@!?\d{5,25}>|<@&\d{5,25}>)$")
+
+
+class HostScope(BaseModel):
+    """Which machines a step runs on: everything, or names and tags, minus ``exclude``."""
+    all: bool = False
+    names: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    exclude: list[str] = Field(default_factory=list)
+
+    @field_validator("names", "exclude")
+    @classmethod
+    def _names(cls, v: list[str]) -> list[str]:
+        out = []
+        for n in (x.strip() for x in v):
+            if n and not NAME_RE.match(n):
+                raise ValueError(f"not a VM name: {n!r}")
+            if n and n not in out:
+                out.append(n)
+        return out
+
+    @field_validator("tags")
+    @classmethod
+    def _tags(cls, v: list[str]) -> list[str]:
+        return _clean_tags(v)
+
+    @property
+    def empty(self) -> bool:
+        return not (self.all or self.names or self.tags)
+
+
+class PipelineStep(BaseModel):
+    """One step of a stage: an engine action on a set of hosts.
+
+    ``modules`` (configure/check/deploy): null runs each VM's own modules incl. the baseline; a list
+    runs exactly these modules with these inputs on every host (like a playbook against the inventory).
+    ``target``: the image id for image-build (empty = every image).
+    """
+    name: str = Field(min_length=1, max_length=80)
+    action: JobDefAction
+    hosts: HostScope = Field(default_factory=lambda: HostScope(all=True))
+    modules: list[ModuleSelection] | None = None
+    target: str | None = None
+    options: dict[str, Any] = Field(default_factory=dict)
+    continue_on_error: bool = False
+
+    @field_validator("target")
+    @classmethod
+    def _target(cls, v: str | None) -> str | None:
+        v = (v or "").strip()
+        if v and not ID_RE.match(v):
+            raise ValueError("an image id: lowercase letters, digits, dots and dashes")
+        return v or None
+
+
+class Stage(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    steps: list[PipelineStep] = Field(min_length=1)
+
+
+class Triggers(BaseModel):
+    schedules: list[str] = Field(default_factory=list)  # cron expressions
+    api: bool = False  # POST /api/hooks/jobs/<id> with the job's trigger token
+
+
+class DiscordNotify(BaseModel):
+    webhook_secret: str  # name of a secret-store entry (kind url) that holds the webhook URL
+    on: list[Literal["failure", "success", "always"]] = Field(default_factory=lambda: ["failure"])
+    mention: str | None = None  # @here, @everyone, <@user id> or <@&role id>
+
+    @field_validator("webhook_secret")
+    @classmethod
+    def _secret(cls, v: str) -> str:
+        return _match(VAULT_NAME_RE, "secret name", v) or v
+
+    @field_validator("mention")
+    @classmethod
+    def _mention(cls, v: str | None) -> str | None:
+        v = (v or "").strip()
+        if v and not MENTION_RE.match(v):
+            raise ValueError("@here, @everyone, <@user id> or <@&role id>")
+        return v or None
+
+
+class Notify(BaseModel):
+    discord: DiscordNotify | None = None
+
+
+class JobParam(BaseModel):
+    """A variable a run may set (API, hook, UI). Used as ``${name}`` in module inputs and step options."""
+    description: str = ""
+    default: str | int | bool | None = None
+
+
+class JobDef(BaseModel):
+    """A job definition (jobs/<id>.yaml): stages of steps, run in order, one step after the other."""
+    id: str
+    name: str = ""
+    description: str = ""
+    enabled: bool = True
+    stages: list[Stage] = Field(min_length=1)
+    triggers: Triggers = Field(default_factory=Triggers)
+    notify: Notify = Field(default_factory=Notify)
+    params: dict[str, JobParam] = Field(default_factory=dict)
+
+    @field_validator("id")
+    @classmethod
+    def _id(cls, v: str) -> str:
+        if not ID_RE.match(v):
+            raise ValueError("lowercase letters, digits, dots and dashes")
+        return v
+
+    @field_validator("params")
+    @classmethod
+    def _params(cls, v: dict[str, JobParam]) -> dict[str, JobParam]:
+        for k in v:
+            if not PARAM_RE.match(k):
+                raise ValueError(f"param '{k}': lowercase letters, digits and _")
+        return v
+
+
 class Settings(BaseModel):
     proxmox_endpoint: str = "https://proxmox.local:8006/"
     # Skip TLS verification. Only used while no CA is configured (PROXMOX_VE_CA / pve-ca.pem next to
@@ -289,6 +421,8 @@ class Settings(BaseModel):
     template_vmid_min: int = Field(9000, ge=100)
     template_vmid_max: int = Field(9999, ge=100)
     drift_interval_min: int = Field(15, ge=0)  # 0 = off
+    # How people reach this Proxer (e.g. https://proxer.lab:8443). Used for links in notifications.
+    public_url: str | None = None
     # Templates that already exist on Proxmox. A VM's `image` may name one of these.
     templates: dict[str, Template] = Field(default_factory=dict)
 
@@ -298,6 +432,16 @@ class Settings(BaseModel):
         v = v.strip()
         if not v.lower().startswith(("https://", "http://")) or any(c.isspace() for c in v):
             raise ValueError("must be a URL like https://192.168.1.5:8006/")
+        return v
+
+    @field_validator("public_url")
+    @classmethod
+    def _public_url(cls, v: str | None) -> str | None:
+        v = (v or "").strip().rstrip("/")
+        if not v:
+            return None
+        if not v.lower().startswith(("https://", "http://")) or any(c.isspace() for c in v):
+            raise ValueError("must be a URL like https://proxer.lab:8443")
         return v
 
     @field_validator("default_node")

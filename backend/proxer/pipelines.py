@@ -1,0 +1,413 @@
+"""Job definitions (jobs/<id>.yaml) as pipelines: stages of steps, each an engine action on a host set.
+
+A run is an ordinary Job (one at a time, see jobs.py). It reports its structure first (``pipeline``
+event) and then ``stage``, ``step`` and ``step_host`` events with a status each, and a ``section``
+event whenever the log switches to another stage/step/host, so the UI can draw the pipeline and
+show the log of one box. Stages run in order, steps of a stage one after the other. A failed step
+stops the run unless it has ``continue_on_error``; the rest is reported as skipped.
+
+Also here: host scope resolution, the per-job trigger tokens for ``POST /api/hooks/jobs/<id>``
+and the rate limiter in front of that endpoint.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import secrets
+import threading
+import time
+from collections import defaultdict, deque
+from pathlib import Path
+from typing import Any
+
+from .engine import EngineError
+from .engine.service import Engine
+from .engine.vms import ApplyOptions
+from .models import VM, HostScope, JobDef, ModuleSelection, PipelineStep
+from .proxmox import ProxmoxError
+
+# Actions that run per machine and so draw one box per host.
+PER_HOST = {"configure", "check", "updates", "upgrade", "power"}
+# Actions whose host scope matters at all (apply/deploy limit the plan to these machines).
+SCOPED = PER_HOST | {"apply", "deploy"}
+MAX_PARAM_LEN = 1000
+
+
+# --- host scope ----------------------------------------------------------------------------------
+def resolve_hosts(scope: HostScope, vms: list[VM]) -> list[str]:
+    """VM names matched by a scope, in spec order: all, or by name or tag; minus exclude."""
+    tags = set(scope.tags)
+    names = set(scope.names)
+    out = [v.name for v in vms if scope.all or v.name in names or tags & set(v.tags)]
+    return [n for n in out if n not in set(scope.exclude)]
+
+
+def scope_preview(scope: HostScope, vms: list[VM]) -> dict:
+    """What the editor shows: matched hosts, names that are not in the spec, hosts a run skips."""
+    matched = resolve_hosts(scope, vms)
+    by_name = {v.name: v for v in vms}
+    return {"hosts": matched, "unknown": [n for n in scope.names if n not in by_name],
+            "not_started": [n for n in matched if not by_name[n].started]}
+
+
+# --- params ----------------------------------------------------------------------------------------
+def resolve_params(jd: JobDef, given: dict[str, Any] | None) -> dict[str, Any]:
+    """Declared params only; values are scalars. Raises ValueError for anything else."""
+    given = given or {}
+    unknown = sorted(set(given) - set(jd.params))
+    if unknown:
+        raise ValueError(f"unknown param(s): {', '.join(unknown)}" +
+                         (f"; this job takes {', '.join(sorted(jd.params))}" if jd.params else
+                          "; this job takes none"))
+    out: dict[str, Any] = {}
+    for k, spec in jd.params.items():
+        v = given.get(k, spec.default)
+        if v is not None and not isinstance(v, str | int | float | bool):
+            raise ValueError(f"param {k}: a string, number or boolean")
+        if isinstance(v, str) and len(v) > MAX_PARAM_LEN:
+            raise ValueError(f"param {k}: at most {MAX_PARAM_LEN} characters")
+        out[k] = v
+    return out
+
+
+def substitute(value: Any, params: dict[str, Any]) -> Any:
+    """``${name}`` in strings (module inputs, options) -> the param's value. A string that is exactly
+    ``${name}`` takes the value with its type."""
+    if not params:
+        return value
+    if isinstance(value, str):
+        for k, v in params.items():
+            token = "${" + k + "}"
+            if value == token:
+                return v
+            if token in value:
+                value = value.replace(token, "" if v is None else str(v))
+        return value
+    if isinstance(value, list):
+        return [substitute(x, params) for x in value]
+    if isinstance(value, dict):
+        return {k: substitute(v, params) for k, v in value.items()}
+    return value
+
+
+# --- execution -------------------------------------------------------------------------------------
+class StepReporter:
+    """Passes log lines through and tags every event with the stage/step/host it belongs to."""
+
+    def __init__(self, job: Any, stage: int, step: int):
+        self.job, self.stage, self.step = job, stage, step
+        self.host: str | None = None
+
+    @property
+    def id(self) -> str:  # vault reads during the step are audited as job:<run id>
+        return self.job.id
+
+    def at(self, host: str | None) -> None:
+        self.host = host
+        self.job.event("section", stage=self.stage, step=self.step, host=host, line=len(self.job.lines))
+
+    def log(self, line: str) -> None:
+        self.job.log(line)
+
+    def event(self, etype: str, **data: Any) -> None:
+        self.job.event(etype, **data, ctx={"stage": self.stage, "step": self.step, "host": self.host})
+
+    def cancelled(self) -> bool:
+        return self.job.cancelled()
+
+
+def _structure(jd: JobDef, vms: list[VM]) -> list[dict]:
+    started = {v.name for v in vms if v.started}
+    stages = []
+    for stage in jd.stages:
+        steps = []
+        for st in stage.steps:
+            hosts: list[str] = []
+            skipped: list[str] = []
+            if st.action in SCOPED:
+                hosts = resolve_hosts(st.hosts, vms)
+                if st.action in PER_HOST and st.action != "power":
+                    # Machines that are off in the spec are skipped, unless named explicitly.
+                    skipped = [h for h in hosts if h not in started and h not in st.hosts.names]
+                    hosts = [h for h in hosts if h not in skipped]
+            elif st.action == "image-build":
+                hosts = [st.target] if st.target else []
+            steps.append({"name": st.name, "action": st.action, "hosts": hosts, "skipped_hosts": skipped,
+                          "modules": [m.id for m in st.modules] if st.modules is not None else None,
+                          "continue_on_error": st.continue_on_error})
+        stages.append({"name": stage.name, "steps": steps})
+    return stages
+
+
+def run_pipeline(job: Any, engine: Engine, jd: JobDef, params: dict[str, Any]) -> bool:
+    """Run every stage of a job definition. True if no step failed (allowed failures do not count)."""
+    vms = engine.store.list_vms()
+    struct = _structure(jd, vms)
+    job.event("pipeline", job=jd.id, name=jd.name or jd.id, stages=struct, params=params)
+    job.log(f"▶ {jd.name or jd.id}: {len(jd.stages)} stage(s)" +
+            (f", params {json.dumps(params)}" if params else ""))
+    secrets_ = engine.store.job_secrets(jd.id)
+    ok, halted = True, False
+    for si, stage in enumerate(jd.stages):
+        if halted or job.cancelled():
+            why = "cancelled" if job.cancelled() else "skipped"
+            job.event("stage", stage=si, status=why)
+            for sj in range(len(stage.steps)):
+                job.event("step", stage=si, step=sj, status=why)
+            continue
+        job.event("stage", stage=si, status="running")
+        job.log(f"━━ stage {si + 1}: {stage.name}")
+        stage_status = "succeeded"
+        for sj, step in enumerate(stage.steps):
+            if halted or job.cancelled():
+                job.event("step", stage=si, step=sj, status="cancelled" if job.cancelled() else "skipped")
+                continue
+            rep = StepReporter(job, si, sj)
+            rep.at(None)
+            info = struct[si]["steps"][sj]
+            job.event("step", stage=si, step=sj, status="running", started=time.time())
+            job.log(f"── {step.name} ({step.action})")
+            for h in info["skipped_hosts"]:
+                job.event("step_host", stage=si, step=sj, host=h, status="skipped", note="not started in the spec")
+                job.log(f"– {h}: skipped, not started in the spec")
+            try:
+                step_ok = _run_step(rep, engine, step, info["hosts"], params, secrets_)
+            except (EngineError, ProxmoxError, ValueError) as e:
+                job.log(f"✘ {step.name}: {e}")
+                step_ok = False
+            except Exception as e:  # noqa: BLE001 - one broken step must not hide the rest of the report
+                job.log(f"✘ {step.name}: internal error: {e!r}")
+                step_ok = False
+            rep.at(None)
+            if job.cancelled():
+                status = "cancelled"
+            else:
+                status = "succeeded" if step_ok else "failed"
+            job.event("step", stage=si, step=sj, status=status, finished=time.time(),
+                      allowed_failure=not step_ok and step.continue_on_error)
+            if not step_ok:
+                if step.continue_on_error:
+                    job.log(f"! {step.name} failed; continuing (continue_on_error)")
+                else:
+                    ok, halted = False, True
+                    stage_status = "failed"
+        if job.cancelled():
+            stage_status = "cancelled"
+        job.event("stage", stage=si, status=stage_status)
+    return ok
+
+
+def _run_step(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list[str],
+              params: dict[str, Any], job_secrets: dict) -> bool:
+    a = step.action
+    opts = substitute(dict(step.options), params)
+    modules = None
+    if step.modules is not None:
+        modules = [ModuleSelection(id=m.id, inputs=substitute(dict(m.inputs), params)) for m in step.modules]
+    if a in PER_HOST or a == "deploy":
+        if a in PER_HOST and not hosts:
+            rep.log("No machine matches the host scope")
+            return True
+        if a == "deploy" and not _apply(rep, engine, step, hosts, opts):
+            return False
+        return _per_host(rep, engine, a, hosts, opts, modules, job_secrets)
+    if a == "apply":
+        return _apply(rep, engine, step, hosts, opts)
+    if a == "plan":
+        engine._report_plan(rep, engine.plan())
+        return True
+    if a == "drift":
+        engine.drift(rep, guests=bool(opts.get("guests", True)))
+        return True
+    if a == "image-build":
+        images = [step.target] if step.target else [i.id for i in engine.store.list_images()]
+        ok = True
+        for img in images:
+            if rep.cancelled():
+                return False
+            rep.at(img)
+            rep.job.event("step_host", stage=rep.stage, step=rep.step, host=img, status="running")
+            try:
+                engine.build_image(rep, img)
+                st = "succeeded"
+            except (EngineError, ProxmoxError) as e:
+                rep.log(f"✘ {img}: {e}")
+                st, ok = "failed", False
+            rep.job.event("step_host", stage=rep.stage, step=rep.step, host=img, status=st)
+        return ok
+    if a == "backup":
+        res = run_backup(engine.store.root)
+        if res.get("status") == "succeeded":
+            rep.log(f"✔ backup written to {res['file']}")
+            return True
+        rep.log(f"✘ backup failed: {res.get('error')}")
+        return False
+    raise EngineError(f"unknown action {a}")
+
+
+def _apply(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list[str], o: dict) -> bool:
+    if not step.hosts.all and not hosts:
+        rep.log("No machine matches the host scope")
+        return True
+    ids = o.get("destroy_vmids")
+    return engine.apply(rep, ApplyOptions(
+        allow_destroy=bool(o.get("allow_destroy")), allow_replace=bool(o.get("allow_replace")),
+        only=None if step.hosts.all and not step.hosts.exclude else set(hosts),
+        destroy_vmids={int(x) for x in ids} if isinstance(ids, list) else None))
+
+
+def _per_host(rep: StepReporter, engine: Engine, a: str, hosts: list[str], opts: dict,
+              modules: list[ModuleSelection] | None, job_secrets: dict) -> bool:
+    ok = True
+    for h in hosts:
+        if rep.cancelled():
+            rep.log("! cancelled: the remaining machines are skipped")
+            for rest in hosts[hosts.index(h):]:
+                rep.job.event("step_host", stage=rep.stage, step=rep.step, host=rest, status="cancelled")
+            return False
+        rep.at(h)
+        rep.job.event("step_host", stage=rep.stage, step=rep.step, host=h, status="running")
+        status = "succeeded"
+        try:
+            if a in ("configure", "check", "deploy"):
+                res = engine.configure(rep, [h], check_only=a == "check", modules=modules,
+                                       secrets=job_secrets if modules is not None else None)
+                if not res:
+                    status = "skipped"
+                elif any(r.failed for r in res):
+                    status = "failed"
+            elif a == "updates":
+                res = engine.updates_check(rep, [h])
+                if not res:
+                    status = "skipped"
+                elif any(x.get("error") for x in res):
+                    status = "failed"
+            elif a == "upgrade":
+                if not engine.update(rep, [h], opts):
+                    status = "failed"
+            elif a == "power":
+                engine.power(rep, h, str(opts.get("action", "start")))
+        except (EngineError, ProxmoxError) as e:
+            rep.log(f"✘ {h}: {e}")
+            status = "failed"
+        rep.job.event("step_host", stage=rep.stage, step=rep.step, host=h, status=status)
+        ok = ok and status != "failed"
+    return ok
+
+
+def run_backup(workspace: Path) -> dict:
+    from .backup import create_backup, default_dest
+    from .config import CONFIG_DIR
+
+    try:
+        out = create_backup(workspace, CONFIG_DIR, default_dest(workspace))
+    except OSError as e:
+        return {"status": "failed", "error": str(e)}
+    return {"status": "succeeded", "file": str(out), "finished": time.time()}
+
+
+# --- trigger tokens --------------------------------------------------------------------------------
+class TriggerTokens:
+    """One token per job definition for ``POST /api/hooks/jobs/<id>``. Only a SHA-256 is kept
+    (``.proxer/job-tokens.json``, 0600); the token is shown once when it is created or rotated."""
+
+    PREFIX = "pxj_"
+
+    def __init__(self, path: Path):
+        self.path = path
+        self._lock = threading.RLock()
+
+    def _load(self) -> dict[str, dict]:
+        try:
+            return json.loads(self.path.read_text()) if self.path.exists() else {}
+        except (ValueError, OSError):
+            return {}
+
+    def _save(self, data: dict) -> None:
+        from .auth import _write_private
+
+        _write_private(self.path, json.dumps(data, indent=2))
+
+    def info(self, job_id: str) -> dict | None:
+        v = self._load().get(job_id)
+        return {"created": v.get("created"), "last_used": v.get("last_used")} if v else None
+
+    def rotate(self, job_id: str) -> str:
+        token = self.PREFIX + secrets.token_urlsafe(32)
+        with self._lock:
+            data = self._load()
+            data[job_id] = {"sha256": hashlib.sha256(token.encode()).hexdigest(), "created": time.time(),
+                            "last_used": None}
+            self._save(data)
+        return token
+
+    def revoke(self, job_id: str) -> bool:
+        with self._lock:
+            data = self._load()
+            if data.pop(job_id, None) is None:
+                return False
+            self._save(data)
+        return True
+
+    def check(self, job_id: str, token: str | None) -> bool:
+        """Constant-time compare against the stored hash (also when there is no token for the job)."""
+        digest = hashlib.sha256((token or "").encode()).hexdigest()
+        with self._lock:
+            data = self._load()
+            v = data.get(job_id) or {}
+            good = hmac.compare_digest(v.get("sha256", "0" * 64), digest)
+            if good and token:
+                v["last_used"] = time.time()
+                try:
+                    self._save(data)
+                except OSError:
+                    pass
+            return good and bool(token) and bool(v)
+
+
+class HookLimiter:
+    """Per client: at most ``per_minute`` hook calls a minute, and a lock-out after ``max_failures``
+    bad tokens in ``window`` seconds."""
+
+    def __init__(self, per_minute: int = 20, max_failures: int = 10, window: float = 15 * 60):
+        self.per_minute, self.max_failures, self.window = per_minute, max_failures, window
+        self._calls: dict[str, deque[float]] = defaultdict(deque)
+        self._fails: dict[str, deque[float]] = defaultdict(deque)
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def _trim(q: deque[float], age: float) -> deque[float]:
+        cutoff = time.monotonic() - age
+        while q and q[0] < cutoff:
+            q.popleft()
+        return q
+
+    def allow(self, client: str) -> int:
+        """0 if the call may go ahead (and counts it), else seconds to wait."""
+        with self._lock:
+            f = self._trim(self._fails[client], self.window)
+            if len(f) >= self.max_failures:
+                return max(1, int(f[0] + self.window - time.monotonic()))
+            q = self._trim(self._calls[client], 60)
+            if len(q) >= self.per_minute:
+                return max(1, int(q[0] + 60 - time.monotonic()))
+            q.append(time.monotonic())
+            return 0
+
+    def failed(self, client: str) -> None:
+        with self._lock:
+            self._fails[client].append(time.monotonic())
+
+
+def describe_run(job: Any) -> dict:
+    """Failed steps and hosts of a pipeline run (for notifications and the runs table)."""
+    failed_steps, failed_hosts = [], []
+    for stage in (job.pipeline or {}).get("stages", []):
+        for st in stage.get("steps", []):
+            if st.get("status") == "failed":
+                failed_steps.append(f"{stage['name']} › {st['name']}")
+            for h, hs in (st.get("host_status") or {}).items():
+                if hs == "failed" and h not in failed_hosts:
+                    failed_hosts.append(h)
+    return {"failed_steps": failed_steps, "failed_hosts": failed_hosts}

@@ -5,6 +5,7 @@ import asyncio
 import json
 import time
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import Any
 
 import yaml
@@ -43,11 +44,13 @@ from .engine.modules import (
 from .engine.service import Engine
 from .engine.steps import STEP_SCHEMA
 from .engine.vms import adopt, desired_state
-from .jobs import Action, JobRunner
-from .models import ID_RE, RESERVED_NAMES, VM, Baseline, Image, ModuleSelection, Schedules, Settings
+from .jobs import DONE, Action, Job, JobRunner
+from .models import ID_RE, RESERVED_NAMES, VM, Baseline, HostScope, Image, JobDef, ModuleSelection, Schedules, Settings
+from .notify import NotifyError, check_webhook, discord_payload, send_discord, should_notify
+from .pipelines import HookLimiter, TriggerTokens, resolve_params, scope_preview, substitute
 from .proxmox import ProxmoxError, StatusReport, StatusService
-from .scheduler import Scheduler
-from .store import BASELINE_SECRETS, FILE_NAME_RE, Store, editable_file
+from .scheduler import Scheduler, next_runs
+from .store import BASELINE_SECRETS, FILE_NAME_RE, JOB_SECRETS, Store, editable_file
 from .variables import collect as collect_variables
 from .vault import CHARSETS, KINDS, Vault, VaultError, generate_password, generate_ssh_key, valid_name
 
@@ -58,6 +61,8 @@ auth = Auth(PASSWORD_FILE, SESSION_KEY_FILE)
 tokens = TokenStore(TOKENS_FILE)
 limiter = LoginLimiter()
 engine = Engine(store, status, SSH_KEY, proxer_public_key)
+trigger_tokens = TriggerTokens(WORKSPACE / ".proxer" / "job-tokens.json")
+hook_limiter = HookLimiter()
 
 
 def after_job(job) -> None:
@@ -65,7 +70,25 @@ def after_job(job) -> None:
     store.commit(f"proxer: after {job.action}" + (f" {job.target}" if job.target else ""))
 
 
-runner = JobRunner(WORKSPACE, engine, after=after_job)
+def notify_job(job: Job, jd: JobDef, final: str) -> None:
+    """Discord at the end of a pipeline run, per ``notify.discord.on``. Never logs the webhook URL."""
+    d = jd.notify.discord
+    if not d or not should_notify(d.on, final):
+        return
+    url = vault.get(d.webhook_secret, actor=f"job:{jd.id}")
+    if not url:
+        job.log(f"! Discord: no secret named '{d.webhook_secret}' in the secret store")
+        return
+    try:
+        send_discord(url, discord_payload(job, jd, final, store.load_settings().public_url, d.mention),
+                     transport=DISCORD_TRANSPORT)
+        job.log("✔ Discord notified")
+    except NotifyError as e:
+        job.log(f"! Discord notification failed: {e}")
+
+
+DISCORD_TRANSPORT = None  # tests put an httpx.MockTransport here
+runner = JobRunner(WORKSPACE, engine, after=after_job, notify=notify_job)
 scheduler = Scheduler(store, runner)
 
 
@@ -98,7 +121,9 @@ app = FastAPI(title="Proxer", version=__version__, lifespan=lifespan,
 PUBLIC_API = {"/api/auth/login", "/api/auth/status", "/api/health"}
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 # POSTs that change nothing: a read-only token may use them.
-READ_ONLY_POSTS = {"/api/preview", "/api/modules/validate", "/api/secrets/generate"}
+READ_ONLY_POSTS = {"/api/preview", "/api/modules/validate", "/api/secrets/generate", "/api/job-defs/preview-hosts"}
+# Authenticated by the job's own trigger token, not a session (see hook_job).
+HOOKS = "/api/hooks/"
 # The UI's own security headers. Swagger UI (/api/docs) loads its JS and CSS from a CDN, so it gets none.
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -153,6 +178,8 @@ async def _guard(request: Request, call_next):
     path = request.url.path
     request.state.actor = None
     request.state.scope = "admin"
+    if path.startswith(HOOKS):
+        return await call_next(request)  # the endpoint checks the job's trigger token itself
     if path.startswith("/api/"):
         bearer = _bearer(request)
         if bearer is not None:
@@ -262,12 +289,12 @@ def info() -> dict:
 
 
 SCHEMAS: dict[str, type[BaseModel]] = {"vm": VM, "image": Image, "module": Module, "settings": Settings,
-                                       "schedules": Schedules, "baseline": Baseline}
+                                       "schedules": Schedules, "baseline": Baseline, "job": JobDef}
 
 
 @app.get("/api/schema/{kind}")
 def schema(kind: str) -> dict:
-    """JSON Schema of a workspace file type: vm, image, module, settings, schedules."""
+    """JSON Schema of a workspace file type: vm, image, module, settings, schedules, baseline, job."""
     model = SCHEMAS.get(kind)
     if not model:
         raise HTTPException(404, f"unknown kind; one of {', '.join(SCHEMAS)}")
@@ -754,6 +781,8 @@ def get_schedules() -> list[dict]:
 
 @app.put("/api/schedules")
 def put_schedules(body: Schedules, request: Request) -> list[dict]:
+    """Deprecated (schedules live in job definitions now): each entry becomes, or updates, the job
+    definition with the same id, with one step and the cron as its trigger."""
     seen = set()
     for sc in body.schedules:
         if err := validate_cron(sc.cron):
@@ -761,7 +790,18 @@ def put_schedules(body: Schedules, request: Request) -> list[dict]:
         if sc.id in seen or sc.id == "drift" or sc.id.startswith("image:"):
             raise HTTPException(422, f"schedule id '{sc.id}' is taken")
         seen.add(sc.id)
-    store.save_schedules(body)
+    with store.lock:
+        for sc in body.schedules:
+            jid = sc.id.lower()
+            if not ID_RE.match(jid):
+                raise HTTPException(422, f"schedule id '{sc.id}': lowercase letters, digits, dots and dashes")
+            if old := store.get_jobdef(jid):
+                old.triggers.schedules = [sc.cron]
+                old.enabled = sc.enabled
+                store.save_jobdef(old)
+                continue
+            store.save_schedules(Schedules(schedules=[sc.model_copy(update={"id": jid})]))
+            store.migrate_schedules()
     _commit(request, "proxer: update schedules")
     return scheduler.overview()
 
@@ -1026,7 +1066,7 @@ def start_job(body: JobIn, request: Request) -> dict:
     if body.action == "destroy" and not body.target and not body.options.get("all"):
         raise HTTPException(422, "destroy needs a target VM (or options.all = true to destroy every VM in the spec)")
     try:
-        return runner.submit(body.action, body.target, body.options, source=source).summary()
+        return runner.submit(body.action, body.target, body.options, source=source, actor=_actor(request)).summary()
     except RuntimeError as e:
         raise HTTPException(409, str(e)) from e
 
@@ -1061,7 +1101,7 @@ async def stream_job(job_id: str) -> StreamingResponse:
             while evs < len(job.events):
                 yield f"event: ev\ndata: {json.dumps(job.events[evs])}\n\n"
                 evs += 1
-            if job.status in ("succeeded", "failed") and sent >= len(job.lines):
+            if job.status in DONE and sent >= len(job.lines):
                 yield f"event: done\ndata: {job.status}\n\n"
                 return
             if time.monotonic() - last > 15:
@@ -1070,6 +1110,246 @@ async def stream_job(job_id: str) -> StreamingResponse:
             await asyncio.sleep(0.25)
 
     return StreamingResponse(events(), media_type="text/event-stream")
+
+@app.post("/api/jobs/{job_id}/cancel")
+def cancel_job(job_id: str) -> dict:
+    """Stop a running job at the next machine or step boundary (the current one finishes)."""
+    if not runner.cancel(job_id):
+        raise HTTPException(409, "the job is not running")
+    return {"ok": True}
+
+
+@app.post("/api/jobs/{job_id}/rerun")
+def rerun_job(job_id: str, request: Request) -> dict:
+    """Start the same run again: same action, target and options, or the job definition (as it is now)
+    with the same params."""
+    old = runner.jobs.get(job_id)
+    if not old:
+        raise HTTPException(404, "job not found")
+    try:
+        if old.job_def:
+            jd = store.get_jobdef(old.job_def)
+            if not jd:
+                raise HTTPException(404, f"job definition '{old.job_def}' no longer exists")
+            job = runner.submit_pipeline(jd, source="rerun", actor=_actor(request),
+                                         params=resolve_params(jd, old.params), rerun_of=old.id)
+        else:
+            job = runner.submit(old.action, old.target, old.options, source="rerun", actor=_actor(request),
+                                rerun_of=old.id)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    except RuntimeError as e:
+        raise HTTPException(409, str(e)) from e
+    return job.summary()
+
+
+# --- job definitions (pipelines) ---------------------------------------------------
+def _jobdef_out(jd: JobDef) -> dict:
+    runs = runner.runs_of(jd.id)
+    return {"job": jd.model_dump(mode="json"), "runs": [r.summary() for r in runs[:10]],
+            "next": scheduler.next_for(jd.id) if jd.enabled else None,
+            "token": trigger_tokens.info(jd.id), "secrets_set": store.secret_keys(JOB_SECRETS + jd.id),
+            "running": any(r.status in ("queued", "running") for r in runs)}
+
+
+def _get_jobdef(job_id: str) -> JobDef:
+    jd = store.get_jobdef(job_id)
+    if not jd:
+        raise HTTPException(404, "job definition not found")
+    return jd
+
+
+@app.get("/api/job-defs")
+def list_jobdefs() -> dict:
+    """Job definitions with their last 10 runs, next scheduled run and trigger token state."""
+    return {"jobs": [_jobdef_out(jd) for jd in store.list_jobdefs()], "broken": store.broken_jobdefs()}
+
+
+@app.get("/api/job-defs/{job_id}")
+def get_jobdef(job_id: str) -> dict:
+    jd = _get_jobdef(job_id)
+    out = _jobdef_out(jd)
+    out["runs"] = [r.summary() for r in runner.runs_of(jd.id)]
+    out["schedules"] = [{"cron": c, "error": validate_cron(c), "next": next_runs(c, datetime.now(), 3)}
+                        for c in jd.triggers.schedules]
+    return out
+
+
+def _validate_jobdef(jd: JobDef) -> None:
+    errors: list[str] = []
+    for c in jd.triggers.schedules:
+        if err := validate_cron(c):
+            errors.append(f"schedule '{c}': {err}")
+    mods = store.modules()
+    secrets_set = set(store.secret_keys(JOB_SECRETS + jd.id))
+    defaults = {k: p.default for k, p in jd.params.items()}
+    images = {i.id for i in store.list_images()}
+    for stage in jd.stages:
+        for st in stage.steps:
+            where = f"{stage.name} › {st.name}"
+            if st.action in ("configure", "check", "updates", "upgrade", "power", "deploy") and st.hosts.empty:
+                errors.append(f"{where}: pick the hosts (all, names or tags)")
+            if st.action == "image-build" and st.target and st.target not in images:
+                errors.append(f"{where}: no image '{st.target}'")
+            if st.modules is not None and st.action not in ("configure", "check", "deploy"):
+                errors.append(f"{where}: a module list only works with configure, check or deploy")
+            ids = [m.id for m in st.modules or []]
+            if len(ids) != len(set(ids)):
+                errors.append(f"{where}: a module can be in the list only once")
+            for sel in st.modules or []:
+                mod = mods.get(sel.id)
+                if not mod:
+                    errors.append(f"{where}: unknown module '{sel.id}'")
+                    continue
+                errors.extend(f"{where}: {e}" for e in check_inputs(mod, substitute(sel.inputs, defaults), secrets_set))
+    d = jd.notify.discord
+    if d and not vault.exists(d.webhook_secret):
+        errors.append(f"Discord: no secret named '{d.webhook_secret}' in the secret store")
+    if errors:
+        raise HTTPException(422, "; ".join(errors))
+
+
+@app.put("/api/job-defs/{job_id}")
+def put_jobdef(job_id: str, jd: JobDef, request: Request) -> dict:
+    if jd.id != job_id:
+        raise HTTPException(422, "the id in the body must match the URL")
+    _validate_jobdef(jd)
+    new = store.get_jobdef(job_id) is None
+    store.save_jobdef(jd, actor=_actor(request))
+    _commit(request, f"proxer: {'add' if new else 'update'} job {job_id}")
+    return get_jobdef(job_id)
+
+
+@app.delete("/api/job-defs/{job_id}")
+def delete_jobdef(job_id: str, request: Request) -> dict:
+    if not store.delete_jobdef(job_id, actor=_actor(request)):
+        raise HTTPException(404, "job definition not found")
+    trigger_tokens.revoke(job_id)
+    _commit(request, f"proxer: remove job {job_id}")
+    return {"ok": True, "note": "Its past runs stay in the run history."}
+
+
+@app.post("/api/job-defs/preview-hosts")
+def preview_hosts(scope: HostScope) -> dict:
+    """Which machines a host scope matches right now."""
+    return scope_preview(scope, store.list_vms())
+
+
+class RunIn(BaseModel):
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+def _start_def(jd: JobDef, params: dict | None, source: str, actor: str) -> dict:
+    try:
+        resolved = resolve_params(jd, params)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    try:
+        return runner.submit_pipeline(jd, source=source, actor=actor, params=resolved).summary()
+    except RuntimeError as e:
+        raise HTTPException(409, str(e)) from e
+
+
+@app.post("/api/job-defs/{job_id}/run")
+def run_jobdef(job_id: str, request: Request, body: RunIn | None = None) -> dict:
+    """Start a run of a job definition (session or a write token). Body: ``{"params": {...}}``."""
+    jd = _get_jobdef(job_id)
+    source = "api" if getattr(request.state, "actor", None) else "ui"
+    return _start_def(jd, (body or RunIn()).params, source, _actor(request))
+
+
+@app.post("/api/job-defs/{job_id}/token")
+def rotate_trigger_token(job_id: str, request: Request) -> dict:
+    """Create or replace the job's trigger token for POST /api/hooks/jobs/<id>. Shown once."""
+    _get_jobdef(job_id)
+    token = trigger_tokens.rotate(job_id)
+    return {"token": token, **(trigger_tokens.info(job_id) or {})}
+
+
+@app.delete("/api/job-defs/{job_id}/token")
+def revoke_trigger_token(job_id: str) -> dict:
+    if not trigger_tokens.revoke(job_id):
+        raise HTTPException(404, "this job has no trigger token")
+    return {"ok": True}
+
+
+@app.post("/api/hooks/jobs/{job_id}")
+async def hook_job(job_id: str, request: Request) -> dict:
+    """Start a run with the job's trigger token: header ``X-Proxer-Token`` (or ``?token=``). Needs
+    ``triggers.api: true``; no session or API token. Body (optional): ``{"params": {...}}``."""
+    client = request.client.host if request.client else "?"
+    wait = hook_limiter.allow(client)
+    if wait:
+        raise HTTPException(429, "too many requests", headers={"Retry-After": str(wait)})
+    token = request.headers.get("x-proxer-token") or request.query_params.get("token")
+    jd = store.get_jobdef(job_id)
+    ok = trigger_tokens.check(job_id, token)  # always compared, so timing says nothing about the job
+    if not (ok and jd and jd.enabled and jd.triggers.api):
+        hook_limiter.failed(client)
+        raise HTTPException(401, "invalid trigger token, or the job does not allow API triggers")
+    params: dict = {}
+    raw = await request.body()
+    if raw.strip():
+        try:
+            data = json.loads(raw)
+        except ValueError as e:
+            raise HTTPException(422, "the body must be JSON: {\"params\": {...}}") from e
+        if not isinstance(data, dict) or not isinstance(data.get("params", {}), dict):
+            raise HTTPException(422, "the body must be JSON: {\"params\": {...}}")
+        params = data.get("params") or {}
+    return _start_def(jd, params, "hook", "hook")
+
+
+# --- Discord -------------------------------------------------------------------------
+class WebhookIn(BaseModel):
+    name: str
+    url: str
+    description: str = ""
+
+
+@app.get("/api/discord/webhooks")
+def list_webhooks() -> list[dict]:
+    """Secret-store entries that can serve as a Discord webhook (kind url). Names only."""
+    return [{"name": e["name"], "description": e.get("description") or ""} for e in vault.list()
+            if e.get("kind") == "url"]
+
+
+@app.post("/api/discord/webhooks")
+def put_webhook(body: WebhookIn, request: Request) -> dict:
+    """Store a Discord webhook URL in the secret store (kind url)."""
+    if not valid_name(body.name):
+        raise HTTPException(422, "secret name: lowercase letters, digits and . _ / - (max 128)")
+    try:
+        url = check_webhook(body.url)
+    except NotifyError as e:
+        raise HTTPException(422, str(e)) from e
+    vault.put(body.name, url, kind="url", description=body.description or "Discord webhook", source=_actor(request))
+    return {"ok": True, "name": body.name}
+
+
+class NotifyTestIn(BaseModel):
+    webhook_secret: str
+    mention: str | None = None
+
+
+@app.post("/api/discord/test")
+def test_webhook(body: NotifyTestIn, request: Request) -> dict:
+    """Send a test message to the webhook stored under ``webhook_secret``."""
+    url = vault.get(body.webhook_secret, actor=_actor(request)) if valid_name(body.webhook_secret) else None
+    if not url:
+        raise HTTPException(404, f"no secret named '{body.webhook_secret}'")
+    now = time.time()
+    fake = Job(id="test", action="pipeline", source="ui", actor="user", status="succeeded", created=now,
+               started=now, finished=now)
+    jd = JobDef(id="test", name="Proxer test notification", stages=[{"name": "test", "steps": [
+        {"name": "test", "action": "plan"}]}])
+    try:
+        send_discord(url, discord_payload(fake, jd, "succeeded", store.load_settings().public_url, body.mention),
+                     transport=DISCORD_TRANSPORT)
+    except NotifyError as e:
+        raise HTTPException(502, str(e)) from e
+    return {"ok": True}
+
 
 # --- web UI --------------------------------------------------------------------
 if STATIC_DIR.exists():

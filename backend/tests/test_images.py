@@ -149,12 +149,15 @@ class FakeRunner:
     def busy(self):
         return self.is_busy
 
-    def submit(self, action, target=None, options=None, source="ui"):
+    def submit(self, action, target=None, options=None, source="ui", actor=None):
         self.submitted.append((action, target, source))
 
         class J:
             id = f"job{len(self.submitted)}"
         return J()
+
+    def submit_pipeline(self, jd, source="ui", actor=None, params=None):
+        return self.submit("pipeline", jd.id, None, source)
 
 
 @pytest.fixture
@@ -175,18 +178,19 @@ def test_scheduler(store):
         Schedule(id="nightly", cron="0 3 * * *", action="configure"),
         Schedule(id="off", cron="* * * * *", action="drift", enabled=False),
     ]))
+    assert store.migrate_schedules() == ["nightly", "off"]  # 0.3 schedules become job definitions
     i = store.get_image("ubuntu-24.04")
     store.save_image(i.model_copy(update={"schedule": "0 4 * * 0"}))
     runner = FakeRunner()
     sch = Scheduler(store, runner)
 
     ids = {r["id"]: r for r in sch.overview(datetime(2026, 12, 12, 22, 0))}
-    assert set(ids) == {"nightly", "off", "image:ubuntu-24.04"}
+    assert set(ids) == {"job:nightly:0", "job:off:0", "image:ubuntu-24.04"}
     assert ids["image:ubuntu-24.04"]["builtin"] and ids["image:ubuntu-24.04"]["next"] == \
         datetime(2026, 12, 13, 4, 0).timestamp()
 
-    assert sch.run_due(datetime(2026, 12, 13, 3, 0, 5)) == ["nightly"]
-    assert runner.submitted == [("configure", None, "schedule")]
+    assert sch.run_due(datetime(2026, 12, 13, 3, 0, 5)) == ["job:nightly:0"]
+    assert runner.submitted == [("pipeline", "nightly", "schedule")]
     assert sch.run_due(datetime(2026, 12, 13, 3, 0, 40)) == []  # same minute: once
 
     runner.is_busy = True
@@ -199,7 +203,7 @@ def test_scheduler(store):
     runner.is_busy = True
     sch.run_due(datetime(2026, 12, 14, 3, 0))
     sch.run_due(datetime.fromtimestamp(datetime(2026, 12, 14, 3, 0).timestamp() + LATE_LIMIT + 60))
-    assert store.load_schedule_state()["nightly"]["status"] == "missed"
+    assert store.load_schedule_state()["job:nightly:0"]["status"] == "missed"
 
 
 def test_drift_interval_schedule(store):

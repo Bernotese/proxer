@@ -4,7 +4,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from ..models import VM
+from ..models import VM, ModuleSelection
 from ..proxmox import ProxmoxClient, ProxmoxError, StatusService
 from ..store import Store
 from . import EngineError, Reporter
@@ -169,13 +169,17 @@ class Engine:
             c.close()
 
     # --- guests -----------------------------------------------------------------
-    def configure(self, r: Reporter, names: list[str] | None = None, check_only: bool = False) -> list[RunResult]:
+    def configure(self, r: Reporter, names: list[str] | None = None, check_only: bool = False,
+                  modules: list[ModuleSelection] | None = None, secrets: dict | None = None) -> list[RunResult]:
+        """Run modules on guests. ``modules=None``: each VM's own modules (baseline first). A list: exactly
+        these modules with these inputs on every VM in ``names`` (a job's own module list); ``secrets``
+        then holds the stored secret inputs of that list and wins over the VM's own."""
         baseline = self.store.load_baseline()
         vms = [v for v in self.store.list_vms() if (names is None or v.name in names)
-               and self.store.selections(v, baseline)]
+               and (modules is not None or self.store.selections(v, baseline))]
         if names is None:
             vms = [v for v in vms if v.started]
-        if not vms:
+        if not vms or modules == []:
             r.log("No VM with modules to configure")
             return []
         mods = self.store.modules()
@@ -186,16 +190,23 @@ class Engine:
             c = None
         try:
             for vm in vms:
+                if cancelled(r):
+                    r.log("! cancelled: the remaining machines are skipped")
+                    break
                 host = self.address(vm, c)
                 if not host:
                     r.log(f"✘ {vm.name}: no address yet (static IP, or a running guest agent, is needed)")
                     results.append(RunResult(vm=vm.name, error="no address"))
                     continue
                 conn = self.connect(vm, host)
-                res = run_modules(conn, {**vm.model_dump(mode="json"), "address": host},
-                                  [(i, inp) for i, inp, _ in self.store.selections(vm, baseline)], mods,
-                                  self.store.run_secrets(vm, baseline), r,
-                                  check_only=check_only, vault=self.store.vault, actor=_actor(r))
+                if modules is None:
+                    sels = [(i, inp) for i, inp, _ in self.store.selections(vm, baseline)]
+                    run_secrets = self.store.run_secrets(vm, baseline)
+                else:  # a job's own list: only the job's stored secrets, per module
+                    sels = [(m.id, dict(m.inputs)) for m in modules]
+                    run_secrets = {m.id: dict((secrets or {}).get(m.id) or {}) for m in modules}
+                res = run_modules(conn, {**vm.model_dump(mode="json"), "address": host}, sels, mods,
+                                  run_secrets, r, check_only=check_only, vault=self.store.vault, actor=_actor(r))
                 counts = ", ".join(f"{n} {k}" for k, n in sorted(res.counts().items())) or "nothing to do"
                 if not res.error:
                     r.log(f"{'✘' if res.failed else '✔'} {vm.name}: {counts}")
@@ -284,6 +295,9 @@ class Engine:
             r.log("No running VM to check")
         out = []
         for vm, host in targets:
+            if cancelled(r):
+                r.log("! cancelled: the remaining machines are skipped")
+                break
             r.log(f"… {vm.name}: checking updates on {host}")
             out.append(self._record(r, collect(self.connect(vm, host), vm.name)))
         return out
@@ -302,6 +316,9 @@ class Engine:
             return names is None
         ok = True
         for vm, host in targets:
+            if cancelled(r):
+                r.log("! cancelled: the remaining machines are skipped")
+                return False
             conn = self.connect(vm, host)
             what = ", ".join(k for k, v in (("apt", opts.apt), ("docker", opts.docker), ("reboot", opts.reboot)) if v)
             r.log(f"… {vm.name}: updating ({what or 'nothing selected'}) on {host}")
@@ -370,6 +387,12 @@ class Engine:
             return {img.id: b.versions(img.id, rows) for img in self.store.list_images()}
         finally:
             c.close()
+
+
+def cancelled(r: Reporter) -> bool:
+    """Cooperative cancel: a reporter (a Job) may offer ``cancelled()``; checked between machines."""
+    fn = getattr(r, "cancelled", None)
+    return bool(fn()) if callable(fn) else False
 
 
 class _Quiet:

@@ -1,13 +1,17 @@
 """Background jobs: one engine run at a time, with a live log and structured events for the UI.
 
-Finished jobs are saved to ``.proxer/jobs/`` so their logs survive a restart.
+A job is either an ad-hoc action (``POST /api/jobs``: plan, deploy, configure, ...) or a run of a
+job definition (``action = "pipeline"``, ``job_def`` = its id, see pipelines.py). Finished jobs are
+saved to ``.proxer/jobs/`` so their logs survive a restart; files from older versions still load.
 """
 from __future__ import annotations
 
+import copy
 import json
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -15,26 +19,35 @@ from typing import Any, Literal
 from .engine import EngineError
 from .engine.service import Engine
 from .engine.vms import ApplyOptions
+from .models import JobDef
 from .proxmox import ProxmoxError
 
 Action = Literal["plan", "apply", "configure", "check", "deploy", "destroy", "drift", "image-build", "power",
                  "updates", "upgrade"]
-Status = Literal["queued", "running", "succeeded", "failed"]
+Status = Literal["queued", "running", "succeeded", "failed", "cancelled"]
+DONE = ("succeeded", "failed", "cancelled")
 KEEP_JOBS = 200
 
 
 @dataclass
 class Job:
     id: str
-    action: Action
+    action: str  # an Action, or "pipeline" for a run of a job definition
     target: str | None = None
     options: dict[str, Any] = field(default_factory=dict)
-    source: str = "ui"  # ui | api | schedule | cli
+    source: str = "ui"  # ui | api | schedule | hook | cli | rerun
     status: Status = "queued"
     created: float = field(default_factory=time.time)
     finished: float | None = None
     lines: list[str] = field(default_factory=list)
     events: list[dict] = field(default_factory=list)
+    job_def: str | None = None
+    actor: str | None = None  # who started it: admin, token:<name>, hook, scheduler
+    params: dict[str, Any] = field(default_factory=dict)
+    rerun_of: str | None = None
+    started: float | None = None
+    cancel_requested: bool = False
+    pipeline: dict | None = None  # stages -> steps -> status (+ per-host status) of a pipeline run
     cond: threading.Condition = field(default_factory=threading.Condition, repr=False)
 
     # Reporter protocol
@@ -45,25 +58,63 @@ class Job:
 
     def event(self, etype: str, **data: Any) -> None:
         with self.cond:
-            self.events.append({"type": etype, "t": time.time(), **data})
+            ev = {"type": etype, "t": time.time(), **data}
+            self.events.append(ev)
+            self._track(ev)
             self.cond.notify_all()
 
+    def cancelled(self) -> bool:
+        return self.cancel_requested
+
+    def _track(self, ev: dict) -> None:
+        """Keep the pipeline state current from its events (the UI does the same from the stream)."""
+        t = ev["type"]
+        if t == "pipeline":
+            self.pipeline = {"name": ev.get("name"), "stages": [
+                {"name": s["name"], "status": "pending", "steps": [
+                    {**copy.deepcopy(st), "status": "pending",
+                     "host_status": {h: "pending" for h in st.get("hosts", [])}} for st in s["steps"]]}
+                for s in ev.get("stages", [])]}
+            return
+        if not self.pipeline or t not in ("stage", "step", "step_host"):
+            return
+        try:
+            stage = self.pipeline["stages"][ev["stage"]]
+            if t == "stage":
+                stage["status"] = ev["status"]
+                return
+            step = stage["steps"][ev["step"]]
+            if t == "step":
+                step["status"] = ev["status"]
+                for k in ("started", "finished", "allowed_failure"):
+                    if k in ev:
+                        step[k] = ev[k]
+            else:
+                step.setdefault("host_status", {})[ev["host"]] = ev["status"]
+        except (IndexError, KeyError, TypeError):
+            pass
+
     def to_json(self) -> dict:
-        return {**self.summary(), "log": self.lines, "events": self.events}
+        return {**self.summary(), "log": self.lines, "events": self.events, "pipeline": self.pipeline}
 
     @classmethod
     def from_json(cls, data: dict) -> Job:
         job = cls(id=data["id"], action=data["action"], target=data.get("target"),
                   options=data.get("options") or {}, source=data.get("source", "ui"), status=data["status"],
-                  created=data["created"], finished=data.get("finished"))
+                  created=data["created"], finished=data.get("finished"), job_def=data.get("job_def"),
+                  actor=data.get("actor"), params=data.get("params") or {}, rerun_of=data.get("rerun_of"),
+                  started=data.get("started"), pipeline=data.get("pipeline"))
         job.lines = list(data.get("log") or [])
         job.events = list(data.get("events") or [])
         return job
 
     def summary(self) -> dict:
+        stages = [{"name": s["name"], "status": s["status"]} for s in (self.pipeline or {}).get("stages", [])]
         return {"id": self.id, "action": self.action, "target": self.target, "options": self.options,
                 "source": self.source, "status": self.status, "created": self.created,
-                "finished": self.finished, "lines": len(self.lines)}
+                "finished": self.finished, "lines": len(self.lines), "job_def": self.job_def,
+                "actor": self.actor, "params": self.params, "rerun_of": self.rerun_of, "started": self.started,
+                "cancel_requested": self.cancel_requested, "stages": stages}
 
 
 class JobFailed(Exception):
@@ -82,10 +133,12 @@ def load_env_file(path: Path) -> dict[str, str]:
 
 
 class JobRunner:
-    def __init__(self, root: Path, engine: Engine, after: Any = None):
+    def __init__(self, root: Path, engine: Engine, after: Any = None,
+                 notify: Callable[[Job, JobDef, str], None] | None = None):
         self.root = root
         self.engine = engine
         self.after = after or (lambda job: None)  # called after every job (commit, cache clear)
+        self.notify = notify  # called at the end of a pipeline run with its final status
         self.jobs: dict[str, Job] = {}
         self._lock = threading.Lock()
 
@@ -125,29 +178,56 @@ class JobRunner:
     def busy(self) -> bool:
         return any(j.status in ("queued", "running") for j in self.jobs.values())
 
-    def submit(self, action: Action, target: str | None = None, options: dict | None = None,
-               source: str = "ui", wait: bool = False) -> Job:
+    def runs_of(self, job_id: str) -> list[Job]:
+        return sorted((j for j in self.jobs.values() if j.job_def == job_id), key=lambda j: -j.created)
+
+    def submit(self, action: Action | str, target: str | None = None, options: dict | None = None,
+               source: str = "ui", wait: bool = False, actor: str | None = None,
+               jobdef: JobDef | None = None, params: dict | None = None, rerun_of: str | None = None) -> Job:
         with self._lock:
             if self.busy():
                 raise RuntimeError("another job is still running")
-            job = Job(id=uuid.uuid4().hex[:12], action=action, target=target, options=options or {}, source=source)
+            job = Job(id=uuid.uuid4().hex[:12], action=action, target=target, options=options or {}, source=source,
+                      actor=actor, job_def=jobdef.id if jobdef else None, params=params or {}, rerun_of=rerun_of)
             self.jobs[job.id] = job
         self._save(job)
-        t = threading.Thread(target=self._run, args=(job,), daemon=True)
+        t = threading.Thread(target=self._run, args=(job, jobdef), daemon=True)
         t.start()
         if wait:
             t.join()
         return job
 
-    def _run(self, job: Job) -> None:
+    def submit_pipeline(self, jd: JobDef, source: str = "ui", actor: str | None = None,
+                        params: dict | None = None, wait: bool = False, rerun_of: str | None = None) -> Job:
+        """Start a run of a job definition. ``params`` must already be resolved (pipelines.resolve_params)."""
+        return self.submit("pipeline", jd.id, {}, source=source, wait=wait, actor=actor, jobdef=jd,
+                           params=params, rerun_of=rerun_of)
+
+    def cancel(self, job_id: str) -> bool:
+        """Cooperative: the run stops at the next machine or step boundary."""
+        job = self.jobs.get(job_id)
+        if not job or job.status not in ("queued", "running"):
+            return False
+        job.cancel_requested = True
+        job.log("! cancel requested: stopping after the current machine")
+        return True
+
+    def _run(self, job: Job, jobdef: JobDef | None = None) -> None:
         job.status = "running"
+        job.started = time.time()
         final: Status = "failed"
         e = self.engine
         o = job.options
         names = [job.target] if job.target else None
         try:
             ok = True
-            if job.action == "plan":
+            if job.action == "pipeline":
+                from .pipelines import run_pipeline
+
+                if jobdef is None:
+                    raise JobFailed(f"job definition '{job.target}' not found")
+                ok = run_pipeline(job, e, jobdef, job.params)
+            elif job.action == "plan":
                 e._report_plan(job, e.plan())
             elif job.action in ("apply", "deploy"):
                 ids = o.get("destroy_vmids")
@@ -181,24 +261,33 @@ class JobRunner:
                 ok = e.update(job, names, o)
             else:
                 raise JobFailed(f"unknown action {job.action}")
-            if not ok:
+            if job.cancel_requested:
+                final = "cancelled"
+                job.log(f"■ {job.action} cancelled")
+            elif not ok:
                 raise JobFailed(f"{job.action} finished with errors")
-            final = "succeeded"
-            job.log(f"✔ {job.action} finished")
+            else:
+                final = "succeeded"
+                job.log(f"✔ {job.action} finished")
         except (JobFailed, EngineError, ProxmoxError) as err:
-            final = "failed"
+            final = "cancelled" if job.cancel_requested else "failed"
             job.log(f"✘ {err}")
         except Exception as err:  # noqa: BLE001 - surface anything to the UI log
             final = "failed"
             job.log(f"✘ internal error: {err!r}")
         finally:
-            # The job counts as running until the workspace is committed and the job is saved, so the
-            # next job (and anyone polling) sees the finished state.
+            # The job counts as running until the workspace is committed, the notification is sent and
+            # the job is saved, so the next job (and anyone polling) sees the finished state.
             job.finished = time.time()
             try:
                 self.after(job)
             except Exception as err:  # noqa: BLE001
                 job.log(f"! after-job hook failed: {err!r}")
+            if jobdef is not None and self.notify is not None:
+                try:
+                    self.notify(job, jobdef, final)
+                except Exception as err:  # noqa: BLE001 - a notification never fails a run
+                    job.log(f"! notification failed: {type(err).__name__}")
             job.status = final  # type: ignore[assignment]
             self._save(job)
             with job.cond:
