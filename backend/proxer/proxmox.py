@@ -140,8 +140,11 @@ class ProxmoxClient:
         rows = self.get("/cluster/resources", type="vm") or []
         return [r for r in rows if r.get("type") == "qemu" and not r.get("template")]
 
-    def guest_ipv4(self, node: str, vmid: int) -> list[str]:
-        """IPv4 addresses reported by the QEMU guest agent. Empty if the agent is not running."""
+    def guest_ipv4(self, node: str, vmid: int, primary_mac: str | None = None) -> list[str]:
+        """IPv4 addresses reported by the QEMU guest agent. Empty if the agent is not running.
+
+        With ``primary_mac`` (net0's MAC) the addresses of that card come first, so a VM with
+        several cards is reached on its primary one."""
         try:
             data = (
                 self.get(f"/nodes/{node}/qemu/{vmid}/agent/network-get-interfaces")
@@ -150,7 +153,11 @@ class ProxmoxClient:
         except ProxmoxError:
             return []
         ips: list[str] = []
-        for iface in data.get("result", []):
+        ifaces = [i for i in data.get("result", []) if isinstance(i, dict)]
+        if primary_mac:
+            mac = primary_mac.lower()
+            ifaces.sort(key=lambda i: str(i.get("hardware-address", "")).lower() != mac)
+        for iface in ifaces:
             if iface.get("name") == "lo":
                 continue
             for a in iface.get("ip-addresses", []):

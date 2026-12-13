@@ -1,0 +1,56 @@
+# Managed by Proxer (module ssh). sshd uses the first value it reads and this file is read first.
+{%- set user = vm.user | default('root') %}
+{%- set proxer_port = vm.ssh_port | default(22) | int %}
+{%- set root = inputs.permit_root_login %}
+{%- if user == 'root' and root in ('no', 'forced-commands-only') %}
+{%- set root = 'prohibit-password' %}
+# Root login stays possible with a key: Proxer logs in as root on this machine.
+{%- endif %}
+{%- set ver = (facts.os_version | default('0') or '0') | float %}
+{%- set new_ssh = (facts.os_id | default('') == 'ubuntu' and ver >= 25.04) or (facts.os_id | default('') == 'debian' and ver >= 13) %}
+Port {{ inputs.port }}
+{%- if proxer_port != inputs.port %}
+# Proxer connects on this port (the machine's SSH port); set that to {{ inputs.port }} to drop it.
+Port {{ proxer_port }}
+{%- endif %}
+
+PubkeyAuthentication yes
+PasswordAuthentication {{ 'yes' if inputs.password_auth and not inputs.pubkey_only else 'no' }}
+KbdInteractiveAuthentication {{ 'yes' if inputs.password_auth and not inputs.pubkey_only else 'no' }}
+PermitEmptyPasswords no
+{%- if inputs.pubkey_only %}
+AuthenticationMethods publickey
+{%- endif %}
+PermitRootLogin {{ root }}
+MaxAuthTries {{ inputs.max_auth_tries }}
+LoginGraceTime {{ inputs.login_grace_time }}
+{%- if inputs.allow_users %}
+AllowUsers {{ (inputs.allow_users + [user]) | unique | join(' ') }}
+{%- endif %}
+{%- if inputs.allow_groups %}
+AllowGroups {{ (inputs.allow_groups + [user]) | unique | join(' ') }}
+{%- endif %}
+
+ClientAliveInterval {{ inputs.client_alive_interval }}
+ClientAliveCountMax {{ inputs.client_alive_count_max }}
+X11Forwarding {{ 'yes' if inputs.x11_forwarding else 'no' }}
+AllowAgentForwarding {{ 'yes' if inputs.agent_forwarding else 'no' }}
+AllowTcpForwarding {{ 'yes' if inputs.tcp_forwarding else 'no' }}
+PrintLastLog {{ 'yes' if inputs.print_last_log else 'no' }}
+{%- if inputs.banner %}
+Banner /etc/ssh/proxer-banner
+{%- endif %}
+{%- if inputs.modern_crypto %}
+
+# Modern crypto only
+KexAlgorithms {{ 'mlkem768x25519-sha256,' if new_ssh else '' }}sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,diffie-hellman-group18-sha512,diffie-hellman-group16-sha512
+Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes192-ctr,aes128-ctr
+MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,umac-128-etm@openssh.com
+{%- endif %}
+{%- if inputs.extra_config | lines %}
+
+# Extra settings
+{%- for l in inputs.extra_config | lines %}
+{{ l }}
+{%- endfor %}
+{%- endif %}

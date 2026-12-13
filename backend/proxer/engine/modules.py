@@ -19,6 +19,7 @@ Built-in modules ship in ``proxer/modules``; a folder with the same id in the wo
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 from collections.abc import Callable
@@ -53,7 +54,9 @@ class Input(BaseModel):
     placeholder: str = ""
     min: float | None = None  # int: lowest value; string/text: shortest length
     max: float | None = None  # int: highest value; string/text: longest length
-    pattern: str = ""  # string/list: every value must match this regular expression (full match)
+    # string/list: every value must match this regular expression (full match);
+    # text: every line that is not empty or a # comment must match
+    pattern: str = ""
 
 
 class Port(BaseModel):
@@ -294,6 +297,12 @@ def _check_value(spec: Input, v: Any) -> list[str]:
                 out.append(f"longer than {spec.max:g} characters")
         if spec.pattern and spec.type in ("string", "list", "secret") and x and not re.fullmatch(spec.pattern, x):
             out.append(f"'{x if spec.type != 'secret' else '***'}' does not match {spec.pattern}")
+        if spec.pattern and spec.type == "text":
+            # Multi-line inputs: every line that is not empty or a # comment must match.
+            for n, line in enumerate(x.splitlines(), 1):
+                t = line.strip()
+                if t and not t.startswith("#") and not re.fullmatch(spec.pattern, t):
+                    out.append(f"line {n} '{t[:60]}' does not match {spec.pattern}")
     return out
 
 
@@ -419,6 +428,38 @@ def _sql_ident(v: Any, style: str = "mysql") -> str:
     return "`" + str(v).replace("`", "``") + "`"
 
 
+def _lines(v: Any) -> list[str]:
+    """Non-empty lines of a text input, stripped, without # comments."""
+    return [t for t in (x.strip() for x in str(v or "").splitlines()) if t and not t.startswith("#")]
+
+
+def _words(v: Any) -> list[str]:
+    return str(v or "").split()
+
+
+def _regex_escape(v: Any) -> str:
+    """Escape a value for an extended regular expression (grep -E, the `line` step's regexp)."""
+    return re.sub(r"([\\.^$|?*+()\[\]{}])", r"\\\1", str(v))
+
+
+def _iface(v: Any) -> ipaddress.IPv4Interface:
+    return ipaddress.IPv4Interface(str(v).strip())
+
+
+def _nth_host(v: Any, n: int) -> str:
+    """'10.10.0.1/24' | nth_host(100) -> '10.10.0.100' (counted from the network address)."""
+    return str(_iface(v).network[int(n)])
+
+
+NET_FILTERS = {
+    "ip_address": lambda v: str(_iface(v).ip),  # '10.0.0.1/24' -> '10.0.0.1'
+    "ip_network": lambda v: str(_iface(v).network),  # -> '10.0.0.0/24'
+    "ip_netmask": lambda v: str(_iface(v).netmask),  # -> '255.255.255.0'
+    "ip_prefix": lambda v: _iface(v).network.prefixlen,  # -> 24
+    "nth_host": _nth_host,
+}
+
+
 def _no_secret(name: str, *args: Any, **kwargs: Any) -> str:
     raise TemplateError(f"secret('{name}') is only available while a job runs")
 
@@ -429,7 +470,8 @@ def make_env(folder: Path | None, secret: Callable[..., str] | None = None) -> E
     env = ImmutableSandboxedEnvironment(loader=FileSystemLoader(str(folder / "templates")) if folder else None,
                                         undefined=StrictUndefined, keep_trailing_newline=True, autoescape=False)
     env.filters.update(quote=q, sql=_sql, sql_ident=_sql_ident, to_json=json.dumps,
-                       to_yaml=lambda v: yaml.safe_dump(v, sort_keys=False).rstrip("\n"))
+                       to_yaml=lambda v: yaml.safe_dump(v, sort_keys=False).rstrip("\n"),
+                       lines=_lines, words=_words, regex_escape=_regex_escape, **NET_FILTERS)
     # secret('name'), secret('name', generate=True, length=24), secret('name', field='private_key')
     env.globals["secret"] = secret or _no_secret
     return env
@@ -469,6 +511,77 @@ class SecretAccess:
                 raise TemplateError(f"vault entry '{name}' has no field '{field}'")
             return e["fields"][field]
         return e["value"]
+
+
+# --- the VM and its network cards in the module context --------------------------------------
+IFNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,15}$")
+
+
+def vm_context(vm: Any, host: str | None, pve_config: dict | None = None,
+               modules: list[str] | None = None) -> dict[str, Any]:
+    """``vm`` as modules see it: the spec plus ``address``, ``networks[i].index`` and ``.mac``
+    (from Proxmox when the spec does not fix one), ``network`` (= networks[0]) and ``all_modules``."""
+    from .vms import nic_mac  # late import: vms imports nothing from here, but keep the engine layering flat
+
+    data = vm.model_dump(mode="json")
+    cfg = pve_config or {}
+    nets = []
+    for i, n in enumerate(data.get("networks") or []):
+        mac = n.get("mac") or (nic_mac(cfg[f"net{i}"]) if cfg.get(f"net{i}") else None)
+        nets.append({**n, "index": i, "mac": mac})
+    data.update(networks=nets, network=nets[0] if nets else {}, address=host,
+                all_modules=list(modules if modules is not None else [m["id"] for m in data.get("modules", [])]))
+    return data
+
+
+class NicResolver:
+    """``nic(1)`` -> the guest's interface name for the VM's second card (by MAC, else by position);
+    ``nic('ens19')`` -> 'ens19'. ``nic_address(1)`` -> its IPv4 in CIDR form ('' if it has none)."""
+
+    def __init__(self, vm: dict, facts: dict, preview: bool = False):
+        self.vm, self.facts, self.preview = vm, facts, preview
+
+    def _ifaces(self) -> list[dict]:
+        return [i for i in (self.facts.get("interfaces") or []) if i.get("name") != "lo"]
+
+    def _index(self, which: Any) -> int | None:
+        s = str(which).strip()
+        return int(s) if s.isdigit() else None
+
+    def name(self, which: Any) -> str:
+        i = self._index(which)
+        if i is None:
+            name = str(which).strip()
+            if not IFNAME_RE.match(name):
+                raise ValueError(f"not an interface name: {name!r}")
+            return name
+        nets = self.vm.get("networks") or []
+        if i >= len(nets):
+            raise ValueError(f"the VM has no network card {i} (it has {len(nets)})")
+        if self.preview:
+            return f"<nic{i}>"
+        mac = (nets[i].get("mac") or "").lower()
+        ifaces = self._ifaces()
+        hit = next((x["name"] for x in ifaces if mac and str(x.get("mac", "")).lower() == mac), None)
+        if hit is None and not mac and i < len(ifaces):
+            hit = ifaces[i]["name"]  # no MAC known: interfaces in kernel order (= PCI order of the cards)
+        if hit is None or not IFNAME_RE.match(str(hit)):
+            raise ValueError(f"cannot find the interface of network card {i} (MAC {mac or 'unknown'}) on the guest")
+        return str(hit)
+
+    def address(self, which: Any) -> str:
+        i = self._index(which)
+        nets = self.vm.get("networks") or []
+        if i is not None and i < len(nets) and nets[i].get("mode") == "static" and nets[i].get("address"):
+            return str(nets[i]["address"])
+        if self.preview:
+            return ""
+        name = self.name(which)
+        x = next((x for x in self._ifaces() if x.get("name") == name), None)
+        return next((a for a in (x or {}).get("addresses", []) if ":" not in a), "")
+
+    def helpers(self) -> dict[str, Any]:
+        return {"nic": self.name, "nic_address": self.address}
 
 
 def render_value(env: Environment, value: Any, ctx: dict) -> Any:
@@ -518,7 +631,25 @@ if command -v cloud-init >/dev/null 2>&1; then timeout 900 cloud-init status --w
 printf '%s\n' "${ID:-}" "${VERSION_ID:-}" "${VERSION_CODENAME:-}" \
   "$(dpkg --print-architecture 2>/dev/null || uname -m)" "$(hostname)" "$(nproc)" \
   "$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)"
+ip -j addr show 2>/dev/null | tr -d '\n' || printf '[]'
+printf '\n'
 '''
+
+
+def parse_interfaces(text: str) -> list[dict]:
+    """`ip -j addr` -> [{name, mac, addresses: ['10.0.0.5/24', ...]}]."""
+    try:
+        data = json.loads(text or "[]")
+    except ValueError:
+        return []
+    out = []
+    for x in data if isinstance(data, list) else []:
+        if not isinstance(x, dict) or not x.get("ifname"):
+            continue
+        addrs = [f"{a['local']}/{a.get('prefixlen', 32)}" for a in x.get("addr_info") or []
+                 if isinstance(a, dict) and a.get("local") and a.get("family") in ("inet", "inet6")]
+        out.append({"name": str(x["ifname"]), "mac": str(x.get("address") or "").lower(), "addresses": addrs})
+    return out
 
 
 def gather_facts(conn: Connection) -> dict[str, Any]:
@@ -526,10 +657,12 @@ def gather_facts(conn: Connection) -> dict[str, Any]:
     if not r.ok:
         raise StepError(f"cannot reach {conn.host}: {(r.err or r.out).strip()[-300:]}")
     keys = ["os_id", "os_version", "codename", "arch", "hostname", "cpus", "memory_mb"]
-    vals = (r.out.strip().splitlines() + [""] * len(keys))[:len(keys)]
+    lines = r.out.strip().splitlines()
+    vals = (lines + [""] * len(keys))[:len(keys)]
     facts: dict[str, Any] = dict(zip(keys, vals, strict=True))
     for k in ("cpus", "memory_mb"):
         facts[k] = int(facts[k]) if str(facts[k]).isdigit() else 0
+    facts["interfaces"] = parse_interfaces(lines[len(keys)] if len(lines) > len(keys) else "")
     return facts
 
 
@@ -632,6 +765,7 @@ def _run_all(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mod
     name = res.vm
     given = dict(selections)
     order, warnings = order_modules([s[0] for s in selections], mods)
+    vm = {**vm, "all_modules": order}
     for w in warnings:
         report.log(f"! {name}: {w}")
     try:
@@ -672,7 +806,8 @@ def _run_module(conn: Connection, vm: dict, mod: Module, inputs: dict, facts: di
                 report: Reporter, check_only: bool, secret: Callable[..., str] | None = None) -> None:
     folder = Path(mod.path)
     env = make_env(folder, secret)
-    ctx: dict[str, Any] = {"inputs": inputs, "vm": vm, "facts": facts, "registered": {}}
+    ctx: dict[str, Any] = {"inputs": inputs, "vm": vm, "facts": facts, "registered": {},
+                           **NicResolver(vm, facts).helpers()}
     notified: list[str] = []
     name = vm.get("name", conn.host)
 
@@ -739,8 +874,9 @@ def plan_lines(mod: Module, inputs: dict, vm: dict) -> list[str]:
     """Steps as they would run, for the preview in the VM editor (no guest needed)."""
     env = make_env(Path(mod.path))
     facts = {"os_id": "ubuntu", "os_version": "24.04", "codename": "noble", "arch": "amd64",
-             "hostname": vm.get("name", ""), "cpus": 0, "memory_mb": 0}
-    ctx = {"inputs": inputs, "vm": vm, "facts": facts, "registered": {}, "item": None}
+             "hostname": vm.get("name", ""), "cpus": 0, "memory_mb": 0, "interfaces": []}
+    ctx = {"inputs": inputs, "vm": vm, "facts": facts, "registered": {}, "item": None,
+           **NicResolver(vm, facts, preview=True).helpers()}
     out = []
     for raw in mod.steps:
         label = describe_step(raw)

@@ -16,7 +16,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 from urllib.parse import quote, unquote
 
-from ..models import VM, Settings
+from ..models import VM, Network, Settings
 from ..proxmox import ProxmoxClient, ProxmoxError
 from . import EngineError, Reporter
 
@@ -26,12 +26,12 @@ IMAGE_TAG = "proxer-image"
 # Spec field shown to people for each compared Proxmox setting.
 SPEC_FIELD = {
     "name": "name", "cores": "cores", "memory": "memory_mb", "disk_gb": "disk.size_gb",
-    "bridge": "network.bridge", "vlan": "network.vlan", "ipconfig0": "network",
     "ciuser": "user", "sshkeys": "ssh_keys", "tags": "tags", "description": "description",
     "onboot": "on_boot", "started": "started",
 }
-REBOOT_FIELDS = {"cores", "memory", "ipconfig0", "ciuser", "sshkeys"}
-CLOUDINIT_FIELDS = {"ipconfig0", "ciuser", "sshkeys"}
+NIC_KEY = re.compile(r"^(net|ipconfig)(\d+)$")
+REBOOT_FIELDS = {"cores", "memory", "ciuser", "sshkeys"}  # plus every ipconfig<i>
+CLOUDINIT_FIELDS = {"ciuser", "sshkeys"}  # plus every ipconfig<i>
 DISK_KEYS = re.compile(r"^(scsi|virtio|sata|ide)\d+$")
 
 
@@ -48,8 +48,24 @@ class Change:
 
     def to_dict(self) -> dict:
         d = asdict(self)
-        d["spec_field"] = SPEC_FIELD.get(self.field or "", self.field)
+        d["spec_field"] = spec_field(self.field)
         return d
+
+
+def spec_field(key: str | None) -> str | None:
+    m = NIC_KEY.match(key or "")
+    if m:
+        return f"networks[{m.group(2)}]"
+    return SPEC_FIELD.get(key or "", key)
+
+
+def nic_index(key: str | None) -> int | None:
+    m = NIC_KEY.match(key or "")
+    return int(m.group(2)) if m else None
+
+
+def is_cloudinit(key: str | None) -> bool:
+    return key in CLOUDINIT_FIELDS or (key or "").startswith("ipconfig")
 
 
 @dataclass
@@ -101,22 +117,35 @@ def ssh_keys_for(vm: VM, s: Settings, proxer_key: str | None) -> list[str]:
     return keys
 
 
-def ipconfig(vm: VM) -> str:
-    n = vm.network
+def ipconfig(n: Network) -> str:
     if n.mode == "static" and n.address:
         return f"ip={n.address}" + (f",gw={n.gateway}" if n.gateway else "")
     return "ip=dhcp"
 
 
+def net_spec(n: Network, s: Settings) -> str:
+    """The parts of a net<i> string Proxer manages, e.g. 'bridge=vmbr0,tag=20'."""
+    out = f"bridge={n.bridge or s.default_bridge}"
+    if n.vlan:
+        out += f",tag={n.vlan}"
+    if n.firewall is not None:
+        out += f",firewall={int(n.firewall)}"
+    if n.mac:
+        out += f",macaddr={n.mac}"
+    return out
+
+
 def desired_state(vm: VM, s: Settings, proxer_key: str | None) -> dict[str, Any]:
+    nics: dict[str, Any] = {}
+    for i, n in enumerate(vm.networks):
+        nics[f"net{i}"] = net_spec(n, s)
+        nics[f"ipconfig{i}"] = ipconfig(n)
     return {
         "name": vm.name,
         "cores": vm.cores,
         "memory": vm.memory_mb,
         "disk_gb": vm.disk.size_gb,
-        "bridge": vm.network.bridge or s.default_bridge,
-        "vlan": vm.network.vlan,
-        "ipconfig0": ipconfig(vm),
+        **nics,
         "ciuser": vm.user,
         "sshkeys": ssh_keys_for(vm, s, proxer_key),
         "tags": sorted({MANAGED_TAG, *vm.tags}),
@@ -170,18 +199,57 @@ def normalize_ipconfig(value: str) -> str:
     return f"ip={ip}" + (f",gw={kv['gw']}" if kv.get("gw") else "")
 
 
+NET_MODELS = ("virtio", "e1000", "e1000e", "rtl8139", "vmxnet3")
+
+
+def nic_mac(value: str) -> str | None:
+    kv = parse_kv(value)
+    mac = kv.get("macaddr") or next((kv[m] for m in NET_MODELS if kv.get(m)), None)
+    return mac.upper() if mac else None
+
+
+def actual_net(value: str) -> str:
+    """net<i> from Proxmox in the same form as :func:`net_spec`, with firewall and MAC always shown."""
+    kv = parse_kv(value)
+    out = f"bridge={kv.get('bridge', '')}"
+    if kv.get("tag"):
+        out += f",tag={kv['tag']}"
+    if kv.get("firewall") == "1":
+        out += ",firewall=1"
+    mac = nic_mac(value)
+    if mac:
+        out += f",macaddr={mac}"
+    return out
+
+
+def net_matches(want: str, have: str | None) -> bool:
+    """Bridge and VLAN must match; firewall and MAC only when the spec sets them."""
+    if have is None:
+        return False
+    w, h = parse_kv(want), parse_kv(have)
+    if w.get("bridge") != h.get("bridge") or w.get("tag") != h.get("tag"):
+        return False
+    if "firewall" in w and w["firewall"] != h.get("firewall", "0"):
+        return False
+    return not ("macaddr" in w and w["macaddr"].upper() != (h.get("macaddr") or "").upper())
+
+
 def actual_state(config: dict, status: str | None) -> dict[str, Any]:
-    net = parse_kv(config.get("net0", ""))
     disk_key = boot_disk(config)
     keys = unquote(config.get("sshkeys", "") or "")
+    nics: dict[str, Any] = {}
+    for i in sorted({int(m.group(2)) for k in config if (m := NIC_KEY.match(k))}):
+        if config.get(f"net{i}"):
+            nics[f"net{i}"] = actual_net(config[f"net{i}"])
+        if config.get(f"ipconfig{i}") or i == 0:
+            # Proxmox treats a missing ipconfig0 as DHCP; further cards without one get no address.
+            nics[f"ipconfig{i}"] = normalize_ipconfig(config.get(f"ipconfig{i}", ""))
     return {
         "name": config.get("name"),
         "cores": int(config.get("cores") or 1) * int(config.get("sockets") or 1),
         "memory": int(str(config.get("memory") or 512)),
         "disk_gb": size_gb(config.get(disk_key, "")) if disk_key else 0,
-        "bridge": net.get("bridge"),
-        "vlan": int(net["tag"]) if net.get("tag") else None,
-        "ipconfig0": normalize_ipconfig(config.get("ipconfig0", "")),
+        **nics,
         "ciuser": config.get("ciuser"),
         "sshkeys": [k.strip() for k in keys.splitlines() if k.strip()],
         "tags": tags_of(config.get("tags")),
@@ -294,6 +362,12 @@ def diff(vm: VM, vmid: int, want: dict, have: dict) -> list[Change]:
         if key == "sshkeys":
             if sorted(desired) == sorted(current or []):
                 continue
+        elif key.startswith("net") and NIC_KEY.match(key):
+            if net_matches(desired, current):
+                continue
+            note = "adds a network card" if current is None else ""
+            out.append(Change(vm.name, "update", key, current, desired, vmid=vmid, note=note))
+            continue
         elif desired == current:
             continue
         if key == "disk_gb":
@@ -306,20 +380,34 @@ def diff(vm: VM, vmid: int, want: dict, have: dict) -> list[Change]:
         if key == "started":
             out.append(Change(vm.name, "start" if desired else "stop", key, current, desired, vmid=vmid))
             continue
-        note = "takes effect after a reboot" if key in REBOOT_FIELDS and running else ""
+        reboot = key in REBOOT_FIELDS or key.startswith("ipconfig")
+        note = "takes effect after a reboot" if reboot and running else ""
         out.append(Change(vm.name, "update", key, current, desired, vmid=vmid, note=note))
+    # Cards Proxmox has but the spec no longer lists: removed (a change, never a replace).
+    for key, current in have.items():
+        i = nic_index(key)
+        if i is None or key in want or current is None:
+            continue
+        if key.startswith("ipconfig") and f"net{i}" in have and f"net{i}" not in want:
+            continue  # goes together with its card
+        out.append(Change(vm.name, "update", key, current, None, vmid=vmid,
+                          note="removes the network card" if key.startswith("net") else "removes the address setting"))
     return out
 
 
 def config_payload(changes: list[Change], config: dict, want: dict) -> dict[str, Any]:
     """Proxmox config fields for the 'update' changes of one VM."""
     data: dict[str, Any] = {}
+    delete: list[str] = []
     for c in changes:
         if c.kind != "update" or c.field is None:
             continue
         k = c.field
-        if k in ("bridge", "vlan"):
-            data["net0"] = net0(config.get("net0", ""), want["bridge"], want["vlan"])
+        i = nic_index(k)
+        if i is not None and c.desired is None:
+            delete += [k] + ([f"ipconfig{i}"] if k.startswith("net") and config.get(f"ipconfig{i}") else [])
+        elif i is not None and k.startswith("net"):
+            data[k] = net_value(config.get(k, ""), want[k])
         elif k == "sshkeys":
             data["sshkeys"] = encode_keys(want["sshkeys"])
         elif k == "tags":
@@ -327,24 +415,38 @@ def config_payload(changes: list[Change], config: dict, want: dict) -> dict[str,
         elif k == "onboot":
             data["onboot"] = bool(want["onboot"])
         elif k == "description" and not want["description"]:
-            data["delete"] = ",".join(filter(None, [data.get("delete"), "description"]))
+            delete.append("description")
         elif k == "cores":
             data["cores"] = want["cores"]
             if int(config.get("sockets") or 1) != 1:
                 data["sockets"] = 1
         else:
             data[k] = want[k]
+    if delete:
+        data["delete"] = ",".join(dict.fromkeys(delete))
     return data
 
 
+def net_value(current: str, spec: str) -> str:
+    """The full net<i> string: model, MAC and other options from Proxmox, the managed parts from the spec."""
+    want = parse_kv(spec)
+    parts = [p for p in str(current or "").split(",") if p]
+    model = next((p for p in parts if p.split("=", 1)[0] in NET_MODELS), "virtio")
+    if want.get("macaddr"):
+        model = f"{model.split('=', 1)[0]}={want['macaddr']}"
+    managed = {"bridge", "tag", "macaddr", *(["firewall"] if "firewall" in want else [])}
+    keep = [p for p in parts if p.split("=", 1)[0] not in (*NET_MODELS, *managed)]
+    out = [model, f"bridge={want['bridge']}"]
+    if want.get("tag"):
+        out.append(f"tag={want['tag']}")
+    if "firewall" in want:
+        out.append(f"firewall={want['firewall']}")
+    return ",".join(out + keep)
+
+
 def net0(current: str, bridge: str, vlan: int | None) -> str:
-    parts = [p for p in str(current or "virtio").split(",") if p and not p.startswith(("bridge=", "tag="))]
-    if not parts:
-        parts = ["virtio"]
-    parts.insert(1, f"bridge={bridge}")
-    if vlan:
-        parts.append(f"tag={vlan}")
-    return ",".join(parts)
+    """Kept for older callers: net<i> with this bridge and VLAN."""
+    return net_value(current, f"bridge={bridge}" + (f",tag={vlan}" if vlan else ""))
 
 
 def encode_keys(keys: list[str]) -> str:
@@ -469,7 +571,7 @@ class VMApplier:
         if data:
             self.r.log(f"… {vm.name}: updating {', '.join(sorted(data))}")
             self.c.wait_task(vp.node, self.c.post(f"{base}/config", **data), timeout=self.opts.task_timeout)
-            if CLOUDINIT_FIELDS & {c.field for c in vp.changes if c.field}:
+            if any(is_cloudinit(c.field) for c in vp.changes):
                 try:
                     self.c.put(f"{base}/cloudinit")
                 except ProxmoxError as e:
@@ -491,7 +593,7 @@ class VMApplier:
         notes = sorted({c.note for c in vp.changes if c.note})
         self.r.log(f"✔ {vm.name}: {len(vp.changes)} change(s) applied" + (f" ({'; '.join(notes)})" if notes else ""))
         if vm.started and self.opts.wait_for_ip:
-            self._wait_ip(vp.node, vp.vmid or 0, vm.name, quick=True)
+            self._wait_ip(vp.node, vp.vmid or 0, vm.name, quick=True, mac=nic_mac(vp.config.get("net0", "")))
 
     def create(self, vp: VMPlan) -> None:
         vm, s = vp.vm, self.s
@@ -512,13 +614,20 @@ class VMApplier:
         data = {
             "cores": want["cores"], "sockets": 1, "memory": want["memory"], "description": want["description"] or None,
             "tags": ";".join(want["tags"]), "onboot": want["onboot"], "agent": "enabled=1",
-            "net0": net0(config.get("net0", ""), want["bridge"], want["vlan"]),
-            "ipconfig0": want["ipconfig0"], "ciuser": want["ciuser"], "sshkeys": encode_keys(want["sshkeys"]),
+            "ciuser": want["ciuser"], "sshkeys": encode_keys(want["sshkeys"]),
         }
+        for i in range(len(vm.networks)):
+            data[f"net{i}"] = net_value(config.get(f"net{i}", ""), want[f"net{i}"])
+            data[f"ipconfig{i}"] = want[f"ipconfig{i}"]
+        # Cards the template has beyond the spec's.
+        extra = sorted(k for k in config if (m := NIC_KEY.match(k)) and int(m.group(2)) >= len(vm.networks))
+        delete = list(extra)
         if not want["description"]:
             # The clone inherits the template's build note; without this the next plan shows drift.
             data.pop("description")
-            data["delete"] = "description"
+            delete.append("description")
+        if delete:
+            data["delete"] = ",".join(delete)
         if not any("cloudinit" in str(v) for k, v in config.items() if DISK_KEYS.match(k)):
             # On virtio-scsi, not IDE: on q35 an IDE drive sits on AHCI, which the Debian 12 cloud kernel lacks.
             data["scsi1"] = f"{storage}:cloudinit"
@@ -531,19 +640,19 @@ class VMApplier:
         if vm.started:
             self._start(node, vmid, vm.name)
             if self.opts.wait_for_ip:
-                self._wait_ip(node, vmid, vm.name)
+                self._wait_ip(node, vmid, vm.name, mac=vm.network.mac or nic_mac(config.get("net0", "")))
         self.r.log(f"✔ {vm.name}: created as VM {vmid}")
 
     def _start(self, node: str, vmid: int, name: str) -> None:
         self.r.log(f"… {name}: starting")
         self.c.wait_task(node, self.c.post(f"/nodes/{node}/qemu/{vmid}/status/start"), timeout=300)
 
-    def _wait_ip(self, node: str, vmid: int, name: str, quick: bool = False) -> list[str]:
+    def _wait_ip(self, node: str, vmid: int, name: str, quick: bool = False, mac: str | None = None) -> list[str]:
         deadline = time.monotonic() + (20 if quick else self.opts.ip_timeout)
         if not quick:
             self.r.log(f"… {name}: waiting for the guest agent to report an address")
         while True:
-            ips = self.c.guest_ipv4(node, vmid)
+            ips = self.c.guest_ipv4(node, vmid, mac)
             if ips:
                 self.on_address(name, vmid, ips)
                 self.r.log(f"✔ {name}: address {ips[0]}")
@@ -584,10 +693,8 @@ def adopt(vm: VM, change: dict) -> VM:
         data["memory_mb"] = int(cur)
     elif key == "disk_gb":
         data["disk"]["size_gb"] = int(cur)
-    elif key == "bridge":
-        data["network"]["bridge"] = cur
-    elif key == "vlan":
-        data["network"]["vlan"] = cur
+    elif key in ("bridge", "vlan"):  # drift reports from before 0.4
+        data["networks"][0]["bridge" if key == "bridge" else "vlan"] = cur
     elif key == "tags":
         data["tags"] = [t for t in (cur or []) if t != MANAGED_TAG]
     elif key == "description":
@@ -598,12 +705,38 @@ def adopt(vm: VM, change: dict) -> VM:
         data["started"] = bool(cur)
     elif key == "ciuser":
         data["user"] = cur
-    elif key == "ipconfig0":
-        kv = parse_kv(cur or "")
-        if kv.get("ip", "dhcp") == "dhcp":
-            data["network"].update(mode="dhcp", address=None, gateway=None)
-        else:
-            data["network"].update(mode="static", address=kv.get("ip"), gateway=kv.get("gw"))
+    elif nic_index(key) is not None:
+        _adopt_nic(data["networks"], str(key), cur)
     else:
-        raise EngineError(f"'{SPEC_FIELD.get(key or '', key)}' cannot be adopted; change it in the spec")
+        raise EngineError(f"'{spec_field(key)}' cannot be adopted; change it in the spec")
     return VM(**data)
+
+
+def _adopt_nic(nets: list[dict], key: str, cur: Any) -> None:
+    i = nic_index(key)
+    assert i is not None
+    if i > len(nets):
+        raise EngineError(f"cannot adopt {key}: the spec has only {len(nets)} network card(s)")
+    if key.startswith("net") and cur is None:  # the card is gone on Proxmox
+        if i == 0:
+            raise EngineError("net0 cannot be removed")
+        if i < len(nets):
+            del nets[i]
+        return
+    if i == len(nets):
+        nets.append(Network().model_dump())
+    n = nets[i]
+    if key.startswith("net"):
+        kv = parse_kv(cur or "")
+        n["bridge"] = kv.get("bridge") or None
+        n["vlan"] = int(kv["tag"]) if kv.get("tag") else None
+        if n.get("firewall") is not None or kv.get("firewall") == "1":
+            n["firewall"] = kv.get("firewall") == "1"
+        if n.get("mac"):
+            n["mac"] = kv.get("macaddr") or n["mac"]
+        return
+    kv = parse_kv(cur or "")
+    if not cur or kv.get("ip", "dhcp") == "dhcp":
+        n.update(mode="dhcp", address=None, gateway=None)
+    else:
+        n.update(mode="static", address=kv.get("ip"), gateway=kv.get("gw"))

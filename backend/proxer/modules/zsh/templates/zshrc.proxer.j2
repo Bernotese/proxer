@@ -1,0 +1,117 @@
+# Managed by Proxer (module zsh): system-wide settings for interactive zsh.
+# Loaded from /etc/zsh/zshrc, before ~/.zshrc. Skip it with PROXER_ZSH=off in ~/.zshenv.
+[[ ${PROXER_ZSH:-} == off ]] && return
+
+# --- history ---------------------------------------------------------------------------
+HISTFILE=${HISTFILE:-$HOME/.zsh_history}
+HISTSIZE={{ inputs.history_size }}
+SAVEHIST={{ inputs.history_size }}
+setopt extended_history inc_append_history share_history hist_ignore_all_dups hist_ignore_space \
+  hist_reduce_blanks hist_verify
+setopt auto_cd auto_pushd pushd_ignore_dups interactive_comments no_beep extended_glob
+
+# --- completion ------------------------------------------------------------------------
+autoload -Uz compinit
+[[ -d ${XDG_CACHE_HOME:-$HOME/.cache} ]] || mkdir -p ${XDG_CACHE_HOME:-$HOME/.cache}
+compinit -i -d ${XDG_CACHE_HOME:-$HOME/.cache}/zcompdump-$ZSH_VERSION
+zstyle ':completion:*' menu select
+zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}' 'r:|[._-]=* r:|=*'
+zstyle ':completion:*' list-colors ${(s.:.)LS_COLORS}
+zstyle ':completion:*' group-name ''
+zstyle ':completion:*:descriptions' format '%F{8}-- %d --%f'
+zstyle ':completion:*' use-cache on
+zstyle ':completion:*' cache-path ${XDG_CACHE_HOME:-$HOME/.cache}/zcompcache
+
+# --- keys --------------------------------------------------------------------------------
+bindkey -e
+autoload -Uz up-line-or-beginning-search down-line-or-beginning-search
+zle -N up-line-or-beginning-search
+zle -N down-line-or-beginning-search
+bindkey '^[[A' up-line-or-beginning-search
+bindkey '^[OA' up-line-or-beginning-search
+bindkey '^[[B' down-line-or-beginning-search
+bindkey '^[OB' down-line-or-beginning-search
+bindkey '^[[1;5C' forward-word
+bindkey '^[[1;5D' backward-word
+bindkey '^[[H' beginning-of-line
+bindkey '^[[F' end-of-line
+bindkey '^[[3~' delete-char
+{%- if inputs.aliases %}
+
+# --- aliases -----------------------------------------------------------------------------
+alias ls='ls --color=auto' ll='ls -alFh' la='ls -A' l='ls -CF'
+alias grep='grep --color=auto' ip='ip -color=auto' diff='diff --color=auto'
+alias ..='cd ..' ...='cd ../..' df='df -h' du='du -h' free='free -h'
+alias ports='ss -tulpn' j='journalctl -e' jf='journalctl -f' sc='systemctl'
+{%- endif %}
+{%- if inputs.extra_aliases | lines %}
+{%- for a in inputs.extra_aliases | lines %}
+alias {{ a.split('=', 1)[0] }}={{ a.split('=', 1)[1] | quote }}
+{%- endfor %}
+{%- endif %}
+
+# --- prompt ------------------------------------------------------------------------------
+autoload -Uz add-zsh-hook
+typeset -g _proxer_branch='' _proxer_took=''
+typeset -gi _proxer_t0=-1
+_proxer_git() {  # the branch from .git/HEAD, without running git
+  local d=$PWD head
+  _proxer_branch=''
+  while [[ -n $d ]]; do
+    if [[ -f $d/.git/HEAD ]]; then
+      head=$(<$d/.git/HEAD)
+      if [[ $head == ref:* ]]; then _proxer_branch=${head##*/}; else _proxer_branch=${head[1,7]}; fi
+      return
+    fi
+    [[ $d == / ]] && return
+    d=${d:h}
+  done
+}
+_proxer_preexec() { _proxer_t0=$SECONDS }
+_proxer_precmd() {  # how long the last command took, shown from 5 s on
+  _proxer_took=''
+  if (( _proxer_t0 >= 0 )); then
+    local took=$(( SECONDS - _proxer_t0 ))
+    (( took >= 5 )) && _proxer_took=" ${took}s"
+  fi
+  _proxer_t0=-1
+  _proxer_git
+}
+add-zsh-hook preexec _proxer_preexec
+add-zsh-hook precmd _proxer_precmd
+setopt prompt_subst
+_proxer_user='%(!.%F{196}%B.%F{114})%n%b%f%F{8}@%f%F{81}%m%f'
+_proxer_vcs='${_proxer_branch:+ %F{8}on%f %F{141}${_proxer_branch}%f}'
+{%- if inputs.prompt == 'minimal' %}
+PROMPT='%F{81}%m%f %F{252}%~%f'$_proxer_vcs' %(?.%F{114}.%F{203})❯%f '
+RPROMPT='%(?..%F{203}✘ %?%f)'
+{%- elif inputs.prompt == 'classic' %}
+PROMPT=$_proxer_user'%F{8}:%f%F{75}%~%f'$_proxer_vcs'%(!.#.$) '
+RPROMPT='%(?..%F{203}✘ %?%f)'
+{%- else %}
+PROMPT=$'\n'$_proxer_user' %F{8}in%f %F{75}%B%~%b%f'$_proxer_vcs'%F{221}${_proxer_took}%f'$'\n''%(?.%F{114}.%F{203}[%?] )❯%f '
+{%- endif %}
+
+# --- plugins -----------------------------------------------------------------------------
+[[ -r /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh ]] && source /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh
+ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=8'
+{%- if inputs.fzf %}
+if (( $+commands[fzf] )); then
+  if fzf --zsh >/dev/null 2>&1; then
+    source <(fzf --zsh)
+  else
+    [[ -r /usr/share/doc/fzf/examples/key-bindings.zsh ]] && source /usr/share/doc/fzf/examples/key-bindings.zsh
+    [[ -r /usr/share/doc/fzf/examples/completion.zsh ]] && source /usr/share/doc/fzf/examples/completion.zsh
+  fi
+fi
+{%- endif %}
+{%- if inputs.starship %}
+(( $+commands[starship] )) && eval "$(starship init zsh)"
+{%- endif %}
+{%- if inputs.extra %}
+
+# --- extra -------------------------------------------------------------------------------
+{{ inputs.extra.rstrip() }}
+{%- endif %}
+# syntax highlighting must come last
+[[ -r /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]] && source /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh

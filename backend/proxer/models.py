@@ -38,6 +38,8 @@ NODE_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,62})$")
 STORAGE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._-]{0,99}$")
 BRIDGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,14}$")
 USER_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
+MAC_RE = re.compile(r"^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$")
+MAX_NICS = 8
 
 
 def _match(rx: re.Pattern, what: str, v: str | None) -> str | None:
@@ -82,11 +84,19 @@ class Disk(BaseModel):
 
 
 class Network(BaseModel):
+    """One network card: net<i> and ipconfig<i> on Proxmox (cloud-init configures the address)."""
     bridge: str | None = None  # falls back to settings.default_bridge
     vlan: int | None = Field(None, ge=1, le=4094)
     mode: Literal["dhcp", "static"] = "dhcp"
     address: str | None = None  # CIDR, e.g. 192.168.1.50/24
-    gateway: str | None = None
+    gateway: str | None = None  # usually only on the first card (the default route)
+    mac: str | None = None  # fixed MAC address; empty = the one Proxmox generated (kept)
+    firewall: bool | None = None  # Proxmox firewall flag on the card; None = leave it as it is
+
+    @field_validator("mac")
+    @classmethod
+    def _mac(cls, v: str | None) -> str | None:
+        return (_match(MAC_RE, "MAC address", v) or "").upper() or None if v else None
 
     @field_validator("bridge")
     @classmethod
@@ -148,8 +158,10 @@ class VM(BaseModel):
     cores: int = Field(2, ge=1, le=512)
     memory_mb: int = Field(2048, ge=128)
     disk: Disk = Field(default_factory=Disk)
-    network: Network = Field(default_factory=Network)
+    # net0, net1, ...: the first card carries the default gateway and is the one Proxer reaches the VM on.
+    networks: list[Network] = Field(default_factory=lambda: [Network()], min_length=1, max_length=MAX_NICS)
     user: str = "proxer"
+    ssh_port: int = Field(22, ge=1, le=65535)  # the port Proxer connects to (see the ssh module)
     ssh_keys: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
     started: bool = True
@@ -169,7 +181,16 @@ class VM(BaseModel):
             if "apps" in data and "modules" not in data:
                 data["modules"] = data.pop("apps")
             data.pop("apps", None)
+            if "network" in data:  # files and clients from before 0.4 have one card: it becomes net0
+                legacy = data.pop("network")
+                rest = list(data.get("networks") or [])[1:]
+                data["networks"] = [legacy if legacy is not None else {}, *rest]
         return data
+
+    @property
+    def network(self) -> Network:
+        """The first card (net0). Kept for code and modules written for one card."""
+        return self.networks[0]
 
     @field_validator("name")
     @classmethod

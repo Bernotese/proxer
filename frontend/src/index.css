@@ -903,3 +903,8 @@ tr.click { cursor: pointer; } tr.click:hover td { background: var(--bezel-2); }
 .log-section > summary { cursor: pointer; font-size: var(--fs-sm); padding: 4px 2px; display: flex; gap: 8px; align-items: center; color: var(--console-ink); border-bottom: 1px solid rgb(255 255 255 / 8%); }
 .log-section .log-body { margin: 2px 0 6px; white-space: pre-wrap; max-height: none; background: none; border: none; box-shadow: none; color: var(--console-ink); padding: 4px 0 4px 18px; }
 .chips .chip svg, .card p.small svg, .card div.small > svg { width: 12px; height: 12px; vertical-align: -2px; }
+/* === C: VmEditor network cards === */
+.nic-list { gap: 12px; }
+.nic-card { border: 1px solid var(--rule); border-radius: var(--r-2); background: var(--bezel-2); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.nic-card details summary { cursor: pointer; }
+.nic-card details[open] summary { margin-bottom: 6px; }

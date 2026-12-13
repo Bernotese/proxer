@@ -52,6 +52,8 @@ export const api = {
   vms: () => req<VMOut[]>('GET', '/api/vms'),
   vm: (name: string) => req<VMOut>('GET', `/api/vms/${encodeURIComponent(name)}`),
   saveVm: (vm: VM) => req<VMOut>('PUT', `/api/vms/${encodeURIComponent(vm.name)}`, vm),
+  /** create only: 409 when a machine with that name exists */
+  createVm: (vm: VM) => req<VMOut>('POST', '/api/vms', vm),
   deleteVm: (name: string) => req<{ ok: boolean; note?: string }>('DELETE', `/api/vms/${encodeURIComponent(name)}`),
   status: () => req<StatusReport>('GET', '/api/status'),
   vmStatus: (name: string) => req<StatusReport>('GET', `/api/vms/${encodeURIComponent(name)}/status`),

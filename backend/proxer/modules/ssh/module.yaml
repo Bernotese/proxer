@@ -1,0 +1,134 @@
+id: ssh
+name: SSH server
+description: Configures the OpenSSH server (port, logins, forwarding, modern crypto, banner, extra keys) without locking Proxer out.
+notes: |
+  Writes /etc/ssh/sshd_config.d/05-proxer-ssh.conf. sshd uses the first value it reads for most
+  settings and reads the drop-ins in name order, so this file wins over the main sshd_config,
+  cloud-init's 50-cloud-init.conf and the base module's 10-proxer.conf. The new file is checked
+  with `sshd -t` before it is put in place: when sshd rejects it, the old file stays and the step
+  fails with sshd's message. sshd is then reloaded (on Ubuntu 22.10 and later, where ssh.socket
+  listens instead of sshd, the socket is restarted when the port changes).
+
+  Proxer keeps access: public key login stays on, the machine's user (Access tab) is always added
+  to "Allowed users" and its group to "Allowed groups", and root login is never turned off while
+  Proxer logs in as root. sshd always listens on the SSH port of the machine (Access tab, 22 by
+  default) as well as on the port set here.
+
+  Changing the port: set it here and tick the confirmation, then run Configure. sshd now listens
+  on both ports. Then set the same port as the machine's SSH port (Access tab) and run Configure
+  again: Proxer connects on the new port and sshd stops listening on the old one. With the firewall
+  module (ufw) on the machine, the new port is allowed in ufw as well. Your own SSH clients need
+  `-p <port>` or a `Port` line in ~/.ssh/config.
+
+  Modern crypto limits key exchange, ciphers and MACs to current algorithms (curve25519, sntrup761
+  and, on OpenSSH 9.9+, ML-KEM; ChaCha20-Poly1305 and AES-GCM/CTR; encrypt-then-MAC SHA-2). Very old
+  clients (OpenSSH before 6.5, old PuTTY) may then fail to connect.
+
+  Extra keys: one per line as `user key`, e.g. `alice ssh-ed25519 AAAA... laptop`. Keys are added
+  to the user's ~/.ssh/authorized_keys; keys taken out of the list stay until removed by hand.
+category: Security
+icon: terminal
+order: 3
+ports:
+  - {port: 22, label: SSH}
+inputs:
+  port: {type: int, default: 22, min: 1, max: 65535, label: Port}
+  confirm_port: {type: bool, default: false, label: "I changed the port on purpose (see notes)",
+                 help: "Needed for any port other than 22"}
+  password_auth: {type: bool, default: false, label: Allow password login}
+  pubkey_only: {type: bool, default: true, label: "Public keys only (no password, no keyboard-interactive)"}
+  permit_root_login: {type: choice, options: [prohibit-password, "no", forced-commands-only, "yes"],
+                      default: prohibit-password, label: Root login}
+  allow_users: {type: list, default: [], label: Allowed users, help: "Empty = everyone; the machine's user is always added",
+                pattern: "[a-z_][a-z0-9_-]*[$]?(@[A-Za-z0-9.*?/:-]+)?"}
+  allow_groups: {type: list, default: [], label: Allowed groups, help: "Empty = every group; the machine's user's group is always added",
+                 pattern: "[a-z_][a-z0-9_-]*"}
+  max_auth_tries: {type: int, default: 3, min: 1, max: 20, label: Login attempts per connection}
+  login_grace_time: {type: int, default: 30, min: 0, max: 600, label: Seconds to log in, help: "0 = no limit"}
+  client_alive_interval: {type: int, default: 300, min: 0, max: 86400, label: Keepalive interval (seconds),
+                          help: "0 = off"}
+  client_alive_count_max: {type: int, default: 3, min: 1, max: 100, label: Missed keepalives before disconnect}
+  x11_forwarding: {type: bool, default: false, label: X11 forwarding}
+  agent_forwarding: {type: bool, default: false, label: Agent forwarding}
+  tcp_forwarding: {type: bool, default: true, label: TCP forwarding (ssh -L / -R tunnels)}
+  modern_crypto: {type: bool, default: true, label: Modern crypto only (key exchange, ciphers, MACs)}
+  print_last_log: {type: bool, default: true, label: Show the last login after logging in}
+  banner: {type: text, default: "", label: Banner before login, help: "Shown before the password/key prompt; empty = none"}
+  authorized_keys:
+    type: text
+    default: ""
+    label: Extra authorized keys
+    help: "One per line: user key [comment]"
+    pattern: "[a-z_][a-z0-9_-]*\\s+(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\\.com|sk-ecdsa-sha2-nistp256@openssh\\.com)\\s+[A-Za-z0-9+/]+=*(\\s+\\S.*)?"
+  extra_config:
+    type: text
+    default: ""
+    label: Extra sshd settings
+    help: "One setting per line, e.g. MaxSessions 20; Match blocks are not allowed here"
+    pattern: "(?![Mm][Aa][Tt][Cc][Hh]\\b)[A-Za-z][A-Za-z0-9]*\\s+\\S.*"
+steps:
+  - name: Port change confirmed
+    when: inputs.port != 22 and not inputs.confirm_port
+    command:
+      cmd: >-
+        echo "Port {{ inputs.port }}: tick 'I changed the port on purpose' to use a port other than 22,
+        then set the machine's SSH port (Access tab) to {{ inputs.port }} once sshd listens on it" >&2; exit 1
+      onlyif: "true"
+  - name: Install the OpenSSH server
+    package: {name: openssh-server}
+  - name: Banner
+    when: inputs.banner != ""
+    file: {dest: /etc/ssh/proxer-banner, content: "{{ inputs.banner.rstrip() ~ '\n' }}"}
+  - name: Banner removed
+    when: inputs.banner == ""
+    file: {dest: /etc/ssh/proxer-banner, state: absent}
+  - name: New sshd settings
+    template: {src: sshd.conf.j2, dest: /etc/ssh/proxer/05-proxer-ssh.conf}
+  - name: sshd settings checked and in place
+    command:
+      cmd: |
+        new=/etc/ssh/proxer/05-proxer-ssh.conf
+        dest=/etc/ssh/sshd_config.d/05-proxer-ssh.conf
+        install -d -m 0755 /etc/ssh/sshd_config.d /run/sshd
+        if [ -f "$dest" ]; then cp -p "$dest" "$dest.proxer-old"; fi
+        install -m 0644 "$new" "$dest"
+        if ! out=$(sshd -t 2>&1); then
+          if [ -f "$dest.proxer-old" ]; then mv -f "$dest.proxer-old" "$dest"; else rm -f "$dest"; fi
+          echo "sshd -t rejected the new settings, the old ones stay: $out" >&2
+          exit 1
+        fi
+        rm -f "$dest.proxer-old"
+      unless: cmp -s /etc/ssh/proxer/05-proxer-ssh.conf /etc/ssh/sshd_config.d/05-proxer-ssh.conf
+    notify: reload
+  - name: Extra authorized keys
+    loop: "{{ inputs.authorized_keys | lines }}"
+    command:
+      cmd: |
+        u={{ (item | words)[0] | quote }}
+        h=$(getent passwd "$u" | cut -d: -f6)
+        if [ -z "$h" ]; then echo "user $u does not exist on the machine" >&2; exit 1; fi
+        g=$(id -gn "$u")
+        install -d -m 0700 -o "$u" -g "$g" "$h/.ssh"
+        touch "$h/.ssh/authorized_keys"
+        chown "$u:$g" "$h/.ssh/authorized_keys"
+        chmod 0600 "$h/.ssh/authorized_keys"
+        printf '%s\n' {{ (item | words)[1:] | join(' ') | quote }} >> "$h/.ssh/authorized_keys"
+      unless: >-
+        h=$(getent passwd {{ (item | words)[0] | quote }} | cut -d: -f6) && [ -n "$h" ] &&
+        grep -qxF {{ (item | words)[1:] | join(' ') | quote }} "$h/.ssh/authorized_keys"
+  - name: ufw allows the SSH port (only when ufw is installed)
+    when: inputs.port != 22
+    command:
+      cmd: ufw allow {{ inputs.port }}/tcp
+      unless: "! command -v ufw >/dev/null 2>&1 || ufw show added | grep -qxF {{ ('ufw allow ' ~ inputs.port ~ '/tcp') | quote }}"
+handlers:
+  reload:
+    command:
+      cmd: |
+        sshd -t
+        if systemctl is-enabled --quiet ssh.socket 2>/dev/null || systemctl is-active --quiet ssh.socket; then
+          # Ubuntu 22.10+: the socket listens; its ports come from sshd_config via a generator.
+          systemctl daemon-reload
+          systemctl restart ssh.socket
+        fi
+        systemctl try-reload-or-restart ssh

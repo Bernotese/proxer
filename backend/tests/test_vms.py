@@ -99,7 +99,7 @@ def test_field_diffs_and_update(pve, client):
                     "user": "admin"})
     p = plan(client, s, [changed], KEY)
     assert kinds(p) == sorted([("update", "cores"), ("update", "memory"), ("resize", "disk_gb"),
-                               ("update", "bridge"), ("update", "vlan"), ("update", "ipconfig0"),
+                               ("update", "net0"), ("update", "ipconfig0"),
                                ("update", "ciuser"), ("update", "sshkeys"), ("update", "tags"),
                                ("update", "description"), ("update", "onboot")])
     assert any("after a reboot" in c.note for c in p.changes if c.field == "cores")
@@ -113,7 +113,7 @@ def test_field_diffs_and_update(pve, client):
     assert any(p.endswith("/cloudinit") for p in pve.paths("PUT"))
 
     smaller = changed.model_copy(update={"disk": changed.disk.model_copy(update={"size_gb": 10}),
-                                         "network": Network(), "started": False})
+                                         "networks": [Network()], "started": False})
     p = plan(client, s, [smaller], KEY)
     errs = [c for c in p.changes if c.kind == "error"]
     assert errs and "only grow" in errs[0].note
@@ -207,6 +207,11 @@ def test_failed_task_is_reported(pve, client):
     ("disk_gb", 64, lambda v: v.disk.size_gb == 64),
     ("bridge", "vmbr9", lambda v: v.network.bridge == "vmbr9"),
     ("vlan", 7, lambda v: v.network.vlan == 7),
+    ("net0", "bridge=vmbr9,tag=7,macaddr=BC:24:11:00:00:01",
+     lambda v: v.network.bridge == "vmbr9" and v.network.vlan == 7),
+    ("net1", "bridge=vmbr1,macaddr=BC:24:11:00:00:02",
+     lambda v: len(v.networks) == 2 and v.networks[1].bridge == "vmbr1"),
+    ("ipconfig1", "ip=10.9.0.1/24", lambda v: v.networks[1].address == "10.9.0.1/24"),
     ("tags", ["proxer", "x"], lambda v: v.tags == ["x"]),
     ("description", "d", lambda v: v.description == "d"),
     ("onboot", False, lambda v: v.on_boot is False),
@@ -274,3 +279,102 @@ def test_destroy_refuses_templates(pve, client):
     with pytest.raises(Exception, match="template"):
         applier.destroy(160, "pve", "tpl")
     assert 160 in pve.vms
+
+
+def test_legacy_network_loads_as_first_card():
+    vm = VM(**{"name": "a", "network": {"bridge": "vmbr1", "vlan": 3, "mode": "static", "address": "10.0.0.5/24"}})
+    assert len(vm.networks) == 1 and vm.network.bridge == "vmbr1" and vm.networks[0].vlan == 3
+    dumped = vm.model_dump(mode="json")
+    assert "network" not in dumped and dumped["networks"][0]["address"] == "10.0.0.5/24"
+    assert VM(name="b").networks == [Network()]
+    with pytest.raises(ValueError):
+        VM(name="c", networks=[])
+    with pytest.raises(ValueError):
+        VM(name="c", networks=[{}] * 9)
+    assert VM(name="d", networks=[{"mac": "bc:24:11:00:00:0a"}]).network.mac == "BC:24:11:00:00:0A"
+
+
+def test_two_cards_create_add_remove(pve, client):
+    s = Settings()
+    router = VM(name="router", networks=[
+        Network(),  # WAN: DHCP on vmbr0, default route
+        Network(bridge="vmbr1", mode="static", address="10.10.0.1/24"),  # LAN: no gateway
+    ])
+    ok, r, ids, _, _ = apply(client, s, [router])
+    assert ok, r.lines
+    vmid = ids["router"]
+    cfg = pve.vms[vmid]["config"]
+    assert "bridge=vmbr0" in cfg["net0"] and cfg["ipconfig0"] == "ip=dhcp"
+    assert cfg["net1"].startswith("virtio=BC:24:11:BB:") and "bridge=vmbr1" in cfg["net1"]
+    assert cfg["ipconfig1"] == "ip=10.10.0.1/24"  # no gw: only the first card gets the default route
+    router = router.model_copy(update={"vmid": vmid})
+    assert plan(client, s, [router], KEY).changes == []
+
+    # A third card is an update (hot-plugged by Proxmox), not a replace.
+    three = VM(**{**router.model_dump(), "networks": [*router.model_dump()["networks"],
+                                                       {"bridge": "vmbr1", "vlan": 30, "firewall": True}]})
+    p = plan(client, s, [three], KEY)
+    assert kinds(p) == [("update", "ipconfig2"), ("update", "net2")]
+    assert next(c for c in p.changes if c.field == "net2").note == "adds a network card"
+    assert next(c for c in p.changes if c.field == "net2").to_dict()["spec_field"] == "networks[2]"
+    mac1 = cfg["net1"].split(",")[0]
+    ok, r, *_ = apply(client, s, [three])
+    assert ok, r.lines
+    assert "tag=30" in cfg["net2"] and "firewall=1" in cfg["net2"] and cfg["ipconfig2"] == "ip=dhcp"
+    assert cfg["net1"].split(",")[0] == mac1  # other cards keep their MAC
+    assert plan(client, s, [three], KEY).changes == []
+
+    # Back to two cards: net2 and ipconfig2 are deleted, nothing is destroyed.
+    p = plan(client, s, [router], KEY)
+    assert [(c.kind, c.field, c.desired) for c in p.changes] == [("update", "net2", None)]
+    assert not any(c.destructive for c in p.changes)
+    ok, r, *_ = apply(client, s, [router])
+    assert ok and vmid in pve.vms and "net2" not in cfg and "ipconfig2" not in cfg
+    assert pve.data_for("POST", rf"/qemu/{vmid}/config$")[-1]["delete"] == "net2,ipconfig2"
+    assert plan(client, s, [router], KEY).changes == []
+
+    # Drift on the second card and adopt it back into the spec.
+    cfg["net1"] = cfg["net1"].replace("bridge=vmbr1", "bridge=vmbr0")
+    cfg["ipconfig1"] = "ip=10.10.0.2/24"
+    p = plan(client, s, [router], KEY)
+    assert kinds(p) == [("update", "ipconfig1"), ("update", "net1")]
+    vm = router
+    for ch in p.changes:
+        vm = adopt(vm, ch.to_dict())
+    assert vm.networks[1].bridge == "vmbr0" and vm.networks[1].address == "10.10.0.2/24"
+    assert plan(client, s, [vm], KEY).changes == []
+
+
+def test_fixed_mac_and_firewall_flag(pve, client):
+    s = Settings()
+    vm = VM(name="a", networks=[Network(mac="BC:24:11:12:34:56", firewall=False)])
+    ok, r, ids, _, _ = apply(client, s, [vm])
+    assert ok, r.lines
+    cfg = pve.vms[ids["a"]]["config"]
+    assert cfg["net0"].startswith("virtio=BC:24:11:12:34:56,bridge=vmbr0") and "firewall=0" in cfg["net0"]
+    vm = vm.model_copy(update={"vmid": ids["a"]})
+    assert plan(client, s, [vm], KEY).changes == []
+    cfg["net0"] += ",firewall=1"
+    cfg["net0"] = cfg["net0"].replace(",firewall=0", "")
+    assert kinds(plan(client, s, [vm], KEY)) == [("update", "net0")]
+    # Without a firewall setting in the spec, Proxmox's flag is left alone.
+    loose = VM(name="a", vmid=ids["a"], networks=[Network(mac="BC:24:11:12:34:56")])
+    assert plan(client, s, [loose], KEY).changes == []
+
+
+def test_template_cards_beyond_the_spec_are_removed(pve, client):
+    pve.vms[9000]["config"]["net1"] = "virtio=BC:24:11:00:00:99,bridge=vmbr1"
+    ok, r, ids, _, _ = apply(client, Settings(), [VM(name="a")])
+    assert ok and "net1" not in pve.vms[ids["a"]]["config"]
+
+
+def test_guest_address_prefers_the_primary_card(pve, client):
+    pve.add_vm(170, "r", tags="proxer", status="running")
+    v4 = lambda ip: {"ip-address": ip, "ip-address-type": "ipv4"}  # noqa: E731
+    pve.agent_ifaces[170] = [
+        {"name": "lo", "ip-addresses": [v4("127.0.0.1")]},
+        {"name": "ens19", "hardware-address": "bc:24:11:00:00:02", "ip-addresses": [v4("10.10.0.1")]},
+        {"name": "ens18", "hardware-address": "bc:24:11:00:00:01", "ip-addresses": [v4("192.168.1.50")]},
+    ]
+    assert client.guest_ipv4("pve", 170) == ["10.10.0.1", "192.168.1.50"]
+    assert client.guest_ipv4("pve", 170, "BC:24:11:00:00:01") == ["192.168.1.50", "10.10.0.1"]

@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
-import { Card, CodeBlock, ErrorBox, Field, textToList } from '../components/ui'
+import { Card, CodeBlock, ErrorBox, Field, ListInput } from '../components/ui'
+import RunButtons from '../components/RunButtons'
 import { InputField } from '../components/ModuleInputs'
 import { ModIcon } from './Modules'
 import { go } from '../router'
 import { LivePanel, useLiveStatus } from '../components/LiveStatus'
-import { emptyVM, type Baseline, type ImageOut, type Module, type NodesInfo, type Settings, type VM } from '../types'
+import { emptyVM, MAX_NICS, type Baseline, type ImageOut, type Module, type Network, type NodesInfo, type Settings, type VM } from '../types'
 
 type Tab = 'general' | 'hardware' | 'network' | 'access' | 'modules'
 const TABS: [Tab, string][] = [['general', 'General'], ['hardware', 'Hardware'], ['network', 'Network'], ['access', 'Access'], ['modules', 'Modules']]
@@ -28,7 +29,11 @@ export default function VmEditor({ name }: { name?: string }) {
   const live = useLiveStatus(name)
 
   useEffect(() => {
-    api.settings().then(setSettings).catch((e) => setError(e.message))
+    api.settings().then((st) => {
+      setSettings(st)
+      // a new machine starts with the SSH user from Settings (not a hard-coded 'proxer')
+      if (!name) setVm((v) => (v && v.user === 'proxer' ? { ...v, user: st.ssh_user || v.user } : v))
+    }).catch((e) => setError(e.message))
     api.modules().then(setCatalog).catch((e) => setError(e.message))
     api.images().then((r) => setImages(r.images)).catch(() => {})
     api.nodes().then(setNodes).catch(() => {})
@@ -61,13 +66,16 @@ export default function VmEditor({ name }: { name?: string }) {
   }
   const setInput = (id: string, key: string, value: unknown) =>
     set({ modules: vm.modules.map((a) => (a.id === id ? { ...a, inputs: { ...a.inputs, [key]: value } } : a)) })
+  // What runs on this machine as edited (not yet saved): the baseline unless opted out or excluded, then its own.
+  const baselineOn = !!baseline?.enabled && vm.baseline !== false && !baseline.exclude.includes(vm.name)
+  const effective = new Set([...(baselineOn ? baseline!.modules.map((b) => b.id) : []), ...vm.modules.map((m) => m.id)])
   const storages = (nodes?.storages ?? []).filter((x) => String(x.content ?? '').includes('images')).map((x) => x.storage)
   const bridges = nodes?.bridges ?? []
 
   const save = async () => {
     setSaving(true); setError(null)
     try {
-      const r = await api.saveVm(vm)
+      const r = isNew ? await api.createVm(vm) : await api.saveVm(vm)
       setVm(r.vm); setSecretsSet(r.secrets_set); setSaved(true)
       if (isNew) go(`/vms/${r.vm.name}`)
     } catch (e) { setError((e as Error).message) } finally { setSaving(false) }
@@ -86,6 +94,7 @@ export default function VmEditor({ name }: { name?: string }) {
           <h1>{isNew ? 'New machine' : vm.name}</h1>
         </div>
         <div className="row gap">
+          {!isNew && <RunButtons target={vm.name} />}
           {!isNew && <button className="danger" onClick={remove}>Remove</button>}
           <button className="primary" disabled={saving} onClick={save}>{saving ? 'Saving…' : saved ? 'Saved ✓' : 'Save & commit'}</button>
         </div>
@@ -128,7 +137,7 @@ export default function VmEditor({ name }: { name?: string }) {
                 </Field>
               </div>
               <Field label="Tags" hint="Comma separated. Shown as tags in Proxmox; 'proxer' is always added.">
-                <input value={vm.tags.join(', ')} onChange={(e) => set({ tags: textToList(e.target.value) })} />
+                <ListInput value={vm.tags} onChange={(tags) => set({ tags })} />
               </Field>
               <label className="check"><input type="checkbox" checked={vm.started} onChange={(e) => set({ started: e.target.checked })} /> Running</label>
               <label className="check"><input type="checkbox" checked={vm.on_boot} onChange={(e) => set({ on_boot: e.target.checked })} /> Start when the Proxmox host boots</label>
@@ -148,37 +157,21 @@ export default function VmEditor({ name }: { name?: string }) {
           )}
 
           {tab === 'network' && (
-            <div className="form">
-              <div className="row gap">
-                <Field label="Bridge" hint={`Default: ${settings.default_bridge}`}>
-                  <input list="pve-bridges" value={vm.network.bridge ?? ''} placeholder={settings.default_bridge} onChange={(e) => set({ network: { ...vm.network, bridge: e.target.value || null } })} />
-                </Field>
-                <Field label="VLAN tag">
-                  <input type="number" value={vm.network.vlan ?? ''} onChange={(e) => set({ network: { ...vm.network, vlan: e.target.value ? Number(e.target.value) : null } })} />
-                </Field>
-              </div>
-              <div className="segmented">
-                {(['dhcp', 'static'] as const).map((m) => (
-                  <button key={m} className={vm.network.mode === m ? 'active' : ''} onClick={() => set({ network: { ...vm.network, mode: m } })}>{m === 'dhcp' ? 'DHCP' : 'Static IP'}</button>
-                ))}
-              </div>
-              {vm.network.mode === 'static' && (
-                <div className="row gap">
-                  <Field label="Address (CIDR)"><input value={vm.network.address ?? ''} placeholder="192.168.1.50/24" onChange={(e) => set({ network: { ...vm.network, address: e.target.value } })} /></Field>
-                  <Field label="Gateway"><input value={vm.network.gateway ?? ''} placeholder="192.168.1.1" onChange={(e) => set({ network: { ...vm.network, gateway: e.target.value } })} /></Field>
-                </div>
-              )}
-              {vm.network.mode === 'dhcp' && <p className="muted small">With DHCP the address is read from the QEMU guest agent after deploy, so the template needs the agent installed.</p>}
-            </div>
+            <NetworkCards nets={vm.networks} bridges={bridges} defaultBridge={settings.default_bridge} onChange={(networks) => set({ networks })} />
           )}
 
           {tab === 'access' && (
             <div className="form">
-              <Field label="User" hint="Created by cloud-init; Proxer connects as this user over SSH.">
-                <input value={vm.user} onChange={(e) => set({ user: e.target.value })} />
-              </Field>
+              <div className="row gap">
+                <Field label="User" hint="Created by cloud-init; Proxer connects as this user over SSH.">
+                  <input value={vm.user} onChange={(e) => set({ user: e.target.value })} />
+                </Field>
+                <Field label="SSH port" hint="The port Proxer connects to. Change it only after the ssh module made sshd listen there.">
+                  <input type="number" min={1} max={65535} value={vm.ssh_port ?? 22} onChange={(e) => set({ ssh_port: Number(e.target.value) || 22 })} />
+                </Field>
+              </div>
               <Field label="SSH public keys" hint={settings.default_ssh_keys.length ? 'Empty = keys from Settings' : 'One per line. Proxer’s own key is always added.'}>
-                <textarea rows={4} value={vm.ssh_keys.join('\n')} onChange={(e) => set({ ssh_keys: e.target.value.split('\n').map((s) => s.trim()).filter(Boolean) })} />
+                <SshKeysInput value={vm.ssh_keys} onChange={(ssh_keys) => set({ ssh_keys })} />
               </Field>
             </div>
           )}
@@ -207,8 +200,8 @@ export default function VmEditor({ name }: { name?: string }) {
                   {mods.map((mod) => {
                     const sel = vm.modules.find((a) => a.id === mod.id)
                     const inputs = Object.entries(mod.inputs)
-                    const missing = mod.requires.filter((r) => !vm.modules.some((m) => m.id === r) && !(baseline?.enabled && vm.baseline !== false && baseline.modules.some((b) => b.id === r)))
-                    const clash = mod.conflicts.filter((r) => vm.modules.some((m) => m.id === r))
+                    const missing = mod.requires.filter((r) => !effective.has(r))
+                    const clash = mod.conflicts.filter((r) => effective.has(r))
                     return (
                       <div key={mod.id} className={sel ? 'app selected' : 'app'}>
                         <label className="app-head">
@@ -229,7 +222,7 @@ export default function VmEditor({ name }: { name?: string }) {
                           <div className="app-vars">
                             {inputs.map(([key, spec]) => (
                               <InputField key={key} name={key} spec={spec} value={sel.inputs[key]}
-                                isSet={secretsSet.includes(`${mod.id.replace(/-/g, '_')}_${key}`)}
+                                isSet={secretsSet.includes(`${mod.id}/${key}`) || secretsSet.includes(`${mod.id.replace(/-/g, '_')}_${key}`)}
                                 onChange={(val) => setInput(mod.id, key, val)} />
                             ))}
                           </div>
@@ -242,7 +235,6 @@ export default function VmEditor({ name }: { name?: string }) {
             </div>
           )}
           <datalist id="pve-storages">{storages.map((x) => <option key={x} value={x} />)}</datalist>
-          <datalist id="pve-bridges">{bridges.map((x) => <option key={x} value={x} />)}</datalist>
         </Card>
 
         <Card title="Preview" actions={<span className="muted small">live: spec file, Proxmox settings, module steps</span>}>
@@ -265,5 +257,92 @@ function Slider({ label, value, min, max, step = 1, unit, onChange }: { label: s
         <span className="muted small">{unit}</span>
       </div>
     </Field>
+  )
+}
+
+/** SSH keys contain spaces and may contain commas in the comment: one per line, kept as typed while editing. */
+function SshKeysInput({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const [text, setText] = useState(() => value.join('\n'))
+  const [focused, setFocused] = useState(false)
+  const parse = (t: string) => t.split('\n').map((x) => x.trim()).filter(Boolean)
+  const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i])
+  const shown = focused || same(parse(text), value) ? text : value.join('\n')
+  return <textarea rows={4} className="mono" value={shown} onFocus={() => { setText(shown); setFocused(true) }} onBlur={() => setFocused(false)}
+    onChange={(e) => { setText(e.target.value); onChange(parse(e.target.value)) }} />
+}
+
+const NIC_ROLE = (i: number) => (i === 0 ? 'primary: default route, Proxer connects here' : 'extra card')
+
+/** The machine's network cards: net0 … net7. Order matters: card N is netN on Proxmox (and its MAC stays with the slot). */
+function NetworkCards({ nets, bridges, defaultBridge, onChange }: { nets: Network[]; bridges: string[]; defaultBridge: string; onChange: (n: Network[]) => void }) {
+  const put = (i: number, patch: Partial<Network>) => onChange(nets.map((n, j) => (j === i ? { ...n, ...patch } : n)))
+  const move = (i: number, d: number) => {
+    const j = i + d
+    if (j < 0 || j >= nets.length) return
+    const out = [...nets];
+    [out[i], out[j]] = [out[j], out[i]]
+    onChange(out)
+  }
+  const bridgeOptions = Array.from(new Set([defaultBridge, ...bridges]))
+  return (
+    <div className="form nic-list">
+      {nets.map((n, i) => (
+        <div key={i} className="nic-card">
+          <div className="row between center">
+            <div><strong className="mono">net{i}</strong> <span className="muted small">{NIC_ROLE(i)}</span></div>
+            <div className="row gap">
+              <button className="small" title="Move up" aria-label={`Move net${i} up`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
+              <button className="small" title="Move down" aria-label={`Move net${i} down`} disabled={i === nets.length - 1} onClick={() => move(i, 1)}>↓</button>
+              <button className="small danger" title="Remove this card" disabled={nets.length === 1} onClick={() => onChange(nets.filter((_, j) => j !== i))}>Remove</button>
+            </div>
+          </div>
+          <div className="row gap">
+            <Field label="Bridge" hint={`Default: ${defaultBridge}`}>
+              <select value={n.bridge ?? ''} onChange={(e) => put(i, { bridge: e.target.value || null })}>
+                <option value="">{defaultBridge} (default)</option>
+                {bridgeOptions.filter((b) => b && b !== defaultBridge).map((b) => <option key={b} value={b}>{b}</option>)}
+                {n.bridge && !bridgeOptions.includes(n.bridge) && <option value={n.bridge}>{n.bridge} (not on the node)</option>}
+              </select>
+            </Field>
+            <Field label="VLAN tag">
+              <input type="number" min={1} max={4094} value={n.vlan ?? ''} onChange={(e) => put(i, { vlan: e.target.value ? Number(e.target.value) : null })} />
+            </Field>
+          </div>
+          <div className="segmented">
+            {(['dhcp', 'static'] as const).map((m) => (
+              <button key={m} className={n.mode === m ? 'active' : ''}
+                // switching to DHCP drops the hidden static values, so they cannot block saving
+                onClick={() => put(i, m === 'dhcp' ? { mode: m, address: null, gateway: null } : { mode: m })}>{m === 'dhcp' ? 'DHCP' : 'Static IP'}</button>
+            ))}
+          </div>
+          {n.mode === 'static' && (
+            <div className="row gap">
+              <Field label="Address (CIDR)"><input className="mono" value={n.address ?? ''} placeholder={i === 0 ? '192.168.1.50/24' : '10.10.0.1/24'} onChange={(e) => put(i, { address: e.target.value || null })} /></Field>
+              <Field label="Gateway" hint={i === 0 ? '' : 'Usually empty: only the first card gets the default route.'}>
+                <input className="mono" value={n.gateway ?? ''} placeholder={i === 0 ? '192.168.1.1' : ''} onChange={(e) => put(i, { gateway: e.target.value || null })} />
+              </Field>
+            </div>
+          )}
+          <details className="small">
+            <summary className="muted">Advanced</summary>
+            <div className="row gap">
+              <Field label="MAC address" hint="Empty = keep the one Proxmox generated">
+                <input className="mono" value={n.mac ?? ''} placeholder="BC:24:11:…" onChange={(e) => put(i, { mac: e.target.value || null })} />
+              </Field>
+              <Field label="Proxmox firewall">
+                <select value={n.firewall == null ? '' : n.firewall ? 'on' : 'off'} onChange={(e) => put(i, { firewall: e.target.value === '' ? null : e.target.value === 'on' })}>
+                  <option value="">leave as it is</option><option value="on">on</option><option value="off">off</option>
+                </select>
+              </Field>
+            </div>
+          </details>
+        </div>
+      ))}
+      <div className="row gap center">
+        <button disabled={nets.length >= MAX_NICS} onClick={() => onChange([...nets, { bridge: bridges.find((b) => b !== defaultBridge) ?? null, mode: 'static' }])}>Add network card</button>
+        <span className="muted small">{nets.length} of {MAX_NICS}. A router needs two: net0 to your network, net1 to an internal bridge (module router).</span>
+      </div>
+      {nets[0]?.mode === 'dhcp' && <p className="muted small">With DHCP on net0 the address is read from the QEMU guest agent after deploy, so the template needs the agent installed.</p>}
+    </div>
   )
 }

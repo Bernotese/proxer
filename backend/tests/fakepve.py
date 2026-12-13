@@ -27,6 +27,7 @@ class FakePVE:
         self.bridges = ["vmbr0", "vmbr1"]
         self.calls: list[tuple[str, str, dict]] = []
         self.agent_ips: dict[int, list[str]] = {}
+        self.agent_ifaces: dict[int, list[dict]] = {}  # full network-get-interfaces answer per VM
         self.auto_ip = True  # running VMs report 10.0.0.<vmid % 250>
         self.nodes_extra: list[str] = []  # more cluster nodes in GET /nodes
         self.auto_poweroff = True  # a started VM with cicustom powers itself off (image builds)
@@ -169,6 +170,8 @@ class FakePVE:
             if method == "GET" and rest == "/agent/network-get-interfaces":
                 if vm["status"] != "running":
                     return httpx.Response(500, json={"data": None, "message": "QEMU guest agent is not running"})
+                if vmid in self.agent_ifaces:
+                    return {"result": self.agent_ifaces[vmid]}
                 ips = self.agent_ips.get(vmid) or ([f"10.0.0.{vmid % 250}"] if self.auto_ip else [])
                 return {"result": [
                     {"name": "lo", "ip-addresses": [{"ip-address": "127.0.0.1", "ip-address-type": "ipv4"}]},
@@ -191,6 +194,13 @@ class FakePVE:
             if method in ("POST", "PUT") and rest == "/config":
                 for k in [x for x in data.pop("delete", "").split(",") if x]:
                     cfg.pop(k, None)
+                for k, v in list(data.items()):
+                    if re.fullmatch(r"net\d+", k):
+                        model, _, rest = v.partition(",")
+                        if "=" not in model:  # Proxmox generates a MAC for a new card
+                            data[k] = f"{model}=BC:24:11:BB:00:{next(self._mac):02X}" + (f",{rest}" if rest else "")
+                        elif not re.fullmatch(r"\w+=([0-9A-F]{2}:){5}[0-9A-F]{2}", model):
+                            raise ValueError(f"invalid format - {k}: {v}")
                 cfg.update(data)
                 return self._upid("qmconfig", vmid) if method == "POST" else None
             if method == "PUT" and rest == "/resize":

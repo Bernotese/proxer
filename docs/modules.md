@@ -12,7 +12,8 @@ modules/<id>/
 ```
 
 Built-in modules ship with Proxer (`backend/proxer/modules/`): `base`, `firewall`, `docker`,
-`compose-app`, `container`, `nginx`, `apache`, `postgresql`, `mariadb`, `node-exporter`. Your own go in the
+`compose-app`, `container`, `nginx`, `apache`, `postgresql`, `mariadb`, `node-exporter`, `router`, `nfs`,
+`ssh`, `motd`, `zsh` (the user guide's "Built-in modules" table says what each does). Your own go in the
 workspace under `modules/<id>/`. A workspace folder with the same id as a built-in module
 replaces it. The easiest way to write or customise one is the module editor in the UI
 (Modules → New module, or Customize on a built-in one); it writes the same files.
@@ -86,7 +87,11 @@ Validation (checked when a VM or the baseline is saved, and again before a run):
   name:   {type: string, default: app, pattern: "[a-z0-9][a-z0-9_-]*", max: 63}   # full match; max = length
   ports:  {type: list, default: [], pattern: "[0-9]+/(tcp|udp)"}                 # every element must match
   host:   {type: string, default: "", placeholder: app.lab}
+  mounts: {type: text, default: "", pattern: "\\S+:/\\S*\\s+/\\S+"}            # text: every line must match
 ```
+
+For `text` inputs the pattern is checked per line; empty lines and lines starting with `#` are
+skipped (use the `lines` filter below to read them the same way).
 
 `required: true` makes an empty value an error (secrets: at run time, since they are stored
 separately). Values that are Jinja expressions are checked when they are rendered. Input keys
@@ -142,8 +147,10 @@ Context:
 | Name | What |
 |---|---|
 | `inputs` | This module's inputs with defaults applied |
-| `vm` | The VM spec (`vm.name`, `vm.cores`, `vm.tags`, `vm.network`, …) plus `vm.address` |
-| `facts` | `os_id`, `os_version`, `codename`, `arch`, `hostname`, `cpus`, `memory_mb` from the guest |
+| `vm` | The VM spec (`vm.name`, `vm.cores`, `vm.tags`, `vm.user`, `vm.ssh_port`, …) plus `vm.address` (where Proxer connects), `vm.networks` (each card with `index`, `bridge`, `vlan`, `mode`, `address`, `gateway`, `mac`; the MAC comes from Proxmox when the spec does not fix one), `vm.network` (= `vm.networks[0]`) and `vm.all_modules` (ids of every module of this run, in run order) |
+| `facts` | `os_id`, `os_version`, `codename`, `arch`, `hostname`, `cpus`, `memory_mb` and `interfaces` (from `ip -j addr`: `[{name, mac, addresses: ['10.0.0.5/24', …]}]`) from the guest |
+| `nic(x)` | Interface name on the guest: `nic(1)` (or `nic('1')`) is the VM's second card, found by its MAC (by position when no MAC is known); a name like `nic('ens19')` is returned as it is. Fails when the card does not exist |
+| `nic_address(x)` | That card's IPv4 in CIDR form: the static address from the spec, else the guest's, else `''` |
 | `item` | The current element inside a `loop` |
 | `registered` | Names set by `register` on steps that changed something |
 
@@ -165,8 +172,11 @@ The **Variables** page (Settings & templates view, or `GET /api/variables`) list
 that copies the expression.
 
 Filters: `quote` (shell-quote), `sql` (SQL string literal, `'` doubled), `sql_ident` (SQL identifier:
-`` `name` `` for MariaDB, `sql_ident('pg')` gives `"name"` for PostgreSQL), `to_json`, `to_yaml`, plus the
-Jinja2 built-ins. Use `| quote` for every value that goes into a shell command, and give inputs that
+`` `name` `` for MariaDB, `sql_ident('pg')` gives `"name"` for PostgreSQL), `to_json`, `to_yaml`,
+`lines` (non-empty lines of a text input without `#` comments), `words` (split on whitespace),
+`regex_escape` (for `line` regexps and `grep -E`), and for addresses `ip_address`, `ip_network`,
+`ip_netmask`, `ip_prefix` (`'10.0.0.1/24' | ip_netmask` → `255.255.255.0`) and `nth_host(n)`
+(`'10.0.0.1/24' | nth_host(100)` → `10.0.0.100`), plus the Jinja2 built-ins. Use `| quote` for every value that goes into a shell command, and give inputs that
 become names a `pattern`.
 
 Templates run in Jinja2's immutable sandbox: they can read `inputs`, `vm`, `facts` and call the filters,

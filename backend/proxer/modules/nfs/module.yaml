@@ -1,0 +1,89 @@
+id: nfs
+name: NFS mounts
+description: Mounts NFS shares (e.g. from a NAS) through /etc/fstab, optionally as systemd automounts.
+notes: |
+  Installs nfs-common and adds one /etc/fstab line per share, creates the mount point and mounts
+  it right away. A line is `server:/export /mount/point` with optional mount options as a third
+  column; without them the options below are used (plus `vers=` when a version is chosen).
+
+  Automount adds `noauto,x-systemd.automount`: the share is mounted on first access and unmounted
+  after the idle time, so a NAS that is off does not delay booting. Changed options take effect
+  at the next mount (reboot, or `umount` and `mount` the share).
+
+  To take a share away, list its mount point under "Remove": it is unmounted and its fstab line is
+  deleted. Taking it out of the list alone leaves it mounted. The NFS server must allow the
+  machine's address (the export's client list); with root_squash, root on this machine cannot
+  write files it does not own on the share.
+category: Storage
+icon: database
+order: 30
+inputs:
+  mounts:
+    type: text
+    label: Shares
+    default: ""
+    placeholder: nas.lab:/volume1/media /mnt/media
+    help: "One per line: server:/export /mount/point [options]; # starts a comment"
+    pattern: "[A-Za-z0-9.\\[\\]:-]+:/[^\\s#]*\\s+/[A-Za-z0-9._/-]+(\\s+[A-Za-z0-9_.,=:/@-]+)?"
+  options: {type: string, default: "defaults,_netdev", label: Mount options, help: "Used for lines without options",
+            pattern: "[A-Za-z0-9_.,=:/@-]+"}
+  version: {type: choice, options: ["", "4.2", "4.1", "4", "3"], default: "", label: NFS version,
+            help: "Empty = negotiate (newest the server offers)"}
+  automount: {type: bool, default: false, label: "Automount on access (systemd)"}
+  idle_timeout: {type: int, default: 600, min: 0, max: 86400, label: Automount idle time (seconds),
+                 help: "0 = stay mounted"}
+  remove: {type: list, default: [], label: Remove (mount points), help: "Unmounted and taken out of /etc/fstab",
+           pattern: "/[A-Za-z0-9._/-]+"}
+steps:
+  - name: Install the NFS client
+    package: {name: nfs-common}
+  - name: Mount point
+    loop: "{{ inputs.mounts | lines | map('words') | list }}"
+    command:
+      cmd: install -d -m 0755 {{ item[1] | quote }}
+      creates: "{{ item[1] }}"
+  - name: fstab entry
+    loop: "{{ inputs.mounts | lines | map('words') | list }}"
+    line:
+      path: /etc/fstab
+      regexp: "^[^#]\\S*\\s+{{ item[1] | regex_escape }}\\s"
+      line: >-
+        {{ item[0] }} {{ item[1] }} nfs {{ item[2] if item | length > 2 else (inputs.options
+        ~ (',vers=' ~ inputs.version if inputs.version else '')
+        ~ (',noauto,x-systemd.automount' ~ (',x-systemd.idle-timeout=' ~ inputs.idle_timeout if inputs.idle_timeout else '')
+           if inputs.automount else '')) }} 0 0
+    notify: reload
+  - name: Mounted
+    when: not inputs.automount
+    loop: "{{ inputs.mounts | lines | map('words') | list }}"
+    command:
+      cmd: systemctl daemon-reload && mount {{ item[1] | quote }}
+      unless: mountpoint -q {{ item[1] | quote }}
+  - name: Automount active
+    when: inputs.automount
+    loop: "{{ inputs.mounts | lines | map('words') | list }}"
+    command:
+      cmd: systemctl daemon-reload && systemctl start "$(systemd-escape -p --suffix=automount {{ item[1] | quote }})"
+      unless: >-
+        mountpoint -q {{ item[1] | quote }} ||
+        systemctl is-active --quiet "$(systemd-escape -p --suffix=automount {{ item[1] | quote }})"
+  - name: Unmount removed shares
+    loop: "{{ inputs.remove }}"
+    command:
+      cmd: |
+        systemctl stop "$(systemd-escape -p --suffix=automount {{ item | quote }})" 2>/dev/null || true
+        if mountpoint -q {{ item | quote }}; then umount {{ item | quote }} || umount -l {{ item | quote }}; fi
+      onlyif: >-
+        mountpoint -q {{ item | quote }} ||
+        systemctl is-active --quiet "$(systemd-escape -p --suffix=automount {{ item | quote }})"
+  - name: fstab entry removed
+    loop: "{{ inputs.remove }}"
+    line:
+      path: /etc/fstab
+      regexp: "^[^#]\\S*\\s+{{ item | regex_escape }}\\s"
+      line: "# (removed by Proxer) {{ item }}"
+      state: absent
+    notify: reload
+handlers:
+  reload:
+    command: {cmd: systemctl daemon-reload}
