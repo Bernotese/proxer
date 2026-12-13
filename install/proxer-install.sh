@@ -363,11 +363,11 @@ check_storage_mount() {
     msg_ok "Shared storage at $STORAGE_MOUNT is writable"
   elif [[ -d "$STORAGE_MOUNT" ]]; then
     msg_warn "$STORAGE_MOUNT is mounted but $SVC_USER cannot write to snippets/ yet (the host installer fixes the owner)"
+  else
+    msg_warn "$STORAGE_MOUNT is not mounted; image builds need it (re-run install/proxer.sh or see docs/first-deploy.md)"
   fi
   if [[ -d "$STORAGE_MOUNT/import" ]] && ! runuser -u "$SVC_USER" -- test -w "$STORAGE_MOUNT/import" 2>/dev/null; then
     msg_warn "$SVC_USER cannot write $STORAGE_MOUNT/import: Proxmox downloads images instead (needs Sys.Modify)"
-  else
-    msg_warn "$STORAGE_MOUNT is not mounted; image builds need it (re-run install/proxer.sh or see docs/first-deploy.md)"
   fi
 }
 
