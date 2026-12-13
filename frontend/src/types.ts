@@ -1,10 +1,36 @@
 export type InputType = 'string' | 'text' | 'bool' | 'int' | 'list' | 'secret' | 'choice'
-export type ModuleInput = { type: InputType; label: string; help: string; default: unknown; options: string[]; required: boolean }
-export type Module = {
-  id: string; name: string; description: string; category: string; version: number; os: string[]; requires: string[]
-  order: number; inputs: Record<string, ModuleInput>; steps: string[]; source: 'builtin' | 'workspace'; errors: string[]
+export type ModuleInput = {
+  type: InputType; label: string; help: string; default: unknown; options: string[]; required: boolean
+  placeholder?: string; min?: number | null; max?: number | null; pattern?: string
 }
-export type ModuleDetail = Module & { yaml: string; files: string[] }
+export type Port = { port: number; proto?: 'tcp' | 'udp'; label?: string }
+export type StepInfo = {
+  kind: string; label: string; main: string; when: string; loop: boolean; notify: string[]; register: string; guarded: boolean
+}
+/** A step as written in module.yaml: one step type key plus the common keys. */
+export type RawStep = Record<string, unknown>
+export type ModuleSpec = {
+  id: string; name: string; description?: string; notes?: string; category?: string; icon?: string; homepage?: string
+  version?: number; os?: string[]; requires?: string[]; conflicts?: string[]; order?: number; ports?: Port[]
+  inputs?: Record<string, ModuleInput>; steps?: RawStep[]; handlers?: Record<string, RawStep>
+}
+export type Module = {
+  id: string; name: string; description: string; notes: string; category: string; icon: string; homepage: string
+  version: number; os: string[]; requires: string[]; conflicts: string[]; order: number; ports: Port[]
+  inputs: Record<string, ModuleInput>; steps: string[]; step_info: StepInfo[]; handlers: Record<string, StepInfo>
+  source: 'builtin' | 'workspace'; errors: string[]
+  used_by: string[]; in_baseline: boolean; drift_on: string[]; overrides: boolean
+}
+export type ModuleDetail = Module & {
+  yaml: string; files: string[]; spec: ModuleSpec; templates: Record<string, string>; static_files: Record<string, string>
+}
+export type ModuleCheck = {
+  ok: boolean; parsed: boolean; errors: string[]; warnings: string[]; yaml: string; spec: ModuleSpec
+  module: Omit<Module, 'used_by' | 'in_baseline' | 'drift_on' | 'overrides'>
+}
+export type StepParam = { key: string; type: 'string' | 'text' | 'bool' | 'int' | 'list' | 'choice' | 'mode' | 'map'; help: string; required: boolean; default: unknown; options: string[] }
+export type StepTypes = Record<string, { label: string; help: string; params: StepParam[] }>
+export type Baseline = { enabled: boolean; modules: ModuleSelection[]; exclude: string[] }
 
 export type ModuleSelection = { id: string; inputs: Record<string, unknown> }
 export type VM = {
@@ -24,6 +50,7 @@ export type VM = {
   on_boot: boolean
   modules: ModuleSelection[]
   guest_drift: boolean
+  baseline?: boolean
 }
 export type VMOut = { vm: VM; secrets_set: string[]; address: string | null; drift: number }
 
@@ -117,5 +144,5 @@ export type AuthStatus = { auth_enabled: boolean; configured: boolean; logged_in
 export const emptyVM = (): VM => ({
   name: '', description: '', image: 'ubuntu-24.04', cores: 2, memory_mb: 2048,
   disk: { size_gb: 32 }, network: { mode: 'dhcp' }, user: 'proxer', ssh_keys: [], tags: [],
-  started: true, on_boot: true, guest_drift: false, modules: [{ id: 'base', inputs: {} }],
+  started: true, on_boot: true, guest_drift: false, baseline: true, modules: [],
 })

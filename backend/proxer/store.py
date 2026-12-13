@@ -4,6 +4,7 @@
     vms/<name>.yaml    VMs
     images/<id>.yaml   OS images that become templates
     modules/<id>/      your own modules (override built-in ones with the same id)
+    baseline.yaml      modules every machine gets
     schedules.yaml     cron schedules
     AGENTS.md          how the files fit together (for people and AIs); rewritten on start
     .proxer/           runtime data, git-ignored: jobs, drift, secrets, addresses, SSH state
@@ -12,13 +13,15 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shutil
 import subprocess
 from pathlib import Path
 
 import yaml
 
 from .engine.modules import Module, load_modules
-from .models import VM, Image, Schedules, Settings
+from .models import VM, Baseline, Image, Schedules, Settings
 
 GITIGNORE = """\
 # Managed by Proxer
@@ -26,6 +29,8 @@ GITIGNORE = """\
 """
 
 AGENTS_MD = Path(__file__).parent / "AGENTS.workspace.md"
+BASELINE_SECRETS = "_baseline"  # key in .proxer/secrets.yml (VM names start with a letter)
+FILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 
 
 class Store:
@@ -45,12 +50,11 @@ class Store:
             d.mkdir(exist_ok=True)
         if not (self.root / "proxer.yaml").exists():
             self.save_settings(Settings(), commit=False)
-        if not any(self.images_dir.glob("*.yaml")) and not (self.state_dir / "images-seeded").exists():
-            for img in BUILTIN_IMAGES:
-                self.save_image(img)
-            (self.state_dir / "images-seeded").write_text("1")
+        self._seed_images(BUILTIN_IMAGES)
         if not (self.root / "schedules.yaml").exists():
             self.save_schedules(Schedules())
+        if not (self.root / "baseline.yaml").exists():
+            _write_yaml(self.root / "baseline.yaml", Baseline().model_dump(mode="json", exclude_none=True))
         keep = self.modules_dir / ".gitkeep"
         if not keep.exists():
             keep.write_text("")
@@ -65,6 +69,21 @@ class Store:
             self._git("init", "-q", "-b", "main")
             self.commit("proxer: initialize workspace")
 
+    def _seed_images(self, builtin: list[Image]) -> None:
+        """Add built-in images once each. One you removed is not added again; a new built-in is."""
+        marker = self.state_dir / "images-seeded"
+        if marker.exists():
+            text = marker.read_text().split()
+            # Proxer 0.2 wrote "1" after seeding its four images.
+            seeded = set(text) if text != ["1"] else {"ubuntu-24.04", "ubuntu-22.04", "debian-13", "debian-12"}
+        else:
+            seeded = set() if not any(self.images_dir.glob("*.yaml")) else {i.id for i in builtin}
+        for img in builtin:
+            if img.id not in seeded and not (self.images_dir / f"{img.id}.yaml").exists():
+                self.save_image(img)
+            seeded.add(img.id)
+        marker.write_text("\n".join(sorted(seeded)) + "\n")
+
     # --- settings --------------------------------------------------------
     def load_settings(self) -> Settings:
         data = yaml.safe_load((self.root / "proxer.yaml").read_text()) or {}
@@ -78,6 +97,74 @@ class Store:
     # --- modules -----------------------------------------------------------
     def modules(self) -> dict[str, Module]:
         return load_modules(self.modules_dir)
+
+    def save_module(self, module_id: str, yaml_text: str, templates: dict[str, str] | None,
+                    files: dict[str, str] | None) -> Path:
+        """Write modules/<id>/. ``templates``/``files`` replace those folders when given (None keeps them)."""
+        folder = self.modules_dir / module_id
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "module.yaml").write_text(yaml_text if yaml_text.endswith("\n") else yaml_text + "\n")
+        for sub, content in (("templates", templates), ("files", files)):
+            if content is None:
+                continue
+            d = folder / sub
+            if d.exists():
+                for old in d.iterdir():
+                    if old.is_file() and old.name not in content:
+                        old.unlink()
+            for fname, text in content.items():
+                if not FILE_NAME_RE.match(fname):
+                    raise ValueError(f"{sub}/{fname}: plain file names only (letters, digits, . _ -)")
+                d.mkdir(exist_ok=True)
+                (d / fname).write_text(text)
+            if d.exists() and not any(d.iterdir()):
+                d.rmdir()
+        return folder
+
+    def delete_module(self, module_id: str) -> bool:
+        folder = self.modules_dir / module_id
+        if not (folder / "module.yaml").exists():
+            return False
+        shutil.rmtree(folder)
+        return True
+
+    # --- baseline ------------------------------------------------------------
+    def load_baseline(self) -> Baseline:
+        p = self.root / "baseline.yaml"
+        if not p.exists():
+            return Baseline(enabled=False, modules=[])
+        return Baseline(**(yaml.safe_load(p.read_text()) or {}))
+
+    def save_baseline(self, b: Baseline) -> None:
+        """Like save_vm: secret inputs go to .proxer/secrets.yml under ``_baseline``."""
+        mods = self.modules()
+        secrets = self.load_secrets()
+        mine = secrets.get(BASELINE_SECRETS, {})
+        b = b.model_copy(deep=True)
+        for sel in b.modules:
+            mod = mods.get(sel.id)
+            for key, spec in (mod.inputs.items() if mod else []):
+                if spec.type == "secret":
+                    value = sel.inputs.pop(key, None)
+                    if value:
+                        mine[mod.secret_key(key)] = value  # type: ignore[union-attr]
+        if mine:
+            secrets[BASELINE_SECRETS] = mine
+            self._save_secrets(secrets)
+        _write_yaml(self.root / "baseline.yaml", b.model_dump(mode="json", exclude_none=True))
+
+    def selections(self, vm: VM, baseline: Baseline | None = None) -> list[tuple[str, dict, str]]:
+        """The modules that run on a VM: (id, inputs, 'baseline'|'vm'), baseline ones first."""
+        b = baseline if baseline is not None else self.load_baseline()
+        own = [(m.id, m.inputs, "vm") for m in vm.modules]
+        if not (b.enabled and vm.baseline and vm.name not in b.exclude):
+            return own
+        ids = {m.id for m in vm.modules}
+        return [(m.id, m.inputs, "baseline") for m in b.modules if m.id not in ids] + own
+
+    def run_secrets(self, vm_name: str) -> dict:
+        all_ = self.load_secrets()
+        return {**all_.get(BASELINE_SECRETS, {}), **all_.get(vm_name, {})}
 
     # --- vms ---------------------------------------------------------------
     def list_vms(self) -> list[VM]:

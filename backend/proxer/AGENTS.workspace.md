@@ -11,7 +11,8 @@ use the API, which validates input and commits for you.
 | `proxer.yaml` | Settings: `proxmox_endpoint`, `default_node`, `default_storage`, `default_bridge`, `ssh_user`, `default_ssh_keys`, `proxer_storage`, `storage_mount`, `template_vmid_min/max`, `drift_interval_min`, `templates` (static templates: key -> `{label, vmid, node}`) | yes |
 | `vms/<name>.yaml` | One VM each (fields below) | yes |
 | `images/<id>.yaml` | OS images: `id`, `name`, `url`, `checksum_url` or `checksum`, `os`, `packages`, `upgrade`, `keep`, `schedule` (cron), `node`, `storage` | yes |
-| `modules/<id>/module.yaml` | Your own modules; same id as a built-in replaces it. Format: `GET /api/modules/<id>` for an example, `/api/schema/module` | yes |
+| `modules/<id>/module.yaml` | Your own modules; same id as a built-in replaces it. Format: `GET /api/modules/<id>` for an example, `/api/schema/module`, step types: `GET /api/step-types` | yes (or `PUT /api/modules/<id>`) |
+| `baseline.yaml` | `enabled`, `modules: [{id, inputs}]`, `exclude: [vm names]`: modules every VM gets before its own | yes (or `PUT /api/baseline`) |
 | `schedules.yaml` | `schedules: [{id, cron, action: image-build\|drift\|configure\|apply\|updates\|upgrade\|backup, target, enabled, options}]` (`options` e.g. `{reboot: true}` for `upgrade`) | yes |
 | `.proxer/` | Runtime (git-ignored): jobs, drift report, update status (`updates.json`), addresses, secrets, SSH known hosts | **no** |
 
@@ -34,6 +35,7 @@ tags: [web]                 # the tag `proxer` is always added
 started: true
 on_boot: true
 guest_drift: false          # also check modules on the guest during drift runs
+baseline: true              # also run the modules from baseline.yaml (first)
 modules:
   - id: base
   - id: nginx
@@ -73,9 +75,11 @@ curl -s -H "$H" -H "$J" -X POST $P/api/jobs -d '{"action":"upgrade","target":"we
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/schema/{vm,image,module,settings,schedules}` | JSON Schema of each file type |
+| `GET /api/schema/{vm,image,module,settings,schedules,baseline}` | JSON Schema of each file type |
 | `GET/PUT /api/settings` | settings |
-| `GET /api/modules`, `GET /api/modules/{id}` | modules, inputs, lint errors, YAML |
+| `GET /api/modules`, `GET /api/modules/{id}` | modules, inputs, lint errors, YAML, usage |
+| `PUT/DELETE /api/modules/{id}`, `POST /api/modules/validate`, `GET /api/step-types` | write and lint workspace modules |
+| `GET/PUT /api/baseline` | modules every VM gets |
 | `GET /api/vms`, `GET/PUT/DELETE /api/vms/{name}`, `POST /api/preview` | VMs |
 | `GET /api/plan`, `GET /api/drift`, `POST /api/drift/adopt` | plan and drift |
 | `GET /api/updates`, `GET /api/vms/{name}/updates` | last update check (apt, reboot, docker) |

@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
-import { Card, CodeBlock, ErrorBox, Field, listToText, textToList } from '../components/ui'
+import { Card, CodeBlock, ErrorBox, Field, textToList } from '../components/ui'
+import { InputField } from '../components/ModuleInputs'
+import { ModIcon } from './Modules'
 import { go } from '../router'
 import { LivePanel, useLiveStatus } from '../components/LiveStatus'
-import { emptyVM, type ImageOut, type Module, type ModuleInput, type NodesInfo, type Settings, type VM } from '../types'
+import { emptyVM, type Baseline, type ImageOut, type Module, type NodesInfo, type Settings, type VM } from '../types'
 
 type Tab = 'general' | 'hardware' | 'network' | 'access' | 'modules'
 const TABS: [Tab, string][] = [['general', 'General'], ['hardware', 'Hardware'], ['network', 'Network'], ['access', 'Access'], ['modules', 'Modules']]
@@ -16,6 +18,7 @@ export default function VmEditor({ name }: { name?: string }) {
   const [catalog, setCatalog] = useState<Module[]>([])
   const [images, setImages] = useState<ImageOut[]>([])
   const [nodes, setNodes] = useState<NodesInfo | null>(null)
+  const [baseline, setBaseline] = useState<Baseline | null>(null)
   const [tab, setTab] = useState<Tab>('general')
   const [preview, setPreview] = useState<Record<string, string>>({})
   const [previewFile, setPreviewFile] = useState(0)
@@ -29,6 +32,7 @@ export default function VmEditor({ name }: { name?: string }) {
     api.modules().then(setCatalog).catch((e) => setError(e.message))
     api.images().then((r) => setImages(r.images)).catch(() => {})
     api.nodes().then(setNodes).catch(() => {})
+    api.baseline().then((r) => setBaseline(r.baseline)).catch(() => {})
     if (name) api.vm(name).then((r) => { setVm(r.vm); setSecretsSet(r.secrets_set) }).catch((e) => setError(e.message))
   }, [name])
 
@@ -181,23 +185,45 @@ export default function VmEditor({ name }: { name?: string }) {
 
           {tab === 'modules' && (
             <div className="apps">
+              {baseline && baseline.enabled && baseline.modules.length > 0 && (
+                <div className={vm.baseline !== false && !baseline.exclude.includes(vm.name) ? 'baseline-note' : 'baseline-note off'}>
+                  <div className="row between center">
+                    <strong>Baseline</strong>
+                    <label className="check small"><input type="checkbox" checked={vm.baseline !== false} onChange={(e) => set({ baseline: e.target.checked })} /> This machine gets the baseline</label>
+                  </div>
+                  <div className="chips">
+                    {baseline.modules.map((b) => {
+                      const m = catalog.find((x) => x.id === b.id)
+                      const own = vm.modules.some((x) => x.id === b.id)
+                      return <a key={b.id} className="chip" href={`#/modules/${b.id}`} title={own ? 'Also selected below: the values below win' : ''}>{m ? m.name : b.id}{own ? ' (own values)' : ''}</a>
+                    })}
+                  </div>
+                  <div className="muted small">{baseline.exclude.includes(vm.name) ? 'Excluded in the baseline settings.' : 'Runs before the modules below. Edit it under Modules → Baseline.'}</div>
+                </div>
+              )}
               {Object.entries(byCategory).map(([cat, mods]) => (
                 <div key={cat}>
                   <h4 className="muted">{cat}</h4>
                   {mods.map((mod) => {
                     const sel = vm.modules.find((a) => a.id === mod.id)
                     const inputs = Object.entries(mod.inputs)
+                    const missing = mod.requires.filter((r) => !vm.modules.some((m) => m.id === r) && !(baseline?.enabled && vm.baseline !== false && baseline.modules.some((b) => b.id === r)))
+                    const clash = mod.conflicts.filter((r) => vm.modules.some((m) => m.id === r))
                     return (
                       <div key={mod.id} className={sel ? 'app selected' : 'app'}>
                         <label className="app-head">
                           <input type="checkbox" checked={!!sel} onChange={() => toggleModule(mod.id)} />
-                          <div>
+                          <ModIcon m={mod} size={14} />
+                          <div className="grow">
                             <strong>{mod.name}</strong>{mod.source === 'workspace' && <span className="chip tag"> yours</span>}
+                            {mod.in_baseline && <span className="chip"> baseline</span>}
                             <div className="muted small">{mod.description}</div>
-                            {sel && mod.requires.filter((r) => !vm.modules.some((m) => m.id === r)).map((r) => (
-                              <div key={r} className="bad-text small">Needs the {r} module too.</div>
+                            {sel && missing.map((r) => (
+                              <div key={r} className="bad-text small">Needs the {r} module too. <button className="link small" onClick={(e) => { e.preventDefault(); toggleModule(r) }}>Add {r}</button></div>
                             ))}
+                            {sel && clash.map((r) => <div key={r} className="bad-text small">Conflicts with {r} on the same machine.</div>)}
                           </div>
+                          <a className="muted small" href={`#/modules/${mod.id}`} onClick={(e) => e.stopPropagation()}>details</a>
                         </label>
                         {sel && inputs.length > 0 && (
                           <div className="app-vars">
@@ -240,31 +266,4 @@ function Slider({ label, value, min, max, step = 1, unit, onChange }: { label: s
       </div>
     </Field>
   )
-}
-
-function InputField({ name, spec, value, isSet, onChange }: { name: string; spec: ModuleInput; value: unknown; isSet: boolean; onChange: (v: unknown) => void }) {
-  const current = value ?? spec.default
-  const label = (spec.label || name) + (spec.required ? ' *' : '')
-  switch (spec.type) {
-    case 'bool':
-      return <label className="check" title={spec.help}><input type="checkbox" checked={!!current} onChange={(e) => onChange(e.target.checked)} /> {label}</label>
-    case 'list':
-      return <Field label={label} hint={spec.help || 'One per line'}><textarea rows={3} value={listToText(current)} onChange={(e) => onChange(textToList(e.target.value))} /></Field>
-    case 'text':
-      return <Field label={label} hint={spec.help}><textarea className="mono" rows={8} value={String(current ?? '')} onChange={(e) => onChange(e.target.value)} /></Field>
-    case 'int':
-      return <Field label={label} hint={spec.help}><input type="number" value={Number(current ?? 0)} onChange={(e) => onChange(Number(e.target.value))} /></Field>
-    case 'choice':
-      return <Field label={label} hint={spec.help}>
-        <select value={String(current ?? '')} onChange={(e) => onChange(e.target.value)}>
-          {spec.options.map((o) => <option key={o} value={o}>{o}</option>)}
-        </select>
-      </Field>
-    case 'secret':
-      return <Field label={label} hint={isSet ? 'Set. Stored outside git; leave empty to keep it.' : spec.help || 'Stored outside git, never committed.'}>
-        <input type="password" value={String(value ?? '')} placeholder={isSet ? '•••••••• (set)' : ''} onChange={(e) => onChange(e.target.value)} />
-      </Field>
-    default:
-      return <Field label={label} hint={spec.help}><input value={String(current ?? '')} onChange={(e) => onChange(e.target.value)} /></Field>
-  }
 }

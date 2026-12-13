@@ -1,7 +1,15 @@
 id: node-exporter
 name: Node exporter
 description: Prometheus node exporter for host metrics on port 9100.
+notes: |
+  Installs prometheus-node-exporter from the distribution. Point Prometheus at http://<machine>:9100/metrics.
 category: Monitoring
+icon: activity
+homepage: https://github.com/prometheus/node_exporter
+ports:
+  - {port: 9100, label: Metrics}
 steps:
-  - package: {name: prometheus-node-exporter}
-  - service: {name: prometheus-node-exporter, state: started, enabled: true}
+  - name: Install node exporter
+    package: {name: prometheus-node-exporter}
+  - name: Node exporter running
+    service: {name: prometheus-node-exporter, state: started, enabled: true}

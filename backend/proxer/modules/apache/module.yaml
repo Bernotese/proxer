@@ -1,18 +1,26 @@
 id: apache
 name: Apache
-description: Apache HTTP server with one site (static or reverse proxy).
+description: Apache HTTP server with a static site or a reverse proxy.
+notes: |
+  Replaces the default site (000-default). For a reverse proxy the proxy, proxy_http, proxy_wstunnel
+  and headers modules are enabled. The configuration is tested (apache2ctl configtest) before every reload.
 category: Web
+icon: globe
+conflicts: [nginx]
+ports:
+  - {port: 80, label: HTTP}
 inputs:
-  server_name: {type: string, default: localhost, label: Server name}
-  proxy_pass: {type: string, default: "", label: "Reverse proxy target (empty = static site)"}
+  server_name: {type: string, default: localhost, label: Server name, pattern: "[A-Za-z0-9._*-]+"}
+  proxy_pass: {type: string, default: "", label: "Reverse proxy target (empty = static site)",
+               help: "e.g. http://127.0.0.1:3000", pattern: "(https?://[^\\s\"]+)?"}
 steps:
   - name: Install Apache
     package: {name: apache2}
   - name: Proxy modules
     when: inputs.proxy_pass != ""
     command:
-      cmd: a2enmod proxy proxy_http headers
-      creates: /etc/apache2/mods-enabled/proxy_http.load
+      cmd: a2enmod proxy proxy_http proxy_wstunnel headers
+      creates: /etc/apache2/mods-enabled/proxy_wstunnel.load
     notify: reload
   - name: Site
     template: {src: site.conf.j2, dest: /etc/apache2/sites-available/000-default.conf}

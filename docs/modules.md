@@ -11,10 +11,14 @@ modules/<id>/
   files/*            static files for `file` steps with `src`
 ```
 
-Built-in modules ship with Proxer (`backend/proxer/modules/`): `base`, `docker`,
+Built-in modules ship with Proxer (`backend/proxer/modules/`): `base`, `firewall`, `docker`,
 `compose-app`, `nginx`, `apache`, `postgresql`, `mariadb`, `node-exporter`. Your own go in the
 workspace under `modules/<id>/`. A workspace folder with the same id as a built-in module
-replaces it, so copying a built-in folder is the easiest way to customise it.
+replaces it. The easiest way to write or customise one is the module editor in the UI
+(Modules → New module, or Customize on a built-in one); it writes the same files.
+
+Modules listed in `baseline.yaml` run on every machine before its own modules (see the user guide,
+"Baseline").
 
 Targets: Debian and Ubuntu (apt, systemd). Steps run as root (through `sudo -n` when the SSH
 user is not root).
@@ -42,11 +46,18 @@ and step in the job view.
 id: myapp                 # must equal the folder name
 name: My app              # shown in the UI
 description: One line about what it does.
+notes: |                  # optional longer text for the module page; blank line = new paragraph
+  What it sets up and what to watch out for.
 category: Web             # groups modules in the UI
+icon: globe               # optional: server, box, layers, globe, database, activity, shield, terminal, ...
+homepage: https://example.org
 version: 1
 os: [ubuntu, debian]      # facts.os_id must be one of these, else the module is skipped
 requires: [docker]        # run after these (they must be on the same VM; a warning otherwise)
-order: 50                 # lower runs first (base is 0, docker is 10)
+conflicts: [apache]       # must not be on the same VM (a warning in the plan and the editor)
+order: 50                 # lower runs first (base is 0, firewall 5, docker 10)
+ports:                    # informational, shown in the UI
+  - {port: 8080, proto: tcp, label: Web UI}
 inputs: {}                # see below
 steps: []                 # see below
 handlers: {}              # name -> one step
@@ -66,7 +77,20 @@ inputs:
 ```
 
 Types: `string`, `text`, `int`, `bool`, `list`, `choice`, `secret`. Values set on the VM
-override defaults. A `list` given as text is split on commas and newlines. **Secret** inputs
+override defaults.
+
+Validation (checked when a VM or the baseline is saved, and again before a run):
+
+```yaml
+  port:   {type: int, default: 8080, min: 1024, max: 65535}
+  name:   {type: string, default: app, pattern: "[a-z0-9][a-z0-9_-]*", max: 63}   # full match; max = length
+  ports:  {type: list, default: [], pattern: "[0-9]+/(tcp|udp)"}                 # every element must match
+  host:   {type: string, default: "", placeholder: app.lab}
+```
+
+`required: true` makes an empty value an error (secrets: at run time, since they are stored
+separately). Values that are Jinja expressions are checked when they are rendered. Input keys
+must be lowercase letters, digits and `_`. A `list` given as text is split on commas and newlines. **Secret** inputs
 are never written into `vms/*.yaml`: the API moves them into `.proxer/secrets.yml` (git-ignored)
 and passes them to the module at run time. Leaving a secret empty in the UI keeps the stored one.
 
@@ -177,8 +201,10 @@ services:
 2. List the inputs the user should fill in, with defaults.
 3. Write steps from the table above: packages first, then repos/files/templates, then services.
    Notify a handler from config files instead of restarting every time.
-4. Check it: `GET /api/modules/<id>` lists any errors (unknown step type, missing parameter,
-   missing template, unknown handler). `GET /api/schema/module` is the JSON Schema.
+4. Check it: the editor shows problems live; `POST /api/modules/validate` does the same for a
+   draft, `GET /api/modules/<id>` lists errors of a saved module (unknown step type or parameter,
+   missing parameter, missing template, unknown handler, bad pattern). `GET /api/schema/module`
+   is the JSON Schema, `GET /api/step-types` lists every step type with its parameters.
 5. Add it to a VM and run **Check** (job `check`, nothing is changed) to see what it would do,
    then **Configure**.
 

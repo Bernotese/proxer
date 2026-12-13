@@ -1,10 +1,16 @@
 id: compose-app
 name: Docker Compose app
 description: Runs one Docker Compose stack from a compose file you paste in. Needs the docker module.
+notes: |
+  The stack lives in /opt/stacks/<stack name>/ (compose.yaml and .env). When either file changes,
+  Proxer validates the file, pulls the images and recreates the changed containers. On every run it
+  checks that all services of the stack are running and starts the ones that are not.
 category: Containers
+icon: layers
 requires: [docker]
 inputs:
-  name: {type: string, default: app, label: Stack name}
+  name: {type: string, default: app, label: Stack name, help: Folder and compose project name,
+         pattern: "[a-z0-9][a-z0-9_-]*", max: 63}
   compose:
     type: text
     label: compose.yaml
@@ -14,7 +20,7 @@ inputs:
           image: traefik/whoami
           ports: ["8080:80"]
           restart: unless-stopped
-  env: {type: text, default: "", label: ".env file (optional)"}
+  env: {type: text, default: "", label: ".env file (optional)", help: "Stored in git like the other inputs"}
 steps:
   - name: Stack folder
     directory: {path: "/opt/stacks/{{ inputs.name }}", mode: "0750"}
@@ -24,13 +30,15 @@ steps:
   - name: .env
     file: {dest: "/opt/stacks/{{ inputs.name }}/.env", content: "{{ inputs.env }}", mode: "0600"}
     notify: up
-  - name: Stack running
+  - name: All services running
     command:
       cmd: docker compose up -d --remove-orphans
       chdir: "/opt/stacks/{{ inputs.name }}"
-      unless: test -n "$(docker compose ps -q --status running 2>/dev/null)"
+      unless: >-
+        test -n "$(docker compose config --services)" &&
+        [ "$(docker compose ps --services --status running | sort)" = "$(docker compose config --services | sort)" ]
 handlers:
   up:
     command:
-      cmd: docker compose pull -q && docker compose up -d --remove-orphans
+      cmd: docker compose config -q && docker compose pull -q && docker compose up -d --remove-orphans
       chdir: "/opt/stacks/{{ inputs.name }}"

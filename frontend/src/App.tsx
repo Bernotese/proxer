@@ -11,6 +11,7 @@ import History from './pages/History'
 import SettingsPage from './pages/Settings'
 import Images from './pages/Images'
 import Modules from './pages/Modules'
+import ModuleEditor from './pages/ModuleEditor'
 import Schedules from './pages/Schedules'
 import Updates from './pages/Updates'
 
@@ -55,7 +56,11 @@ function Shell({ authEnabled, onLogout }: { authEnabled: boolean; onLogout: () =
     case 'code': page = <CodeBrowser initial={route.slice(1).join('/')} />; break
     case 'jobs': page = <Jobs selected={route[1]} />; break
     case 'images': page = <Images />; break
-    case 'modules': page = <Modules selected={route[1]} />; break
+    case 'modules':
+      if (route[1] === 'new') page = <ModuleEditor key={`new-${route[2] ?? ''}`} from={route[2]} />
+      else if (route[2] === 'edit') page = <ModuleEditor key={`edit-${route[1]}`} id={route[1]} />
+      else page = <Modules key={route[1] ?? ''} selected={route[1]} />
+      break
     case 'schedules': page = <Schedules />; break
     case 'updates': page = <Updates />; break
     case 'history': page = <History />; break

@@ -1,7 +1,9 @@
 import type {
-  ApiToken, AuthStatus, Check, Commit, Drift, Image, ImageOut, Info, Job, JobAction, JobFull, Module, ModuleDetail,
-  NodesInfo, Plan, Schedule, ScheduleRow, Settings, StatusReport, UpdateReport, VM, VMOut,
+  ApiToken, AuthStatus, Baseline, Check, Commit, Drift, Image, ImageOut, Info, Job, JobAction, JobFull, Module, ModuleCheck,
+  ModuleDetail, ModuleSpec, NodesInfo, Plan, Schedule, ScheduleRow, Settings, StatusReport, StepTypes, UpdateReport, VM, VMOut,
 } from './types'
+
+export type ModuleBody = { spec?: ModuleSpec; yaml?: string; templates?: Record<string, string>; files?: Record<string, string> }
 
 /** Fired when the API answers 401, so the app can show the login page. */
 export const UNAUTHORIZED = 'proxer:unauthorized'
@@ -35,6 +37,12 @@ export const api = {
   info: () => req<Info>('GET', '/api/info'),
   modules: () => req<Module[]>('GET', '/api/modules'),
   module: (id: string) => req<ModuleDetail>('GET', `/api/modules/${encodeURIComponent(id)}`),
+  stepTypes: () => req<StepTypes>('GET', '/api/step-types'),
+  validateModule: (body: ModuleBody) => req<ModuleCheck>('POST', '/api/modules/validate', body),
+  saveModule: (id: string, body: ModuleBody) => req<ModuleDetail>('PUT', `/api/modules/${encodeURIComponent(id)}`, body),
+  deleteModule: (id: string) => req<{ ok: boolean; note: string }>('DELETE', `/api/modules/${encodeURIComponent(id)}`),
+  baseline: () => req<{ baseline: Baseline; secrets_set: string[] }>('GET', '/api/baseline'),
+  saveBaseline: (b: Baseline) => req<{ baseline: Baseline; secrets_set: string[] }>('PUT', '/api/baseline', b),
   settings: () => req<Settings>('GET', '/api/settings'),
   saveSettings: (s: Settings) => req<Settings>('PUT', '/api/settings', s),
   vms: () => req<VMOut[]>('GET', '/api/vms'),

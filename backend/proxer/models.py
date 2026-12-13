@@ -2,6 +2,7 @@
 
     vms/<name>.yaml      VM
     images/<id>.yaml     Image
+    baseline.yaml        Baseline
     schedules.yaml       Schedules
     proxer.yaml          Settings
 
@@ -95,6 +96,7 @@ class VM(BaseModel):
     on_boot: bool = True
     modules: list[ModuleSelection] = Field(default_factory=list)
     guest_drift: bool = False  # also check modules on the guest during drift runs
+    baseline: bool = True  # also run the modules from baseline.yaml (every machine's base configuration)
 
     @model_validator(mode="before")
     @classmethod
@@ -129,6 +131,16 @@ class VM(BaseModel):
             if t not in out:
                 out.append(t)
         return out
+
+
+class Baseline(BaseModel):
+    """Modules every machine gets, before its own (baseline.yaml). A VM opts out with ``baseline: false``.
+
+    When a VM lists one of these modules itself, the VM's entry (and its inputs) wins.
+    """
+    enabled: bool = True
+    modules: list[ModuleSelection] = Field(default_factory=lambda: [ModuleSelection(id="base")])
+    exclude: list[str] = Field(default_factory=list)  # VM names that do not get the baseline
 
 
 class Template(BaseModel):

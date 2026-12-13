@@ -141,6 +141,7 @@ class JobRunner:
 
     def _run(self, job: Job) -> None:
         job.status = "running"
+        final: Status = "failed"
         e = self.engine
         o = job.options
         names = [job.target] if job.target else None
@@ -178,20 +179,23 @@ class JobRunner:
                 raise JobFailed(f"unknown action {job.action}")
             if not ok:
                 raise JobFailed(f"{job.action} finished with errors")
-            job.status = "succeeded"
+            final = "succeeded"
             job.log(f"✔ {job.action} finished")
         except (JobFailed, EngineError, ProxmoxError) as err:
-            job.status = "failed"
+            final = "failed"
             job.log(f"✘ {err}")
         except Exception as err:  # noqa: BLE001 - surface anything to the UI log
-            job.status = "failed"
+            final = "failed"
             job.log(f"✘ internal error: {err!r}")
         finally:
+            # The job counts as running until the workspace is committed and the job is saved, so the
+            # next job (and anyone polling) sees the finished state.
             job.finished = time.time()
             try:
                 self.after(job)
             except Exception as err:  # noqa: BLE001
                 job.log(f"! after-job hook failed: {err!r}")
+            job.status = final  # type: ignore[assignment]
             self._save(job)
             with job.cond:
                 job.cond.notify_all()
