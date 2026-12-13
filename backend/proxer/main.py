@@ -44,7 +44,7 @@ from .engine.service import Engine
 from .engine.steps import STEP_SCHEMA
 from .engine.vms import adopt, desired_state
 from .jobs import Action, JobRunner
-from .models import ID_RE, VM, Baseline, Image, ModuleSelection, Schedules, Settings
+from .models import ID_RE, RESERVED_NAMES, VM, Baseline, Image, ModuleSelection, Schedules, Settings
 from .proxmox import ProxmoxError, StatusReport, StatusService
 from .scheduler import Scheduler
 from .store import BASELINE_SECRETS, FILE_NAME_RE, Store
@@ -256,6 +256,7 @@ def _commit(request: Request | None, message: str) -> None:
 def info() -> dict:
     return {"version": __version__, "workspace": str(WORKSPACE), "engine": "native",
             "secrets_file": str(SECRETS_ENV), "secrets_present": SECRETS_ENV.exists(),
+            "token_present": bool(status.token()),
             "ssh_public_key": proxer_public_key()}
 
 
@@ -362,6 +363,8 @@ def _check_module(body: ModuleIn, module_id: str | None = None) -> tuple[Module,
     mid = str(data.get("id") or module_id or "")
     if not ID_RE.match(mid):
         raise HTTPException(422, "id: lowercase letters, digits, dots and dashes (max 42)")
+    if mid in RESERVED_NAMES and mid not in store.modules():
+        raise HTTPException(422, f"id: '{mid}' is reserved, pick another id")
     if module_id and mid != module_id:
         raise HTTPException(400, "id in path and module differ (to rename, save under the new id and delete the old)")
     existing = store.modules().get(mid)
@@ -700,6 +703,10 @@ def put_image(image_id: str, img: Image, request: Request) -> Image:
 
 @app.delete("/api/images/{image_id}")
 def delete_image(image_id: str, request: Request) -> dict:
+    users = sorted(vm.name for vm in store.list_vms() if vm.image == image_id)
+    if users:
+        raise HTTPException(409, f"image {image_id} is used by {', '.join(users)}; "
+                                 "move those machines to another image first")
     if not store.delete_image(image_id):
         raise HTTPException(404, "image not found")
     _commit(request, f"proxer: remove image {image_id}")

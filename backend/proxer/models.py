@@ -18,6 +18,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 NAME_RE = re.compile(r"^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$")
 ID_RE = re.compile(r"^[a-z0-9]([a-z0-9.-]{0,40}[a-z0-9])?$")
+# names the UI uses as routes (#/vms/new, #/modules/new/...): a machine or module with one is unreachable
+RESERVED_NAMES = frozenset({"new", "edit"})
 TAG_RE = re.compile(r"^[a-z0-9_][a-z0-9_+.-]*$")
 # Proxmox identifiers that end up in API paths and in comma-separated config strings (net0, scsi0):
 # never let a value carry a "/", "," or "=" (security review #12).
@@ -150,6 +152,8 @@ class VM(BaseModel):
     def _name(cls, v: str) -> str:
         if not NAME_RE.match(v):
             raise ValueError("must start with a letter; lowercase letters, digits and dashes; max 63 chars")
+        if v in RESERVED_NAMES:
+            raise ValueError(f"'{v}' is reserved, pick another name")
         return v
 
     @field_validator("node")

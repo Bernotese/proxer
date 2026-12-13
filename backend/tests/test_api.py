@@ -529,3 +529,21 @@ def test_baseline_runs_on_every_machine(env):
     own = "\n".join(c.guests["own"].scripts)
     assert "= Europe/Paris ]" in own and "prometheus-node-exporter" in own
     assert "out" not in c.guests  # no modules at all: not configured
+
+
+def test_ui_guards_image_in_use_reserved_names_token_flag(env):
+    """Review B-22/B-29/B-33: an image in use cannot be removed, 'new' is not a valid name, info reports the token."""
+    c = env
+    vm = {"name": "imgtest", "image": "debian-12"}
+    assert c.put("/api/vms/imgtest", json=vm).status_code == 200
+    r = c.delete("/api/images/debian-12")
+    assert r.status_code == 409 and "imgtest" in r.json()["detail"]
+    assert c.delete("/api/vms/imgtest").status_code == 200
+    assert c.delete("/api/images/debian-12").json()["ok"]
+
+    assert c.put("/api/vms/new", json={"name": "new"}).status_code == 422
+    spec = {"id": "new", "name": "New", "steps": []}
+    assert c.put("/api/modules/new", json={"spec": spec}).status_code == 422
+
+    info = c.get("/api/info").json()
+    assert info["token_present"] is True and info["secrets_present"] is True

@@ -1,7 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { api, UNAUTHORIZED } from './api'
 import { useRoute } from './router'
+import { useTheme } from './theme'
 import type { AuthStatus, Info } from './types'
+import { Icon } from './components/icons'
+import { Led } from './components/ui'
+import CommandPalette, { type PaletteItem } from './components/CommandPalette'
 import Login from './pages/Login'
 import VmList from './pages/VmList'
 import VmEditor from './pages/VmEditor'
@@ -16,18 +20,27 @@ import Schedules from './pages/Schedules'
 import Updates from './pages/Updates'
 import Secrets from './pages/Secrets'
 
-const NAV = [
-  ['', 'Machines'],
-  ['updates', 'Updates'],
-  ['images', 'Images'],
-  ['modules', 'Modules'],
-  ['secrets', 'Secrets'],
-  ['schedules', 'Schedules'],
-  ['jobs', 'Jobs'],
-  ['code', 'Code'],
-  ['history', 'History'],
-  ['settings', 'Settings'],
-] as const
+/** Sidebar navigation: [path, label, icon] per group. Add a page by adding a line to its group. */
+const NAV: { group: string; items: [string, string, string][] }[] = [
+  { group: 'Infrastructure', items: [
+    ['', 'Machines', 'machines'],
+    ['images', 'Images', 'image'],
+    ['updates', 'Updates', 'updates'],
+  ] },
+  { group: 'Automation', items: [
+    ['jobs', 'Jobs', 'jobs'],
+    ['schedules', 'Schedules', 'clock'],
+  ] },
+  { group: 'Configuration', items: [
+    ['modules', 'Modules', 'modules'],
+    ['secrets', 'Secrets', 'key'],
+    ['code', 'Code', 'code'],
+  ] },
+  { group: 'System', items: [
+    ['history', 'History', 'history'],
+    ['settings', 'Settings', 'settings'],
+  ] },
+]
 
 export default function App() {
   const [auth, setAuth] = useState<AuthStatus | null>(null)
@@ -43,14 +56,45 @@ export default function App() {
 
   if (!auth) return <div className="login-wrap">{error ? <div className="error">Cannot reach Proxer: {error}</div> : null}</div>
   if (!auth.logged_in) return <Login configured={auth.configured} onLogin={check} />
-  return <Shell authEnabled={auth.auth_enabled} onLogout={async () => { await api.logout().catch(() => {}); check() }} />
+  const logout = async () => {
+    try {
+      await api.logout()
+      setAuth((a) => (a ? { ...a, logged_in: false } : a))
+      check()
+    } catch (e) {
+      // the session may still be valid on the server: say so instead of pretending
+      throw new Error(`Logout failed, the session may still be active: ${(e as Error).message}`)
+    }
+  }
+  return <Shell authEnabled={auth.auth_enabled} onLogout={logout} />
 }
 
-function Shell({ authEnabled, onLogout }: { authEnabled: boolean; onLogout: () => void }) {
+const THEME_LABEL = { system: 'Theme: follows the system', light: 'Theme: light', dark: 'Theme: dark' } as const
+const THEME_ICON = { system: 'auto', light: 'sun', dark: 'moon' } as const
+
+function Shell({ authEnabled, onLogout }: { authEnabled: boolean; onLogout: () => Promise<void> }) {
   const route = useRoute()
   const [info, setInfo] = useState<Info | null>(null)
+  const [menu, setMenu] = useState(false)
+  const [palette, setPalette] = useState(false)
+  const [theme, nextTheme] = useTheme()
+  const [logoutError, setLogoutError] = useState<string | null>(null)
+  const [loggingOut, setLoggingOut] = useState(false)
+  const logout = async () => {
+    setLoggingOut(true); setLogoutError(null)
+    try { await onLogout() } catch (e) { setLogoutError((e as Error).message) } finally { setLoggingOut(false) }
+  }
   useEffect(() => { api.info().then(setInfo).catch(() => setInfo(null)) }, [])
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const typing = e.target instanceof HTMLElement && (e.target.closest('input, textarea, select, [contenteditable]') !== null)
+      if ((e.key === 'k' && (e.metaKey || e.ctrlKey)) || (e.key === '/' && !typing)) { e.preventDefault(); setPalette(true) }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
   const section = route[0] === 'vms' ? '' : route[0] ?? ''
+  const pages = useMemo<PaletteItem[]>(() => NAV.flatMap((g) => g.items.map(([path, label, icon]) => ({ label, hint: g.group, icon, path: `/${path}` }))), [])
 
   let page
   switch (route[0]) {
@@ -72,25 +116,54 @@ function Shell({ authEnabled, onLogout }: { authEnabled: boolean; onLogout: () =
   }
 
   return (
-    <div className="shell">
+    <div className={menu ? 'shell menu-open' : 'shell'}>
+      <a className="skip-link" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus() }}>Skip to content</a>
+      <header className="topbar">
+        <button className="icon-btn" aria-label="Menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)}><Icon name={menu ? 'x' : 'menu'} size={20} /></button>
+        <a href="#/" className="brand"><span className="brand-tape">Proxer</span></a>
+        <button className="icon-btn" aria-label="Search" onClick={() => setPalette(true)}><Icon name="search" size={20} /></button>
+      </header>
       <aside className="sidebar">
-        <div className="brand"><span className="logo">P</span> Proxer</div>
-        <nav>
-          {NAV.map(([path, label]) => (
-            <a key={path} href={`#/${path}`} className={section === path ? 'active' : ''}>{label}</a>
+        <a href="#/" onClick={() => setMenu(false)} className="brand"><span className="brand-tape">Proxer</span><span className="brand-sub">homelab control</span></a>
+        <button className="search-btn" onClick={() => setPalette(true)}>
+          <Icon name="search" /><span className="grow">Go to…</span><kbd>Ctrl K</kbd>
+        </button>
+        <nav aria-label="Main">
+          {NAV.map((g) => (
+            <div key={g.group} className="nav-group">
+              <div className="nav-title" id={`nav-${g.group}`}>{g.group}</div>
+              <ul aria-labelledby={`nav-${g.group}`}>
+                {g.items.map(([path, label, icon]) => (
+                  <li key={path}>
+                    <a href={`#/${path}`} onClick={() => setMenu(false)} className={section === path ? 'active' : ''} aria-current={section === path ? 'page' : undefined}>
+                      <Icon name={icon} />{label}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
           ))}
         </nav>
         <div className="sidebar-foot">
-          {info && !info.secrets_present && (
-            <div className="warn small">No Proxmox token yet. Add it to <code>{info.secrets_file}</code>.</div>
+          {info && (
+            (info.token_present ?? info.secrets_present)
+              ? <div className="conn"><Led tone="ok" /> <span>Proxmox token set</span></div>
+              : <div className="conn warn-conn"><Led tone="warn" /><span>No Proxmox token yet. Add it to <code>{info.secrets_file}</code>.</span></div>
           )}
-          <div className="row between center">
-            <span className="muted small">v{info?.version ?? '…'}</span>
-            {authEnabled && <button className="link small" onClick={onLogout}>Log out</button>}
+          <div className="foot-row">
+            <span className="muted small mono">v{info?.version ?? '…'}</span>
+            <span className="grow" />
+            <button className="icon-btn" onClick={nextTheme} title={THEME_LABEL[theme]} aria-label={THEME_LABEL[theme]}><Icon name={THEME_ICON[theme]} /></button>
+            {authEnabled && <button className="icon-btn" onClick={logout} disabled={loggingOut} title="Log out" aria-label="Log out"><Icon name="logout" /></button>}
           </div>
         </div>
       </aside>
-      <main className="content">{page}</main>
+      <div className="scrim" onClick={() => setMenu(false)} />
+      <main className="content" id="main" tabIndex={-1}>
+        {logoutError && <div className="error" role="alert"><Icon name="alert" /><span className="grow">{logoutError}</span><button onClick={logout}>Try again</button></div>}
+        {page}
+      </main>
+      {palette && <CommandPalette pages={pages} onClose={() => { setPalette(false); setMenu(false) }} />}
     </div>
   )
 }

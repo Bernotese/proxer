@@ -19,7 +19,7 @@ use the API, which validates input and commits for you.
 ## VM file (`vms/<name>.yaml`)
 
 ```yaml
-name: web01                 # = file name; lowercase, digits, dashes
+name: web01                 # = file name; lowercase, digits, dashes; not "new" or "edit"
 description: ""
 image: ubuntu-24.04         # an images/<id>.yaml id, or a key of proxer.yaml `templates`
 vmid: 105                   # leave out for new VMs; Proxer writes it back after creating the VM

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
-import { Badge } from './ui'
+import { Badge, type Tone } from './ui'
 import type { StatusReport, VM, VMStatus } from '../types'
 
 const POLL_MS = 5000
@@ -40,21 +40,27 @@ export const fmtUptime = (s: number) => {
 
 const pct = (part: number, whole: number) => (whole ? Math.min(100, Math.round((part / whole) * 100)) : 0)
 
-/** Running / stopped / not created, plus a hint when it differs from the spec. */
-export function StateBadge({ st, vm, report }: { st?: VMStatus; vm: VM; report: StatusReport | null }) {
-  if (!report) return <Badge>checking…</Badge>
-  if (!report.ok) return <Badge>{report.configured ? 'status unavailable' : 'no token'}</Badge>
-  if (!st || !st.found) return <Badge>not created</Badge>
-  if (st.lock) return <Badge tone="busy">{st.lock}…</Badge>
+/** One machine's state in the status language: LED tone + a short word, plus a hint when it differs from the spec. */
+export function liveState(st: VMStatus | undefined, vm: VM, report: StatusReport | null): { tone: Tone | 'none'; text: string; hint?: string } {
+  if (!report) return { tone: 'none', text: 'checking…' }
+  if (!report.ok) return { tone: 'none', text: report.configured ? 'status unavailable' : 'no token' }
+  if (!st || !st.found) return { tone: 'none', text: 'not created' }
+  if (st.lock) return { tone: 'busy', text: `${st.lock}…` }
   const s = st.status ?? 'unknown'
-  const tone = s === 'running' ? 'ok' : s === 'paused' ? 'busy' : 'bad'
-  const drift = vm.started !== (s === 'running')
-  return <Badge tone={tone}>{s}{drift ? ` · should be ${vm.started ? 'running' : 'stopped'}` : ''}</Badge>
+  const tone: Tone = s === 'running' ? 'ok' : s === 'paused' ? 'warn' : s === 'stopped' ? 'off' : 'bad'
+  const differs = vm.started !== (s === 'running')
+  return { tone: differs ? 'warn' : tone, text: s, hint: differs ? `should be ${vm.started ? 'running' : 'stopped'}` : undefined }
 }
 
-export function Meter({ label, value, text }: { label: string; value: number; text: string }) {
+/** Running / stopped / not created, plus a hint when it differs from the spec. */
+export function StateBadge({ st, vm, report }: { st?: VMStatus; vm: VM; report: StatusReport | null }) {
+  const { tone, text, hint } = liveState(st, vm, report)
+  return <Badge tone={tone === 'none' ? 'neutral' : tone}>{text}{hint ? ` · ${hint}` : ''}</Badge>
+}
+
+export function Meter({ label, value, text, title }: { label: string; value: number; text: string; title?: string }) {
   return (
-    <div className="meter" title={`${label}: ${text}`}>
+    <div className="meter" title={title ?? `${label}: ${text}`}>
       <div className="meter-head"><span className="muted">{label}</span><span>{text}</span></div>
       <div className="meter-track"><div className={`meter-fill${value >= 90 ? ' hot' : ''}`} style={{ width: `${value}%` }} /></div>
     </div>
@@ -66,8 +72,8 @@ export function MiniUsage({ st }: { st?: VMStatus }) {
   if (!st?.found || st.status !== 'running') return null
   return (
     <div className="meters">
-      <Meter label="CPU" value={Math.round(st.cpu * 100)} text={`${Math.round(st.cpu * 100)}% of ${st.cpus}`} />
-      <Meter label="RAM" value={pct(st.mem, st.maxmem)} text={`${fmtBytes(st.mem)} / ${fmtBytes(st.maxmem)}`} />
+      <Meter label="CPU" value={Math.round(st.cpu * 100)} text={`${Math.round(st.cpu * 100)}%`} title={`CPU: ${Math.round(st.cpu * 100)}% of ${st.cpus} vCPU`} />
+      <Meter label="RAM" value={pct(st.mem, st.maxmem)} text={`${pct(st.mem, st.maxmem)}%`} title={`RAM: ${fmtBytes(st.mem)} / ${fmtBytes(st.maxmem)}`} />
     </div>
   )
 }

@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
-import { Badge, Card, ErrorBox, Field, textToList } from '../components/ui'
+import { Badge, Card, Empty, ErrorBox, Field, Led, ListInput, Modal } from '../components/ui'
+import { Icon } from '../components/icons'
 import { go } from '../router'
-import type { Image, ImageOut } from '../types'
+import type { Image, ImageOut, VMOut } from '../types'
 
 const blank = (): Image => ({ id: '', name: '', url: '', checksum_url: '', os: 'ubuntu', packages: ['qemu-guest-agent'], upgrade: true, keep: 2, schedule: '' })
 
@@ -12,9 +13,14 @@ export default function Images() {
   const [error, setError] = useState<string | null>(null)
   const [editing, setEditing] = useState<Image | null>(null)
   const [isNew, setIsNew] = useState(false)
+  const [vms, setVms] = useState<VMOut[]>([])
 
-  const load = () => api.images().then((r) => { setImages(r.images); setPveError(r.error) }).catch((e) => setError(e.message))
+  const load = () => {
+    api.images().then((r) => { setImages(r.images); setPveError(r.error) }).catch((e) => setError(e.message))
+    api.vms().then(setVms).catch(() => {})
+  }
   useEffect(() => { load() }, [])
+  const usedBy = (id: string) => vms.filter(({ vm }) => vm.image === id).map(({ vm }) => vm.name)
 
   const build = async (id: string) => {
     try { const j = await api.startJob('image-build', id); go(`/jobs/${j.id}`) } catch (e) { setError((e as Error).message) }
@@ -23,11 +29,14 @@ export default function Images() {
     if (!editing) return
     setError(null)
     try {
-      await api.saveImage({ ...editing, schedule: editing.schedule || null, checksum_url: editing.checksum_url || null, checksum: editing.checksum || null })
+      await api.saveImage({ ...editing, schedule: editing.schedule || null, checksum_url: editing.checksum_url || null, checksum: editing.checksum || null,
+        node: editing.node || null, storage: editing.storage || null })
       setEditing(null); load()
     } catch (e) { setError((e as Error).message) }
   }
   const remove = async (id: string) => {
+    const users = usedBy(id)
+    if (users.length) { setError(`Image ${id} is used by ${users.join(', ')}. Move those machines to another image first.`); return }
     if (!confirm(`Remove image ${id} from the spec? Templates already built stay on Proxmox.`)) return
     try { await api.deleteImage(id); load() } catch (e) { setError((e as Error).message) }
   }
@@ -38,46 +47,57 @@ export default function Images() {
       <header className="page-head">
         <div>
           <h1>Images</h1>
-          <p className="muted">OS cloud images in <code>images/</code>. A build downloads and verifies the image on Proxmox, boots it once to install the guest agent and updates, and turns it into a versioned template.</p>
+          <p>OS cloud images in <code>images/</code>. A build downloads and verifies the image on Proxmox, boots it once to install the guest agent and updates, and turns it into a versioned template.</p>
         </div>
-        <button className="primary" onClick={() => { setEditing(blank()); setIsNew(true) }}>+ Add image</button>
+        <button className="primary" onClick={() => { setEditing(blank()); setIsNew(true) }}><Icon name="plus" />Add image</button>
       </header>
       <ErrorBox error={error} />
-      {pveError && <p className="muted status-line">Proxmox unavailable, versions not shown: {pveError}</p>}
+      {pveError && <p className="status-line warn-text"><Led tone="warn" />Proxmox unavailable, built versions are not shown: {pveError}</p>}
+      {images && images.length === 0 && (
+        <Card>
+          <Empty title="No images yet" action={<button className="primary" onClick={() => { setEditing(blank()); setIsNew(true) }}><Icon name="plus" />Add an image</button>}>
+            An image is an OS cloud image (Ubuntu, Debian, …) that Proxer turns into a Proxmox template. Every machine starts from one.
+          </Empty>
+        </Card>
+      )}
       <div className="stack">
         {images?.map((img) => (
-          <Card key={img.id} title={img.name} actions={
-            <div className="row gap">
-              <button className="primary" onClick={() => build(img.id)}>Build now</button>
-              <button onClick={() => { setEditing({ ...img }); setIsNew(false) }}>Edit</button>
-              <button className="danger" onClick={() => remove(img.id)}>Remove</button>
-            </div>
+          <Card key={img.id} className="img-card" title={<><Led tone={img.versions.length ? 'ok' : 'none'} label={img.versions.length ? 'built' : pveError ? 'unknown, Proxmox unavailable' : 'not built yet'} />{img.name || img.id}</>} actions={
+            <>
+              <button className="primary" onClick={() => build(img.id)}><Icon name="play" />Build now</button>
+              <button onClick={() => { setEditing({ ...img }); setIsNew(false) }}><Icon name="edit" />Edit</button>
+              <button className="danger" onClick={() => remove(img.id)}><Icon name="trash" />Remove</button>
+            </>
           }>
-            <div className="specs">
-              <span><code>{img.id}</code></span><span>{img.os}</span><span>keep {img.keep}</span>
-              <span>{img.schedule ? <>rebuild <code>{img.schedule}</code></> : 'no schedule'}</span>
-              <span>packages: {img.packages.join(', ') || 'none'}</span>
-            </div>
-            <p className="muted small break">{img.url}</p>
+            <dl className="img-facts">
+              <div><dt>ID</dt><dd>{img.id}</dd></div>
+              <div><dt>OS</dt><dd>{img.os}</dd></div>
+              <div><dt>Versions kept</dt><dd>{img.keep}</dd></div>
+              <div><dt>Rebuild</dt><dd>{img.schedule || 'manual only'}</dd></div>
+              <div><dt>Packages baked in</dt><dd>{img.packages.join(', ') || 'none'}</dd></div>
+              {(img.node || img.storage) && <div><dt>Placement</dt><dd>{img.node ?? 'default node'} / {img.storage ?? 'default storage'}</dd></div>}
+              <div><dt>Used by</dt><dd>{usedBy(img.id).join(', ') || 'no machine'}</dd></div>
+            </dl>
+            <div className="img-url" title="Image URL">{img.url}</div>
             {img.versions.length === 0
-              ? <p className="muted small">Not built yet.</p>
+              ? <p className="muted small">{pveError ? 'Built versions are unknown while Proxmox is unavailable.' : 'Not built yet. Build it once before you create machines from it.'}</p>
               : (
-                <table className="table">
-                  <thead><tr><th>Template</th><th>VM ID</th><th>Node</th><th /></tr></thead>
-                  <tbody>
-                    {img.versions.map((v, i) => (
-                      <tr key={v.vmid}><td><code>{v.name}</code></td><td>{v.vmid}</td><td>{v.node}</td><td>{i === 0 && <Badge tone="ok">used for new VMs</Badge>}</td></tr>
-                    ))}
-                  </tbody>
-                </table>
+                <ol className="versions" aria-label="Built templates, newest first">
+                  {img.versions.map((v, i) => (
+                    <li key={v.vmid} className={i === 0 ? 'current' : ''}>
+                      <Led tone={i === 0 ? 'ok' : 'off'} />
+                      <code>{v.name}</code>
+                      <span className="muted mono">#{v.vmid} on {v.node}</span>
+                      {i === 0 ? <Badge tone="ok">used for new machines</Badge> : <span className="muted small">older</span>}
+                    </li>
+                  ))}
+                </ol>
               )}
           </Card>
         ))}
       </div>
       {editing && (
-        <div className="modal-backdrop" onClick={() => setEditing(null)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <Card title={isNew ? 'Add image' : `Edit ${editing.id}`}>
+        <Modal title={isNew ? 'Add image' : `Edit ${editing.id}`} onClose={() => setEditing(null)}>
               <ErrorBox error={error} />
               <div className="form">
                 <div className="row gap">
@@ -93,12 +113,16 @@ export default function Images() {
                 <Field label="Checksum file URL" hint="SHA256SUMS or SHA512SUMS next to the image"><input className="mono" value={editing.checksum_url ?? ''} onChange={(e) => set({ checksum_url: e.target.value })} /></Field>
                 <Field label="…or fixed checksum" hint="sha256:<hex>"><input className="mono" value={editing.checksum ?? ''} onChange={(e) => set({ checksum: e.target.value })} /></Field>
                 <Field label="Packages baked in" hint="Comma separated. Keep qemu-guest-agent so DHCP machines report their address.">
-                  <input value={editing.packages.join(', ')} onChange={(e) => set({ packages: textToList(e.target.value) })} />
+                  <ListInput value={editing.packages} onChange={(packages) => set({ packages })} />
                 </Field>
                 <div className="row gap">
                   <Field label="Rebuild schedule (cron)" hint="e.g. 0 4 * * 0 = Sundays 04:00. Empty = manual only."><input className="mono" value={editing.schedule ?? ''} onChange={(e) => set({ schedule: e.target.value })} /></Field>
                   <Field label="Versions to keep"><input type="number" min={1} max={20} value={editing.keep} onChange={(e) => set({ keep: Number(e.target.value) })} /></Field>
                   <Field label="Build disk (GB)" hint="Room for the first upgrade. VMs grow it further."><input type="number" min={2} max={1024} value={editing.build_disk_gb ?? 6} onChange={(e) => set({ build_disk_gb: Number(e.target.value) })} /></Field>
+                </div>
+                <div className="row gap">
+                  <Field label="Build on node" hint="Empty = the default node from Settings"><input value={editing.node ?? ''} placeholder="default node" onChange={(e) => set({ node: e.target.value })} /></Field>
+                  <Field label="Template storage" hint="Empty = the default storage from Settings"><input value={editing.storage ?? ''} placeholder="default storage" onChange={(e) => set({ storage: e.target.value })} /></Field>
                 </div>
                 <label className="check"><input type="checkbox" checked={editing.upgrade} onChange={(e) => set({ upgrade: e.target.checked })} /> Upgrade all packages during the build</label>
               </div>
@@ -106,9 +130,7 @@ export default function Images() {
                 <button onClick={() => setEditing(null)}>Cancel</button>
                 <button className="primary" disabled={!editing.id || !editing.url} onClick={save}>Save & commit</button>
               </div>
-            </Card>
-          </div>
-        </div>
+        </Modal>
       )}
     </>
   )

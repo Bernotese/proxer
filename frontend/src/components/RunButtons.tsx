@@ -3,7 +3,7 @@ import { api } from '../api'
 import { go } from '../router'
 import type { JobAction, Plan } from '../types'
 import PlanTable from './PlanTable'
-import { Card, ErrorBox } from './ui'
+import { ErrorBox, Modal } from './ui'
 
 /** Plan / Apply / Deploy / Check drift. Apply and Deploy show the plan first and ask before destroying. */
 export default function RunButtons({ target }: { target?: string }) {
@@ -42,9 +42,7 @@ export default function RunButtons({ target }: { target?: string }) {
         {error && <span className="error inline">{error}</span>}
       </div>
       {confirming && (
-        <div className="modal-backdrop" onClick={() => setConfirming(null)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <Card title={`${confirming.action === 'deploy' ? 'Deploy' : 'Apply'}${target ? ` ${target}` : ''}: review the plan`}>
+        <Modal title={`${confirming.action === 'deploy' ? 'Deploy' : 'Apply'}${target ? ` ${target}` : ''}: review the plan`} onClose={() => setConfirming(null)}>
               <ErrorBox error={error} />
               <PlanTable changes={changes} empty={confirming.action === 'deploy' ? 'No VM changes. The modules still run on the guests.' : 'Nothing to change.'} />
               {hasDestroy && <label className="check"><input type="checkbox" checked={allowDestroy} onChange={(e) => setAllowDestroy(e.target.checked)} /> Allow destroying VMs that are no longer in the spec</label>}
@@ -56,9 +54,7 @@ export default function RunButtons({ target }: { target?: string }) {
                   {confirming.action === 'deploy' ? 'Deploy' : 'Apply'}
                 </button>
               </div>
-            </Card>
-          </div>
-        </div>
+        </Modal>
       )}
     </>
   )

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { api } from '../api'
-import { ErrorBox } from '../components/ui'
+import { ErrorBox, Led } from '../components/ui'
 
 export default function Login({ configured, onLogin }: { configured: boolean; onLogin: () => void }) {
   const [password, setPassword] = useState('')
@@ -25,26 +25,32 @@ export default function Login({ configured, onLogin }: { configured: boolean; on
   return (
     <div className="login-wrap">
       <form className="card login" onSubmit={submit}>
-        <div className="brand"><span className="logo">P</span> Proxer</div>
-        {configured ? (
-          <>
-            <p className="muted">Sign in as admin to manage your machines.</p>
-            <ErrorBox error={error} />
-            <label className="field">
-              <span className="field-label">Password</span>
-              <input type="password" autoComplete="current-password" autoFocus value={password}
-                onChange={(e) => setPassword(e.target.value)} />
-            </label>
-            <button className="primary" type="submit" disabled={busy || !password}>{busy ? 'Signing in…' : 'Sign in'}</button>
-          </>
-        ) : (
-          <>
-            <p>No admin password is set yet.</p>
-            <p className="muted">Open a shell in the Proxer container and run:</p>
-            <pre className="code">proxer passwd</pre>
-            <button type="button" onClick={onLogin}>I've set it, reload</button>
-          </>
-        )}
+        <div className="login-bar">
+          <span className="brand"><span className="brand-tape">Proxer</span></span>
+          <span className="login-lamps" aria-hidden="true"><Led tone={configured ? (error ? 'bad' : busy ? 'busy' : 'ok') : 'warn'} /> {configured ? (error ? 'locked' : 'ready') : 'setup'}</span>
+        </div>
+        <div className="login-face">
+          {configured ? (
+            <>
+              <h1>Sign in</h1>
+              <p className="muted">Proxer manages the machines, images and modules of this homelab.</p>
+              <ErrorBox error={error} />
+              <label className="field">
+                <span className="field-label">Admin password</span>
+                <input type="password" autoComplete="current-password" autoFocus value={password}
+                  onChange={(e) => setPassword(e.target.value)} />
+              </label>
+              <button className="primary" type="submit" disabled={busy || !password}>{busy ? 'Signing in…' : 'Sign in'}</button>
+            </>
+          ) : (
+            <>
+              <h1>Set an admin password</h1>
+              <p className="muted">No admin password is set yet. Open a shell in the Proxer container and run:</p>
+              <pre className="code">proxer passwd</pre>
+              <button type="button" onClick={onLogin}>I have set it, reload</button>
+            </>
+          )}
+        </div>
       </form>
     </div>
   )

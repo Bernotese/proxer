@@ -106,6 +106,8 @@ Release: bump `__version__` in `backend/proxer/__init__.py` **and** `version` in
   never a real host. Add a test with every engine or API change.
 - Python: type hints, `from __future__ import annotations`, ruff clean. TypeScript:
   oxlint clean, plain CSS in `index.css`.
+- **UI:** follow [docs/ui-design.md](docs/ui-design.md) (tokens, status LEDs, shared classes);
+  use CSS tokens, never raw colours, and keep fonts self-hosted (the CSP allows only 'self').
 - Repo docs, code comments, commit messages and MR texts are in **English**. Chat with the maintainer
   is in **German**.
 - Installer scripts are bash, `set -Eeuo pipefail`, shellcheck clean, must keep working
