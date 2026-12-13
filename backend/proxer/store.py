@@ -16,10 +16,13 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 
 import yaml
+from pydantic import ValidationError
 
+from .auth import _write_private
 from .engine.modules import Module, load_modules
 from .models import VM, Baseline, Image, Schedules, Settings
 
@@ -40,6 +43,9 @@ class Store:
         self.images_dir = root / "images"
         self.modules_dir = root / "modules"
         self.state_dir = root / ".proxer"  # runtime data, not committed
+        # Read-modify-write of secrets.yml, outputs.json, updates.json and VM files: API requests run in
+        # parallel threads (security review #18).
+        self.lock = threading.RLock()
 
     # --- setup -----------------------------------------------------------
     def init(self) -> None:
@@ -168,7 +174,24 @@ class Store:
 
     # --- vms ---------------------------------------------------------------
     def list_vms(self) -> list[VM]:
-        return [self._read_vm(p) for p in sorted(self.vms_dir.glob("*.yaml"))]
+        """Every VM spec that loads. A broken file (hand edit) is skipped, not fatal: see broken_vms()."""
+        out = []
+        for p in sorted(self.vms_dir.glob("*.yaml")):
+            try:
+                out.append(self._read_vm(p))
+            except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError):
+                continue
+        return out
+
+    def broken_vms(self) -> dict[str, str]:
+        """vms/*.yaml files that do not load, with the reason."""
+        bad = {}
+        for p in sorted(self.vms_dir.glob("*.yaml")):
+            try:
+                self._read_vm(p)
+            except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError) as e:
+                bad[f"vms/{p.name}"] = str(e).splitlines()[0][:200]
+        return bad
 
     def get_vm(self, name: str) -> VM | None:
         p = self.vms_dir / f"{name}.yaml"
@@ -176,6 +199,10 @@ class Store:
 
     def save_vm(self, vm: VM) -> None:
         """Secret module inputs are split out into .proxer/secrets.yml so they never reach git."""
+        with self.lock:
+            self._save_vm(vm)
+
+    def _save_vm(self, vm: VM) -> None:
         mods = self.modules()
         secrets = self.load_secrets()
         mine = secrets.get(vm.name, {})
@@ -194,11 +221,12 @@ class Store:
         _write_yaml(self.vms_dir / f"{vm.name}.yaml", vm.model_dump(mode="json", exclude_none=True))
 
     def set_vmid(self, name: str, vmid: int) -> None:
-        vm = self.get_vm(name)
-        if vm and vm.vmid != vmid:
-            data = yaml.safe_load((self.vms_dir / f"{name}.yaml").read_text()) or {}
-            data["vmid"] = vmid
-            _write_yaml(self.vms_dir / f"{name}.yaml", VM(**data).model_dump(mode="json", exclude_none=True))
+        with self.lock:
+            vm = self.get_vm(name)
+            if vm and vm.vmid != vmid:
+                data = yaml.safe_load((self.vms_dir / f"{name}.yaml").read_text()) or {}
+                data["vmid"] = vmid
+                _write_yaml(self.vms_dir / f"{name}.yaml", VM(**data).model_dump(mode="json", exclude_none=True))
 
     def load_secrets(self) -> dict[str, dict]:
         p = self.state_dir / "secrets.yml"
@@ -208,20 +236,19 @@ class Store:
         return sorted(self.load_secrets().get(name, {}))
 
     def _save_secrets(self, secrets: dict) -> None:
-        self.state_dir.mkdir(exist_ok=True)
-        p = self.state_dir / "secrets.yml"
-        p.write_text(yaml.safe_dump(secrets))
-        p.chmod(0o600)
+        # Atomic and 0600 from the first byte (no window with the default umask).
+        _write_private(self.state_dir / "secrets.yml", yaml.safe_dump(secrets))
 
     def delete_vm(self, name: str) -> bool:
-        p = self.vms_dir / f"{name}.yaml"
-        if not p.exists():
-            return False
-        p.unlink()
-        self.forget_update(name)
-        secrets = self.load_secrets()
-        if secrets.pop(name, None) is not None:
-            self._save_secrets(secrets)
+        with self.lock:
+            p = self.vms_dir / f"{name}.yaml"
+            if not p.exists():
+                return False
+            p.unlink()
+            self.forget_update(name)
+            secrets = self.load_secrets()
+            if secrets.pop(name, None) is not None:
+                self._save_secrets(secrets)
         return True
 
     def _read_vm(self, p: Path) -> VM:
@@ -268,7 +295,7 @@ class Store:
 
     def _save_json(self, name: str, data: object) -> None:
         self.state_dir.mkdir(exist_ok=True)
-        tmp = self.state_dir / f".{name}.tmp"
+        tmp = self.state_dir / f".{name}.{threading.get_ident()}.tmp"
         tmp.write_text(json.dumps(data, indent=2))
         tmp.replace(self.state_dir / name)
 
@@ -280,9 +307,10 @@ class Store:
         self._save_json("outputs.json", outputs)
 
     def record_address(self, name: str, vmid: int, ips: list[str]) -> None:
-        out = self.load_outputs()
-        out[name] = {"vm_id": vmid, "ipv4": ips[0] if ips else None}
-        self.save_outputs(out)
+        with self.lock:
+            out = self.load_outputs()
+            out[name] = {"vm_id": vmid, "ipv4": ips[0] if ips else None}
+            self.save_outputs(out)
 
     def load_drift(self) -> dict:
         return self._json("drift.json", {})  # type: ignore[return-value]
@@ -295,14 +323,16 @@ class Store:
         return self._json("updates.json", {})  # type: ignore[return-value]
 
     def save_update(self, name: str, report: dict) -> None:
-        data = self.load_updates()
-        data[name] = report
-        self._save_json("updates.json", data)
+        with self.lock:
+            data = self.load_updates()
+            data[name] = report
+            self._save_json("updates.json", data)
 
     def forget_update(self, name: str) -> None:
-        data = self.load_updates()
-        if data.pop(name, None) is not None:
-            self._save_json("updates.json", data)
+        with self.lock:
+            data = self.load_updates()
+            if data.pop(name, None) is not None:
+                self._save_json("updates.json", data)
 
     def load_schedule_state(self) -> dict:
         return self._json("schedules.json", {})  # type: ignore[return-value]
@@ -342,6 +372,9 @@ class Store:
 
 
 def _write_yaml(path: Path, data: dict) -> None:
+    """Atomic: a crash or a parallel reader never sees half a file."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("# Managed by Proxer. Safe to edit by hand; the UI reads this file.\n"
-                    + yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
+    tmp = path.with_name(f".{path.name}.{threading.get_ident()}.tmp")
+    tmp.write_text("# Managed by Proxer. Safe to edit by hand; the UI reads this file.\n"
+                   + yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
+    tmp.replace(path)

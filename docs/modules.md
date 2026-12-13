@@ -139,8 +139,19 @@ Context:
 | `item` | The current element inside a `loop` |
 | `registered` | Names set by `register` on steps that changed something |
 
-Filters: `quote` (shell-quote), `sql` (SQL string literal, `'` doubled), `to_json`, `to_yaml`,
-plus the Jinja2 built-ins. Use `| quote` for every value that goes into a shell command.
+Filters: `quote` (shell-quote), `sql` (SQL string literal, `'` doubled), `sql_ident` (SQL identifier:
+`` `name` `` for MariaDB, `sql_ident('pg')` gives `"name"` for PostgreSQL), `to_json`, `to_yaml`, plus the
+Jinja2 built-ins. Use `| quote` for every value that goes into a shell command, and give inputs that
+become names a `pattern`.
+
+Templates run in Jinja2's immutable sandbox: they can read `inputs`, `vm`, `facts` and call the filters,
+but not reach Python internals (attributes starting with `_`) or change lists and dicts in place
+(`list.append` fails; build a new list with `+` instead). One-line inputs (`string`, `list`) never
+accept a line break.
+
+A `file` or `template` step whose mode gives no rights to group and others (`0600`, `0400`, ...) or
+that sets `sensitive: true` never shows a content diff in job logs or drift reports, and values of
+`secret` inputs are masked as `••••` in every log line of the VM.
 
 ### Handlers
 

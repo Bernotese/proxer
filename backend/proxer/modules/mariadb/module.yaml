@@ -29,13 +29,13 @@ steps:
     notify: restart
   - name: Database
     command:
-      cmd: mariadb -e {{ ('CREATE DATABASE IF NOT EXISTS `' ~ inputs.db_name ~ '`') | quote }}
+      cmd: mariadb -e {{ ('CREATE DATABASE IF NOT EXISTS ' ~ (inputs.db_name | sql_ident)) | quote }}
       unless: mariadb -N -e {{ ("SHOW DATABASES LIKE " ~ (inputs.db_name | sql)) | quote }} | grep -q .
   - name: Database user
     command:
       cmd: >-
         mariadb -e {{ ("CREATE USER IF NOT EXISTS " ~ (inputs.db_user | sql) ~ "@'%' IDENTIFIED BY " ~ (inputs.db_password | sql)
-        ~ "; GRANT ALL ON `" ~ inputs.db_name ~ "`.* TO " ~ (inputs.db_user | sql) ~ "@'%'; FLUSH PRIVILEGES;") | quote }}
+        ~ "; GRANT ALL ON " ~ (inputs.db_name | sql_ident) ~ ".* TO " ~ (inputs.db_user | sql) ~ "@'%'; FLUSH PRIVILEGES;") | quote }}
       unless: mariadb -N -e {{ ("SELECT 1 FROM mysql.user WHERE user=" ~ (inputs.db_user | sql)) | quote }} | grep -q 1
 handlers:
   restart: {service: {name: mariadb, state: restarted}}

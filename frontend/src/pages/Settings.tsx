@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { Card, ErrorBox, Field } from '../components/ui'
-import type { ApiToken, Check, Info, Settings } from '../types'
+import type { ApiToken, Check, Connection, Info, Settings, TokenScope } from '../types'
 
 export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) {
   const [s, setS] = useState<Settings | null>(null)
@@ -10,6 +10,7 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
   const [saved, setSaved] = useState(false)
   const [newKey, setNewKey] = useState('')
   const [check, setCheck] = useState<string | null>(null)
+  const [conn, setConn] = useState<Connection | null>(null)
   const testConnection = async () => {
     setCheck('Checking…')
     try {
@@ -21,6 +22,7 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
   useEffect(() => {
     api.settings().then(setS).catch((e) => setError(e.message))
     api.info().then(setInfo).catch(() => {})
+    api.connection().then(setConn).catch(() => {})
   }, [])
   if (!s) return <ErrorBox error={error} />
 
@@ -43,8 +45,15 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
         <ReadinessCard />
         <Card title="Proxmox connection" actions={<button onClick={testConnection} title="Uses the saved settings">Test connection</button>}>
           <div className="form">
-            <Field label="API endpoint"><input value={s.proxmox_endpoint} onChange={(e) => set({ proxmox_endpoint: e.target.value })} /></Field>
-            <label className="check"><input type="checkbox" checked={s.proxmox_insecure} onChange={(e) => set({ proxmox_insecure: e.target.checked })} /> Accept self-signed certificate</label>
+            <Field label="API endpoint" hint={conn?.pinned_endpoint ? `The API token is bound to ${conn.pinned_endpoint}. To move to another Proxmox, run "proxer trust --endpoint URL" in the container.` : undefined}>
+              <input value={s.proxmox_endpoint} readOnly={!!conn?.pinned_endpoint} onChange={(e) => set({ proxmox_endpoint: e.target.value })} />
+            </Field>
+            {conn?.tls === 'ca'
+              ? <p className="ok-text small">The certificate is verified against <code>{conn.ca_file}</code>.</p>
+              : <>
+                <label className="check"><input type="checkbox" checked={s.proxmox_insecure} onChange={(e) => set({ proxmox_insecure: e.target.checked })} /> Skip certificate verification</label>
+                {s.proxmox_insecure && <p className="bad-text small">TLS verification is off: anyone on the network path can read the API token. Run <code>proxer trust</code> in the container to pin the Proxmox certificate.</p>}
+              </>}
             <p className="muted small">
               The API token is never stored in the repo. Put <code>PROXMOX_VE_API_TOKEN=user@pam!proxer=…</code> in{' '}
               <code>{info?.secrets_file ?? '/etc/proxer/secrets.env'}</code>{' '}
@@ -75,7 +84,7 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
           <div className="form">
             <div className="row gap">
               <Field label="Proxer storage" hint="Directory storage on the host with content snippets + import"><input value={s.proxer_storage} onChange={(e) => set({ proxer_storage: e.target.value })} /></Field>
-              <Field label="Mounted in the container at"><input value={s.storage_mount} onChange={(e) => set({ storage_mount: e.target.value })} /></Field>
+              <Field label="Mounted in the container at" hint="Set by the installer"><input value={s.storage_mount} readOnly /></Field>
             </div>
             <div className="row gap">
               <Field label="Template VM IDs from"><input type="number" value={s.template_vmid_min} onChange={(e) => set({ template_vmid_min: Number(e.target.value) })} /></Field>
@@ -114,13 +123,15 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
 function TokensCard() {
   const [tokens, setTokens] = useState<ApiToken[]>([])
   const [name, setName] = useState('')
+  const [scope, setScope] = useState<TokenScope>('write')
+  const [days, setDays] = useState('')
   const [created, setCreated] = useState<{ name: string; token: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const load = () => api.tokens().then(setTokens).catch((e) => setError(e.message))
   useEffect(() => { load() }, [])
   const create = async () => {
     setError(null)
-    try { setCreated(await api.createToken(name)); setName(''); load() } catch (e) { setError((e as Error).message) }
+    try { setCreated(await api.createToken(name, scope, days ? Number(days) : null)); setName(''); setDays(''); load() } catch (e) { setError((e as Error).message) }
   }
   const revoke = async (n: string) => {
     if (!confirm(`Revoke token ${n}? Scripts using it stop working.`)) return
@@ -129,18 +140,23 @@ function TokensCard() {
   return (
     <Card title="API tokens" actions={<a className="small" href="/api/docs" target="_blank" rel="noreferrer">API docs</a>}>
       <ErrorBox error={error} />
-      <p className="muted small">For scripts, the CLI and AI agents: <code>Authorization: Bearer &lt;token&gt;</code>. Everything the UI does works through the API.</p>
+      <p className="muted small">For scripts, the CLI and AI agents: <code>Authorization: Bearer &lt;token&gt;</code>. Everything the UI does works through the API.
+        Scopes: <strong>read</strong> only looks, <strong>write</strong> can change and deploy but not touch tokens or settings, <strong>admin</strong> can do everything.</p>
       {created && (
         <div className="warn small">Token <strong>{created.name}</strong> (shown once, copy it now): <code className="break">{created.token}</code></div>
       )}
       {tokens.map((t) => (
         <div key={t.name} className="list-row">
-          <span><code>{t.name}</code> <span className="muted small">created {new Date(t.created * 1000).toLocaleDateString()} · {t.last_used ? `last used ${new Date(t.last_used * 1000).toLocaleString()}` : 'never used'}</span></span>
+          <span><code>{t.name}</code> <span className="chip tag">{t.scope}</span> <span className="muted small">created {new Date(t.created * 1000).toLocaleDateString()} · {t.expires ? `expires ${new Date(t.expires * 1000).toLocaleDateString()}` : 'no expiry'} · {t.last_used ? `last used ${new Date(t.last_used * 1000).toLocaleString()}` : 'never used'}</span></span>
           <button onClick={() => revoke(t.name)}>Revoke</button>
         </div>
       ))}
       <div className="row gap" style={{ marginTop: 12 }}>
         <input placeholder="token name, e.g. laptop-cli" value={name} onChange={(e) => setName(e.target.value)} />
+        <select style={{ width: 110, flex: "0 0 auto" }} value={scope} onChange={(e) => setScope(e.target.value as TokenScope)} title="What the token may do">
+          <option value="read">read</option><option value="write">write</option><option value="admin">admin</option>
+        </select>
+        <input className="num" type="number" min={1} placeholder="days" title="Expires after this many days (empty = never)" value={days} onChange={(e) => setDays(e.target.value)} />
         <button disabled={!name} onClick={create}>Create token</button>
       </div>
     </Card>
@@ -189,6 +205,7 @@ function PasswordCard() {
   const [repeat, setRepeat] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState(false)
+  const [revoke, setRevoke] = useState(false)
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -196,7 +213,7 @@ function PasswordCard() {
     setDone(false)
     if (next !== repeat) { setError('The new passwords do not match.'); return }
     try {
-      await api.changePassword(current, next)
+      await api.changePassword(current, next, revoke)
       setCurrent(''); setNext(''); setRepeat(''); setDone(true)
     } catch (err) { setError((err as Error).message) }
   }
@@ -210,6 +227,7 @@ function PasswordCard() {
           <Field label="New password" hint="At least 8 characters."><input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} /></Field>
           <Field label="Repeat new password"><input type="password" autoComplete="new-password" value={repeat} onChange={(e) => setRepeat(e.target.value)} /></Field>
         </div>
+        <label className="check"><input type="checkbox" checked={revoke} onChange={(e) => setRevoke(e.target.checked)} /> Also revoke all API tokens (the CLI's own token is kept)</label>
         <div className="row gap center">
           <button type="submit" disabled={!current || !next || !repeat}>Change password</button>
           {done && <span className="ok-text small">Changed. Other browsers are now logged out.</span>}

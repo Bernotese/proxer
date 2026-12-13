@@ -61,6 +61,7 @@ def env(tmp_path, monkeypatch):
         main.store.save_settings(st)
         assert c.post("/api/auth/login", json={"password": PW}).status_code == 200
         c.ws, c.pve, c.main, c.guests, c.tmp = tmp_path / "ws", pve, main, guests, tmp_path
+        c.session = c.cookies.get("proxer_session")
         yield c
 
 
@@ -204,7 +205,9 @@ def test_deleted_vm_needs_allow_destroy(env):
     j = run(c, "apply")
     assert j["status"] == "succeeded" and 100 in c.pve.vms
     assert any("no longer in the spec" in line for line in j["log"])
-    assert run(c, "apply", allow_destroy=True)["status"] == "succeeded"
+    assert run(c, "apply", allow_destroy=True)["status"] == "failed"  # empty spec: name the VM IDs
+    assert 100 in c.pve.vms
+    assert run(c, "apply", allow_destroy=True, destroy_vmids=[100])["status"] == "succeeded"
     assert 100 not in c.pve.vms
 
 
@@ -261,9 +264,58 @@ def test_tokens(env):
     j = c.post("/api/jobs", json={"action": "plan"}, headers=h).json()
     assert j["source"] == "api"
     assert c.get("/api/vms", headers={"Authorization": "Bearer pxr_wrong"}).status_code == 401
-    assert [t["name"] for t in c.get("/api/tokens", headers=h).json()] == ["ai-agent"]
-    assert c.delete("/api/tokens/ai-agent", headers=h).json()["ok"]
+    # A write token cannot manage tokens or change settings (it could mint itself a successor or point
+    # the Proxmox token somewhere else).
+    assert c.get("/api/tokens", headers=h).status_code == 403
+    assert c.post("/api/tokens", json={"name": "x"}, headers=h).status_code == 403
+    assert c.put("/api/settings", json={}, headers=h).status_code == 403
+    assert c.get("/api/settings", headers=h).status_code == 200
+    admin = c.post("/api/tokens", json={"name": "admin", "scope": "admin"},
+                   cookies={"proxer_session": c.session}).json()["token"]
+    ha = {"Authorization": f"Bearer {admin}"}
+    assert [t["name"] for t in c.get("/api/tokens", headers=ha).json()] == ["admin", "ai-agent"]
+    assert c.delete("/api/tokens/ai-agent", headers=ha).json()["ok"]
     assert c.get("/api/vms", headers=h).status_code == 401
+
+
+def test_token_scopes_and_expiry(env):
+    c = env
+    read = c.post("/api/tokens", json={"name": "dash", "scope": "read"}).json()["token"]
+    h = {"Authorization": f"Bearer {read}"}
+    c.cookies.clear()
+    assert c.get("/api/vms", headers=h).status_code == 200
+    assert c.post("/api/preview", json={"name": "t1"}, headers=h).status_code == 200
+    assert c.put("/api/vms/t1", json={"name": "t1"}, headers=h).status_code == 403
+    assert c.post("/api/jobs", json={"action": "plan"}, headers=h).status_code == 403
+    assert c.post("/api/tokens", json={"name": "bad", "scope": "root"},
+                  cookies={"proxer_session": c.session}).status_code == 422
+    import json as _json
+    import time as _time
+    f = c.tmp / "etc" / "api-tokens.json"
+    data = _json.loads(f.read_text())
+    data["dash"]["expires"] = _time.time() - 1
+    f.write_text(_json.dumps(data))
+    assert c.get("/api/vms", headers=h).status_code == 401
+
+
+def test_logout_revokes_session_and_headers(env):
+    c = env
+    cookie = c.session
+    r = c.get("/api/vms", cookies={"proxer_session": cookie})
+    assert r.status_code == 200
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
+    c.post("/api/auth/logout", cookies={"proxer_session": cookie})
+    c.cookies.clear()
+    assert c.get("/api/vms", cookies={"proxer_session": cookie}).status_code == 401
+    assert c.get("/docs").status_code in (401, 404) or "swagger" not in c.get("/docs").text.lower()
+    assert c.get("/api/openapi.json").status_code == 401
+
+
+def test_destroy_needs_target(env):
+    c = env
+    r = c.post("/api/jobs", json={"action": "destroy"})
+    assert r.status_code == 422 and "target" in r.json()["detail"]
 
 
 def test_schemas_and_files(env):

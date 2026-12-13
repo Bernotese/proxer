@@ -180,9 +180,21 @@ If no password is set yet, the login page tells you to run `proxer passwd` in th
 | Field | Meaning |
 |---|---|
 | API endpoint | `https://<host>:8006/`. The installer fills in the host's IP. |
-| Skip TLS verification | `proxmox_insecure`. It is on by default, because Proxmox uses a self-signed certificate. See [Security notes](#15-security-notes). |
+| Skip certificate verification | `proxmox_insecure`, off by default. Only used while no CA is pinned; shown in red when on. See [Security notes](#15-security-notes). |
 
 **Test connection** uses the *saved* settings and shows the Proxmox version.
+
+**The token is bound to its endpoint.** `secrets.env` also holds `PROXMOX_VE_ENDPOINT`, and
+Proxer sends the token to no other address, whatever `proxer.yaml` says. The endpoint field is
+read-only in the UI once it is bound. Older installs are bound to their current endpoint on the
+first start after the update. To move to another Proxmox, run `proxer trust --endpoint URL` in the
+container.
+
+**The certificate is verified.** The installer copies the cluster CA (`/etc/pve/pve-root-ca.pem`)
+to `/etc/proxer/pve-ca.pem`. On an existing install run `proxer trust` in the container: it shows
+the SHA-256 fingerprint of the certificate Proxmox presents (compare it with Datacenter > node >
+System > Certificates), pins it, and then fetches the cluster CA over the verified connection.
+Without a CA Proxer uses the system CAs, which is right for a certificate from Let's Encrypt.
 
 The API token itself is never stored in the workspace. It lives in `/etc/proxer/secrets.env` in
 the container:
@@ -636,9 +648,25 @@ export PROXER=http://192.168.1.20:8080 TOKEN=pxr_…
 curl -s -H "Authorization: Bearer $TOKEN" $PROXER/api/vms
 ```
 
-A token has the same rights as the admin. Give each script or agent its own token, so that you
-can revoke them one by one. Settings shows when each token was last used. Revoke a token there,
-or with `proxer token revoke NAME`.
+Every token has a **scope** and can **expire**:
+
+| Scope | May |
+|---|---|
+| `read` | `GET` everything, plus the read-only `POST /api/preview` and `/api/modules/validate` |
+| `write` (default) | Everything a deploy needs: VMs, images, modules, schedules, jobs. Not tokens, not `PUT /api/settings`, not the password |
+| `admin` | Everything |
+
+```bash
+proxer token create dashboard --scope read
+proxer token create ci --scope write --expires-days 90
+```
+
+Tokens from before scopes existed count as `write`. Give each script or agent its own token, so
+that you can revoke them one by one. Settings shows the scope, the expiry and when each token was
+last used. Revoke a token there, or with `proxer token revoke NAME`. Changing the password can
+revoke all tokens at once (the CLI's own token `cli` is kept).
+
+Logging out ends the session on the server too: a copied session cookie stops working.
 
 ### Common API calls
 
@@ -664,12 +692,15 @@ Job actions: `plan`, `apply`, `deploy`, `configure`, `check`, `drift`, `image-bu
 image id), `power` (target: VM, `options.action`: `start`, `stop`, `shutdown`, `reboot` or
 `reset`), `updates` (target: VM or none), `upgrade` (target: VM, or `options.all: true`;
 options `apt`, `docker`, `stacks` (list of names, or `null` for all), `prune`, `reboot`), and
-`destroy`. Options for `apply` and `deploy` are `allow_destroy` and `allow_replace`.
+`destroy` (needs a target, or `options.all: true` for every VM in the spec). Options for `apply`
+and `deploy` are `allow_destroy`, `destroy_vmids` and `allow_replace`.
 
-Caution: `destroy` **without** a target destroys every VM in the spec. Always pass a target.
+With `allow_destroy`, pass the VM IDs you checked in the plan as `destroy_vmids` (the UI does).
+Without the list Proxer destroys at most 3 VMs that left the spec, and none when the spec has no
+VMs at all, so a wrong or empty workspace cannot wipe the cluster.
 
-The interactive OpenAPI page is currently served at `/docs` (the "API docs" link in Settings
-points to `/api/docs`, which does not exist yet).
+The interactive OpenAPI page is at `/api/docs` (the "API docs" link in Settings), the schema at
+`/api/openapi.json`. Both need a login.
 
 Example: create a VM with Docker and deploy it.
 
@@ -698,7 +729,8 @@ proxer …`. The commands run as the `proxer` user.
 | `proxer configure [VM] [--check]` | Run the modules (or check them) |
 | `proxer drift` | Drift check |
 | `proxer image build ID` | Build an image |
-| `proxer token create\|list\|revoke NAME` | API tokens |
+| `proxer token create NAME [--scope read\|write\|admin] [--expires-days N]`, `proxer token list\|revoke NAME` | API tokens |
+| `proxer trust [--endpoint URL] [--ca FILE] [-y]` | Bind the Proxmox token to an endpoint and pin its certificate |
 | `proxer passwd [--stdin]` | Set the admin password |
 | `proxer backup [--dest DIR] [--keep N]`, `proxer restore FILE [--force]` | Backups |
 | `proxer version` | Version |
@@ -773,14 +805,19 @@ Proxer is built for a trusted home network. Know these points:
 - **Plain HTTP.** The web UI has no TLS of its own, so your password and session travel
   unencrypted through the LAN. For anything beyond a trusted LAN, put a reverse proxy with HTTPS
   in front (Caddy, Traefik, nginx), and do not expose the port to the internet.
-- **TLS to Proxmox is not verified** by default (`proxmox_insecure: true`).
+- **TLS to Proxmox** is verified against the pinned CA (`/etc/proxer/pve-ca.pem`). The doctor
+  warns when verification is off, and the token only ever goes to the endpoint it is bound to.
 - **The Proxmox token is powerful.** The `Proxer` role is granted on `/`. Anyone who controls the
   container controls your VMs. Keep the container updated and keep shell access to yourself.
-- **Proxer logins and API tokens are admin.** They can change the settings, including the Proxmox
-  endpoint. Only give tokens to scripts and agents that you trust.
+- **API tokens have scopes.** Only a login or an `admin` token can manage tokens and change the
+  settings. Nothing in the UI or the API can send the Proxmox token to another host.
+- **Logs hide secrets.** Values of `secret` inputs are masked as `••••`, and files with a private
+  mode (`0600`, for example `.env` of a compose stack) never show a diff.
 - **Secrets:** the Proxmox token, module secrets and the SSH key are stored unencrypted with mode
   600 in the container, and they are in every backup.
-- **Workspace modules run with Proxer's rights.** Only add modules from sources you trust.
+- **Workspace modules run with Proxer's rights on the guests.** Their templates run in a Jinja2
+  sandbox, so they cannot reach the Proxer container itself, but their commands run as root on
+  the VMs. Only add modules from sources you trust.
 
 ---
 

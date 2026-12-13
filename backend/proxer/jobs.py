@@ -150,14 +150,18 @@ class JobRunner:
             if job.action == "plan":
                 e._report_plan(job, e.plan())
             elif job.action in ("apply", "deploy"):
+                ids = o.get("destroy_vmids")
                 ok = e.apply(job, ApplyOptions(allow_destroy=bool(o.get("allow_destroy")),
                                                allow_replace=bool(o.get("allow_replace")),
-                                               only=set(names) if names else None))
+                                               only=set(names) if names else None,
+                                               destroy_vmids={int(x) for x in ids} if isinstance(ids, list) else None))
                 if job.action == "deploy" and ok:
                     ok = not any(r.failed for r in e.configure(job, names))
             elif job.action in ("configure", "check"):
                 ok = not any(r.failed for r in e.configure(job, names, check_only=job.action == "check"))
             elif job.action == "destroy":
+                if not names and not o.get("all"):
+                    raise JobFailed("destroy needs a target VM (or options.all = true for every VM in the spec)")
                 ok = e.destroy(job, names)
             elif job.action == "drift":
                 e.drift(job, guests=o.get("guests", True))

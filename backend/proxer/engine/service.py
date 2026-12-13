@@ -31,6 +31,10 @@ class Engine:
                              known_hosts=st / "known_hosts" / f"{vm.name}-{vm.vmid or 0}",
                              control_dir=Path("/tmp") / f"proxer-ssh-{self.store.root.stat().st_ino}")
 
+    def forget_host_key(self, name: str, vmid: int | None) -> None:
+        """A new or destroyed VM gets a new host key: drop the old one so the next login does not fail."""
+        (self.store.state_dir / "ssh" / "known_hosts" / f"{name}-{vmid or 0}").unlink(missing_ok=True)
+
     def known_vmids(self) -> dict[str, int]:
         return {k: int(v["vm_id"]) for k, v in self.store.load_outputs().items()
                 if isinstance(v, dict) and v.get("vm_id")}
@@ -68,6 +72,7 @@ class Engine:
             created: list[str] = []
 
             def on_vmid(name: str, vmid: int) -> None:
+                self.forget_host_key(name, vmid)
                 self.store.set_vmid(name, vmid)
                 created.append(name)
                 self.store.commit(f"proxer: {name} is VM {vmid}")
@@ -110,6 +115,7 @@ class Engine:
             for vp in targets:
                 try:
                     applier.destroy(vp.vmid or 0, vp.node, vp.vm.name)
+                    self.forget_host_key(vp.vm.name, vp.vmid)
                     out = self.store.load_outputs()
                     out.pop(vp.vm.name, None)
                     self.store.save_outputs(out)

@@ -65,10 +65,20 @@ runner = JobRunner(WORKSPACE, engine, after=after_job)
 scheduler = Scheduler(store, runner)
 
 
+def _pin_endpoint() -> None:
+    """Installs from before 0.3 have no endpoint next to the token: bind it to today's endpoint once."""
+    try:
+        if status.token() and not status.pinned_endpoint() and SECRETS_ENV.exists():
+            status.pin(endpoint=store.load_settings().proxmox_endpoint)
+    except (OSError, ValueError):
+        pass
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     store.init()
     store.commit("proxer: update workspace")
+    _pin_endpoint()
     runner.load()
     scheduler.start()
     yield
@@ -76,11 +86,36 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Proxer", version=__version__, lifespan=lifespan,
+              docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None,
               description="Everything the Proxer UI does. Authenticate with the session cookie or "
                           "`Authorization: Bearer <token>` (create one with `proxer token create NAME`).")
 
 PUBLIC_API = {"/api/auth/login", "/api/auth/status", "/api/health"}
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+# POSTs that change nothing: a read-only token may use them.
+READ_ONLY_POSTS = {"/api/preview", "/api/modules/validate"}
+# The UI's own security headers. Swagger UI (/api/docs) loads its JS and CSS from a CDN, so it gets none.
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+                               "connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+}
+
+
+def _admin_only(method: str, path: str) -> bool:
+    """Endpoints that can hand out or redirect credentials: sessions and admin-scoped tokens only."""
+    return path.startswith("/api/tokens") or path == "/api/auth/password" or \
+        (path == "/api/settings" and method not in SAFE_METHODS)
+
+
+def _scope_allows(scope: str, method: str, path: str) -> bool:
+    if scope == "admin":
+        return True
+    if _admin_only(method, path):
+        return False
+    return scope == "write" or method in SAFE_METHODS or path in READ_ONLY_POSTS
 
 
 def _same_origin(request: Request) -> bool:
@@ -99,15 +134,31 @@ def _bearer(request: Request) -> str | None:
 
 @app.middleware("http")
 async def require_login(request: Request, call_next):
+    response = await _guard(request, call_next)
+    if not request.url.path.startswith(("/api/docs", "/api/openapi.json")):
+        for k, v in SECURITY_HEADERS.items():
+            response.headers.setdefault(k, v)
+    if request.url.scheme == "https":
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+    return response
+
+
+async def _guard(request: Request, call_next):
     path = request.url.path
     request.state.actor = None
+    request.state.scope = "admin"
     if path.startswith("/api/"):
         bearer = _bearer(request)
         if bearer is not None:
-            name = tokens.check(bearer)
-            if not name:
-                return JSONResponse({"detail": "invalid API token"}, status_code=401)
+            found = tokens.lookup(bearer)
+            if not found:
+                return JSONResponse({"detail": "invalid or expired API token"}, status_code=401)
+            name, scope = found
+            if not _scope_allows(scope, request.method, path):
+                return JSONResponse({"detail": f"the token '{name}' has scope '{scope}', which does not allow "
+                                               f"{request.method} {path}"}, status_code=403)
             request.state.actor = f"token:{name}"
+            request.state.scope = scope
             return await call_next(request)  # no cookie involved, so no CSRF check needed
         if not _same_origin(request):
             return JSONResponse({"detail": "cross-origin request refused"}, status_code=403)
@@ -129,6 +180,7 @@ class LoginIn(BaseModel):
 class PasswordIn(BaseModel):
     current: str
     new: str
+    revoke_tokens: bool = False
 
 
 @app.get("/api/health")
@@ -162,22 +214,26 @@ async def login(body: LoginIn, request: Request, response: Response) -> dict:
 
 
 @app.post("/api/auth/logout")
-def logout(response: Response) -> dict:
+def logout(request: Request, response: Response) -> dict:
+    """End this session on the server too, so a copied cookie stops working."""
+    auth.revoke(request.cookies.get(COOKIE))
     response.delete_cookie(COOKIE, path="/")
     return {"ok": True}
 
 
 @app.post("/api/auth/password")
 async def change_password(body: PasswordIn, request: Request, response: Response) -> dict:
-    """Change the admin password. Logs out every other session; this one gets a fresh cookie."""
+    """Change the admin password. Logs out every other session; this one gets a fresh cookie.
+    With ``revoke_tokens`` every API token is revoked as well (the CLI's own token is kept)."""
     if not await asyncio.to_thread(auth.check_password, body.current):
         raise HTTPException(403, "Current password is wrong.")
     try:
         auth.set_password(body.new)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+    revoked = tokens.revoke_all(keep={"cli"}) if body.revoke_tokens else 0
     _set_session(response, request)
-    return {"ok": True}
+    return {"ok": True, "tokens_revoked": revoked}
 
 
 def _commit(request: Request | None, message: str) -> None:
@@ -414,8 +470,25 @@ def get_settings() -> Settings:
     return store.load_settings()
 
 
+@app.get("/api/settings/connection")
+def settings_connection() -> dict:
+    """Where the Proxmox token is bound to and how the certificate is checked (for the Settings page)."""
+    s = store.load_settings()
+    ca = status.ca_file()
+    return {"pinned_endpoint": status.pinned_endpoint(), "tls": status.tls_mode(s),
+            "ca_file": str(ca) if ca else None}
+
+
 @app.put("/api/settings")
 def put_settings(s: Settings, request: Request) -> Settings:
+    cur = store.load_settings()
+    if s.storage_mount != cur.storage_mount:
+        raise HTTPException(422, "storage_mount is set by the installer (the container's bind mount); change it in "
+                                 "proxer.yaml from the shell")
+    try:
+        status.check_endpoint(s.proxmox_endpoint)
+    except ProxmoxError as e:
+        raise HTTPException(422, str(e)) from e
     store.save_settings(s, commit=False)
     status.clear()
     _commit(request, "proxer: update settings")
@@ -693,6 +766,8 @@ def doctor() -> list[dict]:
 # --- API tokens ---------------------------------------------------------------------
 class TokenIn(BaseModel):
     name: str = Field(min_length=1, max_length=64)
+    scope: str = "write"  # read | write | admin
+    expires_days: float | None = Field(None, gt=0, le=3650)
 
 
 @app.get("/api/tokens")
@@ -703,7 +778,8 @@ def list_tokens() -> list[dict]:
 @app.post("/api/tokens")
 def create_token(body: TokenIn) -> dict:
     try:
-        return {"name": body.name, "token": tokens.create(body.name)}
+        return {"name": body.name, "scope": body.scope,
+                "token": tokens.create(body.name, body.scope, body.expires_days)}
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
 
@@ -756,6 +832,8 @@ def start_job(body: JobIn, request: Request) -> dict:
     target = VM or all), upgrade (target = VM, or options.all = true; options: apt, docker,
     stacks = [names] or null for all, prune, reboot). apply options: allow_destroy, allow_replace."""
     source = "api" if getattr(request.state, "actor", None) else "ui"
+    if body.action == "destroy" and not body.target and not body.options.get("all"):
+        raise HTTPException(422, "destroy needs a target VM (or options.all = true to destroy every VM in the spec)")
     try:
         return runner.submit(body.action, body.target, body.options, source=source).summary()
     except RuntimeError as e:

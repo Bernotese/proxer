@@ -355,6 +355,13 @@ class ApplyOptions:
     ip_timeout: float = 300
     task_timeout: float = 1800
     only: set[str] | None = None  # VM names; None = all
+    # With allow_destroy: exactly these orphan VM IDs (what the user saw in the plan). Without the list
+    # at most MAX_ORPHAN_DESTROY orphans go, and none when the spec is empty (a wrong or empty workspace
+    # must not wipe the cluster; security review #9).
+    destroy_vmids: set[int] | None = None
+
+
+MAX_ORPHAN_DESTROY = 3
 
 
 class VMApplier:
@@ -382,9 +389,23 @@ class VMApplier:
                 self.r.log(f"✘ {vp.vm.name}: {e}")
                 self.r.event("vm", vm=vp.vm.name, status="failed", error=str(e))
                 self.failed.append(vp.vm.name)
-        for c in p.orphans:
-            if self.opts.only is not None and c.vm not in self.opts.only:
-                continue  # an apply for other VMs never destroys
+        orphans = [c for c in p.orphans if self.opts.only is None or c.vm in self.opts.only]
+        bulk_refused = self.opts.allow_destroy and self.opts.destroy_vmids is None and self.opts.only is None and \
+            (len(orphans) > MAX_ORPHAN_DESTROY or not p.vms)
+        if orphans and bulk_refused:
+            self.r.log(f"✘ refusing to destroy {len(orphans)} VM(s) that are not in the spec"
+                       f"{' (the spec has no VMs at all)' if not p.vms else ''} without an explicit list: pass "
+                       f"options.destroy_vmids = [{', '.join(str(c.vmid) for c in orphans)}] after checking them")
+            self.failed.append("destroy")
+        for c in orphans:
+            if bulk_refused:
+                self.r.event("change", **c.to_dict(), status="skipped")
+                continue
+            listed = self.opts.destroy_vmids
+            if self.opts.allow_destroy and listed is not None and c.vmid not in listed:
+                self.r.log(f"! {c.vm} (VM {c.vmid}) is no longer in the spec; skipped (not in destroy_vmids)")
+                self.r.event("change", **c.to_dict(), status="skipped")
+                continue
             if not self.opts.allow_destroy:
                 self.r.log(f"! {c.vm} (VM {c.vmid}) is no longer in the spec; skipped. Destroy it with "
                            f"'allow destroy' or remove the 'proxer' tag in Proxmox to stop managing it.")

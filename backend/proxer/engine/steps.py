@@ -10,6 +10,7 @@ import base64
 import difflib
 import hashlib
 import json
+import re
 import shlex
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
@@ -115,11 +116,20 @@ class AptRepo(Step):
     required = ("name", "uri", "key_url")
 
     def paths(self) -> tuple[str, str]:
-        n = self.p("name")
+        n = str(self.p("name"))
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", n) or ".." in n:
+            raise StepError(f"apt_repo name {n!r}: letters, digits, _ . - only (it becomes a file name)")
         return f"/etc/apt/keyrings/{n}.asc", f"/etc/apt/sources.list.d/{n}.sources"
+
+    def _one_line(self, *values: Any) -> None:
+        for v in values:
+            if any(c in str(v) for c in "\r\n"):
+                raise StepError(f"apt_repo: {str(v)[:40]!r} must be one line (a line break adds .sources fields)")
 
     def sources(self) -> str:
         key, _ = self.paths()
+        self._one_line(self.p("uri"), self.p("arch") or "", *as_list(self.p("suites")),
+                       *as_list(self.p("components", ["main"])))
         lines = ["# Managed by Proxer", "Types: deb", f"URIs: {self.p('uri')}",
                  f"Suites: {' '.join(str(s) for s in as_list(self.p('suites')))}",
                  f"Components: {' '.join(str(c) for c in as_list(self.p('components', ['main'])))}"]
@@ -192,12 +202,18 @@ class File(Step):
         issues = []
         data = self.content()
         if digest != hashlib.sha256(data).hexdigest():
-            issues.append("content differs" + self._diff(conn, data))
+            issues.append("content differs" + ("" if self.sensitive() else self._diff(conn, data)))
         if user != self.p("owner", "root") or group != self.p("group", "root"):
             issues.append(f"owner {user}:{group} → {self.p('owner', 'root')}:{self.p('group', 'root')}")
         if mode != _mode(self.p("mode"), "0644"):
             issues.append(f"mode {mode:o} → {_mode(self.p('mode'), '0644'):o}")
         return "; ".join(issues) or None
+
+    def sensitive(self) -> bool:
+        """No diff in logs for secrets: ``sensitive: true`` or a mode private to the owner (0600, 0400)."""
+        if self.p("sensitive"):
+            return True
+        return not _mode(self.p("mode"), "0644") & 0o077
 
     def _diff(self, conn: Connection, want: bytes) -> str:
         if len(want) > self.MAX_DIFF:
@@ -469,11 +485,13 @@ STEP_SCHEMA: dict[str, dict[str, Any]] = {
         _p("content", "text", "The content (Jinja allowed)"),
         _p("src", help_="Or a file from the module's files/ folder"),
         *_OWNER, _p("mode", "mode", default="0644"),
-        _p("state", "choice", default="present", options=["present", "absent"])]},
+        _p("state", "choice", default="present", options=["present", "absent"]),
+        _p("sensitive", "bool", "Never show a content diff (automatic for modes like 0600)", default=False)]},
     "template": {"label": "Template", "help": "A Jinja2 template from templates/ rendered to a file.", "params": [
         _p("src", help_="Template file in templates/", required=True),
         _p("dest", help_="Path on the guest", required=True),
-        *_OWNER, _p("mode", "mode", default="0644")]},
+        *_OWNER, _p("mode", "mode", default="0644"),
+        _p("sensitive", "bool", "Never show a content diff (automatic for modes like 0600)", default=False)]},
     "directory": {"label": "Directory", "help": "A directory with owner and mode.", "params": [
         _p("path", required=True), *_OWNER, _p("mode", "mode", default="0755")]},
     "line": {"label": "Line in file", "help": "Make sure one line is (or is not) in a file.", "params": [

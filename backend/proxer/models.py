@@ -19,11 +19,40 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 NAME_RE = re.compile(r"^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$")
 ID_RE = re.compile(r"^[a-z0-9]([a-z0-9.-]{0,40}[a-z0-9])?$")
 TAG_RE = re.compile(r"^[a-z0-9_][a-z0-9_+.-]*$")
+# Proxmox identifiers that end up in API paths and in comma-separated config strings (net0, scsi0):
+# never let a value carry a "/", "," or "=" (security review #12).
+NODE_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,62})$")
+STORAGE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._-]{0,99}$")
+BRIDGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,14}$")
+USER_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
+
+
+def _match(rx: re.Pattern, what: str, v: str | None) -> str | None:
+    if v is None:
+        return None
+    v = v.strip()
+    if not rx.match(v):
+        raise ValueError(f"not a valid {what}: {v!r}")
+    return v
+
+
+def _https(v: str | None, field: str) -> str | None:
+    if v is None or v == "":
+        return v or None
+    v = v.strip()
+    if not v.lower().startswith("https://") or any(c.isspace() for c in v):
+        raise ValueError(f"{field} must be an https:// URL")
+    return v
 
 
 class Disk(BaseModel):
     size_gb: int = Field(32, ge=1, le=65536)
     storage: str | None = None  # falls back to settings.default_storage
+
+    @field_validator("storage")
+    @classmethod
+    def _storage(cls, v: str | None) -> str | None:
+        return _match(STORAGE_RE, "storage id", v) if v else None
 
 
 class Network(BaseModel):
@@ -32,6 +61,11 @@ class Network(BaseModel):
     mode: Literal["dhcp", "static"] = "dhcp"
     address: str | None = None  # CIDR, e.g. 192.168.1.50/24
     gateway: str | None = None
+
+    @field_validator("bridge")
+    @classmethod
+    def _bridge(cls, v: str | None) -> str | None:
+        return _match(BRIDGE_RE, "bridge name", v) if v else None
 
     @field_validator("address")
     @classmethod
@@ -118,6 +152,16 @@ class VM(BaseModel):
             raise ValueError("must start with a letter; lowercase letters, digits and dashes; max 63 chars")
         return v
 
+    @field_validator("node")
+    @classmethod
+    def _node(cls, v: str | None) -> str | None:
+        return _match(NODE_RE, "node name", v) if v else None
+
+    @field_validator("user")
+    @classmethod
+    def _user(cls, v: str) -> str:
+        return _match(USER_RE, "Linux user name", v) or "proxer"
+
     @field_validator("tags")
     @classmethod
     def _tags(cls, v: list[str]) -> list[str]:
@@ -149,6 +193,11 @@ class Template(BaseModel):
     vmid: int
     node: str | None = None
 
+    @field_validator("node")
+    @classmethod
+    def _node(cls, v: str | None) -> str | None:
+        return _match(NODE_RE, "node name", v) if v else None
+
 
 class Image(BaseModel):
     """An OS cloud image that Proxer turns into versioned Proxmox templates."""
@@ -175,6 +224,28 @@ class Image(BaseModel):
             raise ValueError("lowercase letters, digits, dots and dashes")
         return v
 
+    # Proxmox (url) and Proxer (checksum_url) fetch these; plain http or other schemes would let anyone
+    # who can edit an image reach internal services (security review #20).
+    @field_validator("url")
+    @classmethod
+    def _url(cls, v: str) -> str:
+        return _https(v, "url") or ""
+
+    @field_validator("checksum_url")
+    @classmethod
+    def _checksum_url(cls, v: str | None) -> str | None:
+        return _https(v, "checksum_url")
+
+    @field_validator("node")
+    @classmethod
+    def _img_node(cls, v: str | None) -> str | None:
+        return _match(NODE_RE, "node name", v) if v else None
+
+    @field_validator("storage")
+    @classmethod
+    def _img_storage(cls, v: str | None) -> str | None:
+        return _match(STORAGE_RE, "storage id", v) if v else None
+
 
 ScheduleAction = Literal["image-build", "drift", "configure", "apply", "backup", "updates", "upgrade"]
 
@@ -196,7 +267,9 @@ class Schedules(BaseModel):
 
 class Settings(BaseModel):
     proxmox_endpoint: str = "https://proxmox.local:8006/"
-    proxmox_insecure: bool = True
+    # Skip TLS verification. Only used while no CA is configured (PROXMOX_VE_CA / pve-ca.pem next to
+    # secrets.env, written by the installer or `proxer trust`); the CA always wins.
+    proxmox_insecure: bool = False
     default_node: str = "pve"
     default_storage: str = "local-lvm"
     default_bridge: str = "vmbr0"
@@ -211,6 +284,34 @@ class Settings(BaseModel):
     drift_interval_min: int = Field(15, ge=0)  # 0 = off
     # Templates that already exist on Proxmox. A VM's `image` may name one of these.
     templates: dict[str, Template] = Field(default_factory=dict)
+
+    @field_validator("proxmox_endpoint")
+    @classmethod
+    def _endpoint(cls, v: str) -> str:
+        v = v.strip()
+        if not v.lower().startswith(("https://", "http://")) or any(c.isspace() for c in v):
+            raise ValueError("must be a URL like https://192.168.1.5:8006/")
+        return v
+
+    @field_validator("default_node")
+    @classmethod
+    def _dnode(cls, v: str) -> str:
+        return _match(NODE_RE, "node name", v) or v
+
+    @field_validator("default_storage", "proxer_storage")
+    @classmethod
+    def _dstorage(cls, v: str) -> str:
+        return _match(STORAGE_RE, "storage id", v) or v
+
+    @field_validator("default_bridge")
+    @classmethod
+    def _dbridge(cls, v: str) -> str:
+        return _match(BRIDGE_RE, "bridge name", v) or v
+
+    @field_validator("ssh_user")
+    @classmethod
+    def _duser(cls, v: str) -> str:
+        return _match(USER_RE, "Linux user name", v) or v
 
     @model_validator(mode="before")
     @classmethod

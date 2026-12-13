@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import ssl
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -24,6 +25,26 @@ from pydantic import BaseModel
 from .models import VM, Settings
 
 TOKEN_VAR = "PROXMOX_VE_API_TOKEN"
+# The token is bound to this endpoint: Proxer sends it nowhere else, whatever proxer.yaml says
+# (security review #1). Written by the installer, `proxer trust`, or pinned once on first start.
+ENDPOINT_VAR = "PROXMOX_VE_ENDPOINT"
+# PEM file with the CA (or the node certificate itself) that the Proxmox API must present.
+CA_VAR = "PROXMOX_VE_CA"
+CA_FILE = "pve-ca.pem"
+
+
+def norm_endpoint(url: str) -> str:
+    base = url.strip().rstrip("/")
+    if base.endswith("/api2/json"):
+        base = base[: -len("/api2/json")]
+    return base.lower()
+
+
+def tls_context(cafile: str | Path) -> ssl.SSLContext:
+    """Verify against this CA, or against a pinned node certificate (partial chains are accepted)."""
+    ctx = ssl.create_default_context(cafile=str(cafile))
+    ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+    return ctx
 
 
 class ProxmoxError(Exception):
@@ -38,13 +59,14 @@ class ProxmoxClient:
         insecure: bool = False,
         timeout: float = 5.0,
         transport: httpx.BaseTransport | None = None,
+        verify: ssl.SSLContext | bool | None = None,
     ):
         base = endpoint.rstrip("/")
         if not base.endswith("/api2/json"):
             base += "/api2/json"
         self._http = httpx.Client(
             base_url=base,
-            verify=not insecure,
+            verify=verify if verify is not None else not insecure,
             timeout=timeout,
             transport=transport,
             headers={"Authorization": f"PVEAPIToken={token}"},
@@ -249,18 +271,66 @@ class StatusService:
             or None
         )
 
+    def env(self) -> dict[str, str]:
+        from .jobs import load_env_file
+
+        return load_env_file(self.secrets_env)
+
+    def pinned_endpoint(self) -> str | None:
+        return self.env().get(ENDPOINT_VAR) or os.environ.get(ENDPOINT_VAR) or None
+
+    def ca_file(self) -> Path | None:
+        given = self.env().get(CA_VAR) or os.environ.get(CA_VAR)
+        p = Path(given) if given else self.secrets_env.with_name(CA_FILE)
+        return p if p.is_file() else None
+
+    def tls_mode(self, settings: Settings) -> str:
+        """How the Proxmox certificate is checked: ca, system or off."""
+        if self.ca_file():
+            return "ca"
+        return "off" if settings.proxmox_insecure else "system"
+
+    def check_endpoint(self, endpoint: str) -> None:
+        pinned = self.pinned_endpoint()
+        if pinned and norm_endpoint(pinned) != norm_endpoint(endpoint):
+            raise ProxmoxError(
+                f"the Proxmox endpoint in Settings ({endpoint}) is not the one the API token is bound to "
+                f"({pinned}). Proxer does not send the token anywhere else. To move to another Proxmox, run "
+                f"`proxer trust --endpoint URL` in the container."
+            )
+
+    def pin(self, endpoint: str | None = None, ca_pem: str | None = None) -> None:
+        """Bind the token to ``endpoint`` and/or store the CA, in secrets.env (kept private)."""
+        from .auth import _write_private
+
+        lines = self.secrets_env.read_text().splitlines() if self.secrets_env.exists() else []
+        if ca_pem is not None:
+            ca = self.secrets_env.with_name(CA_FILE)
+            _write_private(ca, ca_pem.strip() + "\n")
+            lines = [ln for ln in lines if not ln.strip().startswith(CA_VAR + "=")]
+        if endpoint is not None:
+            lines = [ln for ln in lines if not ln.strip().startswith(ENDPOINT_VAR + "=")]
+            lines.append(f"{ENDPOINT_VAR}={endpoint.strip()}")
+        _write_private(self.secrets_env, "\n".join(lines) + "\n")
+
     def client(self, settings: Settings, timeout: float = 5.0) -> ProxmoxClient:
         token = self.token()
         if not token:
             raise ProxmoxError(
                 f"no Proxmox API token: set {TOKEN_VAR} in {self.secrets_env}"
             )
+        self.check_endpoint(settings.proxmox_endpoint)
+        ca = self.ca_file()
+        try:
+            verify: ssl.SSLContext | bool = tls_context(ca) if ca else not settings.proxmox_insecure
+        except (ssl.SSLError, OSError) as e:
+            raise ProxmoxError(f"cannot load the Proxmox CA {ca}: {e}") from e
         return ProxmoxClient(
             settings.proxmox_endpoint,
             token,
-            settings.proxmox_insecure,
             timeout=timeout,
             transport=self.transport,
+            verify=verify,
         )
 
     def clear(self) -> None:
