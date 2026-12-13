@@ -173,11 +173,14 @@ class ImageBuilder:
             scsi0=f"{storage}:0,import-from={volid},discard=on,ssd=1", scsi1=f"{storage}:cloudinit",
             boot="order=scsi0", serial0="socket", vga="serial0", agent="enabled=1",
             net0=f"virtio,bridge={s.default_bridge}", ipconfig0="ip=dhcp", ciuser=s.ssh_user,
-            cicustom=f"vendor={snippet}", tags=f"{IMAGE_TAG};{image_tag(img.id)}", pool=s.proxmox_pool or None,
+            cicustom=f"vendor={snippet}", pool=s.proxmox_pool or None,
             description=f"Proxer image build {img.id} from {img.url} ({algo}:{digest})",
         )
         self.c.wait_task(node, upid, timeout=1800, poll=2)
         base = f"/nodes/{node}/qemu/{vmid}"
+        # Tags only after the create: Proxmox checks them against /vms/<id> before the VM is in the pool,
+        # where a pool-scoped token has no rights yet.
+        self.c.wait_task(node, self.c.post(f"{base}/config", tags=f"{IMAGE_TAG};{image_tag(img.id)}"))
         try:
             self.grow_disk(node, vmid, img.build_disk_gb)
             self.c.wait_task(node, self.c.post(f"{base}/status/start"), timeout=300)
