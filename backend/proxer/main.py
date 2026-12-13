@@ -47,7 +47,8 @@ from .jobs import Action, JobRunner
 from .models import ID_RE, RESERVED_NAMES, VM, Baseline, Image, ModuleSelection, Schedules, Settings
 from .proxmox import ProxmoxError, StatusReport, StatusService
 from .scheduler import Scheduler
-from .store import BASELINE_SECRETS, FILE_NAME_RE, Store
+from .store import BASELINE_SECRETS, FILE_NAME_RE, Store, editable_file
+from .variables import collect as collect_variables
 from .vault import CHARSETS, KINDS, Vault, VaultError, generate_password, generate_ssh_key, valid_name
 
 vault = Vault(WORKSPACE / ".proxer" / "vault.enc", VAULT_KEY_FILE)
@@ -301,14 +302,14 @@ def list_modules() -> list[dict]:
 
 
 def _read_folder(folder, sub: str) -> dict[str, str]:
+    """The files of templates/ or files/ the editor can edit: plain names, UTF-8 text, up to 256 KiB.
+    Everything else (binary, large, nested) is kept as it is when the module is saved (store.editable_file)."""
     d = folder / sub
     out: dict[str, str] = {}
     for f in sorted(d.iterdir()) if d.is_dir() else []:
-        if f.is_file() and f.stat().st_size <= 256 * 1024:
-            try:
-                out[f.name] = f.read_text()
-            except UnicodeDecodeError:
-                continue
+        text = editable_file(f)
+        if text is not None:
+            out[f.name] = text
     return out
 
 
@@ -323,9 +324,11 @@ def get_module(module_id: str) -> dict:
     folder = Path(m.path)
     files = sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file())
     used, base_ids, drift = _usage()
+    templates, static = _read_folder(folder, "templates"), _read_folder(folder, "files")
+    editable = {f"templates/{k}" for k in templates} | {f"files/{k}" for k in static} | {"module.yaml"}
     return {**_module_out(m, used, base_ids, drift), "yaml": (folder / "module.yaml").read_text(), "files": files,
-            "spec": m.spec(), "templates": _read_folder(folder, "templates"),
-            "static_files": _read_folder(folder, "files")}
+            "spec": m.spec(), "templates": templates, "static_files": static,
+            "kept_files": [f for f in files if f not in editable]}
 
 
 @app.get("/api/step-types")
@@ -380,10 +383,11 @@ def _check_module(body: ModuleIn, module_id: str | None = None) -> tuple[Module,
                 if not FILE_NAME_RE.match(fname):
                     raise HTTPException(422, f"{sub}/{fname}: plain file names only (letters, digits, . _ -)")
                 (folder / sub / fname).write_text(t)
-            if given is None and existing:  # binary files that are kept
+            if existing:  # files the editor cannot show (binary, large) are kept on save, so lint sees them too
                 src = Path(existing.path) / sub
                 for f in (src.iterdir() if src.is_dir() else []):
-                    if f.is_file() and not (folder / sub / f.name).exists():
+                    if f.is_file() and not (folder / sub / f.name).exists() and \
+                            (given is None or editable_file(f) is None):
                         (folder / sub).mkdir(exist_ok=True)
                         (folder / sub / f.name).write_bytes(f.read_bytes())
         mod = load_module(folder, "workspace")
@@ -407,8 +411,12 @@ def validate_module(body: ModuleIn) -> dict:
 
 
 @app.put("/api/modules/{module_id}")
-def put_module(module_id: str, body: ModuleIn, request: Request) -> dict:
-    """Create or replace a workspace module (modules/<id>/). Same id as a built-in = override."""
+def put_module(module_id: str, body: ModuleIn, request: Request, create: bool = False) -> dict:
+    """Create or replace a workspace module (modules/<id>/). Same id as a built-in = override.
+    ``?create=true`` (new module, duplicate): 409 when a module with this id exists, built-in or yours."""
+    if create and module_id in store.modules():
+        raise HTTPException(409, f"a module with the id '{module_id}' already exists; pick another id "
+                                 "(to change a built-in module, open it and use Customize)")
     mod, text, _ = _check_module(body, module_id)
     if mod.errors:
         raise HTTPException(422, "; ".join(mod.errors))
@@ -477,6 +485,14 @@ def put_baseline(b: Baseline, request: Request) -> BaselineOut:
     return get_baseline()
 
 
+# --- variables -----------------------------------------------------------------
+@app.get("/api/variables")
+def variables() -> dict:
+    """Every variable in one place (read-only): settings, baseline inputs, the effective module inputs per
+    machine with their source, and what templates can read. Secrets only as set/unset, never their values."""
+    return collect_variables(store)
+
+
 # --- settings ------------------------------------------------------------------
 @app.get("/api/settings")
 def get_settings() -> Settings:
@@ -509,23 +525,39 @@ def put_settings(s: Settings, request: Request) -> Settings:
 
 
 # --- vms -----------------------------------------------------------------------
+class EffectiveModule(BaseModel):
+    id: str
+    source: str  # baseline | vm
+
+
 class VMOut(BaseModel):
     vm: VM
     secrets_set: list[str]
     address: str | None
     drift: int = 0
+    # What actually runs on the VM: baseline modules (unless the VM is excluded or opted out) and its own,
+    # in run order, plus dependency and conflict warnings for that set.
+    modules_effective: list[EffectiveModule] = Field(default_factory=list)
+    module_warnings: list[str] = Field(default_factory=list)
 
 
-def _vm_out(vm: VM) -> VMOut:
+def _vm_out(vm: VM, baseline: Baseline | None = None, mods: dict[str, Module] | None = None) -> VMOut:
     out = store.load_outputs().get(vm.name) or {}
     addr = vm.network.address.split("/")[0] if vm.network.mode == "static" and vm.network.address else out.get("ipv4")
     drift = sum(1 for i in store.load_drift().get("items", []) if i.get("vm") == vm.name)
-    return VMOut(vm=vm, secrets_set=store.secret_keys(vm.name), address=addr, drift=drift)
+    sels = store.selections(vm, baseline)
+    order, warnings = order_modules([m for m, _, _ in sels], mods if mods is not None else store.modules())
+    src = {m: s for m, _, s in sels}
+    eff = [EffectiveModule(id=m, source=src[m]) for m in order] + \
+        [EffectiveModule(id=m, source=s) for m, _, s in sels if m not in order]
+    return VMOut(vm=vm, secrets_set=store.secret_keys(vm.name), address=addr, drift=drift,
+                 modules_effective=eff, module_warnings=warnings)
 
 
 @app.get("/api/vms")
 def list_vms() -> list[VMOut]:
-    return [_vm_out(vm) for vm in store.list_vms()]
+    baseline, mods = store.load_baseline(), store.modules()
+    return [_vm_out(vm, baseline, mods) for vm in store.list_vms()]
 
 
 @app.get("/api/vms/{name}")

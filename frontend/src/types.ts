@@ -23,6 +23,8 @@ export type Module = {
 }
 export type ModuleDetail = Module & {
   yaml: string; files: string[]; spec: ModuleSpec; templates: Record<string, string>; static_files: Record<string, string>
+  /** Files the editor cannot edit (binary, larger than 256 KiB, nested); saving keeps them. */
+  kept_files: string[]
 }
 export type ModuleCheck = {
   ok: boolean; parsed: boolean; errors: string[]; warnings: string[]; yaml: string
@@ -53,7 +55,12 @@ export type VM = {
   guest_drift: boolean
   baseline?: boolean
 }
-export type VMOut = { vm: VM; secrets_set: string[]; address: string | null; drift: number }
+export type VMOut = {
+  vm: VM; secrets_set: string[]; address: string | null; drift: number
+  /** What runs on the VM in run order: baseline modules (unless excluded) and its own. */
+  modules_effective: { id: string; source: 'baseline' | 'vm' }[]
+  module_warnings: string[]
+}
 
 export type VMStatus = {
   found: boolean; vmid: number | null; node: string | null; status: string | null; uptime: number
@@ -173,3 +180,27 @@ export type SecretIn = {
   description?: string | null; tags?: string[] | null; generate?: boolean; length?: number; charset?: string
 }
 export type SecretAudit = { t: number; action: string; name: string; actor: string; kind?: string; value?: string }
+
+// GET /api/variables (proxer/variables.py): every variable, read-only; secrets only as set/unset
+export type VarSource = 'default' | 'baseline' | 'machine' | 'unset'
+export type VarInput = {
+  key: string; label: string; type: InputType; required: boolean; help: string; expr: string; secret: boolean
+  value: unknown; default: unknown; source: VarSource; templated: boolean; missing: boolean
+  differs?: boolean; set?: boolean; stored?: string; secret_key?: string; vault_entry?: string
+}
+export type VarModule = {
+  module: string; name: string; category: string; icon: string; exists: boolean
+  inputs: VarInput[]; errors: string[]; vault_refs: string[]
+  origin?: 'baseline' | 'vm'; overrides_baseline?: boolean; drift?: number
+}
+export type VarMachine = {
+  name: string; description: string; baseline: boolean; baseline_note: string
+  modules: VarModule[]; warnings: string[]; vm: { key: string; value: unknown }[]
+}
+export type VarDoc = { key: string; type: string; help: string }
+export type Variables = {
+  settings: { key: string; value: unknown; help: string }[]
+  baseline: { enabled: boolean; exclude: string[]; modules: VarModule[] }
+  machines: VarMachine[]
+  context: VarDoc[]; facts: VarDoc[]
+}

@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { api } from '../api'
-import { Badge, Card, CodeBlock, ErrorBox } from '../components/ui'
+import { Badge, Card, CodeBlock, ErrorBox, Modal } from '../components/ui'
 import { Icon, categoryLook, stepLook } from '../components/icons'
 import { InputField } from '../components/ModuleInputs'
 import { go } from '../router'
-import type { Baseline, Module, ModuleDetail, StepInfo } from '../types'
+import type { Baseline, Module, ModuleDetail, StepInfo, Variables } from '../types'
+import { CopyExpr, ModuleValuesTable, SourceTag, ValueView, fmtValue, moduleColumns } from './Variables'
 
 /** Modules: overview (baseline, cards, dependency map) and one module's page. */
 export default function Modules({ selected }: { selected?: string }) {
@@ -12,85 +13,112 @@ export default function Modules({ selected }: { selected?: string }) {
   const [error, setError] = useState<string | null>(null)
   const load = () => api.modules().then(setMods).catch((e) => setError(e.message))
   useEffect(() => { load() }, [])
-  if (selected) return <ModulePage key={selected} id={selected} all={mods ?? []} />
-  return <Overview mods={mods} error={error} reload={load} />
+  // #/modules/~baseline opens the baseline editor (module ids cannot start with ~)
+  if (selected && selected !== '~baseline') return <ModulePage key={selected} id={selected} all={mods ?? []} />
+  return <Overview mods={mods} error={error} reload={load} editBaseline={selected === '~baseline'} />
 }
 
 // --- overview -------------------------------------------------------------------------------
-function Overview({ mods, error, reload }: { mods: Module[] | null; error: string | null; reload: () => void }) {
+type Filter = 'all' | 'used' | 'unused' | 'baseline' | 'yours' | 'issues'
+type View = 'catalog' | 'matrix' | 'map'
+const FILTERS: [Filter, string, (m: Module) => boolean][] = [
+  ['all', 'All', () => true],
+  ['used', 'In use', (m) => m.used_by.length > 0],
+  ['unused', 'Unused', (m) => m.used_by.length === 0],
+  ['baseline', 'Baseline', (m) => m.in_baseline],
+  ['yours', 'Yours', (m) => m.source === 'workspace'],
+  ['issues', 'Needs attention', (m) => m.errors.length > 0 || m.drift_on.length > 0],
+]
+
+function Overview({ mods, error, reload, editBaseline }: { mods: Module[] | null; error: string | null; reload: () => void; editBaseline?: boolean }) {
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState('')
-  const [view, setView] = useState<'cards' | 'map'>('cards')
+  const [filter, setFilter] = useState<Filter>('all')
+  const [view, setView] = useState<View>('catalog')
   const list = mods ?? []
   const categories = [...new Set(list.map((m) => m.category))].sort()
-  const shown = list.filter((m) => (!category || m.category === category)
-    && (!query || `${m.name} ${m.id} ${m.description} ${m.category}`.toLowerCase().includes(query.toLowerCase())))
+  const test = FILTERS.find(([f]) => f === filter)![2]
+  const shown = list.filter((m) => test(m) && (!category || m.category === category)
+    && (!query || `${m.name} ${m.id} ${m.description} ${m.category} ${Object.keys(m.inputs).join(' ')}`.toLowerCase().includes(query.toLowerCase())))
   const machines = new Set(list.flatMap((m) => m.used_by))
   const yours = list.filter((m) => m.source === 'workspace').length
   const invalid = list.filter((m) => m.errors.length).length
   const drifting = list.filter((m) => m.drift_on.length).length
+  const groups = [...new Set(shown.map((m) => m.category))].sort()
 
   return (
     <>
       <header className="page-head">
         <div>
           <h1>Modules</h1>
-          <p className="muted">Building blocks that configure software on your machines. Each step checks first and only changes what differs, so a module can run again and again. Built-in modules ship with Proxer; yours live in the workspace under <code>modules/</code>.</p>
+          <p className="muted">Building blocks that configure software on your machines. Each step checks first and only changes what differs. Built-in modules ship with Proxer; yours live in <code>modules/</code>. All values in one place: <a className="accent" href="#/variables">Variables</a>.</p>
         </div>
         <button className="primary" onClick={() => go('/modules/new')}><Icon name="plus" /> New module</button>
       </header>
       <ErrorBox error={error} />
 
       <div className="tiles">
-        <Tile label="Modules" value={list.length} sub={`${list.length - yours} built-in · ${yours} yours`} icon="puzzle" />
-        <Tile label="In use" value={list.filter((m) => m.used_by.length).length} sub={`on ${machines.size} machine${machines.size === 1 ? '' : 's'}`} icon="server" />
-        <Tile label="Baseline" value={list.filter((m) => m.in_baseline).length} sub="modules every machine gets" icon="shield" />
-        <Tile label="Attention" value={invalid + drifting} sub={`${invalid} invalid · ${drifting} with drift`} icon="alert" tone={invalid + drifting ? 'warn' : undefined} />
+        <Tile label="Modules" value={list.length} sub={`${list.length - yours} built-in · ${yours} yours`} icon="puzzle" onClick={() => setFilter('all')} />
+        <Tile label="In use" value={list.filter((m) => m.used_by.length).length} sub={`on ${machines.size} machine${machines.size === 1 ? '' : 's'}`} icon="server" onClick={() => setView('matrix')} />
+        <Tile label="Baseline" value={list.filter((m) => m.in_baseline).length} sub="modules every machine gets" icon="shield" onClick={() => setFilter('baseline')} />
+        <Tile label="Attention" value={invalid + drifting} sub={`${invalid} invalid · ${drifting} with drift`} icon="alert" tone={invalid + drifting ? 'warn' : undefined} onClick={() => setFilter('issues')} />
       </div>
 
-      <BaselineCard mods={list} onSaved={reload} />
+      <BaselineCard mods={list} onSaved={reload} startEditing={editBaseline} />
 
-      <div className="toolbar">
-        <input className="search" placeholder="Search modules…" value={query} onChange={(e) => setQuery(e.target.value)} />
+      <div className="toolbar mods-toolbar">
+        <input className="search" placeholder="Search name, description, input…" value={query} onChange={(e) => setQuery(e.target.value)} />
         <div className="chips">
-          <button className={!category ? 'pill active' : 'pill'} onClick={() => setCategory('')}>All <span className="muted">{list.length}</span></button>
-          {categories.map((c) => {
-            const [icon, color] = categoryLook(c)
-            return (
-              <button key={c} className={category === c ? 'pill active' : 'pill'} onClick={() => setCategory(category === c ? '' : c)}>
-                <span className={`dot c-${color}`} /> <Icon name={icon} size={13} /> {c} <span className="muted">{list.filter((m) => m.category === c).length}</span>
-              </button>
-            )
-          })}
+          {FILTERS.map(([f, label, fn]) => (
+            <button key={f} className={filter === f ? 'pill active' : 'pill'} onClick={() => setFilter(f)}>{label} <span className="muted">{list.filter(fn).length}</span></button>
+          ))}
         </div>
         <div className="segmented">
-          <button className={view === 'cards' ? 'active' : ''} onClick={() => setView('cards')}><Icon name="grid" size={14} /> Cards</button>
+          <button className={view === 'catalog' ? 'active' : ''} onClick={() => setView('catalog')}><Icon name="grid" size={14} /> Catalog</button>
+          <button className={view === 'matrix' ? 'active' : ''} onClick={() => setView('matrix')}><Icon name="server" size={14} /> Machines × modules</button>
           <button className={view === 'map' ? 'active' : ''} onClick={() => setView('map')}><Icon name="map" size={14} /> Dependencies</button>
         </div>
       </div>
+      <div className="chips cat-chips">
+        <button className={!category ? 'pill active' : 'pill'} onClick={() => setCategory('')}>Every category</button>
+        {categories.map((c) => {
+          const [icon, color] = categoryLook(c)
+          return (
+            <button key={c} className={category === c ? 'pill active' : 'pill'} onClick={() => setCategory(category === c ? '' : c)}>
+              <span className={`dot c-${color}`} /> <Icon name={icon} size={13} /> {c} <span className="muted">{list.filter((m) => m.category === c).length}</span>
+            </button>
+          )
+        })}
+      </div>
 
       {mods === null && <p className="muted">Loading…</p>}
-      {view === 'cards' && (
-        <div className="mod-grid">
-          {shown.map((m) => <ModuleCard key={m.id} m={m} />)}
-          {mods && !shown.length && <p className="muted">No module matches.</p>}
-        </div>
-      )}
-      {view === 'map' && <Card><DependencyMap mods={shown} /></Card>}
+      {mods && !shown.length && <p className="muted">No module matches. <button className="link" onClick={() => { setQuery(''); setFilter('all'); setCategory('') }}>Reset the filters</button></p>}
+      {view === 'catalog' && groups.map((g) => {
+        const [icon, color] = categoryLook(g)
+        const inGroup = shown.filter((m) => m.category === g).sort((x, y) => x.name.localeCompare(y.name))
+        return (
+          <section key={g} className="mod-group">
+            <h4 className="mod-group-head"><span className={`dot c-${color}`} /><Icon name={icon} size={14} /> {g} <span className="muted">{inGroup.length}</span></h4>
+            <div className="mod-grid compact">{inGroup.map((m) => <ModuleCard key={m.id} m={m} />)}</div>
+          </section>
+        )
+      })}
+      {view === 'matrix' && <ModuleMatrix mods={shown} />}
+      {view === 'map' && shown.length > 0 && <Card><DependencyMap mods={shown} /></Card>}
     </>
   )
 }
 
-function Tile({ label, value, sub, icon, tone }: { label: string; value: number; sub: string; icon: string; tone?: 'warn' }) {
+function Tile({ label, value, sub, icon, tone, onClick }: { label: string; value: number; sub: string; icon: string; tone?: 'warn'; onClick?: () => void }) {
   return (
-    <div className={tone ? `tile ${tone}` : 'tile'}>
+    <button className={tone ? `tile tile-btn ${tone}` : 'tile tile-btn'} onClick={onClick}>
       <div className="tile-icon"><Icon name={icon} size={18} /></div>
       <div>
         <div className="tile-value">{value}</div>
         <div className="tile-label">{label}</div>
         <div className="muted small">{sub}</div>
       </div>
-    </div>
+    </button>
   )
 }
 
@@ -118,26 +146,28 @@ export function StepStrip({ steps }: { steps: StepInfo[] }) {
   )
 }
 
+/** A compact catalog entry: what it is, where it comes from, who uses it. */
 function ModuleCard({ m }: { m: Module }) {
   const inputs = Object.keys(m.inputs).length
+  const used = m.used_by.length
   return (
-    <a className="mod-card" href={`#/modules/${encodeURIComponent(m.id)}`}>
+    <a className={m.errors.length ? 'mod-card compact invalid' : 'mod-card compact'} href={`#/modules/${encodeURIComponent(m.id)}`}>
       <div className="mod-card-head">
-        <ModIcon m={m} />
+        <ModIcon m={m} size={16} />
         <div className="grow">
-          <strong>{m.name}</strong>
-          <div className="muted small mono">{m.id}</div>
+          <div className="row gap center"><strong className="ellipsis">{m.name}</strong><span className="muted small mono ellipsis">{m.id}</span></div>
+          <div className="mod-line" title={m.description}>{m.description || <span className="muted">No description.</span>}</div>
         </div>
+        <span className={used ? 'used-count' : 'used-count none'} title={used ? `Used by ${m.used_by.join(', ')}` : 'Not used by any machine'}>
+          <Icon name="server" size={12} /> {used}
+        </span>
       </div>
-      <div className="chips"><SourceBadges m={m} /></div>
-      <p className="mod-desc">{m.description || <span className="muted">No description.</span>}</p>
-      <StepStrip steps={m.step_info} />
       <div className="mod-meta">
-        <span><Icon name="list" size={13} />{m.step_info.length} step{m.step_info.length === 1 ? '' : 's'}</span>
-        <span>{inputs} input{inputs === 1 ? '' : 's'}</span>
-        {m.ports.length > 0 && <span><Icon name="plug" size={13} />{m.ports.map((p) => p.port).join(', ')}</span>}
+        <SourceBadges m={m} />
         <span className="grow" />
-        <span title={m.used_by.join(', ')}><Icon name="server" size={13} />{m.used_by.length}</span>
+        <span title={m.step_info.map((s, i) => `${i + 1}. ${s.label}`).join('\n')}><Icon name="list" size={12} />{m.step_info.length}</span>
+        <span title="Inputs">{inputs} in</span>
+        {m.ports.length > 0 && <span title="Ports"><Icon name="plug" size={12} />{m.ports.map((p) => p.port).join(', ')}</span>}
       </div>
       {(m.requires.length > 0 || m.conflicts.length > 0) && (
         <div className="chips small">
@@ -146,6 +176,75 @@ function ModuleCard({ m }: { m: Module }) {
         </div>
       )}
     </a>
+  )
+}
+
+// --- machines × modules ------------------------------------------------------------------------
+/** Who runs what: a row per machine, a column per module in use; baseline vs own, values set, drift, problems. */
+function ModuleMatrix({ mods }: { mods: Module[] }) {
+  const [data, setData] = useState<Variables | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => { api.variables().then(setData).catch((e) => setError(e.message)) }, [])
+  if (error) return <ErrorBox error={error} />
+  if (!data) return <p className="muted">Loading…</p>
+  const cols = mods.filter((m) => m.used_by.length).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name))
+  const unused = mods.length - cols.length
+  if (!data.machines.length) return <Card><p className="muted">No machines yet.</p></Card>
+  return (
+    <Card>
+      <div className="matrix-legend muted small">
+        <span><span className="mx-cell mx-baseline">B</span> from the baseline</span>
+        <span><span className="mx-cell mx-vm">●</span> the machine's own</span>
+        <span><span className="mx-cell mx-replaces">●</span> own, replaces the baseline's values</span>
+        <span><span className="mx-cell mx-vm"><sup>2</sup></span> values set (not defaults)</span>
+        <span><span className="mx-cell mx-vm drift">●</span> drift</span>
+        <span><span className="mx-cell mx-vm bad">!</span> invalid or missing value</span>
+      </div>
+      <div className="var-scroll">
+        <table className="matrix">
+          <thead>
+            <tr>
+              <th className="mx-corner">Machine</th>
+              {cols.map((m) => (
+                <th key={m.id} className="mx-col"><a href={`#/modules/${encodeURIComponent(m.id)}`} title={m.description}>
+                  <span className="mx-col-label">{m.name}</span></a></th>
+              ))}
+              <th className="mx-col"><span className="mx-col-label muted">modules</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.machines.map((vm) => (
+              <tr key={vm.name}>
+                <th className="mx-row"><a href={`#/vms/${encodeURIComponent(vm.name)}`}>{vm.name}</a>
+                  {vm.warnings.length > 0 && <span className="warn-text" title={vm.warnings.join('\n')}> <Icon name="alert" size={12} /></span>}
+                  {!vm.baseline && <div className="muted small" title={vm.baseline_note}>no baseline</div>}</th>
+                {cols.map((m) => {
+                  const sel = vm.modules.find((x) => x.module === m.id)
+                  if (!sel) return <td key={m.id} className="mx-empty" />
+                  const set = sel.inputs.filter((i) => i.source === 'machine' || i.source === 'baseline')
+                  const bad = sel.errors.length > 0 || sel.inputs.some((i) => i.missing)
+                  const kind = sel.origin === 'baseline' ? 'mx-baseline' : sel.overrides_baseline ? 'mx-replaces' : 'mx-vm'
+                  const title = [`${m.name} on ${vm.name}`, sel.origin === 'baseline' ? 'from the baseline' : sel.overrides_baseline ? "machine's own, replaces the baseline" : "machine's own",
+                    ...set.map((i) => `${i.key} = ${i.secret ? '(secret, set)' : fmtValue(i.value)} [${i.source}]`),
+                    ...(sel.drift ? [`${sel.drift} step(s) drifted`] : []), ...sel.errors].join('\n')
+                  return (
+                    <td key={m.id}>
+                      <a className={`mx-cell ${kind}${sel.drift ? ' drift' : ''}${bad ? ' bad' : ''}`} title={title}
+                        href={`#/modules/${encodeURIComponent(m.id)}`}>
+                        {bad ? '!' : sel.origin === 'baseline' ? 'B' : '●'}{set.length > 0 && <sup>{set.length}</sup>}
+                      </a>
+                    </td>
+                  )
+                })}
+                <td className="muted small center-text">{vm.modules.length}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {unused > 0 && <p className="muted small">{unused} module{unused === 1 ? '' : 's'} in the filter {unused === 1 ? 'is' : 'are'} not used by any machine and not shown.</p>}
+      <p className="muted small">Hover a cell for its values; every value with its source is under <a className="accent" href="#/variables/machine">Variables</a>.</p>
+    </Card>
   )
 }
 
@@ -220,10 +319,10 @@ function DependencyMap({ mods }: { mods: Module[] }) {
 }
 
 // --- baseline -------------------------------------------------------------------------------
-function BaselineCard({ mods, onSaved }: { mods: Module[]; onSaved: () => void }) {
+function BaselineCard({ mods, onSaved, startEditing }: { mods: Module[]; onSaved: () => void; startEditing?: boolean }) {
   const [b, setB] = useState<Baseline | null>(null)
   const [secretsSet, setSecretsSet] = useState<string[]>([])
-  const [editing, setEditing] = useState(false)
+  const [editing, setEditing] = useState(!!startEditing)
   const load = () => api.baseline().then((r) => { setB(r.baseline); setSecretsSet(r.secrets_set) }).catch(() => {})
   useEffect(() => { load() }, [])
   if (!b) return null
@@ -264,8 +363,8 @@ function BaselineCard({ mods, onSaved }: { mods: Module[]; onSaved: () => void }
         })}
         {!ordered.length && <span className="muted small">No modules yet. Add the ones every machine should have, e.g. Base system.</span>}
       </div>
-      {editing && <BaselineEditor initial={b} mods={mods} secretsSet={secretsSet} onClose={() => setEditing(false)}
-        onSaved={(nb, ss) => { setB(nb); setSecretsSet(ss); setEditing(false); onSaved() }} />}
+      {editing && <BaselineEditor initial={b} mods={mods} secretsSet={secretsSet} onClose={() => { setEditing(false); if (startEditing) window.history.replaceState(null, '', '#/modules') }}
+        onSaved={(nb, ss) => { setB(nb); setSecretsSet(ss); setEditing(false); if (startEditing) window.history.replaceState(null, '', '#/modules'); onSaved() }} />}
     </section>
   )
 }
@@ -290,9 +389,7 @@ function BaselineEditor({ initial, mods, secretsSet, onClose, onSaved }: {
     try { const r = await api.saveBaseline(b); onSaved(r.baseline, r.secrets_set) } catch (e) { setError((e as Error).message) }
   }
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="card modal" onClick={(e) => e.stopPropagation()}>
-        <header className="card-head"><h3>Edit baseline</h3><button className="link" onClick={onClose}>Close</button></header>
+    <Modal title="Edit baseline" onClose={onClose}>
         <p className="muted small">Saved to <code>baseline.yaml</code>. When a machine lists one of these modules itself, its own values win. A machine opts out under Machines → Modules.</p>
         <ErrorBox error={error} />
         <label className="check"><input type="checkbox" checked={b.enabled} onChange={(e) => setB({ ...b, enabled: e.target.checked })} /> Baseline on</label>
@@ -338,22 +435,27 @@ function BaselineEditor({ initial, mods, secretsSet, onClose, onSaved }: {
           <button onClick={onClose}>Cancel</button>
           <button className="primary" onClick={save}>Save & commit</button>
         </div>
-      </div>
-    </div>
+    </Modal>
   )
 }
 
 // --- one module ---------------------------------------------------------------------------------
 function ModulePage({ id, all }: { id: string; all: Module[] }) {
   const [m, setM] = useState<ModuleDetail | null>(null)
+  const [vars, setVars] = useState<Variables | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [file, setFile] = useState('module.yaml')
-  useEffect(() => { api.module(id).then(setM).catch((e) => setError(e.message)) }, [id])
+  useEffect(() => {
+    api.module(id).then(setM).catch((e) => setError(e.message))
+    api.variables().then(setVars).catch(() => {})
+  }, [id])
   if (!m) return <><a className="muted small" href="#/modules">← Modules</a><ErrorBox error={error} />{!error && <p className="muted">Loading…</p>}</>
 
   const neededBy = all.filter((x) => x.requires.includes(m.id))
   const inputs = Object.entries(m.inputs)
   const handlers = Object.entries(m.handlers)
+  const usage = vars ? moduleColumns(vars).get(m.id) : undefined
+  const vaultRefs = usage?.meta.vault_refs ?? []
   const files: Record<string, string> = { 'module.yaml': m.yaml, ...Object.fromEntries(Object.entries(m.templates).map(([k, v]) => [`templates/${k}`, v])),
     ...Object.fromEntries(Object.entries(m.static_files).map(([k, v]) => [`files/${k}`, v])) }
   const remove = async () => {
@@ -361,6 +463,8 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
     if (!confirm(msg)) return
     try { await api.deleteModule(m.id); go('/modules') } catch (e) { setError((e as Error).message) }
   }
+  const sections: [string, string][] = [['about', 'About'], ['inputs', `Inputs (${inputs.length})`], ['values', `Values on machines (${m.used_by.length})`],
+    ['steps', `Steps (${m.step_info.length})`], ['files', 'Files']]
   return (
     <>
       <header className="page-head">
@@ -384,40 +488,90 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
       </header>
       <ErrorBox error={error} />
       {m.errors.length > 0 && <div className="error">{m.errors.map((e) => <div key={e}>{e}</div>)}</div>}
-      {m.source === 'builtin' && <p className="muted small status-line">Built-in module. <em>Customize</em> saves your copy under the same id in the workspace, which then replaces the built-in one.</p>}
+      <nav className="section-nav">
+        {sections.map(([a, label]) => <a key={a} href={`#/modules/${encodeURIComponent(m.id)}`} onClick={(e) => { e.preventDefault(); document.getElementById(`mod-${a}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>{label}</a>)}
+      </nav>
 
       <div className="mod-layout">
         <div className="stack">
-          <Card>
+          <section id="mod-about" className="card">
             <p className="lead">{m.description}</p>
             {m.notes && m.notes.split(/\n\s*\n/).map((para, i) => <p key={i} className="muted">{para}</p>)}
             {m.homepage && <p className="small"><Icon name="link" size={13} /> <a className="accent" href={m.homepage} target="_blank" rel="noreferrer">{m.homepage}</a></p>}
-          </Card>
+            {m.source === 'builtin' && <p className="muted small">Built-in module. <em>Customize</em> saves your copy under the same id in the workspace, which then replaces the built-in one.</p>}
+          </section>
 
-          <Card title="How it runs" actions={<span className="muted small">{m.step_info.length} steps, in this order</span>}>
+          <section id="mod-inputs" className="card">
+            <header className="card-head"><h3>Inputs</h3><span className="muted small">set per machine or in the baseline; <Icon name="copy" size={11} /> copies <code>{'{{ inputs.<key> }}'}</code></span></header>
+            {inputs.length === 0 ? <p className="muted small">No inputs: the module always does the same.</p> : (
+              <div className="var-scroll">
+                <table className="table var-table">
+                  <thead><tr><th>Input</th><th>Type</th><th>Default</th><th>Rules</th></tr></thead>
+                  <tbody>
+                    {inputs.map(([k, v]) => {
+                      const expr = `{{ inputs.${k} }}`
+                      return (
+                        <tr key={k}>
+                          <td><div className="var-key">{v.label || k}{v.required && <span className="bad-text" title="required"> *</span>}</div>
+                            <span className="nowrap"><code className="muted small" title={`In templates: ${expr}`}>{k}</code><CopyExpr expr={expr} /></span>{v.help && <div className="muted small">{v.help}</div>}</td>
+                          <td><span className="type-tag">{v.type}</span>{v.type === 'secret' && <div className="muted small">outside git</div>}</td>
+                          <td>{v.type === 'secret' ? <span className="muted small">—</span> : <ValueView value={v.default} />}</td>
+                          <td className="small">
+                            {v.required && <div>required</div>}
+                            {v.options.length > 0 && <div>one of {v.options.map((o) => <code key={o}>{o}</code>).reduce<ReactNode[]>((acc, x, i) => (i ? [...acc, ' ', x] : [x]), [])}</div>}
+                            {(v.min != null || v.max != null) && <div>{v.type === 'int' ? 'value' : 'length'} {v.min != null ? `≥ ${v.min}` : ''}{v.min != null && v.max != null ? ', ' : ''}{v.max != null ? `≤ ${v.max}` : ''}</div>}
+                            {v.pattern && <div>matches <code className="rule-code">{v.pattern}</code></div>}
+                            {!v.required && !v.options.length && v.min == null && v.max == null && !v.pattern && <span className="muted">—</span>}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {vaultRefs.length > 0 && <p className="small muted"><Icon name="shield" size={12} /> Also reads from the secret store: {vaultRefs.map((r) => <code key={r}>{r}</code>)} · <a className="accent" href="#/secrets">Secrets</a></p>}
+          </section>
+
+          <section id="mod-values" className="card">
+            <header className="card-head"><h3>Values on machines</h3><a className="muted small" href="#/variables/module">All variables</a></header>
+            {!m.used_by.length && <p className="muted small">No machine uses this module yet. Add it under Machines → a machine → Modules{m.in_baseline ? '' : ', or put it in the baseline'}.</p>}
+            {usage && inputs.length > 0 && <>
+              <ModuleValuesTable meta={usage.meta} cols={usage.cols} />
+              <div className="var-legend muted small"><SourceTag source="default" /><SourceTag source="baseline" /><SourceTag source="machine" /><span>Column headers lead to the machine or the baseline, where you change a value.</span></div>
+            </>}
+            {usage && !inputs.length && <p className="muted small">The module has no inputs; it does the same on every machine.</p>}
+          </section>
+
+          <section id="mod-steps" className="card">
+            <header className="card-head"><h3>How it runs</h3><span className="muted small">{m.step_info.length} steps, in this order; each checks first and changes only what differs</span></header>
             <StepTimeline steps={m.step_info} />
             {handlers.length > 0 && <>
               <h4 className="muted">Handlers <span className="small">(run once at the end, only when a step that notifies them changed something)</span></h4>
               <StepTimeline steps={handlers.map(([k, s]) => ({ ...s, label: `${k}: ${s.label}` }))} handler />
             </>}
-          </Card>
+          </section>
 
-          <Card title="Files" actions={<span className="muted small">{Object.keys(files).length} file{Object.keys(files).length === 1 ? '' : 's'}</span>}>
-            <div className="tabs">
-              {Object.keys(files).map((f) => <button key={f} className={file === f ? 'tab active' : 'tab'} onClick={() => setFile(f)}>{f}</button>)}
-            </div>
-            <CodeBlock code={files[file] ?? ''} />
-          </Card>
+          <section id="mod-files" className="card">
+            <details>
+              <summary className="card-head files-summary"><h3>Files</h3><span className="muted small">{Object.keys(files).length} file{Object.keys(files).length === 1 ? '' : 's'} · click to show</span></summary>
+              <div className="tabs">
+                {Object.keys(files).map((f) => <button key={f} className={file === f ? 'tab active' : 'tab'} onClick={() => setFile(f)}>{f}</button>)}
+              </div>
+              <CodeBlock code={files[file] ?? ''} />
+            </details>
+          </section>
         </div>
 
-        <div className="stack">
+        <div className="stack sticky">
           <Card title="At a glance">
             <dl className="facts">
               <dt>Category</dt><dd>{m.category}</dd>
               <dt>Systems</dt><dd>{m.os.length ? m.os.join(', ') : 'any'}</dd>
               <dt>Run order</dt><dd>{m.order} <span className="muted small">(lower runs first)</span></dd>
               <dt>Version</dt><dd>{m.version}</dd>
-              {m.ports.length > 0 && <><dt>Ports</dt><dd className="chips">{m.ports.map((p) => <span key={`${p.port}${p.proto}`} className="chip">{p.port}/{p.proto ?? 'tcp'}{p.label ? ` ${p.label}` : ''}</span>)}</dd></>}
+              <dt>Source</dt><dd>{m.source === 'builtin' ? 'built-in' : m.overrides ? 'workspace, replaces the built-in' : 'workspace'}</dd>
+              <dt>Ports</dt><dd className="chips">{m.ports.length ? m.ports.map((p) => <span key={`${p.port}${p.proto}`} className="chip">{p.port}/{p.proto ?? 'tcp'}{p.label ? ` ${p.label}` : ''}</span>) : <span className="muted">none</span>}</dd>
             </dl>
           </Card>
 
@@ -438,35 +592,17 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
             {m.conflicts.length > 0 && <p className="small">Not together with: {m.conflicts.map((c) => <a key={c} className="chip conflict" href={`#/modules/${c}`}>{c}</a>)}</p>}
           </Card>
 
-          <Card title={`Inputs (${inputs.length})`}>
-            {inputs.length === 0 && <p className="muted small">No inputs: the module always does the same.</p>}
-            <div className="input-list">
-              {inputs.map(([k, v]) => (
-                <div key={k} className="input-row">
-                  <div className="row between center">
-                    <span><strong>{v.label || k}</strong>{v.required && <span className="bad-text"> *</span>}</span>
-                    <span className="type-tag">{v.type}</span>
-                  </div>
-                  <div className="muted small"><code>{k}</code>{v.type !== 'secret' && v.default !== null && v.default !== '' && <> · default <code>{JSON.stringify(v.default).slice(0, 50)}</code></>}</div>
-                  {v.help && <div className="muted small">{v.help}</div>}
-                  {(v.pattern || v.min != null || v.max != null || v.options.length > 0) && (
-                    <div className="muted small">
-                      {v.options.length > 0 && <>one of {v.options.join(', ')} </>}
-                      {v.min != null && <>min {v.min} </>}{v.max != null && <>max {v.max} </>}
-                      {v.pattern && <>pattern <code>{v.pattern}</code></>}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </Card>
-
           <Card title={`Used by (${m.used_by.length})`}>
-            {m.used_by.length === 0 && <p className="muted small">No machine uses this module yet. Add it under Machines → a machine → Modules{m.in_baseline ? '' : ', or put it in the baseline'}.</p>}
+            {m.used_by.length === 0 && <p className="muted small">No machine yet.</p>}
             <div className="chips">
-              {m.used_by.map((n) => <a key={n} className={m.drift_on.includes(n) ? 'chip drift-chip' : 'chip'} href={`#/vms/${n}`}><Icon name="server" size={12} /> {n}{m.drift_on.includes(n) ? ' · drift' : ''}</a>)}
+              {m.used_by.map((n) => {
+                const col = usage?.cols.find((c) => c.scope === 'machine' && c.label === n)
+                const from = col?.m.origin === 'baseline' ? 'baseline' : 'own'
+                return <a key={n} className={m.drift_on.includes(n) ? 'chip drift-chip' : 'chip'} href={`#/vms/${n}`} title={from === 'baseline' ? 'from the baseline' : "the machine's own"}>
+                  <Icon name={from === 'baseline' ? 'shield' : 'server'} size={12} /> {n}{m.drift_on.includes(n) ? ' · drift' : ''}</a>
+              })}
             </div>
-            {m.in_baseline && <p className="muted small">In the baseline, so every machine gets it.</p>}
+            {m.in_baseline && <p className="muted small">In the baseline, so every machine gets it (<a className="accent" href="#/modules/~baseline">edit baseline</a>).</p>}
           </Card>
         </div>
       </div>

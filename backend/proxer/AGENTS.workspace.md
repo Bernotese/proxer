@@ -75,6 +75,7 @@ curl -s -H "$H" -H "$J" -X PUT $P/api/vms/web01 -d @web01.json   # create/update
 curl -s -H "$H" -H "$J" -X POST $P/api/jobs -d '{"action":"deploy","target":"web01"}'
 curl -s -H "$H" $P/api/jobs/<id>                             # log + structured events
 curl -s -H "$H" $P/api/drift                                 # last drift report
+curl -s -H "$H" $P/api/variables                             # every input value per VM and where it comes from
 curl -s -H "$H" -H "$J" -X POST $P/api/drift/adopt -d '{"vm":"web01","field":"memory"}'
 curl -s -H "$H" -H "$J" -X POST $P/api/jobs -d '{"action":"image-build","target":"ubuntu-24.04"}'
 curl -s -H "$H" -H "$J" -X POST $P/api/jobs -d '{"action":"updates"}'            # check pending updates

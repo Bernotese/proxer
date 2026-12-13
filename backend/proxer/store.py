@@ -165,7 +165,8 @@ class Store:
             d = folder / sub
             if d.exists():
                 for old in d.iterdir():
-                    if old.is_file() and old.name not in content:
+                    # Only files the editor could show are replaced; binary and large ones stay.
+                    if old.is_file() and old.name not in content and editable_file(old) is not None:
                         old.unlink()
             for fname, text in content.items():
                 if not FILE_NAME_RE.match(fname):
@@ -447,6 +448,17 @@ def _drop_unknown_inputs(selections: list, mods: dict[str, Module]) -> None:
         if mod and not mod.errors:
             for key in [k for k in sel.inputs if k not in mod.inputs]:
                 sel.inputs.pop(key)
+
+
+def editable_file(f: Path) -> str | None:
+    """The text of a module's templates/ or files/ entry if the editor can edit it (plain name, UTF-8,
+    up to 256 KiB), else None. Saving a module from the editor replaces only these."""
+    if not f.is_file() or f.is_symlink() or not FILE_NAME_RE.match(f.name) or f.stat().st_size > 256 * 1024:
+        return None
+    try:
+        return f.read_text()
+    except (UnicodeDecodeError, OSError):
+        return None
 
 
 def _write_yaml(path: Path, data: dict) -> None:

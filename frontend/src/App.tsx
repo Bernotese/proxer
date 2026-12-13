@@ -19,6 +19,7 @@ import ModuleEditor from './pages/ModuleEditor'
 import Schedules from './pages/Schedules'
 import Updates from './pages/Updates'
 import Secrets from './pages/Secrets'
+import Variables from './pages/Variables'
 
 /** Sidebar navigation: [path, label, icon] per group. Add a page by adding a line to its group. */
 const NAV: { group: string; items: [string, string, string][] }[] = [
@@ -34,6 +35,7 @@ const NAV: { group: string; items: [string, string, string][] }[] = [
   { group: 'Configuration', items: [
     ['modules', 'Modules', 'modules'],
     ['secrets', 'Secrets', 'key'],
+    ['variables', 'Variables', 'variables'],
     ['code', 'Code', 'code'],
   ] },
   { group: 'System', items: [
@@ -108,6 +110,7 @@ function Shell({ authEnabled, onLogout }: { authEnabled: boolean; onLogout: () =
       else page = <Modules key={route[1] ?? ''} selected={route[1]} />
       break
     case 'schedules': page = <Schedules />; break
+    case 'variables': page = <Variables key={route[1] ?? ''} view={route[1]} />; break
     case 'updates': page = <Updates />; break
     case 'secrets': page = <Secrets selected={route.slice(1).join('/') || undefined} />; break
     case 'history': page = <History />; break

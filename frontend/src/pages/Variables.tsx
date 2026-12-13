@@ -1,0 +1,440 @@
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { api } from '../api'
+import { Card, ErrorBox } from '../components/ui'
+import { Icon, categoryLook } from '../components/icons'
+import type { VarInput, VarMachine, VarModule, VarSource, Variables as VarsData } from '../types'
+
+/** Variables: every value modules and templates see, where it comes from, read-only. */
+
+type View = 'machine' | 'module' | 'all' | 'context'
+type Scope = 'machine' | 'baseline' | 'settings'
+const SOURCES: VarSource[] = ['default', 'baseline', 'machine', 'unset']
+const SOURCE_LABEL: Record<VarSource, string> = { default: 'module default', baseline: 'baseline', machine: 'machine', unset: 'unset' }
+
+/** A flat row of the "All values" table. */
+type Row = {
+  scope: Scope; owner: string; module: string; moduleName: string; input?: VarInput
+  key: string; value: unknown; source: VarSource | 'setting'; expr: string; help: string; edit: string
+}
+
+// --- shared bits (also used on the module pages) --------------------------------------------
+export function fmtValue(v: unknown): string {
+  if (v === null || v === undefined || v === '') return ''
+  if (Array.isArray(v)) return v.map((x) => (typeof x === 'object' ? JSON.stringify(x) : String(x))).join(', ')
+  if (typeof v === 'object') return Object.keys(v).length ? JSON.stringify(v) : ''
+  return String(v)
+}
+
+/** A value as it is used, or the secret's state. Long and multi-line values are cut, the full text is in the tooltip. */
+export function ValueView({ input, value }: { input?: VarInput; value?: unknown }) {
+  if (input?.secret) {
+    return input.set
+      ? <span className="var-secret" title={input.stored ? `Stored in ${input.stored}` : undefined}><Icon name="shield" size={12} /> set</span>
+      : <span className={input.missing ? 'var-secret bad-text' : 'var-secret muted'}><Icon name="alert" size={12} /> {input.missing ? 'missing' : 'not set'}</span>
+  }
+  const v = input ? input.value : value
+  const s = fmtValue(v)
+  if (!s) return <span className={input?.missing ? 'bad-text small' : 'muted small'}>{input?.missing ? 'missing' : 'empty'}</span>
+  const first = s.split('\n')[0]
+  const cut = first.length > 70 ? `${first.slice(0, 68)}…` : first !== s ? `${first} …` : s
+  return <code className={input?.templated ? 'var-val templated' : 'var-val'} title={s}>{cut}</code>
+}
+
+export function SourceTag({ source }: { source: VarSource | 'setting' }) {
+  return <span className={`src src-${source}`}>{source === 'setting' ? 'setting' : SOURCE_LABEL[source]}</span>
+}
+
+async function copyText(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text)
+  } catch {
+    // http:// is not a secure context, so the clipboard API may be missing: fall back to a selection.
+    const ta = document.createElement('textarea')
+    ta.value = text
+    document.body.appendChild(ta)
+    ta.select()
+    document.execCommand('copy')
+    ta.remove()
+  }
+}
+
+export function CopyExpr({ expr }: { expr: string }) {
+  const [done, setDone] = useState(false)
+  return (
+    <button className="icon-btn copy-expr" title={`Copy ${expr}`} onClick={(e) => {
+      e.preventDefault(); e.stopPropagation()
+      copyText(expr).then(() => { setDone(true); setTimeout(() => setDone(false), 1200) })
+    }}>
+      <Icon name={done ? 'check' : 'copy'} size={13} />
+    </button>
+  )
+}
+
+function ModBadge({ m }: { m: Pick<VarModule, 'category' | 'icon' | 'name' | 'module'> }) {
+  const [icon, color] = categoryLook(m.category || 'other', m.icon)
+  return (
+    <a className="var-mod" href={`#/modules/${encodeURIComponent(m.module)}`}>
+      <span className={`mod-icon c-${color}`} style={{ width: 24, height: 24 }}><Icon name={icon} size={13} /></span>
+      <strong>{m.name}</strong> <span className="muted small mono">{m.module}</span>
+    </a>
+  )
+}
+
+const editLink = (scope: Scope, owner: string) =>
+  scope === 'machine' ? `#/vms/${encodeURIComponent(owner)}` : scope === 'baseline' ? '#/modules/~baseline' : '#/settings'
+
+function flatten(d: VarsData): Row[] {
+  const rows: Row[] = d.settings.map((s) => ({
+    scope: 'settings', owner: 'proxer.yaml', module: '', moduleName: '', key: s.key, value: s.value, source: 'setting',
+    expr: '', help: s.help, edit: '#/settings',
+  }))
+  const add = (scope: Scope, owner: string, m: VarModule) => m.inputs.forEach((i) => rows.push({
+    scope, owner, module: m.module, moduleName: m.name, input: i, key: i.key, value: i.value, source: i.source,
+    expr: i.expr, help: i.help || i.label, edit: editLink(scope, owner),
+  }))
+  d.baseline.modules.forEach((m) => add('baseline', 'baseline.yaml', m))
+  d.machines.forEach((vm) => vm.modules.forEach((m) => add('machine', vm.name, m)))
+  return rows
+}
+
+const matches = (q: string, ...parts: unknown[]) => !q || parts.map(fmtValue).join(' ').toLowerCase().includes(q.toLowerCase())
+
+// --- page -------------------------------------------------------------------------------------
+export default function Variables({ view: initial }: { view?: string }) {
+  const [data, setData] = useState<VarsData | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [view, setViewState] = useState<View>((['machine', 'module', 'all', 'context'] as View[]).includes(initial as View) ? initial as View : 'machine')
+  const [query, setQuery] = useState('')
+  const [sources, setSources] = useState<Set<VarSource>>(new Set())
+  const [onlyOverrides, setOnlyOverrides] = useState(false)
+  const [secretsOnly, setSecretsOnly] = useState(false)
+  useEffect(() => { api.variables().then(setData).catch((e) => setError(e.message)) }, [])
+  const setView = (v: View) => { setViewState(v); window.history.replaceState(null, '', `#/variables/${v}`) }
+
+  const rows = useMemo(() => (data ? flatten(data) : []), [data])
+  const keep = (i: VarInput, ...context: unknown[]) =>
+    (!sources.size || sources.has(i.source)) && (!onlyOverrides || i.source === 'machine' || i.source === 'baseline')
+    && (!secretsOnly || i.secret) && matches(query, i.key, i.label, i.secret ? '' : i.value, ...context)
+
+  const counts = useMemo(() => {
+    const c: Record<string, number> = { default: 0, baseline: 0, machine: 0, unset: 0, secret: 0, missing: 0 }
+    rows.forEach((r) => { if (r.input) { c[r.input.source]++; if (r.input.secret) c.secret++; if (r.input.missing) c.missing++ } })
+    return c
+  }, [rows])
+
+  const toggleSource = (s: VarSource) => {
+    const n = new Set(sources)
+    if (n.has(s)) n.delete(s); else n.add(s)
+    setSources(n)
+  }
+
+  return (
+    <>
+      <header className="page-head">
+        <div>
+          <h1>Variables</h1>
+          <p className="muted">Every value your modules get, and where it comes from: the module's default, the baseline, or the machine itself. Read-only: click through to change a value. Secrets only show whether they are set and which secret store entry holds them.</p>
+        </div>
+        <div className="row gap">
+          <a className="btn-link" href="#/secrets"><Icon name="shield" size={14} /> Secrets</a>
+          <a className="btn-link" href="#/modules"><Icon name="puzzle" size={14} /> Modules</a>
+        </div>
+      </header>
+      <ErrorBox error={error} />
+      {!data && !error && <p className="muted">Loading…</p>}
+      {data && <>
+        <div className="var-legend muted small">
+          <span>Where a value comes from:</span>
+          <SourceTag source="default" /><span>not set anywhere, the module's default</span>
+          <SourceTag source="baseline" /><span>set in <code>baseline.yaml</code></span>
+          <SourceTag source="machine" /><span>set in <code>vms/&lt;name&gt;.yaml</code> (wins)</span>
+        </div>
+
+        <div className="toolbar">
+          <div className="segmented">
+            {([['machine', 'server', 'By machine'], ['module', 'puzzle', 'By module'], ['all', 'list', 'All values'], ['context', 'code', 'Settings & templates']] as const).map(([v, icon, label]) => (
+              <button key={v} className={view === v ? 'active' : ''} onClick={() => setView(v)}><Icon name={icon} size={14} /> {label}</button>
+            ))}
+          </div>
+          {view !== 'context' && <>
+            <input className="search" placeholder="Search key, value, machine…" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <div className="chips">
+              {SOURCES.map((s) => (
+                <button key={s} className={sources.has(s) ? 'pill active' : 'pill'} onClick={() => toggleSource(s)}>
+                  <span className={`dot src-dot-${s}`} /> {SOURCE_LABEL[s]} <span className="muted">{counts[s]}</span>
+                </button>
+              ))}
+              <button className={secretsOnly ? 'pill active' : 'pill'} onClick={() => setSecretsOnly(!secretsOnly)}><Icon name="shield" size={12} /> secrets <span className="muted">{counts.secret}</span></button>
+              <label className="check small"><input type="checkbox" checked={onlyOverrides} onChange={(e) => setOnlyOverrides(e.target.checked)} /> Only values set somewhere</label>
+            </div>
+          </>}
+        </div>
+        {counts.missing > 0 && view !== 'context' && (
+          <p className="warn small"><Icon name="alert" size={13} /> {counts.missing} required value{counts.missing === 1 ? ' is' : 's are'} missing. Filter for <button className="link small" onClick={() => { setSources(new Set(['unset'])); setOnlyOverrides(false) }}>unset</button> to find {counts.missing === 1 ? 'it' : 'them'}.</p>
+        )}
+
+        {view === 'machine' && <ByMachine data={data} keep={keep} />}
+        {view === 'module' && <ByModule data={data} keep={keep} />}
+        {view === 'all' && <AllValues rows={rows.filter((r) => (r.input ? keep(r.input, r.owner, r.module, r.moduleName)
+          : !sources.size && !onlyOverrides && !secretsOnly && matches(query, r.key, r.value, r.owner, r.help)))} />}
+        {view === 'context' && <Context data={data} />}
+      </>}
+    </>
+  )
+}
+
+// --- by machine -------------------------------------------------------------------------------
+function InputTable({ inputs, scope, owner }: { inputs: VarInput[]; scope: Scope; owner: string }) {
+  return (
+    <table className="table var-table">
+      <thead><tr><th>Input</th><th>Value</th><th>Source</th><th className="var-expr-col">Use in templates</th></tr></thead>
+      <tbody>
+        {inputs.map((i) => (
+          <tr key={i.key}>
+            <td><div className="var-key">{i.label}{i.required && <span className="bad-text"> *</span>}</div><code className="muted small">{i.key}</code> <span className="type-tag">{i.type}</span></td>
+            <td><ValueView input={i} />
+              {i.secret && i.set && i.stored && <div className="muted small">in <code>{i.stored}</code>{i.vault_entry && <> · <a className="accent" href={`#/secrets/${i.vault_entry}`}>open</a></>}</div>}
+              {!i.secret && i.source !== 'default' && i.default !== null && i.default !== '' && <div className="muted small">default <code>{fmtValue(i.default)}</code></div>}
+            </td>
+            <td><SourceTag source={i.source} /> {i.source !== 'default' && i.source !== 'unset' && <a className="muted small" href={editLink(i.source === 'baseline' ? 'baseline' : scope, owner)}>edit</a>}</td>
+            <td className="var-expr-col"><code className="small">{i.expr}</code><CopyExpr expr={i.expr} /></td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+function ModuleBlock({ m, inputs, scope, owner, note }: { m: VarModule; inputs: VarInput[]; scope: Scope; owner: string; note?: ReactNode }) {
+  return (
+    <div className="var-block">
+      <div className="var-block-head">
+        <ModBadge m={m} />
+        {note}
+        {m.drift ? <span className="badge drift">≠ drift {m.drift}</span> : null}
+        {m.vault_refs.length > 0 && <a className="chip" href="#/secrets" title="Read from the secret store with secret('…')"><Icon name="shield" size={11} /> {m.vault_refs.join(', ')}</a>}
+        <span className="grow" />
+        <span className="muted small">{m.inputs.length} input{m.inputs.length === 1 ? '' : 's'}{inputs.length !== m.inputs.length ? `, ${inputs.length} shown` : ''}</span>
+      </div>
+      {m.errors.length > 0 && <div className="error inline small">{m.errors.join('; ')}</div>}
+      {inputs.length > 0 && <InputTable inputs={inputs} scope={scope} owner={owner} />}
+    </div>
+  )
+}
+
+function ByMachine({ data, keep }: { data: VarsData; keep: (i: VarInput, ...ctx: unknown[]) => boolean }) {
+  const [closed, setClosed] = useState<Set<string>>(new Set())
+  const toggle = (name: string) => {
+    const n = new Set(closed)
+    if (n.has(name)) n.delete(name); else n.add(name)
+    setClosed(n)
+  }
+  if (!data.machines.length) return <Card><p className="muted">No machines yet. Values appear here once a machine has modules.</p></Card>
+  return (
+    <div className="stack">
+      {data.machines.map((vm) => {
+        const mods = vm.modules.map((m) => ({ m, inputs: m.inputs.filter((i) => keep(i, vm.name, m.module, m.name)) }))
+        const shown = mods.filter((x) => x.inputs.length || !x.m.inputs.length)
+        const total = mods.reduce((n, x) => n + x.inputs.length, 0)
+        const collapsed = closed.has(vm.name)
+        return (
+          <section key={vm.name} className="card var-machine">
+            <header className="var-machine-head" onClick={() => toggle(vm.name)} title={collapsed ? 'Show' : 'Hide'}>
+              <Icon name="server" size={18} />
+              <a href={`#/vms/${encodeURIComponent(vm.name)}`} onClick={(e) => e.stopPropagation()}><h3>{vm.name}</h3></a>
+              {vm.description && <span className="muted small ellipsis">{vm.description}</span>}
+              <span className="grow" />
+              {vm.baseline ? <span className="badge ok">baseline</span> : <span className="badge" title={vm.baseline_note}>no baseline · {vm.baseline_note}</span>}
+              <span className="muted small">{vm.modules.length} module{vm.modules.length === 1 ? '' : 's'} · {total} value{total === 1 ? '' : 's'}</span>
+              <Icon name={collapsed ? 'down' : 'up'} size={14} />
+            </header>
+            {!collapsed && <>
+              {vm.warnings.length > 0 && <div className="warn small">{vm.warnings.map((w) => <div key={w}><Icon name="alert" size={12} /> {w}</div>)}</div>}
+              {!vm.modules.length && <p className="muted small">No modules on this machine.</p>}
+              {shown.map(({ m, inputs }) => (
+                <ModuleBlock key={m.module} m={m} inputs={inputs} scope="machine" owner={vm.name}
+                  note={m.origin === 'baseline' ? <span className="badge ok">from baseline</span>
+                    : m.overrides_baseline ? <span className="badge busy" title="This machine lists the module itself: its values replace the baseline's">replaces baseline</span> : null} />
+              ))}
+              {vm.modules.length > 0 && !shown.length && <p className="muted small">Nothing matches the filter.</p>}
+            </>}
+          </section>
+        )
+      })}
+    </div>
+  )
+}
+
+// --- by module --------------------------------------------------------------------------------
+export type ValueColumn = { label: string; href: string; scope: Scope; m: VarModule }
+
+/** Columns for one module: the baseline (when it is in there) and every machine that runs it. */
+export function moduleColumns(data: VarsData): Map<string, { meta: VarModule; cols: ValueColumn[] }> {
+  const groups = new Map<string, { meta: VarModule; cols: ValueColumn[] }>()
+  const add = (label: string, href: string, scope: Scope, m: VarModule) => {
+    const g = groups.get(m.module) ?? { meta: m, cols: [] }
+    g.cols.push({ label, href, scope, m })
+    groups.set(m.module, g)
+  }
+  data.baseline.modules.forEach((m) => add('baseline', '#/modules/~baseline', 'baseline', m))
+  data.machines.forEach((vm) => vm.modules.forEach((m) => add(vm.name, `#/vms/${encodeURIComponent(vm.name)}`, 'machine', m)))
+  return groups
+}
+
+/** Rows are a module's inputs, columns its default, the baseline and every machine that runs it. */
+export function ModuleValuesTable({ meta, cols, keys }: { meta: VarModule; cols: ValueColumn[]; keys?: string[] }) {
+  const shown = keys ?? meta.inputs.map((i) => i.key)
+  return (
+    <div className="var-scroll">
+      <table className="table var-table var-matrix">
+        <thead>
+          <tr>
+            <th>Input</th><th>Default</th>
+            {cols.map((c) => <th key={c.label}><a href={c.href}>{c.scope === 'baseline' ? <><Icon name="shield" size={12} /> baseline</> : c.label}</a></th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {shown.map((k) => {
+            const spec = meta.inputs.find((i) => i.key === k)!
+            return (
+              <tr key={k}>
+                <td className="var-matrix-key"><div className="var-key">{spec.label}</div><span className="nowrap"><code className="muted small">{k}</code><CopyExpr expr={spec.expr} /></span></td>
+                <td>{spec.secret ? <span className="muted small">—</span> : <span className="muted"><ValueView value={spec.default} /></span>}</td>
+                {cols.map((c) => {
+                  const i = c.m.inputs.find((x) => x.key === k)
+                  return <td key={c.label} className={i ? `cell-${i.source}` : ''}>{i ? <ValueView input={i} /> : ''}</td>
+                })}
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function ByModule({ data, keep }: { data: VarsData; keep: (i: VarInput, ...ctx: unknown[]) => boolean }) {
+  const list = [...moduleColumns(data).values()].sort((a, b) => a.meta.name.localeCompare(b.meta.name))
+  if (!list.length) return <Card><p className="muted">No module is in use yet.</p></Card>
+  return (
+    <div className="stack">
+      {list.map(({ meta, cols }) => {
+        const keys = meta.inputs.map((i) => i.key).filter((k) => cols.some((c) => {
+          const i = c.m.inputs.find((x) => x.key === k)
+          return i && keep(i, c.label, meta.module, meta.name)
+        }))
+        if (meta.inputs.length && !keys.length) return null
+        const machines = cols.filter((c) => c.scope === 'machine').length
+        return (
+          <section key={meta.module} className="card">
+            <div className="var-block-head">
+              <ModBadge m={meta} />
+              <span className="grow" />
+              <span className="muted small">on {machines} machine{machines === 1 ? '' : 's'}</span>
+            </div>
+            {!meta.inputs.length ? <p className="muted small">No inputs.</p> : <ModuleValuesTable meta={meta} cols={cols} keys={keys} />}
+          </section>
+        )
+      })}
+    </div>
+  )
+}
+
+// --- all values -------------------------------------------------------------------------------
+function AllValues({ rows }: { rows: Row[] }) {
+  const [limit, setLimit] = useState(300)
+  return (
+    <Card>
+      <div className="var-scroll">
+        <table className="table var-table">
+          <thead><tr><th>Scope</th><th>Where</th><th>Module</th><th>Key</th><th>Value</th><th>Source</th><th>Expression</th><th /></tr></thead>
+          <tbody>
+            {rows.slice(0, limit).map((r, n) => (
+              <tr key={n}>
+                <td><span className={`scope scope-${r.scope}`}>{r.scope}</span></td>
+                <td className="small">{r.scope === 'machine' ? <a className="accent" href={r.edit}>{r.owner}</a> : <code>{r.owner}</code>}</td>
+                <td className="small">{r.module ? <a href={`#/modules/${encodeURIComponent(r.module)}`}>{r.moduleName}</a> : <span className="muted">—</span>}</td>
+                <td><code>{r.key}</code>{r.help && <div className="muted small">{r.help}</div>}</td>
+                <td>{r.input ? <ValueView input={r.input} /> : <ValueView value={r.value} />}</td>
+                <td><SourceTag source={r.source} /></td>
+                <td>{r.expr && <span className="nowrap"><code className="small">{r.expr}</code><CopyExpr expr={r.expr} /></span>}</td>
+                <td><a className="muted small" href={r.input?.secret ? `#/secrets/${r.input.vault_entry ?? ''}` : r.edit}>{r.input?.secret ? 'secrets' : 'edit'}</a></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {!rows.length && <p className="muted">Nothing matches.</p>}
+      {rows.length > limit && <button className="link small" onClick={() => setLimit(limit + 300)}>Show more ({rows.length - limit} left)</button>}
+      <p className="muted small">{rows.length} value{rows.length === 1 ? '' : 's'}</p>
+    </Card>
+  )
+}
+
+// --- settings and template context ------------------------------------------------------------
+function Context({ data }: { data: VarsData }) {
+  const [machine, setMachine] = useState<string>(data.machines[0]?.name ?? '')
+  const vm: VarMachine | undefined = data.machines.find((m) => m.name === machine)
+  const doc = (k: string) => `{{ ${k} }}`
+  return (
+    <div className="split">
+      <div className="stack">
+        <Card title="What a module can read" actions={<a className="muted small" href="#/modules">Modules</a>}>
+          <p className="muted small">In <code>module.yaml</code> (any value, <code>when:</code>, <code>loop:</code>) and in <code>templates/*.j2</code>.</p>
+          <table className="table var-table">
+            <tbody>
+              {[...data.context, ...data.facts].map((c) => (
+                <tr key={c.key}>
+                  <td className="nowrap"><code>{c.key}</code>{!c.key.includes('<') && <CopyExpr expr={doc(c.key)} />}</td>
+                  <td><span className="type-tag">{c.type}</span></td>
+                  <td className="muted small">{c.help}</td>
+                </tr>
+              ))}
+              <tr>
+                <td className="nowrap"><code>secret('name')</code><CopyExpr expr="{{ secret('name') }}" /></td>
+                <td><span className="type-tag">string</span></td>
+                <td className="muted small">A value from the secret store (<a className="accent" href="#/secrets">Secrets</a>); never written to logs</td>
+              </tr>
+            </tbody>
+          </table>
+          <p className="muted small">Facts are read from the guest at the start of every run.</p>
+        </Card>
+        <Card title="Settings" actions={<a className="muted small" href="#/settings">Edit settings</a>}>
+          <p className="muted small"><code>proxer.yaml</code>. The defaults for new machines and images; the Proxmox token lives outside the workspace and is not shown.</p>
+          <table className="table var-table">
+            <tbody>
+              {data.settings.map((s) => (
+                <tr key={s.key}>
+                  <td><code>{s.key}</code><div className="muted small">{s.help}</div></td>
+                  <td><ValueView value={s.value} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      </div>
+      <Card title="vm.* per machine" actions={data.machines.length > 0 && (
+        <select className="narrow-select" value={machine} onChange={(e) => setMachine(e.target.value)}>
+          {data.machines.map((m) => <option key={m.name}>{m.name}</option>)}
+        </select>)}>
+        {!vm && <p className="muted small">No machines yet.</p>}
+        {vm && <>
+          <p className="muted small">What <code>vm</code> holds on <a className="accent" href={`#/vms/${encodeURIComponent(vm.name)}`}>{vm.name}</a>: its spec plus <code>vm.address</code>.</p>
+          <table className="table var-table">
+            <tbody>
+              {vm.vm.map((p) => {
+                const expr = `{{ ${p.key} }}`
+                return (
+                  <tr key={p.key}>
+                    <td className="nowrap"><code>{p.key}</code><CopyExpr expr={expr} /></td>
+                    <td><ValueView value={p.value} /></td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </>}
+      </Card>
+    </div>
+  )
+}

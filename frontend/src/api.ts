@@ -1,6 +1,6 @@
 import type {
   ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, Drift, Image, ImageOut, Info, Job, JobAction, JobFull, Module, ModuleCheck,
-  ModuleDetail, ModuleSpec, NodesInfo, Plan, Schedule, ScheduleRow, Settings, StatusReport, StepTypes, UpdateReport, VM, VMOut,
+  ModuleDetail, ModuleSpec, NodesInfo, Plan, Schedule, ScheduleRow, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMOut,
   SecretAudit, SecretIn, SecretKind, SecretMeta, SecretValue,
 } from './types'
 
@@ -40,7 +40,9 @@ export const api = {
   module: (id: string) => req<ModuleDetail>('GET', `/api/modules/${encodeURIComponent(id)}`),
   stepTypes: () => req<StepTypes>('GET', '/api/step-types'),
   validateModule: (body: ModuleBody) => req<ModuleCheck>('POST', '/api/modules/validate', body),
-  saveModule: (id: string, body: ModuleBody) => req<ModuleDetail>('PUT', `/api/modules/${encodeURIComponent(id)}`, body),
+  /** ``create``: a new module (or a duplicate); the API answers 409 when the id is taken, built-in or not. */
+  saveModule: (id: string, body: ModuleBody, create = false) =>
+    req<ModuleDetail>('PUT', `/api/modules/${encodeURIComponent(id)}${create ? '?create=true' : ''}`, body),
   deleteModule: (id: string) => req<{ ok: boolean; note: string }>('DELETE', `/api/modules/${encodeURIComponent(id)}`),
   baseline: () => req<{ baseline: Baseline; secrets_set: string[] }>('GET', '/api/baseline'),
   saveBaseline: (b: Baseline) => req<{ baseline: Baseline; secrets_set: string[] }>('PUT', '/api/baseline', b),
@@ -87,6 +89,7 @@ export const api = {
   generateSecret: (length = 32, charset = 'alnum', kind: SecretKind = 'password') =>
     req<{ value: string; fields?: Record<string, string> }>('POST', '/api/secrets/generate', { length, charset, kind }),
   secretsAudit: (name?: string) => req<SecretAudit[]>('GET', `/api/secrets/audit${name ? `?name=${encodeURIComponent(name)}` : ''}`),
+  variables: () => req<Variables>('GET', '/api/variables'),
 }
 
 /** Vault names contain "/" as tree separators: encode each part, keep the slashes. */
