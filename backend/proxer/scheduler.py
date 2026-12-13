@@ -96,7 +96,10 @@ class Scheduler:
             if self.runner.busy():
                 continue
             try:
-                job = self.runner.submit(sc.action, sc.target, {"guests": True}, source="schedule")
+                opts = {"guests": True, **sc.options}
+                if sc.action == "upgrade" and not sc.target:
+                    opts["all"] = True
+                job = self.runner.submit(sc.action, sc.target, opts, source="schedule")
             except RuntimeError:
                 continue
             state[sid] = {"due": due, "status": "started", "job": job.id, "at": now.timestamp()}

@@ -12,9 +12,11 @@ import SettingsPage from './pages/Settings'
 import Images from './pages/Images'
 import Modules from './pages/Modules'
 import Schedules from './pages/Schedules'
+import Updates from './pages/Updates'
 
 const NAV = [
   ['', 'Machines'],
+  ['updates', 'Updates'],
   ['images', 'Images'],
   ['modules', 'Modules'],
   ['schedules', 'Schedules'],
@@ -55,6 +57,7 @@ function Shell({ authEnabled, onLogout }: { authEnabled: boolean; onLogout: () =
     case 'images': page = <Images />; break
     case 'modules': page = <Modules selected={route[1]} />; break
     case 'schedules': page = <Schedules />; break
+    case 'updates': page = <Updates />; break
     case 'history': page = <History />; break
     case 'settings': page = <SettingsPage authEnabled={authEnabled} />; break
     default: page = <VmList />

@@ -250,5 +250,8 @@ result, and shows the next run in the UI. Image `schedule:` fields are folded in
   installer and doctor updated for PVE 9.
 - **v0.3:** snapshots before apply, notifications, health checks, audit log, git push,
   import existing VMs, more modules (mysql/mariadb, apache, docker-compose stacks, caddy).
+- **Done after v0.2:** update status and updates per machine (apt packages with security flag,
+  reboot-required, Docker images vs. registry digests per compose stack), jobs `updates` and
+  `upgrade`, schedulable. Next: notify when security updates are pending.
 - **v0.4:** multi-node, IPAM, dependencies/outputs between VMs, vzdump/PBS policies.
 - **v0.5:** LXC guests, DNS integration.

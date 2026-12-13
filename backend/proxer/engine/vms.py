@@ -382,18 +382,19 @@ class VMApplier:
                 self.r.log(f"✘ {vp.vm.name}: {e}")
                 self.r.event("vm", vm=vp.vm.name, status="failed", error=str(e))
                 self.failed.append(vp.vm.name)
-        if self.opts.only is None:
-            for c in p.orphans:
-                if not self.opts.allow_destroy:
-                    self.r.log(f"! {c.vm} (VM {c.vmid}) is no longer in the spec; skipped. Destroy it with "
-                               f"'allow destroy' or remove the 'proxer' tag in Proxmox to stop managing it.")
-                    self.r.event("change", **c.to_dict(), status="skipped")
-                    continue
-                try:
-                    self.destroy(c.vmid or 0, str(c.current), c.vm)
-                except ProxmoxError as e:
-                    self.r.log(f"✘ destroy {c.vm}: {e}")
-                    self.failed.append(c.vm)
+        for c in p.orphans:
+            if self.opts.only is not None and c.vm not in self.opts.only:
+                continue  # an apply for other VMs never destroys
+            if not self.opts.allow_destroy:
+                self.r.log(f"! {c.vm} (VM {c.vmid}) is no longer in the spec; skipped. Destroy it with "
+                           f"'allow destroy' or remove the 'proxer' tag in Proxmox to stop managing it.")
+                self.r.event("change", **c.to_dict(), status="skipped")
+                continue
+            try:
+                self.destroy(c.vmid or 0, str(c.current), c.vm)
+            except ProxmoxError as e:
+                self.r.log(f"✘ destroy {c.vm}: {e}")
+                self.failed.append(c.vm)
         return not self.failed
 
     def _one(self, vp: VMPlan) -> None:

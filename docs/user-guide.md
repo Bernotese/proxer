@@ -375,6 +375,47 @@ Open it, change something, and click **Save & commit**. Then run **Plan** to see
 
 To keep the VM but stop managing it, remove the `proxer` tag in Proxmox before step 2.
 
+### Updates: packages and containers
+
+The **Updates** page shows, per machine, what could be updated. Proxer reads it over the same
+SSH connection it uses for modules; nothing is installed on the guests for this.
+
+- **apt:** Proxer runs `apt-get update` and a *simulated* `apt-get upgrade --with-new-pkgs`, so
+  the list is exactly what an update would install: package, installed version, candidate
+  version and the pocket it comes from. Packages from a `-security` pocket get a red
+  **security** badge. Packages apt holds back (phased Ubuntu updates, or upgrades that would
+  remove something) are listed separately. **Reboot required** comes from
+  `/var/run/reboot-required`, with the packages that asked for it.
+- **Docker** (only if docker is installed): every running container with its image, grouped by
+  compose project. For each image tag Proxer asks the registry for the current digest
+  (`docker buildx imagetools inspect`) and compares it with the local image. Nothing is pulled.
+  States: *up to date*, *update available*, *newer image pulled* (the tag was already pulled but
+  the container still runs the old image), *pinned* (by digest), *local build*, and *unknown*
+  (the registry could not be asked, e.g. a Docker Hub rate limit or a private registry).
+
+The tiles at the top add up all machines: machines checked, packages pending, security updates,
+reboots needed and outdated container images. Click a row for the details. Machine cards on the
+Machines page show the same data as a small badge (`↑ 12 updates`, red when security updates are
+among them, and `reboot`).
+
+**Check all now** (or **Check** on one row) starts the job `updates`. Only VMs that are in the
+spec, created, started and running on Proxmox, and have an address are checked; the others are
+listed as skipped with the reason. The result is kept in `.proxer/updates.json` (not in git).
+
+**Update…** opens a dialog for one machine:
+
+- **apt packages:** `apt-get upgrade --with-new-pkgs`, non-interactive (`DEBIAN_FRONTEND=
+  noninteractive`, `NEEDRESTART_MODE=a`, keep changed config files). New dependencies such as a
+  new kernel are installed, but nothing is removed, unlike `dist-upgrade`.
+- **Docker compose stacks**, each on its own: `docker compose pull` and `docker compose up -d
+  --remove-orphans` in the stack's directory, then optionally `docker image prune -f`.
+  Containers outside a compose stack are shown but not updated.
+- **Reboot if required:** reboots only when `/var/run/reboot-required` exists afterwards, and
+  waits up to five minutes for the guest to come back.
+
+This starts the job `upgrade`, which checks the machine again at the end. To update on a
+schedule, add an `upgrade` schedule (see [Schedules](#10-schedules)).
+
 ---
 
 ## 7. Modules
@@ -492,6 +533,8 @@ The **Schedules** page has two parts:
 | `configure` | a VM name, or empty for all running VMs with modules |
 | `apply` | a VM name, or empty for all (never destroys) |
 | `image-build` | an image id |
+| `updates` | a VM name, or empty for all running VMs. Checks pending updates (nothing changes). |
+| `upgrade` | a VM name, or empty for all running VMs. apt upgrade and every compose stack; tick *reboot if required* to reboot too. |
 | `backup` | none. Writes a backup like `proxer backup`. |
 
 Cron uses five fields (minute, hour, day of month, month, day of week) in the container's local
@@ -564,6 +607,7 @@ or with `proxer token revoke NAME`.
 | `POST /api/jobs` | Start a job: `{"action": "deploy", "target": "web01", "options": {}}` |
 | `GET /api/jobs/{id}`, `GET /api/jobs/{id}/stream` | Job result, live log (Server-Sent Events) |
 | `GET /api/drift`, `POST /api/drift/adopt` | Drift report, adopt one field (`{"vm": …, "field": …}`) |
+| `GET /api/updates`, `GET /api/vms/{name}/updates` | Last update check (apt packages, reboot, docker stacks and images) |
 | `GET/PUT /api/images/{id}`, `GET /api/images` | Images and built versions |
 | `GET /api/modules`, `GET /api/modules/{id}` | Modules (with errors, YAML and files) |
 | `GET/PUT /api/settings`, `GET/PUT /api/schedules` | Settings and schedules |
@@ -573,7 +617,9 @@ or with `proxer token revoke NAME`.
 
 Job actions: `plan`, `apply`, `deploy`, `configure`, `check`, `drift`, `image-build` (target:
 image id), `power` (target: VM, `options.action`: `start`, `stop`, `shutdown`, `reboot` or
-`reset`), and `destroy`. Options for `apply` and `deploy` are `allow_destroy` and `allow_replace`.
+`reset`), `updates` (target: VM or none), `upgrade` (target: VM, or `options.all: true`;
+options `apt`, `docker`, `stacks` (list of names, or `null` for all), `prune`, `reboot`), and
+`destroy`. Options for `apply` and `deploy` are `allow_destroy` and `allow_replace`.
 
 Caution: `destroy` **without** a target destroys every VM in the spec. Always pass a target.
 

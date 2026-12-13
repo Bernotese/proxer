@@ -68,17 +68,39 @@ export type Image = {
 }
 export type ImageOut = Image & { versions: ImageVersion[] }
 
-export type ScheduleAction = 'image-build' | 'drift' | 'configure' | 'apply' | 'backup'
-export type Schedule = { id: string; cron: string; action: ScheduleAction; target?: string | null; enabled: boolean }
+export type ScheduleAction = 'image-build' | 'drift' | 'configure' | 'apply' | 'backup' | 'updates' | 'upgrade'
+export type Schedule = {
+  id: string; cron: string; action: ScheduleAction; target?: string | null; enabled: boolean
+  options?: Record<string, unknown>
+}
 export type ScheduleRow = Schedule & {
   next: number | null; error: string | null; builtin: boolean
   last: { due?: number; status?: string; job?: string; at?: number; error?: string } | null
+}
+
+// Update status per VM (engine/updates.py, GET /api/updates)
+export type AptPackage = { name: string; current: string | null; candidate: string; origin: string; security: boolean }
+export type ContainerStatus = 'current' | 'outdated' | 'recreate' | 'pinned' | 'local' | 'unknown'
+export type UpdateContainer = {
+  name: string; image: string; image_id: string; project: string | null; service: string | null; state: string
+  status: ContainerStatus; note: string
+}
+export type UpdateStack = { name: string; status: string; working_dir: string | null; config_files: string[]; containers: string[]; outdated: number }
+export type UpdateSummary = { packages: number; security: number; reboot: boolean; images_outdated: number; images_unknown: number }
+export type UpdateReport = {
+  vm: string; checked: number | null; host?: string | null; ok?: boolean; error?: string | null; os?: string
+  apt_supported?: boolean; apt_error?: string | null; packages?: AptPackage[]; held?: string[]
+  reboot_required?: boolean; reboot_packages?: string[]
+  docker?: boolean; docker_error?: string | null; stacks?: UpdateStack[]; containers?: UpdateContainer[]
+  summary?: UpdateSummary
+  skipped?: string; skipped_at?: number  // the last check could not reach this VM
 }
 
 export type ApiToken = { name: string; created: number; last_used: number | null }
 export type NodesInfo = { ok: boolean; error?: string; nodes?: Record<string, unknown>[]; storages?: { storage: string; content?: string }[]; bridges?: string[] }
 
 export type JobAction = 'plan' | 'apply' | 'configure' | 'check' | 'deploy' | 'destroy' | 'drift' | 'image-build' | 'power'
+  | 'updates' | 'upgrade'
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed'
 export type Job = {
   id: string; action: JobAction; target: string | null; options: Record<string, unknown>; source: string

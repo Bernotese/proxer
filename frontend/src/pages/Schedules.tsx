@@ -3,7 +3,7 @@ import { api } from '../api'
 import { Badge, Card, ErrorBox } from '../components/ui'
 import type { Schedule, ScheduleAction, ScheduleRow } from '../types'
 
-const ACTIONS: ScheduleAction[] = ['drift', 'configure', 'apply', 'image-build', 'backup']
+const ACTIONS: ScheduleAction[] = ['drift', 'configure', 'apply', 'updates', 'upgrade', 'image-build', 'backup']
 const when = (t?: number | null) => (t ? new Date(t * 1000).toLocaleString() : '—')
 
 export default function Schedules() {
@@ -14,7 +14,7 @@ export default function Schedules() {
 
   const apply = (r: ScheduleRow[]) => {
     setRows(r)
-    setMine(r.filter((x) => !x.builtin).map(({ id, cron, action, target, enabled }) => ({ id, cron, action, target, enabled })))
+    setMine(r.filter((x) => !x.builtin).map(({ id, cron, action, target, enabled, options }) => ({ id, cron, action, target, enabled, options })))
   }
   useEffect(() => { api.schedules().then(apply).catch((e) => setError(e.message)) }, [])
 
@@ -56,7 +56,7 @@ export default function Schedules() {
           </table>
         </Card>
         <Card title="Your schedules" actions={<button onClick={() => setMine((m) => [...m, { id: `schedule-${m.length + 1}`, cron: '0 3 * * *', action: 'drift', target: null, enabled: true }])}>+ Add</button>}>
-          {mine.length === 0 && <p className="muted">None yet. Examples: nightly <code>configure</code> of all machines, weekly <code>backup</code>.</p>}
+          {mine.length === 0 && <p className="muted">None yet. Examples: nightly <code>configure</code> of all machines, daily <code>updates</code> check, weekly <code>upgrade</code> (apt and compose stacks), weekly <code>backup</code>.</p>}
           {mine.length > 0 && (
             <table className="table">
               <thead><tr><th>ID</th><th>Action</th><th>Target</th><th>Cron</th><th>On</th><th /></tr></thead>
@@ -65,7 +65,14 @@ export default function Schedules() {
                   <tr key={i}>
                     <td><input value={s.id} onChange={(e) => set(i, { id: e.target.value })} /></td>
                     <td><select value={s.action} onChange={(e) => set(i, { action: e.target.value as ScheduleAction })}>{ACTIONS.map((a) => <option key={a}>{a}</option>)}</select></td>
-                    <td><input value={s.target ?? ''} placeholder={s.action === 'image-build' ? 'image id' : 'all'} onChange={(e) => set(i, { target: e.target.value })} /></td>
+                    <td>
+                      <input value={s.target ?? ''} placeholder={s.action === 'image-build' ? 'image id' : 'all'} onChange={(e) => set(i, { target: e.target.value })} />
+                      {s.action === 'upgrade' && (
+                        <label className="check small" style={{ marginTop: 4 }}>
+                          <input type="checkbox" checked={!!s.options?.reboot} onChange={(e) => set(i, { options: { ...s.options, reboot: e.target.checked } })} /> reboot if required
+                        </label>
+                      )}
+                    </td>
                     <td><input className="mono" value={s.cron} onChange={(e) => set(i, { cron: e.target.value })} /></td>
                     <td><input type="checkbox" checked={s.enabled} onChange={(e) => set(i, { enabled: e.target.checked })} /></td>
                     <td><button onClick={() => { setSaved(false); setMine((m) => m.filter((_, j) => j !== i)) }}>Remove</button></td>

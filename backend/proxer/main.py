@@ -379,6 +379,21 @@ def adopt_drift(body: AdoptIn, request: Request) -> VMOut:
     return _vm_out(new)
 
 
+# --- updates (read-only; checking and applying are the jobs `updates` and `upgrade`) -----
+@app.get("/api/updates")
+def get_updates() -> dict:
+    """Last update check per VM in the spec: apt packages, reboot, docker stacks and images."""
+    data = store.load_updates()
+    return {"vms": {vm.name: data[vm.name] for vm in store.list_vms() if vm.name in data}}
+
+
+@app.get("/api/vms/{name}/updates")
+def get_vm_updates(name: str) -> dict:
+    if not store.get_vm(name):
+        raise HTTPException(404, "VM not found")
+    return store.load_updates().get(name) or {"vm": name, "checked": None}
+
+
 # --- images --------------------------------------------------------------------------
 @app.get("/api/images")
 def list_images() -> dict:
@@ -550,7 +565,9 @@ class JobIn(BaseModel):
 def start_job(body: JobIn, request: Request) -> dict:
     """Start a run. Actions: plan, apply, deploy (apply + configure), configure, check (modules in
     check mode), destroy, drift, image-build (target = image id), power (target = VM,
-    options.action = start|stop|shutdown|reboot|reset). apply options: allow_destroy, allow_replace."""
+    options.action = start|stop|shutdown|reboot|reset), updates (check pending apt/docker updates;
+    target = VM or all), upgrade (target = VM, or options.all = true; options: apt, docker,
+    stacks = [names] or null for all, prune, reboot). apply options: allow_destroy, allow_replace."""
     source = "api" if getattr(request.state, "actor", None) else "ui"
     try:
         return runner.submit(body.action, body.target, body.options, source=source).summary()

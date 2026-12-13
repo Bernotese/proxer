@@ -17,7 +17,8 @@ from .engine.service import Engine
 from .engine.vms import ApplyOptions
 from .proxmox import ProxmoxError
 
-Action = Literal["plan", "apply", "configure", "check", "deploy", "destroy", "drift", "image-build", "power"]
+Action = Literal["plan", "apply", "configure", "check", "deploy", "destroy", "drift", "image-build", "power",
+                 "updates", "upgrade"]
 Status = Literal["queued", "running", "succeeded", "failed"]
 KEEP_JOBS = 200
 
@@ -167,6 +168,12 @@ class JobRunner:
                 if not job.target:
                     raise JobFailed("power needs a target VM")
                 e.power(job, job.target, str(o.get("action", "start")))
+            elif job.action == "updates":
+                ok = not any(rep.get("error") for rep in e.updates_check(job, names))
+            elif job.action == "upgrade":
+                if not job.target and not o.get("all"):
+                    raise JobFailed("upgrade needs a target VM (or options.all = true for every VM)")
+                ok = e.update(job, names, o)
             else:
                 raise JobFailed(f"unknown action {job.action}")
             if not ok:

@@ -150,3 +150,29 @@ code.break { word-break: break-all; }
 .badge.drift { color: #d9a400; border-color: color-mix(in srgb, #d9a400 40%, transparent); }
 .list-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); }
 textarea.mono, input.mono { font-family: var(--mono); font-size: 12px; }
+
+/* --- Updates page and update badges (pages/Updates.tsx) --------------------------------- */
+.upd-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.upd-tile { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; }
+.upd-tile-value { font-size: 24px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.upd-tile-warn .upd-tile-value { color: #d9a400; }
+.upd-tile-bad .upd-tile-value { color: var(--bad); }
+.upd-table td { vertical-align: top; }
+.upd-row { cursor: pointer; }
+.upd-row:hover td { background: color-mix(in srgb, var(--panel-2) 60%, transparent); }
+.upd-caret { width: 18px; padding-right: 0; }
+.upd-detail > td { background: var(--bg); }
+.upd-details { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 20px; }
+.upd-details h4:first-child { margin-top: 4px; }
+.upd-details .mono { font-family: var(--mono); }
+.upd-sub td, .upd-sub th { padding: 4px 6px; font-size: 12.5px; }
+.upd-stack { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 6px; }
+.upd-indent { margin-left: 4px; padding: 3px 0; }
+.upd-modal { width: min(560px, 100%); }
+.badge.upd-badge { color: var(--accent-2); border-color: color-mix(in srgb, var(--accent-2) 40%, transparent); }
+.badge.upd-security { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, transparent); }
+.badge.upd-reboot { color: #d9a400; border-color: color-mix(in srgb, #d9a400 40%, transparent); }
+.badge.upd-avail { color: var(--accent-2); border-color: color-mix(in srgb, var(--accent-2) 40%, transparent); }
+@media (max-width: 1100px) { .upd-details { grid-template-columns: 1fr; } }
+.upd-card-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.upd-sub code, .upd-sub .mono { white-space: nowrap; }
