@@ -256,7 +256,11 @@ EOF
 download_template() {
   msg_info "Updating the LXC template list"
   pveam update >/dev/null 2>&1 || msg_warn "pveam update failed; using the cached list"
-  TEMPLATE="$(pveam available --section system | awk '{print $2}' | grep -E '^debian-1[23]-standard_.*_(amd64|arm64)\.tar\.(zst|gz|xz)$' | sort -V | tail -1)"
+  # Only this host's architecture: the list holds amd64 and arm64 builds of the same release, and
+  # `sort -V` would put arm64 last.
+  local arch
+  arch="$(dpkg --print-architecture)"
+  TEMPLATE="$(pveam available --section system | awk '{print $2}' | grep -E "^debian-1[23]-standard_.*_${arch}\.tar\.(zst|gz|xz)\$" | sort -V | tail -1)"
   [[ -n "$TEMPLATE" ]] || die "No Debian 12/13 template found in 'pveam available'."
   if ! pveam list "$TEMPLATE_STORAGE" | grep -q "$TEMPLATE"; then
     msg_info "Downloading $TEMPLATE"

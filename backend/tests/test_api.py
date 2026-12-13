@@ -280,6 +280,12 @@ def test_doctor_and_nodes(env):
     c = env
     (c.tmp / "mnt").mkdir()
     checks = {x["id"]: x for x in c.get("/api/doctor").json()}
+    assert not checks["mount"]["ok"] and "snippets/ is missing" in checks["mount"]["detail"]
+    # Only snippets/ must be writable: on the host the mount itself is root-owned.
+    (c.tmp / "mnt" / "snippets").mkdir()
+    (c.tmp / "mnt").chmod(0o555)
+    checks = {x["id"]: x for x in c.get("/api/doctor").json()}
+    (c.tmp / "mnt").chmod(0o755)
     assert "terraform" not in checks and "ansible" not in checks
     for k in ("ssh_key", "password", "mount", "token", "api", "node", "storage", "proxer_storage", "bridge",
               "images"):

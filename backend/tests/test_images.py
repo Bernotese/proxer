@@ -50,7 +50,11 @@ def test_vendor_data_installs_agent_and_powers_off():
     data = yaml.safe_load(vendor_data(img("ubuntu-24.04")))
     assert data["packages"] == ["qemu-guest-agent"] and data["package_upgrade"] is True
     assert data["power_state"]["mode"] == "poweroff"
+    # no power-off (so the build fails) unless the agent really got installed
+    assert data["power_state"]["condition"] == ["dpkg", "-s", "qemu-guest-agent"]
     assert vendor_data(img("ubuntu-24.04")).startswith("#cloud-config\n")
+    other = Image(id="x", name="x", url="https://e/x.img", os="other")
+    assert yaml.safe_load(vendor_data(other))["power_state"]["condition"] is True
 
 
 @pytest.fixture
@@ -82,6 +86,8 @@ def test_build_image(pve, client, tmp_path):
     assert create["scsi0"] == f"local-lvm:0,import-from=proxer:import/{dl['filename']},discard=on,ssd=1"
     assert create["cicustom"] == "vendor=proxer:snippets/proxer-build-ubuntu-24.04.yaml"
     assert create["serial0"] == "socket" and create["agent"] == "enabled=1" and create["machine"] == "q35"
+    # the disk is grown before the first boot, so the upgrade does not fill it
+    assert pve.data_for("PUT", r"/qemu/9001/resize$") == [{"disk": "scsi0", "size": "6G"}]
     snippet = tmp_path / "mnt" / "snippets" / "proxer-build-ubuntu-24.04.yaml"
     assert "qemu-guest-agent" in snippet.read_text()
 
