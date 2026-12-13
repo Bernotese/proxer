@@ -218,10 +218,15 @@ def lint(mod: Module, folder: Path) -> list[str]:
         if bad:
             errors.append(f"{label}: unknown parameter{'s' if len(bad) > 1 else ''} {', '.join(bad)} for "
                           f"{kinds[0]} (known: {', '.join(sorted(known))})")
-        if kinds[0] == "file" and body.get("src") and not (folder / "files" / str(body["src"])).exists():
-            errors.append(f"{label}: file {body['src']} not found in files/")
-        if kinds[0] == "template" and body.get("src") and not (folder / "templates" / str(body["src"])).exists():
-            errors.append(f"{label}: template {body['src']} not found in templates/")
+        for kind_, sub in (("file", "files"), ("template", "templates")):
+            src = body.get("src")
+            if kinds[0] != kind_ or not src or "{{" in str(src):
+                continue
+            try:
+                if not module_asset(folder, sub, src).is_file():
+                    errors.append(f"{label}: {kind_} {src} not found in {sub}/")
+            except ValueError as e:
+                errors.append(f"{label}: {e}")
         n = raw.get("notify")
         for h in ([n] if isinstance(n, str) else n or []):
             if h not in mod.handlers:
@@ -482,13 +487,25 @@ def render_value(env: Environment, value: Any, ctx: dict) -> Any:
     return value
 
 
+def module_asset(folder: Path, sub: str, src: Any) -> Path:
+    """A file under the module's files/ or templates/ folder. Anything that resolves outside it
+    (absolute path, '..', a symlink pointing elsewhere) is refused, so a module can never read
+    controller files such as /etc/proxer/secrets.env and copy them to a guest."""
+    base = (folder / sub).resolve()
+    path = (base / str(src)).resolve()
+    if str(src).startswith("/") or not path.is_relative_to(base):
+        raise ValueError(f"{src} is outside the module's {sub}/ folder")
+    return path
+
+
 def build_step(raw: dict, env: Environment, ctx: dict, folder: Path) -> Step:
     kind = step_kind(raw)
     params = render_value(env, dict(raw[kind]), ctx)
     if kind == "template":
+        module_asset(folder, "templates", params["src"])
         params["content"] = env.get_template(str(params["src"])).render(**ctx)
     elif kind == "file" and params.get("src") and "content" not in params:
-        params["content"] = (folder / "files" / str(params["src"])).read_bytes()
+        params["content"] = module_asset(folder, "files", params["src"]).read_bytes()
     if kind == "file" and "dest" not in params and "path" in params:
         params["dest"] = params["path"]
     return STEP_TYPES[kind](params)

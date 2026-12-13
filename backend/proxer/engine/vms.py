@@ -69,11 +69,14 @@ class VMPlan:
 class Plan:
     vms: list[VMPlan] = field(default_factory=list)
     orphans: list[Change] = field(default_factory=list)
+    # vms/*.yaml files that do not load. While there are any, no orphan is destroyed: the VM of a
+    # broken file would look like an orphan (security review: a typo must never delete a VM).
+    broken: list[Change] = field(default_factory=list)
     checked: float = field(default_factory=time.time)
 
     @property
     def changes(self) -> list[Change]:
-        return [c for p in self.vms for c in p.changes] + self.orphans
+        return self.broken + [c for p in self.vms for c in p.changes] + self.orphans
 
     @property
     def errors(self) -> list[Change]:
@@ -228,11 +231,14 @@ def resolve_source(vm: VM, s: Settings, rows: list[dict]) -> tuple[int, str] | s
 
 # --- planning -------------------------------------------------------------------------------
 def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | None,
-         known_vmids: dict[str, int] | None = None) -> Plan:
+         known_vmids: dict[str, int] | None = None, broken: dict[str, str] | None = None) -> Plan:
     known_vmids = known_vmids or {}
     rows = [r for r in (client.get("/cluster/resources", type="vm") or []) if r.get("type") in ("qemu", "lxc")]
     qemu = [r for r in rows if r.get("type") == "qemu"]
     out = Plan()
+    for path, reason in sorted((broken or {}).items()):
+        out.broken.append(Change(path, "error", note=f"does not load ({reason}); fix it first, no VM is "
+                                                     f"destroyed while a spec file is broken"))
     claimed: set[int] = set()
     for vm in vms:
         node = vm.node or s.default_node
@@ -390,6 +396,16 @@ class VMApplier:
                 self.r.event("vm", vm=vp.vm.name, status="failed", error=str(e))
                 self.failed.append(vp.vm.name)
         orphans = [c for c in p.orphans if self.opts.only is None or c.vm in self.opts.only]
+        for c in p.broken:
+            self.r.log(f"✘ {c.vm}: {c.note}")
+            self.r.event("change", **c.to_dict(), status="failed")
+        if p.broken and orphans and self.opts.allow_destroy:
+            self.r.log(f"✘ refusing to destroy {len(orphans)} VM(s) that are not in the spec while "
+                       f"{len(p.broken)} spec file(s) do not load: their VM would look like an orphan")
+            for c in orphans:
+                self.r.event("change", **c.to_dict(), status="skipped")
+            self.failed.append("destroy")
+            return False
         bulk_refused = self.opts.allow_destroy and self.opts.destroy_vmids is None and self.opts.only is None and \
             (len(orphans) > MAX_ORPHAN_DESTROY or not p.vms)
         if orphans and bulk_refused:
@@ -429,11 +445,17 @@ class VMApplier:
                 self.r.log(f"! {vm.name}: {replace[0].note}; skipped (needs 'allow replace')")
                 self.r.event("change", **replace[0].to_dict(), status="skipped")
                 return
-            self.destroy(vp.vmid or 0, vp.node, vm.name)
+            # Check the replacement can be built before the old VM goes (security review: a missing
+            # template must not leave the user with neither VM).
             rows = [r for r in (self.c.get("/cluster/resources", type="vm") or []) if r.get("type") == "qemu"]
             src = resolve_source(vm, self.s, rows)
             if isinstance(src, str):
-                raise EngineError(src)
+                raise EngineError(f"not replacing: {src}; the old VM is kept")
+            target = vm.node or self.s.default_node
+            nodes = {str(n.get("node")) for n in (self.c.get("/nodes") or [])}
+            if nodes and target not in nodes:
+                raise EngineError(f"not replacing: node {target} does not exist; the old VM is kept")
+            self.destroy(vp.vmid or 0, vp.node, vm.name)
             self.create(VMPlan(vm=vm, vmid=vp.vmid, node=vm.node or self.s.default_node, exists=False,
                                source=src))
             return
@@ -538,6 +560,8 @@ class VMApplier:
         cfg = self.c.get(f"{base}/config") or {}
         if MANAGED_TAG not in tags_of(cfg.get("tags")):
             raise ProxmoxError(f"VM {vmid} is not tagged '{MANAGED_TAG}'; refusing to destroy it")
+        if cfg.get("template"):
+            raise ProxmoxError(f"VM {vmid} is a template; refusing to destroy it here (Images removes templates)")
         st = (self.c.get(f"{base}/status/current") or {}).get("status")
         if st == "running":
             self.r.log(f"… {name}: stopping VM {vmid}")

@@ -234,3 +234,43 @@ def test_clearing_description_deletes_it(pve, client):
     ok, *_ = apply(client, s, [VM(name="a", vmid=ids["a"])])
     assert ok and "description" not in pve.vms[ids["a"]]["config"]
     assert pve.data_for("POST", r"/config$")[-1]["delete"] == "description"
+
+
+def test_broken_spec_file_blocks_every_orphan_destroy(pve, client):
+    """A typo in vms/db.yaml makes its VM look like an orphan; it must never be destroyed for that."""
+    pve.add_vm(130, "db", tags="proxer", status="running")
+    keep = VM(name="keep", vmid=150)
+    pve.add_vm(150, "keep", tags="proxer")
+    broken = {"vms/db.yaml": "mapping values are not allowed here"}
+    p = plan(client, Settings(), [keep], KEY, broken=broken)
+    assert ("error", None) in kinds(p) and any(c.vm == "vms/db.yaml" for c in p.errors)
+    r = NullReporter()
+    ok = VMApplier(client, Settings(), KEY, r, lambda *_: None, lambda *_: None,
+                   ApplyOptions(allow_destroy=True, destroy_vmids={130})).run(p)
+    assert not ok and 130 in pve.vms
+    assert any("do not load" in line for line in r.lines)
+
+
+def test_replace_keeps_the_old_vm_when_the_new_one_cannot_be_built(pve, client):
+    pve.add_vm(120, "a", tags="proxer", status="running", node="pve")
+    # target node does not exist on the cluster
+    ok, r, *_ = apply(client, Settings(), [VM(name="a", vmid=120, node="pve2")],
+                      ApplyOptions(allow_replace=True, ip_timeout=1))
+    assert not ok and 120 in pve.vms and any("old VM is kept" in line for line in r.lines)
+    assert not pve.data_for("DELETE", r"/qemu/120$")
+    # no template for the image
+    pve.add_vm(121, "b", tags="proxer", status="running", node="pve")
+    pve.nodes_extra = ["pve3"]
+    del pve.vms[9000]
+    ok, r, *_ = apply(client, Settings(), [VM(name="b", vmid=121, node="pve3")],
+                      ApplyOptions(allow_replace=True, ip_timeout=1))
+    assert not ok and 121 in pve.vms and any("old VM is kept" in line for line in r.lines)
+
+
+def test_destroy_refuses_templates(pve, client):
+    pve.add_vm(160, "tpl", template=True, tags="proxer")
+    r = NullReporter()
+    applier = VMApplier(client, Settings(), KEY, r, lambda *_: None, lambda *_: None, ApplyOptions())
+    with pytest.raises(Exception, match="template"):
+        applier.destroy(160, "pve", "tpl")
+    assert 160 in pve.vms
