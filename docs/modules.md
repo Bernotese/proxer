@@ -91,8 +91,11 @@ Validation (checked when a VM or the baseline is saved, and again before a run):
 `required: true` makes an empty value an error (secrets: at run time, since they are stored
 separately). Values that are Jinja expressions are checked when they are rendered. Input keys
 must be lowercase letters, digits and `_`. A `list` given as text is split on commas and newlines. **Secret** inputs
-are never written into `vms/*.yaml`: the API moves them into `.proxer/secrets.yml` (git-ignored)
-and passes them to the module at run time. Leaving a secret empty in the UI keeps the stored one.
+are never written into `vms/*.yaml`: the API moves them into the secret store (encrypted, entry
+`inputs/<vm>/<module>_<key>`, the baseline's under `inputs/_baseline/`) and passes them to the module at
+run time. Leaving a secret empty in the UI keeps the stored one. A secret input may instead **reference**
+a vault entry: the value `vault:<name>` (for example `vault:db/main`) stays in the spec (it is not a
+secret) and is read from the vault when the job runs; a missing entry fails the module with its name.
 
 ### Steps
 
@@ -139,6 +142,19 @@ Context:
 | `item` | The current element inside a `loop` |
 | `registered` | Names set by `register` on steps that changed something |
 
+Function `secret()` reads the secret store (only while a job runs; the preview shows an error):
+
+| Call | Gives |
+|---|---|
+| `secret('db/main')` | The value of entry `db/main`; the step fails if it does not exist |
+| `secret('app/db', generate=True, length=24)` | The value, generated first (letters and digits) and stored if missing. The entry is recorded as created by `job:<id>` |
+| `secret('ssh/deploy', generate=True, kind='ssh-key')` | A new ed25519 key pair; the value is the private key, `field='public_key'` the public one |
+| `secret('certs/web', field='private_key')` | A named field of an entry (certificates: `private_key`, `chain`) |
+
+Generated secrets keep their value across runs, so a module can create a database password on the
+first run and use the same one later. Every value read from the vault during a run is masked in
+the job's log and events, like secret inputs. Entry names: lowercase letters, digits and `. _ / -`.
+
 Filters: `quote` (shell-quote), `sql` (SQL string literal, `'` doubled), `sql_ident` (SQL identifier:
 `` `name` `` for MariaDB, `sql_ident('pg')` gives `"name"` for PostgreSQL), `to_json`, `to_yaml`, plus the
 Jinja2 built-ins. Use `| quote` for every value that goes into a shell command, and give inputs that
@@ -151,7 +167,7 @@ accept a line break.
 
 A `file` or `template` step whose mode gives no rights to group and others (`0600`, `0400`, ...) or
 that sets `sensitive: true` never shows a content diff in job logs or drift reports, and values of
-`secret` inputs are masked as `••••` in every log line of the VM.
+`secret` inputs and of everything read with `secret()` are masked as `••••` in every log line of the VM.
 
 ### Handlers
 

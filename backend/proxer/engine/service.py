@@ -171,7 +171,7 @@ class Engine:
                 res = run_modules(conn, {**vm.model_dump(mode="json"), "address": host},
                                   [(i, inp) for i, inp, _ in self.store.selections(vm, baseline)], mods,
                                   self.store.run_secrets(vm.name), r,
-                                  check_only=check_only)
+                                  check_only=check_only, vault=self.store.vault, actor=_actor(r))
                 counts = ", ".join(f"{n} {k}" for k, n in sorted(res.counts().items())) or "nothing to do"
                 if not res.error:
                     r.log(f"{'✘' if res.failed else '✔'} {vm.name}: {counts}")
@@ -354,6 +354,12 @@ class _Quiet:
 
     def event(self, etype: str, **data: object) -> None:
         pass
+
+
+def _actor(r: Reporter) -> str:
+    """Who reads or creates vault entries during a run: job:<id> (the reporter is the job)."""
+    jid = getattr(r, "id", None)
+    return f"job:{jid}" if isinstance(jid, str) and jid else "job"
 
 
 def _short(v: object) -> str:

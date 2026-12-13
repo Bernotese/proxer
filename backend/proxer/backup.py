@@ -1,5 +1,10 @@
 """Backups of everything Proxer cannot re-create: the workspace repo (spec, modules,
-drift and job logs, module secrets) and the config dir (API token, SSH key, login).
+drift and job logs, the encrypted secret store) and the config dir (Proxmox token, SSH key,
+login, and the secret store's key).
+
+An archive therefore holds the vault *and* its key: treat it like a password file (it is
+written 0600 into a 0700 folder). Both come from the same moment, so a restore can always
+open the vault again.
 
     proxer backup [--dest DIR] [--keep N]     -> DIR/proxer-YYYYmmdd-HHMMSS.tar.gz
     proxer restore FILE [--force]
@@ -23,7 +28,15 @@ def default_dest(workspace: Path) -> Path:
     return Path(os.environ.get("PROXER_BACKUP_DIR", workspace.parent / "backups"))
 
 
-def create_backup(workspace: Path, config_dir: Path, dest: Path, keep: int = 14) -> Path:
+def create_backup(workspace: Path, config_dir: Path, dest: Path, keep: int = 14,
+                  vault_key: Path | None = None) -> Path:
+    """``vault_key``: the secret store's key when it is not ``config_dir/vault.key`` (it is then
+    stored in the archive as config/vault.key)."""
+    key = vault_key or config_dir / "vault.key"
+    if (workspace / ".proxer" / "vault.enc").exists() and not key.exists():
+        raise FileNotFoundError(f"the secret store's key {key} is missing; a backup without it could not "
+                                "be restored")
+    extra_key = vault_key is not None and vault_key.exists() and config_dir not in vault_key.resolve().parents
     dest.mkdir(parents=True, exist_ok=True)
     os.chmod(dest, 0o700)
     name = f"proxer-{time.strftime('%Y%m%d-%H%M%S')}.tar.gz"
@@ -44,6 +57,8 @@ def create_backup(workspace: Path, config_dir: Path, dest: Path, keep: int = 14)
                 tar.add(workspace, arcname="workspace", filter=skip_ws)
             if config_dir.exists():
                 tar.add(config_dir, arcname="config", filter=skip_cfg)
+            if extra_key:
+                tar.add(vault_key, arcname="config/vault.key")  # type: ignore[arg-type]
         tmp.replace(out)
     finally:
         os.umask(old_umask)

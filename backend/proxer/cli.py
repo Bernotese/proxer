@@ -373,15 +373,25 @@ def _passwd(from_stdin: bool) -> int:
 
 def _doctor() -> int:
     from .auth import Auth
-    from .config import AUTH_DISABLED, PASSWORD_FILE, SECRETS_ENV, SESSION_KEY_FILE, SSH_KEY, WORKSPACE
+    from .config import (
+        AUTH_DISABLED,
+        PASSWORD_FILE,
+        SECRETS_ENV,
+        SESSION_KEY_FILE,
+        SSH_KEY,
+        VAULT_KEY_FILE,
+        WORKSPACE,
+    )
     from .doctor import run_checks
     from .models import Settings
     from .proxmox import StatusService
     from .store import Store
+    from .vault import Vault
 
     settings = Store(WORKSPACE).load_settings() if (WORKSPACE / "proxer.yaml").exists() else Settings()
     password_set = AUTH_DISABLED or Auth(PASSWORD_FILE, SESSION_KEY_FILE).configured
-    checks = run_checks(settings, StatusService(SECRETS_ENV), SSH_KEY, password_set, WORKSPACE)
+    checks = run_checks(settings, StatusService(SECRETS_ENV), SSH_KEY, password_set, WORKSPACE,
+                        vault=Vault(WORKSPACE / ".proxer" / "vault.enc", VAULT_KEY_FILE))
     failed = 0
     for c in checks:
         mark = "✔" if c.ok else ("!" if c.warn_only else "✘")
@@ -397,10 +407,16 @@ def _backup(dest: str | None, keep: int) -> int:
     from pathlib import Path
 
     from .backup import create_backup, default_dest
-    from .config import CONFIG_DIR, WORKSPACE
+    from .config import CONFIG_DIR, VAULT_KEY_FILE, WORKSPACE
 
-    out = create_backup(WORKSPACE, CONFIG_DIR, Path(dest) if dest else default_dest(WORKSPACE), keep)
+    try:
+        out = create_backup(WORKSPACE, CONFIG_DIR, Path(dest) if dest else default_dest(WORKSPACE), keep,
+                            vault_key=VAULT_KEY_FILE)
+    except FileNotFoundError as e:
+        print(e, file=sys.stderr)
+        return 1
     print(out)
+    print("The archive holds the secret store and its key: keep it as private as a password file.", file=sys.stderr)
     return 0
 
 
@@ -415,6 +431,11 @@ def _restore(archive: str, force: bool) -> int:
     except (FileExistsError, ValueError, OSError) as e:
         print(e, file=sys.stderr)
         return 1
+    from .vault import Vault
+
+    problem = Vault(WORKSPACE / ".proxer" / "vault.enc", CONFIG_DIR / "vault.key").check()
+    if problem:
+        print(f"Warning: the secret store does not open: {problem}", file=sys.stderr)
     print(f"Restored {archive} into {WORKSPACE} and {CONFIG_DIR}. Start Proxer again: systemctl start proxer")
     return 0
 

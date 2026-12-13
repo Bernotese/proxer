@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -35,6 +36,8 @@ from .ssh import Connection
 from .steps import COMMON_KEYS, STEP_SCHEMA, STEP_TYPES, Step, StepError, q
 
 BUILTIN_DIR = Path(__file__).resolve().parent.parent / "modules"
+VAULT_REF = "vault:"  # a secret input given as vault:<name> takes its value from that vault entry
+VAULT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,127}$")
 
 InputType = Literal["string", "text", "bool", "int", "list", "secret", "choice"]
 
@@ -245,6 +248,9 @@ def lint(mod: Module, folder: Path) -> list[str]:
 def _check_value(spec: Input, v: Any) -> list[str]:
     if isinstance(v, str) and ("{{" in v or "{%" in v) and spec.type not in ("text",):
         return []  # expressions are checked when they are rendered
+    if spec.type == "secret" and isinstance(v, str) and v.startswith(VAULT_REF):
+        # A reference to a vault entry; the value is checked once it is read at run time.
+        return [] if VAULT_NAME_RE.match(v[len(VAULT_REF):]) else [f"'{v}' is not a valid vault entry name"]
     if spec.type == "int":
         try:
             n = int(v)
@@ -355,11 +361,24 @@ def order_modules(ids: list[str], mods: dict[str, Module]) -> tuple[list[str], l
     return out, warnings
 
 
-def resolve_inputs(mod: Module, given: dict[str, Any], secrets: dict[str, Any]) -> dict[str, Any]:
+class SecretLookupError(Exception):
+    """A vault entry a module needs does not exist (the message names it, never a value)."""
+
+
+def resolve_inputs(mod: Module, given: dict[str, Any], secrets: dict[str, Any],
+                   lookup: Callable[[str], str] | None = None) -> dict[str, Any]:
+    """Input values with defaults and types applied. Secret inputs: a ``vault:<name>`` reference (read
+    with ``lookup``; left as it is without one), else the stored value, else the given one."""
     out: dict[str, Any] = {}
     for key, spec in mod.inputs.items():
         if spec.type == "secret":
-            v = secrets.get(mod.secret_key(key), given.get(key, spec.default))
+            g = given.get(key)
+            if isinstance(g, str) and g.startswith(VAULT_REF):
+                v = lookup(g[len(VAULT_REF):]) if lookup else g
+            else:
+                v = secrets.get(mod.secret_key(key), given.get(key, spec.default))
+                if isinstance(v, str) and v.startswith(VAULT_REF) and lookup:
+                    v = lookup(v[len(VAULT_REF):])
         else:
             v = given.get(key, spec.default)
         if v is None:
@@ -386,14 +405,56 @@ def _sql_ident(v: Any, style: str = "mysql") -> str:
     return "`" + str(v).replace("`", "``") + "`"
 
 
-def make_env(folder: Path | None) -> Environment:
+def _no_secret(name: str, *args: Any, **kwargs: Any) -> str:
+    raise TemplateError(f"secret('{name}') is only available while a job runs")
+
+
+def make_env(folder: Path | None, secret: Callable[..., str] | None = None) -> Environment:
     # Sandboxed: a module (possibly copied from somewhere) must not reach Python internals through
     # its templates, e.g. {{ cycler.__init__.__globals__.os }} (security review #7).
     env = ImmutableSandboxedEnvironment(loader=FileSystemLoader(str(folder / "templates")) if folder else None,
                                         undefined=StrictUndefined, keep_trailing_newline=True, autoescape=False)
     env.filters.update(quote=q, sql=_sql, sql_ident=_sql_ident, to_json=json.dumps,
                        to_yaml=lambda v: yaml.safe_dump(v, sort_keys=False).rstrip("\n"))
+    # secret('name'), secret('name', generate=True, length=24), secret('name', field='private_key')
+    env.globals["secret"] = secret or _no_secret
     return env
+
+
+class SecretAccess:
+    """What a run may read from the vault: ``secret()`` in templates and ``vault:<name>`` inputs.
+    Every value read is added to the run's masker; generated entries are recorded as created by the job."""
+
+    def __init__(self, vault: Any, actor: str, masker: MaskingReporter):
+        self.vault, self.actor, self.masker = vault, actor, masker
+        self._cache: dict[str, dict] = {}
+
+    def _entry(self, name: str) -> dict:
+        if name not in self._cache:
+            e = self.vault.get_entry(name, actor=self.actor) if self.vault is not None else None
+            if e is None:
+                raise SecretLookupError(f"vault entry '{name}' does not exist")
+            self._cache[name] = e
+            self.masker.add(e["value"], *e.get("fields", {}).values())
+        return self._cache[name]
+
+    def lookup(self, name: str) -> str:
+        return self._entry(name)["value"]
+
+    def secret(self, name: str, generate: bool = False, length: int = 32, kind: str = "password",
+               field: str | None = None) -> str:
+        name = str(name)
+        try:
+            if generate and name not in self._cache and self.vault is not None:
+                self.masker.add(self.vault.ensure(name, length=int(length), kind=str(kind), source=self.actor))
+            e = self._entry(name)
+        except (SecretLookupError, ValueError) as err:
+            raise TemplateError(str(err)) from None
+        if field:
+            if field not in e.get("fields", {}):
+                raise TemplateError(f"vault entry '{name}' has no field '{field}'")
+            return e["fields"][field]
+        return e["value"]
 
 
 def render_value(env: Environment, value: Any, ctx: dict) -> Any:
@@ -484,6 +545,14 @@ class MaskingReporter:
         self.inner = inner
         self.secrets = sorted({x for x in secrets if len(x) >= 4}, key=len, reverse=True)
 
+    def add(self, *values: str) -> None:
+        """More values to hide (read from the vault while the run goes on). Multi-line values (keys,
+        certificates) also hide each of their longer lines, in case one is printed on its own."""
+        new = {str(v) for v in values if v is not None and len(str(v)) >= 4}
+        new |= {ln.strip() for v in list(new) if "\n" in v for ln in v.splitlines() if len(ln.strip()) >= 16}
+        if new - set(self.secrets):
+            self.secrets = sorted({*self.secrets, *new}, key=len, reverse=True)
+
     def mask(self, v: Any) -> Any:
         if isinstance(v, str):
             for x in self.secrets:
@@ -503,16 +572,19 @@ class MaskingReporter:
 
 
 def run_modules(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mods: dict[str, Module],
-                secrets: dict[str, Any], report: Reporter, check_only: bool = False) -> RunResult:
-    """Apply (or with ``check_only`` just check) the modules on one guest."""
+                secrets: dict[str, Any], report: Reporter, check_only: bool = False, vault: Any = None,
+                actor: str = "job") -> RunResult:
+    """Apply (or with ``check_only`` just check) the modules on one guest. ``vault`` serves ``secret()``
+    and ``vault:<name>`` inputs; ``actor`` (job:<id>) is recorded for what the run reads or generates."""
     values = [str(v) for v in secrets.values() if isinstance(v, str | int)]
     for mid, inp in selections:
         mod = mods.get(mid)
         for k, spec in (mod.inputs.items() if mod else []):
-            if spec.type == "secret" and inp.get(k):
+            if spec.type == "secret" and inp.get(k) and not str(inp[k]).startswith(VAULT_REF):
                 values.append(str(inp[k]))
-    if values:
-        report = MaskingReporter(report, values)
+    masker = MaskingReporter(report, values)
+    report = masker
+    access = SecretAccess(vault, actor, masker)
     name = vm.get("name", conn.host)
     res = RunResult(vm=name)
     given = dict(selections)
@@ -539,23 +611,27 @@ def run_modules(conn: Connection, vm: dict, selections: list[tuple[str, dict]], 
             res.results.append(StepResult(mid, "module", "skipped", f"not for {f['os_id']}"))
             report.log(f"! {name} · {mid}: skipped, supports {', '.join(mod.os)} only")
             continue
-        inputs = resolve_inputs(mod, given.get(mid, {}), secrets)
+        try:
+            inputs = resolve_inputs(mod, given.get(mid, {}), secrets, access.lookup)
+        except SecretLookupError as e:
+            res.results.append(StepResult(mid, "module", "failed", str(e)))
+            report.log(f"✘ {name} · {mid}: {e}")
+            continue
         bad = check_inputs(mod, inputs, resolved=True)
         if bad:
             res.results.append(StepResult(mid, "module", "failed", "; ".join(bad)))
             report.log(f"✘ {name} · {mid}: {'; '.join(bad)}")
             continue
-        _run_module(conn, vm, mod, inputs, f, res, report, check_only)
-    if isinstance(report, MaskingReporter):
-        for r in res.results:
-            r.detail = report.mask(r.detail)
+        _run_module(conn, vm, mod, inputs, f, res, report, check_only, access.secret)
+    for r in res.results:
+        r.detail = masker.mask(r.detail)
     return res
 
 
 def _run_module(conn: Connection, vm: dict, mod: Module, inputs: dict, facts: dict, res: RunResult,
-                report: Reporter, check_only: bool) -> None:
+                report: Reporter, check_only: bool, secret: Callable[..., str] | None = None) -> None:
     folder = Path(mod.path)
-    env = make_env(folder)
+    env = make_env(folder, secret)
     ctx: dict[str, Any] = {"inputs": inputs, "vm": vm, "facts": facts, "registered": {}}
     notified: list[str] = []
     name = vm.get("name", conn.host)

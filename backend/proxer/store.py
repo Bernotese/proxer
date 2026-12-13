@@ -22,9 +22,9 @@ from pathlib import Path
 import yaml
 from pydantic import ValidationError
 
-from .auth import _write_private
 from .engine.modules import Module, load_modules
 from .models import VM, Baseline, Image, Schedules, Settings
+from .vault import Vault, VaultError
 
 GITIGNORE = """\
 # Managed by Proxer
@@ -32,12 +32,14 @@ GITIGNORE = """\
 """
 
 AGENTS_MD = Path(__file__).parent / "AGENTS.workspace.md"
-BASELINE_SECRETS = "_baseline"  # key in .proxer/secrets.yml (VM names start with a letter)
+BASELINE_SECRETS = "_baseline"  # scope of the baseline's secret inputs (VM names start with a letter)
+INPUTS_PREFIX = "inputs/"  # vault entries of secret module inputs: inputs/<vm or _baseline>/<module>_<key>
+VAULT_REF = "vault:"  # a secret input with the value vault:<name> uses that vault entry
 FILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 
 
 class Store:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, vault: Vault | None = None):
         self.root = root
         self.vms_dir = root / "vms"
         self.images_dir = root / "images"
@@ -46,6 +48,11 @@ class Store:
         # Read-modify-write of secrets.yml, outputs.json, updates.json and VM files: API requests run in
         # parallel threads (security review #18).
         self.lock = threading.RLock()
+        if vault is None:
+            from . import config
+
+            vault = Vault(self.state_dir / "vault.enc", config.VAULT_KEY_FILE)
+        self.vault = vault
 
     # --- setup -----------------------------------------------------------
     def init(self) -> None:
@@ -74,6 +81,25 @@ class Store:
         if not (self.root / ".git").exists():
             self._git("init", "-q", "-b", "main")
             self.commit("proxer: initialize workspace")
+        self.migrate_secrets()
+
+    def migrate_secrets(self) -> int:
+        """Move .proxer/secrets.yml (Proxer up to 0.3) into the vault; the file is removed once every
+        value reads back from the vault. Returns the number of values moved."""
+        p = self.state_dir / "secrets.yml"
+        if not p.exists():
+            return 0
+        with self.lock:
+            old = yaml.safe_load(p.read_text()) or {}
+            items = {f"{INPUTS_PREFIX}{scope}/{key}": str(v) for scope, keys in old.items()
+                     if isinstance(keys, dict) for key, v in keys.items() if v not in (None, "")}
+            self.vault.put_many(items, kind="password", source="migration",
+                                description="secret module input (moved from secrets.yml)")
+            stored = self.vault.values(INPUTS_PREFIX)
+            if any(stored.get(n) != v for n, v in items.items()):
+                raise VaultError("moving secrets.yml into the vault failed; secrets.yml is kept")
+            p.unlink()
+        return len(items)
 
     def _seed_images(self, builtin: list[Image]) -> None:
         """Add built-in images once each. One you removed is not added again; a new built-in is."""
@@ -141,23 +167,29 @@ class Store:
             return Baseline(enabled=False, modules=[])
         return Baseline(**(yaml.safe_load(p.read_text()) or {}))
 
-    def save_baseline(self, b: Baseline) -> None:
-        """Like save_vm: secret inputs go to .proxer/secrets.yml under ``_baseline``."""
+    def save_baseline(self, b: Baseline, actor: str = "user") -> None:
+        """Like save_vm: secret inputs go to the vault under ``inputs/_baseline/``."""
+        with self.lock:
+            b = b.model_copy(deep=True)
+            self._split_secrets(BASELINE_SECRETS, b.modules, actor)
+            _write_yaml(self.root / "baseline.yaml", b.model_dump(mode="json", exclude_none=True))
+
+    def _split_secrets(self, scope: str, selections: list, actor: str) -> None:
+        """Take secret input values out of the selections and into the vault. An empty value keeps the
+        stored one; a ``vault:<name>`` reference stays in the spec (it is not a secret) and replaces it."""
         mods = self.modules()
-        secrets = self.load_secrets()
-        mine = secrets.get(BASELINE_SECRETS, {})
-        b = b.model_copy(deep=True)
-        for sel in b.modules:
+        for sel in selections:
             mod = mods.get(sel.id)
             for key, spec in (mod.inputs.items() if mod else []):
-                if spec.type == "secret":
-                    value = sel.inputs.pop(key, None)
-                    if value:
-                        mine[mod.secret_key(key)] = value  # type: ignore[union-attr]
-        if mine:
-            secrets[BASELINE_SECRETS] = mine
-            self._save_secrets(secrets)
-        _write_yaml(self.root / "baseline.yaml", b.model_dump(mode="json", exclude_none=True))
+                if spec.type != "secret":
+                    continue
+                name = f"{INPUTS_PREFIX}{scope}/{mod.secret_key(key)}"  # type: ignore[union-attr]
+                value = sel.inputs.pop(key, None)
+                if isinstance(value, str) and value.startswith(VAULT_REF):
+                    sel.inputs[key] = value
+                    self.vault.delete(name, actor)
+                elif value not in (None, ""):
+                    self.vault.put(name, str(value), "password", f"input {key} of module {sel.id} ({scope})", actor)
 
     def selections(self, vm: VM, baseline: Baseline | None = None) -> list[tuple[str, dict, str]]:
         """The modules that run on a VM: (id, inputs, 'baseline'|'vm'), baseline ones first."""
@@ -169,6 +201,7 @@ class Store:
         return [(m.id, m.inputs, "baseline") for m in b.modules if m.id not in ids] + own
 
     def run_secrets(self, vm_name: str) -> dict:
+        """Stored secret inputs for one VM: {<module>_<key>: value}, its own over the baseline's."""
         all_ = self.load_secrets()
         return {**all_.get(BASELINE_SECRETS, {}), **all_.get(vm_name, {})}
 
@@ -197,28 +230,12 @@ class Store:
         p = self.vms_dir / f"{name}.yaml"
         return self._read_vm(p) if p.exists() else None
 
-    def save_vm(self, vm: VM) -> None:
-        """Secret module inputs are split out into .proxer/secrets.yml so they never reach git."""
+    def save_vm(self, vm: VM, actor: str = "user") -> None:
+        """Secret module inputs are split out into the vault so they never reach git."""
         with self.lock:
-            self._save_vm(vm)
-
-    def _save_vm(self, vm: VM) -> None:
-        mods = self.modules()
-        secrets = self.load_secrets()
-        mine = secrets.get(vm.name, {})
-        vm = vm.model_copy(deep=True)
-        for sel in vm.modules:
-            mod = mods.get(sel.id)
-            for key, spec in (mod.inputs.items() if mod else []):
-                if spec.type != "secret":
-                    continue
-                value = sel.inputs.pop(key, None)
-                if value:  # empty means "keep the stored value"
-                    mine[mod.secret_key(key)] = value  # type: ignore[union-attr]
-        if mine:
-            secrets[vm.name] = mine
-        self._save_secrets(secrets)
-        _write_yaml(self.vms_dir / f"{vm.name}.yaml", vm.model_dump(mode="json", exclude_none=True))
+            vm = vm.model_copy(deep=True)
+            self._split_secrets(vm.name, vm.modules, actor)
+            _write_yaml(self.vms_dir / f"{vm.name}.yaml", vm.model_dump(mode="json", exclude_none=True))
 
     def set_vmid(self, name: str, vmid: int) -> None:
         with self.lock:
@@ -229,26 +246,26 @@ class Store:
                 _write_yaml(self.vms_dir / f"{name}.yaml", VM(**data).model_dump(mode="json", exclude_none=True))
 
     def load_secrets(self) -> dict[str, dict]:
-        p = self.state_dir / "secrets.yml"
-        return (yaml.safe_load(p.read_text()) or {}) if p.exists() else {}
+        """Stored secret inputs by scope: {<vm or _baseline>: {<module>_<key>: value}}."""
+        out: dict[str, dict] = {}
+        for name, value in self.vault.values(INPUTS_PREFIX).items():
+            scope, _, key = name[len(INPUTS_PREFIX):].partition("/")
+            if key and "/" not in key:
+                out.setdefault(scope, {})[key] = value
+        return out
 
     def secret_keys(self, name: str) -> list[str]:
-        return sorted(self.load_secrets().get(name, {}))
+        prefix = f"{INPUTS_PREFIX}{name}/"
+        return sorted(e["name"][len(prefix):] for e in self.vault.list(prefix))
 
-    def _save_secrets(self, secrets: dict) -> None:
-        # Atomic and 0600 from the first byte (no window with the default umask).
-        _write_private(self.state_dir / "secrets.yml", yaml.safe_dump(secrets))
-
-    def delete_vm(self, name: str) -> bool:
+    def delete_vm(self, name: str, actor: str = "user") -> bool:
         with self.lock:
             p = self.vms_dir / f"{name}.yaml"
             if not p.exists():
                 return False
             p.unlink()
             self.forget_update(name)
-            secrets = self.load_secrets()
-            if secrets.pop(name, None) is not None:
-                self._save_secrets(secrets)
+            self.vault.delete_prefix(f"{INPUTS_PREFIX}{name}/", actor)
         return True
 
     def _read_vm(self, p: Path) -> VM:

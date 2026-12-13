@@ -1,6 +1,7 @@
 import type {
   ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, Drift, Image, ImageOut, Info, Job, JobAction, JobFull, Module, ModuleCheck,
   ModuleDetail, ModuleSpec, NodesInfo, Plan, Schedule, ScheduleRow, Settings, StatusReport, StepTypes, UpdateReport, VM, VMOut,
+  SecretAudit, SecretIn, SecretKind, SecretMeta, SecretValue,
 } from './types'
 
 export type ModuleBody = { spec?: ModuleSpec; yaml?: string; templates?: Record<string, string>; files?: Record<string, string> }
@@ -77,4 +78,16 @@ export const api = {
   nodes: () => req<NodesInfo>('GET', '/api/nodes'),
   updates: () => req<{ vms: Record<string, UpdateReport> }>('GET', '/api/updates'),
   vmUpdates: (name: string) => req<UpdateReport>('GET', `/api/vms/${encodeURIComponent(name)}/updates`),
+  secrets: () => req<SecretMeta[]>('GET', '/api/secrets'),
+  secret: (name: string) => req<SecretMeta>('GET', `/api/secrets/${secretPath(name)}`),
+  createSecret: (body: SecretIn) => req<SecretMeta>('POST', '/api/secrets', body),
+  saveSecret: (name: string, body: SecretIn) => req<SecretMeta>('PUT', `/api/secrets/${secretPath(name)}`, body),
+  deleteSecret: (name: string) => req<{ ok: boolean }>('DELETE', `/api/secrets/${secretPath(name)}`),
+  revealSecret: (name: string) => req<SecretValue>('POST', `/api/secrets/${secretPath(name)}/reveal`, {}),
+  generateSecret: (length = 32, charset = 'alnum', kind: SecretKind = 'password') =>
+    req<{ value: string; fields?: Record<string, string> }>('POST', '/api/secrets/generate', { length, charset, kind }),
+  secretsAudit: (name?: string) => req<SecretAudit[]>('GET', `/api/secrets/audit${name ? `?name=${encodeURIComponent(name)}` : ''}`),
 }
+
+/** Vault names contain "/" as tree separators: encode each part, keep the slashes. */
+const secretPath = (name: string) => name.split('/').map(encodeURIComponent).join('/')

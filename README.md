@@ -63,7 +63,7 @@ stay), `proxer passwd` changes the admin password, logs are in `journalctl -u pr
 | Path | What |
 |---|---|
 | `/opt/proxer/{src,venv}` | source and Proxer venv |
-| `/etc/proxer/` | `proxer.env`, `secrets.env` (Proxmox token), `ssh/`, `admin.hash`, `api-tokens.json` |
+| `/etc/proxer/` | `proxer.env`, `secrets.env` (Proxmox token), `ssh/`, `admin.hash`, `api-tokens.json`, `vault.key` (key of the secret store) |
 | `/var/lib/proxer/workspace` | the git repo: `vms/`, `images/`, `modules/`, `schedules.yaml`, `proxer.yaml` |
 | `/mnt/proxer-storage` | the host's `proxer` storage (snippets, image imports) |
 
