@@ -34,9 +34,17 @@ def main(argv: list[str] | None = None) -> int:
     rs.add_argument("--force", action="store_true", help="overwrite a non-empty workspace")
     tk = sub.add_parser("token", help="API tokens for scripts and AI agents")
     tks = tk.add_subparsers(dest="token_cmd", required=True)
-    tks.add_parser("create", help="create a token and print it once").add_argument("name")
+    tc = tks.add_parser("create", help="create a token and print it once")
+    tc.add_argument("name")
+    tc.add_argument("--scope", choices=["read", "write", "admin"], default="write",
+                    help="read: only GET; write: everything but tokens and settings (default); admin: all")
+    tc.add_argument("--expires-days", type=float, help="the token stops working after this many days")
     tks.add_parser("list", help="list tokens")
     tks.add_parser("revoke", help="revoke a token").add_argument("name")
+    tr = sub.add_parser("trust", help="bind the Proxmox API token to an endpoint and pin its certificate")
+    tr.add_argument("--endpoint", help="Proxmox API URL, e.g. https://192.168.1.5:8006/ (default: the current one)")
+    tr.add_argument("--ca", help="PEM file to trust (e.g. a copy of /etc/pve/pve-root-ca.pem from the host)")
+    tr.add_argument("-y", "--yes", action="store_true", help="do not ask to confirm the fingerprint")
     sub.add_parser("plan", help="show what an apply would change")
     for name, text in (("apply", "create and change VMs to match the spec"),
                        ("deploy", "apply, then configure the guests")):
@@ -54,7 +62,10 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     if args.cmd == "token":
-        return _token(args.token_cmd, getattr(args, "name", None))
+        return _token(args.token_cmd, getattr(args, "name", None), getattr(args, "scope", "write"),
+                      getattr(args, "expires_days", None))
+    if args.cmd == "trust":
+        return _trust(args.endpoint, args.ca, args.yes)
     if args.cmd in ("plan", "apply", "deploy", "configure", "drift", "image"):
         return _job(args)
 
@@ -74,18 +85,139 @@ def main(argv: list[str] | None = None) -> int:
 
     host = getattr(args, "host", os.environ.get("PROXER_HOST", "0.0.0.0"))
     port = getattr(args, "port", int(os.environ.get("PROXER_PORT", "8080")))
-    uvicorn.run("proxer.main:app", host=host, port=port, proxy_headers=True)
+    cert, key = os.environ.get("PROXER_TLS_CERT"), os.environ.get("PROXER_TLS_KEY")
+    tls = bool(cert and key and os.path.exists(cert) and os.path.exists(key))
+    redirect = os.environ.get("PROXER_HTTP_REDIRECT_PORT")
+    if tls and redirect and redirect.isdigit() and int(redirect) != port:
+        _http_redirect(host, int(redirect), port)
+    uvicorn.run("proxer.main:app", host=host, port=port, proxy_headers=True,
+                forwarded_allow_ips=os.environ.get("PROXER_FORWARDED_ALLOW_IPS", "127.0.0.1"),
+                ssl_certfile=cert if tls else None, ssl_keyfile=key if tls else None)
     return 0
 
 
-def _token(cmd: str, name: str | None) -> int:
+def _http_redirect(host: str, port: int, https_port: int) -> None:
+    """Plain HTTP on the old port only answers with a redirect to HTTPS (so old bookmarks keep working)."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Redirect(BaseHTTPRequestHandler):
+        def _go(self) -> None:
+            name = (self.headers.get("Host") or "localhost").rsplit(":", 1)[0].strip("[]")
+            if not all(c.isalnum() or c in ".-:" for c in name):
+                name = "localhost"
+            self.send_response(308)
+            path = self.path if self.path.startswith("/") else "/"
+            self.send_header("Location", f"https://{name}:{https_port}{path}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        do_GET = do_HEAD = do_POST = do_PUT = do_DELETE = _go
+
+        def log_message(self, *a: object) -> None:
+            pass
+
+    try:
+        srv = ThreadingHTTPServer((host, port), Redirect)
+    except OSError as e:
+        print(f"HTTP redirect on port {port} not started: {e}", file=sys.stderr)
+        return
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+
+def _trust(endpoint: str | None, ca_path: str | None, yes: bool) -> int:
+    """Bind the token to an endpoint and store the certificate to verify it with.
+
+    Without --ca: read the certificate the endpoint presents (no token is sent), show its SHA-256
+    fingerprint to compare with the Proxmox UI (Node > System > Certificates), pin it, then fetch the
+    cluster CA over the now verified connection so a renewed node certificate keeps working.
+    """
+    import hashlib
+    import ssl
+    from pathlib import Path
+    from urllib.parse import urlparse
+
+    from .config import SECRETS_ENV, WORKSPACE
+    from .proxmox import ProxmoxClient, ProxmoxError, StatusService, tls_context
+    from .store import Store
+
+    store = Store(WORKSPACE)
+    settings = store.load_settings()
+    url = (endpoint or settings.proxmox_endpoint).strip()
+    if not url.endswith("/"):
+        url += "/"
+    u = urlparse(url)
+    if u.scheme != "https" or not u.hostname:
+        print("The endpoint must be an https:// URL.", file=sys.stderr)
+        return 1
+    status = StatusService(SECRETS_ENV)
+    if ca_path:
+        pem = Path(ca_path).read_text()
+    else:
+        try:
+            pem = ssl.get_server_certificate((u.hostname, u.port or 8006), timeout=10)
+        except OSError as e:
+            print(f"Cannot reach {u.hostname}:{u.port or 8006}: {e}", file=sys.stderr)
+            return 1
+        fp = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest().upper()
+        pretty = ":".join(fp[i:i + 2] for i in range(0, 64, 2))
+        print(f"Certificate of {u.hostname}:{u.port or 8006}\n  SHA-256 {pretty}")
+        print("Compare it with Proxmox: Datacenter > <node> > System > Certificates (pve-ssl.pem).")
+        if not yes and input("Trust this certificate? [y/N] ").strip().lower() not in ("y", "yes"):
+            print("Nothing changed.")
+            return 1
+    import tempfile
+
+    with tempfile.NamedTemporaryFile("w", suffix=".pem") as f:
+        f.write(pem)
+        f.flush()
+        try:
+            ctx = tls_context(f.name)
+        except ssl.SSLError as e:
+            print(f"Not a usable certificate: {e}", file=sys.stderr)
+            return 1
+        token = status.token()
+        if token and not ca_path:
+            c = ProxmoxClient(url, token, verify=ctx, timeout=10)
+            try:
+                c.version()
+                node = settings.default_node
+                for cert in c.get(f"/nodes/{node}/certificates/info") or []:
+                    if cert.get("filename") == "pve-root-ca.pem" and cert.get("pem"):
+                        pem = str(cert["pem"])
+                        print("Pinned the cluster CA (pve-root-ca.pem): renewed node certificates stay trusted.")
+            except ProxmoxError as e:
+                print(f"! Verified connection failed ({e}); pinning only the node certificate.", file=sys.stderr)
+            finally:
+                c.close()
+    status.pin(endpoint=url, ca_pem=pem)
+    _chown_like(SECRETS_ENV.with_name("pve-ca.pem"), SECRETS_ENV)
+    _chown_like(SECRETS_ENV, SECRETS_ENV.parent)
+    if settings.proxmox_endpoint != url or settings.proxmox_insecure:
+        settings.proxmox_endpoint, settings.proxmox_insecure = url, False
+        store.save_settings(settings)
+    print(f"The API token is bound to {url} and its certificate is verified. Restart: systemctl restart proxer")
+    return 0
+
+
+def _chown_like(path, ref) -> None:
+    """Running as root: keep the files readable for the service user."""
+    try:
+        if os.geteuid() == 0 and path.exists():
+            st = ref.stat()
+            os.chown(path, st.st_uid, st.st_gid)
+    except OSError:
+        pass
+
+
+def _token(cmd: str, name: str | None, scope: str = "write", expires_days: float | None = None) -> int:
     from .auth import TokenStore
     from .config import TOKENS_FILE
 
     store = TokenStore(TOKENS_FILE)
     if cmd == "create":
         try:
-            token = store.create(name or "")
+            token = store.create(name or "", scope, expires_days)
         except (ValueError, OSError) as e:
             print(e, file=sys.stderr)
             return 1
@@ -97,7 +229,8 @@ def _token(cmd: str, name: str | None) -> int:
 
         for t in store.list():
             used = time.strftime("%Y-%m-%d %H:%M", time.localtime(t["last_used"])) if t["last_used"] else "never"
-            print(f"{t['name']:<24} last used {used}")
+            exp = time.strftime("%Y-%m-%d", time.localtime(t["expires"])) if t.get("expires") else "never"
+            print(f"{t['name']:<24} {t['scope']:<6} expires {exp:<10} last used {used}")
         return 0
     if store.revoke(name or ""):
         print(f"Revoked {name}.")

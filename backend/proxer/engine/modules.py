@@ -27,6 +27,7 @@ from typing import Any, Literal
 
 import yaml
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, TemplateError, UndefinedError
+from jinja2.sandbox import ImmutableSandboxedEnvironment, SecurityError
 from pydantic import BaseModel, Field, ValidationError
 
 from . import Reporter
@@ -264,6 +265,9 @@ def _check_value(spec: Input, v: Any) -> list[str]:
     out = []
     for x in values:
         x = str(x)
+        if spec.type in ("string", "list") and ("\n" in x or "\r" in x):
+            # One-line inputs end up in config lines and shell words: a line break would add directives.
+            out.append("must be a single line")
         if spec.type in ("string", "text", "secret"):
             if spec.min is not None and len(x) < spec.min:
                 out.append(f"shorter than {spec.min:g} characters")
@@ -375,10 +379,19 @@ def _sql(v: Any) -> str:
     return "'" + str(v).replace("'", "''") + "'"
 
 
+def _sql_ident(v: Any, style: str = "mysql") -> str:
+    """A quoted SQL identifier: `name` for MariaDB/MySQL, "name" for PostgreSQL."""
+    if style in ("pg", "postgres", "postgresql"):
+        return '"' + str(v).replace('"', '""') + '"'
+    return "`" + str(v).replace("`", "``") + "`"
+
+
 def make_env(folder: Path | None) -> Environment:
-    env = Environment(loader=FileSystemLoader(str(folder / "templates")) if folder else None,
-                      undefined=StrictUndefined, keep_trailing_newline=True, autoescape=False)
-    env.filters.update(quote=q, sql=_sql, to_json=json.dumps,
+    # Sandboxed: a module (possibly copied from somewhere) must not reach Python internals through
+    # its templates, e.g. {{ cycler.__init__.__globals__.os }} (security review #7).
+    env = ImmutableSandboxedEnvironment(loader=FileSystemLoader(str(folder / "templates")) if folder else None,
+                                        undefined=StrictUndefined, keep_trailing_newline=True, autoescape=False)
+    env.filters.update(quote=q, sql=_sql, sql_ident=_sql_ident, to_json=json.dumps,
                        to_yaml=lambda v: yaml.safe_dump(v, sort_keys=False).rstrip("\n"))
     return env
 
@@ -463,9 +476,43 @@ class RunResult:
         return c
 
 
+class MaskingReporter:
+    """Replaces secret values with •••• in every log line and event (they can surface in command
+    output, error tails and file diffs)."""
+
+    def __init__(self, inner: Reporter, secrets: list[str]):
+        self.inner = inner
+        self.secrets = sorted({x for x in secrets if len(x) >= 4}, key=len, reverse=True)
+
+    def mask(self, v: Any) -> Any:
+        if isinstance(v, str):
+            for x in self.secrets:
+                v = v.replace(x, "••••")
+            return v
+        if isinstance(v, dict):
+            return {k: self.mask(x) for k, x in v.items()}
+        if isinstance(v, list):
+            return [self.mask(x) for x in v]
+        return v
+
+    def log(self, line: str) -> None:
+        self.inner.log(self.mask(line))
+
+    def event(self, etype: str, **data: Any) -> None:
+        self.inner.event(etype, **self.mask(data))
+
+
 def run_modules(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mods: dict[str, Module],
                 secrets: dict[str, Any], report: Reporter, check_only: bool = False) -> RunResult:
     """Apply (or with ``check_only`` just check) the modules on one guest."""
+    values = [str(v) for v in secrets.values() if isinstance(v, str | int)]
+    for mid, inp in selections:
+        mod = mods.get(mid)
+        for k, spec in (mod.inputs.items() if mod else []):
+            if spec.type == "secret" and inp.get(k):
+                values.append(str(inp[k]))
+    if values:
+        report = MaskingReporter(report, values)
     name = vm.get("name", conn.host)
     res = RunResult(vm=name)
     given = dict(selections)
@@ -499,6 +546,9 @@ def run_modules(conn: Connection, vm: dict, selections: list[tuple[str, dict]], 
             report.log(f"✘ {name} · {mid}: {'; '.join(bad)}")
             continue
         _run_module(conn, vm, mod, inputs, f, res, report, check_only)
+    if isinstance(report, MaskingReporter):
+        for r in res.results:
+            r.detail = report.mask(r.detail)
     return res
 
 
@@ -519,7 +569,7 @@ def _run_module(conn: Connection, vm: dict, mod: Module, inputs: dict, facts: di
                 if not ok:
                     return True
             step = build_step(raw, env, local, folder)
-        except (TemplateError, UndefinedError, KeyError, OSError, TypeError, ValueError) as e:
+        except (TemplateError, UndefinedError, SecurityError, KeyError, OSError, TypeError, ValueError) as e:
             _record(res, report, name, mod.id, label, "failed", f"cannot render: {e}")
             return False
         try:

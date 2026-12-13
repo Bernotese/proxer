@@ -52,7 +52,7 @@ export default function RunButtons({ target }: { target?: string }) {
               <div className="row gap" style={{ marginTop: 12, justifyContent: 'flex-end' }}>
                 <button onClick={() => setConfirming(null)}>Cancel</button>
                 <button className="primary"
-                  onClick={() => { const a = confirming.action; setConfirming(null); start(a, { allow_destroy: allowDestroy, allow_replace: allowReplace }) }}>
+                  onClick={() => { const a = confirming.action; setConfirming(null); start(a, { allow_destroy: allowDestroy, allow_replace: allowReplace, destroy_vmids: changes.filter((c) => c.kind === 'destroy' && c.vmid).map((c) => c.vmid) }) }}>
                   {confirming.action === 'deploy' ? 'Deploy' : 'Apply'}
                 </button>
               </div>

@@ -54,6 +54,9 @@ Rules:
 - **Destructive changes need a flag.** A VM removed from the spec is shown as `destroy`, and a
   node change as `replace`; apply skips both unless `allow_destroy` / `allow_replace` is set.
   Disks only grow.
+- **The Proxmox token is bound to one endpoint** (`PROXMOX_VE_ENDPOINT` in `secrets.env`) and the
+  certificate is verified against the pinned cluster CA (`pve-ca.pem`); API tokens have scopes
+  (read, write, admin), and only sessions or admin tokens may touch tokens or settings.
 - **Secrets never enter git.** The Proxmox token is in `/etc/proxer/secrets.env`
   (`PROXMOX_VE_API_TOKEN=…`). Secret module inputs (e.g. a database password) are kept in
   `.proxer/secrets.yml` and passed to the module at run time.
@@ -109,7 +112,8 @@ template of that image; static templates in Settings (`templates:`) still work.
 |---|---|---|
 | GET | `/api/info`, `/api/health` | Version, SSH public key |
 | GET | `/api/schema/{vm,image,module,settings,schedules}` | JSON Schema of each file type |
-| GET/PUT | `/api/settings` | `proxer.yaml` |
+| GET/PUT | `/api/settings` | `proxer.yaml` (PUT: session or admin token; the endpoint stays the bound one) |
+| GET | `/api/settings/connection` | Endpoint the Proxmox token is bound to, TLS mode (`ca`, `system`, `off`) |
 | GET | `/api/modules`, `/api/modules/{id}` | Modules with inputs, steps as data, usage (`used_by`, `in_baseline`, `drift_on`); one module with its YAML, spec and templates |
 | PUT, DELETE | `/api/modules/{id}` | Create or replace a workspace module (`spec` or raw `yaml`, plus `templates`/`files`); delete it (an override falls back to the built-in) |
 | POST | `/api/modules/validate` | Lint a draft without saving: errors, warnings, normalized YAML |
@@ -125,7 +129,8 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET/PUT | `/api/schedules` | All schedules with next and last run |
 | GET | `/api/status`, `/api/vms/{name}/status`, `/api/nodes` | Live status, node usage, storages, bridges |
 | GET | `/api/doctor`, `/api/proxmox/check` | Readiness checks |
-| GET/POST/DELETE | `/api/tokens`, `/api/tokens/{name}` | API tokens |
+| GET/POST/DELETE | `/api/tokens`, `/api/tokens/{name}` | API tokens with `scope` (read, write, admin) and `expires_days` (session or admin token) |
+| GET | `/api/docs`, `/api/openapi.json` | Swagger UI and the OpenAPI schema (login required) |
 | GET | `/api/files`, `/api/files/content?path=`, `/api/history` | Workspace files and git log |
 | POST | `/api/jobs` `{action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `image-build`, `power`, `updates`, `upgrade` |
 | GET | `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/stream` | Jobs, one job with log and events, live SSE |
@@ -133,9 +138,14 @@ template of that image; static templates in Settings (`templates:`) still work.
 ## Authentication
 
 One admin account. `proxer passwd` writes a scrypt hash to `/etc/proxer/admin.hash`. A login
-sets an HttpOnly, SameSite=Strict cookie holding `admin.<expiry>.<HMAC-SHA256>`, signed with
-`/etc/proxer/session.key`; sessions last 12 hours and survive restarts. Changing the password
-rotates the key, which ends every session. Writes with a foreign `Origin` header are refused
+sets an HttpOnly, SameSite=Strict cookie holding `admin-<session id>.<expiry>.<HMAC-SHA256>`,
+signed with `/etc/proxer/session.key`; sessions last 12 hours and survive restarts. Logging out
+puts the session id on a revocation list (`sessions-revoked.json`) until it would expire. Changing
+the password rotates the key, which ends every session; old password hashes (scrypt N=2^14) are
+re-hashed with N=2^17 on the next login. API tokens (`pxr_…`, stored as SHA-256) carry a scope and
+an optional expiry; `read` tokens only GET, `write` tokens may not touch tokens, settings or the
+password. Every response carries a CSP and `X-Frame-Options: DENY` (not `/api/docs`, whose
+Swagger UI loads from a CDN). Writes with a foreign `Origin` header are refused
 (CSRF), and five failed logins lock that client out for 15 minutes. `PROXER_AUTH=off` hands
 login to a reverse proxy.
 

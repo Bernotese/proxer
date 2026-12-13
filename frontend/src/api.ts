@@ -1,5 +1,5 @@
 import type {
-  ApiToken, AuthStatus, Baseline, Check, Commit, Drift, Image, ImageOut, Info, Job, JobAction, JobFull, Module, ModuleCheck,
+  ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, Drift, Image, ImageOut, Info, Job, JobAction, JobFull, Module, ModuleCheck,
   ModuleDetail, ModuleSpec, NodesInfo, Plan, Schedule, ScheduleRow, Settings, StatusReport, StepTypes, UpdateReport, VM, VMOut,
 } from './types'
 
@@ -32,8 +32,8 @@ export const api = {
   authStatus: () => req<AuthStatus>('GET', '/api/auth/status'),
   login: (password: string) => req<{ ok: boolean }>('POST', '/api/auth/login', { password }),
   logout: () => req<{ ok: boolean }>('POST', '/api/auth/logout', {}),
-  changePassword: (current: string, next: string) =>
-    req<{ ok: boolean }>('POST', '/api/auth/password', { current, new: next }),
+  changePassword: (current: string, next: string, revokeTokens = false) =>
+    req<{ ok: boolean; tokens_revoked: number }>('POST', '/api/auth/password', { current, new: next, revoke_tokens: revokeTokens }),
   info: () => req<Info>('GET', '/api/info'),
   modules: () => req<Module[]>('GET', '/api/modules'),
   module: (id: string) => req<ModuleDetail>('GET', `/api/modules/${encodeURIComponent(id)}`),
@@ -70,7 +70,9 @@ export const api = {
   schedules: () => req<ScheduleRow[]>('GET', '/api/schedules'),
   saveSchedules: (schedules: Schedule[]) => req<ScheduleRow[]>('PUT', '/api/schedules', { schedules }),
   tokens: () => req<ApiToken[]>('GET', '/api/tokens'),
-  createToken: (name: string) => req<{ name: string; token: string }>('POST', '/api/tokens', { name }),
+  createToken: (name: string, scope: TokenScope = 'write', expires_days: number | null = null) =>
+    req<{ name: string; token: string; scope: TokenScope }>('POST', '/api/tokens', { name, scope, expires_days }),
+  connection: () => req<Connection>('GET', '/api/settings/connection'),
   revokeToken: (name: string) => req<{ ok: boolean }>('DELETE', `/api/tokens/${encodeURIComponent(name)}`),
   nodes: () => req<NodesInfo>('GET', '/api/nodes'),
   updates: () => req<{ vms: Record<string, UpdateReport> }>('GET', '/api/updates'),

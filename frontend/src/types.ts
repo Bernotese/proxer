@@ -123,7 +123,9 @@ export type UpdateReport = {
   skipped?: string; skipped_at?: number  // the last check could not reach this VM
 }
 
-export type ApiToken = { name: string; created: number; last_used: number | null }
+export type TokenScope = 'read' | 'write' | 'admin'
+export type ApiToken = { name: string; created: number; last_used: number | null; scope: TokenScope; expires: number | null }
+export type Connection = { pinned_endpoint: string | null; tls: 'ca' | 'system' | 'off'; ca_file: string | null }
 export type NodesInfo = { ok: boolean; error?: string; nodes?: Record<string, unknown>[]; storages?: { storage: string; content?: string }[]; bridges?: string[] }
 
 export type JobAction = 'plan' | 'apply' | 'configure' | 'check' | 'deploy' | 'destroy' | 'drift' | 'image-build' | 'power'

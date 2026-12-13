@@ -43,7 +43,7 @@ steps:
     command:
       cmd: >-
         runuser -u postgres -- psql -v ON_ERROR_STOP=1 -c
-        {{ ('CREATE ROLE "' ~ inputs.db_user ~ '" LOGIN' ~ (' PASSWORD ' ~ (inputs.db_password | sql) if inputs.db_password else '')) | quote }}
+        {{ ('CREATE ROLE ' ~ (inputs.db_user | sql_ident('pg')) ~ ' LOGIN' ~ (' PASSWORD ' ~ (inputs.db_password | sql) if inputs.db_password else '')) | quote }}
       unless: >-
         runuser -u postgres -- psql -tAc {{ ("SELECT 1 FROM pg_roles WHERE rolname=" ~ (inputs.db_user | sql)) | quote }} | grep -q 1
   - name: Database

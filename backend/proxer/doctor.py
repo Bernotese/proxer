@@ -58,12 +58,36 @@ def run_checks(settings: Settings, status: StatusService, ssh_key: Path, passwor
               hint="Re-run the host installer (it adds the bind mount), or see docs/first-deploy.md.",
               warn_only=True))
 
+    import yaml
+
+    broken = []
+    for f in sorted((workspace / "vms").glob("*.yaml")):
+        try:
+            from .models import VM
+
+            VM(**(yaml.safe_load(f.read_text()) or {}))
+        except Exception as e:  # noqa: BLE001 - any reason a file does not load
+            broken.append(f"vms/{f.name}: {str(e).splitlines()[0][:120]}")
+    add(Check(id="workspace", label="Workspace files load", ok=not broken, detail="; ".join(broken),
+              hint="Fix or remove these files (Code page or git); they are skipped until then."))
+
     token = status.token()
     add(Check(id="token", label="Proxmox API token", ok=bool(token),
               detail="" if token else f"not set in {status.secrets_env}",
               hint=f"Add PROXMOX_VE_API_TOKEN=user@realm!id=secret to {status.secrets_env}."))
     if not token:
         return checks
+
+    mode = status.tls_mode(settings)
+    add(Check(id="tls", label="Proxmox certificate is verified", ok=mode != "off",
+              detail={"ca": f"against {status.ca_file()}", "system": "against the system CAs",
+                      "off": "TLS verification is off: anyone on the network path can read the API token"}[mode],
+              hint="Run `proxer trust` in the container (fetches the Proxmox CA once and asks you to compare "
+                   "its fingerprint), or copy /etc/pve/pve-root-ca.pem from the host to "
+                   f"{status.secrets_env.with_name('pve-ca.pem')}.", warn_only=True))
+    pinned = status.pinned_endpoint()
+    add(Check(id="pinned", label="API token bound to the endpoint", ok=bool(pinned), warn_only=True,
+              detail=pinned or "not bound yet (Proxer binds it on its next start)"))
 
     try:
         client = status.client(settings)

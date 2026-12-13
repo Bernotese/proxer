@@ -10,8 +10,10 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import os
 import secrets
+import threading
 import time
 from collections import defaultdict, deque
 from pathlib import Path
@@ -19,13 +21,27 @@ from pathlib import Path
 COOKIE = "proxer_session"
 SESSION_TTL = 12 * 3600
 MIN_PASSWORD = 8
-_N, _R, _P = 2**14, 8, 1
+# OWASP's current minimum for scrypt is N=2^17, r=8, p=1 (128 MiB). Older hashes (N=2^14) still
+# verify and are re-hashed with these parameters on the next successful login.
+_N, _R, _P = 2**17, 8, 1
+
+
+def _scrypt(password: str, salt: bytes, n: int, r: int, p: int, dklen: int) -> bytes:
+    return hashlib.scrypt(password.encode(), salt=salt, n=n, r=r, p=p, dklen=dklen, maxmem=256 * n * r + 2**20)
 
 
 def hash_password(password: str) -> str:
     salt = os.urandom(16)
-    dk = hashlib.scrypt(password.encode(), salt=salt, n=_N, r=_R, p=_P, dklen=32)
+    dk = _scrypt(password, salt, _N, _R, _P, 32)
     return f"scrypt${_N}${_R}${_P}${base64.b64encode(salt).decode()}${base64.b64encode(dk).decode()}"
+
+
+def needs_rehash(stored: str) -> bool:
+    try:
+        _, n, r, p, _, _ = stored.strip().split("$")
+        return (int(n), int(r), int(p)) != (_N, _R, _P)
+    except ValueError:
+        return True
 
 
 def verify_password(password: str, stored: str) -> bool:
@@ -34,8 +50,7 @@ def verify_password(password: str, stored: str) -> bool:
         if algo != "scrypt":
             return False
         expected = base64.b64decode(dk)
-        calc = hashlib.scrypt(password.encode(), salt=base64.b64decode(salt), n=int(n), r=int(r), p=int(p),
-                              dklen=len(expected))
+        calc = _scrypt(password, base64.b64decode(salt), int(n), int(r), int(p), len(expected))
         return hmac.compare_digest(calc, expected)
     except (ValueError, TypeError):
         return False
@@ -51,9 +66,12 @@ def _write_private(path: Path, content: str) -> None:
 
 
 class Auth:
-    def __init__(self, password_file: Path, key_file: Path):
+    def __init__(self, password_file: Path, key_file: Path, revoked_file: Path | None = None):
         self.password_file = password_file
         self.key_file = key_file
+        # Sessions ended with "log out" (session id -> expiry), so a copied cookie stops working too.
+        self.revoked_file = revoked_file or key_file.with_name("sessions-revoked.json")
+        self._lock = threading.Lock()
 
     @property
     def configured(self) -> bool:
@@ -66,7 +84,16 @@ class Auth:
         _write_private(self.key_file, secrets.token_hex(32) + "\n")  # invalidates all sessions
 
     def check_password(self, password: str) -> bool:
-        return self.configured and verify_password(password, self.password_file.read_text())
+        if not self.configured:
+            return False
+        stored = self.password_file.read_text()
+        ok = verify_password(password, stored)
+        if ok and needs_rehash(stored):
+            try:
+                _write_private(self.password_file, hash_password(password) + "\n")
+            except OSError:
+                pass
+        return ok
 
     def _key(self) -> bytes:
         if not self.key_file.exists():
@@ -77,8 +104,15 @@ class Auth:
         return hmac.new(self._key(), payload.encode(), hashlib.sha256).hexdigest()
 
     def issue(self) -> str:
-        payload = f"admin.{int(time.time()) + SESSION_TTL}"
+        payload = f"admin-{secrets.token_hex(8)}.{int(time.time()) + SESSION_TTL}"
         return f"{payload}.{self._sign(payload)}"
+
+    def _revoked(self) -> dict[str, float]:
+        try:
+            data = json.loads(self.revoked_file.read_text()) if self.revoked_file.exists() else {}
+            return {k: float(v) for k, v in data.items()} if isinstance(data, dict) else {}
+        except (ValueError, OSError, TypeError):
+            return {}
 
     def valid(self, token: str | None) -> bool:
         if not token or token.count(".") != 2:
@@ -86,7 +120,20 @@ class Auth:
         user, exp, sig = token.split(".")
         if not hmac.compare_digest(sig, self._sign(f"{user}.{exp}")):
             return False
-        return exp.isdigit() and int(exp) > time.time()
+        if not (exp.isdigit() and int(exp) > time.time()):
+            return False
+        return user not in self._revoked()
+
+    def revoke(self, token: str | None) -> None:
+        """Log out one session: its id is remembered until the cookie would have expired anyway."""
+        if not token or token.count(".") != 2 or not self.valid(token):
+            return
+        user, exp, _ = token.split(".")
+        with self._lock:
+            now = time.time()
+            data = {k: v for k, v in self._revoked().items() if v > now}
+            data[user] = float(exp)
+            _write_private(self.revoked_file, json.dumps(data))
 
 
 class LoginLimiter:
@@ -126,58 +173,82 @@ class TokenStore:
     """
 
     PREFIX = "pxr_"
+    # read: GET (and the read-only POSTs preview/validate). write: everything a deploy needs.
+    # admin: also tokens, settings and the password. Tokens from before scopes count as write.
+    SCOPES = ("read", "write", "admin")
 
     def __init__(self, path: Path):
         self.path = path
+        self._lock = threading.RLock()
 
     def _load(self) -> dict[str, dict]:
-        import json
-
         try:
             return json.loads(self.path.read_text()) if self.path.exists() else {}
         except (ValueError, OSError):
             return {}
 
     def _save(self, data: dict) -> None:
-        import json
-
         _write_private(self.path, json.dumps(data, indent=2))
 
-    def create(self, name: str) -> str:
+    def create(self, name: str, scope: str = "write", expires_days: float | None = None) -> str:
         if not name or len(name) > 64 or not all(c.isalnum() or c in "-_." for c in name):
             raise ValueError("token name: letters, digits, - _ . (max 64)")
-        data = self._load()
-        if name in data:
-            raise ValueError(f"a token named '{name}' already exists")
-        token = self.PREFIX + secrets.token_urlsafe(32)
-        data[name] = {"sha256": hashlib.sha256(token.encode()).hexdigest(), "created": time.time(), "last_used": None}
-        self._save(data)
+        if scope not in self.SCOPES:
+            raise ValueError(f"scope: one of {', '.join(self.SCOPES)}")
+        if expires_days is not None and not 0 < expires_days <= 3650:
+            raise ValueError("expires_days: between 1 and 3650 (or empty for no expiry)")
+        with self._lock:
+            data = self._load()
+            if name in data:
+                raise ValueError(f"a token named '{name}' already exists")
+            token = self.PREFIX + secrets.token_urlsafe(32)
+            now = time.time()
+            data[name] = {"sha256": hashlib.sha256(token.encode()).hexdigest(), "created": now, "last_used": None,
+                          "scope": scope, "expires": now + expires_days * 86400 if expires_days else None}
+            self._save(data)
         return token
 
     def list(self) -> list[dict]:
-        return [{"name": k, "created": v.get("created"), "last_used": v.get("last_used")}
+        return [{"name": k, "created": v.get("created"), "last_used": v.get("last_used"),
+                 "scope": v.get("scope") or "write", "expires": v.get("expires")}
                 for k, v in sorted(self._load().items())]
 
     def revoke(self, name: str) -> bool:
-        data = self._load()
-        if data.pop(name, None) is None:
-            return False
-        self._save(data)
+        with self._lock:
+            data = self._load()
+            if data.pop(name, None) is None:
+                return False
+            self._save(data)
         return True
 
-    def check(self, token: str | None) -> str | None:
-        """The token's name if it is valid."""
+    def revoke_all(self, keep: set[str] | None = None) -> int:
+        with self._lock:
+            data = self._load()
+            kept = {k: v for k, v in data.items() if keep and k in keep}
+            self._save(kept)
+        return len(data) - len(kept)
+
+    def lookup(self, token: str | None) -> tuple[str, str] | None:
+        """(name, scope) if the token is valid and not expired."""
         if not token or not token.startswith(self.PREFIX):
             return None
         digest = hashlib.sha256(token.encode()).hexdigest()
-        data = self._load()
-        for name, v in data.items():
-            if hmac.compare_digest(v.get("sha256", ""), digest):
-                if not v.get("last_used") or time.time() - v["last_used"] > 60:
-                    v["last_used"] = time.time()
-                    try:
-                        self._save(data)
-                    except OSError:
-                        pass
-                return name
+        with self._lock:
+            data = self._load()
+            for name, v in data.items():
+                if hmac.compare_digest(v.get("sha256", ""), digest):
+                    if v.get("expires") and float(v["expires"]) < time.time():
+                        return None
+                    if not v.get("last_used") or time.time() - v["last_used"] > 60:
+                        v["last_used"] = time.time()
+                        try:
+                            self._save(data)
+                        except OSError:
+                            pass
+                    return name, v.get("scope") or "write"
         return None
+
+    def check(self, token: str | None) -> str | None:
+        """The token's name if it is valid."""
+        found = self.lookup(token)
+        return found[0] if found else None

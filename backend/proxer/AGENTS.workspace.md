@@ -49,8 +49,11 @@ modules:
 - **Ownership is the `proxer` tag.** Proxer only changes or destroys VMs tagged `proxer`.
   Templates it built are tagged `proxer-image` and `img-<image id>`.
 - **Removing a VM file does not delete the VM.** It shows up as `destroy` in the plan and is
-  only destroyed by an apply with `options.allow_destroy: true`. Moving nodes needs
-  `allow_replace`. Disks cannot shrink.
+  only destroyed by an apply with `options.allow_destroy: true` plus
+  `options.destroy_vmids: [<the VM IDs from the plan>]`. `destroy` jobs need a `target`.
+  Moving nodes needs `allow_replace`. Disks cannot shrink.
+- **Tokens have scopes.** A `write` token (the usual one for agents) cannot manage tokens or
+  change settings; a `read` token only reads. Ask the user for more instead of working around it.
 - **Always plan first** (`GET /api/plan`) and read the changes before an apply.
 - Modules: every `command` step should have `creates`, `unless` or `onlyif`; quote shell values
   with `| quote`. See docs/modules.md in the Proxer repository.

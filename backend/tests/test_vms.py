@@ -161,9 +161,23 @@ def test_orphans_destroyed_only_when_allowed(pve, client):
     assert [(c.kind, c.vmid) for c in p.changes] == [("destroy", 130)]
     ok, r, *_ = apply(client, Settings(), [])
     assert ok and 130 in pve.vms
+    # An empty spec never destroys in bulk: the VM IDs have to be named.
     ok, r, *_ = apply(client, Settings(), [], ApplyOptions(allow_destroy=True))
+    assert not ok and 130 in pve.vms and any("destroy_vmids = [130]" in line for line in r.lines)
+    ok, r, *_ = apply(client, Settings(), [], ApplyOptions(allow_destroy=True, destroy_vmids={130}))
     assert ok and 130 not in pve.vms and 131 in pve.vms and 9000 in pve.vms
     assert pve.data_for("DELETE", r"/qemu/130$")[0]["purge"] == "1"
+
+
+def test_many_orphans_need_an_explicit_list(pve, client):
+    for i in range(4):
+        pve.add_vm(140 + i, f"old{i}", tags="proxer")
+    keep = VM(name="keep", vmid=150)
+    pve.add_vm(150, "keep", tags="proxer")
+    ok, r, *_ = apply(client, Settings(), [keep], ApplyOptions(allow_destroy=True))
+    assert not ok and all(140 + i in pve.vms for i in range(4))
+    ok, r, *_ = apply(client, Settings(), [keep], ApplyOptions(allow_destroy=True, destroy_vmids={141}))
+    assert 141 not in pve.vms and 140 in pve.vms and 142 in pve.vms
 
 
 def test_targeted_apply_destroys_only_its_orphan(pve, client):
