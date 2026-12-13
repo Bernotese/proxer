@@ -89,7 +89,22 @@ class UnknownTemplate(ValueError):
     pass
 
 
-def render_vm(vm: VM, s: Settings) -> RenderedVM:
+def vm_ssh_keys(vm: VM, s: Settings, proxer_key: str | None = None) -> list[str]:
+    """The VM's own keys (or the defaults), plus Proxer's key so Ansible can always log in."""
+    keys = list(vm.ssh_keys or s.default_ssh_keys)
+    if proxer_key:
+        keys.append(proxer_key)
+    seen: set[str] = set()
+    out = []
+    for k in (k.strip() for k in keys):
+        ident = " ".join(k.split()[:2])  # ignore the comment when comparing
+        if k and ident not in seen:
+            seen.add(ident)
+            out.append(k)
+    return out
+
+
+def render_vm(vm: VM, s: Settings, proxer_key: str | None = None) -> RenderedVM:
     template = s.templates.get(vm.template)
     if template is None:
         raise UnknownTemplate(f"VM {vm.name}: unknown template '{vm.template}'")
@@ -100,7 +115,7 @@ def render_vm(vm: VM, s: Settings) -> RenderedVM:
         bridge=vm.network.bridge or s.default_bridge,
         template=template,
         tags=sorted({"proxer", *vm.tags}),
-        ssh_keys=vm.ssh_keys or s.default_ssh_keys,
+        ssh_keys=vm_ssh_keys(vm, s, proxer_key),
     )
     return RenderedVM(terraform=tf, host_vars=_yaml(host_vars(vm, s)))
 
@@ -137,7 +152,17 @@ def playbook(apps: list[App]) -> list[dict[str, Any]]:
             "name": "Wait for hosts",
             "hosts": "all",
             "gather_facts": False,
-            "tasks": [{"name": "Wait for SSH", "ansible.builtin.wait_for_connection": {"timeout": 300}}],
+            "tasks": [
+                {"name": "Wait for SSH", "ansible.builtin.wait_for_connection": {"timeout": 300}},
+                {
+                    # Fresh clones run apt in cloud-init; roles would otherwise fight over the dpkg lock.
+                    "name": "Wait for cloud-init to finish",
+                    "ansible.builtin.command": "cloud-init status --wait",
+                    "register": "proxer_cloud_init",
+                    "changed_when": False,
+                    "failed_when": "proxer_cloud_init.rc not in [0, 2]",
+                },
+            ],
         }
     ]
     for app in apps:
@@ -160,6 +185,7 @@ def render_workspace(
     vms: list[VM],
     outputs: dict[str, Any] | None = None,
     secrets: dict[str, dict[str, Any]] | None = None,
+    proxer_key: str | None = None,
 ) -> list[str]:
     """Write all generated files. Returns the list of written paths (relative)."""
     outputs = outputs or {}
@@ -171,7 +197,7 @@ def render_workspace(
     files["terraform/versions.tf"] = _render_tf("versions.tf.j2", s=s)
     files["terraform/outputs.tf"] = _render_tf("outputs.tf.j2", vms=vms)
     for vm in vms:
-        r = render_vm(vm, s)
+        r = render_vm(vm, s, proxer_key)
         files[f"terraform/vm_{vm.name}.tf"] = r.terraform
         files[f"ansible/host_vars/{vm.name}.yml"] = r.host_vars
 
@@ -220,6 +246,6 @@ def render_workspace(
     return sorted(files)
 
 
-def preview_vm(vm: VM, s: Settings) -> dict[str, str]:
-    r = render_vm(vm, s)
+def preview_vm(vm: VM, s: Settings, proxer_key: str | None = None) -> dict[str, str]:
+    r = render_vm(vm, s, proxer_key)
     return {f"terraform/vm_{vm.name}.tf": r.terraform, f"ansible/host_vars/{vm.name}.yml": r.host_vars}

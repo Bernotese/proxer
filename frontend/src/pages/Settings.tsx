@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { Card, ErrorBox, Field } from '../components/ui'
-import type { Info, Settings } from '../types'
+import type { Check, Info, Settings } from '../types'
 
 export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) {
   const [s, setS] = useState<Settings | null>(null)
@@ -40,6 +40,7 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
       </header>
       <ErrorBox error={error} />
       <div className="stack">
+        <ReadinessCard />
         <Card title="Proxmox connection" actions={<button onClick={testConnection} title="Uses the saved settings">Test connection</button>}>
           <div className="form">
             <Field label="API endpoint"><input value={s.proxmox_endpoint} onChange={(e) => set({ proxmox_endpoint: e.target.value })} /></Field>
@@ -59,9 +60,12 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
               <Field label="Storage"><input value={s.default_storage} onChange={(e) => set({ default_storage: e.target.value })} /></Field>
               <Field label="Bridge"><input value={s.default_bridge} onChange={(e) => set({ default_bridge: e.target.value })} /></Field>
             </div>
-            <Field label="Default SSH public keys" hint="One per line. Used when a machine has no keys of its own.">
+            <Field label="Default SSH public keys" hint="One per line. Used when a machine has no keys of its own. Proxer's own key (below) is always added so Ansible can log in.">
               <textarea rows={3} value={s.default_ssh_keys.join('\n')} onChange={(e) => set({ default_ssh_keys: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} />
             </Field>
+            {info?.ssh_public_key && (
+              <p className="muted small">Proxer's Ansible key: <code className="break">{info.ssh_public_key}</code></p>
+            )}
           </div>
         </Card>
         {authEnabled && <PasswordCard />}
@@ -87,6 +91,42 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
         </Card>
       </div>
     </>
+  )
+}
+
+/** Preflight checks from /api/doctor: is everything in place for a first deploy? */
+function ReadinessCard() {
+  const [checks, setChecks] = useState<Check[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const load = async () => {
+    setBusy(true); setError(null)
+    try { setChecks(await api.doctor()) } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
+  }
+  useEffect(() => { api.doctor().then(setChecks).catch((e) => setError(e.message)) }, [])
+  const failed = checks?.filter((c) => !c.ok && !c.warn_only).length ?? 0
+  return (
+    <Card title="Ready to deploy?" actions={<button onClick={load} disabled={busy}>{busy ? 'Checking…' : 'Check again'}</button>}>
+      <ErrorBox error={error} />
+      {checks && (
+        <>
+          <p className={failed ? 'bad-text small' : 'ok-text small'}>
+            {failed ? `${failed} check${failed > 1 ? 's' : ''} failed. Fix these before the first deploy.` : 'Everything needed for a deploy is in place.'}
+          </p>
+          <ul className="checks">
+            {checks.map((c) => (
+              <li key={c.id} className={c.ok ? 'ok' : c.warn_only ? 'warn-item' : 'bad'}>
+                <span className="mark">{c.ok ? '✔' : c.warn_only ? '!' : '✘'}</span>
+                <div>
+                  <div>{c.label}{c.detail && <span className="muted">: {c.detail}</span>}</div>
+                  {!c.ok && c.hint && <div className="muted small">{c.hint}</div>}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </Card>
   )
 }
 

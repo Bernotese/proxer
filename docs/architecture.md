@@ -93,14 +93,29 @@ rotates the key, which ends every session. Writes with a foreign `Origin` header
 (CSRF), and five failed logins lock that client out for 15 minutes. `PROXER_AUTH=off` hands
 login to a reverse proxy.
 
-## Not in the MVP yet (next milestones)
+## Safety nets
 
-1. ~~LXC installer script~~ done: `install/proxer.sh` (host) + `install/proxer-install.sh`
-   (container). See "Installer" below.
-2. Proxmox realm login (PAM/PVE users) as an alternative to the single admin password.
-3. Node/storage/bridge pickers from the Proxmox API (live status is done).
-4. Template builder: create the cloud-init templates from the UI.
-5. Optional push of the workspace repo to a remote (GitHub/Gitea) and drift detection.
+- Terraform state stays local (`terraform/terraform.tfstate`, git-ignored). Before every apply
+  and destroy the runner copies it to `.proxer/state-backups/` (30 kept).
+- Job logs are written to `.proxer/jobs/<id>.json` (100 kept) and loaded at start-up; a job
+  that was running when the service stopped is marked failed.
+- After a destroy the recorded guest addresses are cleared and the inventory re-rendered.
+- Proxer's own SSH public key is always added to each VM's cloud-init keys.
+- `proxer backup` / `proxer restore` archive the workspace and `/etc/proxer`; a systemd timer
+  runs the backup daily.
+- `GET /api/doctor` and `proxer doctor` check tools, token, API, node, storage, bridge and templates.
+
+## Open points (after the first real deploy)
+
+Done since the MVP: the LXC installer (`install/proxer.sh` on the host +
+`install/proxer-install.sh` in the container, see "Installer" below) and live VM status.
+
+1. Proxmox realm login (PAM/PVE users) as an alternative to the single admin password.
+2. Node/storage/bridge pickers from the Proxmox API in the VM editor and Settings.
+3. Template builder in the UI (today: `install/proxer-template.sh` on the host).
+4. Optional push of the workspace repo to a remote (GitHub/Gitea) and drift detection.
+5. Show the plan as a structured diff (`terraform show -json`) and ask before destroys.
+6. Remote Terraform state (e.g. on a Proxmox-hosted S3/MinIO or the GitLab state backend).
 
 ## Installer
 

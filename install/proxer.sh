@@ -16,7 +16,8 @@
 #   PROXER_CTID=150 PROXER_IP=192.168.1.20/24 PROXER_GW=192.168.1.1 bash proxer.sh -y
 # PROXER_CTID PROXER_HOSTNAME PROXER_CORES PROXER_RAM (MiB) PROXER_DISK (GiB) PROXER_STORAGE
 # PROXER_TEMPLATE_STORAGE PROXER_BRIDGE PROXER_VLAN PROXER_IP (dhcp or CIDR) PROXER_GW
-# PROXER_PORT PROXER_TOKEN (yes/no) PROXER_VM_STORAGE PROXER_REPO PROXER_REF PROXER_RAW
+# PROXER_PORT PROXER_TOKEN (yes/no) PROXER_VM_STORAGE PROXER_TEMPLATES (yes/no) PROXER_REPO
+# PROXER_REF PROXER_RAW
 set -Eeuo pipefail
 
 APP="Proxer"
@@ -24,6 +25,9 @@ PROXER_REPO="${PROXER_REPO:-https://github.com/Bernotese/proxer.git}"
 PROXER_REF="${PROXER_REF:-main}"
 PROXER_RAW="${PROXER_RAW:-https://github.com/Bernotese/proxer/-/raw/${PROXER_REF}}"
 PROXER_SOURCE="${PROXER_SOURCE:-}"
+# Set when this script runs from a file (a checkout) rather than `bash -c "$(curl …)"`.
+SCRIPT_DIR=""
+[[ -f "${BASH_SOURCE[0]:-}" ]] && SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 UNATTENDED="${PROXER_UNATTENDED:-no}"
 ADVANCED=no
 
@@ -91,7 +95,8 @@ Usage: proxer.sh [-y|--yes] [--advanced] [--source DIR]
 Settings as environment variables: PROXER_CTID PROXER_HOSTNAME PROXER_CORES
 PROXER_RAM (MiB) PROXER_DISK (GiB) PROXER_STORAGE PROXER_TEMPLATE_STORAGE
 PROXER_BRIDGE PROXER_VLAN PROXER_IP (dhcp or CIDR) PROXER_GW PROXER_PORT
-PROXER_TOKEN (yes/no) PROXER_VM_STORAGE PROXER_REPO PROXER_REF PROXER_RAW
+PROXER_TOKEN (yes/no) PROXER_VM_STORAGE PROXER_TEMPLATES (yes/no: build the
+cloud-init templates 9000/9001) PROXER_REPO PROXER_REF PROXER_RAW
 EOF
   exit 0
 }
@@ -143,6 +148,7 @@ defaults() {
   GW="${PROXER_GW:-}"
   PORT="${PROXER_PORT:-8080}"
   TOKEN="${PROXER_TOKEN:-yes}"
+  TEMPLATES="${PROXER_TEMPLATES:-}"
   NODE="$(hostname)"
 }
 
@@ -318,6 +324,40 @@ create_token() {
   msg_ok "Stored the API token $TOKEN_USER!$TOKEN_NAME in the container"
 }
 
+# --- cloud-init templates -------------------------------------------------------------------
+missing_templates() {
+  local id
+  for id in 9000 9001; do qm status "$id" >/dev/null 2>&1 || echo "$id"; done
+}
+
+build_templates() {
+  [[ -n "$(missing_templates)" ]] || return 0
+  if [[ -z "$TEMPLATES" ]]; then
+    if [[ "$UNATTENDED" == yes ]]; then
+      TEMPLATES=no
+    elif wt --title "Templates" --yesno "Proxer clones new VMs from cloud-init templates (VM 9000 Debian 12, 9001 Ubuntu 24.04).\n\nDownload the official images, add the QEMU guest agent and create the templates now?" 13 64; then
+      TEMPLATES=yes
+    else
+      TEMPLATES=no
+    fi
+  fi
+  [[ "$TEMPLATES" == yes ]] || { msg_warn "Skipped the templates; create them later with install/proxer-template.sh"; return 0; }
+  local script="$TMP/proxer-template.sh"
+  if [[ -n "$PROXER_SOURCE" ]]; then
+    cp "$PROXER_SOURCE/install/proxer-template.sh" "$script"
+  elif [[ -n "$SCRIPT_DIR" && -f "$SCRIPT_DIR/proxer-template.sh" ]]; then
+    cp "$SCRIPT_DIR/proxer-template.sh" "$script"
+  else
+    curl -fsSL -o "$script" "$PROXER_RAW/install/proxer-template.sh" || {
+      msg_warn "Could not download proxer-template.sh; create the templates later"
+      return 0
+    }
+  fi
+  echo
+  PROXER_VM_STORAGE="${VM_STORAGE:-}" PROXER_BRIDGE="$BRIDGE" bash "$script" -y ||
+    msg_warn "Creating the templates failed; re-run install/proxer-template.sh later"
+}
+
 # --- Proxer inside the container ----------------------------------------------------------
 install_proxer() {
   local script="$TMP/proxer-install.sh" envs=()
@@ -331,6 +371,8 @@ install_proxer() {
     pct push "$CTID" "$TMP/src.tar.gz" /root/proxer-src.tar.gz
     envs+=("PROXER_SOURCE_TARBALL=/root/proxer-src.tar.gz")
     msg_ok "Copied the local source into the container"
+  elif [[ -n "$SCRIPT_DIR" && -f "$SCRIPT_DIR/proxer-install.sh" ]]; then
+    cp "$SCRIPT_DIR/proxer-install.sh" "$script" # the container still clones PROXER_REPO
   else
     curl -fsSL -o "$script" "$PROXER_RAW/install/proxer-install.sh" ||
       die "Could not download $PROXER_RAW/install/proxer-install.sh (is the repository public?)"
@@ -363,8 +405,14 @@ finish() {
   printf '   Shell:      pct enter %s\n' "$CTID"
   printf '   Update:     pct exec %s -- proxer-update\n' "$CTID"
   printf '   Workspace:  /var/lib/proxer/workspace (git repo with the Terraform + Ansible)\n'
-  printf '\n   Next: create cloud-init templates (VMID 9000 Debian 12, 9001 Ubuntu 24.04) or point\n'
-  printf '   the templates in Settings at your own, then click together your first VM.\n\n'
+  echo
+  pct exec "$CTID" -- /usr/local/bin/proxer doctor 2>/dev/null | sed 's/^/  /' || true
+  if [[ -n "$(missing_templates)" ]]; then
+    printf '\n   Next: create the cloud-init templates (bash install/proxer-template.sh on this host)\n'
+    printf '   or point the templates in Settings at your own, then click together your first VM.\n\n'
+  else
+    printf '\n   Next: open the web UI, check Settings > "Ready to deploy?", and add your first VM.\n\n'
+  fi
 }
 
 main() {
@@ -392,6 +440,7 @@ main() {
   create_container
   create_token
   install_proxer
+  build_templates
   finish
 }
 
