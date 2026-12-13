@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { api } from '../api'
-import { Badge, Card, CodeBlock, ErrorBox } from '../components/ui'
+import { Badge, Card, CodeBlock, ErrorBox, Modal } from '../components/ui'
 import { Icon, categoryLook, stepLook } from '../components/icons'
 import { InputField } from '../components/ModuleInputs'
 import { go } from '../router'
@@ -389,9 +389,7 @@ function BaselineEditor({ initial, mods, secretsSet, onClose, onSaved }: {
     try { const r = await api.saveBaseline(b); onSaved(r.baseline, r.secrets_set) } catch (e) { setError((e as Error).message) }
   }
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="card modal" onClick={(e) => e.stopPropagation()}>
-        <header className="card-head"><h3>Edit baseline</h3><button className="link" onClick={onClose}>Close</button></header>
+    <Modal title="Edit baseline" onClose={onClose}>
         <p className="muted small">Saved to <code>baseline.yaml</code>. When a machine lists one of these modules itself, its own values win. A machine opts out under Machines → Modules.</p>
         <ErrorBox error={error} />
         <label className="check"><input type="checkbox" checked={b.enabled} onChange={(e) => setB({ ...b, enabled: e.target.checked })} /> Baseline on</label>
@@ -437,8 +435,7 @@ function BaselineEditor({ initial, mods, secretsSet, onClose, onSaved }: {
           <button onClick={onClose}>Cancel</button>
           <button className="primary" onClick={save}>Save & commit</button>
         </div>
-      </div>
-    </div>
+    </Modal>
   )
 }
 

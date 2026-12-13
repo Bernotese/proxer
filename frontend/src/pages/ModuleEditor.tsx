@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api } from '../api'
-import { Badge, Card, ErrorBox, Field, listToText, textToList } from '../components/ui'
+import { Badge, Card, ErrorBox, Field, ListInput, textToList } from '../components/ui'
 import { ICON_NAMES, Icon, categoryLook, stepLook } from '../components/icons'
 import { go } from '../router'
 import type { InputType, Module, ModuleCheck, ModuleInput, ModuleSpec, Port, RawStep, StepParam, StepTypes } from '../types'
@@ -376,7 +376,7 @@ function InputsEditor({ inputs, onChange }: { inputs: [string, ModuleInput][]; o
                 </Field>
                 <Field label="Label"><input value={spec.label} onChange={(e) => upd(i, key, { ...spec, label: e.target.value })} /></Field>
               </div>
-              {spec.type === 'choice' && <Field label="Options" hint="Comma separated"><input value={spec.options.join(', ')} onChange={(e) => upd(i, key, { ...spec, options: textToList(e.target.value) })} /></Field>}
+              {spec.type === 'choice' && <Field label="Options" hint="Comma separated"><ListInput value={spec.options} onChange={(v) => upd(i, key, { ...spec, options: v })} /></Field>}
               {spec.type !== 'secret' && <DefaultField spec={spec} onChange={(v) => upd(i, key, { ...spec, default: v })} />}
               <Field label="Help text"><input value={spec.help} onChange={(e) => upd(i, key, { ...spec, help: e.target.value })} /></Field>
               <div className="row gap">
@@ -404,7 +404,7 @@ function DefaultField({ spec, onChange }: { spec: ModuleInput; onChange: (v: unk
   switch (spec.type) {
     case 'bool': return <label className="check"><input type="checkbox" checked={!!v} onChange={(e) => onChange(e.target.checked)} /> On by default</label>
     case 'int': return <Field label="Default"><input type="number" value={Number(v ?? 0)} onChange={(e) => onChange(Number(e.target.value))} /></Field>
-    case 'list': return <Field label="Default" hint="One per line"><textarea rows={3} value={listToText(v)} onChange={(e) => onChange(textToList(e.target.value))} /></Field>
+    case 'list': return <Field label="Default" hint="One per line"><ListInput rows={3} value={v} onChange={onChange} /></Field>
     case 'text': return <Field label="Default"><textarea className="mono" rows={6} value={String(v ?? '')} onChange={(e) => onChange(e.target.value)} /></Field>
     case 'choice': return <Field label="Default"><select value={String(v ?? '')} onChange={(e) => onChange(e.target.value)}><option value="" />{spec.options.map((o) => <option key={o}>{o}</option>)}</select></Field>
     default: return <Field label="Default"><input value={String(v ?? '')} onChange={(e) => onChange(e.target.value)} /></Field>
@@ -490,8 +490,7 @@ function StepCard({ index, raw, types, handlers, open, handler, onToggle, onChan
               <div className="form">
                 <Field label="Only when" hint="Jinja expression, e.g. inputs.listen_all or facts.os_id == 'ubuntu'"><input className="mono" value={String(raw.when ?? '')} onChange={(e) => setCommon('when', e.target.value)} /></Field>
                 <Field label="Loop over" hint="A list or an expression, e.g. {{ inputs.users }}; the element is item">
-                  <input className="mono" value={Array.isArray(raw.loop) ? (raw.loop as unknown[]).join(', ') : String(raw.loop ?? '')}
-                    onChange={(e) => setCommon('loop', e.target.value.includes('{{') ? e.target.value : textToList(e.target.value))} />
+                  <RawField className="mono" value={raw.loop} format={listOrExprText} parse={(t) => (t.includes('{{') ? t : textToList(t))} onChange={(v) => setCommon('loop', v)} />
                 </Field>
                 <Field label="Notify handlers" hint={handlers.length ? 'Run these at the end when this step changed something' : 'Add a handler in the Handlers tab first'}>
                   <div className="chips">
@@ -532,10 +531,8 @@ function ParamField({ p, value, onChange }: { p: StepParam; value: unknown; onCh
       return <Field label={label} hint={hint}><input value={str} onChange={(e) => onChange(/^\d+$/.test(e.target.value) ? Number(e.target.value) : e.target.value)} /></Field>
     case 'list':
       return <Field label={label} hint={hint || 'Comma separated, or an expression'}>
-        <input className="mono" value={Array.isArray(value) ? value.join(', ') : str} onChange={(e) => {
-          const t = e.target.value
-          onChange(t.includes('{{') || !/[,\n]/.test(t) ? t : textToList(t))
-        }} />
+        <RawField className="mono" value={value} format={listOrExprText} onChange={onChange}
+          parse={(t) => (t.includes('{{') || !/[,\n]/.test(t) ? t : textToList(t))} />
       </Field>
     case 'choice':
       return <Field label={label} hint={hint}>
@@ -545,17 +542,35 @@ function ParamField({ p, value, onChange }: { p: StepParam; value: unknown; onCh
     case 'map': {
       const obj = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
       return <div className="span-2"><Field label={label} hint={`${hint} · KEY=value, one per line`}>
-        <textarea className="mono" rows={3} value={Object.entries(obj).map(([k, v]) => `${k}=${v}`).join('\n')} onChange={(e) => {
-          const o: Record<string, string> = {}
-          e.target.value.split('\n').forEach((l) => { const i = l.indexOf('='); if (i > 0) o[l.slice(0, i).trim()] = l.slice(i + 1) })
-          onChange(Object.keys(o).length ? o : undefined)
-        }} />
+        <RawField className="mono" rows={3} value={obj} format={(v) => Object.entries((v ?? {}) as Record<string, unknown>).map(([k, x]) => `${k}=${x}`).join('\n')}
+          parse={(t) => {
+            const o: Record<string, string> = {}
+            t.split('\n').forEach((l) => { const i = l.indexOf('='); if (i > 0) o[l.slice(0, i).trim()] = l.slice(i + 1) })
+            return Object.keys(o).length ? o : undefined
+          }} onChange={onChange} />
       </Field></div>
     }
     default:
       return <Field label={label} hint={hint}><input className="mono" value={str} placeholder={p.type === 'mode' ? String(p.default ?? '') : ''} onChange={(e) => onChange(e.target.value)} /></Field>
   }
 }
+
+/** A field whose text is kept as typed while it has focus (an incomplete KEY= line or a trailing comma
+ * would otherwise vanish on the next render); the parsed value goes to onChange on every keystroke. */
+function RawField({ value, format, parse, onChange, rows, className }: {
+  value: unknown; format: (v: unknown) => string; parse: (t: string) => unknown; onChange: (v: unknown) => void; rows?: number; className?: string
+}) {
+  const [text, setText] = useState(() => format(value))
+  const [focused, setFocused] = useState(false)
+  const shown = focused ? text : format(value)
+  const common = {
+    className, value: shown, onFocus: () => { setText(format(value)); setFocused(true) }, onBlur: () => setFocused(false),
+  }
+  const change = (t: string) => { setText(t); onChange(parse(t)) }
+  return rows ? <textarea rows={rows} spellCheck={false} {...common} onChange={(e) => change(e.target.value)} />
+    : <input {...common} onChange={(e) => change(e.target.value)} />
+}
+const listOrExprText = (v: unknown) => (Array.isArray(v) ? v.join(', ') : v === undefined || v === null ? '' : String(v))
 
 // --- templates and files ------------------------------------------------------------------------------
 function FileSet({ title, hint, files, onChange, placeholder }: { title: string; hint: string; files: Record<string, string>; onChange: (f: Record<string, string>) => void; placeholder: string }) {
