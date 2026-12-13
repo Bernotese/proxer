@@ -1,0 +1,719 @@
+# Proxer user guide
+
+This guide covers day-to-day use of Proxer 0.2: installing it, connecting it to Proxmox, building
+images, creating and changing VMs, configuring them with modules, handling drift, and keeping
+Proxer itself backed up and up to date.
+
+For your very first deployment, the short checklist in [first-deploy.md](first-deploy.md) is
+enough. The module format is described in [modules.md](modules.md), and the internals in
+[architecture.md](architecture.md).
+
+## Contents
+
+1. [How Proxer works](#1-how-proxer-works)
+2. [Installation](#2-installation)
+3. [First login](#3-first-login)
+4. [Settings and the Proxmox connection](#4-settings-and-the-proxmox-connection)
+5. [Images](#5-images)
+6. [Machines](#6-machines)
+7. [Modules](#7-modules)
+8. [Drift: adopt, revert, fix](#8-drift-adopt-revert-fix)
+9. [Jobs and history](#9-jobs-and-history)
+10. [Schedules](#10-schedules)
+11. [The workspace and the Code page](#11-the-workspace-and-the-code-page)
+12. [API, tokens and CLI](#12-api-tokens-and-cli)
+13. [Backups and restore](#13-backups-and-restore)
+14. [Updating Proxer](#14-updating-proxer)
+15. [Security notes](#15-security-notes)
+16. [Troubleshooting](#16-troubleshooting)
+
+---
+
+## 1. How Proxer works
+
+Proxer runs in one unprivileged LXC container on your Proxmox host. It keeps the **desired
+state** of your VMs as YAML files in a git repository, the *workspace*. Proxmox holds the
+**actual state**. Proxer compares the two, and it changes Proxmox and the guests until they
+match.
+
+| Term | Meaning |
+|---|---|
+| **Spec** | The YAML files in the workspace: `vms/<name>.yaml`, `images/<id>.yaml`, `proxer.yaml`, `schedules.yaml`. Every save in the UI is a git commit. |
+| **Plan** | A read-only comparison of the spec with Proxmox. It lists changes such as `create`, `update`, `resize`, `start`, `stop`, `replace` and `destroy`. |
+| **Apply** | Carries out the plan on Proxmox: clones templates and sets CPU, memory, disk, network, cloud-init and power state. |
+| **Configure** | Runs the VM's modules over SSH inside the guest: installs packages, writes files, starts services. |
+| **Deploy** | Apply, then configure. This is the button you use most. |
+| **Check** | Runs the modules in check mode. It reports what would change and changes nothing. |
+| **Drift** | Differences that appeared after the last apply, for example when someone changed a VM by hand in Proxmox. |
+| **Job** | Every run (plan, apply, deploy, configure, check, drift, image build, power) is a job with a live log. Only one job runs at a time. |
+
+Proxer only touches VMs that carry the Proxmox tag `proxer`. It never changes or destroys a VM
+without that tag. To stop managing a VM without deleting it, remove the tag in Proxmox.
+
+There is no state file. Proxer finds each VM by the VM ID that it writes back into
+`vms/<name>.yaml` after creating the VM.
+
+---
+
+## 2. Installation
+
+### Requirements
+
+- Proxmox VE **8.4 or newer**, or 9. Image builds need the `import` content type, which arrived in
+  8.4. On 8.0 to 8.3 you can only clone existing templates.
+- A single node. `default_node` in Settings selects it. Clusters are planned for a later release.
+- Internet access from the host and from the container: Debian and Ubuntu mirrors, cloud images,
+  and nodejs.org for the one-time UI build.
+- Guests: Ubuntu or Debian (apt and systemd).
+
+### Run the installer
+
+Run this as root on the Proxmox host:
+
+```bash
+bash -c "$(curl -fsSL https://github.com/Bernotese/proxer/-/raw/main/install/proxer.sh)"
+```
+
+While the repository is private, the one-liner does not work without credentials. In that case,
+use a checkout. Both variants are explained in [first-deploy.md](first-deploy.md#1-install-proxer-on-the-proxmox-host):
+
+```bash
+git clone https://oauth2:<TOKEN>@github.com/Bernotese/proxer.git /root/proxer
+
+# a) install from the local checkout
+bash /root/proxer/install/proxer.sh --source /root/proxer
+
+# b) let the container clone the repo itself, so that `proxer-update` works later
+PROXER_REPO=https://oauth2:<TOKEN>@github.com/Bernotese/proxer.git bash /root/proxer/install/proxer.sh
+```
+
+The installer asks whether you want **Default settings** or **Advanced settings**. The advanced
+mode asks for the following:
+
+| Setting | Default | Environment variable |
+|---|---|---|
+| Container ID | next free ID | `PROXER_CTID` |
+| Hostname | `proxer` | `PROXER_HOSTNAME` |
+| CPU cores / RAM (MiB) / disk (GiB) | 2 / 2048 / 8 | `PROXER_CORES`, `PROXER_RAM` (at least 1024), `PROXER_DISK` (at least 4) |
+| Storage for the container disk | first storage with `rootdir` | `PROXER_STORAGE` |
+| Storage for the LXC template | first storage with `vztmpl` | `PROXER_TEMPLATE_STORAGE` |
+| Bridge / VLAN | `vmbr0` / none | `PROXER_BRIDGE`, `PROXER_VLAN` |
+| IP | `dhcp` | `PROXER_IP` (CIDR, e.g. `192.168.1.20/24`) and `PROXER_GW` |
+| Web UI port | `8080` | `PROXER_PORT` |
+| Default storage for new VMs | first storage with `images` | `PROXER_VM_STORAGE` |
+| Create Proxmox user and API token | yes | `PROXER_TOKEN=yes\|no` |
+| Shared storage id / path | `proxer` / `/var/lib/proxer-storage` | `PROXER_STORAGE_ID`, `PROXER_STORAGE_PATH` |
+
+For an unattended install, use `-y` together with the variables, for example:
+
+```bash
+PROXER_CTID=150 PROXER_IP=192.168.1.20/24 PROXER_GW=192.168.1.1 bash proxer.sh -y
+```
+
+`proxer.sh --help` lists every option.
+
+### What the installer creates
+
+On the **host**:
+
+- A directory storage `proxer` at `/var/lib/proxer-storage` with the content types `snippets`
+  and `import`. Proxmox cannot upload cloud-init snippets through its API, so Proxer writes them
+  here. Cloud images are downloaded into the same storage.
+- An unprivileged Debian LXC (`nesting=1`, starts on boot, tag `proxer`). The storage above is
+  bind-mounted into it at `/mnt/proxer-storage`.
+- A Proxmox user `proxer@pve`, a role `Proxer`, and an API token `proxer@pve!proxer`. If a token
+  with that name already exists, it is replaced, and an older Proxer that still uses it stops
+  working.
+
+Inside the **container**:
+
+| Path | Content |
+|---|---|
+| `/opt/proxer/src`, `/opt/proxer/venv` | Source code and Python environment |
+| `/etc/proxer/secrets.env` | `PROXMOX_VE_API_TOKEN=…` (mode 600) |
+| `/etc/proxer/ssh/id_ed25519` | Proxer's SSH key for the VMs |
+| `/etc/proxer/admin.hash`, `session.key`, `api-tokens.json` | Login and API tokens |
+| `/etc/proxer/proxer.env` | Service environment (rewritten on every update) |
+| `/var/lib/proxer/workspace` | The workspace (git repository) |
+| `/var/lib/proxer/backups` | Daily backups |
+| `/root/proxer.creds` | The generated admin password |
+
+Services: `proxer.service` (web UI, API, scheduler) and `proxer-backup.timer` (daily backup).
+
+At the end, the installer prints the URL, the admin password and a readiness report
+(`proxer doctor`).
+
+---
+
+## 3. First login
+
+Open `http://<container-ip>:8080` and sign in with the admin password from the installer output.
+You can read it again at any time:
+
+```bash
+pct exec <CTID> -- cat /root/proxer.creds
+```
+
+- **Change the password:** Settings > Admin password (at least 8 characters). Changing it logs out
+  every other session. In the container, `proxer passwd` does the same. Use
+  `echo "$PW" | proxer passwd --stdin` from a script.
+- **Forgot the password:** run `pct exec <CTID> -- proxer passwd` on the host.
+- **Lockout:** After 5 wrong passwords from one address, that address is locked for 15 minutes.
+  Restarting the service (`systemctl restart proxer`) also lifts the lockout.
+- **Session:** A login is valid for 12 hours. "Log out" is at the bottom of the sidebar.
+- **External login:** If a reverse proxy with its own login (Authelia, Authentik) sits in front,
+  you can turn off the built-in login with `PROXER_AUTH=off`. Set it in a systemd drop-in
+  (`systemctl edit proxer`, then `[Service]` and `Environment=PROXER_AUTH=off`), because
+  `/etc/proxer/proxer.env` is rewritten on every update. Only do that if the port cannot be
+  reached any other way.
+
+If no password is set yet, the login page tells you to run `proxer passwd` in the container.
+
+---
+
+## 4. Settings and the Proxmox connection
+
+**Settings** saves to `proxer.yaml`. **Save & commit** writes the file and creates a git commit.
+
+### Proxmox connection
+
+| Field | Meaning |
+|---|---|
+| API endpoint | `https://<host>:8006/`. The installer fills in the host's IP. |
+| Skip TLS verification | `proxmox_insecure`. It is on by default, because Proxmox uses a self-signed certificate. See [Security notes](#15-security-notes). |
+
+**Test connection** uses the *saved* settings and shows the Proxmox version.
+
+The API token itself is never stored in the workspace. It lives in `/etc/proxer/secrets.env` in
+the container:
+
+```
+PROXMOX_VE_API_TOKEN=proxer@pve!proxer=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+```
+
+If you skipped the token during installation, create one in Proxmox (Datacenter > Permissions >
+API Tokens, user `proxer@pve`, role `Proxer`). Then put it into that file, owned by `proxer` with
+mode 600. No restart is needed, because Proxer reads the file on every call. As long as the token is
+missing, the sidebar shows a warning.
+
+### Defaults
+
+| Field | Used for |
+|---|---|
+| Node | The node for new VMs (`default_node`) |
+| Storage | The disk storage for new VMs (`default_storage`, e.g. `local-lvm`) |
+| Bridge | The network bridge for new VMs (`default_bridge`, e.g. `vmbr0`) |
+| SSH user | The login user that cloud-init creates and that Proxer uses over SSH |
+| Default SSH public keys | One per line. Used for machines that have no keys of their own. |
+
+Proxer's own public key, shown on the Settings page, is **always** added to every VM, so that
+Proxer can configure the guest. Add your own key here too, so that you can log in with
+`ssh proxer@<vm-ip>`.
+
+### Engine
+
+| Field | Default | Meaning |
+|---|---|---|
+| Proxer storage | `proxer` | Directory storage with `snippets` and `import` |
+| Mounted in the container at | `/mnt/proxer-storage` | Where that storage is mounted inside the LXC |
+| Template VM IDs from / to | 9000–9999 | Range for image build VMs and templates |
+| Drift check every (min) | 15 | `0` turns the automatic drift check off |
+
+### Ready to deploy?
+
+This card runs the same checks as `proxer doctor`: SSH client and key, admin password, shared
+storage mounted and writable, API token present, Proxmox reachable, node, storage and bridge
+exist, the `proxer` storage has `snippets` and `import`, and at least one built image or static
+template exists. Each failed check shows a hint for fixing it.
+
+### Static templates
+
+You only need these if you already have cloud-init templates on Proxmox, for example from
+`install/proxer-template.sh` or from Proxer 0.1. Add a key (e.g. `ubuntu-legacy`), its VM ID and,
+optionally, its node. A VM can then use `image: ubuntu-legacy`. Normally you build images instead
+(next section).
+
+### API tokens
+
+See [section 12](#12-api-tokens-and-cli).
+
+---
+
+## 5. Images
+
+An *image* is an OS cloud image that Proxer turns into versioned, ready-to-clone Proxmox
+templates. New VMs are always cloned from the **newest** template of their image.
+
+Built in: `ubuntu-24.04`, `ubuntu-22.04`, `debian-13`, `debian-12` (all amd64).
+
+### Build an image
+
+**Images > Build now** (or `proxer image build ubuntu-24.04` in the container). The job:
+
+1. reads the checksum from the image's `SHA256SUMS` or `SHA512SUMS` file,
+2. has Proxmox download the image into `proxer:import/` and verify it (skipped if the same file is
+   already there),
+3. writes a cloud-init vendor snippet into the shared storage: install packages, upgrade, enable
+   the guest agent, empty the machine-id, power off,
+4. creates a build VM with an ID from the template range, which imports the disk and boots once,
+5. waits until the VM powers itself off (at most 40 minutes),
+6. turns it into the template `<image>-<YYYYmmdd-HHMM>`, tagged `proxer-image` and
+   `img-<image id>`,
+7. deletes old templates beyond **Versions to keep**.
+
+If the build fails, the build VM is kept so that you can look at its console. Delete it by hand
+afterwards.
+
+The Images page shows the built versions (VM ID and name) for every image.
+
+### Image fields
+
+| Field | Meaning |
+|---|---|
+| ID | Lowercase letters, digits, dots and dashes. VMs refer to it as `image: <id>`. |
+| Name | Display name |
+| Image URL | A cloud image (`.img` or `.qcow2`) |
+| Checksum file URL | `SHA256SUMS` or `SHA512SUMS` next to the image. Proxer finds the line for the file name. |
+| …or fixed checksum | `sha256:<hex>`, if there is no checksum file |
+| OS | `ubuntu`, `debian` or `other` |
+| Packages baked in | Comma separated. Keep `qemu-guest-agent`, otherwise DHCP VMs cannot report their address. |
+| Upgrade | Upgrade all packages during the build |
+| Versions to keep | 1–20, default 2 |
+| Rebuild schedule (cron) | e.g. `0 4 * * 0` (Sundays 04:00). Empty means manual builds only. |
+| Node / storage | Where the template is built. Defaults come from Settings. |
+
+**Remove** only deletes the image definition. Templates that were already built stay on
+Proxmox.
+
+---
+
+## 6. Machines
+
+The **Machines** page lists every VM in the spec. For each one it shows the live state from
+Proxmox (running or stopped, CPU, memory, address) and a drift badge.
+
+### Create a machine
+
+**+ New machine** opens the editor with five tabs. The **Preview** on the right shows live what
+saving would mean: the YAML file, the Proxmox settings, and the module steps in run order.
+
+**General**
+
+| Field | Note |
+|---|---|
+| Name | Lowercase letters, digits and dashes, must start with a letter, at most 63 characters. It becomes the file name and the VM name. It cannot be renamed later. |
+| Description | Shown as the VM's notes in Proxmox |
+| Image | An image id, or a static template key |
+| Node | Empty means `default_node` |
+| VM ID | Empty means the next free ID. Proxer writes the ID into the file after creating the VM. |
+| Tags | Comma separated. `proxer` is always added. |
+| Running | Desired power state |
+| Start when the Proxmox host boots | `onboot` |
+| Check the modules on the guest during drift checks | `guest_drift`, see [section 8](#8-drift-adopt-revert-fix) |
+
+**Hardware:** CPU cores, memory (MiB), disk size (GB) and storage. Disks can only **grow**.
+Shrinking shows an error in the plan.
+
+**Network:** bridge (with a list of existing bridges), VLAN tag, and **DHCP** or **Static**. Static
+needs an address in CIDR form (`192.168.1.50/24`) and usually a gateway. Proxer refuses two VMs
+with the same static address and two VMs with the same VM ID.
+
+With DHCP, Proxer learns the address from the QEMU guest agent. Images built by Proxer contain it.
+
+**Access:** the user that cloud-init creates (default `proxer`) and SSH public keys. Empty means the
+default keys from Settings. Proxer's own key is always added.
+
+**Modules:** tick the modules for this VM and fill in their inputs (see [section 7](#7-modules)).
+
+**Save & commit** writes `vms/<name>.yaml` and commits it. Nothing changes on Proxmox yet.
+
+### Plan, apply, deploy
+
+The buttons sit on the Machines page (for all VMs) and in the editor (for one VM).
+
+- **Plan** is read-only and shows what would change. The plan is always computed for all VMs.
+- **Apply** shows the plan first and asks for confirmation. It then creates or changes VMs on
+  Proxmox.
+- **Deploy** works like apply and then runs the modules.
+- **Check drift** starts a drift check (see [section 8](#8-drift-adopt-revert-fix)).
+
+What an apply does for a **new** VM: it clones the newest template of the image (a full clone) to
+the target storage, sets CPU, memory, tags, `onboot`, the network, the cloud-init user and the SSH
+keys, grows the disk, starts the VM, waits up to 5 minutes for the guest agent to report an
+address, and writes the VM ID into the spec.
+
+For an **existing** VM, it changes only the differing fields. Changes to CPU, memory, IP
+configuration, user or SSH keys on a running VM take effect **after a reboot**. The plan notes this.
+
+Destructive changes need an explicit tick in the confirmation dialog:
+
+| Plan line | Cause | Needed |
+|---|---|---|
+| `destroy` | A VM that is tagged `proxer` on Proxmox but is no longer in the spec | **Allow destroying VMs that are no longer in the spec**. This only works with an apply for *all* VMs, not for one. |
+| `replace` | The VM should move to another node. It is destroyed and created again. | **Allow replace** |
+| `error` | E.g. the disk would shrink, there is no template for the image, or the VM ID belongs to a VM without the `proxer` tag | Fix the spec |
+
+### Power and modules from the list
+
+Each machine card has **Shut down**, **Reboot** or **Start**, **Configure** (run the modules) and
+**Check modules** (check mode, nothing changes). They start a job and open its log.
+
+**Configure** without a target (from the CLI or a schedule) only runs on VMs that are marked
+*Running* and have modules.
+
+### Change a machine
+
+Open it, change something, and click **Save & commit**. Then run **Plan** to see the effect and
+**Deploy** (or **Apply**, if only Proxmox settings changed).
+
+### Delete a machine
+
+1. In the editor, click **Remove**. This only removes the file from the spec, and the VM keeps
+   running on Proxmox.
+2. Run **Apply** on the Machines page. The plan now shows `destroy <name>`. Tick **Allow
+   destroying…** and confirm. Proxer stops the VM and deletes it including its disks.
+
+To keep the VM but stop managing it, remove the `proxer` tag in Proxmox before step 2.
+
+---
+
+## 7. Modules
+
+Modules configure the inside of a guest. The **Modules** page lists all of them with their
+inputs, their steps and their `module.yaml`. Workspace modules are marked **yours**.
+
+### Built-in modules
+
+| Module | What it does | Inputs |
+|---|---|---|
+| `base` | Guest agent, timezone, extra packages, package upgrade, unattended upgrades. Runs first. | `timezone` (Europe/Berlin), `extra_packages` (curl, htop, vim), `upgrade`, `unattended_upgrades` |
+| `docker` | Docker Engine and the compose plugin from the official repository | `users` (added to the `docker` group) |
+| `compose-app` | One Docker Compose stack in `/opt/stacks/<name>`. Needs `docker`. | `name`, `compose` (compose.yaml), `env` (.env file) |
+| `nginx` | Nginx with a static site or a reverse proxy | `server_name`, `proxy_pass` (e.g. `http://127.0.0.1:3000`) |
+| `apache` | Apache with a static site or a reverse proxy | `server_name`, `proxy_pass` |
+| `postgresql` | PostgreSQL with one database and its owner | `db_name`, `db_user`, `db_password` (secret), `listen_all`, `allow_from` |
+| `mariadb` | MariaDB with one database and user | `db_name`, `db_user`, `db_password` (secret, required), `listen_all` |
+| `node-exporter` | Prometheus node exporter on port 9100 | none |
+
+Modules run in this order: `requires` first, then `order` (base is 0, docker is 10, the rest 50),
+then the order on the VM. If a module needs another one that is not ticked, the editor shows
+"Needs the … module too".
+
+### Secrets
+
+Inputs of type *secret* (for example database passwords) are never written into
+`vms/*.yaml`. Proxer keeps them in `workspace/.proxer/secrets.yml`, which is excluded from git.
+In the editor, a stored secret shows `•••••••• (set)`. Leave the field empty to keep it.
+
+Note: the MariaDB and PostgreSQL modules create the user once. Changing the password afterwards
+does not change it in the database yet.
+
+### What a module run does
+
+1. Proxer connects over SSH as the VM's user, with `sudo` if that user is not root.
+2. It waits for cloud-init to finish and gathers facts (OS, version, architecture, CPUs, RAM).
+3. Each step is **checked** first. If the guest already matches, the step is `ok`. Otherwise it is
+   fixed and reported as `changed`, together with what differed.
+4. A failed step stops that module. The other modules still run.
+5. Handlers (e.g. "reload nginx") run once at the end, only if a step changed something.
+
+Modules whose `os` list does not include the guest's OS are skipped.
+
+### Your own modules
+
+Put a folder `modules/<id>/` with a `module.yaml` into the workspace. A folder with the id of a
+built-in module replaces it, so copying a built-in folder is the easiest way to customise it. The
+format, all ten step types and a complete example are in [modules.md](modules.md).
+
+The Code page is read-only for now, so edit module files over SSH in the container or with git
+(see [section 11](#11-the-workspace-and-the-code-page)). Errors in a module (unknown step type,
+missing template, unknown handler) appear on the Modules page. A VM with an invalid module
+reports that module as failed.
+
+---
+
+## 8. Drift: adopt, revert, fix
+
+A drift check compares two things:
+
+- **Infrastructure:** Proxmox against the spec, the same comparison as a plan. Examples: someone
+  changed the memory in the Proxmox UI, the VM was stopped, a tag was removed, or the VM was
+  deleted on Proxmox (`missing`).
+- **Guest:** only for VMs with *Check the modules on the guest during drift checks* ticked. The
+  modules run in check mode, so a changed config file or a stopped service shows up. Steps without
+  a real check (plain commands without `creates`/`unless`/`onlyif`, and restarts) are left out.
+
+It runs every 15 minutes (Settings > Drift check every) and on **Check drift**. Results appear in
+the **Drift** card on the Machines page and as a badge on each machine.
+
+For each item you can:
+
+| Button | Effect |
+|---|---|
+| **Adopt** | Copies the value that Proxmox has into the spec, and commits it. This works for cores, memory, disk size, bridge, VLAN, tags, description, start on boot, running state, user and IP configuration. SSH keys cannot be adopted. |
+| **Revert** | Runs an apply for this VM, so that Proxmox goes back to the spec. |
+| **Fix** | Runs configure for this VM, so that the guest goes back to what the modules describe. |
+
+---
+
+## 9. Jobs and history
+
+**Jobs** lists every run with its source (`ui`, `api`, `schedule`), status and time. A job shows:
+
+- the **plan** it worked from,
+- **results** per VM and change,
+- **module steps** per VM, module and step (`ok`, `changed`, `drift`, `failed`, `skipped`),
+- the full **log**, streamed live while the job runs.
+
+Only one job runs at a time. Starting a second one fails with "another job is still running".
+A scheduled job that is due waits up to 30 minutes for a free slot. There is no cancel button yet.
+
+Job logs are kept in `workspace/.proxer/jobs/` (the last 200) and survive restarts. A job that was
+running when Proxer stopped is shown as failed. Run **Plan** before you try again.
+
+**History** shows the last 30 git commits of the workspace: every save, every adopt, the VM IDs
+written after a create, and a commit after each job. The author is `Proxer`, or `token-<name>`
+for changes made with an API token.
+
+---
+
+## 10. Schedules
+
+The **Schedules** page has two parts:
+
+- **Overview:** every schedule with its next and last run. This includes the built-in ones: the
+  drift interval from Settings, and every image with a rebuild schedule (`image:<id>`).
+- **Your schedules:** your own entries in `schedules.yaml`. Each has an id, a cron expression, an
+  action, an optional target, and an enabled switch.
+
+| Action | Target |
+|---|---|
+| `drift` | none |
+| `configure` | a VM name, or empty for all running VMs with modules |
+| `apply` | a VM name, or empty for all (never destroys) |
+| `image-build` | an image id |
+| `backup` | none. Writes a backup like `proxer backup`. |
+
+Cron uses five fields (minute, hour, day of month, month, day of week) in the container's local
+time. For example, `0 3 * * *` means every day at 03:00. The ids `drift` and `image:…` are
+reserved.
+
+---
+
+## 11. The workspace and the Code page
+
+The workspace (`/var/lib/proxer/workspace`) is an ordinary git repository:
+
+```
+proxer.yaml        settings
+vms/<name>.yaml    one file per VM
+images/<id>.yaml   one file per image
+modules/<id>/      your own modules
+schedules.yaml     your schedules
+AGENTS.md          guide for people and AI agents (rewritten on every start)
+.proxer/           runtime data, not in git: jobs, drift, addresses, secrets, SSH known hosts
+```
+
+The **Code** page shows every file except `.proxer/` and `secrets.yml`. It is read-only.
+
+You can edit the files by hand, because the UI reads them on every request. Afterwards, commit
+the change yourself, or wait: Proxer commits everything (`git add -A`) on the next save, after
+every job, and on start.
+
+```bash
+pct enter <CTID>
+su - proxer -s /bin/bash
+cd /var/lib/proxer/workspace
+vim vms/web01.yaml
+git commit -am "web01: 4 GB RAM"
+```
+
+JSON Schemas for every file type are at `/api/schema/vm`, `/api/schema/image`,
+`/api/schema/module`, `/api/schema/settings` and `/api/schema/schedules`.
+
+A broken YAML file in `vms/` makes most pages fail until you fix it. Use the API where you can,
+because it validates input first.
+
+---
+
+## 12. API, tokens and CLI
+
+### API tokens
+
+Create a token under **Settings > API tokens**, or with `pct exec <CTID> -- proxer token create
+laptop`. It is shown **once**. Use it as a bearer token:
+
+```bash
+export PROXER=http://192.168.1.20:8080 TOKEN=pxr_…
+curl -s -H "Authorization: Bearer $TOKEN" $PROXER/api/vms
+```
+
+A token has the same rights as the admin. Give each script or agent its own token, so that you
+can revoke them one by one. Settings shows when each token was last used. Revoke a token there,
+or with `proxer token revoke NAME`.
+
+### Common API calls
+
+| Method and path | Purpose |
+|---|---|
+| `GET /api/vms`, `GET /api/vms/{name}` | Spec, stored secret names, address, drift count |
+| `PUT /api/vms/{name}` | Create or change a VM (validated, committed) |
+| `DELETE /api/vms/{name}` | Remove a VM from the spec |
+| `POST /api/preview` | What a VM spec would mean (YAML, Proxmox settings, module steps) |
+| `GET /api/plan` | Current plan |
+| `POST /api/jobs` | Start a job: `{"action": "deploy", "target": "web01", "options": {}}` |
+| `GET /api/jobs/{id}`, `GET /api/jobs/{id}/stream` | Job result, live log (Server-Sent Events) |
+| `GET /api/drift`, `POST /api/drift/adopt` | Drift report, adopt one field (`{"vm": …, "field": …}`) |
+| `GET/PUT /api/images/{id}`, `GET /api/images` | Images and built versions |
+| `GET /api/modules`, `GET /api/modules/{id}` | Modules (with errors, YAML and files) |
+| `GET/PUT /api/settings`, `GET/PUT /api/schedules` | Settings and schedules |
+| `GET /api/status`, `GET /api/nodes` | Live state from Proxmox |
+| `GET /api/doctor`, `GET /api/proxmox/check` | Readiness checks, connection test |
+| `GET /api/history`, `GET /api/files`, `GET /api/files/content?path=…` | Git history and workspace files |
+
+Job actions: `plan`, `apply`, `deploy`, `configure`, `check`, `drift`, `image-build` (target:
+image id), `power` (target: VM, `options.action`: `start`, `stop`, `shutdown`, `reboot` or
+`reset`), and `destroy`. Options for `apply` and `deploy` are `allow_destroy` and `allow_replace`.
+
+Caution: `destroy` **without** a target destroys every VM in the spec. Always pass a target.
+
+The interactive OpenAPI page is currently served at `/docs` (the "API docs" link in Settings
+points to `/api/docs`, which does not exist yet).
+
+Example: create a VM with Docker and deploy it.
+
+```bash
+curl -s -H "Authorization: Bearer $TOKEN" -X PUT $PROXER/api/vms/web01 \
+  -H 'Content-Type: application/json' \
+  -d '{"name": "web01", "image": "ubuntu-24.04", "cores": 2, "memory_mb": 2048,
+       "modules": [{"id": "base"}, {"id": "docker"}]}'
+curl -s -H "Authorization: Bearer $TOKEN" -X POST $PROXER/api/jobs \
+  -H 'Content-Type: application/json' -d '{"action": "deploy", "target": "web01"}'
+```
+
+For AI agents, the workspace's `AGENTS.md` explains the layout and the rules.
+
+### CLI in the container
+
+Run these as root in the container (`pct enter <CTID>`) or from the host with `pct exec <CTID> --
+proxer …`. The commands run as the `proxer` user.
+
+| Command | Purpose |
+|---|---|
+| `proxer doctor` | Readiness checks |
+| `proxer plan` | Show the plan |
+| `proxer apply [VM] [--allow-destroy] [--allow-replace]` | Apply |
+| `proxer deploy [VM] [--allow-destroy] [--allow-replace]` | Apply and configure |
+| `proxer configure [VM] [--check]` | Run the modules (or check them) |
+| `proxer drift` | Drift check |
+| `proxer image build ID` | Build an image |
+| `proxer token create\|list\|revoke NAME` | API tokens |
+| `proxer passwd [--stdin]` | Set the admin password |
+| `proxer backup [--dest DIR] [--keep N]`, `proxer restore FILE [--force]` | Backups |
+| `proxer version` | Version |
+| `proxer-update` | Update Proxer |
+
+The job commands talk to the running service and print its log. They use `$PROXER_TOKEN`, or a
+token named `cli` that is created on first use and stored in `/etc/proxer/cli.token`.
+
+---
+
+## 13. Backups and restore
+
+`proxer-backup.timer` runs `proxer backup` every day and keeps 14 archives in
+`/var/lib/proxer/backups/proxer-YYYYmmdd-HHMMSS.tar.gz`. You can also add a `backup` schedule
+(section 10) or run `proxer backup` by hand.
+
+An archive contains the **whole workspace**, including git history, job logs and module secrets,
+and `/etc/proxer`, including the Proxmox token, the SSH private key, the login and the API tokens.
+It is **not encrypted**. Treat it like a password file, and copy it off the host, for example with
+`scp` or onto a mounted share. Alternatively, back up the whole container with vzdump or PBS.
+
+The backup does not contain your VMs. Back those up with Proxmox (vzdump or PBS).
+
+**Restore** into a fresh container:
+
+```bash
+systemctl stop proxer
+proxer restore /path/proxer-20261213-030000.tar.gz --force
+systemctl start proxer
+```
+
+Afterwards, run **Plan**. Proxer finds the VMs again by their VM IDs.
+
+Be careful with an *empty* or outdated workspace. VMs that are tagged `proxer` but missing from
+the spec appear as `destroy` in the plan. Never tick "Allow destroying" until the plan looks right.
+
+---
+
+## 14. Updating Proxer
+
+If the container clones the repository itself (installation variant b):
+
+```bash
+pct exec <CTID> -- proxer-update
+```
+
+This fetches the latest `main` (or `PROXER_REF=<branch or tag> proxer-update`), rebuilds the UI,
+reinstalls the backend and restarts the service. The workspace, settings, secrets and login stay.
+
+If you installed from a local checkout (variant a), there is no git remote in the container.
+Update like this:
+
+```bash
+cd /root/proxer && git pull
+tar -czf /tmp/proxer-src.tar.gz --exclude=.git --exclude=node_modules .
+pct push <CTID> /tmp/proxer-src.tar.gz /root/proxer-src.tar.gz
+pct push <CTID> install/proxer-install.sh /root/proxer-install.sh
+pct exec <CTID> -- env PROXER_SOURCE_TARBALL=/root/proxer-src.tar.gz bash /root/proxer-install.sh
+```
+
+Do not re-run `proxer.sh` to update, because it creates a second container. Re-running it is only
+useful to fix the Proxmox role after an upgrade from PVE 8 to 9.
+
+Make a backup first (`proxer backup`). An update has no automatic rollback.
+
+---
+
+## 15. Security notes
+
+Proxer is built for a trusted home network. Know these points:
+
+- **Plain HTTP.** The web UI has no TLS of its own, so your password and session travel
+  unencrypted through the LAN. For anything beyond a trusted LAN, put a reverse proxy with HTTPS
+  in front (Caddy, Traefik, nginx), and do not expose the port to the internet.
+- **TLS to Proxmox is not verified** by default (`proxmox_insecure: true`).
+- **The Proxmox token is powerful.** The `Proxer` role is granted on `/`. Anyone who controls the
+  container controls your VMs. Keep the container updated and keep shell access to yourself.
+- **Proxer logins and API tokens are admin.** They can change the settings, including the Proxmox
+  endpoint. Only give tokens to scripts and agents that you trust.
+- **Secrets:** the Proxmox token, module secrets and the SSH key are stored unencrypted with mode
+  600 in the container, and they are in every backup.
+- **Workspace modules run with Proxer's rights.** Only add modules from sources you trust.
+
+---
+
+## 16. Troubleshooting
+
+First run `pct exec <CTID> -- proxer doctor`, then look at the service log with
+`pct exec <CTID> -- journalctl -u proxer -n 100`.
+
+| Symptom | Cause and fix |
+|---|---|
+| Sidebar: "No Proxmox token yet" | Add `PROXMOX_VE_API_TOKEN=…` to `/etc/proxer/secrets.env` (owner `proxer`, mode 600). |
+| Test connection: "rejected the API token (401)" | Token wrong or deleted. Create a new one for `proxer@pve` and replace it in `secrets.env`. |
+| 403 from Proxmox | The token lacks a privilege. Re-run the installer's role step (`proxer.sh`), or check the `Proxer` role under Datacenter > Permissions > Roles. |
+| Plan error: "no template for image … yet" | Build the image under Images first, or add a static template. |
+| Plan error: "VM … exists but is not managed by Proxer" | The VM ID in the spec belongs to a VM without the `proxer` tag. Pick another ID, or add the tag in Proxmox. |
+| Plan error: "disks can only grow" | Set the disk size back, or recreate the VM. |
+| Image build: "cannot write the cloud-init snippet" | `/mnt/proxer-storage/snippets` is missing or not writable. Check `pct config <CTID>` for the `mp0` line and the owner ([first-deploy.md](first-deploy.md), step 1). |
+| Image build: `download-url` 400, "wrong content type" | Storage `proxer` lacks `import` (`pvesm set proxer --content snippets,import`) or PVE is older than 8.4. |
+| Image build: "did not power off" | The build VM could not reach the package mirrors (bridge, VLAN, DHCP). Open its console in Proxmox. It is kept for debugging. |
+| Deploy: "no address yet" | No guest agent (static template) or DHCP failed. Use an image built by Proxer, or set a static IP. |
+| Configure: "cannot reach …" | SSH failed. Check that the VM's user matches, that Proxer's key is in the VM, and the firewall. Test with `sudo -u proxer ssh -i /etc/proxer/ssh/id_ed25519 proxer@<ip>` in the container. |
+| `Host key verification failed` after recreating a VM | Delete `workspace/.proxer/ssh/known_hosts/<name>-<vmid>` in the container. |
+| "another job is still running" | Wait for the current job (Jobs page). Long image builds and drift checks block other jobs. |
+| Job shows "interrupted" | Proxer restarted during the job. Run Plan, then try again. |
+| A page shows an internal error after a hand edit | A YAML file in the workspace is invalid. Check `git -C /var/lib/proxer/workspace diff` and fix or revert it. |
+| Login locked | Wait 15 minutes, or run `systemctl restart proxer` in the container. `proxer passwd` sets a new password. |
+| Web UI does not load | `systemctl status proxer` and `journalctl -u proxer -n 50` in the container. Check the port in `/etc/proxer/proxer.env`. |

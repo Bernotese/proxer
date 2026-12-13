@@ -17,6 +17,8 @@ modules. Every change is a git commit. Drift checks show what was changed by han
 - **Drift, schedules, live status, API tokens.** Everything in the UI is also in the API.
 
 **Deploying for the first time? Follow [docs/first-deploy.md](docs/first-deploy.md).**
+Day-to-day use (settings, images, machines, modules, drift, API, backups, updates):
+[docs/user-guide.md](docs/user-guide.md).
 Design: [docs/architecture.md](docs/architecture.md), plan and roadmap:
 [docs/engine-plan.md](docs/engine-plan.md), CI: [docs/ci.md](docs/ci.md).
 
