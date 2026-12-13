@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
-import { Card, ErrorBox, Field } from '../components/ui'
+import { Card, ErrorBox, Field, ListInput } from '../components/ui'
 import { Icon } from '../components/icons'
 import type { ApiToken, Check, Connection, Info, Settings, TokenScope } from '../types'
 
@@ -17,6 +17,7 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
   const [newKey, setNewKey] = useState('')
   const [check, setCheck] = useState<string | null>(null)
   const [conn, setConn] = useState<Connection | null>(null)
+  const [tokensEpoch, setTokensEpoch] = useState(0)  // bumped when tokens change elsewhere: remounts the token list
   const testConnection = async () => {
     setCheck('Checking…')
     try {
@@ -83,7 +84,7 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
               <input value={s.ssh_user} onChange={(e) => set({ ssh_user: e.target.value })} />
             </Field>
             <Field label="Default SSH public keys" hint="One per line. Used when a machine has no keys of its own. Proxer's own key (below) is always added so it can configure the guest.">
-              <textarea rows={3} value={s.default_ssh_keys.join('\n')} onChange={(e) => set({ default_ssh_keys: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} />
+              <ListInput rows={3} value={s.default_ssh_keys} onChange={(default_ssh_keys) => set({ default_ssh_keys })} />
             </Field>
             {info?.ssh_public_key && (
               <p className="muted small">Proxer's SSH key: <code className="break">{info.ssh_public_key}</code></p>
@@ -104,10 +105,10 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
             </div>
           </div>
         </Card>
-        <TokensCard />
-        {authEnabled && <PasswordCard />}
+        <TokensCard key={tokensEpoch} />
+        {authEnabled && <PasswordCard onTokensRevoked={() => setTokensEpoch((n) => n + 1)} />}
         <Card id="s-templates" title="Static templates" actions={<span className="muted small">existing cloud-init templates; usually you build images instead</span>}>
-          <table className="table">
+          <div className="table-wrap"><table className="table">
             <thead><tr><th>Key</th><th>Label</th><th>VM ID</th><th>Node</th><th /></tr></thead>
             <tbody>
               {Object.entries(s.templates).map(([k, t]) => (
@@ -120,7 +121,7 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
           <div className="row gap" style={{ marginTop: 12 }}>
             <input placeholder="new-template-key" value={newKey} onChange={(e) => setNewKey(e.target.value.toLowerCase())} />
             <button disabled={!newKey || newKey in s.templates} onClick={() => { setTpl(newKey, { label: newKey, vmid: 9000 }); setNewKey('') }}>Add template</button>
@@ -147,7 +148,7 @@ function TokensCard() {
   }
   const revoke = async (n: string) => {
     if (!confirm(`Revoke token ${n}? Scripts using it stop working.`)) return
-    try { await api.revokeToken(n); load() } catch (e) { setError((e as Error).message) }
+    try { await api.revokeToken(n); if (created?.name === n) setCreated(null); load() } catch (e) { setError((e as Error).message) }
   }
   return (
     <Card id="s-tokens" title="API tokens" actions={<a className="small" href="/api/docs" target="_blank" rel="noreferrer">API docs</a>}>
@@ -211,22 +212,24 @@ function ReadinessCard() {
   )
 }
 
-function PasswordCard() {
+function PasswordCard({ onTokensRevoked }: { onTokensRevoked: () => void }) {
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
   const [repeat, setRepeat] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const [done, setDone] = useState(false)
+  const [done, setDone] = useState<string | null>(null)
   const [revoke, setRevoke] = useState(false)
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault()
     setError(null)
-    setDone(false)
+    setDone(null)
     if (next !== repeat) { setError('The new passwords do not match.'); return }
     try {
-      await api.changePassword(current, next, revoke)
-      setCurrent(''); setNext(''); setRepeat(''); setDone(true)
+      const r = await api.changePassword(current, next, revoke)
+      setCurrent(''); setNext(''); setRepeat('')
+      if (revoke) onTokensRevoked()
+      setDone(`Changed. Other browsers are now logged out.${revoke ? ` ${r.tokens_revoked ?? 0} API token(s) revoked; the CLI's own token is kept.` : ''}`)
     } catch (err) { setError((err as Error).message) }
   }
 
@@ -242,7 +245,7 @@ function PasswordCard() {
         <label className="check"><input type="checkbox" checked={revoke} onChange={(e) => setRevoke(e.target.checked)} /> Also revoke all API tokens (the CLI's own token is kept)</label>
         <div className="row gap center">
           <button type="submit" disabled={!current || !next || !repeat}>Change password</button>
-          {done && <span className="ok-text small">Changed. Other browsers are now logged out.</span>}
+          {done && <span className="ok-text small" role="status">{done}</span>}
         </div>
       </form>
     </Card>

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Icon } from './icons'
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
@@ -57,6 +57,64 @@ export function CodeBlock({ code }: { code: string }) {
     <pre className="code numbered"><code>{lines.map((l, i) => <span key={i} className="ln">{l}{'\n'}</span>)}</code></pre>
   )
 }
+
+/**
+ * A dialog: role=dialog + aria-modal, focus moves in on open and back on close, Escape and a click on
+ * the backdrop close it, Tab stays inside.
+ */
+export function Modal({ title, onClose, children, className }: { title: string; onClose: () => void; children: ReactNode; className?: string }) {
+  const box = useRef<HTMLDivElement>(null)
+  const titleId = useId()
+  const close = useRef(onClose)
+  useEffect(() => { close.current = onClose })
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null
+    const el = box.current
+    const focusable = () => Array.from(el?.querySelectorAll<HTMLElement>('button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])') ?? [])
+    ;(el?.querySelector<HTMLElement>('[autofocus]') ?? focusable().find((f) => f.tagName !== 'BUTTON') ?? focusable()[0] ?? el)?.focus()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.stopPropagation(); close.current() }
+      if (e.key === 'Tab') {
+        const f = focusable()
+        if (!f.length) return
+        const first = f[0], last = f[f.length - 1]
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => { document.removeEventListener('keydown', onKey); before?.focus?.() }
+  }, [])
+  return (
+    <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
+      <div ref={box} className={className ? `modal ${className}` : 'modal'} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
+        <section className="card">
+          <header className="card-head"><h3 id={titleId}>{title}</h3>
+            <button className="icon-btn" aria-label="Close" onClick={onClose}><Icon name="x" /></button></header>
+          {children}
+        </section>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * A list as text (one item per line, or comma separated). Keeps what you type, so a trailing comma
+ * or a new empty line survives; the parsed list is reported on every change.
+ */
+export function ListInput({ value, onChange, rows, placeholder, className }: { value: unknown; onChange: (v: string[]) => void; rows?: number; placeholder?: string; className?: string }) {
+  const list = Array.isArray(value) ? value.map(String) : []
+  const [text, setText] = useState(() => (rows ? list.join('\n') : list.join(', ')))
+  const [focused, setFocused] = useState(false)
+  // follow outside changes (another draft loaded) while the field is not being edited
+  const shown = focused || sameList(textToList(text), list) ? text : (rows ? list.join('\n') : list.join(', '))
+  const change = (t: string) => { setText(t); onChange(textToList(t)) }
+  const common = { value: shown, placeholder, className, onFocus: () => { setText(shown); setFocused(true) }, onBlur: () => setFocused(false) }
+  return rows
+    ? <textarea rows={rows} {...common} onChange={(e) => change(e.target.value)} />
+    : <input {...common} onChange={(e) => change(e.target.value)} />
+}
+const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i])
 
 export const listToText = (v: unknown) => (Array.isArray(v) ? v.join('\n') : '')
 export const textToList = (s: string) => s.split(/[\n,]/).map((x) => x.trim()).filter(Boolean)

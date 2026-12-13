@@ -56,18 +56,34 @@ export default function App() {
 
   if (!auth) return <div className="login-wrap">{error ? <div className="error">Cannot reach Proxer: {error}</div> : null}</div>
   if (!auth.logged_in) return <Login configured={auth.configured} onLogin={check} />
-  return <Shell authEnabled={auth.auth_enabled} onLogout={async () => { await api.logout().catch(() => {}); check() }} />
+  const logout = async () => {
+    try {
+      await api.logout()
+      setAuth((a) => (a ? { ...a, logged_in: false } : a))
+      check()
+    } catch (e) {
+      // the session may still be valid on the server: say so instead of pretending
+      throw new Error(`Logout failed, the session may still be active: ${(e as Error).message}`)
+    }
+  }
+  return <Shell authEnabled={auth.auth_enabled} onLogout={logout} />
 }
 
 const THEME_LABEL = { system: 'Theme: follows the system', light: 'Theme: light', dark: 'Theme: dark' } as const
 const THEME_ICON = { system: 'auto', light: 'sun', dark: 'moon' } as const
 
-function Shell({ authEnabled, onLogout }: { authEnabled: boolean; onLogout: () => void }) {
+function Shell({ authEnabled, onLogout }: { authEnabled: boolean; onLogout: () => Promise<void> }) {
   const route = useRoute()
   const [info, setInfo] = useState<Info | null>(null)
   const [menu, setMenu] = useState(false)
   const [palette, setPalette] = useState(false)
   const [theme, nextTheme] = useTheme()
+  const [logoutError, setLogoutError] = useState<string | null>(null)
+  const [loggingOut, setLoggingOut] = useState(false)
+  const logout = async () => {
+    setLoggingOut(true); setLogoutError(null)
+    try { await onLogout() } catch (e) { setLogoutError((e as Error).message) } finally { setLoggingOut(false) }
+  }
   useEffect(() => { api.info().then(setInfo).catch(() => setInfo(null)) }, [])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -130,7 +146,7 @@ function Shell({ authEnabled, onLogout }: { authEnabled: boolean; onLogout: () =
         </nav>
         <div className="sidebar-foot">
           {info && (
-            info.secrets_present
+            (info.token_present ?? info.secrets_present)
               ? <div className="conn"><Led tone="ok" /> <span>Proxmox token set</span></div>
               : <div className="conn warn-conn"><Led tone="warn" /><span>No Proxmox token yet. Add it to <code>{info.secrets_file}</code>.</span></div>
           )}
@@ -138,12 +154,15 @@ function Shell({ authEnabled, onLogout }: { authEnabled: boolean; onLogout: () =
             <span className="muted small mono">v{info?.version ?? '…'}</span>
             <span className="grow" />
             <button className="icon-btn" onClick={nextTheme} title={THEME_LABEL[theme]} aria-label={THEME_LABEL[theme]}><Icon name={THEME_ICON[theme]} /></button>
-            {authEnabled && <button className="icon-btn" onClick={onLogout} title="Log out" aria-label="Log out"><Icon name="logout" /></button>}
+            {authEnabled && <button className="icon-btn" onClick={logout} disabled={loggingOut} title="Log out" aria-label="Log out"><Icon name="logout" /></button>}
           </div>
         </div>
       </aside>
       <div className="scrim" onClick={() => setMenu(false)} />
-      <main className="content" id="main" tabIndex={-1}>{page}</main>
+      <main className="content" id="main" tabIndex={-1}>
+        {logoutError && <div className="error" role="alert"><Icon name="alert" /><span className="grow">{logoutError}</span><button onClick={logout}>Try again</button></div>}
+        {page}
+      </main>
       {palette && <CommandPalette pages={pages} onClose={() => { setPalette(false); setMenu(false) }} />}
     </div>
   )

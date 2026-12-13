@@ -17,7 +17,7 @@ export const show = (v: unknown): string => {
 export default function PlanTable({ changes, empty = 'Nothing to change.' }: { changes: Change[]; empty?: string }) {
   if (!changes.length) return <p className="muted">{empty}</p>
   return (
-    <table className="table">
+    <div className="table-wrap"><table className="table">
       <thead><tr><th>Change</th><th>Machine</th><th>Field</th><th>Now → wanted</th><th>Note</th></tr></thead>
       <tbody>
         {changes.map((c, i) => (
@@ -30,6 +30,6 @@ export default function PlanTable({ changes, empty = 'Nothing to change.' }: { c
           </tr>
         ))}
       </tbody>
-    </table>
+    </table></div>
   )
 }

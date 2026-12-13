@@ -189,7 +189,7 @@ function DriftCard({ onChange }: { onChange: () => void }) {
   const title = <span className="row gap center"><Led tone={drift.items.length ? 'drift' : drift.checked ? 'ok' : 'none'} />Drift</span>
   return (
     <Card title={title} actions={<span className="muted small">{drift.checked ? `checked ${new Date(drift.checked * 1000).toLocaleString()}` : 'not checked yet'}</span>}>
-      <ErrorBox error={error ?? (drift.ok ? null : drift.error)} />
+      <ErrorBox error={error ?? (drift.ok ? null : drift.error ?? 'Drift check failed')} />
       {drift.items.length === 0
         ? <p className="muted">{drift.checked ? 'Proxmox and the guests match the spec.' : 'Run “Check drift” to compare Proxmox and the guests with the spec.'}</p>
         : (

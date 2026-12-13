@@ -25,7 +25,8 @@ export type ModuleDetail = Module & {
   yaml: string; files: string[]; spec: ModuleSpec; templates: Record<string, string>; static_files: Record<string, string>
 }
 export type ModuleCheck = {
-  ok: boolean; parsed: boolean; errors: string[]; warnings: string[]; yaml: string; spec: ModuleSpec
+  ok: boolean; parsed: boolean; errors: string[]; warnings: string[]; yaml: string
+  spec: ModuleSpec  // an unparsable draft returns {} here: check `parsed` first
   module: Omit<Module, 'used_by' | 'in_baseline' | 'drift_on' | 'overrides'>
 }
 export type StepParam = { key: string; type: 'string' | 'text' | 'bool' | 'int' | 'list' | 'choice' | 'mode' | 'map'; help: string; required: boolean; default: unknown; options: string[] }
@@ -85,7 +86,7 @@ export type Change = {
 }
 export type Plan = { checked: number; summary: Record<string, number>; changes: Change[] }
 export type DriftItem = Partial<Change> & { level: 'infra' | 'guest'; vm: string; kind: string; module?: string; step?: string; note?: string }
-export type Drift = { checked: number | null; ok: boolean; error: string | null; items: DriftItem[] }
+export type Drift = { checked: number | null; ok: boolean; error?: string | null; items: DriftItem[] }
 
 export type ImageVersion = { vmid: number; name: string; node: string }
 export type Image = {
@@ -139,7 +140,12 @@ export type Job = {
 export type JobEvent = { type: string; kind?: string; t: number; [k: string]: unknown }
 export type JobFull = Job & { log: string[]; events: JobEvent[] }
 export type Commit = { hash: string; author: string; date: string; subject: string }
-export type Info = { version: string; workspace: string; secrets_file: string; secrets_present: boolean; ssh_public_key: string | null }
+export type Info = {
+  version: string; workspace: string; engine?: string; secrets_file: string
+  secrets_present: boolean  // secrets.env exists
+  token_present?: boolean  // and holds a Proxmox API token
+  ssh_public_key: string | null
+}
 export type Check = { id: string; label: string; ok: boolean; detail: string; hint: string; warn_only: boolean }
 
 export type AuthStatus = { auth_enabled: boolean; configured: boolean; logged_in: boolean; min_password: number }

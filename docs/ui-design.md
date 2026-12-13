@@ -91,6 +91,7 @@ Shape: radii 2 / 4 / 6 px (`--r-1` tape and chips, `--r-2` controls, `--r-3` pan
 
 Reuse the shared classes: `page-head`, `card` (or `<Card>`), `stack`, `split`, `grid`, `table`
 (wrap wide tables in `.table-wrap`), `tabs`/`tab`, `segmented`, `field`/`<Field>`, `chip`,
-`badge`/`<Badge>`, `<Led>`, `<Empty>` for empty states, `button.primary` for the one main action of
+`badge`/`<Badge>`, `<Led>`, `<Empty>` for empty states, `<Modal>` for dialogs (focus, Escape, focus
+trap), `<ListInput>` for list fields (keeps trailing commas and new lines while typing), `button.primary` for the one main action of
 a view, `button.danger` for removals. Put page CSS in its own section at the end of `index.css` and
 use tokens, never raw colours.

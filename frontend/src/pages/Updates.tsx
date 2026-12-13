@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useState } from 'react'
 import { api } from '../api'
-import { Badge, Card, ErrorBox } from '../components/ui'
+import { Badge, Card, ErrorBox, Modal } from '../components/ui'
 import { go } from '../router'
+import { Icon } from '../components/icons'
 import type { ContainerStatus, UpdateContainer, UpdateReport, VMOut } from '../types'
 
 const when = (t?: number | null) => (t ? new Date(t * 1000).toLocaleString() : '—')
@@ -90,7 +91,7 @@ export default function Updates() {
       </div>
       <Card>
         {vms.length === 0 ? <p className="muted">No machines yet.</p> : (
-          <table className="table upd-table">
+          <div className="table-wrap"><table className="table upd-table">
             <thead><tr><th /><th>Machine</th><th>Packages</th><th>Containers</th><th>Reboot</th><th>Checked</th><th /></tr></thead>
             <tbody>
               {vms.map(({ vm }) => {
@@ -100,7 +101,8 @@ export default function Updates() {
                 return (
                   <Fragment key={vm.name}>
                     <tr className={s ? 'upd-row' : ''} onClick={() => s && setOpen((o) => ({ ...o, [vm.name]: !o[vm.name] }))}>
-                      <td className="upd-caret muted">{s ? (isOpen ? '▾' : '▸') : ''}</td>
+                      <td className="upd-caret muted">{s && <button className="icon-btn" aria-expanded={isOpen} aria-label={`${isOpen ? 'Hide' : 'Show'} details for ${vm.name}`}
+                        onClick={(e) => { e.stopPropagation(); setOpen((o) => ({ ...o, [vm.name]: !o[vm.name] })) }}><Icon name={isOpen ? 'down' : 'right'} size={14} /></button>}</td>
                       <td><strong>{vm.name}</strong>{r?.os && <div className="muted small">{r.os}</div>}</td>
                       {r?.error ? <td colSpan={3} className="bad-text small">{r.error}</td>
                         : !s ? <td colSpan={3} className="muted small">{r?.skipped ? `Skipped: ${r.skipped}` : 'Not checked yet'}</td>
@@ -132,7 +134,7 @@ export default function Updates() {
                 )
               })}
             </tbody>
-          </table>
+          </table></div>
         )}
       </Card>
       {dialog && reports[dialog] && <UpgradeDialog r={reports[dialog]} onClose={() => setDialog(null)} />}
@@ -226,9 +228,7 @@ function UpgradeDialog({ r, onClose }: { r: UpdateReport; onClose: () => void })
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal upd-modal" onClick={(e) => e.stopPropagation()}>
-        <Card title={`Update ${r.vm}`}>
+    <Modal className="upd-modal" title={`Update ${r.vm}`} onClose={onClose}>
           <ErrorBox error={error} />
           <div className="stack">
             <label className="check">
@@ -259,8 +259,6 @@ function UpgradeDialog({ r, onClose }: { r: UpdateReport; onClose: () => void })
             <button onClick={onClose}>Cancel</button>
             <button className="primary" disabled={!apt && picked.length === 0 && !reboot} onClick={start}>Update</button>
           </div>
-        </Card>
-      </div>
-    </div>
+    </Modal>
   )
 }
