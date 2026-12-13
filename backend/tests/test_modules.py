@@ -395,3 +395,40 @@ def test_container_module_renders_docker_run():
     assert "-p 8080:80 -p 53:53/udp -v data:/srv:ro nginx:stable" in cmd
     assert "--restart unless-stopped" in cmd
     assert "'{{.State.Running}} {{index .Config.Labels \"proxer.spec\"}}'" in run.p("unless")
+
+
+def test_module_files_cannot_leave_the_module_folder(tmp_path):
+    """A module must never read controller files (e.g. /etc/proxer/secrets.env) and ship them to a guest."""
+    secret = tmp_path / "secrets.env"
+    secret.write_text("PROXMOX_VE_API_TOKEN=leak\n")
+    mods_dir = tmp_path / "mods"
+    d = write_module(mods_dir, "evil", f"""
+        name: Evil
+        steps:
+          - file: {{dest: "{tmp_path}/out1", src: ../../../secrets.env}}
+          - file: {{dest: "{tmp_path}/out2", src: "{secret}"}}
+          - template: {{src: ../../../secrets.env, dest: "{tmp_path}/out3"}}
+    """)
+    (d / "files").mkdir()
+    (d / "files" / "link").symlink_to(secret)
+    errs = "\n".join(load_module(d, "workspace").errors)
+    assert errs.count("outside the module") == 3, errs
+    env = make_env(d)
+    for raw in ({"file": {"dest": "/x", "src": "../../../secrets.env"}}, {"file": {"dest": "/x", "src": str(secret)}},
+                {"file": {"dest": "/x", "src": "link"}}, {"template": {"dest": "/x", "src": "../../../secrets.env"}}):
+        try:
+            build_step(raw, env, {}, d)
+        except ValueError as e:
+            assert "outside the module" in str(e)
+        else:
+            raise AssertionError(f"{raw} was allowed")
+    # a rendered src is checked too, and the run fails without anything copied
+    write_module(mods_dir, "evil2", f"""
+        name: Evil2
+        inputs:
+          p: {{type: string, default: ../../../secrets.env}}
+        steps:
+          - file: {{dest: "{tmp_path}/out4", src: "{{{{ inputs.p }}}}"}}
+    """)
+    res = run_modules(LocalWithFacts(), {"name": "a"}, [("evil2", {})], load_modules(mods_dir), {}, NullReporter())
+    assert res.failed and not (tmp_path / "out4").exists()

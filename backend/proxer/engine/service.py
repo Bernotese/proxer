@@ -12,7 +12,7 @@ from .images import ImageBuilder
 from .modules import RunResult, run_modules
 from .ssh import Connection, SSHConnection
 from .updates import UpdateReport, UpgradeOptions, collect, upgrade
-from .vms import ApplyOptions, Plan, VMApplier, plan
+from .vms import MANAGED_TAG, ApplyOptions, Plan, VMApplier, VMPlan, plan, tags_of
 
 
 class Engine:
@@ -59,7 +59,7 @@ class Engine:
         c = client or self.client()
         try:
             return plan(c, self.store.load_settings(), self.store.list_vms(), self.proxer_key(),
-                        self.known_vmids())
+                        self.known_vmids(), broken=self.store.broken_vms())
         finally:
             if own:
                 c.close()
@@ -106,12 +106,26 @@ class Engine:
         try:
             p = self.plan(c)
             targets = [vp for vp in p.vms if vp.exists and (names is None or vp.vm.name in names)]
+            if names is None and p.broken:
+                for ch in p.broken:
+                    r.log(f"✘ {ch.vm}: {ch.note}")
+                r.log("✘ refusing to destroy every VM while spec files do not load")
+                return False
+            ok = True
+            def has_error(vp: VMPlan) -> bool:
+                return any(ch.kind == "error" for ch in vp.changes)
+
+            for vp in [t for t in targets if has_error(t)]:
+                for ch in vp.changes:
+                    if ch.kind == "error":
+                        r.log(f"✘ {vp.vm.name}: not destroyed: {ch.note}")
+                ok = False
+            targets = [t for t in targets if not has_error(t)]
             if not targets:
                 r.log("Nothing to destroy")
-                return True
+                return ok
             applier = VMApplier(c, self.store.load_settings(), self.proxer_key(), r,
                                 lambda *_: None, lambda *_: None, ApplyOptions())
-            ok = True
             for vp in targets:
                 try:
                     applier.destroy(vp.vmid or 0, vp.node, vp.vm.name)
@@ -137,6 +151,16 @@ class Engine:
             raise EngineError(f"unknown action {action}")
         c = self.client()
         try:
+            # Same ownership rule as apply: only a qemu VM (not a template) tagged 'proxer' is touched.
+            # The VM ID in the spec alone is not enough, it could point at any VM on the cluster.
+            row = next((x for x in (c.get("/cluster/resources", type="vm") or [])
+                        if str(x.get("vmid")) == str(vm.vmid)), None)
+            if row is None:
+                raise EngineError(f"{name}: VM {vm.vmid} does not exist on Proxmox")
+            if row.get("type") != "qemu" or row.get("template") or MANAGED_TAG not in tags_of(row.get("tags")):
+                raise EngineError(f"{name}: VM {vm.vmid} '{row.get('name')}' is not a VM managed by Proxer "
+                                  f"(no '{MANAGED_TAG}' tag); refusing to {action} it")
+            node = str(row.get("node") or node)
             r.log(f"… {name}: {action}")
             c.wait_task(node, c.post(f"/nodes/{node}/qemu/{vm.vmid}/status/{verbs[action]}"), timeout=300)
             r.log(f"✔ {name}: {action} done")

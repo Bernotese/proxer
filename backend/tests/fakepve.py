@@ -28,6 +28,7 @@ class FakePVE:
         self.calls: list[tuple[str, str, dict]] = []
         self.agent_ips: dict[int, list[str]] = {}
         self.auto_ip = True  # running VMs report 10.0.0.<vmid % 250>
+        self.nodes_extra: list[str] = []  # more cluster nodes in GET /nodes
         self.auto_poweroff = True  # a started VM with cicustom powers itself off (image builds)
         self.fail_tasks: set[str] = set()  # task types that end with an error
         self.status_code: int | None = None  # force every answer to this status
@@ -106,7 +107,7 @@ class FakePVE:
         if method == "GET" and path == "/version":
             return {"version": "9.1.2", "release": "9.1", "repoid": "abcdef"}
         if method == "GET" and path == "/nodes":
-            return [{"node": n, "status": "online"}]
+            return [{"node": x, "status": "online"} for x in [n, *self.nodes_extra]]
         if method == "GET" and path == f"/nodes/{n}/storage":
             return self.storages
         if method == "GET" and path == f"/nodes/{n}/network":

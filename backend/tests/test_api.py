@@ -547,3 +547,27 @@ def test_ui_guards_image_in_use_reserved_names_token_flag(env):
 
     info = c.get("/api/info").json()
     assert info["token_present"] is True and info["secrets_present"] is True
+
+
+def test_power_and_destroy_only_touch_proxer_vms(env):
+    c = env
+    c.pve.add_vm(500, "infra", status="running")  # not tagged proxer, e.g. the GitLab VM
+    r = c.put("/api/vms/web01", json={"name": "web01", "vmid": 500})
+    assert r.status_code == 200, r.text
+    j = run(c, "power", "web01", action="stop")
+    assert j["status"] == "failed" and "not a VM managed by Proxer" in "\n".join(j["log"])
+    assert c.pve.vms[500]["status"] == "running"
+    j = run(c, "destroy", "web01")
+    assert j["status"] == "failed" and 500 in c.pve.vms
+
+
+def test_broken_spec_file_blocks_destroy(env):
+    c = env
+    c.pve.add_vm(130, "db", tags="proxer", status="running")
+    (c.ws / "vms").mkdir(exist_ok=True)
+    (c.ws / "vms" / "db.yaml").write_text("name: db\nvmid: 130\ncores: [\n")
+    j = run(c, "apply", allow_destroy=True, destroy_vmids=[130])
+    assert j["status"] == "failed" and 130 in c.pve.vms
+    assert any("do not load" in line for line in j["log"])
+    j = run(c, "destroy", None, all=True)
+    assert j["status"] == "failed" and 130 in c.pve.vms

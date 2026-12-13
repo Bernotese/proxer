@@ -89,7 +89,11 @@ create_user() {
   if ! id "$SVC_USER" >/dev/null 2>&1; then
     useradd --system --home-dir "$DATA_DIR" --create-home --shell /bin/bash "$SVC_USER"
   fi
-  install -d -o "$SVC_USER" -g "$SVC_USER" -m 0750 "$DATA_DIR" "$CONF_DIR" "$CONF_DIR/ssh"
+  install -d -o "$SVC_USER" -g "$SVC_USER" -m 0750 "$DATA_DIR" "$CONF_DIR"
+  # $CONF_DIR belongs to the service user (it rotates its own password hash, tokens and keys there).
+  # So root never writes, chowns or sources anything inside it: whatever is in there is created and
+  # changed as $SVC_USER (as_proxer), which keeps a compromised service from becoming root.
+  as_proxer install -d -m 0750 "$CONF_DIR/ssh"
   install -d -m 0755 "$APP_DIR"
   msg_ok "Service user '$SVC_USER' ready"
 }
@@ -151,7 +155,7 @@ install_app() {
 # Self-signed certificate for the web UI (replace tls/proxer.crt and .key with your own any time).
 make_cert() {
   [[ "$PROXER_TLS" == yes ]] || return 0
-  install -d -o "$SVC_USER" -g "$SVC_USER" -m 0750 "$TLS_DIR"
+  as_proxer install -d -m 0750 "$TLS_DIR"
   if [[ -s "$TLS_DIR/proxer.crt" && -s "$TLS_DIR/proxer.key" ]]; then
     msg_ok "Web UI certificate exists ($TLS_DIR/proxer.crt)"
     return
@@ -164,14 +168,11 @@ make_cert() {
     [[ "$ip" == *:* ]] && continue
     san+=",IP:$ip"
   done
-  (
-    umask 077
-    quiet openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 825 \
-      -subj "/CN=$(hostname)" -addext "subjectAltName=$san" \
-      -keyout "$TLS_DIR/proxer.key" -out "$TLS_DIR/proxer.crt"
-  )
-  chown "$SVC_USER:$SVC_USER" "$TLS_DIR/proxer.key" "$TLS_DIR/proxer.crt"
-  chmod 0644 "$TLS_DIR/proxer.crt"
+  # shellcheck disable=SC2016  # $@ is for the inner sh
+  quiet as_proxer sh -c 'umask 077 && exec "$@"' sh openssl req -x509 -newkey ec \
+    -pkeyopt ec_paramgen_curve:P-256 -nodes -days 825 -subj "/CN=$(hostname)" -addext "subjectAltName=$san" \
+    -keyout "$TLS_DIR/proxer.key" -out "$TLS_DIR/proxer.crt"
+  as_proxer chmod 0644 "$TLS_DIR/proxer.crt"
   msg_ok "Created a self-signed certificate for the web UI ($san)"
 }
 
@@ -184,8 +185,10 @@ ui_url() {
 
 configure() {
   make_cert
-  # Environment for the service and the `proxer` wrapper.
-  cat >"$CONF_DIR/proxer.env" <<EOF
+  # Environment for the service and the `proxer` wrapper. Written as the service user (see create_user);
+  # an older install has it root-owned, so remove it first (the service user owns the directory).
+  as_proxer rm -f "$CONF_DIR/proxer.env"
+  as_proxer tee "$CONF_DIR/proxer.env" >/dev/null <<EOF
 # Managed by the Proxer installer; re-written on every update.
 PROXER_WORKSPACE=$WORKSPACE
 PROXER_SECRETS=$CONF_DIR/secrets.env
@@ -199,7 +202,7 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 PROXER_BACKUP_DIR=$DATA_DIR/backups
 EOF
   if [[ "$PROXER_TLS" == yes ]]; then
-    cat >>"$CONF_DIR/proxer.env" <<EOF
+    as_proxer tee -a "$CONF_DIR/proxer.env" >/dev/null <<EOF
 PROXER_TLS_CERT=$TLS_DIR/proxer.crt
 PROXER_TLS_KEY=$TLS_DIR/proxer.key
 PROXER_HTTP_REDIRECT_PORT=$PROXER_PORT
@@ -207,18 +210,25 @@ EOF
   fi
   # Left over from Proxer 0.1 (Terraform + Ansible); no longer used.
   rm -rf "$DATA_DIR/.terraform.d"
-  chmod 0644 "$CONF_DIR/proxer.env"
+  as_proxer chmod 0644 "$CONF_DIR/proxer.env"
 
   # Proxmox API token. The host script fills it in; otherwise leave a template.
-  if [[ ! -s "$CONF_DIR/secrets.env" ]]; then
-    cat >"$CONF_DIR/secrets.env" <<'EOF'
+  if ! as_proxer test -s "$CONF_DIR/secrets.env"; then
+    # shellcheck disable=SC2016  # $1 is for the inner sh
+    as_proxer sh -c 'umask 077 && cat >"$1"' sh "$CONF_DIR/secrets.env" <<'EOF'
 # Proxmox API token for Proxer. Format:
 # PROXMOX_VE_API_TOKEN=proxer@pve!proxer=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
 EOF
     msg_warn "No Proxmox API token yet: add it to $CONF_DIR/secrets.env"
   fi
-  chown "$SVC_USER:$SVC_USER" "$CONF_DIR/secrets.env"
-  chmod 0600 "$CONF_DIR/secrets.env"
+  # Pushed by the host installer as root: hand a plain root-owned file over, never through a link.
+  local f
+  for f in "$CONF_DIR/secrets.env" "$CONF_DIR/pve-ca.pem"; do
+    if [[ -f "$f" && ! -L "$f" && "$(stat -c '%u %h' "$f")" == "0 1" ]]; then
+      chown -h "$SVC_USER:$SVC_USER" "$f"
+    fi
+  done
+  as_proxer chmod 0600 "$CONF_DIR/secrets.env"
 
   # SSH key Proxer uses to log in to the VMs; its public half goes into every VM via cloud-init.
   if [[ ! -f "$SSH_KEY" ]]; then
@@ -229,10 +239,12 @@ EOF
   seed_workspace
 
   # `proxer ...` from a root shell runs as the service user, so files stay readable by the service.
+  # Root drops to the service user *before* reading proxer.env: the file lives in a directory the
+  # service user owns, so sourcing it as root would let a compromised service run code as root.
   cat >/usr/local/bin/proxer <<EOF
 #!/usr/bin/env bash
+if [[ \$(id -u) -eq 0 ]]; then exec runuser -u $SVC_USER -- "\$0" "\$@"; fi
 set -a; . $CONF_DIR/proxer.env; set +a
-if [[ \$(id -u) -eq 0 ]]; then exec runuser -u $SVC_USER -- $VENV/bin/proxer "\$@"; fi
 exec $VENV/bin/proxer "\$@"
 EOF
   cat >/usr/local/bin/proxer-update <<EOF
@@ -255,8 +267,8 @@ EOF
 }
 
 seed_workspace() {
-  [[ -e "$WORKSPACE/proxer.yaml" ]] && return
-  install -d -o "$SVC_USER" -g "$SVC_USER" "$WORKSPACE"
+  as_proxer test -e "$WORKSPACE/proxer.yaml" && return
+  as_proxer mkdir -p "$WORKSPACE"
   local pub
   pub="$(cat "$SSH_KEY.pub")"
   {
@@ -271,8 +283,7 @@ seed_workspace() {
     [[ -n "${PROXER_SEED_BRIDGE:-}" ]] && echo "default_bridge: '${PROXER_SEED_BRIDGE}'"
     echo "default_ssh_keys:"
     echo "- '${pub}'"
-  } >"$WORKSPACE/proxer.yaml"
-  chown "$SVC_USER:$SVC_USER" "$WORKSPACE/proxer.yaml"
+  } | as_proxer tee "$WORKSPACE/proxer.yaml" >/dev/null
   msg_ok "Seeded first-run settings in $WORKSPACE/proxer.yaml"
 }
 
@@ -339,7 +350,13 @@ Description=Proxer backup (workspace and $CONF_DIR)
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/bin/proxer backup --keep 14
+User=$SVC_USER
+Group=$SVC_USER
+EnvironmentFile=$CONF_DIR/proxer.env
+WorkingDirectory=$DATA_DIR
+ExecStart=$VENV/bin/proxer backup --keep 14
+NoNewPrivileges=yes
+UMask=0077
 EOF
   cat >/etc/systemd/system/proxer-backup.timer <<EOF
 [Unit]

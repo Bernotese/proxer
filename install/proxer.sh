@@ -438,8 +438,10 @@ grant_token() {
 push_ca() {
   if [[ -r /etc/pve/pve-root-ca.pem ]]; then
     pct exec "$CTID" -- install -d -m 0750 /etc/proxer
+    # rm first and chown -h: the file sits in a directory the service user owns (never follow a link)
+    pct exec "$CTID" -- rm -f /etc/proxer/pve-ca.pem
     pct push "$CTID" /etc/pve/pve-root-ca.pem /etc/proxer/pve-ca.pem --perms 0644
-    pct exec "$CTID" -- sh -c 'id proxer >/dev/null 2>&1 && chown proxer:proxer /etc/proxer/pve-ca.pem || true'
+    pct exec "$CTID" -- sh -c 'id proxer >/dev/null 2>&1 && chown -h proxer:proxer /etc/proxer/pve-ca.pem || true'
     msg_ok "Copied the Proxmox cluster CA to /etc/proxer/pve-ca.pem (TLS to Proxmox is verified)"
   else
     msg_warn "No /etc/pve/pve-root-ca.pem; run 'proxer trust' in the container to pin the certificate"
@@ -467,6 +469,7 @@ create_token() {
       "$TOKEN_USER" "$TOKEN_NAME" "$secret" "https://$(host_ip "$BRIDGE"):8006/" >"$TMP/secrets.env"
   )
   pct exec "$CTID" -- install -d -m 0750 /etc/proxer
+  pct exec "$CTID" -- rm -f /etc/proxer/secrets.env
   pct push "$CTID" "$TMP/secrets.env" /etc/proxer/secrets.env --perms 0600
   push_ca
   rm -f "$TMP/secrets.env"

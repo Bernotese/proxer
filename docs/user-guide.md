@@ -796,6 +796,8 @@ options `apt`, `docker`, `stacks` (list of names, or `null` for all), `prune`, `
 and `deploy` are `allow_destroy`, `destroy_vmids` and `allow_replace`.
 
 With `allow_destroy`, pass the VM IDs you checked in the plan as `destroy_vmids` (the UI does).
+Nothing is destroyed while a file under `vms/` does not load: fix the file first (the plan lists it
+as an error).
 Without the list Proxer destroys at most 3 VMs that left the spec, and none when the spec has no
 VMs at all, so a wrong or empty workspace cannot wipe the cluster.
 
