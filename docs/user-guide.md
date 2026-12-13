@@ -448,18 +448,38 @@ schedule, add an `upgrade` schedule (see [Schedules](#10-schedules)).
 Modules configure the inside of a guest. The **Modules** page gives an overview first:
 
 - **Tiles** with the number of modules, how many are in use and on how many machines, the
-  baseline, and modules that need attention (invalid, or with drift on a machine).
+  baseline, and modules that need attention (invalid, or with drift on a machine). A click on a
+  tile filters the list (or opens the matrix).
 - The **Baseline** card: the modules every machine gets (see below).
-- **Cards** for every module, filterable by category and searchable. Each card shows the icon,
-  whether it is built-in or yours, a coloured strip with one segment per step (by step type),
-  the number of steps and inputs, its ports, how many machines use it, and what it needs or
-  conflicts with. **Dependencies** switches to a map: modules on the left run first, arrows
-  point to what a module needs, dashed red arcs mark conflicts.
+- A search (name, description, input keys) and **filter chips**: *In use*, *Unused*, *Baseline*,
+  *Yours*, *Needs attention*, and one chip per category.
+- Three views:
+  - **Catalog**: compact cards grouped by category. Each card shows the icon, name and id, a
+    one-line description, how many machines use it, built-in / yours / your override, baseline,
+    invalid or drift badges, the number of steps and inputs, its ports, and what it needs or
+    conflicts with.
+  - **Machines × modules**: a row per machine, a column per module in use. **B** = the module
+    comes from the baseline, a dot = the machine lists it itself (blue when that replaces the
+    baseline's values), the small number = values set (not defaults), an amber ring = drift,
+    **!** = invalid or a required value is missing. Hover a cell for its values.
+  - **Dependencies**: a map; modules on the left run first, arrows point to what a module needs,
+    dashed red arcs mark conflicts.
 
-Click a module for its page: description and notes, **How it runs** (every step in order with
-its type, main parameter, conditions, loops and the handlers it notifies; unguarded commands are
-flagged), the inputs with defaults and validation, dependencies, ports, the machines that use it
-(with drift), and its files.
+Click a module for its page. A bar at the top jumps to its sections:
+
+- **About**: description, notes, homepage.
+- **Inputs**: a table with label and key, type, default and the rules (required, options,
+  min/max, pattern). The copy button next to a key copies `{{ inputs.<key> }}` for templates.
+- **Values on machines**: every input in rows, the default, the baseline and each machine that
+  runs the module in columns, coloured by where the value comes from. A column header leads to
+  the machine or the baseline, where you change it.
+- **How it runs**: every step in order with its type, main parameter, conditions, loops and the
+  handlers it notifies; unguarded commands are flagged. Handlers below.
+- **Files**: `module.yaml`, templates and files (folded in).
+- On the side: category, systems, run order, version, source, ports, dependencies, and the
+  machines that use it (shield = from the baseline, amber = drift).
+
+`#/modules/~baseline` opens the baseline editor directly (the Variables page links there).
 
 ### Create and edit modules in the UI
 
@@ -565,6 +585,38 @@ Use the editor above, or put a folder `modules/<id>/` with a `module.yaml` into 
 with git. A folder with the id of a built-in module replaces it. The format, all ten step types
 and a complete example are in [modules.md](modules.md). Errors in a module appear on the Modules
 page; a VM with an invalid module reports that module as failed.
+
+---
+
+### Variables: every value in one place
+
+The **Variables** page (`GET /api/variables`) shows, read-only, every value the modules get and
+where it comes from:
+
+| Source | Meaning |
+|---|---|
+| module default | Set nowhere; the `default` in `module.yaml` |
+| baseline | Set in `baseline.yaml` (for modules that come from the baseline) |
+| machine | Set in `vms/<name>.yaml`; wins. If a machine lists a baseline module itself, only its own values count |
+| unset | No value; a required one is flagged as missing |
+
+Views:
+
+- **By machine**: every machine with its modules (baseline ones first) and the effective value
+  of each input, its source, a link to edit it, and the template expression with a copy button.
+- **By module**: per module a table of inputs × (default, baseline, every machine).
+- **All values**: one flat table (scope, where, module, key, value, source, expression) to search
+  and filter.
+- **Settings & templates**: the settings in `proxer.yaml`, what a module can read in templates
+  (`inputs.*`, `vm.*`, `facts.*`, `registered.*`, `item`, `secret('name')`) and the `vm.*`
+  values of one machine.
+
+Filter chips narrow the list by source, *secrets* shows only secret inputs, and *Only values set
+somewhere* hides the defaults. Secret values are never shown (the page reads only the secret
+store's entry names): only *set* or *not set* and the entry that holds the value
+(`inputs/<machine>/<module>_<key>`, `inputs/_baseline/…`, or the entry a `vault:<name>` value
+points to), with a link to it on the Secrets page. Each machine also lists dependency and conflict
+warnings for the modules it really gets (baseline included, exclusions respected).
 
 ---
 
@@ -723,6 +775,7 @@ Logging out ends the session on the server too: a copied session cookie stops wo
 | `GET /api/updates`, `GET /api/vms/{name}/updates` | Last update check (apt packages, reboot, docker stacks and images) |
 | `GET/PUT /api/images/{id}`, `GET /api/images` | Images and built versions |
 | `GET /api/modules`, `GET /api/modules/{id}` | Modules (with errors, YAML and files) |
+| `GET /api/variables` | Every variable: settings, baseline inputs, effective inputs per machine with their source (secrets only as set/unset), template context |
 | `GET/PUT /api/settings`, `GET/PUT /api/schedules` | Settings and schedules |
 | `GET /api/status`, `GET /api/nodes` | Live state from Proxmox |
 | `GET /api/doctor`, `GET /api/proxmox/check` | Readiness checks, connection test |

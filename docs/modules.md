@@ -160,6 +160,10 @@ Generated secrets keep their value across runs, so a module can create a databas
 first run and use the same one later. Every value read from the vault during a run is masked in
 the job's log and events, like secret inputs. Entry names: lowercase letters, digits and `. _ / -`.
 
+The **Variables** page (Settings & templates view, or `GET /api/variables`) lists the actual
+`vm.*` values of each machine and every input value with where it comes from, each with a button
+that copies the expression.
+
 Filters: `quote` (shell-quote), `sql` (SQL string literal, `'` doubled), `sql_ident` (SQL identifier:
 `` `name` `` for MariaDB, `sql_ident('pg')` gives `"name"` for PostgreSQL), `to_json`, `to_yaml`, plus the
 Jinja2 built-ins. Use `| quote` for every value that goes into a shell command, and give inputs that

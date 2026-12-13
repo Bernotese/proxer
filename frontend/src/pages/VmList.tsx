@@ -83,8 +83,11 @@ export default function VmList() {
             <span className="mono">{list.length} {list.length === 1 ? 'unit' : 'units'}</span>
           </div>
           <div className="rack-units">
-            {list.map(({ vm, address, drift }) => {
+            {list.map(({ vm, address, drift, modules_effective }) => {
               const st = live?.vms[vm.name]
+              // Baseline modules count too: a machine without its own modules still gets them (B-14).
+              const fromBaseline = (modules_effective ?? []).filter((m) => m.source === 'baseline')
+              const hasModules = (modules_effective?.length ?? vm.modules.length) > 0
               const ip = st?.ipv4[0] ?? address
               const running = st?.status === 'running'
               const state = liveState(st, vm, live)
@@ -101,9 +104,10 @@ export default function VmList() {
                       <UpdateBadges report={updates[vm.name]} />
                     </div>
                     {vm.description && <div className="unit-desc" title={vm.description}>{vm.description}</div>}
-                    {(vm.modules.length > 0 || vm.tags.length > 0) && (
+                    {(hasModules || vm.tags.length > 0) && (
                       <div className="chips small">
                         {vm.modules.map((a) => <a key={a.id} className="chip" href={`#/modules/${a.id}`}>{mods[a.id]?.name ?? a.id}</a>)}
+                        {fromBaseline.length > 0 && <a className="chip" href="#/modules" title={`From the baseline: ${fromBaseline.map((m) => mods[m.id]?.name ?? m.id).join(', ')}`}>+{fromBaseline.length} baseline</a>}
                         {vm.tags.map((t) => <span key={t} className="chip tag">#{t}</span>)}
                       </div>
                     )}
@@ -128,7 +132,7 @@ export default function VmList() {
                           <button className="icon-btn" title="Reboot" aria-label={`Reboot ${vm.name}`} onClick={() => job('power', vm.name, { action: 'reboot' })}><Icon name="reboot" /></button>
                         </>
                       : <button className="icon-btn" title="Start" aria-label={`Start ${vm.name}`} onClick={() => job('power', vm.name, { action: 'start' })}><Icon name="play" /></button>)}
-                    {st?.found && vm.modules.length > 0 && <>
+                    {st?.found && hasModules && <>
                       <button title="Run the modules on this machine" onClick={() => job('configure', vm.name)}><Icon name="wrench" />Configure</button>
                       <button title="Check the modules without changing anything" onClick={() => job('check', vm.name)}><Icon name="eye" />Check</button>
                     </>}

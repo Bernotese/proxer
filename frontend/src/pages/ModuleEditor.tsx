@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api } from '../api'
 import { Badge, Card, ErrorBox, Field, listToText, textToList } from '../components/ui'
 import { ICON_NAMES, Icon, categoryLook, stepLook } from '../components/icons'
@@ -50,6 +50,8 @@ export default function ModuleEditor({ id, from }: { id?: string; from?: string 
   const [idTouched, setIdTouched] = useState(!!id)
   const [yamlEdit, setYamlEdit] = useState<string | null>(null)
   const [openStep, setOpenStep] = useState<number | null>(0)
+  const [kept, setKept] = useState<string[]>([])
+  const [validating, setValidating] = useState(true)
 
   useEffect(() => {
     api.stepTypes().then(setTypes).catch((e) => setError(e.message))
@@ -58,20 +60,27 @@ export default function ModuleEditor({ id, from }: { id?: string; from?: string 
     if (src) api.module(src).then((m) => {
       const d = fromSpec(m.spec)
       if (from) { d.id = `${m.id}-copy`; d.name = `${m.name} (copy)` }
-      setDraft(d); setTemplates(m.templates); setFiles(m.static_files); setSource(id ? m.source : null)
+      setDraft(d); setTemplates(m.templates); setFiles(m.static_files); setSource(id ? m.source : null); setKept(m.kept_files ?? [])
     }).catch((e) => setError(e.message))
   }, [id, from])
 
-  // Live validation, debounced.
-  const timer = useRef<number | undefined>(undefined)
+  // Live validation, debounced. It checks exactly what Save would send (the YAML while it is being edited,
+  // else the form), and an answer to an older request never overwrites a newer one.
+  const seq = useRef(0)
   useEffect(() => {
     if (!draft) return
-    window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => {
-      api.validateModule({ spec: toSpec({ ...draft, id: draft.id || 'new-module', name: draft.name || 'New module' }), templates, files })
-        .then(setCheck).catch((e) => setCheck({ ok: false, parsed: false, errors: [e.message], warnings: [], yaml: '', spec: toSpec(draft), module: null as never }))
+    const n = ++seq.current
+    setValidating(true)
+    const t = window.setTimeout(() => {
+      const body = yamlEdit !== null ? { yaml: yamlEdit, templates, files }
+        : { spec: toSpec({ ...draft, id: draft.id || 'new-module', name: draft.name || 'New module' }), templates, files }
+      api.validateModule(body)
+        .then((r) => { if (n === seq.current) setCheck(r) })
+        .catch((e) => { if (n === seq.current) setCheck({ ok: false, parsed: false, errors: [e.message], warnings: [], yaml: '', spec: toSpec(draft), module: null as never }) })
+        .finally(() => { if (n === seq.current) setValidating(false) })
     }, 350)
-  }, [draft, templates, files])
+    return () => window.clearTimeout(t)
+  }, [draft, templates, files, yamlEdit])
 
   const categories = useMemo(() => [...new Set(['System', 'Containers', 'Web', 'Databases', 'Monitoring', 'Security', ...mods.map((m) => m.category)])], [mods])
   if (!draft) return <><a className="muted small" href="#/modules">← Modules</a><ErrorBox error={error} />{!error && <p className="muted">Loading…</p>}</>
@@ -80,7 +89,17 @@ export default function ModuleEditor({ id, from }: { id?: string; from?: string 
   const isNew = !id
   const others = mods.filter((m) => m.id !== draft.id)
   const handlerNames = draft.handlers.map(([k]) => k)
-  const errors = check?.errors ?? []
+  // Inputs and handlers are pairs in the form but a mapping in module.yaml: a repeated name would silently
+  // drop the earlier definition, so it blocks saving.
+  const dups = (names: string[]) => [...new Set(names.filter((k, i) => names.indexOf(k) !== i))]
+  const local = yamlEdit !== null ? [] : [
+    ...dups(draft.inputs.map(([k]) => k)).map((k) => `input '${k}' is defined more than once`),
+    ...(draft.inputs.some(([k]) => !k.trim()) ? ['an input has no key'] : []),
+    ...dups(draft.handlers.map(([k]) => k)).map((k) => `handler '${k}' is defined more than once`),
+    ...(draft.handlers.some(([k]) => !k.trim()) ? ['a handler has no name'] : []),
+  ]
+  const errors = [...local, ...(check?.errors ?? [])]
+  const canSave = !saving && !validating && check !== null && check.ok && local.length === 0
   const missingTemplates = draft.steps.flatMap((s) => {
     const t = (s.template as Record<string, unknown> | undefined)?.src
     return typeof t === 'string' && t && !(t in templates) ? [t] : []
@@ -91,7 +110,8 @@ export default function ModuleEditor({ id, from }: { id?: string; from?: string 
     setSaving(true); setError(null)
     try {
       const body = yamlEdit !== null ? { yaml: yamlEdit, templates, files } : { spec: toSpec(draft), templates, files }
-      const r = await api.saveModule(draft.id, body)
+      const target = yamlEdit !== null ? (check?.spec?.id || draft.id) : draft.id
+      const r = await api.saveModule(target, body, isNew)
       go(`/modules/${encodeURIComponent(r.id)}`)
     } catch (e) { setError((e as Error).message) } finally { setSaving(false) }
   }
@@ -117,9 +137,9 @@ export default function ModuleEditor({ id, from }: { id?: string; from?: string 
           {source === 'builtin' && <p className="muted small">Saving writes your copy to <code>modules/{draft.id}/</code> in the workspace. It replaces the built-in module until you delete it.</p>}
         </div>
         <div className="row gap center">
-          {check && (check.ok ? <Badge tone="ok">✓ valid</Badge> : <Badge tone="bad">{errors.length} problem{errors.length === 1 ? '' : 's'}</Badge>)}
+          {validating ? <Badge>checking…</Badge> : check && (errors.length === 0 ? <Badge tone="ok">✓ valid</Badge> : <Badge tone="bad">{errors.length} problem{errors.length === 1 ? '' : 's'}</Badge>)}
           <button onClick={() => go(id ? `/modules/${encodeURIComponent(id)}` : '/modules')}>Cancel</button>
-          <button className="primary" disabled={saving || (check !== null && !check.ok)} onClick={save}>{saving ? 'Saving…' : 'Save & commit'}</button>
+          <button className="primary" disabled={!canSave} title={validating ? 'Checking the module…' : undefined} onClick={save}>{saving ? 'Saving…' : 'Save & commit'}</button>
         </div>
       </header>
       <ErrorBox error={error} />
@@ -128,7 +148,8 @@ export default function ModuleEditor({ id, from }: { id?: string; from?: string 
         <Card>
           <div className="tabs">
             {TABS.map(([t, l, n]) => (
-              <button key={t} className={tab === t ? 'tab active' : 'tab'} onClick={() => setTab(t)}>{l}{n ? <span className="tab-count">{n}</span> : null}</button>
+              <button key={t} className={tab === t ? 'tab active' : 'tab'} disabled={yamlEdit !== null && t !== 'yaml'}
+                title={yamlEdit !== null && t !== 'yaml' ? 'Apply the YAML to the form or discard it first' : undefined} onClick={() => setTab(t)}>{l}{n ? <span className="tab-count">{n}</span> : null}</button>
             ))}
           </div>
 
@@ -247,6 +268,7 @@ export default function ModuleEditor({ id, from }: { id?: string; from?: string 
                 <button className="link small" onClick={() => setTemplates({ ...templates, ...Object.fromEntries(missingTemplates.map((t) => [t, '# Managed by Proxer\n'])) })}> Create them</button></div>}
               <FileSet title="templates/" hint="Jinja2 templates for template steps, rendered with inputs, vm and facts." files={templates} onChange={setTemplates} placeholder="site.conf.j2" />
               <FileSet title="files/" hint="Static files for file steps with src (text files only here)." files={files} onChange={setFiles} placeholder="logo.txt" />
+              {kept.length > 0 && <p className="muted small">Kept as they are (binary, larger than 256 KiB or in a subfolder; change them in the workspace with git): {kept.map((f) => <code key={f}>{f}</code>).reduce<ReactNode[]>((a, x, i) => (i ? [...a, ' ', x] : [x]), [])}{from ? '. A duplicate does not copy them.' : ''}</p>}
             </div>
           )}
 
@@ -285,7 +307,8 @@ export default function ModuleEditor({ id, from }: { id?: string; from?: string 
           </Card>
           <Card title="Checks">
             {!check && <p className="muted small">Checking…</p>}
-            {check && check.ok && !check.warnings.length && <p className="ok-text small">✓ The module is valid.</p>}
+            {check && !validating && errors.length === 0 && !check.warnings.length && <p className="ok-text small">✓ The module is valid.</p>}
+            {yamlEdit !== null && <p className="muted small">Checking the YAML you are editing; Save writes it as written.</p>}
             <ul className="problems">
               {errors.map((e) => <li key={e} className="bad-text"><Icon name="alert" size={13} /> {e}</li>)}
               {check?.warnings.map((w) => <li key={w} className="warn-text"><Icon name="alert" size={13} /> {w}</li>)}
