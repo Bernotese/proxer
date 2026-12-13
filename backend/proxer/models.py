@@ -164,15 +164,18 @@ class Image(BaseModel):
         return v
 
 
-ScheduleAction = Literal["image-build", "drift", "configure", "apply", "backup"]
+ScheduleAction = Literal["image-build", "drift", "configure", "apply", "backup", "updates", "upgrade"]
 
 
 class Schedule(BaseModel):
     id: str
     cron: str
     action: ScheduleAction
-    target: str | None = None  # image id for image-build, VM name for configure (empty = all)
+    # image id for image-build, VM name for configure, updates and upgrade (empty = all)
+    target: str | None = None
     enabled: bool = True
+    # Job options, e.g. for upgrade: {apt: true, docker: true, stacks: [...], prune: true, reboot: false}
+    options: dict[str, Any] = Field(default_factory=dict)
 
 
 class Schedules(BaseModel):

@@ -1,0 +1,470 @@
+"""Pending updates on a guest, and applying them. Agentless: everything goes over SSH.
+
+Two sources:
+
+* **apt**: ``apt-get update``, then a simulated ``apt-get upgrade --with-new-pkgs`` (the stable
+  apt interface, and exactly what an upgrade would do). Packages from a ``*-security`` pocket
+  are flagged. ``/var/run/reboot-required`` (and ``.pkgs``) tells whether a reboot is due.
+* **docker** (only when docker is installed and running): the running containers, grouped by
+  compose project, and for each image tag whether the registry has a newer image. Nothing is
+  pulled: the local ``RepoDigests`` are compared with the registry digest from
+  ``docker buildx imagetools inspect`` (the buildx plugin ships with the docker module).
+  Registry errors (rate limits, private registries) make that one image "unknown".
+
+``upgrade`` runs ``apt-get upgrade --with-new-pkgs`` (installs new dependencies, e.g. a new
+kernel, but never removes packages the way ``dist-upgrade`` can), then ``docker compose pull``
+and ``up -d`` per compose stack, an optional ``docker image prune`` and an optional reboot.
+"""
+from __future__ import annotations
+
+import json
+import re
+import shlex
+import time
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+from . import Reporter
+from .ssh import Connection, Result
+from .steps import APT_ENV
+
+UNREACHABLE_RC = 255  # what ssh returns when it cannot connect
+SECTION = re.compile(r"^@@(\S+)(?: (.*))?$")
+INST = re.compile(r"^Inst (\S+) (?:\[([^\]]*)\] )?\((\S+)(.*?)\)(?: \[.*\])?\s*$")
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+@dataclass
+class AptPackage:
+    name: str
+    current: str | None  # None: a new package (a dependency, e.g. a new kernel)
+    candidate: str
+    origin: str = ""
+    security: bool = False
+
+
+@dataclass
+class Container:
+    name: str
+    image: str  # the reference the container was started from, e.g. traefik/whoami:latest
+    image_id: str = ""
+    project: str | None = None
+    service: str | None = None
+    state: str = ""
+    # current | outdated (registry has a newer image) | recreate (a newer image is already
+    # pulled, the container still runs the old one) | pinned (by digest) | local (built here,
+    # no registry digest) | unknown (registry not reachable, rate limit, ...)
+    status: str = "unknown"
+    note: str = ""
+
+
+@dataclass
+class Stack:
+    name: str
+    status: str = ""
+    working_dir: str | None = None
+    config_files: list[str] = field(default_factory=list)
+    containers: list[str] = field(default_factory=list)
+    outdated: int = 0
+
+
+@dataclass
+class UpdateReport:
+    vm: str
+    host: str | None = None
+    checked: float = field(default_factory=time.time)
+    ok: bool = True
+    error: str | None = None
+    os: str = ""
+    apt_supported: bool = False
+    apt_error: str | None = None
+    packages: list[AptPackage] = field(default_factory=list)
+    held: list[str] = field(default_factory=list)  # kept back or deferred (phased) by apt
+    reboot_required: bool = False
+    reboot_packages: list[str] = field(default_factory=list)
+    docker: bool = False
+    docker_error: str | None = None
+    stacks: list[Stack] = field(default_factory=list)
+    containers: list[Container] = field(default_factory=list)
+
+    def summary(self) -> dict[str, Any]:
+        return {"packages": len(self.packages), "security": sum(p.security for p in self.packages),
+                "reboot": self.reboot_required,
+                "images_outdated": sum(c.status in ("outdated", "recreate") for c in self.containers),
+                "images_unknown": sum(c.status == "unknown" for c in self.containers)}
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**asdict(self), "summary": self.summary()}
+
+
+# --- scripts ---------------------------------------------------------------------------------
+CHECK_SCRIPT = """\
+set -uo pipefail
+export LC_ALL=C DEBIAN_FRONTEND=noninteractive
+echo "@@os"
+( . /etc/os-release 2>/dev/null && echo "${PRETTY_NAME:-}" ) || true
+if command -v apt-get >/dev/null 2>&1; then
+  echo "@@apt-update"
+  if out=$(apt-get update -q -o DPkg::Lock::Timeout=300 2>&1); then echo ok
+  else echo failed; printf '%s\\n' "$out" | tail -n 5; fi
+  echo "@@apt-sim"
+  apt-get -s -o Debug::NoLocking=1 -o APT::Get::Show-User-Simulation-Note=false upgrade --with-new-pkgs 2>&1 || true
+fi
+echo "@@reboot"
+if [ -f /var/run/reboot-required ]; then echo yes; cat /var/run/reboot-required.pkgs 2>/dev/null || true
+else echo no; fi
+echo "@@docker"
+if command -v docker >/dev/null 2>&1; then
+  if ! docker info >/dev/null 2>&1; then echo down; exit 0; fi
+  echo yes
+  echo "@@containers"
+  ids=$(docker ps -q)
+  if [ -n "$ids" ]; then docker inspect $ids; else echo '[]'; fi
+  echo "@@images"
+  imgs=$(docker ps --format '{{.ID}}' | xargs -r docker inspect --format '{{.Image}}' | sort -u)
+  if [ -n "$imgs" ]; then docker image inspect $imgs; else echo '[]'; fi
+  echo "@@compose"
+  docker compose ls --all --format json 2>/dev/null || echo '[]'
+else
+  echo no
+fi
+"""
+
+
+def registry_script(refs: list[str]) -> str:
+    """One registry lookup per image reference, each in its own section; never pulls."""
+    out = ["set -uo pipefail", "export LC_ALL=C",
+           "if ! docker buildx version >/dev/null 2>&1; then echo '@@nobuildx'; exit 0; fi"]
+    for i, ref in enumerate(refs):
+        out.append("o=$(timeout 45 docker buildx imagetools inspect --format '{{json .Manifest}}' "
+                   f"{shlex.quote(ref)} 2>&1); rc=$?; echo \"@@ref {i} $rc\"; printf '%s\\n' \"$o\" | tail -n 5")
+    return "\n".join(out) + "\n"
+
+
+def sections(out: str) -> dict[str, list[str]]:
+    """Split ``@@name`` marked output into {name: lines}. ``@@ref 3 0`` becomes ``ref 3 0``."""
+    res: dict[str, list[str]] = {}
+    cur = "_"
+    for line in out.splitlines():
+        m = SECTION.match(line)
+        if m:
+            cur = m.group(1) + (f" {m.group(2)}" if m.group(2) else "")
+            res.setdefault(cur, [])
+        else:
+            res.setdefault(cur, []).append(line)
+    return res
+
+
+# --- parsers -----------------------------------------------------------------------------------
+def parse_apt_sim(lines: list[str]) -> tuple[list[AptPackage], list[str], str | None]:
+    """Parse ``apt-get -s upgrade`` output: packages to install, packages held back, error."""
+    pkgs: list[AptPackage] = []
+    held: list[str] = []
+    errors: list[str] = []
+    collecting = False
+    for line in lines:
+        m = INST.match(line)
+        if m:
+            name, cur, cand, rest = m.groups()
+            origin = re.sub(r"\s*\[[^\]]*\]\s*$", "", rest).strip()
+            pkgs.append(AptPackage(name=name, current=cur or None, candidate=cand, origin=origin,
+                                   security="security" in origin.lower()))
+            collecting = False
+            continue
+        if line.startswith("The following packages have been kept back") or \
+                line.startswith("The following upgrades have been deferred due to phasing"):
+            collecting = True
+            continue
+        if collecting and line.startswith(" "):
+            held += line.split()
+            continue
+        collecting = False
+        if line.startswith("E: "):
+            errors.append(line[3:].strip())
+    return pkgs, sorted(set(held)), "; ".join(errors) or None
+
+
+def _json(lines: list[str]) -> Any:
+    text = "\n".join(lines).strip()
+    if not text:
+        return []
+    try:
+        return json.loads(text)
+    except ValueError:
+        # `docker compose ls --format json` on old versions prints one object per line
+        try:
+            return [json.loads(x) for x in text.splitlines() if x.strip().startswith("{")]
+        except ValueError:
+            return []
+
+
+def normalize_ref(ref: str) -> str:
+    """``nginx`` and ``docker.io/library/nginx:latest`` are the same image tag."""
+    if "@" in ref:
+        return ref
+    for prefix in ("docker.io/", "index.docker.io/", "registry-1.docker.io/"):
+        if ref.startswith(prefix):
+            ref = ref[len(prefix):]
+    if ref.startswith("library/"):
+        ref = ref[len("library/"):]
+    last = ref.rsplit("/", 1)[-1]
+    return ref if ":" in last else ref + ":latest"
+
+
+def parse_docker(containers: Any, images: Any, compose: Any) -> tuple[list[Container], list[Stack]]:
+    imgs = {i.get("Id"): i for i in images if isinstance(i, dict)} if isinstance(images, list) else {}
+    out: list[Container] = []
+    for c in containers if isinstance(containers, list) else []:
+        if not isinstance(c, dict):
+            continue
+        cfg = c.get("Config") or {}
+        labels = cfg.get("Labels") or {}
+        ref = cfg.get("Image") or ""
+        out.append(Container(name=(c.get("Name") or "").lstrip("/"), image=ref, image_id=c.get("Image") or "",
+                             project=labels.get("com.docker.compose.project"),
+                             service=labels.get("com.docker.compose.service"),
+                             state=(c.get("State") or {}).get("Status", "")))
+        img = imgs.get(c.get("Image"), {})
+        cur = out[-1]
+        tags = {normalize_ref(t) for t in img.get("RepoTags") or []}
+        if "@" in ref:
+            cur.status, cur.note = "pinned", "pinned by digest"
+        elif not img.get("RepoDigests"):
+            cur.status, cur.note = "local", "built locally, no registry digest"
+        elif normalize_ref(ref) not in tags:  # the tag moved to a newer, already pulled image
+            cur.status, cur.note = "recreate", "a newer image is already pulled; the container runs the old one"
+    stacks: dict[str, Stack] = {}
+    for row in compose if isinstance(compose, list) else []:
+        if isinstance(row, dict) and row.get("Name"):
+            files = [f for f in str(row.get("ConfigFiles") or "").split(",") if f]
+            stacks[row["Name"]] = Stack(name=row["Name"], status=str(row.get("Status") or ""), config_files=files)
+    for c in out:
+        if not c.project:
+            continue
+        st = stacks.setdefault(c.project, Stack(name=c.project))
+        st.containers.append(c.name)
+    for c in containers if isinstance(containers, list) else []:
+        labels = ((c.get("Config") or {}).get("Labels") or {}) if isinstance(c, dict) else {}
+        p, wd = labels.get("com.docker.compose.project"), labels.get("com.docker.compose.project.working_dir")
+        if p in stacks and wd and not stacks[p].working_dir:
+            stacks[p].working_dir = wd
+    for st in stacks.values():
+        if not st.working_dir and st.config_files:
+            st.working_dir = st.config_files[0].rsplit("/", 1)[0] or "/"
+    return out, sorted(stacks.values(), key=lambda s: s.name)
+
+
+def registry_error(text: str) -> str:
+    low = text.lower()
+    if "toomanyrequests" in low or "rate limit" in low:
+        return "registry rate limit reached"
+    if "unauthorized" in low or "denied" in low or "authentication required" in low:
+        return "no access to the registry (private image?)"
+    if "not found" in low or "manifest unknown" in low:
+        return "tag not found in the registry"
+    if "timeout" in low or "timed out" in low or "deadline" in low:
+        return "registry did not answer in time"
+    last = [x for x in text.strip().splitlines() if x.strip()]
+    return (last[-1] if last else "registry lookup failed")[:200]
+
+
+def apply_registry(containers: list[Container], refs: list[str], out: str,
+                   local: dict[str, list[str]]) -> None:
+    """Set each container's status from the registry digests in ``out`` (see registry_script).
+
+    ``local`` maps an image ID to the digests it has in its registry (from RepoDigests).
+    """
+    sec = sections(out)
+    if "nobuildx" in sec:
+        for c in containers:
+            if c.status == "unknown":
+                c.note = "docker buildx is not installed, cannot ask the registry"
+        return
+    remote: dict[str, tuple[str | None, str]] = {}
+    for key, lines in sec.items():
+        if not key.startswith("ref "):
+            continue
+        parts = key.split()
+        idx, rc = int(parts[1]), int(parts[2]) if len(parts) > 2 else 1
+        text = "\n".join(lines)
+        digest = None
+        if rc == 0:
+            try:
+                digest = json.loads(text).get("digest")
+            except (ValueError, AttributeError):
+                m = DIGEST.search(text)
+                digest = m.group(0) if m else None
+        remote[refs[idx]] = (digest, "" if digest else registry_error(text))
+    for c in containers:
+        if c.status != "unknown" or c.image not in remote:
+            continue
+        digest, err = remote[c.image]
+        if not digest:
+            c.note = err
+            continue
+        if digest in local.get(c.image_id, []):
+            c.status, c.note = "current", ""
+        else:
+            c.status, c.note = "outdated", f"registry has {digest[:19]}…"
+
+
+# --- check ---------------------------------------------------------------------------------------
+def _fail(r: Result) -> str:
+    tail = (r.err or r.out).strip().splitlines()[-3:]
+    return " ".join(tail) or f"exit {r.rc}"
+
+
+def collect(conn: Connection, vm: str, registry: bool = True) -> UpdateReport:
+    """Read the update status of one guest. Never changes anything except the apt lists."""
+    rep = UpdateReport(vm=vm, host=getattr(conn, "host", None))
+    r = conn.run(CHECK_SCRIPT, timeout=900)
+    if r.rc == UNREACHABLE_RC or (not r.ok and "@@os" not in r.out):
+        rep.ok, rep.error = False, f"unreachable: {_fail(r)}" if r.rc == UNREACHABLE_RC else _fail(r)
+        return rep
+    sec = sections(r.out)
+    rep.os = next((x for x in sec.get("os", []) if x.strip()), "")
+    if "apt-update" in sec:
+        rep.apt_supported = True
+        upd = sec["apt-update"]
+        if upd and upd[0] != "ok":
+            rep.apt_error = "apt-get update failed: " + " ".join(x.strip() for x in upd[1:] if x.strip())[-300:]
+        rep.packages, rep.held, err = parse_apt_sim(sec.get("apt-sim", []))
+        if err:
+            rep.apt_error = f"{rep.apt_error}; {err}" if rep.apt_error else err
+    reboot = sec.get("reboot", [])
+    rep.reboot_required = bool(reboot) and reboot[0].strip() == "yes"
+    rep.reboot_packages = sorted({x.strip() for x in reboot[1:] if x.strip()})
+    dock = (sec.get("docker") or ["no"])[0].strip()
+    if dock == "down":
+        rep.docker, rep.docker_error = True, "docker is installed but the daemon is not running"
+    elif dock == "yes":
+        rep.docker = True
+        images = _json(sec.get("images", []))
+        rep.containers, rep.stacks = parse_docker(_json(sec.get("containers", [])), images,
+                                                  _json(sec.get("compose", [])))
+        digests = {i.get("Id"): [d.split("@", 1)[-1] for d in i.get("RepoDigests") or []]
+                   for i in images if isinstance(i, dict)} if isinstance(images, list) else {}
+        todo = [c for c in rep.containers if c.status == "unknown"]
+        refs = sorted({c.image for c in todo})
+        if refs and registry:
+            rr = conn.run(registry_script(refs), timeout=60 + 50 * len(refs))
+            if rr.ok:
+                apply_registry(todo, refs, rr.out, digests)
+            else:
+                for c in todo:
+                    c.note = f"registry lookup failed: {_fail(rr)}"
+        for c in todo:
+            if c.status == "unknown" and not c.note:
+                c.note = "registry not asked" if not registry else "no answer from the registry"
+        for st in rep.stacks:
+            st.outdated = sum(1 for c in rep.containers if c.project == st.name
+                              and c.status in ("outdated", "recreate"))
+    return rep
+
+
+# --- upgrade -------------------------------------------------------------------------------------
+@dataclass
+class UpgradeOptions:
+    apt: bool = True
+    docker: bool = True
+    stacks: list[str] | None = None  # None = every compose stack
+    prune: bool = True  # docker image prune -f after the stacks
+    reboot: bool = False  # reboot when /var/run/reboot-required exists afterwards
+
+    @classmethod
+    def from_dict(cls, o: dict[str, Any]) -> UpgradeOptions:
+        stacks = o.get("stacks")
+        return cls(apt=bool(o.get("apt", True)), docker=bool(o.get("docker", True)),
+                   stacks=[str(s) for s in stacks] if isinstance(stacks, list) else None,
+                   prune=bool(o.get("prune", True)), reboot=bool(o.get("reboot", False)))
+
+
+APT_UPGRADE = APT_ENV + """\
+export LC_ALL=C
+apt-get -q -o DPkg::Lock::Timeout=600 update
+apt-get $APT_OPTS upgrade --with-new-pkgs
+"""
+
+
+def stack_script(st: Stack) -> str:
+    base = ["docker", "compose", "-p", st.name] + [a for f in st.config_files for a in ("-f", f)]
+    cmd = " ".join(shlex.quote(x) for x in base)
+    cd = f"cd {shlex.quote(st.working_dir)}\n" if st.working_dir else ""
+    return f"set -euo pipefail\n{cd}{cmd} pull -q\n{cmd} up -d --remove-orphans\n"
+
+
+def _tail(r: Result, n: int = 8) -> str:
+    return "\n".join((r.out + "\n" + r.err).strip().splitlines()[-n:])
+
+
+def upgrade(conn: Connection, vm: str, r: Reporter, opts: UpgradeOptions,
+            before: UpdateReport | None = None, sleep: Callable[[float], None] = time.sleep) -> bool:
+    """Apply updates on one guest. Returns False when a part failed (the rest still runs)."""
+    ok = True
+    if opts.apt:
+        r.log(f"… {vm}: apt-get upgrade --with-new-pkgs")
+        res = conn.run(APT_UPGRADE, timeout=3600)
+        if res.rc == UNREACHABLE_RC:
+            r.log(f"✘ {vm}: unreachable: {_fail(res)}")
+            r.event("upgrade", vm=vm, part="apt", status="failed", error=_fail(res))
+            return False
+        summary = next((x for x in res.out.splitlines() if re.match(r"^\d+ upgraded,", x)), "")
+        if res.ok:
+            r.log(f"✔ {vm}: apt {summary or 'done'}")
+            r.event("upgrade", vm=vm, part="apt", status="changed" if summary and not
+                    summary.startswith("0 upgraded, 0 newly") else "ok", note=summary)
+        else:
+            ok = False
+            r.log(f"✘ {vm}: apt-get upgrade failed (exit {res.rc}):\n{_tail(res)}")
+            r.event("upgrade", vm=vm, part="apt", status="failed", error=_tail(res, 4))
+    if opts.docker:
+        stacks = (before.stacks if before else None)
+        if stacks is None:
+            fresh = collect(conn, vm, registry=False)
+            stacks = fresh.stacks
+        chosen = [s for s in stacks if opts.stacks is None or s.name in opts.stacks]
+        if opts.stacks:
+            for missing in sorted(set(opts.stacks) - {s.name for s in stacks}):
+                r.log(f"! {vm}: no compose stack '{missing}' on the guest")
+        for st in chosen:
+            if not st.working_dir and not st.config_files:
+                r.log(f"! {vm}: stack {st.name}: working directory unknown, skipped")
+                r.event("upgrade", vm=vm, part="stack", stack=st.name, status="skipped", note="no working dir")
+                continue
+            r.log(f"… {vm}: stack {st.name}: docker compose pull && up -d")
+            res = conn.run(stack_script(st), timeout=1800)
+            if res.ok:
+                r.log(f"✔ {vm}: stack {st.name} is up to date")
+                r.event("upgrade", vm=vm, part="stack", stack=st.name, status="ok")
+            else:
+                ok = False
+                r.log(f"✘ {vm}: stack {st.name} failed (exit {res.rc}):\n{_tail(res)}")
+                r.event("upgrade", vm=vm, part="stack", stack=st.name, status="failed", error=_tail(res, 4))
+        if chosen and opts.prune:
+            res = conn.run("docker image prune -f 2>&1 | tail -n 1", timeout=600)
+            r.log(f"  {vm}: docker image prune: {res.out.strip() or 'done'}")
+    if opts.reboot:
+        res = conn.run("[ -f /var/run/reboot-required ] && echo yes || echo no", timeout=60)
+        if res.out.strip() == "yes":
+            r.log(f"… {vm}: reboot required, rebooting")
+            conn.run("nohup sh -c 'sleep 2; systemctl reboot' >/dev/null 2>&1 &", timeout=60)
+            r.event("upgrade", vm=vm, part="reboot", status="changed")
+            if not wait_back(conn, sleep):
+                r.log(f"✘ {vm}: did not come back within 5 minutes after the reboot")
+                return False
+            r.log(f"✔ {vm}: back after the reboot")
+        else:
+            r.log(f"  {vm}: no reboot required")
+    return ok
+
+
+def wait_back(conn: Connection, sleep: Callable[[float], None] = time.sleep, limit: float = 300) -> bool:
+    sleep(20)
+    waited = 20.0
+    while waited < limit:
+        if conn.run("true", timeout=20).ok:
+            return True
+        sleep(10)
+        waited += 10
+    return False

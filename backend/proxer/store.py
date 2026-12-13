@@ -131,6 +131,7 @@ class Store:
         if not p.exists():
             return False
         p.unlink()
+        self.forget_update(name)
         secrets = self.load_secrets()
         if secrets.pop(name, None) is not None:
             self._save_secrets(secrets)
@@ -201,6 +202,20 @@ class Store:
 
     def save_drift(self, drift: dict) -> None:
         self._save_json("drift.json", drift)
+
+    def load_updates(self) -> dict:
+        """Last update check per VM: {name: report} (see engine/updates.py)."""
+        return self._json("updates.json", {})  # type: ignore[return-value]
+
+    def save_update(self, name: str, report: dict) -> None:
+        data = self.load_updates()
+        data[name] = report
+        self._save_json("updates.json", data)
+
+    def forget_update(self, name: str) -> None:
+        data = self.load_updates()
+        if data.pop(name, None) is not None:
+            self._save_json("updates.json", data)
 
     def load_schedule_state(self) -> dict:
         return self._json("schedules.json", {})  # type: ignore[return-value]

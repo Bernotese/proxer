@@ -11,6 +11,7 @@ from . import EngineError, Reporter
 from .images import ImageBuilder
 from .modules import RunResult, run_modules
 from .ssh import Connection, SSHConnection
+from .updates import UpdateReport, UpgradeOptions, collect, upgrade
 from .vms import ApplyOptions, Plan, VMApplier, plan
 
 
@@ -171,6 +172,112 @@ class Engine:
             if c:
                 c.close()
         return results
+
+    # --- updates -------------------------------------------------------------------
+    def _update_targets(self, r: Reporter, names: list[str] | None,
+                        c: ProxmoxClient | None) -> list[tuple[VM, str]]:
+        """VMs from the spec that are started and have an address; the rest is logged and recorded."""
+        vms = self.store.list_vms()
+        if names is not None:
+            unknown = sorted(set(names) - {v.name for v in vms})
+            if unknown:
+                raise EngineError(f"no VM named {', '.join(unknown)} in the spec")
+            vms = [v for v in vms if v.name in names]
+        out = []
+        s = self.store.load_settings()
+        for vm in vms:
+            note = None
+            if not vm.vmid:
+                note = "not created on Proxmox yet"
+            elif not vm.started:
+                note = "not started in the spec"
+            elif c is not None:
+                try:
+                    st = (c.get(f"/nodes/{vm.node or s.default_node}/qemu/{vm.vmid}/status/current") or {})
+                    if st.get("status") != "running":
+                        note = f"not running on Proxmox ({st.get('status') or 'unknown'})"
+                except ProxmoxError:
+                    pass  # cannot tell; try SSH anyway
+            host = None if note else self.address(vm, c)
+            if not note and not host:
+                note = "no address yet (static IP, or a running guest agent, is needed)"
+            if note:
+                r.log(f"– {vm.name}: skipped, {note}")
+                r.event("updates", vm=vm.name, status="skipped", note=note)
+                old = self.store.load_updates().get(vm.name) or {}
+                self.store.save_update(vm.name, {**old, "vm": vm.name, "skipped": note, "skipped_at": time.time()})
+                continue
+            out.append((vm, host))  # type: ignore[arg-type]
+        return out
+
+    def _client_or_none(self) -> ProxmoxClient | None:
+        try:
+            return self.client()
+        except ProxmoxError:
+            return None
+
+    def _record(self, r: Reporter, rep: UpdateReport) -> dict:
+        data = rep.to_dict()
+        self.store.save_update(rep.vm, data)
+        r.event("updates", status="failed" if rep.error else "checked", **data)
+        if rep.error:
+            r.log(f"✘ {rep.vm}: {rep.error}")
+            return data
+        sm = data["summary"]
+        parts = [f"{sm['packages']} package(s)" + (f" ({sm['security']} security)" if sm["security"] else "")]
+        if rep.apt_error:
+            parts.append(f"apt: {rep.apt_error}")
+        if rep.docker:
+            parts.append(f"{sm['images_outdated']} of {len(rep.containers)} container image(s) outdated"
+                         + (f", {sm['images_unknown']} unknown" if sm["images_unknown"] else ""))
+        if rep.reboot_required:
+            parts.append("reboot required")
+        r.log(f"✔ {rep.vm}: " + ", ".join(parts))
+        for p in rep.packages:
+            r.log(f"    {p.name} {p.current or '(new)'} → {p.candidate}" + ("  [security]" if p.security else ""))
+        for ct in rep.containers:
+            if ct.status != "current":
+                r.log(f"    container {ct.name} ({ct.image}): {ct.status}" + (f", {ct.note}" if ct.note else ""))
+        return data
+
+    def updates_check(self, r: Reporter, names: list[str] | None = None) -> list[dict]:
+        """Collect pending apt and docker updates per VM; saved to .proxer/updates.json."""
+        c = self._client_or_none()
+        try:
+            targets = self._update_targets(r, names, c)
+        finally:
+            if c:
+                c.close()
+        if not targets:
+            r.log("No running VM to check")
+        out = []
+        for vm, host in targets:
+            r.log(f"… {vm.name}: checking updates on {host}")
+            out.append(self._record(r, collect(self.connect(vm, host), vm.name)))
+        return out
+
+    def update(self, r: Reporter, names: list[str] | None, options: dict) -> bool:
+        """Apply updates (apt, compose stacks, optional reboot), then check again."""
+        opts = UpgradeOptions.from_dict(options)
+        c = self._client_or_none()
+        try:
+            targets = self._update_targets(r, names, c)
+        finally:
+            if c:
+                c.close()
+        if not targets:
+            r.log("No running VM to update")
+            return names is None
+        ok = True
+        for vm, host in targets:
+            conn = self.connect(vm, host)
+            what = ", ".join(k for k, v in (("apt", opts.apt), ("docker", opts.docker), ("reboot", opts.reboot)) if v)
+            r.log(f"… {vm.name}: updating ({what or 'nothing selected'}) on {host}")
+            ok = upgrade(conn, vm.name, r, opts) and ok
+            r.log(f"… {vm.name}: checking again")
+            data = self._record(r, collect(conn, vm.name))
+            ok = ok and not data.get("error")
+        return ok
 
     # --- drift ---------------------------------------------------------------------
     def drift(self, r: Reporter, guests: bool = True) -> dict:
