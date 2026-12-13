@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
-import { Badge, Card, ErrorBox } from '../components/ui'
+import { Badge, Card, Empty, ErrorBox, Led, Modal } from '../components/ui'
 import RunButtons from '../components/RunButtons'
 import PlanTable from '../components/PlanTable'
 import { go } from '../router'
@@ -8,7 +8,7 @@ import type { Change, JobDefOut, JobEvent, JobFull, PipelineState } from '../typ
 import JobEditor from './JobEditor'
 import { PipelineGraph, RunStrip, StatusPill } from './JobParts'
 import {
-  applyEvent, ago, curlFor, describeCron, duration, graphFromDef, graphFromState, runTitle, when, type Sel,
+  applyEvent, ago, curlFor, describeCron, duration, graphFromDef, graphFromState, runTitle, tone, when, type Sel,
 } from './jobUtils'
 
 /** #/jobs, #/jobs/new, #/jobs/def/<id>, #/jobs/def/<id>/edit, #/jobs/<run id> */
@@ -79,7 +79,9 @@ function JobsHome() {
       <div className="stack">
         <Card title="Job definitions" actions={busy ? <Badge tone="busy">a run is in progress</Badge> : undefined}>
           {defs && defs.jobs.length === 0 && (
-            <p className="muted">No jobs yet. A job is a pipeline: e.g. stage <em>configure</em> runs the modules on <code>#web</code>, then stage <em>verify</em> checks everything; nightly, with a Discord message when it fails.</p>
+            <Empty title="No jobs yet" action={<button className="primary" onClick={() => go('/jobs/new')}>+ New job</button>}>
+              A job is a pipeline: e.g. stage <em>configure</em> runs the modules on <code>#web</code>, then stage <em>verify</em> checks everything; nightly, with a Discord message when it fails.
+            </Empty>
           )}
           <div className="jobdef-list">
             {(defs?.jobs ?? []).map((o) => {
@@ -117,7 +119,7 @@ function JobsHome() {
         <Card title="Ad-hoc runs" actions={<RunButtons />}>
           <p className="muted small">Quick actions from the UI, the API (<code>POST /api/jobs</code>) and the machine pages.</p>
           {adhoc.length === 0 ? <p className="muted">None yet.</p> : (
-            <table className="table">
+            <div className="table-wrap"><table className="table">
               <thead><tr><th>Status</th><th>Action</th><th>Started</th><th>Duration</th><th>By</th></tr></thead>
               <tbody>
                 {adhoc.map((j) => (
@@ -130,7 +132,7 @@ function JobsHome() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
           )}
         </Card>
       </div>
@@ -148,28 +150,24 @@ function RunDialog({ out, onClose }: { out: JobDefOut; onClose: () => void }) {
     try { const j = await api.runJobDef(out.job.id, values); go(`/jobs/${j.id}`) } catch (e) { setError((e as Error).message) }
   }
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal upd-modal" onClick={(e) => e.stopPropagation()}>
-        <Card title={`Run ${out.job.name || out.job.id}`}>
-          <ErrorBox error={error} />
-          <div className="stack tight">
-            {params.map(([k, p]) => (
-              <label key={k} className="field">
-                <span className="field-label"><code>{k}</code></span>
-                {typeof p.default === 'boolean'
-                  ? <input type="checkbox" checked={!!values[k]} onChange={(e) => setValues({ ...values, [k]: e.target.checked })} />
-                  : <input value={String(values[k] ?? '')} onChange={(e) => setValues({ ...values, [k]: e.target.value })} />}
-                {p.description && <span className="field-hint">{p.description}</span>}
-              </label>
-            ))}
-          </div>
-          <div className="row gap modal-foot" style={{ justifyContent: 'flex-end' }}>
-            <button onClick={onClose}>Cancel</button>
-            <button className="primary" onClick={start}>▶ Run</button>
-          </div>
-        </Card>
+    <Modal title={`Run ${out.job.name || out.job.id}`} onClose={onClose} className="upd-modal">
+      <ErrorBox error={error} />
+      <div className="stack tight">
+        {params.map(([k, p]) => (
+          <label key={k} className="field">
+            <span className="field-label"><code>{k}</code></span>
+            {typeof p.default === 'boolean'
+              ? <input type="checkbox" checked={!!values[k]} onChange={(e) => setValues({ ...values, [k]: e.target.checked })} />
+              : <input value={String(values[k] ?? '')} onChange={(e) => setValues({ ...values, [k]: e.target.value })} />}
+            {p.description && <span className="field-hint">{p.description}</span>}
+          </label>
+        ))}
       </div>
-    </div>
+      <div className="row gap modal-foot" style={{ justifyContent: 'flex-end' }}>
+        <button onClick={onClose}>Cancel</button>
+        <button className="primary" onClick={start}>▶ Run</button>
+      </div>
+    </Modal>
   )
 }
 
@@ -257,14 +255,14 @@ function JobDetail({ id }: { id: string }) {
         </div>
         <Card title={`Runs (${out.runs.length})`}>
           {out.runs.length === 0 ? <p className="muted">No runs yet.</p> : (
-            <table className="table">
+            <div className="table-wrap"><table className="table">
               <thead><tr><th>Status</th><th>Run</th><th>Stages</th><th>Trigger</th><th>Started</th><th>Duration</th><th /></tr></thead>
               <tbody>
                 {out.runs.map((r) => (
                   <tr key={r.id} className="click" onClick={() => go(`/jobs/${r.id}`)}>
                     <td><StatusPill status={r.status} /></td>
                     <td><a href={`#/jobs/${r.id}`}><code>{r.id}</code></a>{r.rerun_of && <span className="muted small"> rerun</span>}</td>
-                    <td><span className="run-strip">{r.stages.map((s, i) => <span key={i} className={`run-dot pl-${s.status}`} title={`${s.name}: ${s.status}`} />)}</span></td>
+                    <td><span className="run-strip">{r.stages.map((s, i) => <span key={i} className={`run-dot rt-${tone(s.status)}`} title={`${s.name}: ${s.status}`} />)}</span></td>
                     <td className="small">{r.source}{r.actor && r.actor !== 'user' && r.actor !== r.source ? ` · ${r.actor}` : ''}</td>
                     <td className="small">{when(r.started ?? r.created)}</td>
                     <td className="small">{duration(r.started ?? r.created, r.finished)}</td>
@@ -272,7 +270,7 @@ function JobDetail({ id }: { id: string }) {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
           )}
         </Card>
       </div>
@@ -415,7 +413,7 @@ function LogView({ lines, sections, pipeline, sel, filter, follow }: {
         const l = label(g.ctx)
         return (
           <details key={`${g.key}@${g.from}`} open={!!sel || !!q || l.status !== 'succeeded' || g.lines.length < 30} className="log-section">
-            <summary><span className={`pl-ico pl-${l.status ?? 'none'}`}>{l.status ? '●' : '›'}</span> {l.text} <span className="muted small">{g.lines.length} line(s)</span></summary>
+            <summary><Led tone={tone(l.status)} /> {l.text} <span className="muted small">{g.lines.length} line(s)</span></summary>
             <pre className="code log-body">{g.lines.join('\n')}</pre>
           </details>
         )

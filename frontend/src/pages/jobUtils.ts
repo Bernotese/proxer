@@ -1,9 +1,11 @@
 import type { HostScope, Job, JobDef, JobEvent, PipelineState, PipelineStep } from '../types'
 
 // --- status helpers --------------------------------------------------------------------------------
-export type Tone = 'ok' | 'bad' | 'busy' | 'neutral'
-export const tone = (s?: string): Tone =>
-  s === 'succeeded' ? 'ok' : s === 'failed' ? 'bad' : s === 'running' || s === 'queued' ? 'busy' : 'neutral'
+/** Run, stage, step and host states in the status language of docs/ui-design.md (lamp + word). */
+export type RunTone = 'ok' | 'bad' | 'busy' | 'warn' | 'off' | 'none'
+export const tone = (s?: string): RunTone =>
+  s === 'succeeded' ? 'ok' : s === 'failed' ? 'bad' : s === 'running' || s === 'queued' ? 'busy'
+    : s === 'skipped' ? 'warn' : s === 'cancelled' ? 'off' : 'none'
 const ICONS: Record<string, string> = {
   succeeded: '✔', failed: '✘', running: '●', queued: '○', pending: '○', skipped: '–', cancelled: '■',
 }

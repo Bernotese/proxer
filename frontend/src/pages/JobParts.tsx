@@ -1,9 +1,12 @@
 import type { ReactNode } from 'react'
+import { Badge, Led } from '../components/ui'
 import type { Job } from '../types'
-import { duration, statusIcon, when, type GraphStage, type Sel } from './jobUtils'
+import { duration, tone, when, type GraphStage, type Sel } from './jobUtils'
 
+/** A run state as lamp + word. */
 export function StatusPill({ status, children }: { status?: string; children?: ReactNode }) {
-  return <span className={`pl-pill pl-${status ?? 'pending'}`}>{statusIcon(status)} {children ?? status}</span>
+  const t = tone(status)
+  return <Badge tone={t === 'none' ? 'neutral' : t}>{children ?? status ?? 'pending'}</Badge>
 }
 
 /** The last runs as small coloured bars, newest on the right. */
@@ -13,7 +16,7 @@ export function RunStrip({ runs, max = 10 }: { runs: Job[]; max?: number }) {
     <span className="run-strip" aria-label="last runs">
       {Array.from({ length: max - list.length }).map((_, i) => <span key={`e${i}`} className="run-dot empty" />)}
       {list.map((r) => (
-        <a key={r.id} href={`#/jobs/${r.id}`} className={`run-dot pl-${r.status}`}
+        <a key={r.id} href={`#/jobs/${r.id}`} className={`run-dot rt-${tone(r.status)}`}
           title={`${r.status} · ${when(r.created)} · ${r.source}`} />
       ))}
     </span>
@@ -26,9 +29,9 @@ export function PipelineGraph({ stages, sel, onSelect }: { stages: GraphStage[];
       {stages.map((stage, si) => (
         <div key={si} className="pl-col-wrap">
           {si > 0 && <div className="pl-link" aria-hidden />}
-          <div className={`pl-col pl-${stage.status ?? 'none'}`}>
+          <div className={`pl-col rt-${tone(stage.status)}`}>
             <div className="pl-col-head">
-              {stage.status && <span className={`pl-ico pl-${stage.status}`}>{statusIcon(stage.status)}</span>}
+              {stage.status && <Led tone={tone(stage.status)} label={stage.status} />}
               <strong>{stage.name}</strong>
               <span className="muted small">stage {si + 1}</span>
             </div>
@@ -36,10 +39,10 @@ export function PipelineGraph({ stages, sel, onSelect }: { stages: GraphStage[];
               const active = sel && sel.stage === si && sel.step === sj
               const hosts = st.hosts ?? []
               return (
-                <div key={sj} className={`pl-box pl-${st.status ?? 'none'}${active && !sel?.host ? ' active' : ''}${st.allowed_failure ? ' allowed' : ''}`}
+                <div key={sj} className={`pl-box rt-${tone(st.status)}${active && !sel?.host ? ' active' : ''}${st.allowed_failure ? ' allowed' : ''}`}
                   onClick={() => onSelect?.(active && !sel?.host ? null : { stage: si, step: sj })} role={onSelect ? 'button' : undefined}>
                   <div className="pl-box-head">
-                    {st.status && <span className={`pl-ico pl-${st.status}`}>{statusIcon(st.status)}</span>}
+                    {st.status && <Led tone={tone(st.status)} label={st.allowed_failure ? 'failed (allowed)' : st.status} />}
                     <span className="pl-box-name">{st.name}</span>
                     <span className="chip">{st.action}</span>
                   </div>
@@ -56,9 +59,9 @@ export function PipelineGraph({ stages, sel, onSelect }: { stages: GraphStage[];
                         const hs = st.host_status?.[h]
                         const on = active && sel?.host === h
                         return (
-                          <button key={h} className={`pl-host pl-${hs ?? 'pending'}${on ? ' active' : ''}`} title={`${h}: ${hs ?? 'pending'}`}
+                          <button key={h} className={`pl-host rt-${tone(hs)}${on ? ' active' : ''}`} title={`${h}: ${hs ?? 'pending'}`}
                             onClick={(e) => { e.stopPropagation(); onSelect?.(on ? { stage: si, step: sj } : { stage: si, step: sj, host: h }) }}>
-                            {statusIcon(hs)} {h}
+                            <Led tone={tone(hs)} /> {h}
                           </button>
                         )
                       })}
