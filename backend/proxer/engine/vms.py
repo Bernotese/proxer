@@ -1,0 +1,557 @@
+"""VM reconciler: compare the spec with what Proxmox has, plan the changes, apply them.
+
+There is no state file. A VM belongs to Proxer when it carries the ``proxer`` tag; its VM ID
+is written back into ``vms/<name>.yaml`` after it is created, so the spec alone finds it.
+
+Every difference becomes a :class:`Change`. The same list is the plan (before apply), the
+drift report (on a schedule) and the input for *adopt* (copy what Proxmox has into the spec).
+"""
+from __future__ import annotations
+
+import ipaddress
+import re
+import time
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from typing import Any
+from urllib.parse import quote, unquote
+
+from ..models import VM, Settings
+from ..proxmox import ProxmoxClient, ProxmoxError
+from . import EngineError, Reporter
+
+MANAGED_TAG = "proxer"
+IMAGE_TAG = "proxer-image"
+
+# Spec field shown to people for each compared Proxmox setting.
+SPEC_FIELD = {
+    "name": "name", "cores": "cores", "memory": "memory_mb", "disk_gb": "disk.size_gb",
+    "bridge": "network.bridge", "vlan": "network.vlan", "ipconfig0": "network",
+    "ciuser": "user", "sshkeys": "ssh_keys", "tags": "tags", "description": "description",
+    "onboot": "on_boot", "started": "started",
+}
+REBOOT_FIELDS = {"cores", "memory", "ipconfig0", "ciuser", "sshkeys"}
+CLOUDINIT_FIELDS = {"ipconfig0", "ciuser", "sshkeys"}
+DISK_KEYS = re.compile(r"^(scsi|virtio|sata|ide)\d+$")
+
+
+@dataclass
+class Change:
+    vm: str
+    kind: str  # create | update | resize | start | stop | replace | destroy | error
+    field: str | None = None
+    current: Any = None
+    desired: Any = None
+    note: str = ""
+    destructive: bool = False
+    vmid: int | None = None
+
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        d["spec_field"] = SPEC_FIELD.get(self.field or "", self.field)
+        return d
+
+
+@dataclass
+class VMPlan:
+    vm: VM
+    vmid: int | None
+    node: str
+    exists: bool
+    changes: list[Change] = field(default_factory=list)
+    source: tuple[int, str] | None = None  # template (vmid, node) for a create
+    actual: dict = field(default_factory=dict)
+    config: dict = field(default_factory=dict)  # raw Proxmox config of an existing VM
+    status: str | None = None
+
+
+@dataclass
+class Plan:
+    vms: list[VMPlan] = field(default_factory=list)
+    orphans: list[Change] = field(default_factory=list)
+    checked: float = field(default_factory=time.time)
+
+    @property
+    def changes(self) -> list[Change]:
+        return [c for p in self.vms for c in p.changes] + self.orphans
+
+    @property
+    def errors(self) -> list[Change]:
+        return [c for c in self.changes if c.kind == "error"]
+
+    def summary(self) -> dict:
+        counts: dict[str, int] = {}
+        for c in self.changes:
+            counts[c.kind] = counts.get(c.kind, 0) + 1
+        return counts
+
+    def to_dict(self) -> dict:
+        return {"checked": self.checked, "summary": self.summary(),
+                "changes": [c.to_dict() for c in self.changes]}
+
+
+# --- desired / actual -----------------------------------------------------------------
+def ssh_keys_for(vm: VM, s: Settings, proxer_key: str | None) -> list[str]:
+    keys = [k.strip() for k in (vm.ssh_keys or s.default_ssh_keys) if k.strip()]
+    if proxer_key and proxer_key.strip() not in keys:
+        keys.append(proxer_key.strip())
+    return keys
+
+
+def ipconfig(vm: VM) -> str:
+    n = vm.network
+    if n.mode == "static" and n.address:
+        return f"ip={n.address}" + (f",gw={n.gateway}" if n.gateway else "")
+    return "ip=dhcp"
+
+
+def desired_state(vm: VM, s: Settings, proxer_key: str | None) -> dict[str, Any]:
+    return {
+        "name": vm.name,
+        "cores": vm.cores,
+        "memory": vm.memory_mb,
+        "disk_gb": vm.disk.size_gb,
+        "bridge": vm.network.bridge or s.default_bridge,
+        "vlan": vm.network.vlan,
+        "ipconfig0": ipconfig(vm),
+        "ciuser": vm.user,
+        "sshkeys": ssh_keys_for(vm, s, proxer_key),
+        "tags": sorted({MANAGED_TAG, *vm.tags}),
+        "description": vm.description.strip(),
+        "onboot": vm.on_boot,
+        "started": vm.started,
+    }
+
+
+def parse_kv(value: str) -> dict[str, str]:
+    """'virtio=AA:BB,bridge=vmbr0,tag=5' -> {'virtio': 'AA:BB', 'bridge': 'vmbr0', 'tag': '5'}"""
+    out: dict[str, str] = {}
+    for i, part in enumerate(str(value or "").split(",")):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            out[k.strip()] = v.strip()
+        elif part:
+            out[f"_{i}"] = part.strip()  # e.g. the volume in a disk string
+    return out
+
+
+def size_gb(disk: str) -> int:
+    m = re.search(r"(?:^|,)size=(\d+(?:\.\d+)?)([KMGT]?)", disk or "")
+    if not m:
+        return 0
+    n, unit = float(m.group(1)), m.group(2) or "G"
+    return int(round(n * {"K": 1 / 1024 ** 2, "M": 1 / 1024, "G": 1, "T": 1024}[unit]))
+
+
+def boot_disk(config: dict) -> str | None:
+    order = parse_kv(config.get("boot", "")).get("order", "")
+    for key in [*order.split(";"), "scsi0", "virtio0", "sata0", "ide0"]:
+        v = config.get(key)
+        if key and DISK_KEYS.match(key) and v and "media=cdrom" not in v and "cloudinit" not in v:
+            return key
+    return None
+
+
+def tags_of(value: Any) -> list[str]:
+    return sorted({t for t in re.split(r"[;, ]+", str(value or "")) if t})
+
+
+def normalize_ipconfig(value: str) -> str:
+    kv = parse_kv(value or "ip=dhcp")
+    ip = kv.get("ip", "dhcp")
+    if ip not in ("dhcp", "manual"):
+        try:
+            ip = str(ipaddress.IPv4Interface(ip))
+        except ValueError:
+            pass
+    return f"ip={ip}" + (f",gw={kv['gw']}" if kv.get("gw") else "")
+
+
+def actual_state(config: dict, status: str | None) -> dict[str, Any]:
+    net = parse_kv(config.get("net0", ""))
+    disk_key = boot_disk(config)
+    keys = unquote(config.get("sshkeys", "") or "")
+    return {
+        "name": config.get("name"),
+        "cores": int(config.get("cores") or 1) * int(config.get("sockets") or 1),
+        "memory": int(str(config.get("memory") or 512)),
+        "disk_gb": size_gb(config.get(disk_key, "")) if disk_key else 0,
+        "bridge": net.get("bridge"),
+        "vlan": int(net["tag"]) if net.get("tag") else None,
+        "ipconfig0": normalize_ipconfig(config.get("ipconfig0", "")),
+        "ciuser": config.get("ciuser"),
+        "sshkeys": [k.strip() for k in keys.splitlines() if k.strip()],
+        "tags": tags_of(config.get("tags")),
+        "description": str(config.get("description") or "").strip(),
+        "onboot": bool(int(config.get("onboot") or 0)),
+        "started": status == "running",
+    }
+
+
+# --- finding VMs --------------------------------------------------------------------------
+def find_row(vm: VM, rows: list[dict], known_vmid: int | None = None) -> dict | None:
+    vmid = vm.vmid or known_vmid
+    if vmid:
+        return next((r for r in rows if r.get("vmid") == vmid), None)
+    named = [r for r in rows if r.get("name") == vm.name and MANAGED_TAG in tags_of(r.get("tags"))
+             and not r.get("template")]
+    return named[0] if len(named) == 1 else None
+
+
+def image_templates(rows: list[dict], image_id: str) -> list[dict]:
+    """Templates Proxer built for an image, newest first."""
+    tag = image_tag(image_id)
+    found = [r for r in rows if r.get("template") and tag in tags_of(r.get("tags"))]
+    return sorted(found, key=lambda r: (str(r.get("name") or ""), r.get("vmid", 0)), reverse=True)
+
+
+def image_tag(image_id: str) -> str:
+    return f"img-{image_id}"
+
+
+def resolve_source(vm: VM, s: Settings, rows: list[dict]) -> tuple[int, str] | str:
+    """The template a new VM is cloned from: newest build of its image, else a static template."""
+    built = image_templates(rows, vm.image)
+    if built:
+        return int(built[0]["vmid"]), str(built[0]["node"])
+    t = s.templates.get(vm.image)
+    if t:
+        row = next((r for r in rows if r.get("vmid") == t.vmid), None)
+        if row is None:
+            return f"template {t.vmid} for '{vm.image}' does not exist on Proxmox"
+        if not row.get("template"):
+            return f"VM {t.vmid} for '{vm.image}' exists but is not a template"
+        return t.vmid, t.node or str(row.get("node"))
+    return (f"no template for image '{vm.image}' yet: build it under Images "
+            f"(or add a static template in Settings)")
+
+
+# --- planning -------------------------------------------------------------------------------
+def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | None,
+         known_vmids: dict[str, int] | None = None) -> Plan:
+    known_vmids = known_vmids or {}
+    rows = [r for r in (client.get("/cluster/resources", type="vm") or []) if r.get("type") in ("qemu", "lxc")]
+    qemu = [r for r in rows if r.get("type") == "qemu"]
+    out = Plan()
+    claimed: set[int] = set()
+    for vm in vms:
+        node = vm.node or s.default_node
+        row = find_row(vm, rows, known_vmids.get(vm.name))
+        if row is None:
+            p = VMPlan(vm=vm, vmid=vm.vmid, node=node, exists=False)
+            src = resolve_source(vm, s, qemu)
+            if isinstance(src, str):
+                p.changes.append(Change(vm.name, "error", note=src))
+            else:
+                p.source = src
+                p.changes.append(Change(vm.name, "create", vmid=vm.vmid,
+                                        note=f"clone template {src[0]} on {src[1]} to {node}"))
+            out.vms.append(p)
+            continue
+
+        vmid = int(row["vmid"])
+        claimed.add(vmid)
+        p = VMPlan(vm=vm, vmid=vmid, node=str(row.get("node")), exists=True, status=row.get("status"))
+        out.vms.append(p)
+        if row.get("type") != "qemu" or row.get("template"):
+            p.changes.append(Change(vm.name, "error", vmid=vmid,
+                                    note=f"ID {vmid} is a {'template' if row.get('template') else 'container'}"))
+            continue
+        if MANAGED_TAG not in tags_of(row.get("tags")):
+            p.changes.append(Change(vm.name, "error", vmid=vmid,
+                                    note=f"VM {vmid} '{row.get('name')}' exists but is not managed by Proxer "
+                                         f"(no '{MANAGED_TAG}' tag). Adopt it or pick another VM ID."))
+            continue
+        if p.node != node:
+            p.changes.append(Change(vm.name, "replace", "node", p.node, node, vmid=vmid, destructive=True,
+                                    note="moving to another node recreates the VM"))
+            continue
+        p.config = client.get(f"/nodes/{p.node}/qemu/{vmid}/config") or {}
+        p.actual = actual_state(p.config, p.status)
+        p.changes.extend(diff(vm, vmid, desired_state(vm, s, proxer_key), p.actual))
+
+    for r in qemu:
+        tags = tags_of(r.get("tags"))
+        if MANAGED_TAG in tags and IMAGE_TAG not in tags and not r.get("template") \
+                and int(r["vmid"]) not in claimed:
+            out.orphans.append(Change(str(r.get("name")), "destroy", vmid=int(r["vmid"]), destructive=True,
+                                      current=r.get("node"),
+                                      note="tagged 'proxer' on Proxmox but no longer in the spec"))
+    return out
+
+
+def diff(vm: VM, vmid: int, want: dict, have: dict) -> list[Change]:
+    out: list[Change] = []
+    running = have.get("started")
+    for key, desired in want.items():
+        current = have.get(key)
+        if key == "sshkeys":
+            if sorted(desired) == sorted(current or []):
+                continue
+        elif desired == current:
+            continue
+        if key == "disk_gb":
+            if desired < current:
+                out.append(Change(vm.name, "error", key, current, desired, vmid=vmid,
+                                  note="disks can only grow; set the size back or recreate the VM"))
+            else:
+                out.append(Change(vm.name, "resize", key, current, desired, vmid=vmid))
+            continue
+        if key == "started":
+            out.append(Change(vm.name, "start" if desired else "stop", key, current, desired, vmid=vmid))
+            continue
+        note = "takes effect after a reboot" if key in REBOOT_FIELDS and running else ""
+        out.append(Change(vm.name, "update", key, current, desired, vmid=vmid, note=note))
+    return out
+
+
+def config_payload(changes: list[Change], config: dict, want: dict) -> dict[str, Any]:
+    """Proxmox config fields for the 'update' changes of one VM."""
+    data: dict[str, Any] = {}
+    for c in changes:
+        if c.kind != "update" or c.field is None:
+            continue
+        k = c.field
+        if k in ("bridge", "vlan"):
+            data["net0"] = net0(config.get("net0", ""), want["bridge"], want["vlan"])
+        elif k == "sshkeys":
+            data["sshkeys"] = encode_keys(want["sshkeys"])
+        elif k == "tags":
+            data["tags"] = ";".join(want["tags"])
+        elif k == "onboot":
+            data["onboot"] = bool(want["onboot"])
+        elif k == "description" and not want["description"]:
+            data["delete"] = ",".join(filter(None, [data.get("delete"), "description"]))
+        elif k == "cores":
+            data["cores"] = want["cores"]
+            if int(config.get("sockets") or 1) != 1:
+                data["sockets"] = 1
+        else:
+            data[k] = want[k]
+    return data
+
+
+def net0(current: str, bridge: str, vlan: int | None) -> str:
+    parts = [p for p in str(current or "virtio").split(",") if p and not p.startswith(("bridge=", "tag="))]
+    if not parts:
+        parts = ["virtio"]
+    parts.insert(1, f"bridge={bridge}")
+    if vlan:
+        parts.append(f"tag={vlan}")
+    return ",".join(parts)
+
+
+def encode_keys(keys: list[str]) -> str:
+    # Proxmox stores sshkeys URL-encoded and expects them that way (spaces as %20).
+    return quote("\n".join(keys) + "\n", safe="")
+
+
+# --- applying ---------------------------------------------------------------------------------
+@dataclass
+class ApplyOptions:
+    allow_destroy: bool = False
+    allow_replace: bool = False
+    wait_for_ip: bool = True
+    ip_timeout: float = 300
+    task_timeout: float = 1800
+    only: set[str] | None = None  # VM names; None = all
+
+
+class VMApplier:
+    def __init__(self, client: ProxmoxClient, s: Settings, proxer_key: str | None, report: Reporter,
+                 on_vmid: Callable[[str, int], None], on_address: Callable[[str, int, list[str]], None],
+                 opts: ApplyOptions):
+        self.c, self.s, self.key, self.r = client, s, proxer_key, report
+        self.on_vmid, self.on_address, self.opts = on_vmid, on_address, opts
+        self.failed: list[str] = []
+
+    def run(self, p: Plan) -> bool:
+        for vp in p.vms:
+            if self.opts.only is not None and vp.vm.name not in self.opts.only:
+                continue
+            errors = [c for c in vp.changes if c.kind == "error"]
+            if errors:
+                for c in errors:
+                    self.r.log(f"✘ {vp.vm.name}: {c.note}")
+                    self.r.event("change", **c.to_dict(), status="failed")
+                self.failed.append(vp.vm.name)
+                continue
+            try:
+                self._one(vp)
+            except (ProxmoxError, EngineError) as e:
+                self.r.log(f"✘ {vp.vm.name}: {e}")
+                self.r.event("vm", vm=vp.vm.name, status="failed", error=str(e))
+                self.failed.append(vp.vm.name)
+        if self.opts.only is None:
+            for c in p.orphans:
+                if not self.opts.allow_destroy:
+                    self.r.log(f"! {c.vm} (VM {c.vmid}) is no longer in the spec; skipped. Destroy it with "
+                               f"'allow destroy' or remove the 'proxer' tag in Proxmox to stop managing it.")
+                    self.r.event("change", **c.to_dict(), status="skipped")
+                    continue
+                try:
+                    self.destroy(c.vmid or 0, str(c.current), c.vm)
+                except ProxmoxError as e:
+                    self.r.log(f"✘ destroy {c.vm}: {e}")
+                    self.failed.append(c.vm)
+        return not self.failed
+
+    def _one(self, vp: VMPlan) -> None:
+        vm = vp.vm
+        if not vp.exists:
+            self.create(vp)
+            return
+        replace = [c for c in vp.changes if c.kind == "replace"]
+        if replace:
+            if not self.opts.allow_replace:
+                self.r.log(f"! {vm.name}: {replace[0].note}; skipped (needs 'allow replace')")
+                self.r.event("change", **replace[0].to_dict(), status="skipped")
+                return
+            self.destroy(vp.vmid or 0, vp.node, vm.name)
+            rows = [r for r in (self.c.get("/cluster/resources", type="vm") or []) if r.get("type") == "qemu"]
+            src = resolve_source(vm, self.s, rows)
+            if isinstance(src, str):
+                raise EngineError(src)
+            self.create(VMPlan(vm=vm, vmid=vp.vmid, node=vm.node or self.s.default_node, exists=False,
+                               source=src))
+            return
+        if not vp.changes:
+            self.r.log(f"✔ {vm.name}: up to date")
+            self.r.event("vm", vm=vm.name, status="unchanged", vmid=vp.vmid)
+            return
+        want = desired_state(vm, self.s, self.key)
+        base = f"/nodes/{vp.node}/qemu/{vp.vmid}"
+        data = config_payload(vp.changes, vp.config, want)
+        if data:
+            self.r.log(f"… {vm.name}: updating {', '.join(sorted(data))}")
+            self.c.wait_task(vp.node, self.c.post(f"{base}/config", **data), timeout=self.opts.task_timeout)
+            if CLOUDINIT_FIELDS & {c.field for c in vp.changes if c.field}:
+                try:
+                    self.c.put(f"{base}/cloudinit")
+                except ProxmoxError as e:
+                    self.r.log(f"! {vm.name}: could not regenerate the cloud-init drive: {e}")
+        for c in vp.changes:
+            if c.kind == "resize":
+                disk = boot_disk(vp.config) or "scsi0"
+                self.r.log(f"… {vm.name}: growing {disk} to {c.desired} GB")
+                self.c.wait_task(vp.node, self.c.put(f"{base}/resize", disk=disk, size=f"{c.desired}G"))
+        for c in vp.changes:
+            if c.kind == "start":
+                self._start(vp.node, vp.vmid or 0, vm.name)
+            elif c.kind == "stop":
+                self.r.log(f"… {vm.name}: shutting down")
+                self.c.wait_task(vp.node, self.c.post(f"{base}/status/shutdown", timeout=120, forceStop=True),
+                                 timeout=300)
+        for c in vp.changes:
+            self.r.event("change", **c.to_dict(), status="applied")
+        notes = sorted({c.note for c in vp.changes if c.note})
+        self.r.log(f"✔ {vm.name}: {len(vp.changes)} change(s) applied" + (f" ({'; '.join(notes)})" if notes else ""))
+        if vm.started and self.opts.wait_for_ip:
+            self._wait_ip(vp.node, vp.vmid or 0, vm.name, quick=True)
+
+    def create(self, vp: VMPlan) -> None:
+        vm, s = vp.vm, self.s
+        assert vp.source
+        src_vmid, src_node = vp.source
+        vmid = vm.vmid or int(self.c.get("/cluster/nextid"))
+        node = vm.node or s.default_node
+        storage = vm.disk.storage or s.default_storage
+        self.r.log(f"… {vm.name}: cloning template {src_vmid} to VM {vmid} on {node}")
+        self.c.wait_task(src_node, self.c.post(f"/nodes/{src_node}/qemu/{src_vmid}/clone", newid=vmid,
+                                               name=vm.name, full=True, target=node, storage=storage),
+                         timeout=self.opts.task_timeout)
+        self.on_vmid(vm.name, vmid)
+        base = f"/nodes/{node}/qemu/{vmid}"
+        config = self.c.get(f"{base}/config") or {}
+        want = desired_state(vm, s, self.key)
+        data = {
+            "cores": want["cores"], "sockets": 1, "memory": want["memory"], "description": want["description"] or None,
+            "tags": ";".join(want["tags"]), "onboot": want["onboot"], "agent": "enabled=1",
+            "net0": net0(config.get("net0", ""), want["bridge"], want["vlan"]),
+            "ipconfig0": want["ipconfig0"], "ciuser": want["ciuser"], "sshkeys": encode_keys(want["sshkeys"]),
+        }
+        if not any("cloudinit" in str(v) for k, v in config.items() if DISK_KEYS.match(k)):
+            data["ide2"] = f"{storage}:cloudinit"
+        self.c.wait_task(node, self.c.post(f"{base}/config", **data), timeout=self.opts.task_timeout)
+        disk = boot_disk(config) or "scsi0"
+        if want["disk_gb"] > size_gb(config.get(disk, "")):
+            self.r.log(f"… {vm.name}: growing {disk} to {want['disk_gb']} GB")
+            self.c.wait_task(node, self.c.put(f"{base}/resize", disk=disk, size=f"{want['disk_gb']}G"))
+        self.r.event("change", vm=vm.name, kind="create", vmid=vmid, status="applied", note=f"VM {vmid} on {node}")
+        if vm.started:
+            self._start(node, vmid, vm.name)
+            if self.opts.wait_for_ip:
+                self._wait_ip(node, vmid, vm.name)
+        self.r.log(f"✔ {vm.name}: created as VM {vmid}")
+
+    def _start(self, node: str, vmid: int, name: str) -> None:
+        self.r.log(f"… {name}: starting")
+        self.c.wait_task(node, self.c.post(f"/nodes/{node}/qemu/{vmid}/status/start"), timeout=300)
+
+    def _wait_ip(self, node: str, vmid: int, name: str, quick: bool = False) -> list[str]:
+        deadline = time.monotonic() + (20 if quick else self.opts.ip_timeout)
+        if not quick:
+            self.r.log(f"… {name}: waiting for the guest agent to report an address")
+        while True:
+            ips = self.c.guest_ipv4(node, vmid)
+            if ips:
+                self.on_address(name, vmid, ips)
+                self.r.log(f"✔ {name}: address {ips[0]}")
+                return ips
+            if time.monotonic() > deadline:
+                if not quick:
+                    self.r.log(f"! {name}: no address from the guest agent after {int(self.opts.ip_timeout)}s "
+                               "(is qemu-guest-agent in the image?)")
+                return []
+            time.sleep(3)
+
+    def destroy(self, vmid: int, node: str, name: str) -> None:
+        base = f"/nodes/{node}/qemu/{vmid}"
+        cfg = self.c.get(f"{base}/config") or {}
+        if MANAGED_TAG not in tags_of(cfg.get("tags")):
+            raise ProxmoxError(f"VM {vmid} is not tagged '{MANAGED_TAG}'; refusing to destroy it")
+        st = (self.c.get(f"{base}/status/current") or {}).get("status")
+        if st == "running":
+            self.r.log(f"… {name}: stopping VM {vmid}")
+            self.c.wait_task(node, self.c.post(f"{base}/status/stop"), timeout=300)
+        self.r.log(f"… {name}: destroying VM {vmid}")
+        self.c.wait_task(node, self.c.delete(base, purge=1, **{"destroy-unreferenced-disks": 1}),
+                         timeout=self.opts.task_timeout)
+        self.r.event("change", vm=name, kind="destroy", vmid=vmid, status="applied")
+        self.r.log(f"✔ {name}: VM {vmid} destroyed")
+
+
+# --- adopt ------------------------------------------------------------------------------------
+def adopt(vm: VM, change: dict) -> VM:
+    """Copy the value Proxmox has for one drifted field into the spec."""
+    key, cur = change.get("field"), change.get("current")
+    data = vm.model_dump()
+    if key == "cores":
+        data["cores"] = int(cur)
+    elif key == "memory":
+        data["memory_mb"] = int(cur)
+    elif key == "disk_gb":
+        data["disk"]["size_gb"] = int(cur)
+    elif key == "bridge":
+        data["network"]["bridge"] = cur
+    elif key == "vlan":
+        data["network"]["vlan"] = cur
+    elif key == "tags":
+        data["tags"] = [t for t in (cur or []) if t != MANAGED_TAG]
+    elif key == "description":
+        data["description"] = cur or ""
+    elif key == "onboot":
+        data["on_boot"] = bool(cur)
+    elif key == "started":
+        data["started"] = bool(cur)
+    elif key == "ciuser":
+        data["user"] = cur
+    elif key == "ipconfig0":
+        kv = parse_kv(cur or "")
+        if kv.get("ip", "dhcp") == "dhcp":
+            data["network"].update(mode="dhcp", address=None, gateway=None)
+        else:
+            data["network"].update(mode="static", address=kv.get("ip"), gateway=kv.get("gw"))
+    else:
+        raise EngineError(f"'{SPEC_FIELD.get(key or '', key)}' cannot be adopted; change it in the spec")
+    return VM(**data)

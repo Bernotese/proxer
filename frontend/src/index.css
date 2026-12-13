@@ -135,3 +135,18 @@ button.link:hover:not(:disabled) { color: var(--text); text-decoration: underlin
 .checks li.bad .mark { color: var(--bad); }
 .checks li.warn-item .mark { color: var(--accent); }
 code.break { word-break: break-all; }
+
+/* --- native engine views ------------------------------------------------- */
+.modal-backdrop { position: fixed; inset: 0; background: rgb(0 0 0 / 55%); display: grid; place-items: center; z-index: 50; padding: 24px; }
+.modal { width: min(900px, 100%); max-height: 90vh; overflow: auto; }
+.status-ok, .status-unchanged, .status-applied, .status-done, .status-succeeded { color: var(--ok); }
+.status-changed, .status-started, .status-running { color: var(--accent-2); }
+.status-drift, .status-skipped, .status-missed { color: #d9a400; }
+.status-failed, .status-unreachable { color: var(--bad); }
+.task-row { display: grid; grid-template-columns: 90px 1fr; gap: 8px; padding: 3px 0; border-bottom: 1px solid var(--border); font-size: 12.5px; }
+.task-row pre { margin: 4px 0 0; white-space: pre-wrap; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.vm-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.vm-actions button { font-size: 12px; padding: 3px 8px; }
+.badge.drift { color: #d9a400; border-color: color-mix(in srgb, #d9a400 40%, transparent); }
+.list-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+textarea.mono, input.mono { font-family: var(--mono); font-size: 12px; }

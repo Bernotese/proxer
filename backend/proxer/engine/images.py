@@ -1,0 +1,193 @@
+"""Image builder: an OS cloud image becomes a versioned, ready-to-clone Proxmox template.
+
+1. Read the checksum for the image file from ``checksum_url`` (or the fixed ``checksum``).
+2. Proxmox downloads the file into ``<proxer storage>:import/`` and verifies it (download-url).
+3. Proxer writes a cloud-init vendor snippet (packages, upgrade, clean-up, power off) into
+   the shared storage, which is bind-mounted into the container.
+4. A build VM imports the disk (``import-from``), boots once, runs the snippet, powers off.
+5. The build VM becomes the template ``<image>-<YYYYmmdd-HHMM>`` tagged ``proxer-image`` and
+   ``img-<image>``. Templates beyond ``keep`` are deleted, oldest first.
+"""
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+import httpx
+import yaml
+
+from ..models import Image, Settings
+from ..proxmox import ProxmoxClient, ProxmoxError
+from . import EngineError, Reporter
+from .vms import IMAGE_TAG, MANAGED_TAG, image_tag, image_templates, tags_of
+
+BUILTIN_IMAGES: list[Image] = [
+    Image(id="ubuntu-24.04", name="Ubuntu 24.04 LTS (Noble)", os="ubuntu",
+          url="https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img",
+          checksum_url="https://cloud-images.ubuntu.com/noble/current/SHA256SUMS"),
+    Image(id="ubuntu-22.04", name="Ubuntu 22.04 LTS (Jammy)", os="ubuntu",
+          url="https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img",
+          checksum_url="https://cloud-images.ubuntu.com/jammy/current/SHA256SUMS"),
+    Image(id="debian-13", name="Debian 13 (Trixie)", os="debian",
+          url="https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2",
+          checksum_url="https://cloud.debian.org/images/cloud/trixie/latest/SHA512SUMS"),
+    Image(id="debian-12", name="Debian 12 (Bookworm)", os="debian",
+          url="https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2",
+          checksum_url="https://cloud.debian.org/images/cloud/bookworm/latest/SHA512SUMS"),
+]
+
+
+def fetch_checksum(img: Image, http: httpx.Client | None = None) -> tuple[str, str]:
+    """(algorithm, hex digest) for the image file."""
+    if img.checksum:
+        algo, _, digest = img.checksum.partition(":")
+        if not digest:
+            algo, digest = "sha256", algo
+        return algo.lower(), digest.lower()
+    if not img.checksum_url:
+        raise EngineError(f"image {img.id}: set checksum_url or checksum")
+    own = http is None
+    http = http or httpx.Client(timeout=30, follow_redirects=True)
+    try:
+        r = http.get(img.checksum_url)
+        r.raise_for_status()
+    except httpx.HTTPError as e:
+        raise EngineError(f"cannot read {img.checksum_url}: {e}") from e
+    finally:
+        if own:
+            http.close()
+    fname = img.url.rsplit("/", 1)[-1]
+    for line in r.text.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[-1].lstrip("*") == fname:
+            digest = parts[0].lower()
+            algo = {64: "sha256", 128: "sha512", 40: "sha1"}.get(len(digest))
+            if algo:
+                return algo, digest
+    raise EngineError(f"no checksum for {fname} in {img.checksum_url}")
+
+
+def vendor_data(img: Image) -> str:
+    """cloud-init vendor data for the one boot of the build VM."""
+    cfg: dict = {
+        "package_update": True,
+        "package_upgrade": img.upgrade,
+        "packages": list(img.packages),
+        "runcmd": [
+            ["systemctl", "enable", "--now", "qemu-guest-agent"] if "qemu-guest-agent" in img.packages
+            else ["true"],
+            ["apt-get", "clean"],
+            # Every clone must get its own machine-id (DHCP leases, journald).
+            ["sh", "-c", "truncate -s 0 /etc/machine-id; rm -f /var/lib/dbus/machine-id"],
+        ],
+        "power_state": {"mode": "poweroff", "message": "Proxer image build done", "timeout": 30,
+                        "condition": True},
+    }
+    return "#cloud-config\n# Managed by Proxer: image build for " + img.id + "\n" + \
+        yaml.safe_dump(cfg, sort_keys=False)
+
+
+class ImageBuilder:
+    def __init__(self, client: ProxmoxClient, s: Settings, report: Reporter, http: httpx.Client | None = None,
+                 poll: float = 10.0, build_timeout: float = 2400):
+        self.c, self.s, self.r, self.http = client, s, report, http
+        self.poll, self.build_timeout = poll, build_timeout
+
+    # --- helpers ----------------------------------------------------------------
+    def rows(self) -> list[dict]:
+        return [r for r in (self.c.get("/cluster/resources", type="vm") or []) if r.get("type") in ("qemu", "lxc")]
+
+    def free_vmid(self, rows: list[dict]) -> int:
+        used = {int(r["vmid"]) for r in rows}
+        for vmid in range(self.s.template_vmid_min, self.s.template_vmid_max + 1):
+            if vmid not in used:
+                return vmid
+        raise EngineError(f"no free VM ID between {self.s.template_vmid_min} and {self.s.template_vmid_max}")
+
+    def versions(self, image_id: str, rows: list[dict] | None = None) -> list[dict]:
+        rows = rows if rows is not None else self.rows()
+        return [{"vmid": r["vmid"], "name": r.get("name"), "node": r.get("node")}
+                for r in image_templates(rows, image_id)]
+
+    def snippet_path(self, img: Image) -> tuple[Path, str]:
+        name = f"proxer-build-{img.id}.yaml"
+        return Path(self.s.storage_mount) / "snippets" / name, f"{self.s.proxer_storage}:snippets/{name}"
+
+    # --- build ------------------------------------------------------------------------
+    def build(self, img: Image) -> int:
+        s, node = self.s, img.node or self.s.default_node
+        storage = img.storage or s.default_storage
+        algo, digest = fetch_checksum(img, self.http)
+        self.r.log(f"… {img.id}: source checksum {algo}:{digest[:16]}…")
+        filename = f"proxer-{img.id}-{digest[:12]}.qcow2"
+        volid = f"{s.proxer_storage}:import/{filename}"
+
+        local, snippet = self.snippet_path(img)
+        try:
+            local.parent.mkdir(parents=True, exist_ok=True)
+            local.write_text(vendor_data(img))
+        except OSError as e:
+            raise EngineError(f"cannot write the cloud-init snippet to {local} ({e}). Is the '{s.proxer_storage}' "
+                              f"storage mounted into the container? See docs/first-deploy.md.") from e
+
+        content = self.c.get(f"/nodes/{node}/storage/{s.proxer_storage}/content", content="import") or []
+        if any(x.get("volid") == volid for x in content):
+            self.r.log(f"✔ {img.id}: {filename} already downloaded")
+        else:
+            self.r.log(f"… {img.id}: Proxmox is downloading {img.url}")
+            upid = self.c.post(f"/nodes/{node}/storage/{s.proxer_storage}/download-url", content="import",
+                               filename=filename, url=img.url, checksum=digest, **{"checksum-algorithm": algo})
+            self.c.wait_task(node, upid, timeout=3600, poll=3)
+            self.r.log(f"✔ {img.id}: downloaded and verified")
+            self.r.event("image", image=img.id, step="download", status="done")
+
+        rows = self.rows()
+        vmid = self.free_vmid(rows)
+        stamp = time.strftime("%Y%m%d-%H%M", time.gmtime())
+        self.r.log(f"… {img.id}: creating build VM {vmid}")
+        upid = self.c.post(
+            f"/nodes/{node}/qemu", vmid=vmid, name=f"build-{img.id.replace('.', '-')}",
+            ostype="l26", machine="q35", cpu="x86-64-v2-AES", cores=2, memory=2048, scsihw="virtio-scsi-single",
+            scsi0=f"{storage}:0,import-from={volid},discard=on,ssd=1", ide2=f"{storage}:cloudinit",
+            boot="order=scsi0", serial0="socket", vga="serial0", agent="enabled=1",
+            net0=f"virtio,bridge={s.default_bridge}", ipconfig0="ip=dhcp", ciuser=s.ssh_user,
+            cicustom=f"vendor={snippet}", tags=f"{IMAGE_TAG};{image_tag(img.id)}",
+            description=f"Proxer image build {img.id} from {img.url} ({algo}:{digest})",
+        )
+        self.c.wait_task(node, upid, timeout=1800, poll=2)
+        base = f"/nodes/{node}/qemu/{vmid}"
+        try:
+            self.c.wait_task(node, self.c.post(f"{base}/status/start"), timeout=300)
+            self.r.log(f"… {img.id}: first boot (installing {', '.join(img.packages) or 'nothing'}"
+                       f"{', upgrading' if img.upgrade else ''}); the VM powers off when done")
+            deadline = time.monotonic() + self.build_timeout
+            while (self.c.get(f"{base}/status/current") or {}).get("status") != "stopped":
+                if time.monotonic() > deadline:
+                    raise EngineError(f"build VM {vmid} did not power off within {int(self.build_timeout)}s; "
+                                      f"open its console in Proxmox to see why (it is kept for debugging)")
+                time.sleep(self.poll)
+            self.c.wait_task(node, self.c.post(f"{base}/config", delete="cicustom",
+                                               name=f"{img.id.replace('.', '-')}-{stamp}",
+                                               description=f"Proxer template {img.id}, built {stamp} UTC from "
+                                                           f"{img.url} ({algo}:{digest})"))
+            self.c.wait_task(node, self.c.post(f"{base}/template"), timeout=600)
+        except (ProxmoxError, EngineError):
+            self.r.log(f"! {img.id}: build VM {vmid} is kept so you can look at it; delete it when done")
+            raise
+        self.r.log(f"✔ {img.id}: template {vmid} ready")
+        self.r.event("image", image=img.id, step="template", status="done", vmid=vmid)
+        self.prune(img)
+        return vmid
+
+    def prune(self, img: Image) -> None:
+        versions = image_templates(self.rows(), img.id)
+        for r in versions[img.keep:]:
+            tags = tags_of(r.get("tags"))
+            if IMAGE_TAG not in tags or MANAGED_TAG in tags:
+                continue
+            self.r.log(f"… {img.id}: removing old template {r['vmid']} ({r.get('name')})")
+            try:
+                self.c.wait_task(str(r["node"]), self.c.delete(f"/nodes/{r['node']}/qemu/{r['vmid']}", purge=1),
+                                 timeout=600)
+            except ProxmoxError as e:
+                self.r.log(f"! {img.id}: could not remove template {r['vmid']}: {e}")

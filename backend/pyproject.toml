@@ -1,7 +1,7 @@
 [project]
 name = "proxer"
-version = "0.1.0"
-description = "Web UI that turns clicks into Terraform + Ansible for Proxmox"
+version = "0.2.0"
+description = "Proxmox homelab brain: VMs, images and modules from one web UI, API and git repo"
 requires-python = ">=3.11"
 dependencies = [
   "fastapi>=0.115",
@@ -26,7 +26,7 @@ build-backend = "setuptools.build_meta"
 include = ["proxer*"]
 
 [tool.setuptools.package-data]
-proxer = ["templates/*", "catalog/**/*", "static/**/*"]
+proxer = ["modules/**/*", "AGENTS.workspace.md", "static/**/*"]
 
 [tool.ruff]
 line-length = 120

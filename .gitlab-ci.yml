@@ -16,7 +16,6 @@ variables:
   npm_config_cache: "$CI_PROJECT_DIR/.cache/npm"
   PYTHON_IMAGE: "python:3.12"
   NODE_IMAGE: "node:22-alpine"
-  TERRAFORM_IMAGE: "hashicorp/terraform:1.17"
 
 .python:
   image: $PYTHON_IMAGE
@@ -64,41 +63,15 @@ backend:test:
     reports:
       junit: backend/report.xml
 
-iac:render:
+modules:lint:
   extends: .python
   stage: test
   needs: []
   script:
-    - git config --global user.email ci@proxer.local && git config --global user.name "Proxer CI"
-    - python scripts/render_sample.py "$CI_PROJECT_DIR/sample-workspace"
-  artifacts:
-    paths: [sample-workspace/]
-    expire_in: 1 week
-
-iac:terraform:
-  stage: test
-  image:
-    name: $TERRAFORM_IMAGE
-    entrypoint: [""]
-  needs: [iac:render]
-  script:
-    - cd sample-workspace/terraform
-    - terraform fmt -check -diff -recursive
-    - terraform init -backend=false -input=false
-    - terraform validate
-
-iac:ansible:
-  stage: test
-  image: $PYTHON_IMAGE
-  needs: [iac:render]
-  cache:
-    key: pip-ansible
-    paths: [.cache/pip]
-  script:
-    - pip install -q ansible ansible-lint
-    - cd sample-workspace/ansible
-    - ansible-playbook --syntax-check site.yml
-    - ansible-lint --offline site.yml roles/
+    - >-
+      python -c "from proxer.engine.modules import load_modules;
+      m=load_modules(); bad={k: v.errors for k, v in m.items() if v.errors};
+      print(sorted(m), bad); raise SystemExit(1 if bad else 0)"
 
 # --- build ----------------------------------------------------------------------
 frontend:build:

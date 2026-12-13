@@ -1,0 +1,44 @@
+id: postgresql
+name: PostgreSQL
+description: PostgreSQL from the distribution with one database and its owner.
+category: Databases
+inputs:
+  db_name: {type: string, default: app, label: Database}
+  db_user: {type: string, default: app, label: User}
+  db_password: {type: secret, default: "", label: Password}
+  listen_all: {type: bool, default: false, label: Listen on all interfaces}
+  allow_from: {type: string, default: "0.0.0.0/0", label: Allowed clients (CIDR) when listening on all}
+steps:
+  - name: Install PostgreSQL
+    package: {name: postgresql}
+  - name: PostgreSQL running
+    service: {name: postgresql, state: started, enabled: true}
+  - name: Listen on all interfaces
+    when: inputs.listen_all
+    command:
+      cmd: |
+        for f in /etc/postgresql/*/main/postgresql.conf; do echo "listen_addresses = '*'" >> "$f"; done
+      unless: grep -q "^listen_addresses = '\*'" /etc/postgresql/*/main/postgresql.conf
+    notify: restart
+  - name: Allow remote clients
+    when: inputs.listen_all
+    command:
+      cmd: |
+        for f in /etc/postgresql/*/main/pg_hba.conf; do
+          echo {{ ('host all all ' ~ inputs.allow_from ~ ' scram-sha-256') | quote }} >> "$f"; done
+      unless: grep -qF {{ ('host all all ' ~ inputs.allow_from ~ ' scram-sha-256') | quote }} /etc/postgresql/*/main/pg_hba.conf
+    notify: restart
+  - name: Database user
+    command:
+      cmd: >-
+        runuser -u postgres -- psql -v ON_ERROR_STOP=1 -c
+        {{ ('CREATE ROLE "' ~ inputs.db_user ~ '" LOGIN' ~ (' PASSWORD ' ~ (inputs.db_password | sql) if inputs.db_password else '')) | quote }}
+      unless: >-
+        runuser -u postgres -- psql -tAc {{ ("SELECT 1 FROM pg_roles WHERE rolname=" ~ (inputs.db_user | sql)) | quote }} | grep -q 1
+  - name: Database
+    command:
+      cmd: runuser -u postgres -- createdb -O {{ inputs.db_user | quote }} {{ inputs.db_name | quote }}
+      unless: >-
+        runuser -u postgres -- psql -tAc {{ ("SELECT 1 FROM pg_database WHERE datname=" ~ (inputs.db_name | sql)) | quote }} | grep -q 1
+handlers:
+  restart: {service: {name: postgresql, state: restarted}}

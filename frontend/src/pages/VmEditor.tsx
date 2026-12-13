@@ -3,17 +3,19 @@ import { api } from '../api'
 import { Card, CodeBlock, ErrorBox, Field, listToText, textToList } from '../components/ui'
 import { go } from '../router'
 import { LivePanel, useLiveStatus } from '../components/LiveStatus'
-import { emptyVM, type AppVar, type CatalogApp, type Settings, type VM } from '../types'
+import { emptyVM, type ImageOut, type Module, type ModuleInput, type NodesInfo, type Settings, type VM } from '../types'
 
-type Tab = 'general' | 'hardware' | 'network' | 'access' | 'apps'
-const TABS: [Tab, string][] = [['general', 'General'], ['hardware', 'Hardware'], ['network', 'Network'], ['access', 'Access'], ['apps', 'Apps']]
+type Tab = 'general' | 'hardware' | 'network' | 'access' | 'modules'
+const TABS: [Tab, string][] = [['general', 'General'], ['hardware', 'Hardware'], ['network', 'Network'], ['access', 'Access'], ['modules', 'Modules']]
 
 export default function VmEditor({ name }: { name?: string }) {
   const isNew = !name
   const [vm, setVm] = useState<VM | null>(isNew ? emptyVM() : null)
   const [secretsSet, setSecretsSet] = useState<string[]>([])
   const [settings, setSettings] = useState<Settings | null>(null)
-  const [catalog, setCatalog] = useState<CatalogApp[]>([])
+  const [catalog, setCatalog] = useState<Module[]>([])
+  const [images, setImages] = useState<ImageOut[]>([])
+  const [nodes, setNodes] = useState<NodesInfo | null>(null)
   const [tab, setTab] = useState<Tab>('general')
   const [preview, setPreview] = useState<Record<string, string>>({})
   const [previewFile, setPreviewFile] = useState(0)
@@ -24,7 +26,9 @@ export default function VmEditor({ name }: { name?: string }) {
 
   useEffect(() => {
     api.settings().then(setSettings).catch((e) => setError(e.message))
-    api.catalog().then(setCatalog).catch((e) => setError(e.message))
+    api.modules().then(setCatalog).catch((e) => setError(e.message))
+    api.images().then((r) => setImages(r.images)).catch(() => {})
+    api.nodes().then(setNodes).catch(() => {})
     if (name) api.vm(name).then((r) => { setVm(r.vm); setSecretsSet(r.secrets_set) }).catch((e) => setError(e.message))
   }, [name])
 
@@ -40,19 +44,21 @@ export default function VmEditor({ name }: { name?: string }) {
 
   const set = (patch: Partial<VM>) => { setSaved(false); setVm((v) => (v ? { ...v, ...patch } : v)) }
   const byCategory = useMemo(() => {
-    const m: Record<string, CatalogApp[]> = {}
+    const m: Record<string, Module[]> = {}
     catalog.forEach((a) => (m[a.category] ??= []).push(a))
     return m
   }, [catalog])
 
   if (!vm || !settings) return <><ErrorBox error={error} /><p className="muted">Loading…</p></>
 
-  const toggleApp = (id: string) => {
-    const has = vm.apps.some((a) => a.id === id)
-    set({ apps: has ? vm.apps.filter((a) => a.id !== id) : [...vm.apps, { id, vars: {} }] })
+  const toggleModule = (id: string) => {
+    const has = vm.modules.some((a) => a.id === id)
+    set({ modules: has ? vm.modules.filter((a) => a.id !== id) : [...vm.modules, { id, inputs: {} }] })
   }
-  const setAppVar = (id: string, key: string, value: unknown) =>
-    set({ apps: vm.apps.map((a) => (a.id === id ? { ...a, vars: { ...a.vars, [key]: value } } : a)) })
+  const setInput = (id: string, key: string, value: unknown) =>
+    set({ modules: vm.modules.map((a) => (a.id === id ? { ...a, inputs: { ...a.inputs, [key]: value } } : a)) })
+  const storages = (nodes?.storages ?? []).filter((x) => String(x.content ?? '').includes('images')).map((x) => x.storage)
+  const bridges = nodes?.bridges ?? []
 
   const save = async () => {
     setSaving(true); setError(null)
@@ -63,7 +69,7 @@ export default function VmEditor({ name }: { name?: string }) {
     } catch (e) { setError((e as Error).message) } finally { setSaving(false) }
   }
   const remove = async () => {
-    if (!name || !confirm(`Remove ${name} from the spec? It is destroyed on Proxmox at the next Deploy.`)) return
+    if (!name || !confirm(`Remove ${name} from the spec? The VM stays on Proxmox until an apply with "allow destroy".`)) return
     try { await api.deleteVm(name); go('/') } catch (e) { setError((e as Error).message) }
   }
 
@@ -87,7 +93,7 @@ export default function VmEditor({ name }: { name?: string }) {
           <div className="tabs">
             {TABS.map(([t, l]) => (
               <button key={t} className={tab === t ? 'tab active' : 'tab'} onClick={() => setTab(t)}>
-                {l}{t === 'apps' && vm.apps.length ? ` (${vm.apps.length})` : ''}
+                {l}{t === 'modules' && vm.modules.length ? ` (${vm.modules.length})` : ''}
               </button>
             ))}
           </div>
@@ -100,9 +106,13 @@ export default function VmEditor({ name }: { name?: string }) {
               <Field label="Description">
                 <input value={vm.description} onChange={(e) => set({ description: e.target.value })} />
               </Field>
-              <Field label="Template" hint="Cloud-init template VM to clone. Manage templates in Settings.">
-                <select value={vm.template} onChange={(e) => set({ template: e.target.value })}>
-                  {Object.entries(settings.templates).map(([k, t]) => <option key={k} value={k}>{t.label} (#{t.vmid})</option>)}
+              <Field label="Image" hint="New machines are cloned from the newest template of this image. Build images under Images.">
+                <select value={vm.image} onChange={(e) => set({ image: e.target.value })}>
+                  {images.map((i) => (
+                    <option key={i.id} value={i.id}>{i.name}{i.versions.length ? ` (template #${i.versions[0].vmid})` : ' (not built yet)'}</option>
+                  ))}
+                  {Object.entries(settings.templates).map(([k, t]) => <option key={`t:${k}`} value={k}>{t.label} (static #{t.vmid})</option>)}
+                  {!images.some((i) => i.id === vm.image) && !(vm.image in settings.templates) && <option value={vm.image}>{vm.image} (unknown)</option>}
                 </select>
               </Field>
               <div className="row gap">
@@ -113,10 +123,12 @@ export default function VmEditor({ name }: { name?: string }) {
                   <input type="number" value={vm.vmid ?? ''} onChange={(e) => set({ vmid: e.target.value ? Number(e.target.value) : null })} />
                 </Field>
               </div>
-              <Field label="Tags" hint="Comma separated. Tags become Ansible groups and Proxmox tags.">
+              <Field label="Tags" hint="Comma separated. Shown as tags in Proxmox; 'proxer' is always added.">
                 <input value={vm.tags.join(', ')} onChange={(e) => set({ tags: textToList(e.target.value) })} />
               </Field>
               <label className="check"><input type="checkbox" checked={vm.started} onChange={(e) => set({ started: e.target.checked })} /> Running</label>
+              <label className="check"><input type="checkbox" checked={vm.on_boot} onChange={(e) => set({ on_boot: e.target.checked })} /> Start when the Proxmox host boots</label>
+              <label className="check"><input type="checkbox" checked={vm.guest_drift} onChange={(e) => set({ guest_drift: e.target.checked })} /> Check the modules on the guest during drift checks</label>
             </div>
           )}
 
@@ -126,7 +138,7 @@ export default function VmEditor({ name }: { name?: string }) {
               <Slider label="Memory" value={vm.memory_mb} min={512} max={65536} step={512} unit="MB" onChange={(memory_mb) => set({ memory_mb })} />
               <Slider label="Disk" value={vm.disk.size_gb} min={8} max={1024} step={8} unit="GB" onChange={(size_gb) => set({ disk: { ...vm.disk, size_gb } })} />
               <Field label="Storage" hint={`Default: ${settings.default_storage}`}>
-                <input value={vm.disk.storage ?? ''} placeholder={settings.default_storage} onChange={(e) => set({ disk: { ...vm.disk, storage: e.target.value || null } })} />
+                <input list="pve-storages" value={vm.disk.storage ?? ''} placeholder={settings.default_storage} onChange={(e) => set({ disk: { ...vm.disk, storage: e.target.value || null } })} />
               </Field>
             </div>
           )}
@@ -135,7 +147,7 @@ export default function VmEditor({ name }: { name?: string }) {
             <div className="form">
               <div className="row gap">
                 <Field label="Bridge" hint={`Default: ${settings.default_bridge}`}>
-                  <input value={vm.network.bridge ?? ''} placeholder={settings.default_bridge} onChange={(e) => set({ network: { ...vm.network, bridge: e.target.value || null } })} />
+                  <input list="pve-bridges" value={vm.network.bridge ?? ''} placeholder={settings.default_bridge} onChange={(e) => set({ network: { ...vm.network, bridge: e.target.value || null } })} />
                 </Field>
                 <Field label="VLAN tag">
                   <input type="number" value={vm.network.vlan ?? ''} onChange={(e) => set({ network: { ...vm.network, vlan: e.target.value ? Number(e.target.value) : null } })} />
@@ -158,34 +170,41 @@ export default function VmEditor({ name }: { name?: string }) {
 
           {tab === 'access' && (
             <div className="form">
-              <Field label="User" hint="Created by cloud-init; Ansible connects as this user.">
+              <Field label="User" hint="Created by cloud-init; Proxer connects as this user over SSH.">
                 <input value={vm.user} onChange={(e) => set({ user: e.target.value })} />
               </Field>
-              <Field label="SSH public keys" hint={settings.default_ssh_keys.length ? 'Empty = keys from Settings' : 'One per line. Add Proxer’s own key so Ansible can connect.'}>
+              <Field label="SSH public keys" hint={settings.default_ssh_keys.length ? 'Empty = keys from Settings' : 'One per line. Proxer’s own key is always added.'}>
                 <textarea rows={4} value={vm.ssh_keys.join('\n')} onChange={(e) => set({ ssh_keys: e.target.value.split('\n').map((s) => s.trim()).filter(Boolean) })} />
               </Field>
             </div>
           )}
 
-          {tab === 'apps' && (
+          {tab === 'modules' && (
             <div className="apps">
-              {Object.entries(byCategory).map(([cat, apps]) => (
+              {Object.entries(byCategory).map(([cat, mods]) => (
                 <div key={cat}>
                   <h4 className="muted">{cat}</h4>
-                  {apps.map((app) => {
-                    const sel = vm.apps.find((a) => a.id === app.id)
+                  {mods.map((mod) => {
+                    const sel = vm.modules.find((a) => a.id === mod.id)
+                    const inputs = Object.entries(mod.inputs)
                     return (
-                      <div key={app.id} className={sel ? 'app selected' : 'app'}>
+                      <div key={mod.id} className={sel ? 'app selected' : 'app'}>
                         <label className="app-head">
-                          <input type="checkbox" checked={!!sel} onChange={() => toggleApp(app.id)} />
-                          <div><strong>{app.name}</strong><div className="muted small">{app.description}</div></div>
+                          <input type="checkbox" checked={!!sel} onChange={() => toggleModule(mod.id)} />
+                          <div>
+                            <strong>{mod.name}</strong>{mod.source === 'workspace' && <span className="chip tag"> yours</span>}
+                            <div className="muted small">{mod.description}</div>
+                            {sel && mod.requires.filter((r) => !vm.modules.some((m) => m.id === r)).map((r) => (
+                              <div key={r} className="bad-text small">Needs the {r} module too.</div>
+                            ))}
+                          </div>
                         </label>
-                        {sel && app.vars.length > 0 && (
+                        {sel && inputs.length > 0 && (
                           <div className="app-vars">
-                            {app.vars.map((v) => (
-                              <AppVarInput key={v.key} v={v} value={sel.vars[v.key]}
-                                isSet={secretsSet.includes(`${app.id.replace(/-/g, '_')}_${v.key}`)}
-                                onChange={(val) => setAppVar(app.id, v.key, val)} />
+                            {inputs.map(([key, spec]) => (
+                              <InputField key={key} name={key} spec={spec} value={sel.inputs[key]}
+                                isSet={secretsSet.includes(`${mod.id.replace(/-/g, '_')}_${key}`)}
+                                onChange={(val) => setInput(mod.id, key, val)} />
                             ))}
                           </div>
                         )}
@@ -196,11 +215,13 @@ export default function VmEditor({ name }: { name?: string }) {
               ))}
             </div>
           )}
+          <datalist id="pve-storages">{storages.map((x) => <option key={x} value={x} />)}</datalist>
+          <datalist id="pve-bridges">{bridges.map((x) => <option key={x} value={x} />)}</datalist>
         </Card>
 
-        <Card title="Generated code" actions={<span className="muted small">live preview, written on save</span>}>
+        <Card title="Preview" actions={<span className="muted small">live: spec file, Proxmox settings, module steps</span>}>
           <div className="tabs">
-            {files.map((f, i) => <button key={f} className={previewFile === i ? 'tab active' : 'tab'} onClick={() => setPreviewFile(i)}>{f.split('/').pop()}</button>)}
+            {files.map((f, i) => <button key={f} className={previewFile === i ? 'tab active' : 'tab'} onClick={() => setPreviewFile(i)}>{f.startsWith('vms/') ? f.split('/').pop() : f}</button>)}
           </div>
           <CodeBlock code={preview[files[previewFile]] ?? ''} />
         </Card>
@@ -221,20 +242,29 @@ function Slider({ label, value, min, max, step = 1, unit, onChange }: { label: s
   )
 }
 
-function AppVarInput({ v, value, isSet, onChange }: { v: AppVar; value: unknown; isSet: boolean; onChange: (v: unknown) => void }) {
-  const current = value ?? v.default
-  switch (v.type) {
+function InputField({ name, spec, value, isSet, onChange }: { name: string; spec: ModuleInput; value: unknown; isSet: boolean; onChange: (v: unknown) => void }) {
+  const current = value ?? spec.default
+  const label = (spec.label || name) + (spec.required ? ' *' : '')
+  switch (spec.type) {
     case 'bool':
-      return <label className="check"><input type="checkbox" checked={!!current} onChange={(e) => onChange(e.target.checked)} /> {v.label}</label>
+      return <label className="check" title={spec.help}><input type="checkbox" checked={!!current} onChange={(e) => onChange(e.target.checked)} /> {label}</label>
     case 'list':
-      return <Field label={v.label} hint="One per line"><textarea rows={3} value={listToText(current)} onChange={(e) => onChange(textToList(e.target.value))} /></Field>
+      return <Field label={label} hint={spec.help || 'One per line'}><textarea rows={3} value={listToText(current)} onChange={(e) => onChange(textToList(e.target.value))} /></Field>
+    case 'text':
+      return <Field label={label} hint={spec.help}><textarea className="mono" rows={8} value={String(current ?? '')} onChange={(e) => onChange(e.target.value)} /></Field>
     case 'int':
-      return <Field label={v.label}><input type="number" value={Number(current ?? 0)} onChange={(e) => onChange(Number(e.target.value))} /></Field>
+      return <Field label={label} hint={spec.help}><input type="number" value={Number(current ?? 0)} onChange={(e) => onChange(Number(e.target.value))} /></Field>
+    case 'choice':
+      return <Field label={label} hint={spec.help}>
+        <select value={String(current ?? '')} onChange={(e) => onChange(e.target.value)}>
+          {spec.options.map((o) => <option key={o} value={o}>{o}</option>)}
+        </select>
+      </Field>
     case 'secret':
-      return <Field label={v.label} hint={isSet ? 'Stored outside git. Leave empty to keep it.' : 'Stored outside git, never committed.'}>
-        <input type="password" value={String(value ?? '')} placeholder={isSet ? '••••••••' : ''} onChange={(e) => onChange(e.target.value)} />
+      return <Field label={label} hint={isSet ? 'Set. Stored outside git; leave empty to keep it.' : spec.help || 'Stored outside git, never committed.'}>
+        <input type="password" value={String(value ?? '')} placeholder={isSet ? '•••••••• (set)' : ''} onChange={(e) => onChange(e.target.value)} />
       </Field>
     default:
-      return <Field label={v.label}><input value={String(current ?? '')} onChange={(e) => onChange(e.target.value)} /></Field>
+      return <Field label={label} hint={spec.help}><input value={String(current ?? '')} onChange={(e) => onChange(e.target.value)} /></Field>
   }
 }

@@ -1,92 +1,350 @@
+"""The HTTP API end to end, with the fake Proxmox VE 9 and a fake guest behind SSH."""
 import importlib
+import json
 import subprocess
+import time
 
 import pytest
+import yaml
+from fakepve import FakePVE
 from fastapi.testclient import TestClient
+
+from proxer.engine.ssh import Result
+
+PW = "correct horse"
+
+
+class FakeGuest:
+    """Looks like a fresh Ubuntu 24.04 guest: nothing installed, every command succeeds."""
+
+    def __init__(self, host):
+        self.host = host
+        self.scripts: list[str] = []
+
+    def run(self, script, timeout=900):
+        self.scripts.append(script)
+        if "/etc/os-release" in script:
+            return Result(0, "ubuntu\n24.04\nnoble\namd64\nweb01\n2\n2048\n", "")
+        return Result(0, "", "")
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
+def env(tmp_path, monkeypatch):
+    etc = tmp_path / "etc"
+    (etc / "ssh").mkdir(parents=True)
+    (etc / "ssh" / "id_ed25519").write_text("private")
+    (etc / "ssh" / "id_ed25519.pub").write_text("ssh-ed25519 AAAAPROXERKEY proxer@ct\n")
+    (tmp_path / "secrets.env").write_text("PROXMOX_VE_API_TOKEN=proxer@pve!proxer=abc\n")
     monkeypatch.setenv("PROXER_WORKSPACE", str(tmp_path / "ws"))
     monkeypatch.setenv("PROXER_SECRETS", str(tmp_path / "secrets.env"))
-    monkeypatch.setenv("PROXER_CONFIG_DIR", str(tmp_path / "etc"))
+    monkeypatch.setenv("PROXER_CONFIG_DIR", str(etc))
+    monkeypatch.delenv("PROXER_SSH_KEY", raising=False)
+    monkeypatch.delenv("PROXER_AUTH", raising=False)
     from proxer import config, main
     importlib.reload(config)
     importlib.reload(main)
-    main.auth.set_password("correct horse")
+    pve = FakePVE()
+    pve.add_image_template()
+    main.status.transport = pve.transport()
+    guests: dict[str, FakeGuest] = {}
+
+    def connect(vm, host):
+        guests[vm.name] = FakeGuest(host)
+        return guests[vm.name]
+
+    main.engine.connect = connect
+    main.scheduler.tick = 3600
+    main.auth.set_password(PW)
     with TestClient(main.app) as c:
-        assert c.post("/api/auth/login", json={"password": "correct horse"}).status_code == 200
-        c.ws = tmp_path / "ws"
+        st = main.store.load_settings()
+        st.storage_mount = str(tmp_path / "mnt")
+        main.store.save_settings(st)
+        assert c.post("/api/auth/login", json={"password": PW}).status_code == 200
+        c.ws, c.pve, c.main, c.guests, c.tmp = tmp_path / "ws", pve, main, guests, tmp_path
         yield c
 
 
-VM = {
-    "name": "web01", "cores": 4, "memory_mb": 4096, "tags": ["web"],
-    "network": {"mode": "static", "address": "192.168.1.50/24", "gateway": "192.168.1.1"},
-    "apps": [{"id": "docker"}, {"id": "postgresql", "vars": {"db_password": "s3cret", "db_name": "shop"}}],
-}
+def run(c, act, target=None, **options):
+    r = c.post("/api/jobs", json={"action": act, "target": target, "options": options})
+    assert r.status_code == 200, r.text
+    jid = r.json()["id"]
+    for _ in range(400):
+        j = c.get(f"/api/jobs/{jid}").json()
+        if j["status"] in ("succeeded", "failed"):
+            return j
+        time.sleep(0.05)
+    raise AssertionError("job did not finish")
 
 
 def git(ws, *args):
     return subprocess.run(["git", *args], cwd=ws, capture_output=True, text=True, check=True).stdout
 
 
-def test_create_vm_renders_iac_and_commits(client):
-    r = client.put("/api/vms/web01", json=VM)
+WEB = {"name": "web01", "cores": 2, "tags": ["web"],
+       "modules": [{"id": "base"}, {"id": "postgresql", "inputs": {"db_password": "s3cret", "db_name": "shop"}}]}
+
+
+def test_workspace_layout(env):
+    ws = env.ws
+    assert (ws / "proxer.yaml").exists() and (ws / "schedules.yaml").exists()
+    assert {p.stem for p in (ws / "images").glob("*.yaml")} == {"ubuntu-24.04", "ubuntu-22.04", "debian-12",
+                                                                 "debian-13"}
+    assert ".proxer/" in (ws / ".gitignore").read_text()
+    assert not (ws / "terraform").exists()
+
+
+def test_vm_crud_and_secrets(env):
+    c = env
+    r = c.put("/api/vms/web01", json=WEB)
     assert r.status_code == 200, r.text
-    assert r.json()["address"] == "192.168.1.50"
+    assert r.json()["secrets_set"] == ["postgresql_db_password"]
+    spec = (c.ws / "vms" / "web01.yaml").read_text()
+    assert "s3cret" not in spec and "shop" in spec and "image: ubuntu-24.04" in spec
+    assert "s3cret" in (c.ws / ".proxer" / "secrets.yml").read_text()
+    assert "proxer: add vm web01" in git(c.ws, "log", "--oneline")
+    assert "s3cret" not in git(c.ws, "log", "-p")
+
+    # saving again without the password keeps it
+    r = c.put("/api/vms/web01", json={**WEB, "modules": [{"id": "postgresql", "inputs": {"db_password": ""}}]})
     assert r.json()["secrets_set"] == ["postgresql_db_password"]
 
-    tf = (client.ws / "terraform/vm_web01.tf").read_text()
-    assert 'resource "proxmox_virtual_environment_vm" "web01"' in tf
-    assert "cores = 4" in tf and 'address = "192.168.1.50/24"' in tf
-
-    hv = (client.ws / "ansible/host_vars/web01.yml").read_text()
-    assert "postgresql_db_name: shop" in hv and "s3cret" not in hv
-    assert "s3cret" in (client.ws / "ansible/host_vars/web01/secrets.yml").read_text()
-    assert "s3cret" not in (client.ws / "vms/web01.yaml").read_text()
-    assert (client.ws / "ansible/roles/docker/tasks/main.yml").exists()
-    assert "192.168.1.50" in (client.ws / "ansible/inventory.yml").read_text()
-
-    assert "add vm web01" in git(client.ws, "log", "--oneline")
-    tracked = git(client.ws, "ls-files")
-    assert "secrets.yml" not in tracked and "vms/web01.yaml" in tracked
-    assert git(client.ws, "status", "--porcelain") == ""
+    assert c.put("/api/vms/x", json={"name": "x", "image": "nope"}).status_code == 422
+    assert c.put("/api/vms/x", json={"name": "x", "modules": [{"id": "nope"}]}).status_code == 422
+    assert c.put("/api/vms/x", json={"name": "y"}).status_code == 400
+    assert c.put("/api/vms/x", json={"name": "x", "tags": ["Bad Tag!"]}).status_code == 422
+    assert c.delete("/api/vms/web01").json()["ok"]
+    assert c.get("/api/vms/web01").status_code == 404
+    assert "web01" not in (c.ws / ".proxer" / "secrets.yml").read_text()
 
 
-def test_delete_vm_removes_generated_files(client):
-    client.put("/api/vms/web01", json=VM)
-    assert client.delete("/api/vms/web01").status_code == 200
-    assert not (client.ws / "terraform/vm_web01.tf").exists()
-    assert not (client.ws / "ansible/roles/docker").exists()
-    assert not (client.ws / "ansible/host_vars/web01").exists()
+def test_legacy_vm_file_loads(env):
+    c = env
+    (c.ws / "vms" / "old.yaml").write_text(yaml.safe_dump({
+        "name": "old", "template": "debian-12", "apps": [{"id": "nginx", "vars": {"server_name": "x"}}]}))
+    vm = c.get("/api/vms/old").json()["vm"]
+    assert vm["image"] == "debian-12" and vm["modules"] == [{"id": "nginx", "inputs": {"server_name": "x"}}]
+    (c.ws / "proxer.yaml").write_text(yaml.safe_dump({"ansible_user": "ops", "default_node": "pve"}))
+    assert c.get("/api/settings").json()["ssh_user"] == "ops"
 
 
-def test_validation(client):
-    bad = {**VM, "name": "Web_01"}
-    assert client.put("/api/vms/Web_01", json=bad).status_code == 422
-    static_no_ip = {**VM, "network": {"mode": "static"}}
-    assert client.put("/api/vms/web01", json=static_no_ip).status_code == 422
-    assert client.put("/api/vms/web01", json={**VM, "template": "nope"}).status_code == 422
+def test_preview_and_modules(env):
+    c = env
+    p = c.post("/api/preview", json=WEB).json()
+    assert "s3cret" not in p["vms/web01.yaml"] and "shop" in p["vms/web01.yaml"]
+    assert 'cores: 2' in p["proxmox (desired)"]
+    assert "Base system (base)" in p["modules (run order)"] and "PostgreSQL" in p["modules (run order)"]
+    assert "(skipped: when)" in p["modules (run order)"]  # listen_all is off
+    mods = {m["id"]: m for m in c.get("/api/modules").json()}
+    assert mods["nginx"]["inputs"]["server_name"]["default"] == "_" and mods["nginx"]["steps"]
+    one = c.get("/api/modules/nginx").json()
+    assert "templates/site.conf.j2" in one["files"] and "id: nginx" in one["yaml"]
+    assert c.get("/api/catalog").json() == c.get("/api/modules").json()
+    assert c.get("/api/modules/nope").status_code == 404
 
 
-def test_preview_and_files(client):
-    r = client.post("/api/preview", json={"name": "db01"})
-    assert r.status_code == 200 and "terraform/vm_db01.tf" in r.json()
-    assert not (client.ws / "terraform/vm_db01.tf").exists()  # preview does not write
-    files = client.get("/api/files").json()
-    assert "terraform/versions.tf" in files and "proxer.yaml" in files
-    assert client.get("/api/files/content", params={"path": "../../etc/passwd"}).status_code == 404
+def test_deploy_drift_adopt(env):
+    c = env
+    assert c.put("/api/vms/web01", json=WEB).status_code == 200
+    plan = c.get("/api/plan").json()
+    assert plan["summary"] == {"create": 1}
+
+    j = run(c, "deploy")
+    assert j["status"] == "succeeded", "\n".join(j["log"])
+    assert c.get("/api/vms/web01").json()["vm"]["vmid"] == 100
+    assert c.get("/api/vms/web01").json()["address"] == "10.0.0.100"
+    assert "proxer: web01 is VM 100" in git(c.ws, "log", "--oneline")
+    guest = c.guests["web01"]
+    assert guest.host == "10.0.0.100"
+    assert any("apt-get $APT_OPTS install" in s for s in guest.scripts)
+    types = {e["type"] for e in j["events"]}
+    assert {"plan", "change", "task"} <= types
+    assert any(e["type"] == "change" and e.get("kind") == "create" for e in j["events"])
+
+    assert c.get("/api/plan").json()["changes"] == []
+    c.pve.vms[100]["config"]["cores"] = "6"
+    j = run(c, "drift")
+    assert j["status"] == "succeeded", j["log"]
+    d = c.get("/api/drift").json()
+    assert [(i["vm"], i["field"], i["current"], i["desired"]) for i in d["items"]] == [("web01", "cores", 6, 2)]
+    assert c.get("/api/vms").json()[0]["drift"] == 1
+
+    r = c.post("/api/drift/adopt", json={"vm": "web01", "field": "cores"})
+    assert r.status_code == 200 and r.json()["vm"]["cores"] == 6 and r.json()["drift"] == 0
+    assert "adopt cores of web01" in git(c.ws, "log", "--oneline")
+    assert c.post("/api/drift/adopt", json={"vm": "web01", "field": "cores"}).status_code == 404
+
+    # revert instead: drift again, then apply the spec
+    c.pve.vms[100]["config"]["memory"] = "512"
+    run(c, "drift")
+    assert run(c, "apply")["status"] == "succeeded"
+    assert c.pve.vms[100]["config"]["memory"] == "2048"
+
+    # guest drift (check only) reports module differences
+    vm = c.get("/api/vms/web01").json()["vm"]
+    c.put("/api/vms/web01", json={**vm, "guest_drift": True})
+    run(c, "drift")
+    items = c.get("/api/drift").json()["items"]
+    assert any(i["level"] == "guest" and i["module"] == "base" for i in items)
+
+    j = run(c, "power", "web01", action="shutdown")
+    assert j["status"] == "succeeded" and c.pve.vms[100]["status"] == "stopped"
+
+    j = run(c, "destroy", "web01")
+    assert j["status"] == "succeeded", j["log"]
+    assert 100 not in c.pve.vms and 9000 in c.pve.vms
+    assert c.get("/api/vms/web01").json()["address"] is None
 
 
-def test_catalog_and_jobs(client):
-    ids = [a["id"] for a in client.get("/api/catalog").json()]
-    assert {"base", "docker", "nginx", "postgresql", "node-exporter"} <= set(ids)
-    job = client.post("/api/jobs", json={"action": "plan"}).json()
-    import time
-    for _ in range(50):
-        j = client.get(f"/api/jobs/{job['id']}").json()
-        if j["status"] in ("succeeded", "failed"):
-            break
-        time.sleep(0.1)
-    assert j["status"] in ("succeeded", "failed")  # fails cleanly when terraform is missing
+def test_deleted_vm_needs_allow_destroy(env):
+    c = env
+    c.put("/api/vms/a", json={"name": "a"})
+    assert run(c, "apply")["status"] == "succeeded"
+    c.delete("/api/vms/a")
+    j = run(c, "apply")
+    assert j["status"] == "succeeded" and 100 in c.pve.vms
+    assert any("no longer in the spec" in line for line in j["log"])
+    assert run(c, "apply", allow_destroy=True)["status"] == "succeeded"
+    assert 100 not in c.pve.vms
+
+
+def test_failed_job_reports(env):
+    c = env
+    c.put("/api/vms/a", json={"name": "a", "image": "debian-12"})  # no template built
+    j = run(c, "apply")
+    assert j["status"] == "failed" and any("no template for image 'debian-12'" in line for line in j["log"])
+    j = run(c, "image-build")
+    assert j["status"] == "failed" and "needs a target" in j["log"][-1]
+    assert c.post("/api/jobs", json={"action": "bogus"}).status_code == 422
+
+
+def test_images_and_schedules(env):
+    c = env
+    imgs = {i["id"]: i for i in c.get("/api/images").json()["images"]}
+    assert [v["vmid"] for v in imgs["ubuntu-24.04"]["versions"]] == [9000] and imgs["debian-12"]["versions"] == []
+    body = {**imgs["debian-12"], "schedule": "nope"}
+    body.pop("versions")
+    assert c.put("/api/images/debian-12", json=body).status_code == 422
+    body["schedule"] = "0 4 * * 0"
+    assert c.put("/api/images/debian-12", json=body).status_code == 200
+    assert c.put("/api/images/other", json=body).status_code == 400
+    ids = {s["id"] for s in c.get("/api/schedules").json()}
+    assert {"drift", "image:debian-12"} <= ids
+
+    bad = {"schedules": [{"id": "x", "cron": "61 * * * *", "action": "drift"}]}
+    assert c.put("/api/schedules", json=bad).status_code == 422
+    taken = {"schedules": [{"id": "drift", "cron": "0 * * * *", "action": "drift"}]}
+    assert c.put("/api/schedules", json=taken).status_code == 422
+    good = {"schedules": [{"id": "nightly", "cron": "0 3 * * *", "action": "configure"}]}
+    rows = {s["id"]: s for s in c.put("/api/schedules", json=good).json()}
+    assert rows["nightly"]["next"] and not rows["nightly"]["builtin"]
+    assert "nightly" in (c.ws / "schedules.yaml").read_text()
+    assert c.delete("/api/images/debian-12").json()["ok"]
+    assert c.delete("/api/images/debian-12").status_code == 404
+
+
+def test_tokens(env):
+    c = env
+    r = c.post("/api/tokens", json={"name": "ai-agent"})
+    assert r.status_code == 200
+    token = r.json()["token"]
+    assert token.startswith("pxr_")
+    assert c.post("/api/tokens", json={"name": "ai-agent"}).status_code == 422
+    assert token not in (c.tmp / "etc" / "api-tokens.json").read_text()
+    c.cookies.clear()
+    assert c.get("/api/vms").status_code == 401
+    h = {"Authorization": f"Bearer {token}", "Origin": "https://evil.example"}
+    assert c.get("/api/vms", headers=h).status_code == 200
+    r = c.put("/api/vms/t1", json={"name": "t1"}, headers=h)
+    assert r.status_code == 200
+    assert "token-ai-agent" in git(c.ws, "log", "-1", "--format=%an")
+    j = c.post("/api/jobs", json={"action": "plan"}, headers=h).json()
+    assert j["source"] == "api"
+    assert c.get("/api/vms", headers={"Authorization": "Bearer pxr_wrong"}).status_code == 401
+    assert [t["name"] for t in c.get("/api/tokens", headers=h).json()] == ["ai-agent"]
+    assert c.delete("/api/tokens/ai-agent", headers=h).json()["ok"]
+    assert c.get("/api/vms", headers=h).status_code == 401
+
+
+def test_schemas_and_files(env):
+    c = env
+    assert "image" in c.get("/api/schema/vm").json()["properties"]
+    assert "steps" in c.get("/api/schema/module").json()["properties"]
+    assert c.get("/api/schema/nope").status_code == 404
+    files = c.get("/api/files").json()
+    assert "proxer.yaml" in files and not any(f.startswith(".proxer") for f in files)
+    assert c.get("/api/files/content", params={"path": ".proxer/secrets.yml"}).status_code == 404
+    assert c.get("/api/files/content", params={"path": "../etc/x"}).status_code == 404
+
+
+def test_doctor_and_nodes(env):
+    c = env
+    (c.tmp / "mnt").mkdir()
+    checks = {x["id"]: x for x in c.get("/api/doctor").json()}
+    assert "terraform" not in checks and "ansible" not in checks
+    for k in ("ssh_key", "password", "mount", "token", "api", "node", "storage", "proxer_storage", "bridge",
+              "images"):
+        assert checks[k]["ok"], checks[k]
+    assert "ubuntu-24.04" in checks["images"]["detail"]
+    c.pve.storages = c.pve.storages[:1]
+    checks = {x["id"]: x for x in c.get("/api/doctor").json()}
+    assert not checks["proxer_storage"]["ok"] and checks["proxer_storage"]["warn_only"]
+    n = c.get("/api/nodes").json()
+    assert n["ok"] and n["bridges"] == ["vmbr0", "vmbr1"] and n["nodes"][0]["node"] == "pve"
+    assert c.get("/api/proxmox/check").json() == {"ok": True, "version": "9.1.2", "release": "9.1"}
+
+
+def test_jobs_persist_and_interrupted(env):
+    c = env
+    assert run(c, "plan")["status"] == "succeeded"
+    ids = {x["id"] for x in c.get("/api/jobs").json()}
+    c.main.runner.jobs.clear()
+    c.main.runner.load()
+    assert {x["id"] for x in c.get("/api/jobs").json()} == ids
+    d = c.ws / ".proxer" / "jobs"
+    (d / "abc.json").write_text(json.dumps({"id": "abc", "action": "apply", "status": "running",
+                                            "created": 1.0, "finished": None, "lines": 1, "log": ["x"]}))
+    c.main.runner.jobs.clear()
+    c.main.runner.load()
+    j = c.get("/api/jobs/abc").json()
+    assert j["status"] == "failed" and "interrupted" in j["log"][-1] and j["events"] == []
+    with c.stream("GET", f"/api/jobs/{next(iter(ids))}/stream") as s:
+        body = "".join(s.iter_text())
+    assert "event: ev" in body and "event: done" in body
+
+
+def test_backup_and_restore(env):
+    from proxer.backup import create_backup, restore_backup
+    c = env
+    ws, etc = c.ws, c.tmp / "etc"
+    c.put("/api/vms/web01", json=WEB)
+    out = create_backup(ws, etc, c.tmp / "backups", keep=14)
+    ws2, etc2 = c.tmp / "restore" / "ws", c.tmp / "restore" / "etc"
+    restore_backup(out, ws2, etc2)
+    assert (ws2 / "vms" / "web01.yaml").exists() and (ws2 / ".proxer" / "secrets.yml").exists()
+    assert (etc2 / "ssh" / "id_ed25519").exists()
+
+
+def test_cli_tokens_and_jobs(env, monkeypatch, capsys):
+    from proxer import cli
+    c = env
+    assert cli.main(["token", "create", "laptop"]) == 0
+    token = capsys.readouterr().out.strip()
+    assert token.startswith("pxr_") and c.main.tokens.check(token) == "laptop"
+    assert cli.main(["token", "create", "laptop"]) == 1
+    assert cli.main(["token", "list"]) == 0
+    assert "laptop" in capsys.readouterr().out
+    assert cli.main(["token", "revoke", "laptop"]) == 0 and c.main.tokens.check(token) is None
+    assert cli.main(["token", "revoke", "laptop"]) == 1
+
+    monkeypatch.setattr(cli, "_http_client", lambda url, token: TestClient(
+        c.main.app, headers={"Authorization": f"Bearer {token}"}))
+    monkeypatch.delenv("PROXER_TOKEN", raising=False)
+    c.put("/api/vms/a", json={"name": "a"})
+    capsys.readouterr()
+    assert cli.main(["plan"]) == 0
+    out = capsys.readouterr().out
+    assert "create   a" in out and "✔ plan finished" in out
+    assert (c.tmp / "etc" / "cli.token").exists()
+    assert cli.main(["apply", "a"]) == 0 and 100 in c.pve.vms
+    assert cli.main(["image", "build", "nope"]) == 1
+    assert "no image 'nope'" in capsys.readouterr().out

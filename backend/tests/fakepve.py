@@ -1,0 +1,219 @@
+"""An in-memory Proxmox VE 9 API, served through httpx.MockTransport.
+
+Covers what Proxer uses: cluster resources, nextid, clone, create (import-from), config
+(form-encoded, URL-encoded sshkeys, ``delete=``), resize, cloudinit, power, template, destroy,
+storage content and download-url, guest agent addresses, nodes, networks, tasks.
+"""
+from __future__ import annotations
+
+import itertools
+import re
+from urllib.parse import parse_qs
+
+import httpx
+
+UBUNTU_TEMPLATE = 9000
+
+
+class FakePVE:
+    def __init__(self, node: str = "pve"):
+        self.node = node
+        self.vms: dict[int, dict] = {}
+        self.storage_content: dict[str, list[dict]] = {"proxer": [], "local-lvm": []}
+        self.storages = [
+            {"storage": "local-lvm", "content": "images,rootdir", "type": "lvmthin"},
+            {"storage": "proxer", "content": "snippets,import", "type": "dir"},
+        ]
+        self.bridges = ["vmbr0", "vmbr1"]
+        self.calls: list[tuple[str, str, dict]] = []
+        self.agent_ips: dict[int, list[str]] = {}
+        self.auto_ip = True  # running VMs report 10.0.0.<vmid % 250>
+        self.auto_poweroff = True  # a started VM with cicustom powers itself off (image builds)
+        self.fail_tasks: set[str] = set()  # task types that end with an error
+        self.status_code: int | None = None  # force every answer to this status
+        self._mac = itertools.count(0x10)
+        self._task = itertools.count(1)
+        self.tasks: dict[str, dict] = {}
+
+    # --- setup helpers -------------------------------------------------------
+    def add_vm(self, vmid: int, name: str, template: bool = False, tags: str = "", status: str = "stopped",
+               node: str | None = None, **config) -> dict:
+        cfg = {
+            "name": name, "cores": 2, "sockets": 1, "memory": "2048", "boot": "order=scsi0",
+            "scsi0": f"local-lvm:vm-{vmid}-disk-0,size=3584M", "ide2": f"local-lvm:vm-{vmid}-cloudinit,media=cdrom",
+            "net0": f"virtio=BC:24:11:00:00:{next(self._mac):02X},bridge=vmbr0", "ipconfig0": "ip=dhcp",
+            "agent": "enabled=1", "onboot": 0,
+        }
+        if tags:
+            cfg["tags"] = tags
+        if template:
+            cfg["template"] = 1
+        cfg.update(config)
+        vm = {"vmid": vmid, "node": node or self.node, "status": status, "config": cfg, "polls": 0}
+        self.vms[vmid] = vm
+        return vm
+
+    def add_image_template(self, vmid: int = UBUNTU_TEMPLATE, image: str = "ubuntu-24.04",
+                           name: str = "ubuntu-24.04-20261201-0400") -> dict:
+        return self.add_vm(vmid, name, template=True, tags=f"proxer-image;img-{image}")
+
+    def transport(self) -> httpx.MockTransport:
+        return httpx.MockTransport(self)
+
+    def paths(self, method: str | None = None) -> list[str]:
+        return [p for m, p, _ in self.calls if method is None or m == method]
+
+    def data_for(self, method: str, pattern: str) -> list[dict]:
+        rx = re.compile(pattern)
+        return [d for m, p, d in self.calls if m == method and rx.search(p)]
+
+    # --- request handling ----------------------------------------------------------------
+    def _upid(self, kind: str, vmid: int | str = "") -> str:
+        n = next(self._task)
+        upid = f"UPID:{self.node}:0000{n:04X}:00000000:00000000:{kind}:{vmid}:proxer@pve!proxer:"
+        self.tasks[upid] = {"type": kind, "exitstatus": "ERROR: failed" if kind in self.fail_tasks else "OK"}
+        return upid
+
+    def _row(self, vm: dict) -> dict:
+        c = vm["config"]
+        return {"id": f"qemu/{vm['vmid']}", "type": "qemu", "vmid": vm["vmid"], "name": c.get("name"),
+                "node": vm["node"], "status": vm["status"], "template": int(c.get("template", 0)),
+                "tags": c.get("tags", ""), "maxcpu": c.get("cores", 1), "maxmem": int(c.get("memory", 512)) << 20,
+                "cpu": 0.1 if vm["status"] == "running" else 0, "mem": 0, "uptime": 60 if vm["status"] == "running"
+                else 0}
+
+    def __call__(self, req: httpx.Request) -> httpx.Response:
+        path = req.url.path.removeprefix("/api2/json")
+        data: dict = {}
+        if req.content:
+            data = {k: v[0] for k, v in parse_qs(req.content.decode(), keep_blank_values=True).items()}
+        params = dict(req.url.params)
+        self.calls.append((req.method, path, dict(data or params)))
+        if self.status_code:
+            return httpx.Response(self.status_code, json={"data": None})
+        try:
+            out = self.route(req.method, path, data, params)
+        except KeyError as e:
+            return httpx.Response(500, json={"data": None, "message": f"not found: {e}"})
+        except ValueError as e:
+            return httpx.Response(400, json={"data": None, "errors": {"param": str(e)}})
+        if isinstance(out, httpx.Response):
+            return out
+        return httpx.Response(200, json={"data": out})
+
+    def route(self, method: str, path: str, data: dict, params: dict):  # noqa: C901 - a router
+        n = self.node
+        if method == "GET" and path == "/version":
+            return {"version": "9.1.2", "release": "9.1", "repoid": "abcdef"}
+        if method == "GET" and path == "/nodes":
+            return [{"node": n, "status": "online"}]
+        if method == "GET" and path == f"/nodes/{n}/storage":
+            return self.storages
+        if method == "GET" and path == f"/nodes/{n}/network":
+            return [{"iface": b, "type": "bridge"} for b in self.bridges]
+        if method == "GET" and path == "/cluster/resources":
+            rows = [self._row(v) for v in self.vms.values()]
+            if params.get("type") != "vm":
+                rows += [{"type": "node", "node": n, "status": "online", "cpu": 0.1, "maxcpu": 8}]
+                rows += [{"type": "storage", "storage": s["storage"], "node": n} for s in self.storages]
+            return rows
+        if method == "GET" and path == "/cluster/nextid":
+            return str(max([99, *[v for v in self.vms if v < 9000]]) + 1)
+        m = re.fullmatch(rf"/nodes/{n}/tasks/(UPID:[^/]+)/(status|log)", path)
+        if m:
+            t = self.tasks[m.group(1)]
+            if m.group(2) == "log":
+                return [{"n": 1, "t": f"task {t['type']}"}, {"n": 2, "t": t["exitstatus"]}]
+            return {"status": "stopped", "exitstatus": t["exitstatus"], "type": t["type"]}
+        m = re.fullmatch(rf"/nodes/{n}/storage/([^/]+)/(content|download-url)", path)
+        if m:
+            st = m.group(1)
+            if m.group(2) == "content":
+                return [x for x in self.storage_content.get(st, [])
+                        if not params.get("content") or x["content"] == params["content"]]
+            for k in ("url", "filename", "content", "checksum", "checksum-algorithm"):
+                if k not in data:
+                    raise ValueError(f"missing {k}")
+            self.storage_content.setdefault(st, []).append(
+                {"volid": f"{st}:{data['content']}/{data['filename']}", "content": data["content"]})
+            return self._upid("download", "")
+        if method == "POST" and path == f"/nodes/{n}/qemu":
+            vmid = int(data.pop("vmid"))
+            if vmid in self.vms:
+                raise ValueError(f"VM {vmid} already exists")
+            cfg = dict(data)
+            if "scsi0" in cfg:
+                size = "3584M"
+                cfg["scsi0"] = f"local-lvm:vm-{vmid}-disk-0,size={size}"
+            vm = {"vmid": vmid, "node": n, "status": "stopped", "config": cfg, "polls": 0}
+            self.vms[vmid] = vm
+            return self._upid("qmcreate", vmid)
+        m = re.fullmatch(rf"/nodes/{n}/qemu/(\d+)(/.*)?", path)
+        if m:
+            vmid, rest = int(m.group(1)), m.group(2) or ""
+            vm = self.vms[vmid]
+            cfg = vm["config"]
+            if method == "GET" and rest == "/config":
+                return dict(cfg)
+            if method == "GET" and rest == "/status/current":
+                if vm["status"] == "running" and self.auto_poweroff and "cicustom" in cfg:
+                    vm["polls"] += 1
+                    if vm["polls"] >= 2:
+                        vm["status"] = "stopped"
+                return {"status": vm["status"], "vmid": vmid}
+            if method == "GET" and rest == "/agent/network-get-interfaces":
+                if vm["status"] != "running":
+                    return httpx.Response(500, json={"data": None, "message": "QEMU guest agent is not running"})
+                ips = self.agent_ips.get(vmid) or ([f"10.0.0.{vmid % 250}"] if self.auto_ip else [])
+                return {"result": [
+                    {"name": "lo", "ip-addresses": [{"ip-address": "127.0.0.1", "ip-address-type": "ipv4"}]},
+                    {"name": "eth0", "ip-addresses": [{"ip-address": ip, "ip-address-type": "ipv4"} for ip in ips]
+                     + [{"ip-address": "fe80::1", "ip-address-type": "ipv6"}]}]}
+            if method == "POST" and rest == "/clone":
+                newid = int(data["newid"])
+                if newid in self.vms:
+                    raise ValueError(f"VM {newid} already exists")
+                if not cfg.get("template"):
+                    raise ValueError("source is not a template")
+                new = {k: v for k, v in cfg.items() if k not in ("template", "tags")}
+                new["name"] = data.get("name", f"Copy-of-VM-{vmid}")
+                new["net0"] = re.sub(r"=([0-9A-F:]{17})", f"=BC:24:11:AA:00:{next(self._mac):02X}",
+                                     cfg.get("net0", "virtio=BC:24:11:AA:00:01,bridge=vmbr0"), count=1)
+                new["scsi0"] = re.sub(r"vm-\d+", f"vm-{newid}", cfg.get("scsi0", ""))
+                self.vms[newid] = {"vmid": newid, "node": data.get("target", n), "status": "stopped",
+                                   "config": new, "polls": 0}
+                return self._upid("qmclone", vmid)
+            if method in ("POST", "PUT") and rest == "/config":
+                for k in [x for x in data.pop("delete", "").split(",") if x]:
+                    cfg.pop(k, None)
+                cfg.update(data)
+                return self._upid("qmconfig", vmid) if method == "POST" else None
+            if method == "PUT" and rest == "/resize":
+                disk, size = data["disk"], data["size"]
+                cur = re.search(r"size=(\d+)([MG])", cfg[disk])
+                cur_gb = int(cur.group(1)) / (1024 if cur.group(2) == "M" else 1)
+                want = int(size.rstrip("G").lstrip("+"))
+                if want < cur_gb:
+                    raise ValueError("shrinking disks is not supported")
+                cfg[disk] = re.sub(r"size=\d+[MG]", f"size={want}G", cfg[disk])
+                return self._upid("resize", vmid)
+            if method == "PUT" and rest == "/cloudinit":
+                return None
+            if method == "POST" and rest.startswith("/status/"):
+                verb = rest.rsplit("/", 1)[-1]
+                if cfg.get("template"):
+                    raise ValueError("cannot start a template")
+                vm["status"] = "running" if verb in ("start", "reboot", "reset") else "stopped"
+                vm["polls"] = 0
+                return self._upid(f"qm{verb}", vmid)
+            if method == "POST" and rest == "/template":
+                if vm["status"] != "stopped":
+                    raise ValueError("VM is running")
+                cfg["template"] = 1
+                return self._upid("qmtemplate", vmid)
+            if method == "DELETE" and rest == "":
+                if vm["status"] == "running":
+                    raise ValueError("VM is running - destroy failed")
+                del self.vms[vmid]
+                return self._upid("qmdestroy", vmid)
+        return httpx.Response(501, json={"data": None, "message": f"fake has no {method} {path}"})

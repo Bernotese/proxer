@@ -7,7 +7,7 @@ export default function CodeBrowser({ initial }: { initial: string }) {
   const [files, setFiles] = useState<string[]>([])
   const [content, setContent] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const selected = initial || 'terraform/versions.tf'
+  const selected = initial || 'proxer.yaml'
 
   useEffect(() => { api.files().then(setFiles).catch((e) => setError(e.message)) }, [])
   useEffect(() => {
@@ -27,8 +27,8 @@ export default function CodeBrowser({ initial }: { initial: string }) {
     <>
       <header className="page-head">
         <div>
-          <h1>Infrastructure code</h1>
-          <p className="muted">The workspace git repository, exactly as Terraform and Ansible see it. Push it anywhere; it is plain IaC.</p>
+          <h1>Code</h1>
+          <p className="muted">The workspace git repository: VMs, images, modules and schedules as plain YAML. Edit by hand or with an AI; see AGENTS.md.</p>
         </div>
       </header>
       <ErrorBox error={error} />

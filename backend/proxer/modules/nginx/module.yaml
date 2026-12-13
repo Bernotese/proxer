@@ -1,0 +1,19 @@
+id: nginx
+name: Nginx
+description: Nginx web server with an optional reverse proxy site.
+category: Web
+inputs:
+  server_name: {type: string, default: "_", label: Server name}
+  proxy_pass: {type: string, default: "", label: "Reverse proxy target (empty = static site)",
+               help: "e.g. http://127.0.0.1:3000"}
+steps:
+  - name: Install nginx
+    package: {name: nginx}
+  - name: Default site
+    template: {src: site.conf.j2, dest: /etc/nginx/sites-available/default}
+    notify: reload
+  - name: Nginx running
+    service: {name: nginx, state: started, enabled: true}
+handlers:
+  reload:
+    command: {cmd: nginx -t && systemctl reload nginx}

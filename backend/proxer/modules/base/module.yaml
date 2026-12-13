@@ -1,0 +1,31 @@
+id: base
+name: Base system
+description: Guest agent, timezone, common tools, package upgrades and unattended upgrades.
+category: System
+order: 0
+inputs:
+  timezone: {type: string, default: Europe/Berlin, label: Timezone}
+  extra_packages: {type: list, default: [curl, htop, vim], label: Extra packages}
+  upgrade: {type: bool, default: true, label: Upgrade packages on every run}
+  unattended_upgrades: {type: bool, default: true, label: Unattended upgrades}
+steps:
+  - name: Guest agent and tools
+    package: {name: "{{ ['qemu-guest-agent'] + inputs.extra_packages }}"}
+  - name: Guest agent running
+    service: {name: qemu-guest-agent, state: started}
+  - name: Timezone
+    command:
+      cmd: timedatectl set-timezone {{ inputs.timezone | quote }}
+      unless: '[ "$(timedatectl show -p Timezone --value)" = {{ inputs.timezone | quote }} ]'
+  - name: Upgrade packages
+    when: inputs.upgrade
+    command:
+      cmd: |
+        export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
+        apt-get -q -o DPkg::Lock::Timeout=600 update
+        apt-get -y -q -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold upgrade
+      unless: test -z "$(apt list --upgradable 2>/dev/null | tail -n +2)"
+  - name: Unattended upgrades
+    package:
+      name: unattended-upgrades
+      state: "{{ 'present' if inputs.unattended_upgrades else 'absent' }}"
