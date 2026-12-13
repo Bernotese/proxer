@@ -1,0 +1,129 @@
+# CLAUDE.md
+
+Guidance for Claude Code (and other AI agents) working in this repository.
+
+## What Proxer is
+
+A single LXC container on a Proxmox VE host (8.4+ / 9) that manages a homelab: VMs, OS images
+(cloud image → template) and software on the guests, from one web UI, one REST API and one git
+repository (the "workspace"). Since v0.2 it has its **own engine**: Proxmox is driven through its
+REST API, guests are configured over SSH with small YAML modules. There is no Terraform, no
+Ansible, no database and no state file. The workspace in git is the desired state, Proxmox is
+read live as the actual state.
+
+Read first: [docs/architecture.md](docs/architecture.md) (design, data flow, API table),
+[docs/engine-plan.md](docs/engine-plan.md) (plan and roadmap, section 13 = next milestones),
+[docs/modules.md](docs/modules.md) (module format), [docs/user-guide.md](docs/user-guide.md),
+[docs/first-deploy.md](docs/first-deploy.md), [docs/ci.md](docs/ci.md).
+
+## Layout
+
+```
+backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyproject.toml
+  proxer/main.py         FastAPI app, all /api routes, serves the built UI from proxer/static/
+  proxer/models.py       Pydantic models for every workspace file (VM, Image, Module, Settings, Schedules)
+  proxer/store.py        Workspace git repo: read/write YAML, commit, secrets in .proxer/secrets.yml
+  proxer/proxmox.py      httpx client for the Proxmox REST API
+  proxer/jobs.py         JobRunner: one job at a time, log + structured events, last 200 kept, SSE
+  proxer/scheduler.py    Starts due schedules (schedules.yaml, image `schedule:`, drift interval)
+  proxer/auth.py         Admin password (scrypt), signed session cookie, API tokens, CSRF, lockout
+  proxer/cli.py          `proxer serve|passwd|doctor|token|backup|restore|version`
+  proxer/doctor.py, backup.py, config.py
+  proxer/AGENTS.workspace.md  Copied to the workspace as AGENTS.md on every start
+  proxer/engine/
+    vms.py               Desired vs actual per VM, plan, VMApplier, destroy, adopt
+    modules.py           Load + lint modules, ordering (requires/order), check/fix, handlers, facts
+    steps.py             The ten step types: package, apt_repo, file, template, directory, line,
+                         download, service, user, command
+    images.py            Cloud image → download-url → build VM (import-from) → template, keep N versions
+    ssh.py               OpenSSH client wrapper, one shared connection per guest (LocalConnection for tests)
+    cron.py              Cron parser; service.py: the Engine object used by API, jobs and scheduler
+  proxer/modules/<id>/   Built-in modules: module.yaml (+ templates/*.j2, files/)
+  tests/                 pytest; fakepve.py = in-memory Proxmox VE 9 API via httpx.MockTransport
+frontend/                React 19 + TypeScript + Vite; builds into backend/proxer/static/
+  src/api.ts             Typed fetch wrapper for every endpoint; src/types.ts mirrors the Pydantic models
+  src/router.ts          Tiny hash router (no react-router)
+  src/pages/*.tsx        One page per area (VmList, VmEditor, Images, Modules, Jobs, Schedules, ...)
+  src/components/        Shared UI (ui.tsx, PlanTable, RunButtons, LiveStatus)
+install/                 Bash installers in the style of the Proxmox community scripts
+  proxer.sh              Runs on the PVE host: storage, LXC, PVE user/role/token, then calls:
+  proxer-install.sh      Runs inside the container: build UI, venv, proxer.service, SSH key, backup timer
+  proxer-template.sh
+docs/                    English user and design docs
+```
+
+## Commands
+
+```bash
+# backend (from backend/)
+python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
+.venv/bin/ruff check .                 # lint (line length 120, rules E F W I B UP)
+.venv/bin/pytest -q                    # tests; needs git user.name/email configured
+.venv/bin/pytest -q tests/test_vms.py -k plan   # single file / test
+
+# module lint (what CI's modules:lint runs, from backend/)
+.venv/bin/python -c "from proxer.engine.modules import load_modules; print({k: v.errors for k, v in load_modules().items() if v.errors})"
+
+# frontend (from frontend/)
+npm ci
+npm run lint                           # oxlint
+npx tsc -b                             # type check
+npm run build                          # tsc + vite build into backend/proxer/static
+
+# dev servers (repo root)
+make passwd                            # admin password for the dev backend (./dev-config)
+make dev-backend                       # API on :8080, workspace in ./workspace
+make dev-frontend                      # Vite on :5173, proxies /api to :8080
+
+shellcheck install/*.sh                # installers
+```
+
+## CI (`.gitlab-ci.yml`, GitLab Docker runner)
+
+`backend:lint` (ruff) · `frontend:lint` (oxlint + tsc) · `backend:test` (pytest, JUnit report) ·
+`modules:lint` (every built-in module loads without errors) · `frontend:build` · `package`
+(wheel incl. UI and modules) · `release:upload` on tags `vX.Y.Z`. Pipelines run for MRs, for
+branches without an MR, and for tags. Run the local equivalents above before pushing.
+
+Release: bump `__version__` in `backend/proxer/__init__.py` **and** `version` in
+`backend/pyproject.toml`, merge, then tag `vX.Y.Z` on `main`.
+
+## Conventions
+
+- **Models first.** Every workspace file has a Pydantic model in `models.py`; the JSON Schema at
+  `/api/schema/...` is generated from it. When a model changes, update `frontend/src/types.ts`,
+  `AGENTS.workspace.md` and the relevant docs in the same change.
+- **Everything in the UI goes through the API.** No UI-only logic that changes state.
+- **Every spec change is a git commit** in the workspace (`Store` does this). Secrets never go
+  into git: Proxmox token in `/etc/proxer/secrets.env`, secret module inputs in
+  `.proxer/secrets.yml`.
+- **Safety rules of the engine must hold:** only VMs tagged `proxer` are touched; `destroy` and
+  `replace` need `allow_destroy` / `allow_replace`; disks only grow; templates are tagged
+  `proxer-image` + `img-<id>`.
+- **Modules:** check-then-fix, idempotent. Every `command` step needs `creates`, `unless` or
+  `onlyif`; quote shell values with `| quote`. New built-in modules must pass `modules:lint`.
+- **Tests** use `tests/fakepve.py` for Proxmox and `LocalConnection` / fake results for SSH;
+  never a real host. Add a test with every engine or API change.
+- Python: type hints, `from __future__ import annotations`, ruff clean. TypeScript:
+  oxlint clean, plain CSS in `index.css`.
+- Repo docs, code comments, commit messages and MR texts are in **English**. Chat with the maintainer
+  is in **German**.
+- Installer scripts are bash, `set -Eeuo pipefail`, shellcheck clean, must keep working
+  unattended (`proxer.sh -y` with `PROXER_*` variables).
+
+## Working rules for agents
+
+- **Autonomous up to milestones.** Branch from `main` (`feature/…`, `fix/…`, `docs/…`), commit,
+  push, open the MR on GitLab (`github.com/Bernotese/proxer`, via `glab mr create`) and merge it
+  yourself once the pipeline is green (`glab mr merge`). Do not ask first. The maintainer reviews at
+  milestones, in GitLab or on the instance, and says what to improve.
+- `main` stays green. Never push directly to `main`, never force-push `main`.
+- **On a real Proxmox host, touch only test VMs.** Do not stop, change, destroy or reconfigure
+  other VMs/CTs, their storage or the host network. Test VMs must carry the `proxer` tag and be
+  clearly test-named. Ask before anything on Proxmox that cannot be undone.
+- **Never print secrets.** Do not `cat`, echo or log anything from `~/.secrets`,
+  `/etc/proxer/secrets.env`, `.proxer/secrets.yml`, API tokens or SSH private keys; read them
+  only into variables or pass them by file path.
+- Several agents may work in parallel (e.g. live tests on Proxmox): use your own branch and
+  worktree, don't reuse another agent's test VMs or jobs, and don't run `git stash pop`.
+- Before fixing a finding from a review, check whether it is still open on `main`.
