@@ -137,7 +137,7 @@ def registry_script(refs: list[str]) -> str:
     out = ["set -uo pipefail", "export LC_ALL=C",
            "if ! docker buildx version >/dev/null 2>&1; then echo '@@nobuildx'; exit 0; fi"]
     for i, ref in enumerate(refs):
-        out.append("o=$(timeout 45 docker buildx imagetools inspect --format '{{json .Manifest}}' "
+        out.append("o=$(timeout 45 docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "
                    f"{shlex.quote(ref)} 2>&1); rc=$?; echo \"@@ref {i} $rc\"; printf '%s\\n' \"$o\" | tail -n 5")
     return "\n".join(out) + "\n"
 
@@ -288,13 +288,8 @@ def apply_registry(containers: list[Container], refs: list[str], out: str,
         parts = key.split()
         idx, rc = int(parts[1]), int(parts[2]) if len(parts) > 2 else 1
         text = "\n".join(lines)
-        digest = None
-        if rc == 0:
-            try:
-                digest = json.loads(text).get("digest")
-            except (ValueError, AttributeError):
-                m = DIGEST.search(text)
-                digest = m.group(0) if m else None
+        m = DIGEST.search(text) if rc == 0 else None
+        digest = m.group(0) if m else None
         remote[refs[idx]] = (digest, "" if digest else registry_error(text))
     for c in containers:
         if c.status != "unknown" or c.image not in remote:

@@ -166,6 +166,15 @@ def test_orphans_destroyed_only_when_allowed(pve, client):
     assert pve.data_for("DELETE", r"/qemu/130$")[0]["purge"] == "1"
 
 
+def test_targeted_apply_destroys_only_its_orphan(pve, client):
+    pve.add_vm(130, "old", tags="proxer", status="running")
+    pve.add_vm(132, "older", tags="proxer", status="running")
+    ok, r, *_ = apply(client, Settings(), [], ApplyOptions(allow_destroy=True, only={"other"}))
+    assert ok and 130 in pve.vms and 132 in pve.vms
+    ok, r, *_ = apply(client, Settings(), [], ApplyOptions(allow_destroy=True, only={"old"}))
+    assert ok and 130 not in pve.vms and 132 in pve.vms
+
+
 def test_failed_task_is_reported(pve, client):
     pve.fail_tasks.add("qmclone")
     ok, r, *_ = apply(client, Settings(), [VM(name="a")])

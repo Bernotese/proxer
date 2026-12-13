@@ -61,11 +61,11 @@ export default function VmList() {
                   <a href={`#/vms/${vm.name}`}><h3>{vm.name}</h3></a>
                   <div className="row gap center">
                     {drift > 0 && <span className="badge drift" title="Differences between spec and reality">≠ {drift} drift</span>}
-                    <UpdateBadges report={updates[vm.name]} />
                     {ip && <Badge>{ip}</Badge>}
                     <StateBadge st={st} vm={vm} report={live} />
                   </div>
                 </div>
+                <UpdateBadges report={updates[vm.name]} />
                 {vm.description && <p className="muted small">{vm.description}</p>}
                 <div className="specs">
                   <span>{vm.cores} vCPU</span><span>{(vm.memory_mb / 1024).toFixed(vm.memory_mb % 1024 ? 1 : 0)} GB RAM</span>

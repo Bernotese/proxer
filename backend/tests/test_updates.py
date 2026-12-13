@@ -92,10 +92,9 @@ def registry_output(refs):
     out = []
     for i, ref in enumerate(refs):
         if ref == "traefik/whoami":
-            out += [f"@@ref {i} 0", json.dumps({"mediaType": "application/vnd.oci.image.index.v1+json",
-                                                "digest": D_NEW, "size": 1000})]
+            out += [f"@@ref {i} 0", D_NEW]
         elif ref == "postgres:16":
-            out += [f"@@ref {i} 0", json.dumps({"digest": D_APP})]
+            out += [f"@@ref {i} 0", D_APP]
         else:
             out += [f"@@ref {i} 1", "ERROR: toomanyrequests: You have reached your pull rate limit."]
     return "\n".join(out) + "\n"

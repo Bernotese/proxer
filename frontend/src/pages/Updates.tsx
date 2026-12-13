@@ -16,13 +16,14 @@ export function UpdateBadges({ report }: { report?: UpdateReport }) {
   const s = report?.summary
   if (!s || report?.error) return null
   const n = pending(report)
+  if (n === 0 && !s.reboot) return null
   return (
-    <>
+    <div className="upd-card-row">
       {n > 0 && <a href="#/updates" className={`badge upd-badge ${s.security ? 'upd-security' : ''}`}
         title={`${s.packages} package(s)${s.security ? `, ${s.security} security` : ''}, ${s.images_outdated} container image(s)`}>
         ↑ {n} update{n === 1 ? '' : 's'}</a>}
       {s.reboot && <a href="#/updates" className="badge upd-reboot" title="The guest asks for a reboot">reboot</a>}
-    </>
+    </div>
   )
 }
 
