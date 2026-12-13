@@ -8,7 +8,7 @@ It works like a small Ansible role, with a fixed vocabulary of ten step types.
 modules/<id>/
   module.yaml        metadata, inputs, steps, handlers
   templates/*.j2     Jinja2 templates for `template` steps
-  files/*            static files for `file` steps with `src`
+  files/*            static files for `file` steps with `src` (a `src` must stay inside files/ or templates/: no absolute paths, `..` or symlinks out)
 ```
 
 Built-in modules ship with Proxer (`backend/proxer/modules/`): `base`, `firewall`, `docker`,

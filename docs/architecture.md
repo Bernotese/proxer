@@ -51,10 +51,18 @@ AGENTS.md             guide for people and AIs; rewritten on every start
 Rules:
 
 - **Ownership.** A VM is Proxer's when it carries the `proxer` tag. VMs without it are never
-  changed or destroyed. Templates Proxer built carry `proxer-image` and `img-<image id>`.
+  changed, powered on/off or destroyed (the tag is checked live on Proxmox, not taken from the spec). Templates Proxer built carry `proxer-image` and `img-<image id>`.
 - **Destructive changes need a flag.** A VM removed from the spec is shown as `destroy`, and a
   node change as `replace`; apply skips both unless `allow_destroy` / `allow_replace` is set.
-  Disks only grow.
+  While any `vms/*.yaml` does not load, nothing is destroyed (its VM would look like an orphan).
+  A replace first checks that the new VM can be built (template, node) and keeps the old one
+  otherwise. Templates are never destroyed by VM actions. Disks only grow.
+- **Module files stay in the module.** `file.src` and `template.src` must resolve inside the
+  module's `files/` / `templates/` folder (no absolute paths, `..` or symlinks out), so a module
+  cannot read controller files such as `/etc/proxer/secrets.env`.
+- **Root never runs service-owned files.** `/etc/proxer` belongs to the `proxer` user; the root
+  `proxer` wrapper drops to that user before reading `proxer.env`, the backup timer runs as
+  `proxer`, and the installer writes inside `/etc/proxer` only as `proxer`.
 - **The Proxmox token is bound to one endpoint** (`PROXMOX_VE_ENDPOINT` in `secrets.env`) and the
   certificate is verified against the pinned cluster CA (`pve-ca.pem`); API tokens have scopes
   (read, write, admin), and only sessions or admin tokens may touch tokens or settings or reveal
