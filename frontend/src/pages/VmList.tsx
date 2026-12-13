@@ -5,18 +5,21 @@ import RunButtons from '../components/RunButtons'
 import { show } from '../components/PlanTable'
 import { MiniUsage, StateBadge, useLiveStatus } from '../components/LiveStatus'
 import { go } from '../router'
-import type { Drift, Module, VMOut } from '../types'
+import type { Drift, Module, UpdateReport, VMOut } from '../types'
+import { UpdateBadges } from './Updates'
 
 export default function VmList() {
   const [vms, setVms] = useState<VMOut[] | null>(null)
   const [mods, setMods] = useState<Record<string, Module>>({})
   const [error, setError] = useState<string | null>(null)
+  const [updates, setUpdates] = useState<Record<string, UpdateReport>>({})
   const live = useLiveStatus()
 
   const load = () => api.vms().then(setVms).catch((e) => setError(e.message))
   useEffect(() => {
     load()
     api.modules().then((c) => setMods(Object.fromEntries(c.map((a) => [a.id, a])))).catch(() => {})
+    api.updates().then((u) => setUpdates(u.vms)).catch(() => {})
   }, [])
 
   const job = async (action: 'power' | 'configure' | 'check', target: string, options: Record<string, unknown> = {}) => {
@@ -58,6 +61,7 @@ export default function VmList() {
                   <a href={`#/vms/${vm.name}`}><h3>{vm.name}</h3></a>
                   <div className="row gap center">
                     {drift > 0 && <span className="badge drift" title="Differences between spec and reality">≠ {drift} drift</span>}
+                    <UpdateBadges report={updates[vm.name]} />
                     {ip && <Badge>{ip}</Badge>}
                     <StateBadge st={st} vm={vm} report={live} />
                   </div>

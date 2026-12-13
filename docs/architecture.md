@@ -41,9 +41,9 @@ proxer.yaml           settings: endpoint, node/storage/bridge defaults, shared s
 vms/<name>.yaml       one VM: hardware, network, image, modules and their inputs
 images/<id>.yaml      one OS image: source URL, checksum URL, baked packages, versions to keep, schedule
 modules/<id>/         your own modules; a folder with a built-in id replaces the built-in one
-schedules.yaml        cron schedules (image-build, drift, configure, apply, backup)
+schedules.yaml        cron schedules (image-build, drift, configure, apply, updates, upgrade, backup)
 AGENTS.md             guide for people and AIs; rewritten on every start
-.proxer/              runtime, git-ignored: jobs/, drift.json, outputs.json (addresses), secrets.yml, ssh/
+.proxer/              runtime, git-ignored: jobs/, drift.json, updates.json, outputs.json (addresses), secrets.yml, ssh/
 ```
 
 Rules:
@@ -66,6 +66,7 @@ Rules:
 | `modules.py` | Loads and lints modules, orders them (`requires`, `order`), runs check/fix, handlers, facts. |
 | `steps.py` | Step types: `package`, `apt_repo`, `file`, `template`, `directory`, `line`, `download`, `service`, `user`, `command`. |
 | `images.py` | Cloud image → `download-url` (content `import`) → build VM with `import-from` → one boot with vendor data → template; keeps `keep` versions. |
+| `updates.py` | Pending updates over SSH (apt simulation, reboot-required, docker images vs. registry digests) and the upgrade (apt, compose stacks, reboot). |
 | `cron.py` | Five-field cron plus `@hourly/@daily/@weekly/@monthly`. |
 | `service.py` | The `Engine` object that jobs, the scheduler and the API call. |
 
@@ -80,6 +81,18 @@ Rules:
   a guard (`creates`/`unless`/`onlyif`) and restarts are not counted as drift.
 - Each infrastructure item can be **reverted** (apply) or **adopted** (`POST /api/drift/adopt`
   copies the Proxmox value into the spec and commits it).
+
+### Updates
+
+Agentless, over the module SSH connection. The job `updates` runs one script per guest:
+`apt-get update`, a simulated `apt-get upgrade --with-new-pkgs` (the `Inst` lines are parsed;
+a `-security` origin flags the package), `/var/run/reboot-required(.pkgs)`, and if docker runs,
+`docker inspect` of the running containers and their images plus `docker compose ls`. For image
+tags not decided locally a second script asks the registry with `docker buildx imagetools
+inspect` (no pull) and compares the digest with the image's `RepoDigests`; registry errors make
+that image `unknown`. The job `upgrade` runs `apt-get upgrade --with-new-pkgs` (no removals),
+`docker compose pull` + `up -d --remove-orphans` per selected stack, `docker image prune -f`, an
+optional reboot when required, and checks again. Results per VM: `.proxer/updates.json`.
 
 ### Images
 
@@ -102,13 +115,14 @@ template of that image; static templates in Settings (`templates:`) still work.
 | POST | `/api/preview` | Spec YAML, desired Proxmox settings and module steps for an unsaved VM |
 | GET | `/api/plan` | What an apply would change right now |
 | GET | `/api/drift`, POST `/api/drift/adopt` | Last drift report; adopt one field into the spec |
+| GET | `/api/updates`, `/api/vms/{name}/updates` | Last update check per VM (apt, reboot, docker stacks and images) |
 | GET/PUT/DELETE | `/api/images`, `/api/images/{id}` | Images with their built versions |
 | GET/PUT | `/api/schedules` | All schedules with next and last run |
 | GET | `/api/status`, `/api/vms/{name}/status`, `/api/nodes` | Live status, node usage, storages, bridges |
 | GET | `/api/doctor`, `/api/proxmox/check` | Readiness checks |
 | GET/POST/DELETE | `/api/tokens`, `/api/tokens/{name}` | API tokens |
 | GET | `/api/files`, `/api/files/content?path=`, `/api/history` | Workspace files and git log |
-| POST | `/api/jobs` `{action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `image-build`, `power` |
+| POST | `/api/jobs` `{action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `image-build`, `power`, `updates`, `upgrade` |
 | GET | `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/stream` | Jobs, one job with log and events, live SSE |
 
 ## Authentication

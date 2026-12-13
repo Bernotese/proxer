@@ -1,6 +1,6 @@
 import type {
   ApiToken, AuthStatus, Check, Commit, Drift, Image, ImageOut, Info, Job, JobAction, JobFull, Module, ModuleDetail,
-  NodesInfo, Plan, Schedule, ScheduleRow, Settings, StatusReport, VM, VMOut,
+  NodesInfo, Plan, Schedule, ScheduleRow, Settings, StatusReport, UpdateReport, VM, VMOut,
 } from './types'
 
 /** Fired when the API answers 401, so the app can show the login page. */
@@ -65,4 +65,6 @@ export const api = {
   createToken: (name: string) => req<{ name: string; token: string }>('POST', '/api/tokens', { name }),
   revokeToken: (name: string) => req<{ ok: boolean }>('DELETE', `/api/tokens/${encodeURIComponent(name)}`),
   nodes: () => req<NodesInfo>('GET', '/api/nodes'),
+  updates: () => req<{ vms: Record<string, UpdateReport> }>('GET', '/api/updates'),
+  vmUpdates: (name: string) => req<UpdateReport>('GET', `/api/vms/${encodeURIComponent(name)}/updates`),
 }
