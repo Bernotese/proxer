@@ -12,7 +12,7 @@ modules. Every change is a git commit. Drift checks show what was changed by han
   git is the desired state. Proxmox VE 8.4+ and 9, Ubuntu and Debian guests.
 - **Images.** Ubuntu 24.04/22.04 and Debian 13/12 cloud images become versioned templates with
   the guest agent baked in, rebuilt on a schedule if you like.
-- **Modules.** `base`, `docker`, `compose-app`, `nginx`, `apache`, `postgresql`, `mariadb`,
+- **Modules.** `base`, `docker`, `compose-app`, `container`, `nginx`, `apache`, `postgresql`, `mariadb`,
   `node-exporter`, and your own in a few lines of YAML ([docs/modules.md](docs/modules.md)).
 - **Drift, schedules, live status, API tokens.** Everything in the UI is also in the API.
 

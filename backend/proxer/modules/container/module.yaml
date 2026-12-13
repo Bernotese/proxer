@@ -1,0 +1,46 @@
+id: container
+name: Docker container
+description: Runs one container with docker run, without a compose file. Needs the docker module.
+notes: |
+  The container is called like the "Container name" input. Its settings are kept in
+  /etc/proxer-containers/<name>.spec and .env on the guest and stamped on the container as the
+  label proxer.spec. When an input changes, Proxer pulls the image and recreates the container;
+  on every run it starts the container again if it is not running. For several containers that
+  belong together use the Docker Compose app module instead.
+category: Containers
+icon: box
+requires: [docker]
+inputs:
+  name: {type: string, default: web, label: Container name, pattern: "[a-zA-Z0-9][a-zA-Z0-9_.-]*", max: 63}
+  image: {type: string, default: "nginx:stable", label: Image, help: "e.g. nginx:stable or ghcr.io/owner/app:1.2",
+          pattern: "[a-z0-9][a-z0-9._/:@-]*"}
+  ports: {type: list, default: ["80:80"], label: Ports, help: "host:container, e.g. 8080:80 or 53:53/udp",
+          pattern: "([0-9.]+:)?[0-9]{1,5}:[0-9]{1,5}(/(tcp|udp))?"}
+  volumes: {type: list, default: [], label: Volumes, help: "host path or volume name : container path[:ro]",
+            pattern: "[A-Za-z0-9_./-]+:/[A-Za-z0-9_./-]*(:ro|:rw)?"}
+  env: {type: text, default: "", label: "Environment (KEY=value per line)", help: Stored in git like the other inputs}
+  restart: {type: choice, options: [unless-stopped, always, on-failure, "no"], default: unless-stopped,
+            label: Restart policy}
+steps:
+  - name: Settings folder
+    directory: {path: /etc/proxer-containers, mode: "0700"}
+  - name: Container settings
+    file:
+      dest: "/etc/proxer-containers/{{ inputs.name }}.spec"
+      mode: "0600"
+      content: "{{ {'image': inputs.image, 'ports': inputs.ports, 'volumes': inputs.volumes, 'restart': inputs.restart} | to_json }}"
+  - name: Container environment
+    file: {dest: "/etc/proxer-containers/{{ inputs.name }}.env", content: "{{ inputs.env }}", mode: "0600"}
+  - name: Container running with these settings
+    command:
+      # The label proxer.spec holds a hash of both files: running + same hash = nothing to do.
+      cmd: |
+        d=/etc/proxer-containers; n={{ inputs.name | quote }}
+        sha=$(cat "$d/$n.spec" "$d/$n.env" | sha256sum | cut -c1-16)
+        docker pull -q {{ inputs.image | quote }}
+        docker rm -f "$n" >/dev/null 2>&1 || true
+        docker run -d --name "$n" --label "proxer.spec=$sha" --restart {{ inputs.restart | quote }} --env-file "$d/$n.env" {% for p in inputs.ports %}-p {{ p | quote }} {% endfor %}{% for v in inputs.volumes %}-v {{ v | quote }} {% endfor %}{{ inputs.image | quote }}
+      unless: >-
+        d=/etc/proxer-containers; n={{ inputs.name | quote }};
+        sha=$(cat "$d/$n.spec" "$d/$n.env" | sha256sum | cut -c1-16);
+        [ "$(docker inspect -f '{{ '{{.State.Running}} {{index .Config.Labels "proxer.spec"}}' }}' "$n" 2>/dev/null)" = "true $sha" ]

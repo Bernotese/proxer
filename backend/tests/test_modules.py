@@ -377,3 +377,21 @@ def test_docker_users_default_to_the_vm_user():
     from proxer.engine.modules import render_value
     ctx = {"inputs": resolve_inputs(mod, {}, {}), "vm": {"user": "ops"}, "facts": {}, "registered": {}}
     assert render_value(env, raw["loop"], ctx) == ["ops"]
+
+
+def test_container_module_renders_docker_run():
+    mods = load_modules()
+    mod = mods["container"]
+    assert not mod.errors and mod.requires == ["docker"]
+    inputs = resolve_inputs(mod, {"name": "web", "ports": ["8080:80", "53:53/udp"], "volumes": ["data:/srv:ro"]}, {})
+    assert not check_inputs(mod, inputs, resolved=True)
+    assert check_inputs(mod, {**inputs, "ports": ["80:80; rm -rf /"]}, resolved=True)
+    env = make_env(Path(mod.path))
+    ctx = {"inputs": inputs, "vm": {"name": "x"}, "facts": {}, "registered": {}, "item": None}
+    spec = build_step(mod.steps[1], env, ctx, Path(mod.path))
+    assert '"ports": ["8080:80", "53:53/udp"]' in spec.content().decode()
+    run = build_step(mod.steps[3], env, ctx, Path(mod.path))
+    cmd = run.p("cmd")
+    assert "-p 8080:80 -p 53:53/udp -v data:/srv:ro nginx:stable" in cmd
+    assert "--restart unless-stopped" in cmd
+    assert "'{{.State.Running}} {{index .Config.Labels \"proxer.spec\"}}'" in run.p("unless")

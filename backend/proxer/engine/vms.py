@@ -498,7 +498,8 @@ class VMApplier:
             data.pop("description")
             data["delete"] = "description"
         if not any("cloudinit" in str(v) for k, v in config.items() if DISK_KEYS.match(k)):
-            data["ide2"] = f"{storage}:cloudinit"
+            # On virtio-scsi, not IDE: on q35 an IDE drive sits on AHCI, which the Debian 12 cloud kernel lacks.
+            data["scsi1"] = f"{storage}:cloudinit"
         self.c.wait_task(node, self.c.post(f"{base}/config", **data), timeout=self.opts.task_timeout)
         disk = boot_disk(config) or "scsi0"
         if want["disk_gb"] > size_gb(config.get(disk, "")):

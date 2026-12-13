@@ -555,10 +555,19 @@ def put_vm(name: str, vm: VM, request: Request) -> VMOut:
 
 @app.delete("/api/vms/{name}")
 def delete_vm(name: str, request: Request) -> dict:
+    vm = store.get_vm(name)
+    known = None
+    if vm:
+        try:
+            st = status.report(store.load_settings(), [vm], store.load_outputs(), only=name).vms.get(name)
+            known = st.vmid if st and st.found else None
+        except Exception:  # noqa: BLE001 - only a hint
+            known = vm.vmid
     if not store.delete_vm(name):
         raise HTTPException(404, "VM not found")
     _commit(request, f"proxer: remove vm {name}")
-    return {"ok": True, "note": "The VM still exists on Proxmox until an apply with 'allow destroy'."}
+    note = f"VM {known} still exists on Proxmox until an apply with 'allow destroy'." if known else ""
+    return {"ok": True, "note": note}
 
 
 @app.post("/api/preview")

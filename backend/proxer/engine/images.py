@@ -170,7 +170,7 @@ class ImageBuilder:
         upid = self.c.post(
             f"/nodes/{node}/qemu", vmid=vmid, name=f"build-{img.id.replace('.', '-')}",
             ostype="l26", machine="q35", cpu="x86-64-v2-AES", cores=2, memory=2048, scsihw="virtio-scsi-single",
-            scsi0=f"{storage}:0,import-from={volid},discard=on,ssd=1", ide2=f"{storage}:cloudinit",
+            scsi0=f"{storage}:0,import-from={volid},discard=on,ssd=1", scsi1=f"{storage}:cloudinit",
             boot="order=scsi0", serial0="socket", vga="serial0", agent="enabled=1",
             net0=f"virtio,bridge={s.default_bridge}", ipconfig0="ip=dhcp", ciuser=s.ssh_user,
             cicustom=f"vendor={snippet}", tags=f"{IMAGE_TAG};{image_tag(img.id)}", pool=s.proxmox_pool or None,
