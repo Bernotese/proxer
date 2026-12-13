@@ -1,0 +1,268 @@
+"""The secret store: encryption at rest, migration from secrets.yml, API scopes, use in module runs."""
+import base64
+import datetime
+import json
+import textwrap
+
+import pytest
+import yaml
+from test_api import WEB, env, run  # noqa: F401  (fixture)
+from test_modules import ME, MYGROUP, LocalWithFacts, write_module
+
+from proxer.engine import NullReporter
+from proxer.engine.modules import check_inputs, load_modules, make_env, render_value, run_modules
+from proxer.store import Store
+from proxer.vault import Vault, VaultError, certificate_info, generate_password
+
+
+def make_vault(tmp_path):
+    v = Vault(tmp_path / "ws" / ".proxer" / "vault.enc", tmp_path / "etc" / "vault.key")
+    v.init()
+    return v
+
+
+def test_round_trip_and_not_plaintext(tmp_path):
+    v = make_vault(tmp_path)
+    v.put("db/main", "hunter2-very-secret", "password", "main db", fields={"user": "app-user-name"},
+          tags=["db"])
+    assert v.get("db/main") == "hunter2-very-secret"
+    assert v.get_entry("db/main")["fields"] == {"user": "app-user-name"}
+    raw = v.path.read_bytes()
+    assert b"hunter2" not in raw and b"app-user-name" not in raw and b"main db" not in raw
+    assert v.path.stat().st_mode & 0o777 == 0o600 and v.key_file.stat().st_mode & 0o777 == 0o600
+    meta = v.list()
+    assert meta[0]["name"] == "db/main" and "value" not in meta[0] and meta[0]["fields"] == ["user"]
+    assert meta[0]["created_by"] == "user" and meta[0]["version"] == 1 and meta[0]["tags"] == ["db"]
+    # a second instance (another process) reads the same file
+    assert Vault(v.path, v.key_file).get("db/main") == "hunter2-very-secret"
+
+    v.put("db/main", "changed-value", "password", source="token:ci")
+    m = v.meta("db/main")
+    assert m["version"] == 2 and m["created_by"] == "user" and m["updated_by"] == "token:ci"
+    assert m["description"] == "main db" and m["tags"] == ["db"]
+    v.put("db/main", "changed-value", "password")
+    assert v.meta("db/main")["version"] == 2  # same value: no new version
+    assert v.delete("db/main") and v.get("db/main") is None and not v.delete("db/main")
+
+    for bad in ("Upper", "/abs", "a//b", "a/../b", "x" * 200, "a/"):
+        with pytest.raises(ValueError):
+            v.put(bad, "x")
+    with pytest.raises(ValueError):
+        v.put("ok", "x", kind="nope")
+
+
+def test_wrong_or_missing_key_fails(tmp_path):
+    v = make_vault(tmp_path)
+    v.put("a", "secret-value-1")
+    other = tmp_path / "other.key"
+    other.write_text(base64.b64encode(b"\x01" * 32).decode())
+    with pytest.raises(VaultError, match="wrong key") as e:
+        Vault(v.path, other).get("a")
+    assert "secret-value-1" not in str(e.value)
+    assert "wrong key" in Vault(v.path, other).check()
+    # a missing key is an error, never a new empty vault
+    with pytest.raises(VaultError, match="missing"):
+        Vault(v.path, tmp_path / "nokey").init()
+    with pytest.raises(VaultError):
+        Vault(v.path, tmp_path / "nokey").put("b", "x")
+    assert not (tmp_path / "nokey").exists()
+    v.key_file.write_text("short")
+    with pytest.raises(VaultError, match="256-bit"):
+        v.get("a")
+
+
+def test_ensure_generate_and_audit(tmp_path):
+    v = make_vault(tmp_path)
+    pw = v.ensure("app/db", length=24, source="job:abc")
+    assert len(pw) == 24 and v.ensure("app/db", length=50) == pw
+    assert v.meta("app/db")["created_by"] == "job:abc"
+    priv = v.ensure("ssh/deploy", kind="ssh-key")
+    assert "OPENSSH PRIVATE KEY" in priv and v.meta("ssh/deploy")["info"]["public_key"].startswith("ssh-ed25519 ")
+    log = v.audit_log()
+    assert [r["action"] for r in log][:3] == ["generate", "read", "generate"]
+    assert pw not in v.audit_file.read_text() and v.audit_file.stat().st_mode & 0o777 == 0o600
+    assert len(generate_password(64, "hex")) == 64
+    with pytest.raises(ValueError):
+        generate_password(4)
+
+
+def _self_signed() -> tuple[str, str]:
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "test.example")])
+    now = datetime.datetime.now(datetime.UTC)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(1).not_valid_before(now).not_valid_after(now + datetime.timedelta(days=30))
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName("test.example")]), critical=False)
+            .sign(key, hashes.SHA256()))
+    return (cert.public_bytes(serialization.Encoding.PEM).decode(),
+            key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                              serialization.NoEncryption()).decode())
+
+
+def test_certificate_info(tmp_path):
+    cert, key = _self_signed()
+    v = make_vault(tmp_path)
+    v.put("certs/test", cert, "certificate", fields={"private_key": key})
+    info = v.meta("certs/test")["info"]
+    assert info["subject"] == "CN=test.example" and info["dns_names"] == ["test.example"]
+    assert info["not_after"] > info["not_before"]
+    assert certificate_info("garbage") == {}
+
+
+def test_migration_from_secrets_yml(tmp_path):
+    ws = tmp_path / "ws"
+    (ws / ".proxer").mkdir(parents=True)
+    (ws / ".proxer" / "secrets.yml").write_text(yaml.safe_dump(
+        {"web01": {"postgresql_db_password": "pw-web01"}, "_baseline": {"base_x": "pw-base"}}))
+    st = Store(ws, vault=Vault(ws / ".proxer" / "vault.enc", tmp_path / "etc" / "vault.key"))
+    st.init()
+    assert not (ws / ".proxer" / "secrets.yml").exists()
+    assert st.vault.get("inputs/web01/postgresql_db_password") == "pw-web01"
+    assert st.vault.meta("inputs/_baseline/base_x")["created_by"] == "migration"
+    assert st.secret_keys("web01") == ["postgresql_db_password"]
+    assert st.run_secrets("web01") == {"postgresql_db_password": "pw-web01", "base_x": "pw-base"}
+    st.init()  # again: nothing to do
+    assert st.vault.meta("inputs/web01/postgresql_db_password")["version"] == 1
+
+
+def test_secret_in_templates_is_generated_and_masked(tmp_path):
+    mods_dir = tmp_path / "modules"
+    root = tmp_path / "root"
+    root.mkdir()
+    write_module(mods_dir, "app", f"""
+        id: app
+        name: App
+        inputs:
+          db_password: {{type: secret}}
+        steps:
+          - file: {{dest: "{root}/app.env", content: "PW={{{{ secret('app/db', generate=True, length=20) }}}}\\n",
+                      owner: {ME}, group: {MYGROUP}}}
+          - file: {{dest: "{root}/ref.env", content: "REF={{{{ inputs.db_password }}}}\\n",
+                      owner: {ME}, group: {MYGROUP}}}
+          - name: leaks
+            command: {{cmd: "echo {{{{ secret('app/db') }}}} {{{{ inputs.db_password }}}}; exit 3",
+                       creates: "{root}/never"}}
+    """)
+    v = make_vault(tmp_path)
+    v.put("shared/db", "referenced-secret-value", "password")
+    mods = load_modules(mods_dir)
+    assert mods["app"].errors == []
+    assert check_inputs(mods["app"], {"db_password": "vault:shared/db"}) == []
+    assert check_inputs(mods["app"], {"db_password": "vault:Bad Name"}) != []
+    r = NullReporter()
+    res = run_modules(LocalWithFacts(), {"name": "web01"}, [("app", {"db_password": "vault:shared/db"})], mods, {},
+                      r, vault=v, actor="job:j1")
+    pw = v.get("app/db")
+    assert len(pw) == 20 and v.meta("app/db")["created_by"] == "job:j1"
+    assert (root / "app.env").read_text() == f"PW={pw}\n"
+    assert (root / "ref.env").read_text() == "REF=referenced-secret-value\n"
+    assert res.failed  # the command exits 3 and prints both values
+    dump = json.dumps({"lines": r.lines, "events": r.events, "res": [x.to_dict() for x in res.results]},
+                      ensure_ascii=False)
+    assert pw not in dump and "referenced-secret-value" not in dump and "••••" in dump
+    assert {"read", "generate"} <= {x["action"] for x in v.audit_log()}
+
+    # a missing reference fails the module, naming the entry only
+    r = NullReporter()
+    res = run_modules(LocalWithFacts(), {"name": "web01"}, [("app", {"db_password": "vault:nope"})], mods, {},
+                      r, vault=v)
+    assert res.failed and "vault entry 'nope' does not exist" in res.results[0].detail
+
+    # outside a run (preview, lint) secret() is not available, and the sandbox still holds
+    jenv = make_env(None)
+    with pytest.raises(Exception, match="only available"):
+        render_value(jenv, "{{ secret('app/db') }}", {})
+
+
+def _token(c, scope):
+    r = c.post("/api/tokens", json={"name": f"t-{scope}", "scope": scope})
+    assert r.status_code == 200, r.text
+    return {"Authorization": f"Bearer {r.json()['token']}"}
+
+
+def test_secrets_api_and_scopes(env):  # noqa: F811
+    c = env
+    r = c.post("/api/secrets", json={"name": "db/main", "kind": "password", "value": "api-secret-1",
+                                     "description": "main", "tags": ["db"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["created_by"] == "user" and "value" not in r.json()
+    assert c.post("/api/secrets", json={"name": "db/main", "value": "x"}).status_code == 409
+    assert c.post("/api/secrets", json={"name": "audit", "value": "x"}).status_code == 422
+    assert c.post("/api/secrets", json={"name": "Bad", "value": "x"}).status_code == 422
+    r = c.post("/api/secrets", json={"name": "gen/pw", "kind": "password", "generate": True, "length": 40})
+    assert r.status_code == 200
+    r = c.post("/api/secrets", json={"name": "gen/key", "kind": "ssh-key", "generate": True})
+    assert r.json()["info"]["public_key"].startswith("ssh-ed25519")
+
+    listing = c.get("/api/secrets").json()
+    assert [m["name"] for m in listing] == ["db/main", "gen/key", "gen/pw"]
+    assert "api-secret-1" not in json.dumps(listing)
+    assert [m["name"] for m in c.get("/api/secrets", params={"prefix": "gen/", "kind": "password"}).json()] == \
+        ["gen/pw"]
+    assert c.get("/api/secrets/db/main").json()["description"] == "main"
+    rev = c.post("/api/secrets/db/main/reveal").json()
+    assert rev["value"] == "api-secret-1"
+    assert len(c.post("/api/secrets/gen/pw/reveal").json()["value"]) == 40
+
+    # metadata-only PUT keeps the value; PUT with a value bumps the version
+    assert c.put("/api/secrets/db/main", json={"kind": "password", "description": "new"}).json()["version"] == 1
+    assert c.post("/api/secrets/db/main/reveal").json()["value"] == "api-secret-1"
+    assert c.put("/api/secrets/db/main", json={"kind": "password", "value": "api-secret-2"}).json()["version"] == 2
+
+    read, write, admin = _token(c, "read"), _token(c, "write"), _token(c, "admin")
+    assert c.get("/api/secrets", headers=read).status_code == 200
+    assert c.get("/api/secrets/db/main", headers=read).status_code == 200
+    assert c.post("/api/secrets/db/main/reveal", headers=read).status_code == 403
+    assert c.post("/api/secrets", headers=read, json={"name": "x", "value": "y"}).status_code == 403
+    assert c.delete("/api/secrets/db/main", headers=read).status_code == 403
+    assert c.post("/api/secrets/generate", headers=read, json={"length": 16}).status_code == 200
+    r = c.post("/api/secrets", headers=write, json={"name": "ci/token", "kind": "token", "value": "ci-token-value"})
+    assert r.status_code == 200 and r.json()["created_by"] == "token:t-write"
+    assert c.post("/api/secrets/ci/token/reveal", headers=write).status_code == 403
+    assert c.post("/api/secrets/ci/token/reveal", headers=admin).json()["value"] == "ci-token-value"
+
+    audit = c.get("/api/secrets/audit").json()
+    assert {"actor": "token:t-admin", "action": "reveal", "name": "ci/token"}.items() <= audit[0].items()
+    text = (c.ws / ".proxer" / "vault-audit.jsonl").read_text()
+    assert "api-secret" not in text and "ci-token-value" not in text
+    assert c.delete("/api/secrets/ci/token", headers=write).json()["ok"]
+    assert c.get("/api/secrets/ci/token").status_code == 404
+    assert c.get("/api/files/content", params={"path": ".proxer/vault.enc"}).status_code == 404
+    assert any(x["id"] == "vault" and x["ok"] for x in c.get("/api/doctor").json())
+
+
+def test_job_generates_secret_and_masks_it(env):  # noqa: F811
+    c = env
+    body = textwrap.dedent("""\
+        id: app
+        name: App
+        inputs:
+          db_password: {type: secret}
+        steps:
+          - file:
+              dest: /etc/app.env
+              content: "PW={{ secret('app/db', generate=True) }} REF={{ inputs.db_password }}\\n"
+    """)
+    assert c.put("/api/modules/app", json={"yaml": body}).status_code == 200
+    c.post("/api/secrets", json={"name": "shared/db", "kind": "password", "value": "shared-db-password"})
+    vm = {"name": "app01", "network": {"mode": "static", "address": "10.0.0.5/24", "gateway": "10.0.0.1"},
+          "modules": [{"id": "app", "inputs": {"db_password": "vault:shared/db"}}]}
+    r = c.put("/api/vms/app01", json=vm)
+    assert r.status_code == 200, r.text
+    assert "vault:shared/db" in (c.ws / "vms" / "app01.yaml").read_text()  # a reference is not a secret
+    job = run(c, "configure", "app01")
+    pw = c.main.vault.get("app/db")
+    assert pw and c.main.vault.meta("app/db")["created_by"] == f"job:{job['id']}"
+    sent = "\n".join(c.guests["app01"].scripts)
+    assert pw in sent or base64.b64encode(f"PW={pw}".encode()).decode()[:8] in sent
+    stored = (c.ws / ".proxer" / "jobs" / f"{job['id']}.json").read_text()
+    assert pw not in json.dumps(job) and pw not in stored and "shared-db-password" not in stored
+
+    # a plain secret input saved through the API ends up in the vault, recorded with the actor
+    r = c.put("/api/vms/web01", json=WEB)
+    assert c.get("/api/secrets/inputs/web01/postgresql_db_password").json()["created_by"] == "user"

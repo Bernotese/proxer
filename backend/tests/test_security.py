@@ -227,7 +227,6 @@ def test_broken_vm_file_is_skipped(tmp_path):
     (st.vms_dir / "bad.yaml").write_text("name: [unclosed\n")
     assert [v.name for v in st.list_vms()] == ["good"]
     assert "vms/bad.yaml" in st.broken_vms()
-    assert (st.state_dir / "secrets.yml").stat().st_mode & 0o777 == 0o600
 
 
 def test_https_client_rejects_bad_verify(tmp_path):

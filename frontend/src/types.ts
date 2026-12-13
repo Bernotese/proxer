@@ -149,3 +149,21 @@ export const emptyVM = (): VM => ({
   disk: { size_gb: 32 }, network: { mode: 'dhcp' }, user: 'proxer', ssh_keys: [], tags: [],
   started: true, on_boot: true, guest_drift: false, baseline: true, modules: [],
 })
+
+// --- secret store (vault) ---
+export type SecretKind = 'password' | 'token' | 'certificate' | 'ssh-key' | 'text' | 'url'
+export type SecretInfo = {
+  subject?: string; issuer?: string; not_before?: number; not_after?: number; serial?: string; dns_names?: string[]
+  public_key?: string
+}
+/** Metadata of a vault entry; never the value. created_by: user | token:<name> | job:<id> | migration */
+export type SecretMeta = {
+  name: string; kind: SecretKind; description: string; tags: string[]; fields: string[]
+  created: number; updated: number; created_by: string; updated_by: string; version: number; info: SecretInfo
+}
+export type SecretValue = { name: string; kind: SecretKind; value: string; fields: Record<string, string>; version: number }
+export type SecretIn = {
+  name?: string; kind: SecretKind; value?: string | null; fields?: Record<string, string> | null
+  description?: string | null; tags?: string[] | null; generate?: boolean; length?: number; charset?: string
+}
+export type SecretAudit = { t: number; action: string; name: string; actor: string; kind?: string; value?: string }

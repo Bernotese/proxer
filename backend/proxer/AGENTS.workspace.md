@@ -14,7 +14,7 @@ use the API, which validates input and commits for you.
 | `modules/<id>/module.yaml` | Your own modules; same id as a built-in replaces it. Format: `GET /api/modules/<id>` for an example, `/api/schema/module`, step types: `GET /api/step-types` | yes (or `PUT /api/modules/<id>`) |
 | `baseline.yaml` | `enabled`, `modules: [{id, inputs}]`, `exclude: [vm names]`: modules every VM gets before its own | yes (or `PUT /api/baseline`) |
 | `schedules.yaml` | `schedules: [{id, cron, action: image-build\|drift\|configure\|apply\|updates\|upgrade\|backup, target, enabled, options}]` (`options` e.g. `{reboot: true}` for `upgrade`) | yes |
-| `.proxer/` | Runtime (git-ignored): jobs, drift report, update status (`updates.json`), addresses, secrets, SSH known hosts | **no** |
+| `.proxer/` | Runtime (git-ignored): jobs, drift report, update status (`updates.json`), addresses, the encrypted secret store (`vault.enc`) and its audit log, SSH known hosts | **no** |
 
 ## VM file (`vms/<name>.yaml`)
 
@@ -45,7 +45,13 @@ modules:
 ## Rules
 
 - **Never put secrets in git.** Inputs of type `secret` (passwords, tokens) must be sent
-  through the API or UI (`PUT /api/vms/<name>`); Proxer stores them in `.proxer/secrets.yml`.
+  through the API or UI (`PUT /api/vms/<name>`); Proxer stores them in its encrypted secret
+  store (vault entry `inputs/<vm>/<module>_<key>`). Shared secrets, certificates and keys go into
+  the vault with `POST /api/secrets` (`{name, kind, value | generate: true, fields, description}`;
+  kinds: password, token, certificate, ssh-key, text, url). Reference one from a secret input as
+  `vault:<name>`, or read it in a module template with `{{ secret('name') }}` /
+  `{{ secret('name', generate=True, length=24) }}`. `GET /api/secrets` lists metadata only; values
+  come only from `POST /api/secrets/<name>/reveal`, which needs an `admin` token or the UI login.
 - **Ownership is the `proxer` tag.** Proxer only changes or destroys VMs tagged `proxer`.
   Templates it built are tagged `proxer-image` and `img-<image id>`.
 - **Removing a VM file does not delete the VM.** It shows up as `destroy` in the plan and is

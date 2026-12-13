@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from .models import Settings
 from .proxmox import ProxmoxClient, ProxmoxError, StatusService
+from .vault import Vault
 
 
 class Check(BaseModel):
@@ -34,10 +35,31 @@ def _tool_version(cmd: list[str]) -> str | None:
     return (out.strip().splitlines() or ["installed"])[0]
 
 
+def vault_check(vault: Vault) -> Check:
+    """The secret store opens with its key, and the key is private (0600, not readable by others)."""
+    label = "Secret store key"
+    key = vault.key_file
+    if not key.exists():
+        return Check(id="vault", label=label, ok=not vault.path.exists(),
+                     detail=f"{key} is missing" + (" but the vault exists" if vault.path.exists() else
+                                                   " (created on the next start)"),
+                     hint="Restore vault.key from the backup that holds this vault.",
+                     warn_only=not vault.path.exists())
+    mode = key.stat().st_mode & 0o777
+    if mode & 0o077:
+        return Check(id="vault", label=label, ok=False, detail=f"{key} has mode {mode:o}",
+                     hint=f"chmod 600 {key}")
+    problem = vault.check()
+    return Check(id="vault", label=label, ok=not problem, detail=problem or f"{key} (0600)",
+                 hint="The key does not match the vault: restore both from the same backup." if problem else "")
+
+
 def run_checks(settings: Settings, status: StatusService, ssh_key: Path, password_set: bool,
-               workspace: Path) -> list[Check]:
+               workspace: Path, vault: Vault | None = None) -> list[Check]:
     checks: list[Check] = []
     add = checks.append
+    if vault is not None:
+        add(vault_check(vault))
 
     ssh = _tool_version(["ssh", "-V"]) or (shutil.which("ssh") and "installed")
     add(Check(id="ssh", label="OpenSSH client", ok=bool(ssh), detail=ssh or "not on PATH",

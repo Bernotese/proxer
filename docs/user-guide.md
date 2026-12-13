@@ -144,6 +144,7 @@ Inside the **container**:
 | `/etc/proxer/secrets.env` | `PROXMOX_VE_API_TOKEN=…` (mode 600) |
 | `/etc/proxer/ssh/id_ed25519` | Proxer's SSH key for the VMs |
 | `/etc/proxer/admin.hash`, `session.key`, `api-tokens.json` | Login and API tokens |
+| `/etc/proxer/vault.key` | Key of the secret store (created on first start, mode 600) |
 | `/etc/proxer/proxer.env` | Service environment (rewritten on every update) |
 | `/var/lib/proxer/workspace` | The workspace (git repository) |
 | `/var/lib/proxer/backups` | Daily backups |
@@ -517,8 +518,32 @@ editor shows "Needs the … module too" with a button to add it; conflicting mod
 ### Secrets
 
 Inputs of type *secret* (for example database passwords) are never written into
-`vms/*.yaml`. Proxer keeps them in `workspace/.proxer/secrets.yml`, which is excluded from git.
-In the editor, a stored secret shows `•••••••• (set)`. Leave the field empty to keep it.
+`vms/*.yaml`. Proxer keeps them in its encrypted secret store (see [Secrets](#secrets-the-secret-store)),
+as entry `inputs/<machine>/<module>_<key>`. In the editor, a stored secret shows `•••••••• (set)`.
+Leave the field empty to keep it. To share one secret between machines, type `vault:<name>`
+(for example `vault:db/main`) instead of the value: the machine then uses that vault entry.
+
+### Secrets: the secret store
+
+The **Secrets** page holds passwords, API tokens, certificates, SSH keys, URLs and other secret
+values, for you and for jobs. Entries are grouped by the `/` in their names (`db/main`,
+`certs/example.org`); filter by kind or name. Badges show the kind and who created an entry: you,
+an API token, or a job (`job:<id>`, linked to the job).
+
+- **New secret:** name, kind, value (or **Generate**: length and character set), description, tags.
+  A certificate takes the certificate, private key and chain; the list then shows its subject and
+  expiry. An SSH key can be generated (ed25519); its public key is shown without revealing.
+- **Show** reveals the value for 30 seconds; **Copy** puts it on the clipboard. Revealing needs
+  the login or an `admin` API token and is written to the audit log.
+- **Audit** lists every create, change, generate, read by a job, reveal and delete: who and when,
+  never values.
+
+Modules can create secrets themselves: `{{ secret('app/db', generate=True) }}` in a module makes a
+password on the first run and reuses it later (see [modules.md](modules.md)). Values a job reads
+are masked in its log.
+
+The store is one file, `workspace/.proxer/vault.enc`, encrypted with AES-256-GCM. The key is
+`/etc/proxer/vault.key`. Without the key the secrets cannot be read: it is part of every backup.
 
 Note: the MariaDB and PostgreSQL modules create the user once. Changing the password afterwards
 does not change it in the database yet.
@@ -692,6 +717,8 @@ Logging out ends the session on the server too: a copied session cookie stops wo
 | `GET /api/plan` | Current plan |
 | `POST /api/jobs` | Start a job: `{"action": "deploy", "target": "web01", "options": {}}` |
 | `GET /api/jobs/{id}`, `GET /api/jobs/{id}/stream` | Job result, live log (Server-Sent Events) |
+| `GET /api/secrets`, `POST /api/secrets` | Secret store: metadata of every entry; create one (`{"name": "db/main", "kind": "password", "generate": true}`) |
+| `POST /api/secrets/{name}/reveal` | The value (login or `admin` token only) |
 | `GET /api/drift`, `POST /api/drift/adopt` | Drift report, adopt one field (`{"vm": …, "field": …}`) |
 | `GET /api/updates`, `GET /api/vms/{name}/updates` | Last update check (apt packages, reboot, docker stacks and images) |
 | `GET/PUT /api/images/{id}`, `GET /api/images` | Images and built versions |
@@ -760,9 +787,11 @@ token named `cli` that is created on first use and stored in `/etc/proxer/cli.to
 `/var/lib/proxer/backups/proxer-YYYYmmdd-HHMMSS.tar.gz`. You can also add a `backup` schedule
 (section 10) or run `proxer backup` by hand.
 
-An archive contains the **whole workspace**, including git history, job logs and module secrets,
-and `/etc/proxer`, including the Proxmox token, the SSH private key, the login and the API tokens.
-It is **not encrypted**. Treat it like a password file, and copy it off the host, for example with
+An archive contains the **whole workspace**, including git history, job logs and the encrypted
+secret store, and `/etc/proxer`, including the Proxmox token, the SSH private key, the login, the
+API tokens and the **secret store's key**. Vault and key are always saved together, so a restore
+opens the vault again (`proxer restore` warns if it does not, and `proxer doctor` checks the key).
+Because the key is inside, the archive is as sensitive as all your secrets, and it is **not encrypted**. Treat it like a password file, and copy it off the host, for example with
 `scp` or onto a mounted share. Alternatively, back up the whole container with vzdump or PBS.
 
 The backup does not contain your VMs. Back those up with Proxmox (vzdump or PBS).
@@ -837,8 +866,11 @@ Proxer is built for a trusted home network. Know these points:
   settings. Nothing in the UI or the API can send the Proxmox token to another host.
 - **Logs hide secrets.** Values of `secret` inputs are masked as `••••`, and files with a private
   mode (`0600`, for example `.env` of a compose stack) never show a diff.
-- **Secrets:** the Proxmox token, module secrets and the SSH key are stored unencrypted with mode
-  600 in the container, and they are in every backup.
+- **Secrets:** the secret store is encrypted (AES-256-GCM), but its key sits next to it in
+  `/etc/proxer/vault.key`: this protects copies of the workspace, not a compromised container.
+  The Proxmox token and the SSH key are stored unencrypted with mode 600. All of them are in
+  every backup. `read` tokens see secret names only, `write` tokens can create and change
+  secrets but not reveal them; only the login and `admin` tokens can reveal values.
 - **Workspace modules run with Proxer's rights on the guests.** Their templates run in a Jinja2
   sandbox, so they cannot reach the Proxer container itself, but their commands run as root on
   the VMs. Only add modules from sources you trust.

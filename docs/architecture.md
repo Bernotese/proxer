@@ -44,7 +44,8 @@ modules/<id>/         your own modules; a folder with a built-in id replaces the
 baseline.yaml         modules every machine gets before its own
 schedules.yaml        cron schedules (image-build, drift, configure, apply, updates, upgrade, backup)
 AGENTS.md             guide for people and AIs; rewritten on every start
-.proxer/              runtime, git-ignored: jobs/, drift.json, updates.json, outputs.json (addresses), secrets.yml, ssh/
+.proxer/              runtime, git-ignored: jobs/, drift.json, updates.json, outputs.json (addresses),
+                      vault.enc (secret store), vault-audit.jsonl, ssh/
 ```
 
 Rules:
@@ -56,11 +57,36 @@ Rules:
   Disks only grow.
 - **The Proxmox token is bound to one endpoint** (`PROXMOX_VE_ENDPOINT` in `secrets.env`) and the
   certificate is verified against the pinned cluster CA (`pve-ca.pem`); API tokens have scopes
-  (read, write, admin), and only sessions or admin tokens may touch tokens or settings.
+  (read, write, admin), and only sessions or admin tokens may touch tokens or settings or reveal
+  vault values.
 - **Secrets never enter git.** The Proxmox token is in `/etc/proxer/secrets.env`
-  (`PROXMOX_VE_API_TOKEN=…`). Secret module inputs (e.g. a database password) are kept in
-  `.proxer/secrets.yml` and passed to the module at run time.
+  (`PROXMOX_VE_API_TOKEN=…`). Everything else secret lives in the secret store (below): module
+  secret inputs (e.g. a database password), shared passwords, tokens, certificates and keys.
 - **Proxer's SSH key** (`/etc/proxer/ssh/id_ed25519.pub`) is added to every VM next to your keys.
+
+## Secret store (`backend/proxer/vault.py`)
+
+One file, `.proxer/vault.enc`, holds every entry, encrypted as a whole with AES-256-GCM (fresh
+96-bit nonce per write, associated data `proxer-vault-v1`). The 256-bit key is
+`/etc/proxer/vault.key` (0600, created on first start; `PROXER_VAULT_KEY_FILE`), so the workspace
+alone reveals nothing. Writes are atomic (temp file + rename) under a thread lock and an `flock`, so
+the API, the scheduler and the CLI can share it. A vault without its key is an error, never a new
+empty vault.
+
+An entry has a `name` (`^[a-z0-9][a-z0-9._/-]{0,127}$`, `/` builds a tree), a `kind` (`password`,
+`token`, `certificate`, `ssh-key`, `text`, `url`), the `value`, optional named `fields` (a
+certificate's `private_key` and `chain`, an SSH key's `public_key`), `description`, `tags`,
+`created`/`updated`, `created_by`/`updated_by` (`user`, `token:<name>`, `job:<id>`, `migration`), a
+`version` that counts value changes, and `info` derived from it (certificate subject, issuer, SANs,
+validity). Metadata never carries values; values never go into logs, exceptions or job files.
+Every create, change, generate, job read, reveal and delete is appended to `.proxer/vault-audit.jsonl`
+(who, what, when; never a value).
+
+Secret module inputs are entries `inputs/<vm>/<module>_<key>` (`inputs/_baseline/…` for the
+baseline); `.proxer/secrets.yml` from 0.3 is moved in on start and removed once every value reads
+back. During a run the Jinja global `secret(name, generate=False, length=32, kind='password',
+field=None)` and `vault:<name>` input references read the vault; generated entries record
+`job:<id>`, and every value read is added to the run's masker.
 
 ## Engine (`backend/proxer/engine/`)
 
@@ -130,6 +156,11 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/status`, `/api/vms/{name}/status`, `/api/nodes` | Live status, node usage, storages, bridges |
 | GET | `/api/doctor`, `/api/proxmox/check` | Readiness checks |
 | GET/POST/DELETE | `/api/tokens`, `/api/tokens/{name}` | API tokens with `scope` (read, write, admin) and `expires_days` (session or admin token) |
+| GET, POST | `/api/secrets` | Vault entries as metadata (`?prefix=`, `?kind=`); create one (`value`/`fields`, or `generate: true` with `length`, `charset`) |
+| GET, PUT, DELETE | `/api/secrets/{name}` | One entry's metadata; create or change it (no `value` = metadata only); delete it |
+| POST | `/api/secrets/{name}/reveal` | Value and fields (session or admin token only; audited) |
+| POST | `/api/secrets/generate` | A random password or SSH key for the form; stores nothing |
+| GET | `/api/secrets/audit` | Who did what to which entry, newest first (`?name=`) |
 | GET | `/api/docs`, `/api/openapi.json` | Swagger UI and the OpenAPI schema (login required) |
 | GET | `/api/files`, `/api/files/content?path=`, `/api/history` | Workspace files and git log |
 | POST | `/api/jobs` `{action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `image-build`, `power`, `updates`, `upgrade` |

@@ -23,6 +23,7 @@ from .config import (
     SSH_KEY,
     STATIC_DIR,
     TOKENS_FILE,
+    VAULT_KEY_FILE,
     WORKSPACE,
     proxer_public_key,
 )
@@ -47,8 +48,10 @@ from .models import ID_RE, VM, Baseline, Image, ModuleSelection, Schedules, Sett
 from .proxmox import ProxmoxError, StatusReport, StatusService
 from .scheduler import Scheduler
 from .store import BASELINE_SECRETS, FILE_NAME_RE, Store
+from .vault import CHARSETS, KINDS, Vault, VaultError, generate_password, generate_ssh_key, valid_name
 
-store = Store(WORKSPACE)
+vault = Vault(WORKSPACE / ".proxer" / "vault.enc", VAULT_KEY_FILE)
+store = Store(WORKSPACE, vault=vault)
 status = StatusService(SECRETS_ENV)
 auth = Auth(PASSWORD_FILE, SESSION_KEY_FILE)
 tokens = TokenStore(TOKENS_FILE)
@@ -76,6 +79,7 @@ def _pin_endpoint() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    vault.init()
     store.init()
     store.commit("proxer: update workspace")
     _pin_endpoint()
@@ -93,7 +97,7 @@ app = FastAPI(title="Proxer", version=__version__, lifespan=lifespan,
 PUBLIC_API = {"/api/auth/login", "/api/auth/status", "/api/health"}
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 # POSTs that change nothing: a read-only token may use them.
-READ_ONLY_POSTS = {"/api/preview", "/api/modules/validate"}
+READ_ONLY_POSTS = {"/api/preview", "/api/modules/validate", "/api/secrets/generate"}
 # The UI's own security headers. Swagger UI (/api/docs) loads its JS and CSS from a CDN, so it gets none.
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -107,7 +111,8 @@ SECURITY_HEADERS = {
 def _admin_only(method: str, path: str) -> bool:
     """Endpoints that can hand out or redirect credentials: sessions and admin-scoped tokens only."""
     return path.startswith("/api/tokens") or path == "/api/auth/password" or \
-        (path == "/api/settings" and method not in SAFE_METHODS)
+        (path == "/api/settings" and method not in SAFE_METHODS) or \
+        (path.startswith("/api/secrets/") and path.endswith("/reveal"))
 
 
 def _scope_allows(scope: str, method: str, path: str) -> bool:
@@ -234,6 +239,11 @@ async def change_password(body: PasswordIn, request: Request, response: Response
     revoked = tokens.revoke_all(keep={"cli"}) if body.revoke_tokens else 0
     _set_session(response, request)
     return {"ok": True, "tokens_revoked": revoked}
+
+
+def _actor(request: Request | None) -> str:
+    """Who did it, for the vault: token:<name> for API tokens, else the logged-in admin."""
+    return (getattr(request.state, "actor", None) if request else None) or "user"
 
 
 def _commit(request: Request | None, message: str) -> None:
@@ -459,7 +469,7 @@ def put_baseline(b: Baseline, request: Request) -> BaselineOut:
     if len(ids) != len(set(ids)):
         raise HTTPException(422, "a module can be in the baseline only once")
     _validate_selections(b.modules, set(store.secret_keys(BASELINE_SECRETS)))
-    store.save_baseline(b)
+    store.save_baseline(b, actor=_actor(request))
     _commit(request, "proxer: update baseline")
     return get_baseline()
 
@@ -548,7 +558,7 @@ def put_vm(name: str, vm: VM, request: Request) -> VMOut:
     old = store.get_vm(name)
     if old and old.vmid and not vm.vmid:
         vm = vm.model_copy(update={"vmid": old.vmid})  # keep the ID Proxmox gave it
-    store.save_vm(vm)
+    store.save_vm(vm, actor=_actor(request))
     _commit(request, f"proxer: {'update' if old else 'add'} vm {name}")
     return _vm_out(store.get_vm(name))  # type: ignore[arg-type]
 
@@ -563,7 +573,7 @@ def delete_vm(name: str, request: Request) -> dict:
             known = st.vmid if st and st.found else None
         except Exception:  # noqa: BLE001 - only a hint
             known = vm.vmid
-    if not store.delete_vm(name):
+    if not store.delete_vm(name, actor=_actor(request)):
         raise HTTPException(404, "VM not found")
     _commit(request, f"proxer: remove vm {name}")
     note = f"VM {known} still exists on Proxmox until an apply with 'allow destroy'." if known else ""
@@ -639,7 +649,7 @@ def adopt_drift(body: AdoptIn, request: Request) -> VMOut:
         new = adopt(vm, item)
     except EngineError as e:
         raise HTTPException(422, str(e)) from e
-    store.save_vm(new)
+    store.save_vm(new, actor=_actor(request))
     d = store.load_drift()
     d["items"] = [i for i in d.get("items", []) if i is not item and not (i.get("vm") == body.vm
                                                                             and i.get("field") == body.field)]
@@ -769,7 +779,7 @@ def proxmox_check() -> dict:
 def doctor() -> list[dict]:
     """Preflight checks for the Settings page (same as `proxer doctor`)."""
     return [c.model_dump() for c in run_checks(store.load_settings(), status, SSH_KEY,
-                                                AUTH_DISABLED or auth.configured, WORKSPACE)]
+                                                AUTH_DISABLED or auth.configured, WORKSPACE, vault=vault)]
 
 
 # --- API tokens ---------------------------------------------------------------------
@@ -797,6 +807,139 @@ def create_token(body: TokenIn) -> dict:
 def revoke_token(name: str) -> dict:
     if not tokens.revoke(name):
         raise HTTPException(404, "token not found")
+    return {"ok": True}
+
+
+# --- secret store ---------------------------------------------------------------------
+# Metadata for everyone who may read; values only through POST .../reveal, which needs the UI session
+# or an admin token (_admin_only). "audit" and "generate" are routes, not entry names.
+RESERVED_SECRET_NAMES = {"audit", "generate"}
+
+
+class SecretIn(BaseModel):
+    name: str | None = None  # POST /api/secrets only
+    kind: str = "text"
+    value: str | None = None  # PUT: None keeps the stored value
+    fields: dict[str, str] | None = None  # PUT: None keeps the stored fields
+    description: str | None = None
+    tags: list[str] | None = None
+    generate: bool = False  # no value: generate one (password, token, ssh-key)
+    length: int = Field(32, ge=8, le=256)
+    charset: str = "alnum"
+
+
+class GenerateIn(BaseModel):
+    length: int = Field(32, ge=8, le=256)
+    charset: str = "alnum"
+    kind: str = "password"
+
+
+def _secret_meta(name: str) -> dict:
+    m = vault.meta(name)
+    if m is None:
+        raise HTTPException(404, "secret not found")
+    return m
+
+
+def _vault_call(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    except VaultError as e:
+        raise HTTPException(500, str(e)) from None
+
+
+def _write_secret(name: str, body: SecretIn, request: Request, create: bool) -> dict:
+    if name in RESERVED_SECRET_NAMES or not valid_name(name):
+        raise HTTPException(422, "name: lowercase letters, digits and . _ / - (up to 128, not 'audit' or "
+                                 "'generate', no empty or '..' parts)")
+    if body.kind not in KINDS:
+        raise HTTPException(422, f"kind must be one of {', '.join(KINDS)}")
+    actor = _actor(request)
+    exists = vault.exists(name)
+    if create and exists:
+        raise HTTPException(409, f"secret '{name}' exists already")
+    if body.value is None and body.fields is None and not body.generate and exists:
+        if not _vault_call(vault.update_meta, name, actor, description=body.description, tags=body.tags,
+                           kind=body.kind):
+            raise HTTPException(404, "secret not found")
+        return _secret_meta(name)
+    value, fields = body.value, body.fields
+    if body.generate and not value:
+        if body.kind == "ssh-key":
+            value, pub = generate_ssh_key(name.rsplit("/", 1)[-1])
+            fields = {**(fields or {}), "public_key": pub}
+        else:
+            value = _vault_call(generate_password, body.length, body.charset)
+    old = vault.get_entry(name) if exists else None
+    if old is not None and fields is not None:
+        # PUT merges fields: a given field replaces the stored one, an empty one removes it.
+        fields = {k: v for k, v in {**old.get("fields", {}), **fields}.items() if v != ""}
+    if value is None:
+        if old is None:
+            raise HTTPException(422, "a value is needed (or generate: true)")
+        value = old["value"]
+    _vault_call(vault.put, name, value, body.kind, body.description or "", actor, fields=fields, tags=body.tags)
+    return _secret_meta(name)
+
+
+@app.get("/api/secrets")
+def list_secrets(prefix: str = "", kind: str | None = None) -> list[dict]:
+    """Every entry's metadata (name, kind, description, tags, who created and changed it, version,
+    field names, certificate subject/expiry). Never values."""
+    return [m for m in _vault_call(vault.list, prefix) if kind is None or m["kind"] == kind]
+
+
+@app.post("/api/secrets")
+def create_secret(body: SecretIn, request: Request) -> dict:
+    """Create an entry: ``value`` (and ``fields``), or ``generate: true`` with ``length``/``charset``."""
+    if not body.name:
+        raise HTTPException(422, "name is required")
+    return _write_secret(body.name, body, request, create=True)
+
+
+@app.get("/api/secrets/audit")
+def secrets_audit(name: str | None = None, limit: int = 500) -> list[dict]:
+    """Who created, changed, read, revealed or deleted which entry, newest first. Never values."""
+    return vault.audit_log(limit=max(1, min(limit, 5000)), name=name)
+
+
+@app.post("/api/secrets/generate")
+def generate_secret(body: GenerateIn) -> dict:
+    """A fresh random value to preview in the form; nothing is stored."""
+    if body.kind == "ssh-key":
+        priv, pub = generate_ssh_key()
+        return {"value": priv, "fields": {"public_key": pub}}
+    return {"value": _vault_call(generate_password, body.length, body.charset), "charsets": list(CHARSETS)}
+
+
+@app.get("/api/secrets/{name:path}")
+def get_secret(name: str) -> dict:
+    return _secret_meta(name)
+
+
+@app.post("/api/secrets/{name:path}/reveal")
+def reveal_secret(name: str, request: Request) -> dict:
+    """The value and fields of one entry (UI session or admin token only; audited)."""
+    e = vault.get_entry(name)
+    if e is None:
+        raise HTTPException(404, "secret not found")
+    vault.audit("reveal", name, _actor(request))
+    return {"name": name, "kind": e["kind"], "value": e["value"], "fields": e.get("fields", {}),
+            "version": e.get("version", 1)}
+
+
+@app.put("/api/secrets/{name:path}")
+def put_secret(name: str, body: SecretIn, request: Request) -> dict:
+    """Create or change an entry. Without ``value``/``fields``/``generate`` only the metadata changes."""
+    return _write_secret(name, body, request, create=False)
+
+
+@app.delete("/api/secrets/{name:path}")
+def delete_secret(name: str, request: Request) -> dict:
+    if not vault.delete(name, _actor(request)):
+        raise HTTPException(404, "secret not found")
     return {"ok": True}
 
 

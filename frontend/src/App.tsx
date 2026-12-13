@@ -14,12 +14,14 @@ import Modules from './pages/Modules'
 import ModuleEditor from './pages/ModuleEditor'
 import Schedules from './pages/Schedules'
 import Updates from './pages/Updates'
+import Secrets from './pages/Secrets'
 
 const NAV = [
   ['', 'Machines'],
   ['updates', 'Updates'],
   ['images', 'Images'],
   ['modules', 'Modules'],
+  ['secrets', 'Secrets'],
   ['schedules', 'Schedules'],
   ['jobs', 'Jobs'],
   ['code', 'Code'],
@@ -63,6 +65,7 @@ function Shell({ authEnabled, onLogout }: { authEnabled: boolean; onLogout: () =
       break
     case 'schedules': page = <Schedules />; break
     case 'updates': page = <Updates />; break
+    case 'secrets': page = <Secrets selected={route.slice(1).join('/') || undefined} />; break
     case 'history': page = <History />; break
     case 'settings': page = <SettingsPage authEnabled={authEnabled} />; break
     default: page = <VmList />

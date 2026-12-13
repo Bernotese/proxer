@@ -313,3 +313,31 @@ details.advanced[open] summary { margin-bottom: 10px; }
 .fileset-body { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 12px; }
 .fileset-list { display: flex; flex-direction: column; gap: 4px; }
 .fileset-list .tree-file { cursor: pointer; border-radius: 6px; }
+
+/* === A: Secrets === */
+.vault-layout { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 16px; align-items: start; }
+@media (max-width: 1000px) { .vault-layout { grid-template-columns: minmax(0, 1fr); } }
+.vault-layout .mono, .vault-tree .mono, .vault-value .mono, .vault-meta .mono { font-family: var(--mono); font-size: 12.5px; }
+.vault-tree { display: flex; flex-direction: column; margin: -6px -8px; }
+.vault-dir, .vault-leaf { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 6px 10px; border-radius: 7px; min-width: 0; }
+.vault-dir { background: none; border: none; color: var(--muted); font: inherit; cursor: pointer; }
+.vault-dir:hover, .vault-leaf:hover { background: var(--panel-2); }
+.vault-leaf.active { background: var(--panel-2); box-shadow: inset 2px 0 0 var(--accent); }
+.vault-caret { width: 12px; font-size: 11px; color: var(--muted); }
+.vault-value { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.vault-mask { color: var(--muted); letter-spacing: .15em; }
+.vault-plain { word-break: break-all; user-select: all; }
+pre.vault-plain { white-space: pre-wrap; max-height: 260px; margin: 0; }
+.vault-desc { margin: 0; }
+.vault-meta { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 0; font-size: 12.5px; }
+.vault-meta dt { color: var(--muted); }
+.vault-meta dd { margin: 0; word-break: break-word; }
+.vault-gen { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px dashed var(--border); border-radius: 8px; }
+.badge.vault-kind { color: var(--text); }
+.badge.vault-kind-password, .badge.vault-kind-token { color: var(--accent-2); border-color: color-mix(in srgb, var(--accent-2) 40%, transparent); }
+.badge.vault-kind-certificate { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
+.badge.vault-kind-ssh-key { color: var(--busy); border-color: color-mix(in srgb, var(--busy) 40%, transparent); }
+.badge.vault-job { color: #b78cff; border-color: color-mix(in srgb, #b78cff 40%, transparent); }
+.badge.vault-token { color: var(--busy); border-color: color-mix(in srgb, var(--busy) 40%, transparent); }
+.vault-action-reveal, .vault-action-delete { color: var(--bad); }
+.vault-action-generate, .vault-action-create { color: var(--ok); }

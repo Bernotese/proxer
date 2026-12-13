@@ -102,7 +102,9 @@ def test_vm_crud_and_secrets(env):
     assert r.json()["secrets_set"] == ["postgresql_db_password"]
     spec = (c.ws / "vms" / "web01.yaml").read_text()
     assert "s3cret" not in spec and "shop" in spec and "image: ubuntu-24.04" in spec
-    assert "s3cret" in (c.ws / ".proxer" / "secrets.yml").read_text()
+    assert c.main.vault.get("inputs/web01/postgresql_db_password") == "s3cret"
+    assert b"s3cret" not in (c.ws / ".proxer" / "vault.enc").read_bytes()
+    assert not (c.ws / ".proxer" / "secrets.yml").exists()
     assert "proxer: add vm web01" in git(c.ws, "log", "--oneline")
     assert "s3cret" not in git(c.ws, "log", "-p")
 
@@ -116,7 +118,7 @@ def test_vm_crud_and_secrets(env):
     assert c.put("/api/vms/x", json={"name": "x", "tags": ["Bad Tag!"]}).status_code == 422
     assert c.delete("/api/vms/web01").json()["ok"]
     assert c.get("/api/vms/web01").status_code == 404
-    assert "web01" not in (c.ws / ".proxer" / "secrets.yml").read_text()
+    assert not c.main.vault.list("inputs/web01/")
 
 
 def test_legacy_vm_file_loads(env):
@@ -379,8 +381,11 @@ def test_backup_and_restore(env):
     out = create_backup(ws, etc, c.tmp / "backups", keep=14)
     ws2, etc2 = c.tmp / "restore" / "ws", c.tmp / "restore" / "etc"
     restore_backup(out, ws2, etc2)
-    assert (ws2 / "vms" / "web01.yaml").exists() and (ws2 / ".proxer" / "secrets.yml").exists()
-    assert (etc2 / "ssh" / "id_ed25519").exists()
+    assert (ws2 / "vms" / "web01.yaml").exists() and (ws2 / ".proxer" / "vault.enc").exists()
+    assert (etc2 / "ssh" / "id_ed25519").exists() and (etc2 / "vault.key").exists()
+    from proxer.vault import Vault
+    assert Vault(ws2 / ".proxer" / "vault.enc", etc2 / "vault.key").get("inputs/web01/postgresql_db_password") \
+        == "s3cret"
 
     # --force over a live workspace: read-only git objects, files added after the backup
     c.put("/api/vms/db01", json={**WEB, "name": "db01"})
