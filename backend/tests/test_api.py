@@ -87,8 +87,9 @@ WEB = {"name": "web01", "cores": 2, "tags": ["web"],
 def test_workspace_layout(env):
     ws = env.ws
     assert (ws / "proxer.yaml").exists() and (ws / "schedules.yaml").exists()
-    assert {p.stem for p in (ws / "images").glob("*.yaml")} == {"ubuntu-24.04", "ubuntu-22.04", "debian-12",
-                                                                 "debian-13"}
+    assert {p.stem for p in (ws / "images").glob("*.yaml")} == {"ubuntu-26.04", "ubuntu-24.04", "ubuntu-22.04",
+                                                                 "debian-12", "debian-13"}
+    assert (ws / "baseline.yaml").exists()
     assert ".proxer/" in (ws / ".gitignore").read_text()
     assert not (ws / "terraform").exists()
 
@@ -365,3 +366,109 @@ def test_cli_tokens_and_jobs(env, monkeypatch, capsys):
     assert cli.main(["apply", "a"]) == 0 and 100 in c.pve.vms
     assert cli.main(["image", "build", "nope"]) == 1
     assert "no image 'nope'" in capsys.readouterr().out
+
+
+def test_new_builtin_images_are_seeded_once(env):
+    c = env
+    st = c.main.store
+    (c.ws / "images" / "ubuntu-26.04.yaml").unlink()
+    (c.ws / ".proxer" / "images-seeded").write_text("1")  # a 0.2 workspace
+    st.init()
+    assert (c.ws / "images" / "ubuntu-26.04.yaml").exists()
+    (c.ws / "images" / "ubuntu-26.04.yaml").unlink()  # removed on purpose: stays removed
+    st.init()
+    assert not (c.ws / "images" / "ubuntu-26.04.yaml").exists()
+
+
+MOD = {
+    "id": "hello", "name": "Hello", "description": "Writes a greeting.", "category": "Demo",
+    "ports": [{"port": 8080, "label": "Web"}],
+    "inputs": {"greeting": {"type": "string", "default": "hi", "label": "Greeting", "pattern": "[a-z ]+"},
+               "port": {"type": "int", "default": 8080, "min": 1024, "max": 65535}},
+    "steps": [
+        {"name": "Folder", "directory": {"path": "/opt/hello"}},
+        {"name": "Greeting", "template": {"src": "hello.txt.j2", "dest": "/opt/hello/hello.txt"}, "notify": "show"},
+    ],
+    "handlers": {"show": {"command": {"cmd": "cat /opt/hello/hello.txt"}}},
+}
+
+
+def test_module_crud_from_the_ui(env):
+    c = env
+    types = c.get("/api/step-types").json()
+    assert {"package", "file", "command"} <= set(types) and types["file"]["params"][0]["key"] == "dest"
+
+    r = c.post("/api/modules/validate", json={"spec": MOD})
+    assert not r.json()["ok"] and any("hello.txt.j2 not found" in e for e in r.json()["errors"])
+    tpl = {"hello.txt.j2": "{{ inputs.greeting }} on {{ inputs.port }}\n"}
+    r = c.post("/api/modules/validate", json={"spec": MOD, "templates": tpl}).json()
+    assert r["ok"], r["errors"]
+    assert "id: hello" in r["yaml"] and "source" not in r["yaml"] and "required: false" not in r["yaml"]
+    assert [s["kind"] for s in r["module"]["step_info"]] == ["directory", "template"]
+
+    bad = {**MOD, "steps": [{"package": {"nmae": "x", "name": "y"}}]}
+    errs = c.post("/api/modules/validate", json={"spec": bad}).json()["errors"]
+    assert any("unknown parameter nmae" in e for e in errs)
+
+    r = c.put("/api/modules/hello", json={"spec": MOD, "templates": tpl})
+    assert r.status_code == 200, r.text
+    one = r.json()
+    assert one["source"] == "workspace" and one["templates"] == tpl and one["spec"]["ports"][0]["port"] == 8080
+    assert (c.ws / "modules" / "hello" / "templates" / "hello.txt.j2").exists()
+    assert "proxer: add module hello" in git(c.ws, "log", "--oneline")
+    assert c.put("/api/modules/other", json={"spec": MOD, "templates": tpl}).status_code == 400
+    assert c.put("/api/modules/hello", json={"spec": MOD, "templates": {}}).status_code == 422
+
+    # raw YAML is saved as written (comments kept)
+    text = "# my module\n" + one["yaml"]
+    assert c.put("/api/modules/hello", json={"yaml": text}).status_code == 200
+    assert (c.ws / "modules" / "hello" / "module.yaml").read_text().startswith("# my module")
+
+    # input values are checked when a VM is saved
+    vm = {"name": "h1", "modules": [{"id": "hello", "inputs": {"port": 80}}]}
+    r = c.put("/api/vms/h1", json=vm)
+    assert r.status_code == 422 and "below the minimum" in r.text
+    vm["modules"][0]["inputs"] = {"port": 8081, "greeting": "hello there"}
+    assert c.put("/api/vms/h1", json=vm).status_code == 200
+    mods = {m["id"]: m for m in c.get("/api/modules").json()}
+    assert "h1" in mods["hello"]["used_by"] and "h1" in mods["base"]["used_by"] and mods["base"]["in_baseline"]
+
+    assert c.delete("/api/modules/hello").status_code == 409  # used by h1
+    assert c.delete("/api/modules/base").status_code == 404  # built-in
+    c.delete("/api/vms/h1")
+    assert c.delete("/api/modules/hello").json()["ok"]
+    assert not (c.ws / "modules" / "hello").exists()
+
+    # override a built-in, then fall back to it
+    base = c.get("/api/modules/base").json()
+    spec = {**base["spec"], "description": "My base"}
+    assert c.put("/api/modules/base", json={"spec": spec}).json()["overrides"]
+    assert c.get("/api/modules/base").json()["description"] == "My base"
+    assert c.delete("/api/modules/base").json()["note"]
+    assert c.get("/api/modules/base").json()["source"] == "builtin"
+
+
+def test_baseline_runs_on_every_machine(env):
+    c = env
+    b = c.get("/api/baseline").json()
+    assert b["baseline"]["enabled"] and [m["id"] for m in b["baseline"]["modules"]] == ["base"]
+    r = c.put("/api/baseline", json={"enabled": True, "modules": [
+        {"id": "base", "inputs": {"timezone": "UTC"}}, {"id": "node-exporter"}]})
+    assert r.status_code == 200, r.text
+    assert c.put("/api/baseline", json={"modules": [{"id": "base"}, {"id": "base"}]}).status_code == 422
+    assert c.put("/api/baseline", json={"modules": [{"id": "base", "inputs": {"timezone": "a b"}}]}).status_code == 422
+    assert "proxer: update baseline" in git(c.ws, "log", "--oneline")
+
+    c.put("/api/vms/plain", json={"name": "plain"})  # no modules of its own
+    c.put("/api/vms/own", json={"name": "own", "modules": [{"id": "base", "inputs": {"timezone": "Europe/Paris"}}]})
+    c.put("/api/vms/out", json={"name": "out", "baseline": False})
+    p = c.post("/api/preview", json={"name": "plain"}).json()["modules (run order)"]
+    assert "Base system (base)  [baseline]" in p and "Node exporter" in p
+
+    j = run(c, "deploy")
+    assert j["status"] == "succeeded", "\n".join(j["log"])
+    plain = "\n".join(c.guests["plain"].scripts)
+    assert "= UTC ]" in plain and "prometheus-node-exporter" in plain
+    own = "\n".join(c.guests["own"].scripts)
+    assert "= Europe/Paris ]" in own and "prometheus-node-exporter" in own
+    assert "out" not in c.guests  # no modules at all: not configured

@@ -1,10 +1,12 @@
-# Managed by Proxer
+# Managed by Proxer (module apache)
 <VirtualHost *:80>
     ServerName {{ inputs.server_name }}
 {% if inputs.proxy_pass %}
+{% set target = inputs.proxy_pass.rstrip('/') %}
     ProxyPreserveHost On
-    ProxyPass / {{ inputs.proxy_pass }}/
-    ProxyPassReverse / {{ inputs.proxy_pass }}/
+    RequestHeader set X-Forwarded-Proto "http"
+    ProxyPass / {{ target }}/ upgrade=websocket
+    ProxyPassReverse / {{ target }}/
 {% else %}
     DocumentRoot /var/www/html
 {% endif %}

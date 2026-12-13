@@ -1,16 +1,31 @@
 id: nginx
 name: Nginx
-description: Nginx web server with an optional reverse proxy site.
+description: Nginx web server with a static site or a reverse proxy.
+notes: |
+  Replaces the default site. With a reverse proxy target, every request is passed on with the usual
+  forwarding headers (Host, X-Real-IP, X-Forwarded-For/Proto) and WebSocket upgrades; otherwise
+  /var/www/html is served. The configuration is tested (nginx -t) before every reload.
 category: Web
+icon: globe
+conflicts: [apache]
+ports:
+  - {port: 80, label: HTTP}
 inputs:
-  server_name: {type: string, default: "_", label: Server name}
+  server_name: {type: string, default: "_", label: Server name, help: "Host names separated by spaces; _ = any",
+                pattern: "[A-Za-z0-9._* -]+"}
   proxy_pass: {type: string, default: "", label: "Reverse proxy target (empty = static site)",
-               help: "e.g. http://127.0.0.1:3000"}
+               help: "e.g. http://127.0.0.1:3000", pattern: "(https?://[^\\s;{}]+)?"}
+  max_body_size: {type: string, default: 10m, label: Max upload size, pattern: "[0-9]+[kmg]?"}
 steps:
   - name: Install nginx
     package: {name: nginx}
   - name: Default site
     template: {src: site.conf.j2, dest: /etc/nginx/sites-available/default}
+    notify: reload
+  - name: Default site enabled
+    command:
+      cmd: ln -sfn /etc/nginx/sites-available/default /etc/nginx/sites-enabled/default
+      unless: '[ "$(readlink /etc/nginx/sites-enabled/default)" = /etc/nginx/sites-available/default ]'
     notify: reload
   - name: Nginx running
     service: {name: nginx, state: started, enabled: true}

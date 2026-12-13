@@ -23,6 +23,9 @@ from . import EngineError, Reporter
 from .vms import IMAGE_TAG, MANAGED_TAG, image_tag, image_templates, tags_of
 
 BUILTIN_IMAGES: list[Image] = [
+    Image(id="ubuntu-26.04", name="Ubuntu 26.04 LTS (Resolute)", os="ubuntu",
+          url="https://cloud-images.ubuntu.com/resolute/current/resolute-server-cloudimg-amd64.img",
+          checksum_url="https://cloud-images.ubuntu.com/resolute/current/SHA256SUMS"),
     Image(id="ubuntu-24.04", name="Ubuntu 24.04 LTS (Noble)", os="ubuntu",
           url="https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img",
           checksum_url="https://cloud-images.ubuntu.com/noble/current/SHA256SUMS"),

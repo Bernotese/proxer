@@ -420,25 +420,74 @@ schedule, add an `upgrade` schedule (see [Schedules](#10-schedules)).
 
 ## 7. Modules
 
-Modules configure the inside of a guest. The **Modules** page lists all of them with their
-inputs, their steps and their `module.yaml`. Workspace modules are marked **yours**.
+Modules configure the inside of a guest. The **Modules** page gives an overview first:
+
+- **Tiles** with the number of modules, how many are in use and on how many machines, the
+  baseline, and modules that need attention (invalid, or with drift on a machine).
+- The **Baseline** card: the modules every machine gets (see below).
+- **Cards** for every module, filterable by category and searchable. Each card shows the icon,
+  whether it is built-in or yours, a coloured strip with one segment per step (by step type),
+  the number of steps and inputs, its ports, how many machines use it, and what it needs or
+  conflicts with. **Dependencies** switches to a map: modules on the left run first, arrows
+  point to what a module needs, dashed red arcs mark conflicts.
+
+Click a module for its page: description and notes, **How it runs** (every step in order with
+its type, main parameter, conditions, loops and the handlers it notifies; unguarded commands are
+flagged), the inputs with defaults and validation, dependencies, ports, the machines that use it
+(with drift), and its files.
+
+### Create and edit modules in the UI
+
+**New module** opens the editor; **Edit** (your modules), **Customize** (built-in ones) and
+**Duplicate** open it for an existing one. Tabs:
+
+| Tab | What you set |
+|---|---|
+| General | Name, id, description, notes, category, icon, run order, systems, *Needs* and *Conflicts with* (pick other modules), ports, homepage |
+| Inputs | The settings a machine fills in: key, type (string, text, int, bool, list, choice, secret), label, default, help, required, and validation (pattern, min/max, options) |
+| Steps | The steps in order. *Add step* offers the ten step types; each step gets a form with its parameters, and *Conditions, loop and handlers* for `when`, `loop`, `notify` and `register`. Move, duplicate and delete steps. |
+| Handlers | Steps that run once at the end when a notifying step changed something (e.g. reload nginx) |
+| Templates & files | The `templates/*.j2` and `files/*` of the module |
+| YAML | The `module.yaml` the form produces. *Edit as YAML* lets you write it by hand; *Apply to form* reads it back, or save it as written (comments are kept). |
+
+The right side shows a live preview, the checks (the same lint as `modules:lint`: unknown step
+types and parameters, missing templates, unknown handlers, bad patterns) and the run order.
+**Save & commit** is only enabled when the module is valid; it writes `modules/<id>/` in the
+workspace and commits it. Customizing a built-in module saves your copy under the same id, which
+replaces the built-in one; deleting your copy brings the built-in one back. A module that
+machines still use cannot be deleted.
+
+Input values are checked when a machine is saved (pattern, min/max, choice, required) and again
+before a run, so a typo in a port or a database name is caught before it reaches a guest.
+
+### Baseline: what every machine gets
+
+The baseline (`baseline.yaml` in the workspace) is a list of modules, with values, that every
+machine gets **before its own modules**. By default it holds **Base system**. Edit it with
+**Edit baseline** on the Modules page: tick modules, set their values, switch the baseline off,
+or exclude machines. A machine can also opt out in its editor (Modules tab, *This machine gets the
+baseline*). When a machine lists a baseline module itself, the machine's values win.
+
+Configure, check and guest drift all include the baseline, so a machine without any modules of
+its own still gets its base configuration.
 
 ### Built-in modules
 
 | Module | What it does | Inputs |
 |---|---|---|
-| `base` | Guest agent, timezone, extra packages, package upgrade, unattended upgrades. Runs first. | `timezone` (Europe/Berlin), `extra_packages` (curl, htop, vim), `upgrade`, `unattended_upgrades` |
-| `docker` | Docker Engine and the compose plugin from the official repository | `users` (added to the `docker` group) |
-| `compose-app` | One Docker Compose stack in `/opt/stacks/<name>`. Needs `docker`. | `name`, `compose` (compose.yaml), `env` (.env file) |
-| `nginx` | Nginx with a static site or a reverse proxy | `server_name`, `proxy_pass` (e.g. `http://127.0.0.1:3000`) |
-| `apache` | Apache with a static site or a reverse proxy | `server_name`, `proxy_pass` |
+| `base` | Guest agent, timezone, tools, package upgrade, unattended security upgrades (with optional automatic reboot), SSH hardening (keys only), journal size limit. In the baseline by default. | `timezone`, `extra_packages`, `upgrade`, `unattended_upgrades`, `auto_reboot`, `reboot_time`, `ssh_hardening`, `journal_max` |
+| `firewall` | ufw: deny incoming except SSH and the listed ports, optionally only from one network | `allow` (e.g. 80/tcp), `allow_from` (CIDR) |
+| `docker` | Docker Engine and the compose plugin from the official repository, with log rotation | `users` (empty = the machine's user), `log_rotation`, `log_max_size`, `log_max_files` |
+| `compose-app` | One Docker Compose stack in `/opt/stacks/<name>`; checks that all services run. Needs `docker`. | `name`, `compose` (compose.yaml), `env` (.env file) |
+| `nginx` | Nginx with a static site or a reverse proxy (with WebSocket support). Conflicts with `apache`. | `server_name`, `proxy_pass`, `max_body_size` |
+| `apache` | Apache with a static site or a reverse proxy. Conflicts with `nginx`. | `server_name`, `proxy_pass` |
 | `postgresql` | PostgreSQL with one database and its owner | `db_name`, `db_user`, `db_password` (secret), `listen_all`, `allow_from` |
 | `mariadb` | MariaDB with one database and user | `db_name`, `db_user`, `db_password` (secret, required), `listen_all` |
 | `node-exporter` | Prometheus node exporter on port 9100 | none |
 
-Modules run in this order: `requires` first, then `order` (base is 0, docker is 10, the rest 50),
-then the order on the VM. If a module needs another one that is not ticked, the editor shows
-"Needs the … module too".
+Modules run in this order: `requires` first, then `order` (base 0, firewall 5, docker 10, the
+rest 50), then the order on the VM. If a module needs another one that is not ticked, the machine
+editor shows "Needs the … module too" with a button to add it; conflicting modules are flagged.
 
 ### Secrets
 
@@ -462,14 +511,10 @@ Modules whose `os` list does not include the guest's OS are skipped.
 
 ### Your own modules
 
-Put a folder `modules/<id>/` with a `module.yaml` into the workspace. A folder with the id of a
-built-in module replaces it, so copying a built-in folder is the easiest way to customise it. The
-format, all ten step types and a complete example are in [modules.md](modules.md).
-
-The Code page is read-only for now, so edit module files over SSH in the container or with git
-(see [section 11](#11-the-workspace-and-the-code-page)). Errors in a module (unknown step type,
-missing template, unknown handler) appear on the Modules page. A VM with an invalid module
-reports that module as failed.
+Use the editor above, or put a folder `modules/<id>/` with a `module.yaml` into the workspace
+with git. A folder with the id of a built-in module replaces it. The format, all ten step types
+and a complete example are in [modules.md](modules.md). Errors in a module appear on the Modules
+page; a VM with an invalid module reports that module as failed.
 
 ---
 

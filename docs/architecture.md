@@ -41,6 +41,7 @@ proxer.yaml           settings: endpoint, node/storage/bridge defaults, shared s
 vms/<name>.yaml       one VM: hardware, network, image, modules and their inputs
 images/<id>.yaml      one OS image: source URL, checksum URL, baked packages, versions to keep, schedule
 modules/<id>/         your own modules; a folder with a built-in id replaces the built-in one
+baseline.yaml         modules every machine gets before its own
 schedules.yaml        cron schedules (image-build, drift, configure, apply, updates, upgrade, backup)
 AGENTS.md             guide for people and AIs; rewritten on every start
 .proxer/              runtime, git-ignored: jobs/, drift.json, updates.json, outputs.json (addresses), secrets.yml, ssh/
@@ -109,7 +110,11 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/info`, `/api/health` | Version, SSH public key |
 | GET | `/api/schema/{vm,image,module,settings,schedules}` | JSON Schema of each file type |
 | GET/PUT | `/api/settings` | `proxer.yaml` |
-| GET | `/api/modules`, `/api/modules/{id}` | Modules with inputs; one module with its YAML and files |
+| GET | `/api/modules`, `/api/modules/{id}` | Modules with inputs, steps as data, usage (`used_by`, `in_baseline`, `drift_on`); one module with its YAML, spec and templates |
+| PUT, DELETE | `/api/modules/{id}` | Create or replace a workspace module (`spec` or raw `yaml`, plus `templates`/`files`); delete it (an override falls back to the built-in) |
+| POST | `/api/modules/validate` | Lint a draft without saving: errors, warnings, normalized YAML |
+| GET | `/api/step-types` | Step types with their parameters (drives the module editor) |
+| GET, PUT | `/api/baseline` | Modules every machine gets (`baseline.yaml`) |
 | GET | `/api/vms`, `/api/vms/{name}` | VMs with address, secret keys set and drift count |
 | PUT/DELETE | `/api/vms/{name}` | Create/update/remove the spec (and commit) |
 | POST | `/api/preview` | Spec YAML, desired Proxmox settings and module steps for an unsaved VM |

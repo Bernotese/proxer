@@ -1,10 +1,17 @@
 id: mariadb
 name: MariaDB (MySQL)
 description: MariaDB server from the distribution with one database and user.
+notes: |
+  Creates the database and a user with all privileges on it, reachable from any host ('%').
+  The password is a secret: it is stored outside git and only used when the user is created;
+  changing it later does not change the existing user's password.
 category: Databases
+icon: database
+ports:
+  - {port: 3306, label: MariaDB}
 inputs:
-  db_name: {type: string, default: app, label: Database}
-  db_user: {type: string, default: app, label: User}
+  db_name: {type: string, default: app, label: Database, pattern: "[A-Za-z0-9_]{1,64}"}
+  db_user: {type: string, default: app, label: User, pattern: "[A-Za-z0-9_.-]{1,80}"}
   db_password: {type: secret, default: "", label: Password, required: true}
   listen_all: {type: bool, default: false, label: Listen on all interfaces}
 steps:
@@ -16,7 +23,7 @@ steps:
     file:
       dest: /etc/mysql/mariadb.conf.d/60-proxer.cnf
       content: |
-        # Managed by Proxer
+        # Managed by Proxer (module mariadb)
         [mysqld]
         bind-address = {{ '0.0.0.0' if inputs.listen_all else '127.0.0.1' }}
     notify: restart

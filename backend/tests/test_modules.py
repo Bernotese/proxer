@@ -6,9 +6,14 @@ import shlex
 import textwrap
 from pathlib import Path
 
+import yaml
+
 from proxer.engine import NullReporter
 from proxer.engine.modules import (
+    Module,
     build_step,
+    check_inputs,
+    dump_module,
     load_module,
     load_modules,
     make_env,
@@ -308,3 +313,67 @@ def test_compose_app_renders_files():
     raw = next(s for s in mod.steps if s.get("name") == "compose.yaml")
     step = build_step(raw, env, ctx, Path(mod.path))
     assert step.params["dest"] == "/opt/stacks/web/compose.yaml" and step.content() == b"services: {}\n"
+
+
+def test_input_checks_and_lint(tmp_path):
+    d = write_module(tmp_path, "m", """
+        id: m
+        name: M
+        conflicts: [m]
+        inputs:
+          Bad-Key: {type: string}
+          n: {type: int, default: 5, min: 1, max: 3}
+          c: {type: choice}
+          p: {type: string, pattern: "[a-z]+", default: abc}
+          r: {type: string, required: true}
+          s: {type: secret, required: true}
+        steps:
+          - file: {dest: /x, src: missing.txt, colour: red}
+        """)
+    mod = load_module(d, "workspace")
+    errs = "\n".join(mod.errors)
+    for needle in ("input 'Bad-Key'", "above the maximum 3", "a choice needs options", "files/",
+                   "unknown parameter colour", "cannot require or conflict with itself"):
+        assert needle in errs, needle
+    assert check_inputs(mod, {"p": "ABC", "n": 2, "r": "x"}) == ["m: p: 'ABC' does not match [a-z]+"]
+    assert check_inputs(mod, {"n": 2}) == ["m: r is required"]  # secrets are checked at run time
+    assert "m: s is required" in check_inputs(mod, {"n": 2, "r": "x"}, resolved=True)
+    assert check_inputs(mod, {"n": 2, "r": "x", "s": ""}, secrets_set={"m_s"}, resolved=True) == []
+    assert check_inputs(mod, {"n": "{{ 1 + 1 }}", "r": "x"}) == []  # expressions: checked when rendered
+
+
+def test_dump_module_round_trip():
+    mods = load_modules()
+    for mod in mods.values():
+        text = dump_module(mod.spec())
+        again = yaml.safe_load(text)
+        assert again["id"] == mod.id and "source" not in again
+        assert Module(**again).spec() == mod.spec(), mod.id
+
+
+def test_builtin_modules_validate_their_defaults():
+    for mod in load_modules().values():
+        given = {k: v.default for k, v in mod.inputs.items() if v.type != "secret"}
+        assert [e for e in check_inputs(mod, given) if "required" not in e] == [], mod.id
+
+
+def test_firewall_rules_render():
+    mods = load_modules()
+    mod = mods["firewall"]
+    env = make_env(Path(mod.path))
+    inputs = resolve_inputs(mod, {"allow": "80/tcp, 9100", "allow_from": "192.168.1.0/24"}, {})
+    ctx = {"inputs": inputs, "vm": {}, "facts": {}, "registered": {}, "item": "80/tcp"}
+    raw = next(s for s in mod.steps if s.get("name") == "Allowed ports from the network")
+    step = build_step(raw, env, ctx, Path(mod.path))
+    assert step.params["cmd"] == "ufw allow from 192.168.1.0/24 to any port 80 proto tcp"
+    assert "'ufw allow from 192.168.1.0/24 to any port 80 proto tcp'" in step.params["unless"]
+
+
+def test_docker_users_default_to_the_vm_user():
+    mods = load_modules()
+    mod = mods["docker"]
+    env = make_env(Path(mod.path))
+    raw = next(s for s in mod.steps if s.get("name") == "Users in the docker group")
+    from proxer.engine.modules import render_value
+    ctx = {"inputs": resolve_inputs(mod, {}, {}), "vm": {"user": "ops"}, "facts": {}, "registered": {}}
+    assert render_value(env, raw["loop"], ctx) == ["ops"]

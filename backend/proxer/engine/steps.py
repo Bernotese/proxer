@@ -438,3 +438,64 @@ STEP_TYPES: dict[str, type[Step]] = {
     cls.kind: cls for cls in (Package, AptRepo, File, Template, Directory, Line, Download, Service, User, Command)
 }
 COMMON_KEYS = {"name", "when", "notify", "loop", "register"}
+
+
+# --- schema for editors and lint ---------------------------------------------------------------
+def _p(key: str, type_: str = "string", help_: str = "", required: bool = False, default: Any = None,
+       options: list[str] | None = None) -> dict[str, Any]:
+    return {"key": key, "type": type_, "help": help_, "required": required, "default": default,
+            "options": options or []}
+
+
+_OWNER = [_p("owner", default="root", help_="File owner"), _p("group", default="root", help_="File group")]
+
+# What each step type takes. The module editor renders its forms from this, lint uses it to catch
+# misspelled parameters. Types: string, text (multi-line), bool, int, list, choice, mode, map.
+STEP_SCHEMA: dict[str, dict[str, Any]] = {
+    "package": {"label": "Package", "help": "Install or remove apt packages.", "params": [
+        _p("name", "list", "Package name, a list, or an expression giving a list", required=True),
+        _p("state", "choice", default="present", options=["present", "absent"]),
+        _p("update", "bool", "Refresh apt lists first when older than 1 h", default=True)]},
+    "apt_repo": {"label": "Apt repository", "help": "Signing key from a URL plus a deb822 .sources file.",
+                 "params": [
+                     _p("name", help_="File name under /etc/apt/sources.list.d/ and keyrings/", required=True),
+                     _p("uri", help_="Repository URL", required=True),
+                     _p("key_url", help_="URL of the signing key (ASCII armored)", required=True),
+                     _p("suites", "list", "e.g. {{ facts.codename }}"),
+                     _p("components", "list", default=["main"]),
+                     _p("arch", help_="e.g. amd64 (optional)")]},
+    "file": {"label": "File", "help": "A file with exact content, owner and mode.", "params": [
+        _p("dest", help_="Path on the guest", required=True),
+        _p("content", "text", "The content (Jinja allowed)"),
+        _p("src", help_="Or a file from the module's files/ folder"),
+        *_OWNER, _p("mode", "mode", default="0644"),
+        _p("state", "choice", default="present", options=["present", "absent"])]},
+    "template": {"label": "Template", "help": "A Jinja2 template from templates/ rendered to a file.", "params": [
+        _p("src", help_="Template file in templates/", required=True),
+        _p("dest", help_="Path on the guest", required=True),
+        *_OWNER, _p("mode", "mode", default="0644")]},
+    "directory": {"label": "Directory", "help": "A directory with owner and mode.", "params": [
+        _p("path", required=True), *_OWNER, _p("mode", "mode", default="0755")]},
+    "line": {"label": "Line in file", "help": "Make sure one line is (or is not) in a file.", "params": [
+        _p("path", required=True), _p("line", required=True),
+        _p("regexp", help_="Replace lines matching this regular expression"),
+        _p("state", "choice", default="present", options=["present", "absent"])]},
+    "download": {"label": "Download", "help": "Fetch a file with curl, optionally verified.", "params": [
+        _p("url", required=True), _p("dest", required=True), _p("sha256", help_="Expected checksum"),
+        *_OWNER, _p("mode", "mode", default="0644")]},
+    "service": {"label": "Service", "help": "A systemd unit started, stopped or restarted.", "params": [
+        _p("name", required=True),
+        _p("state", "choice", default="started", options=["started", "stopped", "restarted", "reloaded"]),
+        _p("enabled", "bool", "Start at boot"), _p("daemon_reload", "bool", "systemctl daemon-reload first")]},
+    "user": {"label": "User", "help": "A local user; groups are added, never removed.", "params": [
+        _p("name", required=True), _p("groups", "list"), _p("shell"), _p("home"),
+        _p("system", "bool", "System account")]},
+    "command": {"label": "Command", "help": "Run a bash script. Give it a guard so it only runs when needed.",
+                "params": [
+                    _p("cmd", "text", "Bash script", required=True),
+                    _p("creates", help_="Skip when this path exists"),
+                    _p("unless", help_="Skip when this check succeeds (exit 0)"),
+                    _p("onlyif", help_="Run only when this check succeeds"),
+                    _p("chdir", help_="Working directory"),
+                    _p("env", "map", "Environment variables")]},
+}

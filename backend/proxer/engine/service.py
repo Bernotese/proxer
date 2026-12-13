@@ -140,14 +140,15 @@ class Engine:
 
     # --- guests -----------------------------------------------------------------
     def configure(self, r: Reporter, names: list[str] | None = None, check_only: bool = False) -> list[RunResult]:
-        vms = [v for v in self.store.list_vms() if (names is None or v.name in names) and v.modules]
+        baseline = self.store.load_baseline()
+        vms = [v for v in self.store.list_vms() if (names is None or v.name in names)
+               and self.store.selections(v, baseline)]
         if names is None:
             vms = [v for v in vms if v.started]
         if not vms:
             r.log("No VM with modules to configure")
             return []
         mods = self.store.modules()
-        secrets = self.store.load_secrets()
         results = []
         try:
             c: ProxmoxClient | None = self.client()
@@ -162,7 +163,8 @@ class Engine:
                     continue
                 conn = self.connect(vm, host)
                 res = run_modules(conn, {**vm.model_dump(mode="json"), "address": host},
-                                  [(m.id, m.inputs) for m in vm.modules], mods, secrets.get(vm.name, {}), r,
+                                  [(i, inp) for i, inp, _ in self.store.selections(vm, baseline)], mods,
+                                  self.store.run_secrets(vm.name), r,
                                   check_only=check_only)
                 counts = ", ".join(f"{n} {k}" for k, n in sorted(res.counts().items())) or "nothing to do"
                 if not res.error:
@@ -297,7 +299,9 @@ class Engine:
         except ProxmoxError as e:
             error = str(e)
         if guests:
-            names = [v.name for v in self.store.list_vms() if v.guest_drift and v.modules and v.started]
+            baseline = self.store.load_baseline()
+            names = [v.name for v in self.store.list_vms()
+                     if v.guest_drift and v.started and self.store.selections(v, baseline)]
             if names:
                 for res in self.configure(r, names, check_only=True):
                     if res.error:

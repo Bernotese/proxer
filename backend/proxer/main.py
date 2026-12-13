@@ -11,7 +11,7 @@ import yaml
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from . import __version__
 from .auth import COOKIE, MIN_PASSWORD, SESSION_TTL, Auth, LoginLimiter, TokenStore
@@ -29,14 +29,24 @@ from .config import (
 from .doctor import run_checks
 from .engine import EngineError
 from .engine.cron import validate as validate_cron
-from .engine.modules import Module, plan_lines, resolve_inputs
+from .engine.modules import (
+    BUILTIN_DIR,
+    Module,
+    check_inputs,
+    dump_module,
+    load_module,
+    order_modules,
+    plan_lines,
+    resolve_inputs,
+)
 from .engine.service import Engine
+from .engine.steps import STEP_SCHEMA
 from .engine.vms import adopt, desired_state
 from .jobs import Action, JobRunner
-from .models import VM, Image, Schedules, Settings
+from .models import ID_RE, VM, Baseline, Image, ModuleSelection, Schedules, Settings
 from .proxmox import ProxmoxError, StatusReport, StatusService
 from .scheduler import Scheduler
-from .store import Store
+from .store import BASELINE_SECRETS, FILE_NAME_RE, Store
 
 store = Store(WORKSPACE)
 status = StatusService(SECRETS_ENV)
@@ -184,7 +194,7 @@ def info() -> dict:
 
 
 SCHEMAS: dict[str, type[BaseModel]] = {"vm": VM, "image": Image, "module": Module, "settings": Settings,
-                                       "schedules": Schedules}
+                                       "schedules": Schedules, "baseline": Baseline}
 
 
 @app.get("/api/schema/{kind}")
@@ -197,13 +207,47 @@ def schema(kind: str) -> dict:
 
 
 # --- modules -------------------------------------------------------------------
+def _usage() -> tuple[dict[str, list[str]], set[str], dict[str, list[str]]]:
+    """Which VMs run each module (baseline included), the baseline ids, and VMs with guest drift per module."""
+    baseline = store.load_baseline()
+    used: dict[str, list[str]] = {}
+    for vm in store.list_vms():
+        for mid, _, _ in store.selections(vm, baseline):
+            used.setdefault(mid, []).append(vm.name)
+    drift: dict[str, list[str]] = {}
+    for it in store.load_drift().get("items", []):
+        if it.get("level") == "guest" and it.get("module") and it.get("vm") not in drift.get(it["module"], []):
+            drift.setdefault(it["module"], []).append(it["vm"])
+    ids = {m.id for m in baseline.modules} if baseline.enabled else set()
+    return used, ids, drift
+
+
+def _module_out(m: Module, used: dict, base_ids: set, drift: dict) -> dict:
+    return {**m.public(), "used_by": used.get(m.id, []), "in_baseline": m.id in base_ids,
+            "drift_on": drift.get(m.id, []), "overrides": m.source == "workspace" and (BUILTIN_DIR / m.id).is_dir()}
+
+
 @app.get("/api/modules")
 def list_modules() -> list[dict]:
-    return [m.public() for m in store.modules().values()]
+    used, base_ids, drift = _usage()
+    return [_module_out(m, used, base_ids, drift) for m in store.modules().values()]
+
+
+def _read_folder(folder, sub: str) -> dict[str, str]:
+    d = folder / sub
+    out: dict[str, str] = {}
+    for f in sorted(d.iterdir()) if d.is_dir() else []:
+        if f.is_file() and f.stat().st_size <= 256 * 1024:
+            try:
+                out[f.name] = f.read_text()
+            except UnicodeDecodeError:
+                continue
+    return out
 
 
 @app.get("/api/modules/{module_id}")
 def get_module(module_id: str) -> dict:
+    """A module with its file, its spec as data (what the editor edits) and its templates."""
     m = store.modules().get(module_id)
     if not m:
         raise HTTPException(404, "module not found")
@@ -211,13 +255,157 @@ def get_module(module_id: str) -> dict:
 
     folder = Path(m.path)
     files = sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file())
-    return {**m.public(), "yaml": (folder / "module.yaml").read_text(), "files": files}
+    used, base_ids, drift = _usage()
+    return {**_module_out(m, used, base_ids, drift), "yaml": (folder / "module.yaml").read_text(), "files": files,
+            "spec": m.spec(), "templates": _read_folder(folder, "templates"),
+            "static_files": _read_folder(folder, "files")}
+
+
+@app.get("/api/step-types")
+def step_types() -> dict:
+    """The step types and their parameters (the module editor builds its forms from this)."""
+    return STEP_SCHEMA
+
+
+class ModuleIn(BaseModel):
+    """A module to validate or save: either ``spec`` (data) or ``yaml`` (the file as text)."""
+    spec: dict[str, Any] | None = None
+    yaml: str | None = None
+    templates: dict[str, str] | None = None
+    files: dict[str, str] | None = None
+
+
+def _check_module(body: ModuleIn, module_id: str | None = None) -> tuple[Module, str, list[str]]:
+    """Lint a module without saving it: written to a scratch folder and loaded like any other."""
+    import tempfile
+    from pathlib import Path
+
+    if body.yaml is not None:
+        try:
+            data = yaml.safe_load(body.yaml) or {}
+        except yaml.YAMLError as e:
+            raise HTTPException(422, f"module.yaml: {e}") from e
+        if not isinstance(data, dict):
+            raise HTTPException(422, "module.yaml must be a mapping")
+        text = body.yaml
+    elif body.spec is not None:
+        data = dict(body.spec)
+        text = dump_module(data)
+    else:
+        raise HTTPException(422, "send spec or yaml")
+    mid = str(data.get("id") or module_id or "")
+    if not ID_RE.match(mid):
+        raise HTTPException(422, "id: lowercase letters, digits, dots and dashes (max 42)")
+    if module_id and mid != module_id:
+        raise HTTPException(400, "id in path and module differ (to rename, save under the new id and delete the old)")
+    existing = store.modules().get(mid)
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / mid
+        folder.mkdir()
+        (folder / "module.yaml").write_text(text)
+        for sub, given in (("templates", body.templates), ("files", body.files)):
+            content = given if given is not None else (_read_folder(Path(existing.path), sub) if existing else {})
+            if content:
+                (folder / sub).mkdir()
+            for fname, t in content.items():
+                if not FILE_NAME_RE.match(fname):
+                    raise HTTPException(422, f"{sub}/{fname}: plain file names only (letters, digits, . _ -)")
+                (folder / sub / fname).write_text(t)
+            if given is None and existing:  # binary files that are kept
+                src = Path(existing.path) / sub
+                for f in (src.iterdir() if src.is_dir() else []):
+                    if f.is_file() and not (folder / sub / f.name).exists():
+                        (folder / sub).mkdir(exist_ok=True)
+                        (folder / sub / f.name).write_bytes(f.read_bytes())
+        mod = load_module(folder, "workspace")
+    mods = store.modules()
+    warnings = [f"requires unknown module '{r}'" for r in mod.requires if r not in mods and r != mid]
+    return mod, text, warnings
+
+
+@app.post("/api/modules/validate")
+def validate_module(body: ModuleIn) -> dict:
+    """Lint a module draft: errors, warnings, the normalized spec and YAML, and the steps as the UI shows them."""
+    mod, text, warnings = _check_module(body)
+    data = body.spec if body.spec is not None else (yaml.safe_load(text) or {})
+    try:
+        Module(**{**data, "id": mod.id, "name": data.get("name") or mod.id})
+        parsed = True
+    except (ValidationError, TypeError):
+        parsed = False  # the file does not even fit the format: the editor keeps its own draft
+    return {"ok": not mod.errors, "parsed": parsed, "errors": mod.errors, "warnings": warnings, "yaml": text,
+            "spec": mod.spec() if parsed else (body.spec or {}), "module": mod.public()}
+
+
+@app.put("/api/modules/{module_id}")
+def put_module(module_id: str, body: ModuleIn, request: Request) -> dict:
+    """Create or replace a workspace module (modules/<id>/). Same id as a built-in = override."""
+    mod, text, _ = _check_module(body, module_id)
+    if mod.errors:
+        raise HTTPException(422, "; ".join(mod.errors))
+    existed = (store.modules_dir / module_id / "module.yaml").exists()
+    try:
+        store.save_module(module_id, text, body.templates, body.files)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    _commit(request, f"proxer: {'update' if existed else 'add'} module {module_id}")
+    return get_module(module_id)
+
+
+@app.delete("/api/modules/{module_id}")
+def delete_module(module_id: str, request: Request) -> dict:
+    """Remove a workspace module. An override of a built-in falls back to the built-in."""
+    if not (store.modules_dir / module_id / "module.yaml").exists():
+        raise HTTPException(404, "no module with this id in the workspace (built-in modules cannot be deleted)")
+    builtin = (BUILTIN_DIR / module_id).is_dir()
+    used, _, _ = _usage()
+    if used.get(module_id) and not builtin:
+        raise HTTPException(409, f"still used by {', '.join(used[module_id])}; remove it there first")
+    store.delete_module(module_id)
+    _commit(request, f"proxer: remove module {module_id}")
+    return {"ok": True, "note": "The built-in module is used again." if builtin else ""}
 
 
 @app.get("/api/catalog")
 def catalog() -> list[dict]:
     """Kept for 0.1 clients: the modules."""
     return list_modules()
+
+
+# --- baseline ------------------------------------------------------------------
+class BaselineOut(BaseModel):
+    baseline: Baseline
+    secrets_set: list[str]
+
+
+def _validate_selections(sels: list[ModuleSelection], secrets_set: set[str]) -> None:
+    mods = store.modules()
+    errors: list[str] = []
+    for sel in sels:
+        mod = mods.get(sel.id)
+        if not mod:
+            errors.append(f"unknown module '{sel.id}'")
+            continue
+        errors.extend(check_inputs(mod, sel.inputs, secrets_set))
+    if errors:
+        raise HTTPException(422, "; ".join(errors))
+
+
+@app.get("/api/baseline")
+def get_baseline() -> BaselineOut:
+    """The modules every machine gets (baseline.yaml)."""
+    return BaselineOut(baseline=store.load_baseline(), secrets_set=store.secret_keys(BASELINE_SECRETS))
+
+
+@app.put("/api/baseline")
+def put_baseline(b: Baseline, request: Request) -> BaselineOut:
+    ids = [m.id for m in b.modules]
+    if len(ids) != len(set(ids)):
+        raise HTTPException(422, "a module can be in the baseline only once")
+    _validate_selections(b.modules, set(store.secret_keys(BASELINE_SECRETS)))
+    store.save_baseline(b)
+    _commit(request, "proxer: update baseline")
+    return get_baseline()
 
 
 # --- settings ------------------------------------------------------------------
@@ -270,10 +458,7 @@ def _validate_vm(name: str, vm: VM) -> None:
         raise HTTPException(422, f"unknown image '{vm.image}' (add it under Images or as a static template)")
     if vm.network.mode == "static" and not vm.network.address:
         raise HTTPException(422, "static network needs an address in CIDR form")
-    mods = store.modules()
-    for sel in vm.modules:
-        if sel.id not in mods:
-            raise HTTPException(422, f"unknown module '{sel.id}'")
+    _validate_selections(vm.modules, set(store.secret_keys(name)))
     for other in store.list_vms():
         if other.name == name:
             continue
@@ -309,18 +494,20 @@ def preview(vm: VM) -> dict[str, str]:
     s = store.load_settings()
     want = desired_state(vm, s, proxer_public_key())
     mods = store.modules()
-    secrets = store.load_secrets().get(vm.name, {})
+    secrets = store.run_secrets(vm.name)
     lines = []
-    for sel in vm.modules:
-        mod = mods.get(sel.id)
-        if not mod:
-            lines.append(f"{sel.id}: unknown module")
-            continue
+    sels = store.selections(vm)
+    order, warnings = order_modules([i for i, _, _ in sels], mods)
+    given = {i: (inp, src) for i, inp, src in sels}
+    lines += [f"! {w}" for w in warnings]
+    for mid in order:
+        mod = mods[mid]
+        inputs, src = given[mid]
         try:
-            steps = plan_lines(mod, resolve_inputs(mod, sel.inputs, secrets), vm.model_dump(mode="json"))
+            steps = plan_lines(mod, resolve_inputs(mod, inputs, secrets), vm.model_dump(mode="json"))
         except (ValueError, TypeError) as e:
             steps = [f"  ! {e}"]
-        lines += [f"{mod.name} ({mod.id})", *steps]
+        lines += [f"{mod.name} ({mod.id})" + ("  [baseline]" if src == "baseline" else ""), *steps]
     data = vm.model_dump(mode="json", exclude_none=True)
     for sel in data.get("modules", []):
         mod = mods.get(sel["id"])

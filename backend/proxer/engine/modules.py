@@ -20,6 +20,7 @@ Built-in modules ship in ``proxer/modules``; a folder with the same id in the wo
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -30,7 +31,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from . import Reporter
 from .ssh import Connection
-from .steps import COMMON_KEYS, STEP_TYPES, Step, StepError, q
+from .steps import COMMON_KEYS, STEP_SCHEMA, STEP_TYPES, Step, StepError, q
 
 BUILTIN_DIR = Path(__file__).resolve().parent.parent / "modules"
 
@@ -44,17 +45,33 @@ class Input(BaseModel):
     default: Any = None
     options: list[str] = Field(default_factory=list)  # for type: choice
     required: bool = False
+    placeholder: str = ""
+    min: float | None = None  # int: lowest value; string/text: shortest length
+    max: float | None = None  # int: highest value; string/text: longest length
+    pattern: str = ""  # string/list: every value must match this regular expression (full match)
+
+
+class Port(BaseModel):
+    """A port the module opens on the guest. Informational: shown in the UI and the docs."""
+    port: int = Field(ge=1, le=65535)
+    proto: Literal["tcp", "udp"] = "tcp"
+    label: str = ""
 
 
 class Module(BaseModel):
     id: str
     name: str
     description: str = ""
+    notes: str = ""  # longer explanation shown on the module page (plain text, blank lines = paragraphs)
     category: str = "Other"
+    icon: str = ""  # one of the UI's icon names (box, globe, database, ...); empty = by category
+    homepage: str = ""
     version: int = 1
     os: list[str] = Field(default_factory=lambda: ["ubuntu", "debian"])
     requires: list[str] = Field(default_factory=list)
+    conflicts: list[str] = Field(default_factory=list)  # must not be on the same VM
     order: int = 50  # lower runs first, after `requires`
+    ports: list[Port] = Field(default_factory=list)
     inputs: dict[str, Input] = Field(default_factory=dict)
     steps: list[dict[str, Any]] = Field(default_factory=list)
     handlers: dict[str, dict[str, Any]] = Field(default_factory=dict)
@@ -73,7 +90,85 @@ class Module(BaseModel):
     def public(self) -> dict:
         d = self.model_dump(exclude={"steps", "handlers", "path"})
         d["steps"] = [describe_step(s) for s in self.steps]
+        d["step_info"] = [step_info(s) for s in self.steps if isinstance(s, dict)]
+        d["handlers"] = {k: step_info(v) for k, v in self.handlers.items() if isinstance(v, dict)}
         return d
+
+    def spec(self) -> dict:
+        """The module as it is written in module.yaml (what the editor works on)."""
+        return self.model_dump(mode="json", exclude={"source", "path", "errors"})
+
+
+SPEC_ORDER = ["id", "name", "description", "notes", "category", "icon", "homepage", "version", "os", "requires",
+              "conflicts", "order", "ports", "inputs", "steps", "handlers"]
+STEP_KEY_ORDER = ["name", "when", "loop"]
+
+
+def step_info(raw: dict) -> dict:
+    """A step as structured data for the UI: type, label, main parameter and its flags."""
+    kind = step_kind(raw)
+    body = raw.get(kind) if kind else None
+    body = body if isinstance(body, dict) else {}
+    main = next((body.get(k) for k in ("name", "dest", "path", "cmd", "url", "src") if body.get(k)), "")
+    if isinstance(main, list):
+        main = ", ".join(map(str, main))
+    notify = raw.get("notify")
+    return {
+        "kind": kind, "label": describe_step(raw), "main": str(main).splitlines()[0][:120] if main else "",
+        "when": str(raw["when"]) if "when" in raw else "", "loop": "loop" in raw,
+        "notify": [notify] if isinstance(notify, str) else list(notify or []),
+        "register": str(raw.get("register") or ""),
+        "guarded": kind != "command" or any(body.get(k) for k in ("creates", "unless", "onlyif")),
+    }
+
+
+class _Dumper(yaml.SafeDumper):
+    pass
+
+
+def _str_presenter(dumper: yaml.SafeDumper, data: str) -> yaml.ScalarNode:
+    if "\n" in data:
+        return dumper.represent_scalar("tag:yaml.org,2002:str", data, style="|")
+    return dumper.represent_scalar("tag:yaml.org,2002:str", data)
+
+
+_Dumper.add_representer(str, _str_presenter)
+
+
+def clean_spec(spec: dict) -> dict:
+    """Key order as in the docs, defaults left out, so files written by the UI read like handwritten ones."""
+    defaults = Module(id="x", name="x").spec()
+    out: dict[str, Any] = {}
+    for key in [*SPEC_ORDER, *[k for k in spec if k not in SPEC_ORDER]]:
+        if key not in spec or key in ("source", "path", "errors"):
+            continue
+        v = spec[key]
+        if key not in ("id", "name") and v == defaults.get(key, object()):
+            continue
+        if key == "inputs" and isinstance(v, dict):
+            dflt = Input().model_dump()
+            v = {k: {ik: iv for ik, iv in (i or {}).items() if ik == "type" or dflt.get(ik, object()) != iv}
+                 for k, i in v.items()}
+        elif key in ("steps",) and isinstance(v, list):
+            v = [_order_step(x) for x in v]
+        elif key == "handlers" and isinstance(v, dict):
+            v = {k: _order_step(x) for k, x in v.items()}
+        elif key == "ports" and isinstance(v, list):
+            v = [{pk: pv for pk, pv in p.items() if pv not in ("", None) and not (pk == "proto" and pv == "tcp")}
+                 for p in v if isinstance(p, dict)]
+        out[key] = v
+    return out
+
+
+def _order_step(raw: Any) -> Any:
+    if not isinstance(raw, dict):
+        return raw
+    first = [k for k in STEP_KEY_ORDER if k in raw]
+    return {k: raw[k] for k in [*first, *[k for k in raw if k not in first]]}
+
+
+def dump_module(spec: dict) -> str:
+    return yaml.dump(clean_spec(spec), Dumper=_Dumper, sort_keys=False, allow_unicode=True, width=110)
 
 
 def describe_step(raw: dict) -> str:
@@ -112,12 +207,87 @@ def lint(mod: Module, folder: Path) -> list[str]:
         for req in STEP_TYPES[kinds[0]].required:
             if req not in body and not (kinds[0] == "file" and req == "dest" and "path" in body):
                 errors.append(f"{label}: {kinds[0]} needs '{req}'")
+        known = {p["key"] for p in STEP_SCHEMA[kinds[0]]["params"]} | ({"path"} if kinds[0] == "file" else set())
+        bad = sorted(k for k in body if k not in known)
+        if bad:
+            errors.append(f"{label}: unknown parameter{'s' if len(bad) > 1 else ''} {', '.join(bad)} for "
+                          f"{kinds[0]} (known: {', '.join(sorted(known))})")
+        if kinds[0] == "file" and body.get("src") and not (folder / "files" / str(body["src"])).exists():
+            errors.append(f"{label}: file {body['src']} not found in files/")
         if kinds[0] == "template" and body.get("src") and not (folder / "templates" / str(body["src"])).exists():
             errors.append(f"{label}: template {body['src']} not found in templates/")
         n = raw.get("notify")
         for h in ([n] if isinstance(n, str) else n or []):
             if h not in mod.handlers:
                 errors.append(f"{label}: notifies unknown handler '{h}'")
+    for key, spec in mod.inputs.items():
+        if not re.match(r"^[a-z_][a-z0-9_]*$", key):
+            errors.append(f"input '{key}': use lowercase letters, digits and _ (it is used as inputs.{key})")
+        if spec.pattern:
+            try:
+                re.compile(spec.pattern)
+            except re.error as e:
+                errors.append(f"input '{key}': pattern is not a valid regular expression ({e})")
+                continue
+        if spec.type == "choice" and not spec.options:
+            errors.append(f"input '{key}': a choice needs options")
+        if spec.default not in (None, "") and spec.type != "secret":
+            errors.extend(f"input '{key}' default: {e}" for e in _check_value(spec, spec.default))
+    for other in [*mod.requires, *mod.conflicts]:
+        if other == mod.id:
+            errors.append(f"'{mod.id}' cannot require or conflict with itself")
+    if set(mod.requires) & set(mod.conflicts):
+        errors.append(f"requires and conflicts overlap: {', '.join(sorted(set(mod.requires) & set(mod.conflicts)))}")
+    return errors
+
+
+def _check_value(spec: Input, v: Any) -> list[str]:
+    if isinstance(v, str) and ("{{" in v or "{%" in v) and spec.type not in ("text",):
+        return []  # expressions are checked when they are rendered
+    if spec.type == "int":
+        try:
+            n = int(v)
+        except (TypeError, ValueError):
+            return [f"'{v}' is not a whole number"]
+        if spec.min is not None and n < spec.min:
+            return [f"{n} is below the minimum {spec.min:g}"]
+        if spec.max is not None and n > spec.max:
+            return [f"{n} is above the maximum {spec.max:g}"]
+        return []
+    if spec.type == "bool":
+        return [] if isinstance(v, bool) or str(v).lower() in ("1", "0", "true", "false", "yes", "no", "on", "off") \
+            else [f"'{v}' is not true or false"]
+    if spec.type == "choice":
+        return [] if str(v) in spec.options else [f"'{v}' is not one of {', '.join(spec.options)}"]
+    values = v if isinstance(v, list) else [x.strip() for x in str(v).replace("\n", ",").split(",") if x.strip()] \
+        if spec.type == "list" else [v]
+    out = []
+    for x in values:
+        x = str(x)
+        if spec.type in ("string", "text", "secret"):
+            if spec.min is not None and len(x) < spec.min:
+                out.append(f"shorter than {spec.min:g} characters")
+            if spec.max is not None and len(x) > spec.max:
+                out.append(f"longer than {spec.max:g} characters")
+        if spec.pattern and spec.type in ("string", "list", "secret") and x and not re.fullmatch(spec.pattern, x):
+            out.append(f"'{x if spec.type != 'secret' else '***'}' does not match {spec.pattern}")
+    return out
+
+
+def check_inputs(mod: Module, given: dict[str, Any], secrets_set: set[str] | None = None,
+                 resolved: bool = False) -> list[str]:
+    """Input values against the module's input specs. ``secrets_set``: secret keys already stored."""
+    errors = []  # values for inputs the module does not have are ignored (left over from older versions)
+    for key, spec in mod.inputs.items():
+        v = given.get(key) if key in given else (None if resolved else spec.default)
+        empty = v is None or v == "" or v == []
+        if spec.type == "secret" and empty and secrets_set is not None and mod.secret_key(key) in secrets_set:
+            continue
+        if empty:
+            if spec.required and (resolved or spec.type != "secret"):
+                errors.append(f"{mod.id}: {spec.label or key} is required")
+            continue
+        errors.extend(f"{mod.id}: {spec.label or key}: {e}" for e in _check_value(spec, v))
     return errors
 
 
@@ -157,6 +327,9 @@ def order_modules(ids: list[str], mods: dict[str, Module]) -> tuple[list[str], l
         for r in mods[i].requires:
             if r not in chosen:
                 warnings.append(f"'{i}' expects '{r}' on the same VM")
+        for x in mods[i].conflicts:
+            if x in chosen and f"'{x}' and '{i}' conflict" not in " ".join(warnings):
+                warnings.append(f"'{i}' and '{x}' conflict; do not put both on one VM")
     pos = {m: n for n, m in enumerate(chosen)}
     out: list[str] = []
     visiting: set[str] = set()
@@ -319,7 +492,13 @@ def run_modules(conn: Connection, vm: dict, selections: list[tuple[str, dict]], 
             res.results.append(StepResult(mid, "module", "skipped", f"not for {f['os_id']}"))
             report.log(f"! {name} · {mid}: skipped, supports {', '.join(mod.os)} only")
             continue
-        _run_module(conn, vm, mod, resolve_inputs(mod, given.get(mid, {}), secrets), f, res, report, check_only)
+        inputs = resolve_inputs(mod, given.get(mid, {}), secrets)
+        bad = check_inputs(mod, inputs, resolved=True)
+        if bad:
+            res.results.append(StepResult(mid, "module", "failed", "; ".join(bad)))
+            report.log(f"✘ {name} · {mid}: {'; '.join(bad)}")
+            continue
+        _run_module(conn, vm, mod, inputs, f, res, report, check_only)
     return res
 
 

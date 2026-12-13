@@ -1,24 +1,35 @@
 id: postgresql
 name: PostgreSQL
 description: PostgreSQL from the distribution with one database and its owner.
+notes: |
+  Creates a login role and a database it owns. Listening on all interfaces writes conf.d/60-proxer.conf
+  and allows the given network in pg_hba.conf (scram-sha-256). Turning it off again switches back to
+  localhost. The password is a secret, stored outside git, and set when the role is created.
 category: Databases
+icon: database
+ports:
+  - {port: 5432, label: PostgreSQL}
 inputs:
-  db_name: {type: string, default: app, label: Database}
-  db_user: {type: string, default: app, label: User}
+  db_name: {type: string, default: app, label: Database, pattern: "[a-z_][a-z0-9_]{0,62}"}
+  db_user: {type: string, default: app, label: User, pattern: "[a-z_][a-z0-9_]{0,62}"}
   db_password: {type: secret, default: "", label: Password}
   listen_all: {type: bool, default: false, label: Listen on all interfaces}
-  allow_from: {type: string, default: "0.0.0.0/0", label: Allowed clients (CIDR) when listening on all}
+  allow_from: {type: string, default: "0.0.0.0/0", label: Allowed clients (CIDR) when listening on all,
+               pattern: "[0-9]{1,3}(\\.[0-9]{1,3}){3}/[0-9]{1,2}"}
 steps:
   - name: Install PostgreSQL
     package: {name: postgresql}
   - name: PostgreSQL running
     service: {name: postgresql, state: started, enabled: true}
-  - name: Listen on all interfaces
-    when: inputs.listen_all
+  - name: Listen address
     command:
       cmd: |
-        for f in /etc/postgresql/*/main/postgresql.conf; do echo "listen_addresses = '*'" >> "$f"; done
-      unless: grep -q "^listen_addresses = '\*'" /etc/postgresql/*/main/postgresql.conf
+        for d in /etc/postgresql/*/main/conf.d; do
+          printf '%s\n' '# Managed by Proxer (module postgresql)' {{ ("listen_addresses = '" ~ ('*' if inputs.listen_all else 'localhost') ~ "'") | quote }} > "$d/60-proxer.conf"
+        done
+      unless: >-
+        for d in /etc/postgresql/*/main/conf.d; do
+        grep -qxF {{ ("listen_addresses = '" ~ ('*' if inputs.listen_all else 'localhost') ~ "'") | quote }} "$d/60-proxer.conf" || exit 1; done
     notify: restart
   - name: Allow remote clients
     when: inputs.listen_all

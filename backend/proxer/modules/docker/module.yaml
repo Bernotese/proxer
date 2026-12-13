@@ -1,10 +1,20 @@
 id: docker
 name: Docker
-description: Docker Engine and the compose plugin from the official Docker repository.
+description: Docker Engine and the compose plugin from the official Docker repository, with log rotation.
+notes: |
+  Installs Docker CE from download.docker.com for the guest's distribution and release.
+  Log rotation keeps container logs from filling the disk (json-file driver, size and count below);
+  changing it restarts Docker, containers with a restart policy come back by themselves.
 category: Containers
+icon: box
+homepage: https://docs.docker.com/engine/install/
 order: 10
 inputs:
-  users: {type: list, default: [proxer], label: Users in the docker group}
+  users: {type: list, default: [], label: Users in the docker group, help: "Empty = the machine's user",
+          pattern: "[a-z_][a-z0-9_-]*"}
+  log_rotation: {type: bool, default: true, label: Rotate container logs}
+  log_max_size: {type: string, default: 10m, label: Log file size, pattern: "[0-9]+[kmg]"}
+  log_max_files: {type: int, default: 3, label: Log files kept, min: 1, max: 100}
 steps:
   - name: Prerequisites
     package: {name: [ca-certificates, curl]}
@@ -17,8 +27,21 @@ steps:
       components: [stable]
   - name: Docker Engine
     package: {name: [docker-ce, docker-ce-cli, containerd.io, docker-buildx-plugin, docker-compose-plugin]}
+  - name: Log rotation
+    when: inputs.log_rotation
+    file:
+      dest: /etc/docker/daemon.json
+      content: |
+        {
+          "log-driver": "json-file",
+          "log-opts": {"max-size": "{{ inputs.log_max_size }}", "max-file": "{{ inputs.log_max_files }}"}
+        }
+    notify: restart
   - name: Docker running
     service: {name: docker, state: started, enabled: true}
   - name: Users in the docker group
-    loop: "{{ inputs.users }}"
+    loop: "{{ inputs.users or [vm.user] }}"
     user: {name: "{{ item }}", groups: [docker]}
+handlers:
+  restart:
+    service: {name: docker, state: restarted}
