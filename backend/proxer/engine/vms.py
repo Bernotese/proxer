@@ -470,6 +470,10 @@ class VMApplier:
             "net0": net0(config.get("net0", ""), want["bridge"], want["vlan"]),
             "ipconfig0": want["ipconfig0"], "ciuser": want["ciuser"], "sshkeys": encode_keys(want["sshkeys"]),
         }
+        if not want["description"]:
+            # The clone inherits the template's build note; without this the next plan shows drift.
+            data.pop("description")
+            data["delete"] = "description"
         if not any("cloudinit" in str(v) for k, v in config.items() if DISK_KEYS.match(k)):
             data["ide2"] = f"{storage}:cloudinit"
         self.c.wait_task(node, self.c.post(f"{base}/config", **data), timeout=self.opts.task_timeout)

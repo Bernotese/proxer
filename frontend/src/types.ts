@@ -63,6 +63,7 @@ export type ImageVersion = { vmid: number; name: string; node: string }
 export type Image = {
   id: string; name: string; url: string; checksum_url?: string | null; checksum?: string | null
   os: 'ubuntu' | 'debian' | 'other'; packages: string[]; upgrade: boolean; keep: number; schedule?: string | null
+  build_disk_gb?: number
   node?: string | null; storage?: string | null
 }
 export type ImageOut = Image & { versions: ImageVersion[] }

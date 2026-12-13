@@ -98,6 +98,7 @@ export default function Images() {
                 <div className="row gap">
                   <Field label="Rebuild schedule (cron)" hint="e.g. 0 4 * * 0 = Sundays 04:00. Empty = manual only."><input className="mono" value={editing.schedule ?? ''} onChange={(e) => set({ schedule: e.target.value })} /></Field>
                   <Field label="Versions to keep"><input type="number" min={1} max={20} value={editing.keep} onChange={(e) => set({ keep: Number(e.target.value) })} /></Field>
+                  <Field label="Build disk (GB)" hint="Room for the first upgrade. VMs grow it further."><input type="number" min={2} max={1024} value={editing.build_disk_gb ?? 6} onChange={(e) => set({ build_disk_gb: Number(e.target.value) })} /></Field>
                 </div>
                 <label className="check"><input type="checkbox" checked={editing.upgrade} onChange={(e) => set({ upgrade: e.target.checked })} /> Upgrade all packages during the build</label>
               </div>

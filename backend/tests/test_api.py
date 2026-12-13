@@ -329,6 +329,17 @@ def test_backup_and_restore(env):
     assert (ws2 / "vms" / "web01.yaml").exists() and (ws2 / ".proxer" / "secrets.yml").exists()
     assert (etc2 / "ssh" / "id_ed25519").exists()
 
+    # --force over a live workspace: read-only git objects, files added after the backup
+    c.put("/api/vms/db01", json={**WEB, "name": "db01"})
+    (etc2 / "proxer.env").write_text("KEEP=1\n")
+    with pytest.raises(FileExistsError):
+        restore_backup(out, ws, etc2)
+    restore_backup(out, ws, etc2, force=True)
+    assert (ws / "vms" / "web01.yaml").exists() and not (ws / "vms" / "db01.yaml").exists()
+    assert (etc2 / "proxer.env").read_text() == "KEEP=1\n"
+    assert not list(ws.parent.glob(".restore-*"))
+    assert subprocess.run(["git", "-C", str(ws), "fsck"], capture_output=True).returncode == 0
+
 
 def test_cli_tokens_and_jobs(env, monkeypatch, capsys):
     from proxer import cli
