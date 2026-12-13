@@ -128,7 +128,7 @@ make_template() {
   [[ -n "$ONE_ID" ]] && id="$ONE_ID"
 
   if qm status "$id" >/dev/null 2>&1 || pct status "$id" >/dev/null 2>&1; then
-    if [[ "$REPLACE" == yes ]] && qm config "$id" 2>/dev/null | grep -q '^template: 1'; then
+    if [[ "$REPLACE" == yes ]] && grep -q '^template: 1' <<<"$(qm config "$id" 2>/dev/null)"; then
       msg_info "Removing the old template $id"
       qm destroy "$id" --purge >/dev/null
     else

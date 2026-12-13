@@ -279,7 +279,7 @@ download_template() {
   arch="$(dpkg --print-architecture)"
   TEMPLATE="$(pveam available --section system | awk '{print $2}' | grep -E "^debian-1[23]-standard_.*_${arch}\.tar\.(zst|gz|xz)\$" | sort -V | tail -1)"
   [[ -n "$TEMPLATE" ]] || die "No Debian 12/13 template found in 'pveam available'."
-  if ! pveam list "$TEMPLATE_STORAGE" | grep -q "$TEMPLATE"; then
+  if ! grep -qF "$TEMPLATE" <<<"$(pveam list "$TEMPLATE_STORAGE")"; then
     msg_info "Downloading $TEMPLATE"
     pveam download "$TEMPLATE_STORAGE" "$TEMPLATE" >/dev/null
   fi
