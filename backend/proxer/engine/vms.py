@@ -480,7 +480,8 @@ class VMApplier:
         storage = vm.disk.storage or s.default_storage
         self.r.log(f"… {vm.name}: cloning template {src_vmid} to VM {vmid} on {node}")
         self.c.wait_task(src_node, self.c.post(f"/nodes/{src_node}/qemu/{src_vmid}/clone", newid=vmid,
-                                               name=vm.name, full=True, target=node, storage=storage),
+                                               name=vm.name, full=True, target=node, storage=storage,
+                                               pool=s.proxmox_pool or None),
                          timeout=self.opts.task_timeout)
         self.on_vmid(vm.name, vmid)
         base = f"/nodes/{node}/qemu/{vmid}"

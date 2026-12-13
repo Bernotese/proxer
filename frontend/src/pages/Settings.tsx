@@ -85,6 +85,7 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
             <div className="row gap">
               <Field label="Proxer storage" hint="Directory storage on the host with content snippets + import"><input value={s.proxer_storage} onChange={(e) => set({ proxer_storage: e.target.value })} /></Field>
               <Field label="Mounted in the container at" hint="Set by the installer"><input value={s.storage_mount} readOnly /></Field>
+              <Field label="Proxmox pool" hint="New VMs and templates go here; Proxer's role is granted on it"><input value={s.proxmox_pool ?? ''} placeholder="none" onChange={(e) => set({ proxmox_pool: e.target.value || null })} /></Field>
             </div>
             <div className="row gap">
               <Field label="Template VM IDs from"><input type="number" value={s.template_vmid_min} onChange={(e) => set({ template_vmid_min: Number(e.target.value) })} /></Field>

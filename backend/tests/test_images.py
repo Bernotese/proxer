@@ -211,3 +211,31 @@ def test_drift_interval_schedule(store):
     s.drift_interval_min = 120
     store.save_settings(s, commit=False)
     assert next(x for x in all_schedules(store) if x.id == "drift").cron == "0 */2 * * *"
+
+
+def test_build_downloads_itself_and_uses_the_pool(pve, client, tmp_path):
+    import hashlib
+
+    data = b"qcow2 image bytes" * 1000
+    good = hashlib.sha256(data).hexdigest()
+
+    def h(req):
+        return httpx.Response(200, content=data) if str(req.url).endswith("x.qcow2") else httpx.Response(404)
+
+    http = httpx.Client(transport=httpx.MockTransport(h))
+    (tmp_path / "import").mkdir()
+    (tmp_path / "import" / "proxer-x-000000000000.qcow2").write_text("older")
+    s = Settings(storage_mount=str(tmp_path), proxmox_pool="proxer")
+    image = Image(id="x", name="x", url="https://e/x.qcow2", checksum=f"sha256:{good}", os="debian")
+    r = NullReporter()
+    vmid = ImageBuilder(client, s, r, http=http, poll=0).build(image)
+    assert not pve.data_for("POST", r"/download-url$")  # no Sys.Modify needed
+    assert (tmp_path / "import" / f"proxer-x-{good[:12]}.qcow2").read_bytes() == data
+    assert not (tmp_path / "import" / "proxer-x-000000000000.qcow2").exists()
+    create = pve.data_for("POST", r"/nodes/pve/qemu$")[0]
+    assert create["pool"] == "proxer" and vmid == 9000
+
+    bad = Image(id="y", name="y", url="https://e/x.qcow2", checksum="sha256:" + "0" * 64)
+    with pytest.raises(EngineError, match="checksum mismatch"):
+        ImageBuilder(client, s, NullReporter(), http=http, poll=0).build(bad)
+    assert not list((tmp_path / "import").glob("*y*"))

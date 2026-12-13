@@ -99,7 +99,9 @@ mode asks for the following:
 | Storage for the LXC template | first storage with `vztmpl` | `PROXER_TEMPLATE_STORAGE` |
 | Bridge / VLAN | `vmbr0` / none | `PROXER_BRIDGE`, `PROXER_VLAN` |
 | IP | `dhcp` | `PROXER_IP` (CIDR, e.g. `192.168.1.20/24`) and `PROXER_GW` |
-| Web UI port | `8080` | `PROXER_PORT` |
+| Web UI (HTTPS) port | `8443` | `PROXER_HTTPS_PORT` (`PROXER_TLS=no` serves plain HTTP on `PROXER_PORT`) |
+| Plain HTTP port (redirects to HTTPS) | `8080` | `PROXER_PORT` |
+| Proxmox pool for Proxer's VMs | `proxer` | `PROXER_POOL` |
 | Default storage for new VMs | first storage with `images` | `PROXER_VM_STORAGE` |
 | Create Proxmox user and API token | yes | `PROXER_TOKEN=yes\|no` |
 | Shared storage id / path | `proxer` / `/var/lib/proxer-storage` | `PROXER_STORAGE_ID`, `PROXER_STORAGE_PATH` |
@@ -121,9 +123,18 @@ On the **host**:
   here. Cloud images are downloaded into the same storage.
 - An unprivileged Debian LXC (`nesting=1`, starts on boot, tag `proxer`). The storage above is
   bind-mounted into it at `/mnt/proxer-storage`.
-- A Proxmox user `proxer@pve`, a role `Proxer`, and an API token `proxer@pve!proxer`. If a token
-  with that name already exists, it is replaced, and an older Proxer that still uses it stops
-  working.
+- A Proxmox user `proxer@pve`, a role `Proxer`, a pool `proxer` and a privilege separated API
+  token `proxer@pve!proxer`. If a token with that name already exists, it is replaced, and an
+  older Proxer that still uses it stops working.
+- The role is granted only on `/pool/proxer`, on every storage that can hold VM disks, on the
+  Proxer storage, on `/nodes/<node>` and on `/sdn/zones/localnetwork` (the bridges). It holds
+  `VM.Allocate`, `VM.Clone`, `VM.Config.*`, `VM.PowerMgmt`, `VM.Audit`, `VM.GuestAgent.Audit`
+  (on PVE 8: `VM.Monitor`), `Datastore.AllocateSpace`, `Datastore.Audit`, `SDN.Use`,
+  `Sys.Audit` and `Pool.Audit`. There is no `Sys.Modify`, no console and no guest-agent exec:
+  Proxer cannot see or change VMs outside its pool. A VM disk on a storage added later needs the
+  role on `/storage/<id>` as well (re-run `proxer.sh --fix-permissions <CTID>`).
+- The cluster CA, copied to `/etc/proxer/pve-ca.pem`, so the container verifies the Proxmox
+  certificate. The token is bound to the host's endpoint (`PROXMOX_VE_ENDPOINT`).
 
 Inside the **container**:
 
@@ -136,7 +147,8 @@ Inside the **container**:
 | `/etc/proxer/proxer.env` | Service environment (rewritten on every update) |
 | `/var/lib/proxer/workspace` | The workspace (git repository) |
 | `/var/lib/proxer/backups` | Daily backups |
-| `/root/proxer.creds` | The generated admin password |
+| `/etc/proxer/tls/` | Self-signed certificate of the web UI (`proxer.crt`, `proxer.key`) |
+| `/etc/proxer/pve-ca.pem` | Proxmox cluster CA the API certificate is verified against |
 
 Services: `proxer.service` (web UI, API, scheduler) and `proxer-backup.timer` (daily backup).
 
@@ -147,12 +159,11 @@ At the end, the installer prints the URL, the admin password and a readiness rep
 
 ## 3. First login
 
-Open `http://<container-ip>:8080` and sign in with the admin password from the installer output.
-You can read it again at any time:
-
-```bash
-pct exec <CTID> -- cat /root/proxer.creds
-```
+Open `https://<container-ip>:8443` (`http://…:8080` redirects there) and sign in with the admin
+password from the installer output. The certificate is self-signed, so the browser warns once;
+to use your own, replace `/etc/proxer/tls/proxer.crt` and `proxer.key` in the container and
+restart Proxer. The installer shows the password once and does not keep it; set a new one with
+`pct exec <CTID> -- proxer passwd`.
 
 - **Change the password:** Settings > Admin password (at least 8 characters). Changing it logs out
   every other session. In the container, `proxer passwd` does the same. Use
@@ -204,7 +215,8 @@ PROXMOX_VE_API_TOKEN=proxer@pve!proxer=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
 ```
 
 If you skipped the token during installation, create one in Proxmox (Datacenter > Permissions >
-API Tokens, user `proxer@pve`, role `Proxer`). Then put it into that file, owned by `proxer` with
+API Tokens, user `proxer@pve`, privilege separated, and grant it the role `Proxer` on the paths
+listed above). Then put it into that file, owned by `proxer` with
 mode 600. No restart is needed, because Proxer reads the file on every call. As long as the token is
 missing, the sidebar shows a warning.
 
@@ -644,7 +656,7 @@ Create a token under **Settings > API tokens**, or with `pct exec <CTID> -- prox
 laptop`. It is shown **once**. Use it as a bearer token:
 
 ```bash
-export PROXER=http://192.168.1.20:8080 TOKEN=pxr_…
+export PROXER=https://192.168.1.20:8443 TOKEN=pxr_…   # add -k (or --cacert) for the self-signed cert
 curl -s -H "Authorization: Bearer $TOKEN" $PROXER/api/vms
 ```
 
@@ -791,8 +803,15 @@ pct push <CTID> install/proxer-install.sh /root/proxer-install.sh
 pct exec <CTID> -- env PROXER_SOURCE_TARBALL=/root/proxer-src.tar.gz bash /root/proxer-install.sh
 ```
 
-Do not re-run `proxer.sh` to update, because it creates a second container. Re-running it is only
-useful to fix the Proxmox role after an upgrade from PVE 8 to 9.
+Do not re-run `proxer.sh` to update, because it creates a second container. To fix the Proxmox
+role (after an upgrade from PVE 8 to 9, after adding a storage, or to move an install from before
+0.3 to the least-privilege setup), run `bash proxer.sh --fix-permissions <CTID>` on the host. It
+narrows the role to the pool and the paths above, makes the token privilege separated, moves the
+VMs and templates tagged `proxer` or `proxer-image` into the pool, copies the cluster CA and
+restarts Proxer.
+
+The update to 0.3 moves the UI to `https://<ip>:8443` with a self-signed certificate; the old
+`http://<ip>:8080` redirects there. `PROXER_TLS=no proxer-update` keeps plain HTTP.
 
 Make a backup first (`proxer backup`). An update has no automatic rollback.
 
@@ -802,13 +821,17 @@ Make a backup first (`proxer backup`). An update has no automatic rollback.
 
 Proxer is built for a trusted home network. Know these points:
 
-- **Plain HTTP.** The web UI has no TLS of its own, so your password and session travel
-  unencrypted through the LAN. For anything beyond a trusted LAN, put a reverse proxy with HTTPS
-  in front (Caddy, Traefik, nginx), and do not expose the port to the internet.
+- **HTTPS with a self-signed certificate.** Replace it with your own, or put a reverse proxy
+  with a real certificate in front (then set `PROXER_FORWARDED_ALLOW_IPS` to the proxy's address).
+  Do not expose the port to the internet.
 - **TLS to Proxmox** is verified against the pinned CA (`/etc/proxer/pve-ca.pem`). The doctor
   warns when verification is off, and the token only ever goes to the endpoint it is bound to.
-- **The Proxmox token is powerful.** The `Proxer` role is granted on `/`. Anyone who controls the
-  container controls your VMs. Keep the container updated and keep shell access to yourself.
+- **The Proxmox token is limited to the pool.** The `Proxer` role is granted on the pool, the
+  storages, the node (audit only) and the bridges; it cannot see or change other VMs, and it
+  cannot run commands in guests. Anyone who controls the container still controls Proxer's VMs.
+  Keep the container updated and keep shell access to yourself.
+- **The service is sandboxed by systemd** (read-only system, no capabilities, private `/tmp`);
+  it only writes `/var/lib/proxer`, `/etc/proxer` and the shared storage.
 - **API tokens have scopes.** Only a login or an `admin` token can manage tokens and change the
   settings. Nothing in the UI or the API can send the Proxmox token to another host.
 - **Logs hide secrets.** Values of `secret` inputs are masked as `••••`, and files with a private
@@ -830,7 +853,9 @@ First run `pct exec <CTID> -- proxer doctor`, then look at the service log with
 |---|---|
 | Sidebar: "No Proxmox token yet" | Add `PROXMOX_VE_API_TOKEN=…` to `/etc/proxer/secrets.env` (owner `proxer`, mode 600). |
 | Test connection: "rejected the API token (401)" | Token wrong or deleted. Create a new one for `proxer@pve` and replace it in `secrets.env`. |
-| 403 from Proxmox | The token lacks a privilege. Re-run the installer's role step (`proxer.sh`), or check the `Proxer` role under Datacenter > Permissions > Roles. |
+| 403 from Proxmox | The token lacks a privilege, or the VM, template or storage is outside the pool and paths the role is granted on. Run `bash proxer.sh --fix-permissions <CTID>` on the host, or check the `Proxer` role and ACLs under Datacenter > Permissions. |
+| "not the one the API token is bound to" | The endpoint in Settings differs from `PROXMOX_VE_ENDPOINT` in `secrets.env`. Run `proxer trust --endpoint URL` in the container. |
+| "certificate verify failed" | The Proxmox certificate does not match the pinned CA. Run `proxer trust` (or copy `/etc/pve/pve-root-ca.pem` to `/etc/proxer/pve-ca.pem`). |
 | Plan error: "no template for image … yet" | Build the image under Images first, or add a static template. |
 | Plan error: "VM … exists but is not managed by Proxer" | The VM ID in the spec belongs to a VM without the `proxer` tag. Pick another ID, or add the tag in Proxmox. |
 | Plan error: "disks can only grow" | Set the disk size back, or recreate the VM. |

@@ -38,7 +38,9 @@ The installer asks for defaults or advanced settings, then:
 
 - creates the directory storage `proxer` at `/var/lib/proxer-storage` (content `snippets` and
   `import`) and bind-mounts it into the LXC at `/mnt/proxer-storage`,
-- creates the LXC, the Proxmox user `proxer@pve` with the role `Proxer` and an API token,
+- creates the LXC, the Proxmox user `proxer@pve` with the role `Proxer` on the pool `proxer` (plus
+  the storages, the node and the bridges, not on `/`), a privilege separated API token bound to
+  the host's endpoint, and copies the cluster CA into the container,
 - installs Proxer, makes `/mnt/proxer-storage/snippets` writable for the container's `proxer`
   user, and ends with a `proxer doctor` report and the admin password.
 
@@ -64,15 +66,15 @@ The UI logs in with the admin password. For `curl`, scripts or an AI agent creat
 laptop`, or through the API:
 
 ```bash
-curl -s -X POST http://<ip>:8080/api/tokens -H 'Content-Type: application/json' \
+curl -sk -X POST https://<ip>:8443/api/tokens -H 'Content-Type: application/json' \
   --cookie "proxer_session=…" -d '{"name": "laptop"}'
 export PROXER_TOKEN=pxr_…
-curl -s -H "Authorization: Bearer $PROXER_TOKEN" http://<ip>:8080/api/plan
+curl -sk -H "Authorization: Bearer $PROXER_TOKEN" https://<ip>:8443/api/plan
 ```
 
 ## 3. Check readiness
 
-Open the web UI (`http://<container-ip>:8080`), log in, and look at **Settings > Ready to
+Open the web UI (`https://<container-ip>:8443`, self-signed certificate), log in, and look at **Settings > Ready to
 deploy?**. The same checks run on the CLI with `pct exec <CTID> -- proxer doctor`:
 
 - OpenSSH client, Proxer SSH key, admin password
@@ -112,8 +114,8 @@ every VM next to your keys, so Proxer can log in even when a machine has its own
 ## Proxmox VE 9 notes
 
 - PVE 9 dropped the `VM.Monitor` privilege; reading guest IPs needs `VM.GuestAgent.Audit`. The
-  installer only grants privileges your version knows, so re-running it fixes the role after an
-  upgrade from 8.
+  installer only grants privileges your version knows, so `proxer.sh --fix-permissions <CTID>`
+  fixes the role after an upgrade from 8.
 - Disk import from the `import` content type (`import-from=`) needs PVE 8.4 or newer.
 - VMs and build VMs use `q35`, CPU `x86-64-v2-AES`, `virtio-scsi-single`, a serial console
   (Ubuntu cloud images expect it) and the guest agent.
@@ -155,6 +157,6 @@ no longer used and can be deleted from the workspace.
 | Image build: "did not power off" | The build VM could not reach the package mirrors (bridge/VLAN/DHCP). Open its console; it is kept for debugging. |
 | No address after deploy, configure says "no address yet" | No guest agent in the template (static templates), or DHCP failed. Use an image built by Proxer or give the VM a static IP. |
 | `Host key verification failed` after recreating a VM | Delete `workspace/.proxer/ssh/known_hosts/<name>-<vmid>` (inside the container). |
-| 403 from Proxmox | The token lacks a privilege. Re-run the installer's role step or check the `Proxer` role. |
+| 403 from Proxmox | The token lacks a privilege, or the VM or storage is outside the pool and paths the role is granted on. Run `proxer.sh --fix-permissions <CTID>` on the host. |
 | `VM <id> exists but is not managed by Proxer` | The VM ID in the spec belongs to a VM without the `proxer` tag. Pick another ID or tag it. |
 | Login locked | 5 wrong passwords lock that address for 15 min. `proxer passwd` resets the password. |

@@ -1,7 +1,7 @@
 """`proxer` command: serve the app, manage the login and API tokens, and drive the engine.
 
 `plan`, `apply`, `deploy`, `configure`, `drift` and `image build` talk to the running
-service's API on this machine (http://127.0.0.1:$PROXER_PORT), so they share its job queue
+service's API on this machine (https://127.0.0.1:$PROXER_PORT, or http without TLS), so they share its job queue
 and log. They authenticate with $PROXER_TOKEN, or with a token kept in CONFIG_DIR/cli.token
 that is created on first use.
 """
@@ -45,6 +45,9 @@ def main(argv: list[str] | None = None) -> int:
     tr.add_argument("--endpoint", help="Proxmox API URL, e.g. https://192.168.1.5:8006/ (default: the current one)")
     tr.add_argument("--ca", help="PEM file to trust (e.g. a copy of /etc/pve/pve-root-ca.pem from the host)")
     tr.add_argument("-y", "--yes", action="store_true", help="do not ask to confirm the fingerprint")
+    st = sub.add_parser("set", help="change one setting in proxer.yaml from the shell (validated and committed)")
+    st.add_argument("key")
+    st.add_argument("value", help="the new value (YAML: true, 15, a string)")
     sub.add_parser("plan", help="show what an apply would change")
     for name, text in (("apply", "create and change VMs to match the spec"),
                        ("deploy", "apply, then configure the guests")):
@@ -64,6 +67,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "token":
         return _token(args.token_cmd, getattr(args, "name", None), getattr(args, "scope", "write"),
                       getattr(args, "expires_days", None))
+    if args.cmd == "set":
+        return _set(args.key, args.value)
     if args.cmd == "trust":
         return _trust(args.endpoint, args.ca, args.yes)
     if args.cmd in ("plan", "apply", "deploy", "configure", "drift", "image"):
@@ -200,6 +205,31 @@ def _trust(endpoint: str | None, ca_path: str | None, yes: bool) -> int:
     return 0
 
 
+def _set(key: str, value: str) -> int:
+    """Settings that the API keeps read-only (storage_mount) or that the host installer sets."""
+    import yaml
+    from pydantic import ValidationError
+
+    from .config import WORKSPACE
+    from .models import Settings
+    from .store import Store
+
+    store = Store(WORKSPACE)
+    data = store.load_settings().model_dump()
+    if key not in data:
+        print(f"Unknown setting {key}. Known: {', '.join(sorted(data))}", file=sys.stderr)
+        return 1
+    data[key] = yaml.safe_load(value) if value != "" else None
+    try:
+        s = Settings(**data)
+    except ValidationError as e:
+        print(e, file=sys.stderr)
+        return 1
+    store.save_settings(s)
+    print(f"{key}: {getattr(s, key)!r}")
+    return 0
+
+
 def _chown_like(path, ref) -> None:
     """Running as root: keep the files readable for the service user."""
     try:
@@ -260,10 +290,27 @@ def _cli_token() -> str | None:
         return None
 
 
+def _local_url() -> str:
+    port = os.environ.get("PROXER_PORT", "8080")
+    return f"https://127.0.0.1:{port}" if _tls_cert() else f"http://127.0.0.1:{port}"
+
+
+def _tls_cert() -> str | None:
+    cert = os.environ.get("PROXER_TLS_CERT")
+    return cert if cert and os.path.exists(cert) and os.environ.get("PROXER_TLS_KEY") else None
+
+
 def _http_client(url: str, token: str):  # tests replace this
     import httpx
 
-    return httpx.Client(base_url=url, headers={"Authorization": f"Bearer {token}"}, timeout=30)
+    # The local service's own (self-signed) certificate, which lists 127.0.0.1.
+    verify: object = True
+    if url.startswith("https://127.0.0.1") and _tls_cert():
+        from .proxmox import tls_context
+
+        verify = tls_context(_tls_cert())  # type: ignore[arg-type]
+    return httpx.Client(base_url=url, headers={"Authorization": f"Bearer {token}"}, timeout=30,
+                        verify=verify)  # type: ignore[arg-type]
 
 
 def _job(args: argparse.Namespace) -> int:
@@ -271,7 +318,7 @@ def _job(args: argparse.Namespace) -> int:
 
     import httpx
 
-    url = os.environ.get("PROXER_URL", f"http://127.0.0.1:{os.environ.get('PROXER_PORT', '8080')}")
+    url = os.environ.get("PROXER_URL", _local_url())
     token = _cli_token()
     if not token:
         print("No API token: set PROXER_TOKEN or run as the proxer user.", file=sys.stderr)

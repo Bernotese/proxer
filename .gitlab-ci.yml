@@ -50,6 +50,13 @@ frontend:lint:
     - npm run lint
     - npx tsc -b
 
+install:lint:
+  stage: lint
+  image:
+    name: koalaman/shellcheck-alpine:stable
+  script:
+    - shellcheck install/*.sh
+
 # --- test -----------------------------------------------------------------------
 backend:test:
   extends: .python

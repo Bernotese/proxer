@@ -118,6 +118,10 @@ class FakePVE:
                 rows += [{"type": "storage", "storage": s["storage"], "node": n} for s in self.storages]
             return rows
         if method == "GET" and path == "/cluster/nextid":
+            if params.get("vmid"):
+                if int(params["vmid"]) in self.vms:
+                    return httpx.Response(400, json={"data": None, "errors": {"vmid": "VM 9000 already exists"}})
+                return str(params["vmid"])
             return str(max([99, *[v for v in self.vms if v < 9000]]) + 1)
         m = re.fullmatch(rf"/nodes/{n}/tasks/(UPID:[^/]+)/(status|log)", path)
         if m:

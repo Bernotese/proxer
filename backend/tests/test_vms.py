@@ -62,6 +62,7 @@ def test_create_from_built_image_then_no_changes(pve, client):
     assert cfg["agent"] == "enabled=1"
     clone = pve.data_for("POST", r"/qemu/9000/clone$")[0]
     assert clone["full"] == "1" and clone["storage"] == "local-lvm" and clone["target"] == "pve"
+    assert "pool" not in clone
 
     vm = vm.model_copy(update={"vmid": vmid})
     p = plan(client, s, [vm], KEY)
@@ -152,6 +153,11 @@ def test_node_change_needs_allow_replace(pve, client):
     assert kinds(p) == [("replace", "node")]
     ok, r, *_ = apply(client, Settings(), [vm])
     assert ok and 120 in pve.vms and any("allow replace" in line for line in r.lines)
+
+
+def test_clone_into_pool(pve, client):
+    ok, *_ = apply(client, Settings(proxmox_pool="proxer"), [VM(name="pooled")])
+    assert ok and pve.data_for("POST", r"/qemu/9000/clone$")[-1]["pool"] == "proxer"
 
 
 def test_orphans_destroyed_only_when_allowed(pve, client):

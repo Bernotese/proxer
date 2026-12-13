@@ -1,12 +1,13 @@
 # CI/CD
 
 The pipeline is in `.gitlab-ci.yml` and needs a GitLab Runner with the **Docker executor**.
-It pulls `python:3.12`, `node:22-alpine` and `curlimages/curl`.
+It pulls `python:3.12`, `node:22-alpine`, `koalaman/shellcheck-alpine` and `curlimages/curl`.
 
 | Stage | Job | What it checks |
 |---|---|---|
 | lint | `backend:lint` | `ruff check` on the backend |
 | lint | `frontend:lint` | `oxlint` and the TypeScript compiler |
+| lint | `install:lint` | `shellcheck` on the installers in `install/` |
 | test | `backend:test` | `pytest` against a mocked Proxmox API and a local SSH stand-in (results in the MR's test report) |
 | test | `modules:lint` | Loads every built-in module and fails on any error (unknown step type, missing parameter, missing template, unknown handler) |
 | build | `frontend:build` | Builds the UI into `backend/proxer/static` |

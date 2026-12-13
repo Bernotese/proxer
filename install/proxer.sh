@@ -7,17 +7,25 @@
 # "proxer" (snippets + import, bind-mounted into the container for image builds), then installs
 # Proxer inside the container (install/proxer-install.sh). Proxmox VE 8.4+ or 9.
 #
+# Least privilege: the token (privilege separated) gets the role "Proxer" only on the pool
+# "proxer" (every VM and template Proxer creates goes there), the VM storages, the Proxer storage,
+# the node (Sys.Audit) and the local SDN zone (bridges). Not on /, so it cannot see or touch other
+# VMs, and it has no Sys.Modify and no guest-agent exec.
+#
 # Options:
-#   -y, --yes        use the defaults without asking (unattended)
-#   --advanced       go straight to the advanced settings
-#   --source DIR     install from a local Proxer checkout instead of git (DIR = repo root)
-#   -h, --help       show this help
+#   -y, --yes                use the defaults without asking (unattended)
+#   --advanced               go straight to the advanced settings
+#   --source DIR             install from a local Proxer checkout instead of git (DIR = repo root)
+#   --fix-permissions CTID   for an existing Proxer container: narrow the role, pool and ACLs to the
+#                            above, pin the Proxmox CA and move Proxer's VMs and templates into the pool
+#   -h, --help               show this help
 #
 # Every setting can also be given as an environment variable, e.g.
 #   PROXER_CTID=150 PROXER_IP=192.168.1.20/24 PROXER_GW=192.168.1.1 bash proxer.sh -y
 # PROXER_CTID PROXER_HOSTNAME PROXER_CORES PROXER_RAM (MiB) PROXER_DISK (GiB) PROXER_STORAGE
 # PROXER_TEMPLATE_STORAGE PROXER_BRIDGE PROXER_VLAN PROXER_IP (dhcp or CIDR) PROXER_GW
-# PROXER_PORT PROXER_TOKEN (yes/no) PROXER_VM_STORAGE PROXER_TEMPLATES (yes/no, legacy templates)
+# PROXER_PORT (HTTP, redirects to HTTPS) PROXER_HTTPS_PORT PROXER_TLS (yes/no) PROXER_POOL (default proxer)
+# PROXER_TOKEN (yes/no) PROXER_VM_STORAGE PROXER_TEMPLATES (yes/no, legacy templates)
 # PROXER_STORAGE_ID (default proxer) PROXER_STORAGE_PATH (default /var/lib/proxer-storage)
 # PROXER_REPO PROXER_REF PROXER_RAW
 set -Eeuo pipefail
@@ -36,20 +44,21 @@ STORAGE_ID="${PROXER_STORAGE_ID:-proxer}"
 STORAGE_PATH="${PROXER_STORAGE_PATH:-/var/lib/proxer-storage}"
 STORAGE_MOUNT=/mnt/proxer-storage
 ADVANCED=no
+FIX_CTID=""
 
 TOKEN_USER="proxer@pve"
 TOKEN_NAME="proxer"
 ROLE="Proxer"
-# What Proxer's engine needs: clone, configure and power VMs, read guest-agent IPs, download
-# cloud images (download-url needs Sys.Audit, Sys.Modify, Datastore.AllocateTemplate) and turn
-# build VMs into templates. Privileges this PVE version does not know are dropped automatically
-# (PVE 9 removed VM.Monitor and added VM.GuestAgent.*; PVE 8 still needs VM.Monitor for the agent).
+POOL="${PROXER_POOL:-proxer}"
+# What Proxer's engine needs: clone, configure and power VMs in its pool, read guest-agent IPs
+# (VM.GuestAgent.Audit on PVE 9, VM.Monitor on PVE 8, which has nothing narrower), allocate disks
+# on its storages and use the bridges. Proxer downloads cloud images into the shared storage
+# itself, so it needs no Sys.Modify. Privileges this PVE version does not know are dropped.
 ROLE_PRIVS=(
-  Datastore.Allocate Datastore.AllocateSpace Datastore.AllocateTemplate Datastore.Audit
-  Pool.Allocate Pool.Audit SDN.Use Sys.Audit Sys.Console Sys.Modify
+  Datastore.AllocateSpace Datastore.Audit Pool.Audit SDN.Use Sys.Audit
   VM.Allocate VM.Audit VM.Clone VM.Config.CDROM VM.Config.Cloudinit VM.Config.CPU
   VM.Config.Disk VM.Config.HWType VM.Config.Memory VM.Config.Network VM.Config.Options
-  VM.Console VM.Migrate VM.Monitor VM.PowerMgmt VM.GuestAgent.Audit VM.GuestAgent.Unrestricted
+  VM.PowerMgmt VM.Monitor VM.GuestAgent.Audit
 )
 
 # --- output helpers -------------------------------------------------------------
@@ -95,15 +104,18 @@ EOF
 usage() {
   cat <<'EOF'
 Usage: proxer.sh [-y|--yes] [--advanced] [--source DIR]
+       proxer.sh --fix-permissions CTID
 
-  -y, --yes      use the defaults (or PROXER_* variables) without asking
-  --advanced     go straight to the advanced settings
-  --source DIR   install from a local Proxer checkout instead of git
+  -y, --yes                use the defaults (or PROXER_* variables) without asking
+  --advanced               go straight to the advanced settings
+  --source DIR             install from a local Proxer checkout instead of git
+  --fix-permissions CTID   narrow the Proxmox role of an existing Proxer container to its pool,
+                           pin the Proxmox CA and move its VMs and templates into the pool
 
 Settings as environment variables: PROXER_CTID PROXER_HOSTNAME PROXER_CORES
 PROXER_RAM (MiB) PROXER_DISK (GiB) PROXER_STORAGE PROXER_TEMPLATE_STORAGE
-PROXER_BRIDGE PROXER_VLAN PROXER_IP (dhcp or CIDR) PROXER_GW PROXER_PORT
-PROXER_TOKEN (yes/no) PROXER_VM_STORAGE PROXER_TEMPLATES (yes/no: also build the
+PROXER_BRIDGE PROXER_VLAN PROXER_IP (dhcp or CIDR) PROXER_GW PROXER_PORT (HTTP,
+redirects) PROXER_HTTPS_PORT PROXER_TLS (yes/no) PROXER_POOL PROXER_TOKEN (yes/no) PROXER_VM_STORAGE PROXER_TEMPLATES (yes/no: also build the
 legacy templates 9000/9001 with install/proxer-template.sh; images are normally built
 in the web UI) PROXER_STORAGE_ID PROXER_STORAGE_PATH PROXER_REPO PROXER_REF PROXER_RAW
 EOF
@@ -160,6 +172,8 @@ defaults() {
   IP="${PROXER_IP:-dhcp}"
   GW="${PROXER_GW:-}"
   PORT="${PROXER_PORT:-8080}"
+  HTTPS_PORT="${PROXER_HTTPS_PORT:-8443}"
+  TLS="${PROXER_TLS:-yes}"
   TOKEN="${PROXER_TOKEN:-yes}"
   TEMPLATES="${PROXER_TEMPLATES:-}"
   NODE="$(hostname)"
@@ -183,6 +197,8 @@ validate() {
     [[ -n "$GW" ]] || die "A static IP needs a gateway (PROXER_GW)."
   fi
   [[ "$PORT" =~ ^[0-9]+$ && "$PORT" -ge 1 && "$PORT" -le 65535 ]] || die "Invalid port '$PORT'."
+  [[ "$HTTPS_PORT" =~ ^[0-9]+$ && "$HTTPS_PORT" -ge 1 && "$HTTPS_PORT" -le 65535 ]] || die "Invalid port '$HTTPS_PORT'."
+  [[ "$POOL" =~ ^[A-Za-z][A-Za-z0-9._-]*$ ]] || die "Invalid pool name '$POOL'."
 }
 
 # --- interactive settings -----------------------------------------------------------
@@ -214,7 +230,8 @@ advanced_settings() {
   ask VLAN "Network" "VLAN tag (empty for none):"
   ask IP "Network" "IPv4 address in CIDR (e.g. 192.168.1.20/24) or 'dhcp':"
   if [[ "$IP" != dhcp ]]; then ask GW "Network" "Gateway:"; fi
-  ask PORT "Web UI" "Port of the Proxer web UI:"
+  ask HTTPS_PORT "Web UI" "HTTPS port of the Proxer web UI:"
+  ask PORT "Web UI" "HTTP port (only redirects to HTTPS):"
   # shellcheck disable=SC2046
   [[ -z "$VM_STORAGE" ]] || pick VM_STORAGE "VM defaults" "Default storage for the VMs Proxer creates:" $(storages_for images)
   if wt --title "API token" --yesno "Create the Proxmox user $TOKEN_USER with an API token for Proxer and store it in the container?\n\nWithout it you add a token by hand later." 12 64; then
@@ -244,8 +261,8 @@ Hostname:       $CT_HOSTNAME
 CPU / RAM:      $CORES cores / $RAM MiB
 Disk:           $DISK GiB on $STORAGE
 Network:        $BRIDGE${VLAN:+ (VLAN $VLAN)}, $IP${GW:+ via $GW}
-Web UI port:    $PORT
-API token:      $TOKEN ($TOKEN_USER!$TOKEN_NAME)
+Web UI:         $(if [[ "$TLS" == yes ]]; then echo "https port $HTTPS_PORT (http $PORT redirects)"; else echo "http port $PORT"; fi)
+API token:      $TOKEN ($TOKEN_USER!$TOKEN_NAME, role $ROLE on pool $POOL)
 Shared storage: $STORAGE_ID ($STORAGE_PATH -> $STORAGE_MOUNT in the container)
 VM defaults:    node $NODE, storage ${VM_STORAGE:-?}, bridge $BRIDGE
 Source:         ${PROXER_SOURCE:-$PROXER_REPO ($PROXER_REF)}
@@ -283,7 +300,7 @@ create_container() {
     --mp0 "$STORAGE_PATH,mp=$STORAGE_MOUNT" \
     --onboot 1 --tags proxer \
     --ostype debian \
-    --description "Proxer: http://<ip>:$PORT — the homelab brain for this Proxmox. Update with: pct exec $CTID -- proxer-update" \
+    --description "Proxer — the homelab brain for this Proxmox. Update with: pct exec $CTID -- proxer-update" \
     >/dev/null
   CT_CREATED=yes
   pct start "$CTID"
@@ -354,8 +371,9 @@ share_storage() {
     msg_warn "Container $CTID has a custom idmap; give its proxer user write access to $STORAGE_PATH/snippets yourself"
     return
   fi
-  chown "$((100000 + uid)):$((100000 + gid))" "$STORAGE_PATH/snippets"
-  chmod 0775 "$STORAGE_PATH/snippets"
+  # snippets: cloud-init vendor data; import: Proxer downloads and verifies the cloud images itself.
+  chown "$((100000 + uid)):$((100000 + gid))" "$STORAGE_PATH/snippets" "$STORAGE_PATH/import"
+  chmod 0775 "$STORAGE_PATH/snippets" "$STORAGE_PATH/import"
   if pct exec "$CTID" -- runuser -u proxer -- test -w "$STORAGE_MOUNT/snippets"; then
     msg_ok "The container can write cloud-init snippets to $STORAGE_MOUNT/snippets"
   else
@@ -363,14 +381,23 @@ share_storage() {
   fi
 }
 
-# --- Proxmox API token ----------------------------------------------------------------
-create_token() {
-  if [[ "$TOKEN" != yes ]]; then
-    msg_warn "Skipped the API token; put PROXMOX_VE_API_TOKEN into /etc/proxer/secrets.env in the container."
-    return
-  fi
-  msg_info "Creating Proxmox user $TOKEN_USER, role $ROLE and API token"
-  local known privs=() p
+# --- Proxmox user, role, pool and ACLs (least privilege) ---------------------------------
+# Paths the role is granted on. Everything Proxer creates lands in the pool; the storages are those
+# that can hold VM disks plus the Proxer storage; the node only for Sys.Audit (bridges, storage
+# list); the local SDN zone for SDN.Use on the bridges.
+acl_paths() {
+  printf '%s\n' "/pool/$POOL" "/nodes/$NODE" "/sdn/zones/localnetwork" "/storage/$STORAGE_ID"
+  storages_for images | sed 's|^|/storage/|'
+}
+
+token_exists() {
+  pveum user token list "$TOKEN_USER" --output-format json 2>/dev/null |
+    jq -e --arg t "$TOKEN_NAME" '.[] | select(.tokenid==$t)' >/dev/null
+}
+
+setup_access() {
+  msg_info "Setting up user $TOKEN_USER, role $ROLE and pool $POOL"
+  local known privs=() p path
   known="$(pvesh get /access/roles/Administrator --output-format json | jq -r '.privs // . | if type=="object" then keys[] else (. | tostring | split(",")[]) end' 2>/dev/null || true)"
   for p in "${ROLE_PRIVS[@]}"; do
     if [[ -z "$known" ]] || grep -qx "$p" <<<"$known"; then privs+=("$p"); fi
@@ -382,25 +409,103 @@ create_token() {
   else
     pveum role add "$ROLE" --privs "$privlist"
   fi
+  pveum pool list --output-format json | jq -e --arg p "$POOL" '.[] | select(.poolid==$p)' >/dev/null ||
+    pveum pool add "$POOL" --comment "VMs and templates managed by Proxer"
   pveum user list --output-format json | jq -e --arg u "$TOKEN_USER" '.[] | select(.userid==$u)' >/dev/null ||
     pveum user add "$TOKEN_USER" --comment "Proxer (LXC $CTID)"
-  pveum acl modify / --users "$TOKEN_USER" --roles "$ROLE"
-  if pveum user token list "$TOKEN_USER" --output-format json | jq -e --arg t "$TOKEN_NAME" '.[] | select(.tokenid==$t)' >/dev/null; then
+  # Proxer before 0.3 granted the role on / (every VM of the cluster).
+  pveum acl delete / --users "$TOKEN_USER" --roles "$ROLE" >/dev/null 2>&1 || true
+  pveum acl delete / --tokens "$TOKEN_USER!$TOKEN_NAME" --roles "$ROLE" >/dev/null 2>&1 || true
+  while read -r path; do
+    [[ -n "$path" ]] || continue
+    pveum acl modify "$path" --users "$TOKEN_USER" --roles "$ROLE" ||
+      msg_warn "Could not grant $ROLE on $path"
+  done < <(acl_paths | sort -u)
+  msg_ok "Role $ROLE ($(wc -w <<<"${privs[*]}") privileges) on $(acl_paths | sort -u | paste -sd' ')"
+}
+
+# A privilege-separated token only has what is granted to the token itself (and the user).
+grant_token() {
+  local path
+  while read -r path; do
+    [[ -n "$path" ]] || continue
+    pveum acl modify "$path" --tokens "$TOKEN_USER!$TOKEN_NAME" --roles "$ROLE" ||
+      msg_warn "Could not grant $ROLE on $path to the token"
+  done < <(acl_paths | sort -u)
+}
+
+# The container verifies the Proxmox certificate against the cluster CA.
+push_ca() {
+  if [[ -r /etc/pve/pve-root-ca.pem ]]; then
+    pct exec "$CTID" -- install -d -m 0750 /etc/proxer
+    pct push "$CTID" /etc/pve/pve-root-ca.pem /etc/proxer/pve-ca.pem --perms 0644
+    pct exec "$CTID" -- sh -c 'id proxer >/dev/null 2>&1 && chown proxer:proxer /etc/proxer/pve-ca.pem || true'
+    msg_ok "Copied the Proxmox cluster CA to /etc/proxer/pve-ca.pem (TLS to Proxmox is verified)"
+  else
+    msg_warn "No /etc/pve/pve-root-ca.pem; run 'proxer trust' in the container to pin the certificate"
+  fi
+}
+
+create_token() {
+  setup_access
+  if [[ "$TOKEN" != yes ]]; then
+    msg_warn "Skipped the API token; put PROXMOX_VE_API_TOKEN into /etc/proxer/secrets.env in the container."
+    return
+  fi
+  msg_info "Creating the API token $TOKEN_USER!$TOKEN_NAME"
+  if token_exists; then
     msg_warn "Token $TOKEN_USER!$TOKEN_NAME existed; replacing it (an older Proxer using it stops working)"
     pveum user token remove "$TOKEN_USER" "$TOKEN_NAME"
   fi
   local secret
-  secret="$(pveum user token add "$TOKEN_USER" "$TOKEN_NAME" --privsep 0 --comment "Proxer LXC $CTID" --output-format json | jq -r .value)"
+  secret="$(pveum user token add "$TOKEN_USER" "$TOKEN_NAME" --privsep 1 --comment "Proxer LXC $CTID" --output-format json | jq -r .value)"
   [[ -n "$secret" && "$secret" != null ]] || die "Could not read the new token secret."
+  grant_token
   (
     umask 077
-    printf '# Proxmox API token for Proxer, created by the Proxer installer.\nPROXMOX_VE_API_TOKEN=%s!%s=%s\n' \
-      "$TOKEN_USER" "$TOKEN_NAME" "$secret" >"$TMP/secrets.env"
+    printf '# Proxmox API token for Proxer, created by the Proxer installer. It is only sent to the endpoint below.\nPROXMOX_VE_API_TOKEN=%s!%s=%s\nPROXMOX_VE_ENDPOINT=%s\n' \
+      "$TOKEN_USER" "$TOKEN_NAME" "$secret" "https://$(host_ip "$BRIDGE"):8006/" >"$TMP/secrets.env"
   )
   pct exec "$CTID" -- install -d -m 0750 /etc/proxer
   pct push "$CTID" "$TMP/secrets.env" /etc/proxer/secrets.env --perms 0600
+  push_ca
   rm -f "$TMP/secrets.env"
   msg_ok "Stored the API token $TOKEN_USER!$TOKEN_NAME in the container"
+}
+
+# --- --fix-permissions: bring an existing install to the least-privilege setup -----------------
+pool_vms() {
+  pvesh get /cluster/resources --type vm --output-format json |
+    jq -r '.[] | select((.tags // "") | split(";") | (index("proxer") or index("proxer-image"))) | .vmid'
+}
+
+fix_permissions() {
+  pct status "$CTID" >/dev/null 2>&1 || die "Container $CTID does not exist."
+  pct exec "$CTID" -- test -x /usr/local/bin/proxer || die "Container $CTID has no Proxer (no /usr/local/bin/proxer)."
+  NODE="$(hostname)"
+  setup_access
+  if token_exists; then
+    pveum user token modify "$TOKEN_USER" "$TOKEN_NAME" --privsep 1
+    grant_token
+    msg_ok "Token $TOKEN_USER!$TOKEN_NAME is privilege separated, granted on the same paths"
+  else
+    msg_warn "No token $TOKEN_USER!$TOKEN_NAME; grant $ROLE to your own token on: $(acl_paths | sort -u | paste -sd' ')"
+  fi
+  local ids
+  ids="$(pool_vms | paste -sd,)"
+  if [[ -n "$ids" ]]; then
+    pveum pool modify "$POOL" --vms "$ids" --allow-move 1 >/dev/null ||
+      pveum pool modify "$POOL" --vms "$ids" >/dev/null ||
+      msg_warn "Could not move VMs $ids into pool $POOL; do it under Datacenter > Pools"
+    msg_ok "VMs and templates managed by Proxer are in pool $POOL: $ids"
+  fi
+  push_ca
+  share_storage
+  pct exec "$CTID" -- /usr/local/bin/proxer set proxmox_pool "$POOL"
+  pct exec "$CTID" -- /usr/local/bin/proxer set proxmox_insecure false
+  pct exec "$CTID" -- systemctl restart proxer
+  msg_ok "Restarted Proxer. Check with: pct exec $CTID -- proxer doctor"
+  exit 0
 }
 
 # --- legacy cloud-init templates (optional) --------------------------------------------------
@@ -428,6 +533,10 @@ build_templates() {
   echo
   PROXER_VM_STORAGE="${VM_STORAGE:-}" PROXER_BRIDGE="$BRIDGE" bash "$script" -y ||
     msg_warn "Creating the templates failed; re-run install/proxer-template.sh later"
+  local ids
+  ids="$(for id in 9000 9001; do qm status "$id" >/dev/null 2>&1 && echo "$id"; done | paste -sd,)"
+  [[ -z "$ids" ]] || pveum pool modify "$POOL" --vms "$ids" >/dev/null ||
+    msg_warn "Could not add the templates $ids to pool $POOL"
 }
 
 # --- Proxer inside the container ----------------------------------------------------------
@@ -452,6 +561,7 @@ install_proxer() {
   pct push "$CTID" "$script" /root/proxer-install.sh --perms 0755
   envs+=(
     "PROXER_REPO=$PROXER_REPO" "PROXER_REF=$PROXER_REF" "PROXER_PORT=$PORT"
+    "PROXER_HTTPS_PORT=$HTTPS_PORT" "PROXER_TLS=$TLS" "PROXER_SEED_POOL=$POOL"
     "PROXER_SEED_ENDPOINT=https://$(host_ip "$BRIDGE"):8006/" "PROXER_SEED_NODE=$NODE"
     "PROXER_SEED_STORAGE=${VM_STORAGE:-local-lvm}" "PROXER_SEED_BRIDGE=$BRIDGE"
   )
@@ -466,14 +576,17 @@ finish() {
   local ip url
   ip="$(ct_ip)"
   url="http://${ip}:${PORT}"
+  [[ "$TLS" == yes ]] && url="https://${ip}:${HTTPS_PORT}"
   pct set "$CTID" --description "Proxer: $url — the homelab brain for this Proxmox. Update with: pct exec $CTID -- proxer-update" >/dev/null
   echo
   msg_ok "${BD}$APP is ready${CL}"
   printf '\n   Web UI:     %s%s%s\n' "$BL" "$url" "$CL"
   if pct exec "$CTID" -- test -s /root/proxer.creds 2>/dev/null; then
     printf '   Login:      %s\n' "$(pct exec "$CTID" -- cat /root/proxer.creds | sed 's/^Proxer admin password: /admin password /')"
-    printf '               (also in /root/proxer.creds inside the container; change it with: pct exec %s -- proxer passwd)\n' "$CTID"
+    printf '               (shown once and not kept; set a new one with: pct exec %s -- proxer passwd)\n' "$CTID"
+    pct exec "$CTID" -- shred -u /root/proxer.creds 2>/dev/null || pct exec "$CTID" -- rm -f /root/proxer.creds
   fi
+  [[ "$TLS" == yes ]] && printf '   Certificate: self-signed; your browser warns once. Replace /etc/proxer/tls/proxer.{crt,key} with your own.\n' 
   printf '   Shell:      pct enter %s\n' "$CTID"
   printf '   Update:     pct exec %s -- proxer-update\n' "$CTID"
   printf '   Workspace:  /var/lib/proxer/workspace (git repo: vms/, images/, modules/, schedules.yaml)\n'
@@ -493,14 +606,26 @@ main() {
         PROXER_SOURCE="$(cd "${2:?--source needs a directory}" && pwd)"
         shift
         ;;
+      --fix-permissions)
+        FIX_CTID="${2:?--fix-permissions needs the container ID}"
+        shift
+        ;;
       -h | --help) usage ;;
       *) die "Unknown option: $1 (see --help)" ;;
     esac
     shift
   done
-  [[ "$UNATTENDED" == yes ]] || header
+  [[ "$UNATTENDED" == yes || -n "$FIX_CTID" ]] || header
+  if [[ -n "$FIX_CTID" ]]; then UNATTENDED=yes; fi
   preflight
   command -v jq >/dev/null || { msg_info "Installing jq"; apt-get install -y -qq jq >/dev/null; }
+  if [[ -n "$FIX_CTID" ]]; then
+    CTID="$FIX_CTID"
+    BRIDGE="${PROXER_BRIDGE:-vmbr0}"
+    STORAGE_PATH="$(pvesh get "/storage/$STORAGE_ID" --output-format json 2>/dev/null | jq -r '.path // empty')"
+    [[ -n "$STORAGE_PATH" ]] || STORAGE_PATH="${PROXER_STORAGE_PATH:-/var/lib/proxer-storage}"
+    fix_permissions
+  fi
   defaults
   choose_settings
   validate

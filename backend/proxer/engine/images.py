@@ -1,7 +1,8 @@
 """Image builder: an OS cloud image becomes a versioned, ready-to-clone Proxmox template.
 
 1. Read the checksum for the image file from ``checksum_url`` (or the fixed ``checksum``).
-2. Proxmox downloads the file into ``<proxer storage>:import/`` and verifies it (download-url).
+2. Proxer downloads the file into ``<storage mount>/import/`` and verifies it. Only when that folder
+   is not writable does Proxmox download it (download-url, which needs Sys.Modify on the node).
 3. Proxer writes a cloud-init vendor snippet (packages, upgrade, clean-up, power off) into
    the shared storage, which is bind-mounted into the container.
 4. A build VM imports the disk (``import-from``), boots once, runs the snippet, powers off.
@@ -10,6 +11,8 @@
 """
 from __future__ import annotations
 
+import hashlib
+import os
 import re
 import time
 from pathlib import Path
@@ -105,10 +108,17 @@ class ImageBuilder:
         return [r for r in (self.c.get("/cluster/resources", type="vm") or []) if r.get("type") in ("qemu", "lxc")]
 
     def free_vmid(self, rows: list[dict]) -> int:
+        """The first ID in the template range that is free. With a pool-scoped token Proxer cannot see
+        every VM, so Proxmox confirms each candidate (/cluster/nextid?vmid=N fails for a used ID)."""
         used = {int(r["vmid"]) for r in rows}
         for vmid in range(self.s.template_vmid_min, self.s.template_vmid_max + 1):
-            if vmid not in used:
-                return vmid
+            if vmid in used:
+                continue
+            try:
+                self.c.get("/cluster/nextid", vmid=vmid)
+            except ProxmoxError:
+                continue
+            return vmid
         raise EngineError(f"no free VM ID between {self.s.template_vmid_min} and {self.s.template_vmid_max}")
 
     def versions(self, image_id: str, rows: list[dict] | None = None) -> list[dict]:
@@ -138,8 +148,13 @@ class ImageBuilder:
                               f"storage mounted into the container? See docs/first-deploy.md.") from e
 
         content = self.c.get(f"/nodes/{node}/storage/{s.proxer_storage}/content", content="import") or []
-        if any(x.get("volid") == volid for x in content):
+        import_dir = Path(s.storage_mount) / "import"
+        own = import_dir.is_dir() and os.access(import_dir, os.W_OK)
+        if any(x.get("volid") == volid for x in content) or (own and (import_dir / filename).is_file()):
             self.r.log(f"✔ {img.id}: {filename} already downloaded")
+        elif own:
+            self.download(img, import_dir / filename, algo, digest)
+            self.r.event("image", image=img.id, step="download", status="done")
         else:
             self.r.log(f"… {img.id}: Proxmox is downloading {img.url}")
             upid = self.c.post(f"/nodes/{node}/storage/{s.proxer_storage}/download-url", content="import",
@@ -158,7 +173,7 @@ class ImageBuilder:
             scsi0=f"{storage}:0,import-from={volid},discard=on,ssd=1", ide2=f"{storage}:cloudinit",
             boot="order=scsi0", serial0="socket", vga="serial0", agent="enabled=1",
             net0=f"virtio,bridge={s.default_bridge}", ipconfig0="ip=dhcp", ciuser=s.ssh_user,
-            cicustom=f"vendor={snippet}", tags=f"{IMAGE_TAG};{image_tag(img.id)}",
+            cicustom=f"vendor={snippet}", tags=f"{IMAGE_TAG};{image_tag(img.id)}", pool=s.proxmox_pool or None,
             description=f"Proxer image build {img.id} from {img.url} ({algo}:{digest})",
         )
         self.c.wait_task(node, upid, timeout=1800, poll=2)
@@ -181,13 +196,55 @@ class ImageBuilder:
                                                description=f"Proxer template {img.id}, built {stamp} UTC from "
                                                            f"{img.url} ({algo}:{digest})"))
             self.c.wait_task(node, self.c.post(f"{base}/template"), timeout=600)
+            if self.s.proxmox_pool:
+                self.r.log(f"✔ {img.id}: template {vmid} is in pool {self.s.proxmox_pool}")
         except (ProxmoxError, EngineError):
             self.r.log(f"! {img.id}: build VM {vmid} is kept so you can look at it; delete it when done")
             raise
         self.r.log(f"✔ {img.id}: template {vmid} ready")
         self.r.event("image", image=img.id, step="template", status="done", vmid=vmid)
         self.prune(img)
+        if own:
+            for old in import_dir.glob(f"proxer-{img.id}-*.qcow2"):
+                if old.name != filename:
+                    old.unlink(missing_ok=True)
+                    self.r.log(f"… {img.id}: removed the older download {old.name}")
         return vmid
+
+    def download(self, img: Image, dest: Path, algo: str, digest: str) -> None:
+        """Stream the image into the shared storage and check it before Proxmox ever sees it."""
+        self.r.log(f"… {img.id}: downloading {img.url}")
+        part = dest.with_name(f".{dest.name}.part")  # hidden, and not *.qcow2: Proxmox ignores it
+        h = hashlib.new(algo)
+        own = self.http is None
+        http = self.http or httpx.Client(timeout=httpx.Timeout(60, connect=20), follow_redirects=True)
+        size, next_note = 0, 256 * 2**20
+        try:
+            with http.stream("GET", img.url) as r:
+                r.raise_for_status()
+                if not str(r.url).startswith("https://"):
+                    raise EngineError(f"{img.url} redirected to a non-https URL ({r.url})")
+                with part.open("wb") as f:
+                    for chunk in r.iter_bytes(2**20):
+                        f.write(chunk)
+                        h.update(chunk)
+                        size += len(chunk)
+                        if size >= next_note:
+                            self.r.log(f"… {img.id}: {size // 2**20} MiB")
+                            next_note += 256 * 2**20
+        except (httpx.HTTPError, OSError) as e:
+            part.unlink(missing_ok=True)
+            raise EngineError(f"cannot download {img.url}: {e}") from e
+        finally:
+            if own:
+                http.close()
+        if h.hexdigest() != digest:
+            part.unlink(missing_ok=True)
+            raise EngineError(f"{img.id}: checksum mismatch for {img.url} ({algo} {h.hexdigest()[:16]}… instead of "
+                              f"{digest[:16]}…); the download was deleted")
+        part.chmod(0o644)
+        part.replace(dest)
+        self.r.log(f"✔ {img.id}: downloaded and verified ({size // 2**20} MiB, {algo})")
 
     def grow_disk(self, node: str, vmid: int, size_gb: int) -> None:
         """Give the first boot room for the upgrade; never shrinks a larger image."""

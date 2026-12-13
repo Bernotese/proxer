@@ -62,7 +62,7 @@ modules:
 ## API (Bearer token)
 
 ```bash
-P=http://<proxer>:8080; H="Authorization: Bearer $PROXER_TOKEN"; J='Content-Type: application/json'
+P=https://<proxer>:8443; H="Authorization: Bearer $PROXER_TOKEN"; J='Content-Type: application/json'  # curl -k: self-signed
 curl -s -H "$H" $P/api/vms                                   # VMs with address and drift count
 curl -s -H "$H" $P/api/plan                                  # what an apply would change
 curl -s -H "$H" -H "$J" -X PUT $P/api/vms/web01 -d @web01.json   # create/update (JSON of the VM file)
