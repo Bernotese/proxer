@@ -12,7 +12,7 @@ modules/<id>/
 ```
 
 Built-in modules ship with Proxer (`backend/proxer/modules/`): `base`, `firewall`, `docker`,
-`compose-app`, `nginx`, `apache`, `postgresql`, `mariadb`, `node-exporter`. Your own go in the
+`compose-app`, `container`, `nginx`, `apache`, `postgresql`, `mariadb`, `node-exporter`. Your own go in the
 workspace under `modules/<id>/`. A workspace folder with the same id as a built-in module
 replaces it. The easiest way to write or customise one is the module editor in the UI
 (Modules → New module, or Customize on a built-in one); it writes the same files.

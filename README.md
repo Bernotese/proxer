@@ -12,7 +12,7 @@ modules. Every change is a git commit. Drift checks show what was changed by han
   git is the desired state. Proxmox VE 8.4+ and 9, Ubuntu and Debian guests.
 - **Images.** Ubuntu 24.04/22.04 and Debian 13/12 cloud images become versioned templates with
   the guest agent baked in, rebuilt on a schedule if you like.
-- **Modules.** `base`, `docker`, `compose-app`, `nginx`, `apache`, `postgresql`, `mariadb`,
+- **Modules.** `base`, `docker`, `compose-app`, `container`, `nginx`, `apache`, `postgresql`, `mariadb`,
   `node-exporter`, and your own in a few lines of YAML ([docs/modules.md](docs/modules.md)).
 - **Drift, schedules, live status, API tokens.** Everything in the UI is also in the API.
 
@@ -37,12 +37,19 @@ VLAN, static IP, port), then:
    `import`) for cloud-init snippets and image downloads,
 2. creates an unprivileged Debian LXC (`nesting=1`, starts on boot, tag `proxer`) with that
    storage bind-mounted at `/mnt/proxer-storage`,
-3. creates the Proxmox user `proxer@pve`, a role `Proxer` with the privileges the engine needs
-   on your PVE version, and an API token, stored in `/etc/proxer/secrets.env` in the container,
+3. creates the Proxmox user `proxer@pve`, a role `Proxer` with only the privileges the engine
+   needs, the pool `proxer` (every VM and template Proxer creates goes there) and a privilege
+   separated API token. The role is granted on that pool, the VM storages, the node and the
+   bridges, not on `/`. The token is stored in `/etc/proxer/secrets.env` together with the
+   endpoint it is bound to, and the cluster CA goes to `/etc/proxer/pve-ca.pem`,
 4. builds the UI and installs Proxer as `proxer.service`, generates Proxer's SSH key
    (`/etc/proxer/ssh/id_ed25519`) and seeds the settings (endpoint, node, storage, bridge),
-5. sets a random admin password, installs a daily backup timer, and prints the URL, the
-   password and a `proxer doctor` readiness report.
+5. creates a self-signed certificate (the UI is served over HTTPS on port 8443; port 8080 only
+   redirects), sets a random admin password, installs a daily backup timer, and prints the URL,
+   the password (once) and a `proxer doctor` readiness report.
+
+An install from before 0.3 is brought to the same least-privilege setup with
+`bash proxer.sh --fix-permissions <CTID>` on the host.
 
 Then build the `ubuntu-24.04` image under **Images** and create your first VM.
 
@@ -66,7 +73,7 @@ Everything the UI does goes through the REST API (OpenAPI at `/api/docs`). For s
 agents, create a token (Settings > API tokens, or `proxer token create NAME` in the container):
 
 ```bash
-export PROXER=http://192.168.1.20:8080 TOKEN=pxr_…
+export PROXER=https://192.168.1.20:8443 TOKEN=pxr_…   # add --cacert or -k for the self-signed certificate
 curl -s -H "Authorization: Bearer $TOKEN" $PROXER/api/plan
 curl -s -H "Authorization: Bearer $TOKEN" -X PUT $PROXER/api/vms/web01 \
   -H 'Content-Type: application/json' \
@@ -118,8 +125,9 @@ turn the built-in login off with `PROXER_AUTH=off`. Never do that on a port othe
 Environment variables: `PROXER_WORKSPACE` (default `./workspace`), `PROXER_CONFIG_DIR`
 (default `/etc/proxer`), `PROXER_SECRETS` (default `$PROXER_CONFIG_DIR/secrets.env`),
 `PROXER_SSH_KEY`, `PROXER_TOKENS_FILE`, `PROXER_AUTH` (`on`/`off`), `PROXER_HOST` (default
-`0.0.0.0`), `PROXER_PORT` (default `8080`).
+`0.0.0.0`), `PROXER_PORT` (default `8080`), `PROXER_TLS_CERT` and `PROXER_TLS_KEY` (serve HTTPS),
+`PROXER_HTTP_REDIRECT_PORT` (plain HTTP that only redirects to HTTPS).
 
 CLI: `proxer serve` (default), `proxer passwd [--stdin]`, `proxer doctor` (readiness checks),
-`proxer token create|list|revoke`, `proxer backup [--dest DIR] [--keep N]`,
+`proxer token create|list|revoke`, `proxer trust`, `proxer set KEY VALUE`, `proxer backup [--dest DIR] [--keep N]`,
 `proxer restore FILE [--force]`, `proxer version`.

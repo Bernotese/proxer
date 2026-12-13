@@ -236,3 +236,17 @@ def test_https_client_rejects_bad_verify(tmp_path):
     senv.write_text("PROXMOX_VE_API_TOKEN=x@pve!y=z\n")
     with pytest.raises(ProxmoxError, match="cannot load the Proxmox CA"):
         StatusService(senv).client(Settings())
+
+
+def test_cli_set(tmp_path, monkeypatch):
+    import importlib
+
+    monkeypatch.setenv("PROXER_WORKSPACE", str(tmp_path / "ws"))
+    from proxer import cli, config
+
+    importlib.reload(config)
+    Store(tmp_path / "ws").init()
+    assert cli.main(["set", "proxmox_pool", "proxer"]) == 0
+    assert cli.main(["set", "default_bridge", "vmbr0,firewall=0"]) == 1
+    assert cli.main(["set", "nope", "1"]) == 1
+    assert Store(tmp_path / "ws").load_settings().proxmox_pool == "proxer"

@@ -279,6 +279,9 @@ class Settings(BaseModel):
     # the container at storage_mount. Needed for image builds and cloud-init vendor data.
     proxer_storage: str = "proxer"
     storage_mount: str = "/mnt/proxer-storage"
+    # Proxmox pool for every VM and template Proxer creates. The installer grants the Proxer role on
+    # /pool/<pool> only, so Proxer cannot see or touch anything outside it (security review #3).
+    proxmox_pool: str | None = None
     template_vmid_min: int = Field(9000, ge=100)
     template_vmid_max: int = Field(9999, ge=100)
     drift_interval_min: int = Field(15, ge=0)  # 0 = off
@@ -307,6 +310,11 @@ class Settings(BaseModel):
     @classmethod
     def _dbridge(cls, v: str) -> str:
         return _match(BRIDGE_RE, "bridge name", v) or v
+
+    @field_validator("proxmox_pool")
+    @classmethod
+    def _pool(cls, v: str | None) -> str | None:
+        return _match(STORAGE_RE, "pool id", v) if v else None
 
     @field_validator("ssh_user")
     @classmethod

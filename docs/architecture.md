@@ -69,7 +69,7 @@ Rules:
 | `vms.py` | Desired vs. actual per VM, plan, apply (`VMApplier`), destroy, adopt. |
 | `modules.py` | Loads and lints modules, orders them (`requires`, `order`), runs check/fix, handlers, facts. |
 | `steps.py` | Step types: `package`, `apt_repo`, `file`, `template`, `directory`, `line`, `download`, `service`, `user`, `command`. |
-| `images.py` | Cloud image → `download-url` (content `import`) → build VM with `import-from` → one boot with vendor data → template; keeps `keep` versions. |
+| `images.py` | Cloud image → Proxer downloads and verifies it into `<storage>/import/` (Proxmox `download-url` only as a fallback) → build VM with `import-from` → one boot with vendor data → template; keeps `keep` versions. |
 | `updates.py` | Pending updates over SSH (apt simulation, reboot-required, docker images vs. registry digests) and the upgrade (apt, compose stacks, reboot). |
 | `cron.py` | Five-field cron plus `@hourly/@daily/@weekly/@monthly`. |
 | `service.py` | The `Engine` object that jobs, the scheduler and the API call. |

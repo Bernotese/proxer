@@ -65,6 +65,7 @@ export type Template = { label: string; vmid: number; node?: string | null }
 export type Settings = {
   proxmox_endpoint: string
   proxmox_insecure: boolean
+  proxmox_pool: string | null
   default_node: string
   default_storage: string
   default_bridge: string

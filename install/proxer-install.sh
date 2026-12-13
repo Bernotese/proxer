@@ -9,9 +9,11 @@
 #   PROXER_REPO              git URL of the Proxer source (default: GitLab main repo)
 #   PROXER_REF               branch or tag to install (default: main)
 #   PROXER_SOURCE_TARBALL    install from this .tar.gz instead of cloning PROXER_REPO
-#   PROXER_PORT              web UI port (default: 8080)
+#   PROXER_TLS               yes (default): HTTPS with a self-signed certificate; no: plain HTTP
+#   PROXER_HTTPS_PORT        HTTPS port of the web UI (default: 8443)
+#   PROXER_PORT              plain HTTP port (default: 8080); with TLS it only redirects to HTTPS
 #   PROXER_NODE_MAJOR        Node.js major used to build the UI (default: 22)
-#   PROXER_SEED_ENDPOINT, PROXER_SEED_NODE, PROXER_SEED_STORAGE, PROXER_SEED_BRIDGE
+#   PROXER_SEED_ENDPOINT, PROXER_SEED_NODE, PROXER_SEED_STORAGE, PROXER_SEED_BRIDGE, PROXER_SEED_POOL
 #                            first-run settings written to proxer.yaml (only on a new workspace)
 set -Eeuo pipefail
 
@@ -19,6 +21,8 @@ PROXER_REPO="${PROXER_REPO:-https://github.com/Bernotese/proxer.git}"
 PROXER_REF="${PROXER_REF:-main}"
 PROXER_SOURCE_TARBALL="${PROXER_SOURCE_TARBALL:-}"
 PROXER_PORT="${PROXER_PORT:-8080}"
+PROXER_HTTPS_PORT="${PROXER_HTTPS_PORT:-8443}"
+PROXER_TLS="${PROXER_TLS:-yes}"
 PROXER_NODE_MAJOR="${PROXER_NODE_MAJOR:-22}"
 
 APP_DIR=/opt/proxer
@@ -30,6 +34,7 @@ DATA_DIR=/var/lib/proxer
 STORAGE_MOUNT="${PROXER_STORAGE_MOUNT:-/mnt/proxer-storage}"
 WORKSPACE="$DATA_DIR/workspace"
 SSH_KEY="$CONF_DIR/ssh/id_ed25519"
+TLS_DIR="$CONF_DIR/tls"
 CREDS=/root/proxer.creds
 SVC_USER=proxer
 
@@ -75,7 +80,7 @@ install_packages() {
   msg_info "Installing system packages"
   quiet apt-get update
   quiet apt-get install -y --no-install-recommends \
-    ca-certificates curl git gnupg jq openssh-client python3 python3-venv rsync \
+    ca-certificates curl git gnupg jq openssh-client openssl python3 python3-venv rsync \
     sudo tar unzip xz-utils
   msg_ok "Installed system packages"
 }
@@ -143,7 +148,42 @@ install_app() {
   msg_ok "Installed Proxer $("$VENV/bin/python" -c 'import proxer; print(proxer.__version__)')"
 }
 
+# Self-signed certificate for the web UI (replace tls/proxer.crt and .key with your own any time).
+make_cert() {
+  [[ "$PROXER_TLS" == yes ]] || return 0
+  install -d -o "$SVC_USER" -g "$SVC_USER" -m 0750 "$TLS_DIR"
+  if [[ -s "$TLS_DIR/proxer.crt" && -s "$TLS_DIR/proxer.key" ]]; then
+    msg_ok "Web UI certificate exists ($TLS_DIR/proxer.crt)"
+    return
+  fi
+  local san ip fqdn
+  san="DNS:localhost,IP:127.0.0.1,DNS:$(hostname)"
+  fqdn="$(hostname -f 2>/dev/null || true)"
+  [[ -n "$fqdn" && "$fqdn" != "$(hostname)" ]] && san+=",DNS:$fqdn"
+  for ip in $(hostname -I 2>/dev/null); do
+    [[ "$ip" == *:* ]] && continue
+    san+=",IP:$ip"
+  done
+  (
+    umask 077
+    quiet openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 825 \
+      -subj "/CN=$(hostname)" -addext "subjectAltName=$san" \
+      -keyout "$TLS_DIR/proxer.key" -out "$TLS_DIR/proxer.crt"
+  )
+  chown "$SVC_USER:$SVC_USER" "$TLS_DIR/proxer.key" "$TLS_DIR/proxer.crt"
+  chmod 0644 "$TLS_DIR/proxer.crt"
+  msg_ok "Created a self-signed certificate for the web UI ($san)"
+}
+
+serve_port() { if [[ "$PROXER_TLS" == yes ]]; then echo "$PROXER_HTTPS_PORT"; else echo "$PROXER_PORT"; fi; }
+ui_url() {
+  local ip
+  ip="$(hostname -I | awk '{print $1}')"
+  if [[ "$PROXER_TLS" == yes ]]; then echo "https://$ip:$PROXER_HTTPS_PORT"; else echo "http://$ip:$PROXER_PORT"; fi
+}
+
 configure() {
+  make_cert
   # Environment for the service and the `proxer` wrapper.
   cat >"$CONF_DIR/proxer.env" <<EOF
 # Managed by the Proxer installer; re-written on every update.
@@ -153,11 +193,18 @@ PROXER_CONFIG_DIR=$CONF_DIR
 PROXER_SSH_KEY=$SSH_KEY
 PROXER_STATIC=$SRC_DIR/backend/proxer/static
 PROXER_HOST=0.0.0.0
-PROXER_PORT=$PROXER_PORT
+PROXER_PORT=$(serve_port)
 HOME=$DATA_DIR
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 PROXER_BACKUP_DIR=$DATA_DIR/backups
 EOF
+  if [[ "$PROXER_TLS" == yes ]]; then
+    cat >>"$CONF_DIR/proxer.env" <<EOF
+PROXER_TLS_CERT=$TLS_DIR/proxer.crt
+PROXER_TLS_KEY=$TLS_DIR/proxer.key
+PROXER_HTTP_REDIRECT_PORT=$PROXER_PORT
+EOF
+  fi
   # Left over from Proxer 0.1 (Terraform + Ansible); no longer used.
   rm -rf "$DATA_DIR/.terraform.d"
   chmod 0644 "$CONF_DIR/proxer.env"
@@ -200,7 +247,8 @@ fi
 git -C "\$src" fetch -q --depth 1 origin "\${PROXER_REF:-$PROXER_REF}"
 git -C "\$src" reset -q --hard FETCH_HEAD
 PROXER_REPO="\$(git -C "\$src" remote get-url origin)" PROXER_REF="\${PROXER_REF:-$PROXER_REF}" \\
-  PROXER_PORT="$PROXER_PORT" exec bash "\$src/install/proxer-install.sh"
+  PROXER_PORT="$PROXER_PORT" PROXER_HTTPS_PORT="$PROXER_HTTPS_PORT" PROXER_TLS="\${PROXER_TLS:-$PROXER_TLS}" \\
+  exec bash "\$src/install/proxer-install.sh"
 EOF
   chmod 0755 /usr/local/bin/proxer /usr/local/bin/proxer-update
   msg_ok "Wrote configuration to $CONF_DIR"
@@ -214,7 +262,10 @@ seed_workspace() {
   {
     echo "# Managed by Proxer. Safe to edit by hand; the UI reads this file."
     [[ -n "${PROXER_SEED_ENDPOINT:-}" ]] && echo "proxmox_endpoint: '${PROXER_SEED_ENDPOINT}'"
-    echo "proxmox_insecure: true"
+    # TLS to Proxmox is verified against /etc/proxer/pve-ca.pem (the host installer copies the
+    # cluster CA); without it, against the system CAs. `proxer trust` pins it later.
+    echo "proxmox_insecure: false"
+    [[ -n "${PROXER_SEED_POOL:-}" ]] && echo "proxmox_pool: '${PROXER_SEED_POOL}'"
     [[ -n "${PROXER_SEED_NODE:-}" ]] && echo "default_node: '${PROXER_SEED_NODE}'"
     [[ -n "${PROXER_SEED_STORAGE:-}" ]] && echo "default_storage: '${PROXER_SEED_STORAGE}'"
     [[ -n "${PROXER_SEED_BRIDGE:-}" ]] && echo "default_bridge: '${PROXER_SEED_BRIDGE}'"
@@ -241,8 +292,23 @@ WorkingDirectory=$DATA_DIR
 ExecStart=$VENV/bin/proxer
 Restart=on-failure
 RestartSec=3
+# Hardening: the service only writes its data, config and the shared storage.
 NoNewPrivileges=yes
 PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=$DATA_DIR $CONF_DIR -$STORAGE_MOUNT
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+UMask=0027
 
 [Install]
 WantedBy=multi-user.target
@@ -300,14 +366,19 @@ check_storage_mount() {
   else
     msg_warn "$STORAGE_MOUNT is not mounted; image builds need it (re-run install/proxer.sh or see docs/first-deploy.md)"
   fi
+  if [[ -d "$STORAGE_MOUNT/import" ]] && ! runuser -u "$SVC_USER" -- test -w "$STORAGE_MOUNT/import" 2>/dev/null; then
+    msg_warn "$SVC_USER cannot write $STORAGE_MOUNT/import: Proxmox downloads images instead (needs Sys.Modify)"
+  fi
 }
 
 wait_healthy() {
   local code
+  local scheme=http
+  [[ "$PROXER_TLS" == yes ]] && scheme=https
   for _ in $(seq 1 30); do
-    code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PROXER_PORT/" || true)"
+    code="$(curl -sk -o /dev/null -w '%{http_code}' "$scheme://127.0.0.1:$(serve_port)/" || true)"
     if [[ "$code" != "000" ]]; then
-      msg_ok "Proxer is answering on port $PROXER_PORT"
+      msg_ok "Proxer is answering on $scheme port $(serve_port)"
       return
     fi
     sleep 1
@@ -319,7 +390,7 @@ wait_healthy() {
 motd() {
   cat >/etc/motd <<EOF
 
-  Proxer: http://$(hostname -I | awk '{print $1}'):$PROXER_PORT
+  Proxer: $(ui_url)
   Service:  systemctl status proxer   Logs: journalctl -u proxer -f
   Update:   proxer-update             Proxmox token: $CONF_DIR/secrets.env
   Check:    proxer doctor             Backup: proxer backup (daily timer, $DATA_DIR/backups)
