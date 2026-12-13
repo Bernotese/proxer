@@ -46,7 +46,7 @@ modules:
 
 - **Never put secrets in git.** Inputs of type `secret` (passwords, tokens) must be sent
   through the API or UI (`PUT /api/vms/<name>`); Proxer stores them in its encrypted secret
-  store (vault entry `inputs/<vm>/<module>_<key>`). Shared secrets, certificates and keys go into
+  store (vault entry `inputs/<vm>/<module id>/<key>`). Shared secrets, certificates and keys go into
   the vault with `POST /api/secrets` (`{name, kind, value | generate: true, fields, description}`;
   kinds: password, token, certificate, ssh-key, text, url). Reference one from a secret input as
   `vault:<name>`, or read it in a module template with `{{ secret('name') }}` /

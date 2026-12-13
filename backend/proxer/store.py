@@ -33,7 +33,7 @@ GITIGNORE = """\
 
 AGENTS_MD = Path(__file__).parent / "AGENTS.workspace.md"
 BASELINE_SECRETS = "_baseline"  # scope of the baseline's secret inputs (VM names start with a letter)
-INPUTS_PREFIX = "inputs/"  # vault entries of secret module inputs: inputs/<vm or _baseline>/<module>_<key>
+INPUTS_PREFIX = "inputs/"  # vault entries of secret module inputs: inputs/<vm or _baseline>/<module id>/<key>
 VAULT_REF = "vault:"  # a secret input with the value vault:<name> uses that vault entry
 FILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 
@@ -82,6 +82,7 @@ class Store:
             self._git("init", "-q", "-b", "main")
             self.commit("proxer: initialize workspace")
         self.migrate_secrets()
+        self.migrate_secret_names()
 
     def migrate_secrets(self) -> int:
         """Move .proxer/secrets.yml (Proxer up to 0.3) into the vault; the file is removed once every
@@ -100,6 +101,28 @@ class Store:
                 raise VaultError("moving secrets.yml into the vault failed; secrets.yml is kept")
             p.unlink()
         return len(items)
+
+    def migrate_secret_names(self) -> int:
+        """Proxer 0.4.0 named secret inputs inputs/<scope>/<module>_<key>, where different modules and keys
+        could give the same name. Rename each to inputs/<scope>/<module id>/<key> when exactly one secret
+        input of the modules in that scope matches; ambiguous or unknown ones stay (and are not used)."""
+        flat = [e["name"] for e in self.vault.list(INPUTS_PREFIX) if e["name"].count("/") == 2]
+        if not flat:
+            return 0
+        mods = self.modules()
+        baseline = self.load_baseline()
+        moved = 0
+        for name in flat:
+            scope, key = name[len(INPUTS_PREFIX):].split("/", 1)
+            vm = self.get_vm(scope) if scope != BASELINE_SECRETS else None
+            in_scope = {m.id for m in (baseline.modules if scope == BASELINE_SECRETS else vm.modules if vm else [])}
+            hits = [(m.id, k) for m in mods.values() for k, spec in m.inputs.items()
+                    if spec.type == "secret" and m.secret_key(k) == key]
+            own = [h for h in hits if h[0] in in_scope]
+            hit = own[0] if len(own) == 1 else hits[0] if len(hits) == 1 and not own else None
+            if hit and self.vault.rename(name, input_secret_name(scope, *hit), source="migration"):
+                moved += 1
+        return moved
 
     def _seed_images(self, builtin: list[Image]) -> None:
         """Add built-in images once each. One you removed is not added again; a new built-in is."""
@@ -171,6 +194,7 @@ class Store:
         """Like save_vm: secret inputs go to the vault under ``inputs/_baseline/``."""
         with self.lock:
             b = b.model_copy(deep=True)
+            _drop_unknown_inputs(b.modules, self.modules())
             self._split_secrets(BASELINE_SECRETS, b.modules, actor)
             _write_yaml(self.root / "baseline.yaml", b.model_dump(mode="json", exclude_none=True))
 
@@ -183,7 +207,7 @@ class Store:
             for key, spec in (mod.inputs.items() if mod else []):
                 if spec.type != "secret":
                     continue
-                name = f"{INPUTS_PREFIX}{scope}/{mod.secret_key(key)}"  # type: ignore[union-attr]
+                name = input_secret_name(scope, sel.id, key)
                 value = sel.inputs.pop(key, None)
                 if isinstance(value, str) and value.startswith(VAULT_REF):
                     sel.inputs[key] = value
@@ -200,10 +224,23 @@ class Store:
         ids = {m.id for m in vm.modules}
         return [(m.id, m.inputs, "baseline") for m in b.modules if m.id not in ids] + own
 
-    def run_secrets(self, vm_name: str) -> dict:
-        """Stored secret inputs for one VM: {<module>_<key>: value}, its own over the baseline's."""
-        all_ = self.load_secrets()
-        return {**all_.get(BASELINE_SECRETS, {}), **all_.get(vm_name, {})}
+    def run_secrets(self, vm: VM | str, baseline: Baseline | None = None) -> dict[str, dict[str, str]]:
+        """Stored secret inputs of the modules that run on a VM: {module id: {key: value}}. A module from
+        the baseline gets the baseline's secrets, the VM's own modules get the VM's: nothing else (a
+        disabled baseline, an excluded VM or a module the VM overrides gets no baseline secret)."""
+        if isinstance(vm, str):
+            found = self.get_vm(vm)
+            if found is None:
+                return {}
+            vm = found
+        stored = self.load_secrets()
+        out: dict[str, dict[str, str]] = {}
+        for mid, _, source in self.selections(vm, baseline):
+            scope = BASELINE_SECRETS if source == "baseline" else vm.name
+            mine = stored.get(scope, {}).get(mid)
+            if mine:
+                out[mid] = dict(mine)
+        return out
 
     # --- vms ---------------------------------------------------------------
     def list_vms(self) -> list[VM]:
@@ -234,6 +271,7 @@ class Store:
         """Secret module inputs are split out into the vault so they never reach git."""
         with self.lock:
             vm = vm.model_copy(deep=True)
+            _drop_unknown_inputs(vm.modules, self.modules())
             self._split_secrets(vm.name, vm.modules, actor)
             _write_yaml(self.vms_dir / f"{vm.name}.yaml", vm.model_dump(mode="json", exclude_none=True))
 
@@ -245,18 +283,26 @@ class Store:
                 data["vmid"] = vmid
                 _write_yaml(self.vms_dir / f"{name}.yaml", VM(**data).model_dump(mode="json", exclude_none=True))
 
-    def load_secrets(self) -> dict[str, dict]:
-        """Stored secret inputs by scope: {<vm or _baseline>: {<module>_<key>: value}}."""
-        out: dict[str, dict] = {}
+    def load_secrets(self) -> dict[str, dict[str, dict[str, str]]]:
+        """Stored secret inputs: {<vm or _baseline>: {<module id>: {<key>: value}}}."""
+        out: dict[str, dict[str, dict[str, str]]] = {}
         for name, value in self.vault.values(INPUTS_PREFIX).items():
-            scope, _, key = name[len(INPUTS_PREFIX):].partition("/")
-            if key and "/" not in key:
-                out.setdefault(scope, {})[key] = value
+            parts = name[len(INPUTS_PREFIX):].split("/")
+            if len(parts) == 3:
+                out.setdefault(parts[0], {}).setdefault(parts[1], {})[parts[2]] = value
         return out
 
     def secret_keys(self, name: str) -> list[str]:
+        """Secret inputs stored for a VM (or ``_baseline``): ``<module id>/<key>``, plus the older
+        ``<module>_<key>`` form the UI still checks."""
         prefix = f"{INPUTS_PREFIX}{name}/"
-        return sorted(e["name"][len(prefix):] for e in self.vault.list(prefix))
+        out: set[str] = set()
+        for e in self.vault.list(prefix):
+            rest = e["name"][len(prefix):]
+            if rest.count("/") == 1:
+                mid, key = rest.split("/")
+                out |= {rest, f"{mid.replace('-', '_')}_{key}"}
+        return sorted(out)
 
     def delete_vm(self, name: str, actor: str = "user") -> bool:
         with self.lock:
@@ -386,6 +432,21 @@ class Store:
         env.setdefault("GIT_COMMITTER_EMAIL", env["GIT_AUTHOR_EMAIL"])
         res = subprocess.run(["git", *args], cwd=self.root, env=env, capture_output=True, text=True, check=True)
         return res.stdout
+
+
+def input_secret_name(scope: str, module_id: str, key: str) -> str:
+    """Vault entry of one secret module input: inputs/<vm or _baseline>/<module id>/<key>."""
+    return f"{INPUTS_PREFIX}{scope}/{module_id}/{key}"
+
+
+def _drop_unknown_inputs(selections: list, mods: dict[str, Module]) -> None:
+    """Values for inputs a module does not have do nothing, and could be secrets of an older version of
+    it: they are not written to git. Selections of unknown modules are kept as they are."""
+    for sel in selections:
+        mod = mods.get(sel.id)
+        if mod and not mod.errors:
+            for key in [k for k in sel.inputs if k not in mod.inputs]:
+                sel.inputs.pop(key)
 
 
 def _write_yaml(path: Path, data: dict) -> None:

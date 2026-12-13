@@ -589,7 +589,7 @@ def preview(vm: VM) -> dict[str, str]:
     s = store.load_settings()
     want = desired_state(vm, s, proxer_public_key())
     mods = store.modules()
-    secrets = store.run_secrets(vm.name)
+    secrets = store.run_secrets(vm)
     lines = []
     sels = store.selections(vm)
     order, warnings = order_modules([i for i, _, _ in sels], mods)
@@ -599,7 +599,7 @@ def preview(vm: VM) -> dict[str, str]:
         mod = mods[mid]
         inputs, src = given[mid]
         try:
-            steps = plan_lines(mod, resolve_inputs(mod, inputs, secrets), vm.model_dump(mode="json"))
+            steps = plan_lines(mod, resolve_inputs(mod, inputs, secrets.get(mid) or {}), vm.model_dump(mode="json"))
         except (ValueError, TypeError) as e:
             steps = [f"  ! {e}"]
         lines += [f"{mod.name} ({mod.id})" + ("  [baseline]" if src == "baseline" else ""), *steps]

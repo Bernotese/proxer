@@ -503,7 +503,7 @@ its own still gets its base configuration.
 | `base` | Guest agent, timezone, tools, package upgrade, unattended security upgrades (with optional automatic reboot), SSH hardening (keys only), journal size limit. In the baseline by default. | `timezone`, `extra_packages`, `upgrade`, `unattended_upgrades`, `auto_reboot`, `reboot_time`, `ssh_hardening`, `journal_max` |
 | `firewall` | ufw: deny incoming except SSH and the listed ports, optionally only from one network | `allow` (e.g. 80/tcp), `allow_from` (CIDR) |
 | `docker` | Docker Engine and the compose plugin from the official repository, with log rotation | `users` (empty = the machine's user), `log_rotation`, `log_max_size`, `log_max_files` |
-| `compose-app` | One Docker Compose stack in `/opt/stacks/<name>`; checks that all services run. Needs `docker`. | `name`, `compose` (compose.yaml), `env` (.env file) |
+| `compose-app` | One Docker Compose stack in `/opt/stacks/<name>`; checks that all services run. Needs `docker`. | `name`, `compose` (compose.yaml), `env` (.env file, in git), `env_secret` (vault entry of kind text holding the .env with passwords) |
 | `container` | One container with `docker run`, no compose file; recreated when an input changes, started when it is not running. Needs `docker`. | `name`, `image`, `ports`, `volumes`, `env`, `restart` |
 | `nginx` | Nginx with a static site or a reverse proxy (with WebSocket support). Conflicts with `apache`. | `server_name`, `proxy_pass`, `max_body_size` |
 | `apache` | Apache with a static site or a reverse proxy. Conflicts with `nginx`. | `server_name`, `proxy_pass` |
@@ -519,7 +519,7 @@ editor shows "Needs the … module too" with a button to add it; conflicting mod
 
 Inputs of type *secret* (for example database passwords) are never written into
 `vms/*.yaml`. Proxer keeps them in its encrypted secret store (see [Secrets](#secrets-the-secret-store)),
-as entry `inputs/<machine>/<module>_<key>`. In the editor, a stored secret shows `•••••••• (set)`.
+as entry `inputs/<machine>/<module id>/<key>`. In the editor, a stored secret shows `•••••••• (set)`.
 Leave the field empty to keep it. To share one secret between machines, type `vault:<name>`
 (for example `vault:db/main`) instead of the value: the machine then uses that vault entry.
 

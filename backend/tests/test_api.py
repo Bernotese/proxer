@@ -99,10 +99,10 @@ def test_vm_crud_and_secrets(env):
     c = env
     r = c.put("/api/vms/web01", json=WEB)
     assert r.status_code == 200, r.text
-    assert r.json()["secrets_set"] == ["postgresql_db_password"]
+    assert r.json()["secrets_set"] == ["postgresql/db_password", "postgresql_db_password"]
     spec = (c.ws / "vms" / "web01.yaml").read_text()
     assert "s3cret" not in spec and "shop" in spec and "image: ubuntu-24.04" in spec
-    assert c.main.vault.get("inputs/web01/postgresql_db_password") == "s3cret"
+    assert c.main.vault.get("inputs/web01/postgresql/db_password") == "s3cret"
     assert b"s3cret" not in (c.ws / ".proxer" / "vault.enc").read_bytes()
     assert not (c.ws / ".proxer" / "secrets.yml").exists()
     assert "proxer: add vm web01" in git(c.ws, "log", "--oneline")
@@ -110,7 +110,7 @@ def test_vm_crud_and_secrets(env):
 
     # saving again without the password keeps it
     r = c.put("/api/vms/web01", json={**WEB, "modules": [{"id": "postgresql", "inputs": {"db_password": ""}}]})
-    assert r.json()["secrets_set"] == ["postgresql_db_password"]
+    assert r.json()["secrets_set"] == ["postgresql/db_password", "postgresql_db_password"]
 
     assert c.put("/api/vms/x", json={"name": "x", "image": "nope"}).status_code == 422
     assert c.put("/api/vms/x", json={"name": "x", "modules": [{"id": "nope"}]}).status_code == 422
@@ -384,7 +384,7 @@ def test_backup_and_restore(env):
     assert (ws2 / "vms" / "web01.yaml").exists() and (ws2 / ".proxer" / "vault.enc").exists()
     assert (etc2 / "ssh" / "id_ed25519").exists() and (etc2 / "vault.key").exists()
     from proxer.vault import Vault
-    assert Vault(ws2 / ".proxer" / "vault.enc", etc2 / "vault.key").get("inputs/web01/postgresql_db_password") \
+    assert Vault(ws2 / ".proxer" / "vault.enc", etc2 / "vault.key").get("inputs/web01/postgresql/db_password") \
         == "s3cret"
 
     # --force over a live workspace: read-only git objects, files added after the backup

@@ -50,6 +50,7 @@ CHARSETS = {
     "hex": "0123456789abcdef",
 }
 MAX_VALUE = 256 * 1024
+MIN_PASSWORD = 6
 AUDIT_MAX_BYTES = 4 * 1024 * 1024
 _AAD = b"proxer-vault-v1"
 _FORMAT = "proxer-vault"
@@ -298,6 +299,9 @@ class Vault:
             fields: dict[str, str] | None = None, tags: list[str] | None = None) -> None:
         """Create or replace an entry. ``fields``/``tags`` None keep the stored ones."""
         self._validate(name, value, kind, fields)
+        if kind in ("password", "token") and len(value) < MIN_PASSWORD:
+            # Shorter values cannot be masked in job logs without masking ordinary words too.
+            raise ValueError(f"a {kind} needs at least {MIN_PASSWORD} characters")
         now = time.time()
         with self._edit() as entries:
             old = entries.get(name)
@@ -370,6 +374,18 @@ class Vault:
         if found:
             self.audit("delete", name, source)
         return found
+
+    def rename(self, old: str, new: str, source: str = "user") -> bool:
+        """Move an entry to a new name (keeps value, history and metadata). False if ``old`` is missing
+        or ``new`` exists."""
+        if not valid_name(new):
+            raise ValueError("name: lowercase letters, digits and . _ / -")
+        with self._edit() as entries:
+            if old not in entries or new in entries:
+                return False
+            entries[new] = dict(entries.pop(old), name=new, updated_by=source)
+        self.audit("rename", new, source, old=old)
+        return True
 
     def delete_prefix(self, prefix: str, source: str = "user") -> int:
         with self._edit() as entries:

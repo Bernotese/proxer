@@ -92,10 +92,15 @@ Validation (checked when a VM or the baseline is saved, and again before a run):
 separately). Values that are Jinja expressions are checked when they are rendered. Input keys
 must be lowercase letters, digits and `_`. A `list` given as text is split on commas and newlines. **Secret** inputs
 are never written into `vms/*.yaml`: the API moves them into the secret store (encrypted, entry
-`inputs/<vm>/<module>_<key>`, the baseline's under `inputs/_baseline/`) and passes them to the module at
+`inputs/<vm>/<module id>/<key>`, the baseline's under `inputs/_baseline/`) and passes them to the module at
 run time. Leaving a secret empty in the UI keeps the stored one. A secret input may instead **reference**
 a vault entry: the value `vault:<name>` (for example `vault:db/main`) stays in the spec (it is not a
 secret) and is read from the vault when the job runs; a missing entry fails the module with its name.
+A secret input cannot have a `default` (module files are in git; use `secret('name', generate=True)`
+instead), and a secret value needs at least 6 characters, so it can be masked in logs. A machine only
+gets the stored secrets of modules that run on it: baseline secrets go to modules that come from the
+baseline, never to a machine that opted out, is excluded, or has the module itself. Values for inputs a
+module does not have are dropped when the machine is saved.
 
 ### Steps
 

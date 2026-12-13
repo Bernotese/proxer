@@ -20,7 +20,11 @@ inputs:
           image: traefik/whoami
           ports: ["8080:80"]
           restart: unless-stopped
-  env: {type: text, default: "", label: ".env file (optional)", help: "Stored in git like the other inputs"}
+  env: {type: text, default: "", label: ".env file (optional)",
+        help: "Stored in git like the other inputs: put passwords into a vault entry and name it below"}
+  env_secret: {type: string, default: "", label: ".env from the secret store",
+               help: "Name of a vault entry (kind text) whose value is the whole .env file; replaces the field above",
+               pattern: "[a-z0-9][a-z0-9._/-]*", max: 128}
 steps:
   - name: Stack folder
     directory: {path: "/opt/stacks/{{ inputs.name }}", mode: "0750"}
@@ -28,7 +32,11 @@ steps:
     file: {dest: "/opt/stacks/{{ inputs.name }}/compose.yaml", content: "{{ inputs.compose }}", mode: "0640"}
     notify: up
   - name: .env
-    file: {dest: "/opt/stacks/{{ inputs.name }}/.env", content: "{{ inputs.env }}", mode: "0600"}
+    file:
+      dest: "/opt/stacks/{{ inputs.name }}/.env"
+      content: "{{ secret(inputs.env_secret) if inputs.env_secret else inputs.env }}"
+      mode: "0600"
+      sensitive: true
     notify: up
   - name: All services running
     command:

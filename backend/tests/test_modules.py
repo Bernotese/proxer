@@ -119,7 +119,7 @@ def test_order_modules():
 def test_resolve_inputs_types_and_secrets():
     mods = load_modules()
     pg = mods["postgresql"]
-    got = resolve_inputs(pg, {"db_name": "shop", "listen_all": "yes"}, {"postgresql_db_password": "s3"})
+    got = resolve_inputs(pg, {"db_name": "shop", "listen_all": "yes"}, {"db_password": "s3"})
     assert got == {"db_name": "shop", "db_user": "app", "db_password": "s3", "listen_all": True,
                    "allow_from": "0.0.0.0/0"}
     got = resolve_inputs(mods["docker"], {"users": "a, b\nc"}, {})
@@ -338,7 +338,7 @@ def test_input_checks_and_lint(tmp_path):
     assert check_inputs(mod, {"p": "ABC", "n": 2, "r": "x"}) == ["m: p: 'ABC' does not match [a-z]+"]
     assert check_inputs(mod, {"n": 2}) == ["m: r is required"]  # secrets are checked at run time
     assert "m: s is required" in check_inputs(mod, {"n": 2, "r": "x"}, resolved=True)
-    assert check_inputs(mod, {"n": 2, "r": "x", "s": ""}, secrets_set={"m_s"}, resolved=True) == []
+    assert check_inputs(mod, {"n": 2, "r": "x", "s": ""}, secrets_set={"m/s"}, resolved=True) == []
     assert check_inputs(mod, {"n": "{{ 1 + 1 }}", "r": "x"}) == []  # expressions: checked when rendered
 
 
