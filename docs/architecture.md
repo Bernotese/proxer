@@ -15,7 +15,7 @@ reasons are in [engine-plan.md](engine-plan.md).
 | API | Python 3.11+, FastAPI, Pydantic | Typed models for every workspace file; OpenAPI at `/api/docs`. |
 | UI | React + TypeScript + Vite | Built to static files and served by the API: one service in the LXC. |
 | Proxmox | httpx client on the REST API (`proxer/proxmox.py`) | No provider in between; Proxmox VE 8.4+ and 9. |
-| Guests | OpenSSH client + bash scripts (`proxer/engine/ssh.py`) | No agent on the guests; one shared connection per guest. |
+| Guests | OpenSSH client + bash scripts (`proxer/engine/ssh.py`) | No agent on the guests; one shared connection per guest. Why: [guest-agent-decision.md](guest-agent-decision.md). |
 | Config | Modules: `module.yaml` with ten step types (`proxer/engine/modules.py`, `steps.py`) | Role-like, check-then-fix, readable for people and AIs. |
 | Storage | A git repository on disk (the "workspace") | No database and no state file. The repo is the desired state; Proxmox is the actual state. |
 
