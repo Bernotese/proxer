@@ -502,6 +502,13 @@ workspace and commits it. Customizing a built-in module saves your copy under th
 replaces the built-in one; deleting your copy brings the built-in one back. A module that
 machines still use cannot be deleted.
 
+A new module or a duplicate cannot take the id of an existing one (built-in or yours); to change
+a built-in module, open it and use **Customize**. While you edit the YAML by hand, the other tabs
+are locked until you apply or discard it, and the checks and Save use exactly that YAML. Save
+stays disabled while the checks run and when an input or handler name is used twice. Files the
+editor cannot show (binary, larger than 256 KiB, in a subfolder) are listed under *Templates &
+files* and kept as they are when you save.
+
 Input values are checked when a machine is saved (pattern, min/max, choice, required) and again
 before a run, so a typo in a port or a database name is caught before it reaches a guest.
 

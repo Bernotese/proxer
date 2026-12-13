@@ -51,7 +51,7 @@ export default function ModuleEditor({ id, from }: { id?: string; from?: string 
   const [yamlEdit, setYamlEdit] = useState<string | null>(null)
   const [openStep, setOpenStep] = useState<number | null>(0)
   const [kept, setKept] = useState<string[]>([])
-  const [validating, setValidating] = useState(true)
+  const [checkedKey, setCheckedKey] = useState('')
 
   useEffect(() => {
     api.stepTypes().then(setTypes).catch((e) => setError(e.message))
@@ -67,20 +67,21 @@ export default function ModuleEditor({ id, from }: { id?: string; from?: string 
   // Live validation, debounced. It checks exactly what Save would send (the YAML while it is being edited,
   // else the form), and an answer to an older request never overwrites a newer one.
   const seq = useRef(0)
+  const contentKey = useMemo(() => JSON.stringify([draft, templates, files, yamlEdit]), [draft, templates, files, yamlEdit])
+  const validating = checkedKey !== contentKey
   useEffect(() => {
     if (!draft) return
     const n = ++seq.current
-    setValidating(true)
     const t = window.setTimeout(() => {
       const body = yamlEdit !== null ? { yaml: yamlEdit, templates, files }
         : { spec: toSpec({ ...draft, id: draft.id || 'new-module', name: draft.name || 'New module' }), templates, files }
       api.validateModule(body)
         .then((r) => { if (n === seq.current) setCheck(r) })
         .catch((e) => { if (n === seq.current) setCheck({ ok: false, parsed: false, errors: [e.message], warnings: [], yaml: '', spec: toSpec(draft), module: null as never }) })
-        .finally(() => { if (n === seq.current) setValidating(false) })
+        .finally(() => { if (n === seq.current) setCheckedKey(contentKey) })
     }, 350)
     return () => window.clearTimeout(t)
-  }, [draft, templates, files, yamlEdit])
+  }, [contentKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const categories = useMemo(() => [...new Set(['System', 'Containers', 'Web', 'Databases', 'Monitoring', 'Security', ...mods.map((m) => m.category)])], [mods])
   if (!draft) return <><a className="muted small" href="#/modules">← Modules</a><ErrorBox error={error} />{!error && <p className="muted">Loading…</p>}</>

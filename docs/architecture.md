@@ -143,7 +143,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET/PUT | `/api/settings` | `proxer.yaml` (PUT: session or admin token; the endpoint stays the bound one) |
 | GET | `/api/settings/connection` | Endpoint the Proxmox token is bound to, TLS mode (`ca`, `system`, `off`) |
 | GET | `/api/modules`, `/api/modules/{id}` | Modules with inputs, steps as data, usage (`used_by`, `in_baseline`, `drift_on`); one module with its YAML, spec and templates |
-| PUT, DELETE | `/api/modules/{id}` | Create or replace a workspace module (`spec` or raw `yaml`, plus `templates`/`files`); delete it (an override falls back to the built-in) |
+| PUT, DELETE | `/api/modules/{id}` | Create or replace a workspace module (`spec` or raw `yaml`, plus `templates`/`files`; files the editor cannot edit are kept, `GET` lists them as `kept_files`; `?create=true` answers 409 when the id exists); delete it (an override falls back to the built-in) |
 | POST | `/api/modules/validate` | Lint a draft without saving: errors, warnings, normalized YAML |
 | GET | `/api/step-types` | Step types with their parameters (drives the module editor) |
 | GET, PUT | `/api/baseline` | Modules every machine gets (`baseline.yaml`) |
