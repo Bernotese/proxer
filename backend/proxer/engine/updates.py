@@ -369,10 +369,12 @@ class UpgradeOptions:
 
     @classmethod
     def from_dict(cls, o: dict[str, Any]) -> UpgradeOptions:
-        stacks = o.get("stacks")
-        return cls(apt=bool(o.get("apt", True)), docker=bool(o.get("docker", True)),
-                   stacks=[str(s) for s in stacks] if isinstance(stacks, list) else None,
-                   prune=bool(o.get("prune", True)), reboot=bool(o.get("reboot", False)))
+        """From job options; strict (see models.check_options): "false" as a string is an error."""
+        from ..models import check_options
+
+        v = check_options("upgrade", o)
+        return cls(apt=v.get("apt", True), docker=v.get("docker", True), stacks=v.get("stacks"),
+                   prune=v.get("prune", True), reboot=v.get("reboot", False))
 
 
 APT_UPGRADE = APT_ENV + """\

@@ -15,7 +15,17 @@ import ipaddress
 import re
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    StrictStr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 NAME_RE = re.compile(r"^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$")
 ID_RE = re.compile(r"^[a-z0-9]([a-z0-9.-]{0,40}[a-z0-9])?$")
@@ -274,6 +284,59 @@ class Schedules(BaseModel):
     schedules: list[Schedule] = Field(default_factory=list)
 
 
+# --- job options -----------------------------------------------------------------------------------
+# Per action, strict: "false" (a string) is not a boolean and unknown keys are refused, so a typo or a
+# string from a form can never switch on a destructive flag (review A-04).
+class _Opts(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ApplyOpts(_Opts):
+    allow_destroy: StrictBool = False
+    allow_replace: StrictBool = False
+    destroy_vmids: list[StrictInt] | None = None  # the VM IDs from the reviewed plan
+
+
+class DestroyOpts(_Opts):
+    all: StrictBool = False
+
+
+class DriftOpts(_Opts):
+    guests: StrictBool = True
+
+
+class PowerOpts(_Opts):
+    action: Literal["start", "stop", "shutdown", "reboot", "reset"] = "start"
+
+
+class UpgradeOpts(_Opts):
+    all: StrictBool = False
+    apt: StrictBool = True
+    docker: StrictBool = True
+    stacks: list[StrictStr] | None = None  # None = every compose stack
+    prune: StrictBool = True
+    reboot: StrictBool = False
+
+
+class NoOpts(_Opts):
+    pass
+
+
+OPTION_MODELS: dict[str, type[_Opts]] = {"apply": ApplyOpts, "deploy": ApplyOpts, "destroy": DestroyOpts,
+                                         "drift": DriftOpts, "power": PowerOpts, "upgrade": UpgradeOpts}
+
+
+def check_options(action: str, options: dict[str, Any] | None) -> dict[str, Any]:
+    """The options of an action, validated strictly; only the keys that were given come back.
+    Raises ValueError with a readable message."""
+    model = OPTION_MODELS.get(action, NoOpts)
+    try:
+        return model.model_validate(options or {}).model_dump(exclude_unset=True)
+    except ValidationError as e:
+        msgs = [f"{'.'.join(map(str, err['loc'])) or 'options'}: {err['msg']}" for err in e.errors()]
+        raise ValueError(f"options for {action}: " + "; ".join(msgs)) from None
+
+
 # --- job definitions (pipelines) -----------------------------------------------------------------
 JobDefAction = Literal["configure", "check", "apply", "deploy", "plan", "drift", "updates", "upgrade",
                        "image-build", "power", "backup"]
@@ -333,6 +396,17 @@ class PipelineStep(BaseModel):
         if v and not ID_RE.match(v):
             raise ValueError("an image id: lowercase letters, digits, dots and dashes")
         return v or None
+
+    @model_validator(mode="after")
+    def _options(self) -> PipelineStep:
+        # Values with a ${param} are checked again at run time, once the param is filled in.
+        fixed = {k: v for k, v in self.options.items() if not (isinstance(v, str) and "${" in v)}
+        check_options(self.action, fixed)
+        if self.action == "upgrade" and "all" in self.options:
+            raise ValueError("options.all: the host scope picks the machines of a step")
+        if self.target and self.action != "image-build":
+            raise ValueError("target is only for image-build (the image id)")
+        return self
 
 
 class Stage(BaseModel):

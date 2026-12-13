@@ -19,7 +19,7 @@ from typing import Any, Literal
 from .engine import EngineError
 from .engine.service import Engine
 from .engine.vms import ApplyOptions
-from .models import JobDef
+from .models import JobDef, check_options
 from .proxmox import ProxmoxError
 
 Action = Literal["plan", "apply", "configure", "check", "deploy", "destroy", "drift", "image-build", "power",
@@ -121,6 +121,16 @@ class JobFailed(Exception):
     pass
 
 
+def skipped_replacements(r: Any, events: list[dict]) -> list[str]:
+    """VMs whose replacement was skipped (needs allow_replace): the apply did not do what the spec says,
+    so it must not count as a success, and a deploy must not configure the old guest (review A-28)."""
+    names = [str(ev.get("vm")) for ev in events
+             if ev.get("type") == "change" and ev.get("kind") == "replace" and ev.get("status") == "skipped"]
+    if names:
+        r.log(f"✘ not replaced (needs 'allow replace'): {', '.join(names)}")
+    return names
+
+
 def load_env_file(path: Path) -> dict[str, str]:
     env: dict[str, str] = {}
     if path.exists():
@@ -184,6 +194,8 @@ class JobRunner:
     def submit(self, action: Action | str, target: str | None = None, options: dict | None = None,
                source: str = "ui", wait: bool = False, actor: str | None = None,
                jobdef: JobDef | None = None, params: dict | None = None, rerun_of: str | None = None) -> Job:
+        if action != "pipeline":
+            options = check_options(action, options)  # ValueError for loose or unknown options
         with self._lock:
             if self.busy():
                 raise RuntimeError("another job is still running")
@@ -228,13 +240,17 @@ class JobRunner:
                     raise JobFailed(f"job definition '{job.target}' not found")
                 ok = run_pipeline(job, e, jobdef, job.params)
             elif job.action == "plan":
-                e._report_plan(job, e.plan())
+                p = e.plan()
+                e._report_plan(job, p)
+                ok = not p.errors
             elif job.action in ("apply", "deploy"):
                 ids = o.get("destroy_vmids")
+                mark = len(job.events)
                 ok = e.apply(job, ApplyOptions(allow_destroy=bool(o.get("allow_destroy")),
                                                allow_replace=bool(o.get("allow_replace")),
                                                only=set(names) if names else None,
                                                destroy_vmids={int(x) for x in ids} if isinstance(ids, list) else None))
+                ok = ok and not skipped_replacements(job, job.events[mark:])
                 if job.action == "deploy" and ok:
                     ok = not any(r.failed for r in e.configure(job, names))
             elif job.action in ("configure", "check"):
@@ -244,7 +260,7 @@ class JobRunner:
                     raise JobFailed("destroy needs a target VM (or options.all = true for every VM in the spec)")
                 ok = e.destroy(job, names)
             elif job.action == "drift":
-                e.drift(job, guests=o.get("guests", True))
+                ok = bool(e.drift(job, guests=o.get("guests", True)).get("ok"))
             elif job.action == "image-build":
                 if not job.target:
                     raise JobFailed("image-build needs a target image")
@@ -281,8 +297,10 @@ class JobRunner:
             job.finished = time.time()
             try:
                 self.after(job)
-            except Exception as err:  # noqa: BLE001
-                job.log(f"! after-job hook failed: {err!r}")
+            except Exception as err:  # noqa: BLE001 - the git commit is part of the result (review A-15)
+                job.log(f"✘ saving the workspace (git commit) failed: {err!r}")
+                if final == "succeeded":
+                    final = "failed"
             if jobdef is not None and self.notify is not None:
                 try:
                     self.notify(job, jobdef, final)

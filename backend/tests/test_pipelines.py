@@ -453,3 +453,141 @@ def test_old_job_files_still_load(env):  # noqa: F811
     c.main.runner.load()
     j = c.get("/api/jobs/old1").json()
     assert j["job_def"] is None and j["pipeline"] is None and j["stages"] == []
+
+
+# --- review fixes -----------------------------------------------------------------------------------
+def test_options_are_strict(env):  # noqa: F811
+    from proxer.models import check_options
+
+    c = env
+    for opts in ({"allow_destroy": "false"}, {"allow_replace": 1}, {"alow_destroy": True}):
+        r = c.post("/api/jobs", json={"action": "apply", "options": opts})
+        assert r.status_code == 422, (opts, r.text)
+    for body in ({"action": "upgrade", "target": "x", "options": {"reboot": "no"}},
+                 {"action": "image-build", "target": "x", "options": {"guests": True}}):
+        assert c.post("/api/jobs", json=body).status_code == 422
+    assert check_options("upgrade", {"reboot": True}) == {"reboot": True}
+    with pytest.raises(ValueError, match="reboot"):
+        check_options("upgrade", {"reboot": "false"})
+    step = {"name": "u", "action": "upgrade", "hosts": {"all": True}, "options": {"reboot": "false"}}
+    r = c.put("/api/job-defs/nightly", json=jobdef(stages=[{"name": "s", "steps": [step]}]))
+    assert r.status_code == 422
+    step["options"] = {"reboot": "${reboot}"}  # filled in (and checked) at run time
+    jd = jobdef(stages=[{"name": "s", "steps": [step]}], params={"reboot": {"default": "yes"}})
+    assert c.put("/api/job-defs/nightly", json=jd).status_code == 200
+    vms(c)
+    j = start(c)
+    assert j["status"] == "failed" and any("options for upgrade" in x for x in j["log"])
+
+
+def test_migration_drops_loose_options(tmp_path):
+    from proxer.store import Store
+
+    st = Store(tmp_path / "ws")
+    st.init()
+    st.save_schedules(Schedules(schedules=[Schedule(id="up", cron="0 4 * * 0", action="upgrade",
+                                                    options={"reboot": "false"})]))
+    st.migrate_schedules()
+    jd = st.get_jobdef("up")
+    assert not jd.enabled and jd.stages[0].steps[0].options == {} and "dropped" in jd.description
+
+
+def test_failed_commit_and_drift_errors_fail_the_run(env):  # noqa: F811
+    c = env
+
+    def broken(job):
+        raise OSError("index.lock exists")
+
+    c.main.runner.after = broken
+    from test_api import run
+
+    j = run(c, "plan")
+    assert j["status"] == "failed" and any("git commit" in x for x in j["log"])
+    c.main.runner.after = c.main.after_job
+
+    c.main.status.transport = httpx.MockTransport(lambda r: httpx.Response(500, json={"errors": "down"}))
+    c.main.status.clear()
+    j = run(c, "drift", guests=False)
+    assert j["status"] == "failed", j["log"]
+
+
+class _Runner:
+    def __init__(self):
+        self.jobs, self.is_busy, self.n = {}, False, 0
+
+    def busy(self):
+        return self.is_busy
+
+    def submit_pipeline(self, jd, source="ui", actor=None, params=None):
+        from proxer.jobs import Job
+
+        self.n += 1
+        j = Job(id=f"j{self.n}", action="pipeline", job_def=jd.id, source=source)
+        self.jobs[j.id] = j
+        return j
+
+    def submit(self, action, target=None, options=None, source="ui", actor=None):
+        from proxer.jobs import Job
+
+        self.n += 1
+        j = Job(id=f"j{self.n}", action=action, target=target, options=options or {}, source=source)
+        self.jobs[j.id] = j
+        return j
+
+
+def test_scheduler_pending_survives_restart_and_records_results(tmp_path):
+    from proxer.scheduler import Scheduler, all_schedules
+    from proxer.store import Store
+
+    st = Store(tmp_path / "ws")
+    st.init()
+    s = st.load_settings()
+    s.drift_interval_min = 0
+    st.save_settings(s, commit=False)
+    st.save_jobdef(JobDef(**jobdef(triggers={"schedules": ["0 3 * * *"]})))
+    r = _Runner()
+    r.is_busy = True
+    assert Scheduler(st, r).run_due(datetime(2026, 12, 13, 3, 0)) == []
+    assert st.load_schedule_state()["job:nightly:0"]["status"] == "pending"
+
+    r.is_busy = False
+    sch = Scheduler(st, r)  # a restart: the waiting run is not lost
+    assert sch.run_due(datetime(2026, 12, 13, 3, 5)) == ["job:nightly:0"]
+    job = r.jobs["j1"]
+    job.status, job.finished = "failed", 1.0
+    sch.run_due(datetime(2026, 12, 13, 3, 6))
+    assert st.load_schedule_state()["job:nightly:0"]["status"] == "failed"
+
+    # disabled while waiting: dropped, not run
+    r.is_busy = True
+    sch.run_due(datetime(2026, 12, 14, 3, 0))
+    jd = st.get_jobdef("nightly")
+    st.save_jobdef(jd.model_copy(update={"enabled": False}))
+    r.is_busy = False
+    assert sch.run_due(datetime(2026, 12, 14, 3, 1)) == []
+    assert st.load_schedule_state()["job:nightly:0"]["status"] == "dropped"
+
+    s.drift_interval_min = 90
+    st.save_settings(s, commit=False)
+    drift = next(x for x in all_schedules(st) if x.id == "drift")
+    assert drift.cron == "@every 90m"
+    rows = {x["id"]: x for x in Scheduler(st, r).overview(datetime(2026, 12, 13, 0, 0))}
+    assert rows["drift"]["next"] and not rows["drift"]["error"]
+
+
+def test_cron_rejects_empty_fields():
+    from proxer.engine.cron import validate
+
+    assert validate("1,,2 * * * *") and validate("/5 * * * *") and not validate("*/5 * * * *")
+
+
+def test_sse_multiline_framing(env):  # noqa: F811
+    from proxer.jobs import Job
+
+    c = env
+    j = Job(id="multi", action="plan", status="succeeded", finished=1.0)
+    j.log("first\nsecond\r\nthird")
+    c.main.runner.jobs["multi"] = j
+    with c.stream("GET", "/api/jobs/multi/stream") as s:
+        body = "".join(s.iter_text())
+    assert "data: first\ndata: second\ndata: third\n\n" in body and "event: done" in body

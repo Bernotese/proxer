@@ -1068,6 +1068,8 @@ def start_job(body: JobIn, request: Request) -> dict:
         raise HTTPException(422, "destroy needs a target VM (or options.all = true to destroy every VM in the spec)")
     try:
         return runner.submit(body.action, body.target, body.options, source=source, actor=_actor(request)).summary()
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
     except RuntimeError as e:
         raise HTTPException(409, str(e)) from e
 
@@ -1085,6 +1087,13 @@ def get_job(job_id: str) -> dict:
     return job.to_json()
 
 
+def _sse_data(line: str) -> str:
+    """One log entry as one SSE message: every physical line gets its own ``data:`` (the browser joins
+    them with newlines again), so a multi-line entry cannot break the framing (review B-17)."""
+    parts = line.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    return "".join(f"data: {p}\n" for p in parts) + "\n"
+
+
 @app.get("/api/jobs/{job_id}/stream")
 async def stream_job(job_id: str) -> StreamingResponse:
     """Server-Sent Events: `data:` log lines, `event: ev` structured events, `event: done` at the end."""
@@ -1097,12 +1106,12 @@ async def stream_job(job_id: str) -> StreamingResponse:
         last = time.monotonic()
         while True:
             while sent < len(job.lines):
-                yield f"data: {job.lines[sent]}\n\n"
+                yield _sse_data(job.lines[sent])
                 sent += 1
             while evs < len(job.events):
                 yield f"event: ev\ndata: {json.dumps(job.events[evs])}\n\n"
                 evs += 1
-            if job.status in DONE and sent >= len(job.lines):
+            if job.status in DONE and sent >= len(job.lines) and evs >= len(job.events):
                 yield f"event: done\ndata: {job.status}\n\n"
                 return
             if time.monotonic() - last > 15:

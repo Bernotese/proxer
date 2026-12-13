@@ -24,7 +24,7 @@ from typing import Any
 from .engine import EngineError
 from .engine.service import Engine
 from .engine.vms import ApplyOptions
-from .models import VM, HostScope, JobDef, ModuleSelection, PipelineStep
+from .models import VM, HostScope, JobDef, ModuleSelection, PipelineStep, check_options
 from .proxmox import ProxmoxError
 
 # Actions that run per machine and so draw one box per host.
@@ -201,7 +201,7 @@ def run_pipeline(job: Any, engine: Engine, jd: JobDef, params: dict[str, Any]) -
 def _run_step(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list[str],
               params: dict[str, Any], job_secrets: dict) -> bool:
     a = step.action
-    opts = substitute(dict(step.options), params)
+    opts = check_options(a, substitute(dict(step.options), params))
     modules = None
     if step.modules is not None:
         modules = [ModuleSelection(id=m.id, inputs=substitute(dict(m.inputs), params)) for m in step.modules]
@@ -215,11 +215,11 @@ def _run_step(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list
     if a == "apply":
         return _apply(rep, engine, step, hosts, opts)
     if a == "plan":
-        engine._report_plan(rep, engine.plan())
-        return True
+        p = engine.plan()
+        engine._report_plan(rep, p)
+        return not p.errors
     if a == "drift":
-        engine.drift(rep, guests=bool(opts.get("guests", True)))
-        return True
+        return bool(engine.drift(rep, guests=bool(opts.get("guests", True))).get("ok"))
     if a == "image-build":
         images = [step.target] if step.target else [i.id for i in engine.store.list_images()]
         ok = True
@@ -250,13 +250,17 @@ def _apply(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list[st
     if not step.hosts.all and not hosts:
         rep.log("No machine matches the host scope")
         return True
+    from .jobs import skipped_replacements
+
     ids = o.get("destroy_vmids")
+    mark = len(rep.job.events)
     # Destroying needs the explicit VM IDs, as in the UI's confirm dialog: never "whatever is gone".
-    return engine.apply(rep, ApplyOptions(
+    ok = engine.apply(rep, ApplyOptions(
         allow_destroy=bool(o.get("allow_destroy")) and isinstance(ids, list),
         allow_replace=bool(o.get("allow_replace")),
         only=None if step.hosts.all and not step.hosts.exclude else set(hosts),
         destroy_vmids={int(x) for x in ids} if isinstance(ids, list) else None))
+    return ok and not skipped_replacements(rep, rep.job.events[mark:])
 
 
 def _per_host(rep: StepReporter, engine: Engine, a: str, hosts: list[str], opts: dict,

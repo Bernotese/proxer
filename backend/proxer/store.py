@@ -424,9 +424,15 @@ class Store:
                 jid, n = f"{base}-{n}", n + 1
             image = sc.action == "image-build"
             hosts = HostScope(all=True) if image or not sc.target else HostScope(names=[sc.target])
-            step = PipelineStep(name=sc.action, action=sc.action, hosts=hosts,
-                                target=sc.target if image else None, options=dict(sc.options))
-            jd = JobDef(id=jid, name=sc.id, description="Moved from schedules.yaml", enabled=sc.enabled,
+            note = "Moved from schedules.yaml"
+            try:
+                step = PipelineStep(name=sc.action, action=sc.action, hosts=hosts,
+                                    target=sc.target if image else None, options=dict(sc.options))
+            except ValidationError as e:  # loose options (e.g. reboot: "yes"): drop them, keep it disabled
+                step = PipelineStep(name=sc.action, action=sc.action, hosts=hosts, target=sc.target if image else None)
+                note += f"; options {dict(sc.options)} were not valid and were dropped ({e.errors()[0]['msg']})"
+                sc.enabled = False
+            jd = JobDef(id=jid, name=sc.id, description=note, enabled=sc.enabled,
                         stages=[Stage(name="run", steps=[step])], triggers=Triggers(schedules=[sc.cron]))
             self.save_jobdef(jd)
             if sc.id in state:  # keep the last run, so a schedule that just ran does not run again

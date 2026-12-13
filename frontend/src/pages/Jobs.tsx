@@ -126,7 +126,7 @@ function JobsHome() {
                     <td><a href={`#/jobs/${j.id}`}><strong>{j.action}</strong>{j.target && <span className="muted"> {j.target}</span>}</a></td>
                     <td className="small">{when(j.created)}</td>
                     <td className="small">{duration(j.started ?? j.created, j.finished)}</td>
-                    <td className="small muted">{j.source}{j.actor && j.actor !== 'admin' ? ` · ${j.actor}` : ''}</td>
+                    <td className="small muted">{j.source}{j.actor && j.actor !== 'user' ? ` · ${j.actor}` : ''}</td>
                   </tr>
                 ))}
               </tbody>
@@ -265,7 +265,7 @@ function JobDetail({ id }: { id: string }) {
                     <td><StatusPill status={r.status} /></td>
                     <td><a href={`#/jobs/${r.id}`}><code>{r.id}</code></a>{r.rerun_of && <span className="muted small"> rerun</span>}</td>
                     <td><span className="run-strip">{r.stages.map((s, i) => <span key={i} className={`run-dot pl-${s.status}`} title={`${s.name}: ${s.status}`} />)}</span></td>
-                    <td className="small">{r.source}{r.actor && r.actor !== 'admin' && r.actor !== r.source ? ` · ${r.actor}` : ''}</td>
+                    <td className="small">{r.source}{r.actor && r.actor !== 'user' && r.actor !== r.source ? ` · ${r.actor}` : ''}</td>
                     <td className="small">{when(r.started ?? r.created)}</td>
                     <td className="small">{duration(r.started ?? r.created, r.finished)}</td>
                     <td>{r.status !== 'running' && r.status !== 'queued' && <button className="small" onClick={(e) => { e.stopPropagation(); rerun(r.id) }}>↻ Rerun</button>}</td>
@@ -294,8 +294,28 @@ function RunView({ id }: { id: string }) {
   const [filter, setFilter] = useState('')
   const [, setNow] = useState(0)
 
+  const [conn, setConn] = useState<'live' | 'polling' | 'lost'>('live')
+
   useEffect(() => {
-    const meta = () => api.job(id).then((j) => setJob(j)).catch((e) => setError(e.message))
+    let stop = false
+    let timer: number | undefined
+    const meta = () => api.job(id).then((j) => { if (!stop) setJob(j) }).catch((e) => { if (!stop) setError(e.message) })
+    const replace = (j: JobFull) => { setJob(j); setLines(j.log); setEvents(j.events); setPipeline(j.pipeline); setStatus(j.status) }
+    // After a stream hiccup: poll the whole run until it ends (each answer replaces the state, so
+    // nothing is shown twice), with a growing pause; never just freeze (review B-16).
+    const poll = (wait: number) => {
+      api.job(id).then((j) => {
+        if (stop) return
+        replace(j)
+        setConn('polling')
+        if (j.status === 'running' || j.status === 'queued') timer = window.setTimeout(() => poll(2000), 2000)
+        else setConn('live')
+      }).catch(() => {
+        if (stop) return
+        setConn('lost')
+        timer = window.setTimeout(() => poll(Math.min(wait * 2, 30000)), wait)
+      })
+    }
     meta()
     const es = new EventSource(`/api/jobs/${id}/stream`)
     es.onmessage = (e) => setLines((l) => [...l, e.data])
@@ -307,12 +327,9 @@ function RunView({ id }: { id: string }) {
       } catch { /* ignore */ }
     })
     es.addEventListener('done', (e) => { setStatus((e as MessageEvent).data); es.close(); meta() })
-    es.onerror = () => {
-      es.close()
-      api.job(id).then((j) => { setJob(j); setLines(j.log); setEvents(j.events); setPipeline(j.pipeline); setStatus(j.status) }).catch(() => setStatus('unknown'))
-    }
+    es.onerror = () => { es.close(); if (!stop) poll(2000) }
     const t = window.setInterval(() => setNow((x) => x + 1), 1000)
-    return () => { es.close(); window.clearInterval(t) }
+    return () => { stop = true; es.close(); window.clearInterval(t); window.clearTimeout(timer) }
   }, [id])
 
   const sections = useMemo(() => events.filter((e) => e.type === 'section') as unknown as Section[], [events])
@@ -328,7 +345,7 @@ function RunView({ id }: { id: string }) {
           <div className="muted small">
             <a href="#/jobs">Jobs</a> / {job?.job_def && <><a href={`#/jobs/def/${job.job_def}`}>{job.job_def}</a> / </>}run <code>{id}</code>
           </div>
-          <h1>{title} <StatusPill status={status} /></h1>
+          <h1>{title} <StatusPill status={status} /> {conn !== 'live' && <Badge tone={conn === 'lost' ? 'bad' : 'busy'}>{conn === 'lost' ? 'connection lost, retrying…' : 'reconnected (polling)'}</Badge>}</h1>
           {job && (
             <p className="muted small">
               {job.source}{job.actor ? ` · ${job.actor}` : ''} · started {when(job.started ?? job.created)} · {duration(job.started ?? job.created, running ? null : job.finished)}

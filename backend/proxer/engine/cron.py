@@ -14,13 +14,15 @@ class CronError(ValueError):
 def _field(text: str, lo: int, hi: int) -> set[int]:
     out: set[int] = set()
     for part in text.split(","):
+        if part == "":
+            raise CronError(f"empty value in '{text}'")
         step, stepped = 1, "/" in part
         if stepped:
             part, s = part.split("/", 1)
             if not s.isdigit() or int(s) == 0:
                 raise CronError(f"bad step in '{text}'")
             step = int(s)
-        if part in ("*", ""):
+        if part == "*":
             a, b = lo, hi
         elif "-" in part:
             x, y = part.split("-", 1)

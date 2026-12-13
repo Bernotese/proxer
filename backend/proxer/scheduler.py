@@ -2,7 +2,9 @@
 drift interval.
 
 A due trigger starts a job. If another job is running, it waits and starts as soon as the runner is
-free (up to 30 minutes late); after that the run is recorded as missed.
+free (up to 30 minutes late); after that the run is recorded as missed. Waiting triggers are kept in
+``.proxer/schedules.json`` (status ``pending``), so a restart does not lose them, and the state of a
+started trigger is updated with the run's final status once it ends.
 """
 from __future__ import annotations
 
@@ -12,8 +14,7 @@ from datetime import datetime
 from typing import Any
 
 from .engine.cron import Cron, CronError
-from .jobs import JobRunner
-from .pipelines import run_backup
+from .jobs import DONE, JobRunner
 from .store import Store
 
 LATE_LIMIT = 30 * 60
@@ -46,14 +47,43 @@ def all_schedules(store: Store) -> list[Trigger]:
     s = store.load_settings()
     if s.drift_interval_min:
         m = s.drift_interval_min
-        cron = f"*/{m} * * * *" if m < 60 else f"0 */{max(1, m // 60)} * * *"
+        if m < 60 and 60 % m == 0:
+            cron = f"*/{m} * * * *"
+        elif m % 60 == 0 and 24 % (m // 60) == 0:
+            cron = f"0 */{m // 60} * * *"
+        else:  # 45, 90, ...: a real interval, not a rounded cron (review A-40)
+            cron = f"@every {m}m"
         out.append(Trigger(id="drift", cron=cron, action="drift", name="Drift check", builtin=True))
     return out
 
 
+class Every:
+    """``@every <n>m``: every n minutes, counted from the epoch (so it does not drift across hours)."""
+
+    def __init__(self, expr: str):
+        try:
+            self.minutes = int(expr.removeprefix("@every").strip().removesuffix("m"))
+        except ValueError as e:
+            raise CronError("@every needs minutes, e.g. @every 90m") from e
+        if self.minutes < 1:
+            raise CronError("@every needs at least 1 minute")
+
+    def matches(self, t: datetime) -> bool:
+        return int(t.timestamp() // 60) % self.minutes == 0
+
+    def next_after(self, t: datetime) -> datetime:
+        m = int(t.timestamp() // 60) + 1
+        m += (-m) % self.minutes
+        return datetime.fromtimestamp(m * 60)
+
+
+def parse(expr: str) -> Cron | Every:
+    return Every(expr) if expr.strip().startswith("@every") else Cron(expr)
+
+
 def next_runs(expr: str, now: datetime, n: int = 3) -> list[float]:
     try:
-        c = Cron(expr)
+        c = parse(expr)
     except CronError:
         return []
     out, t = [], now
@@ -72,6 +102,7 @@ class Scheduler:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.pending: dict[str, float] = {}  # trigger id -> when it became due
+        self._loaded = False
 
     def start(self) -> None:
         if self._thread is None:
@@ -94,7 +125,7 @@ class Scheduler:
         rows = []
         for sc in all_schedules(self.store):
             try:
-                nxt = Cron(sc.cron).next_after(now)
+                nxt = parse(sc.cron).next_after(now)
                 err = None
             except CronError as e:
                 nxt, err = None, str(e)
@@ -111,6 +142,12 @@ class Scheduler:
 
     def run_due(self, now: datetime) -> list[str]:
         state = self.store.load_schedule_state()
+        if not self._loaded:  # waiting triggers from before a restart
+            self._loaded = True
+            for sid, st in state.items():
+                if isinstance(st, dict) and st.get("status") == "pending" and st.get("due"):
+                    self.pending.setdefault(sid, float(st["due"]))
+        self._record_results(state)
         minute = now.replace(second=0, microsecond=0).timestamp()
         started = []
         triggers = all_schedules(self.store)
@@ -118,24 +155,24 @@ class Scheduler:
             if not sc.enabled:
                 continue
             try:
-                cron = Cron(sc.cron)
+                cron = parse(sc.cron)
             except CronError:
                 continue
             last = (state.get(sc.id) or {}).get("due", 0)
             if cron.matches(now) and last < minute and sc.id not in self.pending:
                 self.pending[sc.id] = minute
+                state[sc.id] = {"due": minute, "status": "pending", "at": now.timestamp()}
         by_id = {t.id: t for t in triggers}
         for sid, due in list(self.pending.items()):
             sc = by_id.get(sid)
-            if sc is None or not sc.enabled:
+            if sc is None or not sc.enabled:  # removed or switched off while it waited (review A-37)
                 self.pending.pop(sid)
+                if (state.get(sid) or {}).get("status") == "pending":
+                    state[sid] = {"due": due, "status": "dropped", "at": now.timestamp(),
+                                  "error": "removed or disabled while it waited"}
                 continue
             if now.timestamp() - due > LATE_LIMIT:
                 state[sid] = {"due": due, "status": "missed", "at": now.timestamp()}
-                self.pending.pop(sid)
-                continue
-            if sc.action == "backup":  # only from old state; job definitions run backups as a step
-                state[sid] = {"due": due, "at": now.timestamp(), **run_backup(self.store.root)}
                 self.pending.pop(sid)
                 continue
             if self.runner.busy():
@@ -151,12 +188,26 @@ class Scheduler:
                     job = self.runner.submit_pipeline(jd, source="schedule", actor="scheduler",
                                                       params=resolve_params(jd, {}))
                 else:
-                    opts = {"guests": True, **sc.options}
+                    opts = {"guests": True, **sc.options} if sc.action == "drift" else dict(sc.options)
                     job = self.runner.submit(sc.action, sc.target, opts, source="schedule", actor="scheduler")
-            except (RuntimeError, ValueError):
+            except RuntimeError:
+                continue  # busy after all: try again on the next tick
+            except ValueError as e:
+                state[sid] = {"due": due, "status": "failed", "at": now.timestamp(), "error": str(e)}
+                self.pending.pop(sid)
                 continue
             state[sid] = {"due": due, "status": "started", "job": job.id, "at": now.timestamp()}
             self.pending.pop(sid)
             started.append(sid)
         self.store.save_schedule_state(state)
         return started
+
+    def _record_results(self, state: dict) -> None:
+        """A started trigger gets the final status of its run (review A-38)."""
+        jobs = getattr(self.runner, "jobs", {})
+        for st in state.values():
+            if isinstance(st, dict) and st.get("status") == "started" and st.get("job") in jobs:
+                job = jobs[st["job"]]
+                if job.status in DONE:
+                    st["status"] = job.status
+                    st["finished"] = job.finished
