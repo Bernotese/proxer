@@ -1,0 +1,63 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { api } from '../api'
+import { go } from '../router'
+import { Icon } from './icons'
+
+export type PaletteItem = { label: string; hint: string; icon: string; path: string }
+
+/** Ctrl/Cmd+K quick jump: pages, machines, images and modules. Mount it only while open; it loads its lists then. */
+export default function CommandPalette({ pages, onClose }: { pages: PaletteItem[]; onClose: () => void }) {
+  const [q, setQ] = useState('')
+  const [sel, setSel] = useState(0)
+  const [extra, setExtra] = useState<PaletteItem[]>([])
+  const input = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    input.current?.focus()
+    Promise.allSettled([api.vms(), api.images(), api.modules()]).then(([v, i, m]) => {
+      const items: PaletteItem[] = []
+      if (v.status === 'fulfilled') v.value.forEach(({ vm }) => items.push({ label: vm.name, hint: 'Machine', icon: 'server', path: `/vms/${vm.name}` }))
+      if (i.status === 'fulfilled') i.value.images.forEach((img) => items.push({ label: img.name || img.id, hint: 'Image', icon: 'image', path: '/images' }))
+      if (m.status === 'fulfilled') m.value.forEach((mod) => items.push({ label: mod.name, hint: 'Module', icon: 'modules', path: `/modules/${mod.id}` }))
+      setExtra(items)
+    })
+  }, [])
+
+  const results = useMemo(() => {
+    const all = [...pages, ...extra]
+    const s = q.trim().toLowerCase()
+    if (!s) return all.slice(0, 40)
+    return all.filter((it) => `${it.label} ${it.hint}`.toLowerCase().includes(s)).slice(0, 40)
+  }, [q, pages, extra])
+
+  const pick = (it?: PaletteItem) => { if (it) { go(it.path); onClose() } }
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); setSel((n) => Math.min(results.length - 1, n + 1)) }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setSel((n) => Math.max(0, n - 1)) }
+    else if (e.key === 'Enter') { e.preventDefault(); pick(results[sel]) }
+    else if (e.key === 'Escape') { e.preventDefault(); onClose() }
+  }
+
+  return (
+    <div className="modal-backdrop palette-backdrop" onClick={onClose}>
+      <div className="cmdk" role="dialog" aria-modal="true" aria-label="Go to" onClick={(e) => e.stopPropagation()}>
+        <div className="cmdk-input">
+          <Icon name="search" />
+          <input ref={input} value={q} placeholder="Go to a page, machine, image or module" aria-label="Search"
+            role="combobox" aria-expanded="true" aria-controls="cmdk-list" aria-activedescendant={results[sel] ? `cmdk-${sel}` : undefined}
+            onChange={(e) => { setQ(e.target.value); setSel(0) }} onKeyDown={onKey} />
+          <kbd>Esc</kbd>
+        </div>
+        <ul className="cmdk-list" id="cmdk-list" role="listbox">
+          {results.length === 0 && <li className="cmdk-empty muted">Nothing matches “{q}”.</li>}
+          {results.map((it, i) => (
+            <li key={`${it.hint}-${it.path}-${it.label}`} id={`cmdk-${i}`} role="option" aria-selected={i === sel}
+              className={i === sel ? 'active' : ''} onMouseEnter={() => setSel(i)} onClick={() => pick(it)}>
+              <Icon name={it.icon} /><span className="grow ellipsis">{it.label}</span><span className="muted small">{it.hint}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  )
+}

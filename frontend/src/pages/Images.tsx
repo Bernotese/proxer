@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
-import { Badge, Card, ErrorBox, Field, textToList } from '../components/ui'
+import { Badge, Card, Empty, ErrorBox, Field, Led, textToList } from '../components/ui'
+import { Icon } from '../components/icons'
 import { go } from '../router'
 import type { Image, ImageOut } from '../types'
 
@@ -38,38 +39,49 @@ export default function Images() {
       <header className="page-head">
         <div>
           <h1>Images</h1>
-          <p className="muted">OS cloud images in <code>images/</code>. A build downloads and verifies the image on Proxmox, boots it once to install the guest agent and updates, and turns it into a versioned template.</p>
+          <p>OS cloud images in <code>images/</code>. A build downloads and verifies the image on Proxmox, boots it once to install the guest agent and updates, and turns it into a versioned template.</p>
         </div>
-        <button className="primary" onClick={() => { setEditing(blank()); setIsNew(true) }}>+ Add image</button>
+        <button className="primary" onClick={() => { setEditing(blank()); setIsNew(true) }}><Icon name="plus" />Add image</button>
       </header>
       <ErrorBox error={error} />
-      {pveError && <p className="muted status-line">Proxmox unavailable, versions not shown: {pveError}</p>}
+      {pveError && <p className="status-line warn-text"><Led tone="warn" />Proxmox unavailable, built versions are not shown: {pveError}</p>}
+      {images && images.length === 0 && (
+        <Card>
+          <Empty title="No images yet" action={<button className="primary" onClick={() => { setEditing(blank()); setIsNew(true) }}><Icon name="plus" />Add an image</button>}>
+            An image is an OS cloud image (Ubuntu, Debian, …) that Proxer turns into a Proxmox template. Every machine starts from one.
+          </Empty>
+        </Card>
+      )}
       <div className="stack">
         {images?.map((img) => (
-          <Card key={img.id} title={img.name} actions={
-            <div className="row gap">
-              <button className="primary" onClick={() => build(img.id)}>Build now</button>
-              <button onClick={() => { setEditing({ ...img }); setIsNew(false) }}>Edit</button>
-              <button className="danger" onClick={() => remove(img.id)}>Remove</button>
-            </div>
+          <Card key={img.id} className="img-card" title={<><Led tone={img.versions.length ? 'ok' : 'none'} label={img.versions.length ? 'built' : 'not built yet'} />{img.name || img.id}</>} actions={
+            <>
+              <button className="primary" onClick={() => build(img.id)}><Icon name="play" />Build now</button>
+              <button onClick={() => { setEditing({ ...img }); setIsNew(false) }}><Icon name="edit" />Edit</button>
+              <button className="danger" onClick={() => remove(img.id)}><Icon name="trash" />Remove</button>
+            </>
           }>
-            <div className="specs">
-              <span><code>{img.id}</code></span><span>{img.os}</span><span>keep {img.keep}</span>
-              <span>{img.schedule ? <>rebuild <code>{img.schedule}</code></> : 'no schedule'}</span>
-              <span>packages: {img.packages.join(', ') || 'none'}</span>
-            </div>
-            <p className="muted small break">{img.url}</p>
+            <dl className="img-facts">
+              <div><dt>ID</dt><dd>{img.id}</dd></div>
+              <div><dt>OS</dt><dd>{img.os}</dd></div>
+              <div><dt>Versions kept</dt><dd>{img.keep}</dd></div>
+              <div><dt>Rebuild</dt><dd>{img.schedule || 'manual only'}</dd></div>
+              <div><dt>Packages baked in</dt><dd>{img.packages.join(', ') || 'none'}</dd></div>
+            </dl>
+            <div className="img-url" title="Image URL">{img.url}</div>
             {img.versions.length === 0
-              ? <p className="muted small">Not built yet.</p>
+              ? <p className="muted small">Not built yet. Build it once before you create machines from it.</p>
               : (
-                <table className="table">
-                  <thead><tr><th>Template</th><th>VM ID</th><th>Node</th><th /></tr></thead>
-                  <tbody>
-                    {img.versions.map((v, i) => (
-                      <tr key={v.vmid}><td><code>{v.name}</code></td><td>{v.vmid}</td><td>{v.node}</td><td>{i === 0 && <Badge tone="ok">used for new VMs</Badge>}</td></tr>
-                    ))}
-                  </tbody>
-                </table>
+                <ol className="versions" aria-label="Built templates, newest first">
+                  {img.versions.map((v, i) => (
+                    <li key={v.vmid} className={i === 0 ? 'current' : ''}>
+                      <Led tone={i === 0 ? 'ok' : 'off'} />
+                      <code>{v.name}</code>
+                      <span className="muted mono">#{v.vmid} on {v.node}</span>
+                      {i === 0 ? <Badge tone="ok">used for new machines</Badge> : <span className="muted small">older</span>}
+                    </li>
+                  ))}
+                </ol>
               )}
           </Card>
         ))}

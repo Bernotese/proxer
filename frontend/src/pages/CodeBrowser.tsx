@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
 import { Card, CodeBlock, ErrorBox } from '../components/ui'
+import { Icon } from '../components/icons'
 import { go } from '../router'
 
 export default function CodeBrowser({ initial }: { initial: string }) {
@@ -28,7 +29,7 @@ export default function CodeBrowser({ initial }: { initial: string }) {
       <header className="page-head">
         <div>
           <h1>Code</h1>
-          <p className="muted">The workspace git repository: VMs, images, modules and schedules as plain YAML. Edit by hand or with an AI; see AGENTS.md.</p>
+          <p>The workspace git repository: VMs, images, modules and schedules as plain YAML. Edit by hand or with an AI; see AGENTS.md.</p>
         </div>
       </header>
       <ErrorBox error={error} />
@@ -37,9 +38,9 @@ export default function CodeBrowser({ initial }: { initial: string }) {
           <div className="tree">
             {Object.entries(groups).map(([dir, fs]) => (
               <div key={dir}>
-                <div className="tree-dir">{dir === '/' ? 'workspace' : dir}/</div>
+                <div className="tree-dir"><Icon name="folder" size={14} />{dir === '/' ? 'workspace' : dir}/</div>
                 {fs.map((f) => (
-                  <button key={f} className={f === selected ? 'tree-file active' : 'tree-file'} onClick={() => { setError(null); go(`/code/${f}`) }}>
+                  <button key={f} className={f === selected ? 'tree-file active' : 'tree-file'} aria-current={f === selected ? 'true' : undefined} onClick={() => { setError(null); go(`/code/${f}`) }}>
                     {f.split('/').pop()}
                   </button>
                 ))}
@@ -47,7 +48,10 @@ export default function CodeBrowser({ initial }: { initial: string }) {
             ))}
           </div>
         </Card>
-        <Card title={selected}><CodeBlock code={content} /></Card>
+        <Card title={<span className="file-head"><Icon name="file" size={15} />{selected.includes('/') && <span className="crumb">{selected.slice(0, selected.lastIndexOf('/') + 1)}</span>}{selected.split('/').pop()}</span>}
+          actions={<span className="muted small mono">{content ? `${content.replace(/\n$/, '').split('\n').length} lines` : ''}</span>}>
+          <CodeBlock code={content} />
+        </Card>
       </div>
     </>
   )

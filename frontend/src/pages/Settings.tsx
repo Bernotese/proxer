@@ -1,7 +1,13 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { Card, ErrorBox, Field } from '../components/ui'
+import { Icon } from '../components/icons'
 import type { ApiToken, Check, Connection, Info, Settings, TokenScope } from '../types'
+
+const SECTIONS = [
+  ['ready', 'Ready to deploy?'], ['proxmox', 'Proxmox connection'], ['defaults', 'Defaults'], ['engine', 'Engine'],
+  ['tokens', 'API tokens'], ['password', 'Admin password'], ['templates', 'Static templates'],
+] as const
 
 export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) {
   const [s, setS] = useState<Settings | null>(null)
@@ -37,13 +43,17 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
   return (
     <>
       <header className="page-head">
-        <div><h1>Settings</h1><p className="muted">Stored in <code>proxer.yaml</code> in the workspace.</p></div>
-        <button className="primary" onClick={save}>{saved ? 'Saved ✓' : 'Save & commit'}</button>
+        <div><h1>Settings</h1><p>Stored in <code>proxer.yaml</code> in the workspace. Saving makes a commit.</p></div>
+        <button className="primary" onClick={save}>{saved ? <><Icon name="check" />Saved</> : 'Save & commit'}</button>
       </header>
       <ErrorBox error={error} />
+      <div className="settings-grid">
+      <nav className="settings-toc" aria-label="Settings sections">
+        {SECTIONS.filter(([id]) => authEnabled || id !== 'password').map(([id, label]) => <a key={id} href={`#/settings`} onClick={(e) => { e.preventDefault(); document.getElementById(`s-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>{label}</a>)}
+      </nav>
       <div className="stack">
         <ReadinessCard />
-        <Card title="Proxmox connection" actions={<button onClick={testConnection} title="Uses the saved settings">Test connection</button>}>
+        <Card id="s-proxmox" title="Proxmox connection" actions={<button onClick={testConnection} title="Uses the saved settings">Test connection</button>}>
           <div className="form">
             <Field label="API endpoint" hint={conn?.pinned_endpoint ? `The API token is bound to ${conn.pinned_endpoint}. To move to another Proxmox, run "proxer trust --endpoint URL" in the container.` : undefined}>
               <input value={s.proxmox_endpoint} readOnly={!!conn?.pinned_endpoint} onChange={(e) => set({ proxmox_endpoint: e.target.value })} />
@@ -62,7 +72,7 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
             {check && <p className={check.startsWith('Connected') ? 'ok-text small' : check.startsWith('Failed') ? 'bad-text small' : 'muted small'}>{check}</p>}
           </div>
         </Card>
-        <Card title="Defaults">
+        <Card id="s-defaults" title="Defaults">
           <div className="form">
             <div className="row gap">
               <Field label="Node"><input value={s.default_node} onChange={(e) => set({ default_node: e.target.value })} /></Field>
@@ -80,7 +90,7 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
             )}
           </div>
         </Card>
-        <Card title="Engine">
+        <Card id="s-engine" title="Engine">
           <div className="form">
             <div className="row gap">
               <Field label="Proxer storage" hint="Directory storage on the host with content snippets + import"><input value={s.proxer_storage} onChange={(e) => set({ proxer_storage: e.target.value })} /></Field>
@@ -96,7 +106,7 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
         </Card>
         <TokensCard />
         {authEnabled && <PasswordCard />}
-        <Card title="Static templates" actions={<span className="muted small">existing cloud-init templates; usually you build images instead</span>}>
+        <Card id="s-templates" title="Static templates" actions={<span className="muted small">existing cloud-init templates; usually you build images instead</span>}>
           <table className="table">
             <thead><tr><th>Key</th><th>Label</th><th>VM ID</th><th>Node</th><th /></tr></thead>
             <tbody>
@@ -116,6 +126,7 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
             <button disabled={!newKey || newKey in s.templates} onClick={() => { setTpl(newKey, { label: newKey, vmid: 9000 }); setNewKey('') }}>Add template</button>
           </div>
         </Card>
+      </div>
       </div>
     </>
   )
@@ -139,12 +150,12 @@ function TokensCard() {
     try { await api.revokeToken(n); load() } catch (e) { setError((e as Error).message) }
   }
   return (
-    <Card title="API tokens" actions={<a className="small" href="/api/docs" target="_blank" rel="noreferrer">API docs</a>}>
+    <Card id="s-tokens" title="API tokens" actions={<a className="small" href="/api/docs" target="_blank" rel="noreferrer">API docs</a>}>
       <ErrorBox error={error} />
       <p className="muted small">For scripts, the CLI and AI agents: <code>Authorization: Bearer &lt;token&gt;</code>. Everything the UI does works through the API.
         Scopes: <strong>read</strong> only looks, <strong>write</strong> can change and deploy but not touch tokens or settings, <strong>admin</strong> can do everything.</p>
       {created && (
-        <div className="warn small">Token <strong>{created.name}</strong> (shown once, copy it now): <code className="break">{created.token}</code></div>
+        <div className="warn small token-secret"><span>Token <strong>{created.name}</strong> is shown only once. Copy it now:</span><code className="break">{created.token}</code></div>
       )}
       {tokens.map((t) => (
         <div key={t.name} className="list-row">
@@ -176,7 +187,7 @@ function ReadinessCard() {
   useEffect(() => { api.doctor().then(setChecks).catch((e) => setError(e.message)) }, [])
   const failed = checks?.filter((c) => !c.ok && !c.warn_only).length ?? 0
   return (
-    <Card title="Ready to deploy?" actions={<button onClick={load} disabled={busy}>{busy ? 'Checking…' : 'Check again'}</button>}>
+    <Card id="s-ready" title="Ready to deploy?" actions={<button onClick={load} disabled={busy}>{busy ? 'Checking…' : 'Check again'}</button>}>
       <ErrorBox error={error} />
       {checks && (
         <>
@@ -186,7 +197,7 @@ function ReadinessCard() {
           <ul className="checks">
             {checks.map((c) => (
               <li key={c.id} className={c.ok ? 'ok' : c.warn_only ? 'warn-item' : 'bad'}>
-                <span className="mark">{c.ok ? '✔' : c.warn_only ? '!' : '✘'}</span>
+                <span className="mark" aria-label={c.ok ? 'ok' : c.warn_only ? 'warning' : 'failed'}>{c.ok ? '✔' : c.warn_only ? '!' : '✘'}</span>
                 <div>
                   <div>{c.label}{c.detail && <span className="muted">: {c.detail}</span>}</div>
                   {!c.ok && c.hint && <div className="muted small">{c.hint}</div>}
@@ -220,7 +231,7 @@ function PasswordCard() {
   }
 
   return (
-    <Card title="Admin password">
+    <Card id="s-password" title="Admin password">
       <form className="form" onSubmit={save}>
         <ErrorBox error={error} />
         <Field label="Current password"><input type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} /></Field>
