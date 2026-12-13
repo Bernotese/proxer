@@ -82,9 +82,11 @@ validity). Metadata never carries values; values never go into logs, exceptions 
 Every create, change, generate, job read, reveal and delete is appended to `.proxer/vault-audit.jsonl`
 (who, what, when; never a value).
 
-Secret module inputs are entries `inputs/<vm>/<module>_<key>` (`inputs/_baseline/…` for the
+Secret module inputs are entries `inputs/<vm>/<module id>/<key>` (`inputs/_baseline/…` for the
 baseline); `.proxer/secrets.yml` from 0.3 is moved in on start and removed once every value reads
-back. During a run the Jinja global `secret(name, generate=False, length=32, kind='password',
+back (and 0.4.0's flat `inputs/<vm>/<module>_<key>` names are renamed when the module is clear).
+A run only gets the stored inputs of modules that run on the VM, each from its own scope
+(`Store.run_secrets`: baseline modules from `_baseline`, the VM's own modules from the VM). During a run the Jinja global `secret(name, generate=False, length=32, kind='password',
 field=None)` and `vault:<name>` input references read the vault; generated entries record
 `job:<id>`, and every value read is added to the run's masker.
 

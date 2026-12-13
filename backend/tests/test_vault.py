@@ -11,7 +11,8 @@ from test_modules import ME, MYGROUP, LocalWithFacts, write_module
 
 from proxer.engine import NullReporter
 from proxer.engine.modules import check_inputs, load_modules, make_env, render_value, run_modules
-from proxer.store import Store
+from proxer.models import VM, Baseline, ModuleSelection
+from proxer.store import Store, input_secret_name
 from proxer.vault import Vault, VaultError, certificate_info, generate_password
 
 
@@ -122,12 +123,44 @@ def test_migration_from_secrets_yml(tmp_path):
     st = Store(ws, vault=Vault(ws / ".proxer" / "vault.enc", tmp_path / "etc" / "vault.key"))
     st.init()
     assert not (ws / ".proxer" / "secrets.yml").exists()
-    assert st.vault.get("inputs/web01/postgresql_db_password") == "pw-web01"
+    # flat <module>_<key> names become <module id>/<key>; one no module has stays as it was
+    assert st.vault.get("inputs/web01/postgresql/db_password") == "pw-web01"
+    assert st.vault.get("inputs/web01/postgresql_db_password") is None
     assert st.vault.meta("inputs/_baseline/base_x")["created_by"] == "migration"
-    assert st.secret_keys("web01") == ["postgresql_db_password"]
-    assert st.run_secrets("web01") == {"postgresql_db_password": "pw-web01", "base_x": "pw-base"}
+    assert st.secret_keys("web01") == ["postgresql/db_password", "postgresql_db_password"]
+    st.save_vm(VM(name="web01", modules=[ModuleSelection(id="postgresql")]))
+    assert st.run_secrets("web01") == {"postgresql": {"db_password": "pw-web01"}}
     st.init()  # again: nothing to do
-    assert st.vault.meta("inputs/web01/postgresql_db_password")["version"] == 1
+    assert st.vault.meta("inputs/web01/postgresql/db_password")["version"] == 1
+
+
+def test_baseline_secrets_only_reach_modules_from_the_baseline(tmp_path):
+    ws = tmp_path / "ws"
+    st = Store(ws, vault=Vault(ws / ".proxer" / "vault.enc", tmp_path / "etc" / "vault.key"))
+    st.init()
+    st.save_baseline(Baseline(enabled=True, modules=[ModuleSelection(id="postgresql",
+                                                                   inputs={"db_password": "baseline-pw"})]))
+    st.save_vm(VM(name="inherits"))
+    st.save_vm(VM(name="optout", baseline=False, modules=[ModuleSelection(id="postgresql")]))
+    st.save_vm(VM(name="override", modules=[ModuleSelection(id="postgresql")]))
+    st.save_vm(VM(name="own", modules=[ModuleSelection(id="postgresql", inputs={"db_password": "own-password"})]))
+    assert st.run_secrets("inherits") == {"postgresql": {"db_password": "baseline-pw"}}
+    assert st.run_secrets("optout") == {}
+    assert st.run_secrets("override") == {}  # the VM's own postgresql has no password of its own
+    assert st.run_secrets("own") == {"postgresql": {"db_password": "own-password"}}
+    b = st.load_baseline()
+    b.exclude = ["inherits"]
+    st.save_baseline(b)
+    assert st.run_secrets("inherits") == {}
+    b.exclude, b.enabled = [], False
+    st.save_baseline(b)
+    assert st.run_secrets("inherits") == {}
+
+    # module "a-b" key "c" and module "a" key "b_c" no longer share a name
+    assert input_secret_name("x", "a-b", "c") != input_secret_name("x", "a", "b_c")
+    # values for inputs a module does not (or no longer) have are not written to git
+    st.save_vm(VM(name="stale", modules=[ModuleSelection(id="postgresql", inputs={"old_password": "leak-me-not"})]))
+    assert "leak-me-not" not in (ws / "vms" / "stale.yaml").read_text()
 
 
 def test_secret_in_templates_is_generated_and_masked(tmp_path):
@@ -265,4 +298,84 @@ def test_job_generates_secret_and_masks_it(env):  # noqa: F811
 
     # a plain secret input saved through the API ends up in the vault, recorded with the actor
     r = c.put("/api/vms/web01", json=WEB)
-    assert c.get("/api/secrets/inputs/web01/postgresql_db_password").json()["created_by"] == "user"
+    assert c.get("/api/secrets/inputs/web01/postgresql/db_password").json()["created_by"] == "user"
+
+
+def test_secret_rules_lint_and_short_values(tmp_path):
+    mods_dir = tmp_path / "modules"
+    write_module(mods_dir, "bad", """
+        id: bad
+        name: Bad
+        inputs:
+          pw: {type: secret, default: "in-git-forever"}
+        steps: []
+    """)
+    assert any("cannot have a default" in e for e in load_modules(mods_dir)["bad"].errors)
+    pg = load_modules()["postgresql"]
+    assert any("at least 6" in e for e in check_inputs(pg, {"db_password": "abc"}))
+    assert check_inputs(pg, {"db_password": "long-enough"}) == []
+    v = make_vault(tmp_path)
+    with pytest.raises(ValueError, match="at least 6"):
+        v.put("short", "abc", "password")
+    v.put("short-text", "abc", "text")  # other kinds may be short
+
+
+class _Down:
+    host = "10.0.0.9"
+
+    def __init__(self, leak):
+        self.leak = leak
+
+    def run(self, script, timeout=900):
+        from proxer.engine.ssh import Result
+        return Result(255, "", f"permission denied for {self.leak}")
+
+
+def test_results_are_masked_too(tmp_path):
+    """Errors, step labels (loop items) and details are masked in the result, which drift.json stores."""
+    r = NullReporter()
+    res = run_modules(_Down("stored-secret-1"), {"name": "a"}, [("postgresql", {})], load_modules(),
+                      {"postgresql": {"db_password": "stored-secret-1"}}, r)
+    assert res.error and "stored-secret-1" not in res.error and "stored-secret-1" not in json.dumps(r.lines)
+
+    mods_dir = tmp_path / "modules"
+    root = tmp_path / "root"
+    root.mkdir()
+    write_module(mods_dir, "loopy", f"""
+        id: loopy
+        name: Loopy
+        inputs:
+          pw: {{type: secret}}
+        steps:
+          - name: write
+            loop: "{{{{ [inputs.pw] }}}}"
+            command: {{cmd: "false", creates: "{root}/never"}}
+    """)
+    r = NullReporter()
+    res = run_modules(LocalWithFacts(), {"name": "a"}, [("loopy", {"pw": "loop-secret-9"})], load_modules(mods_dir),
+                      {}, r)
+    dump = json.dumps([x.to_dict() for x in res.results]) + json.dumps(r.events) + json.dumps(r.lines)
+    assert res.failed and "loop-secret-9" not in dump
+
+
+def test_compose_env_from_vault(tmp_path):
+    v = make_vault(tmp_path)
+    v.put("stacks/app/env", "DB_PASSWORD=compose-secret-1\n", "text")
+    mods = load_modules()
+    r = NullReporter()
+
+    class Guest(LocalWithFacts):
+        def run(self, script, timeout=900):
+            self.scripts.append(script)
+            from proxer.engine.ssh import Result
+            if "/etc/os-release" in script:
+                return Result(0, "ubuntu\n24.04\nnoble\namd64\ntesthost\n2\n2048\n", "")
+            return Result(0, "", "")
+
+    g = Guest()
+    res = run_modules(g, {"name": "a"}, [("compose-app", {"env_secret": "stacks/app/env"})],
+                      {"compose-app": mods["compose-app"]}, {}, r, vault=v, actor="job:x")
+    assert not res.error
+    assert "compose-secret-1" not in json.dumps(r.lines + [json.dumps(r.events)])
+    assert any(base64.b64encode(b"DB_PASSWORD=compose-secret-1\n").decode() in s or "compose-secret-1" in s
+               for s in g.scripts)

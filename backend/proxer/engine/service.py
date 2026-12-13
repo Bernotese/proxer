@@ -170,7 +170,7 @@ class Engine:
                 conn = self.connect(vm, host)
                 res = run_modules(conn, {**vm.model_dump(mode="json"), "address": host},
                                   [(i, inp) for i, inp, _ in self.store.selections(vm, baseline)], mods,
-                                  self.store.run_secrets(vm.name), r,
+                                  self.store.run_secrets(vm, baseline), r,
                                   check_only=check_only, vault=self.store.vault, actor=_actor(r))
                 counts = ", ".join(f"{n} {k}" for k, n in sorted(res.counts().items())) or "nothing to do"
                 if not res.error:

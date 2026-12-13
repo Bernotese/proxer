@@ -36,6 +36,7 @@ from .ssh import Connection
 from .steps import COMMON_KEYS, STEP_SCHEMA, STEP_TYPES, Step, StepError, q
 
 BUILTIN_DIR = Path(__file__).resolve().parent.parent / "modules"
+MIN_SECRET = 6  # shortest secret input value (shorter ones could not be masked in logs)
 VAULT_REF = "vault:"  # a secret input given as vault:<name> takes its value from that vault entry
 VAULT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,127}$")
 
@@ -88,7 +89,8 @@ class Module(BaseModel):
         return self.id.replace("-", "_")
 
     def secret_key(self, key: str) -> str:
-        """Key under which a secret input is stored in .proxer/secrets.yml (compatible with 0.1)."""
+        """The older flat name of a secret input (<module>_<key>, as in .proxer/secrets.yml up to 0.3).
+        Not unique across modules; the vault stores inputs per module id and key."""
         return f"{self.role}_{key}"
 
     def public(self) -> dict:
@@ -235,6 +237,9 @@ def lint(mod: Module, folder: Path) -> list[str]:
                 continue
         if spec.type == "choice" and not spec.options:
             errors.append(f"input '{key}': a choice needs options")
+        if spec.type == "secret" and spec.default not in (None, ""):
+            errors.append(f"input '{key}': a secret cannot have a default (module files are in git); "
+                          "leave it empty, or use secret('name', generate=True) in the steps")
         if spec.default not in (None, "") and spec.type != "secret":
             errors.extend(f"input '{key}' default: {e}" for e in _check_value(spec, spec.default))
     for other in [*mod.requires, *mod.conflicts]:
@@ -274,6 +279,9 @@ def _check_value(spec: Input, v: Any) -> list[str]:
         if spec.type in ("string", "list") and ("\n" in x or "\r" in x):
             # One-line inputs end up in config lines and shell words: a line break would add directives.
             out.append("must be a single line")
+        if spec.type == "secret" and x and len(x) < MIN_SECRET:
+            # Short values cannot be hidden in logs without hiding ordinary words too.
+            out.append(f"secrets need at least {MIN_SECRET} characters")
         if spec.type in ("string", "text", "secret"):
             if spec.min is not None and len(x) < spec.min:
                 out.append(f"shorter than {spec.min:g} characters")
@@ -291,7 +299,7 @@ def check_inputs(mod: Module, given: dict[str, Any], secrets_set: set[str] | Non
     for key, spec in mod.inputs.items():
         v = given.get(key) if key in given else (None if resolved else spec.default)
         empty = v is None or v == "" or v == []
-        if spec.type == "secret" and empty and secrets_set is not None and mod.secret_key(key) in secrets_set:
+        if spec.type == "secret" and empty and secrets_set is not None and f"{mod.id}/{key}" in secrets_set:
             continue
         if empty:
             if spec.required and (resolved or spec.type != "secret"):
@@ -367,8 +375,9 @@ class SecretLookupError(Exception):
 
 def resolve_inputs(mod: Module, given: dict[str, Any], secrets: dict[str, Any],
                    lookup: Callable[[str], str] | None = None) -> dict[str, Any]:
-    """Input values with defaults and types applied. Secret inputs: a ``vault:<name>`` reference (read
-    with ``lookup``; left as it is without one), else the stored value, else the given one."""
+    """Input values with defaults and types applied. ``secrets``: this module's stored secret inputs
+    ({key: value}). Secret inputs: a ``vault:<name>`` reference (read with ``lookup``; left as it is
+    without one), else the stored value, else the given one."""
     out: dict[str, Any] = {}
     for key, spec in mod.inputs.items():
         if spec.type == "secret":
@@ -376,7 +385,7 @@ def resolve_inputs(mod: Module, given: dict[str, Any], secrets: dict[str, Any],
             if isinstance(g, str) and g.startswith(VAULT_REF):
                 v = lookup(g[len(VAULT_REF):]) if lookup else g
             else:
-                v = secrets.get(mod.secret_key(key), given.get(key, spec.default))
+                v = secrets.get(key, given.get(key, spec.default))
                 if isinstance(v, str) and v.startswith(VAULT_REF) and lookup:
                     v = lookup(v[len(VAULT_REF):])
         else:
@@ -572,21 +581,38 @@ class MaskingReporter:
 
 
 def run_modules(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mods: dict[str, Module],
-                secrets: dict[str, Any], report: Reporter, check_only: bool = False, vault: Any = None,
+                secrets: dict[str, dict[str, Any]], report: Reporter, check_only: bool = False, vault: Any = None,
                 actor: str = "job") -> RunResult:
-    """Apply (or with ``check_only`` just check) the modules on one guest. ``vault`` serves ``secret()``
-    and ``vault:<name>`` inputs; ``actor`` (job:<id>) is recorded for what the run reads or generates."""
-    values = [str(v) for v in secrets.values() if isinstance(v, str | int)]
+    """Apply (or with ``check_only`` just check) the modules on one guest. ``secrets``: stored secret
+    inputs per module ({module id: {key: value}}, see Store.run_secrets). ``vault`` serves ``secret()``
+    and ``vault:<name>`` inputs; ``actor`` (job:<id>) is recorded for what the run reads or generates.
+    The result (errors, step labels, details) is masked like the log, so drift.json and the job keep
+    no secret either."""
+    values = [str(v) for mine in secrets.values() if isinstance(mine, dict) for v in mine.values()
+              if isinstance(v, str | int)]
     for mid, inp in selections:
         mod = mods.get(mid)
         for k, spec in (mod.inputs.items() if mod else []):
             if spec.type == "secret" and inp.get(k) and not str(inp[k]).startswith(VAULT_REF):
                 values.append(str(inp[k]))
     masker = MaskingReporter(report, values)
-    report = masker
     access = SecretAccess(vault, actor, masker)
-    name = vm.get("name", conn.host)
-    res = RunResult(vm=name)
+    res = RunResult(vm=vm.get("name", conn.host))
+    try:
+        _run_all(conn, vm, selections, mods, secrets, masker, check_only, access, res)
+    except Exception as e:  # noqa: BLE001 - anything unexpected: never let a secret out in the message
+        raise StepError(masker.mask(f"{type(e).__name__}: {e}")) from None
+    finally:
+        res.error = masker.mask(res.error)
+        for r in res.results:
+            r.step, r.detail = masker.mask(r.step), masker.mask(r.detail)
+    return res
+
+
+def _run_all(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mods: dict[str, Module],
+             secrets: dict[str, dict[str, Any]], report: MaskingReporter, check_only: bool, access: SecretAccess,
+             res: RunResult) -> None:
+    name = res.vm
     given = dict(selections)
     order, warnings = order_modules([s[0] for s in selections], mods)
     for w in warnings:
@@ -597,7 +623,7 @@ def run_modules(conn: Connection, vm: dict, selections: list[tuple[str, dict]], 
         res.error = str(e)
         report.log(f"✘ {name}: {e}")
         report.event("host", vm=name, status="unreachable", error=str(e))
-        return res
+        return
     f = res.facts
     report.log(f"… {name}: {f['os_id']} {f['os_version']} ({f['arch']}), {len(order)} module(s)"
                + (" [check only]" if check_only else ""))
@@ -612,7 +638,7 @@ def run_modules(conn: Connection, vm: dict, selections: list[tuple[str, dict]], 
             report.log(f"! {name} · {mid}: skipped, supports {', '.join(mod.os)} only")
             continue
         try:
-            inputs = resolve_inputs(mod, given.get(mid, {}), secrets, access.lookup)
+            inputs = resolve_inputs(mod, given.get(mid, {}), secrets.get(mid) or {}, access.lookup)
         except SecretLookupError as e:
             res.results.append(StepResult(mid, "module", "failed", str(e)))
             report.log(f"✘ {name} · {mid}: {e}")
@@ -623,9 +649,6 @@ def run_modules(conn: Connection, vm: dict, selections: list[tuple[str, dict]], 
             report.log(f"✘ {name} · {mid}: {'; '.join(bad)}")
             continue
         _run_module(conn, vm, mod, inputs, f, res, report, check_only, access.secret)
-    for r in res.results:
-        r.detail = masker.mask(r.detail)
-    return res
 
 
 def _run_module(conn: Connection, vm: dict, mod: Module, inputs: dict, facts: dict, res: RunResult,
