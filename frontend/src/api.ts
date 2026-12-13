@@ -1,5 +1,6 @@
 import type {
-  ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, Drift, Image, ImageOut, Info, Job, JobAction, JobFull, Module, ModuleCheck,
+  ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job,
+  JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
   ModuleDetail, ModuleSpec, NodesInfo, Plan, Schedule, ScheduleRow, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMOut,
   SecretAudit, SecretIn, SecretKind, SecretMeta, SecretValue,
 } from './types'
@@ -64,6 +65,21 @@ export const api = {
   job: (id: string) => req<JobFull>('GET', `/api/jobs/${id}`),
   startJob: (action: JobAction, target?: string | null, options?: Record<string, unknown>) =>
     req<Job>('POST', '/api/jobs', { action, target: target ?? null, options: options ?? {} }),
+  cancelJob: (id: string) => req<{ ok: boolean }>('POST', `/api/jobs/${id}/cancel`, {}),
+  rerunJob: (id: string) => req<Job>('POST', `/api/jobs/${id}/rerun`, {}),
+  jobDefs: () => req<{ jobs: JobDefOut[]; broken: Record<string, string> }>('GET', '/api/job-defs'),
+  jobDef: (id: string) => req<JobDefOut>('GET', `/api/job-defs/${encodeURIComponent(id)}`),
+  saveJobDef: (jd: JobDef) => req<JobDefOut>('PUT', `/api/job-defs/${encodeURIComponent(jd.id)}`, jd),
+  deleteJobDef: (id: string) => req<{ ok: boolean }>('DELETE', `/api/job-defs/${encodeURIComponent(id)}`),
+  runJobDef: (id: string, params: Record<string, unknown> = {}) => req<Job>('POST', `/api/job-defs/${encodeURIComponent(id)}/run`, { params }),
+  previewHosts: (scope: HostScope) => req<HostPreview>('POST', '/api/job-defs/preview-hosts', scope),
+  rotateJobToken: (id: string) => req<{ token: string; created: number }>('POST', `/api/job-defs/${encodeURIComponent(id)}/token`, {}),
+  revokeJobToken: (id: string) => req<{ ok: boolean }>('DELETE', `/api/job-defs/${encodeURIComponent(id)}/token`),
+  cronPreview: (cron: string) => req<{ error: string | null; next: number[] }>('POST', '/api/cron/preview', { cron }),
+  webhooks: () => req<{ name: string; description: string }[]>('GET', '/api/discord/webhooks'),
+  saveWebhook: (name: string, url: string) => req<{ ok: boolean; name: string }>('POST', '/api/discord/webhooks', { name, url }),
+  testWebhook: (webhook_secret: string, mention?: string | null) =>
+    req<{ ok: boolean }>('POST', '/api/discord/test', { webhook_secret, mention: mention || null }),
   plan: () => req<Plan>('GET', '/api/plan'),
   drift: () => req<Drift>('GET', '/api/drift'),
   adopt: (vm: string, field: string) => req<VMOut>('POST', '/api/drift/adopt', { vm, field }),
@@ -71,6 +87,7 @@ export const api = {
   saveImage: (img: Image) => req<Image>('PUT', `/api/images/${encodeURIComponent(img.id)}`, img),
   deleteImage: (id: string) => req<{ ok: boolean; note?: string }>('DELETE', `/api/images/${encodeURIComponent(id)}`),
   schedules: () => req<ScheduleRow[]>('GET', '/api/schedules'),
+  /** Deprecated: each entry becomes a job definition (jobs/<id>.yaml). */
   saveSchedules: (schedules: Schedule[]) => req<ScheduleRow[]>('PUT', '/api/schedules', { schedules }),
   tokens: () => req<ApiToken[]>('GET', '/api/tokens'),
   createToken: (name: string, scope: TokenScope = 'write', expires_days: number | null = null) =>

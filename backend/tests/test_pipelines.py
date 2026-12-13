@@ -263,6 +263,8 @@ def test_preview_hosts_and_schema(env):  # noqa: F811
     r = c.post("/api/job-defs/preview-hosts", json={"tags": ["web"], "names": ["nope"], "exclude": ["web02"]})
     assert r.json() == {"hosts": ["web01"], "unknown": ["nope"], "not_started": []}
     assert "stages" in c.get("/api/schema/job").json()["properties"]
+    assert len(c.post("/api/cron/preview", json={"cron": "@daily"}).json()["next"]) == 3
+    assert c.post("/api/cron/preview", json={"cron": "nope"}).json()["error"]
     c.put("/api/job-defs/nightly", json=jobdef())
     assert c.put("/api/job-defs/other", json=jobdef()).status_code == 422  # id mismatch
     bad = jobdef(triggers={"schedules": ["61 * * * *"]})

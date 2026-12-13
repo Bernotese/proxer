@@ -1,0 +1,462 @@
+import { useEffect, useMemo, useState } from 'react'
+import { api } from '../api'
+import { InputField } from '../components/ModuleInputs'
+import { Badge, Card, ErrorBox, Field } from '../components/ui'
+import { go } from '../router'
+import type { HostPreview, HostScope, ImageOut, JobDef, JobDefAction, Module, NotifyOn, PipelineStep, Stage, VMOut } from '../types'
+import { PipelineGraph } from './JobParts'
+import { copy, curlFor, describeCron, graphFromDef, when } from './jobUtils'
+
+const ACTIONS: { id: JobDefAction; label: string; help: string }[] = [
+  { id: 'configure', label: 'Configure', help: 'Run modules on the guests (check, then fix)' },
+  { id: 'check', label: 'Check', help: 'Modules in check mode: report drift, change nothing' },
+  { id: 'deploy', label: 'Deploy', help: 'Apply on Proxmox, then configure the guests' },
+  { id: 'apply', label: 'Apply', help: 'Create and change the VMs on Proxmox' },
+  { id: 'plan', label: 'Plan', help: 'What an apply would change (read-only)' },
+  { id: 'drift', label: 'Drift check', help: 'Compare Proxmox and the guests with the spec' },
+  { id: 'updates', label: 'Update check', help: 'Pending apt packages and container images' },
+  { id: 'upgrade', label: 'Upgrade', help: 'Install updates (apt, compose stacks), reboot if wanted' },
+  { id: 'power', label: 'Power', help: 'Start, stop, shut down or reboot the machines' },
+  { id: 'image-build', label: 'Image build', help: 'Build a new template version of an image' },
+  { id: 'backup', label: 'Backup', help: 'Back up the workspace and Proxer config' },
+]
+const SCOPED: JobDefAction[] = ['configure', 'check', 'deploy', 'apply', 'updates', 'upgrade', 'power']
+const MODULES: JobDefAction[] = ['configure', 'check', 'deploy']
+
+const newStep = (n = 1): PipelineStep => ({
+  name: `step ${n}`, action: 'configure', hosts: { all: true, names: [], tags: [], exclude: [] }, modules: null, target: null, options: {}, continue_on_error: false,
+})
+const emptyJob = (): JobDef => ({
+  id: '', name: '', description: '', enabled: true, stages: [{ name: 'configure', steps: [newStep()] }],
+  triggers: { schedules: [], api: false }, notify: { discord: null }, params: {},
+})
+const roleKey = (mid: string, key: string) => `${mid.replace(/-/g, '_')}_${key}`
+
+function move<T>(list: T[], i: number, d: number): T[] {
+  const j = i + d
+  if (j < 0 || j >= list.length) return list
+  const out = [...list]
+  ;[out[i], out[j]] = [out[j], out[i]]
+  return out
+}
+
+export default function JobEditor({ id }: { id?: string }) {
+  const [jd, setJd] = useState<JobDef | null>(id ? null : emptyJob())
+  const [secretsSet, setSecretsSet] = useState<string[]>([])
+  const [token, setToken] = useState<{ created: number; last_used: number | null } | null>(null)
+  const [vms, setVms] = useState<VMOut[]>([])
+  const [mods, setMods] = useState<Module[]>([])
+  const [images, setImages] = useState<ImageOut[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    if (id) api.jobDef(id).then((o) => { setJd(o.job); setSecretsSet(o.secrets_set); setToken(o.token) }).catch((e) => setError(e.message))
+    api.vms().then(setVms).catch(() => {})
+    api.modules().then(setMods).catch(() => {})
+    api.images().then((r) => setImages(r.images)).catch(() => {})
+  }, [id])
+
+  if (!jd) return <ErrorBox error={error} />
+  const set = (patch: Partial<JobDef>) => setJd({ ...jd, ...patch })
+  const setStage = (i: number, s: Stage) => set({ stages: jd.stages.map((x, j) => (j === i ? s : x)) })
+
+  const save = async () => {
+    setSaving(true); setError(null)
+    try {
+      const o = await api.saveJobDef({ ...jd, name: jd.name || jd.id })
+      go(`/jobs/def/${o.job.id}`)
+    } catch (e) { setError((e as Error).message) } finally { setSaving(false) }
+  }
+
+  return (
+    <>
+      <header className="page-head">
+        <div>
+          <div className="muted small"><a href="#/jobs">Jobs</a> / {id ? <><a href={`#/jobs/def/${id}`}>{id}</a> / edit</> : 'new'}</div>
+          <h1>{id ? `Edit ${jd.name || id}` : 'New job'}</h1>
+          <p className="muted">Saved as <code>jobs/{jd.id || '<id>'}.yaml</code> and committed. Stages run in order; the steps of a stage one after the other.</p>
+        </div>
+        <div className="row gap">
+          <button onClick={() => go(id ? `/jobs/def/${id}` : '/jobs')}>Cancel</button>
+          <button className="primary" disabled={saving || !jd.id} onClick={save}>{saving ? 'Saving…' : 'Save & commit'}</button>
+        </div>
+      </header>
+      <ErrorBox error={error} />
+      <div className="stack">
+        <Card title="Job">
+          <div className="row gap">
+            <Field label="ID" hint={id ? 'The file name; cannot change' : 'lowercase letters, digits, dots and dashes'}>
+              <input value={jd.id} disabled={!!id} placeholder="nightly-config" onChange={(e) => set({ id: e.target.value.toLowerCase() })} />
+            </Field>
+            <Field label="Name"><input value={jd.name} placeholder={jd.id} onChange={(e) => set({ name: e.target.value })} /></Field>
+          </div>
+          <Field label="Description"><input value={jd.description} onChange={(e) => set({ description: e.target.value })} /></Field>
+          <label className="check"><input type="checkbox" checked={jd.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> Enabled (schedules and the API trigger only start enabled jobs)</label>
+        </Card>
+
+        <Card title="Pipeline preview">
+          <PipelineGraph stages={graphFromDef(jd)} />
+        </Card>
+
+        {jd.stages.map((stage, si) => (
+          <Card key={si} title={`Stage ${si + 1}`} actions={
+            <div className="row gap">
+              <button className="small" disabled={si === 0} onClick={() => set({ stages: move(jd.stages, si, -1) })}>←</button>
+              <button className="small" disabled={si === jd.stages.length - 1} onClick={() => set({ stages: move(jd.stages, si, 1) })}>→</button>
+              <button className="small" disabled={jd.stages.length === 1} onClick={() => set({ stages: jd.stages.filter((_, j) => j !== si) })}>Remove stage</button>
+            </div>
+          }>
+            <Field label="Stage name"><input value={stage.name} onChange={(e) => setStage(si, { ...stage, name: e.target.value })} /></Field>
+            <div className="stack tight">
+              {stage.steps.map((step, sj) => (
+                <StepEditor key={sj} step={step} index={sj} count={stage.steps.length} vms={vms} mods={mods} images={images}
+                  secretsSet={secretsSet}
+                  onChange={(s) => setStage(si, { ...stage, steps: stage.steps.map((x, j) => (j === sj ? s : x)) })}
+                  onMove={(d) => setStage(si, { ...stage, steps: move(stage.steps, sj, d) })}
+                  onRemove={() => setStage(si, { ...stage, steps: stage.steps.filter((_, j) => j !== sj) })} />
+              ))}
+            </div>
+            <button style={{ marginTop: 10 }} onClick={() => setStage(si, { ...stage, steps: [...stage.steps, newStep(stage.steps.length + 1)] })}>+ Add step</button>
+          </Card>
+        ))}
+        <div><button onClick={() => set({ stages: [...jd.stages, { name: `stage ${jd.stages.length + 1}`, steps: [newStep()] }] })}>+ Add stage</button></div>
+
+        <div className="split">
+          <SchedulesCard jd={jd} set={set} />
+          <ApiCard jd={jd} set={set} saved={!!id} token={token} setToken={setToken} />
+        </div>
+        <div className="split">
+          <DiscordCard jd={jd} set={set} />
+          <ParamsCard jd={jd} set={set} />
+        </div>
+      </div>
+    </>
+  )
+}
+
+// --- one step ----------------------------------------------------------------------------------------
+function StepEditor({ step, index, count, vms, mods, images, secretsSet, onChange, onMove, onRemove }: {
+  step: PipelineStep; index: number; count: number; vms: VMOut[]; mods: Module[]; images: ImageOut[]; secretsSet: string[]
+  onChange: (s: PipelineStep) => void; onMove: (d: number) => void; onRemove: () => void
+}) {
+  const set = (patch: Partial<PipelineStep>) => onChange({ ...step, ...patch })
+  const opt = (k: string, v: unknown) => set({ options: { ...step.options, [k]: v } })
+  const o = step.options
+  const help = ACTIONS.find((a) => a.id === step.action)?.help
+  return (
+    <div className="step-edit">
+      <div className="row gap center between">
+        <strong>Step {index + 1}</strong>
+        <div className="row gap">
+          <button className="small" disabled={index === 0} onClick={() => onMove(-1)}>↑</button>
+          <button className="small" disabled={index === count - 1} onClick={() => onMove(1)}>↓</button>
+          <button className="small" onClick={onRemove} disabled={count === 1}>Remove</button>
+        </div>
+      </div>
+      <div className="row gap">
+        <Field label="Name"><input value={step.name} onChange={(e) => set({ name: e.target.value })} /></Field>
+        <Field label="Action" hint={help}>
+          <select value={step.action} onChange={(e) => {
+            const a = e.target.value as JobDefAction
+            set({ action: a, modules: MODULES.includes(a) ? step.modules : null, target: a === 'image-build' ? step.target : null, options: {} })
+          }}>
+            {ACTIONS.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+          </select>
+        </Field>
+      </div>
+      {SCOPED.includes(step.action) && <HostPicker scope={step.hosts} vms={vms} onChange={(hosts) => set({ hosts })} />}
+      {step.action === 'image-build' && (
+        <Field label="Image">
+          <select value={step.target ?? ''} onChange={(e) => set({ target: e.target.value || null })}>
+            <option value="">every image</option>
+            {images.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.id})</option>)}
+          </select>
+        </Field>
+      )}
+      {step.action === 'upgrade' && (
+        <div className="row gap wrap">
+          {(['apt', 'docker', 'prune', 'reboot'] as const).map((k) => (
+            <label key={k} className="check"><input type="checkbox" checked={o[k] === undefined ? k === 'apt' || k === 'docker' : !!o[k]} onChange={(e) => opt(k, e.target.checked)} /> {k === 'reboot' ? 'reboot if required' : k === 'prune' ? 'prune old images' : k}</label>
+          ))}
+        </div>
+      )}
+      {(step.action === 'apply' || step.action === 'deploy') && (
+        <div className="row gap wrap">
+          <label className="check"><input type="checkbox" checked={!!o.allow_replace} onChange={(e) => opt('allow_replace', e.target.checked)} /> allow recreating VMs (disks are lost)</label>
+          <span className="muted small">Destroying VMs is never done by a job.</span>
+        </div>
+      )}
+      {step.action === 'drift' && (
+        <label className="check"><input type="checkbox" checked={o.guests !== false} onChange={(e) => opt('guests', e.target.checked)} /> also check modules on guests with guest drift on</label>
+      )}
+      {step.action === 'power' && (
+        <Field label="Power action">
+          <select value={String(o.action ?? 'start')} onChange={(e) => opt('action', e.target.value)}>
+            {['start', 'shutdown', 'stop', 'reboot', 'reset'].map((a) => <option key={a}>{a}</option>)}
+          </select>
+        </Field>
+      )}
+      {MODULES.includes(step.action) && <ModulePicker step={step} mods={mods} secretsSet={secretsSet} onChange={(modules) => set({ modules })} />}
+      <label className="check small"><input type="checkbox" checked={step.continue_on_error} onChange={(e) => set({ continue_on_error: e.target.checked })} /> continue the pipeline when this step fails</label>
+    </div>
+  )
+}
+
+function ChipInput({ values, options, placeholder, onChange }: { values: string[]; options: string[]; placeholder: string; onChange: (v: string[]) => void }) {
+  const rest = options.filter((x) => !values.includes(x))
+  return (
+    <div className="chips center">
+      {values.map((v) => <span key={v} className="chip">{v} <button className="link" onClick={() => onChange(values.filter((x) => x !== v))}>×</button></span>)}
+      <select value="" onChange={(e) => e.target.value && onChange([...values, e.target.value])}>
+        <option value="">{placeholder}</option>
+        {rest.map((x) => <option key={x} value={x}>{x}</option>)}
+      </select>
+    </div>
+  )
+}
+
+function HostPicker({ scope, vms, onChange }: { scope: HostScope; vms: VMOut[]; onChange: (s: HostScope) => void }) {
+  const [preview, setPreview] = useState<HostPreview | null>(null)
+  const names = vms.map((v) => v.vm.name)
+  const tags = useMemo(() => [...new Set(vms.flatMap((v) => v.vm.tags))].sort(), [vms])
+  const key = JSON.stringify(scope)
+  useEffect(() => {
+    const t = window.setTimeout(() => api.previewHosts(scope).then(setPreview).catch(() => setPreview(null)), 250)
+    return () => window.clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key])
+  return (
+    <div className="host-picker">
+      <div className="row gap center">
+        <span className="field-label">Hosts</span>
+        <div className="segmented">
+          <button className={scope.all ? 'active' : ''} onClick={() => onChange({ ...scope, all: true })}>All machines</button>
+          <button className={!scope.all ? 'active' : ''} onClick={() => onChange({ ...scope, all: false })}>By name / tag</button>
+        </div>
+      </div>
+      {!scope.all && (
+        <div className="row gap">
+          <Field label="Names"><ChipInput values={scope.names} options={names} placeholder="+ machine" onChange={(v) => onChange({ ...scope, names: v })} /></Field>
+          <Field label="Tags"><ChipInput values={scope.tags} options={tags} placeholder="+ tag" onChange={(v) => onChange({ ...scope, tags: v })} /></Field>
+        </div>
+      )}
+      <Field label="Except"><ChipInput values={scope.exclude} options={names} placeholder="+ exclude" onChange={(v) => onChange({ ...scope, exclude: v })} /></Field>
+      {preview && (
+        <div className="small">
+          <span className="muted">Matches now: </span>
+          {preview.hosts.length === 0 ? <span className="bad-text">no machine</span> : preview.hosts.map((h) => (
+            <span key={h} className={`chip${preview.not_started.includes(h) ? ' off' : ''}`} title={preview.not_started.includes(h) ? 'not started in the spec: skipped' : ''}>{h}</span>
+          ))}
+          {preview.unknown.length > 0 && <span className="bad-text"> · not in the spec: {preview.unknown.join(', ')}</span>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ModulePicker({ step, mods, secretsSet, onChange }: { step: PipelineStep; mods: Module[]; secretsSet: string[]; onChange: (m: PipelineStep['modules']) => void }) {
+  const list = step.modules
+  const byId = Object.fromEntries(mods.map((m) => [m.id, m]))
+  return (
+    <div className="module-picker">
+      <div className="row gap center">
+        <span className="field-label">Modules</span>
+        <div className="segmented">
+          <button className={list === null ? 'active' : ''} onClick={() => onChange(null)}>Each VM's own</button>
+          <button className={list !== null ? 'active' : ''} onClick={() => onChange(list ?? [])}>These modules</button>
+        </div>
+      </div>
+      {list === null ? <p className="muted small">Runs the modules each machine has in its spec, baseline first.</p> : (
+        <>
+          <p className="muted small">Runs exactly these modules, with these inputs, on every matched machine (like a playbook). Secret inputs are stored outside git.</p>
+          {list.map((sel, i) => {
+            const mod = byId[sel.id]
+            const inputs = Object.entries(mod?.inputs ?? {})
+            return (
+              <div key={sel.id} className="app selected">
+                <div className="row between center">
+                  <span><strong>{mod?.name ?? sel.id}</strong> <code>{sel.id}</code>{!mod && <Badge tone="bad">unknown</Badge>}</span>
+                  <span className="row gap">
+                    <button className="small" disabled={i === 0} onClick={() => { const n = [...list]; [n[i - 1], n[i]] = [n[i], n[i - 1]]; onChange(n) }}>↑</button>
+                    <button className="small" onClick={() => onChange(list.filter((_, j) => j !== i))}>Remove</button>
+                  </span>
+                </div>
+                {inputs.length > 0 && (
+                  <div className="app-vars">
+                    {inputs.map(([key, spec]) => (
+                      <InputField key={key} name={key} spec={spec} value={sel.inputs[key]} isSet={secretsSet.includes(roleKey(sel.id, key))}
+                        onChange={(v) => onChange(list.map((x, j) => (j === i ? { ...x, inputs: { ...x.inputs, [key]: v } } : x)))} />
+                    ))}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+          <select value="" onChange={(e) => e.target.value && onChange([...list, { id: e.target.value, inputs: {} }])}>
+            <option value="">+ add module</option>
+            {mods.filter((m) => !list.some((s) => s.id === m.id)).map((m) => <option key={m.id} value={m.id}>{m.name} ({m.id})</option>)}
+          </select>
+        </>
+      )}
+    </div>
+  )
+}
+
+// --- triggers & notifications -------------------------------------------------------------------------
+function CronRow({ cron, onChange, onRemove }: { cron: string; onChange: (v: string) => void; onRemove: () => void }) {
+  const [info, setInfo] = useState<{ error: string | null; next: number[] } | null>(null)
+  useEffect(() => {
+    const t = window.setTimeout(() => api.cronPreview(cron).then(setInfo).catch(() => setInfo(null)), 300)
+    return () => window.clearTimeout(t)
+  }, [cron])
+  return (
+    <div className="cron-row">
+      <div className="row gap center">
+        <input className="mono" value={cron} onChange={(e) => onChange(e.target.value)} />
+        <button className="small" onClick={onRemove}>Remove</button>
+      </div>
+      <div className="small">
+        {info?.error ? <span className="bad-text">{info.error}</span> : <>
+          {describeCron(cron) !== cron && <strong>{describeCron(cron)}</strong>}
+          {info && <span className="muted"> · next: {info.next.map((t) => when(t)).join(' · ')}</span>}
+        </>}
+      </div>
+    </div>
+  )
+}
+
+type CardProps = { jd: JobDef; set: (p: Partial<JobDef>) => void }
+
+function SchedulesCard({ jd, set }: CardProps) {
+  const s = jd.triggers.schedules
+  const put = (list: string[]) => set({ triggers: { ...jd.triggers, schedules: list } })
+  return (
+    <Card title="Schedules" actions={<button className="small" onClick={() => put([...s, '0 3 * * *'])}>+ Add</button>}>
+      {s.length === 0 && <p className="muted small">No schedule: the job runs when you start it (or via the API).</p>}
+      {s.map((c, i) => <CronRow key={i} cron={c} onChange={(v) => put(s.map((x, j) => (j === i ? v : x)))} onRemove={() => put(s.filter((_, j) => j !== i))} />)}
+      <p className="muted small">minute hour day month weekday, or @hourly, @daily, @weekly, @monthly. A run that cannot start because another one is busy waits up to 30 minutes.</p>
+    </Card>
+  )
+}
+
+function ApiCard({ jd, set, saved, token, setToken }: CardProps & { saved: boolean; token: { created: number; last_used: number | null } | null; setToken: (t: { created: number; last_used: number | null } | null) => void }) {
+  const [shown, setShown] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
+  const rotate = async () => {
+    setError(null)
+    try { const r = await api.rotateJobToken(jd.id); setShown(r.token); setToken({ created: r.created, last_used: null }) } catch (e) { setError((e as Error).message) }
+  }
+  const revoke = async () => {
+    try { await api.revokeJobToken(jd.id); setToken(null); setShown(null) } catch (e) { setError((e as Error).message) }
+  }
+  const example = curlFor(jd.id || '<id>', shown ?? '<token>', Object.keys(jd.params).length ? Object.fromEntries(Object.entries(jd.params).map(([k, p]) => [k, p.default ?? ''])) : undefined)
+  return (
+    <Card title="API trigger">
+      <ErrorBox error={error} />
+      <label className="check"><input type="checkbox" checked={jd.triggers.api} onChange={(e) => set({ triggers: { ...jd.triggers, api: e.target.checked } })} /> Allow starting this job with its trigger token (no login needed)</label>
+      {jd.triggers.api && (
+        <div className="stack tight" style={{ marginTop: 10 }}>
+          {!saved ? <p className="muted small">Save the job first, then create its token here.</p> : (
+            <>
+              <div className="row gap center">
+                <span className="small">{token ? <>Token created {when(token.created)}{token.last_used ? `, last used ${when(token.last_used)}` : ', never used'}</> : 'No token yet.'}</span>
+                <button className="small" onClick={rotate}>{token ? 'Rotate' : 'Create token'}</button>
+                {token && <button className="small" onClick={revoke}>Revoke</button>}
+              </div>
+              {shown && <div className="warn small">Copy the token now; it is not shown again: <code className="break">{shown}</code></div>}
+            </>
+          )}
+          <pre className="code small">{example}</pre>
+          <div><button className="small" onClick={async () => { setCopied(await copy(example)); window.setTimeout(() => setCopied(false), 1500) }}>{copied ? 'Copied ✓' : 'Copy curl'}</button></div>
+          <p className="muted small">Or with a login/API token: <code>POST /api/job-defs/{jd.id || '<id>'}/run</code>. Header <code>X-Proxer-Token</code> or <code>?token=</code>; rate-limited.</p>
+        </div>
+      )}
+    </Card>
+  )
+}
+
+function DiscordCard({ jd, set }: CardProps) {
+  const d = jd.notify.discord
+  const [hooks, setHooks] = useState<{ name: string; description: string }[]>([])
+  const [adding, setAdding] = useState(false)
+  const [name, setName] = useState('discord/alerts')
+  const [url, setUrl] = useState('')
+  const [msg, setMsg] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const load = () => api.webhooks().then(setHooks).catch(() => {})
+  useEffect(() => { load() }, [])
+  const put = (patch: Partial<NonNullable<typeof d>> | null) =>
+    set({ notify: { discord: patch === null ? null : { webhook_secret: '', on: ['failure'], mention: null, ...(d ?? {}), ...patch } } })
+  const addHook = async () => {
+    setError(null)
+    try { await api.saveWebhook(name, url); await load(); put({ webhook_secret: name }); setAdding(false); setUrl('') } catch (e) { setError((e as Error).message) }
+  }
+  const test = async () => {
+    setError(null); setMsg(null)
+    try { await api.testWebhook(d!.webhook_secret, d!.mention); setMsg('Test message sent ✓') } catch (e) { setError((e as Error).message) }
+  }
+  const toggleOn = (k: NotifyOn, on: boolean) => {
+    const list = new Set(d?.on ?? [])
+    if (on) list.add(k); else list.delete(k)
+    put({ on: [...list] as NotifyOn[] })
+  }
+  return (
+    <Card title="Discord">
+      <ErrorBox error={error} />
+      <label className="check"><input type="checkbox" checked={!!d} onChange={(e) => put(e.target.checked ? {} : null)} /> Post to a Discord channel when a run ends</label>
+      {d && (
+        <div className="stack tight" style={{ marginTop: 10 }}>
+          <Field label="Webhook (from the secret store)" hint="The URL is a credential: it stays in the secret store and never shows up in logs.">
+            <div className="row gap">
+              <select value={d.webhook_secret} onChange={(e) => put({ webhook_secret: e.target.value })}>
+                <option value="">– pick –</option>
+                {hooks.map((h) => <option key={h.name} value={h.name}>{h.name}</option>)}
+              </select>
+              <button className="small" onClick={() => setAdding(!adding)}>+ New webhook</button>
+            </div>
+          </Field>
+          {adding && (
+            <div className="row gap">
+              <Field label="Secret name"><input value={name} onChange={(e) => setName(e.target.value)} /></Field>
+              <Field label="Webhook URL" hint="Discord: channel settings → Integrations → Webhooks"><input type="password" value={url} placeholder="https://discord.com/api/webhooks/…" onChange={(e) => setUrl(e.target.value)} /></Field>
+              <button className="primary small" style={{ alignSelf: 'center' }} onClick={addHook}>Store</button>
+            </div>
+          )}
+          <div className="row gap center wrap">
+            <span className="field-label">Notify on</span>
+            {(['failure', 'success', 'always'] as NotifyOn[]).map((k) => (
+              <label key={k} className="check"><input type="checkbox" checked={d.on.includes(k)} onChange={(e) => toggleOn(k, e.target.checked)} /> {k}</label>
+            ))}
+          </div>
+          <Field label="Mention (optional)" hint="@here, @everyone, <@user id> or <@&role id>"><input value={d.mention ?? ''} onChange={(e) => put({ mention: e.target.value || null })} /></Field>
+          <div className="row gap center"><button className="small" disabled={!d.webhook_secret} onClick={test}>Send test notification</button>{msg && <span className="ok-text small">{msg}</span>}</div>
+        </div>
+      )}
+    </Card>
+  )
+}
+
+function ParamsCard({ jd, set }: CardProps) {
+  const entries = Object.entries(jd.params)
+  const [newName, setNewName] = useState('')
+  const put = (params: JobDef['params']) => set({ params })
+  return (
+    <Card title="Parameters">
+      <p className="muted small">Variables a run can set (UI, API, webhook body <code>{'{"params": {...}}'}</code>). Use them as <code>{'${name}'}</code> in module inputs and options. Only declared names are accepted.</p>
+      {entries.map(([k, p]) => (
+        <div key={k} className="row gap center">
+          <code>{k}</code>
+          <Field label="Default"><input value={String(p.default ?? '')} onChange={(e) => put({ ...jd.params, [k]: { ...p, default: e.target.value } })} /></Field>
+          <Field label="Description"><input value={p.description} onChange={(e) => put({ ...jd.params, [k]: { ...p, description: e.target.value } })} /></Field>
+          <button className="small" onClick={() => { const n = { ...jd.params }; delete n[k]; put(n) }}>Remove</button>
+        </div>
+      ))}
+      <div className="row gap center">
+        <input placeholder="name, e.g. version" value={newName} onChange={(e) => setNewName(e.target.value.toLowerCase())} />
+        <button className="small" disabled={!/^[a-z_][a-z0-9_]*$/.test(newName) || newName in jd.params} onClick={() => { put({ ...jd.params, [newName]: { description: '', default: '' } }); setNewName('') }}>+ Add</button>
+      </div>
+    </Card>
+  )
+}

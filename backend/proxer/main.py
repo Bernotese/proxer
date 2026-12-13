@@ -121,7 +121,8 @@ app = FastAPI(title="Proxer", version=__version__, lifespan=lifespan,
 PUBLIC_API = {"/api/auth/login", "/api/auth/status", "/api/health"}
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 # POSTs that change nothing: a read-only token may use them.
-READ_ONLY_POSTS = {"/api/preview", "/api/modules/validate", "/api/secrets/generate", "/api/job-defs/preview-hosts"}
+READ_ONLY_POSTS = {"/api/preview", "/api/modules/validate", "/api/secrets/generate", "/api/job-defs/preview-hosts",
+                   "/api/cron/preview"}
 # Authenticated by the job's own trigger token, not a session (see hook_job).
 HOOKS = "/api/hooks/"
 # The UI's own security headers. Swagger UI (/api/docs) loads its JS and CSS from a CDN, so it gets none.
@@ -1233,6 +1234,16 @@ def delete_jobdef(job_id: str, request: Request) -> dict:
 def preview_hosts(scope: HostScope) -> dict:
     """Which machines a host scope matches right now."""
     return scope_preview(scope, store.list_vms())
+
+
+class CronIn(BaseModel):
+    cron: str
+
+
+@app.post("/api/cron/preview")
+def cron_preview(body: CronIn) -> dict:
+    """Is a cron expression valid, and when would it run next (the next 3 times)."""
+    return {"error": validate_cron(body.cron), "next": next_runs(body.cron, datetime.now(), 3)}
 
 
 class RunIn(BaseModel):

@@ -102,7 +102,7 @@ function Shell({ authEnabled, onLogout }: { authEnabled: boolean; onLogout: () =
   switch (route[0]) {
     case 'vms': page = <VmEditor key={route[1]} name={route[1] === 'new' ? undefined : route[1]} />; break
     case 'code': page = <CodeBrowser initial={route.slice(1).join('/')} />; break
-    case 'jobs': page = <Jobs selected={route[1]} />; break
+    case 'jobs': page = <Jobs route={route.slice(1)} />; break
     case 'images': page = <Images />; break
     case 'modules':
       if (route[1] === 'new') page = <ModuleEditor key={`new-${route[2] ?? ''}`} from={route[2]} />

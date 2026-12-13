@@ -251,8 +251,10 @@ def _apply(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list[st
         rep.log("No machine matches the host scope")
         return True
     ids = o.get("destroy_vmids")
+    # Destroying needs the explicit VM IDs, as in the UI's confirm dialog: never "whatever is gone".
     return engine.apply(rep, ApplyOptions(
-        allow_destroy=bool(o.get("allow_destroy")), allow_replace=bool(o.get("allow_replace")),
+        allow_destroy=bool(o.get("allow_destroy")) and isinstance(ids, list),
+        allow_replace=bool(o.get("allow_replace")),
         only=None if step.hosts.all and not step.hosts.exclude else set(hosts),
         destroy_vmids={int(x) for x in ids} if isinstance(ids, list) else None))
 

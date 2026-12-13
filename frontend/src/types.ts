@@ -84,6 +84,7 @@ export type Settings = {
   template_vmid_min: number
   template_vmid_max: number
   drift_interval_min: number
+  public_url?: string | null
   templates: Record<string, Template>
 }
 
@@ -109,7 +110,10 @@ export type Schedule = {
   id: string; cron: string; action: ScheduleAction; target?: string | null; enabled: boolean
   options?: Record<string, unknown>
 }
-export type ScheduleRow = Schedule & {
+/** A cron trigger (GET /api/schedules): of a job definition (action 'pipeline'), an image or the drift check. */
+export type ScheduleRow = {
+  id: string; cron: string; action: ScheduleAction | 'pipeline'; target?: string | null; enabled: boolean
+  options?: Record<string, unknown>; job_def: string | null; name: string
   next: number | null; error: string | null; builtin: boolean
   last: { due?: number; status?: string; job?: string; at?: number; error?: string } | null
 }
@@ -139,13 +143,44 @@ export type NodesInfo = { ok: boolean; error?: string; nodes?: Record<string, un
 
 export type JobAction = 'plan' | 'apply' | 'configure' | 'check' | 'deploy' | 'destroy' | 'drift' | 'image-build' | 'power'
   | 'updates' | 'upgrade'
-export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed'
+export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 export type Job = {
-  id: string; action: JobAction; target: string | null; options: Record<string, unknown>; source: string
+  id: string; action: JobAction | 'pipeline'; target: string | null; options: Record<string, unknown>; source: string
   status: JobStatus; created: number; finished: number | null; lines: number
+  job_def: string | null; actor: string | null; params: Record<string, unknown>; rerun_of: string | null
+  started: number | null; cancel_requested: boolean; stages: { name: string; status: string }[]
 }
 export type JobEvent = { type: string; kind?: string; t: number; [k: string]: unknown }
-export type JobFull = Job & { log: string[]; events: JobEvent[] }
+export type PipelineStepState = {
+  name: string; action: JobDefAction; hosts: string[]; skipped_hosts: string[]; modules: string[] | null
+  continue_on_error: boolean; status: string; host_status: Record<string, string>
+  started?: number; finished?: number; allowed_failure?: boolean
+}
+export type PipelineState = { name: string; stages: { name: string; status: string; steps: PipelineStepState[] }[] }
+export type JobFull = Job & { log: string[]; events: JobEvent[]; pipeline: PipelineState | null }
+
+// Job definitions (jobs/<id>.yaml)
+export type JobDefAction = 'configure' | 'check' | 'apply' | 'deploy' | 'plan' | 'drift' | 'updates' | 'upgrade'
+  | 'image-build' | 'power' | 'backup'
+export type HostScope = { all: boolean; names: string[]; tags: string[]; exclude: string[] }
+export type PipelineStep = {
+  name: string; action: JobDefAction; hosts: HostScope; modules: ModuleSelection[] | null
+  target?: string | null; options: Record<string, unknown>; continue_on_error: boolean
+}
+export type Stage = { name: string; steps: PipelineStep[] }
+export type NotifyOn = 'failure' | 'success' | 'always'
+export type DiscordNotify = { webhook_secret: string; on: NotifyOn[]; mention?: string | null }
+export type JobParam = { description: string; default: string | number | boolean | null }
+export type JobDef = {
+  id: string; name: string; description: string; enabled: boolean; stages: Stage[]
+  triggers: { schedules: string[]; api: boolean }; notify: { discord: DiscordNotify | null }
+  params: Record<string, JobParam>
+}
+export type JobDefOut = {
+  job: JobDef; runs: Job[]; next: number | null; token: { created: number; last_used: number | null } | null
+  secrets_set: string[]; running: boolean; schedules?: { cron: string; error: string | null; next: number[] }[]
+}
+export type HostPreview = { hosts: string[]; unknown: string[]; not_started: string[] }
 export type Commit = { hash: string; author: string; date: string; subject: string }
 export type Info = {
   version: string; workspace: string; engine?: string; secrets_file: string

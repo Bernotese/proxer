@@ -1,124 +1,459 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { Badge, Card, ErrorBox } from '../components/ui'
 import RunButtons from '../components/RunButtons'
 import PlanTable from '../components/PlanTable'
 import { go } from '../router'
-import type { Change, Job, JobEvent } from '../types'
+import type { Change, JobDefOut, JobEvent, JobFull, PipelineState } from '../types'
+import JobEditor from './JobEditor'
+import { PipelineGraph, RunStrip, StatusPill } from './JobParts'
+import {
+  applyEvent, ago, curlFor, describeCron, duration, graphFromDef, graphFromState, runTitle, when, type Sel,
+} from './jobUtils'
 
-const tone = (s: string) => (s === 'succeeded' ? 'ok' : s === 'failed' ? 'bad' : 'busy')
-const time = (t: number) => new Date(t * 1000).toLocaleString()
+/** #/jobs, #/jobs/new, #/jobs/def/<id>, #/jobs/def/<id>/edit, #/jobs/<run id> */
+export default function Jobs({ route }: { route: string[] }) {
+  if (route[0] === 'new') return <JobEditor key="new" />
+  if (route[0] === 'def' && route[1]) {
+    return route[2] === 'edit' ? <JobEditor key={`edit-${route[1]}`} id={route[1]} /> : <JobDetail key={route[1]} id={route[1]} />
+  }
+  if (route[0]) return <RunView key={route[0]} id={route[0]} />
+  return <JobsHome />
+}
 
-export default function Jobs({ selected }: { selected?: string }) {
-  const [jobs, setJobs] = useState<Job[]>([])
+function usePoll<T>(load: () => Promise<T>, ms: number, deps: unknown[] = []): [T | null, string | null, () => void] {
+  const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState<string | null>(null)
-
+  const ref = useRef(load)
+  useEffect(() => { ref.current = load })
+  const [tick, setTick] = useState(0)
   useEffect(() => {
-    const load = () => api.jobs().then(setJobs).catch((e) => setError(e.message))
-    load()
-    const t = window.setInterval(load, 2000)
-    return () => window.clearInterval(t)
-  }, [])
+    let stop = false
+    const run = () => { if (!document.hidden) ref.current().then((d) => { if (!stop) { setData(d); setError(null) } }).catch((e) => { if (!stop) setError(e.message) }) }
+    run()
+    const t = window.setInterval(run, ms)
+    return () => { stop = true; window.clearInterval(t) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ms, tick, ...deps])
+  return [data, error, () => setTick((x) => x + 1)]
+}
+
+// --- list ------------------------------------------------------------------------------------------
+function TriggerIcons({ out }: { out: JobDefOut }) {
+  const j = out.job
+  return (
+    <span className="chips small">
+      {j.triggers.schedules.length > 0 && <span className="chip" title={j.triggers.schedules.map(describeCron).join('\n')}>⏱ {j.triggers.schedules.length === 1 ? describeCron(j.triggers.schedules[0]) : `${j.triggers.schedules.length} schedules`}</span>}
+      {j.triggers.api && <span className="chip" title={out.token ? 'API trigger with token' : 'API trigger on, but no token yet'}>⚡ API{out.token ? '' : ' (no token)'}</span>}
+      {j.notify.discord && <span className="chip" title={`Discord on ${j.notify.discord.on.join(', ')}`}>🔔 Discord</span>}
+    </span>
+  )
+}
+
+function JobsHome() {
+  const [defs, defsError, reloadDefs] = usePoll(() => api.jobDefs(), 3000)
+  const [jobs] = usePoll(() => api.jobs(), 3000)
+  const [error, setError] = useState<string | null>(null)
+  const adhoc = (jobs ?? []).filter((j) => !j.job_def).slice(0, 25)
+  const busy = (jobs ?? []).some((j) => j.status === 'running' || j.status === 'queued')
+
+  const runNow = async (id: string, hasParams: boolean) => {
+    if (hasParams) { go(`/jobs/def/${id}`); return }
+    setError(null)
+    try { const j = await api.runJobDef(id); go(`/jobs/${j.id}`) } catch (e) { setError((e as Error).message); reloadDefs() }
+  }
 
   return (
     <>
       <header className="page-head">
         <div>
           <h1>Jobs</h1>
-          <p className="muted">Engine runs: plans, applies, module runs, drift checks and image builds. One at a time.</p>
+          <p className="muted">Pipelines of stages and steps in <code>jobs/*.yaml</code>: run them by hand, on a schedule or from a webhook. One run at a time.</p>
         </div>
-        <RunButtons />
+        <button className="primary" onClick={() => go('/jobs/new')}>+ New job</button>
       </header>
-      <ErrorBox error={error} />
-      <div className="split code-split">
-        <Card>
-          {jobs.length === 0 && <p className="muted">No jobs yet.</p>}
-          {jobs.map((j) => (
-            <button key={j.id} className={j.id === selected ? 'job-row active' : 'job-row'} onClick={() => go(`/jobs/${j.id}`)}>
-              <strong>{j.action}</strong>{j.target && <span className="muted"> {j.target}</span>} <Badge tone={tone(j.status)}>{j.status}</Badge>
-              <div className="muted small">{time(j.created)}{j.source !== 'ui' && ` · ${j.source}`}</div>
-            </button>
-          ))}
+      <ErrorBox error={error ?? defsError} />
+      {defs && Object.keys(defs.broken).length > 0 && (
+        <div className="warn small stack-gap">Files that do not load: {Object.entries(defs.broken).map(([f, e]) => <div key={f}><code>{f}</code>: {e}</div>)}</div>
+      )}
+      <div className="stack">
+        <Card title="Job definitions" actions={busy ? <Badge tone="busy">a run is in progress</Badge> : undefined}>
+          {defs && defs.jobs.length === 0 && (
+            <p className="muted">No jobs yet. A job is a pipeline: e.g. stage <em>configure</em> runs the modules on <code>#web</code>, then stage <em>verify</em> checks everything; nightly, with a Discord message when it fails.</p>
+          )}
+          <div className="jobdef-list">
+            {(defs?.jobs ?? []).map((o) => {
+              const last = o.runs[0]
+              return (
+                <div key={o.job.id} className={`jobdef-row${o.job.enabled ? '' : ' off'}`}>
+                  <a className="jobdef-main" href={`#/jobs/def/${o.job.id}`}>
+                    <div className="row gap center">
+                      <strong>{o.job.name || o.job.id}</strong>
+                      {!o.job.enabled && <Badge>disabled</Badge>}
+                      {o.running && <Badge tone="busy">running</Badge>}
+                    </div>
+                    <div className="muted small">
+                      <code>{o.job.id}</code> · {o.job.stages.length} stage(s), {o.job.stages.reduce((n, s) => n + s.steps.length, 0)} step(s)
+                      {o.job.description && <> · {o.job.description}</>}
+                    </div>
+                  </a>
+                  <TriggerIcons out={o} />
+                  <div className="jobdef-runs">
+                    <RunStrip runs={o.runs} />
+                    <div className="muted small">
+                      {last ? <>last: <span className={`status-${last.status}`}>{last.status}</span> {ago(last.created)}</> : 'never ran'}
+                      {o.next && <> · next {when(o.next)}</>}
+                    </div>
+                  </div>
+                  <div className="row gap">
+                    <button disabled={busy} title={busy ? 'Another run is in progress' : 'Run now'} onClick={() => runNow(o.job.id, Object.keys(o.job.params).length > 0)}>▶ Run</button>
+                    <button onClick={() => go(`/jobs/def/${o.job.id}/edit`)}>Edit</button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
         </Card>
-        {selected ? <JobView key={selected} id={selected} /> : <Card><p className="muted">Pick a job to see what it did.</p></Card>}
+        <Card title="Ad-hoc runs" actions={<RunButtons />}>
+          <p className="muted small">Quick actions from the UI, the API (<code>POST /api/jobs</code>) and the machine pages.</p>
+          {adhoc.length === 0 ? <p className="muted">None yet.</p> : (
+            <table className="table">
+              <thead><tr><th>Status</th><th>Action</th><th>Started</th><th>Duration</th><th>By</th></tr></thead>
+              <tbody>
+                {adhoc.map((j) => (
+                  <tr key={j.id} className="click" onClick={() => go(`/jobs/${j.id}`)}>
+                    <td><StatusPill status={j.status} /></td>
+                    <td><a href={`#/jobs/${j.id}`}><strong>{j.action}</strong>{j.target && <span className="muted"> {j.target}</span>}</a></td>
+                    <td className="small">{when(j.created)}</td>
+                    <td className="small">{duration(j.started ?? j.created, j.finished)}</td>
+                    <td className="small muted">{j.source}{j.actor && j.actor !== 'admin' ? ` · ${j.actor}` : ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </Card>
       </div>
     </>
   )
 }
 
-function JobView({ id }: { id: string }) {
+// --- detail ------------------------------------------------------------------------------------------
+function RunDialog({ out, onClose }: { out: JobDefOut; onClose: () => void }) {
+  const params = Object.entries(out.job.params)
+  const [values, setValues] = useState<Record<string, unknown>>(() => Object.fromEntries(params.map(([k, p]) => [k, p.default ?? ''])))
+  const [error, setError] = useState<string | null>(null)
+  const start = async () => {
+    setError(null)
+    try { const j = await api.runJobDef(out.job.id, values); go(`/jobs/${j.id}`) } catch (e) { setError((e as Error).message) }
+  }
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal upd-modal" onClick={(e) => e.stopPropagation()}>
+        <Card title={`Run ${out.job.name || out.job.id}`}>
+          <ErrorBox error={error} />
+          <div className="stack tight">
+            {params.map(([k, p]) => (
+              <label key={k} className="field">
+                <span className="field-label"><code>{k}</code></span>
+                {typeof p.default === 'boolean'
+                  ? <input type="checkbox" checked={!!values[k]} onChange={(e) => setValues({ ...values, [k]: e.target.checked })} />
+                  : <input value={String(values[k] ?? '')} onChange={(e) => setValues({ ...values, [k]: e.target.value })} />}
+                {p.description && <span className="field-hint">{p.description}</span>}
+              </label>
+            ))}
+          </div>
+          <div className="row gap modal-foot" style={{ justifyContent: 'flex-end' }}>
+            <button onClick={onClose}>Cancel</button>
+            <button className="primary" onClick={start}>▶ Run</button>
+          </div>
+        </Card>
+      </div>
+    </div>
+  )
+}
+
+function JobDetail({ id }: { id: string }) {
+  const [out, error, reload] = usePoll(() => api.jobDef(id), 3000, [id])
+  const [err, setErr] = useState<string | null>(null)
+  const [running, setRunning] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+
+  if (!out) return <ErrorBox error={error} />
+  const j = out.job
+  const hasParams = Object.keys(j.params).length > 0
+  const run = async () => {
+    if (hasParams) { setRunning(true); return }
+    setErr(null)
+    try { const r = await api.runJobDef(id); go(`/jobs/${r.id}`) } catch (e) { setErr((e as Error).message) }
+  }
+  const remove = async () => {
+    try { await api.deleteJobDef(id); go('/jobs') } catch (e) { setErr((e as Error).message) }
+  }
+  const rerun = async (rid: string) => {
+    setErr(null)
+    try { const r = await api.rerunJob(rid); go(`/jobs/${r.id}`) } catch (e) { setErr((e as Error).message); reload() }
+  }
+
+  return (
+    <>
+      <header className="page-head">
+        <div>
+          <div className="muted small"><a href="#/jobs">Jobs</a> /</div>
+          <h1>{j.name || j.id} {!j.enabled && <Badge>disabled</Badge>}</h1>
+          <p className="muted">{j.description || <code>jobs/{j.id}.yaml</code>}</p>
+        </div>
+        <div className="row gap">
+          {confirmDelete
+            ? <><span className="muted small">Delete this job? Its runs stay.</span><button onClick={() => setConfirmDelete(false)}>Keep</button><button className="danger" onClick={remove}>Delete</button></>
+            : <button onClick={() => setConfirmDelete(true)}>Delete</button>}
+          <button onClick={() => go(`/jobs/def/${id}/edit`)}>Edit</button>
+          <button className="primary" disabled={out.running} onClick={run}>▶ Run</button>
+        </div>
+      </header>
+      <ErrorBox error={err ?? error} />
+      {running && <RunDialog out={out} onClose={() => setRunning(false)} />}
+      <div className="stack">
+        <Card title="Pipeline">
+          <PipelineGraph stages={graphFromDef(j)} />
+        </Card>
+        <div className="split">
+          <Card title="Triggers">
+            <div className="stack tight">
+              <div>
+                <h4 className="muted">Schedules</h4>
+                {(out.schedules ?? []).length === 0 ? <p className="muted small">None: runs only by hand{j.triggers.api ? ' or via the API' : ''}.</p> : (out.schedules ?? []).map((s) => (
+                  <div key={s.cron} className="small">
+                    ⏱ <code>{s.cron}</code> {describeCron(s.cron) !== s.cron && <span>({describeCron(s.cron)})</span>}
+                    {s.error ? <span className="bad-text"> {s.error}</span> : <div className="muted">next: {s.next.map((t) => when(t)).join(' · ')}</div>}
+                  </div>
+                ))}
+              </div>
+              <div>
+                <h4 className="muted">API trigger</h4>
+                {!j.triggers.api ? <p className="muted small">Off. Turn it on in the editor to start this job from scripts or CI with its own token.</p> : (
+                  <>
+                    <p className="small">{out.token ? <>Token created {when(out.token.created)}, last used {when(out.token.last_used)}.</> : <span className="bad-text">No token yet: create one in the editor.</span>}</p>
+                    <pre className="code small">{curlFor(j.id)}</pre>
+                  </>
+                )}
+              </div>
+              <div>
+                <h4 className="muted">Notifications</h4>
+                {j.notify.discord
+                  ? <p className="small">🔔 Discord (<code>{j.notify.discord.webhook_secret}</code>) on {j.notify.discord.on.join(', ')}{j.notify.discord.mention ? `, mentions ${j.notify.discord.mention}` : ''}</p>
+                  : <p className="muted small">None.</p>}
+              </div>
+            </div>
+          </Card>
+          <Card title="Parameters">
+            {Object.keys(j.params).length === 0 ? <p className="muted small">None. Parameters are variables a run can set (UI, API, webhook); use them as <code>{'${name}'}</code> in module inputs and step options.</p> : (
+              <table className="table">
+                <thead><tr><th>Name</th><th>Default</th><th>Description</th></tr></thead>
+                <tbody>{Object.entries(j.params).map(([k, p]) => <tr key={k}><td><code>{k}</code></td><td>{String(p.default ?? '—')}</td><td className="small muted">{p.description}</td></tr>)}</tbody>
+              </table>
+            )}
+          </Card>
+        </div>
+        <Card title={`Runs (${out.runs.length})`}>
+          {out.runs.length === 0 ? <p className="muted">No runs yet.</p> : (
+            <table className="table">
+              <thead><tr><th>Status</th><th>Run</th><th>Stages</th><th>Trigger</th><th>Started</th><th>Duration</th><th /></tr></thead>
+              <tbody>
+                {out.runs.map((r) => (
+                  <tr key={r.id} className="click" onClick={() => go(`/jobs/${r.id}`)}>
+                    <td><StatusPill status={r.status} /></td>
+                    <td><a href={`#/jobs/${r.id}`}><code>{r.id}</code></a>{r.rerun_of && <span className="muted small"> rerun</span>}</td>
+                    <td><span className="run-strip">{r.stages.map((s, i) => <span key={i} className={`run-dot pl-${s.status}`} title={`${s.name}: ${s.status}`} />)}</span></td>
+                    <td className="small">{r.source}{r.actor && r.actor !== 'admin' && r.actor !== r.source ? ` · ${r.actor}` : ''}</td>
+                    <td className="small">{when(r.started ?? r.created)}</td>
+                    <td className="small">{duration(r.started ?? r.created, r.finished)}</td>
+                    <td>{r.status !== 'running' && r.status !== 'queued' && <button className="small" onClick={(e) => { e.stopPropagation(); rerun(r.id) }}>↻ Rerun</button>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </Card>
+      </div>
+    </>
+  )
+}
+
+// --- one run ---------------------------------------------------------------------------------------
+type Section = { stage: number; step: number; host: string | null; line: number }
+
+function RunView({ id }: { id: string }) {
+  const [job, setJob] = useState<JobFull | null>(null)
   const [lines, setLines] = useState<string[]>([])
   const [events, setEvents] = useState<JobEvent[]>([])
+  const [pipeline, setPipeline] = useState<PipelineState | null>(null)
   const [status, setStatus] = useState<string>('running')
-  const [title, setTitle] = useState(`Job ${id}`)
-  const ref = useRef<HTMLPreElement>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [sel, setSel] = useState<Sel>(null)
+  const [filter, setFilter] = useState('')
+  const [, setNow] = useState(0)
 
   useEffect(() => {
-    api.job(id).then((j) => setTitle(`${j.action}${j.target ? ` ${j.target}` : ''}`)).catch(() => {})
+    const meta = () => api.job(id).then((j) => setJob(j)).catch((e) => setError(e.message))
+    meta()
     const es = new EventSource(`/api/jobs/${id}/stream`)
     es.onmessage = (e) => setLines((l) => [...l, e.data])
-    es.addEventListener('ev', (e) => { try { const ev = JSON.parse((e as MessageEvent).data); setEvents((x) => [...x, ev]) } catch { /* ignore */ } })
-    es.addEventListener('done', (e) => { setStatus((e as MessageEvent).data); es.close() })
+    es.addEventListener('ev', (e) => {
+      try {
+        const ev = JSON.parse((e as MessageEvent).data) as JobEvent
+        setEvents((x) => [...x, ev])
+        setPipeline((p) => applyEvent(p, ev))
+      } catch { /* ignore */ }
+    })
+    es.addEventListener('done', (e) => { setStatus((e as MessageEvent).data); es.close(); meta() })
     es.onerror = () => {
       es.close()
-      api.job(id).then((j) => { setLines(j.log); setEvents(j.events); setStatus(j.status) }).catch(() => setStatus('unknown'))
+      api.job(id).then((j) => { setJob(j); setLines(j.log); setEvents(j.events); setPipeline(j.pipeline); setStatus(j.status) }).catch(() => setStatus('unknown'))
     }
-    return () => es.close()
+    const t = window.setInterval(() => setNow((x) => x + 1), 1000)
+    return () => { es.close(); window.clearInterval(t) }
   }, [id])
 
-  useEffect(() => { ref.current?.scrollTo(0, ref.current.scrollHeight) }, [lines])
+  const sections = useMemo(() => events.filter((e) => e.type === 'section') as unknown as Section[], [events])
+  const running = status === 'running' || status === 'queued'
+  const cancel = async () => { try { await api.cancelJob(id) } catch (e) { setError((e as Error).message) } }
+  const rerun = async () => { try { const r = await api.rerunJob(id); go(`/jobs/${r.id}`) } catch (e) { setError((e as Error).message) } }
+  const title = job ? (job.job_def ? pipeline?.name || job.job_def : runTitle(job)) : `Run ${id}`
 
+  return (
+    <>
+      <header className="page-head">
+        <div>
+          <div className="muted small">
+            <a href="#/jobs">Jobs</a> / {job?.job_def && <><a href={`#/jobs/def/${job.job_def}`}>{job.job_def}</a> / </>}run <code>{id}</code>
+          </div>
+          <h1>{title} <StatusPill status={status} /></h1>
+          {job && (
+            <p className="muted small">
+              {job.source}{job.actor ? ` · ${job.actor}` : ''} · started {when(job.started ?? job.created)} · {duration(job.started ?? job.created, running ? null : job.finished)}
+              {job.rerun_of && <> · rerun of <a href={`#/jobs/${job.rerun_of}`}><code>{job.rerun_of}</code></a></>}
+              {Object.keys(job.params ?? {}).length > 0 && <> · params <code>{JSON.stringify(job.params)}</code></>}
+            </p>
+          )}
+        </div>
+        <div className="row gap">
+          {running && <button disabled={job?.cancel_requested} onClick={cancel}>■ Cancel</button>}
+          {!running && <button onClick={rerun}>↻ Rerun</button>}
+        </div>
+      </header>
+      <ErrorBox error={error} />
+      <div className="stack">
+        {pipeline && (
+          <Card title="Pipeline" actions={sel ? <button className="link small" onClick={() => setSel(null)}>show all</button> : <span className="muted small">click a step or a host to see its log</span>}>
+            <PipelineGraph stages={graphFromState(pipeline)} sel={sel} onSelect={setSel} />
+          </Card>
+        )}
+        {!pipeline && job && <AdhocResults events={events} />}
+        <Card title="Log" actions={<input className="log-filter" placeholder="filter lines…" value={filter} onChange={(e) => setFilter(e.target.value)} />}>
+          <LogView lines={lines} sections={sections} pipeline={pipeline} sel={sel} filter={filter} follow={running} />
+        </Card>
+      </div>
+    </>
+  )
+}
+
+function LogView({ lines, sections, pipeline, sel, filter, follow }: {
+  lines: string[]; sections: Section[]; pipeline: PipelineState | null; sel: Sel; filter: string; follow: boolean
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (follow) ref.current?.scrollTo(0, ref.current.scrollHeight) }, [lines, follow])
+  const groups = useMemo(() => {
+    const out: { key: string; ctx: Section | null; from: number; lines: string[] }[] = []
+    let si = 0
+    let ctx: Section | null = null
+    lines.forEach((line, i) => {
+      while (si < sections.length && sections[si].line <= i) { ctx = sections[si]; si++ }
+      const key = ctx ? `${ctx.stage}/${ctx.step}/${ctx.host ?? ''}` : 'start'
+      const last = out[out.length - 1]
+      if (last && last.key === key) last.lines.push(line)
+      else out.push({ key, ctx, from: i, lines: [line] })
+    })
+    return out
+  }, [lines, sections])
+  const q = filter.trim().toLowerCase()
+  const shown = groups
+    .filter((g) => !sel || (g.ctx && g.ctx.stage === sel.stage && g.ctx.step === sel.step && (!sel.host || g.ctx.host === sel.host)))
+    .map((g) => ({ ...g, lines: q ? g.lines.filter((l) => l.toLowerCase().includes(q)) : g.lines }))
+    .filter((g) => g.lines.length > 0)
+
+  if (!pipeline) {
+    return <div ref={ref} className="code log">{shown.flatMap((g) => g.lines).join('\n')}</div>
+  }
+  const label = (c: Section | null) => {
+    if (!c) return { text: 'start', status: undefined }
+    const st = pipeline.stages[c.stage]?.steps[c.step]
+    const status = c.host ? st?.host_status?.[c.host] : st?.status
+    return { text: `${pipeline.stages[c.stage]?.name ?? c.stage} › ${st?.name ?? c.step}${c.host ? ` › ${c.host}` : ''}`, status }
+  }
+  return (
+    <div ref={ref} className="log-sections">
+      {shown.length === 0 && <p className="muted small">{lines.length ? 'No lines match.' : 'Waiting for output…'}</p>}
+      {shown.map((g) => {
+        const l = label(g.ctx)
+        return (
+          <details key={`${g.key}@${g.from}`} open={!!sel || !!q || l.status !== 'succeeded' || g.lines.length < 30} className="log-section">
+            <summary><span className={`pl-ico pl-${l.status ?? 'none'}`}>{l.status ? '●' : '›'}</span> {l.text} <span className="muted small">{g.lines.length} line(s)</span></summary>
+            <pre className="code log-body">{g.lines.join('\n')}</pre>
+          </details>
+        )
+      })}
+    </div>
+  )
+}
+
+/** Structured results of an ad-hoc run: plan, VM changes, module steps, drift. */
+function AdhocResults({ events }: { events: JobEvent[] }) {
   const plan = [...events].reverse().find((e) => e.type === 'plan') as (JobEvent & { changes: Change[] }) | undefined
   const tasks = events.filter((e) => e.type === 'task' && e.status !== 'ok')
   const okCount = events.filter((e) => e.type === 'task' && e.status === 'ok').length
   const applied = events.filter((e) => e.type === 'change' || e.type === 'vm' || e.type === 'image' || e.type === 'host')
   const drift = [...events].reverse().find((e) => e.type === 'drift') as (JobEvent & { items: { vm: string; note?: string; spec_field?: string; step?: string; level: string }[] }) | undefined
-
+  if (!plan && !applied.length && !tasks.length && !okCount && !drift) return null
   return (
-    <div className="stack">
-      <Card title={title} actions={<Badge tone={tone(status)}>{status}</Badge>}>
-        {plan && <><h4 className="muted">Plan</h4><PlanTable changes={plan.changes} /></>}
-        {applied.length > 0 && (
-          <>
-            <h4 className="muted">Results</h4>
-            {applied.map((e, i) => (
-              <div key={i} className="task-row">
-                <span className={`status-${e.status}`}>{String(e.status ?? '')}</span>
-                <span>
-                  {e.type === 'image' ? <>image <code>{String(e.image)}</code> · {String(e.step)}{e.vmid ? ` · VM ${e.vmid}` : ''}</>
-                    : <><code>{String(e.vm)}</code> · {e.type === 'change' ? String(e.kind ?? '') : String(e.type)} {e.spec_field ? String(e.spec_field) : ''} {e.note ? <span className="muted">{String(e.note)}</span> : null} {e.error ? <span className="bad-text">{String(e.error)}</span> : null}</>}
-                </span>
-              </div>
-            ))}
-          </>
-        )}
-        {(tasks.length > 0 || okCount > 0) && (
-          <>
-            <h4 className="muted">Module steps <span className="small">({okCount} already as wanted)</span></h4>
-            {tasks.map((e, i) => (
-              <div key={i} className="task-row">
-                <span className={`status-${e.status}`}>{String(e.status)}</span>
-                <span><code>{String(e.vm)}</code> · {String(e.module)} · {String(e.step)}
-                  {e.detail ? <pre>{String(e.detail)}</pre> : null}
-                </span>
-              </div>
-            ))}
-          </>
-        )}
-        {drift && (
-          <>
-            <h4 className="muted">Drift ({drift.items.length})</h4>
-            {drift.items.length === 0 ? <p className="muted">Everything matches the spec.</p> : drift.items.map((it, i) => (
-              <div key={i} className="task-row"><span className="status-drift">{it.level}</span>
-                <span><code>{it.vm}</code> · {it.spec_field ?? it.step ?? ''} <span className="muted">{it.note}</span></span></div>
-            ))}
-          </>
-        )}
-        {!plan && !applied.length && !tasks.length && !okCount && !drift && <p className="muted small">No structured results (yet). See the log below.</p>}
-      </Card>
-      <Card title="Log">
-        <pre ref={ref} className="code log">{lines.join('\n')}</pre>
-      </Card>
-    </div>
+    <Card title="Results">
+      {plan && <><h4 className="muted">Plan</h4><PlanTable changes={plan.changes} /></>}
+      {applied.length > 0 && (
+        <>
+          <h4 className="muted">Changes</h4>
+          {applied.map((e, i) => (
+            <div key={i} className="task-row">
+              <span className={`status-${e.status}`}>{String(e.status ?? '')}</span>
+              <span>
+                {e.type === 'image' ? <>image <code>{String(e.image)}</code> · {String(e.step)}{e.vmid ? ` · VM ${e.vmid}` : ''}</>
+                  : <><code>{String(e.vm)}</code> · {e.type === 'change' ? String(e.kind ?? '') : String(e.type)} {e.spec_field ? String(e.spec_field) : ''} {e.note ? <span className="muted">{String(e.note)}</span> : null} {e.error ? <span className="bad-text">{String(e.error)}</span> : null}</>}
+              </span>
+            </div>
+          ))}
+        </>
+      )}
+      {(tasks.length > 0 || okCount > 0) && (
+        <>
+          <h4 className="muted">Module steps <span className="small">({okCount} already as wanted)</span></h4>
+          {tasks.map((e, i) => (
+            <div key={i} className="task-row">
+              <span className={`status-${e.status}`}>{String(e.status)}</span>
+              <span><code>{String(e.vm)}</code> · {String(e.module)} · {String(e.step)}
+                {e.detail ? <pre>{String(e.detail)}</pre> : null}
+              </span>
+            </div>
+          ))}
+        </>
+      )}
+      {drift && (
+        <>
+          <h4 className="muted">Drift ({drift.items.length})</h4>
+          {drift.items.length === 0 ? <p className="muted">Everything matches the spec.</p> : drift.items.map((it, i) => (
+            <div key={i} className="task-row"><span className="status-drift">{it.level}</span>
+              <span><code>{it.vm}</code> · {it.spec_field ?? it.step ?? ''} <span className="muted">{it.note}</span></span></div>
+          ))}
+        </>
+      )}
+    </Card>
   )
 }
