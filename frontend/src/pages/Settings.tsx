@@ -1,16 +1,17 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
-import { Card, ErrorBox, Field, ListInput } from '../components/ui'
+import { Card, ErrorBox, Field, FormArea, ListInput, ReadOnlyNote } from '../components/ui'
+import { useDirtyGuard } from '../router'
 import { Icon } from '../components/icons'
 import type { ApiToken, Check, Connection, Info, Settings, TokenScope } from '../types'
-import { useMe } from '../me'
+import { useMe, useRole } from '../me'
 
 const SECTIONS = [
   ['ready', 'Ready to deploy?'], ['proxmox', 'Proxmox connection'], ['defaults', 'Defaults'], ['engine', 'Engine'],
   ['tokens', 'API tokens'], ['password', 'Your password'], ['templates', 'Static templates'],
 ] as const
 
-export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) {
+export default function SettingsPage({ authEnabled, minPassword = 8 }: { authEnabled: boolean; minPassword?: number }) {
   const [s, setS] = useState<Settings | null>(null)
   const [info, setInfo] = useState<Info | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -19,8 +20,10 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
   const [check, setCheck] = useState<string | null>(null)
   const [conn, setConn] = useState<Connection | null>(null)
   const [tokensEpoch, setTokensEpoch] = useState(0)  // bumped when tokens change elsewhere: remounts the token list
-  const me = useMe()
+  const { me, role } = useRole()
   const admin = !authEnabled || !!me?.admin
+  const [dirty, setDirty] = useState(false)
+  useDirtyGuard(dirty && admin)
   const testConnection = async () => {
     setCheck('Checking…')
     try {
@@ -36,10 +39,10 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
   }, [])
   if (!s) return <ErrorBox error={error} />
 
-  const set = (patch: Partial<Settings>) => { setSaved(false); setS({ ...s, ...patch }) }
+  const set = (patch: Partial<Settings>) => { setSaved(false); setDirty(true); setS({ ...s, ...patch }) }
   const save = async () => {
     setError(null)
-    try { setS(await api.saveSettings(s)); setSaved(true) } catch (e) { setError((e as Error).message) }
+    try { setS(await api.saveSettings(s)); setSaved(true); setDirty(false) } catch (e) { setError((e as Error).message) }
   }
   const setTpl = (key: string, patch: Partial<Settings['templates'][string]>) =>
     set({ templates: { ...s.templates, [key]: { ...s.templates[key], ...patch } } })
@@ -48,7 +51,9 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
     <>
       <header className="page-head">
         <div><h1>Settings</h1><p>Stored in <code>proxer.yaml</code> in the workspace. Saving makes a commit.</p></div>
-        {admin && <button className="primary" onClick={save}>{saved ? <><Icon name="check" />Saved</> : 'Save & commit'}</button>}
+        {admin
+          ? <button className="primary" onClick={save}>{saved ? <><Icon name="check" />Saved</> : dirty ? 'Save & commit •' : 'Save & commit'}</button>
+          : <ReadOnlyNote role={role} what="only admins change settings" />}
       </header>
       <ErrorBox error={error} />
       <div className="settings-grid">
@@ -58,7 +63,7 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
       <div className="stack">
         <ReadinessCard />
         <Card id="s-proxmox" title="Proxmox connection" actions={<button onClick={testConnection} title="Uses the saved settings">Test connection</button>}>
-          <div className="form">
+          <FormArea readOnly={!admin}><div className="form">
             <Field label="API endpoint" hint={conn?.pinned_endpoint ? `The API token is bound to ${conn.pinned_endpoint}. To move to another Proxmox, run "proxer trust --endpoint URL" in the container.` : undefined}>
               <input value={s.proxmox_endpoint} readOnly={!!conn?.pinned_endpoint} onChange={(e) => set({ proxmox_endpoint: e.target.value })} />
             </Field>
@@ -69,15 +74,15 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
                 {s.proxmox_insecure && <p className="bad-text small">TLS verification is off: anyone on the network path can read the API token. Run <code>proxer trust</code> in the container to pin the Proxmox certificate.</p>}
               </>}
             <p className="muted small">
-              The API token is never stored in the repo. Put <code>PROXMOX_VE_API_TOKEN=user@pam!proxer=…</code> in{' '}
+              The API token is never stored in the repo. Put <code>PROXMOX_VE_API_TOKEN=proxer@pve!proxer=…</code> in{' '}
               <code>{info?.secrets_file ?? '/etc/proxer/secrets.env'}</code>{' '}
               {info && (info.secrets_present ? <span className="ok-text">(found)</span> : <span className="bad-text">(missing)</span>)}
             </p>
             {check && <p className={check.startsWith('Connected') ? 'ok-text small' : check.startsWith('Failed') ? 'bad-text small' : 'muted small'}>{check}</p>}
-          </div>
+          </div></FormArea>
         </Card>
         <Card id="s-defaults" title="Defaults">
-          <div className="form">
+          <FormArea readOnly={!admin}><div className="form">
             <div className="row gap">
               <Field label="Node"><input value={s.default_node} onChange={(e) => set({ default_node: e.target.value })} /></Field>
               <Field label="Storage"><input value={s.default_storage} onChange={(e) => set({ default_storage: e.target.value })} /></Field>
@@ -92,10 +97,10 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
             {info?.ssh_public_key && (
               <p className="muted small">Proxer's SSH key: <code className="break">{info.ssh_public_key}</code></p>
             )}
-          </div>
+          </div></FormArea>
         </Card>
         <Card id="s-engine" title="Engine">
-          <div className="form">
+          <FormArea readOnly={!admin}><div className="form">
             <div className="row gap">
               <Field label="Proxer storage" hint="Directory storage on the host with content snippets + import"><input value={s.proxer_storage} onChange={(e) => set({ proxer_storage: e.target.value })} /></Field>
               <Field label="Mounted in the container at" hint="Set by the installer"><input value={s.storage_mount} readOnly /></Field>
@@ -116,11 +121,12 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
                 <option value="error">error</option>
               </select>
             </Field>
-          </div>
+          </div></FormArea>
         </Card>
         {admin && <TokensCard key={tokensEpoch} />}
-        {authEnabled && <PasswordCard admin={admin} onTokensRevoked={() => setTokensEpoch((n) => n + 1)} />}
+        {authEnabled && <PasswordCard admin={admin} minPassword={minPassword} onTokensRevoked={() => setTokensEpoch((n) => n + 1)} />}
         <Card id="s-templates" title="Static templates" actions={<span className="muted small">existing cloud-init templates; usually you build images instead</span>}>
+          <FormArea readOnly={!admin}>
           <div className="table-wrap"><table className="table">
             <thead><tr><th>Key</th><th>Label</th><th>VM ID</th><th>Node</th><th /></tr></thead>
             <tbody>
@@ -139,6 +145,7 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
             <input placeholder="new-template-key" value={newKey} onChange={(e) => setNewKey(e.target.value.toLowerCase())} />
             <button disabled={!newKey || newKey in s.templates} onClick={() => { setTpl(newKey, { label: newKey, vmid: 9000 }); setNewKey('') }}>Add template</button>
           </div>
+          </FormArea>
         </Card>
       </div>
       </div>
@@ -231,7 +238,7 @@ function ReadinessCard() {
   )
 }
 
-function PasswordCard({ admin, onTokensRevoked }: { admin: boolean; onTokensRevoked: () => void }) {
+function PasswordCard({ admin, minPassword, onTokensRevoked }: { admin: boolean; minPassword: number; onTokensRevoked: () => void }) {
   const me = useMe()
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
@@ -259,7 +266,7 @@ function PasswordCard({ admin, onTokensRevoked }: { admin: boolean; onTokensRevo
         <ErrorBox error={error} />
         <Field label="Current password"><input type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} /></Field>
         <div className="row gap">
-          <Field label="New password" hint="At least 8 characters."><input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} /></Field>
+          <Field label="New password" hint={`At least ${minPassword} characters.`}><input type="password" autoComplete="new-password" minLength={minPassword} value={next} onChange={(e) => setNext(e.target.value)} /></Field>
           <Field label="Repeat new password"><input type="password" autoComplete="new-password" value={repeat} onChange={(e) => setRepeat(e.target.value)} /></Field>
         </div>
         {admin && <label className="check"><input type="checkbox" checked={revoke} onChange={(e) => setRevoke(e.target.checked)} /> Also revoke all API tokens (the CLI's own token is kept)</label>}

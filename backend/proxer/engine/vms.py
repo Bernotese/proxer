@@ -448,11 +448,6 @@ def net_value(current: str, spec: str) -> str:
     return ",".join(out + keep)
 
 
-def net0(current: str, bridge: str, vlan: int | None) -> str:
-    """Kept for older callers: net<i> with this bridge and VLAN."""
-    return net_value(current, f"bridge={bridge}" + (f",tag={vlan}" if vlan else ""))
-
-
 def encode_keys(keys: list[str]) -> str:
     # Proxmox stores sshkeys URL-encoded and expects them that way (spaces as %20).
     return quote("\n".join(keys) + "\n", safe="")

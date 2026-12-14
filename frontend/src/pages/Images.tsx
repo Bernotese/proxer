@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
-import { Badge, Card, CodeBlock, Empty, ErrorBox, Field, Led, ListInput, Modal } from '../components/ui'
+import { Badge, Card, CodeBlock, Empty, ErrorBox, Field, Led, ListInput, Modal, ReadOnlyNote } from '../components/ui'
 import { Icon } from '../components/icons'
 import { go } from '../router'
+import { useRole } from '../me'
 import type { CatalogImage, Image, ImageFile, ImageOut, Module, VMOut } from '../types'
 
 const blank = (): Image => ({ id: '', name: '', url: '', checksum_url: '', os: 'ubuntu', packages: ['qemu-guest-agent'], upgrade: true, keep: 2, schedule: '' })
@@ -36,6 +37,7 @@ function custom(img: Image): string[] {
 }
 
 export default function Images() {
+  const { canWrite, role } = useRole()
   const [images, setImages] = useState<ImageOut[] | null>(null)
   const [pveError, setPveError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -75,25 +77,27 @@ export default function Images() {
           <h1>Images</h1>
           <p>OS cloud images in <code>images/</code>. A build downloads and verifies the image, boots it once with your customisation (packages, files, commands, timezone) and turns it into a versioned template.</p>
         </div>
-        <div className="row gap">
-          <button onClick={() => setCatalogOpen(true)}><Icon name="download" />From catalog</button>
-          <button className="primary" onClick={() => startNew()}><Icon name="plus" />Own image</button>
-        </div>
+        {canWrite ? (
+          <div className="row gap">
+            <button onClick={() => setCatalogOpen(true)}><Icon name="download" />From catalog</button>
+            <button className="primary" onClick={() => startNew()}><Icon name="plus" />Own image</button>
+          </div>
+        ) : <ReadOnlyNote role={role} />}
       </header>
       <ErrorBox error={error} />
       {pveError && <p className="status-line warn-text"><Led tone="warn" />Proxmox unavailable, built versions are not shown: {pveError}</p>}
       {images && images.length === 0 && (
         <Card>
-          <Empty title="No images yet" action={<button className="primary" onClick={() => setCatalogOpen(true)}><Icon name="download" />Pick one from the catalog</button>}>
+          <Empty title="No images yet" action={canWrite ? <button className="primary" onClick={() => setCatalogOpen(true)}><Icon name="download" />Pick one from the catalog</button> : undefined}>
             An image is an OS cloud image (Ubuntu, Debian, …) that Proxer turns into a Proxmox template. Every machine starts from one.
           </Empty>
         </Card>
       )}
       <div className="stack">
         {images?.map((img) => (
-          <Card key={img.id} className="img-card" title={<><Led tone={img.versions.length ? 'ok' : 'none'} label={img.versions.length ? 'built' : pveError ? 'unknown, Proxmox unavailable' : 'not built yet'} />{img.name || img.id}</>} actions={
+          <Card key={img.id} className="img-card" title={<><Led tone={img.versions.length ? 'ok' : 'none'} label={img.versions.length ? 'built' : pveError ? 'unknown, Proxmox unavailable' : 'not built yet'} />{img.name || img.id}</>} actions={canWrite &&
             <>
-              <button className="primary" onClick={() => build(img.id)}><Icon name="play" />Build now</button>
+              <button className="primary" title="Download the cloud image and build a new template version from it" onClick={() => build(img.id)}><Icon name="play" />Build now</button>
               <button onClick={() => { setEditing(clean(img)); setIsNew(false) }}><Icon name="edit" />Edit</button>
               <button onClick={() => startNew(img, '-custom')} title="A new image with these settings"><Icon name="copy" />Duplicate</button>
               <button className="danger" onClick={() => remove(img.id)}><Icon name="trash" />Remove</button>

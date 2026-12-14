@@ -2,18 +2,19 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { api } from '../api'
 import { Icon } from '../components/icons'
 import { show } from '../components/PlanTable'
-import { Badge, Card, ErrorBox, Led, type Tone } from '../components/ui'
-import { go } from '../router'
+import { Badge, Card, ErrorBox, Led, ReadOnlyNote, type Tone } from '../components/ui'
+import { go, takeFlash } from '../router'
+import { useRole } from '../me'
 import type { Change, Job, JobAction, JobEvent, Rollout, RolloutStage } from '../types'
 import { ago, when } from './jobUtils'
 
 /** What each action does, in the words the page uses. Stages come from the API (`actions`). */
 const MODES: { action: JobAction; title: string; verb: string; text: string }[] = [
-  { action: 'deploy', title: 'Full rollout', verb: 'Deploy', text: 'Create and change the VMs on Proxmox, then install and configure the software on them.' },
-  { action: 'apply', title: 'Infrastructure only', verb: 'Apply', text: 'Create, change or remove VMs on Proxmox. Nothing runs inside the guests.' },
+  { action: 'deploy', title: 'Full rollout', verb: 'Deploy', text: 'Deploy = apply, then configure: create and change the VMs on Proxmox, then install and configure the software on them.' },
+  { action: 'apply', title: 'Infrastructure only', verb: 'Apply', text: 'Apply the plan: create, change or remove VMs on Proxmox. Nothing runs inside the guests.' },
   { action: 'configure', title: 'Software only', verb: 'Configure', text: 'Run the modules on the running guests. The VMs on Proxmox stay as they are.' },
   { action: 'check', title: 'Dry run on guests', verb: 'Check', text: 'Log in to the guests and report what the modules would change. Changes nothing.' },
-  { action: 'drift', title: 'Verify', verb: 'Check drift', text: 'Compare Proxmox and every guest with the spec and list what differs. Changes nothing.' },
+  { action: 'drift', title: 'Drift check', verb: 'Check drift', text: 'Compare Proxmox and every guest with the spec and list what differs. Changes nothing.' },
 ]
 
 const STAGES: { id: RolloutStage; n: number; title: string; sub: string; icon: string }[] = [
@@ -65,7 +66,7 @@ function stageViews(r: Rollout): Record<RolloutStage, StageView> {
     verify: {
       tone: v.checked == null ? 'none' : v.error ? 'bad' : v.ok ? 'ok' : 'drift',
       headline: v.checked == null ? 'never checked' : v.ok ? 'matches the spec' : `${v.infra + v.guest} difference(s)`,
-      detail: v.checked == null ? 'run Verify to compare' : `last check ${ago(v.checked)}`,
+      detail: v.checked == null ? 'run a drift check to compare' : `last check ${ago(v.checked)}`,
     },
   }
 }
@@ -112,6 +113,8 @@ export default function RolloutPage({ vm }: { vm?: string }) {
   const [allowDestroy, setAllowDestroy] = useState(false)
   const [allowReplace, setAllowReplace] = useState(false)
   const [starting, setStarting] = useState(false)
+  const [flash] = useState(takeFlash)
+  const { canWrite, role } = useRole()
 
   const load = useCallback(() => {
     setLoading(true); setError(null)
@@ -124,8 +127,17 @@ export default function RolloutPage({ vm }: { vm?: string }) {
   const active = data?.actions[mode] ?? []
   const changes = data?.proxmox.changes ?? []
   const touchesPve = active.includes('proxmox')
-  const hasDestroy = touchesPve && changes.some((c) => c.kind === 'destroy')
-  const hasReplace = touchesPve && changes.some((c) => c.kind === 'replace')
+  const names = (kind: string) => [...new Set(changes.filter((c) => c.kind === kind).map((c) => (c.vmid ? `${c.vm} (#${c.vmid})` : c.vm)))]
+  const destroys = touchesPve ? names('destroy') : []
+  const replaces = touchesPve ? names('replace') : []
+  const hasDestroy = destroys.length > 0
+  const hasReplace = replaces.length > 0
+  const planErrors = touchesPve ? names('error') : []
+  // a run that touches Proxmox cannot succeed while Proxmox is unreachable or the plan has errors
+  const blocked = !touchesPve ? null
+    : data?.proxmox.error ? `Proxmox is not reachable: ${data.proxmox.error}`
+      : planErrors.length ? `The plan has ${planErrors.length === 1 ? 'an error' : 'errors'} for ${planErrors.join(', ')}. Fix ${planErrors.length === 1 ? 'it' : 'them'} first (see stage 2 below), or run “Software only”.`
+        : null
   const m = MODES.find((x) => x.action === mode)!
 
   const start = async () => {
@@ -153,6 +165,7 @@ export default function RolloutPage({ vm }: { vm?: string }) {
         <button onClick={load} disabled={loading}><Icon name="loop" /> {loading ? 'Reading…' : 'Refresh'}</button>
       </header>
       <ErrorBox error={error} />
+      {flash && <p className="warn" role="status"><Icon name="alert" size={14} /> <span>{flash}</span></p>}
       {!data && !error && <p className="muted">Reading the spec and Proxmox…</p>}
       {data && (
         <div className="stack">
@@ -174,14 +187,17 @@ export default function RolloutPage({ vm }: { vm?: string }) {
             </div>
             <div className="ro-go">
               <div className="stack-tight">
-                {hasDestroy && <label className="check"><input type="checkbox" checked={allowDestroy} onChange={(e) => setAllowDestroy(e.target.checked)} /> Allow destroying VMs that are no longer in the spec</label>}
-                {hasReplace && <label className="check"><input type="checkbox" checked={allowReplace} onChange={(e) => setAllowReplace(e.target.checked)} /> Allow recreating VMs (their disks are lost)</label>}
-                {touchesPve && data.proxmox.error && <span className="bad-text small">Proxmox is not reachable: {data.proxmox.error}</span>}
-                {!hasDestroy && !hasReplace && <span className="muted small">{m.text}</span>}
+                {canWrite && hasDestroy && <label className="check"><input type="checkbox" checked={allowDestroy} onChange={(e) => setAllowDestroy(e.target.checked)} /> <span>Allow destroying <strong className="mono">{destroys.join(', ')}</strong>: no longer in the spec, the VM and its disks are deleted</span></label>}
+                {canWrite && hasReplace && <label className="check"><input type="checkbox" checked={allowReplace} onChange={(e) => setAllowReplace(e.target.checked)} /> <span>Allow recreating <strong className="mono">{replaces.join(', ')}</strong>: destroyed and created again, the disks are lost</span></label>}
+                {blocked && <span className="ro-why" role="alert">{blocked}</span>}
+                {!blocked && (hasDestroy || hasReplace) && <span className="muted small">Without the tick these VMs are left as they are.</span>}
+                {!blocked && !hasDestroy && !hasReplace && <span className="muted small">{m.text}</span>}
               </div>
-              <button className="primary" disabled={starting} onClick={start}>
-                <Icon name="play" /> {m.verb}{vm && mode !== 'drift' ? ` ${vm}` : ''}
-              </button>
+              {canWrite
+                ? <button className="primary" disabled={starting || !!blocked} title={blocked ?? undefined} onClick={start}>
+                    <Icon name="play" /> {m.verb}{vm && mode !== 'drift' ? ` ${vm}` : ''}
+                  </button>
+                : <ReadOnlyNote role={role} what="you can read the plan but not run it" />}
             </div>
           </Card>
 
@@ -211,7 +227,7 @@ function SpecStage({ r, on }: { r: Rollout; on: boolean }) {
         The spec in the workspace (git) is the desired state. Every save in the UI or the API is a commit.
         {s.last_rollout
           ? <> Last rollout: <a href={`#/jobs/${s.last_rollout.id}`}>{s.last_rollout.action}</a> {ago(s.last_rollout.finished)} ({when(s.last_rollout.finished)}).</>
-          : <> Nothing was rolled out from this Proxer yet (since its last restart).</>}
+          : <> No successful apply, deploy or configure is among the runs Proxer keeps (the last 200), so every commit counts as new.</>}
       </p>
       {Object.entries(s.broken).map(([f, e]) => <div key={f} className="error small"><code>{f}</code>: {e}</div>)}
       {s.since_last_rollout.length === 0 ? <p className="muted">No new commits since the last rollout.</p> : (

@@ -45,7 +45,7 @@ The installer asks for defaults or advanced settings, then:
   user, and ends with a `proxer doctor` report and the admin password.
 
 Why the shared storage: Proxmox cannot upload cloud-init snippets through its API. Proxer
-writes the vendor data that bakes `qemu-guest-agent` into images there, and Proxmox downloads
+writes the vendor data that bakes `qemu-guest-agent` into images there, and downloads the
 cloud images into the same storage (`import` content).
 
 If you already have a storage called `proxer`, the installer adds the missing content types
@@ -61,7 +61,8 @@ chown $((100000+uid)):$((100000+gid)) /var/lib/proxer-storage/snippets
 
 ## 2. API token for scripts and AIs (optional)
 
-The UI logs in with the admin password. For `curl`, scripts or an AI agent create a token
+The UI logs in with a user name and a password: the owner account is `admin`, with the
+password the installer printed (further users with a role: **Users**, or `proxer user add`). For `curl`, scripts or an AI agent create a token
 (shown once) under **Settings > API tokens**, with `pct exec <CTID> -- proxer token create
 laptop`, or through the API:
 
@@ -86,14 +87,15 @@ deploy?**. The same checks run on the CLI with `pct exec <CTID> -- proxer doctor
 
 ## 4. Build the Ubuntu 24.04 image
 
-**Images > ubuntu-24.04 > Build** (or `POST /api/jobs {"action": "image-build", "target":
-"ubuntu-24.04"}`). The job:
+**Images > Ubuntu 24.04 > Build now** (or `POST /api/jobs {"action": "image-build", "target":
+"ubuntu-24.04"}`). The run:
 
-1. reads the checksum from `SHA256SUMS`, and Proxmox downloads and verifies the cloud image
-   into `proxer:import/`,
+1. reads the checksum from `SHA256SUMS`, then downloads the cloud image into `proxer:import/`
+   and verifies it (Proxer does this itself through the mounted storage; Proxmox downloads it
+   only when that directory is not writable),
 2. creates a build VM (ID from 9000–9999) that imports the disk, boots once with vendor data
    (upgrade, `qemu-guest-agent`, new machine-id) and powers itself off,
-3. turns it into the template `ubuntu-24-04-<date>` tagged `proxer-image`, `img-ubuntu-24.04`.
+3. turns it into the template `ubuntu-24-04-<YYYYmmdd-HHMM>` tagged `proxer-image`, `img-ubuntu-24.04`.
 
 It takes a few minutes. Older versions beyond `keep` (default 2) are deleted. Add a schedule
 on the image (e.g. `0 4 * * 0`, Sundays 04:00) to rebuild it weekly.
@@ -103,8 +105,9 @@ on the image (e.g. `0 4 * * 0`, Sundays 04:00) to rebuild it weekly.
 1. **Machines > New machine.** Image `ubuntu-24.04`, DHCP, modules `base` (and e.g. `docker`).
 2. Save. The spec lands in `vms/<name>.yaml` and is committed (History page). The preview shows
    the Proxmox settings and the module steps.
-3. **Plan** lists the changes (`create web01: clone template …`). Nothing is changed yet.
-4. **Deploy** clones the template, sets CPU/RAM/network/cloud-init, grows the disk, starts the
+3. **Review & roll out** opens the Rollout page. Stage 2 is the plan: it lists the changes
+   (`create web01`). Nothing is changed yet.
+4. **Full rollout** (the `deploy` action; button **Deploy web01**) clones the template, sets CPU/RAM/network/cloud-init, grows the disk, starts the
    VM, waits for the guest agent to report an address, writes the VM ID back into the spec,
    then runs the modules over SSH (after cloud-init has finished).
 
@@ -126,19 +129,22 @@ every VM next to your keys, so Proxer can log in even when a machine has its own
 - **No state file.** Proxmox is read live on every plan. VMs are found by their VM ID (written
   into `vms/<name>.yaml` after creation) and must carry the `proxer` tag to be changed.
 - **Destructive changes need a flag.** A VM removed from the spec shows up as `destroy`; it is
-  only destroyed by an apply with **allow destroy**. Moving a VM to another node is a `replace`
-  and needs **allow replace**. Disks never shrink. Remove the `proxer` tag in Proxmox to stop
+  only destroyed by an apply with the **Allow destroying** tick on the Rollout page. Moving a VM
+  to another node is a `replace` and needs the **Allow recreating** tick. Job definitions can
+  never destroy VMs. Disks never shrink. Remove the `proxer` tag in Proxmox to stop
   managing a VM without deleting it.
 - **Drift checks** run every 15 minutes (Settings: `drift_interval_min`) and show what was
-  changed outside Proxer. Adopt a value into the spec, or apply to revert it.
+  changed outside Proxer. Adopt a value into the spec, or revert it (review and apply on the
+  Rollout page).
 - **Backups**: `proxer backup` writes `/var/lib/proxer/backups/proxer-<date>.tar.gz` with the
   workspace (git history, module secrets, job logs) and `/etc/proxer` (API token, SSH key,
   login). A systemd timer runs it daily and keeps 14. Copy them off the host, or back up the
   whole container with vzdump.
 - **Restore** into a fresh container: `systemctl stop proxer; proxer restore <file> --force;
   systemctl start proxer`.
-- **Job logs** are saved under `workspace/.proxer/jobs/` and survive restarts. A job that was
-  running when Proxer stopped is shown as failed; run Plan before re-running.
+- **Run logs** are saved under `workspace/.proxer/jobs/` and survive restarts. A run that was
+  in progress when Proxer stopped is shown as failed; read the plan on the Rollout page (or
+  `proxer plan`) before starting it again.
 
 ## Upgrading from 0.1 (Terraform + Ansible)
 

@@ -109,7 +109,6 @@ export type Change = {
   vm: string; kind: string; field: string | null; spec_field: string | null; current: unknown; desired: unknown
   note: string; destructive: boolean; vmid: number | null; status?: string
 }
-export type Plan = { checked: number; summary: Record<string, number>; changes: Change[] }
 // GET /api/rollout (proxer/rollout.py): a deploy stage by stage
 export type RolloutStage = 'spec' | 'proxmox' | 'guests' | 'verify'
 export type RunRef = { id: string; action: string; target: string | null; finished: number; actor: string | null }
@@ -148,10 +147,6 @@ export type ImageOut = Image & { versions: ImageVersion[] }
 export type CatalogImage = Image & { added: boolean }
 
 export type ScheduleAction = 'image-build' | 'drift' | 'configure' | 'apply' | 'backup' | 'updates' | 'upgrade'
-export type Schedule = {
-  id: string; cron: string; action: ScheduleAction; target?: string | null; enabled: boolean
-  options?: Record<string, unknown>
-}
 /** A cron trigger (GET /api/schedules): of a job definition (action 'pipeline'), an image or the drift check. */
 export type ScheduleRow = {
   id: string; cron: string; action: ScheduleAction | 'pipeline'; target?: string | null; enabled: boolean
@@ -265,7 +260,7 @@ export type User = {
 }
 
 export const emptyVM = (): VM => ({
-  name: '', description: '', image: 'ubuntu-24.04', cores: 2, memory_mb: 2048,
+  name: '', description: '', image: '', cores: 2, memory_mb: 2048,
   disk: { size_gb: 32 }, networks: [{ mode: 'dhcp' }], user: 'proxer', ssh_port: 22, ssh_keys: [], tags: [],
   started: true, on_boot: true, guest_drift: false, baseline: true, modules: [],
 })

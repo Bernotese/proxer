@@ -2,6 +2,20 @@
 
 Status: accepted (replaces the recommendation in `decision-engine.md`) · 2026-12-12
 
+> **Status as of 0.7.** This is the design plan the native engine was built from in v0.2. It is
+> kept as a record of the reasoning; sections 1 to 12 were corrected where the code went another
+> way, and each such place says so. What the code does today is described in
+> [architecture.md](architecture.md) and [user-guide.md](user-guide.md).
+>
+> Built since the plan: the engine itself (v0.2); least-privilege Proxmox role, pool and pinned
+> certificate, update status and upgrades (v0.3); job definitions (pipelines) with schedules,
+> webhooks and Discord notifications, the module editor, baseline (v0.4); the secret store with
+> environments and an audit trail, users and roles, image customisation (v0.5); the rollout page,
+> the MCP server, the vulnerability scan (v0.6); the system log (v0.7). Modules added: ssh,
+> firewall, motd, zsh, compose-app, container, apache, mariadb, nfs, router.
+>
+> Not built, although planned here: see [Current roadmap](#14-current-roadmap).
+
 Proxer becomes the brain and base layer of the homelab: one place to define, build, deploy,
 configure, observe and repair Proxmox VMs. Terraform and Ansible are replaced by a native
 engine that talks to the Proxmox API directly and configures guests over SSH with lightweight
@@ -14,7 +28,8 @@ or an AI can read and write.
    repo (`vms/`, `images/`, `modules/`, `jobs/`). No hidden state file: the actual
    state is always read live from Proxmox and from the guests.
 2. **Plan before apply, always.** Every change is computed as a list of typed changes
-   (`create`, `update`, `resize`, `reboot`, `start`, `stop`, `replace`, `destroy`). The UI,
+   (`create`, `update`, `resize`, `start`, `stop`, `replace`, `destroy`; a change that needs a
+   reboot is an `update` with the note "takes effect after a reboot"). The UI,
    the API and the CLI show the same plan. Destructive changes need an explicit flag.
 3. **Every action is check-then-fix.** VM fields and module steps both have a read-only
    *check* and a *fix*. That gives drift detection for free: drift = run only the checks.
@@ -42,11 +57,11 @@ or an AI can read and write.
 
 | Component | File(s) | Job |
 |---|---|---|
-| Proxmox driver | `proxer/pve.py` | Typed API client: tasks (UPID wait), VM config, clone, resize, power, agent, storage, download-url. |
+| Proxmox driver | `proxer/proxmox.py` | Typed API client: tasks (UPID wait), VM config, clone, resize, power, agent, storage, download-url. |
 | VM reconciler | `proxer/engine/vms.py` | Desired (spec) vs. actual (API) → plan → apply. Also drift and adopt. |
 | Module runner | `proxer/engine/modules.py`, `proxer/engine/steps.py`, `proxer/engine/ssh.py` | Loads modules, renders steps, runs check/fix over SSH, handlers, facts. |
 | Image builder | `proxer/engine/images.py` | Cloud image → verified download → build VM → bake → template; versions and retention. |
-| Scheduler | `proxer/scheduler.py` | Cron-style schedules for image builds, drift checks, configure runs, backups. |
+| Scheduler | `proxer/scheduler.py` | Starts due triggers: schedules of job definitions, image `schedule:` fields, the drift interval. (A backup runs as a step of a job definition, not as a schedule of its own.) |
 | Jobs | `proxer/jobs.py` | One mutating job at a time, persisted logs and events, SSE stream. |
 
 ## 3. Workspace layout
@@ -58,14 +73,16 @@ images/<id>.yaml         one OS image: source URL, checksum, bake steps, retenti
 modules/<id>/            your own modules (override or extend the built-in ones)
 jobs/<id>.yaml           job definitions (pipelines, cron and API triggers)
 AGENTS.md                generated guide for AIs: formats, commands, rules
-.proxer/                 git-ignored runtime: jobs/, drift.json, secrets.yml, known_hosts
+baseline.yaml            modules every machine gets before its own
+.proxer/                 git-ignored runtime: jobs/, drift.json, vault.enc (secret store), ssh/known_hosts, …
 ```
 
 ## 4. VMs: reconciler
 
 **Ownership.** A VM is managed when it carries the `proxer` tag. Its VM ID is written back
 into `vms/<name>.yaml` right after creation, so the spec alone identifies it. VMs without the
-tag are never changed or destroyed; they can be *adopted* (import into a spec file).
+tag are never changed or destroyed. (Planned here: *adopting* such a VM into a spec file. Not
+built; "adopt" today means copying one drifted field of a managed VM into its spec.)
 
 **Fields and how a change is applied** (Proxmox 9 API):
 
@@ -77,7 +94,8 @@ tag are never changed or destroyed; they can be *adopted* (import into a spec fi
 | `network.mode/address/gateway`, `user`, `ssh_keys` | `ipconfig0`, `ciuser`, `sshkeys` | update + cloud-init regenerate (applies on next boot) |
 | `tags`, `description`, `on_boot` | `tags`, `description`, `onboot` | update |
 | `started` | status | start / stop |
-| `image`, `node`, `disk.storage` | clone source / location | replace (destroy + create): needs `allow_replace` |
+| `node` | location | replace (destroy + create): needs `allow_replace` |
+| `image`, `disk.storage` | clone source / disk location | used only when the VM is created. A change on an existing VM is not applied and shows no plan entry (the plan called for a replace; not built) |
 | spec file deleted | VM still tagged | destroy: needs `allow_destroy` |
 
 **Apply order:** create missing VMs (clone → configure → resize → start → wait for the guest
@@ -124,31 +142,35 @@ Step types (each has a check and a fix; all idempotent):
 | `directory` | directory with owner, group, mode |
 | `line` | ensure a line (optionally replacing a regex) in a file |
 | `service` | systemd started/stopped/restarted/reloaded, enabled/disabled |
-| `user` | user with groups, shell, `append` |
+| `user` | user with groups (added, never removed), shell, home, `system` |
 | `download` | file from URL with sha256 check |
 | `command` | escape hatch with `creates`, `unless` or `onlyif` guards so it stays idempotent |
 
-Common keys on every step: `name`, `when` (Jinja expression), `notify`, `become` (default
-true), `loop` (list; `item` in templates). Template context: `inputs` (this module's
+Common keys on every step: `name`, `when` (Jinja expression), `notify`, `loop` (list; `item`
+in templates) and `register`. Steps always run as root (the planned `become` key was not
+built). The current format is in [modules.md](modules.md). Template context: `inputs` (this module's
 inputs), `vm` (the spec), `facts` (`os_id`, `os_version`, `codename`, `arch`, `hostname`),
 `secret(...)` for secret inputs.
 
 **Why this is AI-friendly:** one file per module, a fixed small vocabulary, a JSON Schema
 (`GET /api/schema/module`), a generated `AGENTS.md`, and a dry-run that shows exactly what a
-module would change on a VM (`POST /api/vms/{name}/configure?check=true`).
+module would change on a VM (a `check` run: `POST /api/jobs` with `{"action": "check",
+"target": "<vm>"}`).
 
 ## 6. Drift detection
 
 Two levels, both read-only:
 
 - **Infrastructure:** the VM plan with no changes applied. Each difference is a drift item:
-  field, spec value, actual value. Runs on a schedule (default every 15 min) and after every
-  apply.
-- **Guest:** module checks in check mode over SSH (default every 6 h, opt-in per VM). Each
-  failed check is a drift item: module, step, what differs.
+  field, spec value, actual value. Runs on the drift interval (default every 15 min). It does
+  not run by itself after an apply.
+- **Guest:** module checks in check mode over SSH, opt-in per VM (`guest_drift: true`), in the
+  same interval run (there is no separate 6 h guest interval). Each failed check is a drift
+  item: module, step, what differs.
 
-For each drift item the UI offers **Revert** (apply the spec) or **Adopt** (write the actual
-value into the spec and commit it), for infrastructure fields. Results are stored in
+For an infrastructure field the UI offers **Revert** (review and apply the spec on the rollout
+page) or **Adopt** (write the actual value into the spec and commit it); for a guest item,
+**Fix** (a configure run). Results are stored in
 `.proxer/drift.json`, shown as badges on the machine list and served at `GET /api/drift`.
 
 ## 7. Images and templates
@@ -169,16 +191,19 @@ schedule: "0 4 * * 0"          # optional: weekly rebuild
 Build pipeline (all through the API plus the shared storage):
 
 1. Read the checksum from `checksum_url`.
-2. `POST /nodes/{node}/storage/proxer/download-url` (content `import`) with the checksum.
+2. Download the image into `<storage mount>/import/` and verify the checksum. Proxer does this
+   itself when the import directory is writable (the normal case); only otherwise it asks
+   Proxmox with `POST /nodes/{node}/storage/proxer/download-url`.
 3. Write a cloud-init vendor snippet (`packages`, upgrade, clean-up, power off) into
    `proxer:snippets/`.
 4. Create the build VM with `scsi0: <storage>:0,import-from=proxer:import/<file>`,
    a cloud-init drive, serial console, guest agent on, `cicustom: vendor=…`.
 5. Start it, wait until it powers itself off, drop `cicustom`, convert to a template.
-6. Name `ubuntu-24.04-20261212`, tags `proxer-image` and `img-ubuntu-24-04`. VMs that use
+6. Name `ubuntu-24-04-20261212-0400` (id with dots as dashes, then `YYYYmmdd-HHMM` in UTC), tags
+   `proxer-image` and `img-ubuntu-24.04`. VMs that use
    `image: ubuntu-24.04` clone the newest version. Older versions beyond `keep` are deleted.
 
-Shipped images: Ubuntu 24.04, Ubuntu 22.04, Debian 12, Debian 13.
+Shipped images: Ubuntu 26.04, Ubuntu 24.04, Ubuntu 22.04, Debian 13, Debian 12.
 
 ## 8. Schedules
 
@@ -191,17 +216,21 @@ and shows the next run in the UI. Image `schedule:` fields and the drift interva
 
 - REST API for everything; OpenAPI at `/api/docs`.
 - **API tokens** (`proxer token create <name>`) for scripts and AIs: `Authorization: Bearer …`.
-- CLI in the container: `proxer plan`, `proxer apply`, `proxer drift`, `proxer image build`
-  (talk to the local API).
+- CLI in the container: `proxer plan`, `proxer apply`, `proxer deploy`, `proxer configure`,
+  `proxer drift`, `proxer image build` (talk to the local API).
 - UI pages: Machines (live stats, drift badges, actions), VM editor (plan preview),
   Images (versions, build now, schedule), Modules (inputs, docs), Jobs (structured plan
   and task tree), Schedules, Settings, Code, History.
 
 ## 10. Proxmox VE 9 and Ubuntu specifics
 
-- **Privileges:** PVE 9 dropped `VM.Monitor`; agent calls need `VM.GuestAgent.Audit`
-  (IPs) and `VM.GuestAgent.Unrestricted`. The installer already filters unknown names.
-  Image builds need `Datastore.AllocateTemplate` and `Sys.Modify` for `download-url`.
+- **Privileges:** PVE 9 dropped `VM.Monitor`; reading the guest's IPs from the agent needs
+  `VM.GuestAgent.Audit` there (`VM.Monitor` on PVE 8). The installer filters names the PVE
+  version does not know. The role the installer creates (`ROLE_PRIVS` in `install/proxer.sh`)
+  is the reference: it has no `Sys.Modify`, no `Datastore.AllocateTemplate` and no guest-agent
+  exec, because Proxer downloads images itself instead of using `download-url` (see section 7).
+  (The plan listed `Sys.Modify`, `Datastore.AllocateTemplate` and
+  `VM.GuestAgent.Unrestricted`; none is granted.)
 - **Storage:** the installer creates a directory storage `proxer` (content `snippets,import`)
   at `/var/lib/proxer-storage` on the host and bind-mounts it into the LXC. The API cannot
   upload snippets, and cloud-init vendor data is how the guest agent gets in.
@@ -212,24 +241,26 @@ and shows the next run in the UI. Image `schedule:` fields and the drift interva
 - **Ubuntu guests:** wait for `cloud-init status --wait` before modules run (apt lock),
   apt with `DEBIAN_FRONTEND=noninteractive`, needrestart set to automatic.
 
-## 11. What was missing from the list (and is now planned)
+## 11. What was missing from the list
 
-| Topic | Why it matters | When |
+The "State" column is the state as of 0.7; the version numbers the plan once gave are gone.
+
+| Topic | Why it matters | State |
 |---|---|---|
-| Secrets | DB passwords, tokens: kept out of git, injected at runtime | v0.2 (exists, carried over) |
-| Snapshots before risky changes | one-click rollback when an apply or module run breaks a VM | v0.3 |
-| Backups of VMs (vzdump/PBS jobs) | the brain should also own backup policy | v0.4 |
-| Notifications (ntfy, email, webhook) | drift found, build failed, schedule missed | v0.3 |
-| IP address management | avoid collisions, hand out static IPs from a range | v0.4 |
-| DNS records (Pi-hole/AdGuard/Technitium) | `web01.lab` resolves without manual edits | v0.5 |
-| LXC guests | many homelab services run better as containers | v0.5 |
-| Multi-node and HA | node picker, migrate, shared storage awareness | v0.4 |
-| Dependencies between VMs | DB before app; outputs of one module as inputs of another | v0.4 |
-| Audit log | who changed what, through UI/API/token (git author per action) | v0.3 |
-| Health checks per module | "is nginx answering on :80?" shown in the UI | v0.3 |
-| Patch management | scheduled `apt upgrade` window with reboot policy | v0.3 (via schedules + base module) |
-| Git remote push | off-box copy of the spec (GitLab) | v0.3 |
-| Importing existing VMs | adopt what already runs on the cluster | v0.3 |
+| Secrets | DB passwords, tokens: kept out of git, injected at runtime | done: the secret store (v0.5) |
+| Snapshots before risky changes | one-click rollback when an apply or module run breaks a VM | open |
+| Backups of VMs (vzdump/PBS jobs) | the brain should also own backup policy | open |
+| Notifications (ntfy, email, webhook) | drift found, build failed, schedule missed | partly: Discord per job definition; ntfy, e-mail and global notifications are open |
+| IP address management | avoid collisions, hand out static IPs from a range | open |
+| DNS records (Pi-hole/AdGuard/Technitium) | `web01.lab` resolves without manual edits | open |
+| LXC guests | many homelab services run better as containers | open |
+| Multi-node and HA | node picker, migrate, shared storage awareness | open (one rack per node is shown; a node change replaces the VM) |
+| Dependencies between VMs | DB before app; outputs of one module as inputs of another | open |
+| Audit log | who changed what, through UI/API/token | partly: git author per commit, an audit trail for the secret store, the system log; a general audit log is open |
+| Health checks per module | "is nginx answering on :80?" shown in the UI | open |
+| Patch management | `apt upgrade` window with reboot policy | partly: update status, upgrade runs, `upgrade` steps in scheduled jobs; an automatic update and vulnerability schedule is open |
+| Git remote push | off-box copy of the spec (GitLab) | open |
+| Importing existing VMs | adopt what already runs on the cluster | open |
 
 ## 12. Migration from the Terraform/Ansible version
 
@@ -243,16 +274,39 @@ and shows the next run in the UI. Image `schedule:` fields and the drift interva
 - Terraform, Ansible, the `terraform/` and `ansible/` folders, and their installer steps are
   removed. Old folders in an existing workspace are left alone and can be deleted by hand.
 
-## 13. Milestones
+## 13. Milestones (historical)
 
-- **v0.2 (this change):** Proxmox driver, VM reconciler (plan/apply/destroy/drift/adopt),
-  module runner with the step types above, five ported modules, image builder with Ubuntu and
-  Debian images, scheduler, API tokens, UI for plan, drift, images, modules and schedules,
-  installer and doctor updated for PVE 9.
-- **v0.3:** snapshots before apply, notifications, health checks, audit log, git push,
-  import existing VMs, more modules (mysql/mariadb, apache, docker-compose stacks, caddy).
-- **Done after v0.2:** update status and updates per machine (apt packages with security flag,
-  reboot-required, Docker images vs. registry digests per compose stack), jobs `updates` and
-  `upgrade`, schedulable. Next: notify when security updates are pending.
-- **v0.4:** multi-node, IPAM, dependencies/outputs between VMs, vzdump/PBS policies.
-- **v0.5:** LXC guests, DNS integration.
+What the plan set out, and what became of it:
+
+- **v0.2:** Proxmox driver, VM reconciler (plan/apply/destroy/drift/adopt), module runner with
+  the step types above, five ported modules, image builder with Ubuntu and Debian images,
+  scheduler, API tokens, UI for plan, drift, images, modules and schedules, installer and doctor
+  updated for PVE 9. Done.
+- **Planned for v0.3:** snapshots before apply, notifications, health checks, audit log, git
+  push, import of existing VMs, more modules. Done from that list: Discord notifications, the
+  modules mariadb, apache and compose-app. The rest moved to the roadmap below.
+- **Planned for v0.4:** multi-node, IPAM, dependencies/outputs between VMs, vzdump/PBS policies.
+  Not built; v0.4 became job definitions, the module editor and the baseline instead.
+- **Planned for v0.5:** LXC guests, DNS integration. Not built; v0.5 became the secret store,
+  users and roles, and image customisation.
+
+## 14. Current roadmap
+
+Open as of 0.7, in no fixed order:
+
+- Snapshots before apply (and a rollback from the UI).
+- A general audit log (who did what through UI, API or token), beyond git authors and the
+  secret store's audit trail.
+- Git remote push: an off-box copy of the workspace.
+- Health checks per module.
+- Notifications over ntfy and e-mail, and global notifications (failed run, drift found,
+  security updates, failed image build) that do not depend on a job definition.
+- An automatic update and vulnerability check on a schedule (today: a job definition with an
+  `updates` step).
+- A caddy module.
+- Multi-node: node picker, migration instead of replace, shared-storage awareness.
+- IPAM: static addresses from a range.
+- Dependencies between VMs, and outputs of one module as inputs of another.
+- vzdump/PBS backup policies for the VMs.
+- LXC guests.
+- DNS integration (Pi-hole, AdGuard, Technitium).

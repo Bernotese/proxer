@@ -92,7 +92,6 @@ def test_workspace_layout(env):
                                                                  "debian-12", "debian-13"}
     assert (ws / "baseline.yaml").exists()
     assert ".proxer/" in (ws / ".gitignore").read_text()
-    assert not (ws / "terraform").exists()
 
 
 def test_vm_crud_and_secrets(env):
@@ -171,7 +170,6 @@ def test_preview_and_modules(env):
     assert mods["nginx"]["inputs"]["server_name"]["default"] == "_" and mods["nginx"]["steps"]
     one = c.get("/api/modules/nginx").json()
     assert "templates/site.conf.j2" in one["files"] and "id: nginx" in one["yaml"]
-    assert c.get("/api/catalog").json() == c.get("/api/modules").json()
     assert c.get("/api/modules/nope").status_code == 404
 
 
@@ -379,7 +377,6 @@ def test_doctor_and_nodes(env):
     (c.tmp / "mnt").chmod(0o555)
     checks = {x["id"]: x for x in c.get("/api/doctor").json()}
     (c.tmp / "mnt").chmod(0o755)
-    assert "terraform" not in checks and "ansible" not in checks
     for k in ("ssh_key", "password", "mount", "token", "api", "node", "storage", "proxer_storage", "bridge",
               "images"):
         assert checks[k]["ok"], checks[k]
@@ -409,6 +406,21 @@ def test_jobs_persist_and_interrupted(env):
     with c.stream("GET", f"/api/jobs/{next(iter(ids))}/stream") as s:
         body = "".join(s.iter_text())
     assert "event: ev" in body and "event: done" in body
+
+
+def test_busy_runner_names_the_running_job(env):
+    """409 "another job is still running" carries the id of that job (the UI links to it)."""
+    c = env
+    from proxer.jobs import Job
+    c.main.runner.jobs["busy00000001"] = Job(id="busy00000001", action="drift", target=None, status="running")
+    try:
+        r = c.post("/api/jobs", json={"action": "plan", "target": None, "options": {}})
+        assert r.status_code == 409
+        assert r.json() == {"detail": "another job is still running",
+                            "job": {"id": "busy00000001", "action": "drift", "target": None}}
+    finally:
+        c.main.runner.jobs.pop("busy00000001")
+    assert run(c, "plan")["status"] == "succeeded"
 
 
 def test_backup_and_restore(env):

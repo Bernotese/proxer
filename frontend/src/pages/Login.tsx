@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { api } from '../api'
+import { api, ApiError } from '../api'
 import { ErrorBox, Led } from '../components/ui'
 
 export default function Login({ configured, onLogin }: { configured: boolean; onLogin: () => void }) {
@@ -7,17 +7,21 @@ export default function Login({ configured, onLogin }: { configured: boolean; on
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // 429 = too many failed logins; anything else (a wrong password) is only "refused"
+  const [locked, setLocked] = useState(false)
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     setBusy(true)
     setError(null)
+    setLocked(false)
     try {
       await api.login(username.trim().toLowerCase(), password)
       localStorage.setItem('proxer:last-user', username.trim().toLowerCase())
       onLogin()
     } catch (err) {
       setError((err as Error).message)
+      setLocked(err instanceof ApiError && err.status === 429)
       setPassword('')
     } finally {
       setBusy(false)
@@ -29,7 +33,7 @@ export default function Login({ configured, onLogin }: { configured: boolean; on
       <form className="card login" onSubmit={submit}>
         <div className="login-bar">
           <span className="brand"><span className="brand-tape">Proxer</span></span>
-          <span className="login-lamps" aria-hidden="true"><Led tone={configured ? (error ? 'bad' : busy ? 'busy' : 'ok') : 'warn'} /> {configured ? (error ? 'locked' : 'ready') : 'setup'}</span>
+          <span className="login-lamps" aria-hidden="true"><Led tone={configured ? (error ? 'bad' : busy ? 'busy' : 'ok') : 'warn'} /> {configured ? (error ? (locked ? 'locked' : 'refused') : busy ? 'checking' : 'ready') : 'setup'}</span>
         </div>
         <div className="login-face">
           {configured ? (

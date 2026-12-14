@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api } from '../api'
-import { Badge, Card, ErrorBox, Field, ListInput, textToList } from '../components/ui'
+import { Badge, Card, ErrorBox, Field, ListInput, ReadOnlyNote, textToList } from '../components/ui'
 import { ICON_NAMES, Icon, categoryLook, stepLook } from '../components/icons'
-import { go } from '../router'
+import { go, useDirtyGuard } from '../router'
+import { useRole } from '../me'
 import type { InputType, Module, ModuleCheck, ModuleInput, ModuleSpec, Port, RawStep, StepParam, StepTypes } from '../types'
 import { ModIcon, StepTimeline } from './Modules'
 
@@ -36,7 +37,21 @@ function toSpec(d: Draft): ModuleSpec {
 const kindOf = (raw: RawStep, types: StepTypes) => Object.keys(raw).find((k) => k in types) ?? ''
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 42)
 
+/** Viewers get the module page instead: the editor validates on every keystroke, which needs write access. */
 export default function ModuleEditor({ id, from }: { id?: string; from?: string }) {
+  const { canWrite, role } = useRole()
+  if (canWrite) return <ModuleEditorForm id={id} from={from} />
+  const back = id ?? from
+  return (
+    <>
+      <a className="muted small" href={back ? `#/modules/${encodeURIComponent(back)}` : '#/modules'}>← {back ?? 'Modules'}</a>
+      <header className="page-head"><div><h1>{id ? `Edit ${id}` : 'New module'}</h1></div><ReadOnlyNote role={role} what="modules are edited by operators and admins" /></header>
+      <p className="muted">{back ? <>The steps, inputs and files of this module are on <a href={`#/modules/${encodeURIComponent(back)}`}>its page</a>.</> : <>All modules are listed under <a href="#/modules">Modules</a>.</>}</p>
+    </>
+  )
+}
+
+function ModuleEditorForm({ id, from }: { id?: string; from?: string }) {
   const [draft, setDraft] = useState<Draft | null>(id || from ? null : blank())
   const [templates, setTemplates] = useState<Record<string, string>>({})
   const [files, setFiles] = useState<Record<string, string>>({})
@@ -69,6 +84,11 @@ export default function ModuleEditor({ id, from }: { id?: string; from?: string 
   const seq = useRef(0)
   const contentKey = useMemo(() => JSON.stringify([draft, templates, files, yamlEdit]), [draft, templates, files, yamlEdit])
   const validating = checkedKey !== contentKey
+  // what was loaded (or the blank module): anything else is an unsaved change
+  const [cleanKey, setCleanKey] = useState<string | null>(null)
+  if (draft && cleanKey === null) setCleanKey(contentKey)
+  const dirty = cleanKey !== null && cleanKey !== contentKey
+  const leave = useDirtyGuard(dirty)
   useEffect(() => {
     if (!draft) return
     const n = ++seq.current
@@ -113,7 +133,7 @@ export default function ModuleEditor({ id, from }: { id?: string; from?: string 
       const body = yamlEdit !== null ? { yaml: yamlEdit, templates, files } : { spec: toSpec(draft), templates, files }
       const target = yamlEdit !== null ? (check?.spec?.id || draft.id) : draft.id
       const r = await api.saveModule(target, body, isNew)
-      go(`/modules/${encodeURIComponent(r.id)}`)
+      leave(); go(`/modules/${encodeURIComponent(r.id)}`)
     } catch (e) { setError((e as Error).message) } finally { setSaving(false) }
   }
   const applyYaml = async () => {
@@ -140,7 +160,7 @@ export default function ModuleEditor({ id, from }: { id?: string; from?: string 
         <div className="row gap center">
           {validating ? <Badge>checking…</Badge> : check && (errors.length === 0 ? <Badge tone="ok">✓ valid</Badge> : <Badge tone="bad">{errors.length} problem{errors.length === 1 ? '' : 's'}</Badge>)}
           <button onClick={() => go(id ? `/modules/${encodeURIComponent(id)}` : '/modules')}>Cancel</button>
-          <button className="primary" disabled={!canSave} title={validating ? 'Checking the module…' : undefined} onClick={save}>{saving ? 'Saving…' : 'Save & commit'}</button>
+          <button className="primary" disabled={!canSave} title={validating ? 'Checking the module…' : undefined} onClick={save}>{saving ? 'Saving…' : dirty ? 'Save & commit •' : 'Save & commit'}</button>
         </div>
       </header>
       <ErrorBox error={error} />

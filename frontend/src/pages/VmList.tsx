@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
-import { Badge, Card, ErrorBox, Led } from '../components/ui'
+import { Badge, Card, ErrorBox, Led, Modal } from '../components/ui'
 import { Icon } from '../components/icons'
 import RunButtons from '../components/RunButtons'
 import { show } from '../components/PlanTable'
 import { MiniUsage, fmtUptime, liveState, useLiveStatus } from '../components/LiveStatus'
 import { go } from '../router'
-import type { Drift, Module, StatusReport, UpdateReport, VMOut } from '../types'
+import { useRole } from '../me'
+import type { Check, Drift, Module, StatusReport, UpdateReport, VM, VMOut } from '../types'
 import { UpdateBadges } from './Updates'
 
 const gb = (mb: number) => `${(mb / 1024).toFixed(mb % 1024 ? 1 : 0)} GB`
@@ -16,7 +17,9 @@ export default function VmList() {
   const [mods, setMods] = useState<Record<string, Module>>({})
   const [error, setError] = useState<string | null>(null)
   const [updates, setUpdates] = useState<Record<string, UpdateReport>>({})
+  const [power, setPower] = useState<{ vm: VM; action: PowerAction } | null>(null)
   const live = useLiveStatus()
+  const { canWrite } = useRole()
 
   const load = () => api.vms().then(setVms).catch((e) => setError(e.message))
   useEffect(() => {
@@ -52,7 +55,7 @@ export default function VmList() {
         </div>
         <div className="row gap wrap">
           <RunButtons />
-          <button className="primary" onClick={() => go('/vms/new')}><Icon name="plus" />New machine</button>
+          {canWrite && <button className="primary" onClick={() => go('/vms/new')}><Icon name="plus" />New machine</button>}
         </div>
       </header>
       <ErrorBox error={error} />
@@ -65,8 +68,9 @@ export default function VmList() {
               <div className="empty">
                 <h3>Put the first machine in the rack</h3>
                 <p className="muted">Build an OS image under Images, then create a machine: size it, pick an image and the modules to install.</p>
+                <Readiness />
                 <div className="row gap">
-                  <button className="primary" onClick={() => go('/vms/new')}><Icon name="plus" />Create a machine</button>
+                  {canWrite && <button className="primary" onClick={() => go('/vms/new')}><Icon name="plus" />Create a machine</button>}
                   <button onClick={() => go('/images')}>Go to images</button>
                 </div>
               </div>
@@ -126,17 +130,17 @@ export default function VmList() {
                     {running ? <MiniUsage st={st} /> : <span className="sub-line">{st?.found ? 'not running' : ''}</span>}
                   </div>
                   <div className="unit-actions vm-actions">
-                    {st?.found && (running
+                    {canWrite && st?.found && (running
                       ? <>
-                          <button className="icon-btn" title="Shut down" aria-label={`Shut down ${vm.name}`} onClick={() => job('power', vm.name, { action: 'shutdown' })}><Icon name="power" /></button>
-                          <button className="icon-btn" title="Reboot" aria-label={`Reboot ${vm.name}`} onClick={() => job('power', vm.name, { action: 'reboot' })}><Icon name="reboot" /></button>
+                          <button className="icon-btn" title="Shut down…" aria-label={`Shut down ${vm.name}`} onClick={() => setPower({ vm, action: 'shutdown' })}><Icon name="power" /></button>
+                          <button className="icon-btn" title="Reboot…" aria-label={`Reboot ${vm.name}`} onClick={() => setPower({ vm, action: 'reboot' })}><Icon name="reboot" /></button>
                         </>
-                      : <button className="icon-btn" title="Start" aria-label={`Start ${vm.name}`} onClick={() => job('power', vm.name, { action: 'start' })}><Icon name="play" /></button>)}
-                    {st?.found && hasModules && <>
-                      <button title="Run the modules on this machine" onClick={() => job('configure', vm.name)}><Icon name="wrench" />Configure</button>
-                      <button title="Check the modules without changing anything" onClick={() => job('check', vm.name)}><Icon name="eye" />Check</button>
+                      : <button className="icon-btn" title="Start…" aria-label={`Start ${vm.name}`} onClick={() => (vm.started ? job('power', vm.name, { action: 'start' }) : setPower({ vm, action: 'start' }))}><Icon name="play" /></button>)}
+                    {canWrite && st?.found && hasModules && <>
+                      <button title="Configure: run the modules on this machine" onClick={() => job('configure', vm.name)}><Icon name="wrench" />Configure</button>
+                      <button title="Check: report what the modules would change, without changing anything" onClick={() => job('check', vm.name)}><Icon name="eye" />Check</button>
                     </>}
-                    <button className="icon-btn" title="Edit" aria-label={`Edit ${vm.name}`} onClick={() => go(`/vms/${vm.name}`)}><Icon name="edit" /></button>
+                    <button className="icon-btn" title={canWrite ? 'Edit' : 'Open'} aria-label={`${canWrite ? 'Edit' : 'Open'} ${vm.name}`} onClick={() => go(`/vms/${vm.name}`)}><Icon name={canWrite ? 'edit' : 'eye'} /></button>
                   </div>
                 </article>
               )
@@ -145,7 +149,95 @@ export default function VmList() {
         </section>
       ))}
       <DriftCard onChange={load} />
+      {power && <PowerDialog vm={power.vm} action={power.action} onClose={() => setPower(null)} onSpecChange={load} />}
     </>
+  )
+}
+
+type PowerAction = 'start' | 'shutdown' | 'stop' | 'reboot'
+const POWER_WORD: Record<PowerAction, string> = { start: 'Start', shutdown: 'Shut down', stop: 'Stop', reboot: 'Reboot' }
+
+/**
+ * Asks before a power action and says what it does not do: the spec stays as it is. For start and
+ * shutdown/stop it offers to write `started` into the spec too (PUT /api/vms/<name>), so the next deploy agrees.
+ */
+function PowerDialog({ vm, action, onClose, onSpecChange }: { vm: VM; action: PowerAction; onClose: () => void; onSpecChange: () => void }) {
+  const [act, setAct] = useState<PowerAction>(action)
+  const wantStarted = act === 'start'
+  const differs = act !== 'reboot' && vm.started !== wantStarted
+  const [alsoSpec, setAlsoSpec] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const run = async () => {
+    setBusy(true); setError(null)
+    try {
+      if (differs && alsoSpec) { await api.saveVm({ ...vm, started: wantStarted }); onSpecChange() }
+      const j = await api.startJob('power', vm.name, { action: act })
+      go(`/jobs/${j.id}`)
+    } catch (e) { setError((e as Error).message); setBusy(false) }
+  }
+  return (
+    <Modal className="narrow" title={`${POWER_WORD[act]} ${vm.name}?`} onClose={onClose}>
+      <ErrorBox error={error} />
+      <div className="stack">
+        {act !== 'start' && act !== 'reboot' && (
+          <div className="segmented" role="radiogroup" aria-label="How to stop">
+            <button className={act === 'shutdown' ? 'active' : ''} onClick={() => setAct('shutdown')} title="Ask the guest to shut down cleanly">Shut down</button>
+            <button className={act === 'stop' ? 'active' : ''} onClick={() => setAct('stop')} title="Cut the power: unsaved data in the guest is lost">Stop (hard)</button>
+          </div>
+        )}
+        <p>
+          {act === 'reboot' ? 'The guest restarts now; services on it are interrupted.'
+            : act === 'start' ? 'The VM is started on Proxmox now.'
+              : act === 'stop' ? 'The VM is switched off at once, like pulling the plug.'
+                : 'The guest is asked to shut down cleanly.'}
+          {' '}This is a one-off action: the spec is not changed.
+        </p>
+        {differs && (
+          <>
+            <p className="warn small">
+              <Icon name="alert" size={13} />
+              <span>The spec says <code>started: {String(vm.started)}</code>, so the machine will show as “should be {vm.started ? 'running' : 'stopped'}”, count as drift,
+                and the next deploy or apply will {vm.started ? 'start it again' : 'stop it again'}.</span>
+            </p>
+            <label className="check">
+              <input type="checkbox" checked={alsoSpec} onChange={(e) => setAlsoSpec(e.target.checked)} />
+              <span>Also set <code>started: {String(wantStarted)}</code> in the spec (one commit)</span>
+            </label>
+          </>
+        )}
+      </div>
+      <div className="row gap modal-foot" style={{ justifyContent: 'flex-end' }}>
+        <button onClick={onClose}>Cancel</button>
+        <button className={act === 'start' ? 'primary' : 'danger'} disabled={busy} onClick={run}>{POWER_WORD[act]}</button>
+      </div>
+    </Modal>
+  )
+}
+
+/** First run: the checks of Settings > Readiness that still fail, with the place to fix each. */
+function Readiness() {
+  const [checks, setChecks] = useState<Check[] | null>(null)
+  useEffect(() => { api.doctor().then(setChecks).catch(() => setChecks(null)) }, [])
+  if (!checks) return null
+  const open = checks.filter((c) => !c.ok)
+  const where = (c: Check) => (c.id === 'images' ? ['#/images', 'Images'] : ['#/settings', 'Settings'])
+  if (open.length === 0) return <p className="small"><Led tone="ok" /> All {checks.length} readiness checks pass. Proxer can create machines.</p>
+  return (
+    <div className="readiness">
+      <div className="small"><strong>{open.filter((c) => !c.warn_only).length} of {checks.length} readiness checks fail</strong> <span className="muted">(all checks: <a href="#/settings">Settings</a>)</span></div>
+      <ul>
+        {open.map((c) => {
+          const [href, label] = where(c)
+          return (
+            <li key={c.id}>
+              <Led tone={c.warn_only ? 'warn' : 'bad'} /> <span><strong>{c.label}</strong>{c.detail ? `: ${c.detail}` : ''}
+                {c.hint && <span className="muted"> · {c.hint}</span>} · <a href={href}>Open {label}</a></span>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
   )
 }
 
@@ -172,18 +264,21 @@ function RackBar({ vms, live, updates }: { vms: VMOut[]; live: StatusReport | nu
   )
 }
 
+/** Drift rows that are not a setting to put back: a VM without a spec, or a spec without its VM. */
+const ORPHAN = ['destroy', 'missing']
+
 function DriftCard({ onChange }: { onChange: () => void }) {
   const [drift, setDrift] = useState<Drift | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const { canWrite } = useRole()
   const load = () => api.drift().then(setDrift).catch((e) => setError(e.message))
-  useEffect(() => { load() }, [])
+  // a drift check that ends elsewhere (schedule, another tab) shows up here without a reload
+  useEffect(() => { load(); const t = window.setInterval(load, 30000); return () => window.clearInterval(t) }, [])
 
   const adopt = async (vm: string, field: string) => {
     setError(null)
-    try { await api.adopt(vm, field); load(); onChange() } catch (e) { setError((e as Error).message) }
-  }
-  const revert = async (vm: string) => {
-    try { const j = await api.startJob('apply', vm); go(`/jobs/${j.id}`) } catch (e) { setError((e as Error).message) }
+    // the API drops the adopted row from the stored report; read it again, and the machines with their drift counts
+    try { await api.adopt(vm, field); await load(); onChange() } catch (e) { setError((e as Error).message); load() }
   }
   const fix = async (vm: string) => {
     try { const j = await api.startJob('configure', vm); go(`/jobs/${j.id}`) } catch (e) { setError((e as Error).message) }
@@ -209,9 +304,10 @@ function DriftCard({ onChange }: { onChange: () => void }) {
                     <td className="small mono">{it.field ? <>{show(it.desired)} → <strong>{show(it.current)}</strong></> : ''}</td>
                     <td>
                       <div className="vm-actions">
-                        {it.level === 'infra' && it.field && <button title="Write what Proxmox has into the spec" onClick={() => adopt(it.vm, it.field!)}>Adopt</button>}
-                        {it.level === 'infra' && <button title="Apply the spec to Proxmox again" onClick={() => revert(it.vm)}>Revert</button>}
-                        {it.level === 'guest' && <button title="Run the modules on this machine" onClick={() => fix(it.vm)}>Fix</button>}
+                        {canWrite && it.level === 'infra' && it.field && <button title="Adopt: write what Proxmox has into the spec (one commit)" onClick={() => adopt(it.vm, it.field!)}>Adopt</button>}
+                        {it.level === 'infra' && !ORPHAN.includes(it.kind) && <button title="Revert: open the rollout page for this machine, review the plan, then apply the spec to Proxmox" onClick={() => go(`/rollout/${encodeURIComponent(it.vm)}`)}>Revert…</button>}
+                        {it.level === 'infra' && ORPHAN.includes(it.kind) && <button title={it.kind === 'destroy' ? 'This VM is on Proxmox but no longer in the spec: destroy it from the rollout page, or add it to the spec again' : 'This VM is in the spec but not on Proxmox: see the plan on the rollout page'} onClick={() => go('/rollout')}>Open rollout</button>}
+                        {canWrite && it.level === 'guest' && <button title="Fix: run configure on this machine (all its modules)" onClick={() => fix(it.vm)}>Fix</button>}
                       </div>
                     </td>
                   </tr>

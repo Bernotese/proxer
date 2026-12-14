@@ -1,6 +1,6 @@
 # Proxer user guide
 
-This guide covers day-to-day use of Proxer 0.2: installing it, connecting it to Proxmox, building
+This guide covers day-to-day use of Proxer 0.6: installing it, connecting it to Proxmox, building
 images, creating and changing VMs, configuring them with modules, handling drift, and keeping
 Proxer itself backed up and up to date.
 
@@ -38,20 +38,43 @@ match.
 
 | Term | Meaning |
 |---|---|
-| **Spec** | The YAML files in the workspace: `vms/<name>.yaml`, `images/<id>.yaml`, `proxer.yaml`, `schedules.yaml`. Every save in the UI is a git commit. |
+| **Spec** | The YAML files in the workspace: `vms/<name>.yaml`, `images/<id>.yaml`, `modules/<id>/`, `jobs/<id>.yaml`, `baseline.yaml`, `proxer.yaml`. Every save in the UI is a git commit. |
 | **Plan** | A read-only comparison of the spec with Proxmox. It lists changes such as `create`, `update`, `resize`, `start`, `stop`, `replace` and `destroy`. |
 | **Apply** | Carries out the plan on Proxmox: clones templates and sets CPU, memory, disk, network, cloud-init and power state. |
 | **Configure** | Runs the VM's modules over SSH inside the guest: installs packages, writes files, starts services. |
-| **Deploy** | Apply, then configure. This is the button you use most. |
+| **Deploy** | Apply, then configure. This is the one you use most. |
 | **Check** | Runs the modules in check mode. It reports what would change and changes nothing. |
-| **Drift** | Differences that appeared after the last apply, for example when someone changed a VM by hand in Proxmox. |
-| **Job** | Every run (plan, apply, deploy, configure, check, drift, image build, power) is a job with a live log. Only one job runs at a time. |
+| **Drift** | Differences between the spec and reality, for example when someone changed a VM by hand in Proxmox. |
+| **Run** | One execution of an action (plan, apply, deploy, configure, check, drift, image build, power, updates, upgrade) or of a job definition, with a live log. Only one run is in progress at a time. |
+| **Job** | A job definition: a saved pipeline in `jobs/<id>.yaml` that you run by hand, on a schedule or from a webhook. |
+
+The full list of terms is in the [glossary](#glossary) below.
 
 Proxer only touches VMs that carry the Proxmox tag `proxer`. It never changes or destroys a VM
 without that tag. To stop managing a VM without deleting it, remove the tag in Proxmox.
 
 There is no state file. Proxer finds each VM by the VM ID that it writes back into
 `vms/<name>.yaml` after creating the VM.
+
+### Glossary
+
+The UI, the API and this guide use these words in one meaning each.
+
+| Word | Meaning |
+|---|---|
+| **Job** (job definition) | A saved pipeline, `jobs/<id>.yaml`: stages of steps, with triggers. Listed under Jobs > Job definitions. API: `/api/job-defs`. |
+| **Run** | One execution with a log and a status (`queued`, `running`, `succeeded`, `failed`, `cancelled`). Either a run of a job definition or an **ad-hoc run** of a single action started from a page, the CLI or the API. API: `/api/jobs` (the API calls a run a "job" for historical reasons). |
+| **Plan** | What an apply would change on Proxmox, computed without changing anything. Shown as stage 2 of the Rollout page; also `proxer plan` and `GET /api/plan`. There is no separate Plan button. |
+| **Apply** | Carry out the plan on Proxmox. Rollout page: "Infrastructure only". |
+| **Configure** | Run the modules inside the guests (check each step, fix what differs). Rollout page: "Software only". |
+| **Deploy** | Apply, then configure. Rollout page: "Full rollout". |
+| **Rollout** | Getting a change from the spec onto Proxmox and into the guests; the **Rollout page** shows it stage by stage and starts an apply, configure or deploy. "Review & roll out" opens that page. |
+| **Check** | A configure in check mode: logs in and reports what the modules would change, changes nothing. Rollout page: "Dry run on guests". Not the same as the *update check* (Updates page) or the *readiness checks* (Settings, `proxer doctor`). |
+| **Drift** | A difference between the spec and reality, on Proxmox (infrastructure) or in a guest. |
+| **Drift check** | The read-only run that finds drift: a plan plus a check on the guests that opted in. "Check drift" starts one; stage 4 "Verify" of the Rollout page shows the last one. |
+| **Revert** | Resolve infrastructure drift by putting the spec's value back on Proxmox (an apply; you review it on the Rollout page first). |
+| **Adopt** | Resolve infrastructure drift the other way: write Proxmox's value into the spec (a commit). |
+| **Fix** | Resolve guest drift: a configure run on that machine. |
 
 ---
 
@@ -160,8 +183,8 @@ At the end, the installer prints the URL, the admin password and a readiness rep
 
 ## 3. First login
 
-Open `https://<container-ip>:8443` (`http://…:8080` redirects there) and sign in with the admin
-password from the installer output. The certificate is self-signed, so the browser warns once;
+Open `https://<container-ip>:8443` (`http://…:8080` redirects there) and sign in as `admin` with
+the password from the installer output. The certificate is self-signed, so the browser warns once;
 to use your own, replace `/etc/proxer/tls/proxer.crt` and `proxer.key` in the container and
 restart Proxer. The installer shows the password once and does not keep it; set a new one with
 `pct exec <CTID> -- proxer passwd`.
@@ -191,7 +214,12 @@ logins (or in the container: `proxer user add NAME --role operator`, `proxer use
 |---|---|
 | admin | Everything: users, API tokens, settings, every secret environment |
 | operator | Change machines, images, modules and jobs and run them; secrets only where an environment grants it |
-| viewer | Look at everything and read job logs; secrets only where an environment grants it |
+| viewer | Look at everything and read run logs; secrets only where an environment grants it |
+
+The UI follows the role: a viewer sees every page without its write actions (no save, run, power
+or delete buttons; forms are read-only and say "Read-only: your role is viewer"), and only
+admins can change Settings. The API enforces the same rules whatever the UI shows; a refused
+call answers 403 "Your role (viewer) may not do this."
 
 The login page asks for user name and password (`admin` is filled in). A new role, a new password
 or disabling a user logs that user out at once. Everyone changes their own password under
@@ -257,6 +285,7 @@ Proxer can configure the guest. Add your own key here too, so that you can log i
 |---|---|---|
 | Proxer storage | `proxer` | Directory storage with `snippets` and `import` |
 | Mounted in the container at | `/mnt/proxer-storage` | Where that storage is mounted inside the LXC |
+| Proxmox pool | `proxer` (set by the installer) | The pool new VMs and templates are put in (`proxmox_pool`); Proxer's role is granted on it |
 | Template VM IDs from / to | 9000–9999 | Range for image build VMs and templates |
 | Drift check every (min) | 15 | `0` turns the automatic drift check off |
 | Public URL | empty | How people reach Proxer (e.g. `https://proxer.lab:8443`); links in Discord notifications |
@@ -267,7 +296,8 @@ Proxer can configure the guest. Add your own key here too, so that you can log i
 This card runs the same checks as `proxer doctor`: SSH client and key, admin password, shared
 storage mounted and writable, API token present, Proxmox reachable, node, storage and bridge
 exist, the `proxer` storage has `snippets` and `import`, and at least one built image or static
-template exists. Each failed check shows a hint for fixing it.
+template exists. Each failed check shows a hint for fixing it. While there is no machine yet,
+the Machines page shows the failing checks too, with links to Settings and Images.
 
 ### Static templates
 
@@ -287,15 +317,16 @@ See [section 12](#12-api-tokens-and-cli).
 An *image* is an OS cloud image that Proxer turns into versioned, ready-to-clone Proxmox
 templates. New VMs are always cloned from the **newest** template of their image.
 
-Built in: `ubuntu-24.04`, `ubuntu-22.04`, `debian-13`, `debian-12` (all amd64).
+Built in: `ubuntu-26.04`, `ubuntu-24.04`, `ubuntu-22.04`, `debian-13`, `debian-12` (all amd64).
 
 ### Build an image
 
-**Images > Build now** (or `proxer image build ubuntu-24.04` in the container). The job:
+**Images > Build now** (or `proxer image build ubuntu-24.04` in the container). The run:
 
 1. reads the checksum from the image's `SHA256SUMS` or `SHA512SUMS` file,
-2. has Proxmox download the image into `proxer:import/` and verify it (skipped if the same file is
-   already there),
+2. downloads the image into `proxer:import/` and verifies it (skipped if the same file is already
+   there). Proxer downloads it itself through the mounted storage; only when that directory is
+   not writable does it ask Proxmox to download the file,
 3. writes a cloud-init vendor snippet into the shared storage: install packages, upgrade, enable
    the guest agent, empty the machine-id, power off,
 4. creates a build VM with an ID from the template range, which imports the disk and boots once,
@@ -322,6 +353,7 @@ The Images page shows the built versions (VM ID and name) for every image.
 | Packages baked in | Comma separated. Keep `qemu-guest-agent`, otherwise DHCP VMs cannot report their address. |
 | Upgrade | Upgrade all packages during the build |
 | Versions to keep | 1–20, default 2 |
+| Build disk (GB) | Size of the build VM's disk (`build_disk_gb`). It must hold the image plus the packages and the upgrade; raise it when a build runs out of space. |
 | Rebuild schedule (cron) | e.g. `0 4 * * 0` (Sundays 04:00). Empty means manual builds only. |
 | Node / storage | Where the template is built. Defaults come from Settings. |
 | Description | Shown on the card and in the template's notes on Proxmox |
@@ -340,7 +372,8 @@ The Images page shows the built versions (VM ID and name) for every image.
 tab shows the vendor data a build would use.
 
 **Remove** only deletes the image definition. Templates that were already built stay on
-Proxmox.
+Proxmox. An image that a machine still uses cannot be removed (the API answers 409 and names the
+machines): move those machines to another image first.
 
 ---
 
@@ -360,16 +393,17 @@ saving would mean: the YAML file, the Proxmox settings, and the module steps in 
 |---|---|
 | Name | Lowercase letters, digits and dashes, must start with a letter, at most 63 characters. It becomes the file name and the VM name. It cannot be renamed later. |
 | Description | Shown as the VM's notes in Proxmox |
-| Image | An image id, or a static template key |
-| Node | Empty means `default_node` |
-| VM ID | Empty means the next free ID. Proxer writes the ID into the file after creating the VM. |
+| Image | An image id, or a static template key. A new machine starts with the first image that is built. Used when the VM is created: changing it later does not change an existing VM (see [Change a machine](#change-a-machine)). |
+| Node | Empty means `default_node`. Changing it on an existing VM replaces the VM. |
+| VM ID | Empty means the next free ID. Proxer writes the ID into the file after creating the VM. Locked once the VM exists on Proxmox. |
 | Tags | Comma separated. `proxer` is always added. |
 | Running | Desired power state |
 | Start when the Proxmox host boots | `onboot` |
 | Check the modules on the guest during drift checks | `guest_drift`, see [section 8](#8-drift-adopt-revert-fix) |
 
 **Hardware:** CPU cores, memory (MiB), disk size (GB) and storage. Disks can only **grow**.
-Shrinking shows an error in the plan.
+Shrinking shows an error in the plan. The storage is used when the VM is created; changing it
+later does not move the disk of an existing VM.
 
 **Network:** bridge (with a list of existing bridges), VLAN tag, and **DHCP** or **Static**. Static
 needs an address in CIDR form (`192.168.1.50/24`) and usually a gateway. Proxer refuses two VMs
@@ -383,6 +417,8 @@ default keys from Settings. Proxer's own key is always added.
 **Modules:** tick the modules for this VM and fill in their inputs (see [section 7](#7-modules)).
 
 **Save & commit** writes `vms/<name>.yaml` and commits it. Nothing changes on Proxmox yet.
+The editor asks before you leave it with unsaved changes (so do the job editor, the module
+editor and Settings); the save button shows a dot while there are any.
 
 ### Network cards
 
@@ -417,10 +453,12 @@ Below the diagram you pick what to run; the stages it touches light up:
 - **Infrastructure only** (`apply`): stage 2. Nothing runs inside the guests.
 - **Software only** (`configure`): stage 3 on the running guests. The VMs stay as they are.
 - **Dry run on guests** (`check`): stage 3 in check mode, changes nothing.
-- **Verify** (`drift`): stage 4, changes nothing (see [section 8](#8-drift-adopt-revert-fix)).
+- **Drift check** (`drift`): stage 4, changes nothing (see [section 8](#8-drift-adopt-revert-fix)).
 
-The page itself is the plan: it is read-only until you click the run button. The run's own page
-shows the same stage line and lights each stage as the job gets there. **Check drift** stays as a
+The page itself is the plan: it is read-only until you click the run button. While Proxmox is
+not reachable or the plan has an error, the run button of the actions that touch Proxmox
+(deploy, apply) is disabled and the page says why; **Software only** still works. The run's own
+page shows the same stage line and lights each stage as the run gets there. **Check drift** stays as a
 quick button on the Machines page. The API behind the page is `GET /api/rollout[?vm=NAME]`.
 
 What an apply does for a **new** VM: it clones the newest template of the image (a full clone) to
@@ -435,14 +473,23 @@ Destructive changes need an explicit tick on the rollout page:
 
 | Plan line | Cause | Needed |
 |---|---|---|
-| `destroy` | A VM that is tagged `proxer` on Proxmox but is no longer in the spec | **Allow destroying VMs that are no longer in the spec**. This only works with an apply for *all* VMs, not for one. |
-| `replace` | The VM should move to another node. It is destroyed and created again. | **Allow replace** |
+| `destroy` | A VM that is tagged `proxer` on Proxmox but is no longer in the spec | **Allow destroying `<names>`**: the tick names the VMs (with their VM IDs) it covers. This only works with an apply for *all* VMs, not for one. |
+| `replace` | The VM should move to another node. It is destroyed and created again; its disks are lost. | **Allow recreating `<names>`** |
 | `error` | E.g. the disk would shrink, there is no template for the image, or the VM ID belongs to a VM without the `proxer` tag | Fix the spec |
 
 ### Power and modules from the list
 
 Each machine card has **Shut down**, **Reboot** or **Start**, **Configure** (run the modules) and
-**Check modules** (check mode, nothing changes). They start a job and open its log.
+**Check** (check mode, nothing changes). They start a run and open its log.
+
+A power button is a one-off action: it does not change the spec. Shut down and Reboot ask first
+(the dialog also offers a hard **Stop**). If the spec says *Running* and you shut the machine
+down, it then shows "should be running", counts as drift, and the next deploy or apply starts
+it again. The dialog therefore offers **Also set `started: false` in the spec** (one commit);
+starting a machine whose spec says stopped offers the reverse.
+
+When a run cannot start because another one is in progress, the message names that run and
+links to it ("Another job is still running: drift. Open that run").
 
 **Configure** without a target (from the CLI or a schedule) only runs on VMs that are marked
 *Running* and have modules.
@@ -452,11 +499,21 @@ Each machine card has **Shut down**, **Reboot** or **Start**, **Configure** (run
 Open it, change something, and click **Save & commit**. Then click **Review & roll out**: the
 rollout page shows the effect, and **Full rollout** (or **Infrastructure only**) carries it out.
 
+Three fields behave differently once the VM exists on Proxmox, and the editor says so next to
+each:
+
+| Field | On an existing VM |
+|---|---|
+| VM ID | Locked. Another ID would create a second VM on the next apply and leave the old one behind as an orphan. |
+| Image, Storage | Saved in the spec but **not applied**: the VM keeps the disk it was cloned with, and the plan shows no change. They take effect only if the VM is created again (remove it, destroy it, create it anew; back up its data first). |
+| Node | Replaces the VM: it is destroyed and created again on the other node, which needs the "allow recreating" tick. The disk is lost. |
+
 ### Delete a machine
 
 1. In the editor, click **Remove**. This only removes the file from the spec, and the VM keeps
-   running on Proxmox.
-2. Open **Rollout** from the sidebar. Stage 2 now shows `destroy <name>`. Pick **Infrastructure
+   running on Proxmox. It is no longer on the Machines page.
+2. Proxer takes you to the **Rollout** page and says that the VM still exists. Stage 2 now shows
+   `destroy <name>`. Pick **Infrastructure
    only** or **Full rollout**, tick **Allow destroying…** and run it. Proxer stops the VM and deletes it including its disks.
 
 To keep the VM but stop managing it, remove the `proxer` tag in Proxmox before step 2.
@@ -484,7 +541,8 @@ reboots needed and outdated container images. Click a row for the details. Machi
 Machines page show the same data as a small badge (`↑ 12 updates`, red when security updates are
 among them, and `reboot`).
 
-**Check all now** (or **Check** on one row) starts the job `updates`. Only VMs that are in the
+**Check all for updates** (or **Check for updates** on one row) starts an `updates` run. If that
+run fails or is cancelled, the page says so and links to it. Only VMs that are in the
 spec, created, started and running on Proxmox, and have an address are checked; the others are
 listed as skipped with the reason. The result is kept in `.proxer/updates.json` (not in git).
 
@@ -499,12 +557,14 @@ listed as skipped with the reason. The result is kept in `.proxer/updates.json` 
 - **Reboot if required:** reboots only when `/var/run/reboot-required` exists afterwards, and
   waits up to five minutes for the guest to come back.
 
-This starts the job `upgrade`, which checks the machine again at the end. To update on a
-schedule, add an `upgrade` schedule (see [Schedules](#10-schedules)).
+This starts an `upgrade` run, which checks the machine again at the end. To update on a
+schedule, create a job with an `upgrade` step and a cron schedule (see
+[section 9](#9-jobs-pipelines-runs-and-history)); the Schedules page only lists schedules. There
+is no built-in automatic update check: schedule a job with an `updates` step for that.
 
 ### Known vulnerabilities
 
-The same `updates` job also scans every checked machine for **known vulnerabilities** (turn it
+The same `updates` run also scans every checked machine for **known vulnerabilities** (turn it
 off with the job option `vulns: false`):
 
 1. Over SSH Proxer reads the installed packages (`dpkg-query`, with their source package, or
@@ -821,15 +881,23 @@ For each item you can:
 | Button | Effect |
 |---|---|
 | **Adopt** | Copies the value that Proxmox has into the spec, and commits it. This works for cores, memory, disk size, bridge, VLAN, tags, description, start on boot, running state, user and IP configuration. SSH keys cannot be adopted. |
-| **Revert** | Runs an apply for this VM, so that Proxmox goes back to the spec. |
-| **Fix** | Runs configure for this VM, so that the guest goes back to what the modules describe. |
+| **Revert…** | Opens the Rollout page for this VM. It shows everything an apply would change on it (the drifted value and any spec change you saved but did not roll out yet); **Infrastructure only** then puts Proxmox back to the spec. Nothing is applied before you start it there. |
+| **Fix** | Runs configure for this VM (all its modules), so that the guest goes back to what the modules describe. |
+
+Rows that are not a single setting have no Revert: a VM that is on Proxmox but no longer in the
+spec (`destroy`), or in the spec but gone from Proxmox (`missing`). **Open rollout** takes you to
+the plan, where such a VM is destroyed (with the tick) or created again. The card reads the
+report again after an adopt and every 30 seconds.
 
 ---
 
 ## 9. Jobs: pipelines, runs and history
 
-A **job** is a pipeline you define once and run many times: by hand, on a schedule, or from a
-webhook. It lives in `jobs/<id>.yaml` (one file per job, committed like everything else).
+A **job** (job definition) is a pipeline you define once and run many times: by hand, on a
+schedule, or from a webhook. It lives in `jobs/<id>.yaml` (one file per job, committed like
+everything else). Each execution is a **run**; the single actions you start from other pages
+(a deploy from the Rollout page, a power button, an update check) are **ad-hoc runs**. The API
+lists all runs under `/api/jobs` and the definitions under `/api/job-defs`.
 
 ```
  stage 1: configure            stage 2: verify
@@ -854,8 +922,11 @@ webhook. It lives in `jobs/<id>.yaml` (one file per job, committed like everythi
   this step fails** for steps that may fail (shown dashed); they do not fail the run.
 - **Parameters** are variables a run can set (in the run dialog, the API or the webhook body). Use
   them as `${name}` in module inputs and step options. Only declared names are accepted.
-- Options are strict: `reboot: "false"` (a string) is refused instead of read as "yes". A job never
-  destroys VMs.
+- Options are strict: `reboot: "false"` (a string) is refused instead of read as "yes".
+- **A job never destroys VMs.** The options `allow_destroy` and `destroy_vmids` are refused in
+  job steps (saving such a job fails), and there is no `destroy` step. An `apply` or `deploy` step
+  skips VMs that left the spec; destroy them from the Rollout page. `allow_replace` (recreate a
+  VM that moves to another node) is allowed and shown in the editor.
 
 ### The Jobs page
 
@@ -872,9 +943,11 @@ webhook. It lives in `jobs/<id>.yaml` (one file per job, committed like everythi
   stops the run after the current machine or step; **Rerun** starts it again (a job definition
   as it is now, with the same parameters).
 
-Only one run happens at a time. Starting a second one fails with "another job is still running".
-Runs are kept in `workspace/.proxer/jobs/` (the last 200) and survive restarts; a run that was
-going when Proxer stopped is shown as failed. A run only counts as succeeded when everything in
+Only one run happens at a time. Starting a second one fails with "another job is still running";
+the UI names the run that is in the way and links to it (the API answers 409 with that run as
+`job`). A run ends as `succeeded`, `failed` or `cancelled` (**Cancel** was used; what was done up
+to then stays done). Runs are kept in `workspace/.proxer/jobs/` (the last 200) and survive
+restarts; a run that was going when Proxer stopped is shown as failed. A run only counts as succeeded when everything in
 it did: a skipped replacement, a plan with errors, a drift check that could not reach Proxmox or
 a failed git commit afterwards all fail it.
 
@@ -917,14 +990,17 @@ cannot be reached, the run's log says so and its status does not change.
 ### History
 
 **History** shows the last 30 git commits of the workspace: every save, every adopt, the VM IDs
-written after a create, and a commit after each run. The author is `Proxer`, or `token-<name>`
-for changes made with an API token.
+written after a create, and a commit after each run. The author is `user-<name>` for a change
+made by a logged-in user, `token-<name>` for one made with an API token, and `Proxer` for what
+Proxer does itself (start, schedules).
 
 ---
 
 ## 10. Schedules
 
-The **Schedules** page lists every cron trigger, next run first, with its last run and result:
+The **Schedules** page lists every cron trigger, next run first, with its last run and result
+(and, for a run that failed to start or was missed, the reason). The page is a read-only list;
+schedules are edited where they belong:
 
 - the schedules of your jobs (edit them in the job),
 - image rebuilds (`image:<id>`, from each image's *schedule* on the Images page),
@@ -952,9 +1028,12 @@ proxer.yaml        settings
 vms/<name>.yaml    one file per VM
 images/<id>.yaml   one file per image
 modules/<id>/      your own modules
-schedules.yaml     your schedules
+baseline.yaml      modules every machine gets before its own
+jobs/<id>.yaml     job definitions (pipelines with their schedules and triggers)
+schedules.yaml     legacy: schedules from before 0.4, moved into jobs/ once; stays empty
 AGENTS.md          guide for people and AI agents (rewritten on every start)
-.proxer/           runtime data, not in git: jobs, drift, addresses, secrets, SSH known hosts
+.proxer/           runtime data, not in git: runs, drift, updates, vulnerabilities, addresses,
+                   the encrypted secret store, SSH known hosts
 ```
 
 The **Code** page shows every file except `.proxer/` and `secrets.yml`. It is read-only.
@@ -972,7 +1051,8 @@ git commit -am "web01: 4 GB RAM"
 ```
 
 JSON Schemas for every file type are at `/api/schema/vm`, `/api/schema/image`,
-`/api/schema/module`, `/api/schema/settings` and `/api/schema/schedules`.
+`/api/schema/module`, `/api/schema/settings`, `/api/schema/baseline`, `/api/schema/job` and
+`/api/schema/schedules` (legacy).
 
 A broken YAML file in `vms/` makes most pages fail until you fix it. Use the API where you can,
 because it validates input first.
@@ -995,13 +1075,18 @@ Every token has a **scope** and can **expire**:
 
 | Scope | May |
 |---|---|
-| `read` | `GET` everything, plus the read-only `POST /api/preview` and `/api/modules/validate` |
-| `write` (default) | Everything a deploy needs: VMs, images, modules, schedules, jobs. Not tokens, not `PUT /api/settings`, not the password |
+| `read` | `GET` everything except users, tokens and the system log, plus the POSTs that change nothing: `/api/preview`, `/api/images/preview`, `/api/job-defs/preview-hosts`, `/api/cron/preview` and `/api/secrets/generate`. `POST /api/modules/validate` is **not** among them: validating a module draft needs `write`. |
+| `write` (default) | Everything a deploy needs: VMs, images, modules, jobs, runs. Not users, tokens, the system log or `PUT /api/settings` |
 | `admin` | Everything |
+| `secrets` | Only the secret store (`/api/secrets*`, `/api/secret-envs`), within the environments the token is granted; for agents and CI that only fetch secrets |
+
+In the secret store every scope is further limited by the environments' access rules
+([Secrets: the secret store](#secrets-the-secret-store)).
 
 ```bash
 proxer token create dashboard --scope read
 proxer token create ci --scope write --expires-days 90
+proxer token create vault-reader --scope secrets
 ```
 
 Tokens from before scopes existed count as `write`. Give each script or agent its own token, so
@@ -1045,27 +1130,33 @@ name as author. The usual flow for an agent: `get_schema('vm')`, `save_vm`, `rol
 | `GET /api/plan` | Current plan |
 | `GET /api/rollout[?vm=]` | Rollout preview by stage (spec, Proxmox, guests, verify) |
 | `POST /api/mcp` | MCP server (JSON-RPC) for AI agents, see above |
-| `POST /api/jobs` | Start a job: `{"action": "deploy", "target": "web01", "options": {}}` |
-| `GET /api/jobs/{id}`, `GET /api/jobs/{id}/stream` | Job result, live log (Server-Sent Events) |
+| `POST /api/jobs` | Start an ad-hoc run: `{"action": "deploy", "target": "web01", "options": {}}`. 409 while another run is in progress; the body names it (`job: {id, action, target}`) |
+| `GET /api/jobs/{id}`, `GET /api/jobs/{id}/stream` | Result of a run (`status`: `queued`, `running`, `succeeded`, `failed`, `cancelled`), live log (Server-Sent Events) |
+| `POST /api/jobs/{id}/cancel`, `POST /api/jobs/{id}/rerun` | Cancel a run (it stops after the current machine or step); start it again |
+| `GET /api/job-defs`, `PUT /api/job-defs/{id}`, `POST /api/job-defs/{id}/run` | Job definitions; create or change one; start a run of it |
 | `GET /api/secrets`, `POST /api/secrets` | Secret store: metadata of every entry; create one (`{"name": "db/main", "kind": "password", "generate": true}`) |
-| `POST /api/secrets/{name}/reveal` | The value (login or `admin` token only) |
+| `POST /api/secrets/{name}/reveal` | The value (needs read access to the entry's environment; every reveal is audited) |
 | `GET /api/drift`, `POST /api/drift/adopt` | Drift report, adopt one field (`{"vm": …, "field": …}`) |
 | `GET /api/updates`, `GET /api/vms/{name}/updates` | Last update check (apt packages, reboot, docker stacks and images) |
 | `GET /api/vulns` | Known vulnerabilities from the last scan (`?severity=`, `?fixable=true`) |
-| `GET/PUT /api/images/{id}`, `GET /api/images` | Images and built versions |
+| `GET /api/images`, `PUT /api/images/{id}`, `DELETE /api/images/{id}` | Images and built versions (all of them; there is no GET for one image); create or change one; remove one (409 while a machine uses it) |
 | `GET /api/modules`, `GET /api/modules/{id}` | Modules (with errors, YAML and files) |
 | `GET /api/variables` | Every variable: settings, baseline inputs, effective inputs per machine with their source (secrets only as set/unset), template context |
-| `GET/PUT /api/settings`, `GET/PUT /api/schedules` | Settings and schedules |
+| `GET/PUT /api/settings`, `GET /api/schedules` | Settings (PUT: admins); every cron trigger with next and last run |
 | `GET /api/status`, `GET /api/nodes` | Live state from Proxmox |
 | `GET /api/doctor`, `GET /api/proxmox/check` | Readiness checks, connection test |
 | `GET /api/history`, `GET /api/files`, `GET /api/files/content?path=…` | Git history and workspace files |
 
 Job actions: `plan`, `apply`, `deploy`, `configure`, `check`, `drift`, `image-build` (target:
 image id), `power` (target: VM, `options.action`: `start`, `stop`, `shutdown`, `reboot` or
-`reset`), `updates` (target: VM or none), `upgrade` (target: VM, or `options.all: true`;
-options `apt`, `docker`, `stacks` (list of names, or `null` for all), `prune`, `reboot`), and
-`destroy` (needs a target, or `options.all: true` for every VM in the spec). Options for `apply`
-and `deploy` are `allow_destroy`, `destroy_vmids` and `allow_replace`.
+`reset`), `drift` (option `guests`, default true: also check the modules on the guests that
+opted in), `updates` (target: VM or none; option `vulns`, default true: also scan for known
+vulnerabilities), `upgrade` (target: VM, or `options.all: true`; options `apt`, `packages` (only
+these apt packages), `docker`, `stacks` (list of names, or `null` for all), `prune`, `reboot`),
+and `destroy` (needs a target, or `options.all: true` for every VM in the spec). Options for
+`apply` and `deploy` are `allow_destroy`, `destroy_vmids` and `allow_replace`. These are the
+options of ad-hoc runs; in the steps of a job definition `allow_destroy` and `destroy_vmids` are
+refused.
 
 With `allow_destroy`, pass the VM IDs you checked in the plan as `destroy_vmids` (the UI does).
 Nothing is destroyed while a file under `vms/` does not load: fix the file first (the plan lists it
@@ -1103,9 +1194,11 @@ proxer …`. The commands run as the `proxer` user.
 | `proxer configure [VM] [--check]` | Run the modules (or check them) |
 | `proxer drift` | Drift check |
 | `proxer image build ID` | Build an image |
-| `proxer token create NAME [--scope read\|write\|admin] [--expires-days N]`, `proxer token list\|revoke NAME` | API tokens |
+| `proxer token create NAME [--scope read\|write\|admin\|secrets] [--expires-days N]`, `proxer token list\|revoke NAME` | API tokens |
+| `proxer user add NAME [--role admin\|operator\|viewer] [--stdin]`, `proxer user list`, `proxer user remove NAME` | Further logins with a role |
+| `proxer set KEY VALUE` | Change one setting in `proxer.yaml` (validated and committed), e.g. `proxer set drift_interval_min 30` |
 | `proxer trust [--endpoint URL] [--ca FILE] [-y]` | Bind the Proxmox token to an endpoint and pin its certificate |
-| `proxer passwd [--stdin]` | Set the admin password |
+| `proxer passwd [--stdin] [--user NAME]` | Set the password of `admin`, or of the user NAME |
 | `proxer backup [--dest DIR] [--keep N]`, `proxer restore FILE [--force]` | Backups |
 | `proxer version` | Version |
 | `proxer-update` | Update Proxer |
@@ -1118,8 +1211,9 @@ token named `cli` that is created on first use and stored in `/etc/proxer/cli.to
 ## 13. Backups and restore
 
 `proxer-backup.timer` runs `proxer backup` every day and keeps 14 archives in
-`/var/lib/proxer/backups/proxer-YYYYmmdd-HHMMSS.tar.gz`. You can also add a `backup` schedule
-(section 10) or run `proxer backup` by hand.
+`/var/lib/proxer/backups/proxer-YYYYmmdd-HHMMSS.tar.gz`. You can also create a job with a
+`backup` step and a cron schedule ([section 9](#9-jobs-pipelines-runs-and-history)) or run
+`proxer backup` by hand.
 
 An archive contains the **whole workspace**, including git history, job logs and the encrypted
 secret store, and `/etc/proxer`, including the Proxmox token, the SSH private key, the login, the
@@ -1138,7 +1232,8 @@ proxer restore /path/proxer-20261213-030000.tar.gz --force
 systemctl start proxer
 ```
 
-Afterwards, run **Plan**. Proxer finds the VMs again by their VM IDs.
+Afterwards, open the **Rollout** page (or run `proxer plan`) and read the plan. Proxer finds the
+VMs again by their VM IDs.
 
 Be careful with an *empty* or outdated workspace. VMs that are tagged `proxer` but missing from
 the spec appear as `destroy` in the plan. Never tick "Allow destroying" until the plan looks right.
@@ -1196,15 +1291,16 @@ Proxer is built for a trusted home network. Know these points:
   Keep the container updated and keep shell access to yourself.
 - **The service is sandboxed by systemd** (read-only system, no capabilities, private `/tmp`);
   it only writes `/var/lib/proxer`, `/etc/proxer` and the shared storage.
-- **API tokens have scopes.** Only a login or an `admin` token can manage tokens and change the
-  settings. Nothing in the UI or the API can send the Proxmox token to another host.
+- **API tokens have scopes, users have roles.** Only an admin (role or token scope) can manage
+  users and tokens, read the system log and change the settings. Nothing in the UI or the API can send the Proxmox token to another host.
 - **Logs hide secrets.** Values of `secret` inputs are masked as `••••`, and files with a private
   mode (`0600`, for example `.env` of a compose stack) never show a diff.
 - **Secrets:** the secret store is encrypted (AES-256-GCM), but its key sits next to it in
   `/etc/proxer/vault.key`: this protects copies of the workspace, not a compromised container.
   The Proxmox token and the SSH key are stored unencrypted with mode 600. All of them are in
-  every backup. `read` tokens see secret names only, `write` tokens can create and change
-  secrets but not reveal them; only the login and `admin` tokens can reveal values.
+  every backup. Who may list, reveal or change a secret is decided per environment: a user or a
+  token reveals a value only with read access to the entry's environment, whatever the role or
+  scope; admins have access everywhere. Every reveal is written to the audit trail.
 - **Workspace modules run with Proxer's rights on the guests.** Their templates run in a Jinja2
   sandbox, so they cannot reach the Proxer container itself, but their commands run as root on
   the VMs. Only add modules from sources you trust.
@@ -1257,8 +1353,8 @@ written. The log of a single run (what a job did on which machine) is on the run
 | Deploy: "no address yet" | No guest agent (static template) or DHCP failed. Use an image built by Proxer, or set a static IP. |
 | Configure: "cannot reach …" | SSH failed. Check that the VM's user matches, that Proxer's key is in the VM, and the firewall. Test with `sudo -u proxer ssh -i /etc/proxer/ssh/id_ed25519 proxer@<ip>` in the container. |
 | `Host key verification failed` after recreating a VM | Delete `workspace/.proxer/ssh/known_hosts/<name>-<vmid>` in the container. |
-| "another job is still running" | Wait for the current job (Jobs page). Long image builds and drift checks block other jobs. |
-| Job shows "interrupted" | Proxer restarted during the job. Run Plan, then try again. |
+| "another job is still running" | Only one run at a time. The message links to the run that is in the way: wait for it or cancel it. Long image builds and drift checks block other runs. |
+| A run shows "interrupted" | Proxer restarted during the run. Open the Rollout page (or run `proxer plan`) to see where things stand, then start it again. |
 | A page shows an internal error after a hand edit | A YAML file in the workspace is invalid. Check `git -C /var/lib/proxer/workspace diff` and fix or revert it. |
 | Login locked | Wait 15 minutes, or run `systemctl restart proxer` in the container. `proxer passwd` sets a new password. |
 | Web UI does not load | `systemctl status proxer` and `journalctl -u proxer -n 50` in the container. Check the port in `/etc/proxer/proxer.env`. |

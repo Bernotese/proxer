@@ -1068,3 +1068,17 @@ tr.muted-row td { color: var(--ink-3); }
 .lv-warning .syslog-level { --l: var(--led-warn); }
 .lv-error .syslog-level { --l: var(--led-bad); }
 @media (max-width: 720px) { .syslog-line { grid-template-columns: max-content 1fr; } .syslog-src, .syslog-time { display: none; } }
+
+/* --- roles, read-only forms, first-run checks -------------------------------------------------- */
+.form-area { border: 0; padding: 0; margin: 0; min-width: 0; }
+.form-area:disabled { opacity: .85; }
+.readonly-note {
+  display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--ink-2);
+  border: 1px dashed var(--rule); border-radius: var(--r-2); padding: 4px 10px; background: var(--bezel-2);
+}
+.readiness { text-align: left; max-width: 68ch; border: 1px solid var(--rule); border-radius: var(--r-2); background: var(--bezel-2); padding: 10px 14px; margin-bottom: 8px; }
+.readiness ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; font-size: var(--fs-sm); }
+.readiness li { display: flex; gap: 8px; align-items: baseline; }
+.field-hint.warn-text, .field-hint .warn-text { color: var(--warn-ink); }
+.modal.narrow { width: min(560px, 100%); }
+.ro-why { color: var(--bad-ink); font-size: var(--fs-sm); }

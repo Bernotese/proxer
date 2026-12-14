@@ -21,13 +21,21 @@ Read first: [docs/architecture.md](docs/architecture.md) (design, data flow, API
 ```
 backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyproject.toml
   proxer/main.py         FastAPI app, all /api routes, serves the built UI from proxer/static/
-  proxer/models.py       Pydantic models for every workspace file (VM, Image, Baseline, Settings, Schedules)
-  proxer/store.py        Workspace git repo: read/write YAML, commit, secrets in .proxer/secrets.yml
+  proxer/models.py       Pydantic models for every workspace file (VM, Image, Baseline, JobDef, Settings,
+                         Schedules) and the strict option models per action (check_options)
+  proxer/store.py        Workspace git repo: read/write YAML, commit, migrations of old workspaces
+  proxer/vault.py        Secret store: .proxer/vault.enc (AES-256-GCM), environments, access levels, audit
   proxer/proxmox.py      httpx client for the Proxmox REST API
-  proxer/jobs.py         JobRunner: one job at a time, log + structured events, last 200 kept, SSE
-  proxer/scheduler.py    Starts due schedules (schedules.yaml, image `schedule:`, drift interval)
-  proxer/auth.py         Admin password (scrypt), signed session cookie, API tokens, CSRF, lockout
-  proxer/cli.py          `proxer serve|passwd|doctor|token|backup|restore|version`
+  proxer/jobs.py         JobRunner: one run at a time, log + structured events, last 200 kept, SSE
+  proxer/pipelines.py    Runs a job definition (stages, steps, host scopes, params), trigger tokens, hook limiter
+  proxer/rollout.py      Rollout preview by stage (spec, Proxmox, guests, verify) for GET /api/rollout
+  proxer/scheduler.py    Starts due triggers (job schedules, image `schedule:`, drift interval)
+  proxer/notify.py       Discord message at the end of a run of a job definition
+  proxer/variables.py    Every input value per machine and its source (GET /api/variables)
+  proxer/mcp.py          MCP server (POST /api/mcp): each tool is one in-process REST call
+  proxer/auth.py         Users and roles (scrypt), signed session cookie, API tokens with scopes, lockout
+  proxer/cli.py          `proxer serve|passwd|user|token|doctor|trust|set|plan|apply|deploy|configure|
+                         drift|image build|backup|restore|version`
   proxer/logs.py         Logging setup: levels, redaction of secrets, in-memory buffer for /api/logs
   proxer/doctor.py, backup.py, config.py
   proxer/AGENTS.workspace.md  Copied to the workspace as AGENTS.md on every start
@@ -36,16 +44,22 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
     modules.py           Load + lint modules, ordering (requires/order), check/fix, handlers, facts
     steps.py             The ten step types: package, apt_repo, file, template, directory, line,
                          download, service, user, command
-    images.py            Cloud image → download-url → build VM (import-from) → template, keep N versions
+    images.py            Cloud image → verified download → build VM (import-from) → template, keep N versions
+    updates.py           Pending apt/docker updates over SSH, the upgrade run
+    vulns.py             Vulnerability scan: package inventory matched against OSV.dev
     ssh.py               OpenSSH client wrapper, one shared connection per guest (LocalConnection for tests)
     cron.py              Cron parser; service.py: the Engine object used by API, jobs and scheduler
   proxer/modules/<id>/   Built-in modules: module.yaml (+ templates/*.j2, files/)
   tests/                 pytest; fakepve.py = in-memory Proxmox VE 9 API via httpx.MockTransport
 frontend/                React 19 + TypeScript + Vite; builds into backend/proxer/static/
   src/api.ts             Typed fetch wrapper for every endpoint; src/types.ts mirrors the Pydantic models
-  src/router.ts          Tiny hash router (no react-router)
-  src/pages/*.tsx        One page per area (VmList, VmEditor, Images, Modules + ModuleEditor, Updates, Jobs, ...)
-  src/components/        Shared UI (ui.tsx, icons.tsx, ModuleInputs, PlanTable, RunButtons, LiveStatus)
+  src/router.ts          Tiny hash router (no react-router), useDirtyGuard for unsaved changes
+  src/me.ts              Who is logged in; useRole() gives canWrite / admin for hiding write actions
+  src/pages/*.tsx        One page per area: VmList, VmEditor, Rollout, Images, Updates + Vulns, Jobs +
+                         JobEditor, Schedules, Modules + ModuleEditor, Secrets, Variables, CodeBrowser,
+                         History, Logs, Users, Settings, Login
+  src/components/        Shared UI (ui.tsx, icons.tsx, ModuleInputs, PlanTable, RunButtons, LiveStatus,
+                         SecretRef, CommandPalette)
 install/                 Bash installers in the style of the Proxmox community scripts
   proxer.sh              Runs on the PVE host: storage, LXC, PVE user/role/token, then calls:
   proxer-install.sh      Runs inside the container: build UI, venv, proxer.service, SSH key, backup timer
@@ -96,11 +110,12 @@ Release: bump `__version__` in `backend/proxer/__init__.py` **and** `version` in
   `AGENTS.workspace.md` and the relevant docs in the same change.
 - **Everything in the UI goes through the API.** No UI-only logic that changes state.
 - **Every spec change is a git commit** in the workspace (`Store` does this). Secrets never go
-  into git: Proxmox token in `/etc/proxer/secrets.env`, secret module inputs in
-  `.proxer/secrets.yml`.
+  into git: Proxmox token in `/etc/proxer/secrets.env`, secret module inputs and every other
+  secret in the encrypted secret store (`.proxer/vault.enc`, key in `/etc/proxer/vault.key`).
 - **Safety rules of the engine must hold:** only VMs tagged `proxer` are touched; `destroy` and
-  `replace` need `allow_destroy` / `allow_replace`; disks only grow; templates are tagged
-  `proxer-image` + `img-<id>`.
+  `replace` need `allow_destroy` / `allow_replace`; a job definition can never destroy VMs
+  (`allow_destroy` / `destroy_vmids` are refused in job steps); disks only grow; templates are
+  tagged `proxer-image` + `img-<id>`.
 - **Modules:** check-then-fix, idempotent. Every `command` step needs `creates`, `unless` or
   `onlyif`; quote shell values with `| quote`. New built-in modules must pass `modules:lint`.
 - **Tests** use `tests/fakepve.py` for Proxmox and `LocalConnection` / fake results for SSH;
@@ -110,7 +125,10 @@ Release: bump `__version__` in `backend/proxer/__init__.py` **and** `version` in
   A swallowed exception gets at least a `log.warning`/`log.debug` line.
 - Python: type hints, `from __future__ import annotations`, ruff clean. TypeScript:
   oxlint clean, plain CSS in `index.css`.
-- **UI:** follow [docs/ui-design.md](docs/ui-design.md) (tokens, status LEDs, shared classes);
+- **Words:** a *job* is a job definition, a *run* is one execution (glossary in
+  [docs/user-guide.md](docs/user-guide.md#glossary)); keep button labels and docs to it.
+- **UI:** follow [docs/ui-design.md](docs/ui-design.md) (tokens, status LEDs, shared classes,
+  `useRole()` for write actions, `useDirtyGuard()` in editors);
   use CSS tokens, never raw colours, and keep fonts self-hosted (the CSP allows only 'self').
 - Repo docs, code comments, commit messages and MR texts are in **English**. Chat with the maintainer
   is in **German**.

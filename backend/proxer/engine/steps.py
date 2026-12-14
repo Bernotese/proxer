@@ -69,10 +69,6 @@ class Step:
     def fix(self, conn: Connection) -> str:
         raise NotImplementedError
 
-    def describe(self) -> str:
-        main = self.params.get(self.required[0]) if self.required else ""
-        return f"{self.kind} {main}".strip()
-
 
 # --- packages ------------------------------------------------------------------------------
 class Package(Step):
@@ -175,9 +171,6 @@ class File(Step):
         if isinstance(c, bytes):
             return c
         return str(c if c is not None else "").encode()
-
-    def describe(self) -> str:
-        return f"{self.kind} {self.p('dest')}"
 
     def _stat(self, conn: Connection) -> tuple[str, str, int, str] | None:
         d = q(self.p("dest"))
@@ -425,9 +418,6 @@ class Command(Step):
 
     def __post_init__(self) -> None:
         self.unguarded = not any(self.p(k) for k in ("creates", "unless", "onlyif"))
-
-    def describe(self) -> str:
-        return self.p("name") or f"command {str(self.p('cmd')).splitlines()[0][:60]}"
 
     def _prefix(self) -> str:
         env = "".join(f"export {k}={q(v)}\n" for k, v in (self.p("env") or {}).items())
