@@ -61,6 +61,7 @@ export default function Secrets({ selected }: { selected?: string }) {
   const me = useMe()
   const [items, setItems] = useState<SecretMeta[] | null>(null)
   const [envs, setEnvs] = useState<SecretEnv[]>([])
+  const [envError, setEnvError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [tab, setTab] = useState<'entries' | 'audit'>('entries')
   const [query, setQuery] = useState('')
@@ -72,7 +73,7 @@ export default function Secrets({ selected }: { selected?: string }) {
 
   const load = () => {
     api.secrets().then((x) => { setItems(x); setError(null) }).catch((e) => setError(e.message))
-    api.secretEnvs().then(setEnvs).catch(() => {})
+    api.secretEnvs().then((x) => { setEnvs(x); setEnvError(null) }).catch((e) => setEnvError(e.message))
   }
   useEffect(() => { load() }, [])
   const envById = useMemo(() => Object.fromEntries(envs.map((e) => [e.id, e])), [envs])
@@ -108,11 +109,17 @@ export default function Secrets({ selected }: { selected?: string }) {
         </div>
       </header>
       <ErrorBox error={error} />
+      {envError && (
+        <div className="error" role="alert">
+          <Icon name="alert" /><span className="grow">The environments could not be loaded, so access rights are unknown and nothing can be created: {envError}</span>
+          <button onClick={load}>Reload</button>
+        </div>
+      )}
       <div className="env-strip" role="list" aria-label="Environments">
         <button role="listitem" className={`env-card env-all${env === 'all' ? ' active' : ''}`} onClick={() => setEnv('all')}>
           <span className="env-card-name">All environments</span>
           <span className="env-card-count">{items?.length ?? '…'}</span>
-          <span className="env-card-meta">{envs.length} environment{envs.length === 1 ? '' : 's'}{expiring ? ` · ${expiring} expiring` : ''}</span>
+          <span className="env-card-meta">{envError ? 'environments not loaded' : `${envs.length} environment${envs.length === 1 ? '' : 's'}`}{expiring ? ` · ${expiring} expiring` : ''}</span>
         </button>
         {envs.map((e) => (
           <div key={e.id} role="listitem" className={`env-card env-${e.color}${env === e.id ? ' active' : ''}`}>
@@ -231,14 +238,17 @@ function TreeLevel({ node, prefix, selected, open, depth, envs }: { node: Node; 
       {node.leaves.map((m) => {
         const exp = expiry(m)
         return (
-          <a key={m.name} href={`#/secrets/${m.name}`} className={`vault-leaf${selected === m.name ? ' active' : ''}`} style={{ paddingLeft: 10 + depth * 16 }}>
-            <span className={`env-dot env-${envs[m.env]?.color ?? 'gray'}`} title={envs[m.env]?.name ?? m.env} />
-            <span className="grow ellipsis mono">{m.name.slice(prefix.length)}</span>
-            {!!m.used_by?.length && <span className="muted small" title={`Used by ${m.used_by.map((u) => u.id).join(', ')}`}>{m.used_by.length}×</span>}
-            {exp && exp.tone !== 'ok' && <Badge tone={exp.tone}>{exp.text}</Badge>}
-            <KindBadge kind={m.kind} />
+          <div key={m.name} className={`vault-leaf${selected === m.name ? ' active' : ''}`} style={{ paddingLeft: 10 + depth * 16 }}>
+            {/* the job link of the creator badge is a sibling of the secret's link, never inside it */}
+            <a href={`#/secrets/${m.name}`} className="vault-leaf-link" aria-current={selected === m.name ? 'true' : undefined}>
+              <span className={`env-dot env-${envs[m.env]?.color ?? 'gray'}`} title={envs[m.env]?.name ?? m.env} />
+              <span className="grow ellipsis mono">{m.name.slice(prefix.length)}</span>
+              {!!m.used_by?.length && <span className="muted small" title={`Used by ${m.used_by.map((u) => u.id).join(', ')}`}>{m.used_by.length}×</span>}
+              {exp && exp.tone !== 'ok' && <Badge tone={exp.tone}>{exp.text}</Badge>}
+              <KindBadge kind={m.kind} />
+            </a>
             <CreatorBadge by={m.created_by} />
-          </a>
+          </div>
         )
       })}
     </>

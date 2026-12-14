@@ -1,6 +1,7 @@
 """How commands reach a guest. Every step sends a small bash script to ``bash -s`` over SSH."""
 from __future__ import annotations
 
+import hashlib
 import logging
 import subprocess
 import time
@@ -91,6 +92,12 @@ class SSHConnection:
         self.alias = alias
         self.known_hosts, self.control_dir = known_hosts, control_dir
 
+    def control_path(self) -> Path:
+        """One socket per machine, not per address: two VM entries with the same user, host and port
+        must not share an open connection (the alias is the machine's identity)."""
+        ident = f"{self.alias or ''}|{self.user}|{self.host}|{self.port}|{self.key}"
+        return self.control_dir / hashlib.sha256(ident.encode()).hexdigest()[:32]
+
     def argv(self) -> list[str]:
         self.control_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.known_hosts.parent.mkdir(parents=True, exist_ok=True)
@@ -100,7 +107,7 @@ class SSHConnection:
             "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30",
             "-o", "StrictHostKeyChecking=accept-new", "-o", f"UserKnownHostsFile={self.known_hosts}",
             *(["-o", f"HostKeyAlias={self.alias}", "-o", "CheckHostIP=no"] if self.alias else []),
-            "-o", "ControlMaster=auto", "-o", f"ControlPath={self.control_dir}/%C", "-o", "ControlPersist=120",
+            "-o", "ControlMaster=auto", "-o", f"ControlPath={self.control_path()}", "-o", "ControlPersist=120",
             f"{self.user}@{self.host}", remote,
         ]
 

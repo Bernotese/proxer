@@ -52,26 +52,34 @@ class Cron:
         self.dow = {d % 7 for d in dow}
         self._day_any, self._dow_any = fields[2] == "*", fields[4] == "*"
 
-    def matches(self, t: datetime) -> bool:
-        if t.minute not in self.minute or t.hour not in self.hour or t.month not in self.month:
-            return False
+    def _day_matches(self, t: datetime) -> bool:
         day_ok = t.day in self.day
         dow_ok = (t.isoweekday() % 7) in self.dow
         if self._day_any or self._dow_any:
             return day_ok and dow_ok
         return day_ok or dow_ok  # classic cron: either one when both are restricted
 
-    def next_after(self, t: datetime, limit_days: int = 400) -> datetime | None:
+    def matches(self, t: datetime) -> bool:
+        if t.minute not in self.minute or t.hour not in self.hour or t.month not in self.month:
+            return False
+        return self._day_matches(t)
+
+    def next_after(self, t: datetime, limit_days: int = 3000) -> datetime | None:
+        """The next run. The limit covers the longest gap a valid expression can have (29 February
+        across a skipped leap year is eight years); dates that never come (30 February) give None."""
         t = t.replace(second=0, microsecond=0) + timedelta(minutes=1)
         end = t + timedelta(days=limit_days)
         while t < end:
             if t.month not in self.month:
                 t = (t.replace(day=1, hour=0, minute=0) + timedelta(days=32)).replace(day=1)
                 continue
+            if not self._day_matches(t):
+                t = t.replace(hour=0, minute=0) + timedelta(days=1)
+                continue
             if t.hour not in self.hour:
                 t = t.replace(minute=0) + timedelta(hours=1)
                 continue
-            if self.matches(t):
+            if t.minute in self.minute:
                 return t
             t += timedelta(minutes=1)
         return None

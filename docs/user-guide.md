@@ -1232,6 +1232,10 @@ proxer restore /path/proxer-20261213-030000.tar.gz --force
 systemctl start proxer
 ```
 
+A restore that fails half-way puts the previous workspace and config files back. A backup refuses
+a workspace or config folder that holds symbolic links or special files and names them, because a
+restore would not accept them.
+
 Afterwards, open the **Rollout** page (or run `proxer plan`) and read the plan. Proxer finds the
 VMs again by their VM IDs.
 
