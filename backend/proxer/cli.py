@@ -359,7 +359,7 @@ def _job(args: argparse.Namespace) -> int:
                 for line in j["log"][shown:]:
                     print(line)
                 shown = len(j["log"])
-                if j["status"] in ("succeeded", "failed"):
+                if j["status"] in ("succeeded", "failed", "cancelled"):
                     return 0 if j["status"] == "succeeded" else 1
                 time.sleep(0.5)
     except httpx.HTTPError as e:

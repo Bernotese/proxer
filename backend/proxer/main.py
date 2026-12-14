@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import os
+import subprocess
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -149,9 +150,10 @@ async def lifespan(_: FastAPI):
     store.commit("proxer: update workspace")
     _pin_endpoint()
     runner.load()
-    for kind, broken in (("vms", store.broken_vms()), ("jobs", store.broken_jobdefs())):
-        for name, why in broken.items():
-            log.warning("%s/%s does not load and is ignored: %s", kind, name, str(why)[:300])
+    for kind, broken in (("vms", store.broken_vms()), ("images", store.broken_images()),
+                         ("jobs", store.broken_jobdefs())):
+        for name, why in broken.items():  # the name already carries its folder (vms/x.yaml)
+            log.warning("%s: %s does not load and is ignored: %s", kind, name, str(why)[:300])
     scheduler.start()
     log.info("ready: %d VMs, %d images, %d job definitions, %d saved runs", len(store.list_vms()),
              len(store.list_images()), len(store.list_jobdefs()), len(runner.jobs))
@@ -495,8 +497,15 @@ def _actor(request: Request | None) -> str:
 
 
 def _commit(request: Request | None, message: str) -> None:
+    """Commit what a request saved. The files are already written when this runs, so a git failure
+    (logged with git's message by the store) is not an error of the request: the change is committed
+    with the next commit (at the latest by the next job)."""
     actor = getattr(request.state, "actor", None) if request else None
-    store.commit(message, author=actor.replace(":", "-") if actor else None)
+    try:
+        store.commit(message, author=actor.replace(":", "-") if actor else None)
+    except (subprocess.CalledProcessError, OSError) as e:
+        log.warning("%r is saved but not committed yet (%s); the next commit includes it", message,
+                    type(e).__name__)
 
 
 # --- meta ----------------------------------------------------------------------
@@ -821,7 +830,11 @@ def list_vms() -> list[VMOut]:
 
 @app.get("/api/vms/{name}")
 def get_vm(name: str) -> VMOut:
-    vm = store.get_vm(name)
+    try:
+        vm = store.get_vm(name)
+    except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError) as e:
+        # A hand-edited file that does not load: say why, so it can be fixed (PUT replaces it).
+        raise HTTPException(422, f"vms/{name}.yaml does not load: {str(e).splitlines()[0][:300]}") from None
     if not vm:
         raise HTTPException(404, "VM not found")
     return _vm_out(vm)
@@ -862,28 +875,28 @@ def _validate_vm(name: str, vm: VM) -> None:
 @app.post("/api/vms", status_code=201)
 def create_vm(vm: VM, request: Request) -> VMOut:
     """Create a new VM spec; 409 when one with this name exists (PUT would replace it)."""
-    if store.get_vm(vm.name) or (store.vms_dir / f"{vm.name}.yaml").exists():
+    if store.try_vm(vm.name) or (store.vms_dir / f"{vm.name}.yaml").exists():
         raise HTTPException(409, f"a machine named {vm.name} already exists")
     _validate_vm(vm.name, vm)
     store.save_vm(vm, actor=_actor(request))
     _commit(request, f"proxer: add vm {vm.name}")
-    return _vm_out(store.get_vm(vm.name))  # type: ignore[arg-type]
+    return _vm_out(store.try_vm(vm.name))  # type: ignore[arg-type]
 
 
 @app.put("/api/vms/{name}")
 def put_vm(name: str, vm: VM, request: Request) -> VMOut:
     _validate_vm(name, vm)
-    old = store.get_vm(name)
+    old = store.try_vm(name)  # a file that does not load is replaced by this save
     if old and old.vmid and not vm.vmid:
         vm = vm.model_copy(update={"vmid": old.vmid})  # keep the ID Proxmox gave it
     store.save_vm(vm, actor=_actor(request))
     _commit(request, f"proxer: {'update' if old else 'add'} vm {name}")
-    return _vm_out(store.get_vm(name))  # type: ignore[arg-type]
+    return _vm_out(store.try_vm(name))  # type: ignore[arg-type]
 
 
 @app.delete("/api/vms/{name}")
 def delete_vm(name: str, request: Request) -> dict:
-    vm = store.get_vm(name)
+    vm = store.try_vm(name)
     known = None
     if vm:
         try:
@@ -948,9 +961,9 @@ def get_plan() -> dict:
 def get_rollout(vm: str | None = None) -> dict:
     """The rollout preview, stage by stage: spec (git) → Proxmox (VMs) → guests (modules) → verify
     (drift). Read-only; ``actions`` says which stages apply, configure, check, deploy and drift run."""
-    if vm is not None and not store.get_vm(vm):
+    if vm is not None and not store.try_vm(vm):
         raise HTTPException(404, "VM not found")
-    return rollout_preview(engine, store, list(runner.jobs.values()), vm)
+    return rollout_preview(engine, store, runner.all(), vm)
 
 
 @app.get("/api/drift")
@@ -966,7 +979,7 @@ class AdoptIn(BaseModel):
 @app.post("/api/drift/adopt")
 def adopt_drift(body: AdoptIn, request: Request) -> VMOut:
     """Make the spec match Proxmox for one drifted field (instead of reverting Proxmox)."""
-    vm = store.get_vm(body.vm)
+    vm = store.try_vm(body.vm)
     if not vm:
         raise HTTPException(404, "VM not found")
     item = next((i for i in store.load_drift().get("items", [])
@@ -1019,7 +1032,7 @@ def get_vulns(severity: str | None = None, fixable: bool = False) -> dict:
 
 @app.get("/api/vms/{name}/updates")
 def get_vm_updates(name: str) -> dict:
-    if not store.get_vm(name):
+    if not store.try_vm(name):
         raise HTTPException(404, "VM not found")
     return store.load_updates().get(name) or {"vm": name, "checked": None}
 
@@ -1121,7 +1134,7 @@ def vm_status() -> StatusReport:
 
 @app.get("/api/vms/{name}/status")
 def one_vm_status(name: str) -> StatusReport:
-    vm = store.get_vm(name)
+    vm = store.try_vm(name)
     if not vm:
         raise HTTPException(404, "VM not found")
     return status.report(store.load_settings(), [vm], store.load_outputs(), only=name)
@@ -1560,7 +1573,7 @@ def start_job(body: JobIn, request: Request) -> dict:
 
 @app.get("/api/jobs")
 def list_jobs() -> list[dict]:
-    return sorted((j.summary() for j in runner.jobs.values()), key=lambda j: -j["created"])
+    return sorted((j.summary() for j in runner.all()), key=lambda j: -j["created"])
 
 
 @app.get("/api/jobs/{job_id}")

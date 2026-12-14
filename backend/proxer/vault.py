@@ -31,6 +31,7 @@ import base64
 import contextlib
 import fcntl
 import json
+import logging
 import os
 import re
 import secrets
@@ -45,6 +46,8 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from .auth import _write_private
+
+log = logging.getLogger(__name__)
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,127}$")
 FIELD_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
@@ -315,8 +318,8 @@ class Vault:
                 fd = os.open(self.audit_file, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
                 with os.fdopen(fd, "a") as f:
                     f.write(line + "\n")
-            except OSError:
-                pass
+            except OSError as e:  # the action itself went through; the hole in the trail must be visible
+                log.warning("vault audit line not written (%s %s by %s): %s", action, name, actor, e)
 
     def audit_log(self, limit: int = 500, name: str | None = None) -> list[dict]:
         """Newest first."""

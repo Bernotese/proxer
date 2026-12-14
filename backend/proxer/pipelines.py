@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import secrets
 import threading
 import time
@@ -21,11 +22,14 @@ from collections import defaultdict, deque
 from pathlib import Path
 from typing import Any
 
-from .engine import EngineError
+from .engine import EngineError, cancelled
 from .engine.service import Engine
 from .engine.vms import ApplyOptions
 from .models import VM, HostScope, JobDef, ModuleSelection, PipelineStep, check_options
 from .proxmox import ProxmoxError
+from .statefile import load_json
+
+log = logging.getLogger(__name__)
 
 # Actions that run per machine and so draw one box per host.
 PER_HOST = {"configure", "check", "updates", "upgrade", "power"}
@@ -116,6 +120,20 @@ class StepReporter:
     def cancelled(self) -> bool:
         return self.job.cancelled()
 
+    def mark_stopped(self) -> None:
+        _mark_stopped(self.job)
+
+
+def _mark_stopped(job: Any) -> None:
+    fn = getattr(job, "mark_stopped", None)
+    if callable(fn):
+        fn()
+
+
+def _stopped(job: Any) -> bool:
+    """True when the run skipped work after a cancel request (not merely: cancel was requested)."""
+    return bool(getattr(job, "stopped_early", job.cancelled()))
+
 
 def _structure(jd: JobDef, vms: list[VM]) -> list[dict]:
     started = {v.name for v in vms if v.started}
@@ -131,6 +149,10 @@ def _structure(jd: JobDef, vms: list[VM]) -> list[dict]:
                     # Machines that are off in the spec are skipped, unless named explicitly.
                     skipped = [h for h in hosts if h not in started and h not in st.hosts.names]
                     hosts = [h for h in hosts if h not in skipped]
+                elif st.action == "deploy":
+                    # The apply part covers every host (it is what keeps them stopped); the configure
+                    # part skips the same machines a configure step would.
+                    skipped = [h for h in hosts if h not in started and h not in st.hosts.names]
             elif st.action == "image-build":
                 hosts = [st.target] if st.target else []
             steps.append({"name": st.name, "action": st.action, "hosts": hosts, "skipped_hosts": skipped,
@@ -151,7 +173,9 @@ def run_pipeline(job: Any, engine: Engine, jd: JobDef, params: dict[str, Any]) -
     ok, halted = True, False
     for si, stage in enumerate(jd.stages):
         if halted or job.cancelled():
-            why = "cancelled" if job.cancelled() else "skipped"
+            why = "skipped" if halted else "cancelled"
+            if not halted:
+                _mark_stopped(job)
             job.event("stage", stage=si, status=why)
             for sj in range(len(stage.steps)):
                 job.event("step", stage=si, step=sj, status=why)
@@ -162,7 +186,9 @@ def run_pipeline(job: Any, engine: Engine, jd: JobDef, params: dict[str, Any]) -
         stage_status = "succeeded"
         for sj, step in enumerate(stage.steps):
             if halted or job.cancelled():
-                job.event("step", stage=si, step=sj, status="cancelled" if job.cancelled() else "skipped")
+                if not halted:
+                    _mark_stopped(job)
+                job.event("step", stage=si, step=sj, status="skipped" if halted else "cancelled")
                 continue
             rep = StepReporter(job, si, sj)
             rep.at(None)
@@ -171,17 +197,20 @@ def run_pipeline(job: Any, engine: Engine, jd: JobDef, params: dict[str, Any]) -
             job.log(f"── {step.name} ({step.action})")
             for h in info["skipped_hosts"]:
                 job.event("step_host", stage=si, step=sj, host=h, status="skipped", note="not started in the spec")
-                job.log(f"– {h}: skipped, not started in the spec")
+                job.log(f"– {h}: {'not configured' if step.action == 'deploy' else 'skipped'}, "
+                        "not started in the spec")
             try:
-                step_ok = _run_step(rep, engine, step, info["hosts"], params, secrets_)
+                step_ok = _run_step(rep, engine, step, info["hosts"], params, secrets_, info["skipped_hosts"])
             except (EngineError, ProxmoxError, ValueError) as e:
                 job.log(f"✘ {step.name}: {e}")
                 step_ok = False
             except Exception as e:  # noqa: BLE001 - one broken step must not hide the rest of the report
                 job.log(f"✘ {step.name}: internal error: {e!r}")
+                log.exception("job %s: internal error in step %s (%s)", getattr(job, "id", "-"), step.name,
+                              step.action)
                 step_ok = False
             rep.at(None)
-            if job.cancelled():
+            if _stopped(job):  # the step itself stopped early; one that did all its work keeps its result
                 status = "cancelled"
             else:
                 status = "succeeded" if step_ok else "failed"
@@ -193,7 +222,7 @@ def run_pipeline(job: Any, engine: Engine, jd: JobDef, params: dict[str, Any]) -
                 else:
                     ok, halted = False, True
                     stage_status = "failed"
-        if job.cancelled():
+        if _stopped(job):
             stage_status = "cancelled"
         job.event("stage", stage=si, status=stage_status)
     job.event("section", stage=None, step=None, host=None, line=len(job.lines))  # the run's own lines again
@@ -201,7 +230,7 @@ def run_pipeline(job: Any, engine: Engine, jd: JobDef, params: dict[str, Any]) -
 
 
 def _run_step(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list[str],
-              params: dict[str, Any], job_secrets: dict) -> bool:
+              params: dict[str, Any], job_secrets: dict, skip: list[str] | None = None) -> bool:
     a = step.action
     opts = check_options(a, substitute(dict(step.options), params))
     modules = None
@@ -213,7 +242,7 @@ def _run_step(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list
             return True
         if a == "deploy" and not _apply(rep, engine, step, hosts, opts):
             return False
-        return _per_host(rep, engine, a, hosts, opts, modules, job_secrets)
+        return _per_host(rep, engine, a, [h for h in hosts if h not in (skip or [])], opts, modules, job_secrets)
     if a == "apply":
         return _apply(rep, engine, step, hosts, opts)
     if a == "plan":
@@ -226,7 +255,8 @@ def _run_step(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list
         images = [step.target] if step.target else [i.id for i in engine.store.list_images()]
         ok = True
         for img in images:
-            if rep.cancelled():
+            if cancelled(rep):
+                rep.log("! cancelled: the remaining images are skipped")
                 return False
             rep.at(img)
             rep.job.event("step_host", stage=rep.stage, step=rep.step, host=img, status="running")
@@ -267,7 +297,7 @@ def _per_host(rep: StepReporter, engine: Engine, a: str, hosts: list[str], opts:
               modules: list[ModuleSelection] | None, job_secrets: dict) -> bool:
     ok = True
     for h in hosts:
-        if rep.cancelled():
+        if cancelled(rep):
             rep.log("! cancelled: the remaining machines are skipped")
             for rest in hosts[hosts.index(h):]:
                 rep.job.event("step_host", stage=rep.stage, step=rep.step, host=rest, status="cancelled")
@@ -325,10 +355,7 @@ class TriggerTokens:
         self._lock = threading.RLock()
 
     def _load(self) -> dict[str, dict]:
-        try:
-            return json.loads(self.path.read_text()) if self.path.exists() else {}
-        except (ValueError, OSError):
-            return {}
+        return load_json(self.path, {})  # a corrupt file is moved aside, never overwritten
 
     def _save(self, data: dict) -> None:
         from .auth import _write_private
@@ -367,8 +394,8 @@ class TriggerTokens:
                 v["last_used"] = time.time()
                 try:
                     self._save(data)
-                except OSError:
-                    pass
+                except OSError as e:
+                    log.warning("last use of the trigger token of job %s not recorded: %s", job_id, e)
             return good and bool(token) and bool(v)
 
 

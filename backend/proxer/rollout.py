@@ -31,16 +31,38 @@ ACTION_STAGES: dict[str, list[str]] = {
 ROLLOUT_ACTIONS = ("apply", "deploy", "configure")
 
 
-def _last_run(jobs: list[Any], actions: tuple[str, ...], target: str | None) -> Any | None:
-    done = [j for j in jobs if j.action in actions and j.status == "succeeded" and j.finished
-            and (j.target is None or j.target == target)]
-    return max(done, key=lambda j: j.finished, default=None)
-
-
-def _run_ref(j: Any | None) -> dict | None:
-    if j is None:
+def _rolled_out(j: Any, actions: tuple[str, ...], target: str | None) -> float | None:
+    """When run ``j`` last rolled out (one of ``actions`` succeeded, for ``target`` if given), else None.
+    An ad-hoc run counts as a whole; a run of a job definition (action ``pipeline``) counts through
+    its succeeded apply/deploy/configure steps, whatever happened in later steps."""
+    if not j.finished:
         return None
-    return {"id": j.id, "action": j.action, "target": j.target, "finished": j.finished, "actor": j.actor}
+    if j.action in actions:
+        return j.finished if j.status == "succeeded" and (j.target is None or j.target == target) else None
+    if j.action != "pipeline":
+        return None
+    times = []
+    for stage in (getattr(j, "pipeline", None) or {}).get("stages") or []:
+        for st in stage.get("steps") or []:
+            if st.get("action") not in actions or st.get("status") != "succeeded":
+                continue
+            if target is not None and (target not in (st.get("hosts") or []) or (st.get("host_status") or {}).get(
+                    target) in ("failed", "skipped", "cancelled")):
+                continue
+            times.append(float(st.get("finished") or j.finished))
+    return max(times, default=None)
+
+
+def _last_run(jobs: list[Any], actions: tuple[str, ...], target: str | None) -> tuple[Any, float] | None:
+    done = [(j, t) for j in jobs if (t := _rolled_out(j, actions, target)) is not None]
+    return max(done, key=lambda x: x[1], default=None)
+
+
+def _run_ref(run: tuple[Any, float] | None) -> dict | None:
+    if run is None:
+        return None
+    j, t = run
+    return {"id": j.id, "action": j.action, "target": j.target, "finished": t, "actor": j.actor}
 
 
 def rollout_preview(engine: Any, store: Any, jobs: list[Any], target: str | None = None) -> dict:
@@ -51,7 +73,7 @@ def rollout_preview(engine: Any, store: Any, jobs: list[Any], target: str | None
     last = _last_run(jobs, ROLLOUT_ACTIONS, target)
     history = store.history(50)
     if last is not None:
-        since = [c for c in history if datetime.fromisoformat(c["date"]).timestamp() > last.finished]
+        since = [c for c in history if datetime.fromisoformat(c["date"]).timestamp() > last[1]]
     else:
         since = history[:10]
     spec = {"head": history[0] if history else None, "since_last_rollout": since, "last_rollout": _run_ref(last),
@@ -113,7 +135,9 @@ def rollout_preview(engine: Any, store: Any, jobs: list[Any], target: str | None
 
     # 4. verify: the last drift check
     items = [i for i in drift.get("items", []) if target is None or i.get("vm") == target]
-    verify = {"checked": drift.get("checked"), "ok": not items if drift.get("checked") else None,
+    # A check that could not reach Proxmox found no items, but it did not find a match either.
+    verify = {"checked": drift.get("checked"),
+              "ok": (not items and not drift.get("error")) if drift.get("checked") else None,
               "infra": sum(1 for i in items if i.get("level") == "infra"),
               "guest": sum(1 for i in items if i.get("level") == "guest"),
               "error": drift.get("error")}

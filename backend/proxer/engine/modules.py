@@ -37,6 +37,8 @@ from . import Reporter
 from .ssh import Connection
 from .steps import COMMON_KEYS, STEP_SCHEMA, STEP_TYPES, Step, StepError, q
 
+log = logging.getLogger(__name__)
+
 BUILTIN_DIR = Path(__file__).resolve().parent.parent / "modules"
 MIN_SECRET = 6  # shortest secret input value (shorter ones could not be masked in logs)
 VAULT_REF = "vault:"  # a secret input given as vault:<name> takes its value from that vault entry
@@ -256,6 +258,9 @@ def lint(mod: Module, folder: Path) -> list[str]:
         if bad:
             errors.append(f"{label}: unknown parameter{'s' if len(bad) > 1 else ''} {', '.join(bad)} for "
                           f"{kinds[0]} (known: {', '.join(sorted(known))})")
+        mode = body.get("mode")
+        if mode is not None and "{{" not in str(mode) and not re.fullmatch(r"[0-7]{3,4}", str(mode)):
+            errors.append(f"{label}: mode '{mode}' is not an octal file mode like '0644'")
         for kind_, sub in (("file", "files"), ("template", "templates")):
             src = body.get("src")
             if kinds[0] != kind_ or not src or "{{" in str(src):
@@ -938,6 +943,10 @@ def _run_all(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mod
             res.results.append(StepResult(mid, "module", "failed", str(e)))
             report.log(f"✘ {name} · {mid}: {e}")
             continue
+        except (ValueError, TypeError) as e:  # e.g. an int input that is not a number
+            res.results.append(StepResult(mid, "module", "failed", f"invalid input: {e}"))
+            report.log(f"✘ {name} · {mid}: invalid input: {e}")
+            continue
         bad = check_inputs(mod, inputs, resolved=True)
         if bad:
             res.results.append(StepResult(mid, "module", "failed", "; ".join(bad)))
@@ -989,13 +998,22 @@ def _run_module(conn: Connection, vm: dict, mod: Module, inputs: dict, facts: di
         except StepError as e:
             _record(res, report, name, mod.id, label, "failed", str(e))
             return False
+        except Exception as e:  # noqa: BLE001 - an unexpected error fails this step, not the whole job
+            log.debug("%s · %s: unexpected %s in a step", name, mod.id, type(e).__name__, exc_info=True)
+            _record(res, report, name, mod.id, label, "failed", f"{type(e).__name__}: {e}")
+            return False
 
     for raw in mod.steps:
         label = describe_step(raw)
         loop = raw.get("loop")
         if loop is not None:
-            items = render_value(env, loop, ctx) if isinstance(loop, str) else loop
-            ok = all(one(raw, f"{label} ({_item_label(it)})", it) for it in (items or []))
+            try:
+                items = list((render_value(env, loop, ctx) if isinstance(loop, str) else loop) or [])
+            except (TemplateError, UndefinedError, SecurityError, KeyError, TypeError, ValueError) as e:
+                _record(res, report, name, mod.id, label, "failed", f"cannot render loop: {e}")
+                report.log(f"✘ {name} · {mod.id}: stopped after a failed step")
+                return
+            ok = all(one(raw, f"{label} ({_item_label(it)})", it) for it in items)
         else:
             ok = one(raw, label)
         if not ok:

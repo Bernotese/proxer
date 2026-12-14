@@ -36,26 +36,47 @@ class Trigger:
     builtin: bool = False
 
 
+_warned: set[str] = set()  # one warning per distinct problem, not one per tick
+
+
+def _job_triggers(store: Store) -> list[Trigger]:
+    return [Trigger(id=f"job:{jd.id}:{n}", cron=cron, action="pipeline", target=jd.id, enabled=jd.enabled,
+                    job_def=jd.id, name=jd.name or jd.id)
+            for jd in store.list_jobdefs() for n, cron in enumerate(jd.triggers.schedules)]
+
+
+def _image_triggers(store: Store) -> list[Trigger]:
+    return [Trigger(id=f"image:{img.id}", cron=img.schedule, action="image-build", target=img.id,
+                    name=f"Rebuild {img.name}", builtin=True)
+            for img in store.list_images() if img.schedule]
+
+
+def _drift_triggers(store: Store) -> list[Trigger]:
+    m = store.load_settings().drift_interval_min
+    if not m:
+        return []
+    if m < 60 and 60 % m == 0:
+        cron = f"*/{m} * * * *"
+    elif m % 60 == 0 and 24 % (m // 60) == 0:
+        cron = f"0 */{m // 60} * * *"
+    else:  # 45, 90, ...: a real interval, not a rounded cron (review A-40)
+        cron = f"@every {m}m"
+    return [Trigger(id="drift", cron=cron, action="drift", name="Drift check", builtin=True)]
+
+
 def all_schedules(store: Store) -> list[Trigger]:
+    """Triggers from the three sources. A source that cannot be read (a broken proxer.yaml, an unreadable
+    folder) is logged and left out; it never takes the schedules of the other two down with it."""
     out: list[Trigger] = []
-    for jd in store.list_jobdefs():
-        for n, cron in enumerate(jd.triggers.schedules):
-            out.append(Trigger(id=f"job:{jd.id}:{n}", cron=cron, action="pipeline", target=jd.id,
-                               enabled=jd.enabled, job_def=jd.id, name=jd.name or jd.id))
-    for img in store.list_images():
-        if img.schedule:
-            out.append(Trigger(id=f"image:{img.id}", cron=img.schedule, action="image-build", target=img.id,
-                               name=f"Rebuild {img.name}", builtin=True))
-    s = store.load_settings()
-    if s.drift_interval_min:
-        m = s.drift_interval_min
-        if m < 60 and 60 % m == 0:
-            cron = f"*/{m} * * * *"
-        elif m % 60 == 0 and 24 % (m // 60) == 0:
-            cron = f"0 */{m // 60} * * *"
-        else:  # 45, 90, ...: a real interval, not a rounded cron (review A-40)
-            cron = f"@every {m}m"
-        out.append(Trigger(id="drift", cron=cron, action="drift", name="Drift check", builtin=True))
+    for what, source in (("job definitions", _job_triggers), ("images", _image_triggers),
+                         ("drift interval (proxer.yaml)", _drift_triggers)):
+        try:
+            out.extend(source(store))
+        except Exception as e:  # noqa: BLE001 - whatever a hand-edited workspace file raises
+            msg = f"schedules from the {what} are not available: {type(e).__name__}: {str(e).splitlines()[0][:200]}"
+            if msg not in _warned:
+                _warned.add(msg)
+                log.warning("%s", msg)
     return out
 
 
@@ -166,6 +187,8 @@ class Scheduler:
                 state[sc.id] = {"due": minute, "status": "pending", "at": now.timestamp()}
         by_id = {t.id: t for t in triggers}
         for sid, due in list(self.pending.items()):
+            if sid not in self.pending:  # started together with another cron line of the same job
+                continue
             sc = by_id.get(sid)
             if sc is None or not sc.enabled:  # removed or switched off while it waited (review A-37)
                 self.pending.pop(sid)
@@ -205,6 +228,12 @@ class Scheduler:
             state[sid] = {"due": due, "status": "started", "job": job.id, "at": now.timestamp()}
             log.info("schedule %s started job %s", sid, job.id)
             self.pending.pop(sid)
+            # Two cron lines of one job that are due in the same minute mean one run, not two.
+            for other, other_due in list(self.pending.items()):
+                o = by_id.get(other)
+                if sc.job_def and o is not None and o.job_def == sc.job_def and other_due == due:
+                    state[other] = dict(state[sid])
+                    self.pending.pop(other)
             started.append(sid)
         self.store.save_schedule_state(state)
         return started
