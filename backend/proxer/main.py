@@ -136,7 +136,7 @@ PUBLIC_API = {"/api/auth/login", "/api/auth/status", "/api/health"}
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 # POSTs that change nothing: a read-only token may use them.
 READ_ONLY_POSTS = {"/api/preview", "/api/modules/validate", "/api/secrets/generate", "/api/job-defs/preview-hosts",
-                   "/api/cron/preview"}
+                   "/api/cron/preview", "/api/images/preview"}
 # Authenticated by the job's own trigger token, not a session (see hook_job).
 HOOKS = "/api/hooks/"
 # The UI's own security headers. Swagger UI (/api/docs) loads its JS and CSS from a CDN, so it gets none.
@@ -906,6 +906,23 @@ def list_images() -> dict:
         error = str(e)
     return {"error": error, "images": [{**i.model_dump(), "versions": versions.get(i.id, [])}
                                        for i in store.list_images()]}
+
+
+@app.get("/api/images/catalog")
+def image_catalog() -> list[dict]:
+    """Images Proxer knows out of the box, to add with one click (and to start your own from)."""
+    from .engine.images import BUILTIN_IMAGES
+
+    have = {i.id for i in store.list_images()}
+    return [{**i.model_dump(), "added": i.id in have} for i in BUILTIN_IMAGES]
+
+
+@app.post("/api/images/preview")
+def image_preview(img: Image) -> dict:
+    """The cloud-init vendor data a build of this image would use (nothing is saved)."""
+    from .engine.images import vendor_data
+
+    return {"vendor_data": vendor_data(img)}
 
 
 @app.put("/api/images/{image_id}")

@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shlex
 import time
 from pathlib import Path
 
@@ -74,25 +75,52 @@ def fetch_checksum(img: Image, http: httpx.Client | None = None) -> tuple[str, s
     raise EngineError(f"no checksum for {fname} in {img.checksum_url}")
 
 
+BUILD_FAILED = "/run/proxer-build-failed"  # a custom command that fails leaves this behind: no power-off
+
+
 def vendor_data(img: Image) -> str:
-    """cloud-init vendor data for the one boot of the build VM."""
-    cfg: dict = {
-        "package_update": True,
-        "package_upgrade": img.upgrade,
-        "packages": list(img.packages),
-        "runcmd": [
-            ["systemctl", "enable", "--now", "qemu-guest-agent"] if "qemu-guest-agent" in img.packages
-            else ["true"],
-            ["apt-get", "clean"],
-            # Every clone must get its own machine-id (DHCP leases, journald).
-            ["sh", "-c", "truncate -s 0 /etc/machine-id; rm -f /var/lib/dbus/machine-id"],
-        ],
-        # Power off only when every package made it in: a template without qemu-guest-agent gives
-        # VMs no address. Otherwise the VM stays up and the build fails with "did not power off".
-        "power_state": {"mode": "poweroff", "message": "Proxer image build done", "timeout": 30,
-                        "condition": ["dpkg", "-s", *img.packages] if img.packages and img.os in ("ubuntu", "debian")
-                        else True},
-    }
+    """cloud-init vendor data for the one boot of the build VM: timezone and locale, packages, files,
+    the image's own commands, clean-up, power off (only when everything worked)."""
+    extra = dict(img.cloud_config)
+    cfg: dict = {}
+    if img.timezone:
+        cfg["timezone"] = img.timezone
+    if img.locale:
+        cfg["locale"] = img.locale
+    cfg |= {"package_update": True, "package_upgrade": img.upgrade,
+            "packages": [*img.packages, *[p for p in extra.pop("packages", None) or [] if p not in img.packages]]}
+    files = [{"path": f.path, "content": f.content, "permissions": f.mode if f.mode.startswith("0") else "0" + f.mode,
+              "owner": f.owner} for f in img.files] + list(extra.pop("write_files", None) or [])
+    if files:
+        cfg["write_files"] = files
+    runcmd: list = [["systemctl", "enable", "--now", "qemu-guest-agent"] if "qemu-guest-agent" in img.packages
+                    else ["true"]]
+    runcmd += list(extra.pop("runcmd", None) or [])
+    # Each command on its own; one that fails marks the build as failed (the VM then stays up).
+    runcmd += [["sh", "-c", f"( {c} ) || {{ echo 'proxer: command failed: {c[:60].replace(chr(39), '')}' >&2; "
+                            f"touch {BUILD_FAILED}; }}"] for c in img.commands]
+    if img.remove_packages:
+        runcmd += [["sh", "-c", "DEBIAN_FRONTEND=noninteractive apt-get purge -y "
+                    + " ".join(shlex.quote(p) for p in img.remove_packages)
+                    + " && apt-get autoremove -y || touch " + BUILD_FAILED]]
+    runcmd += [
+        ["apt-get", "clean"],
+        # Every clone must get its own machine-id (DHCP leases, journald).
+        ["sh", "-c", "truncate -s 0 /etc/machine-id; rm -f /var/lib/dbus/machine-id"],
+    ]
+    cfg["runcmd"] = runcmd
+    for k, v in extra.items():
+        cfg.setdefault(k, v)
+    # Power off only when every package made it in and every command worked: a template without
+    # qemu-guest-agent gives VMs no address. Otherwise the VM stays up and the build fails with
+    # "did not power off".
+    checks = []
+    if img.packages and img.os in ("ubuntu", "debian"):
+        checks.append("dpkg -s " + " ".join(shlex.quote(p) for p in img.packages) + " >/dev/null")
+    if img.commands or img.remove_packages:
+        checks.append(f"[ ! -e {BUILD_FAILED} ]")
+    cfg["power_state"] = {"mode": "poweroff", "message": "Proxer image build done", "timeout": 30,
+                          "condition": ["sh", "-c", " && ".join(checks)] if checks else True}
     return "#cloud-config\n# Managed by Proxer: image build for " + img.id + "\n" + \
         yaml.safe_dump(cfg, sort_keys=False)
 
@@ -167,9 +195,12 @@ class ImageBuilder:
         vmid = self.free_vmid(rows)
         stamp = time.strftime("%Y%m%d-%H%M", time.gmtime())
         self.r.log(f"… {img.id}: creating build VM {vmid}")
+        firmware = {"bios": "ovmf", "efidisk0": f"{storage}:1,efitype=4m,pre-enrolled-keys=0"} \
+            if img.bios == "ovmf" else {}
         upid = self.c.post(
-            f"/nodes/{node}/qemu", vmid=vmid, name=f"build-{img.id.replace('.', '-')}",
-            ostype="l26", machine="q35", cpu="x86-64-v2-AES", cores=2, memory=2048, scsihw="virtio-scsi-single",
+            f"/nodes/{node}/qemu", vmid=vmid, name=f"build-{img.id.replace('.', '-')}", **firmware,
+            ostype="l26", machine=img.machine, cpu=img.cpu, cores=img.cores, memory=img.memory_mb,
+            scsihw="virtio-scsi-single",
             scsi0=f"{storage}:0,import-from={volid},discard=on,ssd=1", scsi1=f"{storage}:cloudinit",
             boot="order=scsi0", serial0="socket", vga="serial0", agent="enabled=1",
             net0=f"virtio,bridge={s.default_bridge}", ipconfig0="ip=dhcp", ciuser=s.ssh_user,
@@ -180,7 +211,8 @@ class ImageBuilder:
         base = f"/nodes/{node}/qemu/{vmid}"
         # Tags only after the create: Proxmox checks them against /vms/<id> before the VM is in the pool,
         # where a pool-scoped token has no rights yet.
-        self.c.wait_task(node, self.c.post(f"{base}/config", tags=f"{IMAGE_TAG};{image_tag(img.id)}"))
+        self.c.wait_task(node, self.c.post(f"{base}/config",
+                                           tags=";".join([IMAGE_TAG, image_tag(img.id), *img.tags])))
         try:
             self.grow_disk(node, vmid, img.build_disk_gb)
             self.c.wait_task(node, self.c.post(f"{base}/status/start"), timeout=300)
@@ -190,14 +222,16 @@ class ImageBuilder:
             while (self.c.get(f"{base}/status/current") or {}).get("status") != "stopped":
                 if time.monotonic() > deadline:
                     raise EngineError(f"build VM {vmid} did not power off within {int(self.build_timeout)}s: "
-                                      f"a package was not installed (mirrors unreachable, disk full) or the "
+                                      f"a package was not installed (mirrors unreachable, disk full), one of "
+                                      f"the image's commands failed ({BUILD_FAILED} exists), or the "
                                       f"boot hangs. Open its console in Proxmox to see why (it is kept for "
                                       f"debugging, /var/log/cloud-init.log)")
                 time.sleep(self.poll)
             self.c.wait_task(node, self.c.post(f"{base}/config", delete="cicustom",
                                                name=f"{img.id.replace('.', '-')}-{stamp}",
                                                description=f"Proxer template {img.id}, built {stamp} UTC from "
-                                                           f"{img.url} ({algo}:{digest})"))
+                                                           f"{img.url} ({algo}:{digest})"
+                                                           + (f"\n\n{img.description}" if img.description else "")))
             self.c.wait_task(node, self.c.post(f"{base}/template"), timeout=600)
             if self.s.proxmox_pool:
                 self.r.log(f"✔ {img.id}: template {vmid} is in pool {self.s.proxmox_pool}")

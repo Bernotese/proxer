@@ -5,11 +5,12 @@ import httpx
 import pytest
 import yaml
 from fakepve import FakePVE
+from pydantic import ValidationError
 
 from proxer.engine import EngineError, NullReporter
 from proxer.engine.cron import Cron, CronError, validate
 from proxer.engine.images import BUILTIN_IMAGES, ImageBuilder, fetch_checksum, vendor_data
-from proxer.models import Image, Schedule, Schedules, Settings
+from proxer.models import Image, ImageFile, Schedule, Schedules, Settings
 from proxer.proxmox import ProxmoxClient
 
 SHA256 = "a" * 64
@@ -51,7 +52,7 @@ def test_vendor_data_installs_agent_and_powers_off():
     assert data["packages"] == ["qemu-guest-agent"] and data["package_upgrade"] is True
     assert data["power_state"]["mode"] == "poweroff"
     # no power-off (so the build fails) unless the agent really got installed
-    assert data["power_state"]["condition"] == ["dpkg", "-s", "qemu-guest-agent"]
+    assert data["power_state"]["condition"] == ["sh", "-c", "dpkg -s qemu-guest-agent >/dev/null"]
     assert vendor_data(img("ubuntu-24.04")).startswith("#cloud-config\n")
     other = Image(id="x", name="x", url="https://e/x.img", os="other")
     assert yaml.safe_load(vendor_data(other))["power_state"]["condition"] is True
@@ -243,3 +244,75 @@ def test_build_downloads_itself_and_uses_the_pool(pve, client, tmp_path):
     with pytest.raises(EngineError, match="checksum mismatch"):
         ImageBuilder(client, s, NullReporter(), http=http, poll=0).build(bad)
     assert not list((tmp_path / "import").glob("*y*"))
+
+
+def test_vendor_data_customisation():
+    i = img("ubuntu-24.04").model_copy(update={
+        "timezone": "Europe/Berlin", "locale": "de_DE.UTF-8", "packages": ["qemu-guest-agent", "htop"],
+        "remove_packages": ["snapd"], "commands": ["echo hi > /etc/motd", "curl -fsSL https://x | true"],
+        "files": [ImageFile(path="/etc/proxer-image", content="built\n", mode="644")],
+        "cloud_config": {"runcmd": [["echo", "first"]], "packages": ["jq"], "ntp": {"enabled": True}}})
+    d = yaml.safe_load(vendor_data(i))
+    assert d["timezone"] == "Europe/Berlin" and d["locale"] == "de_DE.UTF-8" and d["ntp"] == {"enabled": True}
+    assert d["packages"] == ["qemu-guest-agent", "htop", "jq"]
+    assert d["write_files"] == [{"path": "/etc/proxer-image", "content": "built\n", "permissions": "0644",
+                                 "owner": "root:root"}]
+    cmds = [" ".join(c) for c in d["runcmd"]]
+    assert cmds[0].startswith("systemctl enable") and cmds[1] == "echo first"
+    assert "( echo hi > /etc/motd ) ||" in cmds[2] and "touch /run/proxer-build-failed" in cmds[2]
+    assert "apt-get purge -y snapd" in cmds[4] and cmds[-1].startswith("sh -c truncate")
+    assert d["power_state"]["condition"][2] == "dpkg -s qemu-guest-agent htop >/dev/null && " \
+                                               "[ ! -e /run/proxer-build-failed ]"
+
+
+def test_image_model_validation():
+    base = img("ubuntu-24.04").model_dump()
+    for bad in ({"cpu": "host,flags=+x"}, {"timezone": "Europe/Berlin; rm"}, {"packages": ["a b"]},
+                {"commands": ["a\nb"]}, {"cloud_config": {"power_state": {}}}, {"tags": ["proxer-image"]},
+                {"files": [{"path": "../etc/x"}]}, {"files": [{"path": "/x", "mode": "rwx"}]}, {"bios": "uefi"}):
+        with pytest.raises(ValidationError):
+            Image(**{**base, **bad})
+    ok = Image(**{**base, "bios": "ovmf", "cores": 4, "tags": ["Lab"],
+                  "vm_defaults": {"cores": 4, "modules": ["docker"]}})
+    assert ok.tags == ["lab"] and ok.vm_defaults.modules == ["docker"]
+
+
+def test_build_uses_the_image_hardware(pve, client, tmp_path):
+    s = Settings(storage_mount=str(tmp_path / "mnt"))
+    (tmp_path / "mnt").mkdir()
+    custom = img("debian-13").model_copy(update={
+        "id": "debian-13-lab", "bios": "ovmf", "machine": "q35", "cores": 4, "memory_mb": 4096, "cpu": "host",
+        "tags": ["lab"], "description": "Debian for the lab"})
+    b = ImageBuilder(client, s, NullReporter(), http=sums_client(), poll=0)
+    vmid = b.build(custom)
+    create = pve.data_for("POST", r"/nodes/pve/qemu$")[0]
+    assert create["bios"] == "ovmf" and create["efidisk0"].startswith("local-lvm:1,efitype=4m")
+    assert (str(create["cores"]), str(create["memory"]), create["cpu"]) == ("4", "4096", "host")
+    t = pve.vms[vmid]["config"]
+    assert t["tags"] == "proxer-image;img-debian-13-lab;lab" and "Debian for the lab" in t["description"]
+
+
+def test_image_api_catalog_preview_and_lean_file(tmp_path, monkeypatch):
+    import importlib
+
+    from fastapi.testclient import TestClient
+    monkeypatch.setenv("PROXER_WORKSPACE", str(tmp_path / "ws"))
+    monkeypatch.setenv("PROXER_CONFIG_DIR", str(tmp_path / "etc"))
+    monkeypatch.setenv("PROXER_AUTH", "off")
+    from proxer import config, main
+    importlib.reload(config)
+    importlib.reload(main)
+    with TestClient(main.app) as c:
+        cat = c.get("/api/images/catalog").json()
+        assert {"ubuntu-24.04", "debian-13"} <= {i["id"] for i in cat}
+        body = {**next(i for i in cat if i["id"] == "debian-13"), "id": "debian-13-docker", "commands": ["true"],
+                "vm_defaults": {"modules": ["docker"]}}
+        body.pop("added")
+        assert c.put("/api/images/debian-13-docker", json=body).status_code == 200
+        text = (tmp_path / "ws" / "images" / "debian-13-docker.yaml").read_text()
+        assert "commands:" in text and "bios" not in text and "files" not in text and "url:" in text
+        pv = c.post("/api/images/preview", json=body).json()["vendor_data"]
+        assert pv.startswith("#cloud-config") and "proxer-build-failed" in pv
+        assert c.post("/api/images/preview", json={**body, "cpu": "bad cpu"}).status_code == 422
+    monkeypatch.delenv("PROXER_AUTH")
+    importlib.reload(config)

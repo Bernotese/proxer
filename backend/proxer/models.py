@@ -239,10 +239,57 @@ class Template(BaseModel):
         return _match(NODE_RE, "node name", v) if v else None
 
 
+CPU_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$")
+TZ_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_+/-]{0,63}$")
+LOCALE_RE = re.compile(r"^[A-Za-z]{2,3}(_[A-Z]{2})?(\.[A-Za-z0-9-]+)?(@[a-z]+)?$")
+PKG_RE = re.compile(r"^[a-z0-9][a-z0-9+.:=~-]{0,127}$")
+# cloud-config keys Proxer writes itself for a build; extra cloud_config cannot replace them.
+IMAGE_OWN_KEYS = {"power_state", "package_update", "package_upgrade"}
+
+
+class ImageFile(BaseModel):
+    """A file written into the image during the build (cloud-init write_files)."""
+    path: str
+    content: str = ""
+    mode: str = "0644"
+    owner: str = "root:root"
+
+    @field_validator("path")
+    @classmethod
+    def _path(cls, v: str) -> str:
+        v = v.strip()
+        if not v.startswith("/") or ".." in v.split("/") or any(c.isspace() for c in v) or len(v) > 255:
+            raise ValueError("an absolute path without spaces or '..'")
+        return v
+
+    @field_validator("mode")
+    @classmethod
+    def _mode(cls, v: str) -> str:
+        if not re.fullmatch(r"0?[0-7]{3,4}", v.strip()):
+            raise ValueError("an octal mode like 0644")
+        return v.strip()
+
+    @field_validator("owner")
+    @classmethod
+    def _owner(cls, v: str) -> str:
+        if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}(:[a-z_][a-z0-9_-]{0,31})?", v.strip()):
+            raise ValueError("user or user:group")
+        return v.strip()
+
+
+class ImageVMDefaults(BaseModel):
+    """What a new machine from this image starts with in the editor (each one can still change it)."""
+    cores: int | None = Field(None, ge=1, le=512)
+    memory_mb: int | None = Field(None, ge=128)
+    disk_gb: int | None = Field(None, ge=1, le=65536)
+    modules: list[str] = Field(default_factory=list)
+
+
 class Image(BaseModel):
     """An OS cloud image that Proxer turns into versioned Proxmox templates."""
     id: str
     name: str
+    description: str = ""
     url: str
     checksum_url: str | None = None  # SHA256SUMS / SHA512SUMS next to the image
     checksum: str | None = None  # or a fixed checksum, "sha256:<hex>"
@@ -256,6 +303,23 @@ class Image(BaseModel):
     schedule: str | None = None  # cron, e.g. "0 4 * * 0" for Sunday 04:00
     node: str | None = None
     storage: str | None = None
+    # The build VM. Clones keep machine type and firmware (ovmf adds an EFI disk to the template).
+    cores: int = Field(2, ge=1, le=64)
+    memory_mb: int = Field(2048, ge=512, le=65536)
+    cpu: str = "x86-64-v2-AES"
+    machine: Literal["q35", "pc"] = "q35"
+    bios: Literal["seabios", "ovmf"] = "seabios"
+    # Customising what goes into the template, in this order: timezone/locale, packages, files,
+    # commands (as root, one shell line each), then clean-up. cloud_config: further cloud-config keys
+    # (e.g. apt sources, users); runcmd/packages/write_files there are added to Proxer's own.
+    timezone: str | None = None
+    locale: str | None = None
+    remove_packages: list[str] = Field(default_factory=list)
+    files: list[ImageFile] = Field(default_factory=list)
+    commands: list[str] = Field(default_factory=list)
+    cloud_config: dict[str, Any] = Field(default_factory=dict)
+    tags: list[str] = Field(default_factory=list)  # extra Proxmox tags on the template
+    vm_defaults: ImageVMDefaults = Field(default_factory=ImageVMDefaults)
 
     @field_validator("id")
     @classmethod
@@ -263,6 +327,54 @@ class Image(BaseModel):
         if not ID_RE.match(v):
             raise ValueError("lowercase letters, digits, dots and dashes")
         return v
+
+    @field_validator("cpu")
+    @classmethod
+    def _cpu(cls, v: str) -> str:
+        return _match(CPU_RE, "CPU type", v) or "x86-64-v2-AES"
+
+    @field_validator("timezone")
+    @classmethod
+    def _tz(cls, v: str | None) -> str | None:
+        return _match(TZ_RE, "timezone (e.g. Europe/Berlin)", v) if v else None
+
+    @field_validator("locale")
+    @classmethod
+    def _locale(cls, v: str | None) -> str | None:
+        return _match(LOCALE_RE, "locale (e.g. de_DE.UTF-8)", v) if v else None
+
+    @field_validator("packages", "remove_packages")
+    @classmethod
+    def _pkgs(cls, v: list[str]) -> list[str]:
+        out = [p.strip() for p in v if p.strip()]
+        for p in out:
+            if not PKG_RE.match(p):
+                raise ValueError(f"not a package name: {p!r}")
+        return out
+
+    @field_validator("commands")
+    @classmethod
+    def _commands(cls, v: list[str]) -> list[str]:
+        out = [c.strip() for c in v if c.strip()]
+        if any("\n" in c for c in out):
+            raise ValueError("one shell line per command")
+        return out
+
+    @field_validator("cloud_config")
+    @classmethod
+    def _cloud_config(cls, v: dict[str, Any]) -> dict[str, Any]:
+        own = sorted(IMAGE_OWN_KEYS & set(v))
+        if own:
+            raise ValueError(f"Proxer sets {', '.join(own)} itself (use upgrade and packages)")
+        return v
+
+    @field_validator("tags")
+    @classmethod
+    def _img_tags(cls, v: list[str]) -> list[str]:
+        tags = _clean_tags(v)
+        if {"proxer", "proxer-image"} & set(tags) or any(t.startswith("img-") for t in tags):
+            raise ValueError("proxer, proxer-image and img-* are set by Proxer")
+        return tags
 
     # Proxmox (url) and Proxer (checksum_url) fetch these; plain http or other schemes would let anyone
     # who can edit an image reach internal services (security review #20).
