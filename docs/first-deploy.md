@@ -138,8 +138,9 @@ every VM next to your keys, so Proxer can log in even when a machine has its own
 - **No state file.** Proxmox is read live on every plan. VMs are found by their VM ID (written
   into `vms/<name>.yaml` after creation) and must carry the `proxer` tag to be changed.
 - **Destructive changes need a flag.** A VM removed from the spec shows up as `destroy`; it is
-  only destroyed by an apply with the **Allow destroying** tick on the Rollout page. Moving a VM
-  to another node is a `replace` and needs the **Allow recreating** tick. Job definitions can
+  only destroyed by an apply with the **Allow destroying** tick on the Rollout page. Changing the
+  image, the disk storage or the node of an existing VM is a `replace` (destroyed and built again,
+  its data is lost) and needs the **Allow replacing** tick. Job definitions can
   never destroy VMs. Disks never shrink. Remove the `proxer` tag in Proxmox to stop
   managing a VM without deleting it.
 - **Drift checks** run every 15 minutes (Settings: `drift_interval_min`) and show what was
@@ -173,7 +174,7 @@ no longer used and can be deleted from the workspace.
 | Image build: `download-url` 400 / "wrong content type" | Storage `proxer` lacks `import` content (`pvesm set proxer --content snippets,import`) or PVE is older than 8.4. |
 | Image build: "did not power off" | The build VM could not reach the package mirrors (bridge/VLAN/DHCP). Open its console; it is kept for debugging. |
 | No address after deploy, configure says "no address yet" | No guest agent in the template (static templates), or DHCP failed. Use an image built by Proxer or give the VM a static IP. |
-| `Host key verification failed` after recreating a VM | Delete `workspace/.proxer/ssh/known_hosts/<name>-<vmid>` (inside the container). |
+| `Host key verification failed` after recreating a VM outside Proxer | Delete `workspace/.proxer/ssh/known_hosts/<name>-<vmid>` (inside the container). |
 | 403 from Proxmox | The token lacks a privilege, or the VM or storage is outside the pool and paths the role is granted on. Run `proxer.sh --fix-permissions <CTID>` on the host. |
 | `VM <id> exists but is not managed by Proxer` | The VM ID in the spec belongs to a VM without the `proxer` tag. Pick another ID or tag it. |
 | Login locked | 5 wrong passwords lock that address for 15 min. `proxer passwd` resets the password. |

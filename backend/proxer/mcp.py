@@ -121,6 +121,38 @@ TOOLS: list[Tool] = [
          sample="/api/plan"),
     Tool("get_drift", "The last drift check: where Proxmox or a guest differs from the spec.", "GET",
          lambda a: "/api/drift", sample="/api/drift"),
+    Tool("adopt_drift", "Write the value Proxmox has for one drifted field into the spec (one commit) instead of "
+                        "reverting Proxmox. field and expected come from get_drift or plan (field, current). "
+                        "Proxmox is read again: if the value is no longer the expected one, nothing is written and "
+                        "the answer (409) carries the value it has now.",
+         "POST", lambda a: "/api/drift/adopt",
+         {"vm": S, "field": S, "expected": {"description": "the item's `current` value, exactly as returned"}},
+         ["vm", "field", "expected"],
+         body=lambda a: {"vm": a["vm"], "field": a["field"], "expected": a.get("expected")},
+         sample="/api/drift/adopt", read_only=False),
+    # --- import of existing Proxmox VMs --------------------------------------------------------
+    Tool("import_candidates", "VMs on Proxmox (templates left out): already in the spec (managed_by) or importable.",
+         "GET", lambda a: "/api/import/vms", sample="/api/import/vms"),
+    Tool("import_preview", "What importing these VM IDs would write: the spec per VM, what cannot be mapped or is "
+                           "missing (unmapped) and conflicts (name or VM ID taken, invalid name). names maps a VM ID "
+                           "to another machine name. Changes nothing.",
+         "POST", lambda a: "/api/import/vms/preview", {"vmids": {"type": "array", "items": {"type": "integer"}},
+                                                        "names": OBJ}, ["vmids"],
+         body=lambda a: {"vmids": a["vmids"], "names": a.get("names") or {}}, sample="/api/import/vms/preview"),
+    Tool("import_vms", "Import VMs into the spec (vms/<name>.yaml, one commit), linked by VM ID. Needs confirm=true "
+                       "after import_preview. Changes nothing on Proxmox: an imported VM stays read-only for Proxer "
+                       "until manage_imported_vm adds the 'proxer' tag.",
+         "POST", lambda a: "/api/import/vms", {"vmids": {"type": "array", "items": {"type": "integer"}},
+                                                "names": OBJ, "confirm": {"type": "boolean"}}, ["vmids", "confirm"],
+         body=lambda a: {"vmids": a["vmids"], "names": a.get("names") or {}, "confirm": a.get("confirm") is True},
+         sample="/api/import/vms", read_only=False),
+    Tool("manage_imported_vm", "Hand an imported VM over to Proxer: adds the 'proxer' tag to the VM on Proxmox. From "
+                               "then on apply, configure, power and destroy act on it. vmid must be the VM's ID; "
+                               "needs confirm=true. Ask the user first.",
+         "POST", lambda a: f"/api/vms/{_q(a['name'])}/manage",
+         {"name": S, "vmid": {"type": "integer"}, "confirm": {"type": "boolean"}}, ["name", "vmid", "confirm"],
+         body=lambda a: {"vmid": a["vmid"], "confirm": a.get("confirm") is True},
+         sample="/api/vms/x/manage", read_only=False, destructive=True),
     # --- images, modules ---------------------------------------------------------------------
     Tool("list_images", "OS images (cloud image to template) and their built versions.", "GET",
          lambda a: "/api/images", sample="/api/images"),
@@ -145,7 +177,9 @@ TOOLS: list[Tool] = [
     Tool("start_job", "Start a run. Actions: plan, apply (Proxmox), configure (modules on guests), check (modules, "
                       "read-only), deploy (apply + configure), drift, updates (check), upgrade (install updates), "
                       "image-build (target = image id), power (options.action = start|stop|shutdown|reboot|reset), "
-                      "destroy. apply/deploy take options allow_destroy, allow_replace. Returns the job; follow it "
+                      "destroy. apply/deploy take options allow_destroy, allow_replace (replace = a VM whose image, "
+                      "disk storage or node changed is destroyed and built again: its disk is lost; ask the user "
+                      "first). Returns the job; follow it "
                       "with get_job.",
          "POST", lambda a: "/api/jobs",
          {"action": {"type": "string", "enum": ["plan", "apply", "configure", "check", "deploy", "destroy", "drift",

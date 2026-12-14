@@ -1,6 +1,6 @@
 import type {
   ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job, LogLevel, Logs,
-  JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
+  ImportCandidate, ImportEntry, PlanPreview, JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
   ModuleDetail, ModuleSpec, NodesInfo, Rollout, VulnReport, ScheduleRow, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMOut,
   SecretAudit, SecretIn, SecretKind, SecretMeta, SecretValue,
   CatalogImage, EnvIn, EnvSubjects, Me, SecretEnv, User, UserRole,
@@ -162,7 +162,16 @@ export const api = {
     req<{ ok: boolean }>('POST', '/api/discord/test', { webhook_secret, mention: mention || null }),
   rollout: (vm?: string) => req<Rollout>('GET', `/api/rollout${vm ? `?vm=${encodeURIComponent(vm)}` : ''}`),
   drift: () => req<Drift>('GET', '/api/drift'),
-  adopt: (vm: string, field: string) => req<VMOut>('POST', '/api/drift/adopt', { vm, field }),
+  /** expected: the value on Proxmox the user saw (the item's `current`); 409 when Proxmox has another one by now */
+  adopt: (vm: string, field: string, expected: unknown) => req<VMOut>('POST', '/api/drift/adopt', { vm, field, expected: expected ?? null }),
+  planPreview: (vm: VM) => req<PlanPreview>('POST', '/api/plan/preview', vm),
+  importCandidates: () => req<{ vms: ImportCandidate[] }>('GET', '/api/import/vms'),
+  importPreview: (vmids: number[], names: Record<number, string> = {}) =>
+    req<{ vms: ImportEntry[] }>('POST', '/api/import/vms/preview', { vmids, names }),
+  importVms: (vmids: number[], names: Record<number, string> = {}) =>
+    req<{ imported: string[]; vms: ImportEntry[] }>('POST', '/api/import/vms', { vmids, names, confirm: true }),
+  manageVm: (name: string, vmid: number) =>
+    req<{ ok: boolean; vmid: number; tags: string[] }>('POST', `/api/vms/${encodeURIComponent(name)}/manage`, { vmid, confirm: true }),
   images: () => req<{ error: string | null; images: ImageOut[] }>('GET', '/api/images'),
   saveImage: (img: Image) => req<Image>('PUT', `/api/images/${encodeURIComponent(img.id)}`, img),
   deleteImage: (id: string) => req<{ ok: boolean; note?: string }>('DELETE', `/api/images/${encodeURIComponent(id)}`),

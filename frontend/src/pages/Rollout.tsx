@@ -33,6 +33,7 @@ const KIND: Record<string, { sym: string; tone: Tone; word: string }> = {
   replace: { sym: '↻', tone: 'bad', word: 'recreate' },
   destroy: { sym: '−', tone: 'bad', word: 'destroy' },
   error: { sym: '!', tone: 'bad', word: 'error' },
+  unmanaged: { sym: '○', tone: 'neutral', word: 'not managed' },
   missing: { sym: '?', tone: 'bad', word: 'missing' },
 }
 const kindOf = (k: string) => KIND[k] ?? { sym: '·', tone: 'neutral' as Tone, word: k }
@@ -42,7 +43,8 @@ type StageView = { tone: Tone | 'none'; headline: string; detail: string }
 function stageViews(r: Rollout): Record<RolloutStage, StageView> {
   const s = r.spec
   const p = r.proxmox
-  const nChanges = p.changes.length
+  // 'unmanaged' (imported, no proxer tag yet) is a state, not something a run changes
+  const nChanges = p.changes.filter((c) => c.kind !== 'unmanaged').length
   const bad = p.changes.some((c) => c.kind === 'error' || c.kind === 'destroy' || c.kind === 'replace')
   const runs = r.guests.vms.filter((g) => g.runs)
   const nMods = runs.reduce((n, g) => n + g.modules.length, 0)
@@ -143,6 +145,11 @@ export default function RolloutPage({ vm }: { vm?: string }) {
   const start = async () => {
     setStarting(true); setError(null)
     const options: Record<string, unknown> = mode === 'drift' ? { guests: true } : {}
+    if (touchesPve && allowReplace && hasReplace) {
+      // the tick alone is easy to set in passing: say once more what is lost, machine by machine
+      const lines = changes.filter((c) => c.kind === 'replace').map((c) => `• ${c.vm}${c.vmid ? ` (#${c.vmid})` : ''}: ${c.spec_field ?? c.field} ${show(c.current)} → ${show(c.desired)}`)
+      if (!window.confirm(`Destroy and rebuild ${replaces.length === 1 ? 'this VM' : `these ${replaces.length} VMs`}?\n\n${lines.join('\n')}\n\nThe VM is deleted with its disks and created again from the image. All data on its disks is lost. This cannot be undone.`)) { setStarting(false); return }
+    }
     if (touchesPve) {
       Object.assign(options, { allow_destroy: allowDestroy, allow_replace: allowReplace,
         destroy_vmids: changes.filter((c) => c.kind === 'destroy' && c.vmid).map((c) => c.vmid) })
@@ -188,7 +195,7 @@ export default function RolloutPage({ vm }: { vm?: string }) {
             <div className="ro-go">
               <div className="stack-tight">
                 {canWrite && hasDestroy && <label className="check"><input type="checkbox" checked={allowDestroy} onChange={(e) => setAllowDestroy(e.target.checked)} /> <span>Allow destroying <strong className="mono">{destroys.join(', ')}</strong>: no longer in the spec, the VM and its disks are deleted</span></label>}
-                {canWrite && hasReplace && <label className="check"><input type="checkbox" checked={allowReplace} onChange={(e) => setAllowReplace(e.target.checked)} /> <span>Allow recreating <strong className="mono">{replaces.join(', ')}</strong>: destroyed and created again, the disks are lost</span></label>}
+                {canWrite && hasReplace && <label className="check"><input type="checkbox" checked={allowReplace} onChange={(e) => setAllowReplace(e.target.checked)} /> <span>Allow replacing <strong className="mono">{replaces.join(', ')}</strong>: the image, storage or node changed, so the VM is destroyed and built again. All data on its disks is lost</span></label>}
                 {blocked && <span className="ro-why" role="alert">{blocked}</span>}
                 {!blocked && (hasDestroy || hasReplace) && <span className="muted small">Without the tick these VMs are left as they are.</span>}
                 {!blocked && !hasDestroy && !hasReplace && <span className="muted small">{m.text}</span>}
@@ -255,7 +262,7 @@ function ProxmoxStage({ r, on }: { r: Rollout; on: boolean }) {
       {!p.error && groups.length === 0 && <p className="muted">Every VM on Proxmox already matches the spec.</p>}
       <div className="ro-vms">
         {groups.map(([name, cs]) => {
-          const main = cs.find((c) => ['create', 'destroy', 'replace', 'error'].includes(c.kind))
+          const main = cs.find((c) => ['create', 'destroy', 'replace', 'error', 'unmanaged'].includes(c.kind))
           const k = kindOf(main?.kind ?? 'update')
           return (
             <div key={name} className={`ro-vm k-${main?.kind ?? 'update'}`}>

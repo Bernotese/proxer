@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { Card, CodeBlock, ErrorBox, Field, FormArea, ListInput, ReadOnlyNote } from '../components/ui'
+import { Icon } from '../components/icons'
+import { show } from '../components/PlanTable'
 import RunButtons from '../components/RunButtons'
 import { InputField } from '../components/ModuleInputs'
 import { ModIcon } from './Modules'
 import { go, setFlash, useDirtyGuard } from '../router'
 import { useRole } from '../me'
 import { LivePanel, useLiveStatus } from '../components/LiveStatus'
-import { emptyVM, MAX_NICS, type Baseline, type ImageOut, type Module, type Network, type NodesInfo, type Settings, type VM } from '../types'
+import { emptyVM, MAX_NICS, type Baseline, type ImageOut, type Module, type Network, type NodesInfo, type PlanPreview, type Settings, type VM } from '../types'
 
 type Tab = 'general' | 'hardware' | 'network' | 'access' | 'modules'
 const TABS: [Tab, string][] = [['general', 'General'], ['hardware', 'Hardware'], ['network', 'Network'], ['access', 'Access'], ['modules', 'Modules']]
@@ -28,8 +30,11 @@ export default function VmEditor({ name }: { name?: string }) {
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [dirty, setDirty] = useState(false)
+  // What Proxmox would do with the machine as edited: is the change a replace, is an imported VM managed yet?
+  const [impact, setImpact] = useState<PlanPreview | null>(null)
+  const [impactTick, setImpactTick] = useState(0)
   const live = useLiveStatus(name)
-  const { canWrite, role } = useRole()
+  const { canWrite, admin, role } = useRole()
   const leave = useDirtyGuard(dirty && canWrite)
 
   useEffect(() => {
@@ -60,6 +65,19 @@ export default function VmEditor({ name }: { name?: string }) {
     }, 300)
   }, [vm])
 
+  // Only the fields that can mean a replace (and after a save or hand-over) ask Proxmox again, debounced.
+  const impactTimer = useRef<number | undefined>(undefined)
+  const [image, storage, node, vmid, imported] = [vm?.image, vm?.disk.storage, vm?.node, vm?.vmid, vm?.imported]
+  useEffect(() => {
+    if (!name || !vm) return
+    window.clearTimeout(impactTimer.current)
+    impactTimer.current = window.setTimeout(() => {
+      api.planPreview(vm).then(setImpact).catch(() => setImpact(null))
+    }, 400)
+    return () => window.clearTimeout(impactTimer.current)
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- every other field cannot mean a replace
+  }, [name, image, storage, node, vmid, imported, impactTick])
+
   const set = (patch: Partial<VM>) => { setSaved(false); setDirty(true); setVm((v) => (v ? { ...v, ...patch } : v)) }
   const byCategory = useMemo(() => {
     const m: Record<string, Module[]> = {}
@@ -81,11 +99,18 @@ export default function VmEditor({ name }: { name?: string }) {
   const storages = (nodes?.storages ?? []).filter((x) => String(x.content ?? '').includes('images')).map((x) => x.storage)
   const bridges = nodes?.bridges ?? []
 
+  const replaceText = (cs: PlanPreview['replace']) => cs.map((c) => `${c.spec_field ?? c.field} ${show(c.current)} → ${show(c.desired)}`).join(', ')
   const save = async () => {
     setSaving(true); setError(null)
     try {
+      if (!isNew) {
+        // Ask Proxmox with exactly what is saved: a change of image, storage or node replaces an existing VM.
+        const now = await api.planPreview(vm).catch(() => null)
+        if (now) setImpact(now)
+        if (now?.replace.length && !window.confirm(`Saving this means ${vm.name} is replaced: ${replaceText(now.replace)}.\n\nThe save itself changes nothing on Proxmox. The next apply or deploy with “Allow replacing” destroys VM ${now.vmid ?? ''} and builds it again from the image: all data on its disks is lost. Without that tick, apply and deploy fail for this machine.\n\nSave anyway?`)) return
+      }
       const r = isNew ? await api.createVm(vm) : await api.saveVm(vm)
-      setVm(r.vm); setSecretsSet(r.secrets_set); setSaved(true); setDirty(false)
+      setVm(r.vm); setSecretsSet(r.secrets_set); setSaved(true); setDirty(false); setImpactTick((n) => n + 1)
       if (isNew) { leave(); go(`/vms/${r.vm.name}`) }
     } catch (e) { setError((e as Error).message) } finally { setSaving(false) }
   }
@@ -98,6 +123,12 @@ export default function VmEditor({ name }: { name?: string }) {
       leave(); go('/rollout')
     } catch (e) { setError((e as Error).message) }
   }
+  const manage = async () => {
+    if (!vm.vmid || !window.confirm(`Let Proxer manage VM ${vm.vmid} (${vm.name})?\n\nThis adds the tag “proxer” to the VM on Proxmox, nothing else. From then on apply and deploy change the VM to match this spec (review the plan on the rollout page first), modules and updates can run on the guest, and the VM can be stopped or destroyed from Proxer.\n\nTo take it back, remove the tag in Proxmox.`)) return
+    setError(null)
+    try { await api.manageVm(vm.name, vm.vmid); setImpactTick((n) => n + 1) } catch (e) { setError((e as Error).message) }
+  }
+  const replaces = impact?.replace ?? []
   // Proxmox has this VM: some fields of the spec can no longer change it in place
   const exists = !isNew && !!live?.vms[vm.name]?.found
   const noImage = images.length === 0 && Object.keys(settings.templates).length === 0
@@ -119,6 +150,29 @@ export default function VmEditor({ name }: { name?: string }) {
         </div>
       </header>
       <ErrorBox error={error} />
+      {replaces.length > 0 && (
+        <div className="error" role="alert">
+          <Icon name="alert" />
+          <span>
+            <strong>{dirty ? 'Saving this change means the VM is replaced' : 'This machine is waiting to be replaced'}: {replaceText(replaces)}.</strong>{' '}
+            An existing VM cannot change its {replaces.map((c) => c.field).join(' or ')} in place. The next apply or deploy with “Allow replacing” destroys VM {impact?.vmid} and builds it again from the image, then the modules run again. <strong>All data on its disks is lost.</strong>{' '}
+            Without that tick, apply and deploy fail for this machine. To keep the VM, {dirty ? 'set the value back before saving' : 'set the value back, or adopt it from the drift list'}.
+          </span>
+        </div>
+      )}
+      {vm.imported && (
+        <div className="warn stack-tight" role="status" style={{ marginBottom: 14 }}>
+          <span><strong>Imported from Proxmox.</strong> Proxer did not build this VM: it has no image, and Proxer never replaces or rebuilds it.</span>
+          {impact?.unmanaged && (
+            <>
+              <span><strong>Not managed yet:</strong> the VM does not carry the <code>proxer</code> tag, so Proxer only reads it. Apply, modules, updates and power actions leave it alone.</span>
+              {admin
+                ? <span><button onClick={manage} title="Adds the tag “proxer” to the VM on Proxmox. Nothing else changes until the next apply.">Let Proxer manage this VM…</button></span>
+                : <span className="muted small">Only an admin can hand the VM over to Proxer.</span>}
+            </>
+          )}
+        </div>
+      )}
       {!isNew && <div className="stack-gap"><Card><LivePanel vm={vm} report={live} /></Card></div>}
       <div className="split">
         <Card>
@@ -139,11 +193,11 @@ export default function VmEditor({ name }: { name?: string }) {
               <Field label="Description">
                 <input value={vm.description} onChange={(e) => set({ description: e.target.value })} />
               </Field>
-              <Field label="Image" hint={exists
-                ? 'Not applied to an existing VM: it keeps the disk it was cloned with. A change here takes effect only when the VM is replaced (destroyed and created again).'
+              <Field label="Image" hint={vm.imported ? 'Not used: this VM was imported from Proxmox, not built from an image.' : exists
+                ? 'Changing the image of an existing VM replaces it: the VM is destroyed and built again from the new image (only with “Allow replacing”), and the data on its disk is lost.'
                 : noImage ? 'There is no image yet. Add and build one under Images first.'
                   : 'New machines are cloned from the newest template of this image. Build images under Images.'}>
-                <select value={vm.image} onChange={(e) => {
+                <select value={vm.image} disabled={!!vm.imported} onChange={(e) => {
                   // a new machine takes the image's defaults (CPU, memory, disk, modules); an existing one keeps its own
                   const d = isNew ? images.find((i) => i.id === e.target.value)?.vm_defaults : undefined
                   set({
@@ -162,7 +216,7 @@ export default function VmEditor({ name }: { name?: string }) {
               </Field>
               <div className="row gap">
                 <Field label="Node" hint={exists
-                  ? `Default: ${settings.default_node}. Changing the node replaces the VM: it is destroyed and created again on the other node (needs “allow recreating”, the disk is lost).`
+                  ? `Default: ${settings.default_node}. Changing the node replaces the VM: it is destroyed and built again on the other node (only with “Allow replacing”, the data on its disk is lost).`
                   : `Default: ${settings.default_node}`}>
                   <input value={vm.node ?? ''} placeholder={settings.default_node} onChange={(e) => set({ node: e.target.value || null })} />
                 </Field>
@@ -185,7 +239,8 @@ export default function VmEditor({ name }: { name?: string }) {
               <Slider label="Memory" value={vm.memory_mb} min={512} max={65536} step={512} unit="MB" onChange={(memory_mb) => set({ memory_mb })} />
               <Slider label="Disk" value={vm.disk.size_gb} min={8} max={1024} step={8} unit="GB" onChange={(size_gb) => set({ disk: { ...vm.disk, size_gb } })} />
               <Field label="Storage" hint={exists
-                ? `Default: ${settings.default_storage}. Not applied to an existing VM: its disk stays where it is. A change takes effect only when the VM is replaced.`
+                ? vm.imported ? 'Where the boot disk is. Not applied: an imported VM is never moved or replaced.'
+                  : `Empty = the disk stays where it is (new VMs: ${settings.default_storage}). Naming another storage than the one the disk is on replaces the VM: destroyed and built again (only with “Allow replacing”), the data on its disk is lost.`
                 : `Default: ${settings.default_storage}`}>
                 <input list="pve-storages" value={vm.disk.storage ?? ''} placeholder={settings.default_storage} onChange={(e) => set({ disk: { ...vm.disk, storage: e.target.value || null } })} />
               </Field>

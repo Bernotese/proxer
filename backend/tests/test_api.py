@@ -199,10 +199,18 @@ def test_deploy_drift_adopt(env):
     assert [(i["vm"], i["field"], i["current"], i["desired"]) for i in d["items"]] == [("web01", "cores", 6, 2)]
     assert c.get("/api/vms").json()[0]["drift"] == 1
 
-    r = c.post("/api/drift/adopt", json={"vm": "web01", "field": "cores"})
+    assert c.post("/api/drift/adopt", json={"vm": "web01", "field": "cores"}).status_code == 422  # no expected
+    # Proxmox changed again after the user looked: nothing is adopted, the answer says what it is now
+    c.pve.vms[100]["config"]["cores"] = "8"
+    r = c.post("/api/drift/adopt", json={"vm": "web01", "field": "cores", "expected": 6})
+    assert r.status_code == 409 and r.json()["current"] == 8 and r.json()["drifted"] is True
+    assert c.get("/api/vms/web01").json()["vm"]["cores"] == 2
+    c.pve.vms[100]["config"]["cores"] = "6"
+    r = c.post("/api/drift/adopt", json={"vm": "web01", "field": "cores", "expected": 6})
     assert r.status_code == 200 and r.json()["vm"]["cores"] == 6 and r.json()["drift"] == 0
     assert "adopt cores of web01" in git(c.ws, "log", "--oneline")
-    assert c.post("/api/drift/adopt", json={"vm": "web01", "field": "cores"}).status_code == 404
+    r = c.post("/api/drift/adopt", json={"vm": "web01", "field": "cores", "expected": 6})
+    assert r.status_code == 409 and r.json()["drifted"] is False and r.json()["current"] == 6
 
     # revert instead: drift again, then apply the spec
     c.pve.vms[100]["config"]["memory"] = "512"

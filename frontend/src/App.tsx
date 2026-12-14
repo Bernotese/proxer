@@ -25,6 +25,7 @@ import Updates from './pages/Updates'
 import Secrets from './pages/Secrets'
 import Variables from './pages/Variables'
 import RolloutPage from './pages/Rollout'
+import ImportVms from './pages/ImportVms'
 
 /** Sidebar navigation: [path, label, icon] per group. Add a page by adding a line to its group. */
 const NAV: { group: string; items: [string, string, string][] }[] = [
@@ -115,7 +116,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
-  const section = route[0] === 'vms' ? '' : route[0] ?? ''
+  const section = route[0] === 'vms' || route[0] === 'import' ? '' : route[0] ?? ''
   const pages = useMemo<PaletteItem[]>(() => nav.flatMap((g) => g.items.map(([path, label, icon]) => ({ label, hint: g.group, icon, path: `/${path}` }))), [nav])
 
   let page
@@ -124,6 +125,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     case 'code': page = <CodeBrowser initial={route.slice(1).join('/')} />; break
     case 'jobs': page = <Jobs route={route.slice(1)} />; break
     case 'images': page = <Images />; break
+    case 'import': page = <ImportVms />; break
     case 'rollout': page = <RolloutPage key={route[1] ?? ''} vm={route[1]} />; break
     case 'modules':
       if (route[1] === 'new') page = <ModuleEditor key={`new-${route[2] ?? ''}`} from={route[2]} />

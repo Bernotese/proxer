@@ -41,6 +41,9 @@ started: true
 on_boot: true
 guest_drift: false          # also check modules on the guest during drift runs
 baseline: true              # also run the modules from baseline.yaml (first)
+imported: false             # true: taken over from Proxmox (POST /api/import/vms), not built by Proxer.
+                            #   `image` is unused, the VM is never replaced, and Proxer leaves it alone
+                            #   until it carries the `proxer` tag (POST /api/vms/<name>/manage)
 modules:
   - id: base
   - id: nginx
@@ -102,7 +105,18 @@ params:                      # variables a run may set; used as ${name} in modul
 - **Removing a VM file does not delete the VM.** It shows up as `destroy` in the plan and is
   only destroyed by an apply with `options.allow_destroy: true` plus
   `options.destroy_vmids: [<the VM IDs from the plan>]`. `destroy` jobs need a `target`.
-  Moving nodes needs `allow_replace`. Disks cannot shrink.
+  Disks cannot shrink.
+- **Changing `image`, `disk.storage` or `node` of an existing VM means replace**: the VM is
+  destroyed and built again (same VM ID and name), all data on its disk is lost. The plan shows
+  `replace`; it only happens with `options.allow_replace: true`. Ask the user before you set it.
+  `POST /api/plan/preview` with a VM body tells you before saving (`replace: [...]`). To keep the
+  VM, set the value back or adopt it. The image a VM was built from is the tag
+  `proxer-from-<image id>` on Proxmox; do not remove or edit it.
+- **Existing Proxmox VMs are imported, not hand-written:** `GET /api/import/vms`, then
+  `POST /api/import/vms/preview {"vmids": [...]}` (read `unmapped` and `conflicts`), then
+  `POST /api/import/vms {"vmids": [...], "confirm": true}`. The import changes nothing on Proxmox,
+  and the VM stays read-only (plan: `unmanaged`) until `POST /api/vms/<name>/manage
+  {"vmid": N, "confirm": true}` adds the `proxer` tag. That step needs an admin token and is the user's decision.
 - **Tokens have scopes.** A `write` token (the usual one for agents) cannot manage users or
   tokens, read the system log or change settings; a `read` token only reads (it cannot use
   `POST /api/modules/validate` either: linting a draft needs `write`). Ask the user for more
@@ -132,7 +146,7 @@ curl -s -H "$H" -H "$J" -X POST $P/api/jobs -d '{"action":"deploy","target":"web
 curl -s -H "$H" $P/api/jobs/<id>                             # log + structured events
 curl -s -H "$H" $P/api/drift                                 # last drift report
 curl -s -H "$H" $P/api/variables                             # every input value per VM and where it comes from
-curl -s -H "$H" -H "$J" -X POST $P/api/drift/adopt -d '{"vm":"web01","field":"memory"}'
+curl -s -H "$H" -H "$J" -X POST $P/api/drift/adopt -d '{"vm":"web01","field":"memory","expected":4096}'   # expected = the item's `current`; 409 if Proxmox changed
 curl -s -H "$H" -H "$J" -X POST $P/api/jobs -d '{"action":"image-build","target":"ubuntu-24.04"}'
 curl -s -H "$H" -H "$J" -X POST $P/api/jobs -d '{"action":"updates"}'            # check pending updates
 curl -s -H "$H" $P/api/updates                               # apt packages, reboot, docker images per VM
@@ -151,7 +165,8 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `PUT/DELETE /api/modules/{id}`, `POST /api/modules/validate`, `GET /api/step-types` | write and lint workspace modules |
 | `GET/PUT /api/baseline` | modules every VM gets |
 | `GET/POST /api/vms`, `GET/PUT/DELETE /api/vms/{name}`, `POST /api/preview` | VMs |
-| `GET /api/plan`, `GET /api/drift`, `POST /api/drift/adopt` | plan and drift |
+| `GET /api/plan`, `POST /api/plan/preview`, `GET /api/drift`, `POST /api/drift/adopt` | plan (all, or one unsaved VM) and drift |
+| `GET /api/import/vms`, `POST /api/import/vms/preview`, `POST /api/import/vms`, `POST /api/vms/<name>/manage` | import existing Proxmox VMs; hand one over (adds the `proxer` tag) |
 | `GET /api/rollout[?vm=]` | what a deploy would do, by stage: commits since the last rollout, Proxmox plan, modules per guest, last drift check |
 | `GET /api/vulns[?severity=&fixable=]` | known vulnerabilities from the last scan (part of the `updates` run) |
 | `GET /api/updates`, `GET /api/vms/{name}/updates` | last update check (apt, reboot, docker) |

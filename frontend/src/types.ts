@@ -65,6 +65,8 @@ export type VM = {
   modules: ModuleSelection[]
   guest_drift: boolean
   baseline?: boolean
+  /** taken over from Proxmox, not built by Proxer: image unused, never replaced, hands off until tagged `proxer` */
+  imported?: boolean
 }
 export type VMOut = {
   vm: VM; secrets_set: string[]; address: string | null; drift: number
@@ -113,6 +115,7 @@ export type LogLevel = 'debug' | 'info' | 'warning' | 'error'
 export interface LogLine { seq: number; t: number; level: LogLevel; logger: string; msg: string; trace?: string }
 export interface Logs { level: LogLevel; levels: LogLevel[]; size: number; lines: LogLine[] }
 
+// kind: create | update | resize | start | stop | replace | destroy | unmanaged | error (engine/vms.py)
 export type Change = {
   vm: string; kind: string; field: string | null; spec_field: string | null; current: unknown; desired: unknown
   note: string; destructive: boolean; vmid: number | null; status?: string
@@ -133,6 +136,17 @@ export type Rollout = {
   proxmox: { checked: number | null; summary: Record<string, number>; changes: Change[]; error: string | null }
   guests: { vms: RolloutGuest[]; last_configure: RunRef | null }
   verify: { checked: number | null; ok: boolean | null; infra: number; guest: number; error?: string | null }
+}
+// POST /api/plan/preview: the Proxmox plan of one VM as edited (unsaved)
+export type PlanPreview = { exists: boolean; vmid: number | null; changes: Change[]; replace: Change[]; unmanaged: boolean }
+// GET /api/import/vms, POST /api/import/vms/preview (engine/importer.py)
+export type ImportCandidate = {
+  vmid: number; name: string; node: string | null; type: 'qemu' | 'lxc'; status: string | null; tags: string[]
+  tagged: boolean; cores: number | null; memory_mb: number; managed_by: string | null; importable: boolean; reason: string
+}
+export type ImportEntry = {
+  vmid: number; proxmox_name: string; node: string | null; name: string; suggested_name: string; vm: VM | null
+  tagged: boolean; unmapped: string[]; conflicts: string[]
 }
 export type DriftItem = Partial<Change> & { level: 'infra' | 'guest'; vm: string; kind: string; module?: string; step?: string; note?: string }
 export type Drift = { checked: number | null; ok: boolean; error?: string | null; items: DriftItem[] }
@@ -277,7 +291,7 @@ export type User = {
 export const emptyVM = (): VM => ({
   name: '', description: '', image: '', cores: 2, memory_mb: 2048,
   disk: { size_gb: 32 }, networks: [{ mode: 'dhcp' }], user: 'proxer', ssh_port: 22, ssh_keys: [], tags: [],
-  started: true, on_boot: true, guest_drift: false, baseline: true, modules: [],
+  started: true, on_boot: true, guest_drift: false, baseline: true, imported: false, modules: [],
 })
 
 // --- secret store (vault) ---

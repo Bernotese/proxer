@@ -171,6 +171,9 @@ class VM(BaseModel):
     modules: list[ModuleSelection] = Field(default_factory=list)
     guest_drift: bool = False  # also check modules on the guest during drift runs
     baseline: bool = True  # also run the modules from baseline.yaml (every machine's base configuration)
+    # Taken over from Proxmox (Import from Proxmox), not built by Proxer: `image` is not used, the VM is
+    # never replaced, and Proxer leaves it alone until the VM carries the `proxer` tag.
+    imported: bool = False
 
     @model_validator(mode="before")
     @classmethod

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api } from '../api'
+import { api, type ApiError } from '../api'
 import { Badge, Card, ErrorBox, Led, Modal } from '../components/ui'
 import { Icon } from '../components/icons'
 import RunButtons from '../components/RunButtons'
@@ -55,6 +55,7 @@ export default function VmList() {
         </div>
         <div className="row gap wrap">
           <RunButtons />
+          {canWrite && <button title="Take VMs that already exist on Proxmox into the spec. The import changes nothing on Proxmox." onClick={() => go('/import')}>Import from Proxmox</button>}
           {canWrite && <button className="primary" onClick={() => go('/vms/new')}><Icon name="plus" />New machine</button>}
         </div>
       </header>
@@ -275,10 +276,14 @@ function DriftCard({ onChange }: { onChange: () => void }) {
   // a drift check that ends elsewhere (schedule, another tab) shows up here without a reload
   useEffect(() => { load(); const t = window.setInterval(load, 30000); return () => window.clearInterval(t) }, [])
 
-  const adopt = async (vm: string, field: string) => {
+  const adopt = async (vm: string, field: string, expected: unknown) => {
     setError(null)
-    // the API drops the adopted row from the stored report; read it again, and the machines with their drift counts
-    try { await api.adopt(vm, field); await load(); onChange() } catch (e) { setError((e as Error).message); load() }
+    // The value shown in the row goes along: if Proxmox has another one by now, the API adopts nothing (409)
+    // and says what it is. The API drops the adopted row from the stored report; read it again.
+    try { await api.adopt(vm, field, expected); await load(); onChange() } catch (e) {
+      const stale = (e as ApiError).status === 409
+      setError(`${(e as Error).message}${stale ? ' Run “Check drift” again to see the current state.' : ''}`); load()
+    }
   }
   const fix = async (vm: string) => {
     try { const j = await api.startJob('configure', vm); go(`/jobs/${j.id}`) } catch (e) { setError((e as Error).message) }
@@ -304,7 +309,7 @@ function DriftCard({ onChange }: { onChange: () => void }) {
                     <td className="small mono">{it.field ? <>{show(it.desired)} → <strong>{show(it.current)}</strong></> : ''}</td>
                     <td>
                       <div className="vm-actions">
-                        {canWrite && it.level === 'infra' && it.field && <button title="Adopt: write what Proxmox has into the spec (one commit)" onClick={() => adopt(it.vm, it.field!)}>Adopt</button>}
+                        {canWrite && it.level === 'infra' && it.field && <button title="Adopt: write what Proxmox has into the spec (one commit)" onClick={() => adopt(it.vm, it.field!, it.current)}>Adopt</button>}
                         {it.level === 'infra' && !ORPHAN.includes(it.kind) && <button title="Revert: open the rollout page for this machine, review the plan, then apply the spec to Proxmox" onClick={() => go(`/rollout/${encodeURIComponent(it.vm)}`)}>Revert…</button>}
                         {it.level === 'infra' && ORPHAN.includes(it.kind) && <button title={it.kind === 'destroy' ? 'This VM is on Proxmox but no longer in the spec: destroy it from the rollout page, or add it to the spec again' : 'This VM is in the spec but not on Proxmox: see the plan on the rollout page'} onClick={() => go('/rollout')}>Open rollout</button>}
                         {canWrite && it.level === 'guest' && <button title="Fix: run configure on this machine (all its modules)" onClick={() => fix(it.vm)}>Fix</button>}

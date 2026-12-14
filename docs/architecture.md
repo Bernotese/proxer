@@ -55,7 +55,14 @@ Rules:
 - **Ownership.** A VM is Proxer's when it carries the `proxer` tag. VMs without it are never
   changed, powered on/off or destroyed (the tag is checked live on Proxmox, not taken from the spec). Templates Proxer built carry `proxer-image` and `img-<image id>`.
 - **Destructive changes need a flag.** A VM removed from the spec is shown as `destroy`, and a
-  node change as `replace`; apply skips both unless `allow_destroy` / `allow_replace` is set.
+  change of image, disk storage or node as `replace` (destroy, clone again with the same VM ID,
+  name and fixed MACs, forget the SSH host key; then the modules run again); apply skips both
+  unless `allow_destroy` / `allow_replace` is set. The image a VM was built from is recorded on
+  the VM as the tag `proxer-from-<image id>`; without it (older VMs, imported VMs) the image is
+  unknown and never a reason to replace. `disk.storage` is only compared when the spec sets it.
+- **Imported VMs** (`imported: true`, written by `/api/import/vms`) were not built by Proxer:
+  they are never replaced, and without the `proxer` tag the plan lists them as `unmanaged` and
+  every run skips them, guest included. The tag is added only by `POST /api/vms/{name}/manage`.
   While any `vms/*.yaml` does not load, nothing is destroyed (its VM would look like an orphan).
   A replace first checks that the new VM can be built (template, node) and keeps the old one
   otherwise. Templates are never destroyed by VM actions. Disks only grow.
@@ -106,7 +113,8 @@ field=None)` and `vault:<name>` input references read the vault; generated entri
 
 | File | Job |
 |---|---|
-| `vms.py` | Desired vs. actual per VM, plan, apply (`VMApplier`), destroy, adopt. |
+| `vms.py` | Desired vs. actual per VM, plan, apply (`VMApplier`), replace, destroy, adopt. |
+| `importer.py` | First import of existing Proxmox VMs: candidates, mapping to a spec with notes and conflicts, the hand-over (tag). |
 | `modules.py` | Loads and lints modules, orders them (`requires`, `order`), runs check/fix, handlers, facts. |
 | `steps.py` | Step types: `package`, `apt_repo`, `file`, `template`, `directory`, `line`, `download`, `service`, `user`, `command`. |
 | `images.py` | Cloud image → Proxer downloads and verifies it into `<storage>/import/` (Proxmox `download-url` only as a fallback) → build VM with `import-from` → one boot with vendor data → template; keeps `keep` versions. |
@@ -191,7 +199,12 @@ template of that image; static templates in Settings (`templates:`) still work.
 | PUT/DELETE | `/api/vms/{name}` | Create/update/remove the spec (and commit) |
 | POST | `/api/preview` | Spec YAML, desired Proxmox settings and module steps for an unsaved VM |
 | GET | `/api/plan` | What an apply would change right now |
-| GET | `/api/drift`, POST `/api/drift/adopt` | Last drift report; adopt one field into the spec |
+| GET | `/api/drift`, POST `/api/drift/adopt` | Last drift report; adopt one field into the spec. The body carries `expected` (the value on Proxmox the user saw); Proxmox is read again and a different value answers 409 with `current` |
+| POST | `/api/plan/preview` | The Proxmox plan of one unsaved VM spec: `changes`, `replace` (would destroy and rebuild it), `unmanaged`. Read-only; the editor's replace warning |
+| GET | `/api/import/vms` | VMs on Proxmox (no templates): `managed_by` (in the spec, matched by VM ID) or `importable`. Write scope |
+| POST | `/api/import/vms/preview` | For `vmids` (optional `names` per VM ID): the spec that would be written, `unmapped` (what a spec cannot hold or what is missing) and `conflicts` (name or VM ID taken, invalid name, MAC or address clash). Read-only towards the workspace and Proxmox |
+| POST | `/api/import/vms` | With `confirm: true`: write `vms/<name>.yaml` (`imported: true`, the VM ID) in one commit; 409 and nothing written when any VM has a conflict. Changes nothing on Proxmox |
+| POST | `/api/vms/{name}/manage` | Hand an imported VM over: add the `proxer` tag on Proxmox (`{vmid, confirm: true}`; the VM ID must match the spec). Admins only |
 | GET | `/api/updates`, `/api/vms/{name}/updates` | Last update check per VM (apt, reboot, docker stacks and images) |
 | GET | `/api/images` | Images with their built versions (there is no GET for one image) |
 | PUT, DELETE | `/api/images/{id}` | Create or change an image; remove it (409 while a machine uses it or it is the default image) |

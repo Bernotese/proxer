@@ -39,7 +39,7 @@ match.
 | Term | Meaning |
 |---|---|
 | **Spec** | The YAML files in the workspace: `vms/<name>.yaml`, `images/<id>.yaml`, `modules/<id>/`, `jobs/<id>.yaml`, `baseline.yaml`, `proxer.yaml`. Every save in the UI is a git commit. |
-| **Plan** | A read-only comparison of the spec with Proxmox. It lists changes such as `create`, `update`, `resize`, `start`, `stop`, `replace` and `destroy`. |
+| **Plan** | A read-only comparison of the spec with Proxmox. It lists changes such as `create`, `update`, `resize`, `start`, `stop`, `replace`, `destroy` and `unmanaged`. |
 | **Apply** | Carries out the plan on Proxmox: clones templates and sets CPU, memory, disk, network, cloud-init and power state. |
 | **Configure** | Runs the VM's modules over SSH inside the guest: installs packages, writes files, starts services. |
 | **Deploy** | Apply, then configure. This is the one you use most. |
@@ -494,8 +494,28 @@ Destructive changes need an explicit tick on the rollout page:
 | Plan line | Cause | Needed |
 |---|---|---|
 | `destroy` | A VM that is tagged `proxer` on Proxmox but is no longer in the spec | **Allow destroying `<names>`**: the tick names the VMs (with their VM IDs) it covers. This only works with an apply for *all* VMs, not for one. |
-| `replace` | The VM should move to another node. It is destroyed and created again; its disks are lost. | **Allow recreating `<names>`** |
+| `replace` | The spec names another **image**, another **storage** for the disk, or another **node** than the VM has. An existing VM cannot change these in place: it is destroyed and built again. **All data on its disks is lost.** | **Allow replacing `<names>`**, then a second confirmation that lists each VM and the reason |
 | `error` | E.g. the disk would shrink, there is no template for the image, or the VM ID belongs to a VM without the `proxer` tag | Fix the spec |
+| `unmanaged` | An [imported](#import-vms-that-already-exist-on-proxmox) VM that does not carry the `proxer` tag yet. Not an error: runs skip it. | Nothing, or hand it over on its machine page |
+
+**What a replace does, step by step.** (1) Before anything is touched, Proxer checks that the new
+VM can be built: the image has a template and the node exists. If not, the plan shows an error
+and the old VM stays. (2) The old VM is stopped and destroyed with its disks, only if it carries
+the `proxer` tag and is not a template. (3) A new VM is cloned from the newest template of the
+image onto the storage and node of the spec, with the **same VM ID and name**; network cards
+keep their MAC address where the spec fixes one (otherwise Proxmox generates a new one, so a DHCP
+lease may change). (4) The SSH host key Proxer remembered for the machine
+(`.proxer/ssh/known_hosts/<name>-<vmid>`) and its last known address are forgotten, so the
+rebuilt guest is accepted. (5) With **Full rollout** (`deploy`) the modules then run on the new
+guest as on any new machine; after **Infrastructure only** (`apply`) run **Software only**.
+Without the tick the VM is left as it is and the run ends as failed ("not replaced"), so a
+deploy never configures the old guest with the new spec.
+
+How Proxer knows the image of a VM: it records it on the VM itself, as the Proxmox tag
+`proxer-from-<image id>` (next to `proxer`). VMs created before 0.8 get the tag with the next
+apply (plan line `update image`, nothing else changes); until then their image counts as unknown
+and never causes a replace. A storage only causes a replace when the machine names one: with
+the Storage field empty the disk stays where it is, whatever the default storage is now.
 
 ### Power and modules from the list
 
@@ -525,8 +545,44 @@ each:
 | Field | On an existing VM |
 |---|---|
 | VM ID | Locked. Another ID would create a second VM on the next apply and leave the old one behind as an orphan. |
-| Image, Storage | Saved in the spec but **not applied**: the VM keeps the disk it was cloned with, and the plan shows no change. They take effect only if the VM is created again (remove it, destroy it, create it anew; back up its data first). |
-| Node | Replaces the VM: it is destroyed and created again on the other node, which needs the "allow recreating" tick. The disk is lost. |
+| Image, Storage, Node | **Replace the VM**: it is destroyed and built again from the image (see [the plan table](#rollout-plan-apply-configure-deploy)). The editor warns in red as soon as the edited values mean a replace, asks before saving, and keeps the warning while the replace is pending. Nothing happens to the VM until an apply or deploy runs with the "Allow replacing" tick; back up its data first. To keep the VM, set the value back or **Adopt** it from the drift list. |
+
+### Import VMs that already exist on Proxmox
+
+**Machines > Import from Proxmox** (operator or admin) takes VMs that were made by hand, or by
+another tool, into the spec:
+
+1. **Pick.** The list shows every VM Proxmox shows to Proxer's API token (templates left out;
+   a token limited to a pool only sees that pool). VMs that are already in the spec, matched by
+   VM ID, are marked and cannot be picked; neither can containers.
+2. **Review.** For each VM the preview shows what would be written: VM ID, name, node, cores,
+   memory, boot disk (size and storage), every network card (bridge, VLAN, MAC, address), user,
+   SSH keys, tags, running state. Below it, what a spec **cannot hold or what is missing**: extra
+   disks, passthrough and other hardware, no cloud-init drive, no guest agent, an unknown image,
+   tags the spec does not accept. And **conflicts**, which block the import: the name or VM ID is
+   already used in the spec, the name is not a valid machine name (type another one; Proxer
+   suggests one), a MAC or static address of another machine, no boot disk or network card.
+3. **Confirm.** Proxer writes `vms/<name>.yaml` for each VM in one commit, with `imported: true`
+   and the VM ID. All or nothing: with a conflict in any picked VM, nothing is written.
+
+**The import changes nothing on Proxmox**, and afterwards the VM is still not Proxer's: the
+engine only touches VMs that carry the `proxer` tag. An imported VM without it shows as
+`unmanaged` ("not managed: tag missing") in the plan; apply, deploy, configure, updates, power
+and destroy leave it alone and do not fail because of it. To hand it over, an **admin** opens the
+machine and chooses **Let Proxer manage this VM…** (operators can import, but not widen what
+Proxer may change or destroy). That adds the `proxer` tag on Proxmox (one more
+confirmation, nothing else changes). From then on the plan compares the VM with its spec and an
+apply changes it like any other machine: typically it adds Proxer's SSH key to the cloud-init
+keys and removes tags the spec does not list. Review the plan first. To take a VM back, remove
+the tag in Proxmox.
+
+An imported machine stays marked `imported: true`. Proxer did not build it, so there is no
+image to build it from: **it is never replaced**, whatever Image, Storage or Node say (a node
+that differs is a plan error; adopt it). Baseline modules are switched off for it (`baseline:
+false`); switch them on in the editor once Proxer may configure the guest, which needs Proxer's
+SSH key on it. Importing the same VM again is refused: it is already in the spec. Removing an
+imported machine from the spec leaves the VM on Proxmox; if it carries the `proxer` tag by then,
+the plan lists it as `destroy` like any other VM that left the spec.
 
 ### Delete a machine
 
@@ -919,7 +975,7 @@ For each item you can:
 
 | Button | Effect |
 |---|---|
-| **Adopt** | Copies the value that Proxmox has into the spec, and commits it. This works for cores, memory, disk size, bridge, VLAN, tags, description, start on boot, running state, user and IP configuration. SSH keys cannot be adopted. |
+| **Adopt** | Copies the value that Proxmox has into the spec, and commits it. This works for cores, memory, disk size, bridge, VLAN, tags, description, start on boot, running state, user and IP configuration, and for a pending replace: adopting image, storage or node sets the spec back to what the VM has, so it is kept. SSH keys cannot be adopted. Proxer adopts **the value you saw**: it reads Proxmox again, and if the value changed since the drift check (or no longer differs), nothing is written and the message says what Proxmox has now. Run **Check drift** again and decide anew. |
 | **Revert…** | Opens the Rollout page for this VM. It shows everything an apply would change on it (the drifted value and any spec change you saved but did not roll out yet); **Infrastructure only** then puts Proxmox back to the spec. Nothing is applied before you start it there. |
 | **Fix** | Runs configure for this VM (all its modules), so that the guest goes back to what the modules describe. |
 
@@ -964,8 +1020,9 @@ lists all runs under `/api/jobs` and the definitions under `/api/job-defs`.
 - Options are strict: `reboot: "false"` (a string) is refused instead of read as "yes".
 - **A job never destroys VMs.** The options `allow_destroy` and `destroy_vmids` are refused in
   job steps (saving such a job fails), and there is no `destroy` step. An `apply` or `deploy` step
-  skips VMs that left the spec; destroy them from the Rollout page. `allow_replace` (recreate a
-  VM that moves to another node) is allowed and shown in the editor.
+  skips VMs that left the spec; destroy them from the Rollout page. `allow_replace` (destroy and
+  rebuild a VM whose image, storage or node changed) is allowed and shown in the editor; leave it
+  off unless the job is meant to rebuild machines, a step without it fails instead of replacing.
 
 ### The Jobs page
 
@@ -1150,7 +1207,8 @@ claude mcp add --transport http proxer https://192.168.1.20:8443/api/mcp \
 ```
 
 The tools: `whoami`, `proxer_info`, `get_schema`, `history`, `list_vms`, `get_vm`, `status`,
-`save_vm`, `delete_vm`, `rollout_preview`, `plan`, `get_drift`, `list_images`, `list_modules`,
+`save_vm`, `delete_vm`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `import_candidates`,
+`import_preview`, `import_vms`, `manage_imported_vm`, `list_images`, `list_modules`,
 `get_module`, `get_updates`, `start_job`, `list_jobs`, `get_job`, `cancel_job`, `list_job_defs`,
 `run_job_def`, `get_vulnerabilities`, `list_secrets`, `get_secret`, `reveal_secret`, `put_secret`, `delete_secret`.
 
@@ -1177,7 +1235,10 @@ name as author. The usual flow for an agent: `get_schema('vm')`, `save_vm`, `rol
 | `GET /api/job-defs`, `PUT /api/job-defs/{id}`, `POST /api/job-defs/{id}/run` | Job definitions; create or change one; start a run of it |
 | `GET /api/secrets`, `POST /api/secrets` | Secret store: metadata of every entry; create one (`{"name": "db/main", "kind": "password", "generate": true}`) |
 | `POST /api/secrets/{name}/reveal` | The value (needs read access to the entry's environment; every reveal is audited) |
-| `GET /api/drift`, `POST /api/drift/adopt` | Drift report, adopt one field (`{"vm": …, "field": …}`) |
+| `GET /api/drift`, `POST /api/drift/adopt` | Drift report; adopt one field: `{"vm": …, "field": …, "expected": <the item's current>}`. 409 with `current` when Proxmox has another value by now |
+| `POST /api/plan/preview` | The Proxmox plan for one VM spec as given (unsaved): `changes`, `replace`, `unmanaged` |
+| `GET /api/import/vms`, `POST /api/import/vms/preview`, `POST /api/import/vms` | Import existing Proxmox VMs: list, preview (`{"vmids": [101], "names": {"101": "web"}}`), write the spec files (`"confirm": true`). Needs write access. Nothing on Proxmox changes |
+| `POST /api/vms/{name}/manage` | Hand an imported VM over: adds the `proxer` tag on Proxmox (`{"vmid": 101, "confirm": true}`); admins only |
 | `GET /api/updates`, `GET /api/vms/{name}/updates` | Last update check (apt packages, reboot, docker stacks and images) |
 | `GET /api/vulns` | Known vulnerabilities from the last scan (`?severity=`, `?fixable=true`) |
 | `GET /api/images`, `PUT /api/images/{id}`, `DELETE /api/images/{id}` | Images and built versions (all of them; there is no GET for one image); create or change one; remove one (409 while a machine uses it) |
@@ -1496,7 +1557,8 @@ written. The log of a single run (what a job did on which machine) is on the run
 | Image build: "did not power off" | The build VM could not reach the package mirrors (bridge, VLAN, DHCP). Open its console in Proxmox. It is kept for debugging. |
 | Deploy: "no address yet" | No guest agent (static template) or DHCP failed. Use an image built by Proxer, or set a static IP. |
 | Configure: "cannot reach …" | SSH failed. Check that the VM's user matches, that Proxer's key is in the VM, and the firewall. Test with `sudo -u proxer ssh -i /etc/proxer/ssh/id_ed25519 proxer@<ip>` in the container. |
-| `Host key verification failed` after recreating a VM | Delete `workspace/.proxer/ssh/known_hosts/<name>-<vmid>` in the container. |
+| `Host key verification failed` after recreating a VM | Proxer forgets the key itself when it creates, replaces or destroys a VM. For a VM rebuilt outside Proxer, delete `workspace/.proxer/ssh/known_hosts/<name>-<vmid>` in the container. |
+| Plan: "not managed: tag missing" | An imported VM that Proxer may not touch yet. Open the machine and choose **Let Proxer manage this VM…**, or leave it read-only. |
 | "another job is still running" | Only one run at a time. The message links to the run that is in the way: wait for it or cancel it. Long image builds and drift checks block other runs. |
 | A run shows "interrupted" | Proxer restarted during the run. Open the Rollout page (or run `proxer plan`) to see where things stand, then start it again. |
 | A page shows an internal error after a hand edit | A YAML file in the workspace is invalid. Check `git -C /var/lib/proxer/workspace diff` and fix or revert it. |
