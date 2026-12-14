@@ -978,6 +978,29 @@ revoke all tokens at once (the CLI's own token `cli` is kept).
 
 Logging out ends the session on the server too: a copied session cookie stops working.
 
+### MCP server for AI agents
+
+Proxer is also an **MCP server** (Model Context Protocol), so an AI agent such as Claude Code,
+Claude Desktop or any other MCP client can use it as a set of tools. Endpoint:
+`https://<proxer>:8443/api/mcp` (Streamable HTTP, JSON answers), authenticated with an API token.
+
+```bash
+# Claude Code (the container's self-signed certificate: trust it, or use NODE_EXTRA_CA_CERTS)
+claude mcp add --transport http proxer https://192.168.1.20:8443/api/mcp \
+  --header "Authorization: Bearer pxr_…"
+```
+
+The tools: `whoami`, `proxer_info`, `get_schema`, `history`, `list_vms`, `get_vm`, `status`,
+`save_vm`, `delete_vm`, `rollout_preview`, `plan`, `get_drift`, `list_images`, `list_modules`,
+`get_module`, `get_updates`, `start_job`, `list_jobs`, `get_job`, `cancel_job`, `list_job_defs`,
+`run_job_def`, `list_secrets`, `get_secret`, `reveal_secret`, `put_secret`, `delete_secret`.
+
+Each tool is one REST call made **with the agent's own token**, so nothing new is allowed: a
+`read` token only sees and can only use the reading tools, a `secrets` token only the secret-store
+tools (within the environments it was granted), and every change is a git commit with the token's
+name as author. The usual flow for an agent: `get_schema('vm')`, `save_vm`, `rollout_preview`,
+`start_job('deploy')`, `get_job`. Give each agent its own token so you can revoke it alone.
+
 ### Common API calls
 
 | Method and path | Purpose |
@@ -987,6 +1010,8 @@ Logging out ends the session on the server too: a copied session cookie stops wo
 | `DELETE /api/vms/{name}` | Remove a VM from the spec |
 | `POST /api/preview` | What a VM spec would mean (YAML, Proxmox settings, module steps) |
 | `GET /api/plan` | Current plan |
+| `GET /api/rollout[?vm=]` | Rollout preview by stage (spec, Proxmox, guests, verify) |
+| `POST /api/mcp` | MCP server (JSON-RPC) for AI agents, see above |
 | `POST /api/jobs` | Start a job: `{"action": "deploy", "target": "web01", "options": {}}` |
 | `GET /api/jobs/{id}`, `GET /api/jobs/{id}/stream` | Job result, live log (Server-Sent Events) |
 | `GET /api/secrets`, `POST /api/secrets` | Secret store: metadata of every entry; create one (`{"name": "db/main", "kind": "password", "generate": true}`) |

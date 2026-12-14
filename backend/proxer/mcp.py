@@ -1,0 +1,273 @@
+"""MCP server: Proxer's API as tools for AI agents (Model Context Protocol, Streamable HTTP).
+
+Endpoint: ``POST /api/mcp`` with ``Authorization: Bearer <API token>``. It speaks JSON-RPC 2.0 and answers
+every request with a single JSON response (no server-sent stream, no sessions): ``initialize``,
+``ping``, ``tools/list`` and ``tools/call``.
+
+Every tool is a thin wrapper around one REST endpoint, and a tool call *is* that REST call, made
+in-process with the caller's own token. So the token's scope (read, write, admin, secrets), the secret
+store's environment rules, the audit log and the engine's safety rules apply exactly as they do for
+the API; this module adds no permission of its own. ``tools/list`` only shows the tools the token's
+scope can use.
+"""
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+from urllib.parse import quote
+
+import httpx
+
+SERVER_INFO = {"name": "proxer", "title": "Proxer homelab control"}
+PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+INSTRUCTIONS = (
+    "Proxer manages a Proxmox homelab: VMs (vms/*.yaml), OS images, software on the guests through modules, "
+    "pipelines (jobs) and a secret store. The workspace in git is the desired state, Proxmox is read live. "
+    "Typical flow: read with list_vms / get_vm / get_schema('vm'), change the spec with save_vm, look at "
+    "rollout_preview (what a deploy would do, stage by stage), then start_job('deploy') and follow it with "
+    "get_job. Jobs run one at a time. Destroying or recreating VMs needs explicit options and is refused "
+    "otherwise. Secret values are only returned by reveal_secret and every reveal is audited."
+)
+MAX_TEXT = 60_000  # characters of one tool result (job logs are cut from the front)
+
+
+def _q(v: Any) -> str:
+    return quote(str(v), safe="")
+
+
+@dataclass
+class Tool:
+    name: str
+    description: str
+    method: str
+    path: Callable[[dict], str]
+    props: dict[str, dict] = field(default_factory=dict)
+    required: list[str] = field(default_factory=list)
+    body: Callable[[dict], Any] | None = None
+    query: Callable[[dict], dict] | None = None
+    sample: str = ""  # a concrete path for the scope check in tools/list
+    read_only: bool = True
+    destructive: bool = False
+    post: Callable[[Any, dict], Any] | None = None  # shape the answer
+
+    def spec(self) -> dict:
+        return {"name": self.name, "description": self.description,
+                "inputSchema": {"type": "object", "properties": self.props, "required": self.required,
+                                "additionalProperties": False},
+                "annotations": {"readOnlyHint": self.read_only, "destructiveHint": self.destructive,
+                                "openWorldHint": False}}
+
+
+S = {"type": "string"}
+OBJ = {"type": "object"}
+
+
+def _job_tail(data: Any, args: dict) -> Any:
+    """A job with only the last ``tail`` log lines (default 200) and without the raw event stream."""
+    if not isinstance(data, dict):
+        return data
+    n = int(args.get("tail") or 200)
+    log = data.get("log") or []
+    out = {k: v for k, v in data.items() if k not in ("log", "events")}
+    out["log_lines"] = len(log)
+    out["log"] = log[-n:]
+    keep = ("plan", "change", "vm", "drift", "host", "upgrade")
+    results = [e for e in data.get("events") or [] if e.get("type") in keep
+               or (e.get("type") == "task" and e.get("status") != "ok")]
+    out["results"] = results[-200:]
+    return out
+
+
+def _recent(data: Any, args: dict) -> Any:
+    return data[: int(args.get("limit") or 20)] if isinstance(data, list) else data
+
+
+TOOLS: list[Tool] = [
+    # --- overview ----------------------------------------------------------------------------
+    Tool("whoami", "Who this token is: name, scope (read/write/admin/secrets) and secret-store access.",
+         "GET", lambda a: "/api/auth/me", sample="/api/auth/me"),
+    Tool("proxer_info", "Proxer version, workspace path and whether the Proxmox token and SSH key are set.",
+         "GET", lambda a: "/api/info", sample="/api/info"),
+    Tool("get_schema", "JSON Schema of a workspace file type, to build valid input for save_vm and others.",
+         "GET", lambda a: f"/api/schema/{_q(a['kind'])}",
+         {"kind": {"type": "string", "enum": ["vm", "image", "module", "settings", "schedules", "baseline", "job"]}},
+         ["kind"], sample="/api/schema/vm"),
+    Tool("history", "The last commits of the workspace (every spec change is one).", "GET",
+         lambda a: "/api/history", sample="/api/history"),
+    # --- machines ----------------------------------------------------------------------------
+    Tool("list_vms", "Every VM in the spec with its settings, modules, VM ID and last known address.",
+         "GET", lambda a: "/api/vms", sample="/api/vms"),
+    Tool("get_vm", "One VM from the spec.", "GET", lambda a: f"/api/vms/{_q(a['name'])}",
+         {"name": S}, ["name"], sample="/api/vms/x"),
+    Tool("status", "Live state from Proxmox: power, CPU, memory, uptime, addresses and drift per VM.",
+         "GET", lambda a: "/api/status", sample="/api/status"),
+    Tool("save_vm", "Create or replace a VM spec (vms/<name>.yaml, committed to git). Changes nothing on "
+                    "Proxmox until a job runs. Get the format with get_schema('vm').",
+         "PUT", lambda a: f"/api/vms/{_q(a['vm'].get('name', ''))}", {"vm": OBJ}, ["vm"],
+         body=lambda a: a["vm"], sample="/api/vms/x", read_only=False),
+    Tool("delete_vm", "Remove a VM from the spec. The VM keeps running on Proxmox until an apply with "
+                      "allow_destroy removes it.", "DELETE", lambda a: f"/api/vms/{_q(a['name'])}",
+         {"name": S}, ["name"], sample="/api/vms/x", read_only=False, destructive=True),
+    Tool("rollout_preview", "What a deploy would do, stage by stage, without changing anything: spec commits since "
+                            "the last rollout, Proxmox changes (create/update/resize/replace/destroy), the modules "
+                            "each guest would run, and the last drift check. Optional vm limits it to one machine.",
+         "GET", lambda a: "/api/rollout", {"vm": S}, query=lambda a: {"vm": a["vm"]} if a.get("vm") else {},
+         sample="/api/rollout"),
+    Tool("plan", "The Proxmox plan only: what an apply would change right now.", "GET", lambda a: "/api/plan",
+         sample="/api/plan"),
+    Tool("get_drift", "The last drift check: where Proxmox or a guest differs from the spec.", "GET",
+         lambda a: "/api/drift", sample="/api/drift"),
+    # --- images, modules ---------------------------------------------------------------------
+    Tool("list_images", "OS images (cloud image to template) and their built versions.", "GET",
+         lambda a: "/api/images", sample="/api/images"),
+    Tool("list_modules", "Modules (software a VM can get: docker, nginx, postgresql, ...) with inputs and usage.",
+         "GET", lambda a: "/api/modules", sample="/api/modules"),
+    Tool("get_module", "One module: inputs, steps, templates.", "GET", lambda a: f"/api/modules/{_q(a['id'])}",
+         {"id": S}, ["id"], sample="/api/modules/x"),
+    # --- updates -----------------------------------------------------------------------------
+    Tool("get_updates", "Last update check per VM: pending apt packages (security ones marked), reboot needed, "
+                        "Docker images and compose stacks with newer versions.",
+         "GET", lambda a: "/api/updates", sample="/api/updates"),
+    # --- jobs --------------------------------------------------------------------------------
+    Tool("start_job", "Start a run. Actions: plan, apply (Proxmox), configure (modules on guests), check (modules, "
+                      "read-only), deploy (apply + configure), drift, updates (check), upgrade (install updates), "
+                      "image-build (target = image id), power (options.action = start|stop|shutdown|reboot|reset), "
+                      "destroy. apply/deploy take options allow_destroy, allow_replace. Returns the job; follow it "
+                      "with get_job.",
+         "POST", lambda a: "/api/jobs",
+         {"action": {"type": "string", "enum": ["plan", "apply", "configure", "check", "deploy", "destroy", "drift",
+                                                "image-build", "power", "updates", "upgrade"]},
+          "target": {"type": "string", "description": "VM name (or image id); omit for all"},
+          "options": OBJ}, ["action"],
+         body=lambda a: {"action": a["action"], "target": a.get("target"), "options": a.get("options") or {}},
+         sample="/api/jobs", read_only=False, destructive=True),
+    Tool("list_jobs", "The most recent runs (newest first).", "GET", lambda a: "/api/jobs",
+         {"limit": {"type": "integer", "minimum": 1, "maximum": 200}}, post=_recent, sample="/api/jobs"),
+    Tool("get_job", "One run: status, stages, structured results and the last log lines.", "GET",
+         lambda a: f"/api/jobs/{_q(a['id'])}", {"id": S, "tail": {"type": "integer", "minimum": 1, "maximum": 5000}},
+         ["id"], post=_job_tail, sample="/api/jobs/x"),
+    Tool("cancel_job", "Ask a running job to stop after its current step.", "POST",
+         lambda a: f"/api/jobs/{_q(a['id'])}/cancel", {"id": S}, ["id"], body=lambda a: {},
+         sample="/api/jobs/x/cancel", read_only=False),
+    Tool("list_job_defs", "Job definitions (pipelines of stages and steps) with their last runs.", "GET",
+         lambda a: "/api/job-defs", sample="/api/job-defs"),
+    Tool("run_job_def", "Run a job definition (pipeline) now, with optional params.", "POST",
+         lambda a: f"/api/job-defs/{_q(a['id'])}/run", {"id": S, "params": OBJ}, ["id"],
+         body=lambda a: {"params": a.get("params") or {}}, sample="/api/job-defs/x/run", read_only=False),
+    # --- secret store ------------------------------------------------------------------------
+    Tool("list_secrets", "Secret-store entries you may list: name, kind, environment, description, where used. "
+                         "Never values.", "GET", lambda a: "/api/secrets",
+         {"prefix": S, "env": S, "kind": S},
+         query=lambda a: {k: a[k] for k in ("prefix", "env", "kind") if a.get(k)}, sample="/api/secrets"),
+    Tool("get_secret", "Metadata of one entry (no value).", "GET", lambda a: f"/api/secrets/{a['name']}",
+         {"name": S}, ["name"], sample="/api/secrets/x"),
+    Tool("reveal_secret", "The value (and fields) of one entry. Needs read access to its environment; audited.",
+         "POST", lambda a: f"/api/secrets/{a['name']}/reveal", {"name": S}, ["name"], body=lambda a: {},
+         sample="/api/secrets/x/reveal"),
+    Tool("put_secret", "Create or change an entry. value, or generate=true (with length) for a random password. "
+                       "env only when creating (default: default).", "PUT", lambda a: f"/api/secrets/{a['name']}",
+         {"name": S, "value": S, "kind": S, "description": S, "env": S, "generate": {"type": "boolean"},
+          "length": {"type": "integer", "minimum": 8, "maximum": 256}}, ["name"],
+         body=lambda a: {k: v for k, v in a.items() if k != "name"}, sample="/api/secrets/x", read_only=False),
+    Tool("delete_secret", "Delete an entry from the secret store.", "DELETE", lambda a: f"/api/secrets/{a['name']}",
+         {"name": S}, ["name"], sample="/api/secrets/x", read_only=False, destructive=True),
+]
+BY_NAME = {t.name: t for t in TOOLS}
+
+
+class Rpc(Exception):
+    def __init__(self, code: int, message: str):
+        super().__init__(message)
+        self.code, self.message = code, message
+
+
+class McpServer:
+    """Stateless JSON-RPC dispatcher. ``call_api(method, path, query, body)`` makes the in-process REST call
+    with the caller's credentials and returns (status, json); ``allowed(method, path)`` is the scope check."""
+
+    def __init__(self, version: str):
+        self.version = version
+
+    def visible(self, allowed: Callable[[str, str], bool]) -> list[Tool]:
+        return [t for t in TOOLS if allowed(t.method, t.sample)]
+
+    async def handle(self, msg: Any, allowed: Callable[[str, str], bool],
+                     call_api: Callable[..., Any]) -> dict | None:
+        if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("method"), str):
+            return _error(msg.get("id") if isinstance(msg, dict) else None, -32600, "invalid JSON-RPC request")
+        mid, method, params = msg.get("id"), msg["method"], msg.get("params") or {}
+        if "id" not in msg:  # a notification (initialized, cancelled, ...): nothing to answer
+            return None
+        try:
+            result = await self._dispatch(method, params, allowed, call_api)
+        except Rpc as e:
+            return _error(mid, e.code, e.message)
+        return {"jsonrpc": "2.0", "id": mid, "result": result}
+
+    async def _dispatch(self, method: str, params: dict, allowed, call_api) -> dict:
+        if method == "initialize":
+            asked = params.get("protocolVersion")
+            return {"protocolVersion": asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
+                    "capabilities": {"tools": {"listChanged": False}},
+                    "serverInfo": {**SERVER_INFO, "version": self.version}, "instructions": INSTRUCTIONS}
+        if method == "ping":
+            return {}
+        if method == "tools/list":
+            return {"tools": [t.spec() for t in self.visible(allowed)]}
+        if method == "tools/call":
+            return await self._call(params, call_api)
+        if method in ("resources/list", "prompts/list"):
+            return {method.split("/")[0]: []}
+        raise Rpc(-32601, f"method not found: {method}")
+
+    async def _call(self, params: dict, call_api) -> dict:
+        tool = BY_NAME.get(str(params.get("name")))
+        if tool is None:
+            raise Rpc(-32602, f"unknown tool: {params.get('name')}")
+        args = params.get("arguments") or {}
+        if not isinstance(args, dict):
+            raise Rpc(-32602, "arguments must be an object")
+        missing = [k for k in tool.required if k not in args]
+        unknown = [k for k in args if k not in tool.props]
+        if missing or unknown:
+            return _text(f"invalid arguments: missing {missing or 'nothing'}, unknown {unknown or 'nothing'}", True)
+        if tool.name == "save_vm" and not isinstance(args.get("vm"), dict):
+            return _text("vm must be an object (see get_schema('vm'))", True)
+        if "name" in tool.props and tool.name.endswith("_secret") and ".." in str(args.get("name", "")):
+            return _text("invalid secret name", True)
+        status, data = await call_api(tool.method, tool.path(args), tool.query(args) if tool.query else None,
+                                      tool.body(args) if tool.body else None)
+        if status >= 400:
+            detail = data.get("detail") if isinstance(data, dict) else data
+            return _text(f"HTTP {status}: {detail if isinstance(detail, str) else json.dumps(detail)}", True)
+        if tool.post:
+            data = tool.post(data, args)
+        return _text(json.dumps(data, ensure_ascii=False, default=str), False, data)
+
+
+def _text(text: str, is_error: bool, data: Any = None) -> dict:
+    if len(text) > MAX_TEXT:
+        text = text[:MAX_TEXT] + f"\n… cut at {MAX_TEXT} characters"
+        data = None
+    out: dict[str, Any] = {"content": [{"type": "text", "text": text}], "isError": is_error}
+    if isinstance(data, dict):
+        out["structuredContent"] = data
+    return out
+
+
+def _error(mid: Any, code: int, message: str) -> dict:
+    return {"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": message}}
+
+
+async def asgi_call(app: Any, headers: dict[str, str], method: str, path: str, query: dict | None,
+                    body: Any) -> tuple[int, Any]:
+    """One REST call into ``app`` itself, with the given (auth) headers, through the full middleware."""
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://proxer.internal") as c:
+        r = await c.request(method, path, params=query or None, json=body, headers=headers, timeout=120)
+    try:
+        return r.status_code, r.json()
+    except ValueError:
+        return r.status_code, r.text
