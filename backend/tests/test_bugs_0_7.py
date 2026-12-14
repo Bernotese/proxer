@@ -686,3 +686,87 @@ def test_corrupt_state_files_are_moved_aside_not_overwritten(tmp_path, caplog):
     # a missing file is simply empty: no warning, nothing moved
     caplog.clear()
     assert TokenStore(tmp_path / "none.json")._load() == {} and not caplog.messages
+
+
+# ---- review issue #1 (0.8)
+
+def test_ssh_socket_is_per_machine(tmp_path):
+    from proxer.engine.ssh import SSHConnection
+    mk = lambda alias: SSHConnection("10.0.0.5", "root", tmp_path / "k", tmp_path / "kh", tmp_path / "c",  # noqa: E731
+                                     alias=alias)
+    a, b = mk("web-101"), mk("db-102")
+    assert a.control_path() != b.control_path() and a.control_path() == mk("web-101").control_path()
+    assert f"ControlPath={a.control_path()}" in a.argv()
+    assert len(str(a.control_path().name)) == 32
+
+
+def test_backup_refuses_what_restore_would_refuse(tmp_path):
+    import os
+
+    import pytest
+
+    from proxer.backup import create_backup, restore_backup
+    ws, etc = tmp_path / "ws", tmp_path / "etc"
+    ws.mkdir()
+    etc.mkdir()
+    (ws / "a.yaml").write_text("a: 1\n")
+    os.link(ws / "a.yaml", ws / "b.yaml")          # hard link: stored as a plain file
+    (ws / "link").symlink_to("a.yaml")
+    with pytest.raises(ValueError, match="link"):
+        create_backup(ws, etc, tmp_path / "b")
+    assert not list((tmp_path / "b").glob("*"))
+    (ws / "link").unlink()
+    out = create_backup(ws, etc, tmp_path / "b")
+    restore_backup(out, tmp_path / "ws2", tmp_path / "etc2")
+    assert (tmp_path / "ws2" / "b.yaml").read_text() == "a: 1\n"
+
+
+def test_failed_restore_puts_the_old_workspace_back(tmp_path, monkeypatch):
+    import shutil
+
+    import pytest
+
+    from proxer import backup
+    ws, etc = tmp_path / "ws", tmp_path / "etc"
+    (ws / "vms").mkdir(parents=True)
+    etc.mkdir()
+    (ws / "vms" / "new.yaml").write_text("new\n")
+    (ws / "z.yaml").write_text("z\n")
+    (etc / "login.yml").write_text("new\n")
+    out = backup.create_backup(ws, etc, tmp_path / "b")
+    (ws / "vms" / "new.yaml").write_text("current\n")
+    (ws / "only-now.yaml").write_text("x\n")
+    (etc / "login.yml").write_text("current\n")
+
+    real, calls, failed = shutil.move, [], []
+
+    def flaky(src, dst):
+        calls.append(str(dst))
+        if str(dst).endswith("login.yml") and ".restore-old" not in str(dst) and len(calls) and not failed:
+            failed.append(1)
+            raise OSError("disk full")
+        return real(src, dst)
+
+    monkeypatch.setattr(backup.shutil, "move", flaky)
+    with pytest.raises(OSError):
+        backup.restore_backup(out, ws, etc, force=True)
+    monkeypatch.setattr(backup.shutil, "move", real)
+    assert (ws / "vms" / "new.yaml").read_text() == "current\n" and (ws / "only-now.yaml").exists()
+    assert (etc / "login.yml").read_text() == "current\n"
+    assert not list(tmp_path.glob(".restore-*"))
+    backup.restore_backup(out, ws, etc, force=True)
+    assert (ws / "vms" / "new.yaml").read_text() == "new\n" and not (ws / "only-now.yaml").exists()
+    assert (etc / "login.yml").read_text() == "new\n"
+
+
+def test_cron_preview_reaches_leap_days():
+    from datetime import datetime
+
+    from proxer.engine.cron import Cron
+    now = datetime(2026, 12, 14, 12, 0)
+    assert Cron("0 0 29 2 *").next_after(now) == datetime(2028, 2, 29, 0, 0)
+    assert Cron("0 0 30 2 *").next_after(now) is None
+    assert Cron("*/5 * * * *").next_after(now) == datetime(2026, 12, 14, 12, 5)
+    assert Cron("30 4 * * 1").next_after(now) == datetime(2026, 12, 21, 4, 30)
+    assert Cron("0 3 1 * 0").next_after(now) == datetime(2026, 12, 20, 3, 0)   # day or weekday
+    assert Cron("15 2 29 2 *").next_after(datetime(2096, 3, 1)) == datetime(2104, 2, 29, 2, 15)
