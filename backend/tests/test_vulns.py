@@ -101,6 +101,17 @@ def test_inventory_parsing():
     assert parse_inventory([])["error"] == "no package database found"
 
 
+def test_advisories_are_kept_small():
+    from proxer.engine.vulns import slim
+    big = {**VULNS["UBUNTU-CVE-2024-1"], "details": "x" * 10000, "references": [{"url": "u"}] * 500}
+    big["affected"] = [{**big["affected"][0], "versions": ["1"] * 5000,
+                        "ecosystem_specific": {"binaries": [{"binary_name": "b"}] * 5000, "urgency": "low"}}]
+    s = slim(big)
+    assert "references" not in s and "versions" not in s["affected"][0]
+    assert s["affected"][0]["ecosystem_specific"] == {"urgency": "low"}
+    assert len(json.dumps(s)) < 2000 and s["summary"] == "TLS crash"
+
+
 def test_fix_status():
     f = [{"binaries": ["openssl", "libssl3t64"], "fixed": "3.0.13-0ubuntu3.5"},
          {"binaries": ["bash"], "fixed": None}, {"binaries": ["curl"], "fixed": "8.5.0-2ubuntu10.6"}]
