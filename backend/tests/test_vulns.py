@@ -192,3 +192,33 @@ def test_scan_job_api_and_targeted_fix(env):  # noqa: F811
 
     c.delete("/api/vms/web01")
     assert c.get("/api/vulns").json() == {"vms": {}}
+
+
+def test_advisories_are_narrowed_to_the_guests_ecosystem_and_packages(tmp_path):
+    """A kernel advisory lists every flavour of every release; only the guest's own entries are kept."""
+    import httpx
+
+    from proxer.engine.vulns import Osv, slim
+
+    big = {"id": "UBUNTU-CVE-1", "summary": "x", "affected": [
+        {"package": {"name": f"linux-{flavour}", "ecosystem": eco}, "versions": ["1"] * 500,
+         "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "6.8.0-50.51"}]}]}
+        for eco in ("Ubuntu:22.04:LTS", "Ubuntu:24.04:LTS") for flavour in ("aws", "azure", "gcp")]
+        + [{"package": {"name": "linux", "ecosystem": "Ubuntu:24.04:LTS"},
+            "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "6.8.0-50.51"}]}]}]}
+    assert len(slim(big)["affected"]) == 7 and len(slim(big, "Ubuntu:24.04:LTS")["affected"]) == 4
+    calls = []
+
+    def handler(req):
+        calls.append(req.url.path)
+        return httpx.Response(200, json=big)
+
+    osv = Osv(tmp_path / "osv", transport=httpx.MockTransport(handler))
+    (tmp_path / "osv").mkdir(exist_ok=True)
+    (tmp_path / "osv" / "OLD.v2.json").write_text("{}")
+    got = osv.details({"UBUNTU-CVE-1"}, "Ubuntu:24.04:LTS", {"linux"})
+    assert [a["package"]["name"] for a in got["UBUNTU-CVE-1"]["affected"]] == ["linux"]
+    assert osv.details({"UBUNTU-CVE-1"}, "Ubuntu:24.04:LTS", {"linux"}) == got and len(calls) == 1  # cached
+    Osv(tmp_path / "osv")  # a new client drops caches of older formats
+    assert not (tmp_path / "osv" / "OLD.v2.json").exists()
+    assert list((tmp_path / "osv").glob("*.v3.json"))

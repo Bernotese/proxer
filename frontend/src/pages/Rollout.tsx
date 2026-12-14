@@ -65,8 +65,8 @@ function stageViews(r: Rollout): Record<RolloutStage, StageView> {
     },
     verify: {
       tone: v.checked == null ? 'none' : v.error ? 'bad' : v.ok ? 'ok' : 'drift',
-      headline: v.checked == null ? 'never checked' : v.ok ? 'matches the spec' : `${v.infra + v.guest} difference(s)`,
-      detail: v.checked == null ? 'run a drift check to compare' : `last check ${ago(v.checked)}`,
+      headline: v.checked == null ? 'never checked' : v.error ? 'check failed' : v.ok ? 'matches the spec' : `${v.infra + v.guest} difference(s)`,
+      detail: v.checked == null ? 'run a drift check to compare' : v.error ? `${v.error.slice(0, 120)} (${ago(v.checked)})` : `last check ${ago(v.checked)}`,
     },
   }
 }
@@ -226,7 +226,7 @@ function SpecStage({ r, on }: { r: Rollout; on: boolean }) {
       <p className="muted small">
         The spec in the workspace (git) is the desired state. Every save in the UI or the API is a commit.
         {s.last_rollout
-          ? <> Last rollout: <a href={`#/jobs/${s.last_rollout.id}`}>{s.last_rollout.action}</a> {ago(s.last_rollout.finished)} ({when(s.last_rollout.finished)}).</>
+          ? <> Last rollout: <a href={`#/jobs/${s.last_rollout.id}`}>{s.last_rollout.action === 'pipeline' ? 'job run' : s.last_rollout.action}</a> {ago(s.last_rollout.finished)} ({when(s.last_rollout.finished)}).</>
           : <> No successful apply, deploy or configure is among the runs Proxer keeps (the last 200), so every commit counts as new.</>}
       </p>
       {Object.entries(s.broken).map(([f, e]) => <div key={f} className="error small"><code>{f}</code>: {e}</div>)}

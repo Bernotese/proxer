@@ -629,6 +629,7 @@ function EnvEditor({ initial, onClose, onSaved }: { initial: SecretEnv | null; o
           </div>
         </Field>
         <label className="check"><input type="checkbox" checked={jobs} onChange={(e) => setJobs(e.target.checked)} /> Jobs may use these secrets (module inputs, pipelines, <code>|generate</code>)</label>
+        {jobs && <p className="muted small">Everyone who may edit machines, modules or jobs (operators, write tokens) can then use these secrets in a run, and so learn them, even without read access here. Turn this off for secrets only admins should ever use.</p>}
         <div>
           <span className="field-label">Access</span>
           <p className="muted small">Admins always have full access. Grant others: <strong>list</strong> sees names and details, <strong>read</strong> also the values, <strong>write</strong> may also create, change and delete.

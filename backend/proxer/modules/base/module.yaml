@@ -16,7 +16,8 @@ inputs:
              pattern: "[A-Za-z0-9_+/-]+"}
   extra_packages: {type: list, default: [curl, htop, vim], label: Extra packages,
                    pattern: "[a-z0-9][a-z0-9+.:-]*"}
-  upgrade: {type: bool, default: true, label: Upgrade all packages on every run}
+  upgrade: {type: bool, default: false, label: Upgrade all packages on every run,
+            help: "Off: updates are yours to roll out (Updates page, an upgrade job). On: every configure upgrades everything, and pending updates count as drift."}
   unattended_upgrades: {type: bool, default: true, label: Unattended security upgrades}
   auto_reboot: {type: bool, default: false, label: Reboot automatically when an update needs it}
   reboot_time: {type: string, default: "04:00", label: Reboot time, help: HH:MM, local time,
