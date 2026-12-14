@@ -95,11 +95,17 @@ export type Settings = {
   template_vmid_min: number
   template_vmid_max: number
   drift_interval_min: number
+  /** update and vulnerability check of every running machine every N hours; 0 = off */
+  updates_interval_hours: number
+  alerts: Alerts
   public_url?: string | null
   /** null = PROXER_LOG_LEVEL from the environment (default info) */
   log_level?: LogLevel | null
   templates: Record<string, Template>
 }
+
+/** Discord message when an update check finds vulnerabilities the last scan did not have */
+export type Alerts = { discord_webhook_secret?: string | null; mention?: string | null; min_severity: 'critical' | 'high' | 'medium' | 'low' }
 
 export type LogLevel = 'debug' | 'info' | 'warning' | 'error'
 export interface LogLine { seq: number; t: number; level: LogLevel; logger: string; msg: string; trace?: string }
@@ -175,13 +181,17 @@ export type UpdateReport = {
 
 // GET /api/vulns (engine/vulns.py)
 export type VulnSeverity = 'critical' | 'high' | 'medium' | 'low' | 'negligible' | 'unknown'
-export type VulnFix = 'fixable' | 'pending' | 'none' | 'image-update' | 'rebuild'
+export type VulnFix = 'fixable' | 'pending' | 'none' | 'image-update' | 'rebuild' | 'reboot'
 export type VulnFinding = {
   id: string; cve: string | null; severity: VulnSeverity; score: number | null; summary: string
   package: string; binaries: string[]; version: string; fixed: string | null; candidate: string | null
   fix: VulnFix; target: 'host' | 'image'; image?: string; modules?: string[]; published?: string
+  /** kernel findings: the running kernel's release; upgrade = the meta packages that bring the fixed kernel */
+  kernel?: string; upgrade?: string[]
 }
-export type VulnSummary = Record<VulnSeverity, number> & { total: number; fixable: number }
+export type VulnSummary = Record<VulnSeverity, number> & { total: number; fixable: number; kernel?: number }
+/** The kernel of a guest: only the running one is judged; a fix comes as a new kernel through the meta package */
+export type VulnKernel = { running: string; version: string | null; installed: string[]; newest: string; candidate: string | null; meta: string[]; reboot: boolean }
 export type VulnImage = {
   image: string; image_id: string; containers: string[]; stacks: string[]; os: string; ecosystem: string | null
   packages_scanned: number; status: string; error: string | null; summary?: VulnSummary
@@ -189,7 +199,9 @@ export type VulnImage = {
 export type VulnReport = {
   /** error: the last scan failed; findings are then the ones of the last good scan (error_at = when it failed) */
   vm: string; checked: number; error: string | null; error_at?: number | null; os: string; ecosystem: string | null; packages_scanned: number
-  findings: VulnFinding[]; images: VulnImage[]; summary?: VulnSummary
+  findings: VulnFinding[]; images: VulnImage[]; summary?: VulnSummary; kernel?: VulnKernel | null
+  /** keys of the findings the scan before did not have */
+  new?: string[]
 }
 
 export type TokenScope = 'read' | 'write' | 'admin' | 'secrets'

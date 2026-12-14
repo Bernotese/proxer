@@ -1045,6 +1045,9 @@ tr.muted-row td { color: var(--ink-3); }
 .vul-vm { border: 1px solid var(--rule); border-radius: var(--r-3); margin-top: 10px; overflow: hidden; }
 .vul-vm-head { padding: 8px 12px; background: var(--bezel-2); border-bottom: 1px solid var(--rule); gap: 12px; }
 .vul-props { display: flex; flex-direction: column; }
+.vul-kernel-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; width: 100%; padding: 8px 12px; background: var(--bezel-2); border: 0; border-radius: 0; box-shadow: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.vul-kernel-note { padding: 6px 12px; border-top: 1px solid var(--rule); }
+.vul-kernel-list { padding: 6px 12px; border-top: 1px solid var(--rule); }
 .vul-prop { padding: 8px 12px; border-bottom: 1px solid var(--rule); display: flex; flex-direction: column; gap: 4px; }
 .vul-prop:last-child { border-bottom: 0; }
 .vul-prop-main { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }

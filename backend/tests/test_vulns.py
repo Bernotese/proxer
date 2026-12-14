@@ -222,3 +222,136 @@ def test_advisories_are_narrowed_to_the_guests_ecosystem_and_packages(tmp_path):
     Osv(tmp_path / "osv")  # a new client drops caches of older formats
     assert not (tmp_path / "osv" / "OLD.v2.json").exists()
     assert list((tmp_path / "osv").glob("*.v3.json"))
+
+
+def test_kernel_findings_follow_the_running_kernel_and_the_meta_package():
+    from proxer.engine.vulns import judge_kernel, kernel_meta, parse_inventory, summarize
+
+    def pkg(name, ver, src):
+        return f"dpkg|ii \t{name}\t{ver}\t{src}\t{ver}"
+
+    inv = parse_inventory([
+        "os|ID=ubuntu", "os|VERSION_ID=\"24.04\"", "os|VERSION=\"24.04 LTS\"", "kernel|6.8.0-45-generic",
+        pkg("linux-image-6.8.0-31-generic", "6.8.0-31.31", "linux-signed"),
+        pkg("linux-image-6.8.0-45-generic", "6.8.0-45.45", "linux-signed"),
+        pkg("linux-modules-6.8.0-45-generic", "6.8.0-45.45", "linux"),
+        pkg("linux-image-virtual", "6.8.0.45.45", "linux-meta"), pkg("linux-base", "4.5", "linux-base"),
+        pkg("openssl", "3.0.1", "openssl")])
+    assert inv["kernel"] == "6.8.0-45-generic" and kernel_meta(inv["packages"]) == ["linux-image-virtual"]
+
+    def f(vid, bins, ver, fixed):
+        return {"id": vid, "binaries": bins, "version": ver, "fixed": fixed, "severity": "high", "fix": "pending",
+                "candidate": None, "package": "linux"}
+
+    def findings():
+        return [f("CVE-1", ["linux-image-6.8.0-31-generic"], "6.8.0-31.31", "6.8.0-40.40"),   # old kernel
+                f("CVE-2", ["linux-image-6.8.0-45-generic"], "6.8.0-45.45", "6.8.0-50.51"),
+                f("CVE-2", ["linux-modules-6.8.0-45-generic"], "6.8.0-45.45", "6.8.0-50.51"),  # same advisory
+                f("CVE-3", ["linux-modules-6.8.0-45-generic"], "6.8.0-45.45", "6.8.0-60.60"),
+                f("CVE-4", ["linux-modules-6.8.0-45-generic"], "6.8.0-45.45", None),
+                {**f("CVE-9", ["openssl"], "3.0.1", "3.0.2"), "package": "openssl", "fix": "fixable"}]
+
+    up = {"linux-image-virtual": "6.8.0.50.50", "linux-image-6.8.0-50-generic": "6.8.0-50.51"}
+    got, info = judge_kernel(findings(), inv, up, "Ubuntu:24.04:LTS")
+    by = {x["id"]: x for x in got}
+    assert sorted(by) == ["CVE-2", "CVE-3", "CVE-4", "CVE-9"] and len(got) == 4
+    assert by["CVE-2"]["fix"] == "fixable" and by["CVE-2"]["upgrade"] == ["linux-image-virtual"]
+    assert by["CVE-2"]["candidate"] == "6.8.0-50.51"
+    assert by["CVE-3"]["fix"] == "pending" and by["CVE-4"]["fix"] == "none" and by["CVE-9"]["fix"] == "fixable"
+    assert info == {"running": "6.8.0-45-generic", "version": "6.8.0-45.45",
+                    "installed": ["6.8.0-31.31", "6.8.0-45.45"],
+                    "newest": "6.8.0-45.45", "candidate": "6.8.0-50.51", "meta": ["linux-image-virtual"],
+                    "reboot": False}
+    assert summarize(got)["kernel"] == 3
+
+    # without a meta package a new kernel never arrives by itself
+    bare = {**inv, "packages": [p for p in inv["packages"] if p["source"] != "linux-meta"]}
+    got, info = judge_kernel(findings(), bare,
+                             {"linux-image-6.8.0-50-generic": "6.8.0-50.51"}, "Ubuntu:24.04:LTS")
+    assert {x["id"]: x["fix"] for x in got}["CVE-2"] == "pending" and info["meta"] == []
+
+    # the fixed kernel is installed but the old one still runs: reboot
+    inv2 = {**inv, "kernel": "6.8.0-31-generic"}
+    got, info = judge_kernel(findings(), inv2, {}, "Ubuntu:24.04:LTS")
+    assert [(x["id"], x["fix"]) for x in got if x.get("kernel")] == [("CVE-1", "reboot")] and info["reboot"]
+
+    # no kernel package (a container image): nothing changes
+    got, info = judge_kernel([findings()[-1]], {"packages": [], "kernel": ""}, {}, "Debian:12")
+    assert info is None and len(got) == 1
+
+
+def test_interval_and_alert_on_new_findings(env):  # noqa: F811
+    import json
+
+    from proxer.scheduler import all_schedules
+    c = env
+    guests = {}
+
+    def connect(vm, host):
+        guests[vm.name] = guests.get(vm.name) or VulnGuest()
+        return guests[vm.name]
+
+    sent: list[dict] = []
+
+    def discord(req):
+        sent.append(json.loads(req.content))
+        return httpx.Response(204)
+
+    c.main.engine.connect = connect
+    c.main.engine.osv_transport = osv_transport([])
+    c.main.DISCORD_TRANSPORT = httpx.MockTransport(discord)
+    _web(c)
+    assert run(c, "deploy")["status"] == "succeeded"
+
+    s = c.get("/api/settings").json()
+    assert s["updates_interval_hours"] == 0 and s["alerts"]["min_severity"] == "high"
+    assert "updates" not in {t.id for t in all_schedules(c.main.store)}
+    c.post("/api/secrets", json={"name": "db/pw", "value": "some-password-1"})
+    r = c.put("/api/settings", json={**s, "alerts": {"discord_webhook_secret": "db/pw"}})
+    assert r.status_code == 422 and "not a webhook" in r.text
+    assert c.put("/api/settings", json={**s, "alerts": {"discord_webhook_secret": "nope/x"}}).status_code == 404
+    c.post("/api/discord/webhooks", json={"name": "discord/ops", "url": "https://discord.com/api/webhooks/1/abc"})
+    r = c.put("/api/settings", json={**s, "updates_interval_hours": 6, "public_url": "https://proxer.lab",
+                                     "alerts": {"discord_webhook_secret": "discord/ops", "mention": "@here"}})
+    assert r.status_code == 200, r.text
+    trig = {t.id: t for t in all_schedules(c.main.store)}["updates"]
+    assert trig.cron == "17 */6 * * *" and trig.action == "updates" and trig.builtin
+    assert any(row["id"] == "updates" for row in c.get("/api/schedules").json())
+
+    j = run(c, "updates")
+    assert j["status"] == "succeeded" and any("Discord notified about new findings" in x for x in j["log"]), j["log"]
+    assert len(sent) == 1
+    e = sent[0]["embeds"][0]
+    # high and worse: the critical and the high one, not the medium one in the image
+    assert e["title"] == "2 new known vulnerabilities on 1 machine" and e["url"] == "https://proxer.lab/#/updates"
+    assert e["fields"][0]["name"] == "web01" and "1 critical, 1 high" in e["fields"][0]["value"]
+    assert "CVE-2024-1 (openssl)" in e["fields"][0]["value"] and sent[0]["content"] == "@here"
+    assert "abc" not in json.dumps(sent[0]) and "abc" not in "\n".join(j["log"])
+    assert len(c.get("/api/vulns").json()["vms"]["web01"]["new"]) == 3
+
+    # the same findings again: nothing new, no message
+    assert run(c, "updates")["status"] == "succeeded"
+    assert len(sent) == 1 and c.get("/api/vulns").json()["vms"]["web01"]["new"] == []
+
+    # Discord down: the check still succeeds and says so
+    import shutil
+    (c.main.store.state_dir / "vulns.json").unlink()
+    shutil.rmtree(c.main.store.state_dir / "osv", ignore_errors=True)
+    c.main.DISCORD_TRANSPORT = httpx.MockTransport(lambda req: httpx.Response(500))
+    j = run(c, "updates")
+    assert j["status"] == "succeeded" and any("alert on new findings failed" in x for x in j["log"]), j["log"]
+
+
+def test_update_interval_as_cron():
+    from types import SimpleNamespace
+
+    from proxer.scheduler import _updates_triggers, parse
+
+    def cron(h):
+        store = SimpleNamespace(load_settings=lambda: SimpleNamespace(updates_interval_hours=h))
+        return [t.cron for t in _updates_triggers(store)]
+
+    assert cron(0) == [] and cron(1) == ["17 */1 * * *"] and cron(12) == ["17 */12 * * *"]
+    assert cron(24) == ["17 4 * * *"] and cron(5) == ["@every 300m"] and cron(48) == ["@every 2880m"]
+    for h in (1, 5, 6, 24, 48):
+        parse(cron(h)[0])

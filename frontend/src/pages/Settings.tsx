@@ -7,7 +7,7 @@ import type { ApiToken, Check, Connection, Info, Settings, TokenScope } from '..
 import { useMe, useRole } from '../me'
 
 const SECTIONS = [
-  ['ready', 'Ready to deploy?'], ['proxmox', 'Proxmox connection'], ['defaults', 'Defaults'], ['engine', 'Engine'],
+  ['ready', 'Ready to deploy?'], ['proxmox', 'Proxmox connection'], ['defaults', 'Defaults'], ['engine', 'Engine'], ['alerts', 'Checks and alerts'],
   ['tokens', 'API tokens'], ['password', 'Your password'], ['templates', 'Static templates'],
 ] as const
 
@@ -19,6 +19,7 @@ export default function SettingsPage({ authEnabled, minPassword = 8 }: { authEna
   const [newKey, setNewKey] = useState('')
   const [check, setCheck] = useState<string | null>(null)
   const [conn, setConn] = useState<Connection | null>(null)
+  const [hooks, setHooks] = useState<{ name: string; description: string }[]>([])
   const [tokensEpoch, setTokensEpoch] = useState(0)  // bumped when tokens change elsewhere: remounts the token list
   const { me, role } = useRole()
   const admin = !authEnabled || !!me?.admin
@@ -36,6 +37,7 @@ export default function SettingsPage({ authEnabled, minPassword = 8 }: { authEna
     api.settings().then(setS).catch((e) => setError(e.message))
     api.info().then(setInfo).catch(() => {})
     api.connection().then(setConn).catch(() => {})
+    api.webhooks().then(setHooks).catch(() => {})
   }, [])
   if (!s) return <ErrorBox error={error} />
 
@@ -121,6 +123,36 @@ export default function SettingsPage({ authEnabled, minPassword = 8 }: { authEna
                 <option value="error">error</option>
               </select>
             </Field>
+          </div></FormArea>
+        </Card>
+        <Card id="s-alerts" title="Checks and alerts">
+          <FormArea readOnly={!admin}><div className="form">
+            <p className="muted small">Proxer can check every running machine for pending updates and known vulnerabilities by itself, and tell you on Discord when a check finds something the last one did not.</p>
+            <div className="row gap">
+              <Field label="Check updates and vulnerabilities" hint="Runs as an updates job; shown under Schedules">
+                <select value={s.updates_interval_hours} onChange={(e) => set({ updates_interval_hours: Number(e.target.value) })}>
+                  {[...new Set([0, 1, 6, 12, 24, 48, 168, s.updates_interval_hours])].sort((a, b) => a - b).map((h) =>
+                    <option key={h} value={h}>{h === 0 ? 'only by hand or in a job' : h === 24 ? 'every day' : h === 168 ? 'every week' : `every ${h} h`}</option>)}
+                </select>
+              </Field>
+              <Field label="Discord webhook for new findings" hint="A webhook from the secret store (Jobs › a job › Notifications adds one)">
+                <select value={s.alerts.discord_webhook_secret ?? ''} onChange={(e) => set({ alerts: { ...s.alerts, discord_webhook_secret: e.target.value || null } })}>
+                  <option value="">no alerts</option>
+                  {[...new Set([...hooks.map((h) => h.name), ...(s.alerts.discord_webhook_secret ? [s.alerts.discord_webhook_secret] : [])])].map((n) => <option key={n} value={n}>{n}</option>)}
+                </select>
+              </Field>
+            </div>
+            <div className="row gap">
+              <Field label="Alert from severity">
+                <select value={s.alerts.min_severity} onChange={(e) => set({ alerts: { ...s.alerts, min_severity: e.target.value as Settings['alerts']['min_severity'] } })}>
+                  <option value="critical">critical only</option>
+                  <option value="high">high and critical</option>
+                  <option value="medium">medium and worse</option>
+                  <option value="low">low and worse</option>
+                </select>
+              </Field>
+              <Field label="Mention" hint="@here, @everyone, <@user id> or <@&role id>"><input value={s.alerts.mention ?? ''} placeholder="nobody" onChange={(e) => set({ alerts: { ...s.alerts, mention: e.target.value || null } })} /></Field>
+            </div>
           </div></FormArea>
         </Card>
         {admin && <TokensCard key={tokensEpoch} />}

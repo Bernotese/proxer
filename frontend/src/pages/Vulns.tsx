@@ -4,15 +4,16 @@ import { Badge, Card, ErrorBox, Led, Modal, type Tone } from '../components/ui'
 import { Icon } from '../components/icons'
 import { go } from '../router'
 import { useRole } from '../me'
-import type { VulnFinding, VulnFix, VulnReport, VulnSeverity } from '../types'
+import type { VulnFinding, VulnFix, VulnKernel, VulnReport, VulnSeverity } from '../types'
 
 const SEV: VulnSeverity[] = ['critical', 'high', 'medium', 'low', 'negligible', 'unknown']
 const SEV_TONE: Record<VulnSeverity, Tone> = { critical: 'bad', high: 'bad', medium: 'warn', low: 'neutral', negligible: 'off', unknown: 'off' }
 const FIX_LABEL: Record<VulnFix, string> = {
   fixable: 'update available', pending: 'fix released, not installable yet', none: 'no fix yet',
   'image-update': 'newer image available', rebuild: 'fixed upstream, image not rebuilt yet',
+  reboot: 'fixed kernel installed, reboot needed',
 }
-const FIX_TONE: Record<VulnFix, Tone> = { fixable: 'ok', 'image-update': 'ok', pending: 'warn', rebuild: 'warn', none: 'off' }
+const FIX_TONE: Record<VulnFix, Tone> = { fixable: 'ok', 'image-update': 'ok', pending: 'warn', rebuild: 'warn', reboot: 'warn', none: 'off' }
 const rank = (s: VulnSeverity) => SEV.indexOf(s)
 const worst = (fs: VulnFinding[]) => fs.reduce<VulnSeverity>((w, f) => (rank(f.severity) < rank(w) ? f.severity : w), 'unknown')
 const osvLink = (id: string) => `https://osv.dev/vulnerability/${encodeURIComponent(id)}`
@@ -28,10 +29,11 @@ function proposals(r: VulnReport): Proposal[] {
   const out = new Map<string, Proposal>()
   for (const f of r.findings) {
     if (f.fix === 'fixable') {
-      const k = `apt:${f.package}`
-      const p = out.get(k) ?? { key: k, kind: 'apt', title: f.package, from: f.version, to: f.candidate ?? f.fixed ?? '', findings: [], packages: [], stacks: [], modules: [] }
+      // a kernel fix is a new kernel: what is upgraded is the meta package that brings it
+      const k = f.kernel ? 'apt:kernel' : `apt:${f.package}`
+      const p = out.get(k) ?? { key: k, kind: 'apt', title: f.kernel ? `Linux kernel (${(f.upgrade ?? []).join(', ')})` : f.package, from: f.version, to: f.candidate ?? f.fixed ?? '', findings: [], packages: [], stacks: [], modules: [] }
       p.findings.push(f)
-      p.packages = [...new Set([...p.packages, ...f.binaries])]
+      p.packages = [...new Set([...p.packages, ...(f.upgrade ?? f.binaries)])]
       p.modules = [...new Set([...p.modules, ...(f.modules ?? [])])]
       out.set(k, p)
     } else if (f.fix === 'image-update' && f.image) {
@@ -55,7 +57,9 @@ export default function Vulnerabilities({ reports, busy, onStarted }: { reports:
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [limit, setLimit] = useState(50)
   const list = Object.values(reports)
-  const all = useMemo(() => Object.values(reports).flatMap((r) => r.findings.map((f) => ({ ...f, vm: r.vm }))), [reports])
+  // kernel findings have their own card: thousands per machine would bury everything else
+  const all = useMemo(() => Object.values(reports).flatMap((r) => r.findings.filter((f) => !f.kernel).map((f) => ({ ...f, vm: r.vm }))), [reports])
+  const kernels = list.filter((r) => r.kernel)
   const count = (s: VulnSeverity) => all.filter((f) => f.severity === s).length
   const fixable = all.filter((f) => f.fix === 'fixable' || f.fix === 'image-update').length
 
@@ -133,6 +137,13 @@ export default function Vulnerabilities({ reports, busy, onStarted }: { reports:
         })}
       </Card>
 
+      {kernels.length > 0 && (
+        <Card title="Linux kernel" actions={<span className="muted small">only the running kernel counts</span>}>
+          <p className="muted small">A kernel is fixed by installing a newer one and rebooting into it. Proxer compares the running kernel with what the kernel meta package would install; older kernels that are still installed are ignored.</p>
+          {kernels.map((r) => <KernelRow key={r.vm} vm={r.vm} kernel={r.kernel!} findings={r.findings.filter((f) => f.kernel)} minSev={minSev} />)}
+        </Card>
+      )}
+
       <Card title={`Findings (${rows.reduce((n, [, fs]) => n + fs.length, 0)})`} actions={
         <div className="row gap center">
           <select value={minSev} onChange={(e) => setMinSev(e.target.value as VulnSeverity)} aria-label="Minimum severity">
@@ -186,6 +197,50 @@ export default function Vulnerabilities({ reports, busy, onStarted }: { reports:
       </Card>
       {confirm && <FixDialog vm={confirm.vm} props={confirm.props} onClose={() => setConfirm(null)} onStarted={onStarted} />}
     </>
+  )
+}
+
+function KernelRow({ vm, kernel, findings, minSev }: { vm: string; kernel: VulnKernel; findings: VulnFinding[]; minSev: VulnSeverity }) {
+  const [open, setOpen] = useState(false)
+  const [limit, setLimit] = useState(30)
+  const shown = findings.filter((f) => rank(f.severity) <= rank(minSev))
+  const by = (x: VulnFix) => findings.filter((f) => f.fix === x).length
+  const fixable = by('fixable'), reboot = by('reboot'), pending = by('pending'), none = by('none')
+  return (
+    <div className="vul-vm">
+      <button className="vul-kernel-head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <Icon name={open ? 'down' : 'right'} size={14} />
+        <strong className="mono">{vm}</strong>
+        <span className="mono small">{kernel.running}</span>
+        <span className="chips">{SEV.map((s) => [s, findings.filter((f) => f.severity === s).length] as const).filter(([, n]) => n).map(([s, n]) => <SevBadge key={s} s={s} n={n} />)}</span>
+        <span className="grow" />
+        {findings.length === 0 && <Badge tone="ok">no known vulnerabilities</Badge>}
+        {fixable > 0 && <Badge tone="ok">{fixable} fixed by kernel {kernel.candidate}</Badge>}
+        {reboot > 0 && <Badge tone="warn">{reboot} fixed after a reboot</Badge>}
+        {pending > 0 && <Badge tone="warn">{pending} fix released, not installable yet</Badge>}
+        {none > 0 && <Badge tone="off">{none} no fix yet</Badge>}
+      </button>
+      {kernel.meta.length === 0 && <div className="warn small vul-kernel-note">No kernel meta package (such as <code>linux-image-generic</code> or <code>linux-image-amd64</code>) is installed, so new kernels never arrive with an upgrade. Install one to get kernel fixes.</div>}
+      {kernel.reboot && <div className="warn small vul-kernel-note">Kernel {kernel.newest} is installed, but {kernel.version} is still running: reboot the machine.</div>}
+      {open && (
+        <div className="vul-kernel-list">
+          {shown.length === 0 ? <p className="muted small">Nothing at this severity (the filter of the findings table applies).</p> : (
+            <table className="table upd-sub"><tbody>
+              {shown.slice(0, limit).map((f) => (
+                <tr key={f.id}>
+                  <td><SevBadge s={f.severity} />{f.score != null && <span className="muted small"> {f.score.toFixed(1)}</span>}</td>
+                  <td className="mono small"><a href={osvLink(f.id)} target="_blank" rel="noreferrer">{f.cve ?? f.id}</a></td>
+                  <td className="small">{f.summary}</td>
+                  <td className="mono small">{f.fixed ? <>fixed in {f.fixed}</> : <span className="muted">no fix</span>}</td>
+                  <td><Badge tone={FIX_TONE[f.fix]}>{FIX_LABEL[f.fix]}</Badge></td>
+                </tr>
+              ))}
+            </tbody></table>
+          )}
+          {shown.length > limit && <p className="muted small">Showing {limit} of {shown.length}. <button className="link small" onClick={() => setLimit((n) => n + 200)}>Show 200 more</button></p>}
+        </div>
+      )}
+    </div>
   )
 }
 

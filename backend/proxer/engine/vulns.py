@@ -57,6 +57,7 @@ elif command -v apk >/dev/null 2>&1; then apk list -I 2>/dev/null | sed 's/^/apk
 INVENTORY_SCRIPT = f"""\
 export LC_ALL=C
 echo "@@host"
+echo "kernel|$(uname -r 2>/dev/null)"
 sh -c {shlex.quote(INVENTORY)}
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   for img in $(docker ps --format '{{{{.Image}}}}' | sort -u | head -n {MAX_IMAGES}); do
@@ -79,6 +80,7 @@ def parse_inventory(lines: list[str]) -> dict[str, Any]:
     os: dict[str, str] = {}
     pkgs: list[dict[str, str]] = []
     error = None
+    kernel = ""
     for line in lines:
         kind, _, rest = line.partition("|")
         if kind == "os" and "=" in rest:
@@ -100,10 +102,12 @@ def parse_inventory(lines: list[str]) -> dict[str, Any]:
                              "source_version": n.group(2)})
         elif kind == "error":
             error = rest.strip()
+        elif kind == "kernel":
+            kernel = rest.strip()
     eco = ecosystem(os)
     if not pkgs and not error:
         error = "no package database found"
-    return {"os": os.get("PRETTY_NAME", ""), "ecosystem": eco, "packages": pkgs,
+    return {"os": os.get("PRETTY_NAME", ""), "ecosystem": eco, "packages": pkgs, "kernel": kernel,
             "error": error if not pkgs else None}
 
 
@@ -389,6 +393,87 @@ def fix_host(findings: list[dict], upgradable: dict[str, str], eco: str | None) 
             f["fix"] = "pending"
 
 
+# --- the kernel -----------------------------------------------------------------------------------
+# A kernel is not upgraded in place: a fix arrives as a *new* package (linux-image-6.8.0-50-generic) that
+# the kernel meta package (linux-image-generic, linux-image-amd64, ...) pulls in, and it only counts after
+# a reboot. Old kernels stay installed next to the running one. So kernel findings are judged on their own:
+# only the running kernel counts, "fixable" means the meta package brings a kernel with the fix.
+KERNEL_BIN_RE = re.compile(r"^linux-(?:image|modules)(?:-unsigned|-extra)?-(\d[\w.+~-]*)$")
+KERNEL_META_RE = re.compile(r"^linux-(?:image-)?[a-z][a-z-]*(?:-hwe-[\d.]+)?(?:-edge)?$")
+NOT_META = {"linux-base", "linux-firmware", "linux-libc-dev", "linux-tools-common", "linux-doc", "linux-source",
+            "linux-sound-base", "linux-image-extra-virtual"}
+
+
+def _release(binaries: list[str]) -> str | None:
+    """The kernel release (as in ``uname -r``) a kernel package belongs to, from its binary names."""
+    return next((m.group(1) for b in binaries if (m := KERNEL_BIN_RE.match(b))), None)
+
+
+def kernel_meta(packages: list[dict[str, str]]) -> list[str]:
+    """Installed kernel meta packages: the ones that depend on "the current kernel" of a flavour."""
+    out = set()
+    for p in packages:
+        name = p["name"]
+        if name in NOT_META or KERNEL_BIN_RE.match(name) or not name.startswith("linux-"):
+            continue
+        if p.get("source", "").startswith("linux-meta") or (
+                name.startswith("linux-image-") and KERNEL_META_RE.match(name)):
+            out.add(name)
+    return sorted(out)
+
+
+def judge_kernel(findings: list[dict], inv: dict, upgradable: dict[str, str], eco: str | None) -> tuple[
+        list[dict], dict[str, Any] | None]:
+    """Reduce the kernel findings to the running kernel and set their ``fix`` (see above).
+    Returns (all findings, the ``kernel`` part of the report or None when no kernel package is installed)."""
+    cmp = apk_cmp if (eco or "").startswith("Alpine") else deb_cmp
+    key = _cmp_key(cmp)
+    kernels: dict[str, str] = {}  # release -> package version
+    for f in findings:
+        rel = _release(f["binaries"])
+        if rel:
+            f["kernel"] = rel
+    for p in inv.get("packages") or []:
+        m = KERNEL_BIN_RE.match(p["name"])
+        if m and p["name"].startswith("linux-image"):
+            kernels[m.group(1)] = p["version"]
+    if not kernels:
+        return findings, None
+    running = inv.get("kernel") or ""
+    if running not in kernels:  # no uname, or a kernel that did not come as a package
+        running = max(kernels, key=lambda r: key(kernels[r])) if not running else running
+    version = kernels.get(running)
+    newest = max(kernels.values(), key=key)
+    meta = kernel_meta(inv.get("packages") or [])
+    new = [v for n, v in upgradable.items() if KERNEL_BIN_RE.match(n) and n.startswith("linux-image")]
+    candidate = max(new, key=key) if new else None
+    meta_up = [m for m in meta if m in upgradable]
+    out, seen = [], set()
+    for f in findings:
+        rel = f.get("kernel")
+        if not rel:
+            out.append(f)
+            continue
+        if rel != running or f["id"] in seen:  # another installed kernel, or the same advisory per source package
+            continue
+        seen.add(f["id"])
+        f["candidate"] = candidate
+        if not f["fixed"]:
+            f["fix"] = "none"
+        elif version and newest != version and cmp(newest, f["fixed"]) >= 0:
+            f["fix"] = "reboot"  # the fixed kernel is installed, the old one still runs
+        elif candidate and meta_up and cmp(candidate, f["fixed"]) >= 0:
+            f["fix"] = "fixable"
+            f["upgrade"] = meta_up  # what to upgrade: the meta package brings the new kernel
+        else:
+            f["fix"] = "pending"
+        out.append(f)
+    info = {"running": running, "version": version, "installed": sorted(kernels.values(), key=key),
+            "newest": newest, "candidate": candidate, "meta": meta,
+            "reboot": bool(version and newest != version)}
+    return out, info
+
+
 def _cmp_key(cmp: Callable[[str, str], int]):
     import functools
 
@@ -406,12 +491,23 @@ def fix_image(findings: list[dict], image_status: str) -> None:
             f["fix"] = "none"
 
 
+def finding_key(f: dict) -> str:
+    return f"{f.get('image') or 'host'}|{f.get('package')}|{f.get('id')}"
+
+
+def new_findings(old: dict | None, rep: dict) -> list[str]:
+    """Keys of the findings ``rep`` has and the last scan of that machine did not (all on a first scan)."""
+    had = {finding_key(f) for f in (old or {}).get("findings") or []}
+    return sorted(finding_key(f) for f in rep.get("findings") or [] if finding_key(f) not in had)
+
+
 def summarize(findings: list[dict]) -> dict[str, int]:
     s = {k: 0 for k in SEVERITIES}
     for f in findings:
         s[f["severity"]] = s.get(f["severity"], 0) + 1
     s["total"] = len(findings)
     s["fixable"] = sum(1 for f in findings if f.get("fix") in ("fixable", "image-update"))
+    s["kernel"] = sum(1 for f in findings if f.get("kernel"))
     return s
 
 
@@ -419,7 +515,8 @@ def scan(conn: Connection, vm: str, osv: Osv, update_report: dict | None,
          pkg_modules: dict[str, list[str]] | None = None) -> dict[str, Any]:
     """The vulnerability report of one guest (host packages and running images)."""
     rep: dict[str, Any] = {"vm": vm, "checked": time.time(), "error": None, "os": "", "ecosystem": None,
-                           "packages_scanned": 0, "findings": [], "images": []}
+                           "packages_scanned": 0, "findings": [], "images": [],
+                           "kernel": None}
     r = conn.run(INVENTORY_SCRIPT, timeout=900)
     if r.rc == UNREACHABLE_RC or "@@host" not in r.out:
         rep["error"] = "unreachable" if r.rc == UNREACHABLE_RC else f"inventory failed (exit {r.rc})"
@@ -435,6 +532,7 @@ def scan(conn: Connection, vm: str, osv: Osv, update_report: dict | None,
         if host["ecosystem"]:
             found = match(host, osv)
             fix_host(found, upgradable, host["ecosystem"])
+            found, rep["kernel"] = judge_kernel(found, host, upgradable, host["ecosystem"])
             for f in found:
                 f["target"] = "host"
                 mods = sorted({m for b in f["binaries"] for m in (pkg_modules or {}).get(b, [])})

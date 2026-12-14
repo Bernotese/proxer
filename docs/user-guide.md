@@ -584,6 +584,24 @@ off with the job option `vulns: false`):
 | **no fix yet** | The distribution has not fixed it | Nothing, or remove the package |
 | **newer image available** | The image's tag has a newer image in the registry | Update its compose stack |
 | **fixed upstream, image not rebuilt yet** | The image's base has a fix, but the publisher has not rebuilt the image | Wait, or use another tag |
+| **fixed kernel installed, reboot needed** | A kernel with the fix is installed, the old one still runs | Reboot the machine |
+
+**The Linux kernel is judged on its own.** A kernel is never upgraded in place: a fix arrives as a
+new kernel package that the kernel meta package (`linux-image-generic`, `linux-image-virtual`,
+`linux-image-amd64`, ...) pulls in, and it counts after a reboot. Old kernels stay installed next
+to the running one. So Proxer only reports the kernel that is running (`uname -r`), once per
+advisory, and calls a finding *update available* when the meta package would install a kernel
+that has the fix; the proposed update then upgrades the meta package. A machine without a meta
+package gets a warning, because it never receives a new kernel by itself. The Updates page shows
+the kernel in its own collapsed card per machine, so its long advisory list does not bury the
+other findings; `summary.kernel` in the API is the number of kernel findings.
+
+**Automatic checks and alerts.** *Settings › Checks and alerts* sets how often Proxer runs the
+update and vulnerability check by itself (`updates_interval_hours`, off by default; it shows up
+under Schedules) and a Discord webhook from the secret store (`alerts`). After a check, one
+message lists per machine the findings at the chosen severity or worse that the last scan of that
+machine did not have (`new` in the report). The first scan of a machine reports everything it
+finds. A failed message is noted in the run and never fails the check.
 
 On the Updates page, **Known vulnerabilities** shows the totals by severity (click one to
 filter), **Proposed updates** lists, per machine and like a dependency bot, each update that closes

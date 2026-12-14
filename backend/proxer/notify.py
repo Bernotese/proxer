@@ -76,6 +76,10 @@ def discord_payload(job: Any, jd: JobDef, status: str, public_url: str | None, m
         embed["description"] = jd.description[:500]
     if public_url:
         embed["url"] = f"{public_url.rstrip('/')}/#/jobs/{job.id}"
+    return _message(embed, mention)
+
+
+def _message(embed: dict[str, Any], mention: str | None) -> dict:
     body: dict[str, Any] = {"username": "Proxer", "embeds": [embed], "allowed_mentions": {"parse": []}}
     if mention:
         body["content"] = mention
@@ -86,6 +90,46 @@ def discord_payload(job: Any, jd: JobDef, status: str, public_url: str | None, m
         else:
             body["allowed_mentions"] = {"users": [mention.strip("<@!>")]}
     return body
+
+
+SEV_ORDER = ("critical", "high", "medium", "low", "negligible", "unknown")
+SEV_COLORS = {"critical": 0xD1242F, "high": 0xD1242F, "medium": 0xBF8700, "low": 0x8C959F}
+
+
+def new_findings_payload(fresh: dict[str, list[dict]], min_severity: str, public_url: str | None,
+                         mention: str | None) -> dict | None:
+    """One message for an update check: per machine, the findings at ``min_severity`` or worse that the
+    last scan did not have. None when nothing reaches the level."""
+    cut = SEV_ORDER.index(min_severity)
+    fields, total, worst = [], 0, len(SEV_ORDER)
+    for vm in sorted(fresh):
+        fs = sorted((f for f in fresh[vm] if SEV_ORDER.index(f.get("severity", "unknown")) <= cut),
+                    key=lambda f: (SEV_ORDER.index(f["severity"]), -(f.get("score") or 0)))
+        if not fs:
+            continue
+        total += len(fs)
+        worst = min(worst, SEV_ORDER.index(fs[0]["severity"]))
+        counts = ", ".join(f"{n} {s}" for s in SEV_ORDER if (n := sum(1 for f in fs if f["severity"] == s)))
+        fixable = sum(1 for f in fs if f.get("fix") in ("fixable", "image-update"))
+        top = ", ".join(f"{f.get('cve') or f['id']} ({f['package']})" for f in fs[:4])
+        value = f"{counts}; {fixable} fixable by an update\n{top}" + (f" +{len(fs) - 4} more" if len(fs) > 4 else "")
+        if len(fields) < 20:
+            fields.append({"name": vm, "value": value[:1000], "inline": False})
+    if not total:
+        return None
+    embed: dict[str, Any] = {
+        "title": f"{total} new known vulnerabilit{'y' if total == 1 else 'ies'} on {len(fields)} "
+                 f"machine{'' if len(fields) == 1 else 's'}"[:250],
+        "description": f"Found by the update check ({min_severity} and worse). Not in the last scan of these "
+                       "machines.",
+        "color": SEV_COLORS.get(SEV_ORDER[worst], 0x8C959F),
+        "fields": fields,
+        "footer": {"text": "Proxer · vulnerability scan (OSV.dev)"},
+        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    if public_url:
+        embed["url"] = f"{public_url.rstrip('/')}/#/updates"
+    return _message(embed, mention)
 
 
 def send_discord(url: str, payload: dict, transport: httpx.BaseTransport | None = None) -> None:
