@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import re
 import shlex
@@ -23,8 +24,10 @@ import yaml
 
 from ..models import Image, Settings
 from ..proxmox import ProxmoxClient, ProxmoxError
-from . import EngineError, Reporter
+from . import EngineError, Reporter, cancelled
 from .vms import IMAGE_TAG, MANAGED_TAG, image_tag, image_templates, tags_of
+
+log = logging.getLogger(__name__)
 
 BUILTIN_IMAGES: list[Image] = [
     Image(id="ubuntu-26.04", name="Ubuntu 26.04 LTS (Resolute)", os="ubuntu",
@@ -143,6 +146,16 @@ def vendor_data(img: Image) -> str:
         yaml.safe_dump(cfg, sort_keys=False)
 
 
+def build_vm_name(image_id: str) -> str:
+    return f"build-{image_id.replace('.', '-')}"
+
+
+def _download_name(image_id: str, partial: bool = False) -> re.Pattern[str]:
+    """File name of a verified download of this image (``partial``: of an unfinished one)."""
+    return re.compile((r"\." if partial else "") + rf"proxer-{re.escape(image_id)}-[0-9a-f]{{12}}\.qcow2"
+                      + (r"\.part" if partial else ""))
+
+
 class ImageBuilder:
     def __init__(self, client: ProxmoxClient, s: Settings, report: Reporter, http: httpx.Client | None = None,
                  poll: float = 10.0, build_timeout: float = 2400):
@@ -175,7 +188,8 @@ class ImageBuilder:
                 continue
             try:
                 self.c.get("/cluster/nextid", vmid=vmid)
-            except ProxmoxError:
+            except ProxmoxError as e:
+                log.debug("VM ID %s is not free for a template: %s", vmid, e)
                 continue
             return vmid
         raise EngineError(f"no free VM ID between {self.s.template_vmid_min} and {self.s.template_vmid_max}")
@@ -209,6 +223,8 @@ class ImageBuilder:
         content = self.c.get(f"/nodes/{node}/storage/{s.proxer_storage}/content", content="import") or []
         import_dir = Path(s.storage_mount) / "import"
         own = import_dir.is_dir() and os.access(import_dir, os.W_OK)
+        if own:
+            self.clean_partial(img, import_dir)
         if any(x.get("volid") == volid for x in content) or (own and (import_dir / filename).is_file()):
             self.r.log(f"✔ {img.id}: {filename} already downloaded")
         elif own:
@@ -222,6 +238,7 @@ class ImageBuilder:
             self.r.log(f"✔ {img.id}: downloaded and verified")
             self.r.event("image", image=img.id, step="download", status="done")
 
+        self.clean_build_vms(img)
         rows = self.rows()
         vmid = self.free_vmid(rows)
         stamp = time.strftime("%Y%m%d-%H%M", time.gmtime())
@@ -229,7 +246,7 @@ class ImageBuilder:
         firmware = {"bios": "ovmf", "efidisk0": f"{storage}:1,efitype=4m,pre-enrolled-keys=0"} \
             if img.bios == "ovmf" else {}
         upid = self.c.post(
-            f"/nodes/{node}/qemu", vmid=vmid, name=f"build-{img.id.replace('.', '-')}", **firmware,
+            f"/nodes/{node}/qemu", vmid=vmid, name=build_vm_name(img.id), **firmware,
             ostype="l26", machine=img.machine, cpu=img.cpu, cores=img.cores, memory=img.memory_mb,
             scsihw="virtio-scsi-single",
             scsi0=f"{storage}:0,import-from={volid},discard=on,ssd=1", scsi1=f"{storage}:cloudinit",
@@ -251,6 +268,8 @@ class ImageBuilder:
                        f"{', upgrading' if img.upgrade else ''}); the VM powers off when done")
             deadline = time.monotonic() + self.build_timeout
             while (self.c.get(f"{base}/status/current") or {}).get("status") != "stopped":
+                if cancelled(self.r):
+                    raise EngineError(f"build of {img.id} cancelled while build VM {vmid} was installing")
                 if time.monotonic() > deadline:
                     raise EngineError(f"build VM {vmid} did not power off within {int(self.build_timeout)}s: "
                                       f"a package was not installed (mirrors unreachable, disk full), one of "
@@ -267,7 +286,8 @@ class ImageBuilder:
             if self.s.proxmox_pool:
                 self.r.log(f"✔ {img.id}: template {vmid} is in pool {self.s.proxmox_pool}")
         except (ProxmoxError, EngineError):
-            self.r.log(f"! {img.id}: build VM {vmid} is kept so you can look at it; delete it when done")
+            self.r.log(f"! {img.id}: build VM {vmid} is kept so you can look at it; the next build of "
+                       f"{img.id} removes it")
             raise
         self.wait_listed(vmid, image_tag(img.id))
         self.r.log(f"✔ {img.id}: template {vmid} ready")
@@ -275,10 +295,54 @@ class ImageBuilder:
         self.prune(img)
         if own:
             for old in import_dir.glob(f"proxer-{img.id}-*.qcow2"):
-                if old.name != filename:
+                # The exact pattern, not just the prefix: image "ubuntu" must not match "ubuntu-24.04".
+                if old.name != filename and _download_name(img.id).fullmatch(old.name):
                     old.unlink(missing_ok=True)
                     self.r.log(f"… {img.id}: removed the older download {old.name}")
         return vmid
+
+    def clean_partial(self, img: Image, import_dir: Path) -> None:
+        """Remove half-written downloads of this image (``.proxer-<id>-<digest>.qcow2.part``) that an
+        interrupted build left behind. Jobs run one at a time, so none is in use when a build starts."""
+        pattern = _download_name(img.id, partial=True)
+        for old in import_dir.glob(".proxer-*.qcow2.part"):
+            if not pattern.fullmatch(old.name) or not old.is_file() or old.is_symlink():
+                continue
+            try:
+                old.unlink()
+                self.r.log(f"… {img.id}: removed the unfinished download {old.name}")
+            except OSError as e:
+                log.warning("cannot remove the unfinished download %s: %s", old, e)
+
+    def clean_build_vms(self, img: Image) -> None:
+        """Destroy build VMs that earlier, failed builds of this image left behind (they keep running
+        and fill the template ID range). Only a VM that is all of: a qemu VM, not a template, named
+        exactly like this image's build VM, tagged ``proxer-image`` and ``img-<id>`` and not ``proxer``,
+        with Proxer's build note as its description. Anything else is left alone. Never fatal."""
+        name, tag = build_vm_name(img.id), image_tag(img.id)
+        for row in self.rows():
+            tags = tags_of(row.get("tags"))
+            if row.get("type") != "qemu" or row.get("template") or row.get("name") != name \
+                    or IMAGE_TAG not in tags or tag not in tags or MANAGED_TAG in tags:
+                continue
+            vmid, node = int(row["vmid"]), str(row.get("node"))
+            base = f"/nodes/{node}/qemu/{vmid}"
+            try:
+                # The live config decides, not the cluster overview (which can lag behind).
+                cfg = self.c.get(f"{base}/config") or {}
+                ctags = tags_of(cfg.get("tags"))
+                if cfg.get("template") or cfg.get("name") != name or IMAGE_TAG not in ctags or tag not in ctags \
+                        or MANAGED_TAG in ctags \
+                        or not str(cfg.get("description") or "").startswith(f"Proxer image build {img.id} "):
+                    continue
+                self.r.log(f"… {img.id}: removing build VM {vmid} left over from a failed build")
+                if (self.c.get(f"{base}/status/current") or {}).get("status") != "stopped":
+                    self.c.wait_task(node, self.c.post(f"{base}/status/stop"), timeout=300)
+                self.c.wait_task(node, self.c.delete(base, purge=1, **{"destroy-unreferenced-disks": 1}),
+                                 timeout=600)
+            except ProxmoxError as e:
+                log.warning("image %s: leftover build VM %s not removed: %s", img.id, vmid, e)
+                self.r.log(f"! {img.id}: could not remove the old build VM {vmid}: {e}")
 
     def download(self, img: Image, dest: Path, algo: str, digest: str) -> None:
         """Stream the image into the shared storage and check it before Proxmox ever sees it."""
@@ -336,4 +400,5 @@ class ImageBuilder:
                 self.c.wait_task(str(r["node"]), self.c.delete(f"/nodes/{r['node']}/qemu/{r['vmid']}", purge=1),
                                  timeout=600)
             except ProxmoxError as e:
+                log.warning("image %s: old template %s not removed: %s", img.id, r["vmid"], e)
                 self.r.log(f"! {img.id}: could not remove template {r['vmid']}: {e}")

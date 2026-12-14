@@ -27,6 +27,8 @@ import time
 from collections import defaultdict, deque
 from pathlib import Path
 
+from .statefile import load_json, set_aside
+
 COOKIE = "proxer_session"
 SESSION_TTL = 12 * 3600
 MIN_PASSWORD = 8
@@ -145,11 +147,8 @@ class Auth:
 
     # --- further users (users.json) ---------------------------------------------------------------
     def _users(self) -> dict[str, dict]:
-        try:
-            data = json.loads(self.users_file.read_text()) if self.users_file.exists() else {}
-        except (ValueError, OSError):
-            return {}
-        return {k: v for k, v in data.items() if isinstance(v, dict) and k != OWNER} if isinstance(data, dict) else {}
+        data = load_json(self.users_file, {})  # a corrupt file is moved aside, never overwritten
+        return {k: v for k, v in data.items() if isinstance(v, dict) and k != OWNER}
 
     def _save_users(self, data: dict[str, dict]) -> None:
         _write_private(self.users_file, json.dumps(data, indent=2))
@@ -260,10 +259,11 @@ class Auth:
         return f"{payload}.{self._sign(payload)}"
 
     def _revoked(self) -> dict[str, float]:
+        data = load_json(self.revoked_file, {})
         try:
-            data = json.loads(self.revoked_file.read_text()) if self.revoked_file.exists() else {}
-            return {k: float(v) for k, v in data.items()} if isinstance(data, dict) else {}
-        except (ValueError, OSError, TypeError):
+            return {k: float(v) for k, v in data.items()}
+        except (ValueError, TypeError):
+            set_aside(self.revoked_file, "expiry times are not numbers")
             return {}
 
     def session_user(self, token: str | None) -> str | None:
@@ -351,10 +351,7 @@ class TokenStore:
         self._lock = threading.RLock()
 
     def _load(self) -> dict[str, dict]:
-        try:
-            return json.loads(self.path.read_text()) if self.path.exists() else {}
-        except (ValueError, OSError):
-            return {}
+        return load_json(self.path, {})  # a corrupt file is moved aside, never overwritten
 
     def _save(self, data: dict) -> None:
         _write_private(self.path, json.dumps(data, indent=2))

@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -38,6 +39,7 @@ from .models import (
     Stage,
     Triggers,
 )
+from .statefile import load_json
 from .vault import Vault, VaultError
 
 GITIGNORE = """\
@@ -50,6 +52,7 @@ BASELINE_SECRETS = "_baseline"  # scope of the baseline's secret inputs (VM name
 INPUTS_PREFIX = "inputs/"  # vault entries of secret module inputs: inputs/<vm or _baseline>/<module id>/<key>
 VAULT_REF = "vault:"  # a secret input with the value vault:<name> uses that vault entry
 JOB_SECRETS = "_job."  # + job id: scope of the secret inputs of a job's own module lists
+log = logging.getLogger(__name__)
 FILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 
 
@@ -284,10 +287,18 @@ class Store:
         return bad
 
     def get_vm(self, name: str) -> VM | None:
+        """The VM, or None when there is no such file. Raises for a file that does not load."""
         if not NAME_RE.match(name or ""):
             return None  # never build a path from something that is not a VM name
         p = self.vms_dir / f"{name}.yaml"
         return self._read_vm(p) if p.exists() else None
+
+    def try_vm(self, name: str) -> VM | None:
+        """Like get_vm, but None also for a file that does not load (see broken_vms())."""
+        try:
+            return self.get_vm(name)
+        except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError):
+            return None
 
     def save_vm(self, vm: VM, actor: str = "user") -> None:
         """Secret module inputs are split out into the vault so they never reach git."""
@@ -341,12 +352,29 @@ class Store:
 
     # --- images ---------------------------------------------------------------
     def list_images(self) -> list[Image]:
+        """Every image that loads. A broken file (hand edit) is skipped, not fatal: see broken_images()."""
         out = []
         for p in sorted(self.images_dir.glob("*.yaml")):
-            data = yaml.safe_load(p.read_text()) or {}
-            data.setdefault("id", p.stem)
-            out.append(Image(**data))
+            try:
+                out.append(self._read_image(p))
+            except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError):
+                continue
         return out
+
+    def broken_images(self) -> dict[str, str]:
+        """images/*.yaml files that do not load, with the reason."""
+        bad = {}
+        for p in sorted(self.images_dir.glob("*.yaml")):
+            try:
+                self._read_image(p)
+            except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError) as e:
+                bad[f"images/{p.name}"] = str(e).splitlines()[0][:200]
+        return bad
+
+    def _read_image(self, p: Path) -> Image:
+        data = yaml.safe_load(p.read_text()) or {}
+        data.setdefault("id", p.stem)
+        return Image(**data)
 
     def get_image(self, image_id: str) -> Image | None:
         return next((i for i in self.list_images() if i.id == image_id), None)
@@ -467,11 +495,8 @@ class Store:
 
     # --- runtime state -------------------------------------------------------
     def _json(self, name: str, default: object) -> object:
-        p = self.state_dir / name
-        try:
-            return json.loads(p.read_text()) if p.exists() else default
-        except (ValueError, OSError):
-            return default
+        # A corrupt file is moved aside (<name>.corrupt-<timestamp>) and logged, never silently replaced.
+        return load_json(self.state_dir / name, default, kind=type(default))
 
     def _save_json(self, name: str, data: object) -> None:
         self.state_dir.mkdir(exist_ok=True)
@@ -533,14 +558,16 @@ class Store:
 
     # --- git -------------------------------------------------------------
     def commit(self, message: str, author: str | None = None) -> bool:
-        self._git("add", "-A")
-        if not self._git("status", "--porcelain").strip():
-            return False
-        args = ["commit", "-q", "-m", message]
-        if author:
-            args += ["--author", f"{author} <{author}@proxer>"]
-        self._git(*args)
-        return True
+        # One commit at a time: API threads and the job thread would otherwise meet at git's index.lock.
+        with self.lock:
+            self._git("add", "-A")
+            if not self._git("status", "--porcelain").strip():
+                return False
+            args = ["commit", "-q", "-m", message]
+            if author:
+                args += ["--author", f"{author} <{author}@proxer>"]
+            self._git(*args)
+            return True
 
     def history(self, limit: int = 30) -> list[dict]:
         out = self._git("log", f"-{limit}", "--pretty=format:%h%x1f%an%x1f%aI%x1f%s")
@@ -558,7 +585,13 @@ class Store:
         }
         env.setdefault("GIT_COMMITTER_NAME", env["GIT_AUTHOR_NAME"])
         env.setdefault("GIT_COMMITTER_EMAIL", env["GIT_AUTHOR_EMAIL"])
-        res = subprocess.run(["git", *args], cwd=self.root, env=env, capture_output=True, text=True, check=True)
+        try:
+            res = subprocess.run(["git", *args], cwd=self.root, env=env, capture_output=True, text=True, check=True)
+        except subprocess.CalledProcessError as e:
+            # Only the subcommand and git's own message: never the arguments (commit messages, authors).
+            log.warning("git %s failed in %s (exit %s): %s", args[0] if args else "", self.root, e.returncode,
+                        " ".join((e.stderr or "").split())[:300])
+            raise
         return res.stdout
 
 

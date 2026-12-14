@@ -13,6 +13,7 @@ scope can use.
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -20,6 +21,7 @@ from urllib.parse import quote
 
 import httpx
 
+log = logging.getLogger(__name__)
 SERVER_INFO = {"name": "proxer", "title": "Proxer homelab control"}
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 INSTRUCTIONS = (
@@ -132,7 +134,8 @@ TOOLS: list[Tool] = [
          "GET", lambda a: "/api/updates", sample="/api/updates"),
     Tool("get_vulnerabilities", "Known vulnerabilities per VM from the last scan (runs with start_job('updates')): "
                                 "advisory, CVE, severity, package, installed and fixed version, and fix: fixable (an "
-                                "apt update fixes it; install with start_job('upgrade', target, {packages: [...]})), "
+                                "apt update fixes it; install with start_job('upgrade', target, {packages: [...]}), "
+                                "which upgrades only these apt packages and leaves compose stacks alone), "
                                 "pending, none, image-update, rebuild.",
          "GET", lambda a: "/api/vulns",
          {"severity": {"type": "string", "enum": ["critical", "high", "medium", "low", "negligible", "unknown"]},
@@ -205,13 +208,20 @@ class McpServer:
                      call_api: Callable[..., Any]) -> dict | None:
         if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("method"), str):
             return _error(msg.get("id") if isinstance(msg, dict) else None, -32600, "invalid JSON-RPC request")
-        mid, method, params = msg.get("id"), msg["method"], msg.get("params") or {}
+        mid, method, params = msg.get("id"), msg["method"], msg.get("params")
         if "id" not in msg:  # a notification (initialized, cancelled, ...): nothing to answer
             return None
+        if params is None:
+            params = {}
+        if not isinstance(params, dict):
+            return _error(mid, -32602, "params must be an object")
         try:
             result = await self._dispatch(method, params, allowed, call_api)
         except Rpc as e:
             return _error(mid, e.code, e.message)
+        except Exception as e:  # noqa: BLE001 - a JSON-RPC client gets a JSON-RPC error, never HTTP 500
+            log.exception("MCP %s failed: %s", method, type(e).__name__)
+            return _error(mid, -32603, "internal error")
         return {"jsonrpc": "2.0", "id": mid, "result": result}
 
     async def _dispatch(self, method: str, params: dict, allowed, call_api) -> dict:
@@ -241,6 +251,9 @@ class McpServer:
         unknown = [k for k in args if k not in tool.props]
         if missing or unknown:
             return _text(f"invalid arguments: missing {missing or 'nothing'}, unknown {unknown or 'nothing'}", True)
+        bad = [why for k, v in args.items() if (why := _type_error(k, v, tool.props[k]))]
+        if bad:
+            raise Rpc(-32602, "invalid arguments: " + "; ".join(bad))
         if tool.name == "save_vm" and not isinstance(args.get("vm"), dict):
             return _text("vm must be an object (see get_schema('vm'))", True)
         if "name" in tool.props and tool.name.endswith("_secret") and ".." in str(args.get("name", "")):
@@ -253,6 +266,26 @@ class McpServer:
         if tool.post:
             data = tool.post(data, args)
         return _text(json.dumps(data, ensure_ascii=False, default=str), False, data)
+
+
+_JSON_TYPES: dict[str, tuple[type, ...]] = {"string": (str,), "integer": (int,), "number": (int, float),
+                                            "boolean": (bool,), "object": (dict,), "array": (list,)}
+
+
+def _type_error(key: str, value: Any, prop: dict) -> str | None:
+    """Why ``value`` does not fit the tool's input schema for ``key`` (type, enum, minimum, maximum)."""
+    want = prop.get("type")
+    types = _JSON_TYPES.get(want) if isinstance(want, str) else None
+    if types and (not isinstance(value, types) or (isinstance(value, bool) and want != "boolean")):
+        return f"{key} must be {'an' if want[0] in 'aeio' else 'a'} {want}"
+    if isinstance(prop.get("enum"), list) and value not in prop["enum"]:
+        return f"{key} must be one of {', '.join(map(str, prop['enum']))}"
+    if want in ("integer", "number"):
+        if "minimum" in prop and value < prop["minimum"]:
+            return f"{key} must be at least {prop['minimum']}"
+        if "maximum" in prop and value > prop["maximum"]:
+            return f"{key} must be at most {prop['maximum']}"
+    return None
 
 
 def _text(text: str, is_error: bool, data: Any = None) -> dict:

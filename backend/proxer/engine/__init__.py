@@ -31,3 +31,16 @@ class NullReporter:
 
 class EngineError(Exception):
     pass
+
+
+def cancelled(r: Reporter) -> bool:
+    """Cooperative cancel: a reporter (a Job) may offer ``cancelled()``. Call this only where the run
+    then really stops early (between machines, in a wait loop): the reporter is told through
+    ``mark_stopped()``, so a run that finished all its work is not labelled cancelled."""
+    fn = getattr(r, "cancelled", None)
+    if not (callable(fn) and fn()):
+        return False
+    mark = getattr(r, "mark_stopped", None)
+    if callable(mark):
+        mark()
+    return True

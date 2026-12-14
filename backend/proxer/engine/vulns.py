@@ -24,6 +24,7 @@ confirms it.
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 import shlex
@@ -39,6 +40,8 @@ from .ssh import Connection
 from .updates import UNREACHABLE_RC, sections
 
 OSV_API = "https://api.osv.dev/v1"
+log = logging.getLogger(__name__)
+MAX_PAGES = 20  # of one querybatch chunk
 CACHE_TTL = 24 * 3600
 SEVERITIES = ("critical", "high", "medium", "low", "negligible", "unknown")
 SUMMARY_LEN = 200
@@ -278,23 +281,36 @@ class Osv:
         """{(source, version): [vuln ids]} for every package in ``eco``."""
         out: dict[tuple[str, str], list[str]] = {}
         for i in range(0, len(pkgs), 1000):
-            chunk = pkgs[i:i + 1000]
-            body = {"queries": [{"package": {"name": n, "ecosystem": eco}, "version": v} for n, v in chunk]}
-            r = self.client.post("/querybatch", json=body)
-            r.raise_for_status()
-            for (n, v), res in zip(chunk, r.json().get("results") or [], strict=False):
-                ids = [x["id"] for x in res.get("vulns") or [] if x.get("id")]
-                if ids:
-                    out[(n, v)] = ids
-        return out
+            # A large answer comes in pages: a result with ``next_page_token`` is asked again with that
+            # token as ``page_token`` until none is left (bounded, in case the API keeps handing out tokens).
+            pending: list[tuple[str, str, str | None]] = [(n, v, None) for n, v in pkgs[i:i + 1000]]
+            for _ in range(MAX_PAGES):
+                if not pending:
+                    break
+                body = {"queries": [{"package": {"name": n, "ecosystem": eco}, "version": v,
+                                     **({"page_token": t} if t else {})} for n, v, t in pending]}
+                r = self.client.post("/querybatch", json=body)
+                r.raise_for_status()
+                more: list[tuple[str, str, str | None]] = []
+                for (n, v, _t), res in zip(pending, r.json().get("results") or [], strict=False):
+                    res = res or {}
+                    have = out.setdefault((n, v), [])
+                    have += [x["id"] for x in res.get("vulns") or [] if x.get("id") and x["id"] not in have]
+                    if res.get("next_page_token"):
+                        more.append((n, v, str(res["next_page_token"])))
+                pending = more
+            if pending:
+                log.warning("OSV.dev: %d package(s) of %s still had more results after %d pages; their findings "
+                            "may be incomplete", len(pending), eco, MAX_PAGES)
+        return {k: ids for k, ids in out.items() if ids}
 
     def get(self, vid: str) -> dict | None:
         p = self.cache / f"{re.sub(r'[^A-Za-z0-9._-]', '_', vid)}.v2.json"
         try:
             if p.exists() and time.time() - p.stat().st_mtime < CACHE_TTL:
                 return json.loads(p.read_text())
-        except (OSError, ValueError):
-            pass
+        except (OSError, ValueError) as e:
+            log.debug("OSV cache entry %s not usable (%s): fetching it again", p.name, type(e).__name__)
         r = self.client.get(f"/vulns/{vid}")
         if r.status_code == 404:
             return None
@@ -303,8 +319,8 @@ class Osv:
         try:
             self.cache.mkdir(parents=True, exist_ok=True)
             p.write_text(json.dumps(data))
-        except OSError:
-            pass
+        except OSError as e:
+            log.warning("cannot write the OSV cache in %s: %s", self.cache, e)
         return data
 
     def details(self, ids: set[str]) -> dict[str, dict]:
@@ -390,6 +406,8 @@ def scan(conn: Connection, vm: str, osv: Osv, update_report: dict | None,
     r = conn.run(INVENTORY_SCRIPT, timeout=900)
     if r.rc == UNREACHABLE_RC or "@@host" not in r.out:
         rep["error"] = "unreachable" if r.rc == UNREACHABLE_RC else f"inventory failed (exit {r.rc})"
+        rep["incomplete"] = True  # says nothing about the guest: the caller keeps the last findings
+        log.warning("vulnerability scan of %s: %s", vm, rep["error"])
         return rep
     inv = parse_scan(r.out)
     host = inv["host"]
@@ -427,6 +445,12 @@ def scan(conn: Connection, vm: str, osv: Osv, update_report: dict | None,
             rep["images"].append(entry)
     except httpx.HTTPError as e:
         rep["error"] = f"OSV.dev not reachable: {type(e).__name__}: {e}"[:300]
+        rep["incomplete"] = True
+        log.warning("vulnerability scan of %s: %s", vm, rep["error"])
+    except (ValueError, TypeError, AttributeError, KeyError) as e:  # not JSON, or not the documented shape
+        rep["error"] = f"OSV.dev sent an answer Proxer cannot read ({type(e).__name__})"
+        rep["incomplete"] = True
+        log.warning("vulnerability scan of %s: %s", vm, rep["error"])
     order = {k: i for i, k in enumerate(SEVERITIES)}
     rep["findings"].sort(key=lambda f: (order.get(f["severity"], 9), -(f["score"] or 0), f["package"], f["id"]))
     for img in rep["images"]:

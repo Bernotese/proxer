@@ -250,7 +250,8 @@ def test_upgrade_selected_stacks_only_and_failures():
     assert not ok
     assert not any("upgrade --with-new-pkgs" in s and "APT_OPTS" in s for s in g.scripts)
     assert any("no compose stack 'gone'" in line for line in r.lines)
-    assert [(e["part"], e["status"]) for e in r.events] == [("stack", "failed")]
+    # the stack that failed to pull, and the one asked for by name that is not on the guest
+    assert [(e["stack"], e["status"]) for e in r.events] == [("gone", "failed"), ("app", "failed")]
     assert not any("prune" in s for s in g.scripts)
 
     g = Guest()

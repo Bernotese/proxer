@@ -374,7 +374,10 @@ class UpgradeOptions:
         from ..models import check_options
 
         v = check_options("upgrade", o)
-        return cls(apt=v.get("apt", True), packages=v.get("packages"), docker=v.get("docker", True),
+        # "Upgrade these packages" (a vulnerability fix) must not also pull and restart every compose
+        # stack: with ``packages`` the docker part runs only when ``docker`` or ``stacks`` asks for it.
+        targeted = bool(v.get("packages")) and "docker" not in v and not v.get("stacks")
+        return cls(apt=v.get("apt", True), packages=v.get("packages"), docker=v.get("docker", not targeted),
                    stacks=v.get("stacks"), prune=v.get("prune", True), reboot=v.get("reboot", False))
 
 
@@ -438,11 +441,16 @@ def upgrade(conn: Connection, vm: str, r: Reporter, opts: UpgradeOptions,
         chosen = [s for s in stacks if opts.stacks is None or s.name in opts.stacks]
         if opts.stacks:
             for missing in sorted(set(opts.stacks) - {s.name for s in stacks}):
-                r.log(f"! {vm}: no compose stack '{missing}' on the guest")
+                ok = False  # asked for by name and not updated: not a success
+                r.log(f"✘ {vm}: no compose stack '{missing}' on the guest")
+                r.event("upgrade", vm=vm, part="stack", stack=missing, status="failed",
+                        error="no such compose stack on the guest")
         for st in chosen:
             if not st.working_dir and not st.config_files:
-                r.log(f"! {vm}: stack {st.name}: working directory unknown, skipped")
-                r.event("upgrade", vm=vm, part="stack", stack=st.name, status="skipped", note="no working dir")
+                ok = False
+                r.log(f"✘ {vm}: stack {st.name}: working directory unknown, not updated")
+                r.event("upgrade", vm=vm, part="stack", stack=st.name, status="failed",
+                        error="working directory unknown")
                 continue
             r.log(f"… {vm}: stack {st.name}: docker compose pull && up -d")
             res = conn.run(stack_script(st), timeout=1800)

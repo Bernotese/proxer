@@ -1,20 +1,25 @@
 """The engine as one object: what jobs, the scheduler, the API and the CLI call."""
 from __future__ import annotations
 
+import logging
+import subprocess
 import time
 from pathlib import Path
 
 from ..models import VM, ModuleSelection
 from ..proxmox import ProxmoxClient, ProxmoxError, StatusService
 from ..store import Store
-from . import EngineError, Reporter
+from . import EngineError, Reporter, cancelled
 from .images import ImageBuilder
 from .modules import RunResult, run_modules, vm_context
 from .ssh import Connection, SSHConnection
+from .steps import StepError
 from .updates import UpdateReport, UpgradeOptions, collect, upgrade
 from .vms import MANAGED_TAG, ApplyOptions, Plan, VMApplier, VMPlan, nic_mac, plan, tags_of
 from .vulns import Osv
 from .vulns import scan as vuln_scan
+
+log = logging.getLogger(__name__)
 
 
 class Engine:
@@ -53,7 +58,8 @@ class Engine:
             mac = vm.network.mac or nic_mac(self._pve_config(client, vm).get("net0", ""))
             try:
                 ips = client.guest_ipv4(vm.node or s.default_node, vm.vmid, mac)
-            except ProxmoxError:
+            except ProxmoxError as e:
+                log.debug("%s: guest agent of VM %s gave no address: %s", vm.name, vm.vmid, e)
                 ips = []
             if ips:
                 self.store.record_address(vm.name, vm.vmid, ips)
@@ -85,7 +91,14 @@ class Engine:
                 self.forget_host_key(name, vmid)
                 self.store.set_vmid(name, vmid)
                 created.append(name)
-                self.store.commit(f"proxer: {name} is VM {vmid}")
+                try:
+                    self.store.commit(f"proxer: {name} is VM {vmid}")
+                except (subprocess.CalledProcessError, OSError) as e:
+                    # The VM ID is in the file; the commit at the end of the job picks it up. A git
+                    # problem (a parallel commit, a lock file) must not abort the apply after a clone.
+                    log.warning("apply: VM ID %s of %s is saved but not committed yet: %s", vmid, name,
+                                type(e).__name__)
+                    r.log(f"! {name}: VM ID {vmid} is saved; the git commit failed and is retried at the end")
 
             def on_address(name: str, vmid: int, ips: list[str]) -> None:
                 self.store.record_address(name, vmid, ips)
@@ -102,8 +115,8 @@ class Engine:
                     self.store.save_outputs(out)
             self.status.clear()
             for name, entry in list(self.store.load_outputs().items()):
-                vm = self.store.get_vm(name)
-                if vm and vm.vmid and entry.get("vm_id") != vm.vmid:
+                vm = self.store.try_vm(name)  # a broken file is reported by the plan, not fatal here
+                if vm and vm.vmid and isinstance(entry, dict) and entry.get("vm_id") != vm.vmid:
                     self.store.record_address(name, vm.vmid, [])
             return ok
         finally:
@@ -203,10 +216,7 @@ class Engine:
             return []
         mods = self.store.modules()
         results = []
-        try:
-            c: ProxmoxClient | None = self.client()
-        except ProxmoxError:
-            c = None
+        c = self._client_or_none()
         try:
             for vm in vms:
                 if cancelled(r):
@@ -224,8 +234,18 @@ class Engine:
                 else:  # a job's own list: only the job's stored secrets, per module
                     sels = [(m.id, dict(m.inputs)) for m in modules]
                     run_secrets = {m.id: dict((secrets or {}).get(m.id) or {}) for m in modules}
-                res = run_modules(conn, vm_context(vm, host, self._pve_config(c, vm)), sels, mods,
-                                  run_secrets, r, check_only=check_only, vault=self.store.vault, actor=_actor(r))
+                try:
+                    res = run_modules(conn, vm_context(vm, host, self._pve_config(c, vm)), sels, mods,
+                                      run_secrets, r, check_only=check_only, vault=self.store.vault,
+                                      actor=_actor(r))
+                except Exception as e:  # noqa: BLE001 - one machine must not end the run for the others
+                    # run_modules raises a masked StepError for anything unexpected; other types stay unnamed
+                    msg = str(e) if isinstance(e, StepError) else f"unexpected {type(e).__name__}"
+                    log.warning("configure %s: %s", vm.name, msg)
+                    r.log(f"✘ {vm.name}: {msg}")
+                    r.event("host", vm=vm.name, status="failed", error=msg)
+                    results.append(RunResult(vm=vm.name, error=msg))
+                    continue
                 counts = ", ".join(f"{n} {k}" for k, n in sorted(res.counts().items())) or "nothing to do"
                 if not res.error:
                     r.log(f"{'✘' if res.failed else '✔'} {vm.name}: {counts}")
@@ -241,7 +261,8 @@ class Engine:
             return {}
         try:
             return c.get(f"/nodes/{vm.node or self.store.load_settings().default_node}/qemu/{vm.vmid}/config") or {}
-        except ProxmoxError:
+        except ProxmoxError as e:
+            log.debug("%s: config of VM %s not readable: %s", vm.name, vm.vmid, e)
             return {}
 
     # --- updates -------------------------------------------------------------------
@@ -267,8 +288,8 @@ class Engine:
                     st = (c.get(f"/nodes/{vm.node or s.default_node}/qemu/{vm.vmid}/status/current") or {})
                     if st.get("status") != "running":
                         note = f"not running on Proxmox ({st.get('status') or 'unknown'})"
-                except ProxmoxError:
-                    pass  # cannot tell; try SSH anyway
+                except ProxmoxError as e:  # cannot tell; try SSH anyway
+                    log.debug("%s: status of VM %s not readable: %s", vm.name, vm.vmid, e)
             host = None if note else self.address(vm, c)
             if not note and not host:
                 note = "no address yet (static IP, or a running guest agent, is needed)"
@@ -284,7 +305,8 @@ class Engine:
     def _client_or_none(self) -> ProxmoxClient | None:
         try:
             return self.client()
-        except ProxmoxError:
+        except ProxmoxError as e:
+            log.warning("no Proxmox client (%s): going on with the recorded addresses", e)
             return None
 
     def _record(self, r: Reporter, rep: UpdateReport) -> dict:
@@ -332,6 +354,18 @@ class Engine:
             rep = vuln_scan(conn, vm.name, osv, update, self._pkg_modules(vm))
         finally:
             osv.close()
+        if rep.pop("incomplete", False):
+            # A failed scan says nothing about the guest: keep the last findings, store only the error
+            # (and never report "0 known vulnerabilities" for it).
+            old = self.store.load_vulns().get(vm.name)
+            kept = isinstance(old, dict) and "findings" in old
+            if kept:
+                rep = {**old, "error": rep["error"], "error_at": time.time()}
+            self.store.save_vulns(vm.name, rep)
+            r.event("vulns", vm=vm.name, status="failed", summary=rep.get("summary") or {}, error=rep["error"])
+            r.log(f"! {vm.name}: vulnerability scan failed: {rep['error']}"
+                  + ("; the findings of the last scan are kept" if kept else ""))
+            return rep
         self.store.save_vulns(vm.name, rep)
         s = rep.get("summary") or {}
         r.event("vulns", vm=vm.name, status="failed" if rep.get("error") and not s.get("total") else "checked",
@@ -400,14 +434,20 @@ class Engine:
     def drift(self, r: Reporter, guests: bool = True) -> dict:
         items: list[dict] = []
         error = None
+        plan_errors = 0
         try:
             p = self.plan()
+            # A VM that is not created yet is not drift (neither is one that cannot be created yet: the
+            # plan says so). Errors of existing VMs and broken spec files are: nothing was compared.
+            pending = {vp.vm.name for vp in p.vms if not vp.exists}
             for ch in p.changes:
-                if ch.kind in ("create", "error"):
+                if ch.kind == "create" or (ch.kind == "error" and ch.vm in pending):
                     continue
+                if ch.kind == "error":  # not managed, a disk that would shrink, a broken spec file, ...
+                    plan_errors += 1
                 items.append({"level": "infra", **ch.to_dict()})
-            missing = [c.vm for c in p.changes if c.kind == "create" and self.store.get_vm(c.vm)
-                       and self.store.get_vm(c.vm).vmid]  # type: ignore[union-attr]
+            missing = [c.vm for c in p.changes if c.kind == "create"
+                       and getattr(self.store.try_vm(c.vm), "vmid", None)]
             for name in missing:
                 items.append({"level": "infra", "vm": name, "kind": "missing",
                               "note": "the VM is in the spec with a VM ID but does not exist on Proxmox"})
@@ -425,6 +465,8 @@ class Engine:
                         if sr.status in ("drift", "failed"):
                             items.append({"level": "guest", "vm": res.vm, "kind": sr.status, "module": sr.module,
                                           "step": sr.step, "note": sr.detail})
+        if plan_errors and error is None:
+            error = f"{plan_errors} VM(s) or spec file(s) could not be compared (see the items)"
         report = {"checked": time.time(), "ok": error is None, "error": error, "items": items}
         self.store.save_drift(report)
         r.event("drift", **report)
@@ -455,12 +497,6 @@ class Engine:
             return {img.id: b.versions(img.id, rows) for img in self.store.list_images()}
         finally:
             c.close()
-
-
-def cancelled(r: Reporter) -> bool:
-    """Cooperative cancel: a reporter (a Job) may offer ``cancelled()``; checked between machines."""
-    fn = getattr(r, "cancelled", None)
-    return bool(fn()) if callable(fn) else False
 
 
 class _Quiet:

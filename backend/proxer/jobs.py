@@ -50,6 +50,7 @@ class Job:
     rerun_of: str | None = None
     started: float | None = None
     cancel_requested: bool = False
+    stopped_early: bool = False  # the engine saw the cancel request and skipped work because of it
     pipeline: dict | None = None  # stages -> steps -> status (+ per-host status) of a pipeline run
     cond: threading.Condition = field(default_factory=threading.Condition, repr=False)
 
@@ -68,6 +69,11 @@ class Job:
 
     def cancelled(self) -> bool:
         return self.cancel_requested
+
+    def mark_stopped(self) -> None:
+        """Called by the engine where it stops early after a cancel request (engine.cancelled()). Only
+        then the run ends as "cancelled": one that finished all its work stays succeeded or failed."""
+        self.stopped_early = True
 
     def _track(self, ev: dict) -> None:
         """Keep the pipeline state current from its events (the UI does the same from the stream)."""
@@ -98,7 +104,9 @@ class Job:
             pass
 
     def to_json(self) -> dict:
-        return {**self.summary(), "log": self.lines, "events": self.events, "pipeline": self.pipeline}
+        with self.cond:  # a snapshot: the job thread adds lines, events and pipeline keys meanwhile
+            return {**self.summary(), "log": list(self.lines), "events": list(self.events),
+                    "pipeline": copy.deepcopy(self.pipeline)}
 
     @classmethod
     def from_json(cls, data: dict) -> Job:
@@ -134,6 +142,13 @@ def skipped_replacements(r: Any, events: list[dict]) -> list[str]:
     return names
 
 
+def _mtime(p: Path) -> float:
+    try:
+        return p.stat().st_mtime
+    except OSError:  # removed meanwhile
+        return 0.0
+
+
 def load_env_file(path: Path) -> dict[str, str]:
     env: dict[str, str] = {}
     if path.exists():
@@ -153,7 +168,7 @@ class JobRunner:
         self.after = after or (lambda job: None)  # called after every job (commit, cache clear)
         self.notify = notify  # called at the end of a pipeline run with its final status
         self.jobs: dict[str, Job] = {}
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
 
     @property
     def jobs_dir(self) -> Path:
@@ -184,18 +199,24 @@ class JobRunner:
             tmp = self.jobs_dir / f".{job.id}.tmp"
             tmp.write_text(json.dumps(job.to_json()))
             tmp.replace(self.jobs_dir / f"{job.id}.json")
-            old = sorted(self.jobs_dir.glob("*.json"), key=lambda p: p.stat().st_mtime)[:-KEEP_JOBS]
-            for p in old:
-                p.unlink(missing_ok=True)
-                self.jobs.pop(p.stem, None)
+            with self._lock:  # other threads iterate snapshots of self.jobs taken under the same lock
+                old = sorted(self.jobs_dir.glob("*.json"), key=_mtime)[:-KEEP_JOBS]
+                for p in old:
+                    p.unlink(missing_ok=True)
+                    self.jobs.pop(p.stem, None)
         except OSError as err:  # the log is still in memory; never fail a run over this
             log.warning("cannot save job %s to %s: %s", job.id, self.jobs_dir, err)
 
+    def all(self) -> list[Job]:
+        """A snapshot of the known jobs: safe to iterate while jobs start, end and are pruned."""
+        with self._lock:
+            return list(self.jobs.values())
+
     def busy(self) -> bool:
-        return any(j.status in ("queued", "running") for j in self.jobs.values())
+        return any(j.status in ("queued", "running") for j in self.all())
 
     def runs_of(self, job_id: str) -> list[Job]:
-        return sorted((j for j in self.jobs.values() if j.job_def == job_id), key=lambda j: -j.created)
+        return sorted((j for j in self.all() if j.job_def == job_id), key=lambda j: -j.created)
 
     def submit(self, action: Action | str, target: str | None = None, options: dict | None = None,
                source: str = "ui", wait: bool = False, actor: str | None = None,
@@ -286,7 +307,7 @@ class JobRunner:
                 ok = e.update(job, names, o)
             else:
                 raise JobFailed(f"unknown action {job.action}")
-            if job.cancel_requested:
+            if job.stopped_early:
                 final = "cancelled"
                 job.log(f"■ {job.action} cancelled")
             elif not ok:
@@ -295,7 +316,7 @@ class JobRunner:
                 final = "succeeded"
                 job.log(f"✔ {job.action} finished")
         except (JobFailed, EngineError, ProxmoxError) as err:
-            final = "cancelled" if job.cancel_requested else "failed"
+            final = "cancelled" if job.stopped_early else "failed"
             job.log(f"✘ {err}")
         except Exception as err:  # noqa: BLE001 - surface anything to the UI log
             final = "failed"

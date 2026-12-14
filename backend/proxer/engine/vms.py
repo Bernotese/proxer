@@ -9,16 +9,20 @@ drift report (on a schedule) and the input for *adopt* (copy what Proxmox has in
 from __future__ import annotations
 
 import ipaddress
+import logging
 import re
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote
 
 from ..models import VM, Network, Settings
 from ..proxmox import ProxmoxClient, ProxmoxError
-from . import EngineError, Reporter
+from . import EngineError, Reporter, cancelled
+
+log = logging.getLogger(__name__)
 
 MANAGED_TAG = "proxer"
 IMAGE_TAG = "proxer-image"
@@ -485,6 +489,10 @@ class VMApplier:
         for vp in p.vms:
             if self.opts.only is not None and vp.vm.name not in self.opts.only:
                 continue
+            if cancelled(self.r):
+                self.r.log("! cancelled: the remaining machines are skipped")
+                self.failed.append("cancelled")
+                return False
             errors = [c for c in vp.changes if c.kind == "error"]
             if errors:
                 for c in errors:
@@ -502,6 +510,9 @@ class VMApplier:
         for c in p.broken:
             self.r.log(f"✘ {c.vm}: {c.note}")
             self.r.event("change", **c.to_dict(), status="failed")
+            # A spec file that does not load was not applied: the run did not do what the spec says.
+            if self.opts.only is None or Path(c.vm).stem in self.opts.only:
+                self.failed.append(c.vm)
         if p.broken and orphans and self.opts.allow_destroy:
             self.r.log(f"✘ refusing to destroy {len(orphans)} VM(s) that are not in the spec while "
                        f"{len(p.broken)} spec file(s) do not load: their VM would look like an orphan")
@@ -570,6 +581,7 @@ class VMApplier:
         want = desired_state(vm, self.s, self.key)
         base = f"/nodes/{vp.node}/qemu/{vp.vmid}"
         data = config_payload(vp.changes, vp.config, want)
+        regen_error = ""
         if data:
             self.r.log(f"… {vm.name}: updating {', '.join(sorted(data))}")
             self.c.wait_task(vp.node, self.c.post(f"{base}/config", **data), timeout=self.opts.task_timeout)
@@ -577,7 +589,8 @@ class VMApplier:
                 try:
                     self.c.put(f"{base}/cloudinit")
                 except ProxmoxError as e:
-                    self.r.log(f"! {vm.name}: could not regenerate the cloud-init drive: {e}")
+                    regen_error = str(e)
+                    log.warning("%s: cloud-init drive of VM %s not regenerated: %s", vm.name, vp.vmid, e)
         for c in vp.changes:
             if c.kind == "resize":
                 disk = boot_disk(vp.config) or "scsi0"
@@ -594,6 +607,12 @@ class VMApplier:
             self.r.event("change", **c.to_dict(), status="applied")
         notes = sorted({c.note for c in vp.changes if c.note})
         self.r.log(f"✔ {vm.name}: {len(vp.changes)} change(s) applied" + (f" ({'; '.join(notes)})" if notes else ""))
+        if regen_error:
+            # The config is saved, but the guest never sees the new user, keys or addresses: not a success.
+            self.r.log(f"✘ {vm.name}: could not regenerate the cloud-init drive: {regen_error}")
+            self.r.event("vm", vm=vm.name, status="failed", vmid=vp.vmid,
+                         error=f"could not regenerate the cloud-init drive: {regen_error}")
+            self.failed.append(vm.name)
         if vm.started and self.opts.wait_for_ip:
             self._wait_ip(vp.node, vp.vmid or 0, vm.name, quick=True, mac=nic_mac(vp.config.get("net0", "")))
 
@@ -611,8 +630,12 @@ class VMApplier:
                          timeout=self.opts.task_timeout)
         self.on_vmid(vm.name, vmid)
         base = f"/nodes/{node}/qemu/{vmid}"
-        config = self.c.get(f"{base}/config") or {}
         want = desired_state(vm, s, self.key)
+        # The tag first, in its own call: if the larger config call below fails (unknown bridge, storage
+        # without cloud-init, a rejected key), the clone is still a VM Proxer manages and can fix or destroy.
+        self.c.wait_task(node, self.c.post(f"{base}/config", tags=";".join(want["tags"])),
+                         timeout=self.opts.task_timeout)
+        config = self.c.get(f"{base}/config") or {}
         data = {
             "cores": want["cores"], "sockets": 1, "memory": want["memory"], "description": want["description"] or None,
             "tags": ";".join(want["tags"]), "onboot": want["onboot"], "agent": "enabled=1",
