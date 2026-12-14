@@ -37,13 +37,12 @@ Every run is a job with a live log and structured events (`plan`, `change`, `tas
 ## Workspace layout (`/var/lib/proxer/workspace`)
 
 ```
-proxer.yaml           settings: endpoint, node/storage/bridge defaults, shared storage, drift interval
+proxer.yaml           settings: endpoint, node/storage/bridge/image defaults, shared storage, drift interval
 vms/<name>.yaml       one VM: hardware, network, image, modules and their inputs
 images/<id>.yaml      one OS image: source URL, checksum URL, baked packages, versions to keep, schedule
 modules/<id>/         your own modules; a folder with a built-in id replaces the built-in one
 baseline.yaml         modules every machine gets before its own
 jobs/<id>.yaml        job definitions: stages of steps (action + host scope + modules), triggers, Discord
-schedules.yaml        cron schedules of 0.3; moved into jobs/ on the first start, then empty
 AGENTS.md             guide for people and AIs; rewritten on every start
 .proxer/              runtime, git-ignored: jobs/ (runs), drift.json, updates.json, vulns.json,
                       outputs.json (addresses), schedules.json (trigger state), job-tokens.json
@@ -178,8 +177,8 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/info`, `/api/health` | Version, SSH public key |
 | GET | `/api/auth/status` | Is the login on, is a password set, is this request logged in, minimum password length (public) |
 | POST | `/api/auth/login`, `/api/auth/logout`, `/api/auth/password` | Log in (`username`, `password`; sets the session cookie), log out, change your own password |
-| GET | `/api/schema/{vm,image,module,settings,schedules,baseline,job}` | JSON Schema of each file type |
-| GET/PUT | `/api/settings` | `proxer.yaml` (PUT: admin role or admin token; the endpoint stays the bound one) |
+| GET | `/api/schema/{vm,image,module,settings,baseline,job}` | JSON Schema of each file type |
+| GET/PUT | `/api/settings` | `proxer.yaml` (PUT: admin role or admin token; the endpoint stays the bound one; `default_image` must be an image or a static template, or empty) |
 | GET | `/api/settings/connection` | Endpoint the Proxmox token is bound to, TLS mode (`ca`, `system`, `off`) |
 | GET | `/api/modules`, `/api/modules/{id}` | Modules with inputs, steps as data, usage (`used_by`, `in_baseline`, `drift_on`); one module with its YAML, spec and templates |
 | PUT, DELETE | `/api/modules/{id}` | Create or replace a workspace module (`spec` or raw `yaml`, plus `templates`/`files`; files the editor cannot edit are kept, `GET` lists them as `kept_files`; `?create=true` answers 409 when the id exists); delete it (an override falls back to the built-in) |
@@ -188,15 +187,15 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET, PUT | `/api/baseline` | Modules every machine gets (`baseline.yaml`) |
 | GET | `/api/variables` | Read-only: settings, baseline inputs, per machine × module the effective input values with their source (`default`, `baseline`, `machine`, `unset`), `vm.*` per machine, documented `facts.*`; secrets only as set/unset and the vault entry that holds them (names only, nothing is decrypted); dependency warnings per machine |
 | GET | `/api/vms`, `/api/vms/{name}` | VMs with address, secret keys set, drift count, `modules_effective` (what runs: baseline modules unless excluded, then its own, in run order, with `source`) and `module_warnings` (missing `requires`, conflicts) |
-| POST | `/api/vms` | Create a VM spec; 409 when the name exists |
+| POST | `/api/vms` | Create a VM spec; 409 when the name exists. A spec without `image` (here and in PUT) gets `settings.default_image` |
 | PUT/DELETE | `/api/vms/{name}` | Create/update/remove the spec (and commit) |
 | POST | `/api/preview` | Spec YAML, desired Proxmox settings and module steps for an unsaved VM |
 | GET | `/api/plan` | What an apply would change right now |
 | GET | `/api/drift`, POST `/api/drift/adopt` | Last drift report; adopt one field into the spec |
 | GET | `/api/updates`, `/api/vms/{name}/updates` | Last update check per VM (apt, reboot, docker stacks and images) |
 | GET | `/api/images` | Images with their built versions (there is no GET for one image) |
-| PUT, DELETE | `/api/images/{id}` | Create or change an image; remove it (409 while a machine uses it) |
-| GET | `/api/schedules` | All cron triggers (jobs, images, drift) with next and last run; `PUT` (deprecated) upserts job definitions |
+| PUT, DELETE | `/api/images/{id}` | Create or change an image; remove it (409 while a machine uses it or it is the default image) |
+| GET | `/api/schedules` | All cron triggers (jobs, images, drift) with next and last run (read-only: schedules are triggers of job definitions) |
 | GET | `/api/status`, `/api/vms/{name}/status`, `/api/nodes` | Live status, node usage, storages, bridges |
 | GET | `/api/doctor`, `/api/proxmox/check` | Readiness checks |
 | GET/POST/DELETE | `/api/tokens`, `/api/tokens/{name}` | API tokens with `scope` (read, write, admin, secrets) and `expires_days` (admin role or admin token) |
@@ -245,6 +244,13 @@ sessions last 12 hours and survive restarts. Logging out puts the session on a r
 which ends every session; changing another user's password or role, or disabling them, bumps that
 user's epoch, which ends only their sessions. Old password hashes (scrypt N=2^14) are re-hashed
 with N=2^17 on the next login.
+
+In the UI (`frontend/src/api.ts`, `components/SessionExpired.tsx`) a 401 on any call outside
+`/api/auth/` while the app is open means the session ended: the app keeps the page mounted and
+shows a login dialog on top. A GET that got the 401 (and every GET started while the dialog is
+open) waits for the login and is then sent again, one per URL; any other method fails with
+"session expired" and is never repeated automatically, the user presses the button again. A login
+as the same user resumes; a login as another user, or leaving the dialog, reloads the app.
 
 API tokens (`pxr_…`, stored as SHA-256) carry a scope and an optional expiry: `read` tokens GET
 (plus a few POSTs that change nothing: `/api/preview`, `/api/images/preview`,

@@ -21,8 +21,8 @@ Read first: [docs/architecture.md](docs/architecture.md) (design, data flow, API
 ```
 backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyproject.toml
   proxer/main.py         FastAPI app, all /api routes, serves the built UI from proxer/static/
-  proxer/models.py       Pydantic models for every workspace file (VM, Image, Baseline, JobDef, Settings,
-                         Schedules) and the strict option models per action (check_options)
+  proxer/models.py       Pydantic models for every workspace file (VM, Image, Baseline, JobDef, Settings)
+                         and the strict option models per action (check_options)
   proxer/store.py        Workspace git repo: read/write YAML, commit, migrations of old workspaces
   proxer/vault.py        Secret store: .proxer/vault.enc (AES-256-GCM), environments, access levels, audit
   proxer/proxmox.py      httpx client for the Proxmox REST API
@@ -52,14 +52,16 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/modules/<id>/   Built-in modules: module.yaml (+ templates/*.j2, files/)
   tests/                 pytest; fakepve.py = in-memory Proxmox VE 9 API via httpx.MockTransport
 frontend/                React 19 + TypeScript + Vite; builds into backend/proxer/static/
-  src/api.ts             Typed fetch wrapper for every endpoint; src/types.ts mirrors the Pydantic models
+  src/api.ts             Typed fetch wrapper for every endpoint (holds GETs while the session is expired);
+                         src/types.ts mirrors the Pydantic models
   src/router.ts          Tiny hash router (no react-router), useDirtyGuard for unsaved changes
+  src/login.ts           useLoginForm(): state of the login page and of the "session expired" dialog
   src/me.ts              Who is logged in; useRole() gives canWrite / admin for hiding write actions
   src/pages/*.tsx        One page per area: VmList, VmEditor, Rollout, Images, Updates + Vulns, Jobs +
                          JobEditor, Schedules, Modules + ModuleEditor, Secrets, Variables, CodeBrowser,
                          History, Logs, Users, Settings, Login
   src/components/        Shared UI (ui.tsx, icons.tsx, ModuleInputs, PlanTable, RunButtons, LiveStatus,
-                         SecretRef, CommandPalette)
+                         SecretRef, CommandPalette, SessionExpired)
 install/                 Bash installers in the style of the Proxmox community scripts
   proxer.sh              Runs on the PVE host: storage, LXC, PVE user/role/token, then calls:
   proxer-install.sh      Runs inside the container: build UI, venv, proxer.service, SSH key, backup timer

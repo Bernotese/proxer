@@ -79,7 +79,7 @@ release, `PROXER_VERSION=X.Y.Z proxer-update` pins one (workspace and secrets st
 |---|---|
 | `/opt/proxer/{src,venv}` | source and Proxer venv |
 | `/etc/proxer/` | `proxer.env`, `secrets.env` (Proxmox token), `ssh/`, `admin.hash`, `api-tokens.json`, `vault.key` (key of the secret store), `backup.pass` (backup passphrase) |
-| `/var/lib/proxer/workspace` | the git repo: `vms/`, `images/`, `modules/`, `jobs/`, `baseline.yaml`, `proxer.yaml` (and `schedules.yaml`, legacy, kept empty) |
+| `/var/lib/proxer/workspace` | the git repo: `vms/`, `images/`, `modules/`, `jobs/`, `baseline.yaml`, `proxer.yaml` |
 | `/mnt/proxer-storage` | the host's `proxer` storage (snippets, image imports) |
 
 ## API
@@ -99,7 +99,7 @@ curl -s -H "Authorization: Bearer $TOKEN" -X POST $PROXER/api/jobs \
 ```
 
 JSON Schemas for every file type:
-`/api/schema/{vm,image,module,settings,schedules,baseline,job}`. The
+`/api/schema/{vm,image,module,settings,baseline,job}`. The
 workspace's `AGENTS.md` explains the layout and rules for AI agents.
 
 ## Development

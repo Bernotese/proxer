@@ -98,6 +98,8 @@ export type Settings = {
   /** update and vulnerability check of every running machine every N hours; 0 = off */
   updates_interval_hours: number
   alerts: Alerts
+  /** image of a machine that names none (an image id or a static template key); '' = none */
+  default_image: string
   public_url?: string | null
   /** null = PROXER_LOG_LEVEL from the environment (default info) */
   log_level?: LogLevel | null

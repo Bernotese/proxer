@@ -1,32 +1,8 @@
-import { useState } from 'react'
-import { api, ApiError } from '../api'
+import { useLoginForm } from '../login'
 import { ErrorBox, Led } from '../components/ui'
 
 export default function Login({ configured, onLogin }: { configured: boolean; onLogin: () => void }) {
-  const [username, setUsername] = useState(() => localStorage.getItem('proxer:last-user') ?? 'admin')
-  const [password, setPassword] = useState('')
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  // 429 = too many failed logins; anything else (a wrong password) is only "refused"
-  const [locked, setLocked] = useState(false)
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setBusy(true)
-    setError(null)
-    setLocked(false)
-    try {
-      await api.login(username.trim().toLowerCase(), password)
-      localStorage.setItem('proxer:last-user', username.trim().toLowerCase())
-      onLogin()
-    } catch (err) {
-      setError((err as Error).message)
-      setLocked(err instanceof ApiError && err.status === 429)
-      setPassword('')
-    } finally {
-      setBusy(false)
-    }
-  }
+  const { username, setUsername, password, setPassword, error, busy, locked, submit } = useLoginForm(onLogin)
 
   return (
     <div className="login-wrap">

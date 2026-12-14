@@ -87,7 +87,7 @@ WEB = {"name": "web01", "cores": 2, "tags": ["web"],
 
 def test_workspace_layout(env):
     ws = env.ws
-    assert (ws / "proxer.yaml").exists() and (ws / "schedules.yaml").exists()
+    assert (ws / "proxer.yaml").exists() and not (ws / "schedules.yaml").exists()
     assert {p.stem for p in (ws / "images").glob("*.yaml")} == {"ubuntu-26.04", "ubuntu-24.04", "ubuntu-22.04",
                                                                  "debian-12", "debian-13"}
     assert (ws / "baseline.yaml").exists()
@@ -269,17 +269,16 @@ def test_images_and_schedules(env):
     ids = {s["id"] for s in c.get("/api/schedules").json()}
     assert {"drift", "image:debian-12"} <= ids
 
-    bad = {"schedules": [{"id": "x", "cron": "61 * * * *", "action": "drift"}]}
-    assert c.put("/api/schedules", json=bad).status_code == 422
-    taken = {"schedules": [{"id": "drift", "cron": "0 * * * *", "action": "drift"}]}
-    assert c.put("/api/schedules", json=taken).status_code == 422
+    # Schedules are triggers of job definitions; /api/schedules only lists them.
     good = {"schedules": [{"id": "nightly", "cron": "0 3 * * *", "action": "configure"}]}
-    rows = {s["id"]: s for s in c.put("/api/schedules", json=good).json()}
-    # The old schedules API still works: the entry becomes the job definition jobs/nightly.yaml.
+    assert c.put("/api/schedules", json=good).status_code == 405
+    assert c.get("/api/schema/schedules").status_code == 404
+    jd = {"id": "nightly", "name": "Nightly", "triggers": {"schedules": ["0 3 * * *"]},
+          "stages": [{"name": "run", "steps": [{"name": "configure", "action": "configure", "hosts": {"all": True}}]}]}
+    assert c.put("/api/job-defs/nightly", json=jd).status_code == 200
+    rows = {s["id"]: s for s in c.get("/api/schedules").json()}
     assert rows["job:nightly:0"]["next"] and not rows["job:nightly:0"]["builtin"]
-    assert "nightly" not in (c.ws / "schedules.yaml").read_text()
-    jd = yaml.safe_load((c.ws / "jobs" / "nightly.yaml").read_text())
-    assert jd["triggers"]["schedules"] == ["0 3 * * *"] and jd["stages"][0]["steps"][0]["action"] == "configure"
+    assert not (c.ws / "schedules.yaml").exists()
     assert c.delete("/api/images/debian-12").json()["ok"]
     assert c.delete("/api/images/debian-12").status_code == 404
 

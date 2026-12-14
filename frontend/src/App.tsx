@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { api, UNAUTHORIZED } from './api'
+import { api, ApiError, sessionRestored, UNAUTHORIZED } from './api'
 import { useRoute } from './router'
 import { useTheme } from './theme'
 import type { AuthStatus, Info, Me } from './types'
@@ -9,6 +9,7 @@ import { Icon } from './components/icons'
 import { Led } from './components/ui'
 import CommandPalette, { type PaletteItem } from './components/CommandPalette'
 import Login from './pages/Login'
+import SessionExpired from './components/SessionExpired'
 import VmList from './pages/VmList'
 import VmEditor from './pages/VmEditor'
 import CodeBrowser from './pages/CodeBrowser'
@@ -56,20 +57,24 @@ const ADMIN_PAGES = new Set(['users', 'logs'])
 export default function App() {
   const [auth, setAuth] = useState<AuthStatus | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // The session ended while the app was in use: the login dialog goes on top, the page stays (see SessionExpired).
+  const [expired, setExpired] = useState(false)
   const check = () => api.authStatus().then((a) => { setAuth(a); setError(null) }).catch((e) => setError(e.message))
 
   useEffect(() => {
     check()
-    const onUnauthorized = () => setAuth((a) => (a ? { ...a, logged_in: false } : a))
+    const onUnauthorized = () => setExpired(true)
     window.addEventListener(UNAUTHORIZED, onUnauthorized)
     return () => window.removeEventListener(UNAUTHORIZED, onUnauthorized)
   }, [])
 
   if (!auth) return <div className="login-wrap">{error ? <div className="error">Cannot reach Proxer: {error}</div> : null}</div>
-  if (!auth.logged_in) return <Login configured={auth.configured} onLogin={check} />
+  // No session on arrival, or after "Log out": the login page. A 401 that came in meanwhile needs no dialog.
+  if (!auth.logged_in) return <Login configured={auth.configured} onLogin={() => { sessionRestored(); setExpired(false); check() }} />
   const logout = async () => {
     try {
-      await api.logout()
+      // 401: the session is already over, which is what a logout wants
+      await api.logout().catch((e) => { if (!(e instanceof ApiError && e.status === 401)) throw e })
       setAuth((a) => (a ? { ...a, logged_in: false } : a))
       check()
     } catch (e) {
@@ -77,13 +82,16 @@ export default function App() {
       throw new Error(`Logout failed, the session may still be active: ${(e as Error).message}`)
     }
   }
-  return <Shell authEnabled={auth.auth_enabled} minPassword={auth.min_password} onLogout={logout} />
+  return <Shell authEnabled={auth.auth_enabled} minPassword={auth.min_password} onLogout={logout}
+    expired={expired} onResumed={() => setExpired(false)} />
 }
 
 const THEME_LABEL = { system: 'Theme: follows the system', light: 'Theme: light', dark: 'Theme: dark' } as const
 const THEME_ICON = { system: 'auto', light: 'sun', dark: 'moon' } as const
 
-function Shell({ authEnabled, minPassword, onLogout }: { authEnabled: boolean; minPassword: number; onLogout: () => Promise<void> }) {
+function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
+  authEnabled: boolean; minPassword: number; onLogout: () => Promise<void>; expired: boolean; onResumed: () => void
+}) {
   const route = useRoute()
   const [info, setInfo] = useState<Info | null>(null)
   const [me, setMe] = useState<Me | null>(null)
@@ -135,7 +143,7 @@ function Shell({ authEnabled, minPassword, onLogout }: { authEnabled: boolean; m
 
   return (
     <MeContext.Provider value={me}>
-    <div className={menu ? 'shell menu-open' : 'shell'}>
+    <div className={menu ? 'shell menu-open' : 'shell'} inert={expired}>
       <a className="skip-link" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus() }}>Skip to content</a>
       <header className="topbar">
         <button className="icon-btn" aria-label="Menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)}><Icon name={menu ? 'x' : 'menu'} size={20} /></button>
@@ -190,6 +198,8 @@ function Shell({ authEnabled, minPassword, onLogout }: { authEnabled: boolean; m
       </main>
       {palette && <CommandPalette pages={pages} onClose={() => { setPalette(false); setMenu(false) }} />}
     </div>
+    {expired && <SessionExpired user={me?.kind === 'user' ? me.name : null}
+      onResumed={() => { onResumed(); api.me().then(setMe).catch(() => {}) }} />}
     </MeContext.Provider>
   )
 }

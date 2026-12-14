@@ -11,7 +11,7 @@ from proxer.engine import EngineError, NullReporter
 from proxer.engine.cron import Cron, CronError, validate
 from proxer.engine.images import BUILTIN_IMAGES, ImageBuilder, fetch_checksum, vendor_data
 from proxer.engine.vms import image_templates
-from proxer.models import Image, ImageFile, Schedule, Schedules, Settings
+from proxer.models import Image, ImageFile, Settings
 from proxer.proxmox import ProxmoxClient
 
 SHA256 = "a" * 64
@@ -189,10 +189,10 @@ def test_scheduler(store):
     s = store.load_settings()
     s.drift_interval_min = 0
     store.save_settings(s, commit=False)
-    store.save_schedules(Schedules(schedules=[
-        Schedule(id="nightly", cron="0 3 * * *", action="configure"),
-        Schedule(id="off", cron="* * * * *", action="drift", enabled=False),
-    ]))
+    (store.root / "schedules.yaml").write_text(yaml.safe_dump({"schedules": [
+        {"id": "nightly", "cron": "0 3 * * *", "action": "configure"},
+        {"id": "off", "cron": "* * * * *", "action": "drift", "enabled": False},
+    ]}))
     assert store.migrate_schedules() == ["nightly", "off"]  # 0.3 schedules become job definitions
     i = store.get_image("ubuntu-24.04")
     store.save_image(i.model_copy(update={"schedule": "0 4 * * 0"}))

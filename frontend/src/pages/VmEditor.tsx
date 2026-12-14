@@ -33,15 +33,16 @@ export default function VmEditor({ name }: { name?: string }) {
   const leave = useDirtyGuard(dirty && canWrite)
 
   useEffect(() => {
-    api.settings().then((st) => {
+    const loaded = api.settings().then((st) => {
       setSettings(st)
-      // a new machine starts with the SSH user from Settings (not a hard-coded 'proxer')
-      if (!name) setVm((v) => (v && v.user === 'proxer' ? { ...v, user: st.ssh_user || v.user } : v))
+      // a new machine starts with the SSH user and the default image from Settings
+      if (!name) setVm((v) => (v ? { ...v, user: v.user === 'proxer' ? st.ssh_user || v.user : v.user, image: v.image || st.default_image } : v))
     }).catch((e) => setError(e.message))
     api.modules().then(setCatalog).catch((e) => setError(e.message))
-    api.images().then((r) => {
+    api.images().then(async (r) => {
       setImages(r.images)
-      // a new machine starts with an image that exists: the first built one, else the first one
+      await loaded
+      // without a default image a new machine starts with one that exists: the first built one, else the first one
       if (!name) setVm((v) => (v && !v.image ? { ...v, image: (r.images.find((i) => i.versions.length > 0) ?? r.images[0])?.id ?? '' } : v))
     }).catch(() => {})
     api.nodes().then(setNodes).catch(() => {})
