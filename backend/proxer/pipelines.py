@@ -337,11 +337,11 @@ def _per_host(rep: StepReporter, engine: Engine, a: str, hosts: list[str], opts:
 
 def run_backup(workspace: Path) -> dict:
     from .backup import create_backup, default_dest
-    from .config import CONFIG_DIR
+    from .config import BACKUP_PASSPHRASE_FILE, CONFIG_DIR
 
     try:
-        out = create_backup(workspace, CONFIG_DIR, default_dest(workspace))
-    except OSError as e:
+        out = create_backup(workspace, CONFIG_DIR, default_dest(workspace), passphrase_file=BACKUP_PASSPHRASE_FILE)
+    except (OSError, ValueError) as e:
         return {"status": "failed", "error": str(e)}
     return {"status": "succeeded", "file": str(out), "finished": time.time()}
 

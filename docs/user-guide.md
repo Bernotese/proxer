@@ -171,13 +171,18 @@ Inside the **container**:
 | `/etc/proxer/proxer.env` | Service environment (rewritten on every update) |
 | `/var/lib/proxer/workspace` | The workspace (git repository) |
 | `/var/lib/proxer/backups` | Daily backups |
+| `/etc/proxer/backup.pass` | Passphrase the backups are encrypted with (mode 600, never part of a backup) |
 | `/etc/proxer/tls/` | Self-signed certificate of the web UI (`proxer.crt`, `proxer.key`) |
 | `/etc/proxer/pve-ca.pem` | Proxmox cluster CA the API certificate is verified against |
 
 Services: `proxer.service` (web UI, API, scheduler) and `proxer-backup.timer` (daily backup).
 
-At the end, the installer prints the URL, the admin password and a readiness report
-(`proxer doctor`).
+At the end, the installer prints the URL, the admin password, the **backup passphrase** and a
+readiness report (`proxer doctor`). Both are shown once: store the backup passphrase somewhere
+else right away ([section 13](#13-backups-and-restore)).
+
+The installer installs the latest release. `PROXER_VERSION=X.Y.Z` picks another one
+([section 14](#14-updating-proxer)).
 
 ---
 
@@ -823,7 +828,8 @@ nothing else. Other tokens are limited the same way: only admin tokens see every
 
 The store is one file, `workspace/.proxer/vault.enc`, encrypted with AES-256-GCM; the environments
 and their rules are in the same encrypted file. The key is `/etc/proxer/vault.key`. Without the key
-the secrets cannot be read: it is part of every backup.
+the secrets cannot be read: it is part of every backup (which is why backups are encrypted with
+their own passphrase, see [section 13](#13-backups-and-restore)).
 
 Note: the MariaDB and PostgreSQL modules create the user once. Changing the password afterwards
 does not change it in the database yet.
@@ -1217,7 +1223,7 @@ proxer …`. The commands run as the `proxer` user.
 | `proxer set KEY VALUE` | Change one setting in `proxer.yaml` (validated and committed), e.g. `proxer set drift_interval_min 30` |
 | `proxer trust [--endpoint URL] [--ca FILE] [-y]` | Bind the Proxmox token to an endpoint and pin its certificate |
 | `proxer passwd [--stdin] [--user NAME]` | Set the password of `admin`, or of the user NAME |
-| `proxer backup [--dest DIR] [--keep N]`, `proxer restore FILE [--force]` | Backups |
+| `proxer backup [--dest DIR] [--keep N]`, `proxer backup --set-passphrase [--stdin] [--force]`, `proxer restore FILE [--force] [--passphrase-file FILE]` | Backups |
 | `proxer version` | Version |
 | `proxer-update` | Update Proxer |
 
@@ -1229,26 +1235,71 @@ token named `cli` that is created on first use and stored in `/etc/proxer/cli.to
 ## 13. Backups and restore
 
 `proxer-backup.timer` runs `proxer backup` every day and keeps 14 archives in
-`/var/lib/proxer/backups/proxer-YYYYmmdd-HHMMSS.tar.gz`. You can also create a job with a
-`backup` step and a cron schedule ([section 9](#9-jobs-pipelines-runs-and-history)) or run
-`proxer backup` by hand.
+`/var/lib/proxer/backups/`. You can also create a job with a `backup` step and a cron schedule
+([section 9](#9-jobs-pipelines-runs-and-history)) or run `proxer backup` by hand.
 
 An archive contains the **whole workspace**, including git history, job logs and the encrypted
 secret store, and `/etc/proxer`, including the Proxmox token, the SSH private key, the login, the
 API tokens and the **secret store's key**. Vault and key are always saved together, so a restore
 opens the vault again (`proxer restore` warns if it does not, and `proxer doctor` checks the key).
-Because the key is inside, the archive is as sensitive as all your secrets, and it is **not encrypted**. Treat it like a password file, and copy it off the host, for example with
-`scp` or onto a mounted share. Alternatively, back up the whole container with vzdump or PBS.
+Because the key is inside, an archive is as sensitive as all your secrets.
 
 The backup does not contain your VMs. Back those up with Proxmox (vzdump or PBS).
+
+### Encrypted backups
+
+Backups are encrypted when the passphrase file `/etc/proxer/backup.pass` exists (mode 600, owned
+by the `proxer` user; another path with `PROXER_BACKUP_PASSPHRASE_FILE` in `proxer.env`). The
+archive is then called `proxer-YYYYmmdd-HHMMSS.tar.gz.enc`; without the file it is a plain
+`proxer-YYYYmmdd-HHMMSS.tar.gz`. `--keep` counts both kinds together.
+
+- A **new install** creates the file with a random passphrase and shows it once at the end of the
+  installation (`PROXER_BACKUP_ENCRYPT=no` skips this).
+- An **existing install** keeps writing plain archives after an update, and `proxer doctor` (and
+  Settings > "Ready to deploy?") warns that backups are unencrypted. Turn encryption on with:
+
+  ```bash
+  proxer backup --set-passphrase            # random passphrase, printed exactly once
+  proxer backup --set-passphrase --stdin    # or your own (one line, at least 12 characters)
+  ```
+
+  `--force` replaces an existing passphrase file; archives made before still need the old
+  passphrase. Old plain archives stay restorable; delete them once an encrypted one exists if
+  they should not lie around.
+
+**Store the passphrase somewhere else**, for example in a password manager. It is independent of
+the secret store's key, it is never written into an archive, and the passphrase file is left out
+of the backup. Whoever has an archive but not the passphrase cannot read it; that includes you
+after the container is lost. While the container exists, the passphrase can be read from
+`/etc/proxer/backup.pass`.
+
+Copy the archives off the host, for example with `scp` or onto a mounted share. A plain archive
+must be treated like a password file. Alternatively, back up the whole container with vzdump or
+PBS (that copy contains the passphrase file and is not encrypted by Proxer).
+
+How it is encrypted: the key is derived from the passphrase with scrypt (N=2^17, r=8, p=1, random
+salt), and the tar.gz is encrypted in 1 MiB pieces with AES-256-GCM. Every piece is authenticated
+together with the file's header and its position, so a changed, shortened or reordered file is
+refused. The exact layout is described at the top of `backend/proxer/backup.py`.
+
+### Restore
 
 **Restore** into a fresh container:
 
 ```bash
 systemctl stop proxer
-proxer restore /path/proxer-20261213-030000.tar.gz --force
+proxer restore /path/proxer-20261213-030000.tar.gz.enc --force
 systemctl start proxer
 ```
+
+`proxer restore` recognises an encrypted archive by itself. It takes the passphrase from
+`--passphrase-file FILE`, else from this machine's passphrase file if there is one, else it asks
+for it in the terminal. The archive is decrypted and checked completely before anything is
+touched: a wrong passphrase or a damaged or changed file gives an error and changes nothing.
+
+A fresh container has its own new passphrase file (or none), because the file is never part of a
+backup. To keep using your passphrase for new backups, run
+`proxer backup --set-passphrase --stdin --force` after the restore and type it in.
 
 A restore that fails half-way puts the previous workspace and config files back. A backup refuses
 a workspace or config folder that holds symbolic links or special files and names them, because a
@@ -1264,25 +1315,50 @@ the spec appear as `destroy` in the plan. Never tick "Allow destroying" until th
 
 ## 14. Updating Proxer
 
+Proxer is installed as a **release**: a tag `vX.Y.Z` of the repository. An install or update
+takes exactly that source and exactly the dependency versions recorded in it: the Python packages
+from `backend/requirements.lock` (every file is checked against its SHA-256 hash, wheels only) and
+the UI's packages from `frontend/package-lock.json` (`npm ci`).
+
 If the container clones the repository itself (installation variant b):
 
 ```bash
-pct exec <CTID> -- proxer-update
+pct exec <CTID> -- proxer-update                              # what this install follows
+pct exec <CTID> -- env PROXER_VERSION=0.8.1 proxer-update     # this release, and stay on it
+pct exec <CTID> -- env PROXER_VERSION=latest proxer-update    # newest release, follow releases again
 ```
 
-This fetches the latest `main` (or `PROXER_REF=<branch or tag> proxer-update`), rebuilds the UI,
-reinstalls the backend and restarts the service. The workspace, settings, secrets and login stay.
+By default an install follows the latest release: `proxer-update` looks up the newest tag,
+fetches it, lets the installer of that release rebuild the UI and reinstall the backend, and
+restarts the service. The workspace, settings, secrets and login stay. After
+`PROXER_VERSION=X.Y.Z` the install is pinned: a plain `proxer-update` reinstalls that version
+until you name another one or `latest`. Going back to an older release works the same way, but
+releases before 0.8 bring their own installer without the lockfile (to leave such a release
+again, name the target as `PROXER_REF=vX.Y.Z proxer-update` once), and Proxer does not migrate a
+workspace backwards: restore a backup from that version if needed.
+
+`PROXER_VERSION` works the same for a new install (`PROXER_VERSION=0.8.1 bash proxer.sh`).
+`PROXER_REF=<branch>` installs a development branch instead of a release; the dependencies still
+come from that branch's lockfile.
+
+**Coming from 0.7 or older:** those installs follow the `main` branch. Run
+`env PROXER_VERSION=latest proxer-update` once to move to releases (a plain `proxer-update` keeps
+following `main` and says so). Backups stay unencrypted until you run
+`proxer backup --set-passphrase` ([section 13](#13-backups-and-restore)).
 
 If you installed from a local checkout (variant a), there is no git remote in the container.
-Update like this:
+Check out the release you want and copy it in:
 
 ```bash
-cd /root/proxer && git pull
+cd /root/proxer && git fetch --tags && git checkout v0.8.1
 tar -czf /tmp/proxer-src.tar.gz --exclude=.git --exclude=node_modules .
 pct push <CTID> /tmp/proxer-src.tar.gz /root/proxer-src.tar.gz
 pct push <CTID> install/proxer-install.sh /root/proxer-install.sh
 pct exec <CTID> -- env PROXER_SOURCE_TARBALL=/root/proxer-src.tar.gz bash /root/proxer-install.sh
 ```
+
+The tarball is installed as it is (it is your copy of the source); its `requirements.lock` and
+`package-lock.json` pin the dependencies in the same way.
 
 Do not re-run `proxer.sh` to update, because it creates a second container. To fix the Proxmox
 role (after an upgrade from PVE 8 to 9, after adding a storage, or to move an install from before
@@ -1320,7 +1396,7 @@ Proxer is built for a trusted home network. Know these points:
 - **Secrets:** the secret store is encrypted (AES-256-GCM), but its key sits next to it in
   `/etc/proxer/vault.key`: this protects copies of the workspace, not a compromised container.
   The Proxmox token and the SSH key are stored unencrypted with mode 600. All of them are in
-  every backup. Who may list, reveal or change a secret is decided per environment: a user or a
+  every backup (see the backup point below). Who may list, reveal or change a secret is decided per environment: a user or a
   token reveals a value only with read access to the entry's environment, whatever the role or
   scope; admins have access everywhere. Every reveal is written to the audit trail.
 - **A reference needs the author's own read access.** A run reads secrets with the job's rights, so
@@ -1340,8 +1416,16 @@ Proxer is built for a trusted home network. Know these points:
   forever are matched with a 2 s limit.
 - **Only the owner changes the owner's password**: from the owner's own login, or with
   `proxer passwd` in the container. Another admin or an admin token cannot.
-- **Backups are not encrypted** and contain the secret store together with its key, the SSH key
-  and the Proxmox token. Store them as carefully as the container itself.
+- **Backups contain everything**: the secret store together with its key, the SSH key and the
+  Proxmox token. They are encrypted with a separate passphrase when `/etc/proxer/backup.pass`
+  exists (new installs; older ones after `proxer backup --set-passphrase`, until then
+  `proxer doctor` warns). The passphrase file sits in the container, so encryption protects the
+  copies you move elsewhere, not a compromised container. Keep the passphrase outside the
+  container too, and treat a plain archive like a password file.
+- **Installs are pinned.** A release installs the dependency versions recorded in its lockfiles,
+  each Python package checked against its hash, so an install made later gets the same code as
+  one made on release day. The release itself is taken from a git tag over HTTPS; the tags are
+  not signed, so the installer trusts the GitLab instance it clones from.
 - **AI agents (MCP):** give an agent a `read` token unless it really must start runs. What guests
   print (logs, package names) reaches the agent as text and could contain instructions.
 - **Workspace modules run with Proxer's rights on the guests.** Their templates run in a Jinja2

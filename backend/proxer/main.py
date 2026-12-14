@@ -22,6 +22,7 @@ from . import __version__, logs
 from .auth import COOKIE, MIN_PASSWORD, OWNER, ROLE_SCOPE, ROLES, SESSION_TTL, Auth, LoginLimiter, TokenStore
 from .config import (
     AUTH_DISABLED,
+    BACKUP_PASSPHRASE_FILE,
     PASSWORD_FILE,
     SECRETS_ENV,
     SESSION_KEY_FILE,
@@ -1229,7 +1230,8 @@ def proxmox_check() -> dict:
 def doctor() -> list[dict]:
     """Preflight checks for the Settings page (same as `proxer doctor`)."""
     return [c.model_dump() for c in run_checks(store.load_settings(), status, SSH_KEY,
-                                                AUTH_DISABLED or auth.configured, WORKSPACE, vault=vault)]
+                                                AUTH_DISABLED or auth.configured, WORKSPACE, vault=vault,
+                                                backup_passphrase=BACKUP_PASSPHRASE_FILE)]
 
 
 # --- API tokens ---------------------------------------------------------------------

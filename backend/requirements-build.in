@@ -1,0 +1,4 @@
+# Build backend of the proxer package itself (pyproject.toml [build-system]). It is locked with
+# the runtime dependencies so the installer can build the package without fetching anything
+# unpinned (pip install --no-build-isolation). setuptools 70.1+ builds wheels without `wheel`.
+setuptools>=70.1

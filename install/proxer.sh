@@ -27,13 +27,26 @@
 # PROXER_PORT (HTTP, redirects to HTTPS) PROXER_HTTPS_PORT PROXER_TLS (yes/no) PROXER_POOL (default proxer)
 # PROXER_TOKEN (yes/no) PROXER_VM_STORAGE PROXER_TEMPLATES (yes/no, legacy templates)
 # PROXER_STORAGE_ID (default proxer) PROXER_STORAGE_PATH (default /var/lib/proxer-storage)
-# PROXER_REPO PROXER_REF PROXER_RAW
+# PROXER_REPO PROXER_RAW
+# PROXER_VERSION           release to install: latest (default, the newest tag vX.Y.Z) or e.g. 0.8.0
+# PROXER_REF               development only: a branch instead of a release
+# PROXER_BACKUP_ENCRYPT    yes (default): backups are encrypted, the passphrase is shown once at the end
 set -Eeuo pipefail
 
 APP="Proxer"
 PROXER_REPO="${PROXER_REPO:-https://github.com/Bernotese/proxer.git}"
-PROXER_REF="${PROXER_REF:-main}"
-PROXER_RAW="${PROXER_RAW:-https://github.com/Bernotese/proxer/-/raw/${PROXER_REF}}"
+PROXER_VERSION="${PROXER_VERSION:-}"
+PROXER_REF="${PROXER_REF:-}"
+PROXER_BACKUP_ENCRYPT="${PROXER_BACKUP_ENCRYPT:-yes}"
+# Where the in-container installer is downloaded from when this script does not run from a checkout:
+# the tag of a pinned version, else main. That copy only fetches the release; the installer inside
+# the release then takes over (see use_release_installer in proxer-install.sh).
+if [[ "$PROXER_VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  RAW_REF="v${PROXER_VERSION#v}"
+else
+  RAW_REF="${PROXER_REF:-main}"
+fi
+PROXER_RAW="${PROXER_RAW:-https://github.com/Bernotese/proxer/-/raw/${RAW_REF}}"
 PROXER_SOURCE="${PROXER_SOURCE:-}"
 # Set when this script runs from a file (a checkout) rather than `bash -c "$(curl …)"`.
 SCRIPT_DIR=""
@@ -117,7 +130,9 @@ PROXER_RAM (MiB) PROXER_DISK (GiB) PROXER_STORAGE PROXER_TEMPLATE_STORAGE
 PROXER_BRIDGE PROXER_VLAN PROXER_IP (dhcp or CIDR) PROXER_GW PROXER_PORT (HTTP,
 redirects) PROXER_HTTPS_PORT PROXER_TLS (yes/no) PROXER_POOL PROXER_TOKEN (yes/no) PROXER_VM_STORAGE PROXER_TEMPLATES (yes/no: also build the
 legacy templates 9000/9001 with install/proxer-template.sh; images are normally built
-in the web UI) PROXER_STORAGE_ID PROXER_STORAGE_PATH PROXER_REPO PROXER_REF PROXER_RAW
+in the web UI) PROXER_STORAGE_ID PROXER_STORAGE_PATH PROXER_REPO PROXER_RAW
+PROXER_VERSION (latest (default) or a release such as 0.8.0) PROXER_REF (development: a
+branch instead of a release) PROXER_BACKUP_ENCRYPT (yes/no: encrypted backups, default yes)
 EOF
   exit 0
 }
@@ -254,6 +269,14 @@ choose_settings() {
   wt --title "Create $APP container?" --yesno "$(summary)" 20 64 || die "Cancelled."
 }
 
+source_label() {
+  if [[ -z "$PROXER_VERSION" && -n "$PROXER_REF" ]]; then
+    echo "branch $PROXER_REF"
+  else
+    echo "release ${PROXER_VERSION:-latest}"
+  fi
+}
+
 summary() {
   cat <<EOF
 Container ID:   $CTID
@@ -265,7 +288,7 @@ Web UI:         $(if [[ "$TLS" == yes ]]; then echo "https port $HTTPS_PORT (htt
 API token:      $TOKEN ($TOKEN_USER!$TOKEN_NAME, role $ROLE on pool $POOL)
 Shared storage: $STORAGE_ID ($STORAGE_PATH -> $STORAGE_MOUNT in the container)
 VM defaults:    node $NODE, storage ${VM_STORAGE:-?}, bridge $BRIDGE
-Source:         ${PROXER_SOURCE:-$PROXER_REPO ($PROXER_REF)}
+Source:         ${PROXER_SOURCE:-$PROXER_REPO ($(source_label))}
 EOF
 }
 
@@ -563,7 +586,8 @@ install_proxer() {
   fi
   pct push "$CTID" "$script" /root/proxer-install.sh --perms 0755
   envs+=(
-    "PROXER_REPO=$PROXER_REPO" "PROXER_REF=$PROXER_REF" "PROXER_PORT=$PORT"
+    "PROXER_REPO=$PROXER_REPO" "PROXER_VERSION=$PROXER_VERSION" "PROXER_REF=$PROXER_REF" "PROXER_PORT=$PORT"
+    "PROXER_BACKUP_ENCRYPT=$PROXER_BACKUP_ENCRYPT" "PROXER_HOST_INSTALL=yes"
     "PROXER_HTTPS_PORT=$HTTPS_PORT" "PROXER_TLS=$TLS" "PROXER_SEED_POOL=$POOL"
     "PROXER_SEED_ENDPOINT=https://$(host_ip "$BRIDGE"):8006/" "PROXER_SEED_NODE=$NODE"
     "PROXER_SEED_STORAGE=${VM_STORAGE:-local-lvm}" "PROXER_SEED_BRIDGE=$BRIDGE"
@@ -589,9 +613,19 @@ finish() {
     printf '               (shown once and not kept; set a new one with: pct exec %s -- proxer passwd)\n' "$CTID"
     pct exec "$CTID" -- shred -u /root/proxer.creds 2>/dev/null || pct exec "$CTID" -- rm -f /root/proxer.creds
   fi
+  # As the service user (it owns /etc/proxer): root does not read from there.
+  local backup_pass=""
+  backup_pass="$(pct exec "$CTID" -- runuser -u proxer -- head -n 1 /etc/proxer/backup.pass 2>/dev/null || true)"
+  if [[ -n "$backup_pass" ]]; then
+    printf '   Backups:    encrypted with the passphrase %s\n' "$backup_pass"
+    printf '               Store it somewhere else now (password manager): it is in no backup, and without it a\n'
+    printf '               backup cannot be restored. In the container it is in /etc/proxer/backup.pass.\n'
+  else
+    printf '   Backups:    NOT encrypted. To encrypt them: pct exec %s -- proxer backup --set-passphrase\n' "$CTID"
+  fi
   [[ "$TLS" == yes ]] && printf '   Certificate: self-signed; your browser warns once. Replace /etc/proxer/tls/proxer.{crt,key} with your own.\n' 
   printf '   Shell:      pct enter %s\n' "$CTID"
-  printf '   Update:     pct exec %s -- proxer-update\n' "$CTID"
+  printf '   Update:     pct exec %s -- proxer-update   (a fixed release: env PROXER_VERSION=X.Y.Z proxer-update)\n' "$CTID"
   printf '   Workspace:  /var/lib/proxer/workspace (git repo: vms/, images/, modules/, schedules.yaml)\n'
   printf '   API token:  pct exec %s -- proxer token create my-laptop\n' "$CTID"
   echo

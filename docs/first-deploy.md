@@ -25,7 +25,7 @@ re-running `proxer.sh` would create a second container. To update, copy the
 new source in and re-run the in-container installer:
 
 ```bash
-cd /root/proxer && git pull
+cd /root/proxer && git fetch --tags && git checkout v0.8.1   # the release to install
 tar -czf /tmp/proxer-src.tar.gz --exclude=.git --exclude=node_modules .
 pct push <CTID> /tmp/proxer-src.tar.gz /root/proxer-src.tar.gz
 pct push <CTID> install/proxer-install.sh /root/proxer-install.sh
@@ -33,6 +33,13 @@ pct exec <CTID> -- env PROXER_SOURCE_TARBALL=/root/proxer-src.tar.gz bash /root/
 ```
 
 Option (b) is easier to keep up to date: `pct exec <CTID> -- proxer-update`.
+
+Which version: (b) installs the **latest release** (the newest tag `vX.Y.Z`), or the one named
+with `PROXER_VERSION=0.8.1`; `proxer-update` later follows the latest release or stays on the
+pinned one ([user guide, section 14](user-guide.md#14-updating-proxer)). (a) installs the checkout
+as it is, so check out the tag you want first (`git checkout v0.8.1`). Either way the Python and
+npm dependencies are installed exactly as recorded in that source (`backend/requirements.lock`
+with hashes, `frontend/package-lock.json`).
 
 The installer asks for defaults or advanced settings, then:
 
@@ -42,7 +49,9 @@ The installer asks for defaults or advanced settings, then:
   the storages, the node and the bridges, not on `/`), a privilege separated API token bound to
   the host's endpoint, and copies the cluster CA into the container,
 - installs Proxer, makes `/mnt/proxer-storage/snippets` writable for the container's `proxer`
-  user, and ends with a `proxer doctor` report and the admin password.
+  user, and ends with a `proxer doctor` report, the admin password and the backup passphrase.
+  Both are shown once. **Store the backup passphrase outside the container** (password manager):
+  backups are encrypted with it and it is in no backup.
 
 Why the shared storage: Proxmox cannot upload cloud-init snippets through its API. Proxer
 writes the vendor data that bakes `qemu-guest-agent` into images there, and downloads the
@@ -136,12 +145,14 @@ every VM next to your keys, so Proxer can log in even when a machine has its own
 - **Drift checks** run every 15 minutes (Settings: `drift_interval_min`) and show what was
   changed outside Proxer. Adopt a value into the spec, or revert it (review and apply on the
   Rollout page).
-- **Backups**: `proxer backup` writes `/var/lib/proxer/backups/proxer-<date>.tar.gz` with the
+- **Backups**: `proxer backup` writes `/var/lib/proxer/backups/proxer-<date>.tar.gz.enc` with the
   workspace (git history, module secrets, job logs) and `/etc/proxer` (API token, SSH key,
-  login). A systemd timer runs it daily and keeps 14. Copy them off the host, or back up the
-  whole container with vzdump.
+  login), encrypted with the passphrase in `/etc/proxer/backup.pass`. A systemd timer runs it
+  daily and keeps 14. Copy them off the host, or back up the whole container with vzdump.
+  Without the passphrase file (an install from before 0.8) the archive is a plain `.tar.gz` and
+  `proxer doctor` warns; `proxer backup --set-passphrase` turns encryption on.
 - **Restore** into a fresh container: `systemctl stop proxer; proxer restore <file> --force;
-  systemctl start proxer`.
+  systemctl start proxer`. It asks for the passphrase (or takes `--passphrase-file`).
 - **Run logs** are saved under `workspace/.proxer/jobs/` and survive restarts. A run that was
   in progress when Proxer stopped is shown as failed; read the plan on the Rollout page (or
   `proxer plan`) before starting it again.

@@ -54,12 +54,36 @@ def vault_check(vault: Vault) -> Check:
                  hint="The key does not match the vault: restore both from the same backup." if problem else "")
 
 
+def backup_check(passphrase_file: Path) -> Check:
+    """Backups are encrypted (a passphrase file exists, is private and holds a passphrase)."""
+    label = "Backups are encrypted"
+    setup = "Run `proxer backup --set-passphrase` in the container and keep the passphrase it prints somewhere else."
+    try:
+        if not passphrase_file.exists():
+            return Check(id="backup", label=label, ok=False, warn_only=True, hint=setup,
+                         detail=f"backups are unencrypted and hold every secret in clear (no {passphrase_file})")
+        mode = passphrase_file.stat().st_mode & 0o777
+        if mode & 0o077:
+            return Check(id="backup", label=label, ok=False, warn_only=True,
+                         detail=f"{passphrase_file} has mode {mode:o}", hint=f"chmod 600 {passphrase_file}")
+        if not (passphrase_file.read_text().splitlines() or [""])[0].strip():
+            return Check(id="backup", label=label, ok=False, warn_only=True, hint=setup,
+                         detail=f"{passphrase_file} is empty: backups fail until it holds a passphrase")
+    except OSError as e:
+        return Check(id="backup", label=label, ok=False, warn_only=True,
+                     detail=f"{passphrase_file} cannot be read: {e.strerror or e}",
+                     hint="The proxer user must be able to read it (owner proxer, mode 600).")
+    return Check(id="backup", label=label, ok=True, detail=f"with the passphrase in {passphrase_file} (0600)")
+
+
 def run_checks(settings: Settings, status: StatusService, ssh_key: Path, password_set: bool,
-               workspace: Path, vault: Vault | None = None) -> list[Check]:
+               workspace: Path, vault: Vault | None = None, backup_passphrase: Path | None = None) -> list[Check]:
     checks: list[Check] = []
     add = checks.append
     if vault is not None:
         add(vault_check(vault))
+    if backup_passphrase is not None:
+        add(backup_check(backup_passphrase))
 
     ssh = _tool_version(["ssh", "-V"]) or (shutil.which("ssh") and "installed")
     add(Check(id="ssh", label="OpenSSH client", ok=bool(ssh), detail=ssh or "not on PATH",

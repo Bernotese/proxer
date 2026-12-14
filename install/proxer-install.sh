@@ -7,8 +7,15 @@
 #
 # Settings (environment variables, all optional):
 #   PROXER_REPO              git URL of the Proxer source (default: GitLab main repo)
-#   PROXER_REF               branch or tag to install (default: main)
+#   PROXER_VERSION           release to install: "latest" (default: the newest tag vX.Y.Z) or a
+#                            version such as 0.8.0; `proxer-update` then stays on that version
+#   PROXER_REF               development only: a branch instead of a release (PROXER_VERSION wins)
 #   PROXER_SOURCE_TARBALL    install from this .tar.gz instead of cloning PROXER_REPO
+#   PROXER_BACKUP_ENCRYPT    yes (default): a new install gets a backup passphrase
+#                            (/etc/proxer/backup.pass, shown once at the end); no: plain backups
+#
+# Python dependencies are installed exactly as recorded in backend/requirements.lock of the source
+# (pip --require-hashes), the UI's from frontend/package-lock.json (npm ci).
 #   PROXER_TLS               yes (default): HTTPS with a self-signed certificate; no: plain HTTP
 #   PROXER_HTTPS_PORT        HTTPS port of the web UI (default: 8443)
 #   PROXER_PORT              plain HTTP port (default: 8080); with TLS it only redirects to HTTPS
@@ -18,8 +25,15 @@
 set -Eeuo pipefail
 
 PROXER_REPO="${PROXER_REPO:-https://github.com/Bernotese/proxer.git}"
-PROXER_REF="${PROXER_REF:-main}"
+PROXER_VERSION="${PROXER_VERSION:-}"
+PROXER_REF="${PROXER_REF:-}"
 PROXER_SOURCE_TARBALL="${PROXER_SOURCE_TARBALL:-}"
+PROXER_BACKUP_ENCRYPT="${PROXER_BACKUP_ENCRYPT:-yes}"
+# Set by install/proxer.sh on the host, which shows the backup passphrase itself at its end.
+PROXER_HOST_INSTALL="${PROXER_HOST_INSTALL:-no}"
+# What `proxer-update` follows: "latest" (the newest release) or "pinned" (this version or branch).
+# Internal: handed on when the installer of the fetched release takes over.
+PROXER_TRACK="${PROXER_TRACK:-}"
 PROXER_PORT="${PROXER_PORT:-8080}"
 PROXER_HTTPS_PORT="${PROXER_HTTPS_PORT:-8443}"
 PROXER_TLS="${PROXER_TLS:-yes}"
@@ -37,6 +51,9 @@ SSH_KEY="$CONF_DIR/ssh/id_ed25519"
 TLS_DIR="$CONF_DIR/tls"
 CREDS=/root/proxer.creds
 SVC_USER=proxer
+SRC_REF=""     # what fetch_source checks out: refs/tags/vX.Y.Z or a branch
+FRESH=no       # yes on the first install into this container
+BACKUP_PASS="" # the generated backup passphrase, until it has been shown
 
 export DEBIAN_FRONTEND=noninteractive
 
@@ -98,6 +115,39 @@ create_user() {
   msg_ok "Service user '$SVC_USER' ready"
 }
 
+# The newest release tag (vX.Y.Z) of PROXER_REPO.
+latest_release() {
+  git ls-remote --tags --refs "$PROXER_REPO" 'v*' |
+    sed -n 's|^.*refs/tags/\(v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$|\1|p' | sort -V | tail -n 1
+}
+
+# Decide what to install: a release (PROXER_VERSION, default the latest) or, for development, a
+# branch (PROXER_REF). Sets SRC_REF and PROXER_TRACK.
+resolve_version() {
+  [[ -z "$PROXER_SOURCE_TARBALL" ]] || return 0
+  if [[ -z "$PROXER_VERSION" && -n "$PROXER_REF" ]]; then
+    SRC_REF="$PROXER_REF"
+    PROXER_TRACK=pinned
+    msg_warn "Installing the branch '$PROXER_REF', not a release (PROXER_VERSION=latest switches to releases)"
+    return
+  fi
+  local tag
+  if [[ -z "$PROXER_VERSION" || "$PROXER_VERSION" == latest ]]; then
+    msg_info "Looking up the latest release of $PROXER_REPO"
+    tag="$(latest_release)" || { msg_error "could not read the tags of $PROXER_REPO"; exit 1; }
+    [[ -n "$tag" ]] || { msg_error "found no release tag (vX.Y.Z) in $PROXER_REPO"; exit 1; }
+    PROXER_TRACK=latest
+  elif [[ "$PROXER_VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    tag="v${PROXER_VERSION#v}"
+    PROXER_TRACK="${PROXER_TRACK:-pinned}"
+  else
+    msg_error "PROXER_VERSION must be 'latest' or a version like 0.8.0 (got '$PROXER_VERSION')"
+    exit 1
+  fi
+  PROXER_VERSION="${tag#v}"
+  SRC_REF="refs/tags/$tag"
+}
+
 fetch_source() {
   if [[ -n "$PROXER_SOURCE_TARBALL" ]]; then
     msg_info "Unpacking Proxer source from $PROXER_SOURCE_TARBALL"
@@ -107,16 +157,31 @@ fetch_source() {
     msg_ok "Unpacked Proxer source"
     return
   fi
-  msg_info "Fetching Proxer ($PROXER_REF) from $PROXER_REPO"
-  if [[ -d "$SRC_DIR/.git" ]]; then
-    git -C "$SRC_DIR" remote set-url origin "$PROXER_REPO"
-    quiet git -C "$SRC_DIR" fetch --depth 1 origin "$PROXER_REF"
-    git -C "$SRC_DIR" reset -q --hard FETCH_HEAD
-  else
+  msg_info "Fetching Proxer (${SRC_REF#refs/tags/}) from $PROXER_REPO"
+  if [[ ! -d "$SRC_DIR/.git" ]]; then
     rm -rf "$SRC_DIR"
-    quiet git clone -q --depth 1 --branch "$PROXER_REF" "$PROXER_REPO" "$SRC_DIR"
+    quiet git init -q "$SRC_DIR"
+    git -C "$SRC_DIR" remote add origin "$PROXER_REPO"
   fi
-  msg_ok "Fetched Proxer $(git -C "$SRC_DIR" rev-parse --short HEAD)"
+  git -C "$SRC_DIR" remote set-url origin "$PROXER_REPO"
+  quiet git -C "$SRC_DIR" fetch --depth 1 origin "$SRC_REF"
+  git -C "$SRC_DIR" reset -q --hard FETCH_HEAD
+  msg_ok "Fetched Proxer ${SRC_REF#refs/tags/} (commit $(git -C "$SRC_DIR" rev-parse --short HEAD))"
+}
+
+# Installer and source belong together: when this script is not the one of the fetched source
+# (it came from another branch, or `proxer-update` runs the previous release's copy), the fetched
+# one takes over. An installer from before 0.8 only knows PROXER_REF, so that is set as well.
+use_release_installer() {
+  [[ -z "$PROXER_SOURCE_TARBALL" && -z "${PROXER_INSTALLER_REEXEC:-}" ]] || return 0
+  local own="${BASH_SOURCE[0]:-}" theirs="$SRC_DIR/install/proxer-install.sh"
+  [[ -f "$own" && -f "$theirs" ]] || return 0
+  ! cmp -s "$own" "$theirs" || return 0
+  msg_ok "Continuing with the installer of ${SRC_REF#refs/tags/}"
+  export PROXER_INSTALLER_REEXEC=1 PROXER_REPO PROXER_VERSION PROXER_TRACK PROXER_PORT PROXER_HTTPS_PORT \
+    PROXER_TLS PROXER_NODE_MAJOR PROXER_BACKUP_ENCRYPT PROXER_HOST_INSTALL
+  export PROXER_REF="${SRC_REF#refs/tags/}"
+  exec bash "$theirs"
 }
 
 build_ui() {
@@ -147,9 +212,24 @@ build_ui() {
 install_app() {
   msg_info "Installing the Proxer backend"
   [[ -x "$VENV/bin/python" ]] || python3 -m venv "$VENV"
-  quiet "$VENV/bin/pip" install --upgrade pip
-  quiet "$VENV/bin/pip" install --upgrade "$SRC_DIR/backend"
-  msg_ok "Installed Proxer $("$VENV/bin/python" -c 'import proxer; print(proxer.__version__)')"
+  local lock="$SRC_DIR/backend/requirements.lock" installed
+  if [[ -f "$lock" ]]; then
+    # Exactly the versions recorded for this release, each file checked against its hash; wheels
+    # only, so nothing is built from source with build tools fetched on the side. The lock also
+    # holds setuptools, which then builds Proxer itself without fetching anything.
+    quiet "$VENV/bin/pip" install --disable-pip-version-check --require-hashes --only-binary :all: -r "$lock"
+    quiet "$VENV/bin/pip" install --disable-pip-version-check --no-deps --no-build-isolation --no-index \
+      --force-reinstall "$SRC_DIR/backend"
+  else
+    msg_warn "This source has no backend/requirements.lock (before 0.8): dependencies are not pinned"
+    quiet "$VENV/bin/pip" install --upgrade pip
+    quiet "$VENV/bin/pip" install --upgrade "$SRC_DIR/backend"
+  fi
+  installed="$("$VENV/bin/python" -c 'import proxer; print(proxer.__version__)')"
+  if [[ "$SRC_REF" == refs/tags/v* && "$installed" != "${SRC_REF#refs/tags/v}" ]]; then
+    msg_warn "The tag ${SRC_REF#refs/tags/} holds Proxer $installed"
+  fi
+  msg_ok "Installed Proxer $installed"
 }
 
 # Self-signed certificate for the web UI (replace tls/proxer.crt and .key with your own any time).
@@ -257,20 +337,32 @@ if [[ \$(id -u) -eq 0 ]]; then exec runuser -u $SVC_USER -- "\$0" "\$@"; fi
 set -a; . $CONF_DIR/proxer.env; set +a
 exec $VENV/bin/proxer "\$@"
 EOF
+  # proxer-update follows what was installed: the latest release, one pinned version, or a branch.
+  local follow="PROXER_VERSION=latest" follows="the latest release"
+  if [[ "$PROXER_TRACK" != latest && "$SRC_REF" == refs/tags/v* ]]; then
+    follow="PROXER_VERSION=$PROXER_VERSION" follows="pinned to release $PROXER_VERSION"
+  elif [[ "$PROXER_TRACK" != latest && -n "$SRC_REF" ]]; then
+    follow="PROXER_REF=$SRC_REF" follows="the branch $SRC_REF (development)"
+  fi
   cat >/usr/local/bin/proxer-update <<EOF
 #!/usr/bin/env bash
-# Update Proxer to the latest $PROXER_REF (workspace, settings and secrets are kept).
+# Update Proxer (workspace, settings and secrets are kept). This install follows: $follows.
+#   proxer-update                          update to what this install follows
+#   PROXER_VERSION=X.Y.Z proxer-update     install that release and stay on it
+#   PROXER_VERSION=latest proxer-update    install the newest release and follow releases again
 set -euo pipefail
 src=$SRC_DIR
 if [[ ! -d \$src/.git ]]; then
   echo "This install was made from a tarball; re-run install/proxer-install.sh with a new one." >&2
   exit 1
 fi
-git -C "\$src" fetch -q --depth 1 origin "\${PROXER_REF:-$PROXER_REF}"
-git -C "\$src" reset -q --hard FETCH_HEAD
-PROXER_REPO="\$(git -C "\$src" remote get-url origin)" PROXER_REF="\${PROXER_REF:-$PROXER_REF}" \\
-  PROXER_PORT="$PROXER_PORT" PROXER_HTTPS_PORT="$PROXER_HTTPS_PORT" PROXER_TLS="\${PROXER_TLS:-$PROXER_TLS}" \\
-  exec bash "\$src/install/proxer-install.sh"
+if [[ -z "\${PROXER_VERSION:-}" && -z "\${PROXER_REF:-}" ]]; then export $follow; fi
+PROXER_REPO="\$(git -C "\$src" remote get-url origin)"
+export PROXER_REPO PROXER_PORT="$PROXER_PORT" PROXER_HTTPS_PORT="$PROXER_HTTPS_PORT"
+export PROXER_TLS="\${PROXER_TLS:-$PROXER_TLS}"
+# A copy: the installer replaces the source it would otherwise be running from.
+install -m 0700 "\$src/install/proxer-install.sh" /run/proxer-update.sh
+exec bash /run/proxer-update.sh
 EOF
   chmod 0755 /usr/local/bin/proxer /usr/local/bin/proxer-update
   msg_ok "Wrote configuration to $CONF_DIR"
@@ -353,10 +445,30 @@ set_admin_password() {
   msg_ok "Generated an admin password (saved in $CREDS)"
 }
 
+# A new install encrypts its backups: the passphrase file is created like `proxer backup
+# --set-passphrase` does by hand. An existing install is left alone (its backups stay as they
+# are; `proxer doctor` says so), and so is a release from before 0.8.
+setup_backup_passphrase() {
+  [[ "$FRESH" == yes && "$PROXER_BACKUP_ENCRYPT" == yes ]] || return 0
+  ! as_proxer test -e "$CONF_DIR/backup.pass" || return 0
+  "$VENV/bin/python" -c 'from proxer.backup import set_passphrase' 2>/dev/null || return 0
+  BACKUP_PASS="$(/usr/local/bin/proxer backup --set-passphrase 2>/dev/null)"
+  msg_ok "Backups are encrypted (passphrase file $CONF_DIR/backup.pass)"
+}
+
+# Once, at the very end. Under install/proxer.sh the host script shows it instead (after its own steps).
+show_backup_passphrase() {
+  [[ -n "$BACKUP_PASS" && "$PROXER_HOST_INSTALL" != yes ]] || return 0
+  printf '\n   Backup passphrase: %s\n' "$BACKUP_PASS"
+  printf '   Backups are encrypted with it. It is in %s and in no backup: store it\n' "$CONF_DIR/backup.pass"
+  printf '   somewhere else now (password manager). Without it a backup cannot be restored.\n\n'
+  BACKUP_PASS=""
+}
+
 install_backup_timer() {
   cat >/etc/systemd/system/proxer-backup.service <<EOF
 [Unit]
-Description=Proxer backup (workspace and $CONF_DIR)
+Description=Proxer backup (workspace and $CONF_DIR; encrypted when $CONF_DIR/backup.pass exists)
 
 [Service]
 Type=oneshot
@@ -384,7 +496,12 @@ EOF
   chmod 0644 /etc/systemd/system/proxer-backup.service /etc/systemd/system/proxer-backup.timer
   systemctl daemon-reload
   systemctl enable -q --now proxer-backup.timer
-  msg_ok "Daily backups to $DATA_DIR/backups (proxer-backup.timer, 14 kept)"
+  if as_proxer test -s "$CONF_DIR/backup.pass"; then
+    msg_ok "Daily encrypted backups to $DATA_DIR/backups (proxer-backup.timer, 14 kept)"
+  else
+    msg_ok "Daily backups to $DATA_DIR/backups (proxer-backup.timer, 14 kept)"
+    msg_warn "Backups are NOT encrypted. To encrypt them: proxer backup --set-passphrase"
+  fi
 }
 
 check_storage_mount() {
@@ -423,6 +540,7 @@ motd() {
   Service:  systemctl status proxer   Logs: journalctl -u proxer -f
   Update:   proxer-update             Proxmox token: $CONF_DIR/secrets.env
   Check:    proxer doctor             Backup: proxer backup (daily timer, $DATA_DIR/backups)
+  Version:  PROXER_VERSION=X.Y.Z proxer-update pins a release
   API:      proxer token create NAME  (then: curl -H "Authorization: Bearer pxr_..." .../api/vms)
   Workspace (git: vms/, images/, modules/, schedules.yaml): $WORKSPACE
 
@@ -431,19 +549,24 @@ EOF
 
 main() {
   [[ $(id -u) -eq 0 ]] || { msg_error "run as root"; exit 1; }
+  [[ -e "$CONF_DIR/proxer.env" || -e "$WORKSPACE/proxer.yaml" ]] || FRESH=yes
   install_packages
   create_user
+  resolve_version
   fetch_source
+  use_release_installer
   build_ui
   install_app
   configure
   set_admin_password
   install_service
   wait_healthy
+  setup_backup_passphrase
   install_backup_timer
   check_storage_mount
   motd
   msg_ok "Proxer is installed"
+  show_backup_passphrase
 }
 
 main "$@"

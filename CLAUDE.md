@@ -76,6 +76,10 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 .venv/bin/pytest -q                    # tests; needs git user.name/email configured
 .venv/bin/pytest -q tests/test_vms.py -k plan   # single file / test
 
+# dependency lockfile (repo root; needs uv: backend/.venv/bin/pip install uv)
+make lock                              # after changing dependencies in backend/pyproject.toml; commit requirements.lock
+make lock-upgrade                      # move all locked versions to the newest
+
 # module lint (what CI's modules:lint runs, from backend/)
 .venv/bin/python -c "from proxer.engine.modules import load_modules; print({k: v.errors for k, v in load_modules().items() if v.errors})"
 
@@ -95,13 +99,16 @@ shellcheck install/*.sh                # installers
 
 ## CI (`.gitlab-ci.yml`, GitLab Docker runner)
 
-`backend:lint` (ruff) · `frontend:lint` (oxlint + tsc) · `backend:test` (pytest, JUnit report) ·
+`backend:lint` (ruff) · `backend:lock` (`backend/requirements.lock` matches `pyproject.toml`) ·
+`frontend:lint` (oxlint + tsc) · `backend:test` (pytest, JUnit report) ·
 `modules:lint` (every built-in module loads without errors) · `frontend:build` · `package`
 (wheel incl. UI and modules) · `release:upload` on tags `vX.Y.Z`. Pipelines run for MRs, for
 branches without an MR, and for tags. Run the local equivalents above before pushing.
 
 Release: bump `__version__` in `backend/proxer/__init__.py` **and** `version` in
-`backend/pyproject.toml`, merge, then tag `vX.Y.Z` on `main`.
+`backend/pyproject.toml`, merge, then tag `vX.Y.Z` on `main`. The tag is what installs and
+`proxer-update` fetch (newest tag by default, `PROXER_VERSION` pins one), with the Python
+dependencies from `backend/requirements.lock` (hashes) and the UI's from `package-lock.json`.
 
 ## Conventions
 
