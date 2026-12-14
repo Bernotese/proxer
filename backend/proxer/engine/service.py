@@ -33,7 +33,7 @@ class Engine:
         return SSHConnection(host, vm.user or self.store.load_settings().ssh_user, self.ssh_key,
                              known_hosts=st / "known_hosts" / f"{vm.name}-{vm.vmid or 0}",
                              control_dir=Path("/tmp") / f"proxer-ssh-{self.store.root.stat().st_ino}",
-                             port=vm.ssh_port)
+                             port=vm.ssh_port, alias=f"{vm.name}-{vm.vmid or 0}")
 
     def forget_host_key(self, name: str, vmid: int | None) -> None:
         """A new or destroyed VM gets a new host key: drop the old one so the next login does not fail."""

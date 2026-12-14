@@ -45,6 +45,18 @@ def hash_password(password: str) -> str:
     return f"scrypt${_N}${_R}${_P}${base64.b64encode(salt).decode()}${base64.b64encode(dk).decode()}"
 
 
+MAX_PASSWORD = 1024
+_VERIFY_LOCK = threading.Lock()
+_dummy: list[str] = []
+
+
+def _dummy_hash() -> str:
+    """A hash nobody's password matches, made once: verifying against it costs what a real check costs."""
+    if not _dummy:
+        _dummy.append(hash_password(secrets.token_hex(16)))
+    return _dummy[0]
+
+
 def needs_rehash(stored: str) -> bool:
     try:
         _, n, r, p, _, _ = stored.strip().split("$")
@@ -107,7 +119,18 @@ class Auth:
         _write_private(self.key_file, secrets.token_hex(32) + "\n")  # invalidates all sessions
 
     def check_password(self, password: str, user: str = OWNER) -> bool:
+        """One scrypt at a time: each takes 128 MiB, so parallel logins from anyone on the network could
+        otherwise exhaust the container's memory. Passwords longer than any real one are refused first."""
+        if len(password) > MAX_PASSWORD:
+            return False
+        with _VERIFY_LOCK:
+            return self._check_password(password, user)
+
+    def _check_password(self, password: str, user: str) -> bool:
         if user != OWNER:
+            if user not in self._users():
+                verify_password(password, _dummy_hash())  # same work as for a real user: no name oracle
+                return False
             return self._check_user(user, password)
         if not self.configured:
             return False

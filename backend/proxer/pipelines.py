@@ -254,14 +254,12 @@ def _apply(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list[st
         return True
     from .jobs import skipped_replacements
 
-    ids = o.get("destroy_vmids")
     mark = len(rep.job.events)
-    # Destroying needs the explicit VM IDs, as in the UI's confirm dialog: never "whatever is gone".
+    # A job never destroys VMs (the model refuses the options; this is the second lock).
     ok = engine.apply(rep, ApplyOptions(
-        allow_destroy=bool(o.get("allow_destroy")) and isinstance(ids, list),
+        allow_destroy=False,
         allow_replace=bool(o.get("allow_replace")),
-        only=None if step.hosts.all and not step.hosts.exclude else set(hosts),
-        destroy_vmids={int(x) for x in ids} if isinstance(ids, list) else None))
+        only=None if step.hosts.all and not step.hosts.exclude else set(hosts)))
     return ok and not skipped_replacements(rep, rep.job.events[mark:])
 
 

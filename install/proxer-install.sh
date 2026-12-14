@@ -280,7 +280,7 @@ seed_workspace() {
   as_proxer test -e "$WORKSPACE/proxer.yaml" && return
   as_proxer mkdir -p "$WORKSPACE"
   local pub
-  pub="$(cat "$SSH_KEY.pub")"
+  pub="$(as_proxer cat "$SSH_KEY.pub")"  # as the service user: root must not follow a link it planted
   {
     echo "# Managed by Proxer. Safe to edit by hand; the UI reads this file."
     [[ -n "${PROXER_SEED_ENDPOINT:-}" ]] && echo "proxmox_endpoint: '${PROXER_SEED_ENDPOINT}'"

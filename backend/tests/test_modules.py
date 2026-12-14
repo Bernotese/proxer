@@ -339,7 +339,9 @@ def test_input_checks_and_lint(tmp_path):
     assert check_inputs(mod, {"n": 2}) == ["m: r is required"]  # secrets are checked at run time
     assert "m: s is required" in check_inputs(mod, {"n": 2, "r": "x"}, resolved=True)
     assert check_inputs(mod, {"n": 2, "r": "x", "s": ""}, secrets_set={"m/s"}, resolved=True) == []
-    assert check_inputs(mod, {"n": "{{ 1 + 1 }}", "r": "x"}) == []  # expressions: checked when rendered
+    # inputs are never rendered, so an expression is just a value and is checked like any other
+    assert check_inputs(mod, {"n": "{{ 1 + 1 }}", "r": "x"}) == ["m: n: '{{ 1 + 1 }}' is not a whole number"]
+    assert check_inputs(mod, {"p": "{{ x }}; rm -rf /", "n": 2, "r": "x"}) != []
 
 
 def test_dump_module_round_trip():
