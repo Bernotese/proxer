@@ -249,11 +249,16 @@ def fixed_version(affected: dict | None) -> str | None:
     return None
 
 
-def slim(v: dict) -> dict:
+def slim(v: dict, eco: str | None = None) -> dict:
     """The part of an OSV advisory the scan uses. Kernel advisories list every binary and version
-    of every release (megabytes each); keeping them whole made a scan of one guest use gigabytes."""
+    of every release (megabytes each); keeping them whole made a scan of one guest use gigabytes.
+    With ``eco`` only that ecosystem's ``affected`` entries are kept: a kernel advisory names every
+    kernel flavour of every release, and a guest has thousands of them (20 kB each even without the
+    version lists, which was 900 MB in memory for one Ubuntu guest)."""
     aff = []
     for a in v.get("affected") or []:
+        if eco and (a.get("package") or {}).get("ecosystem") != eco:
+            continue
         ranges = [{"events": [e for e in r.get("events") or [] if "fixed" in e or "introduced" in e]}
                   for r in a.get("ranges") or [] if r.get("type") in ("ECOSYSTEM", None)]
         urg = (a.get("ecosystem_specific") or {}).get("urgency")
@@ -269,7 +274,7 @@ class Osv:
     def __init__(self, cache_dir: Path, transport: httpx.BaseTransport | None = None, timeout: float = 30):
         self.cache = cache_dir
         for old in cache_dir.glob("*.json") if cache_dir.is_dir() else []:
-            if not old.name.endswith(".v2.json"):  # whole advisories from 0.6.0, often megabytes each
+            if not old.name.endswith(".v3.json"):  # older formats: whole advisories, or every ecosystem
                 old.unlink(missing_ok=True)
         self.client = httpx.Client(base_url=OSV_API, transport=transport, timeout=timeout,
                                    headers={"User-Agent": "proxer-vulnerability-scan"})
@@ -304,8 +309,10 @@ class Osv:
                             "may be incomplete", len(pending), eco, MAX_PAGES)
         return {k: ids for k, ids in out.items() if ids}
 
-    def get(self, vid: str) -> dict | None:
-        p = self.cache / f"{re.sub(r'[^A-Za-z0-9._-]', '_', vid)}.v2.json"
+    def get(self, vid: str, eco: str | None = None) -> dict | None:
+        """The advisory, reduced to what the scan needs for ``eco`` (cached per advisory and ecosystem)."""
+        safe = re.sub(r"[^A-Za-z0-9._-]", "_", f"{vid}@{eco or 'all'}")
+        p = self.cache / f"{safe}.v3.json"
         try:
             if p.exists() and time.time() - p.stat().st_mtime < CACHE_TTL:
                 return json.loads(p.read_text())
@@ -315,7 +322,7 @@ class Osv:
         if r.status_code == 404:
             return None
         r.raise_for_status()
-        data = slim(r.json())
+        data = slim(r.json(), eco)
         try:
             self.cache.mkdir(parents=True, exist_ok=True)
             p.write_text(json.dumps(data))
@@ -323,9 +330,19 @@ class Osv:
             log.warning("cannot write the OSV cache in %s: %s", self.cache, e)
         return data
 
-    def details(self, ids: set[str]) -> dict[str, dict]:
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            got = dict(zip(ids, pool.map(self.get, ids), strict=True))
+    def details(self, ids: set[str], eco: str | None = None, sources: set[str] | None = None) -> dict[str, dict]:
+        """Advisories by id. ``sources``: keep only the ``affected`` entries of these source packages in
+        memory (what ``match`` looks at), so thousands of kernel advisories stay small."""
+        def one(vid: str) -> dict | None:
+            v = self.get(vid, eco)
+            if v and sources is not None:
+                v = {**v, "affected": [a for a in v.get("affected") or []
+                                       if (a.get("package") or {}).get("name") in sources]}
+            return v
+
+        order = sorted(ids)
+        with ThreadPoolExecutor(max_workers=2) as pool:  # whole kernel advisories are megabytes while parsed
+            got = dict(zip(order, pool.map(one, order), strict=True))
         return {k: v for k, v in got.items() if v}
 
 
@@ -339,7 +356,7 @@ def match(inv: dict, osv: Osv) -> list[dict]:
     for p in inv["packages"]:
         bins.setdefault((p["source"], p["source_version"]), []).append(p["name"])
     hits = osv.query(eco, sorted(bins))
-    vulns = osv.details({i for ids in hits.values() for i in ids})
+    vulns = osv.details({i for ids in hits.values() for i in ids}, eco, {src for src, _ in hits})
     out = []
     for (src, ver), ids in hits.items():
         for vid in ids:

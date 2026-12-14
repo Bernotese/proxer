@@ -680,7 +680,7 @@ its own still gets its base configuration.
 
 | Module | What it does | Inputs |
 |---|---|---|
-| `base` | Guest agent, timezone, tools, package upgrade, unattended security upgrades (with optional automatic reboot), SSH hardening (keys only), journal size limit. In the baseline by default. | `timezone`, `extra_packages`, `upgrade`, `unattended_upgrades`, `auto_reboot`, `reboot_time`, `ssh_hardening`, `journal_max` |
+| `base` | Guest agent, timezone, tools, optional package upgrade on every run (`upgrade`, off by default since 0.7: updates are rolled out from the Updates page or an `upgrade` job), unattended security upgrades (with optional automatic reboot), SSH hardening (keys only), journal size limit. In the baseline by default. | `timezone`, `extra_packages`, `upgrade`, `unattended_upgrades`, `auto_reboot`, `reboot_time`, `ssh_hardening`, `journal_max` |
 | `firewall` | ufw: deny incoming except SSH and the listed ports, optionally only from one network | `allow` (e.g. 80/tcp), `allow_from` (CIDR) |
 | `docker` | Docker Engine and the compose plugin from the official repository, with log rotation | `users` (empty = the machine's user), `log_rotation`, `log_max_size`, `log_max_files` |
 | `compose-app` | One Docker Compose stack in `/opt/stacks/<name>`; checks that all services run. Needs `docker`. | `name`, `compose` (compose.yaml), `env` (.env file, in git), `env_secret` (vault entry of kind text holding the .env with passwords) |
@@ -1301,6 +1301,23 @@ Proxer is built for a trusted home network. Know these points:
   every backup. Who may list, reveal or change a secret is decided per environment: a user or a
   token reveals a value only with read access to the entry's environment, whatever the role or
   scope; admins have access everywhere. Every reveal is written to the audit trail.
+- **"Jobs may use" opens an environment to everyone who can start runs.** A machine, module or job
+  may reference any secret of an environment with *jobs may use these secrets*, and whoever can
+  edit those (operators, write tokens) can make a run print or copy the value. Masking in logs only
+  catches the exact value. Keep secrets that only admins should ever use in an environment with
+  that switch off.
+- **Host keys belong to the machine.** Proxer remembers a guest's SSH host key under the machine's
+  name and VM ID, not its address, so a guest that reports another machine's address is refused.
+  The first contact with a new machine is trusted (it was just created from your image).
+- **Limits against overload.** One password check runs at a time (each needs 128 MiB), request
+  bodies over 8 MiB and guest output over 32 MiB are refused, and input patterns that could take
+  forever are matched with a 2 s limit.
+- **Only the owner changes the owner's password**: from the owner's own login, or with
+  `proxer passwd` in the container. Another admin or an admin token cannot.
+- **Backups are not encrypted** and contain the secret store together with its key, the SSH key
+  and the Proxmox token. Store them as carefully as the container itself.
+- **AI agents (MCP):** give an agent a `read` token unless it really must start runs. What guests
+  print (logs, package names) reaches the agent as text and could contain instructions.
 - **Workspace modules run with Proxer's rights on the guests.** Their templates run in a Jinja2
   sandbox, so they cannot reach the Proxer container itself, but their commands run as root on
   the VMs. Only add modules from sources you trust.

@@ -1,6 +1,12 @@
 # Proxer CI: lint and test on every merge request and on main; build a release on tags.
 # Assumes a Docker executor runner. Image versions are pinned to majors so updates stay predictable.
 
+# A job that dies on a network hiccup (pip, npm, image pull) runs again; a failing test does not get greener.
+default:
+  retry:
+    max: 2
+    when: [runner_system_failure, stuck_or_timeout_failure, script_failure]
+
 workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"

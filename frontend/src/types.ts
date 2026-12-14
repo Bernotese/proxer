@@ -187,7 +187,8 @@ export type VulnImage = {
   packages_scanned: number; status: string; error: string | null; summary?: VulnSummary
 }
 export type VulnReport = {
-  vm: string; checked: number; error: string | null; os: string; ecosystem: string | null; packages_scanned: number
+  /** error: the last scan failed; findings are then the ones of the last good scan (error_at = when it failed) */
+  vm: string; checked: number; error: string | null; error_at?: number | null; os: string; ecosystem: string | null; packages_scanned: number
   findings: VulnFinding[]; images: VulnImage[]; summary?: VulnSummary
 }
 
