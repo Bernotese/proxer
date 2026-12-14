@@ -206,7 +206,8 @@ class Store:
 
     def _split_secrets(self, scope: str, selections: list, actor: str) -> None:
         """Take secret input values out of the selections and into the vault. An empty value keeps the
-        stored one; a ``vault:<name>`` reference stays in the spec (it is not a secret) and replaces it."""
+        stored one; a ``vault:<name>`` or ``${secret:...}`` reference stays in the spec (it is not a secret)
+        and replaces it."""
         mods = self.modules()
         for sel in selections:
             mod = mods.get(sel.id)
@@ -215,7 +216,7 @@ class Store:
                     continue
                 name = input_secret_name(scope, sel.id, key)
                 value = sel.inputs.pop(key, None)
-                if isinstance(value, str) and value.startswith(VAULT_REF):
+                if isinstance(value, str) and (value.startswith(VAULT_REF) or value.startswith("${secret:")):
                     sel.inputs[key] = value
                     self.vault.delete(name, actor)
                 elif value not in (None, ""):

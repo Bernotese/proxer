@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
 from . import __version__
-from .auth import COOKIE, MIN_PASSWORD, SESSION_TTL, Auth, LoginLimiter, TokenStore
+from .auth import COOKIE, MIN_PASSWORD, OWNER, ROLE_SCOPE, ROLES, SESSION_TTL, Auth, LoginLimiter, TokenStore
 from .config import (
     AUTH_DISABLED,
     PASSWORD_FILE,
@@ -53,7 +53,20 @@ from .proxmox import ProxmoxError, StatusReport, StatusService
 from .scheduler import Scheduler, next_runs
 from .store import BASELINE_SECRETS, FILE_NAME_RE, JOB_SECRETS, Store, editable_file
 from .variables import collect as collect_variables
-from .vault import CHARSETS, KINDS, Vault, VaultError, generate_password, generate_ssh_key, valid_name
+from .variables import vault_refs as module_vault_refs
+from .vault import (
+    CHARSETS,
+    DEFAULT_ENV,
+    KINDS,
+    Principal,
+    Vault,
+    VaultError,
+    access_level,
+    allows,
+    generate_password,
+    generate_ssh_key,
+    valid_name,
+)
 
 vault = Vault(WORKSPACE / ".proxer" / "vault.enc", VAULT_KEY_FILE)
 store = Store(WORKSPACE, vault=vault)
@@ -137,17 +150,28 @@ SECURITY_HEADERS = {
 
 
 def _admin_only(method: str, path: str) -> bool:
-    """Endpoints that can hand out or redirect credentials: sessions and admin-scoped tokens only."""
-    return path.startswith("/api/tokens") or path == "/api/auth/password" or \
+    """Endpoints that can hand out or redirect credentials: admins (role or token scope) only."""
+    return path.startswith(("/api/tokens", "/api/users")) or \
         (path == "/api/settings" and method not in SAFE_METHODS) or \
-        (path.startswith("/api/secrets/") and path.endswith("/reveal"))
+        (path.startswith("/api/secret-envs") and method not in SAFE_METHODS)
 
 
-def _scope_allows(scope: str, method: str, path: str) -> bool:
+# The secret store decides itself, per environment, who may list, read or write (see vault.access_level).
+SECRET_PATHS = ("/api/secrets", "/api/secret-envs")
+# A token with scope "secrets" (AI agents, CI) reaches only these.
+SECRETS_SCOPE_PATHS = (*SECRET_PATHS, "/api/auth/me")
+
+
+def _scope_allows(scope: str, method: str, path: str, token: bool = True) -> bool:
+    """``scope``: a token's scope, or the scope of a user's role (admin, write, read)."""
     if scope == "admin":
         return True
+    if scope == "secrets":
+        return token and path.startswith(SECRETS_SCOPE_PATHS) and not _admin_only(method, path)
     if _admin_only(method, path):
         return False
+    if path.startswith(SECRET_PATHS) or path in ("/api/auth/password", "/api/auth/me"):
+        return True
     return scope == "write" or method in SAFE_METHODS or path in READ_ONLY_POSTS
 
 
@@ -180,6 +204,7 @@ async def _guard(request: Request, call_next):
     path = request.url.path
     request.state.actor = None
     request.state.scope = "admin"
+    request.state.user, request.state.role, request.state.token = OWNER, "admin", None
     if path.startswith(HOOKS):
         return await call_next(request)  # the endpoint checks the job's trigger token itself
     if path.startswith("/api/"):
@@ -194,21 +219,41 @@ async def _guard(request: Request, call_next):
                                                f"{request.method} {path}"}, status_code=403)
             request.state.actor = f"token:{name}"
             request.state.scope = scope
+            request.state.user, request.state.role, request.state.token = None, None, name
             return await call_next(request)  # no cookie involved, so no CSRF check needed
         if not _same_origin(request):
             return JSONResponse({"detail": "cross-origin request refused"}, status_code=403)
-        if not AUTH_DISABLED and path not in PUBLIC_API and not auth.valid(request.cookies.get(COOKIE)):
-            return JSONResponse({"detail": "login required"}, status_code=401)
+        if not AUTH_DISABLED and path not in PUBLIC_API:
+            user = auth.session_user(request.cookies.get(COOKIE))
+            role = auth.role(user)
+            if not user or not role:
+                return JSONResponse({"detail": "login required"}, status_code=401)
+            scope = ROLE_SCOPE[role]
+            if not _scope_allows(scope, request.method, path, token=False):
+                return JSONResponse({"detail": f"your role '{role}' does not allow {request.method} {path}"},
+                                    status_code=403)
+            request.state.actor = f"user:{user}"
+            request.state.scope = scope
+            request.state.user, request.state.role = user, role
     return await call_next(request)
 
 
-def _set_session(response: Response, request: Request) -> None:
-    response.set_cookie(COOKIE, auth.issue(), max_age=SESSION_TTL, httponly=True, samesite="strict",
+def _set_session(response: Response, request: Request, user: str = OWNER) -> None:
+    response.set_cookie(COOKIE, auth.issue(user), max_age=SESSION_TTL, httponly=True, samesite="strict",
                         secure=request.url.scheme == "https", path="/")
+
+
+def _principal(request: Request) -> Principal:
+    """Who asks, for the secret store's environment rules."""
+    st = request.state
+    if getattr(st, "token", None):
+        return Principal("token", st.token, st.scope)
+    return Principal("user", getattr(st, "user", None) or OWNER, getattr(st, "role", None) or "admin")
 
 
 # --- auth ----------------------------------------------------------------------
 class LoginIn(BaseModel):
+    username: str = OWNER
     password: str
 
 
@@ -230,6 +275,18 @@ def auth_status(request: Request) -> dict:
             "min_password": MIN_PASSWORD}
 
 
+@app.get("/api/auth/me")
+def auth_me(request: Request) -> dict:
+    """Who this request is: a user (name, role) or an API token (name, scope)."""
+    st = request.state
+    if getattr(st, "token", None):
+        return {"kind": "token", "name": st.token, "role": None, "scope": st.scope, "admin": st.scope == "admin"}
+    u = auth.user(st.user or OWNER) or {}
+    return {"kind": "user", "name": st.user or OWNER, "role": st.role or "admin", "scope": st.scope,
+            "admin": (st.role or "admin") == "admin", "display_name": u.get("display_name", ""),
+            "owner": (st.user or OWNER) == OWNER}
+
+
 @app.post("/api/auth/login")
 async def login(body: LoginIn, request: Request, response: Response) -> dict:
     if not auth.configured:
@@ -239,13 +296,14 @@ async def login(body: LoginIn, request: Request, response: Response) -> dict:
     if wait:
         raise HTTPException(429, f"Too many failed logins. Try again in {wait // 60 + 1} min.",
                             headers={"Retry-After": str(wait)})
-    if not await asyncio.to_thread(auth.check_password, body.password):
+    user = (body.username or OWNER).strip().lower()
+    if not await asyncio.to_thread(auth.check_password, body.password, user):
         limiter.failed(client)
         await asyncio.sleep(1)  # slow down guessing
-        raise HTTPException(401, "Wrong password.")
+        raise HTTPException(401, "Wrong user name or password.")
     limiter.succeeded(client)
-    _set_session(response, request)
-    return {"ok": True}
+    _set_session(response, request, user)
+    return {"ok": True, "user": user}
 
 
 @app.post("/api/auth/logout")
@@ -258,22 +316,97 @@ def logout(request: Request, response: Response) -> dict:
 
 @app.post("/api/auth/password")
 async def change_password(body: PasswordIn, request: Request, response: Response) -> dict:
-    """Change the admin password. Logs out every other session; this one gets a fresh cookie.
-    With ``revoke_tokens`` every API token is revoked as well (the CLI's own token is kept)."""
-    if not await asyncio.to_thread(auth.check_password, body.current):
+    """Change your own password. Logs out your other sessions (the owner's change logs out everyone);
+    this one gets a fresh cookie. With ``revoke_tokens`` (admins only) every API token is revoked as
+    well (the CLI's own token is kept)."""
+    if getattr(request.state, "token", None):
+        raise HTTPException(403, "an API token has no password; log in to change yours")
+    user = request.state.user or OWNER
+    if not await asyncio.to_thread(auth.check_password, body.current, user):
         raise HTTPException(403, "Current password is wrong.")
     try:
-        auth.set_password(body.new)
+        auth.set_password(body.new, user)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
-    revoked = tokens.revoke_all(keep={"cli"}) if body.revoke_tokens else 0
-    _set_session(response, request)
+    revoked = tokens.revoke_all(keep={"cli"}) if body.revoke_tokens and request.state.role == "admin" else 0
+    _set_session(response, request, user)
     return {"ok": True, "tokens_revoked": revoked}
 
 
+# --- users -------------------------------------------------------------------------
+class UserIn(BaseModel):
+    name: str | None = None  # POST only
+    password: str | None = None  # POST: required; PUT: sets a new password (logs the user out)
+    role: str | None = None
+    display_name: str | None = None
+    disabled: bool | None = None
+
+
+@app.get("/api/users")
+def list_users() -> list[dict]:
+    """Every account with its role (admins only). Never password hashes."""
+    return auth.users()
+
+
+@app.post("/api/users")
+def create_user(body: UserIn, request: Request) -> dict:
+    try:
+        auth.create_user((body.name or "").strip(), body.password or "", body.role or "viewer",
+                         body.display_name or "")
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    vault.audit("user-create", f"user:{body.name}", _actor(request), role=body.role or "viewer")
+    return auth.user(body.name or "") or {}
+
+
+@app.put("/api/users/{name}")
+def update_user(name: str, body: UserIn, request: Request) -> dict:
+    """Change role, display name, disabled, or set a new password. A new role, a new password or
+    disabling logs the user out everywhere."""
+    if name == request.state.user and (body.disabled or (body.role and body.role != "admin")):
+        raise HTTPException(422, "you cannot disable yourself or take your own admin role")
+    try:
+        if name != OWNER or body.role not in (None, "admin") or body.disabled:
+            auth.update_user(name, role=body.role, disabled=body.disabled, display_name=body.display_name)
+        if body.password:
+            auth.set_password(body.password, name)
+    except KeyError:
+        raise HTTPException(404, "user not found") from None
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    vault.audit("user-update", f"user:{name}", _actor(request),
+                **{k: v for k, v in {"role": body.role, "disabled": body.disabled,
+                                     "password": "changed" if body.password else None}.items() if v is not None})
+    return auth.user(name) or {}
+
+
+@app.delete("/api/users/{name}")
+def delete_user(name: str, request: Request) -> dict:
+    if name == request.state.user:
+        raise HTTPException(422, "you cannot delete yourself")
+    try:
+        if not auth.delete_user(name):
+            raise HTTPException(404, "user not found")
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    _drop_grants(f"user:{name}", _actor(request))
+    vault.audit("user-delete", f"user:{name}", _actor(request))
+    return {"ok": True}
+
+
+def _drop_grants(subject: str, actor: str) -> None:
+    """Remove a deleted user's or revoked token's access from every environment, so a new account or
+    token with the same name does not inherit it."""
+    for env in vault.envs():
+        if any(g["subject"] == subject for g in env.get("access", [])):
+            vault.save_env(env["id"], name=env["name"], description=env.get("description", ""),
+                           color=env.get("color", "blue"), jobs=env.get("jobs", True),
+                           access=[g for g in env["access"] if g["subject"] != subject], source=actor)
+
+
 def _actor(request: Request | None) -> str:
-    """Who did it, for the vault: token:<name> for API tokens, else the logged-in admin."""
-    return (getattr(request.state, "actor", None) if request else None) or "user"
+    """Who did it, for the vault: token:<name> for API tokens, user:<name> for logins."""
+    return (getattr(request.state, "actor", None) if request else None) or f"user:{OWNER}"
 
 
 def _commit(request: Request | None, message: str) -> None:
@@ -897,7 +1030,13 @@ class TokenIn(BaseModel):
 
 @app.get("/api/tokens")
 def list_tokens() -> list[dict]:
-    return tokens.list()
+    """Every token with its scope and the secret environments it was granted."""
+    grants: dict[str, list[dict]] = {}
+    for e in vault.envs():
+        for g in e.get("access", []):
+            if g["subject"].startswith("token:"):
+                grants.setdefault(g["subject"][6:], []).append({"env": e["id"], "name": e["name"], "level": g["level"]})
+    return [t | {"envs": grants.get(t["name"], [])} for t in tokens.list()]
 
 
 @app.post("/api/tokens")
@@ -910,16 +1049,18 @@ def create_token(body: TokenIn) -> dict:
 
 
 @app.delete("/api/tokens/{name}")
-def revoke_token(name: str) -> dict:
+def revoke_token(name: str, request: Request) -> dict:
     if not tokens.revoke(name):
         raise HTTPException(404, "token not found")
+    _drop_grants(f"token:{name}", _actor(request))
     return {"ok": True}
 
 
 # --- secret store ---------------------------------------------------------------------
-# Metadata for everyone who may read; values only through POST .../reveal, which needs the UI session
-# or an admin token (_admin_only). "audit" and "generate" are routes, not entry names.
-RESERVED_SECRET_NAMES = {"audit", "generate"}
+# Every entry is in an environment; the environment says who may list (metadata), read (values, through
+# POST .../reveal) and write. Admins may do everything. "audit", "generate" and "usage" are routes, not
+# entry names.
+RESERVED_SECRET_NAMES = {"audit", "generate", "usage"}
 
 
 class SecretIn(BaseModel):
@@ -929,6 +1070,7 @@ class SecretIn(BaseModel):
     fields: dict[str, str] | None = None  # PUT: None keeps the stored fields
     description: str | None = None
     tags: list[str] | None = None
+    env: str | None = None  # POST: default "default"; PUT: a different one moves the entry
     generate: bool = False  # no value: generate one (password, token, ssh-key)
     length: int = Field(32, ge=8, le=256)
     charset: str = "alnum"
@@ -940,13 +1082,6 @@ class GenerateIn(BaseModel):
     kind: str = "password"
 
 
-def _secret_meta(name: str) -> dict:
-    m = vault.meta(name)
-    if m is None:
-        raise HTTPException(404, "secret not found")
-    return m
-
-
 def _vault_call(fn, *args, **kwargs):
     try:
         return fn(*args, **kwargs)
@@ -956,21 +1091,56 @@ def _vault_call(fn, *args, **kwargs):
         raise HTTPException(500, str(e)) from None
 
 
+def _env_levels(request: Request) -> dict[str, str]:
+    """environment id -> what this request may do there (none, list, read, write)."""
+    who = _principal(request)
+    return {e["id"]: access_level(e, who) for e in _vault_call(vault.envs)}
+
+
+def _need(request: Request, name: str, level: str) -> dict:
+    """The entry's metadata if the request may ``level`` it; 404 when it may not even list it."""
+    m = _vault_call(vault.meta, name)
+    have = _env_levels(request).get(m["env"], "none") if m else "none"
+    if m is None or not allows(have, "list"):
+        raise HTTPException(404, "secret not found")
+    if not allows(have, level):
+        raise HTTPException(403, f"you may only {have} secrets in the environment '{m['env']}'")
+    return m
+
+
+def _need_env(request: Request, env_id: str, level: str = "write") -> None:
+    have = _env_levels(request).get(env_id)
+    if have is None:
+        raise HTTPException(422, f"no environment '{env_id}'")
+    if not allows(have, level):
+        raise HTTPException(403, f"you may not {level} secrets in the environment '{env_id}'")
+
+
 def _write_secret(name: str, body: SecretIn, request: Request, create: bool) -> dict:
     if name in RESERVED_SECRET_NAMES or not valid_name(name):
-        raise HTTPException(422, "name: lowercase letters, digits and . _ / - (up to 128, not 'audit' or "
-                                 "'generate', no empty or '..' parts)")
+        raise HTTPException(422, "name: lowercase letters, digits and . _ / - (up to 128, not 'audit', "
+                                 "'generate' or 'usage', no empty or '..' parts)")
     if body.kind not in KINDS:
         raise HTTPException(422, f"kind must be one of {', '.join(KINDS)}")
     actor = _actor(request)
     exists = vault.exists(name)
     if create and exists:
-        raise HTTPException(409, f"secret '{name}' exists already")
+        # Only say so to someone who may see it; others get the same answer as for a free name.
+        if allows(_env_levels(request).get(vault.env_of(name) or "", "none"), "list"):
+            raise HTTPException(409, f"secret '{name}' exists already")
+        raise HTTPException(403, "this name is taken by a secret you cannot see")
+    if exists:
+        current = _need(request, name, "write")
+        if body.env and body.env != current["env"]:
+            _need_env(request, body.env)
+            _vault_call(vault.move, name, body.env, actor)
+    else:
+        _need_env(request, body.env or DEFAULT_ENV)
     if body.value is None and body.fields is None and not body.generate and exists:
         if not _vault_call(vault.update_meta, name, actor, description=body.description, tags=body.tags,
                            kind=body.kind):
             raise HTTPException(404, "secret not found")
-        return _secret_meta(name)
+        return _vault_call(vault.meta, name)
     value, fields = body.value, body.fields
     if body.generate and not value:
         if body.kind == "ssh-key":
@@ -986,29 +1156,42 @@ def _write_secret(name: str, body: SecretIn, request: Request, create: bool) -> 
         if old is None:
             raise HTTPException(422, "a value is needed (or generate: true)")
         value = old["value"]
-    _vault_call(vault.put, name, value, body.kind, body.description or "", actor, fields=fields, tags=body.tags)
-    return _secret_meta(name)
+    _vault_call(vault.put, name, value, body.kind, body.description or "", actor, fields=fields, tags=body.tags,
+                env=None if exists else (body.env or DEFAULT_ENV))
+    return _vault_call(vault.meta, name)
 
 
 @app.get("/api/secrets")
-def list_secrets(prefix: str = "", kind: str | None = None) -> list[dict]:
-    """Every entry's metadata (name, kind, description, tags, who created and changed it, version,
-    field names, certificate subject/expiry). Never values."""
-    return [m for m in _vault_call(vault.list, prefix) if kind is None or m["kind"] == kind]
+def list_secrets(request: Request, prefix: str = "", kind: str | None = None, env: str | None = None) -> list[dict]:
+    """The metadata of every entry you may list (name, kind, environment, description, tags, who created
+    and changed it, version, field names, certificate subject/expiry, where it is used). Never values."""
+    levels = _env_levels(request)
+    usage = secret_usage()
+    return [{**m, "access": levels.get(m["env"], "none"), "used_by": usage.get(m["name"], [])}
+            for m in _vault_call(vault.list, prefix, env)
+            if (kind is None or m["kind"] == kind) and allows(levels.get(m["env"], "none"), "list")]
 
 
 @app.post("/api/secrets")
 def create_secret(body: SecretIn, request: Request) -> dict:
-    """Create an entry: ``value`` (and ``fields``), or ``generate: true`` with ``length``/``charset``."""
+    """Create an entry in ``env`` (default: default): ``value`` (and ``fields``), or ``generate: true``
+    with ``length``/``charset``. Needs write access to the environment."""
     if not body.name:
         raise HTTPException(422, "name is required")
     return _write_secret(body.name, body, request, create=True)
 
 
 @app.get("/api/secrets/audit")
-def secrets_audit(name: str | None = None, limit: int = 500) -> list[dict]:
-    """Who created, changed, read, revealed or deleted which entry, newest first. Never values."""
-    return vault.audit_log(limit=max(1, min(limit, 5000)), name=name)
+def secrets_audit(request: Request, name: str | None = None, limit: int = 500) -> list[dict]:
+    """Who created, changed, read, revealed or deleted which entry, newest first. Never values. Admins
+    see everything, others the entries they may list."""
+    rows = vault.audit_log(limit=max(1, min(limit, 5000)), name=name)
+    who = _principal(request)
+    if who.admin:
+        return rows
+    levels = _env_levels(request)
+    envs = {m["name"]: m["env"] for m in vault.list()}
+    return [r for r in rows if allows(levels.get(envs.get(r.get("name", ""), ""), "none"), "list")]
 
 
 @app.post("/api/secrets/generate")
@@ -1020,32 +1203,154 @@ def generate_secret(body: GenerateIn) -> dict:
     return {"value": _vault_call(generate_password, body.length, body.charset), "charsets": list(CHARSETS)}
 
 
+def secret_usage() -> dict[str, list[dict]]:
+    """Where each entry is referenced: machines, the baseline and job definitions (``${secret:...}`` and
+    ``vault:...`` inputs, secret inputs stored for them) and modules (``secret('...')`` in their steps
+    and templates). {name: [{kind, id, generate}]}."""
+    from .engine.modules import VAULT_REF, secret_refs
+    from .store import INPUTS_PREFIX
+
+    out: dict[str, list[dict]] = {}
+
+    def add(name: str, kind: str, ident: str, generate: bool = False) -> None:
+        lst = out.setdefault(name, [])
+        if not any(x["kind"] == kind and x["id"] == ident for x in lst):
+            lst.append({"kind": kind, "id": ident, "generate": generate})
+
+    def scan(value: Any, kind: str, ident: str) -> None:
+        for r in secret_refs(value):
+            add(r["name"], kind, ident, r["generate"])
+        for text in _all_strings(value):
+            if text.startswith(VAULT_REF):
+                add(text[len(VAULT_REF):], kind, ident)
+
+    for vm in store.list_vms():
+        scan([m.inputs for m in vm.modules], "vm", vm.name)
+    scan([m.inputs for m in store.load_baseline().modules], "baseline", "baseline")
+    for jd in store.list_jobdefs():
+        scan(jd.model_dump(mode="json"), "job", jd.id)
+    for m in store.modules().values():
+        for name in module_vault_refs(m):
+            add(name, "module", m.id)
+    for e in vault.list(INPUTS_PREFIX):
+        parts = e["name"][len(INPUTS_PREFIX):].split("/")
+        if len(parts) >= 2:
+            scope = parts[0]
+            kind, ident = ("baseline", "baseline") if scope == BASELINE_SECRETS else \
+                ("job", scope[len(JOB_SECRETS):]) if scope.startswith(JOB_SECRETS) else ("vm", scope)
+            add(e["name"], kind, ident)
+    return out
+
+
+def _all_strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list):
+        return [s for x in value for s in _all_strings(x)]
+    if isinstance(value, dict):
+        return [s for x in value.values() for s in _all_strings(x)]
+    return []
+
+
+@app.get("/api/secrets/usage")
+def secrets_usage(request: Request) -> dict[str, list[dict]]:
+    """Where every entry you may list is used (see secret_usage)."""
+    levels = _env_levels(request)
+    envs = {m["name"]: m["env"] for m in vault.list()}
+    return {k: v for k, v in secret_usage().items()
+            if k not in envs or allows(levels.get(envs[k], "none"), "list")}
+
+
 @app.get("/api/secrets/{name:path}")
-def get_secret(name: str) -> dict:
-    return _secret_meta(name)
+def get_secret(name: str, request: Request) -> dict:
+    m = _need(request, name, "list")
+    return {**m, "access": _env_levels(request).get(m["env"], "none"), "used_by": secret_usage().get(name, [])}
 
 
 @app.post("/api/secrets/{name:path}/reveal")
 def reveal_secret(name: str, request: Request) -> dict:
-    """The value and fields of one entry (UI session or admin token only; audited)."""
+    """The value and fields of one entry (needs read access to its environment; audited)."""
+    _need(request, name, "read")
     e = vault.get_entry(name)
     if e is None:
         raise HTTPException(404, "secret not found")
     vault.audit("reveal", name, _actor(request))
     return {"name": name, "kind": e["kind"], "value": e["value"], "fields": e.get("fields", {}),
-            "version": e.get("version", 1)}
+            "version": e.get("version", 1), "env": e.get("env")}
 
 
 @app.put("/api/secrets/{name:path}")
 def put_secret(name: str, body: SecretIn, request: Request) -> dict:
-    """Create or change an entry. Without ``value``/``fields``/``generate`` only the metadata changes."""
+    """Create or change an entry. Without ``value``/``fields``/``generate`` only the metadata changes;
+    a different ``env`` moves it (needs write access to both)."""
     return _write_secret(name, body, request, create=False)
 
 
 @app.delete("/api/secrets/{name:path}")
 def delete_secret(name: str, request: Request) -> dict:
+    _need(request, name, "write")
     if not vault.delete(name, _actor(request)):
         raise HTTPException(404, "secret not found")
+    return {"ok": True}
+
+
+# --- secret environments ---------------------------------------------------------------
+class EnvIn(BaseModel):
+    id: str | None = None  # POST only
+    name: str
+    description: str = ""
+    color: str = "blue"
+    jobs: bool = True  # pipelines and modules may read (and generate) its secrets
+    access: list[dict[str, str]] = Field(default_factory=list)  # [{subject: user:x|role:x|token:x, level}]
+
+
+@app.get("/api/secret-envs")
+def list_envs(request: Request) -> list[dict]:
+    """The environments you may list secrets in, with your access level and the entry count. Admins
+    see every environment and its access list."""
+    who = _principal(request)
+    out = []
+    for e in _vault_call(vault.envs):
+        level = access_level(e, who)
+        if not allows(level, "list"):
+            continue
+        out.append(e | {"level": level} if who.admin else
+                   {k: v for k, v in e.items() if k not in ("access", "updated_by")} | {"level": level})
+    return out
+
+
+@app.get("/api/secret-envs/subjects")
+def env_subjects() -> dict:
+    """Who an environment can grant access to: users, roles and API tokens (for the editor)."""
+    return {"users": [{"name": u["name"], "role": u["role"], "display_name": u["display_name"]}
+                      for u in auth.users() if u["role"] != "admin"],
+            "roles": [r for r in ROLES if r != "admin"],
+            "tokens": [{"name": t["name"], "scope": t["scope"]} for t in tokens.list() if t["scope"] != "admin"]}
+
+
+@app.post("/api/secret-envs")
+def create_env(body: EnvIn, request: Request) -> dict:
+    if not body.id:
+        raise HTTPException(422, "id is required")
+    return _vault_call(vault.save_env, body.id, name=body.name, description=body.description, color=body.color,
+                       jobs=body.jobs, access=body.access, source=_actor(request), create=True)
+
+
+@app.put("/api/secret-envs/{env_id}")
+def update_env(env_id: str, body: EnvIn, request: Request) -> dict:
+    try:
+        return _vault_call(vault.save_env, env_id, name=body.name, description=body.description, color=body.color,
+                           jobs=body.jobs, access=body.access, source=_actor(request))
+    except KeyError:
+        raise HTTPException(404, "environment not found") from None
+
+
+@app.delete("/api/secret-envs/{env_id}")
+def delete_env(env_id: str, request: Request) -> dict:
+    try:
+        _vault_call(vault.delete_env, env_id, _actor(request))
+    except KeyError:
+        raise HTTPException(404, "environment not found") from None
     return {"ok": True}
 
 
@@ -1089,7 +1394,7 @@ def start_job(body: JobIn, request: Request) -> dict:
     options.action = start|stop|shutdown|reboot|reset), updates (check pending apt/docker updates;
     target = VM or all), upgrade (target = VM, or options.all = true; options: apt, docker,
     stacks = [names] or null for all, prune, reboot). apply options: allow_destroy, allow_replace."""
-    source = "api" if getattr(request.state, "actor", None) else "ui"
+    source = "api" if getattr(request.state, "token", None) else "ui"
     if body.action == "destroy" and not body.target and not body.options.get("all"):
         raise HTTPException(422, "destroy needs a target VM (or options.all = true to destroy every VM in the spec)")
     try:
@@ -1300,7 +1605,7 @@ def _start_def(jd: JobDef, params: dict | None, source: str, actor: str) -> dict
 def run_jobdef(job_id: str, request: Request, body: RunIn | None = None) -> dict:
     """Start a run of a job definition (session or a write token). Body: ``{"params": {...}}``."""
     jd = _get_jobdef(job_id)
-    source = "api" if getattr(request.state, "actor", None) else "ui"
+    source = "api" if getattr(request.state, "token", None) else "ui"
     return _start_def(jd, (body or RunIn()).params, source, _actor(request))
 
 

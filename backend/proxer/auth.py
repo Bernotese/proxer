@@ -1,9 +1,17 @@
-"""Single admin login.
+"""Logins: the owner account ``admin`` and further users with roles.
 
-The password hash (scrypt) lives in CONFIG_DIR/admin.hash and is set with `proxer passwd`
-(the installer does this) or changed from the UI. Sessions are HMAC-signed cookies, so they
-survive restarts and need no database. Changing the password rotates the signing key, which
-logs out every session.
+The owner's password hash (scrypt) lives in CONFIG_DIR/admin.hash and is set with `proxer passwd`
+(the installer does this) or changed from the UI. Further users (CONFIG_DIR/users.json) are created
+by an admin in the UI or with `proxer user`; each has a role:
+
+    admin     everything: users, API tokens, settings, every secret environment
+    operator  changes the spec and runs jobs; secrets only in environments that grant it access
+    viewer    reads the spec, the jobs and the logs; secrets only where an environment grants it
+
+Sessions are HMAC-signed cookies (``<user>-<epoch>-<random>.<expiry>.<sig>``), so they survive
+restarts and need no database. Changing the owner's password rotates the signing key, which logs
+out every session; changing another user's password, role or disabling them bumps their epoch,
+which logs out that user's sessions only.
 """
 from __future__ import annotations
 
@@ -12,6 +20,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -65,25 +74,41 @@ def _write_private(path: Path, content: str) -> None:
     os.replace(tmp, path)
 
 
+OWNER = "admin"
+ROLES = ("admin", "operator", "viewer")
+# What a role may do with the API, in token scopes (see main._scope_allows).
+ROLE_SCOPE = {"admin": "admin", "operator": "write", "viewer": "read"}
+USER_RE = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
+
+
 class Auth:
-    def __init__(self, password_file: Path, key_file: Path, revoked_file: Path | None = None):
+    def __init__(self, password_file: Path, key_file: Path, revoked_file: Path | None = None,
+                 users_file: Path | None = None):
         self.password_file = password_file
         self.key_file = key_file
         # Sessions ended with "log out" (session id -> expiry), so a copied cookie stops working too.
         self.revoked_file = revoked_file or key_file.with_name("sessions-revoked.json")
-        self._lock = threading.Lock()
+        self.users_file = users_file or password_file.with_name("users.json")
+        self._lock = threading.RLock()
 
     @property
     def configured(self) -> bool:
         return self.password_file.exists() and self.password_file.read_text().strip() != ""
 
-    def set_password(self, password: str) -> None:
+    # --- the owner (admin.hash) -----------------------------------------------------------------
+    def set_password(self, password: str, user: str = OWNER) -> None:
+        """Set a user's password. For the owner this rotates the session key (everyone is logged out)."""
         if len(password) < MIN_PASSWORD:
             raise ValueError(f"password must be at least {MIN_PASSWORD} characters")
+        if user != OWNER:
+            self._set_user(user, hash=hash_password(password), bump=True)
+            return
         _write_private(self.password_file, hash_password(password) + "\n")
         _write_private(self.key_file, secrets.token_hex(32) + "\n")  # invalidates all sessions
 
-    def check_password(self, password: str) -> bool:
+    def check_password(self, password: str, user: str = OWNER) -> bool:
+        if user != OWNER:
+            return self._check_user(user, password)
         if not self.configured:
             return False
         stored = self.password_file.read_text()
@@ -95,6 +120,107 @@ class Auth:
                 pass
         return ok
 
+    # --- further users (users.json) ---------------------------------------------------------------
+    def _users(self) -> dict[str, dict]:
+        try:
+            data = json.loads(self.users_file.read_text()) if self.users_file.exists() else {}
+        except (ValueError, OSError):
+            return {}
+        return {k: v for k, v in data.items() if isinstance(v, dict) and k != OWNER} if isinstance(data, dict) else {}
+
+    def _save_users(self, data: dict[str, dict]) -> None:
+        _write_private(self.users_file, json.dumps(data, indent=2))
+
+    def _set_user(self, name: str, bump: bool = False, **changes: object) -> None:
+        with self._lock:
+            data = self._users()
+            if name not in data:
+                raise KeyError(name)
+            data[name].update(changes)
+            if bump:
+                data[name]["epoch"] = int(data[name].get("epoch", 0)) + 1
+            self._save_users(data)
+
+    def _check_user(self, name: str, password: str) -> bool:
+        u = self._users().get(name)
+        if not u or u.get("disabled") or not u.get("hash"):
+            return False
+        ok = verify_password(password, u["hash"])
+        if ok:
+            changes: dict[str, object] = {"last_login": time.time()}
+            if needs_rehash(u["hash"]):
+                changes["hash"] = hash_password(password)
+            try:
+                self._set_user(name, **changes)
+            except (OSError, KeyError):
+                pass
+        return ok
+
+    def users(self) -> list[dict]:
+        """Every account (the owner first), without password hashes."""
+        out = [{"name": OWNER, "role": "admin", "display_name": "Owner", "disabled": False, "owner": True,
+                "created": None, "last_login": None}]
+        for name, u in sorted(self._users().items()):
+            out.append({"name": name, "role": u.get("role", "viewer"), "display_name": u.get("display_name", ""),
+                        "disabled": bool(u.get("disabled")), "owner": False, "created": u.get("created"),
+                        "last_login": u.get("last_login")})
+        return out
+
+    def user(self, name: str) -> dict | None:
+        return next((u for u in self.users() if u["name"] == name), None)
+
+    def role(self, name: str | None) -> str | None:
+        """The role of an active account, None if it does not exist or is disabled."""
+        if name == OWNER:
+            return "admin"
+        u = self._users().get(name or "")
+        return None if not u or u.get("disabled") else u.get("role", "viewer")
+
+    def create_user(self, name: str, password: str, role: str = "viewer", display_name: str = "") -> None:
+        if not USER_RE.match(name):
+            raise ValueError("user name: 2 to 32 lowercase letters, digits and _, starting with a letter")
+        if role not in ROLES:
+            raise ValueError(f"role: one of {', '.join(ROLES)}")
+        if len(password) < MIN_PASSWORD:
+            raise ValueError(f"password must be at least {MIN_PASSWORD} characters")
+        with self._lock:
+            data = self._users()
+            if name == OWNER or name in data:
+                raise ValueError(f"a user named '{name}' exists already")
+            data[name] = {"hash": hash_password(password), "role": role, "display_name": display_name[:64],
+                          "disabled": False, "created": time.time(), "epoch": 0}
+            self._save_users(data)
+
+    def update_user(self, name: str, *, role: str | None = None, disabled: bool | None = None,
+                    display_name: str | None = None) -> None:
+        """Change role, display name or disabled. A new role or disabling logs the user out."""
+        if name == OWNER:
+            raise ValueError("the owner account 'admin' is always an admin and cannot be disabled")
+        if role is not None and role not in ROLES:
+            raise ValueError(f"role: one of {', '.join(ROLES)}")
+        changes: dict[str, object] = {}
+        if role is not None:
+            changes["role"] = role
+        if disabled is not None:
+            changes["disabled"] = disabled
+        if display_name is not None:
+            changes["display_name"] = display_name[:64]
+        old = self._users().get(name)
+        if old is None:
+            raise KeyError(name)
+        bump = (role is not None and role != old.get("role")) or (disabled is True and not old.get("disabled"))
+        self._set_user(name, bump=bump, **changes)
+
+    def delete_user(self, name: str) -> bool:
+        if name == OWNER:
+            raise ValueError("the owner account 'admin' cannot be deleted")
+        with self._lock:
+            data = self._users()
+            if data.pop(name, None) is None:
+                return False
+            self._save_users(data)
+        return True
+
     def _key(self) -> bytes:
         if not self.key_file.exists():
             _write_private(self.key_file, secrets.token_hex(32) + "\n")
@@ -103,8 +229,11 @@ class Auth:
     def _sign(self, payload: str) -> str:
         return hmac.new(self._key(), payload.encode(), hashlib.sha256).hexdigest()
 
-    def issue(self) -> str:
-        payload = f"admin-{secrets.token_hex(8)}.{int(time.time()) + SESSION_TTL}"
+    def _epoch(self, name: str) -> int:
+        return 0 if name == OWNER else int(self._users().get(name, {}).get("epoch", 0))
+
+    def issue(self, user: str = OWNER) -> str:
+        payload = f"{user}-{self._epoch(user)}-{secrets.token_hex(8)}.{int(time.time()) + SESSION_TTL}"
         return f"{payload}.{self._sign(payload)}"
 
     def _revoked(self) -> dict[str, float]:
@@ -114,15 +243,30 @@ class Auth:
         except (ValueError, OSError, TypeError):
             return {}
 
-    def valid(self, token: str | None) -> bool:
+    def session_user(self, token: str | None) -> str | None:
+        """The user a valid session cookie belongs to (None: invalid, expired, logged out, user gone
+        or disabled, or their password/role changed since)."""
         if not token or token.count(".") != 2:
-            return False
-        user, exp, sig = token.split(".")
-        if not hmac.compare_digest(sig, self._sign(f"{user}.{exp}")):
-            return False
+            return None
+        sid, exp, sig = token.split(".")
+        if not hmac.compare_digest(sig, self._sign(f"{sid}.{exp}")):
+            return None
         if not (exp.isdigit() and int(exp) > time.time()):
-            return False
-        return user not in self._revoked()
+            return None
+        if sid in self._revoked():
+            return None
+        parts = sid.split("-")
+        if len(parts) == 2 and parts[0] == OWNER:  # sessions from before 0.5
+            return OWNER
+        if len(parts) != 3 or not parts[1].isdigit():
+            return None
+        user, epoch = parts[0], int(parts[1])
+        if self.role(user) is None or epoch != self._epoch(user):
+            return None
+        return user
+
+    def valid(self, token: str | None) -> bool:
+        return self.session_user(token) is not None
 
     def revoke(self, token: str | None) -> None:
         """Log out one session: its id is remembered until the cookie would have expired anyway."""
@@ -174,8 +318,10 @@ class TokenStore:
 
     PREFIX = "pxr_"
     # read: GET (and the read-only POSTs preview/validate). write: everything a deploy needs.
-    # admin: also tokens, settings and the password. Tokens from before scopes count as write.
-    SCOPES = ("read", "write", "admin")
+    # admin: also tokens, users, settings and the password. secrets: only the secret store, limited
+    # to the environments that grant the token access (for AI agents and CI). Tokens from before
+    # scopes count as write.
+    SCOPES = ("read", "write", "admin", "secrets")
 
     def __init__(self, path: Path):
         self.path = path
