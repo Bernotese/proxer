@@ -250,6 +250,10 @@ def _set(key: str, value: str) -> int:
     except ValidationError as e:
         print(e, file=sys.stderr)
         return 1
+    if s.default_image and s.default_image not in s.templates and not store.get_image(s.default_image):
+        print(f"default_image: unknown image '{s.default_image}' (an image id from images/ or a static template)",
+              file=sys.stderr)
+        return 1
     store.save_settings(s)
     print(f"{key}: {getattr(s, key)!r}")
     return 0

@@ -425,6 +425,10 @@ a.chip:hover { border-color: var(--patch); }
 .login p { margin: 0; }
 .login .error { margin: 0; }
 .login button.primary { padding: 8px 12px; }
+/* the "session expired" dialog: the login card on top of the page, which stays mounted but is not readable at a glance */
+.session-backdrop { z-index: 60; backdrop-filter: blur(3px); }
+.session-expired { animation: pop-in .14s ease-out; max-height: 100%; overflow: auto; border-top: 4px solid var(--tape); }
+.session-expired button.link { align-self: center; }
 
 /* --- preflight checks (Settings) ----------------------------------------------------------- */
 .checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; font-size: var(--fs-md); }

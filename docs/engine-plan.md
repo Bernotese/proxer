@@ -208,8 +208,8 @@ Shipped images: Ubuntu 26.04, Ubuntu 24.04, Ubuntu 22.04, Debian 13, Debian 12.
 ## 8. Schedules
 
 Since 0.4, schedules are cron triggers on job definitions (`jobs/<id>.yaml`, `triggers.schedules`);
-entries from the old `schedules.yaml` are migrated into job definitions once and the file is left
-empty. The scheduler starts due jobs (queued if one is running), records the last run and result,
+entries from the old `schedules.yaml` are migrated into job definitions on start and the file is
+removed (0.8). The scheduler starts due jobs (queued if one is running), records the last run and result,
 and shows the next run in the UI. Image `schedule:` fields and the drift interval stay built in.
 
 ## 9. UI, API and code parity

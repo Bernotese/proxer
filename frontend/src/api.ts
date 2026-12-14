@@ -8,8 +8,46 @@ import type {
 
 export type ModuleBody = { spec?: ModuleSpec; yaml?: string; templates?: Record<string, string>; files?: Record<string, string> }
 
-/** Fired when the API answers 401, so the app can show the login page. */
+/** Fired when the API answers 401 while the app is in use: the app shows the login dialog on top of the page. */
 export const UNAUTHORIZED = 'proxer:unauthorized'
+
+/**
+ * The session gate. It closes with the first 401 and opens again when the user has signed in
+ * (sessionRestored). While it is closed, GET requests wait and are then sent (again), one per URL however
+ * often a polling page asks. Everything else fails with a 401 error and is never repeated here: the user
+ * presses Save (or Run, Delete, ...) again.
+ */
+let gate: { opened: Promise<void>; open: () => void } | null = null
+const waiting = new Map<string, Promise<unknown>>()
+
+function closeGate() {
+  if (gate) return
+  let open = () => {}
+  const opened = new Promise<void>((resolve) => { open = resolve })
+  gate = { opened, open }
+  window.dispatchEvent(new Event(UNAUTHORIZED))
+}
+
+function afterLogin<T>(url: string): Promise<T> {
+  let w = waiting.get(url)
+  if (!w) {
+    w = gate!.opened.then(() => req<T>('GET', url))
+    waiting.set(url, w)
+  }
+  return w as Promise<T>
+}
+
+/** The user signed in again (as the same user): send the waiting GET requests. */
+export function sessionRestored() {
+  const g = gate
+  gate = null
+  waiting.clear()
+  g?.open()
+}
+
+/** Calls that answer 401 for other reasons than an expired session (a wrong password) or need no session. */
+const ownAuth = (url: string) => ['/api/auth/login', '/api/auth/logout', '/api/auth/status'].includes(url)
+export const SESSION_EXPIRED = 'Your session has expired, so this was not done. Sign in again, then repeat it.'
 
 /** An API error. `job`: the run that is in the way when the answer was 409 "another job is still running". */
 export class ApiError extends Error {
@@ -19,12 +57,18 @@ export class ApiError extends Error {
 }
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const session = !ownAuth(url)
+  if (session && gate && method === 'GET') return afterLogin<T>(url)
   const res = await fetch(url, {
     method,
     headers: body ? { 'Content-Type': 'application/json' } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   })
-  if (res.status === 401 && !url.startsWith('/api/auth/')) window.dispatchEvent(new Event(UNAUTHORIZED))
+  if (res.status === 401 && session) {
+    closeGate()
+    if (method === 'GET') return afterLogin<T>(url)
+    throw new ApiError(SESSION_EXPIRED, 401)
+  }
   if (!res.ok) {
     let msg = `${res.status} ${res.statusText}`
     let job: ApiError['job']
@@ -50,7 +94,7 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
 
 export const api = {
   authStatus: () => req<AuthStatus>('GET', '/api/auth/status'),
-  login: (username: string, password: string) => req<{ ok: boolean }>('POST', '/api/auth/login', { username: username || 'admin', password }),
+  login: (username: string, password: string) => req<{ ok: boolean; user: string }>('POST', '/api/auth/login', { username: username || 'admin', password }),
   me: () => req<Me>('GET', '/api/auth/me'),
   users: () => req<User[]>('GET', '/api/users'),
   createUser: (name: string, password: string, role: UserRole, display_name = '') =>

@@ -6,10 +6,11 @@ from datetime import datetime
 
 import httpx
 import pytest
+import yaml
 from pydantic import ValidationError
 from test_api import env  # noqa: F401 - pytest fixture
 
-from proxer.models import VM, HostScope, JobDef, Schedule, Schedules
+from proxer.models import VM, HostScope, JobDef
 from proxer.notify import NotifyError, check_webhook, discord_payload, should_notify
 from proxer.pipelines import HookLimiter, TriggerTokens, resolve_hosts, resolve_params, substitute
 
@@ -97,11 +98,13 @@ def test_schedules_migrate_once(tmp_path):
 
     st = Store(tmp_path / "ws")
     st.init()
-    st.save_schedules(Schedules(schedules=[
-        Schedule(id="Weekly Upgrade", cron="0 4 * * 0", action="upgrade", options={"reboot": True}),
-        Schedule(id="build", cron="0 5 * * 1", action="image-build", target="debian-12", enabled=False),
-        Schedule(id="one-vm", cron="0 2 * * *", action="configure", target="web01"),
-    ]))
+    assert not (st.root / "schedules.yaml").exists()  # a new workspace has none
+    (st.root / "schedules.yaml").write_text(yaml.safe_dump({"schedules": [
+        {"id": "Weekly Upgrade", "cron": "0 4 * * 0", "action": "upgrade", "options": {"reboot": True}},
+        {"id": "build", "cron": "0 5 * * 1", "action": "image-build", "target": "debian-12", "enabled": False},
+        {"id": "one-vm", "cron": "0 2 * * *", "action": "configure", "target": "web01"},
+    ]}))
+    st.commit("old workspace")
     st.save_schedule_state({"one-vm": {"due": 1.0, "status": "started"}})
     assert st.migrate_schedules() == ["weekly-upgrade", "build", "one-vm"]
     up = st.get_jobdef("weekly-upgrade")
@@ -112,10 +115,37 @@ def test_schedules_migrate_once(tmp_path):
     assert not b.enabled and b.stages[0].steps[0].target == "debian-12"
     assert st.get_jobdef("one-vm").stages[0].steps[0].hosts.names == ["web01"]
     assert st.load_schedule_state() == {"job:one-vm:0": {"due": 1.0, "status": "started"}}
-    assert st.load_schedules().schedules == []
+    # the file is gone, in a commit, and stays gone
+    assert not (st.root / "schedules.yaml").exists()
+    assert "schedules.yaml" not in st._git("ls-files") and not st._git("status", "--porcelain").strip()
+    assert st.history(1)[0]["subject"] == "proxer: move schedules.yaml entries into jobs/"
     assert st.migrate_schedules() == []  # once
     st.init()
-    assert len(st.list_jobdefs()) == 3
+    assert len(st.list_jobdefs()) == 3 and not (st.root / "schedules.yaml").exists()
+
+
+def test_old_schedules_file_is_removed_on_start(tmp_path):
+    from proxer.store import Store
+
+    # a 0.4-0.7 workspace: the entries were moved long ago, the empty file is still there
+    st = Store(tmp_path / "ws")
+    st.init()
+    (st.root / "schedules.yaml").write_text("# Managed by Proxer.\nschedules: []\n")
+    st.commit("0.7 workspace")
+    Store(tmp_path / "ws").init()
+    assert not (st.root / "schedules.yaml").exists() and "schedules.yaml" not in st._git("ls-files")
+    assert st.history(1)[0]["subject"] == "proxer: remove the empty schedules.yaml"
+    assert st.list_jobdefs() == []
+    # a 0.3 workspace that is started for the first time: the entries become jobs on start
+    (st.root / "schedules.yaml").write_text(yaml.safe_dump({"schedules": [
+        {"id": "nightly", "cron": "0 3 * * *", "action": "drift"}]}))
+    Store(tmp_path / "ws").init()
+    assert st.get_jobdef("nightly").triggers.schedules == ["0 3 * * *"]
+    assert not (st.root / "schedules.yaml").exists()
+    # a file that does not load is kept (nothing is lost) and the start goes on
+    (st.root / "schedules.yaml").write_text("schedules: [{id: x, cron: '* * * * *', action: nope}]\n")
+    Store(tmp_path / "ws").init()
+    assert (st.root / "schedules.yaml").exists() and len(st.list_jobdefs()) == 1
 
 
 def test_scheduler_starts_job_definitions(env):  # noqa: F811
@@ -485,8 +515,8 @@ def test_migration_drops_loose_options(tmp_path):
 
     st = Store(tmp_path / "ws")
     st.init()
-    st.save_schedules(Schedules(schedules=[Schedule(id="up", cron="0 4 * * 0", action="upgrade",
-                                                    options={"reboot": "false"})]))
+    (st.root / "schedules.yaml").write_text(yaml.safe_dump({"schedules": [
+        {"id": "up", "cron": "0 4 * * 0", "action": "upgrade", "options": {"reboot": "false"}}]}))
     st.migrate_schedules()
     jd = st.get_jobdef("up")
     assert not jd.enabled and jd.stages[0].steps[0].options == {} and "dropped" in jd.description

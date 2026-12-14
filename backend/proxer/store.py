@@ -6,7 +6,6 @@
     modules/<id>/      your own modules (override built-in ones with the same id)
     baseline.yaml      modules every machine gets
     jobs/<id>.yaml     job definitions: pipelines of stages and steps, with triggers and notifications
-    schedules.yaml     cron schedules of Proxer 0.3 (moved into jobs/ on start, then left empty)
     AGENTS.md          how the files fit together (for people and AIs); rewritten on start
     .proxer/           runtime data, git-ignored: jobs, drift, secrets, addresses, SSH state
 """
@@ -20,12 +19,14 @@ import shutil
 import subprocess
 import threading
 from pathlib import Path
+from typing import Any, Literal
 
 import yaml
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from .engine.modules import Module, load_modules
 from .models import (
+    DEFAULT_IMAGE,
     ID_RE,
     NAME_RE,
     VM,
@@ -34,7 +35,6 @@ from .models import (
     Image,
     JobDef,
     PipelineStep,
-    Schedules,
     Settings,
     Stage,
     Triggers,
@@ -54,6 +54,16 @@ VAULT_REF = "vault:"  # a secret input with the value vault:<name> uses that vau
 JOB_SECRETS = "_job."  # + job id: scope of the secret inputs of a job's own module lists
 log = logging.getLogger(__name__)
 FILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+
+
+class _OldSchedule(BaseModel):
+    """One entry of schedules.yaml (Proxer 0.3). Only read by Store.migrate_schedules()."""
+    id: str
+    cron: str
+    action: Literal["image-build", "drift", "configure", "apply", "backup", "updates", "upgrade"]
+    target: str | None = None  # image id for image-build, VM name for the others (empty = all)
+    enabled: bool = True
+    options: dict[str, Any] = Field(default_factory=dict)
 
 
 class Store:
@@ -83,8 +93,6 @@ class Store:
         if not (self.root / "proxer.yaml").exists():
             self.save_settings(Settings(), commit=False)
         self._seed_images(BUILTIN_IMAGES)
-        if not (self.root / "schedules.yaml").exists():
-            self.save_schedules(Schedules())
         if not (self.root / "baseline.yaml").exists():
             _write_yaml(self.root / "baseline.yaml", Baseline().model_dump(mode="json", exclude_none=True))
         for d in (self.modules_dir, self.jobs_dir):
@@ -102,6 +110,7 @@ class Store:
             self._git("init", "-q", "-b", "main")
             self.commit("proxer: initialize workspace")
         self.migrate_schedules()
+        self.migrate_default_image()
         self.migrate_secrets()
         self.migrate_secret_names()
 
@@ -312,9 +321,8 @@ class Store:
         with self.lock:
             vm = self.get_vm(name)
             if vm and vm.vmid != vmid:
-                data = yaml.safe_load((self.vms_dir / f"{name}.yaml").read_text()) or {}
-                data["vmid"] = vmid
-                _write_yaml(self.vms_dir / f"{name}.yaml", VM(**data).model_dump(mode="json", exclude_none=True))
+                vm.vmid = vmid  # as read: a file without `image` gets the default image written into it
+                _write_yaml(self.vms_dir / f"{name}.yaml", vm.model_dump(mode="json", exclude_none=True))
 
     def load_secrets(self) -> dict[str, dict[str, dict[str, str]]]:
         """Stored secret inputs: {<vm or _baseline>: {<module id>: {<key>: value}}}."""
@@ -348,7 +356,20 @@ class Store:
         return True
 
     def _read_vm(self, p: Path) -> VM:
-        return VM(**(yaml.safe_load(p.read_text()) or {}))
+        vm = VM(**(yaml.safe_load(p.read_text()) or {}))
+        if vm.uses_default_image:
+            vm.image = self.default_image()
+            if not vm.image:
+                raise ValueError("no image: the file names none and no default image is set (Settings)")
+        return vm
+
+    def default_image(self) -> str:
+        """settings.default_image; empty when there is none or proxer.yaml does not load."""
+        try:
+            return self.load_settings().default_image
+        except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError) as e:
+            log.debug("default image not available: proxer.yaml does not load (%s)", type(e).__name__)
+            return ""
 
     # --- images ---------------------------------------------------------------
     def list_images(self) -> list[Image]:
@@ -394,15 +415,6 @@ class Store:
             return False
         p.unlink()
         return True
-
-    # --- schedules --------------------------------------------------------------
-    def load_schedules(self) -> Schedules:
-        p = self.root / "schedules.yaml"
-        data = (yaml.safe_load(p.read_text()) or {}) if p.exists() else {}
-        return Schedules(**data)
-
-    def save_schedules(self, s: Schedules) -> None:
-        _write_yaml(self.root / "schedules.yaml", s.model_dump(mode="json", exclude_none=True))
 
     # --- job definitions -----------------------------------------------------------
     def list_jobdefs(self) -> list[JobDef]:
@@ -458,12 +470,17 @@ class Store:
 
     def migrate_schedules(self) -> list[str]:
         """Proxer 0.3 kept cron schedules in schedules.yaml. Each entry becomes a job definition with one
-        step and a cron trigger; schedules.yaml is then left empty. Returns the new job ids."""
-        try:
-            old = self.load_schedules().schedules
-        except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError):
+        step and a cron trigger, then the file is removed (in a commit). A file that does not load is left
+        alone and logged. Returns the new job ids."""
+        p = self.root / "schedules.yaml"
+        if not p.exists():
             return []
-        if not old:
+        try:
+            data = yaml.safe_load(p.read_text()) or {}
+            old = [_OldSchedule(**sc) for sc in (data.get("schedules") or [])]
+        except (yaml.YAMLError, ValidationError, TypeError, ValueError, AttributeError, OSError) as e:
+            log.warning("schedules.yaml does not load and is left as it is (schedules live in jobs/ now; move "
+                        "its entries there by hand and delete the file): %s", str(e).splitlines()[0][:200])
             return []
         made = []
         state = self.load_schedule_state()
@@ -488,10 +505,45 @@ class Store:
             if sc.id in state:  # keep the last run, so a schedule that just ran does not run again
                 state[f"job:{jid}:0"] = state.pop(sc.id)
             made.append(jid)
-        self.save_schedule_state(state)
-        self.save_schedules(Schedules())
-        self.commit("proxer: move schedules.yaml entries into jobs/")
+        if made:
+            self.save_schedule_state(state)
+        p.unlink()
+        self.commit("proxer: move schedules.yaml entries into jobs/" if made
+                    else "proxer: remove the empty schedules.yaml")
+        if made:
+            log.info("schedules.yaml: %d schedule(s) moved into jobs/ (%s), file removed", len(made), ", ".join(made))
         return made
+
+    def migrate_default_image(self) -> list[str]:
+        """Up to 0.7 a machine without ``image`` got ubuntu-24.04; since 0.8 it gets settings.default_image.
+        Once, for a workspace whose proxer.yaml has no ``default_image`` yet: every vms/*.yaml without an
+        image gets the old default written into it (so it keeps its image whatever the setting becomes) and
+        the setting is added (empty when the workspace has no ubuntu-24.04). Returns the changed VM files."""
+        p = self.root / "proxer.yaml"
+        try:
+            raw = yaml.safe_load(p.read_text()) or {}
+        except (yaml.YAMLError, OSError) as e:
+            log.warning("proxer.yaml does not load, default image not migrated: %s", str(e).splitlines()[0][:200])
+            return []
+        if not isinstance(raw, dict) or "default_image" in raw:
+            return []
+        changed = []
+        with self.lock:
+            for f in sorted(self.vms_dir.glob("*.yaml")):
+                try:
+                    data = yaml.safe_load(f.read_text())
+                except (yaml.YAMLError, OSError):
+                    continue  # a broken file stays as it is (see broken_vms())
+                if isinstance(data, dict) and not data.get("image") and not data.get("template"):
+                    _write_yaml(f, {**data, "image": DEFAULT_IMAGE})
+                    changed.append(f.stem)
+            templates = raw.get("templates") or {}
+            known = (self.images_dir / f"{DEFAULT_IMAGE}.yaml").exists() or DEFAULT_IMAGE in templates
+            raw["default_image"] = DEFAULT_IMAGE if known else ""
+            _write_yaml(p, raw)
+            self.commit("proxer: default image as a setting"
+                        + (f" (image written into {', '.join(changed)})" if changed else ""))
+        return changed
 
     # --- runtime state -------------------------------------------------------
     def _json(self, name: str, default: object) -> object:

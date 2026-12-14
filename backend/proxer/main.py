@@ -53,7 +53,7 @@ from .engine.vms import adopt, desired_state
 from .jobs import DONE, Action, Job, JobBusy, JobRunner
 from .mcp import McpServer, asgi_call
 from .mcp import _error as mcp_error
-from .models import ID_RE, RESERVED_NAMES, VM, Baseline, HostScope, Image, JobDef, ModuleSelection, Schedules, Settings
+from .models import ID_RE, RESERVED_NAMES, VM, Baseline, HostScope, Image, JobDef, ModuleSelection, Settings
 from .notify import (
     NotifyError,
     check_webhook,
@@ -560,12 +560,12 @@ def info() -> dict:
 
 
 SCHEMAS: dict[str, type[BaseModel]] = {"vm": VM, "image": Image, "module": Module, "settings": Settings,
-                                       "schedules": Schedules, "baseline": Baseline, "job": JobDef}
+                                       "baseline": Baseline, "job": JobDef}
 
 
 @app.get("/api/schema/{kind}")
 def schema(kind: str) -> dict:
-    """JSON Schema of a workspace file type: vm, image, module, settings, schedules, baseline, job."""
+    """JSON Schema of a workspace file type: vm, image, module, settings, baseline, job."""
     model = SCHEMAS.get(kind)
     if not model:
         raise HTTPException(404, f"unknown kind; one of {', '.join(SCHEMAS)}")
@@ -824,6 +824,9 @@ def put_settings(s: Settings, request: Request) -> Settings:
         m = _need(request, hook, "read")
         if m["kind"] != "url":
             raise HTTPException(422, f"alerts: the secret '{hook}' is not a webhook (kind url)")
+    if s.default_image and s.default_image not in s.templates and not store.get_image(s.default_image):
+        raise HTTPException(422, f"default_image: unknown image '{s.default_image}' (pick an image from Images or "
+                                 "a static template, or leave it empty)")
     store.save_settings(s, commit=False)
     status.clear()
     _commit(request, "proxer: update settings")
@@ -894,6 +897,10 @@ def _validate_vm(name: str, vm: VM) -> None:
     if vm.name != name:
         raise HTTPException(400, "name in path and body differ (renaming is not supported yet)")
     s = store.load_settings()
+    if vm.uses_default_image:  # the default image, written into the spec
+        if not s.default_image:
+            raise HTTPException(422, "image: the machine names no image and no default image is set (Settings)")
+        vm.image = s.default_image
     if not store.get_image(vm.image) and vm.image not in s.templates:
         raise HTTPException(422, f"unknown image '{vm.image}' (add it under Images or as a static template)")
     def statics(v: VM) -> list[str]:
@@ -968,6 +975,8 @@ def delete_vm(name: str, request: Request) -> dict:
 def preview(vm: VM) -> dict[str, str]:
     """What saving this VM means: the spec file, the Proxmox settings and the module steps."""
     s = store.load_settings()
+    if vm.uses_default_image:
+        vm.image = s.default_image
     want = desired_state(vm, s, proxer_public_key())
     mods = store.modules()
     secrets = store.run_secrets(vm)
@@ -1138,6 +1147,9 @@ def delete_image(image_id: str, request: Request) -> dict:
     if users:
         raise HTTPException(409, f"image {image_id} is used by {', '.join(users)}; "
                                  "move those machines to another image first")
+    if store.default_image() == image_id and store.get_image(image_id):
+        raise HTTPException(409, f"image {image_id} is the default image for new machines; "
+                                 "pick another default image under Settings first")
     if not store.delete_image(image_id):
         raise HTTPException(404, "image not found")
     _commit(request, f"proxer: remove image {image_id}")
@@ -1147,34 +1159,8 @@ def delete_image(image_id: str, request: Request) -> dict:
 # --- schedules ------------------------------------------------------------------------
 @app.get("/api/schedules")
 def get_schedules() -> list[dict]:
-    """All schedules (yours, image rebuilds, the drift interval) with their next and last run."""
-    return scheduler.overview()
-
-
-@app.put("/api/schedules")
-def put_schedules(body: Schedules, request: Request) -> list[dict]:
-    """Deprecated (schedules live in job definitions now): each entry becomes, or updates, the job
-    definition with the same id, with one step and the cron as its trigger."""
-    seen = set()
-    for sc in body.schedules:
-        if err := validate_cron(sc.cron):
-            raise HTTPException(422, f"{sc.id}: {err}")
-        if sc.id in seen or sc.id == "drift" or sc.id.startswith("image:"):
-            raise HTTPException(422, f"schedule id '{sc.id}' is taken")
-        seen.add(sc.id)
-    with store.lock:
-        for sc in body.schedules:
-            jid = sc.id.lower()
-            if not ID_RE.match(jid):
-                raise HTTPException(422, f"schedule id '{sc.id}': lowercase letters, digits, dots and dashes")
-            if old := store.get_jobdef(jid):
-                old.triggers.schedules = [sc.cron]
-                old.enabled = sc.enabled
-                store.save_jobdef(old)
-                continue
-            store.save_schedules(Schedules(schedules=[sc.model_copy(update={"id": jid})]))
-            store.migrate_schedules()
-    _commit(request, "proxer: update schedules")
+    """Every cron trigger (job definitions, image rebuilds, the drift interval) with its next and last
+    run. Read-only: a schedule is edited where it lives (the job, the image, the settings)."""
     return scheduler.overview()
 
 

@@ -9,13 +9,12 @@ tools at `POST /api/mcp` (with an API token); `rollout_preview` shows what a dep
 
 | Path | What | Edit? |
 |---|---|---|
-| `proxer.yaml` | Settings: `proxmox_endpoint`, `proxmox_insecure` (skip TLS verification; only used while no CA is pinned), `proxmox_pool` (pool for new VMs and templates), `default_node`, `default_storage`, `default_bridge`, `ssh_user`, `default_ssh_keys`, `proxer_storage`, `storage_mount`, `template_vmid_min/max`, `drift_interval_min`, `updates_interval_hours` (update and vulnerability check every N hours, 0 = off), `alerts` (`{discord_webhook_secret, mention, min_severity}`: Discord message when a check finds vulnerabilities the last scan did not have), `public_url` (link base for notifications), `log_level` (`debug`, `info`, `warning`, `error`; unset = `PROXER_LOG_LEVEL`, default info), `templates` (static templates: key -> `{label, vmid, node}`) | yes |
+| `proxer.yaml` | Settings: `proxmox_endpoint`, `proxmox_insecure` (skip TLS verification; only used while no CA is pinned), `proxmox_pool` (pool for new VMs and templates), `default_node`, `default_storage`, `default_bridge`, `default_image` (the image of a VM file or API request without `image`: an image id or a `templates` key, empty = none), `ssh_user`, `default_ssh_keys`, `proxer_storage`, `storage_mount`, `template_vmid_min/max`, `drift_interval_min`, `updates_interval_hours` (update and vulnerability check every N hours, 0 = off), `alerts` (`{discord_webhook_secret, mention, min_severity}`: Discord message when a check finds vulnerabilities the last scan did not have), `public_url` (link base for notifications), `log_level` (`debug`, `info`, `warning`, `error`; unset = `PROXER_LOG_LEVEL`, default info), `templates` (static templates: key -> `{label, vmid, node}`) | yes |
 | `vms/<name>.yaml` | One VM each (fields below) | yes |
 | `images/<id>.yaml` | OS images: `id`, `name`, `url`, `checksum_url` or `checksum`, `os`, `packages`, `upgrade`, `keep`, `schedule` (cron), `node`, `storage`; build VM: `build_disk_gb`, `cores`, `memory_mb`, `cpu`, `machine`, `bios`; customisation: `timezone`, `locale`, `remove_packages`, `files` (`[{path, content, mode, owner}]`), `commands`, `cloud_config`, `tags`; `vm_defaults` (`{cores, memory_mb, disk_gb, modules}` a new machine starts with); `description`. Full list: `/api/schema/image` | yes (or `PUT /api/images/<id>`) |
 | `modules/<id>/module.yaml` | Your own modules; same id as a built-in replaces it. Format: `GET /api/modules/<id>` for an example, `/api/schema/module`, step types: `GET /api/step-types` | yes (or `PUT /api/modules/<id>`) |
 | `baseline.yaml` | `enabled`, `modules: [{id, inputs}]`, `exclude: [vm names]`: modules every VM gets before its own | yes (or `PUT /api/baseline`) |
 | `jobs/<id>.yaml` | Job definitions (pipelines), see below; `/api/schema/job` | yes (or `PUT /api/job-defs/<id>`) |
-| `schedules.yaml` | Old (0.3) schedules; moved into `jobs/` on start and left empty. Do not add entries: write a job | no |
 | `.proxer/` | Runtime (git-ignored): runs (`jobs/`), drift report, update status (`updates.json`), vulnerability scan (`vulns.json`), addresses, the encrypted secret store (`vault.enc`) and its audit log, SSH known hosts | **no** |
 
 ## VM file (`vms/<name>.yaml`)
@@ -23,7 +22,7 @@ tools at `POST /api/mcp` (with an API token); `rollout_preview` shows what a dep
 ```yaml
 name: web01                 # = file name; lowercase, digits, dashes; not "new" or "edit"
 description: ""
-image: ubuntu-24.04         # an images/<id>.yaml id, or a key of proxer.yaml `templates`
+image: ubuntu-24.04         # an images/<id>.yaml id, or a key of proxer.yaml `templates`; left out = settings.default_image
 vmid: 105                   # leave out for new VMs; Proxer writes it back after creating the VM
 node: null                  # default: settings.default_node (single node for now)
 cores: 2
@@ -146,7 +145,7 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/schema/{vm,image,module,settings,schedules,baseline,job}` | JSON Schema of each file type |
+| `GET /api/schema/{vm,image,module,settings,baseline,job}` | JSON Schema of each file type |
 | `GET/PUT /api/settings` | settings |
 | `GET /api/modules`, `GET /api/modules/{id}` | modules, inputs, lint errors, YAML, usage |
 | `PUT/DELETE /api/modules/{id}`, `POST /api/modules/validate`, `GET /api/step-types` | write and lint workspace modules |
@@ -156,13 +155,13 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET /api/rollout[?vm=]` | what a deploy would do, by stage: commits since the last rollout, Proxmox plan, modules per guest, last drift check |
 | `GET /api/vulns[?severity=&fixable=]` | known vulnerabilities from the last scan (part of the `updates` run) |
 | `GET /api/updates`, `GET /api/vms/{name}/updates` | last update check (apt, reboot, docker) |
-| `GET /api/images`, `PUT/DELETE /api/images/{id}` | images with built versions (DELETE: 409 while a VM uses the image) |
+| `GET /api/images`, `PUT/DELETE /api/images/{id}` | images with built versions (DELETE: 409 while a VM uses the image or it is `default_image`) |
 | `GET /api/images/catalog`, `POST /api/images/preview` | built-in images to add; the cloud-init vendor data a build of the posted image would use |
 | `GET/POST /api/secrets`, `GET/PUT/DELETE /api/secrets/{name}`, `POST /api/secrets/{name}/reveal`, `POST /api/secrets/generate`, `GET /api/secrets/audit`, `GET /api/secrets/usage` | secret store: metadata, create/change/delete, value (needs read access to the entry's environment), random value, audit trail, where entries are used |
 | `GET/POST /api/secret-envs`, `PUT/DELETE /api/secret-envs/{id}` | secret environments (writing: admin) |
 | `GET/POST /api/users`, `PUT/DELETE /api/users/{name}` | logins and roles (admin) |
 | `GET /api/auth/me` | who this token is and its scope |
-| `GET /api/schedules` | every cron trigger (jobs, image rebuilds, drift) with next/last run |
+| `GET /api/schedules` | every cron trigger (jobs, image rebuilds, drift) with next/last run; read-only, a schedule is a `triggers.schedules` entry of a job (there is no `schedules.yaml` any more: Proxer moves an old one into `jobs/` on start and removes it) |
 | `GET/PUT/DELETE /api/job-defs/{id}`, `POST /api/job-defs/{id}/run` | job definitions and runs (`{"params": {...}}`) |
 | `POST/DELETE /api/job-defs/{id}/token` | the job's trigger token (shown once) for `POST /api/hooks/jobs/{id}` |
 | `POST /api/job-defs/preview-hosts`, `POST /api/cron/preview` | which hosts a scope matches; next cron runs |

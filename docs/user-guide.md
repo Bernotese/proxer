@@ -201,6 +201,13 @@ restart Proxer. The installer shows the password once and does not keep it; set 
 - **Lockout:** After 5 wrong passwords from one address, that address is locked for 15 minutes.
   Restarting the service (`systemctl restart proxer`) also lifts the lockout.
 - **Session:** A login is valid for 12 hours. "Log out" is at the bottom of the sidebar.
+  When the session ends while you work (after 12 hours, a password change, a logout in another
+  tab), a **Session expired** dialog opens on top of the page instead of the login page: sign in
+  again and the page is exactly as you left it, including unsaved input in an editor. What the page
+  was loading is loaded again; a save or another action that was refused is not repeated for you:
+  press the button again. Signing in as a different user reloads Proxer (the page showed the
+  previous user's view), and so does **Leave to the login page**; both discard unsaved input and
+  the dialog says so. The lockout applies here too.
 - **External login:** If a reverse proxy with its own login (Authelia, Authentik) sits in front,
   you can turn off the built-in login with `PROXER_AUTH=off`. Set it in a systemd drop-in
   (`systemctl edit proxer`, then `[Service]` and `Environment=PROXER_AUTH=off`), because
@@ -277,8 +284,15 @@ missing, the sidebar shows a warning.
 | Node | The node for new VMs (`default_node`) |
 | Storage | The disk storage for new VMs (`default_storage`, e.g. `local-lvm`) |
 | Bridge | The network bridge for new VMs (`default_bridge`, e.g. `vmbr0`) |
+| Default image | The image a new machine starts with in the editor, and the image of a `vms/*.yaml` file or an API request that names none (`default_image`). One of your images or static templates; "none" leaves the choice to each machine. |
 | SSH user | The login user that cloud-init creates and that Proxer uses over SSH |
 | Default SSH public keys | One per line. Used for machines that have no keys of their own. |
+
+Changing the default image never changes an existing machine: every spec Proxer writes names its
+image. (Up to 0.7 a file without `image` meant `ubuntu-24.04`; on the first start of 0.8 Proxer
+writes that image into such files, in one commit, so they keep it.) A file without `image` that
+you add later follows the setting; if no default image is set, it does not load and the Machines
+page says why.
 
 Proxer's own public key, shown on the Settings page, is **always** added to every VM, so that
 Proxer can configure the guest. Add your own key here too, so that you can log in with
@@ -378,7 +392,8 @@ tab shows the vendor data a build would use.
 
 **Remove** only deletes the image definition. Templates that were already built stay on
 Proxmox. An image that a machine still uses cannot be removed (the API answers 409 and names the
-machines): move those machines to another image first.
+machines): move those machines to another image first. The same goes for the **default image**
+(Settings > Defaults): pick another default first.
 
 ---
 
@@ -1035,11 +1050,14 @@ A due trigger that cannot start because another run is busy waits up to 30 minut
 restart of Proxer; after that it is recorded as *missed*. A job that is disabled while it waits is
 not started.
 
-**From Proxer 0.3:** the entries of `schedules.yaml` are moved into job definitions once, on the
-first start (one job per entry, one step, the cron as its schedule); `schedules.yaml` is then left
-empty. An entry with options that are not valid (e.g. `reboot: "yes"`) becomes a disabled job
-without those options; the job's description says what was dropped. `PUT /api/schedules` still
-works for scripts: each entry creates or updates the job with the same id.
+**From Proxer 0.3:** the entries of `schedules.yaml` are moved into job definitions on the first
+start (one job per entry, one step, the cron as its schedule). An entry with options that are not
+valid (e.g. `reboot: "yes"`) becomes a disabled job without those options; the job's description
+says what was dropped. Since 0.8 the file is then **removed** from the workspace (in a commit; the
+empty file that 0.4 to 0.7 left behind is removed the same way) and Proxer no longer creates it. A
+`schedules.yaml` that does not load is left alone and reported in the system log. `PUT
+/api/schedules` is gone: create or change a job with `PUT /api/job-defs/<id>`; `GET /api/schedules`
+still lists every trigger.
 
 ---
 
@@ -1054,7 +1072,6 @@ images/<id>.yaml   one file per image
 modules/<id>/      your own modules
 baseline.yaml      modules every machine gets before its own
 jobs/<id>.yaml     job definitions (pipelines with their schedules and triggers)
-schedules.yaml     legacy: schedules from before 0.4, moved into jobs/ once; stays empty
 AGENTS.md          guide for people and AI agents (rewritten on every start)
 .proxer/           runtime data, not in git: runs, drift, updates, vulnerabilities, addresses,
                    the encrypted secret store, SSH known hosts

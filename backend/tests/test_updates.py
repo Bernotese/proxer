@@ -4,6 +4,7 @@ import re
 import shlex
 import time
 
+import yaml
 from test_api import env, run  # noqa: F401 - pytest fixture
 
 from proxer.engine import NullReporter
@@ -320,7 +321,10 @@ def test_upgrade_schedule_runs_for_all(env):  # noqa: F811
     body = {"schedules": [{"id": "weekly-upgrade", "cron": "0 4 * * 0", "action": "upgrade",
                            "options": {"reboot": True}},
                           {"id": "nightly-check", "cron": "0 3 * * *", "action": "updates"}]}
-    r = c.put("/api/schedules", json=body)
+    (c.ws / "schedules.yaml").write_text(yaml.safe_dump(body))  # a 0.3 workspace
+    assert c.main.store.migrate_schedules() == ["weekly-upgrade", "nightly-check"]
+    assert c.put("/api/schedules", json=body).status_code == 405  # the old write API is gone
+    r = c.get("/api/schedules")
     assert r.status_code == 200, r.text
     row = next(x for x in r.json() if x["id"] == "job:weekly-upgrade:0")
     assert row["action"] == "pipeline" and row["job_def"] == "weekly-upgrade"

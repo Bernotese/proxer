@@ -4,7 +4,6 @@
     images/<id>.yaml     Image
     baseline.yaml        Baseline
     jobs/<id>.yaml       JobDef (pipelines: stages, steps, triggers, notifications)
-    schedules.yaml       Schedules (old format; moved into jobs/ on start)
     proxer.yaml          Settings
 
 Older files written by the Terraform version (``template``, ``apps``, ``vars``) still load.
@@ -128,6 +127,9 @@ class Network(BaseModel):
             raise ValueError(f"not an IPv4 address: {v}") from e
         return v.strip()
 
+# The image every machine without `image` had up to 0.7; still the default of settings.default_image.
+DEFAULT_IMAGE = "ubuntu-24.04"
+
 
 class ModuleSelection(BaseModel):
     """A module on a VM and the values for its inputs."""
@@ -150,7 +152,11 @@ class VM(BaseModel):
     description: str = ""
     node: str | None = None  # falls back to settings.default_node
     vmid: int | None = Field(None, ge=100, le=999999999)  # written back after the first apply
-    image: str = "ubuntu-24.04"  # an image id (images/*.yaml) or a static template key
+    # An image id (images/*.yaml) or a static template key. Left out (or empty) in a file or an API request
+    # = settings.default_image: the store and the API fill it in (see uses_default_image). The default here
+    # only serves code that builds a VM itself.
+    image: str = Field(DEFAULT_IMAGE, description="Image id or static template key. Left out: the default "
+                                                   "image from the settings (default_image).")
     cores: int = Field(2, ge=1, le=512)
     memory_mb: int = Field(2048, ge=128)
     disk: Disk = Field(default_factory=Disk)
@@ -182,6 +188,11 @@ class VM(BaseModel):
                 rest = list(data.get("networks") or [])[1:]
                 data["networks"] = [legacy if legacy is not None else {}, *rest]
         return data
+
+    @property
+    def uses_default_image(self) -> bool:
+        """True when the file or request this VM was read from named no image."""
+        return not self.image or "image" not in self.model_fields_set
 
     @property
     def network(self) -> Network:
@@ -393,24 +404,6 @@ class Image(BaseModel):
     @classmethod
     def _img_storage(cls, v: str | None) -> str | None:
         return _match(STORAGE_RE, "storage id", v) if v else None
-
-
-ScheduleAction = Literal["image-build", "drift", "configure", "apply", "backup", "updates", "upgrade"]
-
-
-class Schedule(BaseModel):
-    id: str
-    cron: str
-    action: ScheduleAction
-    # image id for image-build, VM name for configure, updates and upgrade (empty = all)
-    target: str | None = None
-    enabled: bool = True
-    # Job options, e.g. for upgrade: {apt: true, docker: true, stacks: [...], prune: true, reboot: false}
-    options: dict[str, Any] = Field(default_factory=dict)
-
-
-class Schedules(BaseModel):
-    schedules: list[Schedule] = Field(default_factory=list)
 
 
 # --- job options -----------------------------------------------------------------------------------
@@ -669,6 +662,9 @@ class Settings(BaseModel):
     # Check every running machine for pending updates and known vulnerabilities every N hours. 0 = off.
     updates_interval_hours: int = Field(0, ge=0, le=720)
     alerts: Alerts = Field(default_factory=Alerts)
+    # The image of a machine that names none: preselected for a new machine in the UI and used for a
+    # vms/*.yaml file or an API request without `image`. An image id or a static template key; empty = none.
+    default_image: str = DEFAULT_IMAGE
     # How people reach this Proxer (e.g. https://proxer.lab:8443). Used for links in notifications.
     public_url: str | None = None
     # How much the service logs: debug, info, warning or error. Unset = PROXER_LOG_LEVEL (default info).
@@ -693,6 +689,11 @@ class Settings(BaseModel):
         if not v.lower().startswith(("https://", "http://")) or any(c.isspace() for c in v):
             raise ValueError("must be a URL like https://proxer.lab:8443")
         return v
+
+    @field_validator("default_image", mode="before")
+    @classmethod
+    def _dimage(cls, v: Any) -> Any:
+        return "" if v is None else v.strip() if isinstance(v, str) else v
 
     @field_validator("default_node")
     @classmethod

@@ -98,6 +98,11 @@ Shape: radii 2 / 4 / 6 px (`--r-1` tape and chips, `--r-2` controls, `--r-3` pan
 - An editor with a save button calls `useDirtyGuard(dirty)` (`src/router.ts`): it asks before
   the route changes or the tab closes. Call the function it returns right before a navigation
   the form starts itself after saving.
+- A session that ends while the app is open never navigates away: `<SessionExpired>`
+  (`components/SessionExpired.tsx`) puts the login card on top of the page, which stays mounted and
+  `inert`. The API client (`src/api.ts`) holds GET requests until the login and sends them again;
+  any other call fails with "session expired" and the user repeats it. Pages need no code for this,
+  but must keep showing API errors through `<ErrorBox>` so a refused save is visible afterwards.
 - Errors go through `<ErrorBox>` / `<ErrorText>`: a "[run <id>]" marker in the message (the API
   client adds it to "another job is still running") becomes a link to that run.
 - Words: a **job** is a job definition, a **run** is one execution; see the glossary in

@@ -3,7 +3,7 @@ import { api } from '../api'
 import { Card, ErrorBox, Field, FormArea, ListInput, ReadOnlyNote } from '../components/ui'
 import { useDirtyGuard } from '../router'
 import { Icon } from '../components/icons'
-import type { ApiToken, Check, Connection, Info, Settings, TokenScope } from '../types'
+import type { ApiToken, Check, Connection, ImageOut, Info, Settings, TokenScope } from '../types'
 import { useMe, useRole } from '../me'
 
 const SECTIONS = [
@@ -20,6 +20,7 @@ export default function SettingsPage({ authEnabled, minPassword = 8 }: { authEna
   const [check, setCheck] = useState<string | null>(null)
   const [conn, setConn] = useState<Connection | null>(null)
   const [hooks, setHooks] = useState<{ name: string; description: string }[]>([])
+  const [images, setImages] = useState<ImageOut[] | null>(null)  // null: not loaded (yet)
   const [tokensEpoch, setTokensEpoch] = useState(0)  // bumped when tokens change elsewhere: remounts the token list
   const { me, role } = useRole()
   const admin = !authEnabled || !!me?.admin
@@ -38,6 +39,7 @@ export default function SettingsPage({ authEnabled, minPassword = 8 }: { authEna
     api.info().then(setInfo).catch(() => {})
     api.connection().then(setConn).catch(() => {})
     api.webhooks().then(setHooks).catch(() => {})
+    api.images().then((r) => setImages(r.images)).catch(() => setImages(null))
   }, [])
   if (!s) return <ErrorBox error={error} />
 
@@ -90,6 +92,14 @@ export default function SettingsPage({ authEnabled, minPassword = 8 }: { authEna
               <Field label="Storage"><input value={s.default_storage} onChange={(e) => set({ default_storage: e.target.value })} /></Field>
               <Field label="Bridge"><input value={s.default_bridge} onChange={(e) => set({ default_bridge: e.target.value })} /></Field>
             </div>
+            <Field label="Default image" hint="A new machine starts with this image; a spec file or API request without an image uses it. Existing machines keep theirs.">
+              <select value={s.default_image} onChange={(e) => set({ default_image: e.target.value })}>
+                <option value="">none (each machine picks its own)</option>
+                {(images ?? []).map((i) => <option key={i.id} value={i.id}>{i.name}{i.versions.length ? '' : ' (not built yet)'}</option>)}
+                {Object.entries(s.templates).map(([k, t]) => <option key={`t:${k}`} value={k}>{t.label || k} (static #{t.vmid})</option>)}
+                {s.default_image && !(images ?? []).some((i) => i.id === s.default_image) && !(s.default_image in s.templates) && <option value={s.default_image}>{s.default_image}{images ? ' (unknown)' : ''}</option>}
+              </select>
+            </Field>
             <Field label="SSH user" hint="Default login user created on new machines.">
               <input value={s.ssh_user} onChange={(e) => set({ ssh_user: e.target.value })} />
             </Field>

@@ -7,6 +7,12 @@ const parse = () => window.location.hash.replace(/^#\/?/, '').split('/').filter(
 let leaveGuard: string | null = null
 export const setLeaveGuard = (question: string | null) => { leaveGuard = question }
 
+export const hasUnsavedChanges = () => leaveGuard !== null
+
+/** Reload the app without the "unsaved changes" question (the user was told what is lost and chose it). */
+let reloading = false
+export const reloadApp = () => { reloading = true; leaveGuard = null; window.location.reload() }
+
 export function useRoute(): string[] {
   const [route, setRoute] = useState(parse)
   useEffect(() => {
@@ -38,7 +44,7 @@ export function useDirtyGuard(dirty: boolean, question = 'You have unsaved chang
   useEffect(() => {
     if (!dirty) return
     setLeaveGuard(question)
-    const onUnload = (e: BeforeUnloadEvent) => { e.preventDefault() }
+    const onUnload = (e: BeforeUnloadEvent) => { if (!reloading) e.preventDefault() }
     window.addEventListener('beforeunload', onUnload)
     return () => { setLeaveGuard(null); window.removeEventListener('beforeunload', onUnload) }
   }, [dirty, question])

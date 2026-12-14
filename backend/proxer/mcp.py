@@ -94,7 +94,7 @@ TOOLS: list[Tool] = [
          "GET", lambda a: "/api/info", sample="/api/info"),
     Tool("get_schema", "JSON Schema of a workspace file type, to build valid input for save_vm and others.",
          "GET", lambda a: f"/api/schema/{_q(a['kind'])}",
-         {"kind": {"type": "string", "enum": ["vm", "image", "module", "settings", "schedules", "baseline", "job"]}},
+         {"kind": {"type": "string", "enum": ["vm", "image", "module", "settings", "baseline", "job"]}},
          ["kind"], sample="/api/schema/vm"),
     Tool("history", "The last commits of the workspace (every spec change is one).", "GET",
          lambda a: "/api/history", sample="/api/history"),
