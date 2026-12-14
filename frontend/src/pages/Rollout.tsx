@@ -1,0 +1,372 @@
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { api } from '../api'
+import { Icon } from '../components/icons'
+import { show } from '../components/PlanTable'
+import { Badge, Card, ErrorBox, Led, type Tone } from '../components/ui'
+import { go } from '../router'
+import type { Change, Job, JobAction, JobEvent, Rollout, RolloutStage } from '../types'
+import { ago, when } from './jobUtils'
+
+/** What each action does, in the words the page uses. Stages come from the API (`actions`). */
+const MODES: { action: JobAction; title: string; verb: string; text: string }[] = [
+  { action: 'deploy', title: 'Full rollout', verb: 'Deploy', text: 'Create and change the VMs on Proxmox, then install and configure the software on them.' },
+  { action: 'apply', title: 'Infrastructure only', verb: 'Apply', text: 'Create, change or remove VMs on Proxmox. Nothing runs inside the guests.' },
+  { action: 'configure', title: 'Software only', verb: 'Configure', text: 'Run the modules on the running guests. The VMs on Proxmox stay as they are.' },
+  { action: 'check', title: 'Dry run on guests', verb: 'Check', text: 'Log in to the guests and report what the modules would change. Changes nothing.' },
+  { action: 'drift', title: 'Verify', verb: 'Check drift', text: 'Compare Proxmox and every guest with the spec and list what differs. Changes nothing.' },
+]
+
+const STAGES: { id: RolloutStage; n: number; title: string; sub: string; icon: string }[] = [
+  { id: 'spec', n: 1, title: 'Spec', sub: 'desired state in git', icon: 'commit' },
+  { id: 'proxmox', n: 2, title: 'Proxmox', sub: 'VMs, disks, networks', icon: 'server' },
+  { id: 'guests', n: 3, title: 'Guests', sub: 'software via modules', icon: 'modules' },
+  { id: 'verify', n: 4, title: 'Verify', sub: 'drift check', icon: 'check' },
+]
+
+const KIND: Record<string, { sym: string; tone: Tone; word: string }> = {
+  create: { sym: '+', tone: 'ok', word: 'create' },
+  update: { sym: '~', tone: 'busy', word: 'change' },
+  resize: { sym: '⇲', tone: 'busy', word: 'grow disk' },
+  start: { sym: '▶', tone: 'ok', word: 'start' },
+  stop: { sym: '■', tone: 'warn', word: 'stop' },
+  replace: { sym: '↻', tone: 'bad', word: 'recreate' },
+  destroy: { sym: '−', tone: 'bad', word: 'destroy' },
+  error: { sym: '!', tone: 'bad', word: 'error' },
+  missing: { sym: '?', tone: 'bad', word: 'missing' },
+}
+const kindOf = (k: string) => KIND[k] ?? { sym: '·', tone: 'neutral' as Tone, word: k }
+
+type StageView = { tone: Tone | 'none'; headline: string; detail: string }
+
+function stageViews(r: Rollout): Record<RolloutStage, StageView> {
+  const s = r.spec
+  const p = r.proxmox
+  const nChanges = p.changes.length
+  const bad = p.changes.some((c) => c.kind === 'error' || c.kind === 'destroy' || c.kind === 'replace')
+  const runs = r.guests.vms.filter((g) => g.runs)
+  const nMods = runs.reduce((n, g) => n + g.modules.length, 0)
+  const v = r.verify
+  return {
+    spec: {
+      tone: Object.keys(s.broken).length ? 'bad' : s.since_last_rollout.length ? 'busy' : 'ok',
+      headline: s.last_rollout ? `${s.since_last_rollout.length} new commit(s)` : 'never rolled out',
+      detail: `${s.vms} machine(s)${s.head ? ` · ${s.head.hash}` : ''}`,
+    },
+    proxmox: {
+      tone: p.error ? 'bad' : bad ? 'bad' : nChanges ? 'busy' : 'ok',
+      headline: p.error ? 'Proxmox not reachable' : nChanges ? `${nChanges} change(s)` : 'up to date',
+      detail: p.error ? '' : Object.entries(p.summary).map(([k, n]) => `${n} ${kindOf(k).word}`).join(' · ') || 'nothing to create or change',
+    },
+    guests: {
+      tone: runs.length ? 'busy' : 'none',
+      headline: runs.length ? `${runs.length} machine(s)` : 'nothing to run',
+      detail: runs.length ? `${nMods} module(s), check first, fix the rest` : 'no started machine has modules',
+    },
+    verify: {
+      tone: v.checked == null ? 'none' : v.error ? 'bad' : v.ok ? 'ok' : 'drift',
+      headline: v.checked == null ? 'never checked' : v.ok ? 'matches the spec' : `${v.infra + v.guest} difference(s)`,
+      detail: v.checked == null ? 'run Verify to compare' : `last check ${ago(v.checked)}`,
+    },
+  }
+}
+
+/** The four stages as one line of connected boxes; the ones the chosen action runs are lit. */
+export function StageFlow({ views, active, status, onPick }: {
+  views: Partial<Record<RolloutStage, StageView>>; active: RolloutStage[]; status?: Partial<Record<RolloutStage, string>>
+  onPick?: (s: RolloutStage) => void
+}) {
+  return (
+    <ol className="ro-flow">
+      {STAGES.map((st, i) => {
+        const v = views[st.id]
+        const on = active.includes(st.id) || st.id === 'spec'
+        const run = status?.[st.id]
+        return (
+          <li key={st.id} className={`ro-node${on ? ' on' : ' dim'}${run ? ` run-${run}` : ''}`}>
+            {i > 0 && <span className={`ro-link${active.includes(st.id) && (active.includes(STAGES[i - 1].id) || STAGES[i - 1].id === 'spec') ? ' on' : ''}`} aria-hidden><Icon name="right" /></span>}
+            <button type="button" className="ro-box" onClick={() => onPick?.(st.id)}>
+              <span className="ro-num">{st.n}</span>
+              <span className="ro-body">
+                <span className="ro-title"><Icon name={st.icon} /> {st.title}
+                  {run ? <Badge tone={run === 'failed' ? 'bad' : run === 'succeeded' ? 'ok' : run === 'running' ? 'busy' : 'neutral'}>{run}</Badge>
+                    : !on ? <span className="muted small">skipped</span> : null}
+                </span>
+                <span className="muted small">{st.sub}</span>
+                {v && <span className="ro-head"><Led tone={v.tone} /> {v.headline}</span>}
+                {v && v.detail && <span className="muted small">{v.detail}</span>}
+              </span>
+            </button>
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
+/** #/rollout and #/rollout/<vm>: what a deploy would do, stage by stage, and the button that does it. */
+export default function RolloutPage({ vm }: { vm?: string }) {
+  const [data, setData] = useState<Rollout | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [mode, setMode] = useState<JobAction>('deploy')
+  const [allowDestroy, setAllowDestroy] = useState(false)
+  const [allowReplace, setAllowReplace] = useState(false)
+  const [starting, setStarting] = useState(false)
+
+  const load = useCallback(() => {
+    setLoading(true); setError(null)
+    api.rollout(vm).then((d) => { setData(d); setAllowDestroy(false); setAllowReplace(false) })
+      .catch((e) => setError((e as Error).message)).finally(() => setLoading(false))
+  }, [vm])
+  useEffect(load, [load])
+
+  const views = useMemo(() => (data ? stageViews(data) : {}), [data])
+  const active = data?.actions[mode] ?? []
+  const changes = data?.proxmox.changes ?? []
+  const touchesPve = active.includes('proxmox')
+  const hasDestroy = touchesPve && changes.some((c) => c.kind === 'destroy')
+  const hasReplace = touchesPve && changes.some((c) => c.kind === 'replace')
+  const m = MODES.find((x) => x.action === mode)!
+
+  const start = async () => {
+    setStarting(true); setError(null)
+    const options: Record<string, unknown> = mode === 'drift' ? { guests: true } : {}
+    if (touchesPve) {
+      Object.assign(options, { allow_destroy: allowDestroy, allow_replace: allowReplace,
+        destroy_vmids: changes.filter((c) => c.kind === 'destroy' && c.vmid).map((c) => c.vmid) })
+    }
+    try {
+      const job = await api.startJob(mode, mode === 'drift' ? null : vm ?? null, options)
+      go(`/jobs/${job.id}`)
+    } catch (e) { setError((e as Error).message) } finally { setStarting(false) }
+  }
+  const scroll = (s: RolloutStage) => document.getElementById(`ro-${s}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+
+  return (
+    <>
+      <header className="page-head">
+        <div>
+          {vm && <div className="muted small"><a href="#/">Machines</a> / <a href={`#/vms/${encodeURIComponent(vm)}`}>{vm}</a> / rollout</div>}
+          <h1>Rollout{vm ? `: ${vm}` : ''}</h1>
+          <p className="muted">How a change gets from the spec in git onto Proxmox and into the guests. Pick what to run; the lit stages are the ones it touches.</p>
+        </div>
+        <button onClick={load} disabled={loading}><Icon name="loop" /> {loading ? 'Reading…' : 'Refresh'}</button>
+      </header>
+      <ErrorBox error={error} />
+      {!data && !error && <p className="muted">Reading the spec and Proxmox…</p>}
+      {data && (
+        <div className="stack">
+          <Card className="ro-card">
+            <StageFlow views={views} active={active} onPick={scroll} />
+            <div className="ro-modes" role="radiogroup" aria-label="What to run">
+              {MODES.map((x) => (
+                <label key={x.action} className={`ro-mode${mode === x.action ? ' sel' : ''}`}>
+                  <input type="radio" name="ro-mode" checked={mode === x.action} onChange={() => setMode(x.action)} />
+                  <span className="ro-mode-title">{x.title} <code className="small">{x.action}</code></span>
+                  <span className="muted small">{x.text}</span>
+                  <span className="ro-mode-stages">
+                    {STAGES.filter((s) => s.id !== 'spec').map((s) => (
+                      <span key={s.id} className={`ro-pip${data.actions[x.action]?.includes(s.id) ? ' on' : ''}`} title={s.title}>{s.n}</span>
+                    ))}
+                  </span>
+                </label>
+              ))}
+            </div>
+            <div className="ro-go">
+              <div className="stack-tight">
+                {hasDestroy && <label className="check"><input type="checkbox" checked={allowDestroy} onChange={(e) => setAllowDestroy(e.target.checked)} /> Allow destroying VMs that are no longer in the spec</label>}
+                {hasReplace && <label className="check"><input type="checkbox" checked={allowReplace} onChange={(e) => setAllowReplace(e.target.checked)} /> Allow recreating VMs (their disks are lost)</label>}
+                {touchesPve && data.proxmox.error && <span className="bad-text small">Proxmox is not reachable: {data.proxmox.error}</span>}
+                {!hasDestroy && !hasReplace && <span className="muted small">{m.text}</span>}
+              </div>
+              <button className="primary" disabled={starting} onClick={start}>
+                <Icon name="play" /> {m.verb}{vm && mode !== 'drift' ? ` ${vm}` : ''}
+              </button>
+            </div>
+          </Card>
+
+          <SpecStage r={data} on />
+          <ProxmoxStage r={data} on={active.includes('proxmox')} />
+          <GuestStage r={data} on={active.includes('guests')} check={mode === 'check'} />
+          <VerifyStage r={data} on={active.includes('verify')} />
+        </div>
+      )}
+    </>
+  )
+}
+
+function StageCard({ id, n, title, on, actions, children }: { id: RolloutStage; n: number; title: string; on: boolean; actions?: ReactNode; children: ReactNode }) {
+  return (
+    <Card id={`ro-${id}`} className={`ro-stage${on ? '' : ' dim'}`} title={<><span className="ro-num small">{n}</span> {title}{!on && <span className="muted small"> · not part of this run</span>}</>} actions={actions}>
+      {children}
+    </Card>
+  )
+}
+
+function SpecStage({ r, on }: { r: Rollout; on: boolean }) {
+  const s = r.spec
+  return (
+    <StageCard id="spec" n={1} title="Spec: what you changed" on={on} actions={<a href="#/history" className="small">full history</a>}>
+      <p className="muted small">
+        The spec in the workspace (git) is the desired state. Every save in the UI or the API is a commit.
+        {s.last_rollout
+          ? <> Last rollout: <a href={`#/jobs/${s.last_rollout.id}`}>{s.last_rollout.action}</a> {ago(s.last_rollout.finished)} ({when(s.last_rollout.finished)}).</>
+          : <> Nothing was rolled out from this Proxer yet (since its last restart).</>}
+      </p>
+      {Object.entries(s.broken).map(([f, e]) => <div key={f} className="error small"><code>{f}</code>: {e}</div>)}
+      {s.since_last_rollout.length === 0 ? <p className="muted">No new commits since the last rollout.</p> : (
+        <ul className="ro-commits">
+          {s.since_last_rollout.map((c) => (
+            <li key={c.hash}><code>{c.hash}</code> <span>{c.subject}</span> <span className="muted small">{c.author} · {new Date(c.date).toLocaleString()}</span></li>
+          ))}
+        </ul>
+      )}
+    </StageCard>
+  )
+}
+
+function ProxmoxStage({ r, on }: { r: Rollout; on: boolean }) {
+  const p = r.proxmox
+  const groups = useMemo(() => {
+    const out = new Map<string, Change[]>()
+    for (const c of p.changes) out.set(c.vm, [...(out.get(c.vm) ?? []), c])
+    return [...out.entries()]
+  }, [p.changes])
+  return (
+    <StageCard id="proxmox" n={2} title="Proxmox: infrastructure" on={on}>
+      <p className="muted small">Read live from Proxmox right now{p.checked ? ` (${when(p.checked)})` : ''}. Only VMs tagged <code>proxer</code> are touched; disks only grow.</p>
+      {p.error && <div className="error small">{p.error}</div>}
+      {!p.error && groups.length === 0 && <p className="muted">Every VM on Proxmox already matches the spec.</p>}
+      <div className="ro-vms">
+        {groups.map(([name, cs]) => {
+          const main = cs.find((c) => ['create', 'destroy', 'replace', 'error'].includes(c.kind))
+          const k = kindOf(main?.kind ?? 'update')
+          return (
+            <div key={name} className={`ro-vm k-${main?.kind ?? 'update'}`}>
+              <div className="ro-vm-head">
+                <span className={`ro-sym t-${k.tone}`} aria-hidden>{k.sym}</span>
+                <strong className="mono">{name}</strong>
+                {cs[0].vmid ? <span className="muted small">#{cs[0].vmid}</span> : null}
+                <Badge tone={k.tone}>{main ? k.word : `${cs.length} change(s)`}</Badge>
+              </div>
+              <ul className="ro-fields">
+                {cs.filter((c) => c !== main || c.field || c.note).map((c, i) => {
+                  const kk = kindOf(c.kind)
+                  return (
+                    <li key={i}>
+                      <span className={`ro-sym small t-${kk.tone}`}>{kk.sym}</span>
+                      {c.field ? <><span className="ro-field">{c.spec_field ?? c.field}</span> <span className="ro-diff"><span className="muted">{show(c.current)}</span> → <strong>{show(c.desired)}</strong></span></>
+                        : <span>{kk.word}</span>}
+                      {c.note && <span className="muted small"> {c.note}</span>}
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          )
+        })}
+      </div>
+    </StageCard>
+  )
+}
+
+function GuestStage({ r, on, check }: { r: Rollout; on: boolean; check: boolean }) {
+  const g = r.guests
+  return (
+    <StageCard id="guests" n={3} title="Guests: software" on={on}>
+      <p className="muted small">
+        Proxer logs in over SSH and runs each machine's modules in this order (baseline first). Every step checks first and only
+        {check ? ' reports' : ' fixes'} what differs, so a second run changes nothing.
+        {g.last_configure && <> Last run: <a href={`#/jobs/${g.last_configure.id}`}>{g.last_configure.action}</a> {ago(g.last_configure.finished)}.</>}
+      </p>
+      {g.vms.length === 0 && <p className="muted">No machines in the spec.</p>}
+      <div className="ro-guests">
+        {g.vms.map((v) => (
+          <div key={v.vm} className={`ro-guest${v.runs ? '' : ' dim'}`}>
+            <div className="ro-vm-head">
+              <Led tone={!v.runs ? 'none' : v.drift ? 'drift' : v.new ? 'busy' : 'ok'} />
+              <a className="mono" href={`#/vms/${encodeURIComponent(v.vm)}`}><strong>{v.vm}</strong></a>
+              {v.new && <Badge tone="busy">new</Badge>}
+              {v.drift > 0 && <Badge tone="drift">{v.drift} drift</Badge>}
+              {!v.runs && <span className="muted small">skipped: {v.reason}</span>}
+              {v.runs && v.reason && <span className="muted small">{v.reason}</span>}
+            </div>
+            {v.modules.length > 0 && (
+              <ol className="ro-mods">
+                {v.modules.map((mod) => (
+                  <li key={mod.id} className={mod.error ? 'bad' : ''} title={mod.error ?? `${mod.steps} step(s)`}>
+                    <a href={`#/modules/${encodeURIComponent(mod.id)}`}>{mod.name}</a>
+                    <span className="muted small">{mod.steps} steps{mod.source === 'baseline' ? ' · baseline' : ''}</span>
+                  </li>
+                ))}
+              </ol>
+            )}
+            {v.warnings.map((w) => <div key={w} className="warn small">{w}</div>)}
+          </div>
+        ))}
+      </div>
+    </StageCard>
+  )
+}
+
+function VerifyStage({ r, on }: { r: Rollout; on: boolean }) {
+  const v = r.verify
+  return (
+    <StageCard id="verify" n={4} title="Verify: does reality match the spec?" on={on} actions={<a href="#/" className="small">drift on the machines page</a>}>
+      <p className="muted small">A drift check reads Proxmox and runs every module in check mode. It changes nothing; differences show up on the machines page, where you can revert or adopt them.</p>
+      {v.checked == null ? <p className="muted">Never checked yet.</p> : (
+        <p><Led tone={v.error ? 'bad' : v.ok ? 'ok' : 'drift'} /> {v.error ? v.error : v.ok ? 'Everything matched the spec' : `${v.infra} Proxmox and ${v.guest} guest difference(s)`} <span className="muted small">({when(v.checked)})</span></p>
+      )}
+    </StageCard>
+  )
+}
+
+const RUN_STAGES: Record<string, RolloutStage[]> = {
+  plan: ['proxmox'], apply: ['proxmox'], deploy: ['proxmox', 'guests'], configure: ['guests'], check: ['guests'], drift: ['verify'],
+}
+
+/** The stage line of an ad-hoc plan/apply/deploy/configure/check/drift run, lit as the run goes. */
+export function RunStages({ job, status, events }: { job: Job; status: string; events: JobEvent[] }) {
+  const active = RUN_STAGES[job.action]
+  if (!active) return null
+  const running = status === 'running' || status === 'queued'
+  const pveEv = events.filter((e) => e.type === 'change' || e.type === 'vm')
+  const guestEv = events.filter((e) => e.type === 'task' || e.type === 'host')
+  const pveFailed = pveEv.some((e) => e.status === 'failed')
+  const reachedGuests = guestEv.length > 0 || (!active.includes('proxmox') && status !== 'queued')
+  const st: Partial<Record<RolloutStage, string>> = {}
+  const views: Partial<Record<RolloutStage, StageView>> = { spec: { tone: 'none', headline: 'read when the run started', detail: '' } }
+  if (active.includes('proxmox')) {
+    const plan = [...events].reverse().find((e) => e.type === 'plan') as (JobEvent & { changes: Change[] }) | undefined
+    const applied = pveEv.filter((e) => e.status === 'applied').length
+    st.proxmox = pveFailed ? 'failed' : job.action === 'plan' ? (running ? 'running' : status)
+      : reachedGuests || !running ? (status === 'failed' && !reachedGuests ? 'failed' : status === 'cancelled' && !reachedGuests ? 'cancelled' : 'succeeded') : 'running'
+    views.proxmox = {
+      tone: pveFailed ? 'bad' : st.proxmox === 'running' ? 'busy' : 'ok',
+      headline: job.action === 'plan' ? `${plan?.changes.length ?? 0} change(s) planned` : `${applied} change(s) applied`,
+      detail: plan ? `${plan.changes.length} in the plan` : '',
+    }
+  }
+  if (active.includes('guests')) {
+    const tasks = events.filter((e) => e.type === 'task')
+    const n = (s: string) => tasks.filter((e) => e.status === s).length
+    const bad = n('failed') + events.filter((e) => e.type === 'host' && e.status === 'unreachable').length
+    st.guests = !reachedGuests ? (running ? 'pending' : status === 'succeeded' ? 'succeeded' : 'skipped')
+      : running ? 'running' : bad ? 'failed' : status
+    views.guests = {
+      tone: bad || st.guests === 'failed' ? 'bad' : st.guests === 'running' ? 'busy' : st.guests === 'succeeded' ? 'ok' : 'none',
+      headline: reachedGuests ? `${n('changed')} changed · ${n('ok')} ok` : 'waiting for Proxmox',
+      detail: bad ? `${bad} failed` : n('drift') ? `${n('drift')} would change` : '',
+    }
+  }
+  if (active.includes('verify')) {
+    st.verify = running ? 'running' : status
+    const d = [...events].reverse().find((e) => e.type === 'drift') as (JobEvent & { items: unknown[] }) | undefined
+    views.verify = { tone: !d ? 'none' : d.items.length ? 'drift' : 'ok', headline: d ? (d.items.length ? `${d.items.length} difference(s)` : 'matches the spec') : 'checking…', detail: '' }
+  }
+  return (
+    <Card title="Stages" actions={<a className="small" href={job.target ? `#/rollout/${encodeURIComponent(job.target)}` : '#/rollout'}>rollout page</a>}>
+      <StageFlow views={views} active={active} status={st} />
+    </Card>
+  )
+}

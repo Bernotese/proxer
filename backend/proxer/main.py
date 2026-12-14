@@ -50,6 +50,7 @@ from .models import ID_RE, RESERVED_NAMES, VM, Baseline, HostScope, Image, JobDe
 from .notify import NotifyError, check_webhook, discord_payload, send_discord, should_notify
 from .pipelines import HookLimiter, TriggerTokens, resolve_params, scope_preview, substitute
 from .proxmox import ProxmoxError, StatusReport, StatusService
+from .rollout import rollout_preview
 from .scheduler import Scheduler, next_runs
 from .store import BASELINE_SECRETS, FILE_NAME_RE, JOB_SECRETS, Store, editable_file
 from .variables import collect as collect_variables
@@ -845,6 +846,15 @@ def get_plan() -> dict:
         return engine.plan().to_dict()
     except ProxmoxError as e:
         raise HTTPException(502, str(e)) from e
+
+
+@app.get("/api/rollout")
+def get_rollout(vm: str | None = None) -> dict:
+    """The rollout preview, stage by stage: spec (git) → Proxmox (VMs) → guests (modules) → verify
+    (drift). Read-only; ``actions`` says which stages apply, configure, check, deploy and drift run."""
+    if vm is not None and not store.get_vm(vm):
+        raise HTTPException(404, "VM not found")
+    return rollout_preview(engine, store, list(runner.jobs.values()), vm)
 
 
 @app.get("/api/drift")

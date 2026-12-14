@@ -959,3 +959,69 @@ tr.muted-row td { color: var(--ink-3); }
 .img-file { display: flex; flex-direction: column; gap: 6px; padding: 8px; margin-top: 8px; border: 1px solid var(--rule); border-radius: var(--r-2); background: var(--bezel-2); }
 .catalog-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; margin-top: 10px; }
 .catalog-item { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--rule); border-radius: var(--r-3); background: var(--bezel); min-height: 130px; }
+
+/* --- rollout: spec → Proxmox → guests → verify (pages/Rollout.tsx) ------------------------- */
+.ro-flow { list-style: none; margin: 0; padding: 2px 2px 6px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 28px; }
+.ro-node { display: flex; align-items: stretch; min-width: 0; position: relative; }
+.ro-link { position: absolute; left: -28px; top: 0; bottom: 0; width: 28px; display: flex; align-items: center; justify-content: center; color: var(--rule-strong); }
+.ro-link.on { color: var(--ink); }
+.ro-box { flex: 1; min-width: 0; display: flex; gap: 10px; align-items: flex-start; text-align: left; padding: 10px 12px; border-radius: var(--r-3);
+  background: var(--bezel); border: 1px solid var(--rule); border-top: 3px solid var(--rule-strong); color: var(--ink); font: inherit; cursor: pointer; min-height: 0; }
+.ro-box:hover { background: var(--bezel-2); }
+.ro-node.on .ro-box { border-top-color: var(--tape); box-shadow: var(--edge); }
+.ro-node.dim .ro-box { opacity: .55; border-style: dashed; border-top-style: solid; }
+.ro-node.run-running .ro-box { border-top-color: var(--led-busy); }
+.ro-node.run-succeeded .ro-box { border-top-color: var(--led-ok); }
+.ro-node.run-failed .ro-box { border-top-color: var(--led-bad); }
+.ro-num { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; font-family: var(--display); font-weight: 700;
+  background: var(--bezel-2); border: 1px solid var(--rule-strong); color: var(--ink); }
+.ro-num.small { width: 20px; height: 20px; font-size: var(--fs-sm); margin-right: 4px; }
+.ro-node.on .ro-num { background: var(--tape); border-color: var(--tape); color: var(--tape-ink); }
+.ro-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.ro-title { display: flex; align-items: center; gap: 6px; font-family: var(--display); font-weight: 700; font-size: var(--fs-lg); }
+.ro-head { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-weight: 600; }
+.ro-modes { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-top: 14px; }
+.ro-mode { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--r-3); background: var(--bezel); cursor: pointer; position: relative; }
+.ro-mode:hover { border-color: var(--rule-strong); }
+.ro-mode.sel { border-color: var(--patch); background: var(--patch-soft); box-shadow: inset 0 0 0 1px var(--patch); }
+.ro-mode input { position: absolute; opacity: 0; pointer-events: none; }
+.ro-mode:focus-within { outline: 2px solid var(--patch); outline-offset: 2px; }
+.ro-mode-title { font-weight: 600; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.ro-mode-stages { display: flex; gap: 4px; margin-top: auto; padding-top: 4px; }
+.ro-pip { width: 18px; height: 18px; border-radius: 50%; display: inline-grid; place-items: center; font-size: var(--fs-xs); font-weight: 700;
+  border: 1px dashed var(--rule-strong); color: var(--ink-3); }
+.ro-pip.on { border: 1px solid var(--tape); background: var(--tape); color: var(--tape-ink); }
+.ro-go { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--rule); }
+.ro-go .primary { font-size: var(--fs-lg); padding-inline: 18px; }
+.stack-tight { display: flex; flex-direction: column; gap: 4px; }
+.ro-stage.dim > :not(.card-head) { opacity: .6; }
+.ro-commits { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.ro-commits li { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.ro-vms, .ro-guests { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px; }
+.ro-vm, .ro-guest { border: 1px solid var(--rule); border-left: 3px solid var(--rule-strong); border-radius: var(--r-2); padding: 8px 10px; background: var(--bezel); }
+.ro-vm.k-create { border-left-color: var(--led-ok); }
+.ro-vm.k-update { border-left-color: var(--led-busy); }
+.ro-vm.k-destroy, .ro-vm.k-replace, .ro-vm.k-error { border-left-color: var(--led-bad); }
+.ro-guest.dim { opacity: .6; border-left-style: dashed; }
+.ro-vm-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ro-sym { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: var(--r-1); font-family: var(--mono); font-weight: 700; background: var(--bezel-2); }
+.ro-sym.small { width: 16px; height: 16px; font-size: var(--fs-xs); }
+.ro-sym.t-ok { color: var(--ok-ink); } .ro-sym.t-busy { color: var(--busy-ink); } .ro-sym.t-bad { color: var(--bad-ink); } .ro-sym.t-warn { color: var(--warn-ink); }
+.ro-fields { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: var(--fs-sm); }
+.ro-fields li { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.ro-field { font-family: var(--mono); }
+.ro-diff { font-family: var(--mono); overflow-wrap: anywhere; }
+.ro-mods { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; counter-reset: mod; }
+.ro-mods li { counter-increment: mod; display: inline-flex; gap: 6px; align-items: baseline; padding: 2px 8px; border: 1px solid var(--rule); border-radius: var(--r-2); background: var(--bezel-2); font-size: var(--fs-sm); }
+.ro-mods li::before { content: counter(mod); font-weight: 700; color: var(--ink-3); font-size: var(--fs-xs); }
+.ro-mods li.bad { border-color: var(--led-bad); }
+@media (max-width: 1100px) {
+  .ro-modes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ro-flow { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 28px; }
+  .ro-node:nth-child(3) .ro-link { visibility: hidden; }
+}
+@media (max-width: 640px) {
+  .ro-flow, .ro-modes { grid-template-columns: 1fr; gap: 8px; }
+  .ro-link { display: none; }
+  .ro-go { flex-direction: column; align-items: stretch; }
+}

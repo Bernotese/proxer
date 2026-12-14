@@ -1,0 +1,122 @@
+"""The rollout preview: what a deploy would do, stage by stage, without touching anything.
+
+A rollout has four stages, in this order:
+
+1. ``spec``    the desired state in the workspace (git): which commits are new since the last rollout.
+2. ``proxmox`` the infrastructure: VMs to create, change, resize, start, stop, replace or destroy
+               (what ``apply`` does; read live from Proxmox, like ``plan``).
+3. ``guests``  the software: per VM the modules that would run, in order (what ``configure`` does).
+4. ``verify``  the last drift check: does Proxmox and every guest still match the spec?
+
+The actions map onto the stages: apply = 2, configure = 3, check = 3 read-only, deploy = 2 + 3,
+drift = 4. The UI draws this as one diagram so it is clear which button does what.
+"""
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from .engine.modules import order_modules, plan_lines, resolve_inputs, vm_context
+from .proxmox import ProxmoxError
+
+# Which stages an action runs. The UI and the MCP server show the same mapping.
+ACTION_STAGES: dict[str, list[str]] = {
+    "plan": [],
+    "apply": ["proxmox"],
+    "deploy": ["proxmox", "guests"],
+    "configure": ["guests"],
+    "check": ["guests"],
+    "drift": ["verify"],
+}
+ROLLOUT_ACTIONS = ("apply", "deploy", "configure")
+
+
+def _last_run(jobs: list[Any], actions: tuple[str, ...], target: str | None) -> Any | None:
+    done = [j for j in jobs if j.action in actions and j.status == "succeeded" and j.finished
+            and (j.target is None or j.target == target)]
+    return max(done, key=lambda j: j.finished, default=None)
+
+
+def _run_ref(j: Any | None) -> dict | None:
+    if j is None:
+        return None
+    return {"id": j.id, "action": j.action, "target": j.target, "finished": j.finished, "actor": j.actor}
+
+
+def rollout_preview(engine: Any, store: Any, jobs: list[Any], target: str | None = None) -> dict:
+    """Everything the rollout page shows. ``target`` limits it to one VM."""
+    vms = [v for v in store.list_vms() if target is None or v.name == target]
+
+    # 1. spec: commits since the last successful apply/deploy/configure
+    last = _last_run(jobs, ROLLOUT_ACTIONS, target)
+    history = store.history(50)
+    if last is not None:
+        since = [c for c in history if datetime.fromisoformat(c["date"]).timestamp() > last.finished]
+    else:
+        since = history[:10]
+    spec = {"head": history[0] if history else None, "since_last_rollout": since, "last_rollout": _run_ref(last),
+            "vms": len(vms), "broken": store.broken_vms() if target is None else {}}
+
+    # 2. proxmox: the live plan
+    proxmox: dict[str, Any] = {"checked": None, "summary": {}, "changes": [], "error": None}
+    vm_plans: dict[str, Any] = {}
+    try:
+        p = engine.plan()
+        changes = [c for c in p.changes if target is None or c.vm == target]
+        summary: dict[str, int] = {}
+        for c in changes:
+            summary[c.kind] = summary.get(c.kind, 0) + 1
+        proxmox = {"checked": p.checked, "summary": summary, "changes": [c.to_dict() for c in changes],
+                   "error": None}
+        vm_plans = {vp.vm.name: vp for vp in p.vms}
+    except ProxmoxError as e:
+        proxmox["error"] = str(e)
+
+    # 3. guests: the modules each VM would run, in order
+    baseline = store.load_baseline()
+    mods = store.modules()
+    drift = store.load_drift() or {}
+    guest_drift: dict[str, int] = {}
+    for it in drift.get("items", []):
+        if it.get("level") == "guest":
+            guest_drift[it.get("vm", "")] = guest_drift.get(it.get("vm", ""), 0) + 1
+    last_cfg = _last_run(jobs, ("deploy", "configure"), target)
+    guests = []
+    for vm in vms:
+        sels = store.selections(vm, baseline)
+        order, warnings = order_modules([i for i, _, _ in sels], mods)
+        given = {i: (inp, src) for i, inp, src in sels}
+        secrets = store.run_secrets(vm, baseline)
+        modules = []
+        for mid in order:
+            mod = mods[mid]
+            inputs, src = given[mid]
+            try:
+                steps = len(plan_lines(mod, resolve_inputs(mod, inputs, secrets.get(mid) or {}),
+                                       vm_context(vm, None, {}, order)))
+                err = None
+            except (ValueError, TypeError) as e:
+                steps, err = 0, str(e)
+            modules.append({"id": mid, "name": mod.name, "source": src, "steps": steps, "error": err})
+        vp = vm_plans.get(vm.name)
+        exists = bool(vp and vp.exists)
+        created = any(c.kind == "create" for c in (vp.changes if vp else []))
+        if not modules:
+            runs, reason = False, "no modules"
+        elif not vm.started:
+            runs, reason = False, "not started in the spec"
+        else:
+            runs, reason = True, ("first run on a new VM" if created or not exists else "")
+        guests.append({"vm": vm.name, "vmid": vm.vmid, "exists": exists, "new": created or not exists,
+                       "started": vm.started, "runs": runs, "reason": reason, "modules": modules,
+                       "warnings": warnings, "drift": guest_drift.get(vm.name, 0)})
+
+    # 4. verify: the last drift check
+    items = [i for i in drift.get("items", []) if target is None or i.get("vm") == target]
+    verify = {"checked": drift.get("checked"), "ok": not items if drift.get("checked") else None,
+              "infra": sum(1 for i in items if i.get("level") == "infra"),
+              "guest": sum(1 for i in items if i.get("level") == "guest"),
+              "error": drift.get("error")}
+
+    return {"target": target, "actions": ACTION_STAGES, "spec": spec, "proxmox": proxmox,
+            "guests": {"vms": guests, "last_configure": _run_ref(last_cfg)}, "verify": verify}

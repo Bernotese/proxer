@@ -398,15 +398,29 @@ set the Proxmox firewall flag of a card. Address changes take effect after a reb
 Files from before 0.4 with a single `network:` are read as `networks: [ … ]` and written back in
 the new form on the next save.
 
-### Plan, apply, deploy
+### Rollout: plan, apply, configure, deploy
 
-The buttons sit on the Machines page (for all VMs) and in the editor (for one VM).
+**Review & roll out** on the Machines page (all VMs) or in the editor (one VM) opens the
+**Rollout** page (also in the sidebar). It shows how a change travels, in four stages:
 
-- **Plan** is read-only and shows what would change. The plan is always computed for all VMs.
-- **Apply** shows the plan first and asks for confirmation. It then creates or changes VMs on
-  Proxmox.
-- **Deploy** works like apply and then runs the modules.
-- **Check drift** starts a drift check (see [section 8](#8-drift-adopt-revert-fix)).
+| Stage | What it is | Run by |
+|---|---|---|
+| **1 Spec** | The desired state in git. The page lists the commits since the last rollout. | (always the source) |
+| **2 Proxmox** | VMs, disks, networks, power: what would be created, changed, grown, recreated or destroyed, read live from Proxmox. | apply, deploy |
+| **3 Guests** | Software: per machine the modules that would run, in order, baseline first. Each step checks first and fixes only what differs. | configure, check, deploy |
+| **4 Verify** | The last drift check: does Proxmox and every guest still match the spec? | drift |
+
+Below the diagram you pick what to run; the stages it touches light up:
+
+- **Full rollout** (`deploy`): stage 2, then stage 3. The button you use most.
+- **Infrastructure only** (`apply`): stage 2. Nothing runs inside the guests.
+- **Software only** (`configure`): stage 3 on the running guests. The VMs stay as they are.
+- **Dry run on guests** (`check`): stage 3 in check mode, changes nothing.
+- **Verify** (`drift`): stage 4, changes nothing (see [section 8](#8-drift-adopt-revert-fix)).
+
+The page itself is the plan: it is read-only until you click the run button. The run's own page
+shows the same stage line and lights each stage as the job gets there. **Check drift** stays as a
+quick button on the Machines page. The API behind the page is `GET /api/rollout[?vm=NAME]`.
 
 What an apply does for a **new** VM: it clones the newest template of the image (a full clone) to
 the target storage, sets CPU, memory, tags, `onboot`, the network, the cloud-init user and the SSH
@@ -416,7 +430,7 @@ address, and writes the VM ID into the spec.
 For an **existing** VM, it changes only the differing fields. Changes to CPU, memory, IP
 configuration, user or SSH keys on a running VM take effect **after a reboot**. The plan notes this.
 
-Destructive changes need an explicit tick in the confirmation dialog:
+Destructive changes need an explicit tick on the rollout page:
 
 | Plan line | Cause | Needed |
 |---|---|---|
@@ -434,15 +448,15 @@ Each machine card has **Shut down**, **Reboot** or **Start**, **Configure** (run
 
 ### Change a machine
 
-Open it, change something, and click **Save & commit**. Then run **Plan** to see the effect and
-**Deploy** (or **Apply**, if only Proxmox settings changed).
+Open it, change something, and click **Save & commit**. Then click **Review & roll out**: the
+rollout page shows the effect, and **Full rollout** (or **Infrastructure only**) carries it out.
 
 ### Delete a machine
 
 1. In the editor, click **Remove**. This only removes the file from the spec, and the VM keeps
    running on Proxmox.
-2. Run **Apply** on the Machines page. The plan now shows `destroy <name>`. Tick **Allow
-   destroying…** and confirm. Proxer stops the VM and deletes it including its disks.
+2. Open **Rollout** from the sidebar. Stage 2 now shows `destroy <name>`. Pick **Infrastructure
+   only** or **Full rollout**, tick **Allow destroying…** and run it. Proxer stops the VM and deletes it including its disks.
 
 To keep the VM but stop managing it, remove the `proxer` tag in Proxmox before step 2.
 
@@ -814,7 +828,7 @@ webhook. It lives in `jobs/<id>.yaml` (one file per job, committed like everythi
 
 - **Job definitions:** one row per job with its last 10 runs as coloured bars (newest right),
   the next scheduled run, its triggers (schedule, API, Discord) and a **Run** button.
-- **Ad-hoc runs:** the quick actions (Plan, Apply, Deploy, Check drift) and everything started
+- **Ad-hoc runs:** the runs started from the rollout page, **Check drift** and everything started
   from the machine pages or `POST /api/jobs`.
 - **Job detail** (click a job): the pipeline as stage columns, the triggers with the next three
   times, the curl command for the webhook, and the history of runs (status, trigger, who,
