@@ -386,3 +386,12 @@ def test_zsh_shell_defaults_to_the_vm_user():
     res = run_modules(conn, vm_context(router_vm(), "h"), [("zsh", {})], mods, {}, NullReporter())
     assert not res.failed
     assert any("usermod -s /usr/bin/zsh proxer" in s for s in conn.scripts)
+
+
+def test_loop_item_labels_are_readable():
+    from proxer.engine.modules import _item_label
+
+    assert _item_label(["nas:/srv", "/mnt/x"]) == "nas:/srv /mnt/x"
+    assert _item_label({"name": "web"}) == "web"
+    assert _item_label("80/tcp") == "80/tcp"
+    assert len(_item_label("x" * 200)) == 80

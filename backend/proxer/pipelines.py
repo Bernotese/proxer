@@ -157,6 +157,7 @@ def run_pipeline(job: Any, engine: Engine, jd: JobDef, params: dict[str, Any]) -
                 job.event("step", stage=si, step=sj, status=why)
             continue
         job.event("stage", stage=si, status="running")
+        job.event("section", stage=None, step=None, host=None, line=len(job.lines))  # stage header: run lines
         job.log(f"━━ stage {si + 1}: {stage.name}")
         stage_status = "succeeded"
         for sj, step in enumerate(stage.steps):

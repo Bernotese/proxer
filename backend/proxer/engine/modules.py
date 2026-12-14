@@ -851,7 +851,7 @@ def _run_module(conn: Connection, vm: dict, mod: Module, inputs: dict, facts: di
         loop = raw.get("loop")
         if loop is not None:
             items = render_value(env, loop, ctx) if isinstance(loop, str) else loop
-            ok = all(one(raw, f"{label} ({it})", it) for it in (items or []))
+            ok = all(one(raw, f"{label} ({_item_label(it)})", it) for it in (items or []))
         else:
             ok = one(raw, label)
         if not ok:
@@ -859,6 +859,17 @@ def _run_module(conn: Connection, vm: dict, mod: Module, inputs: dict, facts: di
             return
     for h in notified:
         one(mod.handlers[h], f"handler {h}")
+
+
+def _item_label(item: Any) -> str:
+    """A loop item as a short label: lists as words, dicts by their first value."""
+    if isinstance(item, list | tuple):
+        text = " ".join(str(x) for x in item)
+    elif isinstance(item, dict):
+        text = str(next(iter(item.values()), ""))
+    else:
+        text = str(item)
+    return text if len(text) <= 80 else text[:77] + "..."
 
 
 def _record(res: RunResult, report: Reporter, vm: str, module: str, step: str, status: str, detail: str = "") -> None:
