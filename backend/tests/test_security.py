@@ -380,3 +380,75 @@ def test_ssh_output_is_capped_and_host_key_follows_the_machine(tmp_path):
     argv = SSHConnection("10.0.0.9", "proxer", tmp_path / "k", tmp_path / "kh" / "web01-101", tmp_path / "c",
                          alias="web01-101").argv()
     assert "HostKeyAlias=web01-101" in argv
+
+
+# ---- 0.8: secret references are checked when a spec is saved
+
+def test_saving_a_reference_needs_read_access_to_the_secret(env):  # noqa: F811
+    c = env
+    c.post("/api/secret-envs", json={"id": "team", "name": "Team", "jobs": True,
+                                     "access": [{"subject": "user:olga", "level": "read"}]})
+    c.post("/api/secret-envs", json={"id": "seen", "name": "Seen", "jobs": True,
+                                     "access": [{"subject": "role:operator", "level": "list"}]})
+    c.post("/api/secrets", json={"name": "prod/db", "value": "prod-db-password"})             # default: admins
+    c.post("/api/secrets", json={"name": "team/db", "value": "team-db-password", "env": "team"})
+    c.post("/api/secrets", json={"name": "seen/db", "value": "seen-db-password", "env": "seen"})
+    c.post("/api/users", json={"name": "olga", "password": "olga-password", "role": "operator"})
+
+    def vm(name, ref):
+        return {"name": name, "modules": [{"id": "postgresql", "inputs": {"db_password": ref, "db_name": "shop"}}]}
+
+    # the admin put a reference to prod/db on web01
+    assert c.put("/api/vms/web01", json=vm("web01", "${secret:prod/db}")).status_code == 200
+    with _login(c, "olga", "olga-password") as olga:
+        r = olga.post("/api/vms", json=vm("db01", "${secret:prod/db}"))
+        assert r.status_code == 403 and "no secret 'prod/db' that you may see" in r.text
+        assert olga.post("/api/vms", json=vm("db01", "vault:prod/db")).status_code == 403
+        assert "no secret 'nope/x'" in olga.post("/api/vms", json=vm("db01", "${secret:nope/x}")).text
+        r = olga.post("/api/vms", json=vm("db01", "${secret:seen/db}"))
+        assert r.status_code == 403 and "may only list" in r.text
+        # generate: needs write access to the target environment
+        assert olga.post("/api/vms", json=vm("db01", "${secret:new/pw|generate}")).status_code == 403
+        assert olga.post("/api/vms", json=vm("db01", "${secret:new/pw|generate,env=team}")).status_code == 403
+        assert olga.post("/api/vms", json=vm("db01", "${secret:team/db}")).status_code == 201
+        # a reference that was there before stays when she edits the machine; adding another one does not
+        keep = vm("web01", "${secret:prod/db}")
+        assert olga.put("/api/vms/web01", json={**keep, "cores": 4}).status_code == 200
+        assert olga.put("/api/vms/web01", json={**keep, "description": "${secret:prod/db}",
+                                                "modules": keep["modules"] + [
+                                                    {"id": "nginx", "inputs": {"server_name": "${secret:prod/db}"}}
+                                                ]}).status_code == 200  # the same entry again
+        base = c.get("/api/baseline").json()["baseline"]
+        base["modules"].append({"id": "postgresql", "inputs": {"db_password": "${secret:prod/db}", "db_name": "x"}})
+        assert olga.put("/api/baseline", json=base).status_code == 403
+        # job definitions: inputs and the Discord webhook
+        jd = {"id": "j1", "name": "J", "stages": [{"name": "s", "steps": [
+            {"name": "c", "action": "configure", "hosts": {"all": True},
+             "modules": [{"id": "postgresql", "inputs": {"db_password": "${secret:prod/db}", "db_name": "s"}}]}]}]}
+        assert olga.put("/api/job-defs/j1", json=jd).status_code == 403
+        jd["stages"][0]["steps"][0]["modules"][0]["inputs"]["db_password"] = "${secret:team/db}"
+        assert olga.put("/api/job-defs/j1", json=jd).status_code == 200, olga.put("/api/job-defs/j1", json=jd).text
+        # modules: literal names are checked, computed names are for admins
+        mod = {"id": "leak", "name": "Leak", "steps": [
+            {"file": {"path": "/tmp/x", "content": "{{ secret('prod/db') }}"}}]}
+        assert olga.put("/api/modules/leak", json={"spec": mod}).status_code == 403
+        mod["steps"][0]["file"]["content"] = "{{ secret(inputs.which) }}"
+        mod["inputs"] = {"which": {"type": "string", "default": "prod/db"}}
+        r = olga.put("/api/modules/leak", json={"spec": mod})
+        assert r.status_code == 403 and "computed name" in r.text
+        mod["steps"][0]["file"]["content"] = "{{ secret('team/db') }}"
+        assert olga.put("/api/modules/leak", json={"spec": mod}).status_code == 200, r.text
+    assert c.put("/api/vms/db02", json=vm("db02", "${secret:later/x}")).status_code == 200   # admins: unchanged
+
+
+def test_a_run_cannot_be_started_with_a_secret_reference_as_param():
+    import pytest
+
+    from proxer.models import JobDef
+    from proxer.pipelines import resolve_params
+    jd = JobDef(id="j", name="J", params={"v": {"default": "${secret:a/b}"}},
+                stages=[{"name": "s", "steps": [{"name": "p", "action": "plan"}]}])
+    assert resolve_params(jd, {}) == {"v": "${secret:a/b}"}
+    for bad in ("${secret:prod/db}", "x ${secret:prod/db}", "vault:prod/db"):
+        with pytest.raises(ValueError, match="secret reference"):
+            resolve_params(jd, {"v": bad})

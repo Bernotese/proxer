@@ -71,6 +71,9 @@ def resolve_params(jd: JobDef, given: dict[str, Any] | None) -> dict[str, Any]:
             raise ValueError(f"param {k}: a string, number or boolean")
         if isinstance(v, str) and len(v) > MAX_PARAM_LEN:
             raise ValueError(f"param {k}: at most {MAX_PARAM_LEN} characters")
+        if k in given and isinstance(v, str) and ("${secret:" in v or v.startswith("vault:")):
+            # whoever starts a run must not pick which secret it reads; a default in the job may
+            raise ValueError(f"param {k}: a secret reference cannot be passed when starting a run")
         out[k] = v
     return out
 

@@ -1305,11 +1305,15 @@ Proxer is built for a trusted home network. Know these points:
   every backup. Who may list, reveal or change a secret is decided per environment: a user or a
   token reveals a value only with read access to the entry's environment, whatever the role or
   scope; admins have access everywhere. Every reveal is written to the audit trail.
-- **"Jobs may use" opens an environment to everyone who can start runs.** A machine, module or job
-  may reference any secret of an environment with *jobs may use these secrets*, and whoever can
-  edit those (operators, write tokens) can make a run print or copy the value. Masking in logs only
-  catches the exact value. Keep secrets that only admins should ever use in an environment with
-  that switch off.
+- **A reference needs the author's own read access.** A run reads secrets with the job's rights, so
+  the check happens when a spec is saved: whoever saves a machine, the baseline, a job or a module
+  may only add a reference (`${secret:...}`, `vault:<name>`, `secret('name')`, the Discord webhook)
+  to a secret they could read themselves, and `|generate` only where they could write. References
+  that were already in the saved spec stay, so an operator can still edit a machine an admin gave a
+  secret to. `secret(...)` with a computed name can only be saved by an admin, and a secret
+  reference cannot be passed as a param when a run is started. Admins are not restricted. Masking
+  in logs only catches the exact value, and what a module writes to a guest is readable there:
+  keep secrets that only admins should ever use in an environment with *jobs may use* off.
 - **Host keys belong to the machine.** Proxer remembers a guest's SSH host key under the machine's
   name and VM ID, not its address, so a guest that reports another machine's address is refused.
   The first contact with a new machine is trusted (it was just created from your image).

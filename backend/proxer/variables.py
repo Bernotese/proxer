@@ -63,18 +63,44 @@ def _flatten(prefix: str, value: Any, out: list[dict[str, Any]]) -> None:
         out.append({"key": prefix, "value": value})
 
 
-def vault_refs(mod: Module) -> list[str]:
-    """Names a module reads from the secret store with ``secret('name')`` (module.yaml and templates)."""
+def module_texts(mod: Module) -> list[str]:
+    """Every string of a module that can hold an expression: the values of module.yaml (parsed, so YAML
+    quoting does not hide a name) and its templates."""
     folder = Path(mod.path) if mod.path else None
     texts: list[str] = []
-    if folder and folder.is_dir():
-        for p in [folder / "module.yaml", *sorted((folder / "templates").glob("*"))]:
-            try:
-                if p.is_file() and p.stat().st_size <= 256 * 1024:
-                    texts.append(p.read_text())
-            except (OSError, UnicodeDecodeError):
+    for p in [folder / "module.yaml", *sorted((folder / "templates").glob("*"))] if folder and folder.is_dir() else []:
+        try:
+            if not p.is_file() or p.stat().st_size > 256 * 1024:
                 continue
-    return sorted({m for t in texts for m in SECRET_REF_RE.findall(t)})
+            text = p.read_text()
+        except (OSError, UnicodeDecodeError):
+            continue
+        texts.extend(yaml_strings(text) if p.name == "module.yaml" else [text])
+    return texts
+
+
+def yaml_strings(text: str) -> list[str]:
+    """The string values of a YAML document (the text itself when it does not parse)."""
+    import yaml
+
+    def walk(v: Any) -> list[str]:
+        if isinstance(v, str):
+            return [v]
+        if isinstance(v, list):
+            return [s for x in v for s in walk(x)]
+        if isinstance(v, dict):
+            return [s for x in v.values() for s in walk(x)]
+        return []
+
+    try:
+        return walk(yaml.safe_load(text))
+    except yaml.YAMLError:
+        return [text]
+
+
+def vault_refs(mod: Module) -> list[str]:
+    """Names a module reads from the secret store with ``secret('name')`` (module.yaml and templates)."""
+    return sorted({m for t in module_texts(mod) for m in SECRET_REF_RE.findall(t)})
 
 
 def _templated(v: Any) -> bool:
