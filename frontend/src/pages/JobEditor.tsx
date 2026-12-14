@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
 import { InputField } from '../components/ModuleInputs'
-import { Badge, Card, ErrorBox, Field } from '../components/ui'
-import { go } from '../router'
+import { Badge, Card, ErrorBox, Field, FormArea, ReadOnlyNote } from '../components/ui'
+import { go, useDirtyGuard } from '../router'
+import { useRole } from '../me'
 import type { HostPreview, HostScope, ImageOut, JobDef, JobDefAction, Module, NotifyOn, PipelineStep, Stage, VMOut } from '../types'
 import { PipelineGraph } from './JobParts'
 import { copy, curlFor, describeCron, graphFromDef, when } from './jobUtils'
@@ -49,9 +50,14 @@ export default function JobEditor({ id }: { id?: string }) {
   const [images, setImages] = useState<ImageOut[]>([])
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  // the job as loaded (or the empty one): anything else is an unsaved change
+  const [clean, setClean] = useState(() => JSON.stringify(jd))
+  const { canWrite, role } = useRole()
+  const dirty = !!jd && JSON.stringify(jd) !== clean
+  const leave = useDirtyGuard(dirty && canWrite)
 
   useEffect(() => {
-    if (id) api.jobDef(id).then((o) => { setJd(o.job); setSecretsSet(o.secrets_set); setToken(o.token) }).catch((e) => setError(e.message))
+    if (id) api.jobDef(id).then((o) => { setJd(o.job); setClean(JSON.stringify(o.job)); setSecretsSet(o.secrets_set); setToken(o.token) }).catch((e) => setError(e.message))
     api.vms().then(setVms).catch(() => {})
     api.modules().then(setMods).catch(() => {})
     api.images().then((r) => setImages(r.images)).catch(() => {})
@@ -65,7 +71,7 @@ export default function JobEditor({ id }: { id?: string }) {
     setSaving(true); setError(null)
     try {
       const o = await api.saveJobDef({ ...jd, name: jd.name || jd.id })
-      go(`/jobs/def/${o.job.id}`)
+      leave(); go(`/jobs/def/${o.job.id}`)
     } catch (e) { setError((e as Error).message) } finally { setSaving(false) }
   }
 
@@ -78,11 +84,14 @@ export default function JobEditor({ id }: { id?: string }) {
           <p className="muted">Saved as <code>jobs/{jd.id || '<id>'}.yaml</code> and committed. Stages run in order; the steps of a stage one after the other.</p>
         </div>
         <div className="row gap">
-          <button onClick={() => go(id ? `/jobs/def/${id}` : '/jobs')}>Cancel</button>
-          <button className="primary" disabled={saving || !jd.id} onClick={save}>{saving ? 'Saving…' : 'Save & commit'}</button>
+          <button onClick={() => go(id ? `/jobs/def/${id}` : '/jobs')}>{canWrite ? 'Cancel' : 'Back'}</button>
+          {canWrite
+            ? <button className="primary" disabled={saving || !jd.id} onClick={save}>{saving ? 'Saving…' : dirty ? 'Save & commit •' : 'Save & commit'}</button>
+            : <ReadOnlyNote role={role} />}
         </div>
       </header>
       <ErrorBox error={error} />
+      <FormArea readOnly={!canWrite}>
       <div className="stack">
         <Card title="Job">
           <div className="row gap">
@@ -131,6 +140,7 @@ export default function JobEditor({ id }: { id?: string }) {
           <ParamsCard jd={jd} set={set} />
         </div>
       </div>
+      </FormArea>
     </>
   )
 }
@@ -184,7 +194,7 @@ function StepEditor({ step, index, count, vms, mods, images, secretsSet, onChang
       {(step.action === 'apply' || step.action === 'deploy') && (
         <div className="row gap wrap">
           <label className="check"><input type="checkbox" checked={!!o.allow_replace} onChange={(e) => opt('allow_replace', e.target.checked)} /> allow recreating VMs (disks are lost)</label>
-          <span className="muted small">Destroying VMs is never done by a job.</span>
+          <span className="muted small">A job never destroys VMs: do that from the rollout page.</span>
         </div>
       )}
       {step.action === 'drift' && (

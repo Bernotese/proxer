@@ -48,7 +48,7 @@ from .engine.modules import (
 from .engine.service import Engine
 from .engine.steps import STEP_SCHEMA
 from .engine.vms import adopt, desired_state
-from .jobs import DONE, Action, Job, JobRunner
+from .jobs import DONE, Action, Job, JobBusy, JobRunner
 from .mcp import McpServer, asgi_call
 from .mcp import _error as mcp_error
 from .models import ID_RE, RESERVED_NAMES, VM, Baseline, HostScope, Image, JobDef, ModuleSelection, Schedules, Settings
@@ -228,6 +228,14 @@ def _same_origin(request: Request) -> bool:
 def _bearer(request: Request) -> str | None:
     h = request.headers.get("authorization", "")
     return h[7:].strip() if h.lower().startswith("bearer ") else None
+
+
+@app.exception_handler(JobBusy)
+async def _job_busy(request: Request, exc: JobBusy) -> JSONResponse:
+    """409 like before, plus the job that is in the way, so a client can link to it."""
+    j = exc.job
+    running = {"id": j.id, "action": j.action, "target": j.target} if j else None
+    return JSONResponse({"detail": str(exc), "job": running}, status_code=409)
 
 
 @app.middleware("http")
@@ -697,12 +705,6 @@ def delete_module(module_id: str, request: Request) -> dict:
     store.delete_module(module_id)
     _commit(request, f"proxer: remove module {module_id}")
     return {"ok": True, "note": "The built-in module is used again." if builtin else ""}
-
-
-@app.get("/api/catalog")
-def catalog() -> list[dict]:
-    """Kept for 0.1 clients: the modules."""
-    return list_modules()
 
 
 # --- baseline ------------------------------------------------------------------
@@ -1523,7 +1525,7 @@ def delete_env(env_id: str, request: Request) -> dict:
 # --- workspace files & history -------------------------------------------------------
 @app.get("/api/files")
 def list_files() -> list[str]:
-    skip = {".git", ".proxer", ".terraform"}
+    skip = {".git", ".proxer"}  # and *.tfstate: state files of a 0.1 workspace can hold credentials
     out = []
     for p in sorted(WORKSPACE.rglob("*")):
         rel = p.relative_to(WORKSPACE)
@@ -1567,6 +1569,8 @@ def start_job(body: JobIn, request: Request) -> dict:
         return runner.submit(body.action, body.target, body.options, source=source, actor=_actor(request)).summary()
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+    except JobBusy:
+        raise  # answered by _job_busy: 409 with the running job
     except RuntimeError as e:
         raise HTTPException(409, str(e)) from e
 
@@ -1645,6 +1649,8 @@ def rerun_job(job_id: str, request: Request) -> dict:
                                 rerun_of=old.id)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+    except JobBusy:
+        raise  # answered by _job_busy: 409 with the running job
     except RuntimeError as e:
         raise HTTPException(409, str(e)) from e
     return job.summary()
@@ -1763,6 +1769,8 @@ def _start_def(jd: JobDef, params: dict | None, source: str, actor: str) -> dict
         raise HTTPException(422, str(e)) from e
     try:
         return runner.submit_pipeline(jd, source=source, actor=actor, params=resolved).summary()
+    except JobBusy:
+        raise  # answered by _job_busy: 409 with the running job
     except RuntimeError as e:
         raise HTTPException(409, str(e)) from e
 
@@ -1924,10 +1932,3 @@ if STATIC_DIR.exists():
         if full_path.startswith("api/"):
             raise HTTPException(404)
         return FileResponse(STATIC_DIR / "index.html")
-
-
-def run() -> None:
-    """Kept for older entry points; `proxer` now goes through proxer.cli."""
-    from .cli import main
-
-    raise SystemExit(main(["serve"]))

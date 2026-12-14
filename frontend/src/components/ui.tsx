@@ -35,8 +35,24 @@ export function Led({ tone, label, size }: { tone: Tone | 'none'; label?: string
   return <span className={`led led-${tone}${size ? ` led-${size}` : ''}`} role={label ? 'img' : undefined} aria-label={label} title={label} />
 }
 
+/** An error message; a "[run <id>]" marker (the API client adds it to "another job is still running") becomes a link to that run. */
+export function ErrorText({ error }: { error: string }) {
+  const m = /^(.*)\[run ([0-9a-f]+)\](.*)$/s.exec(error)
+  return m ? <span>{m[1]}<a href={`#/jobs/${m[2]}`}>Open that run</a>{m[3]}</span> : <span>{error}</span>
+}
+
 export function ErrorBox({ error }: { error: string | null }) {
-  return error ? <div className="error" role="alert"><Icon name="alert" />{error}</div> : null
+  return error ? <div className="error" role="alert"><Icon name="alert" /><ErrorText error={error} /></div> : null
+}
+
+/** The note a viewer sees where the write actions would be. */
+export function ReadOnlyNote({ role = 'viewer', what }: { role?: string; what?: string }) {
+  return <span className="readonly-note" role="note"><Icon name="eye" size={14} /> Read-only: your role is {role || 'viewer'}{what ? `, ${what}` : ''}.</span>
+}
+
+/** Wraps form content: with `readOnly` every input and button inside is disabled (a plain <fieldset disabled>). */
+export function FormArea({ readOnly, children }: { readOnly: boolean; children: ReactNode }) {
+  return <fieldset className="form-area" disabled={readOnly}>{children}</fieldset>
 }
 
 /** An empty state: what is missing and the one thing to do about it. */
@@ -116,5 +132,4 @@ export function ListInput({ value, onChange, rows, placeholder, className }: { v
 }
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i])
 
-export const listToText = (v: unknown) => (Array.isArray(v) ? v.join('\n') : '')
 export const textToList = (s: string) => s.split(/[\n,]/).map((x) => x.trim()).filter(Boolean)

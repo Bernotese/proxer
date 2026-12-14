@@ -156,10 +156,10 @@ def test_status_matches_spec_by_name_and_vmid(env):
     assert not any("/102/agent" in p for p in fake.calls)
 
 
-def test_vmid_from_terraform_outputs_wins_over_name(env):
+def test_vmid_from_outputs_wins_over_name(env):
     c, _, tmp_path, main = env
     with_token(tmp_path)
-    # Terraform created app01 as VM 102, which Proxmox lists under another name.
+    # app01 was created as VM 102 (recorded in outputs.json); Proxmox lists it under another name.
     (tmp_path / "ws/.proxer/outputs.json").write_text(
         json.dumps({"app01": {"vm_id": 102, "ipv4": None}})
     )

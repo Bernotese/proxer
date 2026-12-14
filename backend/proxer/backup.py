@@ -19,8 +19,6 @@ import tempfile
 import time
 from pathlib import Path
 
-# Re-created by the installer or by `terraform init`; not worth backing up.
-SKIP_PARTS = {".terraform"}
 SKIP_CONFIG = {"proxer.env"}
 
 
@@ -43,9 +41,6 @@ def create_backup(workspace: Path, config_dir: Path, dest: Path, keep: int = 14,
     out = dest / name
     tmp = dest / f".{name}.part"
 
-    def skip_ws(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
-        return None if SKIP_PARTS & set(Path(info.name).parts) else info
-
     def skip_cfg(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
         parts = Path(info.name).parts
         return None if len(parts) > 1 and parts[1] in SKIP_CONFIG else info
@@ -54,7 +49,7 @@ def create_backup(workspace: Path, config_dir: Path, dest: Path, keep: int = 14,
     try:
         with tarfile.open(tmp, "w:gz") as tar:
             if workspace.exists():
-                tar.add(workspace, arcname="workspace", filter=skip_ws)
+                tar.add(workspace, arcname="workspace")
             if config_dir.exists():
                 tar.add(config_dir, arcname="config", filter=skip_cfg)
             if extra_key:

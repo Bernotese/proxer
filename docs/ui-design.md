@@ -69,7 +69,7 @@ Shape: radii 2 / 4 / 6 px (`--r-1` tape and chips, `--r-2` controls, `--r-3` pan
 
 ```
 +----------+---------------------------------------------------------+
-| PROXER   |  Machines                         [Plan][Apply][Deploy] |
+| PROXER   |  Machines        [Review & roll out][Check drift][+ New] |
 | [Go to…] |  ● 4 running  ○ 1 stopped  ● 2 with drift              |
 |          |  +-rack----------------------------------------------+  |
 | Infra-   |  |▪ ● [gateway] running   2 vCPU 2 GB   10.0.0.101 ▪|  |
@@ -86,6 +86,22 @@ Shape: radii 2 / 4 / 6 px (`--r-1` tape and chips, `--r-2` controls, `--r-3` pan
 - Below 860px the sidebar becomes a drawer behind a top bar; rack units stack.
 - `Ctrl/Cmd+K` or `/` opens the command palette (pages, machines, images, modules).
 - Content is left aligned, page header = condensed title + one sentence on what the page is.
+- Plan, apply, configure and deploy have no buttons of their own in page headers: "Review & roll
+  out" opens the Rollout page, which shows the plan and starts the run.
+
+## Roles, read-only and unsaved changes
+
+- `useRole()` (`src/me.ts`) gives `canWrite` (operator or admin) and `admin`. Hide write actions
+  (save, delete, run, power) when `canWrite` is false; the API refuses them anyway.
+- A form a viewer can open is wrapped in `<FormArea readOnly>` (a disabled fieldset) and shows
+  `<ReadOnlyNote>` ("Read-only: your role is viewer") where the save button would be.
+- An editor with a save button calls `useDirtyGuard(dirty)` (`src/router.ts`): it asks before
+  the route changes or the tab closes. Call the function it returns right before a navigation
+  the form starts itself after saving.
+- Errors go through `<ErrorBox>` / `<ErrorText>`: a "[run <id>]" marker in the message (the API
+  client adds it to "another job is still running") becomes a link to that run.
+- Words: a **job** is a job definition, a **run** is one execution; see the glossary in
+  [user-guide.md](user-guide.md#glossary).
 
 ## Building a page
 

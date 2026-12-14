@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from 'react'
 import { api } from '../api'
 import { Badge, Card, ErrorBox, Modal } from '../components/ui'
+import { useRole } from '../me'
 import { go } from '../router'
 import { Icon } from '../components/icons'
 import type { ContainerStatus, UpdateContainer, UpdateReport, VMOut, VulnReport } from '../types'
@@ -42,6 +43,7 @@ export default function Updates() {
   const [error, setError] = useState<string | null>(null)
   const [checking, setChecking] = useState<{ job: string; target: string | null } | null>(null)
   const [dialog, setDialog] = useState<string | null>(null)
+  const { canWrite } = useRole()
 
   const load = () => Promise.all([api.vms(), api.updates(), api.vulns()])
     .then(([v, u, x]) => { setVms(v); setReports(u.vms); setVulns(x.vms) }).catch((e) => setError(e.message))
@@ -52,7 +54,11 @@ export default function Updates() {
     const t = window.setInterval(async () => {
       try {
         const j = await api.job(checking.job)
-        if (j.status === 'succeeded' || j.status === 'failed') { setChecking(null); load() }
+        // every end counts (succeeded, failed, cancelled): only queued and running keep the poll going
+        if (j.status !== 'queued' && j.status !== 'running') {
+          setChecking(null); load()
+          if (j.status !== 'succeeded') setError(`The update check ${j.status === 'cancelled' ? 'was cancelled' : 'failed'}. [run ${j.id}]`)
+        }
       } catch { setChecking(null) }
     }, 2000)
     return () => window.clearInterval(t)
@@ -82,7 +88,7 @@ export default function Updates() {
         </div>
         <div className="row gap center">
           {checking && <span className="muted small">Checking{checking.target ? ` ${checking.target}` : ''}… <a href={`#/jobs/${checking.job}`}>log</a></span>}
-          <button className="primary" disabled={!!checking} onClick={() => check(null)}>Check all now</button>
+          {canWrite && <button className="primary" disabled={!!checking} title="Read pending updates from every running machine (changes nothing on them)" onClick={() => check(null)}>Check all for updates</button>}
         </div>
       </header>
       <ErrorBox error={error} />
@@ -125,10 +131,10 @@ export default function Updates() {
                             </>}
                       <td className="small muted">{when(r?.checked ?? r?.skipped_at)}</td>
                       <td onClick={(e) => e.stopPropagation()}>
-                        <div className="vm-actions">
-                          <button disabled={!!checking} onClick={() => check(vm.name)}>Check</button>
+                        {canWrite && <div className="vm-actions">
+                          <button disabled={!!checking} title="Read pending updates from this machine (changes nothing on it)" onClick={() => check(vm.name)}>Check for updates</button>
                           <button disabled={!!checking || !s} onClick={() => setDialog(vm.name)}>Update…</button>
-                        </div>
+                        </div>}
                       </td>
                     </tr>
                     {isOpen && r && <tr className="upd-detail"><td /><td colSpan={6}><Details r={r} /></td></tr>}

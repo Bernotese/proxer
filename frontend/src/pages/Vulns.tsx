@@ -3,6 +3,7 @@ import { api } from '../api'
 import { Badge, Card, ErrorBox, Led, Modal, type Tone } from '../components/ui'
 import { Icon } from '../components/icons'
 import { go } from '../router'
+import { useRole } from '../me'
 import type { VulnFinding, VulnFix, VulnReport, VulnSeverity } from '../types'
 
 const SEV: VulnSeverity[] = ['critical', 'high', 'medium', 'low', 'negligible', 'unknown']
@@ -46,6 +47,7 @@ function proposals(r: VulnReport): Proposal[] {
 
 /** The vulnerability part of the Updates page: totals, proposed updates per machine, every finding. */
 export default function Vulnerabilities({ reports, busy, onStarted }: { reports: Record<string, VulnReport>; busy: boolean; onStarted: () => void }) {
+  const { canWrite } = useRole()
   const [minSev, setMinSev] = useState<VulnSeverity>('medium')
   const [onlyFix, setOnlyFix] = useState(false)
   const [q, setQ] = useState('')
@@ -103,7 +105,7 @@ export default function Vulnerabilities({ reports, busy, onStarted }: { reports:
             <div key={r.vm} className="vul-vm">
               <div className="row between center vul-vm-head">
                 <span><Led tone={rank(worst(props.flatMap((p) => p.findings))) <= 1 ? 'bad' : 'warn'} /> <strong className="mono">{r.vm}</strong> <span className="muted small">{r.os}</span></span>
-                <button className="primary" disabled={busy} onClick={() => setConfirm({ vm: r.vm, props })}><Icon name="up" /> Install {props.length} fix{props.length === 1 ? '' : 'es'}…</button>
+                {canWrite && <button className="primary" disabled={busy} onClick={() => setConfirm({ vm: r.vm, props })}><Icon name="up" /> Install {props.length} fix{props.length === 1 ? '' : 'es'}…</button>}
               </div>
               <div className="vul-props">
                 {props.map((p) => {

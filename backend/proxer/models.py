@@ -143,10 +143,6 @@ class ModuleSelection(BaseModel):
         return data
 
 
-# Kept for older imports.
-AppSelection = ModuleSelection
-
-
 class VM(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 

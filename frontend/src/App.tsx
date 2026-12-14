@@ -77,13 +77,13 @@ export default function App() {
       throw new Error(`Logout failed, the session may still be active: ${(e as Error).message}`)
     }
   }
-  return <Shell authEnabled={auth.auth_enabled} onLogout={logout} />
+  return <Shell authEnabled={auth.auth_enabled} minPassword={auth.min_password} onLogout={logout} />
 }
 
 const THEME_LABEL = { system: 'Theme: follows the system', light: 'Theme: light', dark: 'Theme: dark' } as const
 const THEME_ICON = { system: 'auto', light: 'sun', dark: 'moon' } as const
 
-function Shell({ authEnabled, onLogout }: { authEnabled: boolean; onLogout: () => Promise<void> }) {
+function Shell({ authEnabled, minPassword, onLogout }: { authEnabled: boolean; minPassword: number; onLogout: () => Promise<void> }) {
   const route = useRoute()
   const [info, setInfo] = useState<Info | null>(null)
   const [me, setMe] = useState<Me | null>(null)
@@ -129,7 +129,7 @@ function Shell({ authEnabled, onLogout }: { authEnabled: boolean; onLogout: () =
     case 'history': page = <History />; break
     case 'logs': page = <Logs />; break
     case 'users': page = <Users />; break
-    case 'settings': page = <SettingsPage authEnabled={authEnabled} />; break
+    case 'settings': page = <SettingsPage authEnabled={authEnabled} minPassword={minPassword} />; break
     default: page = <VmList />
   }
 

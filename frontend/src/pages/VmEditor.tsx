@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
-import { Card, CodeBlock, ErrorBox, Field, ListInput } from '../components/ui'
+import { Card, CodeBlock, ErrorBox, Field, FormArea, ListInput, ReadOnlyNote } from '../components/ui'
 import RunButtons from '../components/RunButtons'
 import { InputField } from '../components/ModuleInputs'
 import { ModIcon } from './Modules'
-import { go } from '../router'
+import { go, setFlash, useDirtyGuard } from '../router'
+import { useRole } from '../me'
 import { LivePanel, useLiveStatus } from '../components/LiveStatus'
 import { emptyVM, MAX_NICS, type Baseline, type ImageOut, type Module, type Network, type NodesInfo, type Settings, type VM } from '../types'
 
@@ -26,7 +27,10 @@ export default function VmEditor({ name }: { name?: string }) {
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
+  const [dirty, setDirty] = useState(false)
   const live = useLiveStatus(name)
+  const { canWrite, role } = useRole()
+  const leave = useDirtyGuard(dirty && canWrite)
 
   useEffect(() => {
     api.settings().then((st) => {
@@ -35,7 +39,11 @@ export default function VmEditor({ name }: { name?: string }) {
       if (!name) setVm((v) => (v && v.user === 'proxer' ? { ...v, user: st.ssh_user || v.user } : v))
     }).catch((e) => setError(e.message))
     api.modules().then(setCatalog).catch((e) => setError(e.message))
-    api.images().then((r) => setImages(r.images)).catch(() => {})
+    api.images().then((r) => {
+      setImages(r.images)
+      // a new machine starts with an image that exists: the first built one, else the first one
+      if (!name) setVm((v) => (v && !v.image ? { ...v, image: (r.images.find((i) => i.versions.length > 0) ?? r.images[0])?.id ?? '' } : v))
+    }).catch(() => {})
     api.nodes().then(setNodes).catch(() => {})
     api.baseline().then((r) => setBaseline(r.baseline)).catch(() => {})
     if (name) api.vm(name).then((r) => { setVm(r.vm); setSecretsSet(r.secrets_set) }).catch((e) => setError(e.message))
@@ -51,7 +59,7 @@ export default function VmEditor({ name }: { name?: string }) {
     }, 300)
   }, [vm])
 
-  const set = (patch: Partial<VM>) => { setSaved(false); setVm((v) => (v ? { ...v, ...patch } : v)) }
+  const set = (patch: Partial<VM>) => { setSaved(false); setDirty(true); setVm((v) => (v ? { ...v, ...patch } : v)) }
   const byCategory = useMemo(() => {
     const m: Record<string, Module[]> = {}
     catalog.forEach((a) => (m[a.category] ??= []).push(a))
@@ -76,14 +84,22 @@ export default function VmEditor({ name }: { name?: string }) {
     setSaving(true); setError(null)
     try {
       const r = isNew ? await api.createVm(vm) : await api.saveVm(vm)
-      setVm(r.vm); setSecretsSet(r.secrets_set); setSaved(true)
-      if (isNew) go(`/vms/${r.vm.name}`)
+      setVm(r.vm); setSecretsSet(r.secrets_set); setSaved(true); setDirty(false)
+      if (isNew) { leave(); go(`/vms/${r.vm.name}`) }
     } catch (e) { setError((e as Error).message) } finally { setSaving(false) }
   }
   const remove = async () => {
     if (!name || !confirm(`Remove ${name} from the spec? The VM stays on Proxmox until an apply with "allow destroy".`)) return
-    try { await api.deleteVm(name); go('/') } catch (e) { setError((e as Error).message) }
+    try {
+      const r = await api.deleteVm(name)
+      // the VM is still on Proxmox: the rollout page shows it as "destroy" and is where it gets removed
+      setFlash(`${name} was removed from the spec. ${r.note || 'Proxer found no VM for it on Proxmox; if one exists after all, it is listed below as “destroy”.'}`)
+      leave(); go('/rollout')
+    } catch (e) { setError((e as Error).message) }
   }
+  // Proxmox has this VM: some fields of the spec can no longer change it in place
+  const exists = !isNew && !!live?.vms[vm.name]?.found
+  const noImage = images.length === 0 && Object.keys(settings.templates).length === 0
 
   const files = Object.keys(preview)
   return (
@@ -95,8 +111,10 @@ export default function VmEditor({ name }: { name?: string }) {
         </div>
         <div className="row gap">
           {!isNew && <RunButtons target={vm.name} />}
-          {!isNew && <button className="danger" onClick={remove}>Remove</button>}
-          <button className="primary" disabled={saving} onClick={save}>{saving ? 'Saving…' : saved ? 'Saved ✓' : 'Save & commit'}</button>
+          {canWrite && !isNew && <button className="danger" title="Remove the machine from the spec. The VM stays on Proxmox until it is destroyed from the rollout page." onClick={remove}>Remove</button>}
+          {canWrite
+            ? <button className="primary" disabled={saving} onClick={save}>{saving ? 'Saving…' : saved ? 'Saved ✓' : dirty ? 'Save & commit •' : 'Save & commit'}</button>
+            : <ReadOnlyNote role={role} />}
         </div>
       </header>
       <ErrorBox error={error} />
@@ -111,6 +129,7 @@ export default function VmEditor({ name }: { name?: string }) {
             ))}
           </div>
 
+          <FormArea readOnly={!canWrite}>
           {tab === 'general' && (
             <div className="form">
               <Field label="Name" hint={isNew ? 'Hostname and file name. Cannot be changed later.' : 'Renaming is not supported yet.'}>
@@ -119,7 +138,10 @@ export default function VmEditor({ name }: { name?: string }) {
               <Field label="Description">
                 <input value={vm.description} onChange={(e) => set({ description: e.target.value })} />
               </Field>
-              <Field label="Image" hint="New machines are cloned from the newest template of this image. Build images under Images.">
+              <Field label="Image" hint={exists
+                ? 'Not applied to an existing VM: it keeps the disk it was cloned with. A change here takes effect only when the VM is replaced (destroyed and created again).'
+                : noImage ? 'There is no image yet. Add and build one under Images first.'
+                  : 'New machines are cloned from the newest template of this image. Build images under Images.'}>
                 <select value={vm.image} onChange={(e) => {
                   // a new machine takes the image's defaults (CPU, memory, disk, modules); an existing one keeps its own
                   const d = isNew ? images.find((i) => i.id === e.target.value)?.vm_defaults : undefined
@@ -134,15 +156,17 @@ export default function VmEditor({ name }: { name?: string }) {
                     <option key={i.id} value={i.id}>{i.name}{i.versions.length ? ` (template #${i.versions[0].vmid})` : ' (not built yet)'}</option>
                   ))}
                   {Object.entries(settings.templates).map(([k, t]) => <option key={`t:${k}`} value={k}>{t.label} (static #{t.vmid})</option>)}
-                  {!images.some((i) => i.id === vm.image) && !(vm.image in settings.templates) && <option value={vm.image}>{vm.image} (unknown)</option>}
+                  {!images.some((i) => i.id === vm.image) && !(vm.image in settings.templates) && <option value={vm.image}>{vm.image ? `${vm.image} (unknown)` : '(no image yet)'}</option>}
                 </select>
               </Field>
               <div className="row gap">
-                <Field label="Node" hint={`Default: ${settings.default_node}`}>
+                <Field label="Node" hint={exists
+                  ? `Default: ${settings.default_node}. Changing the node replaces the VM: it is destroyed and created again on the other node (needs “allow recreating”, the disk is lost).`
+                  : `Default: ${settings.default_node}`}>
                   <input value={vm.node ?? ''} placeholder={settings.default_node} onChange={(e) => set({ node: e.target.value || null })} />
                 </Field>
-                <Field label="VM ID" hint="Empty = next free ID">
-                  <input type="number" value={vm.vmid ?? ''} onChange={(e) => set({ vmid: e.target.value ? Number(e.target.value) : null })} />
+                <Field label="VM ID" hint={exists ? 'Fixed: this VM exists on Proxmox. Another ID would create a second VM and leave this one behind.' : 'Empty = next free ID'}>
+                  <input type="number" value={vm.vmid ?? ''} disabled={exists} onChange={(e) => set({ vmid: e.target.value ? Number(e.target.value) : null })} />
                 </Field>
               </div>
               <Field label="Tags" hint="Comma separated. Shown as tags in Proxmox; 'proxer' is always added.">
@@ -159,7 +183,9 @@ export default function VmEditor({ name }: { name?: string }) {
               <Slider label="CPU cores" value={vm.cores} min={1} max={32} unit="vCPU" onChange={(cores) => set({ cores })} />
               <Slider label="Memory" value={vm.memory_mb} min={512} max={65536} step={512} unit="MB" onChange={(memory_mb) => set({ memory_mb })} />
               <Slider label="Disk" value={vm.disk.size_gb} min={8} max={1024} step={8} unit="GB" onChange={(size_gb) => set({ disk: { ...vm.disk, size_gb } })} />
-              <Field label="Storage" hint={`Default: ${settings.default_storage}`}>
+              <Field label="Storage" hint={exists
+                ? `Default: ${settings.default_storage}. Not applied to an existing VM: its disk stays where it is. A change takes effect only when the VM is replaced.`
+                : `Default: ${settings.default_storage}`}>
                 <input list="pve-storages" value={vm.disk.storage ?? ''} placeholder={settings.default_storage} onChange={(e) => set({ disk: { ...vm.disk, storage: e.target.value || null } })} />
               </Field>
             </div>
@@ -243,6 +269,7 @@ export default function VmEditor({ name }: { name?: string }) {
               ))}
             </div>
           )}
+          </FormArea>
           <datalist id="pve-storages">{storages.map((x) => <option key={x} value={x} />)}</datalist>
         </Card>
 

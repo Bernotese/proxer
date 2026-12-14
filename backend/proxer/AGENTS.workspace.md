@@ -9,14 +9,14 @@ tools at `POST /api/mcp` (with an API token); `rollout_preview` shows what a dep
 
 | Path | What | Edit? |
 |---|---|---|
-| `proxer.yaml` | Settings: `proxmox_endpoint`, `default_node`, `default_storage`, `default_bridge`, `ssh_user`, `default_ssh_keys`, `proxer_storage`, `storage_mount`, `template_vmid_min/max`, `drift_interval_min`, `public_url` (link base for notifications), `log_level` (`debug`, `info`, `warning`, `error`; unset = `PROXER_LOG_LEVEL`, default info), `templates` (static templates: key -> `{label, vmid, node}`) | yes |
+| `proxer.yaml` | Settings: `proxmox_endpoint`, `proxmox_insecure` (skip TLS verification; only used while no CA is pinned), `proxmox_pool` (pool for new VMs and templates), `default_node`, `default_storage`, `default_bridge`, `ssh_user`, `default_ssh_keys`, `proxer_storage`, `storage_mount`, `template_vmid_min/max`, `drift_interval_min`, `public_url` (link base for notifications), `log_level` (`debug`, `info`, `warning`, `error`; unset = `PROXER_LOG_LEVEL`, default info), `templates` (static templates: key -> `{label, vmid, node}`) | yes |
 | `vms/<name>.yaml` | One VM each (fields below) | yes |
-| `images/<id>.yaml` | OS images: `id`, `name`, `url`, `checksum_url` or `checksum`, `os`, `packages`, `upgrade`, `keep`, `schedule` (cron), `node`, `storage` | yes |
+| `images/<id>.yaml` | OS images: `id`, `name`, `url`, `checksum_url` or `checksum`, `os`, `packages`, `upgrade`, `keep`, `schedule` (cron), `node`, `storage`; build VM: `build_disk_gb`, `cores`, `memory_mb`, `cpu`, `machine`, `bios`; customisation: `timezone`, `locale`, `remove_packages`, `files` (`[{path, content, mode, owner}]`), `commands`, `cloud_config`, `tags`; `vm_defaults` (`{cores, memory_mb, disk_gb, modules}` a new machine starts with); `description`. Full list: `/api/schema/image` | yes (or `PUT /api/images/<id>`) |
 | `modules/<id>/module.yaml` | Your own modules; same id as a built-in replaces it. Format: `GET /api/modules/<id>` for an example, `/api/schema/module`, step types: `GET /api/step-types` | yes (or `PUT /api/modules/<id>`) |
 | `baseline.yaml` | `enabled`, `modules: [{id, inputs}]`, `exclude: [vm names]`: modules every VM gets before its own | yes (or `PUT /api/baseline`) |
 | `jobs/<id>.yaml` | Job definitions (pipelines), see below; `/api/schema/job` | yes (or `PUT /api/job-defs/<id>`) |
 | `schedules.yaml` | Old (0.3) schedules; moved into `jobs/` on start and left empty. Do not add entries: write a job | no |
-| `.proxer/` | Runtime (git-ignored): jobs, drift report, update status (`updates.json`), addresses, the encrypted secret store (`vault.enc`) and its audit log, SSH known hosts | **no** |
+| `.proxer/` | Runtime (git-ignored): runs (`jobs/`), drift report, update status (`updates.json`), vulnerability scan (`vulns.json`), addresses, the encrypted secret store (`vault.enc`) and its audit log, SSH known hosts | **no** |
 
 ## VM file (`vms/<name>.yaml`)
 
@@ -64,8 +64,9 @@ stages:                     # run in order; the steps of a stage one after the o
         modules: null         # null = each VM's own modules (+ baseline); a list = exactly these, on every host:
                               #   [{id: nginx, inputs: {server_name: "${domain}"}}]  (secret inputs via the API only)
         target: null          # image-build only: the image id (null = every image)
-        options: {}           # strict per action: upgrade {apt, docker, stacks, prune, reboot},
-                              #   apply/deploy {allow_replace}, drift {guests}, power {action}; booleans are true/false
+        options: {}           # strict per action: upgrade {apt, packages, docker, stacks, prune, reboot},
+                              #   updates {vulns}, apply/deploy {allow_replace}, drift {guests}, power {action};
+                              #   booleans are true/false. allow_destroy and destroy_vmids are refused here
         continue_on_error: false
 triggers:
   schedules: ["0 3 * * *"]   # cron, any number
@@ -101,10 +102,18 @@ params:                      # variables a run may set; used as ${name} in modul
   only destroyed by an apply with `options.allow_destroy: true` plus
   `options.destroy_vmids: [<the VM IDs from the plan>]`. `destroy` jobs need a `target`.
   Moving nodes needs `allow_replace`. Disks cannot shrink.
-- **Tokens have scopes.** A `write` token (the usual one for agents) cannot manage tokens or
-  change settings; a `read` token only reads. Ask the user for more instead of working around it.
-- **Jobs never destroy VMs.** Options are strict: `"false"` as a string is refused. A run fails when
-  anything in it failed or was skipped for safety (e.g. a replacement without `allow_replace`).
+- **Tokens have scopes.** A `write` token (the usual one for agents) cannot manage users or
+  tokens, read the system log or change settings; a `read` token only reads (it cannot use
+  `POST /api/modules/validate` either: linting a draft needs `write`). Ask the user for more
+  instead of working around it.
+- **Words.** A *job* is a job definition (`jobs/<id>.yaml`, `/api/job-defs`); a *run* is one
+  execution (`/api/jobs`, which also lists ad-hoc runs of single actions). Run statuses: `queued`,
+  `running`, `succeeded`, `failed`, `cancelled`.
+- **A job (job definition) can never destroy VMs.** The options `allow_destroy` and
+  `destroy_vmids` are refused in job steps, and there is no `destroy` step; only an ad-hoc
+  `apply`/`deploy`/`destroy` run (`POST /api/jobs`) can destroy. Options are strict: `"false"` as
+  a string is refused. A run fails when anything in it failed or was skipped for safety (e.g. a
+  replacement without `allow_replace`).
 - **Always plan first** (`GET /api/plan`) and read the changes before an apply.
 - Modules: every `command` step should have `creates`, `unless` or `onlyif`; quote shell values
   with `| quote`. See docs/modules.md in the Proxer repository.
@@ -142,8 +151,15 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET/PUT /api/baseline` | modules every VM gets |
 | `GET/POST /api/vms`, `GET/PUT/DELETE /api/vms/{name}`, `POST /api/preview` | VMs |
 | `GET /api/plan`, `GET /api/drift`, `POST /api/drift/adopt` | plan and drift |
+| `GET /api/rollout[?vm=]` | what a deploy would do, by stage: commits since the last rollout, Proxmox plan, modules per guest, last drift check |
+| `GET /api/vulns[?severity=&fixable=]` | known vulnerabilities from the last scan (part of the `updates` run) |
 | `GET /api/updates`, `GET /api/vms/{name}/updates` | last update check (apt, reboot, docker) |
-| `GET /api/images`, `PUT/DELETE /api/images/{id}` | images with built versions |
+| `GET /api/images`, `PUT/DELETE /api/images/{id}` | images with built versions (DELETE: 409 while a VM uses the image) |
+| `GET /api/images/catalog`, `POST /api/images/preview` | built-in images to add; the cloud-init vendor data a build of the posted image would use |
+| `GET/POST /api/secrets`, `GET/PUT/DELETE /api/secrets/{name}`, `POST /api/secrets/{name}/reveal`, `POST /api/secrets/generate`, `GET /api/secrets/audit`, `GET /api/secrets/usage` | secret store: metadata, create/change/delete, value (needs read access to the entry's environment), random value, audit trail, where entries are used |
+| `GET/POST /api/secret-envs`, `PUT/DELETE /api/secret-envs/{id}` | secret environments (writing: admin) |
+| `GET/POST /api/users`, `PUT/DELETE /api/users/{name}` | logins and roles (admin) |
+| `GET /api/auth/me` | who this token is and its scope |
 | `GET /api/schedules` | every cron trigger (jobs, image rebuilds, drift) with next/last run |
 | `GET/PUT/DELETE /api/job-defs/{id}`, `POST /api/job-defs/{id}/run` | job definitions and runs (`{"params": {...}}`) |
 | `POST/DELETE /api/job-defs/{id}/token` | the job's trigger token (shown once) for `POST /api/hooks/jobs/{id}` |
@@ -151,8 +167,9 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET/POST /api/discord/webhooks`, `POST /api/discord/test` | Discord webhook URLs in the vault (names only) |
 | `GET /api/status`, `GET /api/vms/{name}/status`, `GET /api/nodes` | live status |
 | `GET /api/doctor` | readiness checks |
-| `POST /api/jobs {action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `image-build`, `power` (`options.action`: start, stop, shutdown, reboot, reset), `updates`, `upgrade` (target VM or `options.all`; options `apt`, `docker`, `stacks`, `prune`, `reboot`) |
+| `POST /api/jobs {action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `image-build`, `power` (`options.action`: start, stop, shutdown, reboot, reset), `updates` (option `vulns`), `upgrade` (target VM or `options.all`; options `apt`, `packages`, `docker`, `stacks`, `prune`, `reboot`); `apply`/`deploy` options: `allow_destroy` + `destroy_vmids`, `allow_replace` |
 | `GET /api/jobs`, `GET /api/jobs/{id}`, `GET /api/jobs/{id}/stream`, `POST /api/jobs/{id}/cancel\|rerun` | runs (SSE stream; `pipeline` = stage/step/host status) |
 | `GET /api/files`, `GET /api/history` | workspace files, git log |
 
-Only one job runs at a time; a second `POST /api/jobs` (or job run) answers 409 until the first finishes.
+Only one run is in progress at a time; a second `POST /api/jobs` (or job run) answers 409 until the first
+finishes. The 409 body names the run in the way: `{"detail": "another job is still running", "job": {"id", "action", "target"}}`.

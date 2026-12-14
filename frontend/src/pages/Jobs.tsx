@@ -5,6 +5,7 @@ import { Icon } from '../components/icons'
 import RunButtons from '../components/RunButtons'
 import PlanTable from '../components/PlanTable'
 import { go } from '../router'
+import { useRole } from '../me'
 import type { Change, JobDefOut, JobEvent, JobFull, PipelineState } from '../types'
 import JobEditor from './JobEditor'
 import { RunStages } from './Rollout'
@@ -53,6 +54,7 @@ function TriggerIcons({ out }: { out: JobDefOut }) {
 }
 
 function JobsHome() {
+  const { canWrite } = useRole()
   const [defs, defsError, reloadDefs] = usePoll(() => api.jobDefs(), 3000)
   const [jobs] = usePoll(() => api.jobs(), 3000)
   const [error, setError] = useState<string | null>(null)
@@ -72,7 +74,7 @@ function JobsHome() {
           <h1>Jobs</h1>
           <p className="muted">Pipelines of stages and steps in <code>jobs/*.yaml</code>: run them by hand, on a schedule or from a webhook. One run at a time.</p>
         </div>
-        <button className="primary" onClick={() => go('/jobs/new')}>+ New job</button>
+        {canWrite && <button className="primary" onClick={() => go('/jobs/new')}>+ New job</button>}
       </header>
       <ErrorBox error={error ?? defsError} />
       {defs && Object.keys(defs.broken).length > 0 && (
@@ -81,7 +83,7 @@ function JobsHome() {
       <div className="stack">
         <Card title="Job definitions" actions={busy ? <Badge tone="busy">a run is in progress</Badge> : undefined}>
           {defs && defs.jobs.length === 0 && (
-            <Empty title="No jobs yet" action={<button className="primary" onClick={() => go('/jobs/new')}>+ New job</button>}>
+            <Empty title="No jobs yet" action={canWrite ? <button className="primary" onClick={() => go('/jobs/new')}>+ New job</button> : undefined}>
               A job is a pipeline: e.g. stage <em>configure</em> runs the modules on <code>#web</code>, then stage <em>verify</em> checks everything; nightly, with a Discord message when it fails.
             </Empty>
           )}
@@ -109,10 +111,10 @@ function JobsHome() {
                       {o.next && <> · next {when(o.next)}</>}
                     </div>
                   </div>
-                  <div className="row gap">
-                    <button disabled={busy} title={busy ? 'Another run is in progress' : 'Run now'} onClick={() => runNow(o.job.id, Object.keys(o.job.params).length > 0)}>▶ Run</button>
+                  {canWrite && <div className="row gap">
+                    <button disabled={busy} title={busy ? 'Another run is in progress' : 'Start a run of this job now'} onClick={() => runNow(o.job.id, Object.keys(o.job.params).length > 0)}>▶ Run</button>
                     <button onClick={() => go(`/jobs/def/${o.job.id}/edit`)}>Edit</button>
-                  </div>
+                  </div>}
                 </div>
               )
             })}
@@ -174,6 +176,7 @@ function RunDialog({ out, onClose }: { out: JobDefOut; onClose: () => void }) {
 }
 
 function JobDetail({ id }: { id: string }) {
+  const { canWrite } = useRole()
   const [out, error, reload] = usePoll(() => api.jobDef(id), 3000, [id])
   const [err, setErr] = useState<string | null>(null)
   const [running, setRunning] = useState(false)
@@ -203,13 +206,13 @@ function JobDetail({ id }: { id: string }) {
           <h1>{j.name || j.id} {!j.enabled && <Badge>disabled</Badge>}</h1>
           <p className="muted">{j.description || <code>jobs/{j.id}.yaml</code>}</p>
         </div>
-        <div className="row gap">
+        {canWrite && <div className="row gap">
           {confirmDelete
             ? <><span className="muted small">Delete this job? Its runs stay.</span><button onClick={() => setConfirmDelete(false)}>Keep</button><button className="danger" onClick={remove}>Delete</button></>
             : <button onClick={() => setConfirmDelete(true)}>Delete</button>}
           <button onClick={() => go(`/jobs/def/${id}/edit`)}>Edit</button>
-          <button className="primary" disabled={out.running} onClick={run}>▶ Run</button>
-        </div>
+          <button className="primary" disabled={out.running} title={out.running ? 'A run of this job is in progress' : 'Start a run of this job now'} onClick={run}>▶ Run</button>
+        </div>}
       </header>
       <ErrorBox error={err ?? error} />
       {running && <RunDialog out={out} onClose={() => setRunning(false)} />}
@@ -268,7 +271,7 @@ function JobDetail({ id }: { id: string }) {
                     <td className="small">{r.source}{r.actor && r.actor !== 'user' && r.actor !== r.source ? ` · ${r.actor}` : ''}</td>
                     <td className="small">{when(r.started ?? r.created)}</td>
                     <td className="small">{duration(r.started ?? r.created, r.finished)}</td>
-                    <td>{r.status !== 'running' && r.status !== 'queued' && <button className="small" onClick={(e) => { e.stopPropagation(); rerun(r.id) }}>↻ Rerun</button>}</td>
+                    <td>{canWrite && r.status !== 'running' && r.status !== 'queued' && <button className="small" onClick={(e) => { e.stopPropagation(); rerun(r.id) }}>↻ Rerun</button>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -284,6 +287,7 @@ function JobDetail({ id }: { id: string }) {
 type Section = { stage: number | null; step: number | null; host: string | null; line: number }
 
 function RunView({ id }: { id: string }) {
+  const { canWrite } = useRole()
   const [job, setJob] = useState<JobFull | null>(null)
   const [lines, setLines] = useState<string[]>([])
   const [events, setEvents] = useState<JobEvent[]>([])
@@ -354,10 +358,10 @@ function RunView({ id }: { id: string }) {
             </p>
           )}
         </div>
-        <div className="row gap">
+        {canWrite && <div className="row gap">
           {running && <button disabled={job?.cancel_requested} onClick={cancel}>■ Cancel</button>}
-          {!running && <button onClick={rerun}>↻ Rerun</button>}
-        </div>
+          {!running && <button title="Start a new run with the same action, target and options" onClick={rerun}>↻ Rerun</button>}
+        </div>}
       </header>
       <ErrorBox error={error} />
       <div className="stack">

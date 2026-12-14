@@ -132,6 +132,14 @@ class JobFailed(Exception):
     pass
 
 
+class JobBusy(RuntimeError):
+    """A job cannot start because another one is queued or running; ``job`` is that one."""
+
+    def __init__(self, job: Job | None = None):
+        super().__init__("another job is still running")
+        self.job = job
+
+
 def skipped_replacements(r: Any, events: list[dict]) -> list[str]:
     """VMs whose replacement was skipped (needs allow_replace): the apply did not do what the spec says,
     so it must not count as a success, and a deploy must not configure the old guest (review A-28)."""
@@ -225,7 +233,7 @@ class JobRunner:
             options = check_options(action, options)  # ValueError for loose or unknown options
         with self._lock:
             if self.busy():
-                raise RuntimeError("another job is still running")
+                raise JobBusy(next((j for j in self.jobs.values() if j.status in ("queued", "running")), None))
             job = Job(id=uuid.uuid4().hex[:12], action=action, target=target, options=options or {}, source=source,
                       actor=actor, job_def=jobdef.id if jobdef else None, params=params or {}, rerun_of=rerun_of)
             self.jobs[job.id] = job

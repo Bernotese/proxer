@@ -4,6 +4,7 @@ import { Badge, Card, CodeBlock, ErrorBox, Modal } from '../components/ui'
 import { Icon, categoryLook, stepLook } from '../components/icons'
 import { InputField } from '../components/ModuleInputs'
 import { go } from '../router'
+import { useRole } from '../me'
 import type { Baseline, Module, ModuleDetail, StepInfo, Variables } from '../types'
 import { CopyExpr, ModuleValuesTable, SourceTag, ValueView, fmtValue, moduleColumns } from './Variables'
 
@@ -31,6 +32,7 @@ const FILTERS: [Filter, string, (m: Module) => boolean][] = [
 ]
 
 function Overview({ mods, error, reload, editBaseline }: { mods: Module[] | null; error: string | null; reload: () => void; editBaseline?: boolean }) {
+  const { canWrite } = useRole()
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
@@ -53,7 +55,7 @@ function Overview({ mods, error, reload, editBaseline }: { mods: Module[] | null
           <h1>Modules</h1>
           <p className="muted">Building blocks that configure software on your machines. Each step checks first and only changes what differs. Built-in modules ship with Proxer; yours live in <code>modules/</code>. All values in one place: <a className="accent" href="#/variables">Variables</a>.</p>
         </div>
-        <button className="primary" onClick={() => go('/modules/new')}><Icon name="plus" /> New module</button>
+        {canWrite && <button className="primary" onClick={() => go('/modules/new')}><Icon name="plus" /> New module</button>}
       </header>
       <ErrorBox error={error} />
 
@@ -135,14 +137,6 @@ function SourceBadges({ m }: { m: Module }) {
       {m.errors.length > 0 && <Badge tone="bad">invalid</Badge>}
       {m.drift_on.length > 0 && <span className="badge drift">drift on {m.drift_on.length}</span>}
     </>
-  )
-}
-
-export function StepStrip({ steps }: { steps: StepInfo[] }) {
-  return (
-    <div className="step-strip" title={steps.map((s, i) => `${i + 1}. ${s.label}`).join('\n')}>
-      {steps.map((s, i) => <span key={i} className={`seg c-${stepLook(s.kind)[1]}`} />)}
-    </div>
   )
 }
 
@@ -320,6 +314,7 @@ function DependencyMap({ mods }: { mods: Module[] }) {
 
 // --- baseline -------------------------------------------------------------------------------
 function BaselineCard({ mods, onSaved, startEditing }: { mods: Module[]; onSaved: () => void; startEditing?: boolean }) {
+  const { canWrite } = useRole()
   const [b, setB] = useState<Baseline | null>(null)
   const [secretsSet, setSecretsSet] = useState<string[]>([])
   const [editing, setEditing] = useState(!!startEditing)
@@ -341,7 +336,7 @@ function BaselineCard({ mods, onSaved, startEditing }: { mods: Module[]; onSaved
         </div>
         <div className="row gap center">
           <Badge tone={b.enabled ? 'ok' : 'neutral'}>{b.enabled ? 'on' : 'off'}</Badge>
-          <button onClick={() => setEditing(true)}><Icon name="edit" size={14} /> Edit baseline</button>
+          {canWrite && <button onClick={() => setEditing(true)}><Icon name="edit" size={14} /> Edit baseline</button>}
         </div>
       </div>
       <div className="flow">
@@ -441,6 +436,7 @@ function BaselineEditor({ initial, mods, secretsSet, onClose, onSaved }: {
 
 // --- one module ---------------------------------------------------------------------------------
 function ModulePage({ id, all }: { id: string; all: Module[] }) {
+  const { canWrite } = useRole()
   const [m, setM] = useState<ModuleDetail | null>(null)
   const [vars, setVars] = useState<Variables | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -479,11 +475,13 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
           </div>
         </div>
         <div className="row gap">
+          {canWrite && <>
           <button onClick={() => go(`/modules/new/${encodeURIComponent(m.id)}`)} title="A new module that starts as a copy of this one"><Icon name="copy" size={14} /> Duplicate</button>
           {m.source === 'workspace' && <button className="danger" onClick={remove}><Icon name="trash" size={14} /> Delete</button>}
           <button className="primary" onClick={() => go(`/modules/${encodeURIComponent(m.id)}/edit`)}>
             <Icon name="edit" size={14} /> {m.source === 'builtin' ? 'Customize' : 'Edit'}
           </button>
+          </>}
         </div>
       </header>
       <ErrorBox error={error} />

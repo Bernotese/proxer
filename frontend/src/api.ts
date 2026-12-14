@@ -1,15 +1,22 @@
 import type {
   ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job, LogLevel, Logs,
   JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
-  ModuleDetail, ModuleSpec, NodesInfo, Plan, Rollout, VulnReport, Schedule, ScheduleRow, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMOut,
+  ModuleDetail, ModuleSpec, NodesInfo, Rollout, VulnReport, ScheduleRow, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMOut,
   SecretAudit, SecretIn, SecretKind, SecretMeta, SecretValue,
-  CatalogImage, EnvIn, EnvSubjects, Me, SecretEnv, SecretUse, User, UserRole,
+  CatalogImage, EnvIn, EnvSubjects, Me, SecretEnv, User, UserRole,
 } from './types'
 
 export type ModuleBody = { spec?: ModuleSpec; yaml?: string; templates?: Record<string, string>; files?: Record<string, string> }
 
 /** Fired when the API answers 401, so the app can show the login page. */
 export const UNAUTHORIZED = 'proxer:unauthorized'
+
+/** An API error. `job`: the run that is in the way when the answer was 409 "another job is still running". */
+export class ApiError extends Error {
+  status: number
+  job?: { id: string; action: string; target: string | null }
+  constructor(message: string, status: number) { super(message); this.status = status }
+}
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
@@ -20,13 +27,23 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   if (res.status === 401 && !url.startsWith('/api/auth/')) window.dispatchEvent(new Event(UNAUTHORIZED))
   if (!res.ok) {
     let msg = `${res.status} ${res.statusText}`
+    let job: ApiError['job']
     try {
       const data = await res.json()
       if (typeof data.detail === 'string') msg = data.detail
       else if (Array.isArray(data.detail))
         msg = data.detail.map((d: { loc: string[]; msg: string }) => `${d.loc.slice(1).join('.')}: ${d.msg}`).join('; ')
+      if (res.status === 409 && data.job?.id) job = data.job
     } catch { /* not json */ }
-    throw new Error(msg)
+    if (res.status === 403) {
+      const role = /^your role '(\w+)'/.exec(msg)?.[1]
+      if (role) msg = `Your role (${role}) may not do this. (${msg})`
+    }
+    // "[run <id>]" is turned into a link to that run by <ErrorBox> / <ErrorText>
+    if (job) msg = `Another job is still running: ${job.action}${job.target ? ` ${job.target}` : ''}. Wait for it or cancel it. [run ${job.id}]`
+    const err = new ApiError(msg, res.status)
+    err.job = job
+    throw err
   }
   return res.json()
 }
@@ -46,7 +63,6 @@ export const api = {
   createEnv: (body: EnvIn) => req<SecretEnv>('POST', '/api/secret-envs', body),
   saveEnv: (id: string, body: EnvIn) => req<SecretEnv>('PUT', `/api/secret-envs/${encodeURIComponent(id)}`, body),
   deleteEnv: (id: string) => req<{ ok: boolean }>('DELETE', `/api/secret-envs/${encodeURIComponent(id)}`),
-  secretsUsage: () => req<Record<string, SecretUse[]>>('GET', '/api/secrets/usage'),
   imageCatalog: () => req<CatalogImage[]>('GET', '/api/images/catalog'),
   imagePreview: (img: Image) => req<{ vendor_data: string }>('POST', '/api/images/preview', img),
   logout: () => req<{ ok: boolean }>('POST', '/api/auth/logout', {}),
@@ -100,7 +116,6 @@ export const api = {
   saveWebhook: (name: string, url: string) => req<{ ok: boolean; name: string }>('POST', '/api/discord/webhooks', { name, url }),
   testWebhook: (webhook_secret: string, mention?: string | null) =>
     req<{ ok: boolean }>('POST', '/api/discord/test', { webhook_secret, mention: mention || null }),
-  plan: () => req<Plan>('GET', '/api/plan'),
   rollout: (vm?: string) => req<Rollout>('GET', `/api/rollout${vm ? `?vm=${encodeURIComponent(vm)}` : ''}`),
   drift: () => req<Drift>('GET', '/api/drift'),
   adopt: (vm: string, field: string) => req<VMOut>('POST', '/api/drift/adopt', { vm, field }),
@@ -108,8 +123,6 @@ export const api = {
   saveImage: (img: Image) => req<Image>('PUT', `/api/images/${encodeURIComponent(img.id)}`, img),
   deleteImage: (id: string) => req<{ ok: boolean; note?: string }>('DELETE', `/api/images/${encodeURIComponent(id)}`),
   schedules: () => req<ScheduleRow[]>('GET', '/api/schedules'),
-  /** Deprecated: each entry becomes a job definition (jobs/<id>.yaml). */
-  saveSchedules: (schedules: Schedule[]) => req<ScheduleRow[]>('PUT', '/api/schedules', { schedules }),
   tokens: () => req<ApiToken[]>('GET', '/api/tokens'),
   createToken: (name: string, scope: TokenScope = 'write', expires_days: number | null = null) =>
     req<{ name: string; token: string; scope: TokenScope }>('POST', '/api/tokens', { name, scope, expires_days }),
@@ -118,9 +131,7 @@ export const api = {
   nodes: () => req<NodesInfo>('GET', '/api/nodes'),
   updates: () => req<{ vms: Record<string, UpdateReport> }>('GET', '/api/updates'),
   vulns: () => req<{ vms: Record<string, VulnReport> }>('GET', '/api/vulns'),
-  vmUpdates: (name: string) => req<UpdateReport>('GET', `/api/vms/${encodeURIComponent(name)}/updates`),
   secrets: () => req<SecretMeta[]>('GET', '/api/secrets'),
-  secret: (name: string) => req<SecretMeta>('GET', `/api/secrets/${secretPath(name)}`),
   createSecret: (body: SecretIn) => req<SecretMeta>('POST', '/api/secrets', body),
   saveSecret: (name: string, body: SecretIn) => req<SecretMeta>('PUT', `/api/secrets/${secretPath(name)}`, body),
   deleteSecret: (name: string) => req<{ ok: boolean }>('DELETE', `/api/secrets/${secretPath(name)}`),

@@ -45,8 +45,10 @@ baseline.yaml         modules every machine gets before its own
 jobs/<id>.yaml        job definitions: stages of steps (action + host scope + modules), triggers, Discord
 schedules.yaml        cron schedules of 0.3; moved into jobs/ on the first start, then empty
 AGENTS.md             guide for people and AIs; rewritten on every start
-.proxer/              runtime, git-ignored: jobs/, drift.json, updates.json, outputs.json (addresses),
-                      vault.enc (secret store), vault-audit.jsonl, ssh/
+.proxer/              runtime, git-ignored: jobs/ (runs), drift.json, updates.json, vulns.json,
+                      outputs.json (addresses), schedules.json (trigger state), job-tokens.json
+                      (hashes of the jobs' trigger tokens), vault.enc (secret store),
+                      vault-audit.jsonl, osv/ (advisory cache), ssh/
 ```
 
 Rules:
@@ -66,8 +68,10 @@ Rules:
   `proxer`, and the installer writes inside `/etc/proxer` only as `proxer`.
 - **The Proxmox token is bound to one endpoint** (`PROXMOX_VE_ENDPOINT` in `secrets.env`) and the
   certificate is verified against the pinned cluster CA (`pve-ca.pem`); API tokens have scopes
-  (read, write, admin), and only sessions or admin tokens may touch tokens or settings or reveal
-  vault values.
+  (read, write, admin, secrets). Users, API tokens, the system log, writing settings and managing
+  secret environments need the admin role or an admin token. Revealing a vault value does not
+  depend on the role alone: it needs read access to the entry's environment, for a user and for
+  a token alike (admins have it in every environment).
 - **Secrets never enter git.** The Proxmox token is in `/etc/proxer/secrets.env`
   (`PROXMOX_VE_API_TOKEN=…`). Everything else secret lives in the secret store (below): module
   secret inputs (e.g. a database password), shared passwords, tokens, certificates and keys.
@@ -112,12 +116,16 @@ field=None)` and `vault:<name>` input references read the vault; generated entri
 | `cron.py` | Five-field cron plus `@hourly/@daily/@weekly/@monthly`. |
 | `service.py` | The `Engine` object that jobs, the scheduler and the API call. |
 
-`jobs.py` runs one job at a time and keeps the last 200 jobs (log and events) across restarts. A job is
-an ad-hoc action or a run of a job definition (`action: pipeline`). Options are validated per action
-with strict models (`models.check_options`); a skipped replacement, plan errors, a failed drift check
-or a failed git commit afterwards fail the run. Cancel is cooperative (between machines and steps).
+`jobs.py` runs one run at a time and keeps the last 200 runs (log and events) across restarts. A run
+(`/api/jobs`, a "job" in the API) is an ad-hoc action or a run of a job definition
+(`action: pipeline`); it ends as `succeeded`, `failed` or `cancelled`. Options are validated per
+action with strict models (`models.check_options`); a skipped replacement, plan errors, a failed
+drift check or a failed git commit afterwards fail the run. Cancel is cooperative (between
+machines and steps). Starting a run while another is queued or running answers 409 with
+`{"detail": "another job is still running", "job": {id, action, target}}`.
 
-`pipelines.py` runs a job definition: it emits a `pipeline` event with the structure (stages, steps,
+`pipelines.py` runs a job definition. A job definition can never destroy VMs: the options
+`allow_destroy` and `destroy_vmids` are refused in job steps (`allow_replace` is allowed). It emits a `pipeline` event with the structure (stages, steps,
 resolved hosts), then `stage`, `step` and `step_host` events with a status each, and a `section`
 event (stage, step, host, line index) whenever the log switches to another box, so the UI can draw
 the graph and show one box's log. Events from the engine inside a step carry `ctx: {stage, step,
@@ -136,8 +144,10 @@ only, 10 s timeout, no redirects, URL never logged).
   Proxmox value. Default every 15 minutes (`drift_interval_min`).
 - **Guests:** modules in check mode over SSH for VMs with `guest_drift: true`. Commands without
   a guard (`creates`/`unless`/`onlyif`) and restarts are not counted as drift.
-- Each infrastructure item can be **reverted** (apply) or **adopted** (`POST /api/drift/adopt`
-  copies the Proxmox value into the spec and commits it).
+- Each infrastructure item can be **reverted** (an apply puts the spec value back; the UI sends
+  you to the rollout page of that machine to review the plan first) or **adopted**
+  (`POST /api/drift/adopt` copies the Proxmox value into the spec and commits it). Guest items
+  are **fixed** by a configure run.
 
 ### Updates
 
@@ -156,7 +166,7 @@ optional reboot when required, and checks again. Results per VM: `.proxer/update
 The host installer creates the directory storage `proxer` (`/var/lib/proxer-storage`, content
 `snippets,import`) and bind-mounts it at `/mnt/proxer-storage`. Proxmox cannot upload snippets
 through the API, so Proxer writes the cloud-init vendor data for build VMs there. Shipped
-images: Ubuntu 24.04, Ubuntu 22.04, Debian 13, Debian 12. A VM's `image` clones the newest
+images: Ubuntu 26.04, Ubuntu 24.04, Ubuntu 22.04, Debian 13, Debian 12. A VM's `image` clones the newest
 template of that image; static templates in Settings (`templates:`) still work.
 
 ## API (all JSON; cookie session or `Authorization: Bearer pxr_…`)
@@ -164,12 +174,14 @@ template of that image; static templates in Settings (`templates:`) still work.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/info`, `/api/health` | Version, SSH public key |
+| GET | `/api/auth/status` | Is the login on, is a password set, is this request logged in, minimum password length (public) |
+| POST | `/api/auth/login`, `/api/auth/logout`, `/api/auth/password` | Log in (`username`, `password`; sets the session cookie), log out, change your own password |
 | GET | `/api/schema/{vm,image,module,settings,schedules,baseline,job}` | JSON Schema of each file type |
-| GET/PUT | `/api/settings` | `proxer.yaml` (PUT: session or admin token; the endpoint stays the bound one) |
+| GET/PUT | `/api/settings` | `proxer.yaml` (PUT: admin role or admin token; the endpoint stays the bound one) |
 | GET | `/api/settings/connection` | Endpoint the Proxmox token is bound to, TLS mode (`ca`, `system`, `off`) |
 | GET | `/api/modules`, `/api/modules/{id}` | Modules with inputs, steps as data, usage (`used_by`, `in_baseline`, `drift_on`); one module with its YAML, spec and templates |
 | PUT, DELETE | `/api/modules/{id}` | Create or replace a workspace module (`spec` or raw `yaml`, plus `templates`/`files`; files the editor cannot edit are kept, `GET` lists them as `kept_files`; `?create=true` answers 409 when the id exists); delete it (an override falls back to the built-in) |
-| POST | `/api/modules/validate` | Lint a draft without saving: errors, warnings, normalized YAML |
+| POST | `/api/modules/validate` | Lint a draft without saving: errors, warnings, normalized YAML (needs write access: not usable with the read scope or the viewer role) |
 | GET | `/api/step-types` | Step types with their parameters (drives the module editor) |
 | GET, PUT | `/api/baseline` | Modules every machine gets (`baseline.yaml`) |
 | GET | `/api/variables` | Read-only: settings, baseline inputs, per machine × module the effective input values with their source (`default`, `baseline`, `machine`, `unset`), `vm.*` per machine, documented `facts.*`; secrets only as set/unset and the vault entry that holds them (names only, nothing is decrypted); dependency warnings per machine |
@@ -180,11 +192,12 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/plan` | What an apply would change right now |
 | GET | `/api/drift`, POST `/api/drift/adopt` | Last drift report; adopt one field into the spec |
 | GET | `/api/updates`, `/api/vms/{name}/updates` | Last update check per VM (apt, reboot, docker stacks and images) |
-| GET/PUT/DELETE | `/api/images`, `/api/images/{id}` | Images with their built versions |
+| GET | `/api/images` | Images with their built versions (there is no GET for one image) |
+| PUT, DELETE | `/api/images/{id}` | Create or change an image; remove it (409 while a machine uses it) |
 | GET | `/api/schedules` | All cron triggers (jobs, images, drift) with next and last run; `PUT` (deprecated) upserts job definitions |
 | GET | `/api/status`, `/api/vms/{name}/status`, `/api/nodes` | Live status, node usage, storages, bridges |
 | GET | `/api/doctor`, `/api/proxmox/check` | Readiness checks |
-| GET/POST/DELETE | `/api/tokens`, `/api/tokens/{name}` | API tokens with `scope` (read, write, admin) and `expires_days` (session or admin token) |
+| GET/POST/DELETE | `/api/tokens`, `/api/tokens/{name}` | API tokens with `scope` (read, write, admin, secrets) and `expires_days` (admin role or admin token) |
 | GET, POST | `/api/secrets` | Vault entries as metadata (`?prefix=`, `?kind=`); create one (`value`/`fields`, or `generate: true` with `length`, `charset`) |
 | GET, PUT, DELETE | `/api/secrets/{name}` | One entry's metadata; create or change it (no `value` = metadata only); delete it |
 | POST | `/api/secrets/{name}/reveal` | Value and fields (read access to the entry's environment; audited) |
@@ -204,12 +217,12 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/logs[?level=&after=&limit=&q=]` | The service log (admins): last 2000 lines in memory, redacted (`proxer/logs.py`); level from `log_level` in `proxer.yaml` or `PROXER_LOG_LEVEL` |
 | GET | `/api/rollout[?vm=]` | Rollout preview by stage: spec commits since the last rollout, Proxmox plan, modules per guest, last drift check, and which stages each action runs |
 | GET | `/api/vulns[?severity=&fixable=]` | Last vulnerability scan per VM (`engine/vulns.py`: dpkg/apk inventory over SSH, host and container images, matched against OSV.dev, fix state from the apt candidates and registry digests) |
-| POST | `/api/mcp` | MCP server (Streamable HTTP, JSON-RPC: initialize, tools/list, tools/call). Each tool is one in-process REST call with the caller's token (`proxer/mcp.py`), so scopes and secret-store rules apply unchanged; `tools/list` shows only what the scope allows |
-| POST | `/api/jobs` `{action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `image-build`, `power`, `updates`, `upgrade` |
-| GET | `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/stream` | Jobs, one job with log, events and pipeline state, live SSE |
+| POST | `/api/mcp` | MCP server (Streamable HTTP, JSON-RPC: initialize, tools/list, tools/call). Each tool is one in-process REST call with the caller's token (`proxer/mcp.py`), so scopes and secret-store rules apply unchanged; `tools/list` shows only what the scope allows. `GET /api/mcp` answers 405 (no server-initiated stream) |
+| POST | `/api/jobs` `{action, target, options}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `image-build`, `power`, `updates`, `upgrade`. 409 with the running `job` when another run is in progress |
+| GET | `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/stream` | Runs, one run with log, events and pipeline state, live SSE |
 | POST | `/api/jobs/{id}/cancel`, `/api/jobs/{id}/rerun` | Cooperative cancel; run again |
 | GET/PUT/DELETE | `/api/job-defs`, `/api/job-defs/{id}` | Job definitions with last runs, next run, token state |
-| POST | `/api/job-defs/{id}/run` `{params}` | Start a run (session or write token) |
+| POST | `/api/job-defs/{id}/run` `{params}` | Start a run (operator or admin, or a write token) |
 | POST/DELETE | `/api/job-defs/{id}/token` | Create/rotate (shown once) or revoke the job's trigger token |
 | POST | `/api/hooks/jobs/{id}` | Start a run with `X-Proxer-Token` (or `?token=`); no session; rate-limited |
 | POST | `/api/job-defs/preview-hosts`, `/api/cron/preview` | Which machines a scope matches; a cron's next runs (read-only) |
@@ -217,20 +230,33 @@ template of that image; static templates in Settings (`templates:`) still work.
 
 ## Authentication
 
-One admin account. `proxer passwd` writes a scrypt hash to `/etc/proxer/admin.hash`. A login
-sets an HttpOnly, SameSite=Strict cookie holding `admin-<session id>.<expiry>.<HMAC-SHA256>`,
-signed with `/etc/proxer/session.key`; sessions last 12 hours and survive restarts. Logging out
-puts the session id on a revocation list (`sessions-revoked.json`) until it would expire. Changing
-the password rotates the key, which ends every session; old password hashes (scrypt N=2^14) are
-re-hashed with N=2^17 on the next login. API tokens (`pxr_…`, stored as SHA-256) carry a scope and
-an optional expiry; `read` tokens only GET, `write` tokens may not touch tokens, settings or the
-password. Every response carries a CSP and `X-Frame-Options: DENY` (not `/api/docs`, whose
+Several users, each with a role: `admin` (everything), `operator` (changes the spec and starts
+runs) and `viewer` (reads). The owner account is `admin`: `proxer passwd` writes its scrypt hash to
+`/etc/proxer/admin.hash`. Further users live in `/etc/proxer/users.json` and are created under
+Users or with `proxer user add`. A role maps to a token scope (`admin` → admin, `operator` →
+write, `viewer` → read), so users and tokens pass the same check (`main._scope_allows`).
+
+A login sets an HttpOnly, SameSite=Strict cookie holding
+`<user>-<epoch>-<random hex>.<expiry>.<HMAC-SHA256>`, signed with `/etc/proxer/session.key`;
+sessions last 12 hours and survive restarts. Logging out puts the session on a revocation list
+(`sessions-revoked.json`) until it would expire. Changing the owner's password rotates the key,
+which ends every session; changing another user's password or role, or disabling them, bumps that
+user's epoch, which ends only their sessions. Old password hashes (scrypt N=2^14) are re-hashed
+with N=2^17 on the next login.
+
+API tokens (`pxr_…`, stored as SHA-256) carry a scope and an optional expiry: `read` tokens GET
+(plus a few POSTs that change nothing: `/api/preview`, `/api/images/preview`,
+`/api/job-defs/preview-hosts`, `/api/cron/preview`, `/api/secrets/generate`), `write` tokens may
+not touch users, tokens, the system log or settings, `admin` tokens may do everything, and
+`secrets` tokens reach only the secret store. Every response carries a CSP and `X-Frame-Options: DENY` (not `/api/docs`, whose
 Swagger UI loads from a CDN). Writes with a foreign `Origin` header are refused
 (CSRF), and five failed logins lock that client out for 15 minutes. `PROXER_AUTH=off` hands
 login to a reverse proxy.
 
 ## Next milestones
 
-See section 13 of [engine-plan.md](engine-plan.md): snapshots before apply, notifications,
-health checks, audit log, git push, import of existing VMs, more modules (v0.3); multi-node,
-IPAM, VM dependencies, backup policies (v0.4); LXC guests and DNS (v0.5).
+See "Status as of 0.7" and "Current roadmap" in [engine-plan.md](engine-plan.md). Still open:
+snapshots before apply, a general audit log, git remote push, health checks per module, ntfy and
+e-mail notifications, a caddy module, multi-node, IPAM, VM dependencies and outputs, vzdump/PBS
+policies, LXC guests, DNS integration, an automatic update and vulnerability schedule, and global
+notifications.

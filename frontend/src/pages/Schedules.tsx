@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { Badge, Card, ErrorBox } from '../components/ui'
+import { useRole } from '../me'
 import type { ScheduleRow } from '../types'
 import { describeCron, when } from './jobUtils'
 
@@ -8,6 +9,7 @@ import { describeCron, when } from './jobUtils'
 export default function Schedules() {
   const [rows, setRows] = useState<ScheduleRow[]>([])
   const [error, setError] = useState<string | null>(null)
+  const { canWrite } = useRole()
   useEffect(() => {
     const load = () => api.schedules().then(setRows).catch((e) => setError(e.message))
     load()
@@ -27,7 +29,7 @@ export default function Schedules() {
           <h1>Schedules</h1>
           <p className="muted">All cron triggers, next run first. Job schedules are edited in the job, image rebuilds on the Images page, the drift check in Settings.</p>
         </div>
-        <button className="primary" onClick={() => { window.location.hash = '/jobs/new' }}>+ New scheduled job</button>
+        {canWrite && <button className="primary" onClick={() => { window.location.hash = '/jobs/new' }}>+ New scheduled job</button>}
       </header>
       <ErrorBox error={error} />
       <Card>
@@ -50,6 +52,7 @@ export default function Schedules() {
                     {r.last ? <>
                       <span className={`status-${r.last.status}`}>{r.last.status}</span> {when(r.last.at)}
                       {r.last.job && <> · <a href={`#/jobs/${r.last.job}`}>run</a></>}
+                      {r.last.error && <div className="bad-text small">{r.last.error}</div>}
                     </> : '—'}
                   </td>
                 </tr>

@@ -10,11 +10,23 @@ modules. Every change is a git commit. Drift checks show what was changed by han
 
 - **Native engine.** No Terraform, no Ansible, no state file: Proxmox is read live, the spec in
   git is the desired state. Proxmox VE 8.4+ and 9, Ubuntu and Debian guests.
-- **Images.** Ubuntu 24.04/22.04 and Debian 13/12 cloud images become versioned templates with
-  the guest agent baked in, rebuilt on a schedule if you like.
-- **Modules.** `base`, `docker`, `compose-app`, `container`, `nginx`, `apache`, `postgresql`, `mariadb`,
-  `node-exporter`, and your own in a few lines of YAML ([docs/modules.md](docs/modules.md)).
-- **Drift, schedules, live status, API tokens.** Everything in the UI is also in the API.
+- **Images.** Ubuntu 26.04/24.04/22.04 and Debian 13/12 cloud images become versioned templates
+  with the guest agent baked in, customised (packages, files, commands) and rebuilt on a schedule
+  if you like.
+- **Modules.** `base`, `ssh`, `firewall`, `motd`, `zsh`, `docker`, `compose-app`, `container`,
+  `nginx`, `apache`, `postgresql`, `mariadb`, `nfs`, `router`, `node-exporter`, and your own in a
+  few lines of YAML ([docs/modules.md](docs/modules.md)).
+- **Rollout page.** One place that shows what a change does, stage by stage (spec, Proxmox,
+  guests, drift check), before you run it.
+- **Jobs (pipelines).** Job definitions in `jobs/*.yaml` with stages and steps, run by hand, on a
+  cron schedule or from a webhook, with Discord notifications.
+- **Secret store.** An encrypted vault with environments and per-user access; specs only hold
+  references.
+- **Updates and vulnerabilities.** Pending apt packages, newer container images and known
+  vulnerabilities (OSV.dev) per machine; upgrades run as jobs.
+- **Users and roles** (admin, operator, viewer), **API tokens** with scopes, and an **MCP server**
+  for AI agents. Everything in the UI is also in the API.
+- **Drift, schedules, live status, system log.**
 
 **Deploying for the first time? Follow [docs/first-deploy.md](docs/first-deploy.md).**
 Day-to-day use (settings, images, machines, modules, drift, API, backups, updates):
@@ -64,7 +76,7 @@ stay), `proxer passwd` changes the admin password, logs are in `journalctl -u pr
 |---|---|
 | `/opt/proxer/{src,venv}` | source and Proxer venv |
 | `/etc/proxer/` | `proxer.env`, `secrets.env` (Proxmox token), `ssh/`, `admin.hash`, `api-tokens.json`, `vault.key` (key of the secret store) |
-| `/var/lib/proxer/workspace` | the git repo: `vms/`, `images/`, `modules/`, `schedules.yaml`, `proxer.yaml` |
+| `/var/lib/proxer/workspace` | the git repo: `vms/`, `images/`, `modules/`, `jobs/`, `baseline.yaml`, `proxer.yaml` (and `schedules.yaml`, legacy, kept empty) |
 | `/mnt/proxer-storage` | the host's `proxer` storage (snippets, image imports) |
 
 ## API
@@ -83,7 +95,8 @@ curl -s -H "Authorization: Bearer $TOKEN" -X POST $PROXER/api/jobs \
   -H 'Content-Type: application/json' -d '{"action": "deploy", "target": "web01"}'
 ```
 
-JSON Schemas for every file type: `/api/schema/{vm,image,module,settings,schedules}`. The
+JSON Schemas for every file type:
+`/api/schema/{vm,image,module,settings,schedules,baseline,job}`. The
 workspace's `AGENTS.md` explains the layout and rules for AI agents.
 
 ## Development
@@ -111,11 +124,24 @@ PROXMOX_VE_API_TOKEN=proxer@pve!proxer=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
 
 ## Login
 
-The UI and API are behind a single admin password. Set it inside the container with
-`proxer passwd` (or `echo "$PW" | proxer passwd --stdin` from a script); change it later under
-Settings. The scrypt hash is stored in `/etc/proxer/admin.hash` and sessions are signed with
-`/etc/proxer/session.key` (both mode 600). Changing the password logs out every session.
-After 5 wrong passwords from one address, login is locked for that address for 15 minutes.
+The UI and API are behind a login with a user name and a password. The owner account is `admin`:
+set its password inside the container with `proxer passwd` (or
+`echo "$PW" | proxer passwd --stdin` from a script). Further users with a role are created under
+**Users** or with `proxer user add NAME --role admin|operator|viewer`:
+
+| Role | May |
+|---|---|
+| admin | everything, including users, API tokens, settings, secret environments and the system log |
+| operator | change the spec and start runs (machines, images, modules, jobs, rollouts, updates) |
+| viewer | read only; the UI shows its pages without the write actions |
+
+What a user sees of the secret store is set per secret environment, not by the role alone.
+
+Everyone changes their own password under Settings. The scrypt hash of the owner is stored in
+`/etc/proxer/admin.hash`, further users in `/etc/proxer/users.json`, and sessions are signed with
+`/etc/proxer/session.key` (all mode 600). Changing a password logs out that user's sessions
+(changing the owner's logs out everyone). After 5 wrong passwords from one address, login is
+locked for that address for 15 minutes.
 
 If a reverse proxy with its own login (Authelia, Authentik, …) sits in front of Proxer, you can
 turn the built-in login off with `PROXER_AUTH=off`. Never do that on a port others can reach.
@@ -128,8 +154,26 @@ Environment variables: `PROXER_WORKSPACE` (default `./workspace`), `PROXER_CONFI
 `0.0.0.0`), `PROXER_PORT` (default `8080`), `PROXER_TLS_CERT` and `PROXER_TLS_KEY` (serve HTTPS),
 `PROXER_HTTP_REDIRECT_PORT` (plain HTTP that only redirects to HTTPS), `PROXER_LOG_LEVEL`
 (`debug`, `info` (default), `warning`, `error`; the Log level setting in the UI wins),
-`PROXER_LOG_FORMAT` (`text` or `json`), `PROXER_LOG_FILE` (also log to this file, rotated).
+`PROXER_LOG_FORMAT` (`text` or `json`), `PROXER_LOG_FILE` (also log to this file, rotated),
+`PROXER_FORWARDED_ALLOW_IPS` (reverse proxies whose `X-Forwarded-*` headers are trusted, default
+`127.0.0.1`), `PROXER_BACKUP_DIR` (default: `backups/` next to the workspace),
+`PROXER_VAULT_KEY_FILE`, `PROXER_PASSWORD_FILE`, `PROXER_SESSION_KEY_FILE` (default: `vault.key`,
+`admin.hash`, `session.key` in `$PROXER_CONFIG_DIR`), `PROXER_STATIC` (directory of the built
+UI), `PROXER_GIT_NAME` and `PROXER_GIT_EMAIL` (author of the workspace commits). For the CLI's
+job commands: `PROXER_URL` (default: the local service) and `PROXER_TOKEN` (an API token; by
+default the CLI keeps its own in `$PROXER_CONFIG_DIR/cli.token`).
 
-CLI: `proxer serve` (default), `proxer passwd [--stdin]`, `proxer doctor` (readiness checks),
-`proxer token create|list|revoke`, `proxer trust`, `proxer set KEY VALUE`, `proxer backup [--dest DIR] [--keep N]`,
-`proxer restore FILE [--force]`, `proxer version`.
+CLI:
+
+| Command | What |
+|---|---|
+| `proxer serve [--host H] [--port P]` | run the web UI and API (default) |
+| `proxer passwd [--stdin] [--user NAME]` | set the password of `admin` (or of NAME) |
+| `proxer user add NAME [--role R] [--stdin]`, `proxer user list`, `proxer user remove NAME` | further logins with a role |
+| `proxer token create NAME [--scope read\|write\|admin\|secrets] [--expires-days N]`, `proxer token list`, `proxer token revoke NAME` | API tokens |
+| `proxer doctor` | readiness checks |
+| `proxer trust [--endpoint URL] [--ca FILE] [-y]` | bind the Proxmox token to an endpoint and pin its certificate |
+| `proxer set KEY VALUE` | change one setting in `proxer.yaml` (validated and committed) |
+| `proxer plan`, `proxer apply [VM]`, `proxer deploy [VM]` (`--allow-destroy`, `--allow-replace`), `proxer configure [VM] [--check]`, `proxer drift`, `proxer image build ID` | start a run through the local API and follow its log |
+| `proxer backup [--dest DIR] [--keep N]`, `proxer restore FILE [--force]` | archive and restore workspace and `/etc/proxer` |
+| `proxer version` | print the version |
