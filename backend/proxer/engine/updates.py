@@ -362,6 +362,7 @@ def collect(conn: Connection, vm: str, registry: bool = True) -> UpdateReport:
 @dataclass
 class UpgradeOptions:
     apt: bool = True
+    packages: list[str] | None = None  # only these apt packages
     docker: bool = True
     stacks: list[str] | None = None  # None = every compose stack
     prune: bool = True  # docker image prune -f after the stacks
@@ -373,14 +374,24 @@ class UpgradeOptions:
         from ..models import check_options
 
         v = check_options("upgrade", o)
-        return cls(apt=v.get("apt", True), docker=v.get("docker", True), stacks=v.get("stacks"),
-                   prune=v.get("prune", True), reboot=v.get("reboot", False))
+        return cls(apt=v.get("apt", True), packages=v.get("packages"), docker=v.get("docker", True),
+                   stacks=v.get("stacks"), prune=v.get("prune", True), reboot=v.get("reboot", False))
 
 
 APT_UPGRADE = APT_ENV + """\
 export LC_ALL=C
 apt-get -q -o DPkg::Lock::Timeout=600 update
 apt-get $APT_OPTS upgrade --with-new-pkgs
+"""
+
+
+def apt_only_upgrade(packages: list[str]) -> str:
+    """Upgrade just these packages (a vulnerability fix), never install new ones."""
+    names = " ".join(shlex.quote(p) for p in packages)
+    return APT_ENV + f"""\
+export LC_ALL=C
+apt-get -q -o DPkg::Lock::Timeout=600 update
+apt-get $APT_OPTS install --only-upgrade {names}
 """
 
 
@@ -400,8 +411,12 @@ def upgrade(conn: Connection, vm: str, r: Reporter, opts: UpgradeOptions,
     """Apply updates on one guest. Returns False when a part failed (the rest still runs)."""
     ok = True
     if opts.apt:
-        r.log(f"… {vm}: apt-get upgrade --with-new-pkgs")
-        res = conn.run(APT_UPGRADE, timeout=3600)
+        if opts.packages:
+            r.log(f"… {vm}: apt-get install --only-upgrade {' '.join(opts.packages)}")
+            res = conn.run(apt_only_upgrade(opts.packages), timeout=3600)
+        else:
+            r.log(f"… {vm}: apt-get upgrade --with-new-pkgs")
+            res = conn.run(APT_UPGRADE, timeout=3600)
         if res.rc == UNREACHABLE_RC:
             r.log(f"✘ {vm}: unreachable: {_fail(res)}")
             r.event("upgrade", vm=vm, part="apt", status="failed", error=_fail(res))

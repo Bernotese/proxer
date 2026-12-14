@@ -1025,3 +1025,29 @@ tr.muted-row td { color: var(--ink-3); }
   .ro-link { display: none; }
   .ro-go { flex-direction: column; align-items: stretch; }
 }
+
+/* --- vulnerabilities (pages/Vulns.tsx) ------------------------------------------------------ */
+.vul-wrap { margin-top: 16px; }
+.vul-sev { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border: 1px solid var(--rule); border-radius: var(--r-3); overflow: hidden; }
+.vul-sev-tile { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 14px; border: 0; border-right: 1px solid var(--rule); border-radius: 0;
+  background: var(--bezel); color: var(--ink); font: inherit; cursor: pointer; position: relative; min-height: 0; text-align: left; }
+.vul-sev-tile:last-child { border-right: 0; }
+.vul-sev-tile:hover { background: var(--bezel-2); }
+.vul-sev-tile::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 3px; background: var(--rule-strong); }
+.vul-sev-tile.sev-critical::before, .vul-sev-tile.sev-high::before { background: var(--led-bad); }
+.vul-sev-tile.sev-critical .upd-tile-value, .vul-sev-tile.sev-high .upd-tile-value { color: var(--bad-ink); }
+.vul-sev-tile.sev-medium::before { background: var(--led-warn); }
+.vul-sev-tile.sev-medium .upd-tile-value { color: var(--warn-ink); }
+.vul-sev-tile.sev-fix::before { background: var(--led-ok); }
+.vul-sev-tile.sev-fix .upd-tile-value { color: var(--ok-ink); }
+.vul-sev-tile.sel { background: var(--patch-soft); box-shadow: inset 0 0 0 2px var(--patch); }
+.vul-vm { border: 1px solid var(--rule); border-radius: var(--r-3); margin-top: 10px; overflow: hidden; }
+.vul-vm-head { padding: 8px 12px; background: var(--bezel-2); border-bottom: 1px solid var(--rule); gap: 12px; }
+.vul-props { display: flex; flex-direction: column; }
+.vul-prop { padding: 8px 12px; border-bottom: 1px solid var(--rule); display: flex; flex-direction: column; gap: 4px; }
+.vul-prop:last-child { border-bottom: 0; }
+.vul-prop-main { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.vul-prop-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.vul-table td { vertical-align: top; }
+.vul-table .badge { margin-right: 4px; }
+@media (max-width: 800px) { .vul-sev { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

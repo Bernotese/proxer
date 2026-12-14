@@ -442,13 +442,29 @@ class PowerOpts(_Opts):
     action: Literal["start", "stop", "shutdown", "reboot", "reset"] = "start"
 
 
+class UpdatesOpts(_Opts):
+    vulns: StrictBool = True  # also scan for known vulnerabilities (OSV.dev)
+
+
+APT_PKG_RE = re.compile(r"^[a-z0-9][a-z0-9+.:-]{0,127}$")
+
+
 class UpgradeOpts(_Opts):
     all: StrictBool = False
     apt: StrictBool = True
+    packages: list[StrictStr] | None = None  # only these apt packages (apt-get install --only-upgrade)
     docker: StrictBool = True
     stacks: list[StrictStr] | None = None  # None = every compose stack
     prune: StrictBool = True
     reboot: StrictBool = False
+
+    @field_validator("packages")
+    @classmethod
+    def _pkgs(cls, v: list[str] | None) -> list[str] | None:
+        for p in v or []:
+            if not APT_PKG_RE.match(p):
+                raise ValueError(f"not a package name: {p!r}")
+        return v
 
 
 class NoOpts(_Opts):
@@ -456,7 +472,8 @@ class NoOpts(_Opts):
 
 
 OPTION_MODELS: dict[str, type[_Opts]] = {"apply": ApplyOpts, "deploy": ApplyOpts, "destroy": DestroyOpts,
-                                         "drift": DriftOpts, "power": PowerOpts, "upgrade": UpgradeOpts}
+                                         "drift": DriftOpts, "power": PowerOpts, "upgrade": UpgradeOpts,
+                                         "updates": UpdatesOpts}
 
 
 def check_options(action: str, options: dict[str, Any] | None) -> dict[str, Any]:

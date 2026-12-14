@@ -130,6 +130,14 @@ TOOLS: list[Tool] = [
     Tool("get_updates", "Last update check per VM: pending apt packages (security ones marked), reboot needed, "
                         "Docker images and compose stacks with newer versions.",
          "GET", lambda a: "/api/updates", sample="/api/updates"),
+    Tool("get_vulnerabilities", "Known vulnerabilities per VM from the last scan (runs with start_job('updates')): "
+                                "advisory, CVE, severity, package, installed and fixed version, and fix: fixable (an "
+                                "apt update fixes it; install with start_job('upgrade', target, {packages: [...]})), "
+                                "pending, none, image-update, rebuild.",
+         "GET", lambda a: "/api/vulns",
+         {"severity": {"type": "string", "enum": ["critical", "high", "medium", "low", "negligible", "unknown"]},
+          "fixable": {"type": "boolean"}},
+         query=lambda a: {k: a[k] for k in ("severity", "fixable") if k in a}, sample="/api/vulns"),
     # --- jobs --------------------------------------------------------------------------------
     Tool("start_job", "Start a run. Actions: plan, apply (Proxmox), configure (modules on guests), check (modules, "
                       "read-only), deploy (apply + configure), drift, updates (check), upgrade (install updates), "

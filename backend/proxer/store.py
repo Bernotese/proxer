@@ -495,9 +495,20 @@ class Store:
 
     def forget_update(self, name: str) -> None:
         with self.lock:
-            data = self.load_updates()
-            if data.pop(name, None) is not None:
-                self._save_json("updates.json", data)
+            for f in ("updates.json", "vulns.json"):
+                data = self._json(f, {})
+                if data.pop(name, None) is not None:  # type: ignore[union-attr]
+                    self._save_json(f, data)
+
+    def load_vulns(self) -> dict:
+        """Last vulnerability scan per VM: {name: report} (see engine/vulns.py)."""
+        return self._json("vulns.json", {})  # type: ignore[return-value]
+
+    def save_vulns(self, name: str, report: dict) -> None:
+        with self.lock:
+            data = self.load_vulns()
+            data[name] = report
+            self._save_json("vulns.json", data)
 
     def load_schedule_state(self) -> dict:
         return self._json("schedules.json", {})  # type: ignore[return-value]

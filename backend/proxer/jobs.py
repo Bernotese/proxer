@@ -270,7 +270,8 @@ class JobRunner:
                     raise JobFailed("power needs a target VM")
                 e.power(job, job.target, str(o.get("action", "start")))
             elif job.action == "updates":
-                ok = not any(rep.get("error") for rep in e.updates_check(job, names))
+                reps = e.updates_check(job, names, vulns=o.get("vulns", True) is not False)
+                ok = not any(rep.get("error") for rep in reps)
             elif job.action == "upgrade":
                 if not job.target and not o.get("all"):
                     raise JobFailed("upgrade needs a target VM (or options.all = true for every VM)")
