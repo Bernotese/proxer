@@ -341,7 +341,7 @@ class Osv:
             return v
 
         order = sorted(ids)
-        with ThreadPoolExecutor(max_workers=2) as pool:  # whole kernel advisories are megabytes while parsed
+        with ThreadPoolExecutor(max_workers=6) as pool:  # only while parsed is an advisory large (megabytes)
             got = dict(zip(order, pool.map(one, order), strict=True))
         return {k: v for k, v in got.items() if v}
 
