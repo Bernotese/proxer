@@ -300,7 +300,7 @@ def test_updates_and_upgrade_jobs(env):  # noqa: F811
     assert j["status"] == "succeeded", j["log"]
     assert any("stack app is up to date" in line for line in j["log"])
     assert not any("systemctl reboot" in s for s in guests["web01"].scripts)
-    assert CHECK_SCRIPT in guests["web01"].scripts[-2:]  # checked again after the upgrade
+    assert CHECK_SCRIPT in guests["web01"].scripts[-3:]  # checked again after the upgrade (then the vuln scan)
 
     j = run(c, "upgrade", "db01")
     assert j["status"] == "failed"

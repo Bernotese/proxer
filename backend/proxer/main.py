@@ -902,6 +902,29 @@ def get_updates() -> dict:
     return {"vms": {vm.name: data[vm.name] for vm in store.list_vms() if vm.name in data}}
 
 
+@app.get("/api/vulns")
+def get_vulns(severity: str | None = None, fixable: bool = False) -> dict:
+    """Last vulnerability scan per VM in the spec (it runs with the ``updates`` job): findings per
+    advisory and package with severity, installed and fixed version and whether an update fixes it
+    (``fix``: fixable, pending, none, image-update, rebuild). ``severity`` = minimum level,
+    ``fixable`` = only what an update can fix now."""
+    from .engine.vulns import SEVERITIES
+
+    data = store.load_vulns()
+    cut = SEVERITIES.index(severity) if severity in SEVERITIES else len(SEVERITIES)
+    out = {}
+    for vm in store.list_vms():
+        rep = data.get(vm.name)
+        if not rep:
+            continue
+        if severity or fixable:
+            rep = {**rep, "findings": [f for f in rep.get("findings", [])
+                                       if SEVERITIES.index(f["severity"]) <= cut
+                                       and (not fixable or f.get("fix") in ("fixable", "image-update"))]}
+        out[vm.name] = rep
+    return {"vms": out}
+
+
 @app.get("/api/vms/{name}/updates")
 def get_vm_updates(name: str) -> dict:
     if not store.get_vm(name):

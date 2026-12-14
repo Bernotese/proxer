@@ -172,6 +172,24 @@ export type UpdateReport = {
   skipped?: string; skipped_at?: number  // the last check could not reach this VM
 }
 
+// GET /api/vulns (engine/vulns.py)
+export type VulnSeverity = 'critical' | 'high' | 'medium' | 'low' | 'negligible' | 'unknown'
+export type VulnFix = 'fixable' | 'pending' | 'none' | 'image-update' | 'rebuild'
+export type VulnFinding = {
+  id: string; cve: string | null; severity: VulnSeverity; score: number | null; summary: string
+  package: string; binaries: string[]; version: string; fixed: string | null; candidate: string | null
+  fix: VulnFix; target: 'host' | 'image'; image?: string; modules?: string[]; published?: string
+}
+export type VulnSummary = Record<VulnSeverity, number> & { total: number; fixable: number }
+export type VulnImage = {
+  image: string; image_id: string; containers: string[]; stacks: string[]; os: string; ecosystem: string | null
+  packages_scanned: number; status: string; error: string | null; summary?: VulnSummary
+}
+export type VulnReport = {
+  vm: string; checked: number; error: string | null; os: string; ecosystem: string | null; packages_scanned: number
+  findings: VulnFinding[]; images: VulnImage[]; summary?: VulnSummary
+}
+
 export type TokenScope = 'read' | 'write' | 'admin' | 'secrets'
 export type ApiToken = {
   name: string; created: number; last_used: number | null; scope: TokenScope; expires: number | null

@@ -1,0 +1,417 @@
+"""Known vulnerabilities in what runs on a guest: OS packages and the images of running containers.
+
+How it works, agentless like the update check:
+
+1. **Inventory over SSH** (``INVENTORY_SCRIPT``): ``/etc/os-release`` and the installed packages
+   (``dpkg-query`` with their *source* package and version, or ``apk list -I`` on Alpine). For every
+   image a running container uses, the same inventory is read inside one of its containers
+   (``docker exec``); images without a shell or package database (distroless, scratch) are listed
+   as "not scannable".
+2. **Matching against OSV.dev** (``https://api.osv.dev``, the open vulnerability database that
+   aggregates the Debian, Ubuntu and Alpine security trackers): one ``querybatch`` per guest/image
+   with (ecosystem, source package, version); OSV answers which advisories affect exactly that
+   version. Advisory details (severity, fixed version) are cached in ``.proxer/osv/`` for a day.
+3. **Fix status**, Renovate style: ``fixable`` when the distribution has a fixed version and apt
+   already offers it as an upgrade (it is in the update check's package list), ``pending`` when a
+   fix exists but is not installable yet (mirror not synced, phased update), ``none`` when there is
+   no fix yet. For images: ``image-update`` when the registry has a newer image for the tag,
+   ``rebuild`` when a fix exists but the image is current (the publisher must rebuild).
+
+Nothing is installed on the guest and nothing is changed. Fixing is the ``upgrade`` job (with
+``packages`` for single packages, or ``stacks`` for compose stacks), started only after the user
+confirms it.
+"""
+from __future__ import annotations
+
+import json
+import math
+import re
+import shlex
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from .ssh import Connection
+from .updates import UNREACHABLE_RC, sections
+
+OSV_API = "https://api.osv.dev/v1"
+CACHE_TTL = 24 * 3600
+SEVERITIES = ("critical", "high", "medium", "low", "negligible", "unknown")
+SUMMARY_LEN = 200
+MAX_IMAGES = 20  # images scanned per guest
+
+# Runs on the guest and inside containers (POSIX sh: alpine has no bash).
+INVENTORY = r"""cat /etc/os-release 2>/dev/null | sed 's/^/os|/'
+if command -v dpkg-query >/dev/null 2>&1; then
+  dpkg-query -W -f='${db:Status-Abbrev}\t${binary:Package}\t${Version}\t${source:Package}\t${source:Version}\n' \
+    2>/dev/null | sed 's/^/dpkg|/'
+elif command -v apk >/dev/null 2>&1; then apk list -I 2>/dev/null | sed 's/^/apk|/'; fi
+"""
+INVENTORY_SCRIPT = f"""\
+export LC_ALL=C
+echo "@@host"
+sh -c {shlex.quote(INVENTORY)}
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  for img in $(docker ps --format '{{{{.Image}}}}' | sort -u | head -n {MAX_IMAGES}); do
+    names=$(docker ps --filter "ancestor=$img" --format '{{{{.Names}}}}' | tr '\n' ' ')
+    c=${{names%% *}}
+    id=$(docker inspect --format '{{{{.Image}}}}' "$c" 2>/dev/null)
+    echo "@@image $img $id $names"
+    timeout 60 docker exec "$c" sh -c {shlex.quote(INVENTORY)} 2>/dev/null \
+      || echo "error|no shell or package database in the image"
+  done
+fi
+"""
+APK_LINE = re.compile(r"^(\S+)\s+\S+\s+\{([^}]+)\}")
+APK_NAME = re.compile(r"^(.+)-([^-]+-r\d+)$")
+
+
+# --- inventory ---------------------------------------------------------------------------------
+def parse_inventory(lines: list[str]) -> dict[str, Any]:
+    """{os: {...}, ecosystem, packages: [{name, version, source, source_version}], error}"""
+    os: dict[str, str] = {}
+    pkgs: list[dict[str, str]] = []
+    error = None
+    for line in lines:
+        kind, _, rest = line.partition("|")
+        if kind == "os" and "=" in rest:
+            k, v = rest.split("=", 1)
+            os[k.strip()] = v.strip().strip('"')
+        elif kind == "dpkg":
+            parts = rest.split("\t")
+            if len(parts) >= 3 and parts[0].startswith("ii"):
+                name = parts[1].split(":")[0]
+                ver = parts[2]
+                src = (parts[3] if len(parts) > 3 else "").split(" ")[0] or name
+                sver = (parts[4] if len(parts) > 4 else "") or ver
+                pkgs.append({"name": name, "version": ver, "source": src, "source_version": sver})
+        elif kind == "apk":
+            m = APK_LINE.match(rest)
+            n = APK_NAME.match(m.group(1)) if m else None
+            if m and n:
+                pkgs.append({"name": n.group(1), "version": n.group(2), "source": m.group(2),
+                             "source_version": n.group(2)})
+        elif kind == "error":
+            error = rest.strip()
+    eco = ecosystem(os)
+    if not pkgs and not error:
+        error = "no package database found"
+    return {"os": os.get("PRETTY_NAME", ""), "ecosystem": eco, "packages": pkgs,
+            "error": error if not pkgs else None}
+
+
+def ecosystem(os: dict[str, str]) -> str | None:
+    """The OSV ecosystem of a distribution release, or None when OSV does not cover it."""
+    dist, ver = os.get("ID", ""), os.get("VERSION_ID", "")
+    if dist == "debian" and ver.isdigit():
+        return f"Debian:{ver}"
+    if dist == "ubuntu" and re.fullmatch(r"\d+\.\d+", ver):
+        return f"Ubuntu:{ver}:LTS" if "LTS" in os.get("VERSION", "") else f"Ubuntu:{ver}"
+    if dist == "alpine" and re.match(r"\d+\.\d+", ver):
+        return "Alpine:v" + ".".join(ver.split(".")[:2])
+    return None
+
+
+def parse_scan(out: str) -> dict[str, Any]:
+    """INVENTORY_SCRIPT output → {host: inventory, images: [{image, image_id, containers, ...inventory}]}"""
+    sec = sections(out)
+    res: dict[str, Any] = {"host": parse_inventory(sec.get("host", [])), "images": []}
+    for key, lines in sec.items():
+        if key.startswith("image "):
+            parts = key.split()
+            res["images"].append({"image": parts[1], "image_id": parts[2] if len(parts) > 2 else "",
+                                  "containers": parts[3:], **parse_inventory(lines)})
+    return res
+
+
+# --- Debian version comparison (dpkg's algorithm) -------------------------------------------------
+def _order(c: str) -> int:
+    if c == "~":
+        return -1
+    if c.isdigit():
+        return 0
+    if c.isalpha():
+        return ord(c)
+    return ord(c) + 256
+
+
+def _cmp_part(a: str, b: str) -> int:
+    i = j = 0
+    while i < len(a) or j < len(b):
+        diff = 0
+        while (i < len(a) and not a[i].isdigit()) or (j < len(b) and not b[j].isdigit()):
+            ac = _order(a[i]) if i < len(a) and not a[i].isdigit() else 0
+            bc = _order(b[j]) if j < len(b) and not b[j].isdigit() else 0
+            if ac != bc:
+                return -1 if ac < bc else 1
+            i += 1
+            j += 1
+        si = i
+        while i < len(a) and a[i].isdigit():
+            i += 1
+        sj = j
+        while j < len(b) and b[j].isdigit():
+            j += 1
+        diff = int(a[si:i] or 0) - int(b[sj:j] or 0)
+        if diff:
+            return -1 if diff < 0 else 1
+    return 0
+
+
+def deb_cmp(a: str, b: str) -> int:
+    """-1, 0 or 1 like ``dpkg --compare-versions`` (epoch:upstream-revision)."""
+    def split(v: str) -> tuple[int, str, str]:
+        ep, _, rest = v.rpartition(":") if ":" in v else ("0", "", v)
+        up, _, rev = rest.rpartition("-") if "-" in rest else (rest, "", "0")
+        return int(ep or 0) if ep.isdigit() else 0, up, rev
+    ea, ua, ra = split(a)
+    eb, ub, rb = split(b)
+    if ea != eb:
+        return -1 if ea < eb else 1
+    return _cmp_part(ua, ub) or _cmp_part(ra, rb)
+
+
+def apk_cmp(a: str, b: str) -> int:
+    """Good enough for Alpine's x.y.z-rN: numeric parts first, then the -rN revision."""
+    def key(v: str) -> list:
+        up, _, rev = v.partition("-r")
+        return [int(x) if x.isdigit() else x for x in re.split(r"[._]", up)] + [int(rev or 0) if rev.isdigit() else 0]
+    try:
+        ka, kb = key(a), key(b)
+        return (ka > kb) - (ka < kb)
+    except TypeError:
+        return (a > b) - (a < b)
+
+
+# --- CVSS v3 base score ---------------------------------------------------------------------------
+_W = {"AV": {"N": 0.85, "A": 0.62, "L": 0.55, "P": 0.2}, "AC": {"L": 0.77, "H": 0.44},
+      "UI": {"N": 0.85, "R": 0.62}, "C": {"H": 0.56, "L": 0.22, "N": 0}}
+
+
+def _roundup(x: float) -> float:
+    i = round(x * 100000)
+    return i / 100000.0 if i % 10000 == 0 else (math.floor(i / 10000) + 1) / 10.0
+
+
+def cvss3_score(vector: str) -> float | None:
+    try:
+        m = dict(p.split(":", 1) for p in vector.split("/")[1:])
+        changed = m["S"] == "C"
+        pr = {"N": 0.85, "L": 0.68 if changed else 0.62, "H": 0.5 if changed else 0.27}[m["PR"]]
+        iss = 1 - (1 - _W["C"][m["C"]]) * (1 - _W["C"][m["I"]]) * (1 - _W["C"][m["A"]])
+        impact = 7.52 * (iss - 0.029) - 3.25 * (iss - 0.02) ** 15 if changed else 6.42 * iss
+        expl = 8.22 * _W["AV"][m["AV"]] * _W["AC"][m["AC"]] * pr * _W["UI"][m["UI"]]
+        if impact <= 0:
+            return 0.0
+        return _roundup(min(1.08 * (impact + expl), 10)) if changed else _roundup(min(impact + expl, 10))
+    except (KeyError, ValueError):
+        return None
+
+
+def score_severity(score: float) -> str:
+    return "critical" if score >= 9 else "high" if score >= 7 else "medium" if score >= 4 else "low" if score > 0 \
+        else "negligible"
+
+
+def severity_of(vuln: dict, affected: dict | None) -> tuple[str, float | None]:
+    """(severity word, CVSS score). Ubuntu's own priority wins, then CVSS v3, then Debian's urgency."""
+    score = None
+    for s in vuln.get("severity") or []:
+        if s.get("type") == "CVSS_V3":
+            score = cvss3_score(str(s.get("score", "")))
+    for s in vuln.get("severity") or []:
+        if s.get("type") == "Ubuntu":
+            word = str(s.get("score", "")).lower()
+            return ("negligible" if word == "negligible" else word if word in SEVERITIES else "unknown"), score
+    if score is not None:
+        return score_severity(score), score
+    urg = str(((affected or {}).get("ecosystem_specific") or {}).get("urgency", "")).lower()
+    if "unimportant" in urg:
+        return "negligible", None
+    for w in ("high", "medium", "low"):
+        if w in urg:
+            return w, None
+    return "unknown", None
+
+
+def fixed_version(affected: dict | None) -> str | None:
+    for r in (affected or {}).get("ranges") or []:
+        for e in r.get("events") or []:
+            if e.get("fixed"):
+                return str(e["fixed"])
+    return None
+
+
+# --- OSV client -------------------------------------------------------------------------------------
+class Osv:
+    def __init__(self, cache_dir: Path, transport: httpx.BaseTransport | None = None, timeout: float = 30):
+        self.cache = cache_dir
+        self.client = httpx.Client(base_url=OSV_API, transport=transport, timeout=timeout,
+                                   headers={"User-Agent": "proxer-vulnerability-scan"})
+
+    def close(self) -> None:
+        self.client.close()
+
+    def query(self, eco: str, pkgs: list[tuple[str, str]]) -> dict[tuple[str, str], list[str]]:
+        """{(source, version): [vuln ids]} for every package in ``eco``."""
+        out: dict[tuple[str, str], list[str]] = {}
+        for i in range(0, len(pkgs), 1000):
+            chunk = pkgs[i:i + 1000]
+            body = {"queries": [{"package": {"name": n, "ecosystem": eco}, "version": v} for n, v in chunk]}
+            r = self.client.post("/querybatch", json=body)
+            r.raise_for_status()
+            for (n, v), res in zip(chunk, r.json().get("results") or [], strict=False):
+                ids = [x["id"] for x in res.get("vulns") or [] if x.get("id")]
+                if ids:
+                    out[(n, v)] = ids
+        return out
+
+    def get(self, vid: str) -> dict | None:
+        p = self.cache / f"{re.sub(r'[^A-Za-z0-9._-]', '_', vid)}.json"
+        try:
+            if p.exists() and time.time() - p.stat().st_mtime < CACHE_TTL:
+                return json.loads(p.read_text())
+        except (OSError, ValueError):
+            pass
+        r = self.client.get(f"/vulns/{vid}")
+        if r.status_code == 404:
+            return None
+        r.raise_for_status()
+        data = r.json()
+        try:
+            self.cache.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps(data))
+        except OSError:
+            pass
+        return data
+
+    def details(self, ids: set[str]) -> dict[str, dict]:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            got = dict(zip(ids, pool.map(self.get, ids), strict=True))
+        return {k: v for k, v in got.items() if v}
+
+
+# --- matching -----------------------------------------------------------------------------------------
+def match(inv: dict, osv: Osv) -> list[dict]:
+    """Findings for one inventory: one per (advisory, source package)."""
+    eco = inv.get("ecosystem")
+    if not eco or not inv.get("packages"):
+        return []
+    bins: dict[tuple[str, str], list[str]] = {}
+    for p in inv["packages"]:
+        bins.setdefault((p["source"], p["source_version"]), []).append(p["name"])
+    hits = osv.query(eco, sorted(bins))
+    vulns = osv.details({i for ids in hits.values() for i in ids})
+    out = []
+    for (src, ver), ids in hits.items():
+        for vid in ids:
+            v = vulns.get(vid)
+            if not v:
+                continue
+            aff = next((a for a in v.get("affected") or [] if (a.get("package") or {}).get("ecosystem") == eco
+                        and (a.get("package") or {}).get("name") == src), None)
+            sev, score = severity_of(v, aff)
+            cves = [x for x in [*(v.get("upstream") or []), *(v.get("aliases") or [])] if x.startswith("CVE-")]
+            text = (v.get("summary") or v.get("details") or "").strip().replace("\n", " ")
+            out.append({"id": vid, "cve": cves[0] if cves else None, "severity": sev, "score": score,
+                        "summary": text[:SUMMARY_LEN], "package": src, "binaries": sorted(set(bins[(src, ver)])),
+                        "version": ver, "fixed": fixed_version(aff), "published": v.get("published")})
+    return out
+
+
+def fix_host(findings: list[dict], upgradable: dict[str, str], eco: str | None) -> None:
+    """Set ``fix`` and ``candidate`` on host findings from the apt upgrade list {binary: candidate}."""
+    cmp = apk_cmp if (eco or "").startswith("Alpine") else deb_cmp
+    for f in findings:
+        cands = [upgradable[b] for b in f["binaries"] if b in upgradable]
+        cand = max(cands, key=_cmp_key(cmp)) if cands else None
+        f["candidate"] = cand
+        if not f["fixed"]:
+            f["fix"] = "none"
+        elif cand and cmp(cand, f["fixed"]) >= 0:
+            f["fix"] = "fixable"
+        else:
+            f["fix"] = "pending"
+
+
+def _cmp_key(cmp: Callable[[str, str], int]):
+    import functools
+
+    return functools.cmp_to_key(cmp)
+
+
+def fix_image(findings: list[dict], image_status: str) -> None:
+    for f in findings:
+        f["candidate"] = None
+        if image_status in ("outdated", "recreate"):
+            f["fix"] = "image-update"
+        elif f["fixed"]:
+            f["fix"] = "rebuild"
+        else:
+            f["fix"] = "none"
+
+
+def summarize(findings: list[dict]) -> dict[str, int]:
+    s = {k: 0 for k in SEVERITIES}
+    for f in findings:
+        s[f["severity"]] = s.get(f["severity"], 0) + 1
+    s["total"] = len(findings)
+    s["fixable"] = sum(1 for f in findings if f.get("fix") in ("fixable", "image-update"))
+    return s
+
+
+def scan(conn: Connection, vm: str, osv: Osv, update_report: dict | None,
+         pkg_modules: dict[str, list[str]] | None = None) -> dict[str, Any]:
+    """The vulnerability report of one guest (host packages and running images)."""
+    rep: dict[str, Any] = {"vm": vm, "checked": time.time(), "error": None, "os": "", "ecosystem": None,
+                           "packages_scanned": 0, "findings": [], "images": []}
+    r = conn.run(INVENTORY_SCRIPT, timeout=900)
+    if r.rc == UNREACHABLE_RC or "@@host" not in r.out:
+        rep["error"] = "unreachable" if r.rc == UNREACHABLE_RC else f"inventory failed (exit {r.rc})"
+        return rep
+    inv = parse_scan(r.out)
+    host = inv["host"]
+    rep.update(os=host["os"], ecosystem=host["ecosystem"], packages_scanned=len(host["packages"]))
+    upd = update_report or {}
+    upgradable = {p["name"]: p["candidate"] for p in upd.get("packages") or []}
+    try:
+        if host["ecosystem"]:
+            found = match(host, osv)
+            fix_host(found, upgradable, host["ecosystem"])
+            for f in found:
+                f["target"] = "host"
+                mods = sorted({m for b in f["binaries"] for m in (pkg_modules or {}).get(b, [])})
+                if mods:
+                    f["modules"] = mods
+            rep["findings"] += found
+        else:
+            rep["error"] = f"{host['os'] or 'this OS'} is not covered (Debian, Ubuntu and Alpine are)"
+        status = {c.get("image_id"): c.get("status") for c in upd.get("containers") or []}
+        stacks = {c.get("name"): c.get("project") for c in upd.get("containers") or []}
+        for img in inv["images"]:
+            entry = {"image": img["image"], "image_id": img["image_id"], "containers": img["containers"],
+                     "stacks": sorted({s for c in img["containers"] if (s := stacks.get(c))}),
+                     "os": img["os"], "ecosystem": img["ecosystem"], "packages_scanned": len(img["packages"]),
+                     "status": status.get(img["image_id"], "unknown"), "error": img["error"]}
+            if img["ecosystem"] and not img["error"]:
+                found = match(img, osv)
+                fix_image(found, entry["status"])
+                for f in found:
+                    f["target"] = "image"
+                    f["image"] = img["image"]
+                rep["findings"] += found
+            elif not entry["error"]:
+                entry["error"] = f"{img['os'] or 'its OS'} is not covered"
+            rep["images"].append(entry)
+    except httpx.HTTPError as e:
+        rep["error"] = f"OSV.dev not reachable: {type(e).__name__}: {e}"[:300]
+    order = {k: i for i, k in enumerate(SEVERITIES)}
+    rep["findings"].sort(key=lambda f: (order.get(f["severity"], 9), -(f["score"] or 0), f["package"], f["id"]))
+    for img in rep["images"]:
+        img["summary"] = summarize([f for f in rep["findings"] if f.get("image") == img["image"]])
+    rep["summary"] = summarize(rep["findings"])
+    return rep

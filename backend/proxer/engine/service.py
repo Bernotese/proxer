@@ -13,6 +13,8 @@ from .modules import RunResult, run_modules, vm_context
 from .ssh import Connection, SSHConnection
 from .updates import UpdateReport, UpgradeOptions, collect, upgrade
 from .vms import MANAGED_TAG, ApplyOptions, Plan, VMApplier, VMPlan, nic_mac, plan, tags_of
+from .vulns import Osv
+from .vulns import scan as vuln_scan
 
 
 class Engine:
@@ -20,6 +22,7 @@ class Engine:
         self.store, self.status, self.ssh_key = store, status, ssh_key
         self.proxer_key = proxer_key  # () -> public key or None
         self.connect = self._ssh  # tests replace this: (vm, host) -> Connection
+        self.osv_transport = None  # tests put an httpx.MockTransport here (OSV.dev)
 
     # --- plumbing -------------------------------------------------------------
     def client(self, timeout: float = 60) -> ProxmoxClient:
@@ -308,8 +311,42 @@ class Engine:
                 r.log(f"    container {ct.name} ({ct.image}): {ct.status}" + (f", {ct.note}" if ct.note else ""))
         return data
 
-    def updates_check(self, r: Reporter, names: list[str] | None = None) -> list[dict]:
-        """Collect pending apt and docker updates per VM; saved to .proxer/updates.json."""
+    def _pkg_modules(self, vm: VM) -> dict[str, list[str]]:
+        """{apt package: [module ids]} for the packages the VM's modules install (literal names only)."""
+        mods = self.store.modules()
+        out: dict[str, list[str]] = {}
+        for mid, _, _ in self.store.selections(vm):
+            for raw in getattr(mods.get(mid), "steps", None) or []:
+                pkg = raw.get("package") if isinstance(raw, dict) else None
+                names = pkg.get("name") if isinstance(pkg, dict) else None
+                for n in names if isinstance(names, list) else [names]:
+                    if isinstance(n, str) and n and "{" not in n:
+                        out.setdefault(n, []).append(mid)
+        return out
+
+    def _vulns(self, r: Reporter, conn: Connection, vm: VM, update: dict) -> dict:
+        """Scan one guest for known vulnerabilities; saved to .proxer/vulns.json."""
+        r.log(f"… {vm.name}: scanning for known vulnerabilities (OSV.dev)")
+        osv = Osv(self.store.state_dir / "osv", transport=self.osv_transport)
+        try:
+            rep = vuln_scan(conn, vm.name, osv, update, self._pkg_modules(vm))
+        finally:
+            osv.close()
+        self.store.save_vulns(vm.name, rep)
+        s = rep.get("summary") or {}
+        r.event("vulns", vm=vm.name, status="failed" if rep.get("error") and not s.get("total") else "checked",
+                summary=s, error=rep.get("error"))
+        if rep.get("error"):
+            r.log(f"! {vm.name}: vulnerability scan: {rep['error']}")
+        if s:
+            sev = ", ".join(f"{s[k]} {k}" for k in ("critical", "high", "medium", "low") if s.get(k))
+            r.log(f"✔ {vm.name}: {s['total']} known vulnerabilities" + (f" ({sev})" if sev else "")
+                  + f", {s['fixable']} fixable by an update")
+        return rep
+
+    def updates_check(self, r: Reporter, names: list[str] | None = None, vulns: bool = True) -> list[dict]:
+        """Collect pending apt and docker updates per VM; saved to .proxer/updates.json. With ``vulns``
+        also the known vulnerabilities (.proxer/vulns.json)."""
         c = self._client_or_none()
         try:
             targets = self._update_targets(r, names, c)
@@ -324,7 +361,11 @@ class Engine:
                 r.log("! cancelled: the remaining machines are skipped")
                 break
             r.log(f"… {vm.name}: checking updates on {host}")
-            out.append(self._record(r, collect(self.connect(vm, host), vm.name)))
+            conn = self.connect(vm, host)
+            data = self._record(r, collect(conn, vm.name))
+            if vulns and not data.get("error"):
+                self._vulns(r, conn, vm, data)
+            out.append(data)
         return out
 
     def update(self, r: Reporter, names: list[str] | None, options: dict) -> bool:
@@ -351,6 +392,8 @@ class Engine:
             r.log(f"… {vm.name}: checking again")
             data = self._record(r, collect(conn, vm.name))
             ok = ok and not data.get("error")
+            if not data.get("error") and vm.name in self.store.load_vulns():
+                self._vulns(r, conn, vm, data)
         return ok
 
     # --- drift ---------------------------------------------------------------------

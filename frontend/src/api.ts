@@ -1,7 +1,7 @@
 import type {
   ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job,
   JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
-  ModuleDetail, ModuleSpec, NodesInfo, Plan, Rollout, Schedule, ScheduleRow, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMOut,
+  ModuleDetail, ModuleSpec, NodesInfo, Plan, Rollout, VulnReport, Schedule, ScheduleRow, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMOut,
   SecretAudit, SecretIn, SecretKind, SecretMeta, SecretValue,
   CatalogImage, EnvIn, EnvSubjects, Me, SecretEnv, SecretUse, User, UserRole,
 } from './types'
@@ -115,6 +115,7 @@ export const api = {
   revokeToken: (name: string) => req<{ ok: boolean }>('DELETE', `/api/tokens/${encodeURIComponent(name)}`),
   nodes: () => req<NodesInfo>('GET', '/api/nodes'),
   updates: () => req<{ vms: Record<string, UpdateReport> }>('GET', '/api/updates'),
+  vulns: () => req<{ vms: Record<string, VulnReport> }>('GET', '/api/vulns'),
   vmUpdates: (name: string) => req<UpdateReport>('GET', `/api/vms/${encodeURIComponent(name)}/updates`),
   secrets: () => req<SecretMeta[]>('GET', '/api/secrets'),
   secret: (name: string) => req<SecretMeta>('GET', `/api/secrets/${secretPath(name)}`),

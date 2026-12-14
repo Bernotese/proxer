@@ -3,7 +3,8 @@ import { api } from '../api'
 import { Badge, Card, ErrorBox, Modal } from '../components/ui'
 import { go } from '../router'
 import { Icon } from '../components/icons'
-import type { ContainerStatus, UpdateContainer, UpdateReport, VMOut } from '../types'
+import type { ContainerStatus, UpdateContainer, UpdateReport, VMOut, VulnReport } from '../types'
+import Vulnerabilities from './Vulns'
 
 const when = (t?: number | null) => (t ? new Date(t * 1000).toLocaleString() : '—')
 const STATUS_LABEL: Record<ContainerStatus, string> = {
@@ -36,13 +37,14 @@ function ContainerBadge({ c }: { c: UpdateContainer }) {
 export default function Updates() {
   const [vms, setVms] = useState<VMOut[]>([])
   const [reports, setReports] = useState<Record<string, UpdateReport>>({})
+  const [vulns, setVulns] = useState<Record<string, VulnReport>>({})
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [error, setError] = useState<string | null>(null)
   const [checking, setChecking] = useState<{ job: string; target: string | null } | null>(null)
   const [dialog, setDialog] = useState<string | null>(null)
 
-  const load = () => Promise.all([api.vms(), api.updates()])
-    .then(([v, u]) => { setVms(v); setReports(u.vms) }).catch((e) => setError(e.message))
+  const load = () => Promise.all([api.vms(), api.updates(), api.vulns()])
+    .then(([v, u, x]) => { setVms(v); setReports(u.vms); setVulns(x.vms) }).catch((e) => setError(e.message))
   useEffect(() => { load() }, [])
 
   useEffect(() => {
@@ -76,7 +78,7 @@ export default function Updates() {
       <header className="page-head">
         <div>
           <h1>Updates</h1>
-          <p className="muted">Pending apt packages and newer container images on each running machine, read over SSH. Nothing is pulled or installed until you update.</p>
+          <p className="muted">Pending apt packages, newer container images and known vulnerabilities on each running machine, read over SSH. Nothing is pulled or installed until you update.</p>
         </div>
         <div className="row gap center">
           {checking && <span className="muted small">Checking{checking.target ? ` ${checking.target}` : ''}… <a href={`#/jobs/${checking.job}`}>log</a></span>}
@@ -137,6 +139,7 @@ export default function Updates() {
           </table></div>
         )}
       </Card>
+      <div className="stack vul-wrap"><Vulnerabilities reports={vulns} busy={!!checking} onStarted={load} /></div>
       {dialog && reports[dialog] && <UpgradeDialog r={reports[dialog]} onClose={() => setDialog(null)} />}
     </>
   )

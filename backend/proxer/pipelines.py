@@ -286,7 +286,7 @@ def _per_host(rep: StepReporter, engine: Engine, a: str, hosts: list[str], opts:
                 elif any(r.failed for r in res):
                     status = "failed"
             elif a == "updates":
-                res = engine.updates_check(rep, [h])
+                res = engine.updates_check(rep, [h], vulns=opts.get("vulns", True) is not False)
                 if not res:
                     status = "skipped"
                 elif any(x.get("error") for x in res):

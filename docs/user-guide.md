@@ -501,6 +501,38 @@ listed as skipped with the reason. The result is kept in `.proxer/updates.json` 
 This starts the job `upgrade`, which checks the machine again at the end. To update on a
 schedule, add an `upgrade` schedule (see [Schedules](#10-schedules)).
 
+### Known vulnerabilities
+
+The same `updates` job also scans every checked machine for **known vulnerabilities** (turn it
+off with the job option `vulns: false`):
+
+1. Over SSH Proxer reads the installed packages (`dpkg-query`, with their source package, or
+   `apk` on Alpine) and, for every image a running container uses, the same list inside one of
+   its containers (`docker exec`). Images without a shell or package database (distroless,
+   scratch) are listed as not scannable. Nothing is installed on the guest.
+2. Proxer matches the lists against [OSV.dev](https://osv.dev), the open database that collects
+   the Debian, Ubuntu and Alpine security trackers. Only package names and versions leave the
+   container, nothing else. Advisory details are cached for a day in `.proxer/osv/`.
+3. Each finding gets a severity (Ubuntu's priority, else the CVSS v3 score, else Debian's
+   urgency) and a fix state:
+
+| Fix state | Meaning | What to do |
+|---|---|---|
+| **update available** | The distribution fixed it and apt offers the fixed version now | Install it (below) |
+| **fix released, not installable yet** | Fixed upstream, but not in your mirror yet (or a phased update) | Wait for the next check |
+| **no fix yet** | The distribution has not fixed it | Nothing, or remove the package |
+| **newer image available** | The image's tag has a newer image in the registry | Update its compose stack |
+| **fixed upstream, image not rebuilt yet** | The image's base has a fix, but the publisher has not rebuilt the image | Wait, or use another tag |
+
+On the Updates page, **Known vulnerabilities** shows the totals by severity (click one to
+filter), **Proposed updates** lists, per machine and like a dependency bot, each update that closes
+vulnerabilities (package, installed → fixed version, the CVEs, and the module that installed the
+package), and **Findings** lists everything with filters. **Install N fixes…** opens a
+confirmation for one machine; nothing is installed before that. It starts an `upgrade` job that
+upgrades only the chosen packages (`apt-get install --only-upgrade …`, job option `packages`) and
+the chosen compose stacks, optionally reboots, and then checks and scans the machine again. The
+result is kept in `.proxer/vulns.json`; the API is `GET /api/vulns[?severity=high&fixable=true]`.
+
 ---
 
 ## 7. Modules
@@ -993,7 +1025,7 @@ claude mcp add --transport http proxer https://192.168.1.20:8443/api/mcp \
 The tools: `whoami`, `proxer_info`, `get_schema`, `history`, `list_vms`, `get_vm`, `status`,
 `save_vm`, `delete_vm`, `rollout_preview`, `plan`, `get_drift`, `list_images`, `list_modules`,
 `get_module`, `get_updates`, `start_job`, `list_jobs`, `get_job`, `cancel_job`, `list_job_defs`,
-`run_job_def`, `list_secrets`, `get_secret`, `reveal_secret`, `put_secret`, `delete_secret`.
+`run_job_def`, `get_vulnerabilities`, `list_secrets`, `get_secret`, `reveal_secret`, `put_secret`, `delete_secret`.
 
 Each tool is one REST call made **with the agent's own token**, so nothing new is allowed: a
 `read` token only sees and can only use the reading tools, a `secrets` token only the secret-store
@@ -1018,6 +1050,7 @@ name as author. The usual flow for an agent: `get_schema('vm')`, `save_vm`, `rol
 | `POST /api/secrets/{name}/reveal` | The value (login or `admin` token only) |
 | `GET /api/drift`, `POST /api/drift/adopt` | Drift report, adopt one field (`{"vm": …, "field": …}`) |
 | `GET /api/updates`, `GET /api/vms/{name}/updates` | Last update check (apt packages, reboot, docker stacks and images) |
+| `GET /api/vulns` | Known vulnerabilities from the last scan (`?severity=`, `?fixable=true`) |
 | `GET/PUT /api/images/{id}`, `GET /api/images` | Images and built versions |
 | `GET /api/modules`, `GET /api/modules/{id}` | Modules (with errors, YAML and files) |
 | `GET /api/variables` | Every variable: settings, baseline inputs, effective inputs per machine with their source (secrets only as set/unset), template context |
