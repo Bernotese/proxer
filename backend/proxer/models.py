@@ -647,6 +647,8 @@ class Settings(BaseModel):
     drift_interval_min: int = Field(15, ge=0)  # 0 = off
     # How people reach this Proxer (e.g. https://proxer.lab:8443). Used for links in notifications.
     public_url: str | None = None
+    # How much the service logs: debug, info, warning or error. Unset = PROXER_LOG_LEVEL (default info).
+    log_level: Literal["debug", "info", "warning", "error"] | None = None
     # Templates that already exist on Proxmox. A VM's `image` may name one of these.
     templates: dict[str, Template] = Field(default_factory=dict)
 

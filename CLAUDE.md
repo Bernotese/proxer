@@ -28,6 +28,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/scheduler.py    Starts due schedules (schedules.yaml, image `schedule:`, drift interval)
   proxer/auth.py         Admin password (scrypt), signed session cookie, API tokens, CSRF, lockout
   proxer/cli.py          `proxer serve|passwd|doctor|token|backup|restore|version`
+  proxer/logs.py         Logging setup: levels, redaction of secrets, in-memory buffer for /api/logs
   proxer/doctor.py, backup.py, config.py
   proxer/AGENTS.workspace.md  Copied to the workspace as AGENTS.md on every start
   proxer/engine/
@@ -104,6 +105,9 @@ Release: bump `__version__` in `backend/proxer/__init__.py` **and** `version` in
   `onlyif`; quote shell values with `| quote`. New built-in modules must pass `modules:lint`.
 - **Tests** use `tests/fakepve.py` for Proxmox and `LocalConnection` / fake results for SSH;
   never a real host. Add a test with every engine or API change.
+- **Logging:** `log = logging.getLogger(__name__)` per module (see `logs.py` for what each level
+  means). Never log request bodies, SSH scripts, command output or anything from the secret store.
+  A swallowed exception gets at least a `log.warning`/`log.debug` line.
 - Python: type hints, `from __future__ import annotations`, ruff clean. TypeScript:
   oxlint clean, plain CSS in `index.css`.
 - **UI:** follow [docs/ui-design.md](docs/ui-design.md) (tokens, status LEDs, shared classes);

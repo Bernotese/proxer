@@ -107,6 +107,15 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
               <Field label="Drift check every (min)" hint="0 = off"><input type="number" min={0} value={s.drift_interval_min} onChange={(e) => set({ drift_interval_min: Number(e.target.value) })} /></Field>
             </div>
             <Field label="Public URL" hint="How people reach Proxer, e.g. https://proxer.lab:8443. Used for links in notifications."><input value={s.public_url ?? ''} placeholder="https://proxer.lab:8443" onChange={(e) => set({ public_url: e.target.value || null })} /></Field>
+            <Field label="Log level" hint="How much Proxer writes to its log (System log page, journalctl -u proxer). Debug adds every request, Proxmox call and SSH run; applies when you save.">
+              <select value={s.log_level ?? ''} onChange={(e) => set({ log_level: (e.target.value || null) as Settings['log_level'] })}>
+                <option value="">default (info, or PROXER_LOG_LEVEL)</option>
+                <option value="debug">debug</option>
+                <option value="info">info</option>
+                <option value="warning">warning</option>
+                <option value="error">error</option>
+              </select>
+            </Field>
           </div>
         </Card>
         {admin && <TokensCard key={tokensEpoch} />}

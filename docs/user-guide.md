@@ -260,6 +260,7 @@ Proxer can configure the guest. Add your own key here too, so that you can log i
 | Template VM IDs from / to | 9000–9999 | Range for image build VMs and templates |
 | Drift check every (min) | 15 | `0` turns the automatic drift check off |
 | Public URL | empty | How people reach Proxer (e.g. `https://proxer.lab:8443`); links in Discord notifications |
+| Log level | default (info) | How much Proxer writes to its own log: `debug`, `info`, `warning` or `error`. Applies when you save. See [Troubleshooting](#16-troubleshooting) |
 
 ### Ready to deploy?
 
@@ -1212,8 +1213,33 @@ Proxer is built for a trusted home network. Know these points:
 
 ## 16. Troubleshooting
 
-First run `pct exec <CTID> -- proxer doctor`, then look at the service log with
-`pct exec <CTID> -- journalctl -u proxer -n 100`.
+First run `pct exec <CTID> -- proxer doctor`, then look at the service log: the **System log** page
+(admins), or `pct exec <CTID> -- journalctl -u proxer -n 100`.
+
+### The system log
+
+Proxer writes one line per event, with a level:
+
+| Level | What you see |
+|---|---|
+| `error` | Something failed that should not: an unhandled error (with traceback), an internal job error |
+| `warning` | Things an admin should look at: failed logins and lockouts, refused requests (403), failed jobs, missed schedules, workspace files that do not load, failed notifications, Proxmox or SSH connection errors |
+| `info` (default) | What happened: start and stop, logins, every changing API request with who made it, jobs started and finished, schedules |
+| `debug` | How it happened: every request, every Proxmox API call, every SSH run with its duration |
+
+- **System log page** (sidebar, admins only): the last 2000 lines since the start, with a level filter,
+  a text filter and "follow". `GET /api/logs?level=warning` gives the same to scripts.
+- **Journal:** the full log. `journalctl -u proxer -p warning` shows only warnings and errors,
+  `journalctl -u proxer -f` follows.
+- **Level:** Settings > Engine > Log level (applies at once, no restart), or `PROXER_LOG_LEVEL` in
+  `/etc/proxer/proxer.env` as the default. Use `debug` while you hunt a problem and go back to
+  `info` afterwards: debug writes a line for every request of the UI.
+- `PROXER_LOG_FORMAT=json` writes one JSON object per line (for Loki, Vector, ...), and
+  `PROXER_LOG_FILE=/var/lib/proxer/proxer.log` writes to a file as well (rotated at 5 MB, 5 kept).
+
+Log lines never contain secrets: request bodies, query strings, SSH scripts and their output are not
+logged, and every line is filtered for tokens, passwords, webhook URLs and private keys before it is
+written. The log of a single run (what a job did on which machine) is on the run's page under Jobs.
 
 | Symptom | Cause and fix |
 |---|---|

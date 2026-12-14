@@ -100,6 +100,9 @@ def main(argv: list[str] | None = None) -> int:
 
     import uvicorn
 
+    from . import logs
+
+    logs.setup()
     host = getattr(args, "host", os.environ.get("PROXER_HOST", "0.0.0.0"))
     port = getattr(args, "port", int(os.environ.get("PROXER_PORT", "8080")))
     cert, key = os.environ.get("PROXER_TLS_CERT"), os.environ.get("PROXER_TLS_KEY")
@@ -109,7 +112,8 @@ def main(argv: list[str] | None = None) -> int:
         _http_redirect(host, int(redirect), port)
     uvicorn.run("proxer.main:app", host=host, port=port, proxy_headers=True,
                 forwarded_allow_ips=os.environ.get("PROXER_FORWARDED_ALLOW_IPS", "127.0.0.1"),
-                ssl_certfile=cert if tls else None, ssl_keyfile=key if tls else None)
+                ssl_certfile=cert if tls else None, ssl_keyfile=key if tls else None,
+                log_config=None, access_log=False)  # logs.setup() owns logging; main.py logs the requests
     return 0
 
 

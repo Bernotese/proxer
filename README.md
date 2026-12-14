@@ -126,7 +126,9 @@ Environment variables: `PROXER_WORKSPACE` (default `./workspace`), `PROXER_CONFI
 (default `/etc/proxer`), `PROXER_SECRETS` (default `$PROXER_CONFIG_DIR/secrets.env`),
 `PROXER_SSH_KEY`, `PROXER_TOKENS_FILE`, `PROXER_AUTH` (`on`/`off`), `PROXER_HOST` (default
 `0.0.0.0`), `PROXER_PORT` (default `8080`), `PROXER_TLS_CERT` and `PROXER_TLS_KEY` (serve HTTPS),
-`PROXER_HTTP_REDIRECT_PORT` (plain HTTP that only redirects to HTTPS).
+`PROXER_HTTP_REDIRECT_PORT` (plain HTTP that only redirects to HTTPS), `PROXER_LOG_LEVEL`
+(`debug`, `info` (default), `warning`, `error`; the Log level setting in the UI wins),
+`PROXER_LOG_FORMAT` (`text` or `json`), `PROXER_LOG_FILE` (also log to this file, rotated).
 
 CLI: `proxer serve` (default), `proxer passwd [--stdin]`, `proxer doctor` (readiness checks),
 `proxer token create|list|revoke`, `proxer trust`, `proxer set KEY VALUE`, `proxer backup [--dest DIR] [--keep N]`,

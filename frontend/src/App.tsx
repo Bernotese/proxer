@@ -14,6 +14,7 @@ import VmEditor from './pages/VmEditor'
 import CodeBrowser from './pages/CodeBrowser'
 import Jobs from './pages/Jobs'
 import History from './pages/History'
+import Logs from './pages/Logs'
 import SettingsPage from './pages/Settings'
 import Images from './pages/Images'
 import Modules from './pages/Modules'
@@ -44,12 +45,13 @@ const NAV: { group: string; items: [string, string, string][] }[] = [
   ] },
   { group: 'System', items: [
     ['history', 'History', 'history'],
+    ['logs', 'System log', 'log'],
     ['users', 'Users', 'users'],
     ['settings', 'Settings', 'settings'],
   ] },
 ]
 /** Pages only admins can use. */
-const ADMIN_PAGES = new Set(['users'])
+const ADMIN_PAGES = new Set(['users', 'logs'])
 
 export default function App() {
   const [auth, setAuth] = useState<AuthStatus | null>(null)
@@ -125,6 +127,7 @@ function Shell({ authEnabled, onLogout }: { authEnabled: boolean; onLogout: () =
     case 'updates': page = <Updates />; break
     case 'secrets': page = <Secrets selected={route.slice(1).join('/') || undefined} />; break
     case 'history': page = <History />; break
+    case 'logs': page = <Logs />; break
     case 'users': page = <Users />; break
     case 'settings': page = <SettingsPage authEnabled={authEnabled} />; break
     default: page = <VmList />
