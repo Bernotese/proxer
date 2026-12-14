@@ -46,6 +46,8 @@ from .engine.service import Engine
 from .engine.steps import STEP_SCHEMA
 from .engine.vms import adopt, desired_state
 from .jobs import DONE, Action, Job, JobRunner
+from .mcp import McpServer, asgi_call
+from .mcp import _error as mcp_error
 from .models import ID_RE, RESERVED_NAMES, VM, Baseline, HostScope, Image, JobDef, ModuleSelection, Schedules, Settings
 from .notify import NotifyError, check_webhook, discord_payload, send_discord, should_notify
 from .pipelines import HookLimiter, TriggerTokens, resolve_params, scope_preview, substitute
@@ -161,11 +163,13 @@ def _admin_only(method: str, path: str) -> bool:
 SECRET_PATHS = ("/api/secrets", "/api/secret-envs")
 # A token with scope "secrets" (AI agents, CI) reaches only these.
 SECRETS_SCOPE_PATHS = (*SECRET_PATHS, "/api/auth/me")
+# The MCP server: every scope may talk to it; each tool call is checked again as the REST call it is.
+MCP_PATH = "/api/mcp"
 
 
 def _scope_allows(scope: str, method: str, path: str, token: bool = True) -> bool:
     """``scope``: a token's scope, or the scope of a user's role (admin, write, read)."""
-    if scope == "admin":
+    if scope == "admin" or path == MCP_PATH:
         return True
     if scope == "secrets":
         return token and path.startswith(SECRETS_SCOPE_PATHS) and not _admin_only(method, path)
@@ -1727,6 +1731,40 @@ def test_webhook(body: NotifyTestIn, request: Request) -> dict:
     except NotifyError as e:
         raise HTTPException(502, str(e)) from e
     return {"ok": True}
+
+
+# --- MCP server (proxer/mcp.py) -----------------------------------------------------------------
+mcp_server = McpServer(__version__)
+
+
+@app.post(MCP_PATH)
+async def mcp_endpoint(request: Request) -> Response:
+    """Model Context Protocol (Streamable HTTP, JSON answers only) for AI agents. Authenticate with
+    ``Authorization: Bearer <token>``; each tool is one REST call made with that very token."""
+    try:
+        payload = await request.json()
+    except ValueError:
+        return JSONResponse(mcp_error(None, -32700, "parse error"), status_code=400)
+    scope, is_token = request.state.scope, bool(getattr(request.state, "token", None))
+    headers = {k: v for k in ("authorization", "cookie") if (v := request.headers.get(k))}
+
+    def allowed(method: str, path: str) -> bool:
+        return _scope_allows(scope, method, path, token=is_token)
+
+    async def call(method: str, path: str, query: dict | None, body: Any) -> tuple[int, Any]:
+        return await asgi_call(app, headers, method, path, query, body)
+
+    if isinstance(payload, list):
+        out = [r for r in [await mcp_server.handle(m, allowed, call) for m in payload] if r is not None]
+        return JSONResponse(out) if out else Response(status_code=202)
+    res = await mcp_server.handle(payload, allowed, call)
+    return JSONResponse(res) if res is not None else Response(status_code=202)
+
+
+@app.get(MCP_PATH)
+def mcp_no_stream() -> Response:
+    """No server-initiated stream: the MCP spec lets a server answer GET with 405."""
+    return Response(status_code=405, headers={"Allow": "POST"})
 
 
 # --- web UI --------------------------------------------------------------------
