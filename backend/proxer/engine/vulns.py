@@ -246,10 +246,28 @@ def fixed_version(affected: dict | None) -> str | None:
     return None
 
 
+def slim(v: dict) -> dict:
+    """The part of an OSV advisory the scan uses. Kernel advisories list every binary and version
+    of every release (megabytes each); keeping them whole made a scan of one guest use gigabytes."""
+    aff = []
+    for a in v.get("affected") or []:
+        ranges = [{"events": [e for e in r.get("events") or [] if "fixed" in e or "introduced" in e]}
+                  for r in a.get("ranges") or [] if r.get("type") in ("ECOSYSTEM", None)]
+        urg = (a.get("ecosystem_specific") or {}).get("urgency")
+        aff.append({"package": {k: (a.get("package") or {}).get(k) for k in ("name", "ecosystem")}, "ranges": ranges,
+                    **({"ecosystem_specific": {"urgency": urg}} if urg else {})})
+    text = (v.get("summary") or v.get("details") or "").strip()[:SUMMARY_LEN * 2]
+    return {"id": v.get("id"), "summary": text, "aliases": v.get("aliases") or [], "upstream": v.get("upstream") or [],
+            "severity": v.get("severity") or [], "published": v.get("published"), "affected": aff}
+
+
 # --- OSV client -------------------------------------------------------------------------------------
 class Osv:
     def __init__(self, cache_dir: Path, transport: httpx.BaseTransport | None = None, timeout: float = 30):
         self.cache = cache_dir
+        for old in cache_dir.glob("*.json") if cache_dir.is_dir() else []:
+            if not old.name.endswith(".v2.json"):  # whole advisories from 0.6.0, often megabytes each
+                old.unlink(missing_ok=True)
         self.client = httpx.Client(base_url=OSV_API, transport=transport, timeout=timeout,
                                    headers={"User-Agent": "proxer-vulnerability-scan"})
 
@@ -271,7 +289,7 @@ class Osv:
         return out
 
     def get(self, vid: str) -> dict | None:
-        p = self.cache / f"{re.sub(r'[^A-Za-z0-9._-]', '_', vid)}.json"
+        p = self.cache / f"{re.sub(r'[^A-Za-z0-9._-]', '_', vid)}.v2.json"
         try:
             if p.exists() and time.time() - p.stat().st_mtime < CACHE_TTL:
                 return json.loads(p.read_text())
@@ -281,7 +299,7 @@ class Osv:
         if r.status_code == 404:
             return None
         r.raise_for_status()
-        data = r.json()
+        data = slim(r.json())
         try:
             self.cache.mkdir(parents=True, exist_ok=True)
             p.write_text(json.dumps(data))
@@ -290,7 +308,7 @@ class Osv:
         return data
 
     def details(self, ids: set[str]) -> dict[str, dict]:
-        with ThreadPoolExecutor(max_workers=8) as pool:
+        with ThreadPoolExecutor(max_workers=4) as pool:
             got = dict(zip(ids, pool.map(self.get, ids), strict=True))
         return {k: v for k, v in got.items() if v}
 
