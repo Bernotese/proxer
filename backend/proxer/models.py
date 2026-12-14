@@ -552,6 +552,9 @@ class PipelineStep(BaseModel):
         # Values with a ${param} are checked again at run time, once the param is filled in.
         fixed = {k: v for k, v in self.options.items() if not (isinstance(v, str) and "${" in v)}
         check_options(self.action, fixed)
+        if "allow_destroy" in self.options or "destroy_vmids" in self.options:
+            raise ValueError("options: a job never destroys VMs (allow_destroy, destroy_vmids); destroy from "
+                             "the Rollout page or with an ad-hoc run")
         if self.action == "upgrade" and "all" in self.options:
             raise ValueError("options.all: the host scope picks the machines of a step")
         if self.target and self.action != "image-build":

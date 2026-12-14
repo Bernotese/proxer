@@ -24,7 +24,20 @@ import yaml
 from pydantic import ValidationError
 
 from .engine.modules import Module, load_modules
-from .models import ID_RE, VM, Baseline, HostScope, Image, JobDef, PipelineStep, Schedules, Settings, Stage, Triggers
+from .models import (
+    ID_RE,
+    NAME_RE,
+    VM,
+    Baseline,
+    HostScope,
+    Image,
+    JobDef,
+    PipelineStep,
+    Schedules,
+    Settings,
+    Stage,
+    Triggers,
+)
 from .vault import Vault, VaultError
 
 GITIGNORE = """\
@@ -271,6 +284,8 @@ class Store:
         return bad
 
     def get_vm(self, name: str) -> VM | None:
+        if not NAME_RE.match(name or ""):
+            return None  # never build a path from something that is not a VM name
         p = self.vms_dir / f"{name}.yaml"
         return self._read_vm(p) if p.exists() else None
 

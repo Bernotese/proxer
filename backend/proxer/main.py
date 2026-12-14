@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -55,13 +56,14 @@ from .pipelines import HookLimiter, TriggerTokens, resolve_params, scope_preview
 from .proxmox import ProxmoxError, StatusReport, StatusService
 from .rollout import rollout_preview
 from .scheduler import Scheduler, next_runs
-from .store import BASELINE_SECRETS, FILE_NAME_RE, JOB_SECRETS, Store, editable_file
+from .store import BASELINE_SECRETS, FILE_NAME_RE, INPUTS_PREFIX, JOB_SECRETS, Store, editable_file
 from .variables import collect as collect_variables
 from .variables import vault_refs as module_vault_refs
 from .vault import (
     CHARSETS,
     DEFAULT_ENV,
     KINDS,
+    MODULES_ENV,
     Principal,
     Vault,
     VaultError,
@@ -163,10 +165,11 @@ app = FastAPI(title="Proxer", version=__version__, lifespan=lifespan,
               description="Everything the Proxer UI does. Authenticate with the session cookie or "
                           "`Authorization: Bearer <token>` (create one with `proxer token create NAME`).")
 
+MAX_BODY = 8 * 2**20  # the largest real request is a module with its files
 PUBLIC_API = {"/api/auth/login", "/api/auth/status", "/api/health"}
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 # POSTs that change nothing: a read-only token may use them.
-READ_ONLY_POSTS = {"/api/preview", "/api/modules/validate", "/api/secrets/generate", "/api/job-defs/preview-hosts",
+READ_ONLY_POSTS = {"/api/preview", "/api/secrets/generate", "/api/job-defs/preview-hosts",
                    "/api/cron/preview", "/api/images/preview"}
 # Authenticated by the job's own trigger token, not a session (see hook_job).
 HOOKS = "/api/hooks/"
@@ -213,8 +216,11 @@ def _same_origin(request: Request) -> bool:
     origin = request.headers.get("origin")
     if origin is None or request.method in SAFE_METHODS:
         return True
-    host = request.headers.get("x-forwarded-host") or request.headers.get("host", "")
-    return origin.split("://", 1)[-1].rstrip("/") == host
+    hosts = {request.headers.get("host", "")}
+    # X-Forwarded-Host counts only when a reverse proxy was configured: anyone can send the header.
+    if os.environ.get("PROXER_FORWARDED_ALLOW_IPS"):
+        hosts.add(request.headers.get("x-forwarded-host", ""))
+    return origin.split("://", 1)[-1].rstrip("/") in hosts - {""}
 
 
 def _bearer(request: Request) -> str | None:
@@ -240,6 +246,10 @@ async def log_requests(request: Request, call_next):
     polls a lot), changes are info, refusals and server errors are warnings or errors."""
     path = request.url.path
     t0 = time.monotonic()
+    length = request.headers.get("content-length", "")
+    if length.isdigit() and int(length) > MAX_BODY:
+        log.warning("%s %s refused: body of %s bytes (max %d)", request.method, path, length, MAX_BODY)
+        return JSONResponse({"detail": f"request body too large (max {MAX_BODY // 2**20} MiB)"}, status_code=413)
     try:
         response = await call_next(request)
     except Exception:  # noqa: BLE001 - nothing may leave without a trace and a clean answer
@@ -436,6 +446,10 @@ def update_user(name: str, body: UserIn, request: Request) -> dict:
     disabling logs the user out everywhere."""
     if name == request.state.user and (body.disabled or (body.role and body.role != "admin")):
         raise HTTPException(422, "you cannot disable yourself or take your own admin role")
+    if name == OWNER and body.password and (request.state.user != OWNER or getattr(request.state, "token", None)):
+        # A leaked admin token or a second admin must not be able to take over the owner account.
+        raise HTTPException(403, "only the owner can change the owner's password (log in as 'admin' and use "
+                                 "Settings, or run `proxer passwd` in the container)")
     try:
         if name != OWNER or body.role not in (None, "admin") or body.disabled:
             auth.update_user(name, role=body.role, disabled=body.disabled, display_name=body.display_name)
@@ -1256,6 +1270,13 @@ def _write_secret(name: str, body: SecretIn, request: Request, create: bool) -> 
         raise HTTPException(422, f"kind must be one of {', '.join(KINDS)}")
     actor = _actor(request)
     exists = vault.exists(name)
+    if name.startswith(INPUTS_PREFIX) and (create or not exists or (body.env and body.env != MODULES_ENV)):
+        # inputs/<vm>/<module>/<key> feeds module runs of that machine: only Proxer creates these (when a
+        # machine is saved), and they stay in the "modules" environment.
+        raise HTTPException(422, f"names under '{INPUTS_PREFIX}' are managed by Proxer: set the secret input on "
+                                 "the machine, the baseline or the job instead")
+    if body.env == MODULES_ENV and not name.startswith(INPUTS_PREFIX):
+        raise HTTPException(422, f"the environment '{MODULES_ENV}' only holds module inputs")
     if create and exists:
         # Only say so to someone who may see it; others get the same answer as for a free name.
         if allows(_env_levels(request).get(vault.env_of(name) or "", "none"), "list"):
@@ -1791,10 +1812,12 @@ class WebhookIn(BaseModel):
 
 
 @app.get("/api/discord/webhooks")
-def list_webhooks() -> list[dict]:
-    """Secret-store entries that can serve as a Discord webhook (kind url). Names only."""
+def list_webhooks(request: Request) -> list[dict]:
+    """Secret-store entries that can serve as a Discord webhook (kind url) in the environments you may
+    list. Names only."""
+    levels = _env_levels(request)
     return [{"name": e["name"], "description": e.get("description") or ""} for e in vault.list()
-            if e.get("kind") == "url"]
+            if e.get("kind") == "url" and allows(levels.get(e.get("env") or DEFAULT_ENV, "none"), "list")]
 
 
 @app.post("/api/discord/webhooks")
@@ -1806,7 +1829,13 @@ def put_webhook(body: WebhookIn, request: Request) -> dict:
         url = check_webhook(body.url)
     except NotifyError as e:
         raise HTTPException(422, str(e)) from e
-    vault.put(body.name, url, kind="url", description=body.description or "Discord webhook", source=_actor(request))
+    # Same rules as any other write to the secret store (environment access, reserved names), and an
+    # existing entry is only replaced when it is a webhook already: never a password by accident.
+    if vault.exists(body.name):
+        if _need(request, body.name, "write").get("kind") != "url":
+            raise HTTPException(409, f"'{body.name}' exists and is not a URL entry; pick another name")
+    _write_secret(body.name, SecretIn(kind="url", value=url, description=body.description or "Discord webhook"),
+                  request, create=not vault.exists(body.name))
     return {"ok": True, "name": body.name}
 
 
@@ -1818,7 +1847,10 @@ class NotifyTestIn(BaseModel):
 @app.post("/api/discord/test")
 def test_webhook(body: NotifyTestIn, request: Request) -> dict:
     """Send a test message to the webhook stored under ``webhook_secret``."""
-    url = vault.get(body.webhook_secret, actor=_actor(request)) if valid_name(body.webhook_secret) else None
+    if not valid_name(body.webhook_secret) or not vault.exists(body.webhook_secret):
+        raise HTTPException(404, f"no secret named '{body.webhook_secret}'")
+    _need(request, body.webhook_secret, "read")  # sending it somewhere is a use of the value
+    url = vault.get(body.webhook_secret, actor=_actor(request))
     if not url:
         raise HTTPException(404, f"no secret named '{body.webhook_secret}'")
     now = time.time()
@@ -1846,6 +1878,8 @@ async def mcp_endpoint(request: Request) -> Response:
         payload = await request.json()
     except ValueError:
         return JSONResponse(mcp_error(None, -32700, "parse error"), status_code=400)
+    if isinstance(payload, list) and len(payload) > 50:
+        return JSONResponse(mcp_error(None, -32600, "batch too large (max 50 requests)"), status_code=400)
     scope, is_token = request.state.scope, bool(getattr(request.state, "token", None))
     headers = {k: v for k in ("authorization", "cookie") if (v := request.headers.get(k))}
 

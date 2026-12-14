@@ -9,6 +9,58 @@ from pathlib import Path
 from typing import Protocol
 
 log = logging.getLogger(__name__)
+# A guest is not trusted: what it prints is kept up to this size, then the run is stopped.
+MAX_OUTPUT = 32 * 2**20
+
+
+def _run_capped(argv: list[str], script: str, timeout: float, limit: int = MAX_OUTPUT) -> tuple[int, str, str]:
+    """Like subprocess.run(capture_output=True), but stdout and stderr together never grow past
+    ``limit`` bytes in memory (the process is killed), and undecodable bytes never raise."""
+    import threading
+
+    p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    bufs: dict[str, bytearray] = {"out": bytearray(), "err": bytearray()}
+    state = {"size": 0, "over": False}
+    lock = threading.Lock()
+
+    def pump(stream, key: str) -> None:
+        for chunk in iter(lambda: stream.read(65536), b""):
+            with lock:
+                state["size"] += len(chunk)
+                if state["size"] > limit:
+                    state["over"] = True
+                else:
+                    bufs[key] += chunk
+            if state["over"]:
+                p.kill()
+                break
+        stream.close()
+
+    def feed() -> None:
+        try:
+            p.stdin.write(script.encode())
+            p.stdin.close()
+        except OSError:
+            pass  # the process ended before it read everything; its exit code tells why
+
+    threads = [threading.Thread(target=pump, args=(p.stdout, "out"), daemon=True),
+               threading.Thread(target=pump, args=(p.stderr, "err"), daemon=True),
+               threading.Thread(target=feed, daemon=True)]
+    for t in threads:
+        t.start()
+    try:
+        rc = p.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
+        raise
+    finally:
+        for t in threads:
+            t.join(timeout=5)
+    out, err = bufs["out"].decode(errors="replace"), bufs["err"].decode(errors="replace")
+    if state["over"]:
+        return 1, out, err + f"\noutput larger than {limit // 2**20} MiB: stopped"
+    return rc, out, err
 
 
 @dataclass
@@ -31,8 +83,12 @@ class Connection(Protocol):
 class SSHConnection:
     """OpenSSH with connection sharing, so a module run is one TCP connection per guest."""
 
-    def __init__(self, host: str, user: str, key: Path, known_hosts: Path, control_dir: Path, port: int = 22):
+    def __init__(self, host: str, user: str, key: Path, known_hosts: Path, control_dir: Path, port: int = 22,
+                 alias: str | None = None):
         self.host, self.user, self.key, self.port = host, user, key, port
+        # The host key is remembered per machine (alias), not per address: a guest that reports another
+        # machine's IP presents the wrong key and is refused instead of silently trusted.
+        self.alias = alias
         self.known_hosts, self.control_dir = known_hosts, control_dir
 
     def argv(self) -> list[str]:
@@ -43,6 +99,7 @@ class SSHConnection:
             "ssh", "-i", str(self.key), "-p", str(self.port),
             "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30",
             "-o", "StrictHostKeyChecking=accept-new", "-o", f"UserKnownHostsFile={self.known_hosts}",
+            *(["-o", f"HostKeyAlias={self.alias}", "-o", "CheckHostIP=no"] if self.alias else []),
             "-o", "ControlMaster=auto", "-o", f"ControlPath={self.control_dir}/%C", "-o", "ControlPersist=120",
             f"{self.user}@{self.host}", remote,
         ]
@@ -51,20 +108,20 @@ class SSHConnection:
         # Never log the script or its output: both can carry secret module inputs.
         t0 = time.monotonic()
         try:
-            p = subprocess.run(self.argv(), input=script, capture_output=True, text=True, timeout=timeout)
+            rc, out, err = _run_capped(self.argv(), script, timeout)
         except subprocess.TimeoutExpired:
             log.warning("ssh %s@%s: timed out after %ds", self.user, self.host, int(timeout))
             return Result(124, "", f"timed out after {int(timeout)}s")
         except OSError as e:
             log.error("ssh %s@%s: cannot run ssh: %s", self.user, self.host, e)
             return Result(127, "", f"cannot run ssh: {e}")
-        if p.returncode == 255:  # OpenSSH's own failure (unreachable, host key, auth), not the script's
+        if rc == 255:  # OpenSSH's own failure (unreachable, host key, auth), not the script's
             log.warning("ssh %s@%s: connection failed: %s", self.user, self.host,
-                        (p.stderr.strip().splitlines() or ["no message"])[-1][:200])
+                        (err.strip().splitlines() or ["no message"])[-1][:200])
         else:
-            log.debug("ssh %s@%s: rc=%d in %.1fs (%d bytes sent)", self.user, self.host, p.returncode,
+            log.debug("ssh %s@%s: rc=%d in %.1fs (%d bytes sent)", self.user, self.host, rc,
                       time.monotonic() - t0, len(script))
-        return Result(p.returncode, p.stdout, p.stderr)
+        return Result(rc, out, err)
 
 
 class LocalConnection:
@@ -73,5 +130,7 @@ class LocalConnection:
     host = "localhost"
 
     def run(self, script: str, timeout: float = 900) -> Result:
-        p = subprocess.run(["bash", "-s"], input=script, capture_output=True, text=True, timeout=timeout)
-        return Result(p.returncode, p.stdout, p.stderr)
+        try:
+            return Result(*_run_capped(["bash", "-s"], script, timeout))
+        except subprocess.TimeoutExpired:
+            return Result(124, "", f"timed out after {int(timeout)}s")

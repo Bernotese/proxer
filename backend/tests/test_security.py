@@ -249,3 +249,134 @@ def test_cli_set(tmp_path, monkeypatch):
     assert cli.main(["set", "default_bridge", "vmbr0,firewall=0"]) == 1
     assert cli.main(["set", "nope", "1"]) == 1
     assert Store(tmp_path / "ws").load_settings().proxmox_pool == "proxer"
+
+
+# --- review of 0.6.1 ----------------------------------------------------------------------------
+
+
+def _login(c, user, pw):
+    from fastapi.testclient import TestClient
+
+    other = TestClient(c.main.app)
+    assert other.post("/api/auth/login", json={"username": user, "password": pw}).status_code == 200
+    return other
+
+
+def test_discord_endpoints_follow_the_secret_environments(env):  # noqa: F811
+    c = env
+    hook = "https://discord.com/api/webhooks/123/abcDEF"
+    c.post("/api/secrets", json={"name": "db/main", "kind": "password", "value": "db-main-password"})
+    c.post("/api/discord/webhooks", json={"name": "discord/ops", "url": hook})
+    c.post("/api/users", json={"name": "olga", "password": "olga-password", "role": "operator"})
+    with _login(c, "olga", "olga-password") as olga:
+        # no grant in "default": cannot overwrite a secret, list webhook names or send to a stored URL
+        r = olga.post("/api/discord/webhooks", json={"name": "db/main", "url": hook})
+        assert r.status_code in (403, 404), r.text
+        assert olga.post("/api/discord/webhooks", json={"name": "discord/new", "url": hook}).status_code == 403
+        assert olga.get("/api/discord/webhooks").json() == []
+        assert olga.post("/api/discord/test", json={"webhook_secret": "discord/ops"}).status_code in (403, 404)
+    assert c.post("/api/secrets/db/main/reveal").json()["value"] == "db-main-password"
+    # even an admin does not turn a password into a webhook by accident
+    assert c.post("/api/discord/webhooks", json={"name": "db/main", "url": hook}).status_code == 409
+    assert c.post("/api/discord/webhooks", json={"name": "discord/ops", "url": hook + "2"}).status_code == 200
+    assert c.post("/api/secrets/discord/ops/reveal").json()["value"] == hook + "2"
+
+
+def test_module_input_names_in_the_vault_are_reserved(env):  # noqa: F811
+    c = env
+    c.post("/api/secret-envs", json={"id": "team", "name": "Team"})
+    for body in ({"name": "inputs/web01/postgresql/db_password", "value": "planted-password", "env": "team"},
+                 {"name": "inputs/web01/postgresql/db_password", "value": "planted-password"},
+                 {"name": "app/key", "value": "some-value-123", "env": "modules"}):
+        assert c.post("/api/secrets", json=body).status_code == 422, body
+    assert c.put("/api/secrets/inputs/web01/postgresql/db_password", json={"value": "planted-pw"}).status_code == 422
+    assert c.main.store.load_secrets() == {}
+
+
+def test_only_the_owner_sets_the_owner_password(env):  # noqa: F811
+    c = env
+    tok = c.post("/api/tokens", json={"name": "adm", "scope": "admin"}).json()["token"]
+    from fastapi.testclient import TestClient
+
+    api = TestClient(c.main.app, headers={"Authorization": f"Bearer {tok}"})
+    assert api.put("/api/users/admin", json={"password": "taken-over-123"}).status_code == 403
+    c.post("/api/users", json={"name": "anna", "password": "anna-password", "role": "admin"})
+    with _login(c, "anna", "anna-password") as anna:
+        assert anna.put("/api/users/admin", json={"password": "taken-over-123"}).status_code == 403
+        assert anna.put("/api/users/admin", json={"display_name": "Boss"}).status_code == 200
+    assert c.main.auth.check_password("correct horse")
+
+
+def test_patterns_that_can_hang_are_refused_and_viewers_cannot_validate(env):  # noqa: F811
+    import time
+
+    from proxer.engine.modules import pattern_matches
+
+    t0 = time.monotonic()
+    assert not pattern_matches("(a+)+$", "a" * 60 + "!")  # would take years in-process
+    assert time.monotonic() - t0 < 10
+    assert pattern_matches(r"[a-z]+(\.[a-z]+)*", "proxer.lab.example") and not pattern_matches("[a-z]+", "ABC")
+    assert not pattern_matches("x*", "x" * 5000)
+    c = env
+    spec = {"name": "M", "inputs": {"p": {"type": "string", "pattern": "(a+)+$", "default": "a" * 40 + "!"}},
+            "steps": [{"command": {"cmd": "true", "creates": "/x"}}]}
+    assert c.post("/api/modules/validate", json={"id": "m", "spec": spec}).status_code in (200, 422)  # and returns
+    c.post("/api/users", json={"name": "vera", "password": "vera-password", "role": "viewer"})
+    with _login(c, "vera", "vera-password") as vera:
+        assert vera.post("/api/modules/validate", json={"id": "m", "spec": spec}).status_code == 403
+
+
+def test_request_limits_and_origin_check(env, monkeypatch):  # noqa: F811
+    c = env
+    assert c.post("/api/preview", content=b"x", headers={"Content-Length": str(9 * 2**20)}).status_code == 413
+    assert c.post("/api/mcp", json=[{"jsonrpc": "2.0", "id": i, "method": "ping"} for i in range(51)]
+                  ).status_code == 400
+    # X-Forwarded-Host only counts behind a configured reverse proxy
+    h = {"Origin": "https://evil.example", "X-Forwarded-Host": "evil.example"}
+    monkeypatch.delenv("PROXER_FORWARDED_ALLOW_IPS", raising=False)
+    assert c.post("/api/cron/preview", json={"cron": "* * * * *"}, headers=h).status_code == 403
+    monkeypatch.setenv("PROXER_FORWARDED_ALLOW_IPS", "10.0.0.2")
+    assert c.post("/api/cron/preview", json={"cron": "* * * * *"}, headers=h).status_code != 403
+    # a VM name that is not a name never becomes a path
+    assert c.get("/api/rollout?vm=../proxer").status_code in (404, 422)
+    assert c.main.store.get_vm("../proxer") is None
+    assert not c.main.auth.check_password("x" * 5000)
+
+
+def test_a_job_never_destroys(env):  # noqa: F811
+    from proxer.models import PipelineStep
+
+    for opts in ({"allow_destroy": True}, {"destroy_vmids": [100]}, {"allow_destroy": True, "destroy_vmids": [100]}):
+        with pytest.raises(ValidationError):
+            PipelineStep(name="x", action="apply", options=opts)
+    PipelineStep(name="x", action="apply", options={"allow_replace": True})
+
+
+def test_restore_refuses_an_archive_without_a_workspace(tmp_path):
+    import tarfile
+
+    from proxer.backup import restore_backup
+
+    ws, etc = tmp_path / "ws", tmp_path / "etc"
+    ws.mkdir()
+    (ws / "proxer.yaml").write_text("default_node: pve\n")
+    (tmp_path / "admin.hash").write_text("x")
+    arc = tmp_path / "only-config.tar.gz"
+    with tarfile.open(arc, "w:gz") as tar:
+        tar.add(tmp_path / "admin.hash", arcname="config/admin.hash")
+    with pytest.raises(ValueError, match="no workspace"):
+        restore_backup(arc, ws, etc, force=True)
+    assert (ws / "proxer.yaml").exists()
+
+
+def test_ssh_output_is_capped_and_host_key_follows_the_machine(tmp_path):
+    from proxer.engine.ssh import LocalConnection, SSHConnection, _run_capped
+
+    rc, out, err = _run_capped(["bash", "-s"], "head -c 3000000 /dev/zero | tr '\\0' x", 30, limit=1_000_000)
+    assert rc != 0 and len(out) <= 1_000_000 and "stopped" in err
+    r = LocalConnection().run("printf 'caf\\xe9 \\xff\\n'; echo ok")  # not UTF-8: no exception
+    assert r.ok and "ok" in r.out
+    assert LocalConnection().run("sleep 5", timeout=0.3).rc == 124
+    argv = SSHConnection("10.0.0.9", "proxer", tmp_path / "k", tmp_path / "kh" / "web01-101", tmp_path / "c",
+                         alias="web01-101").argv()
+    assert "HostKeyAlias=web01-101" in argv

@@ -82,6 +82,9 @@ def restore_backup(archive: Path, workspace: Path, config_dir: Path, force: bool
             top = Path(m.name).parts[0] if m.name else ""
             if top not in {"workspace", "config"} or m.issym() or m.islnk() or ".." in Path(m.name).parts:
                 raise ValueError(f"unexpected entry in backup: {m.name}")
+        if not any(Path(m.name).parts[:1] == ("workspace",) and len(Path(m.name).parts) > 1 for m in members):
+            # Restoring makes the workspace exactly the backup's: an archive without one would empty it.
+            raise ValueError("this archive holds no workspace; nothing was changed")
         staged: dict[str, Path] = {}
         try:
             for top, target in (("workspace", workspace), ("config", config_dir)):

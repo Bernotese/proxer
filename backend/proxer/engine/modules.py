@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -39,7 +40,35 @@ from .steps import COMMON_KEYS, STEP_SCHEMA, STEP_TYPES, Step, StepError, q
 BUILTIN_DIR = Path(__file__).resolve().parent.parent / "modules"
 MIN_SECRET = 6  # shortest secret input value (shorter ones could not be masked in logs)
 VAULT_REF = "vault:"  # a secret input given as vault:<name> takes its value from that vault entry
+log = logging.getLogger(__name__)
 VAULT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,127}$")
+MAX_PATTERN = 300
+# A quantified group whose body has an unbounded quantifier or an alternation: (a+)+, (a*)*, (a|aa)+, (.+){2,}
+NESTED_QUANTIFIER_RE = re.compile(r"\((?:[^()\\]|\\.)*(?:[+*|]|\{\d*,\})(?:[^()\\]|\\.)*\)(?:[+*]|\{\d*,\})")
+MAX_MATCH_CHARS = 4000  # longer values never match a pattern
+MATCH_TIMEOUT = 2.0
+
+
+def pattern_matches(pattern: str, text: str) -> bool:
+    """``re.fullmatch`` that cannot hang the service. Python's re has no timeout and holds the GIL, so a
+    pattern that backtracks exponentially, like ``(a+)+$``, would freeze every thread on one value
+    (ReDoS). Patterns with a repeated group that itself repeats or alternates are therefore matched in
+    a child process with a time limit; too slow counts as no match."""
+    if len(text) > MAX_MATCH_CHARS:
+        return False
+    if not NESTED_QUANTIFIER_RE.search(pattern):
+        return re.fullmatch(pattern, text) is not None
+    import subprocess
+    import sys
+
+    code = "import re,sys; p,t=sys.stdin.read().split('\\0',1); sys.exit(0 if re.fullmatch(p,t) else 1)"
+    try:
+        return subprocess.run([sys.executable, "-I", "-c", code], input=f"{pattern}\0{text}", text=True,
+                              capture_output=True, timeout=MATCH_TIMEOUT).returncode == 0
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        log.warning("pattern %r took longer than %.0f s on a value of %d characters: counted as no match",
+                    pattern[:80], MATCH_TIMEOUT, len(text))
+        return False
 # ${secret:NAME}, ${secret:NAME#field}, ${secret:NAME|generate,length=24,charset=symbols,env=apps}: in any
 # input value (and so in job params, container environments, ...). Resolved when a job runs; with
 # ``generate`` a missing entry is created first (password, token or ssh-key).
@@ -244,6 +273,9 @@ def lint(mod: Module, folder: Path) -> list[str]:
         if not re.match(r"^[a-z_][a-z0-9_]*$", key):
             errors.append(f"input '{key}': use lowercase letters, digits and _ (it is used as inputs.{key})")
         if spec.pattern:
+            if len(spec.pattern) > MAX_PATTERN:
+                errors.append(f"input '{key}': pattern is longer than {MAX_PATTERN} characters")
+                continue
             try:
                 re.compile(spec.pattern)
             except re.error as e:
@@ -345,8 +377,6 @@ def _check_value(spec: Input, v: Any) -> list[str]:
     if isinstance(v, list) and any(isinstance(x, str) and SECRET_REF in x for x in v):
         refs = [x for x in v if isinstance(x, str) and SECRET_REF in x]
         return check_secret_refs(refs) + _check_value(spec, [x for x in v if x not in refs])
-    if isinstance(v, str) and ("{{" in v or "{%" in v) and spec.type not in ("text",):
-        return []  # expressions are checked when they are rendered
     if spec.type == "secret" and isinstance(v, str) and v.startswith(VAULT_REF):
         # A reference to a vault entry; the value is checked once it is read at run time.
         return [] if VAULT_NAME_RE.match(v[len(VAULT_REF):]) else [f"'{v}' is not a valid vault entry name"]
@@ -381,13 +411,13 @@ def _check_value(spec: Input, v: Any) -> list[str]:
                 out.append(f"shorter than {spec.min:g} characters")
             if spec.max is not None and len(x) > spec.max:
                 out.append(f"longer than {spec.max:g} characters")
-        if spec.pattern and spec.type in ("string", "list", "secret") and x and not re.fullmatch(spec.pattern, x):
+        if spec.pattern and spec.type in ("string", "list", "secret") and x and not pattern_matches(spec.pattern, x):
             out.append(f"'{x if spec.type != 'secret' else '***'}' does not match {spec.pattern}")
         if spec.pattern and spec.type == "text":
             # Multi-line inputs: every line that is not empty or a # comment must match.
             for n, line in enumerate(x.splitlines(), 1):
                 t = line.strip()
-                if t and not t.startswith("#") and not re.fullmatch(spec.pattern, t):
+                if t and not t.startswith("#") and not pattern_matches(spec.pattern, t):
                     out.append(f"line {n} '{t[:60]}' does not match {spec.pattern}")
     return out
 
