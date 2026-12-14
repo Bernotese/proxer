@@ -33,6 +33,8 @@ class FakePVE:
         self.auto_poweroff = True  # a started VM with cicustom powers itself off (image builds)
         self.fail_tasks: set[str] = set()  # task types that end with an error
         self.status_code: int | None = None  # force every answer to this status
+        self.resource_lag = 0  # /cluster/resources shows a new template only after this many more reads
+        self._lagging: dict[int, int] = {}
         self._mac = itertools.count(0x10)
         self._task = itertools.count(1)
         self.tasks: dict[str, dict] = {}
@@ -78,8 +80,12 @@ class FakePVE:
 
     def _row(self, vm: dict) -> dict:
         c = vm["config"]
+        template = int(c.get("template", 0))
+        if template and self._lagging.get(vm["vmid"], 0) > 0:  # like pvestatd, a few seconds behind
+            self._lagging[vm["vmid"]] -= 1
+            template = 0
         return {"id": f"qemu/{vm['vmid']}", "type": "qemu", "vmid": vm["vmid"], "name": c.get("name"),
-                "node": vm["node"], "status": vm["status"], "template": int(c.get("template", 0)),
+                "node": vm["node"], "status": vm["status"], "template": template,
                 "tags": c.get("tags", ""), "maxcpu": c.get("cores", 1), "maxmem": int(c.get("memory", 512)) << 20,
                 "cpu": 0.1 if vm["status"] == "running" else 0, "mem": 0, "uptime": 60 if vm["status"] == "running"
                 else 0}
@@ -225,6 +231,7 @@ class FakePVE:
                 if vm["status"] != "stopped":
                     raise ValueError("VM is running")
                 cfg["template"] = 1
+                self._lagging[vmid] = self.resource_lag
                 return self._upid("qmtemplate", vmid)
             if method == "DELETE" and rest == "":
                 if vm["status"] == "running":

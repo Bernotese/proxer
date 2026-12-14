@@ -479,6 +479,7 @@ class VMApplier:
         self.c, self.s, self.key, self.r = client, s, proxer_key, report
         self.on_vmid, self.on_address, self.opts = on_vmid, on_address, opts
         self.failed: list[str] = []
+        self.destroyed: list[tuple[str, int]] = []  # orphans (no longer in the spec) this run destroyed
 
     def run(self, p: Plan) -> bool:
         for vp in p.vms:
@@ -531,6 +532,7 @@ class VMApplier:
                 continue
             try:
                 self.destroy(c.vmid or 0, str(c.current), c.vm)
+                self.destroyed.append((c.vm, c.vmid or 0))
             except ProxmoxError as e:
                 self.r.log(f"✘ destroy {c.vm}: {e}")
                 self.failed.append(c.vm)

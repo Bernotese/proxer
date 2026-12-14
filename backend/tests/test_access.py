@@ -56,6 +56,14 @@ def test_users_roles_and_sessions(env):  # noqa: F811
         assert alice.get("/api/vms").status_code == 401
         assert TestClient(c.main.app).post("/api/auth/login", json={"username": "alice", "password": "alice-new-pw"}
                                            ).status_code == 401
+    # a viewer can log out (POST with read scope), and the session is gone on the server
+    c.post("/api/users", json={"name": "vera", "password": "vera-password", "role": "viewer"})
+    vera = _login(c, "vera", "vera-password")
+    with vera:
+        cookie = vera.cookies.get("proxer_session")
+        assert vera.post("/api/auth/logout").status_code == 200
+        assert TestClient(c.main.app).get("/api/vms", cookies={"proxer_session": cookie}).status_code == 401
+    assert c.delete("/api/users/vera").status_code == 200
     # the owner cannot be removed or demoted; you cannot remove yourself
     assert c.delete("/api/users/admin").status_code == 422
     assert c.put("/api/users/admin", json={"role": "viewer"}).status_code == 422

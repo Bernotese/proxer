@@ -153,6 +153,19 @@ class ImageBuilder:
     def rows(self) -> list[dict]:
         return [r for r in (self.c.get("/cluster/resources", type="vm") or []) if r.get("type") in ("qemu", "lxc")]
 
+    def wait_listed(self, vmid: int, tag: str, timeout: float = 60) -> None:
+        """Proxmox lists a new template in /cluster/resources only once its status daemon has caught up
+        (some seconds). Wait for it, so a plan right after the build (the next step of a pipeline) finds it."""
+        deadline = time.monotonic() + timeout
+        while True:
+            row = next((r for r in self.rows() if int(r.get("vmid") or 0) == vmid), None)
+            if row and row.get("template") and tag in tags_of(row.get("tags")):
+                return
+            if time.monotonic() > deadline:
+                self.r.log(f"! template {vmid} is not listed by Proxmox yet; a plan started right now may not see it")
+                return
+            time.sleep(min(self.poll, 2) or 0.01)
+
     def free_vmid(self, rows: list[dict]) -> int:
         """The first ID in the template range that is free. With a pool-scoped token Proxer cannot see
         every VM, so Proxmox confirms each candidate (/cluster/nextid?vmid=N fails for a used ID)."""
@@ -256,6 +269,7 @@ class ImageBuilder:
         except (ProxmoxError, EngineError):
             self.r.log(f"! {img.id}: build VM {vmid} is kept so you can look at it; delete it when done")
             raise
+        self.wait_listed(vmid, image_tag(img.id))
         self.r.log(f"✔ {img.id}: template {vmid} ready")
         self.r.event("image", image=img.id, step="template", status="done", vmid=vmid)
         self.prune(img)

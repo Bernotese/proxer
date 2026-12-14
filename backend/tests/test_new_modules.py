@@ -171,10 +171,14 @@ def test_router_dnsmasq_toggles():
         "dhcp_start": "10.10.0.50", "dhcp_end": "10.10.0.60", "dhcp_lease": "1d"})
     assert "port=0" not in both and "no-resolv\nserver=1.1.1.1" in both
     assert "local=/lab.internal/\ndomain=lab.internal" in both and "dns-server" not in both
+    # the router's own name is its LAN address, not the 127.0.1.1 of its /etc/hosts
+    assert "no-hosts\nhost-record=router01,router01.lab.internal,10.10.0.1\n" in both
     assert "dhcp-range=10.10.0.50,10.10.0.60,255.255.255.0,1d" in both
     assert "dhcp-host=bc:24:11:aa:bb:cc,10.10.0.20,db01\ndhcp-host=bc:24:11:aa:bb:cd,10.10.0.21\n" in both
     dns = render("router", "dnsmasq.conf.j2", {"dns_forwarder": True})
     assert "dhcp-range" not in dns and "no-resolv" not in dns  # upstream = the router's own resolver
+    assert "host-record=router01,10.10.0.1" in dns
+    assert "no-hosts" not in render("router", "dnsmasq.conf.j2", {"dhcp": True})  # no DNS at all: port=0
     small = VM(name="r", networks=[Network(), Network(bridge="vmbr1", mode="static", address="10.10.0.1/28")])
     assert "dhcp-range=10.10.0.8,10.10.0.14,255.255.255.240" in render("router", "dnsmasq.conf.j2", {"dhcp": True},
                                                                        vm=small)

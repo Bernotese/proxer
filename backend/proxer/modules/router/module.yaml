@@ -20,6 +20,8 @@ notes: |
   the LAN interface only, so it does not clash with systemd-resolved's stub on 127.0.0.53), and a
   firewall (forwarding dropped except LAN to WAN and replies, input allowlist, port forwards from
   the WAN to LAN machines). Turning an option off removes its configuration and stops dnsmasq again.
+  With the DNS forwarder the router's own name (and <name>.<local domain>) resolves to its LAN
+  address; the router's /etc/hosts is not served to the LAN (it maps the name to 127.0.1.1).
 
   With the firewall module (ufw) on the same machine, ufw also filters forwarded traffic (its
   default forward policy is drop). The router then adds `ufw route allow in on <lan> out on <wan>`

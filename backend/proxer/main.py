@@ -170,7 +170,7 @@ def _scope_allows(scope: str, method: str, path: str, token: bool = True) -> boo
         return token and path.startswith(SECRETS_SCOPE_PATHS) and not _admin_only(method, path)
     if _admin_only(method, path):
         return False
-    if path.startswith(SECRET_PATHS) or path in ("/api/auth/password", "/api/auth/me"):
+    if path.startswith(SECRET_PATHS) or path in ("/api/auth/password", "/api/auth/me", "/api/auth/logout"):
         return True
     return scope == "write" or method in SAFE_METHODS or path in READ_ONLY_POSTS
 
