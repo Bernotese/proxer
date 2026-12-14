@@ -676,7 +676,8 @@ other findings; `summary.kernel` in the API is the number of kernel findings.
 update and vulnerability check by itself (`updates_interval_hours`, off by default; it shows up
 under Schedules) and a Discord webhook from the secret store (`alerts`). After a check, one
 message lists per machine the findings at the chosen severity or worse that the last scan of that
-machine did not have (`new` in the report). The first scan of a machine reports everything it
+machine did not have (`new` in the report); kernel advisories without a fix are left out of the
+message. The first scan of a machine reports everything it
 finds. A failed message is noted in the run and never fails the check.
 
 On the Updates page, **Known vulnerabilities** shows the totals by severity (click one to

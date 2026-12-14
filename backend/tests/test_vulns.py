@@ -355,3 +355,16 @@ def test_update_interval_as_cron():
     assert cron(24) == ["17 4 * * *"] and cron(5) == ["@every 300m"] and cron(48) == ["@every 2880m"]
     for h in (1, 5, 6, 24, 48):
         parse(cron(h)[0])
+
+
+def test_alert_leaves_out_kernel_advisories_without_a_fix():
+    from proxer.notify import new_findings_payload
+
+    def f(vid, fix, kernel=True):
+        return {"id": vid, "cve": vid, "severity": "critical", "score": 9.0, "package": "linux", "fix": fix,
+                **({"kernel": "6.8.0-45-generic"} if kernel else {})}
+
+    assert new_findings_payload({"web01": [f("CVE-1", "none")]}, "high", None, None) is None
+    got = new_findings_payload({"web01": [f("CVE-1", "none"), f("CVE-2", "fixable"), f("CVE-3", "none", False)]},
+                               "high", None, None)
+    assert got["embeds"][0]["title"].startswith("2 new") and "CVE-1" not in got["embeds"][0]["fields"][0]["value"]
