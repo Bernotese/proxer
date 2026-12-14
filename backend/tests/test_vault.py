@@ -223,7 +223,7 @@ def test_secrets_api_and_scopes(env):  # noqa: F811
     r = c.post("/api/secrets", json={"name": "db/main", "kind": "password", "value": "api-secret-1",
                                      "description": "main", "tags": ["db"]})
     assert r.status_code == 200, r.text
-    assert r.json()["created_by"] == "user" and "value" not in r.json()
+    assert r.json()["created_by"] == "user:admin" and "value" not in r.json()
     assert c.post("/api/secrets", json={"name": "db/main", "value": "x"}).status_code == 409
     assert c.post("/api/secrets", json={"name": "audit", "value": "x"}).status_code == 422
     assert c.post("/api/secrets", json={"name": "Bad", "value": "x"}).status_code == 422
@@ -248,16 +248,40 @@ def test_secrets_api_and_scopes(env):  # noqa: F811
     assert c.put("/api/secrets/db/main", json={"kind": "password", "value": "api-secret-2"}).json()["version"] == 2
 
     read, write, admin = _token(c, "read"), _token(c, "write"), _token(c, "admin")
-    assert c.get("/api/secrets", headers=read).status_code == 200
-    assert c.get("/api/secrets/db/main", headers=read).status_code == 200
-    assert c.post("/api/secrets/db/main/reveal", headers=read).status_code == 403
-    assert c.post("/api/secrets", headers=read, json={"name": "x", "value": "y"}).status_code == 403
-    assert c.delete("/api/secrets/db/main", headers=read).status_code == 403
+    # Without a grant, tokens that are not admin see no secret at all.
+    assert c.get("/api/secrets", headers=read).json() == []
+    assert c.get("/api/secrets/db/main", headers=read).status_code == 404
+    assert c.post("/api/secrets/db/main/reveal", headers=read).status_code == 404
+    assert c.post("/api/secrets", headers=write, json={"name": "x/y", "value": "yyyyyy"}).status_code == 403
     assert c.post("/api/secrets/generate", headers=read, json={"length": 16}).status_code == 200
-    r = c.post("/api/secrets", headers=write, json={"name": "ci/token", "kind": "token", "value": "ci-token-value"})
-    assert r.status_code == 200 and r.json()["created_by"] == "token:t-write"
-    assert c.post("/api/secrets/ci/token/reveal", headers=write).status_code == 403
+    # Grants per environment: t-read may read in default, t-write may write in a new "ci" environment.
+    r = c.put("/api/secret-envs/default", json={"name": "General", "access": [
+        {"subject": "token:t-read", "level": "read"}, {"subject": "token:t-write", "level": "list"}]})
+    assert r.status_code == 200, r.text
+    assert c.post("/api/secret-envs", headers=write, json={"id": "ci", "name": "CI"}).status_code == 403
+    ci = {"id": "ci", "name": "CI", "jobs": False, "access": [{"subject": "token:t-write", "level": "write"}]}
+    assert c.post("/api/secret-envs", json=ci).status_code == 200
+    assert c.get("/api/secrets/db/main", headers=read).status_code == 200
+    assert c.post("/api/secrets/db/main/reveal", headers=read).json()["value"] == "api-secret-2"
+    assert c.post("/api/secrets", headers=read, json={"name": "x", "value": "yyyyyy"}).status_code == 403
+    assert c.delete("/api/secrets/db/main", headers=read).status_code == 403
+    assert c.post("/api/secrets/db/main/reveal", headers=write).status_code == 403  # list only
+    assert c.post("/api/secrets", headers=write, json={"name": "ci/token", "kind": "token", "value": "x" * 8}
+                  ).status_code == 403  # default env: list only
+    r = c.post("/api/secrets", headers=write, json={"name": "ci/token", "kind": "token", "value": "ci-token-value",
+                                                    "env": "ci"})
+    assert r.status_code == 200 and r.json()["created_by"] == "token:t-write" and r.json()["env"] == "ci"
+    assert c.post("/api/secrets/ci/token/reveal", headers=write).json()["value"] == "ci-token-value"
+    assert c.get("/api/secrets/ci/token", headers=read).status_code == 404  # t-read has no grant in ci
+    assert [e["id"] for e in c.get("/api/secret-envs", headers=read).json()] == ["default"]
+    assert "access" not in c.get("/api/secret-envs", headers=read).json()[0]
+    # moving into an environment needs write there too
+    assert c.put("/api/secrets/ci/token", headers=write, json={"kind": "token", "env": "default"}).status_code == 403
     assert c.post("/api/secrets/ci/token/reveal", headers=admin).json()["value"] == "ci-token-value"
+    assert c.delete("/api/secret-envs/ci").status_code == 422  # not empty
+    toks = {t["name"]: t for t in c.get("/api/tokens").json()}
+    assert toks["t-write"]["envs"] == [{"env": "default", "name": "General", "level": "list"},
+                                       {"env": "ci", "name": "CI", "level": "write"}]
 
     audit = c.get("/api/secrets/audit").json()
     assert {"actor": "token:t-admin", "action": "reveal", "name": "ci/token"}.items() <= audit[0].items()
@@ -265,6 +289,9 @@ def test_secrets_api_and_scopes(env):  # noqa: F811
     assert "api-secret" not in text and "ci-token-value" not in text
     assert c.delete("/api/secrets/ci/token", headers=write).json()["ok"]
     assert c.get("/api/secrets/ci/token").status_code == 404
+    assert c.delete("/api/secret-envs/ci").json()["ok"]
+    assert c.delete("/api/tokens/t-read").json()["ok"]  # its grants go with it
+    assert c.get("/api/secret-envs").json()[0]["access"] == [{"subject": "token:t-write", "level": "list"}]
     assert c.get("/api/files/content", params={"path": ".proxer/vault.enc"}).status_code == 404
     assert any(x["id"] == "vault" and x["ok"] for x in c.get("/api/doctor").json())
 
@@ -298,7 +325,7 @@ def test_job_generates_secret_and_masks_it(env):  # noqa: F811
 
     # a plain secret input saved through the API ends up in the vault, recorded with the actor
     r = c.put("/api/vms/web01", json=WEB)
-    assert c.get("/api/secrets/inputs/web01/postgresql/db_password").json()["created_by"] == "user"
+    assert c.get("/api/secrets/inputs/web01/postgresql/db_password").json()["created_by"] == "user:admin"
 
 
 def test_secret_rules_lint_and_short_values(tmp_path):

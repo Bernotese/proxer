@@ -16,6 +16,12 @@ An entry::
     version      counts every change of the value
     info         derived, non-secret facts (certificate subject, issuer, expiry)
 
+Every entry belongs to one **environment** (``env``): a group of secrets with its own access rules,
+kept in the same encrypted file so nobody can change them behind the API's back. An environment says
+whether jobs (pipelines, modules) may use its secrets and which users, roles and API tokens may list,
+read or write them; admins (role admin, admin-scoped tokens) may do everything everywhere. Two exist
+from the start: ``default`` (General) and ``modules`` (secret module inputs, managed by Proxer).
+
 Metadata (``list``, ``meta``) never carries values. Values never go into logs, exceptions or the
 audit log (``.proxer/vault-audit.jsonl``), which records who did what to which entry, and when.
 """
@@ -54,6 +60,72 @@ MIN_PASSWORD = 6
 AUDIT_MAX_BYTES = 4 * 1024 * 1024
 _AAD = b"proxer-vault-v1"
 _FORMAT = "proxer-vault"
+
+
+ENV_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+LEVELS = ("none", "list", "read", "write")  # list: names and metadata; read: also values; write: also change
+SUBJECT_RE = re.compile(r"^(user:[a-z][a-z0-9_]{1,31}|role:(admin|operator|viewer)|token:[A-Za-z0-9._-]{1,64})$")
+DEFAULT_ENV = "default"
+MODULES_ENV = "modules"
+INPUTS_PREFIX = "inputs/"
+
+
+def _default_envs() -> dict[str, dict]:
+    return {
+        DEFAULT_ENV: {"id": DEFAULT_ENV, "name": "General", "color": "blue", "jobs": True, "access": [],
+                      "description": "Shared secrets. Only admins see them unless you grant access.",
+                      "system": True, "created": time.time()},
+        MODULES_ENV: {"id": MODULES_ENV, "name": "Module inputs", "color": "gray", "jobs": True, "access": [],
+                      "description": "Secret module inputs of machines, jobs and the baseline. Proxer manages "
+                                     "these when you save a machine.", "system": True, "created": time.time()},
+    }
+
+
+def env_for_name(name: str) -> str:
+    """The environment an entry without one belongs to (entries from before environments)."""
+    return MODULES_ENV if name.startswith(INPUTS_PREFIX) else DEFAULT_ENV
+
+
+class Principal:
+    """Who asks: a user session (with its role), an API token (with its scope) or a job."""
+
+    def __init__(self, kind: str, name: str, role: str = "viewer"):
+        self.kind, self.name, self.role = kind, name, role  # role: user role, or token scope
+
+    @property
+    def admin(self) -> bool:
+        return self.role == "admin" and self.kind in ("user", "token")
+
+    @property
+    def actor(self) -> str:
+        return f"{self.kind}:{self.name}"
+
+    def subjects(self) -> set[str]:
+        if self.kind == "user":
+            return {f"user:{self.name}", f"role:{self.role}"}
+        if self.kind == "token":
+            return {f"token:{self.name}"}
+        return set()
+
+
+def access_level(env: dict | None, who: Principal) -> str:
+    """What ``who`` may do in ``env``: none, list, read or write."""
+    if env is None:
+        return "none"
+    if who.admin:
+        return "write"
+    if who.kind == "job":
+        return "write" if env.get("jobs") else "none"  # jobs read and generate
+    subjects = who.subjects()
+    best = 0
+    for g in env.get("access") or []:
+        if g.get("subject") in subjects and g.get("level") in LEVELS:
+            best = max(best, LEVELS.index(g["level"]))
+    return LEVELS[best]
+
+
+def allows(level: str, needed: str) -> bool:
+    return LEVELS.index(level) >= LEVELS.index(needed)
 
 
 class VaultError(Exception):
@@ -168,6 +240,23 @@ class Vault:
             os.close(fd)
 
     def _load(self) -> dict[str, dict]:
+        return self._load_state()["entries"]
+
+    def _load_state(self) -> dict[str, dict]:
+        """{"entries": {...}, "envs": {...}}; entries and files from before environments are migrated."""
+        state = self._read_state()
+        envs = state.get("envs")
+        if not isinstance(envs, dict) or not envs:
+            envs = _default_envs()
+        for k, v in _default_envs().items():
+            envs.setdefault(k, v)
+        entries = state.get("entries") or {}
+        for n, e in entries.items():
+            if e.get("env") not in envs:
+                e["env"] = env_for_name(n) if e.get("env") is None else DEFAULT_ENV
+        return {"entries": entries, "envs": envs}
+
+    def _read_state(self) -> dict:
         if not self.path.exists():
             return {}
         try:
@@ -181,12 +270,13 @@ class Vault:
             plain = AESGCM(self._key()).decrypt(nonce, data, _AAD)
         except InvalidTag:
             raise VaultError(f"cannot decrypt {self.path}: wrong key or damaged file") from None
-        return json.loads(plain).get("entries", {})
+        data = json.loads(plain)
+        return data if isinstance(data, dict) else {}
 
-    def _save(self, entries: dict[str, dict]) -> None:
+    def _save(self, state: dict[str, dict]) -> None:
         key = self._key(create=True)
         nonce = os.urandom(12)
-        plain = json.dumps({"entries": entries}, separators=(",", ":")).encode()
+        plain = json.dumps({"entries": state["entries"], "envs": state["envs"]}, separators=(",", ":")).encode()
         data = AESGCM(key).encrypt(nonce, plain, _AAD)
         _write_private(self.path, json.dumps({
             "format": _FORMAT, "version": 1, "cipher": "AES-256-GCM",
@@ -194,10 +284,15 @@ class Vault:
 
     @contextlib.contextmanager
     def _edit(self) -> Iterator[dict[str, dict]]:
+        with self._edit_state() as state:
+            yield state["entries"]
+
+    @contextlib.contextmanager
+    def _edit_state(self) -> Iterator[dict[str, dict]]:
         with self._lock, self._file_lock():
-            entries = self._load()
-            yield entries
-            self._save(entries)
+            state = self._load_state()
+            yield state
+            self._save(state)
 
     def check(self) -> str:
         """'' if the vault opens, else the reason (for `proxer doctor`)."""
@@ -247,11 +342,94 @@ class Vault:
     def _meta(e: dict) -> dict:
         return {k: v for k, v in e.items() if k not in ("value", "fields")} | {"fields": sorted(e.get("fields") or {})}
 
-    def list(self, prefix: str = "") -> list[dict]:
+    def list(self, prefix: str = "", env: str | None = None) -> list[dict]:
         """Metadata of every entry (sorted by name), never values."""
         with self._lock:
             entries = self._load()
-        return [self._meta(e) for n, e in sorted(entries.items()) if n.startswith(prefix)]
+        return [self._meta(e) for n, e in sorted(entries.items())
+                if n.startswith(prefix) and (env is None or e.get("env") == env)]
+
+    def env_of(self, name: str) -> str | None:
+        with self._lock:
+            e = self._load().get(name)
+        return e.get("env") if e else None
+
+    # --- environments ------------------------------------------------------------------------------
+    def envs(self) -> list[dict]:
+        """Every environment with its entry count, in the order system first, then by name."""
+        with self._lock:
+            state = self._load_state()
+        counts: dict[str, int] = {}
+        for e in state["entries"].values():
+            counts[e["env"]] = counts.get(e["env"], 0) + 1
+        out = [dict(v, count=counts.get(k, 0)) for k, v in state["envs"].items()]
+        return sorted(out, key=lambda v: (not v.get("system"), v["id"] != DEFAULT_ENV, v.get("name", v["id"]).lower()))
+
+    def env(self, env_id: str) -> dict | None:
+        with self._lock:
+            return self._load_state()["envs"].get(env_id)
+
+    def save_env(self, env_id: str, *, name: str, description: str = "", color: str = "blue", jobs: bool = True,
+                 access: list[dict] | None = None, source: str = "user", create: bool = False) -> dict:
+        """Create or change an environment (id, name, colour, whether jobs may use it, who has access)."""
+        if not ENV_RE.match(env_id):
+            raise ValueError("environment id: lowercase letters, digits and -, up to 32, starting with a letter "
+                             "or digit")
+        if not name.strip() or len(name) > 64:
+            raise ValueError("environment name: 1 to 64 characters")
+        grants: list[dict] = []
+        seen: set[str] = set()
+        for g in access or []:
+            subj, level = str(g.get("subject", "")), str(g.get("level", ""))
+            if not SUBJECT_RE.match(subj):
+                raise ValueError(f"access: '{subj}' is not user:<name>, role:<admin|operator|viewer> or "
+                                 "token:<name>")
+            if level not in LEVELS[1:]:
+                raise ValueError(f"access for {subj}: level must be list, read or write")
+            if subj in seen:
+                raise ValueError(f"access: {subj} is listed twice")
+            seen.add(subj)
+            grants.append({"subject": subj, "level": level})
+        with self._edit_state() as state:
+            old = state["envs"].get(env_id)
+            if create and old:
+                raise ValueError(f"an environment '{env_id}' exists already")
+            if not create and not old:
+                raise KeyError(env_id)
+            state["envs"][env_id] = {
+                "id": env_id, "name": name.strip(), "description": description[:500], "color": color[:16] or "blue",
+                "jobs": bool(jobs), "access": grants, "system": bool(old and old.get("system")),
+                "created": old["created"] if old else time.time(), "updated": time.time(), "updated_by": source}
+            out = dict(state["envs"][env_id])
+        self.audit("env-create" if create else "env-update", f"env:{env_id}", source,
+                   access=[f"{g['subject']}={g['level']}" for g in grants], jobs=bool(jobs))
+        return out
+
+    def delete_env(self, env_id: str, source: str = "user") -> None:
+        """Remove an empty environment. The two built-in ones stay."""
+        with self._edit_state() as state:
+            env = state["envs"].get(env_id)
+            if env is None:
+                raise KeyError(env_id)
+            if env.get("system"):
+                raise ValueError(f"'{env_id}' is built in and cannot be removed")
+            used = [n for n, e in state["entries"].items() if e.get("env") == env_id]
+            if used:
+                raise ValueError(f"'{env_id}' still holds {len(used)} secret(s); move or delete them first")
+            del state["envs"][env_id]
+        self.audit("env-delete", f"env:{env_id}", source)
+
+    def move(self, name: str, env_id: str, source: str = "user") -> bool:
+        with self._edit_state() as state:
+            e = state["entries"].get(name)
+            if e is None:
+                return False
+            if env_id not in state["envs"]:
+                raise ValueError(f"no environment '{env_id}'")
+            old = e.get("env")
+            e["env"], e["updated"], e["updated_by"] = env_id, time.time(), source
+        self.audit("move", name, source, env=env_id, old_env=old)
+        return True
 
     def meta(self, name: str) -> dict | None:
         with self._lock:
@@ -296,19 +474,24 @@ class Vault:
                 raise ValueError(f"field '{k}' must be text of at most {MAX_VALUE // 1024} KiB")
 
     def put(self, name: str, value: str, kind: str = "text", description: str = "", source: str = "user", *,
-            fields: dict[str, str] | None = None, tags: list[str] | None = None) -> None:
-        """Create or replace an entry. ``fields``/``tags`` None keep the stored ones."""
+            fields: dict[str, str] | None = None, tags: list[str] | None = None, env: str | None = None) -> None:
+        """Create or replace an entry. ``fields``/``tags``/``env`` None keep the stored ones (a new entry
+        without ``env`` goes to modules for inputs/..., else to default)."""
         self._validate(name, value, kind, fields)
         if kind in ("password", "token") and len(value) < MIN_PASSWORD:
             # Shorter values cannot be masked in job logs without masking ordinary words too.
             raise ValueError(f"a {kind} needs at least {MIN_PASSWORD} characters")
         now = time.time()
-        with self._edit() as entries:
+        with self._edit_state() as state:
+            entries = state["entries"]
             old = entries.get(name)
+            target = env or (old or {}).get("env") or env_for_name(name)
+            if target not in state["envs"]:
+                raise ValueError(f"no environment '{target}'")
             new_fields = dict(old.get("fields") or {}) if old and fields is None else dict(fields or {})
             changed = not old or old["value"] != value or (old.get("fields") or {}) != new_fields
             entries[name] = {
-                "name": name, "kind": kind, "value": value, "fields": new_fields,
+                "name": name, "kind": kind, "value": value, "fields": new_fields, "env": target,
                 "description": description if description or not old else old.get("description", ""),
                 "tags": list(tags) if tags is not None else list(old.get("tags", []) if old else []),
                 "created": old["created"] if old else now, "updated": now if changed or not old else old["updated"],
@@ -316,7 +499,8 @@ class Vault:
                 "version": (old.get("version", 1) + (1 if changed else 0)) if old else 1,
                 "info": _derive_info(kind, value, new_fields),
             }
-        self.audit("update" if old else "create", name, source, kind=kind, **({} if changed else {"value": "same"}))
+        self.audit("update" if old else "create", name, source, kind=kind, env=target,
+                   **({} if changed else {"value": "same"}))
 
     def update_meta(self, name: str, source: str = "user", *, description: str | None = None,
                     tags: list[str] | None = None, kind: str | None = None) -> bool:
@@ -339,14 +523,18 @@ class Vault:
         return True
 
     def ensure(self, name: str, *, length: int = 32, kind: str = "password", source: str = "job",
-               description: str = "", charset: str = "alnum") -> str:
-        """The entry's value; generated (and stored) first if it does not exist yet."""
+               description: str = "", charset: str = "alnum", env: str | None = None) -> str:
+        """The entry's value; generated (and stored, in ``env`` or default) first if it does not exist yet."""
         if not valid_name(name):
             raise ValueError("name: lowercase letters, digits and . _ / -")
         if kind not in KINDS:
             raise ValueError(f"kind must be one of {', '.join(KINDS)}")
-        with self._edit() as entries:
+        target = env or env_for_name(name)
+        with self._edit_state() as state:
+            entries = state["entries"]
             e = entries.get(name)
+            if e is None and target not in state["envs"]:
+                raise ValueError(f"no environment '{target}'")
             if e:
                 value = e["value"]
                 created = False
@@ -357,13 +545,13 @@ class Vault:
                 else:
                     value = generate_password(length, charset)
                 now = time.time()
-                entries[name] = {"name": name, "kind": kind, "value": value, "fields": fields,
+                entries[name] = {"name": name, "kind": kind, "value": value, "fields": fields, "env": target,
                                  "description": description or "generated", "tags": [], "created": now,
                                  "updated": now, "created_by": source, "updated_by": source, "version": 1,
                                  "info": _derive_info(kind, value, fields)}
                 created = True
         if created:
-            self.audit("generate", name, source, kind=kind)
+            self.audit("generate", name, source, kind=kind, env=target)
         else:
             self.audit("read", name, source)
         return value
@@ -410,6 +598,7 @@ class Vault:
                     continue
                 changed.append(n)
                 entries[n] = {"name": n, "kind": old["kind"] if old else kind, "value": v,
+                              "env": (old or {}).get("env") or env_for_name(n),
                               "fields": dict(old.get("fields") or {}) if old else {},
                               "description": (old or {}).get("description") or description,
                               "tags": (old or {}).get("tags", []), "created": old["created"] if old else now,

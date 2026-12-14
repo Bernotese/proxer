@@ -24,6 +24,15 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--port", type=int, default=int(os.environ.get("PROXER_PORT", "8080")))
     pw = sub.add_parser("passwd", help="set the admin password (logs out all sessions)")
     pw.add_argument("--stdin", action="store_true", help="read the password from stdin")
+    pw.add_argument("--user", default="admin", help="set this user's password instead (logs them out)")
+    us = sub.add_parser("user", help="further logins with a role (admin, operator, viewer)")
+    uss = us.add_subparsers(dest="user_cmd", required=True)
+    ua = uss.add_parser("add", help="create a user; the password is read like for passwd")
+    ua.add_argument("name")
+    ua.add_argument("--role", choices=["admin", "operator", "viewer"], default="viewer")
+    ua.add_argument("--stdin", action="store_true", help="read the password from stdin")
+    uss.add_parser("list", help="list users and their roles")
+    uss.add_parser("remove", help="delete a user").add_argument("name")
     sub.add_parser("version", help="print the version")
     sub.add_parser("doctor", help="check that Proxmox, the token, templates and tools are ready")
     bk = sub.add_parser("backup", help="archive the workspace (spec, secrets, job logs) and /etc/proxer")
@@ -36,8 +45,9 @@ def main(argv: list[str] | None = None) -> int:
     tks = tk.add_subparsers(dest="token_cmd", required=True)
     tc = tks.add_parser("create", help="create a token and print it once")
     tc.add_argument("name")
-    tc.add_argument("--scope", choices=["read", "write", "admin"], default="write",
-                    help="read: only GET; write: everything but tokens and settings (default); admin: all")
+    tc.add_argument("--scope", choices=["read", "write", "admin", "secrets"], default="write",
+                    help="read: only GET; write: everything but tokens and settings (default); admin: all; "
+                         "secrets: only the secret store, in the environments that grant the token access")
     tc.add_argument("--expires-days", type=float, help="the token stops working after this many days")
     tks.add_parser("list", help="list tokens")
     tks.add_parser("revoke", help="revoke a token").add_argument("name")
@@ -78,7 +88,9 @@ def main(argv: list[str] | None = None) -> int:
         print(__version__)
         return 0
     if args.cmd == "passwd":
-        return _passwd(args.stdin)
+        return _passwd(args.stdin, args.user)
+    if args.cmd == "user":
+        return _user(args)
     if args.cmd == "doctor":
         return _doctor()
     if args.cmd == "backup":
@@ -351,24 +363,60 @@ def _job(args: argparse.Namespace) -> int:
         return 1
 
 
-def _passwd(from_stdin: bool) -> int:
+def _read_password(from_stdin: bool, prompt: str) -> str | None:
+    if from_stdin:
+        return sys.stdin.readline().rstrip("\n")
+    password = getpass.getpass(prompt)
+    if getpass.getpass("Repeat: ") != password:
+        print("Passwords do not match.", file=sys.stderr)
+        return None
+    return password
+
+
+def _passwd(from_stdin: bool, user: str = "admin") -> int:
     from .auth import Auth
     from .config import PASSWORD_FILE, SESSION_KEY_FILE
 
-    if from_stdin:
-        password = sys.stdin.readline().rstrip("\n")
-    else:
-        password = getpass.getpass("New admin password: ")
-        if getpass.getpass("Repeat: ") != password:
-            print("Passwords do not match.", file=sys.stderr)
-            return 1
+    password = _read_password(from_stdin, f"New password for {user}: ")
+    if password is None:
+        return 1
     try:
-        Auth(PASSWORD_FILE, SESSION_KEY_FILE).set_password(password)
+        Auth(PASSWORD_FILE, SESSION_KEY_FILE).set_password(password, user)
+    except KeyError:
+        print(f"No user named {user}.", file=sys.stderr)
+        return 1
     except ValueError as e:
         print(e, file=sys.stderr)
         return 1
-    print(f"Admin password saved to {PASSWORD_FILE}.")
+    print(f"Admin password saved to {PASSWORD_FILE}." if user == "admin" else f"Password of {user} changed.")
     return 0
+
+
+def _user(args: argparse.Namespace) -> int:
+    from .auth import Auth
+    from .config import PASSWORD_FILE, SESSION_KEY_FILE
+
+    auth = Auth(PASSWORD_FILE, SESSION_KEY_FILE)
+    try:
+        if args.user_cmd == "list":
+            for u in auth.users():
+                print(f"{u['name']:<20} {u['role']:<9} {'disabled' if u['disabled'] else ''}")
+            return 0
+        if args.user_cmd == "remove":
+            if not auth.delete_user(args.name):
+                print(f"No user named {args.name}.", file=sys.stderr)
+                return 1
+            print(f"Removed {args.name}.")
+            return 0
+        password = _read_password(args.stdin, f"Password for {args.name}: ")
+        if password is None:
+            return 1
+        auth.create_user(args.name, password, args.role)
+        print(f"Created {args.name} ({args.role}).")
+        return 0
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 1
 
 
 def _doctor() -> int:

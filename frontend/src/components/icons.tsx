@@ -31,6 +31,7 @@ const MODULE_PATHS: Record<string, string[]> = {
 }
 
 const UI_PATHS: Record<string, string[]> = {
+  users: ['M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', 'M3 21v-1a6 6 0 0 1 12 0v1', 'M16 3.1a4 4 0 0 1 0 7.8', 'M21 21v-1a6 6 0 0 0-4-5.7'],
   plus: ['M12 5v14', 'M5 12h14'],
   edit: ['M4 20h4L19 9l-4-4L4 16z', 'm13.5 6.5 4 4'],
   copy: ['M8 8h12v12H8z', 'M4 16V4h12'],

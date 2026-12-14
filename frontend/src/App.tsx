@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from 'react'
 import { api, UNAUTHORIZED } from './api'
 import { useRoute } from './router'
 import { useTheme } from './theme'
-import type { AuthStatus, Info } from './types'
+import type { AuthStatus, Info, Me } from './types'
+import { MeContext } from './me'
+import Users from './pages/Users'
 import { Icon } from './components/icons'
 import { Led } from './components/ui'
 import CommandPalette, { type PaletteItem } from './components/CommandPalette'
@@ -40,9 +42,12 @@ const NAV: { group: string; items: [string, string, string][] }[] = [
   ] },
   { group: 'System', items: [
     ['history', 'History', 'history'],
+    ['users', 'Users', 'users'],
     ['settings', 'Settings', 'settings'],
   ] },
 ]
+/** Pages only admins can use. */
+const ADMIN_PAGES = new Set(['users'])
 
 export default function App() {
   const [auth, setAuth] = useState<AuthStatus | null>(null)
@@ -77,6 +82,7 @@ const THEME_ICON = { system: 'auto', light: 'sun', dark: 'moon' } as const
 function Shell({ authEnabled, onLogout }: { authEnabled: boolean; onLogout: () => Promise<void> }) {
   const route = useRoute()
   const [info, setInfo] = useState<Info | null>(null)
+  const [me, setMe] = useState<Me | null>(null)
   const [menu, setMenu] = useState(false)
   const [palette, setPalette] = useState(false)
   const [theme, nextTheme] = useTheme()
@@ -87,6 +93,8 @@ function Shell({ authEnabled, onLogout }: { authEnabled: boolean; onLogout: () =
     try { await onLogout() } catch (e) { setLogoutError((e as Error).message) } finally { setLoggingOut(false) }
   }
   useEffect(() => { api.info().then(setInfo).catch(() => setInfo(null)) }, [])
+  useEffect(() => { api.me().then(setMe).catch(() => setMe(null)) }, [])
+  const nav = useMemo(() => NAV.map((g) => ({ ...g, items: g.items.filter(([p]) => !ADMIN_PAGES.has(p) || me?.admin) })), [me])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const typing = e.target instanceof HTMLElement && (e.target.closest('input, textarea, select, [contenteditable]') !== null)
@@ -96,7 +104,7 @@ function Shell({ authEnabled, onLogout }: { authEnabled: boolean; onLogout: () =
     return () => window.removeEventListener('keydown', onKey)
   }, [])
   const section = route[0] === 'vms' ? '' : route[0] ?? ''
-  const pages = useMemo<PaletteItem[]>(() => NAV.flatMap((g) => g.items.map(([path, label, icon]) => ({ label, hint: g.group, icon, path: `/${path}` }))), [])
+  const pages = useMemo<PaletteItem[]>(() => nav.flatMap((g) => g.items.map(([path, label, icon]) => ({ label, hint: g.group, icon, path: `/${path}` }))), [nav])
 
   let page
   switch (route[0]) {
@@ -114,11 +122,13 @@ function Shell({ authEnabled, onLogout }: { authEnabled: boolean; onLogout: () =
     case 'updates': page = <Updates />; break
     case 'secrets': page = <Secrets selected={route.slice(1).join('/') || undefined} />; break
     case 'history': page = <History />; break
+    case 'users': page = <Users />; break
     case 'settings': page = <SettingsPage authEnabled={authEnabled} />; break
     default: page = <VmList />
   }
 
   return (
+    <MeContext.Provider value={me}>
     <div className={menu ? 'shell menu-open' : 'shell'}>
       <a className="skip-link" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus() }}>Skip to content</a>
       <header className="topbar">
@@ -132,7 +142,7 @@ function Shell({ authEnabled, onLogout }: { authEnabled: boolean; onLogout: () =
           <Icon name="search" /><span className="grow">Go to…</span><kbd>Ctrl K</kbd>
         </button>
         <nav aria-label="Main">
-          {NAV.map((g) => (
+          {nav.map((g) => (
             <div key={g.group} className="nav-group">
               <div className="nav-title" id={`nav-${g.group}`}>{g.group}</div>
               <ul aria-labelledby={`nav-${g.group}`}>
@@ -153,6 +163,12 @@ function Shell({ authEnabled, onLogout }: { authEnabled: boolean; onLogout: () =
               ? <div className="conn"><Led tone="ok" /> <span>Proxmox token set</span></div>
               : <div className="conn warn-conn"><Led tone="warn" /><span>No Proxmox token yet. Add it to <code>{info.secrets_file}</code>.</span></div>
           )}
+          {me && authEnabled && (
+            <div className="foot-user" title={me.kind === 'token' ? `API token ${me.name}` : `Signed in as ${me.name}`}>
+              <Icon name="user" /><span className="grow ellipsis mono">{me.name}</span>
+              <span className={`role-chip role-${me.role ?? 'viewer'}`}>{me.role ?? me.scope}</span>
+            </div>
+          )}
           <div className="foot-row">
             <span className="muted small mono">v{info?.version ?? '…'}</span>
             <span className="grow" />
@@ -168,5 +184,6 @@ function Shell({ authEnabled, onLogout }: { authEnabled: boolean; onLogout: () =
       </main>
       {palette && <CommandPalette pages={pages} onClose={() => { setPalette(false); setMenu(false) }} />}
     </div>
+    </MeContext.Provider>
   )
 }

@@ -166,7 +166,7 @@ to use your own, replace `/etc/proxer/tls/proxer.crt` and `proxer.key` in the co
 restart Proxer. The installer shows the password once and does not keep it; set a new one with
 `pct exec <CTID> -- proxer passwd`.
 
-- **Change the password:** Settings > Admin password (at least 8 characters). Changing it logs out
+- **Change the password:** Settings > Your password (at least 8 characters). Changing it logs out
   every other session. In the container, `proxer passwd` does the same. Use
   `echo "$PW" | proxer passwd --stdin` from a script.
 - **Forgot the password:** run `pct exec <CTID> -- proxer passwd` on the host.
@@ -180,6 +180,22 @@ restart Proxer. The installer shows the password once and does not keep it; set 
   reached any other way.
 
 If no password is set yet, the login page tells you to run `proxer passwd` in the container.
+
+### Users and roles
+
+The installer creates the owner account `admin`. Under **System > Users** an admin adds further
+logins (or in the container: `proxer user add NAME --role operator`, `proxer user list`,
+`proxer user remove NAME`, `proxer passwd --user NAME`). Each user has one role:
+
+| Role | May do |
+|---|---|
+| admin | Everything: users, API tokens, settings, every secret environment |
+| operator | Change machines, images, modules and jobs and run them; secrets only where an environment grants it |
+| viewer | Look at everything and read job logs; secrets only where an environment grants it |
+
+The login page asks for user name and password (`admin` is filled in). A new role, a new password
+or disabling a user logs that user out at once. Everyone changes their own password under
+Settings > Your password. The owner `admin` cannot be deleted or demoted.
 
 ---
 
@@ -307,6 +323,20 @@ The Images page shows the built versions (VM ID and name) for every image.
 | Versions to keep | 1–20, default 2 |
 | Rebuild schedule (cron) | e.g. `0 4 * * 0` (Sundays 04:00). Empty means manual builds only. |
 | Node / storage | Where the template is built. Defaults come from Settings. |
+| Description | Shown on the card and in the template's notes on Proxmox |
+| Build VM: vCPUs, memory, CPU type | The VM that boots once for the build (default 2 / 2048 MB / `x86-64-v2-AES`) |
+| Machine, firmware | `q35` or `pc` (i440fx); BIOS (SeaBIOS) or UEFI (OVMF, adds an EFI disk). Clones keep both. |
+| Extra Proxmox tags | Added to every template of the image (next to `proxer-image` and `img-<id>`) |
+| Timezone, locale | e.g. `Europe/Berlin`, `de_DE.UTF-8` |
+| Packages to remove | e.g. `snapd` (purged, then `apt-get autoremove`) |
+| Commands | One shell line each, run as root after the packages. One that fails fails the build: the build VM stays up and is kept so you can look at it. |
+| Files | Path, mode, owner and content, written into the template |
+| Extra cloud-config | Further cloud-init keys as JSON (e.g. `{"ntp": {"enabled": true}}`). `runcmd`, `packages` and `write_files` there are added to Proxer's own. |
+| New machines | vCPUs, memory, disk and modules a new machine starts with in the editor when it picks this image |
+
+**From catalog** adds one of the official images Proxer knows, or starts your own image from one
+(**Customise a copy**). **Duplicate** does the same for an image you already have. The **cloud-init**
+tab shows the vendor data a build would use.
 
 **Remove** only deletes the image definition. Templates that were already built stay on
 Proxmox.
@@ -617,24 +647,58 @@ Leave the field empty to keep it. To share one secret between machines, type `va
 ### Secrets: the secret store
 
 The **Secrets** page holds passwords, API tokens, certificates, SSH keys, URLs and other secret
-values, for you and for jobs. Entries are grouped by the `/` in their names (`db/main`,
-`certs/example.org`); filter by kind or name. Badges show the kind and who created an entry: you,
-an API token, or a job (`job:<id>`, linked to the job).
+values, for you, your team, AI agents and jobs.
 
-- **New secret:** name, kind, value (or **Generate**: length and character set), description, tags.
-  A certificate takes the certificate, private key and chain; the list then shows its subject and
-  expiry. An SSH key can be generated (ed25519); its public key is shown without revealing.
-- **Show** reveals the value for 30 seconds; **Copy** puts it on the clipboard. Revealing needs
-  the login or an `admin` API token and is written to the audit log.
-- **Audit** lists every create, change, generate, read by a job, reveal and delete: who and when,
-  never values.
+**Environments.** Every secret lives in one environment: a group with its own access rules, shown
+as cards at the top of the page (name, number of secrets, who has access, whether jobs may use it).
+Two exist from the start: *General* (`default`) and *Module inputs* (`modules`, secret module inputs
+Proxer stores for you). An admin creates more with **+ Environment**, for example *Admin only*
+(jobs off, no grants) or *AI agents* (a `secrets` token with write access). Per environment:
 
-Modules can create secrets themselves: `{{ secret('app/db', generate=True) }}` in a module makes a
-password on the first run and reuses it later (see [modules.md](modules.md)). Values a job reads
-are masked in its log.
+- **Jobs may use these secrets:** whether module inputs, pipelines and `|generate` may read and
+  create secrets in it.
+- **Access:** admins always have full access. Grant a role (every operator, every viewer), a user or
+  an API token one of **list** (names and details), **read** (also the values) or **write** (also
+  create, change, delete). Without a grant an environment and its secrets are invisible.
 
-The store is one file, `workspace/.proxer/vault.enc`, encrypted with AES-256-GCM. The key is
-`/etc/proxer/vault.key`. Without the key the secrets cannot be read: it is part of every backup.
+**Entries** are grouped by the `/` in their names (`db/main`, `certs/example.org`); filter by
+environment, kind, name or creator. Badges show the kind and who created an entry: a user, an API
+token, or a job (linked to the job). Each entry shows where it is used (machines, baseline, jobs,
+modules) and copyable references.
+
+- **New secret:** name, kind, environment, value (or **Generate**: length and character set),
+  description, tags. A certificate takes the certificate, private key and chain; the list then
+  shows its subject and expiry. An SSH key can be generated (ed25519); its public key is shown
+  without revealing. Changing the environment of an entry moves it.
+- **Show** reveals the value for 30 seconds; **Copy** puts it on the clipboard. Revealing needs read
+  access to the environment and is written to the audit log.
+- **Audit** lists every create, change, generate, read by a job, reveal, move and delete, and
+  changes to environments and users: who and when, never values.
+
+**Using secrets in machines and pipelines.** Any module input (of a machine, the baseline or a job
+step) and any job parameter can contain a reference; the key button next to an input inserts one:
+
+| Reference | Means |
+|---|---|
+| `${secret:apps/db}` | The value of `apps/db`; the module fails if it does not exist |
+| `${secret:apps/db\|generate}` | Generated (32 letters and digits) and stored on the first run, the same value later |
+| `${secret:apps/db\|generate,length=24,charset=symbols,kind=password,env=apps}` | With length, characters (`alnum`, `symbols`, `hex`), kind (`password`, `token`, `ssh-key`) and the environment it is created in |
+| `${secret:certs/web#private_key}` | A field of the entry |
+
+Example, a container's admin password: in the *Docker container* module set *Environment* to
+`MARIADB_ROOT_PASSWORD=${secret:apps/mariadb-root|generate}`. The first deploy generates the
+password and stores it in the vault (created by the job), every later run uses it. The spec in git
+holds only the reference. Inside a module's own templates use `{{ secret('app/db', generate=True) }}`
+(see [modules.md](modules.md)). Values a job reads are masked in its log.
+
+**AI agents and scripts.** Create an API token with scope **secrets** (Settings > API tokens); it
+reaches only the secret store (`/api/secrets`, `/api/secret-envs`). Grant it access in one or more
+environments. It can then list, read (`POST /api/secrets/<name>/reveal`) or write secrets there and
+nothing else. Other tokens are limited the same way: only admin tokens see every environment.
+
+The store is one file, `workspace/.proxer/vault.enc`, encrypted with AES-256-GCM; the environments
+and their rules are in the same encrypted file. The key is `/etc/proxer/vault.key`. Without the key
+the secrets cannot be read: it is part of every backup.
 
 Note: the MariaDB and PostgreSQL modules create the user once. Changing the password afterwards
 does not change it in the database yet.

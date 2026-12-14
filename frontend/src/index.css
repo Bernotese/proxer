@@ -744,15 +744,6 @@ pre.vault-plain { white-space: pre-wrap; max-height: 260px; margin: 0; }
 .vault-action-reveal, .vault-action-delete { color: var(--bad-ink); }
 .vault-action-generate, .vault-action-create { color: var(--ok-ink); }
 
-.vault-gen { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px dashed var(--border); border-radius: 8px; }
-.badge.vault-kind { color: var(--text); }
-.badge.vault-kind-password, .badge.vault-kind-token { color: var(--accent-2); border-color: color-mix(in srgb, var(--accent-2) 40%, transparent); }
-.badge.vault-kind-certificate { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
-.badge.vault-kind-ssh-key { color: var(--busy); border-color: color-mix(in srgb, var(--busy) 40%, transparent); }
-.badge.vault-job { color: #b78cff; border-color: color-mix(in srgb, #b78cff 40%, transparent); }
-.badge.vault-token { color: var(--busy); border-color: color-mix(in srgb, var(--busy) 40%, transparent); }
-.vault-action-reveal, .vault-action-delete { color: var(--bad); }
-.vault-action-generate, .vault-action-create { color: var(--ok); }
 
 /* === D: Modules overview, module page, Variables === */
 .nowrap { white-space: nowrap; }
@@ -908,3 +899,63 @@ tr.click { cursor: pointer; } tr.click:hover td { background: var(--bezel-2); }
 .nic-card { border: 1px solid var(--rule); border-radius: var(--r-2); background: var(--bezel-2); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 .nic-card details summary { cursor: pointer; }
 .nic-card details[open] summary { margin-bottom: 6px; }
+
+/* === Secret environments, users and roles (0.5) === */
+.env-blue { --env: var(--cat-blue); } .env-teal { --env: var(--cat-teal); } .env-green { --env: var(--cat-green); }
+.env-amber { --env: var(--cat-amber); } .env-coral { --env: var(--cat-coral); } .env-red { --env: var(--cat-red); }
+.env-pink { --env: var(--cat-pink); } .env-purple { --env: var(--cat-purple); } .env-gray { --env: var(--cat-gray); }
+.env-dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--env, var(--cat-gray)); }
+.env-chip { color: var(--ink); border-color: color-mix(in srgb, var(--env) 45%, var(--rule)); gap: 6px; }
+.env-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin: 0 0 18px; }
+.env-card { position: relative; display: flex; flex-direction: column; min-width: 0; text-align: left; padding: 0;
+  border: 1px solid var(--rule); border-radius: var(--r-3); background: var(--bezel); box-shadow: inset 0 1px 0 var(--edge);
+  border-top: 3px solid var(--env, var(--rule-strong)); }
+.env-card.env-all { padding: 10px 12px; gap: 3px; cursor: pointer; font: inherit; color: inherit; border-top-color: var(--tape);
+  align-items: flex-start; justify-content: flex-start; white-space: normal; }
+.env-card-hit { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 3px; padding: 10px 12px;
+  width: 100%; height: 100%; text-align: left; background: none; white-space: normal;
+  border: none; box-shadow: none; font: inherit; color: inherit; cursor: pointer; border-radius: var(--r-3); }
+.env-card-meta { max-width: 100%; }
+.env-card:hover { border-color: var(--rule-strong); }
+.env-card.active { box-shadow: inset 0 0 0 1px var(--patch), 0 0 0 1px var(--patch); }
+.env-card-name { display: flex; align-items: center; gap: 7px; font-family: var(--display); font-weight: 600; font-size: var(--fs-lg); padding-right: 22px; }
+.env-card-count { font-family: var(--display); font-weight: 700; font-size: var(--fs-2xl); line-height: 1.1; font-variant-numeric: tabular-nums; }
+.env-card-meta { display: flex; align-items: center; gap: 5px; color: var(--ink-2); font-size: var(--fs-sm); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.env-card-edit { position: absolute; top: 6px; right: 6px; }
+.swatches { display: flex; gap: 6px; flex-wrap: wrap; }
+.swatch { width: 26px; height: 26px; padding: 0; border-radius: var(--r-2); background: var(--env); border: 2px solid transparent; box-shadow: none; }
+.swatch.active { border-color: var(--ink); box-shadow: 0 0 0 2px var(--bezel) inset; }
+.copy-code { display: inline-flex; align-items: center; justify-content: flex-start; gap: 8px; max-width: 100%; white-space: normal; padding: 3px 8px; background: var(--well); border: 1px solid var(--rule);
+  border-radius: var(--r-1); box-shadow: none; font: inherit; color: var(--ink); text-align: left; }
+.copy-code code { font-family: var(--mono); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.copy-code:hover { border-color: var(--patch); }
+.copy-code svg { flex: none; color: var(--ink-2); }
+.use-it dt { align-self: center; }
+.usage-help h3 { margin: 0; font-family: var(--display); }
+.usage-help .vault-meta { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.usage-help .vault-meta dd { margin-bottom: 8px; color: var(--ink-2); }
+.usage-help .vault-meta code { font-size: var(--fs-xs); }
+.role-chip { display: inline-block; padding: 1px 7px; border-radius: var(--r-1); font-size: var(--fs-xs); font-weight: 600;
+  border: 1px solid var(--rule-strong); color: var(--ink-2); background: var(--bezel-2); }
+.role-chip.role-admin { color: var(--tape-ink); background: var(--tape); border-color: var(--tape); }
+.role-chip.role-operator { color: var(--busy-ink); border-color: color-mix(in srgb, var(--led-busy) 45%, var(--rule)); }
+.role-legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.role-card { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--r-3); background: var(--bezel); }
+.users-table td .badge { margin-left: 6px; }
+.users-table select { width: auto; }
+tr.muted-row td { color: var(--ink-3); }
+.foot-user { display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--ink-2); margin-bottom: 6px; min-width: 0; }
+.modal.wide { width: min(980px, 100%); }
+.with-ref { display: flex; gap: 6px; align-items: flex-start; }
+.with-ref > input, .with-ref > textarea { flex: 1; min-width: 0; }
+.ref-btn { flex: none; margin-top: 3px; }
+.ref-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; }
+@media (max-width: 760px) { .ref-columns { grid-template-columns: minmax(0, 1fr); } }
+.ref-list { display: flex; flex-direction: column; max-height: 320px; overflow: auto; margin-top: 6px; border: 1px solid var(--rule); border-radius: var(--r-2); }
+.ref-item { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: none; border: none; border-bottom: 1px solid var(--rule); border-radius: 0; box-shadow: none; text-align: left; font: inherit; color: var(--ink); }
+.ref-item:last-child { border-bottom: none; }
+.ref-item:hover { background: var(--bezel-2); }
+.img-desc { margin: -4px 0 8px; }
+.img-file { display: flex; flex-direction: column; gap: 6px; padding: 8px; margin-top: 8px; border: 1px solid var(--rule); border-radius: var(--r-2); background: var(--bezel-2); }
+.catalog-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; margin-top: 10px; }
+.catalog-item { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--rule); border-radius: var(--r-3); background: var(--bezel); min-height: 130px; }

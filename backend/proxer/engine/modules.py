@@ -40,6 +40,12 @@ BUILTIN_DIR = Path(__file__).resolve().parent.parent / "modules"
 MIN_SECRET = 6  # shortest secret input value (shorter ones could not be masked in logs)
 VAULT_REF = "vault:"  # a secret input given as vault:<name> takes its value from that vault entry
 VAULT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,127}$")
+# ${secret:NAME}, ${secret:NAME#field}, ${secret:NAME|generate,length=24,charset=symbols,env=apps}: in any
+# input value (and so in job params, container environments, ...). Resolved when a job runs; with
+# ``generate`` a missing entry is created first (password, token or ssh-key).
+SECRET_REF = "${secret:"
+SECRET_REF_RE = re.compile(r"\$\{secret:([^}#|\s]*)(?:#([^}|\s]*))?(?:\|([^}]*))?\}")
+REF_OPTIONS = {"generate", "length", "charset", "kind", "env", "description"}
 
 InputType = Literal["string", "text", "bool", "int", "list", "secret", "choice"]
 
@@ -258,7 +264,87 @@ def lint(mod: Module, folder: Path) -> list[str]:
     return errors
 
 
+def parse_ref_options(opts: str | None) -> dict[str, str]:
+    """'generate,length=24,env=apps' -> {'generate': 'true', 'length': '24', 'env': 'apps'}."""
+    out: dict[str, str] = {}
+    for part in (opts or "").split(","):
+        part = part.strip()
+        if part:
+            k, _, v = part.partition("=")
+            out[k.strip()] = v.strip() if v else "true"
+    return out
+
+
+def check_secret_refs(value: Any) -> list[str]:
+    """Syntax of every ${secret:...} reference in a value (strings, lists, dicts)."""
+    from ..vault import CHARSETS, ENV_RE, valid_name
+
+    errors: list[str] = []
+    for text in _strings(value):
+        if SECRET_REF not in text:
+            continue
+        for m in SECRET_REF_RE.finditer(text):
+            name, field, opts = m.group(1), m.group(2), parse_ref_options(m.group(3))
+            if not valid_name(name):
+                errors.append(f"'{m.group(0)}': '{name}' is not a valid secret name")
+            if field is not None and not re.match(r"^[a-z][a-z0-9_]{0,63}$", field):
+                errors.append(f"'{m.group(0)}': '#{field}' is not a field name")
+            for k, v in opts.items():
+                if k not in REF_OPTIONS:
+                    errors.append(f"'{m.group(0)}': unknown option '{k}' (use {', '.join(sorted(REF_OPTIONS))})")
+                elif k == "length" and not (v.isdigit() and 8 <= int(v) <= 256):
+                    errors.append(f"'{m.group(0)}': length must be 8 to 256")
+                elif k == "charset" and v not in CHARSETS:
+                    errors.append(f"'{m.group(0)}': charset must be one of {', '.join(CHARSETS)}")
+                elif k == "kind" and v not in ("password", "token", "ssh-key"):
+                    errors.append(f"'{m.group(0)}': kind must be password, token or ssh-key")
+                elif k == "env" and not ENV_RE.match(v):
+                    errors.append(f"'{m.group(0)}': '{v}' is not an environment id")
+        if text.count(SECRET_REF) != len(SECRET_REF_RE.findall(text)):
+            errors.append(f"an unfinished ${{secret:...}} reference in '{text[:60]}'")
+    return errors
+
+
+def secret_refs(value: Any) -> list[dict[str, Any]]:
+    """Every ${secret:...} reference in a value: [{name, field, generate, env, ...}]."""
+    out: list[dict[str, Any]] = []
+    for text in _strings(value):
+        for m in SECRET_REF_RE.finditer(text) if SECRET_REF in text else []:
+            opts = parse_ref_options(m.group(3))
+            out.append({"name": m.group(1), "field": m.group(2), "generate": opts.get("generate") == "true",
+                        "env": opts.get("env"), "ref": m.group(0)})
+    return out
+
+
+def _strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list):
+        return [s for x in value for s in _strings(x)]
+    if isinstance(value, dict):
+        return [s for x in value.values() for s in _strings(x)]
+    return []
+
+
+def resolve_refs(value: Any, resolve: Callable[[str, str | None, dict[str, str]], str]) -> Any:
+    """``value`` with every ${secret:...} replaced by what ``resolve(name, field, options)`` returns."""
+    if isinstance(value, str):
+        if SECRET_REF not in value:
+            return value
+        return SECRET_REF_RE.sub(lambda m: resolve(m.group(1), m.group(2), parse_ref_options(m.group(3))), value)
+    if isinstance(value, list):
+        return [resolve_refs(x, resolve) for x in value]
+    if isinstance(value, dict):
+        return {k: resolve_refs(x, resolve) for k, x in value.items()}
+    return value
+
+
 def _check_value(spec: Input, v: Any) -> list[str]:
+    if isinstance(v, str) and SECRET_REF in v:
+        return check_secret_refs(v)  # the value itself is checked once the job has read it
+    if isinstance(v, list) and any(isinstance(x, str) and SECRET_REF in x for x in v):
+        refs = [x for x in v if isinstance(x, str) and SECRET_REF in x]
+        return check_secret_refs(refs) + _check_value(spec, [x for x in v if x not in refs])
     if isinstance(v, str) and ("{{" in v or "{%" in v) and spec.type not in ("text",):
         return []  # expressions are checked when they are rendered
     if spec.type == "secret" and isinstance(v, str) and v.startswith(VAULT_REF):
@@ -388,11 +474,16 @@ class SecretLookupError(Exception):
 
 
 def resolve_inputs(mod: Module, given: dict[str, Any], secrets: dict[str, Any],
-                   lookup: Callable[[str], str] | None = None) -> dict[str, Any]:
+                   lookup: Callable[[str], str] | None = None,
+                   refs: Callable[[str, str | None, dict[str, str]], str] | None = None) -> dict[str, Any]:
     """Input values with defaults and types applied. ``secrets``: this module's stored secret inputs
     ({key: value}). Secret inputs: a ``vault:<name>`` reference (read with ``lookup``; left as it is
-    without one), else the stored value, else the given one."""
+    without one), else the stored value, else the given one. ``${secret:...}`` references in any input
+    are replaced through ``refs`` (left as they are without it, e.g. for the preview)."""
     out: dict[str, Any] = {}
+    if refs is not None:
+        given = {k: resolve_refs(v, refs) for k, v in given.items()}
+        secrets = {k: resolve_refs(v, refs) for k, v in secrets.items()}
     for key, spec in mod.inputs.items():
         if spec.type == "secret":
             g = given.get(key)
@@ -485,8 +576,16 @@ class SecretAccess:
         self.vault, self.actor, self.masker = vault, actor, masker
         self._cache: dict[str, dict] = {}
 
+    def _jobs_may_use(self, env_id: str | None) -> bool:
+        env = self.vault.env(env_id) if env_id and hasattr(self.vault, "env") else None
+        return env is None or bool(env.get("jobs"))
+
     def _entry(self, name: str) -> dict:
         if name not in self._cache:
+            env_id = self.vault.env_of(name) if self.vault is not None and hasattr(self.vault, "env_of") else None
+            if env_id and not self._jobs_may_use(env_id):
+                raise SecretLookupError(f"vault entry '{name}' is in the environment '{env_id}', which jobs "
+                                        "may not use (allow it on the Secrets page)")
             e = self.vault.get_entry(name, actor=self.actor) if self.vault is not None else None
             if e is None:
                 raise SecretLookupError(f"vault entry '{name}' does not exist")
@@ -497,12 +596,27 @@ class SecretAccess:
     def lookup(self, name: str) -> str:
         return self._entry(name)["value"]
 
+    def ref(self, name: str, field: str | None, opts: dict[str, str]) -> str:
+        """A ${secret:...} reference in an input. Errors become SecretLookupError (the module fails)."""
+        try:
+            return self.secret(name, generate=opts.get("generate") == "true", length=int(opts.get("length") or 32),
+                               kind=opts.get("kind") or "password", field=field, env=opts.get("env"),
+                               charset=opts.get("charset") or "alnum", description=opts.get("description") or "")
+        except TemplateError as e:
+            raise SecretLookupError(str(e)) from None
+
     def secret(self, name: str, generate: bool = False, length: int = 32, kind: str = "password",
-               field: str | None = None) -> str:
+               field: str | None = None, env: str | None = None, charset: str = "alnum",
+               description: str = "") -> str:
         name = str(name)
         try:
-            if generate and name not in self._cache and self.vault is not None:
-                self.masker.add(self.vault.ensure(name, length=int(length), kind=str(kind), source=self.actor))
+            if generate and name not in self._cache and self.vault is not None and not self.vault.exists(name):
+                if env and not self._jobs_may_use(env):
+                    raise SecretLookupError(f"cannot generate '{name}': jobs may not use the environment '{env}'")
+                kw = {"env": env, "charset": str(charset), "description": description} \
+                    if hasattr(self.vault, "envs") else {}
+                self.masker.add(self.vault.ensure(name, length=int(length), kind=str(kind), source=self.actor,
+                                                  **kw))
             e = self._entry(name)
         except (SecretLookupError, ValueError) as err:
             raise TemplateError(str(err)) from None
@@ -789,7 +903,7 @@ def _run_all(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mod
             report.log(f"! {name} · {mid}: skipped, supports {', '.join(mod.os)} only")
             continue
         try:
-            inputs = resolve_inputs(mod, given.get(mid, {}), secrets.get(mid) or {}, access.lookup)
+            inputs = resolve_inputs(mod, given.get(mid, {}), secrets.get(mid) or {}, access.lookup, access.ref)
         except SecretLookupError as e:
             res.results.append(StepResult(mid, "module", "failed", str(e)))
             report.log(f"✘ {name} · {mid}: {e}")

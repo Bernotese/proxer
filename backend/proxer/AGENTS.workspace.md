@@ -83,8 +83,15 @@ params:                      # variables a run may set; used as ${name} in modul
   the vault with `POST /api/secrets` (`{name, kind, value | generate: true, fields, description}`;
   kinds: password, token, certificate, ssh-key, text, url). Reference one from a secret input as
   `vault:<name>`, or read it in a module template with `{{ secret('name') }}` /
-  `{{ secret('name', generate=True, length=24) }}`. `GET /api/secrets` lists metadata only; values
-  come only from `POST /api/secrets/<name>/reveal`, which needs an `admin` token or the UI login.
+  `{{ secret('name', generate=True, length=24) }}`. In **any** module input or job param use
+  `${secret:name}`, `${secret:name#field}` or `${secret:name|generate,length=24,env=apps}` (created on
+  the first run when missing); only the reference goes into git. `GET /api/secrets` lists metadata
+  only; values come only from `POST /api/secrets/<name>/reveal`.
+- **Secret environments.** Every entry is in an environment (`GET /api/secret-envs`): admins see
+  all, other users and tokens only the environments that grant them `list`, `read` or `write`.
+  Create entries with `env` in the body; jobs can only use environments with `jobs: true`. A token
+  with scope `secrets` reaches only the secret store. If you get 403/404 on a secret, ask a human
+  admin for a grant; do not try another token.
 - **Ownership is the `proxer` tag.** Proxer only changes, powers or destroys VMs tagged `proxer`.
   A `vms/*.yaml` that does not load blocks every destroy until it is fixed: validate YAML before
   committing.

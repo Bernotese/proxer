@@ -166,7 +166,7 @@ def test_pipeline_run_events_and_host_boxes(env):  # noqa: F811
     assert j["stages"] == [{"name": "configure", "status": "succeeded"},
                                                       {"name": "verify", "status": "succeeded"}]
     runs = c.get("/api/job-defs/nightly").json()["runs"]
-    assert runs[0]["id"] == j["id"] and runs[0]["actor"] == "user" and runs[0]["source"] == "ui"
+    assert runs[0]["id"] == j["id"] and runs[0]["actor"] == "user:admin" and runs[0]["source"] == "ui"
 
     # rerun
     r = c.post(f"/api/jobs/{j['id']}/rerun")
