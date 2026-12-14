@@ -1,4 +1,4 @@
-.PHONY: dev-backend dev-frontend build test passwd
+.PHONY: dev-backend dev-frontend build test passwd lock lock-upgrade
 
 dev-backend:  ## API on :8080 with a local ./workspace
 	cd backend && PROXER_WORKSPACE=../workspace PROXER_CONFIG_DIR=../dev-config PROXER_SECRETS=../secrets.env .venv/bin/uvicorn proxer.main:app --reload --port 8080
@@ -14,3 +14,15 @@ build:        ## Build the UI into backend/proxer/static
 
 test:
 	cd backend && .venv/bin/pytest -q
+
+# backend/requirements.lock: every runtime dependency (and setuptools, which builds the package)
+# with its exact version and hashes. The installer installs exactly these.
+UV ?= $(shell command -v uv || echo backend/.venv/bin/uv)
+LOCK = cd backend && $(abspath $(UV)) pip compile -q --universal --python-version 3.11 --generate-hashes \
+	--custom-compile-command "make lock" pyproject.toml requirements-build.in -o requirements.lock
+
+lock:         ## Bring the lockfile in line with pyproject.toml (versions already locked stay)
+	$(LOCK)
+
+lock-upgrade: ## Move every locked dependency to its newest version
+	$(LOCK) --upgrade

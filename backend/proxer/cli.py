@@ -38,9 +38,16 @@ def main(argv: list[str] | None = None) -> int:
     bk = sub.add_parser("backup", help="archive the workspace (spec, secrets, job logs) and /etc/proxer")
     bk.add_argument("--dest", help="directory for the archive (default: $PROXER_BACKUP_DIR or /var/lib/proxer/backups)")
     bk.add_argument("--keep", type=int, default=14, help="keep this many archives (default 14, 0 = all)")
+    bk.add_argument("--set-passphrase", action="store_true",
+                    help="create the passphrase file that makes backups encrypted (a random passphrase, printed "
+                         "once) instead of making a backup")
+    bk.add_argument("--stdin", action="store_true", help="with --set-passphrase: read your own passphrase from stdin")
+    bk.add_argument("--force", action="store_true", help="with --set-passphrase: replace an existing passphrase file")
     rs = sub.add_parser("restore", help="restore a `proxer backup` archive (stop the service first)")
     rs.add_argument("archive")
     rs.add_argument("--force", action="store_true", help="overwrite a non-empty workspace")
+    rs.add_argument("--passphrase-file", help="file with the passphrase of an encrypted archive (default: "
+                    "$PROXER_BACKUP_PASSPHRASE_FILE or /etc/proxer/backup.pass if it exists, else you are asked)")
     tk = sub.add_parser("token", help="API tokens for scripts and AI agents")
     tks = tk.add_subparsers(dest="token_cmd", required=True)
     tc = tks.add_parser("create", help="create a token and print it once")
@@ -94,9 +101,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "doctor":
         return _doctor()
     if args.cmd == "backup":
+        if args.set_passphrase:
+            return _set_backup_passphrase(args.stdin, args.force)
         return _backup(args.dest, args.keep)
     if args.cmd == "restore":
-        return _restore(args.archive, args.force)
+        return _restore(args.archive, args.force, args.passphrase_file)
 
     import uvicorn
 
@@ -427,6 +436,7 @@ def _doctor() -> int:
     from .auth import Auth
     from .config import (
         AUTH_DISABLED,
+        BACKUP_PASSPHRASE_FILE,
         PASSWORD_FILE,
         SECRETS_ENV,
         SESSION_KEY_FILE,
@@ -443,7 +453,8 @@ def _doctor() -> int:
     settings = Store(WORKSPACE).load_settings() if (WORKSPACE / "proxer.yaml").exists() else Settings()
     password_set = AUTH_DISABLED or Auth(PASSWORD_FILE, SESSION_KEY_FILE).configured
     checks = run_checks(settings, StatusService(SECRETS_ENV), SSH_KEY, password_set, WORKSPACE,
-                        vault=Vault(WORKSPACE / ".proxer" / "vault.enc", VAULT_KEY_FILE))
+                        vault=Vault(WORKSPACE / ".proxer" / "vault.enc", VAULT_KEY_FILE),
+                        backup_passphrase=BACKUP_PASSPHRASE_FILE)
     failed = 0
     for c in checks:
         mark = "✔" if c.ok else ("!" if c.warn_only else "✘")
@@ -458,28 +469,88 @@ def _doctor() -> int:
 def _backup(dest: str | None, keep: int) -> int:
     from pathlib import Path
 
-    from .backup import create_backup, default_dest
-    from .config import CONFIG_DIR, VAULT_KEY_FILE, WORKSPACE
+    from .backup import ENC_SUFFIX, create_backup, default_dest
+    from .config import BACKUP_PASSPHRASE_FILE, CONFIG_DIR, VAULT_KEY_FILE, WORKSPACE
 
     try:
         out = create_backup(WORKSPACE, CONFIG_DIR, Path(dest) if dest else default_dest(WORKSPACE), keep,
-                            vault_key=VAULT_KEY_FILE)
-    except FileNotFoundError as e:
+                            vault_key=VAULT_KEY_FILE, passphrase_file=BACKUP_PASSPHRASE_FILE)
+    except (OSError, ValueError) as e:
         print(e, file=sys.stderr)
         return 1
     print(out)
-    print("The archive holds the secret store and its key: keep it as private as a password file.", file=sys.stderr)
+    if out.name.endswith(ENC_SUFFIX):
+        print(f"Encrypted with the passphrase in {BACKUP_PASSPHRASE_FILE}. That file is not in the archive: "
+              "without the passphrase the archive cannot be restored.", file=sys.stderr)
+    else:
+        print("The archive is NOT encrypted and holds the secret store and its key: keep it as private as a "
+              "password file, or run `proxer backup --set-passphrase` to encrypt backups.", file=sys.stderr)
     return 0
 
 
-def _restore(archive: str, force: bool) -> int:
+def _set_backup_passphrase(from_stdin: bool, force: bool) -> int:
+    """Create the passphrase file. A generated passphrase goes to stdout, alone and exactly once;
+    everything else goes to stderr. It is never logged."""
+    from .backup import set_passphrase
+    from .config import BACKUP_PASSPHRASE_FILE
+
+    given = None
+    if from_stdin:
+        given = sys.stdin.readline().rstrip("\r\n")
+    try:
+        passphrase = set_passphrase(BACKUP_PASSPHRASE_FILE, given, force)
+    except (FileExistsError, ValueError, OSError) as e:
+        print(e, file=sys.stderr)
+        return 1
+    if given is None:
+        print("Backup passphrase (shown only this once):", file=sys.stderr)
+        print(passphrase)
+    print(f"Backups are encrypted from now on ({BACKUP_PASSPHRASE_FILE}, mode 600). Store the passphrase "
+          "somewhere else, e.g. in a password manager: the file is not part of a backup, and without the "
+          "passphrase an encrypted backup cannot be restored." + (
+              " Archives made with the previous passphrase still need the previous one." if force else ""),
+          file=sys.stderr)
+    return 0
+
+
+def _restore_passphrase(archive: str, passphrase_file: str | None) -> tuple[str | None, str]:
+    """(passphrase, where it came from) for an encrypted archive: --passphrase-file, the configured
+    passphrase file, or typed in."""
     from pathlib import Path
 
-    from .backup import restore_backup
-    from .config import CONFIG_DIR, WORKSPACE
+    from .backup import read_passphrase
+    from .config import BACKUP_PASSPHRASE_FILE
+
+    if passphrase_file:
+        return read_passphrase(Path(passphrase_file)), passphrase_file
+    if BACKUP_PASSPHRASE_FILE.exists():
+        return read_passphrase(BACKUP_PASSPHRASE_FILE), str(BACKUP_PASSPHRASE_FILE)
+    if sys.stdin.isatty():
+        return getpass.getpass(f"Passphrase of {archive}: "), "prompt"
+    return None, ""
+
+
+def _restore(archive: str, force: bool, passphrase_file: str | None = None) -> int:
+    from pathlib import Path
+
+    from .backup import PassphraseRequired, WrongPassphrase, is_encrypted, restore_backup
+    from .config import BACKUP_PASSPHRASE_FILE, CONFIG_DIR, WORKSPACE
 
     try:
-        restore_backup(Path(archive), WORKSPACE, CONFIG_DIR, force)
+        encrypted = is_encrypted(Path(archive))
+        passphrase, source = _restore_passphrase(archive, passphrase_file) if encrypted else (None, "")
+        try:
+            restore_backup(Path(archive), WORKSPACE, CONFIG_DIR, force, passphrase)
+        except WrongPassphrase:
+            # the passphrase file of this machine may be newer than the archive: ask once
+            if source != str(BACKUP_PASSPHRASE_FILE) or passphrase_file or not sys.stdin.isatty():
+                raise
+            print(f"The passphrase in {BACKUP_PASSPHRASE_FILE} does not open this archive.", file=sys.stderr)
+            passphrase = getpass.getpass(f"Passphrase of {archive}: ")
+            restore_backup(Path(archive), WORKSPACE, CONFIG_DIR, force, passphrase)
+    except PassphraseRequired as e:
+        print(f"{e}. Pass --passphrase-file FILE, or run this in a terminal to type it.", file=sys.stderr)
+        return 1
     except (FileExistsError, ValueError, OSError) as e:
         print(e, file=sys.stderr)
         return 1
@@ -489,6 +560,10 @@ def _restore(archive: str, force: bool) -> int:
     if problem:
         print(f"Warning: the secret store does not open: {problem}", file=sys.stderr)
     print(f"Restored {archive} into {WORKSPACE} and {CONFIG_DIR}. Start Proxer again: systemctl start proxer")
+    if encrypted and not BACKUP_PASSPHRASE_FILE.exists():
+        print(f"This machine has no {BACKUP_PASSPHRASE_FILE} (it is never part of a backup): new backups are "
+              "unencrypted until you run `proxer backup --set-passphrase --stdin` with your passphrase.",
+              file=sys.stderr)
     return 0
 
 

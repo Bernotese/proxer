@@ -57,8 +57,9 @@ VLAN, static IP, port), then:
 4. builds the UI and installs Proxer as `proxer.service`, generates Proxer's SSH key
    (`/etc/proxer/ssh/id_ed25519`) and seeds the settings (endpoint, node, storage, bridge),
 5. creates a self-signed certificate (the UI is served over HTTPS on port 8443; port 8080 only
-   redirects), sets a random admin password, installs a daily backup timer, and prints the URL,
-   the password (once) and a `proxer doctor` readiness report.
+   redirects), sets a random admin password, creates a backup passphrase and installs a daily
+   timer for encrypted backups, and prints the URL, the password and the backup passphrase (once
+   each: store the passphrase somewhere else) and a `proxer doctor` readiness report.
 
 An install from before 0.3 is brought to the same least-privilege setup with
 `bash proxer.sh --fix-permissions <CTID>` on the host.
@@ -69,13 +70,15 @@ Unattended: `bash proxer.sh -y` with `PROXER_*` variables (see `proxer.sh --help
 `PROXER_CTID=150 PROXER_IP=192.168.1.20/24 PROXER_GW=192.168.1.1`. From a local checkout
 (also works when the repository is private): `bash install/proxer.sh --source .`.
 
-Inside the container: `proxer-update` updates to the latest `main` (workspace and secrets
-stay), `proxer passwd` changes the admin password, logs are in `journalctl -u proxer`.
+The installer installs the latest release (tag `vX.Y.Z`; `PROXER_VERSION=0.8.1` picks one) with
+the dependency versions recorded in it (`backend/requirements.lock` with hashes,
+`frontend/package-lock.json`). Inside the container: `proxer-update` updates to the latest
+release, `PROXER_VERSION=X.Y.Z proxer-update` pins one (workspace and secrets stay), `proxer passwd` changes the admin password, logs are in `journalctl -u proxer`.
 
 | Path | What |
 |---|---|
 | `/opt/proxer/{src,venv}` | source and Proxer venv |
-| `/etc/proxer/` | `proxer.env`, `secrets.env` (Proxmox token), `ssh/`, `admin.hash`, `api-tokens.json`, `vault.key` (key of the secret store) |
+| `/etc/proxer/` | `proxer.env`, `secrets.env` (Proxmox token), `ssh/`, `admin.hash`, `api-tokens.json`, `vault.key` (key of the secret store), `backup.pass` (backup passphrase) |
 | `/var/lib/proxer/workspace` | the git repo: `vms/`, `images/`, `modules/`, `jobs/`, `baseline.yaml`, `proxer.yaml` (and `schedules.yaml`, legacy, kept empty) |
 | `/mnt/proxer-storage` | the host's `proxer` storage (snippets, image imports) |
 
@@ -156,7 +159,8 @@ Environment variables: `PROXER_WORKSPACE` (default `./workspace`), `PROXER_CONFI
 (`debug`, `info` (default), `warning`, `error`; the Log level setting in the UI wins),
 `PROXER_LOG_FORMAT` (`text` or `json`), `PROXER_LOG_FILE` (also log to this file, rotated),
 `PROXER_FORWARDED_ALLOW_IPS` (reverse proxies whose `X-Forwarded-*` headers are trusted, default
-`127.0.0.1`), `PROXER_BACKUP_DIR` (default: `backups/` next to the workspace),
+`127.0.0.1`), `PROXER_BACKUP_DIR` (default: `backups/` next to the workspace), `PROXER_BACKUP_PASSPHRASE_FILE`
+(default: `backup.pass` in `$PROXER_CONFIG_DIR`; backups are encrypted when it exists),
 `PROXER_VAULT_KEY_FILE`, `PROXER_PASSWORD_FILE`, `PROXER_SESSION_KEY_FILE` (default: `vault.key`,
 `admin.hash`, `session.key` in `$PROXER_CONFIG_DIR`), `PROXER_STATIC` (directory of the built
 UI), `PROXER_GIT_NAME` and `PROXER_GIT_EMAIL` (author of the workspace commits). For the CLI's
@@ -175,5 +179,6 @@ CLI:
 | `proxer trust [--endpoint URL] [--ca FILE] [-y]` | bind the Proxmox token to an endpoint and pin its certificate |
 | `proxer set KEY VALUE` | change one setting in `proxer.yaml` (validated and committed) |
 | `proxer plan`, `proxer apply [VM]`, `proxer deploy [VM]` (`--allow-destroy`, `--allow-replace`), `proxer configure [VM] [--check]`, `proxer drift`, `proxer image build ID` | start a run through the local API and follow its log |
-| `proxer backup [--dest DIR] [--keep N]`, `proxer restore FILE [--force]` | archive and restore workspace and `/etc/proxer` |
+| `proxer backup [--dest DIR] [--keep N]`, `proxer restore FILE [--force] [--passphrase-file FILE]` | archive and restore workspace and `/etc/proxer` (encrypted when a passphrase file exists) |
+| `proxer backup --set-passphrase [--stdin] [--force]` | create the passphrase file that makes backups encrypted (prints a generated passphrase once) |
 | `proxer version` | print the version |
