@@ -135,6 +135,15 @@ steps:
   - name: Install dnsmasq
     when: inputs.dhcp or inputs.dns_forwarder
     package: {name: dnsmasq}
+  - name: dnsmasq uses the system resolver as upstream
+    # Debian/Ubuntu's dnsmasq helper otherwise reads /run/dnsmasq/resolv.conf from resolvconf, which
+    # systemd-resolved never writes: without upstream servers every query is REFUSED.
+    when: inputs.dhcp or inputs.dns_forwarder
+    line:
+      path: /etc/default/dnsmasq
+      regexp: "^#?\\s*IGNORE_RESOLVCONF="
+      line: IGNORE_RESOLVCONF=yes
+    notify: dnsmasq
   - name: dnsmasq running
     when: inputs.dhcp or inputs.dns_forwarder
     service: {name: dnsmasq, state: started, enabled: true}
