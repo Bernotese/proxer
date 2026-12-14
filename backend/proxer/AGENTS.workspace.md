@@ -89,6 +89,8 @@ params:                      # variables a run may set; used as ${name} in modul
   `${secret:name}`, `${secret:name#field}` or `${secret:name|generate,length=24,env=apps}` (created on
   the first run when missing); only the reference goes into git. `GET /api/secrets` lists metadata
   only; values come only from `POST /api/secrets/<name>/reveal`.
+  Saving a spec with a new reference needs read access to that secret (write access to the
+  environment for `|generate`), otherwise the API answers 403; admins are not restricted.
 - **Secret environments.** Every entry is in an environment (`GET /api/secret-envs`): admins see
   all, other users and tokens only the environments that grant them `list`, `read` or `write`.
   Create entries with `env` in the body; jobs can only use environments with `jobs: true`. A token

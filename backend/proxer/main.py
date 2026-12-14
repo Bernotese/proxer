@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import subprocess
 import time
 from contextlib import asynccontextmanager
@@ -59,6 +60,7 @@ from .rollout import rollout_preview
 from .scheduler import Scheduler, next_runs
 from .store import BASELINE_SECRETS, FILE_NAME_RE, INPUTS_PREFIX, JOB_SECRETS, Store, editable_file
 from .variables import collect as collect_variables
+from .variables import module_texts, yaml_strings
 from .variables import vault_refs as module_vault_refs
 from .vault import (
     CHARSETS,
@@ -685,6 +687,13 @@ def put_module(module_id: str, body: ModuleIn, request: Request, create: bool = 
     if mod.errors:
         raise HTTPException(422, "; ".join(mod.errors))
     existed = (store.modules_dir / module_id / "module.yaml").exists()
+    now, dynamic = _module_secret_names([*yaml_strings(text), *(body.templates or {}).values()])
+    current = store.modules().get(module_id)
+    before, was_dynamic = _module_secret_names(module_texts(current)) if current else ({}, False)
+    if dynamic and not was_dynamic and not _principal(request).admin:
+        raise HTTPException(403, "secret(...) with a computed name can read any secret jobs may use: only an "
+                                 "admin may save that; give the name as text, secret('name')")
+    _check_secret_rights(request, now, before)
     try:
         store.save_module(module_id, text, body.templates, body.files)
     except ValueError as e:
@@ -738,6 +747,8 @@ def put_baseline(b: Baseline, request: Request) -> BaselineOut:
     if len(ids) != len(set(ids)):
         raise HTTPException(422, "a module can be in the baseline only once")
     _validate_selections(b.modules, set(store.secret_keys(BASELINE_SECRETS)))
+    _check_secret_rights(request, _secret_names([m.inputs for m in b.modules]),
+                         _secret_names([m.inputs for m in store.load_baseline().modules]))
     store.save_baseline(b, actor=_actor(request))
     _commit(request, "proxer: update baseline")
     return get_baseline()
@@ -880,6 +891,7 @@ def create_vm(vm: VM, request: Request) -> VMOut:
     if store.try_vm(vm.name) or (store.vms_dir / f"{vm.name}.yaml").exists():
         raise HTTPException(409, f"a machine named {vm.name} already exists")
     _validate_vm(vm.name, vm)
+    _check_secret_rights(request, _secret_names([m.inputs for m in vm.modules]))
     store.save_vm(vm, actor=_actor(request))
     _commit(request, f"proxer: add vm {vm.name}")
     return _vm_out(store.try_vm(vm.name))  # type: ignore[arg-type]
@@ -889,6 +901,8 @@ def create_vm(vm: VM, request: Request) -> VMOut:
 def put_vm(name: str, vm: VM, request: Request) -> VMOut:
     _validate_vm(name, vm)
     old = store.try_vm(name)  # a file that does not load is replaced by this save
+    _check_secret_rights(request, _secret_names([m.inputs for m in vm.modules]),
+                         _secret_names([m.inputs for m in old.modules]) if old else None)
     if old and old.vmid and not vm.vmid:
         vm = vm.model_copy(update={"vmid": old.vmid})  # keep the ID Proxmox gave it
     store.save_vm(vm, actor=_actor(request))
@@ -1275,6 +1289,62 @@ def _need_env(request: Request, env_id: str, level: str = "write") -> None:
         raise HTTPException(422, f"no environment '{env_id}'")
     if not allows(have, level):
         raise HTTPException(403, f"you may not {level} secrets in the environment '{env_id}'")
+
+
+DYNAMIC_SECRET_RE = re.compile(r"\bsecret\(\s*(?!['\"])")
+
+
+def _secret_names(value: Any) -> dict[str, dict]:
+    """Every secret a spec refers to (``${secret:...}`` anywhere, ``vault:<name>`` inputs): {name: ref}."""
+    from .engine.modules import VAULT_REF, secret_refs
+
+    out: dict[str, dict] = {}
+    for r in secret_refs(value):
+        if r["name"] not in out or not r["generate"]:
+            out[r["name"]] = r
+    for text in _all_strings(value):
+        if text.startswith(VAULT_REF):
+            out[text[len(VAULT_REF):]] = {"generate": False, "env": None}
+    return out
+
+
+def _check_secret_rights(request: Request, new: dict[str, dict], old: dict[str, dict] | None = None) -> None:
+    """A run reads secrets with the job's rights, not the author's. So whoever saves a spec may only add
+    references to entries they could read themselves (generate: where they could write). References the
+    stored spec already had stay. 403 names what is not allowed; never tells whether a hidden entry exists."""
+    who = _principal(request)
+    if who.admin:
+        return
+    levels = _env_levels(request)
+    errors: list[str] = []
+    for name, ref in new.items():
+        if old and name in old:
+            continue
+        m = _vault_call(vault.meta, name)
+        have = levels.get(m["env"], "none") if m else "none"
+        if m is not None and allows(have, "read"):
+            continue
+        if m is not None and allows(have, "list"):
+            errors.append(f"'{name}' is in the environment '{m['env']}', where you may only {have} "
+                          "(a reference needs read access)")
+        elif m is None and ref.get("generate"):
+            env = ref.get("env") or DEFAULT_ENV
+            if not allows(levels.get(env, "none"), "write"):
+                errors.append(f"'{name}' would be generated in the environment '{env}', where you may not write")
+        else:
+            errors.append(f"no secret '{name}' that you may see (create it first, or let a job create it "
+                          "with |generate)")
+    if errors:
+        log.warning("%s: refused secret references: %s", who.actor, ", ".join(sorted(new.keys() - (old or {}).keys())))
+        raise HTTPException(403, "secret references: " + "; ".join(errors))
+
+
+def _module_secret_names(texts: list[str]) -> tuple[dict[str, dict], bool]:
+    """Secrets a module's files read with ``secret('name')``, and whether one is read by a computed name."""
+    from .variables import SECRET_REF_RE as LITERAL
+
+    names = {n: {"generate": True, "env": None} for t in texts for n in LITERAL.findall(t)}
+    return names, any(DYNAMIC_SECRET_RE.search(t) for t in texts)
 
 
 def _write_secret(name: str, body: SecretIn, request: Request, create: bool) -> dict:
@@ -1727,7 +1797,16 @@ def put_jobdef(job_id: str, jd: JobDef, request: Request) -> dict:
     if jd.id != job_id:
         raise HTTPException(422, "the id in the body must match the URL")
     _validate_jobdef(jd)
-    new = store.get_jobdef(job_id) is None
+    was = store.get_jobdef(job_id)
+    new = was is None
+
+    def names(d: JobDef) -> dict[str, dict]:
+        out = _secret_names(d.model_dump(mode="json"))
+        if d.notify.discord:
+            out.setdefault(d.notify.discord.webhook_secret, {"generate": False, "env": None})
+        return out
+
+    _check_secret_rights(request, names(jd), names(was) if was else None)
     store.save_jobdef(jd, actor=_actor(request))
     _commit(request, f"proxer: {'add' if new else 'update'} job {job_id}")
     return get_jobdef(job_id)
