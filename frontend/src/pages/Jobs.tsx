@@ -7,6 +7,7 @@ import PlanTable from '../components/PlanTable'
 import { go } from '../router'
 import type { Change, JobDefOut, JobEvent, JobFull, PipelineState } from '../types'
 import JobEditor from './JobEditor'
+import { RunStages } from './Rollout'
 import { PipelineGraph, RunStrip, StatusPill } from './JobParts'
 import {
   applyEvent, ago, curlFor, describeCron, duration, graphFromDef, graphFromState, runTitle, tone, when, type Sel,
@@ -365,6 +366,7 @@ function RunView({ id }: { id: string }) {
             <PipelineGraph stages={graphFromState(pipeline)} sel={sel} onSelect={setSel} />
           </Card>
         )}
+        {!pipeline && job && <RunStages job={job} status={status} events={events} />}
         {!pipeline && job && <AdhocResults events={events} />}
         <Card title="Log" actions={<input className="log-filter" placeholder="filter lines…" value={filter} onChange={(e) => setFilter(e.target.value)} />}>
           <LogView lines={lines} sections={sections} pipeline={pipeline} sel={sel} filter={filter} follow={running} />

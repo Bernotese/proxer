@@ -104,6 +104,23 @@ export type Change = {
   note: string; destructive: boolean; vmid: number | null; status?: string
 }
 export type Plan = { checked: number; summary: Record<string, number>; changes: Change[] }
+// GET /api/rollout (proxer/rollout.py): a deploy stage by stage
+export type RolloutStage = 'spec' | 'proxmox' | 'guests' | 'verify'
+export type RunRef = { id: string; action: string; target: string | null; finished: number; actor: string | null }
+export type Commit = { hash: string; author: string; date: string; subject: string }
+export type RolloutGuest = {
+  vm: string; vmid: number | null; exists: boolean; new: boolean; started: boolean; runs: boolean; reason: string
+  modules: { id: string; name: string; source: string; steps: number; error: string | null }[]
+  warnings: string[]; drift: number
+}
+export type Rollout = {
+  target: string | null
+  actions: Record<string, RolloutStage[]>
+  spec: { head: Commit | null; since_last_rollout: Commit[]; last_rollout: RunRef | null; vms: number; broken: Record<string, string> }
+  proxmox: { checked: number | null; summary: Record<string, number>; changes: Change[]; error: string | null }
+  guests: { vms: RolloutGuest[]; last_configure: RunRef | null }
+  verify: { checked: number | null; ok: boolean | null; infra: number; guest: number; error?: string | null }
+}
 export type DriftItem = Partial<Change> & { level: 'infra' | 'guest'; vm: string; kind: string; module?: string; step?: string; note?: string }
 export type Drift = { checked: number | null; ok: boolean; error?: string | null; items: DriftItem[] }
 
@@ -203,7 +220,6 @@ export type JobDefOut = {
   secrets_set: string[]; running: boolean; schedules?: { cron: string; error: string | null; next: number[] }[]
 }
 export type HostPreview = { hosts: string[]; unknown: string[]; not_started: string[] }
-export type Commit = { hash: string; author: string; date: string; subject: string }
 export type Info = {
   version: string; workspace: string; engine?: string; secrets_file: string
   secrets_present: boolean  // secrets.env exists

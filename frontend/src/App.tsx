@@ -22,11 +22,13 @@ import Schedules from './pages/Schedules'
 import Updates from './pages/Updates'
 import Secrets from './pages/Secrets'
 import Variables from './pages/Variables'
+import RolloutPage from './pages/Rollout'
 
 /** Sidebar navigation: [path, label, icon] per group. Add a page by adding a line to its group. */
 const NAV: { group: string; items: [string, string, string][] }[] = [
   { group: 'Infrastructure', items: [
     ['', 'Machines', 'machines'],
+    ['rollout', 'Rollout', 'play'],
     ['images', 'Images', 'image'],
     ['updates', 'Updates', 'updates'],
   ] },
@@ -112,6 +114,7 @@ function Shell({ authEnabled, onLogout }: { authEnabled: boolean; onLogout: () =
     case 'code': page = <CodeBrowser initial={route.slice(1).join('/')} />; break
     case 'jobs': page = <Jobs route={route.slice(1)} />; break
     case 'images': page = <Images />; break
+    case 'rollout': page = <RolloutPage key={route[1] ?? ''} vm={route[1]} />; break
     case 'modules':
       if (route[1] === 'new') page = <ModuleEditor key={`new-${route[2] ?? ''}`} from={route[2]} />
       else if (route[2] === 'edit') page = <ModuleEditor key={`edit-${route[1]}`} id={route[1]} />

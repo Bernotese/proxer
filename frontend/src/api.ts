@@ -1,7 +1,7 @@
 import type {
   ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job,
   JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
-  ModuleDetail, ModuleSpec, NodesInfo, Plan, Schedule, ScheduleRow, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMOut,
+  ModuleDetail, ModuleSpec, NodesInfo, Plan, Rollout, Schedule, ScheduleRow, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMOut,
   SecretAudit, SecretIn, SecretKind, SecretMeta, SecretValue,
   CatalogImage, EnvIn, EnvSubjects, Me, SecretEnv, SecretUse, User, UserRole,
 } from './types'
@@ -99,6 +99,7 @@ export const api = {
   testWebhook: (webhook_secret: string, mention?: string | null) =>
     req<{ ok: boolean }>('POST', '/api/discord/test', { webhook_secret, mention: mention || null }),
   plan: () => req<Plan>('GET', '/api/plan'),
+  rollout: (vm?: string) => req<Rollout>('GET', `/api/rollout${vm ? `?vm=${encodeURIComponent(vm)}` : ''}`),
   drift: () => req<Drift>('GET', '/api/drift'),
   adopt: (vm: string, field: string) => req<VMOut>('POST', '/api/drift/adopt', { vm, field }),
   images: () => req<{ error: string | null; images: ImageOut[] }>('GET', '/api/images'),
