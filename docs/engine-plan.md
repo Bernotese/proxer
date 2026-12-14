@@ -293,21 +293,32 @@ What the plan set out, and what became of it:
 
 ## 14. Current roadmap
 
-Open as of 0.7, in no fixed order:
+Done in 0.8: secret references checked against the author's rights at save time, kernel findings
+judged against the running kernel and the meta package, the automatic update and vulnerability
+check with Discord alerts on new findings, image or storage change as a real replace, adopt with
+the expected value, import of existing Proxmox VMs, encrypted backups, installs pinned to
+releases with a dependency lockfile, the default image as a setting, session expiry as a dialog.
+
+Planned (GitLab milestones):
+
+- **0.9, integrations:** modules that manage external applications over their API, with DNS
+  records for VMs as the first case (#5); Let's Encrypt certificates over DNS-01, stored as
+  `certificate` secrets and rolled out by a module (#2); Nginx Proxy Manager (#6).
+- **0.10:** physical Linux hosts in the inventory, connected with a bootstrap package (#3).
+
+Open, in no fixed order:
 
 - Snapshots before apply (and a rollback from the UI).
 - A general audit log (who did what through UI, API or token), beyond git authors and the
   secret store's audit trail.
 - Git remote push: an off-box copy of the workspace.
 - Health checks per module.
-- Notifications over ntfy and e-mail, and global notifications (failed run, drift found,
-  security updates, failed image build) that do not depend on a job definition.
-- An automatic update and vulnerability check on a schedule (today: a job definition with an
-  `updates` step).
+- Notifications over ntfy and e-mail, and more global notifications (failed run, drift found,
+  failed image build).
 - A caddy module.
 - Multi-node: node picker, migration instead of replace, shared-storage awareness.
 - IPAM: static addresses from a range.
 - Dependencies between VMs, and outputs of one module as inputs of another.
 - vzdump/PBS backup policies for the VMs.
 - LXC guests.
-- DNS integration (Pi-hole, AdGuard, Technitium).
+- Signed release tags.
