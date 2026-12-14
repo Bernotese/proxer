@@ -1,0 +1,67 @@
+id: zsh
+name: Zsh
+description: Zsh with autosuggestions, syntax highlighting, a fast git-aware prompt and sane defaults for every user.
+notes: |
+  Installs zsh, zsh-autosuggestions and zsh-syntax-highlighting (and fzf if wanted) and writes one
+  system-wide configuration, /etc/zsh/zshrc.proxer, which /etc/zsh/zshrc loads for every
+  interactive zsh. Users keep their own ~/.zshrc on top of it; set PROXER_ZSH=off in ~/.zshenv to
+  skip it (e.g. with oh-my-zsh).
+
+  The prompt is pure zsh (no plugins, no external commands per prompt): user@host (red for root),
+  the directory, the git branch (read from .git/HEAD, no git call), the exit code of a failed command and the duration of slow commands. Styles:
+  proxer (two lines), minimal (one line) and classic (user@host:dir$). Starship replaces the prompt
+  when turned on (installed to /usr/local/bin from starship.rs).
+
+  The users listed get zsh as their login shell (empty = the machine's user). Proxer's own SSH
+  commands do not read zshrc, so this never affects how Proxer configures the machine. Good for
+  the baseline: Modules → Baseline → add zsh.
+category: System
+icon: terminal
+order: 80
+inputs:
+  users: {type: list, default: [], label: Users with zsh as login shell, help: "Empty = the machine's user",
+          pattern: "[a-z_][a-z0-9_-]*"}
+  prompt: {type: choice, options: [proxer, minimal, classic], default: proxer, label: Prompt style}
+  fzf: {type: bool, default: true, label: "fzf: fuzzy history search (Ctrl-R) and file picker (Ctrl-T)"}
+  starship: {type: bool, default: false, label: Starship prompt instead (downloads starship)}
+  history_size: {type: int, default: 50000, min: 1000, max: 10000000, label: History lines kept}
+  aliases: {type: bool, default: true, label: "Handy aliases (ll, la, .., grep/ip colours, ...)"}
+  extra_aliases:
+    type: text
+    default: ""
+    label: Extra aliases
+    placeholder: k=kubectl
+    help: "One per line: name=command"
+    pattern: "[A-Za-z0-9_.-]+=.+"
+  extra: {type: text, default: "", label: Extra zsh lines, help: Appended to the system-wide configuration}
+steps:
+  - name: Install zsh and plugins
+    package: {name: "{{ ['zsh', 'zsh-autosuggestions', 'zsh-syntax-highlighting'] + (['fzf'] if inputs.fzf else []) }}"}
+  - name: System-wide configuration
+    template: {src: zshrc.proxer.j2, dest: /etc/zsh/zshrc.proxer}
+  - name: Loaded by /etc/zsh/zshrc
+    line:
+      path: /etc/zsh/zshrc
+      line: "[[ -r /etc/zsh/zshrc.proxer ]] && source /etc/zsh/zshrc.proxer  # Managed by Proxer (module zsh)"
+      regexp: "zshrc\\.proxer"
+  - name: New users get no setup wizard
+    file:
+      dest: /etc/skel/.zshrc
+      content: |
+        # Your own zsh settings. The system-wide ones (prompt, history, completion, plugins)
+        # are in /etc/zsh/zshrc.proxer, managed by Proxer.
+  - name: Starship
+    when: inputs.starship
+    command:
+      cmd: curl -fsSL https://starship.rs/install.sh | sh -s -- -y -b /usr/local/bin
+      creates: /usr/local/bin/starship
+  - name: Login shell
+    loop: "{{ inputs.users or [vm.user] }}"
+    user: {name: "{{ item }}", shell: /usr/bin/zsh}
+  - name: No setup wizard for these users
+    loop: "{{ inputs.users or [vm.user] }}"
+    command:
+      cmd: |
+        h=$(getent passwd {{ item | quote }} | cut -d: -f6)
+        install -m 0644 -o {{ item | quote }} -g "$(id -gn {{ item | quote }})" /etc/skel/.zshrc "$h/.zshrc"
+      unless: 'h=$(getent passwd {{ item | quote }} | cut -d: -f6) && [ -n "$h" ] && [ -e "$h/.zshrc" ]'

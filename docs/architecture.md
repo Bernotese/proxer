@@ -173,6 +173,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET, PUT | `/api/baseline` | Modules every machine gets (`baseline.yaml`) |
 | GET | `/api/variables` | Read-only: settings, baseline inputs, per machine × module the effective input values with their source (`default`, `baseline`, `machine`, `unset`), `vm.*` per machine, documented `facts.*`; secrets only as set/unset and the vault entry that holds them (names only, nothing is decrypted); dependency warnings per machine |
 | GET | `/api/vms`, `/api/vms/{name}` | VMs with address, secret keys set, drift count, `modules_effective` (what runs: baseline modules unless excluded, then its own, in run order, with `source`) and `module_warnings` (missing `requires`, conflicts) |
+| POST | `/api/vms` | Create a VM spec; 409 when the name exists |
 | PUT/DELETE | `/api/vms/{name}` | Create/update/remove the spec (and commit) |
 | POST | `/api/preview` | Spec YAML, desired Proxmox settings and module steps for an unsaved VM |
 | GET | `/api/plan` | What an apply would change right now |

@@ -40,6 +40,7 @@ from .engine.modules import (
     order_modules,
     plan_lines,
     resolve_inputs,
+    vm_context,
 )
 from .engine.service import Engine
 from .engine.steps import STEP_SCHEMA
@@ -602,17 +603,41 @@ def _validate_vm(name: str, vm: VM) -> None:
     s = store.load_settings()
     if not store.get_image(vm.image) and vm.image not in s.templates:
         raise HTTPException(422, f"unknown image '{vm.image}' (add it under Images or as a static template)")
-    if vm.network.mode == "static" and not vm.network.address:
-        raise HTTPException(422, "static network needs an address in CIDR form")
+    def statics(v: VM) -> list[str]:
+        return [n.address.split("/")[0] for n in v.networks if n.mode == "static" and n.address]
+
+    for i, n in enumerate(vm.networks):
+        if n.mode == "static" and not n.address:
+            raise HTTPException(422, f"network card {i}: static needs an address in CIDR form")
+    mine = statics(vm)
+    if len(set(mine)) != len(mine):
+        raise HTTPException(422, "two network cards have the same address")
+    macs = [n.mac for n in vm.networks if n.mac]
+    if len(set(macs)) != len(macs):
+        raise HTTPException(422, "two network cards have the same MAC address")
     _validate_selections(vm.modules, set(store.secret_keys(name)))
     for other in store.list_vms():
         if other.name == name:
             continue
         if vm.vmid and other.vmid == vm.vmid:
             raise HTTPException(422, f"VM ID {vm.vmid} is already used by {other.name}")
-        if vm.network.mode == "static" and other.network.mode == "static" and \
-                (other.network.address or "").split("/")[0] == vm.network.address.split("/")[0]:  # type: ignore[union-attr]
-            raise HTTPException(422, f"address {vm.network.address} is already used by {other.name}")
+        taken = set(mine) & set(statics(other))
+        if taken:
+            raise HTTPException(422, f"address {sorted(taken)[0]} is already used by {other.name}")
+        clash = set(macs) & {n.mac for n in other.networks if n.mac}
+        if clash:
+            raise HTTPException(422, f"MAC address {sorted(clash)[0]} is already used by {other.name}")
+
+
+@app.post("/api/vms", status_code=201)
+def create_vm(vm: VM, request: Request) -> VMOut:
+    """Create a new VM spec; 409 when one with this name exists (PUT would replace it)."""
+    if store.get_vm(vm.name) or (store.vms_dir / f"{vm.name}.yaml").exists():
+        raise HTTPException(409, f"a machine named {vm.name} already exists")
+    _validate_vm(vm.name, vm)
+    store.save_vm(vm, actor=_actor(request))
+    _commit(request, f"proxer: add vm {vm.name}")
+    return _vm_out(store.get_vm(vm.name))  # type: ignore[arg-type]
 
 
 @app.put("/api/vms/{name}")
@@ -659,7 +684,8 @@ def preview(vm: VM) -> dict[str, str]:
         mod = mods[mid]
         inputs, src = given[mid]
         try:
-            steps = plan_lines(mod, resolve_inputs(mod, inputs, secrets.get(mid) or {}), vm.model_dump(mode="json"))
+            steps = plan_lines(mod, resolve_inputs(mod, inputs, secrets.get(mid) or {}),
+                               vm_context(vm, None, {}, order))
         except (ValueError, TypeError) as e:
             steps = [f"  ! {e}"]
         lines += [f"{mod.name} ({mod.id})" + ("  [baseline]" if src == "baseline" else ""), *steps]

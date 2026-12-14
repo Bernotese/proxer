@@ -28,9 +28,13 @@ node: null                  # default: settings.default_node (single node for no
 cores: 2
 memory_mb: 2048
 disk: {size_gb: 32, storage: null}          # disks only grow
-network: {bridge: null, vlan: null, mode: dhcp, address: null, gateway: null}
+networks:                   # 1-8 cards: net0, net1, ... (old files with one `network:` still load)
+  - {bridge: null, vlan: null, mode: dhcp, address: null, gateway: null, mac: null, firewall: null}
                             # static: mode: static, address: 192.168.1.50/24, gateway: 192.168.1.1
+                            # net0 is primary (default route, Proxer connects to it); gateway only there
+  # - {bridge: vmbr1, mode: static, address: 10.10.0.1/24}   # second card, e.g. the LAN of a router
 user: proxer                # cloud-init user, also used for SSH
+ssh_port: 22                # the port Proxer connects to (change after the ssh module listens there)
 ssh_keys: []                # Proxer's own key is always added
 tags: [web]                 # the tag `proxer` is always added
 started: true
@@ -104,7 +108,8 @@ params:                      # variables a run may set; used as ${name} in modul
 P=https://<proxer>:8443; H="Authorization: Bearer $PROXER_TOKEN"; J='Content-Type: application/json'  # curl -k: self-signed
 curl -s -H "$H" $P/api/vms                                   # VMs with address and drift count
 curl -s -H "$H" $P/api/plan                                  # what an apply would change
-curl -s -H "$H" -H "$J" -X PUT $P/api/vms/web01 -d @web01.json   # create/update (JSON of the VM file)
+curl -s -H "$H" -H "$J" -X POST $P/api/vms -d @web01.json       # create (409 if the name exists)
+curl -s -H "$H" -H "$J" -X PUT $P/api/vms/web01 -d @web01.json   # update (JSON of the VM file)
 curl -s -H "$H" -H "$J" -X POST $P/api/jobs -d '{"action":"deploy","target":"web01"}'
 curl -s -H "$H" $P/api/jobs/<id>                             # log + structured events
 curl -s -H "$H" $P/api/drift                                 # last drift report
@@ -127,7 +132,7 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET /api/modules`, `GET /api/modules/{id}` | modules, inputs, lint errors, YAML, usage |
 | `PUT/DELETE /api/modules/{id}`, `POST /api/modules/validate`, `GET /api/step-types` | write and lint workspace modules |
 | `GET/PUT /api/baseline` | modules every VM gets |
-| `GET /api/vms`, `GET/PUT/DELETE /api/vms/{name}`, `POST /api/preview` | VMs |
+| `GET/POST /api/vms`, `GET/PUT/DELETE /api/vms/{name}`, `POST /api/preview` | VMs |
 | `GET /api/plan`, `GET /api/drift`, `POST /api/drift/adopt` | plan and drift |
 | `GET /api/updates`, `GET /api/vms/{name}/updates` | last update check (apt, reboot, docker) |
 | `GET /api/images`, `PUT/DELETE /api/images/{id}` | images with built versions |

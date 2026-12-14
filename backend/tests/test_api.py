@@ -121,6 +121,35 @@ def test_vm_crud_and_secrets(env):
     assert not c.main.vault.list("inputs/web01/")
 
 
+def test_create_vm_refuses_to_overwrite(env):
+    c = env
+    r = c.post("/api/vms", json={"name": "new01"})
+    assert r.status_code == 201, r.text
+    assert c.post("/api/vms", json={"name": "new01", "cores": 8}).status_code == 409
+    assert c.get("/api/vms/new01").json()["vm"]["cores"] == 2
+
+
+def test_vm_networks_validation_and_legacy_file(env):
+    c = env
+    two = {"name": "r1", "networks": [{"mode": "static", "address": "10.0.0.2/24", "gateway": "10.0.0.1"},
+                                      {"bridge": "vmbr1", "mode": "static", "address": "10.10.0.1/24"}]}
+    assert c.put("/api/vms/r1", json=two).status_code == 200
+    spec = yaml.safe_load((c.ws / "vms" / "r1.yaml").read_text())
+    assert len(spec["networks"]) == 2 and "network" not in spec
+    clash = {"name": "r2", "networks": [{}, {"mode": "static", "address": "10.10.0.1/24"}]}
+    r = c.put("/api/vms/r2", json=clash)
+    assert r.status_code == 422 and "already used by r1" in r.text
+    assert c.put("/api/vms/r2", json={"name": "r2", "networks": [{}, {"mode": "static"}]}).status_code == 422
+    same = {"name": "r3", "networks": [{"mode": "static", "address": "10.9.0.1/24"},
+                                       {"mode": "static", "address": "10.9.0.1/16"}]}
+    assert c.put("/api/vms/r3", json=same).status_code == 422
+    (c.ws / "vms" / "old1.yaml").write_text(yaml.safe_dump({"name": "old1", "network": {"bridge": "vmbr1"}}))
+    vm = c.get("/api/vms/old1").json()["vm"]
+    assert vm["networks"][0]["bridge"] == "vmbr1" and vm["ssh_port"] == 22
+    prev = c.post("/api/preview", json=two).json()
+    assert "net1" in prev["proxmox (desired)"] and "ipconfig1" in prev["proxmox (desired)"]
+
+
 def test_legacy_vm_file_loads(env):
     c = env
     (c.ws / "vms" / "old.yaml").write_text(yaml.safe_dump({
@@ -574,3 +603,14 @@ def test_broken_spec_file_blocks_destroy(env):
     assert any("do not load" in line for line in j["log"])
     j = run(c, "destroy", None, all=True)
     assert j["status"] == "failed" and 130 in c.pve.vms
+
+
+def test_cached_address_must_belong_to_the_same_vmid(env):
+    c = env
+    from proxer.models import VM
+    c.main.store.record_address("cached", 101, ["10.0.0.9"])
+    eng = c.main.engine
+    assert eng.address(VM(name="cached", vmid=101)) == "10.0.0.9"
+    assert eng.address(VM(name="cached", vmid=202)) is None  # recreated VM, old address
+    static = VM(name="cached", vmid=202, networks=[{"mode": "static", "address": "10.0.0.7/24"}])
+    assert eng.address(static) == "10.0.0.7"

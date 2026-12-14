@@ -9,10 +9,10 @@ from ..proxmox import ProxmoxClient, ProxmoxError, StatusService
 from ..store import Store
 from . import EngineError, Reporter
 from .images import ImageBuilder
-from .modules import RunResult, run_modules
+from .modules import RunResult, run_modules, vm_context
 from .ssh import Connection, SSHConnection
 from .updates import UpdateReport, UpgradeOptions, collect, upgrade
-from .vms import MANAGED_TAG, ApplyOptions, Plan, VMApplier, VMPlan, plan, tags_of
+from .vms import MANAGED_TAG, ApplyOptions, Plan, VMApplier, VMPlan, nic_mac, plan, tags_of
 
 
 class Engine:
@@ -29,7 +29,8 @@ class Engine:
         st = self.store.state_dir / "ssh"
         return SSHConnection(host, vm.user or self.store.load_settings().ssh_user, self.ssh_key,
                              known_hosts=st / "known_hosts" / f"{vm.name}-{vm.vmid or 0}",
-                             control_dir=Path("/tmp") / f"proxer-ssh-{self.store.root.stat().st_ino}")
+                             control_dir=Path("/tmp") / f"proxer-ssh-{self.store.root.stat().st_ino}",
+                             port=vm.ssh_port)
 
     def forget_host_key(self, name: str, vmid: int | None) -> None:
         """A new or destroyed VM gets a new host key: drop the old one so the next login does not fail."""
@@ -40,18 +41,24 @@ class Engine:
                 if isinstance(v, dict) and v.get("vm_id")}
 
     def address(self, vm: VM, client: ProxmoxClient | None = None) -> str | None:
+        """Where Proxer reaches the VM: net0's static address, else what the guest agent reports for
+        net0 (its MAC), else the last address recorded for this very VM ID."""
         if vm.network.mode == "static" and vm.network.address:
             return vm.network.address.split("/")[0]
         if client and vm.vmid:
             s = self.store.load_settings()
+            mac = vm.network.mac or nic_mac(self._pve_config(client, vm).get("net0", ""))
             try:
-                ips = client.guest_ipv4(vm.node or s.default_node, vm.vmid)
+                ips = client.guest_ipv4(vm.node or s.default_node, vm.vmid, mac)
             except ProxmoxError:
                 ips = []
             if ips:
                 self.store.record_address(vm.name, vm.vmid, ips)
                 return ips[0]
-        return (self.store.load_outputs().get(vm.name) or {}).get("ipv4")
+        cached = self.store.load_outputs().get(vm.name) or {}
+        if vm.vmid and cached.get("vm_id") not in (None, vm.vmid):
+            return None  # recorded for an older VM with the same name
+        return cached.get("ipv4")
 
     # --- VMs ------------------------------------------------------------------
     def plan(self, client: ProxmoxClient | None = None) -> Plan:
@@ -205,7 +212,7 @@ class Engine:
                 else:  # a job's own list: only the job's stored secrets, per module
                     sels = [(m.id, dict(m.inputs)) for m in modules]
                     run_secrets = {m.id: dict((secrets or {}).get(m.id) or {}) for m in modules}
-                res = run_modules(conn, {**vm.model_dump(mode="json"), "address": host}, sels, mods,
+                res = run_modules(conn, vm_context(vm, host, self._pve_config(c, vm)), sels, mods,
                                   run_secrets, r, check_only=check_only, vault=self.store.vault, actor=_actor(r))
                 counts = ", ".join(f"{n} {k}" for k, n in sorted(res.counts().items())) or "nothing to do"
                 if not res.error:
@@ -215,6 +222,15 @@ class Engine:
             if c:
                 c.close()
         return results
+
+    def _pve_config(self, c: ProxmoxClient | None, vm: VM) -> dict:
+        """The VM's Proxmox config (for the MAC addresses of its cards); empty when unknown."""
+        if c is None or not vm.vmid:
+            return {}
+        try:
+            return c.get(f"/nodes/{vm.node or self.store.load_settings().default_node}/qemu/{vm.vmid}/config") or {}
+        except ProxmoxError:
+            return {}
 
     # --- updates -------------------------------------------------------------------
     def _update_targets(self, r: Reporter, names: list[str] | None,

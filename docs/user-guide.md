@@ -353,6 +353,21 @@ default keys from Settings. Proxer's own key is always added.
 
 **Save & commit** writes `vms/<name>.yaml` and commits it. Nothing changes on Proxmox yet.
 
+### Network cards
+
+A machine has one to eight network cards (Network tab). Card 0 (`net0`) is the primary one: it
+usually carries the default gateway, and Proxer connects to its address (the static one, or what
+the guest agent reports for that card). Further cards are `net1`, `net2`, … on Proxmox, each with
+its own bridge, VLAN tag and DHCP or static address (cloud-init `ipconfig<N>`). Give a gateway only
+to the card that should carry the default route; leave it empty on the others.
+
+Adding or removing a card is a normal change in the plan (Proxmox hot-plugs virtio cards), never a
+replace. Moving cards up or down moves the settings between the slots; each slot keeps its MAC
+address, so the guest's interface names stay stable. Under Advanced you can pin a MAC address or
+set the Proxmox firewall flag of a card. Address changes take effect after a reboot (cloud-init).
+Files from before 0.4 with a single `network:` are read as `networks: [ … ]` and written back in
+the new form on the next save.
+
 ### Plan, apply, deploy
 
 The buttons sit on the Machines page (for all VMs) and in the editor (for one VM).
@@ -538,10 +553,58 @@ its own still gets its base configuration.
 | `postgresql` | PostgreSQL with one database and its owner | `db_name`, `db_user`, `db_password` (secret), `listen_all`, `allow_from` |
 | `mariadb` | MariaDB with one database and user | `db_name`, `db_user`, `db_password` (secret, required), `listen_all` |
 | `node-exporter` | Prometheus node exporter on port 9100 | none |
+| `router` | IPv4 forwarding and NAT between two network cards (WAN = net0, LAN = net1), optional DHCP server, DNS forwarder (dnsmasq) and firewall with port forwards (nftables table `inet proxer_router`). See [Router](#a-router-between-an-internal-bridge-and-your-network). | `wan`, `lan`, `nat`, `dhcp`, `dhcp_start`/`dhcp_end`, `static_leases`, `dns_forwarder`, `upstream_dns`, `local_domain`, `firewall`, `input_allow`, `allow_from_wan`, `port_forwards` |
+| `nfs` | Mounts NFS shares through /etc/fstab (optionally as systemd automounts); `remove` unmounts and deletes entries | `mounts` (one `server:/export /mnt/point [options]` per line), `options`, `version`, `automount`, `idle_timeout`, `remove` |
+| `ssh` | OpenSSH server settings in a drop-in that wins over the others, checked with `sshd -t` before it is used; never locks Proxer out | `port` (+ `confirm_port`), `password_auth`, `pubkey_only`, `permit_root_login`, `allow_users`, `allow_groups`, forwarding toggles, `modern_crypto`, `banner`, `authorized_keys` |
+| `motd` | Removes the vendor login message and installs a fast, colourful status screen (system, storage, network, updates, reboot, Docker, last login, Proxer modules) | `banner`, `banner_text`, `colors`, `accent`, `compact`, `message`, `show_docker` |
+| `zsh` | zsh with autosuggestions, syntax highlighting, fzf and a fast git-aware prompt for every user; good for the baseline | `users`, `prompt`, `fzf`, `starship`, `history_size`, `aliases`, `extra_aliases`, `extra` |
 
 Modules run in this order: `requires` first, then `order` (base 0, firewall 5, docker 10, the
 rest 50), then the order on the VM. If a module needs another one that is not ticked, the machine
 editor shows "Needs the … module too" with a button to add it; conflicting modules are flagged.
+
+### A router between an internal bridge and your network
+
+The `router` module turns a small Debian or Ubuntu machine into the gateway of an internal Proxmox
+network. Example: your home network is 192.168.1.0/24 on `vmbr0`, the internal network is
+10.10.0.0/24 on `vmbr1`.
+
+1. **Proxmox:** create the internal bridge once (node → System → Network → Create → Linux Bridge
+   `vmbr1`, no bridge ports, no IP; or an SDN Simple zone with a VNet). Proxer does not create
+   bridges.
+2. **Router machine:** new machine `router01`, 1 core, 512–1024 MB. Network tab:
+   - `net0`: bridge `vmbr0`, DHCP (or static 192.168.1.2/24 with gateway 192.168.1.1),
+   - Add network card → `net1`: bridge `vmbr1`, static `10.10.0.1/24`, **no gateway**.
+   Modules tab: tick **Router**. Defaults: WAN = card 0, LAN = card 1, NAT on, nothing else. Tick
+   DHCP server and/or DNS forwarder if the LAN machines should get addresses and names from the
+   router. Save, then Deploy.
+3. **LAN machines:** `net0` on `vmbr1`, static `10.10.0.20/24` with gateway `10.10.0.1`, or DHCP
+   when the router's DHCP server is on (the router hands out itself as gateway, and as DNS server
+   with the forwarder on).
+4. **Let Proxer reach the LAN:** Proxer runs on your home network and connects to every machine
+   over SSH. Add a route for 10.10.0.0/24 via the router's WAN address, on your home router (best,
+   then every device can reach the LAN) or in the Proxer container
+   (`ip route add 10.10.0.0/24 via 192.168.1.2`, made persistent in the container's network
+   config). With the router firewall on, also list Proxer's address under "Allowed from the WAN"
+   (e.g. `192.168.1.20/32`). Without the route, Proxer can create the LAN machines but not
+   configure them.
+
+What it sets up: `net.ipv4.ip_forward = 1` (/etc/sysctl.d/90-proxer-router.conf), the nftables
+table `inet proxer_router` in /etc/proxer/router.nft loaded by `proxer-router.service` (only this
+table is replaced, so ufw and other rules stay), and with DHCP or DNS on `/etc/dnsmasq.d/proxer-router.conf`
+(dnsmasq listens on the LAN interface only and does not touch systemd-resolved's 127.0.0.53).
+Turning DHCP and DNS off again removes the dnsmasq file and stops dnsmasq.
+
+The firewall option drops forwarded traffic except LAN → WAN, replies, port forwards and the
+"Allowed from the WAN" networks, and limits the router's own ports to SSH (the machine's SSH port,
+always), DHCP/DNS from the LAN (or everything from the LAN with "allow everything from the LAN")
+and the ports you list. Port forwards are written `8080/tcp=10.10.0.10:80`. With the `firewall`
+(ufw) module on the router as well, ufw also filters forwarded traffic; the router module then adds
+the `ufw route allow` rules for LAN → WAN and the port forwards and the ufw rules for DHCP and DNS.
+
+Check on the router: `nft list table inet proxer_router`, `sysctl net.ipv4.ip_forward`,
+`systemctl status proxer-router dnsmasq`, and from a LAN machine `ping 1.1.1.1`, `getent hosts
+example.org`.
 
 ### Secrets
 

@@ -2,10 +2,11 @@ id: firewall
 name: Firewall (ufw)
 description: Blocks incoming traffic except SSH and the ports you list.
 notes: |
-  Sets ufw to deny incoming and allow outgoing traffic, always allows SSH (22/tcp) so Proxer keeps
-  access, then allows each listed port. Ports removed from the list stay open until you run
+  Sets ufw to deny incoming and allow outgoing traffic, always allows SSH (the machine's SSH port,
+  22/tcp unless set otherwise under Access) so Proxer keeps access, then allows each listed port. Ports removed from the list stay open until you run
   `ufw delete allow <port>` on the machine. Docker publishes container ports past ufw, so this does
-  not protect ports published with `docker run -p`.
+  not protect ports published with `docker run -p`. On a router (module router) ufw also filters
+  forwarded traffic: the router module then adds the `ufw route allow` rules it needs.
 category: Security
 icon: shield
 order: 5
@@ -26,8 +27,8 @@ steps:
         grep -q '^DEFAULT_OUTPUT_POLICY="ACCEPT"' /etc/default/ufw
   - name: Allow SSH
     command:
-      cmd: ufw allow 22/tcp
-      unless: ufw show added | grep -qxF 'ufw allow 22/tcp'
+      cmd: ufw allow {{ vm.ssh_port | default(22) | int }}/tcp
+      unless: ufw show added | grep -qxF {{ ('ufw allow ' ~ (vm.ssh_port | default(22) | int) ~ '/tcp') | quote }}
   - name: Allowed ports
     when: not inputs.allow_from
     loop: "{{ inputs.allow }}"

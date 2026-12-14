@@ -35,6 +35,14 @@ export type StepParam = { key: string; type: 'string' | 'text' | 'bool' | 'int' 
 export type StepTypes = Record<string, { label: string; help: string; params: StepParam[] }>
 export type Baseline = { enabled: boolean; modules: ModuleSelection[]; exclude: string[] }
 
+export type Network = {
+  bridge?: string | null; vlan?: number | null; mode: 'dhcp' | 'static'; address?: string | null; gateway?: string | null
+  /** fixed MAC; empty = keep the one Proxmox generated */
+  mac?: string | null
+  /** Proxmox firewall flag on the card; null = leave it as it is */
+  firewall?: boolean | null
+}
+export const MAX_NICS = 8
 export type ModuleSelection = { id: string; inputs: Record<string, unknown> }
 export type VM = {
   name: string
@@ -45,8 +53,11 @@ export type VM = {
   cores: number
   memory_mb: number
   disk: { size_gb: number; storage?: string | null }
-  network: { bridge?: string | null; vlan?: number | null; mode: 'dhcp' | 'static'; address?: string | null; gateway?: string | null }
+  /** net0, net1, …: the first card carries the default gateway and is the one Proxer connects to. */
+  networks: Network[]
   user: string
+  /** the port Proxer connects to (see the ssh module) */
+  ssh_port: number
   ssh_keys: string[]
   tags: string[]
   started: boolean
@@ -194,7 +205,7 @@ export type AuthStatus = { auth_enabled: boolean; configured: boolean; logged_in
 
 export const emptyVM = (): VM => ({
   name: '', description: '', image: 'ubuntu-24.04', cores: 2, memory_mb: 2048,
-  disk: { size_gb: 32 }, network: { mode: 'dhcp' }, user: 'proxer', ssh_keys: [], tags: [],
+  disk: { size_gb: 32 }, networks: [{ mode: 'dhcp' }], user: 'proxer', ssh_port: 22, ssh_keys: [], tags: [],
   started: true, on_boot: true, guest_drift: false, baseline: true, modules: [],
 })
 
