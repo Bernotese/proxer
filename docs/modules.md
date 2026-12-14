@@ -162,6 +162,12 @@ Function `secret()` reads the secret store (only while a job runs; the preview s
 | `secret('app/db', generate=True, length=24)` | The value, generated first (letters and digits) and stored if missing. The entry is recorded as created by `job:<id>` |
 | `secret('ssh/deploy', generate=True, kind='ssh-key')` | A new ed25519 key pair; the value is the private key, `field='public_key'` the public one |
 | `secret('certs/web', field='private_key')` | A named field of an entry (certificates: `private_key`, `chain`) |
+| `secret('apps/x', generate=True, env='apps', charset='symbols')` | Generated into the environment `apps` (it must allow jobs) |
+
+Users of a module do not need `secret()`: any input value may contain `${secret:name}`,
+`${secret:name#field}` or `${secret:name|generate,length=24,env=apps}`, resolved when the job runs
+(see the user guide, "Secrets"). Pattern and length checks of an input apply to the value read,
+not to the reference. A job can only read or generate secrets in environments with *jobs* allowed.
 
 Generated secrets keep their value across runs, so a module can create a database password on the
 first run and use the same one later. Every value read from the vault during a run is masked in

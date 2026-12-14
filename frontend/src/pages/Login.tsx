@@ -3,6 +3,7 @@ import { api } from '../api'
 import { ErrorBox, Led } from '../components/ui'
 
 export default function Login({ configured, onLogin }: { configured: boolean; onLogin: () => void }) {
+  const [username, setUsername] = useState(() => localStorage.getItem('proxer:last-user') ?? 'admin')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -12,7 +13,8 @@ export default function Login({ configured, onLogin }: { configured: boolean; on
     setBusy(true)
     setError(null)
     try {
-      await api.login(password)
+      await api.login(username.trim().toLowerCase(), password)
+      localStorage.setItem('proxer:last-user', username.trim().toLowerCase())
       onLogin()
     } catch (err) {
       setError((err as Error).message)
@@ -36,7 +38,12 @@ export default function Login({ configured, onLogin }: { configured: boolean; on
               <p className="muted">Proxer manages the machines, images and modules of this homelab.</p>
               <ErrorBox error={error} />
               <label className="field">
-                <span className="field-label">Admin password</span>
+                <span className="field-label">User name</span>
+                <input autoComplete="username" value={username} spellCheck={false}
+                  onChange={(e) => setUsername(e.target.value)} />
+              </label>
+              <label className="field">
+                <span className="field-label">Password</span>
                 <input type="password" autoComplete="current-password" autoFocus value={password}
                   onChange={(e) => setPassword(e.target.value)} />
               </label>

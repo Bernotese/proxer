@@ -3,6 +3,7 @@ import type {
   JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
   ModuleDetail, ModuleSpec, NodesInfo, Plan, Schedule, ScheduleRow, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMOut,
   SecretAudit, SecretIn, SecretKind, SecretMeta, SecretValue,
+  CatalogImage, EnvIn, EnvSubjects, Me, SecretEnv, SecretUse, User, UserRole,
 } from './types'
 
 export type ModuleBody = { spec?: ModuleSpec; yaml?: string; templates?: Record<string, string>; files?: Record<string, string> }
@@ -32,7 +33,22 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
 
 export const api = {
   authStatus: () => req<AuthStatus>('GET', '/api/auth/status'),
-  login: (password: string) => req<{ ok: boolean }>('POST', '/api/auth/login', { password }),
+  login: (username: string, password: string) => req<{ ok: boolean }>('POST', '/api/auth/login', { username: username || 'admin', password }),
+  me: () => req<Me>('GET', '/api/auth/me'),
+  users: () => req<User[]>('GET', '/api/users'),
+  createUser: (name: string, password: string, role: UserRole, display_name = '') =>
+    req<User>('POST', '/api/users', { name, password, role, display_name }),
+  updateUser: (name: string, body: { role?: UserRole; disabled?: boolean; display_name?: string; password?: string }) =>
+    req<User>('PUT', `/api/users/${encodeURIComponent(name)}`, body),
+  deleteUser: (name: string) => req<{ ok: boolean }>('DELETE', `/api/users/${encodeURIComponent(name)}`),
+  secretEnvs: () => req<SecretEnv[]>('GET', '/api/secret-envs'),
+  envSubjects: () => req<EnvSubjects>('GET', '/api/secret-envs/subjects'),
+  createEnv: (body: EnvIn) => req<SecretEnv>('POST', '/api/secret-envs', body),
+  saveEnv: (id: string, body: EnvIn) => req<SecretEnv>('PUT', `/api/secret-envs/${encodeURIComponent(id)}`, body),
+  deleteEnv: (id: string) => req<{ ok: boolean }>('DELETE', `/api/secret-envs/${encodeURIComponent(id)}`),
+  secretsUsage: () => req<Record<string, SecretUse[]>>('GET', '/api/secrets/usage'),
+  imageCatalog: () => req<CatalogImage[]>('GET', '/api/images/catalog'),
+  imagePreview: (img: Image) => req<{ vendor_data: string }>('POST', '/api/images/preview', img),
   logout: () => req<{ ok: boolean }>('POST', '/api/auth/logout', {}),
   changePassword: (current: string, next: string, revokeTokens = false) =>
     req<{ ok: boolean; tokens_revoked: number }>('POST', '/api/auth/password', { current, new: next, revoke_tokens: revokeTokens }),

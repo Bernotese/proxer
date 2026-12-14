@@ -3,10 +3,11 @@ import { api } from '../api'
 import { Card, ErrorBox, Field, ListInput } from '../components/ui'
 import { Icon } from '../components/icons'
 import type { ApiToken, Check, Connection, Info, Settings, TokenScope } from '../types'
+import { useMe } from '../me'
 
 const SECTIONS = [
   ['ready', 'Ready to deploy?'], ['proxmox', 'Proxmox connection'], ['defaults', 'Defaults'], ['engine', 'Engine'],
-  ['tokens', 'API tokens'], ['password', 'Admin password'], ['templates', 'Static templates'],
+  ['tokens', 'API tokens'], ['password', 'Your password'], ['templates', 'Static templates'],
 ] as const
 
 export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) {
@@ -18,6 +19,8 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
   const [check, setCheck] = useState<string | null>(null)
   const [conn, setConn] = useState<Connection | null>(null)
   const [tokensEpoch, setTokensEpoch] = useState(0)  // bumped when tokens change elsewhere: remounts the token list
+  const me = useMe()
+  const admin = !authEnabled || !!me?.admin
   const testConnection = async () => {
     setCheck('Checking…')
     try {
@@ -45,12 +48,12 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
     <>
       <header className="page-head">
         <div><h1>Settings</h1><p>Stored in <code>proxer.yaml</code> in the workspace. Saving makes a commit.</p></div>
-        <button className="primary" onClick={save}>{saved ? <><Icon name="check" />Saved</> : 'Save & commit'}</button>
+        {admin && <button className="primary" onClick={save}>{saved ? <><Icon name="check" />Saved</> : 'Save & commit'}</button>}
       </header>
       <ErrorBox error={error} />
       <div className="settings-grid">
       <nav className="settings-toc" aria-label="Settings sections">
-        {SECTIONS.filter(([id]) => authEnabled || id !== 'password').map(([id, label]) => <a key={id} href={`#/settings`} onClick={(e) => { e.preventDefault(); document.getElementById(`s-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>{label}</a>)}
+        {SECTIONS.filter(([id]) => (authEnabled || id !== 'password') && (admin || id !== 'tokens')).map(([id, label]) => <a key={id} href={`#/settings`} onClick={(e) => { e.preventDefault(); document.getElementById(`s-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>{label}</a>)}
       </nav>
       <div className="stack">
         <ReadinessCard />
@@ -106,8 +109,8 @@ export default function SettingsPage({ authEnabled }: { authEnabled: boolean }) 
             <Field label="Public URL" hint="How people reach Proxer, e.g. https://proxer.lab:8443. Used for links in notifications."><input value={s.public_url ?? ''} placeholder="https://proxer.lab:8443" onChange={(e) => set({ public_url: e.target.value || null })} /></Field>
           </div>
         </Card>
-        <TokensCard key={tokensEpoch} />
-        {authEnabled && <PasswordCard onTokensRevoked={() => setTokensEpoch((n) => n + 1)} />}
+        {admin && <TokensCard key={tokensEpoch} />}
+        {authEnabled && <PasswordCard admin={admin} onTokensRevoked={() => setTokensEpoch((n) => n + 1)} />}
         <Card id="s-templates" title="Static templates" actions={<span className="muted small">existing cloud-init templates; usually you build images instead</span>}>
           <div className="table-wrap"><table className="table">
             <thead><tr><th>Key</th><th>Label</th><th>VM ID</th><th>Node</th><th /></tr></thead>
@@ -155,20 +158,25 @@ function TokensCard() {
     <Card id="s-tokens" title="API tokens" actions={<a className="small" href="/api/docs" target="_blank" rel="noreferrer">API docs</a>}>
       <ErrorBox error={error} />
       <p className="muted small">For scripts, the CLI and AI agents: <code>Authorization: Bearer &lt;token&gt;</code>. Everything the UI does works through the API.
-        Scopes: <strong>read</strong> only looks, <strong>write</strong> can change and deploy but not touch tokens or settings, <strong>admin</strong> can do everything.</p>
+        Scopes: <strong>read</strong> only looks, <strong>write</strong> can change and deploy but not touch tokens or settings, <strong>admin</strong> can do everything,
+        <strong>secrets</strong> reaches only the secret store. Which secrets a token that is not admin may list, read or write is set per environment on the <a href="#/secrets">Secrets</a> page.</p>
       {created && (
         <div className="warn small token-secret"><span>Token <strong>{created.name}</strong> is shown only once. Copy it now:</span><code className="break">{created.token}</code></div>
       )}
       {tokens.map((t) => (
         <div key={t.name} className="list-row">
-          <span><code>{t.name}</code> <span className="chip tag">{t.scope}</span> <span className="muted small">created {new Date(t.created * 1000).toLocaleDateString()} · {t.expires ? `expires ${new Date(t.expires * 1000).toLocaleDateString()}` : 'no expiry'} · {t.last_used ? `last used ${new Date(t.last_used * 1000).toLocaleString()}` : 'never used'}</span></span>
+          <span><code>{t.name}</code> <span className="chip tag">{t.scope}</span>{' '}
+            {t.scope !== 'admin' && (t.envs?.length
+              ? t.envs.map((g) => <span key={g.env} className="chip" title={`${g.level} in ${g.name}`}><Icon name="key" size={12} />{g.name}: {g.level}</span>)
+              : <span className="muted small">no secrets · </span>)}
+            {' '}<span className="muted small">created {new Date(t.created * 1000).toLocaleDateString()} · {t.expires ? `expires ${new Date(t.expires * 1000).toLocaleDateString()}` : 'no expiry'} · {t.last_used ? `last used ${new Date(t.last_used * 1000).toLocaleString()}` : 'never used'}</span></span>
           <button onClick={() => revoke(t.name)}>Revoke</button>
         </div>
       ))}
       <div className="row gap" style={{ marginTop: 12 }}>
         <input placeholder="token name, e.g. laptop-cli" value={name} onChange={(e) => setName(e.target.value)} />
-        <select style={{ width: 110, flex: "0 0 auto" }} value={scope} onChange={(e) => setScope(e.target.value as TokenScope)} title="What the token may do">
-          <option value="read">read</option><option value="write">write</option><option value="admin">admin</option>
+        <select style={{ width: 130, flex: "0 0 auto" }} value={scope} onChange={(e) => setScope(e.target.value as TokenScope)} title="What the token may do">
+          <option value="read">read</option><option value="write">write</option><option value="admin">admin</option><option value="secrets">secrets only</option>
         </select>
         <input className="num" type="number" min={1} placeholder="days" title="Expires after this many days (empty = never)" value={days} onChange={(e) => setDays(e.target.value)} />
         <button disabled={!name} onClick={create}>Create token</button>
@@ -213,7 +221,8 @@ function ReadinessCard() {
   )
 }
 
-function PasswordCard({ onTokensRevoked }: { onTokensRevoked: () => void }) {
+function PasswordCard({ admin, onTokensRevoked }: { admin: boolean; onTokensRevoked: () => void }) {
+  const me = useMe()
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
   const [repeat, setRepeat] = useState('')
@@ -230,12 +239,12 @@ function PasswordCard({ onTokensRevoked }: { onTokensRevoked: () => void }) {
       const r = await api.changePassword(current, next, revoke)
       setCurrent(''); setNext(''); setRepeat('')
       if (revoke) onTokensRevoked()
-      setDone(`Changed. Other browsers are now logged out.${revoke ? ` ${r.tokens_revoked ?? 0} API token(s) revoked; the CLI's own token is kept.` : ''}`)
+      setDone(`Changed. Your other sessions are now logged out${me?.owner ? ' (and, for the owner account, everyone else too)' : ''}.${revoke ? ` ${r.tokens_revoked ?? 0} API token(s) revoked; the CLI's own token is kept.` : ''}`)
     } catch (err) { setError((err as Error).message) }
   }
 
   return (
-    <Card id="s-password" title="Admin password">
+    <Card id="s-password" title={`Your password${me ? ` (${me.name})` : ''}`}>
       <form className="form" onSubmit={save}>
         <ErrorBox error={error} />
         <Field label="Current password"><input type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} /></Field>
@@ -243,7 +252,7 @@ function PasswordCard({ onTokensRevoked }: { onTokensRevoked: () => void }) {
           <Field label="New password" hint="At least 8 characters."><input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} /></Field>
           <Field label="Repeat new password"><input type="password" autoComplete="new-password" value={repeat} onChange={(e) => setRepeat(e.target.value)} /></Field>
         </div>
-        <label className="check"><input type="checkbox" checked={revoke} onChange={(e) => setRevoke(e.target.checked)} /> Also revoke all API tokens (the CLI's own token is kept)</label>
+        {admin && <label className="check"><input type="checkbox" checked={revoke} onChange={(e) => setRevoke(e.target.checked)} /> Also revoke all API tokens (the CLI's own token is kept)</label>}
         <div className="row gap center">
           <button type="submit" disabled={!current || !next || !repeat}>Change password</button>
           {done && <span className="ok-text small" role="status">{done}</span>}

@@ -153,7 +153,7 @@ def _admin_only(method: str, path: str) -> bool:
     """Endpoints that can hand out or redirect credentials: admins (role or token scope) only."""
     return path.startswith(("/api/tokens", "/api/users")) or \
         (path == "/api/settings" and method not in SAFE_METHODS) or \
-        (path.startswith("/api/secret-envs") and method not in SAFE_METHODS)
+        (path.startswith("/api/secret-envs") and (method not in SAFE_METHODS or path.endswith("/subjects")))
 
 
 # The secret store decides itself, per environment, who may list, read or write (see vault.access_level).

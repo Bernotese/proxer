@@ -186,9 +186,18 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET/POST/DELETE | `/api/tokens`, `/api/tokens/{name}` | API tokens with `scope` (read, write, admin) and `expires_days` (session or admin token) |
 | GET, POST | `/api/secrets` | Vault entries as metadata (`?prefix=`, `?kind=`); create one (`value`/`fields`, or `generate: true` with `length`, `charset`) |
 | GET, PUT, DELETE | `/api/secrets/{name}` | One entry's metadata; create or change it (no `value` = metadata only); delete it |
-| POST | `/api/secrets/{name}/reveal` | Value and fields (session or admin token only; audited) |
+| POST | `/api/secrets/{name}/reveal` | Value and fields (read access to the entry's environment; audited) |
 | POST | `/api/secrets/generate` | A random password or SSH key for the form; stores nothing |
-| GET | `/api/secrets/audit` | Who did what to which entry, newest first (`?name=`) |
+| GET | `/api/secrets/audit` | Who did what to which entry, newest first (`?name=`); non-admins see their environments only |
+| GET | `/api/secrets/usage` | Where each entry is referenced (machines, baseline, jobs, modules) |
+| GET, POST | `/api/secret-envs` | Environments you may list (with your level); create one (admin) |
+| PUT, DELETE | `/api/secret-envs/{id}` | Change name, colour, `jobs`, `access` grants; remove an empty one (admin) |
+| GET | `/api/secret-envs/subjects` | Users, roles and tokens an environment can grant access to |
+| GET, POST | `/api/users` | Logins and roles (admin) |
+| PUT, DELETE | `/api/users/{name}` | Role, display name, disabled, new password; delete (admin) |
+| GET | `/api/auth/me` | Who the request is: user and role, or token and scope |
+| GET | `/api/images/catalog` | Built-in images to add or start from |
+| POST | `/api/images/preview` | The cloud-init vendor data a build of the posted image would use |
 | GET | `/api/docs`, `/api/openapi.json` | Swagger UI and the OpenAPI schema (login required) |
 | GET | `/api/files`, `/api/files/content?path=`, `/api/history` | Workspace files and git log |
 | POST | `/api/jobs` `{action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `image-build`, `power`, `updates`, `upgrade` |

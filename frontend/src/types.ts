@@ -108,13 +108,21 @@ export type DriftItem = Partial<Change> & { level: 'infra' | 'guest'; vm: string
 export type Drift = { checked: number | null; ok: boolean; error?: string | null; items: DriftItem[] }
 
 export type ImageVersion = { vmid: number; name: string; node: string }
+export type ImageFile = { path: string; content: string; mode: string; owner: string }
+export type ImageVMDefaults = { cores?: number | null; memory_mb?: number | null; disk_gb?: number | null; modules: string[] }
 export type Image = {
-  id: string; name: string; url: string; checksum_url?: string | null; checksum?: string | null
+  id: string; name: string; description?: string; url: string; checksum_url?: string | null; checksum?: string | null
   os: 'ubuntu' | 'debian' | 'other'; packages: string[]; upgrade: boolean; keep: number; schedule?: string | null
   build_disk_gb?: number
   node?: string | null; storage?: string | null
+  // build VM (models.Image)
+  cores?: number; memory_mb?: number; cpu?: string; machine?: 'q35' | 'pc'; bios?: 'seabios' | 'ovmf'
+  // customising the template
+  timezone?: string | null; locale?: string | null; remove_packages?: string[]; files?: ImageFile[]; commands?: string[]
+  cloud_config?: Record<string, unknown>; tags?: string[]; vm_defaults?: ImageVMDefaults
 }
 export type ImageOut = Image & { versions: ImageVersion[] }
+export type CatalogImage = Image & { added: boolean }
 
 export type ScheduleAction = 'image-build' | 'drift' | 'configure' | 'apply' | 'backup' | 'updates' | 'upgrade'
 export type Schedule = {
@@ -147,8 +155,11 @@ export type UpdateReport = {
   skipped?: string; skipped_at?: number  // the last check could not reach this VM
 }
 
-export type TokenScope = 'read' | 'write' | 'admin'
-export type ApiToken = { name: string; created: number; last_used: number | null; scope: TokenScope; expires: number | null }
+export type TokenScope = 'read' | 'write' | 'admin' | 'secrets'
+export type ApiToken = {
+  name: string; created: number; last_used: number | null; scope: TokenScope; expires: number | null
+  envs: { env: string; name: string; level: EnvLevel }[]
+}
 export type Connection = { pinned_endpoint: string | null; tls: 'ca' | 'system' | 'off'; ca_file: string | null }
 export type NodesInfo = { ok: boolean; error?: string; nodes?: Record<string, unknown>[]; storages?: { storage: string; content?: string }[]; bridges?: string[] }
 
@@ -202,6 +213,16 @@ export type Info = {
 export type Check = { id: string; label: string; ok: boolean; detail: string; hint: string; warn_only: boolean }
 
 export type AuthStatus = { auth_enabled: boolean; configured: boolean; logged_in: boolean; min_password: number }
+export type UserRole = 'admin' | 'operator' | 'viewer'
+/** GET /api/auth/me: a logged-in user or an API token */
+export type Me = {
+  kind: 'user' | 'token'; name: string; role: UserRole | null; scope: string; admin: boolean
+  display_name?: string; owner?: boolean
+}
+export type User = {
+  name: string; role: UserRole; display_name: string; disabled: boolean; owner: boolean
+  created: number | null; last_login: number | null
+}
 
 export const emptyVM = (): VM => ({
   name: '', description: '', image: 'ubuntu-24.04', cores: 2, memory_mb: 2048,
@@ -216,14 +237,30 @@ export type SecretInfo = {
   public_key?: string
 }
 /** Metadata of a vault entry; never the value. created_by: user | token:<name> | job:<id> | migration */
+export type EnvLevel = 'none' | 'list' | 'read' | 'write'
+export type EnvGrant = { subject: string; level: Exclude<EnvLevel, 'none'> }
+/** A secret environment (vault.py): a group of secrets with its own access rules */
+export type SecretEnv = {
+  id: string; name: string; description: string; color: string; jobs: boolean; system: boolean
+  access?: EnvGrant[]  // admins only
+  count: number; level: EnvLevel; created?: number; updated?: number
+}
+export type EnvIn = { id?: string; name: string; description: string; color: string; jobs: boolean; access: EnvGrant[] }
+export type EnvSubjects = {
+  users: { name: string; role: UserRole; display_name: string }[]; roles: UserRole[]
+  tokens: { name: string; scope: TokenScope }[]
+}
+export type SecretUse = { kind: 'vm' | 'baseline' | 'job' | 'module'; id: string; generate: boolean }
 export type SecretMeta = {
-  name: string; kind: SecretKind; description: string; tags: string[]; fields: string[]
+  name: string; kind: SecretKind; description: string; tags: string[]; fields: string[]; env: string
   created: number; updated: number; created_by: string; updated_by: string; version: number; info: SecretInfo
+  access?: EnvLevel; used_by?: SecretUse[]
 }
 export type SecretValue = { name: string; kind: SecretKind; value: string; fields: Record<string, string>; version: number }
 export type SecretIn = {
   name?: string; kind: SecretKind; value?: string | null; fields?: Record<string, string> | null
   description?: string | null; tags?: string[] | null; generate?: boolean; length?: number; charset?: string
+  env?: string | null
 }
 export type SecretAudit = { t: number; action: string; name: string; actor: string; kind?: string; value?: string }
 

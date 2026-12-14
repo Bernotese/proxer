@@ -120,7 +120,16 @@ export default function VmEditor({ name }: { name?: string }) {
                 <input value={vm.description} onChange={(e) => set({ description: e.target.value })} />
               </Field>
               <Field label="Image" hint="New machines are cloned from the newest template of this image. Build images under Images.">
-                <select value={vm.image} onChange={(e) => set({ image: e.target.value })}>
+                <select value={vm.image} onChange={(e) => {
+                  // a new machine takes the image's defaults (CPU, memory, disk, modules); an existing one keeps its own
+                  const d = isNew ? images.find((i) => i.id === e.target.value)?.vm_defaults : undefined
+                  set({
+                    image: e.target.value,
+                    ...(d?.cores ? { cores: d.cores } : {}), ...(d?.memory_mb ? { memory_mb: d.memory_mb } : {}),
+                    ...(d?.disk_gb ? { disk: { ...vm.disk, size_gb: d.disk_gb } } : {}),
+                    ...(d?.modules?.length ? { modules: [...vm.modules, ...d.modules.filter((m) => !vm.modules.some((x) => x.id === m)).map((id) => ({ id, inputs: {} }))] } : {}),
+                  })
+                }}>
                   {images.map((i) => (
                     <option key={i.id} value={i.id}>{i.name}{i.versions.length ? ` (template #${i.versions[0].vmid})` : ' (not built yet)'}</option>
                   ))}

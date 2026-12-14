@@ -99,6 +99,8 @@ def test_secrets_scope_token_for_agents(env):  # noqa: F811
     assert c.post("/api/secrets", headers=h, json={"name": "admin/root", "value": "x" * 8}).status_code == 403
     assert c.put("/api/secret-envs/agents", headers=h, json={"name": "mine", "access": []}).status_code == 403
     assert [e["id"] for e in c.get("/api/secret-envs", headers=h).json()] == ["agents"]
+    assert c.get("/api/secret-envs/subjects", headers=h).status_code == 403
+    assert "claude" in json.dumps(c.get("/api/secret-envs/subjects").json())
     assert c.get("/api/secrets/audit", headers=h).json()[0]["name"] == "agents/api-key"
 
 

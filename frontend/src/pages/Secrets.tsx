@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { go } from '../router'
-import { Badge, Card, ErrorBox, Field } from '../components/ui'
-import type { SecretAudit, SecretIn, SecretKind, SecretMeta } from '../types'
+import { Badge, Card, ErrorBox, Field, Modal } from '../components/ui'
+import { Icon } from '../components/icons'
+import { useMe } from '../me'
+import type { EnvGrant, EnvLevel, EnvSubjects, SecretAudit, SecretEnv, SecretIn, SecretKind, SecretMeta, SecretUse } from '../types'
 
 const KINDS: SecretKind[] = ['password', 'token', 'certificate', 'ssh-key', 'text', 'url']
 const KIND_LABEL: Record<SecretKind, string> = {
@@ -13,18 +15,34 @@ const REVEAL_SECONDS = 30
 const NAME_RE = /^[a-z0-9][a-z0-9._/-]{0,127}$/
 const when = (t?: number) => (t ? new Date(t * 1000).toLocaleString() : '—')
 
+const ENV_COLORS = ['blue', 'teal', 'green', 'amber', 'coral', 'red', 'pink', 'purple', 'gray'] as const
+const LEVEL_TEXT: Record<EnvLevel, string> = { none: 'no access', list: 'sees names', read: 'reads values', write: 'reads and writes' }
+
 type Creator = 'all' | 'user' | 'job' | 'token'
 const creatorOf = (by: string): Exclude<Creator, 'all'> | 'other' =>
-  by === 'user' ? 'user' : by.startsWith('job') ? 'job' : by.startsWith('token:') ? 'token' : 'other'
+  by === 'user' || by.startsWith('user:') ? 'user' : by.startsWith('job') ? 'job' : by.startsWith('token:') ? 'token' : 'other'
 
-export function CreatorBadge({ by }: { by: string }) {
+function CreatorBadge({ by }: { by: string }) {
+  const me = useMe()
   const c = creatorOf(by)
   if (c === 'job') {
     const id = by.split(':')[1]
-    return <span className="badge vault-job" title={`Created by job ${id ?? ''}`}>{id ? <a href={`#/jobs/${id}`}>job {id.slice(0, 6)}</a> : 'job'}</span>
+    return <span className="badge vault-job" title={`By job ${id ?? ''}`}>{id ? <a href={`#/jobs/${id}`}>job {id.slice(0, 6)}</a> : 'job'}</span>
   }
-  if (c === 'token') return <span className="badge vault-token" title="Created with an API token">{by.slice(6)}</span>
-  return <span className="badge">{by === 'user' ? 'you' : by}</span>
+  if (c === 'token') return <span className="badge vault-token" title="With an API token">{by.slice(6)}</span>
+  const user = by === 'user' ? 'admin' : by.startsWith('user:') ? by.slice(5) : by
+  return <span className="badge" title={c === 'user' ? `User ${user}` : by}>{c === 'user' && me?.kind === 'user' && me.name === user ? 'you' : user}</span>
+}
+
+function EnvChip({ env, id }: { env?: SecretEnv; id: string }) {
+  return <span className={`chip env-chip env-${env?.color ?? 'gray'}`} title={env?.description}><span className="env-dot" />{env?.name ?? id}</span>
+}
+
+/** "Admins only", "3 grants", ... for an environment card. */
+function accessSummary(e: SecretEnv): string {
+  if (!e.access) return LEVEL_TEXT[e.level]  // not an admin: only your own level is known
+  if (e.access.length === 0) return 'admins only'
+  return e.access.map((g) => g.subject.replace(/^role:/, 'all ').replace(/^user:|^token:/, '')).join(', ')
 }
 
 function KindBadge({ kind }: { kind: SecretKind }) {
@@ -40,28 +58,39 @@ function expiry(m: SecretMeta): { text: string; tone: 'ok' | 'bad' | 'busy' } | 
 }
 
 export default function Secrets({ selected }: { selected?: string }) {
+  const me = useMe()
   const [items, setItems] = useState<SecretMeta[] | null>(null)
+  const [envs, setEnvs] = useState<SecretEnv[]>([])
   const [error, setError] = useState<string | null>(null)
   const [tab, setTab] = useState<'entries' | 'audit'>('entries')
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState<SecretKind | 'all'>('all')
   const [creator, setCreator] = useState<Creator>('all')
+  const [env, setEnv] = useState<string>('all')
   const [editing, setEditing] = useState<SecretMeta | 'new' | null>(null)
+  const [envEditing, setEnvEditing] = useState<SecretEnv | 'new' | null>(null)
 
-  const load = () => api.secrets().then((x) => { setItems(x); setError(null) }).catch((e) => setError(e.message))
+  const load = () => {
+    api.secrets().then((x) => { setItems(x); setError(null) }).catch((e) => setError(e.message))
+    api.secretEnvs().then(setEnvs).catch(() => {})
+  }
   useEffect(() => { load() }, [])
+  const envById = useMemo(() => Object.fromEntries(envs.map((e) => [e.id, e])), [envs])
+  const writable = envs.filter((e) => e.level === 'write')
 
   const shown = useMemo(() => (items ?? []).filter((m) =>
-    (kind === 'all' || m.kind === kind)
+    (env === 'all' || m.env === env)
+    && (kind === 'all' || m.kind === kind)
     && (creator === 'all' || creatorOf(m.created_by) === creator)
     && (!query || m.name.includes(query.toLowerCase()) || m.description.toLowerCase().includes(query.toLowerCase())
-      || m.tags.some((t) => t.includes(query.toLowerCase())))), [items, kind, creator, query])
+      || m.tags.some((t) => t.includes(query.toLowerCase())))), [items, env, kind, creator, query])
   const current = items?.find((m) => m.name === selected) ?? null
   const counts = useMemo(() => {
     const c: Record<string, number> = {}
-    for (const m of items ?? []) c[m.kind] = (c[m.kind] ?? 0) + 1
+    for (const m of items ?? []) if (env === 'all' || m.env === env) c[m.kind] = (c[m.kind] ?? 0) + 1
     return c
-  }, [items])
+  }, [items, env])
+  const expiring = (items ?? []).filter((m) => { const x = expiry(m); return x && x.tone !== 'ok' }).length
 
   const saved = (m: SecretMeta) => { setEditing(null); load(); go(`/secrets/${m.name}`) }
 
@@ -70,13 +99,37 @@ export default function Secrets({ selected }: { selected?: string }) {
       <header className="page-head">
         <div>
           <h1>Secrets</h1>
-          <p className="muted">Passwords, tokens, certificates and keys, encrypted in <code>.proxer/vault.enc</code>. Jobs create their own with <code>{"{{ secret('name', generate=True) }}"}</code>; modules reference one as <code>vault:name</code>.</p>
+          <p className="muted">Passwords, tokens, certificates and keys, encrypted in <code>.proxer/vault.enc</code> and grouped into environments with their own access rules.
+            Use one anywhere in a module input or pipeline as <code>{'${secret:name}'}</code>; with <code>{'${secret:name|generate}'}</code> a job creates it when it is missing.</p>
         </div>
-        <button className="primary" onClick={() => { setTab('entries'); setEditing('new') }}>+ New secret</button>
+        <div className="row gap">
+          {me?.admin && <button onClick={() => setEnvEditing('new')}><Icon name="plus" />Environment</button>}
+          {writable.length > 0 && <button className="primary" onClick={() => { setTab('entries'); setEditing('new') }}><Icon name="plus" />New secret</button>}
+        </div>
       </header>
       <ErrorBox error={error} />
+      <div className="env-strip" role="list" aria-label="Environments">
+        <button role="listitem" className={`env-card env-all${env === 'all' ? ' active' : ''}`} onClick={() => setEnv('all')}>
+          <span className="env-card-name">All environments</span>
+          <span className="env-card-count">{items?.length ?? '…'}</span>
+          <span className="env-card-meta">{envs.length} environment{envs.length === 1 ? '' : 's'}{expiring ? ` · ${expiring} expiring` : ''}</span>
+        </button>
+        {envs.map((e) => (
+          <div key={e.id} role="listitem" className={`env-card env-${e.color}${env === e.id ? ' active' : ''}`}>
+            <button className="env-card-hit" onClick={() => setEnv(env === e.id ? 'all' : e.id)} aria-pressed={env === e.id}>
+              <span className="env-card-name"><span className="env-dot" />{e.name}</span>
+              <span className="env-card-count">{e.count}</span>
+              <span className="env-card-meta" title={e.description}>
+                <Icon name={e.access && e.access.length === 0 ? 'lock' : 'users'} size={12} />{accessSummary(e)}
+              </span>
+              <span className="env-card-meta">{e.jobs ? <><Icon name="jobs" size={12} />jobs may use</> : <><Icon name="lock" size={12} />not for jobs</>}</span>
+            </button>
+            {me?.admin && <button className="icon-btn env-card-edit" aria-label={`Edit ${e.name}`} title="Access and settings" onClick={() => setEnvEditing(e)}><Icon name="edit" size={14} /></button>}
+          </div>
+        ))}
+      </div>
       <div className="tabs">
-        <button className={tab === 'entries' ? 'tab active' : 'tab'} onClick={() => setTab('entries')}>Entries{items ? ` (${items.length})` : ''}</button>
+        <button className={tab === 'entries' ? 'tab active' : 'tab'} onClick={() => setTab('entries')}>Entries{items ? ` (${shown.length})` : ''}</button>
         <button className={tab === 'audit' ? 'tab active' : 'tab'} onClick={() => setTab('audit')}>Audit log</button>
       </div>
       {tab === 'audit' ? <AuditLog /> : (
@@ -92,7 +145,7 @@ export default function Secrets({ selected }: { selected?: string }) {
             <div className="segmented">
               {(['all', 'user', 'job', 'token'] as Creator[]).map((c) => (
                 <button key={c} className={creator === c ? 'active' : ''} onClick={() => setCreator(c)}>
-                  {{ all: 'Anyone', user: 'By you', job: 'By jobs', token: 'By tokens' }[c]}
+                  {{ all: 'Anyone', user: 'By people', job: 'By jobs', token: 'By tokens' }[c]}
                 </button>
               ))}
             </div>
@@ -100,25 +153,46 @@ export default function Secrets({ selected }: { selected?: string }) {
           <div className="vault-layout">
             <Card>
               {items === null ? <p className="muted">Loading…</p>
-                : shown.length === 0 ? <p className="muted empty">{items.length ? 'Nothing matches the filter.' : 'No secrets yet.'}</p>
-                  : <SecretTree items={shown} selected={selected} open={!!query || kind !== 'all' || creator !== 'all'} />}
+                : shown.length === 0 ? <p className="muted empty">{items.length ? 'Nothing matches the filter.' : envs.length ? 'No secrets you may see yet.' : 'No secrets yet.'}</p>
+                  : <SecretTree items={shown} selected={selected} open={!!query || kind !== 'all' || creator !== 'all' || env !== 'all'} envs={envById} />}
             </Card>
             <div>
               {editing ? (
                 <SecretForm key={editing === 'new' ? 'new' : editing.name} initial={editing === 'new' ? null : editing}
+                  envs={writable} defaultEnv={env !== 'all' && envById[env]?.level === 'write' ? env : writable[0]?.id ?? 'default'}
                   existing={new Set((items ?? []).map((m) => m.name))} onSaved={saved} onCancel={() => setEditing(null)} />
               ) : current ? (
-                <SecretDetail key={`${current.name}-${current.version}-${current.updated}`} meta={current}
+                <SecretDetail key={`${current.name}-${current.version}-${current.updated}-${current.env}`} meta={current} env={envById[current.env]}
                   onEdit={() => setEditing(current)}
                   onDeleted={() => { go('/secrets'); load() }} />
               ) : (
-                <Card><p className="muted">Select a secret to see its details, or create a new one.</p></Card>
+                <Card><UsageHelp /></Card>
               )}
             </div>
           </div>
         </>
       )}
+      {envEditing && <EnvEditor initial={envEditing === 'new' ? null : envEditing} onClose={() => setEnvEditing(null)}
+        onSaved={() => { setEnvEditing(null); load() }} />}
     </>
+  )
+}
+
+/** Shown when no secret is selected: how secrets get into machines and pipelines. */
+function UsageHelp() {
+  return (
+    <div className="stack tight usage-help">
+      <h3>Using secrets</h3>
+      <p className="muted small">Select a secret to see its details. Every reference works in module inputs of machines, the baseline and job steps, and in job parameters:</p>
+      <dl className="vault-meta">
+        <dt><code>{'${secret:apps/db}'}</code></dt><dd>the value of <code>apps/db</code>; the job fails if it does not exist</dd>
+        <dt><code>{'${secret:apps/db|generate}'}</code></dt><dd>generated (32 characters) and stored on the first run, the same value after that</dd>
+        <dt><code>{'${secret:apps/db|generate,length=24,charset=symbols,env=apps}'}</code></dt><dd>length, characters (alnum, symbols, hex), kind (password, token, ssh-key) and the environment it is created in</dd>
+        <dt><code>{'${secret:certs/web#private_key}'}</code></dt><dd>a field of the entry (certificate key, chain, public key)</dd>
+        <dt><code>{"{{ secret('apps/db') }}"}</code></dt><dd>in a module's own templates and steps</dd>
+      </dl>
+      <p className="muted small">For example a container's admin password: in the Docker container module set Environment to <code>{'MARIADB_ROOT_PASSWORD=${secret:apps/mariadb-root|generate}'}</code>. Values are masked in every job log.</p>
+    </div>
   )
 }
 
@@ -140,23 +214,27 @@ function buildTree(items: SecretMeta[]): Node {
   return root
 }
 
-function SecretTree({ items, selected, open }: { items: SecretMeta[]; selected?: string; open: boolean }) {
+type EnvMap = Record<string, SecretEnv>
+
+function SecretTree({ items, selected, open, envs }: { items: SecretMeta[]; selected?: string; open: boolean; envs: EnvMap }) {
   const tree = useMemo(() => buildTree(items), [items])
-  return <div className="vault-tree"><TreeLevel node={tree} prefix="" selected={selected} open={open} depth={0} /></div>
+  return <div className="vault-tree"><TreeLevel node={tree} prefix="" selected={selected} open={open} depth={0} envs={envs} /></div>
 }
 
-function TreeLevel({ node, prefix, selected, open, depth }: { node: Node; prefix: string; selected?: string; open: boolean; depth: number }) {
+function TreeLevel({ node, prefix, selected, open, depth, envs }: { node: Node; prefix: string; selected?: string; open: boolean; depth: number; envs: EnvMap }) {
   return (
     <>
       {[...node.dirs.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([name, child]) => (
         <TreeDir key={name} name={name} node={child} prefix={`${prefix}${name}/`} selected={selected}
-          open={open || !!selected?.startsWith(`${prefix}${name}/`)} depth={depth} />
+          open={open || !!selected?.startsWith(`${prefix}${name}/`)} depth={depth} envs={envs} />
       ))}
       {node.leaves.map((m) => {
         const exp = expiry(m)
         return (
           <a key={m.name} href={`#/secrets/${m.name}`} className={`vault-leaf${selected === m.name ? ' active' : ''}`} style={{ paddingLeft: 10 + depth * 16 }}>
+            <span className={`env-dot env-${envs[m.env]?.color ?? 'gray'}`} title={envs[m.env]?.name ?? m.env} />
             <span className="grow ellipsis mono">{m.name.slice(prefix.length)}</span>
+            {!!m.used_by?.length && <span className="muted small" title={`Used by ${m.used_by.map((u) => u.id).join(', ')}`}>{m.used_by.length}×</span>}
             {exp && exp.tone !== 'ok' && <Badge tone={exp.tone}>{exp.text}</Badge>}
             <KindBadge kind={m.kind} />
             <CreatorBadge by={m.created_by} />
@@ -167,7 +245,7 @@ function TreeLevel({ node, prefix, selected, open, depth }: { node: Node; prefix
   )
 }
 
-function TreeDir({ name, node, prefix, selected, open, depth }: { name: string; node: Node; prefix: string; selected?: string; open: boolean; depth: number }) {
+function TreeDir({ name, node, prefix, selected, open, depth, envs }: { name: string; node: Node; prefix: string; selected?: string; open: boolean; depth: number; envs: EnvMap }) {
   const [toggled, setToggled] = useState<boolean | null>(null)  // null: follow the filter / selection
   const expanded = toggled ?? (open || depth === 0)
   const setExpanded = (v: boolean) => setToggled(v)
@@ -178,7 +256,7 @@ function TreeDir({ name, node, prefix, selected, open, depth }: { name: string; 
         <span className="grow mono">{name}/</span>
         <span className="muted small">{node.count}</span>
       </button>
-      {expanded && <TreeLevel node={node} prefix={prefix} selected={selected} open={open} depth={depth + 1} />}
+      {expanded && <TreeLevel node={node} prefix={prefix} selected={selected} open={open} depth={depth + 1} envs={envs} />}
     </>
   )
 }
@@ -228,7 +306,23 @@ function SecretValueRow({ label, reveal, multiline }: { label: string; reveal: (
   )
 }
 
-function SecretDetail({ meta, onEdit, onDeleted }: { meta: SecretMeta; onEdit: () => void; onDeleted: () => void }) {
+function Copyable({ text }: { text: string }) {
+  const [ok, setOk] = useState(false)
+  return (
+    <button className="copy-code" title="Copy" onClick={() => { navigator.clipboard.writeText(text).then(() => { setOk(true); window.setTimeout(() => setOk(false), 1500) }).catch(() => {}) }}>
+      <code>{text}</code><Icon name={ok ? 'check' : 'copy'} size={13} />
+    </button>
+  )
+}
+
+const USE_LINK: Record<SecretUse['kind'], (id: string) => string> = {
+  vm: (id) => `#/vms/${id}`, baseline: () => '#/modules', job: (id) => `#/jobs/def/${id}`, module: (id) => `#/modules/${id}`,
+}
+
+function SecretDetail({ meta, env, onEdit, onDeleted }: { meta: SecretMeta; env?: SecretEnv; onEdit: () => void; onDeleted: () => void }) {
+  const level = meta.access ?? 'write'
+  const canRead = level === 'read' || level === 'write'
+  const canWrite = level === 'write'
   const [error, setError] = useState<string | null>(null)
   const [audit, setAudit] = useState<SecretAudit[]>([])
   useEffect(() => { api.secretsAudit(meta.name).then((a) => setAudit(a.filter((r) => r.name === meta.name).slice(0, 8))).catch(() => {}) }, [meta.name])
@@ -245,10 +339,11 @@ function SecretDetail({ meta, onEdit, onDeleted }: { meta: SecretMeta; onEdit: (
   const input = meta.name.match(/^inputs\/([^/]+)\/(.+)$/)
   const secretFields = meta.fields.filter((f) => f !== 'public_key')
   return (
-    <Card title={meta.name} actions={<div className="row gap"><button onClick={onEdit}>Edit</button><button className="danger" onClick={del}>Delete</button></div>}>
+    <Card title={meta.name} actions={canWrite ? <div className="row gap"><button onClick={onEdit}>Edit</button><button className="danger" onClick={del}>Delete</button></div> : <span className="muted small">{LEVEL_TEXT[level]}</span>}>
       <ErrorBox error={error} />
       <div className="stack tight">
         <div className="chips">
+          <EnvChip env={env} id={meta.env} />
           <KindBadge kind={meta.kind} />
           <CreatorBadge by={meta.created_by} />
           <span className="badge">v{meta.version}</span>
@@ -261,9 +356,13 @@ function SecretDetail({ meta, onEdit, onDeleted }: { meta: SecretMeta; onEdit: (
             Secret module input of {input[1] === '_baseline' ? <a href="#/modules">the baseline</a> : <>machine <a href={`#/vms/${input[1]}`}>{input[1]}</a></>}.
           </p>
         )}
-        <SecretValueRow label={meta.kind === 'certificate' ? 'Certificate' : meta.kind === 'ssh-key' ? 'Private key' : 'Value'}
-          reveal={() => reveal()} multiline={meta.kind === 'certificate' || meta.kind === 'ssh-key'} />
-        {secretFields.map((f) => <SecretValueRow key={f} label={FIELD_LABEL[f] ?? f} reveal={() => reveal(f)} multiline={f !== 'user'} />)}
+        {canRead ? (
+          <>
+            <SecretValueRow label={meta.kind === 'certificate' ? 'Certificate' : meta.kind === 'ssh-key' ? 'Private key' : 'Value'}
+              reveal={() => reveal()} multiline={meta.kind === 'certificate' || meta.kind === 'ssh-key'} />
+            {secretFields.map((f) => <SecretValueRow key={f} label={FIELD_LABEL[f] ?? f} reveal={() => reveal(f)} multiline={f !== 'user'} />)}
+          </>
+        ) : <p className="muted small"><Icon name="lock" size={12} /> You may see that this secret exists, not its value.</p>}
         {meta.info?.public_key && (
           <div className="vault-value">
             <div className="row between center">
@@ -284,8 +383,23 @@ function SecretDetail({ meta, onEdit, onDeleted }: { meta: SecretMeta; onEdit: (
         <dl className="vault-meta">
           <dt>Created</dt><dd>{when(meta.created)} by <CreatorBadge by={meta.created_by} /></dd>
           <dt>Changed</dt><dd>{when(meta.updated)} by <CreatorBadge by={meta.updated_by} /></dd>
-          <dt>In a module</dt><dd><code>{`{{ secret('${meta.name}') }}`}</code> or input <code>vault:{meta.name}</code></dd>
         </dl>
+        <span className="field-label">Use it</span>
+        <dl className="vault-meta use-it">
+          <dt>Module input, pipeline</dt><dd><Copyable text={`\${secret:${meta.name}}`} /></dd>
+          {secretFields.map((f) => <Fragment key={f}><dt>Field {FIELD_LABEL[f] ?? f}</dt><dd><Copyable text={`\${secret:${meta.name}#${f}}`} /></dd></Fragment>)}
+          <dt>Module template</dt><dd><Copyable text={`{{ secret('${meta.name}') }}`} /></dd>
+          <dt>API (POST)</dt><dd><Copyable text={`${location.origin}/api/secrets/${meta.name}/reveal`} /></dd>
+          {env && !env.jobs && <><dt>Jobs</dt><dd className="warn-text small">Jobs may not use the environment {env.name}: a reference fails until an admin allows it.</dd></>}
+        </dl>
+        {!!meta.used_by?.length && (
+          <>
+            <span className="field-label">Used by</span>
+            <div className="chips">
+              {meta.used_by.map((u) => <a key={`${u.kind}-${u.id}`} className="chip" href={USE_LINK[u.kind](u.id)}>{u.kind} {u.id}{u.generate && <span className="muted small"> · generates</span>}</a>)}
+            </div>
+          </>
+        )}
         {audit.length > 0 && (
           <>
             <span className="field-label">Recent activity</span>
@@ -331,9 +445,10 @@ function Generator({ onValue, kind }: { onValue: (v: string, fields?: Record<str
   )
 }
 
-function SecretForm({ initial, existing, onSaved, onCancel }: {
-  initial: SecretMeta | null; existing: Set<string>; onSaved: (m: SecretMeta) => void; onCancel: () => void
+function SecretForm({ initial, existing, envs, defaultEnv, onSaved, onCancel }: {
+  initial: SecretMeta | null; existing: Set<string>; envs: SecretEnv[]; defaultEnv: string; onSaved: (m: SecretMeta) => void; onCancel: () => void
 }) {
+  const [envId, setEnvId] = useState(initial?.env ?? defaultEnv)
   const [name, setName] = useState(initial?.name ?? '')
   const [kind, setKind] = useState<SecretKind>(initial?.kind ?? 'password')
   const [value, setValue] = useState('')
@@ -356,7 +471,7 @@ function SecretForm({ initial, existing, onSaved, onCancel }: {
     setError(null)
     const cleanFields = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== ''))
     const body: SecretIn = {
-      kind, description, tags: tags.split(',').map((t) => t.trim()).filter(Boolean),
+      kind, description, tags: tags.split(',').map((t) => t.trim()).filter(Boolean), env: envId,
       value: value === '' ? null : value,
       fields: Object.keys(cleanFields).length ? cleanFields : null,  // merged with the stored fields
     }
@@ -373,11 +488,19 @@ function SecretForm({ initial, existing, onSaved, onCancel }: {
         <Field label="Name" hint={nameError ?? 'For example db/main, certs/example.org, api/hetzner. "/" groups entries into folders.'}>
           <input className="mono" value={name} readOnly={edit} autoFocus={!edit} placeholder="db/main" onChange={(e) => setName(e.target.value.toLowerCase())} />
         </Field>
-        <Field label="Kind">
-          <select value={kind} onChange={(e) => setKind(e.target.value as SecretKind)}>
-            {KINDS.map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
-          </select>
-        </Field>
+        <div className="row gap">
+          <Field label="Kind">
+            <select value={kind} onChange={(e) => setKind(e.target.value as SecretKind)}>
+              {KINDS.map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+            </select>
+          </Field>
+          <Field label="Environment" hint={edit && envId !== initial.env ? 'Saving moves the secret.' : envs.find((e) => e.id === envId)?.description}>
+            <select value={envId} onChange={(e) => setEnvId(e.target.value)}>
+              {envs.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
+              {!envs.some((e) => e.id === envId) && <option value={envId}>{envId}</option>}
+            </select>
+          </Field>
+        </div>
         <Field label={kind === 'certificate' ? 'Certificate (PEM)' : kind === 'ssh-key' ? 'Private key' : 'Value'}
           hint={edit ? 'Leave empty to keep the stored value.' : undefined}>
           {multiline
@@ -433,7 +556,7 @@ function AuditLog() {
       </div>
     }>
       <ErrorBox error={error} />
-      <p className="muted small">Who created, changed, generated, read (jobs), revealed or deleted which secret. Values are never logged. Stored in <code>.proxer/vault-audit.jsonl</code>.</p>
+      <p className="muted small">Who created, changed, generated, read (jobs), revealed, moved or deleted which secret, and changes to environments and users. Values are never logged. Stored in <code>.proxer/vault-audit.jsonl</code>.</p>
       {rows === null ? <p className="muted">Loading…</p> : shown.length === 0 ? <p className="muted">Nothing yet.</p> : (
         <table className="table">
           <thead><tr><th>When</th><th>Action</th><th>Secret</th><th>By</th></tr></thead>
@@ -442,7 +565,7 @@ function AuditLog() {
               <tr key={i}>
                 <td className="small">{when(r.t)}</td>
                 <td><span className={`vault-action vault-action-${r.action}`}>{r.action}</span>{r.value === 'same' && <span className="muted small"> (metadata)</span>}</td>
-                <td><a className="mono" href={`#/secrets/${r.name}`}>{r.name}</a></td>
+                <td>{r.name.startsWith('env:') || r.name.startsWith('user:') ? <code>{r.name}</code> : <a className="mono" href={`#/secrets/${r.name}`}>{r.name}</a>}</td>
                 <td><CreatorBadge by={r.actor} /></td>
               </tr>
             ))}
@@ -450,5 +573,101 @@ function AuditLog() {
         </table>
       )}
     </Card>
+  )
+}
+
+const SUBJECT_LABEL = (s: string) => s.startsWith('role:') ? `every ${s.slice(5)}` : s.startsWith('user:') ? `user ${s.slice(5)}` : `token ${s.slice(6)}`
+
+/** Create or change an environment: name, colour, whether jobs may use it, and who may list, read or write. */
+function EnvEditor({ initial, onClose, onSaved }: { initial: SecretEnv | null; onClose: () => void; onSaved: () => void }) {
+  const [id, setId] = useState(initial?.id ?? '')
+  const [name, setName] = useState(initial?.name ?? '')
+  const [description, setDescription] = useState(initial?.description ?? '')
+  const [color, setColor] = useState(initial?.color ?? 'blue')
+  const [jobs, setJobs] = useState(initial?.jobs ?? true)
+  const [access, setAccess] = useState<EnvGrant[]>(initial?.access ?? [])
+  const [subjects, setSubjects] = useState<EnvSubjects | null>(null)
+  const [pick, setPick] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => { api.envSubjects().then(setSubjects).catch((e) => setError(e.message)) }, [])
+  const options = useMemo(() => !subjects ? [] : [
+    ...subjects.roles.map((r) => ({ v: `role:${r}`, l: `every ${r}` })),
+    ...subjects.users.map((u) => ({ v: `user:${u.name}`, l: `user ${u.name} (${u.role})` })),
+    ...subjects.tokens.map((t) => ({ v: `token:${t.name}`, l: `token ${t.name} (${t.scope})` })),
+  ].filter((o) => !access.some((g) => g.subject === o.v)), [subjects, access])
+  const idOk = /^[a-z0-9][a-z0-9-]{0,31}$/.test(id)
+  const save = async () => {
+    setError(null)
+    const body = { id, name, description, color, jobs, access }
+    try {
+      if (initial) await api.saveEnv(initial.id, body)
+      else await api.createEnv(body)
+      onSaved()
+    } catch (e) { setError((e as Error).message) }
+  }
+  const remove = async () => {
+    if (!initial || !confirm(`Remove the environment ${initial.name}?`)) return
+    try { await api.deleteEnv(initial.id); onSaved() } catch (e) { setError((e as Error).message) }
+  }
+  return (
+    <Modal title={initial ? `Environment ${initial.name}` : 'New environment'} onClose={onClose} className="wide">
+      <div className="form">
+        <ErrorBox error={error} />
+        <div className="row gap">
+          <Field label="Name"><input autoFocus value={name} placeholder="AI agents" onChange={(e) => {
+            setName(e.target.value)
+            if (!initial) setId(e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32))
+          }} /></Field>
+          <Field label="ID" hint={id && !idOk ? 'Lowercase letters, digits and -.' : 'Used in references: env=…'}>
+            <input className="mono" value={id} disabled={!!initial} onChange={(e) => setId(e.target.value.toLowerCase())} />
+          </Field>
+        </div>
+        <Field label="Description"><input value={description} placeholder="What lives here and who uses it" onChange={(e) => setDescription(e.target.value)} /></Field>
+        <Field label="Colour">
+          <div className="swatches" role="radiogroup" aria-label="Colour">
+            {ENV_COLORS.map((c) => <button key={c} type="button" role="radio" aria-checked={color === c} aria-label={c} className={`swatch env-${c}${color === c ? ' active' : ''}`} onClick={() => setColor(c)} />)}
+          </div>
+        </Field>
+        <label className="check"><input type="checkbox" checked={jobs} onChange={(e) => setJobs(e.target.checked)} /> Jobs may use these secrets (module inputs, pipelines, <code>|generate</code>)</label>
+        <div>
+          <span className="field-label">Access</span>
+          <p className="muted small">Admins always have full access. Grant others: <strong>list</strong> sees names and details, <strong>read</strong> also the values, <strong>write</strong> may also create, change and delete.
+            For an AI agent, create a token with scope <em>secrets</em> under Settings and grant it here.</p>
+          {access.length === 0 && <p className="small"><Icon name="lock" size={12} /> Only admins.</p>}
+          <table className="table small">
+            <tbody>
+              {access.map((g, i) => (
+                <tr key={g.subject}>
+                  <td>{SUBJECT_LABEL(g.subject)}</td>
+                  <td>
+                    <div className="segmented">
+                      {(['list', 'read', 'write'] as const).map((l) => (
+                        <button key={l} type="button" className={g.level === l ? 'active' : ''}
+                          onClick={() => setAccess(access.map((x, j) => (j === i ? { ...x, level: l } : x)))}>{l}</button>
+                      ))}
+                    </div>
+                  </td>
+                  <td style={{ textAlign: 'right' }}><button className="icon-btn" aria-label={`Remove ${g.subject}`} onClick={() => setAccess(access.filter((_, j) => j !== i))}><Icon name="x" /></button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="row gap" style={{ marginTop: 8 }}>
+            <select value={pick} onChange={(e) => setPick(e.target.value)} aria-label="Grant access to">
+              <option value="">Grant access to…</option>
+              {options.map((o) => <option key={o.v} value={o.v}>{o.l}</option>)}
+            </select>
+            <button disabled={!pick} onClick={() => { setAccess([...access, { subject: pick, level: 'read' }]); setPick('') }}>Add</button>
+          </div>
+        </div>
+        <div className="row gap between" style={{ marginTop: 8 }}>
+          <span>{initial && !initial.system && <button className="danger" disabled={initial.count > 0} title={initial.count ? 'Move or delete its secrets first' : undefined} onClick={remove}>Remove environment</button>}</span>
+          <span className="row gap">
+            <button onClick={onClose}>Cancel</button>
+            <button className="primary" disabled={!name.trim() || !idOk} onClick={save}>{initial ? 'Save' : 'Create'}</button>
+          </span>
+        </div>
+      </div>
+    </Modal>
   )
 }
