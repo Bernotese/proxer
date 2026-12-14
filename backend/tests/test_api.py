@@ -238,8 +238,14 @@ def test_deleted_vm_needs_allow_destroy(env):
     assert any("no longer in the spec" in line for line in j["log"])
     assert run(c, "apply", allow_destroy=True)["status"] == "failed"  # empty spec: name the VM IDs
     assert 100 in c.pve.vms
+    kh = c.main.store.state_dir / "ssh" / "known_hosts" / "a-100"
+    kh.parent.mkdir(parents=True, exist_ok=True)
+    kh.write_text("a-100 ssh-ed25519 AAAA\n")
+    assert "a" in c.main.store.load_outputs()
     assert run(c, "apply", allow_destroy=True, destroy_vmids=[100])["status"] == "succeeded"
     assert 100 not in c.pve.vms
+    # its recorded address and host key go with it
+    assert "a" not in c.main.store.load_outputs() and not kh.exists()
 
 
 def test_failed_job_reports(env):

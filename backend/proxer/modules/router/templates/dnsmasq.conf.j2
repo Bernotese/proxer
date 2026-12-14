@@ -9,6 +9,10 @@ bind-dynamic
 domain-needed
 bogus-priv
 cache-size=1000
+# The router's own name is its LAN address. Its /etc/hosts maps it to 127.0.1.1, which is useless to a
+# client, so that file is not served.
+no-hosts
+host-record={{ facts.hostname }}{% if inputs.local_domain %},{{ facts.hostname }}.{{ inputs.local_domain }}{% endif %},{{ lan_addr | ip_address }}
 {%- if inputs.upstream_dns %}
 no-resolv
 {%- for s in inputs.upstream_dns %}

@@ -87,7 +87,16 @@ class Engine:
             def on_address(name: str, vmid: int, ips: list[str]) -> None:
                 self.store.record_address(name, vmid, ips)
 
-            ok = VMApplier(c, self.store.load_settings(), self.proxer_key(), r, on_vmid, on_address, opts).run(p)
+            applier = VMApplier(c, self.store.load_settings(), self.proxer_key(), r, on_vmid, on_address, opts)
+            ok = applier.run(p)
+            if applier.destroyed:  # VMs removed from the spec: forget their address and host key too
+                with self.store.lock:
+                    out = self.store.load_outputs()
+                    for name, vmid in applier.destroyed:
+                        self.forget_host_key(name, vmid)
+                        if (out.get(name) or {}).get("vm_id") in (vmid, str(vmid)):
+                            out.pop(name, None)
+                    self.store.save_outputs(out)
             self.status.clear()
             for name, entry in list(self.store.load_outputs().items()):
                 vm = self.store.get_vm(name)
@@ -187,7 +196,7 @@ class Engine:
         if names is None:
             vms = [v for v in vms if v.started]
         if not vms or modules == []:
-            r.log("No VM with modules to configure")
+            r.log(f"{', '.join(names)}: no modules to configure" if names else "No VM with modules to configure")
             return []
         mods = self.store.modules()
         results = []
