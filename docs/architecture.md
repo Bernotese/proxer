@@ -142,6 +142,8 @@ only, 10 s timeout, no redirects, URL never logged).
 
 - **Infrastructure:** a plan without applying. Each difference is an item with spec value and
   Proxmox value. Default every 15 minutes (`drift_interval_min`).
+  The update and vulnerability check can run on its own interval too (`updates_interval_hours`), and
+  `alerts` sends one Discord message per check for findings the last scan did not have.
 - **Guests:** modules in check mode over SSH for VMs with `guest_drift: true`. Commands without
   a guard (`creates`/`unless`/`onlyif`) and restarts are not counted as drift.
 - Each infrastructure item can be **reverted** (an apply puts the spec value back; the UI sends

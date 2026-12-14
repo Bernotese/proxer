@@ -53,7 +53,14 @@ from .jobs import DONE, Action, Job, JobBusy, JobRunner
 from .mcp import McpServer, asgi_call
 from .mcp import _error as mcp_error
 from .models import ID_RE, RESERVED_NAMES, VM, Baseline, HostScope, Image, JobDef, ModuleSelection, Schedules, Settings
-from .notify import NotifyError, check_webhook, discord_payload, send_discord, should_notify
+from .notify import (
+    NotifyError,
+    check_webhook,
+    discord_payload,
+    new_findings_payload,
+    send_discord,
+    should_notify,
+)
 from .pipelines import HookLimiter, TriggerTokens, resolve_params, scope_preview, substitute
 from .proxmox import ProxmoxError, StatusReport, StatusService
 from .rollout import rollout_preview
@@ -114,6 +121,30 @@ def notify_job(job: Job, jd: JobDef, final: str) -> None:
         log.warning("job %s: Discord notification failed: %s", job.id, e)
 
 
+def alert_new_findings(fresh: dict[str, list[dict]]) -> str | None:
+    """Discord message for findings an update check saw for the first time (settings ``alerts``).
+    Returns a line for the run's log. Never logs the webhook URL."""
+    s = store.load_settings()
+    a = s.alerts
+    if not a.discord_webhook_secret:
+        return None
+    payload = new_findings_payload(fresh, a.min_severity, s.public_url, a.mention)
+    if payload is None:
+        return None
+    url = vault.get(a.discord_webhook_secret, actor="alerts")
+    if not url:
+        log.warning("alert not sent: no secret named %r in the secret store", a.discord_webhook_secret)
+        return f"! alert not sent: no secret named '{a.discord_webhook_secret}' in the secret store"
+    try:
+        send_discord(url, payload, transport=DISCORD_TRANSPORT)
+    except NotifyError as e:
+        log.warning("alert on new findings failed: %s", e)
+        return f"! alert on new findings failed: {e}"
+    log.info("alert sent: new findings on %s", ", ".join(sorted(fresh)))
+    return "✔ Discord notified about new findings"
+
+
+engine.on_new_findings = alert_new_findings
 DISCORD_TRANSPORT = None  # tests put an httpx.MockTransport here
 runner = JobRunner(WORKSPACE, engine, after=after_job, notify=notify_job)
 scheduler = Scheduler(store, runner)
@@ -787,6 +818,11 @@ def put_settings(s: Settings, request: Request) -> Settings:
         status.check_endpoint(s.proxmox_endpoint)
     except ProxmoxError as e:
         raise HTTPException(422, str(e)) from e
+    hook = s.alerts.discord_webhook_secret
+    if hook and hook != cur.alerts.discord_webhook_secret:
+        m = _need(request, hook, "read")
+        if m["kind"] != "url":
+            raise HTTPException(422, f"alerts: the secret '{hook}' is not a webhook (kind url)")
     store.save_settings(s, commit=False)
     status.clear()
     _commit(request, "proxer: update settings")

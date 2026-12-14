@@ -64,12 +64,23 @@ def _drift_triggers(store: Store) -> list[Trigger]:
     return [Trigger(id="drift", cron=cron, action="drift", name="Drift check", builtin=True)]
 
 
+def _updates_triggers(store: Store) -> list[Trigger]:
+    h = store.load_settings().updates_interval_hours
+    if not h:
+        return []
+    # minute 17: not together with the drift check and the usual top-of-the-hour jobs
+    cron = f"17 */{h} * * *" if h < 24 and 24 % h == 0 else "17 4 * * *" if h == 24 else f"@every {h * 60}m"
+    return [Trigger(id="updates", cron=cron, action="updates", name="Update and vulnerability check",
+                    builtin=True)]
+
+
 def all_schedules(store: Store) -> list[Trigger]:
-    """Triggers from the three sources. A source that cannot be read (a broken proxer.yaml, an unreadable
-    folder) is logged and left out; it never takes the schedules of the other two down with it."""
+    """Triggers from the four sources. A source that cannot be read (a broken proxer.yaml, an unreadable
+    folder) is logged and left out; it never takes the schedules of the others down with it."""
     out: list[Trigger] = []
     for what, source in (("job definitions", _job_triggers), ("images", _image_triggers),
-                         ("drift interval (proxer.yaml)", _drift_triggers)):
+                         ("drift interval (proxer.yaml)", _drift_triggers),
+                         ("update check interval (proxer.yaml)", _updates_triggers)):
         try:
             out.extend(source(store))
         except Exception as e:  # noqa: BLE001 - whatever a hand-edited workspace file raises

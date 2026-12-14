@@ -624,6 +624,28 @@ class JobDef(BaseModel):
         return v
 
 
+class Alerts(BaseModel):
+    """Global notifications (proxer.yaml ``alerts``): a Discord message when an update check finds
+    vulnerabilities that the last scan of that machine did not have."""
+    discord_webhook_secret: str | None = None  # name of a secret-store entry (kind url); unset = off
+    mention: str | None = None  # @here, @everyone, <@user id> or <@&role id>
+    min_severity: Literal["critical", "high", "medium", "low"] = "high"
+
+    @field_validator("discord_webhook_secret")
+    @classmethod
+    def _secret(cls, v: str | None) -> str | None:
+        v = (v or "").strip()
+        return (_match(VAULT_NAME_RE, "secret name", v) or v) if v else None
+
+    @field_validator("mention")
+    @classmethod
+    def _mention(cls, v: str | None) -> str | None:
+        v = (v or "").strip()
+        if v and not MENTION_RE.match(v):
+            raise ValueError("@here, @everyone, <@user id> or <@&role id>")
+        return v or None
+
+
 class Settings(BaseModel):
     proxmox_endpoint: str = "https://proxmox.local:8006/"
     # Skip TLS verification. Only used while no CA is configured (PROXMOX_VE_CA / pve-ca.pem next to
@@ -644,6 +666,9 @@ class Settings(BaseModel):
     template_vmid_min: int = Field(9000, ge=100)
     template_vmid_max: int = Field(9999, ge=100)
     drift_interval_min: int = Field(15, ge=0)  # 0 = off
+    # Check every running machine for pending updates and known vulnerabilities every N hours. 0 = off.
+    updates_interval_hours: int = Field(0, ge=0, le=720)
+    alerts: Alerts = Field(default_factory=Alerts)
     # How people reach this Proxer (e.g. https://proxer.lab:8443). Used for links in notifications.
     public_url: str | None = None
     # How much the service logs: debug, info, warning or error. Unset = PROXER_LOG_LEVEL (default info).

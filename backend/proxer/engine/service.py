@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import subprocess
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from ..models import VM, ModuleSelection
@@ -16,7 +17,7 @@ from .ssh import Connection, SSHConnection
 from .steps import StepError
 from .updates import UpdateReport, UpgradeOptions, collect, upgrade
 from .vms import MANAGED_TAG, ApplyOptions, Plan, VMApplier, VMPlan, nic_mac, plan, tags_of
-from .vulns import Osv
+from .vulns import Osv, finding_key, new_findings
 from .vulns import scan as vuln_scan
 
 log = logging.getLogger(__name__)
@@ -28,6 +29,8 @@ class Engine:
         self.proxer_key = proxer_key  # () -> public key or None
         self.connect = self._ssh  # tests replace this: (vm, host) -> Connection
         self.osv_transport = None  # tests put an httpx.MockTransport here (OSV.dev)
+        # called after an update check with {vm: [finding, ...]}: what the last scan did not have
+        self.on_new_findings: Callable[[dict[str, list[dict]]], str | None] | None = None
 
     # --- plumbing -------------------------------------------------------------
     def client(self, timeout: float = 60) -> ProxmoxClient:
@@ -366,6 +369,8 @@ class Engine:
             r.log(f"! {vm.name}: vulnerability scan failed: {rep['error']}"
                   + ("; the findings of the last scan are kept" if kept else ""))
             return rep
+        old = self.store.load_vulns().get(vm.name)
+        rep["new"] = new_findings(old if isinstance(old, dict) else None, rep)
         self.store.save_vulns(vm.name, rep)
         s = rep.get("summary") or {}
         r.event("vulns", vm=vm.name, status="failed" if rep.get("error") and not s.get("total") else "checked",
@@ -390,6 +395,7 @@ class Engine:
         if not targets:
             r.log("No running VM to check")
         out = []
+        fresh: dict[str, list[dict]] = {}
         for vm, host in targets:
             if cancelled(r):
                 r.log("! cancelled: the remaining machines are skipped")
@@ -398,8 +404,19 @@ class Engine:
             conn = self.connect(vm, host)
             data = self._record(r, collect(conn, vm.name))
             if vulns and not data.get("error"):
-                self._vulns(r, conn, vm, data)
+                rep = self._vulns(r, conn, vm, data)
+                ids = set(rep.get("new") or []) if not rep.get("error_at") else set()
+                if ids:
+                    fresh[vm.name] = [f for f in rep.get("findings") or [] if finding_key(f) in ids]
             out.append(data)
+        if fresh and self.on_new_findings:
+            try:
+                note = self.on_new_findings(fresh)
+                if note:
+                    r.log(note)
+            except Exception as e:  # noqa: BLE001 - a notification never fails the check
+                log.warning("alert on new findings failed: %s: %s", type(e).__name__, e)
+                r.log(f"! alert on new findings failed: {type(e).__name__}")
         return out
 
     def update(self, r: Reporter, names: list[str] | None, options: dict) -> bool:
