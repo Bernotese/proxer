@@ -11,7 +11,7 @@ or an AI can read and write.
 ## 1. Principles
 
 1. **The spec is the code.** Everything Proxer manages is a YAML file in the workspace git
-   repo (`vms/`, `images/`, `modules/`, `schedules.yaml`). No hidden state file: the actual
+   repo (`vms/`, `images/`, `modules/`, `jobs/`). No hidden state file: the actual
    state is always read live from Proxmox and from the guests.
 2. **Plan before apply, always.** Every change is computed as a list of typed changes
    (`create`, `update`, `resize`, `reboot`, `start`, `stop`, `replace`, `destroy`). The UI,
@@ -56,7 +56,7 @@ proxer.yaml              settings: endpoint, defaults, storage names
 vms/<name>.yaml          one VM: hardware, network, image, modules + inputs
 images/<id>.yaml         one OS image: source URL, checksum, bake steps, retention
 modules/<id>/            your own modules (override or extend the built-in ones)
-schedules.yaml           cron schedules
+jobs/<id>.yaml           job definitions (pipelines, cron and API triggers)
 AGENTS.md                generated guide for AIs: formats, commands, rules
 .proxer/                 git-ignored runtime: jobs/, drift.json, secrets.yml, known_hosts
 ```
@@ -182,9 +182,10 @@ Shipped images: Ubuntu 24.04, Ubuntu 22.04, Debian 12, Debian 13.
 
 ## 8. Schedules
 
-`schedules.yaml` holds cron entries: `{id, cron, action: image-build|drift|configure|backup,
-target}`. The scheduler starts due jobs (queued if one is running), records the last run and
-result, and shows the next run in the UI. Image `schedule:` fields are folded in.
+Since 0.4, schedules are cron triggers on job definitions (`jobs/<id>.yaml`, `triggers.schedules`);
+entries from the old `schedules.yaml` are migrated into job definitions once and the file is left
+empty. The scheduler starts due jobs (queued if one is running), records the last run and result,
+and shows the next run in the UI. Image `schedule:` fields and the drift interval stay built in.
 
 ## 9. UI, API and code parity
 
