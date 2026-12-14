@@ -18,7 +18,7 @@ enough. The module format is described in [modules.md](modules.md), and the inte
 6. [Machines](#6-machines)
 7. [Modules](#7-modules)
 8. [Drift: adopt, revert, fix](#8-drift-adopt-revert-fix)
-9. [Jobs and history](#9-jobs-and-history)
+9. [Jobs: pipelines, runs and history](#9-jobs-pipelines-runs-and-history)
 10. [Schedules](#10-schedules)
 11. [The workspace and the Code page](#11-the-workspace-and-the-code-page)
 12. [API, tokens and CLI](#12-api-tokens-and-cli)
@@ -243,6 +243,7 @@ Proxer can configure the guest. Add your own key here too, so that you can log i
 | Mounted in the container at | `/mnt/proxer-storage` | Where that storage is mounted inside the LXC |
 | Template VM IDs from / to | 9000–9999 | Range for image build VMs and templates |
 | Drift check every (min) | 15 | `0` turns the automatic drift check off |
+| Public URL | empty | How people reach Proxer (e.g. `https://proxer.lab:8443`); links in Discord notifications |
 
 ### Ready to deploy?
 
@@ -651,49 +652,120 @@ For each item you can:
 
 ---
 
-## 9. Jobs and history
+## 9. Jobs: pipelines, runs and history
 
-**Jobs** lists every run with its source (`ui`, `api`, `schedule`), status and time. A job shows:
+A **job** is a pipeline you define once and run many times: by hand, on a schedule, or from a
+webhook. It lives in `jobs/<id>.yaml` (one file per job, committed like everything else).
 
-- the **plan** it worked from,
-- **results** per VM and change,
-- **module steps** per VM, module and step (`ok`, `changed`, `drift`, `failed`, `skipped`),
-- the full **log**, streamed live while the job runs.
+```
+ stage 1: configure            stage 2: verify
+ ┌───────────────────────┐     ┌──────────────────────┐
+ │ web servers  #web     │ ──▶ │ check all  (all)     │
+ │ database     db01     │     │ plan                 │
+ └───────────────────────┘     └──────────────────────┘
+```
 
-Only one job runs at a time. Starting a second one fails with "another job is still running".
-A scheduled job that is due waits up to 30 minutes for a free slot. There is no cancel button yet.
+- **Stages** run in order. The **steps** of a stage run one after the other.
+- Each step is one **action** on a **host scope**: `configure`, `check`, `deploy`, `apply`, `plan`,
+  `drift`, `updates`, `upgrade`, `power`, `image-build` or `backup`.
+- **Host scope:** *all machines*, or machines by name and/or tag, minus *except*. The editor shows
+  which machines match right now. Machines that are not started in the spec are skipped, unless
+  you named them.
+- **Modules** (configure, check, deploy): *each VM's own* runs the modules every machine has in its
+  spec (baseline first), like the Configure button. *These modules* runs exactly the modules you
+  list, with the inputs you set, on every matched machine, like an Ansible playbook against the
+  inventory. Secret inputs of such a list are stored in the secret store
+  (`inputs/_job.<id>/<module>/<key>`), never in the job file.
+- A failing step stops the run; the rest is shown as *skipped*. Tick **continue the pipeline when
+  this step fails** for steps that may fail (shown dashed); they do not fail the run.
+- **Parameters** are variables a run can set (in the run dialog, the API or the webhook body). Use
+  them as `${name}` in module inputs and step options. Only declared names are accepted.
+- Options are strict: `reboot: "false"` (a string) is refused instead of read as "yes". A job never
+  destroys VMs.
 
-Job logs are kept in `workspace/.proxer/jobs/` (the last 200) and survive restarts. A job that was
-running when Proxer stopped is shown as failed. Run **Plan** before you try again.
+### The Jobs page
+
+- **Job definitions:** one row per job with its last 10 runs as coloured bars (newest right),
+  the next scheduled run, its triggers (schedule, API, Discord) and a **Run** button.
+- **Ad-hoc runs:** the quick actions (Plan, Apply, Deploy, Check drift) and everything started
+  from the machine pages or `POST /api/jobs`.
+- **Job detail** (click a job): the pipeline as stage columns, the triggers with the next three
+  times, the curl command for the webhook, and the history of runs (status, trigger, who,
+  duration) with **Rerun**.
+- **Run view:** the pipeline with a lamp per stage, step and machine, updated live. Click a step
+  or a machine to see only its part of the log. The log is split into collapsible sections per
+  step and machine (successful long sections start collapsed) and has a filter box. **Cancel**
+  stops the run after the current machine or step; **Rerun** starts it again (a job definition
+  as it is now, with the same parameters).
+
+Only one run happens at a time. Starting a second one fails with "another job is still running".
+Runs are kept in `workspace/.proxer/jobs/` (the last 200) and survive restarts; a run that was
+going when Proxer stopped is shown as failed. A run only counts as succeeded when everything in
+it did: a skipped replacement, a plan with errors, a drift check that could not reach Proxmox or
+a failed git commit afterwards all fail it.
+
+### Triggers
+
+**Schedules:** any number of cron expressions per job (minute hour day month weekday, or
+`@hourly`, `@daily`, `@weekly`, `@monthly`), in the container's local time. The editor shows the
+expression in words and the next runs.
+
+**API trigger:** tick *Allow starting this job with its trigger token*, save, then **Create
+token**. The token (`pxj_…`) is shown once; Proxer only keeps a hash. **Rotate** replaces it,
+**Revoke** removes it. The token starts this one job and nothing else, needs no login, and the
+endpoint is rate-limited (too many calls or bad tokens answer 429):
+
+```bash
+# from CI, a cron job elsewhere, a Git hook ...
+curl -X POST -H "X-Proxer-Token: pxj_…" https://proxer.lab:8443/api/hooks/jobs/nightly
+# with parameters (only declared ones)
+curl -X POST -H "X-Proxer-Token: pxj_…" -H 'Content-Type: application/json' \
+  -d '{"params": {"version": "1.4.2"}}' https://proxer.lab:8443/api/hooks/jobs/deploy-app
+# the token in the URL, for senders that cannot set headers
+curl -X POST "https://proxer.lab:8443/api/hooks/jobs/nightly?token=pxj_…"
+```
+
+With a login or an API token (scope `write`) the normal endpoint works too:
+`POST /api/job-defs/<id>/run` with `{"params": {...}}`.
+
+### Discord notifications
+
+In the editor, tick *Post to a Discord channel when a run ends*, pick a webhook from the secret
+store or add one (**+ New webhook**: a name like `discord/alerts` and the URL from Discord's
+channel settings → Integrations → Webhooks), choose when (`failure`, `success`, `always`) and an
+optional mention (`@here`, `<@&role id>`). **Send test notification** posts a test message.
+
+The message has the job name, status, duration, trigger, the failed steps and machines and, if
+**Public URL** is set in Settings, a link to the run. Only `https://discord.com/api/webhooks/…`
+(and `discordapp.com`) URLs are accepted; the URL never appears in logs or API answers. If Discord
+cannot be reached, the run's log says so and its status does not change.
+
+### History
 
 **History** shows the last 30 git commits of the workspace: every save, every adopt, the VM IDs
-written after a create, and a commit after each job. The author is `Proxer`, or `token-<name>`
+written after a create, and a commit after each run. The author is `Proxer`, or `token-<name>`
 for changes made with an API token.
 
 ---
 
 ## 10. Schedules
 
-The **Schedules** page has two parts:
+The **Schedules** page lists every cron trigger, next run first, with its last run and result:
 
-- **Overview:** every schedule with its next and last run. This includes the built-in ones: the
-  drift interval from Settings, and every image with a rebuild schedule (`image:<id>`).
-- **Your schedules:** your own entries in `schedules.yaml`. Each has an id, a cron expression, an
-  action, an optional target, and an enabled switch.
+- the schedules of your jobs (edit them in the job),
+- image rebuilds (`image:<id>`, from each image's *schedule* on the Images page),
+- the drift check (`drift`, from Settings; an interval that does not fit a cron, like 90 minutes,
+  runs as a true interval).
 
-| Action | Target |
-|---|---|
-| `drift` | none |
-| `configure` | a VM name, or empty for all running VMs with modules |
-| `apply` | a VM name, or empty for all (never destroys) |
-| `image-build` | an image id |
-| `updates` | a VM name, or empty for all running VMs. Checks pending updates (nothing changes). |
-| `upgrade` | a VM name, or empty for all running VMs. apt upgrade and every compose stack; tick *reboot if required* to reboot too. |
-| `backup` | none. Writes a backup like `proxer backup`. |
+A due trigger that cannot start because another run is busy waits up to 30 minutes, also across a
+restart of Proxer; after that it is recorded as *missed*. A job that is disabled while it waits is
+not started.
 
-Cron uses five fields (minute, hour, day of month, month, day of week) in the container's local
-time. For example, `0 3 * * *` means every day at 03:00. The ids `drift` and `image:…` are
-reserved.
+**From Proxer 0.3:** the entries of `schedules.yaml` are moved into job definitions once, on the
+first start (one job per entry, one step, the cron as its schedule); `schedules.yaml` is then left
+empty. An entry with options that are not valid (e.g. `reboot: "yes"`) becomes a disabled job
+without those options; the job's description says what was dropped. `PUT /api/schedules` still
+works for scripts: each entry creates or updates the job with the same id.
 
 ---
 

@@ -242,8 +242,11 @@ def test_images_and_schedules(env):
     assert c.put("/api/schedules", json=taken).status_code == 422
     good = {"schedules": [{"id": "nightly", "cron": "0 3 * * *", "action": "configure"}]}
     rows = {s["id"]: s for s in c.put("/api/schedules", json=good).json()}
-    assert rows["nightly"]["next"] and not rows["nightly"]["builtin"]
-    assert "nightly" in (c.ws / "schedules.yaml").read_text()
+    # The old schedules API still works: the entry becomes the job definition jobs/nightly.yaml.
+    assert rows["job:nightly:0"]["next"] and not rows["job:nightly:0"]["builtin"]
+    assert "nightly" not in (c.ws / "schedules.yaml").read_text()
+    jd = yaml.safe_load((c.ws / "jobs" / "nightly.yaml").read_text())
+    assert jd["triggers"]["schedules"] == ["0 3 * * *"] and jd["stages"][0]["steps"][0]["action"] == "configure"
     assert c.delete("/api/images/debian-12").json()["ok"]
     assert c.delete("/api/images/debian-12").status_code == 404
 

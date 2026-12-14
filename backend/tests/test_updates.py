@@ -321,9 +321,11 @@ def test_upgrade_schedule_runs_for_all(env):  # noqa: F811
                           {"id": "nightly-check", "cron": "0 3 * * *", "action": "updates"}]}
     r = c.put("/api/schedules", json=body)
     assert r.status_code == 200, r.text
-    row = next(x for x in r.json() if x["id"] == "weekly-upgrade")
-    assert row["options"] == {"reboot": True}
+    row = next(x for x in r.json() if x["id"] == "job:weekly-upgrade:0")
+    assert row["action"] == "pipeline" and row["job_def"] == "weekly-upgrade"
     started = c.main.scheduler.run_due(datetime(2026, 12, 13, 4, 0))  # a Sunday
-    assert started == ["weekly-upgrade"]
-    job = c.main.runner.jobs[c.main.store.load_schedule_state()["weekly-upgrade"]["job"]]
-    assert job.action == "upgrade" and job.options["all"] is True and job.options["reboot"] is True
+    assert started == ["job:weekly-upgrade:0"]
+    job = c.main.runner.jobs[c.main.store.load_schedule_state()["job:weekly-upgrade:0"]["job"]]
+    assert job.action == "pipeline" and job.job_def == "weekly-upgrade" and job.source == "schedule"
+    step = c.main.store.get_jobdef("weekly-upgrade").stages[0].steps[0]
+    assert step.action == "upgrade" and step.hosts.all and step.options == {"reboot": True}

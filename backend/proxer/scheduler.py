@@ -1,32 +1,98 @@
-"""Runs schedules: entries in schedules.yaml, image `schedule:` fields and the drift interval.
+"""Runs schedules: cron triggers of job definitions (jobs/<id>.yaml), image `schedule:` fields and the
+drift interval.
 
-A due entry starts a job. If another job is running, it waits and starts as soon as the
-runner is free (up to 30 minutes late); after that the run is recorded as missed.
+A due trigger starts a job. If another job is running, it waits and starts as soon as the runner is
+free (up to 30 minutes late); after that the run is recorded as missed. Waiting triggers are kept in
+``.proxer/schedules.json`` (status ``pending``), so a restart does not lose them, and the state of a
+started trigger is updated with the run's final status once it ends.
 """
 from __future__ import annotations
 
 import threading
-import time
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
+from typing import Any
 
 from .engine.cron import Cron, CronError
-from .jobs import JobRunner
-from .models import Schedule
+from .jobs import DONE, JobRunner
 from .store import Store
 
 LATE_LIMIT = 30 * 60
 
 
-def all_schedules(store: Store) -> list[Schedule]:
-    out = list(store.load_schedules().schedules)
+@dataclass
+class Trigger:
+    """One cron entry: either an ad-hoc action (built-in) or a job definition (``job_def``)."""
+    id: str
+    cron: str
+    action: str  # an engine action, or "pipeline"
+    target: str | None = None
+    enabled: bool = True
+    options: dict[str, Any] = field(default_factory=dict)
+    job_def: str | None = None
+    name: str = ""
+    builtin: bool = False
+
+
+def all_schedules(store: Store) -> list[Trigger]:
+    out: list[Trigger] = []
+    for jd in store.list_jobdefs():
+        for n, cron in enumerate(jd.triggers.schedules):
+            out.append(Trigger(id=f"job:{jd.id}:{n}", cron=cron, action="pipeline", target=jd.id,
+                               enabled=jd.enabled, job_def=jd.id, name=jd.name or jd.id))
     for img in store.list_images():
         if img.schedule:
-            out.append(Schedule(id=f"image:{img.id}", cron=img.schedule, action="image-build", target=img.id))
+            out.append(Trigger(id=f"image:{img.id}", cron=img.schedule, action="image-build", target=img.id,
+                               name=f"Rebuild {img.name}", builtin=True))
     s = store.load_settings()
     if s.drift_interval_min:
         m = s.drift_interval_min
-        cron = f"*/{m} * * * *" if m < 60 else f"0 */{max(1, m // 60)} * * *"
-        out.append(Schedule(id="drift", cron=cron, action="drift"))
+        if m < 60 and 60 % m == 0:
+            cron = f"*/{m} * * * *"
+        elif m % 60 == 0 and 24 % (m // 60) == 0:
+            cron = f"0 */{m // 60} * * *"
+        else:  # 45, 90, ...: a real interval, not a rounded cron (review A-40)
+            cron = f"@every {m}m"
+        out.append(Trigger(id="drift", cron=cron, action="drift", name="Drift check", builtin=True))
+    return out
+
+
+class Every:
+    """``@every <n>m``: every n minutes, counted from the epoch (so it does not drift across hours)."""
+
+    def __init__(self, expr: str):
+        try:
+            self.minutes = int(expr.removeprefix("@every").strip().removesuffix("m"))
+        except ValueError as e:
+            raise CronError("@every needs minutes, e.g. @every 90m") from e
+        if self.minutes < 1:
+            raise CronError("@every needs at least 1 minute")
+
+    def matches(self, t: datetime) -> bool:
+        return int(t.timestamp() // 60) % self.minutes == 0
+
+    def next_after(self, t: datetime) -> datetime:
+        m = int(t.timestamp() // 60) + 1
+        m += (-m) % self.minutes
+        return datetime.fromtimestamp(m * 60)
+
+
+def parse(expr: str) -> Cron | Every:
+    return Every(expr) if expr.strip().startswith("@every") else Cron(expr)
+
+
+def next_runs(expr: str, now: datetime, n: int = 3) -> list[float]:
+    try:
+        c = parse(expr)
+    except CronError:
+        return []
+    out, t = [], now
+    for _ in range(n):
+        nxt = c.next_after(t)
+        if not nxt:
+            break
+        out.append(nxt.timestamp())
+        t = nxt
     return out
 
 
@@ -35,7 +101,8 @@ class Scheduler:
         self.store, self.runner, self.tick = store, runner, tick
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self.pending: dict[str, float] = {}  # schedule id -> when it became due
+        self.pending: dict[str, float] = {}  # trigger id -> when it became due
+        self._loaded = False
 
     def start(self) -> None:
         if self._thread is None:
@@ -58,49 +125,76 @@ class Scheduler:
         rows = []
         for sc in all_schedules(self.store):
             try:
-                nxt = Cron(sc.cron).next_after(now)
+                nxt = parse(sc.cron).next_after(now)
                 err = None
             except CronError as e:
                 nxt, err = None, str(e)
-            rows.append({**sc.model_dump(), "next": nxt.timestamp() if nxt else None, "error": err,
-                         "last": state.get(sc.id), "builtin": sc.id == "drift" or sc.id.startswith("image:")})
+            rows.append({**asdict(sc), "next": nxt.timestamp() if nxt else None, "error": err,
+                         "last": state.get(sc.id)})
         return rows
+
+    def next_for(self, job_id: str, now: datetime | None = None) -> float | None:
+        """The next cron run of a job definition (None if it has no valid schedule or is disabled)."""
+        now = now or datetime.now()
+        times = [t for sc in all_schedules(self.store) if sc.job_def == job_id and sc.enabled
+                 for t in next_runs(sc.cron, now, 1)]
+        return min(times) if times else None
 
     def run_due(self, now: datetime) -> list[str]:
         state = self.store.load_schedule_state()
+        if not self._loaded:  # waiting triggers from before a restart
+            self._loaded = True
+            for sid, st in state.items():
+                if isinstance(st, dict) and st.get("status") == "pending" and st.get("due"):
+                    self.pending.setdefault(sid, float(st["due"]))
+        self._record_results(state)
         minute = now.replace(second=0, microsecond=0).timestamp()
         started = []
-        for sc in all_schedules(self.store):
+        triggers = all_schedules(self.store)
+        for sc in triggers:
             if not sc.enabled:
                 continue
             try:
-                cron = Cron(sc.cron)
+                cron = parse(sc.cron)
             except CronError:
                 continue
             last = (state.get(sc.id) or {}).get("due", 0)
             if cron.matches(now) and last < minute and sc.id not in self.pending:
                 self.pending[sc.id] = minute
+                state[sc.id] = {"due": minute, "status": "pending", "at": now.timestamp()}
+        by_id = {t.id: t for t in triggers}
         for sid, due in list(self.pending.items()):
-            sc = next((x for x in all_schedules(self.store) if x.id == sid), None)
-            if sc is None:
+            sc = by_id.get(sid)
+            if sc is None or not sc.enabled:  # removed or switched off while it waited (review A-37)
                 self.pending.pop(sid)
+                if (state.get(sid) or {}).get("status") == "pending":
+                    state[sid] = {"due": due, "status": "dropped", "at": now.timestamp(),
+                                  "error": "removed or disabled while it waited"}
                 continue
             if now.timestamp() - due > LATE_LIMIT:
                 state[sid] = {"due": due, "status": "missed", "at": now.timestamp()}
                 self.pending.pop(sid)
                 continue
-            if sc.action == "backup":
-                state[sid] = {"due": due, "at": now.timestamp(), **self._backup()}
-                self.pending.pop(sid)
-                continue
             if self.runner.busy():
                 continue
             try:
-                opts = {"guests": True, **sc.options}
-                if sc.action == "upgrade" and not sc.target:
-                    opts["all"] = True
-                job = self.runner.submit(sc.action, sc.target, opts, source="schedule")
+                if sc.job_def:
+                    jd = self.store.get_jobdef(sc.job_def)
+                    if jd is None:
+                        self.pending.pop(sid)
+                        continue
+                    from .pipelines import resolve_params
+
+                    job = self.runner.submit_pipeline(jd, source="schedule", actor="scheduler",
+                                                      params=resolve_params(jd, {}))
+                else:
+                    opts = {"guests": True, **sc.options} if sc.action == "drift" else dict(sc.options)
+                    job = self.runner.submit(sc.action, sc.target, opts, source="schedule", actor="scheduler")
             except RuntimeError:
+                continue  # busy after all: try again on the next tick
+            except ValueError as e:
+                state[sid] = {"due": due, "status": "failed", "at": now.timestamp(), "error": str(e)}
+                self.pending.pop(sid)
                 continue
             state[sid] = {"due": due, "status": "started", "job": job.id, "at": now.timestamp()}
             self.pending.pop(sid)
@@ -108,12 +202,12 @@ class Scheduler:
         self.store.save_schedule_state(state)
         return started
 
-    def _backup(self) -> dict:
-        from .backup import create_backup, default_dest
-        from .config import CONFIG_DIR
-
-        try:
-            out = create_backup(self.store.root, CONFIG_DIR, default_dest(self.store.root))
-        except OSError as e:
-            return {"status": "failed", "error": str(e)}
-        return {"status": "succeeded", "file": str(out), "finished": time.time()}
+    def _record_results(self, state: dict) -> None:
+        """A started trigger gets the final status of its run (review A-38)."""
+        jobs = getattr(self.runner, "jobs", {})
+        for st in state.values():
+            if isinstance(st, dict) and st.get("status") == "started" and st.get("job") in jobs:
+                job = jobs[st["job"]]
+                if job.status in DONE:
+                    st["status"] = job.status
+                    st["finished"] = job.finished

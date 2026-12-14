@@ -5,7 +5,8 @@
     images/<id>.yaml   OS images that become templates
     modules/<id>/      your own modules (override built-in ones with the same id)
     baseline.yaml      modules every machine gets
-    schedules.yaml     cron schedules
+    jobs/<id>.yaml     job definitions: pipelines of stages and steps, with triggers and notifications
+    schedules.yaml     cron schedules of Proxer 0.3 (moved into jobs/ on start, then left empty)
     AGENTS.md          how the files fit together (for people and AIs); rewritten on start
     .proxer/           runtime data, git-ignored: jobs, drift, secrets, addresses, SSH state
 """
@@ -23,7 +24,7 @@ import yaml
 from pydantic import ValidationError
 
 from .engine.modules import Module, load_modules
-from .models import VM, Baseline, Image, Schedules, Settings
+from .models import ID_RE, VM, Baseline, HostScope, Image, JobDef, PipelineStep, Schedules, Settings, Stage, Triggers
 from .vault import Vault, VaultError
 
 GITIGNORE = """\
@@ -35,6 +36,7 @@ AGENTS_MD = Path(__file__).parent / "AGENTS.workspace.md"
 BASELINE_SECRETS = "_baseline"  # scope of the baseline's secret inputs (VM names start with a letter)
 INPUTS_PREFIX = "inputs/"  # vault entries of secret module inputs: inputs/<vm or _baseline>/<module id>/<key>
 VAULT_REF = "vault:"  # a secret input with the value vault:<name> uses that vault entry
+JOB_SECRETS = "_job."  # + job id: scope of the secret inputs of a job's own module lists
 FILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 
 
@@ -44,6 +46,7 @@ class Store:
         self.vms_dir = root / "vms"
         self.images_dir = root / "images"
         self.modules_dir = root / "modules"
+        self.jobs_dir = root / "jobs"
         self.state_dir = root / ".proxer"  # runtime data, not committed
         # Read-modify-write of secrets.yml, outputs.json, updates.json and VM files: API requests run in
         # parallel threads (security review #18).
@@ -59,7 +62,7 @@ class Store:
         from .engine.images import BUILTIN_IMAGES
 
         self.root.mkdir(parents=True, exist_ok=True)
-        for d in (self.vms_dir, self.images_dir, self.modules_dir, self.state_dir):
+        for d in (self.vms_dir, self.images_dir, self.modules_dir, self.jobs_dir, self.state_dir):
             d.mkdir(exist_ok=True)
         if not (self.root / "proxer.yaml").exists():
             self.save_settings(Settings(), commit=False)
@@ -68,9 +71,10 @@ class Store:
             self.save_schedules(Schedules())
         if not (self.root / "baseline.yaml").exists():
             _write_yaml(self.root / "baseline.yaml", Baseline().model_dump(mode="json", exclude_none=True))
-        keep = self.modules_dir / ".gitkeep"
-        if not keep.exists():
-            keep.write_text("")
+        for d in (self.modules_dir, self.jobs_dir):
+            keep = d / ".gitkeep"
+            if not keep.exists():
+                keep.write_text("")
         gi = self.root / ".gitignore"
         if not gi.exists() or "terraform" in gi.read_text():
             gi.write_text(GITIGNORE + ("\n# Left over from Proxer 0.1\nterraform/.terraform/\nterraform/*.tfstate*\n"
@@ -81,6 +85,7 @@ class Store:
         if not (self.root / ".git").exists():
             self._git("init", "-q", "-b", "main")
             self.commit("proxer: initialize workspace")
+        self.migrate_schedules()
         self.migrate_secrets()
         self.migrate_secret_names()
 
@@ -348,6 +353,95 @@ class Store:
 
     def save_schedules(self, s: Schedules) -> None:
         _write_yaml(self.root / "schedules.yaml", s.model_dump(mode="json", exclude_none=True))
+
+    # --- job definitions -----------------------------------------------------------
+    def list_jobdefs(self) -> list[JobDef]:
+        out = []
+        for p in sorted(self.jobs_dir.glob("*.yaml")):
+            try:
+                out.append(self._read_jobdef(p))
+            except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError):
+                continue
+        return out
+
+    def broken_jobdefs(self) -> dict[str, str]:
+        bad = {}
+        for p in sorted(self.jobs_dir.glob("*.yaml")):
+            try:
+                self._read_jobdef(p)
+            except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError) as e:
+                bad[f"jobs/{p.name}"] = str(e).splitlines()[0][:200]
+        return bad
+
+    def get_jobdef(self, job_id: str) -> JobDef | None:
+        if not ID_RE.match(job_id):
+            return None
+        p = self.jobs_dir / f"{job_id}.yaml"
+        return self._read_jobdef(p) if p.exists() else None
+
+    def _read_jobdef(self, p: Path) -> JobDef:
+        data = yaml.safe_load(p.read_text()) or {}
+        data.setdefault("id", p.stem)
+        return JobDef(**data)
+
+    def save_jobdef(self, jd: JobDef, actor: str = "user") -> None:
+        """Like save_vm: secret inputs of the job's own module lists go to the vault
+        (``inputs/_job.<id>/``)."""
+        with self.lock:
+            jd = jd.model_copy(deep=True)
+            sels = [sel for stage in jd.stages for step in stage.steps for sel in step.modules or []]
+            self._split_secrets(JOB_SECRETS + jd.id, sels, actor)
+            self.jobs_dir.mkdir(exist_ok=True)
+            _write_yaml(self.jobs_dir / f"{jd.id}.yaml", jd.model_dump(mode="json", exclude_none=True))
+
+    def delete_jobdef(self, job_id: str, actor: str = "user") -> bool:
+        with self.lock:
+            p = self.jobs_dir / f"{job_id}.yaml"
+            if not ID_RE.match(job_id) or not p.exists():
+                return False
+            p.unlink()
+            self.vault.delete_prefix(f"{INPUTS_PREFIX}{JOB_SECRETS}{job_id}/", actor)
+        return True
+
+    def job_secrets(self, job_id: str) -> dict:
+        return self.load_secrets().get(JOB_SECRETS + job_id, {})
+
+    def migrate_schedules(self) -> list[str]:
+        """Proxer 0.3 kept cron schedules in schedules.yaml. Each entry becomes a job definition with one
+        step and a cron trigger; schedules.yaml is then left empty. Returns the new job ids."""
+        try:
+            old = self.load_schedules().schedules
+        except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError):
+            return []
+        if not old:
+            return []
+        made = []
+        state = self.load_schedule_state()
+        for sc in old:
+            base = re.sub(r"[^a-z0-9.-]+", "-", sc.id.lower()).strip("-.")[:40] or "schedule"
+            jid, n = base, 2
+            while (self.jobs_dir / f"{jid}.yaml").exists():
+                jid, n = f"{base}-{n}", n + 1
+            image = sc.action == "image-build"
+            hosts = HostScope(all=True) if image or not sc.target else HostScope(names=[sc.target])
+            note = "Moved from schedules.yaml"
+            try:
+                step = PipelineStep(name=sc.action, action=sc.action, hosts=hosts,
+                                    target=sc.target if image else None, options=dict(sc.options))
+            except ValidationError as e:  # loose options (e.g. reboot: "yes"): drop them, keep it disabled
+                step = PipelineStep(name=sc.action, action=sc.action, hosts=hosts, target=sc.target if image else None)
+                note += f"; options {dict(sc.options)} were not valid and were dropped ({e.errors()[0]['msg']})"
+                sc.enabled = False
+            jd = JobDef(id=jid, name=sc.id, description=note, enabled=sc.enabled,
+                        stages=[Stage(name="run", steps=[step])], triggers=Triggers(schedules=[sc.cron]))
+            self.save_jobdef(jd)
+            if sc.id in state:  # keep the last run, so a schedule that just ran does not run again
+                state[f"job:{jid}:0"] = state.pop(sc.id)
+            made.append(jid)
+        self.save_schedule_state(state)
+        self.save_schedules(Schedules())
+        self.commit("proxer: move schedules.yaml entries into jobs/")
+        return made
 
     # --- runtime state -------------------------------------------------------
     def _json(self, name: str, default: object) -> object:
