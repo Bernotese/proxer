@@ -76,6 +76,13 @@ def fetch_checksum(img: Image, http: httpx.Client | None = None) -> tuple[str, s
 
 
 BUILD_FAILED = "/run/proxer-build-failed"  # a custom command that fails leaves this behind: no power-off
+DRACUT_NO_NETWORK_CONF = "/etc/dracut.conf.d/90-proxer-no-network.conf"
+DRACUT_NO_NETWORK = (
+    "if command -v dracut >/dev/null 2>&1; then "
+    f"printf '# Managed by Proxer: no networking in the initramfs (static addresses from cloud-init)\\n"
+    f"omit_dracutmodules+=\" dyn-netconf net-lib systemd-networkd \"\\n' > {DRACUT_NO_NETWORK_CONF} && "
+    "dracut --regenerate-all --force; fi"
+)
 
 
 def vendor_data(img: Image) -> str:
@@ -109,6 +116,11 @@ def vendor_data(img: Image) -> str:
         runcmd += [["sh", "-c", "DEBIAN_FRONTEND=noninteractive apt-get purge -y "
                     + " ".join(shlex.quote(p) for p in img.remove_packages)
                     + " && apt-get autoremove -y || touch " + BUILD_FAILED]]
+    # Ubuntu 26.04 builds its initramfs with dracut. Regenerated on the running build VM (hostonly,
+    # systemd-networkd active), it brings the NIC up with DHCP before cloud-init runs: the clone keeps
+    # that lease, cloud-init cannot rename the NIC and a static address never applies. Keep networking
+    # out of the initramfs, now and for later kernel updates on the clones.
+    runcmd += [["sh", "-c", DRACUT_NO_NETWORK + " || touch " + BUILD_FAILED]]
     runcmd += [
         ["apt-get", "clean"],
         # Every clone must get its own machine-id (DHCP leases, journald).
