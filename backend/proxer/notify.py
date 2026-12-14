@@ -99,11 +99,13 @@ SEV_COLORS = {"critical": 0xD1242F, "high": 0xD1242F, "medium": 0xBF8700, "low":
 def new_findings_payload(fresh: dict[str, list[dict]], min_severity: str, public_url: str | None,
                          mention: str | None) -> dict | None:
     """One message for an update check: per machine, the findings at ``min_severity`` or worse that the
-    last scan did not have. None when nothing reaches the level."""
+    last scan did not have (kernel advisories only when a fix exists). None when nothing reaches the level."""
     cut = SEV_ORDER.index(min_severity)
     fields, total, worst = [], 0, len(SEV_ORDER)
     for vm in sorted(fresh):
-        fs = sorted((f for f in fresh[vm] if SEV_ORDER.index(f.get("severity", "unknown")) <= cut),
+        # kernel advisories without a fix come by the hundred and nothing can be done about them: left out
+        fs = sorted((f for f in fresh[vm] if SEV_ORDER.index(f.get("severity", "unknown")) <= cut
+                     and not (f.get("kernel") and f.get("fix") == "none")),
                     key=lambda f: (SEV_ORDER.index(f["severity"]), -(f.get("score") or 0)))
         if not fs:
             continue

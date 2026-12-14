@@ -409,8 +409,9 @@ class Engine:
             r.log(f"! {vm.name}: vulnerability scan: {rep['error']}")
         if s:
             sev = ", ".join(f"{s[k]} {k}" for k in ("critical", "high", "medium", "low") if s.get(k))
+            kern = f", {s['kernel']} of them in the running kernel" if s.get("kernel") else ""
             r.log(f"✔ {vm.name}: {s['total']} known vulnerabilities" + (f" ({sev})" if sev else "")
-                  + f", {s['fixable']} fixable by an update")
+                  + f"{kern}, {s['fixable']} fixable by an update")
         return rep
 
     def updates_check(self, r: Reporter, names: list[str] | None = None, vulns: bool = True) -> list[dict]:
