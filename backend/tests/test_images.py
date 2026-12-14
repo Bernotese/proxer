@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from proxer.engine import EngineError, NullReporter
 from proxer.engine.cron import Cron, CronError, validate
 from proxer.engine.images import BUILTIN_IMAGES, ImageBuilder, fetch_checksum, vendor_data
+from proxer.engine.vms import image_templates
 from proxer.models import Image, ImageFile, Schedule, Schedules, Settings
 from proxer.proxmox import ProxmoxClient
 
@@ -105,6 +106,19 @@ def test_build_image(pve, client, tmp_path):
     b.build(img("ubuntu-24.04"))
     left = [v["vmid"] for v in b.versions("ubuntu-24.04")]
     assert len(left) == 2 and 9001 not in left and 9000 in pve.vms
+
+
+def test_build_waits_until_proxmox_lists_the_template(pve, client, tmp_path):
+    """/cluster/resources lags behind a fresh template; a plan right after the build must find it."""
+    s = Settings(storage_mount=str(tmp_path / "mnt"))
+    (tmp_path / "mnt").mkdir()
+    pve.resource_lag = 3
+    r = NullReporter()
+    vmid = ImageBuilder(client, s, r, http=sums_client(), poll=0).build(img("ubuntu-24.04"))
+    assert pve._lagging[vmid] == 0, r.lines
+    rows = client.get("/cluster/resources", type="vm")
+    assert [x["vmid"] for x in image_templates(rows, "ubuntu-24.04")] == [vmid]
+    assert not any("not listed" in line for line in r.lines)
 
 
 def test_build_needs_the_mount(pve, client, tmp_path):
