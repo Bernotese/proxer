@@ -2,7 +2,7 @@ import type { Change } from '../types'
 import { Badge } from './ui'
 
 const KIND_TONE: Record<string, 'ok' | 'bad' | 'busy' | 'neutral'> = {
-  create: 'ok', update: 'busy', resize: 'busy', start: 'ok', stop: 'busy', replace: 'bad', destroy: 'bad', error: 'bad', missing: 'bad',
+  create: 'ok', update: 'busy', resize: 'busy', start: 'ok', stop: 'busy', replace: 'bad', destroy: 'bad', error: 'bad', missing: 'bad', unmanaged: 'neutral',
 }
 
 export const show = (v: unknown): string => {

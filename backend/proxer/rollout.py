@@ -123,7 +123,9 @@ def rollout_preview(engine: Any, store: Any, jobs: list[Any], target: str | None
         vp = vm_plans.get(vm.name)
         exists = bool(vp and vp.exists)
         created = any(c.kind == "create" for c in (vp.changes if vp else []))
-        if not modules:
+        if any(c.kind == "unmanaged" for c in (vp.changes if vp else [])):
+            runs, reason = False, "imported and not managed yet (no 'proxer' tag on Proxmox)"
+        elif not modules:
             runs, reason = False, "no modules"
         elif not vm.started:
             runs, reason = False, "not started in the spec"

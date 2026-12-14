@@ -49,7 +49,8 @@ from .engine.modules import (
 )
 from .engine.service import Engine
 from .engine.steps import STEP_SCHEMA
-from .engine.vms import adopt, desired_state
+from .engine.vms import adopt, desired_state, spec_field
+from .import_api import register as register_import
 from .jobs import DONE, Action, Job, JobBusy, JobRunner
 from .mcp import McpServer, asgi_call
 from .mcp import _error as mcp_error
@@ -205,7 +206,7 @@ MAX_BODY = 8 * 2**20  # the largest real request is a module with its files
 PUBLIC_API = {"/api/auth/login", "/api/auth/status", "/api/health"}
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 # POSTs that change nothing: a read-only token may use them.
-READ_ONLY_POSTS = {"/api/preview", "/api/secrets/generate", "/api/job-defs/preview-hosts",
+READ_ONLY_POSTS = {"/api/preview", "/api/plan/preview", "/api/secrets/generate", "/api/job-defs/preview-hosts",
                    "/api/cron/preview", "/api/images/preview"}
 # Authenticated by the job's own trigger token, not a session (see hook_job).
 HOOKS = "/api/hooks/"
@@ -221,7 +222,10 @@ SECURITY_HEADERS = {
 
 def _admin_only(method: str, path: str) -> bool:
     """Endpoints that can hand out or redirect credentials: admins (role or token scope) only."""
+    # .../manage puts a VM that Proxer did not build under its control (the `proxer` tag): from then on
+    # it can be changed, stopped and destroyed through Proxer.
     return path.startswith(("/api/tokens", "/api/users", "/api/logs")) or \
+        (path.startswith("/api/vms/") and path.endswith("/manage") and path.count("/") == 4) or \
         (path == "/api/settings" and method not in SAFE_METHODS) or \
         (path.startswith("/api/secret-envs") and (method not in SAFE_METHODS or path.endswith("/subjects")))
 
@@ -244,6 +248,8 @@ def _scope_allows(scope: str, method: str, path: str, token: bool = True) -> boo
         return False
     if path.startswith(SECRET_PATHS) or path in ("/api/auth/password", "/api/auth/me", "/api/auth/logout"):
         return True
+    if path.startswith("/api/import"):  # shows VMs that are not in the spec: not for read-only accounts
+        return scope == "write"
     return scope == "write" or method in SAFE_METHODS or path in READ_ONLY_POSTS
 
 
@@ -901,7 +907,7 @@ def _validate_vm(name: str, vm: VM) -> None:
         if not s.default_image:
             raise HTTPException(422, "image: the machine names no image and no default image is set (Settings)")
         vm.image = s.default_image
-    if not store.get_image(vm.image) and vm.image not in s.templates:
+    if not vm.imported and not store.get_image(vm.image) and vm.image not in s.templates:
         raise HTTPException(422, f"unknown image '{vm.image}' (add it under Images or as a static template)")
     def statics(v: VM) -> list[str]:
         return [n.address.split("/")[0] for n in v.networks if n.mode == "static" and n.address]
@@ -1036,18 +1042,40 @@ def get_drift() -> dict:
 class AdoptIn(BaseModel):
     vm: str
     field: str
+    # The value on Proxmox the user saw (``current`` of the drift item or plan change). Required, may be
+    # null (e.g. a network card that is gone): what is adopted is this value and nothing else.
+    expected: Any
+
+
+def _same_value(a: Any, b: Any) -> bool:
+    if isinstance(a, list) and isinstance(b, list):
+        return sorted(map(str, a)) == sorted(map(str, b))
+    return a == b
 
 
 @app.post("/api/drift/adopt")
-def adopt_drift(body: AdoptIn, request: Request) -> VMOut:
-    """Make the spec match Proxmox for one drifted field (instead of reverting Proxmox)."""
+def adopt_drift(body: AdoptIn, request: Request) -> Any:
+    """Make the spec match Proxmox for one drifted field (instead of reverting Proxmox). Proxmox is read
+    again: when the value there is no longer ``expected`` (or the field no longer differs), the answer is
+    409 with ``current`` (the value now) and nothing is written."""
     vm = store.try_vm(body.vm)
     if not vm:
         raise HTTPException(404, "VM not found")
-    item = next((i for i in store.load_drift().get("items", [])
-                 if i.get("vm") == body.vm and i.get("field") == body.field), None)
+    try:
+        vp = next((x for x in engine.plan().vms if x.vm.name == body.vm), None)
+    except ProxmoxError as e:
+        raise HTTPException(502, str(e)) from e
+    item = next((c.to_dict() for c in (vp.changes if vp else []) if c.field == body.field), None)
     if not item:
-        raise HTTPException(404, "no such drift item; run a drift check first")
+        cur = vp.actual.get(body.field) if vp else None
+        return JSONResponse({"detail": f"{spec_field(body.field)} of {body.vm} no longer differs from the spec; "
+                                       f"nothing was adopted", "field": body.field, "current": cur,
+                             "expected": body.expected, "drifted": False}, status_code=409)
+    if not _same_value(item.get("current"), body.expected):
+        return JSONResponse({"detail": f"{spec_field(body.field)} of {body.vm} changed on Proxmox since you looked: "
+                                       f"it is now {json.dumps(item.get('current'))}; nothing was adopted",
+                             "field": body.field, "current": item.get("current"), "expected": body.expected,
+                             "drifted": True}, status_code=409)
     try:
         new = adopt(vm, item)
     except EngineError as e:
@@ -1059,6 +1087,10 @@ def adopt_drift(body: AdoptIn, request: Request) -> VMOut:
     store.save_drift(d)
     _commit(request, f"proxer: adopt {item.get('spec_field')} of {body.vm} from Proxmox")
     return _vm_out(new)
+
+
+register_import(app, store=store, engine=engine, proxer_key=proxer_public_key, commit=_commit, actor=_actor,
+                clear_status=status.clear)
 
 
 # --- updates (read-only; checking and applying are the jobs `updates` and `upgrade`) -----

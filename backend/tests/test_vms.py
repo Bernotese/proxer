@@ -55,7 +55,7 @@ def test_create_from_built_image_then_no_changes(pve, client):
     vmid = ids["web01"]
     assert vmid == 100 and addrs["web01"] == ["10.0.0.100"]
     cfg = pve.vms[vmid]["config"]
-    assert cfg["cores"] == "4" and cfg["memory"] == "4096" and cfg["tags"] == "proxer;web"
+    assert cfg["cores"] == "4" and cfg["memory"] == "4096" and cfg["tags"] == "proxer;proxer-from-ubuntu-24.04;web"
     assert "bridge=vmbr0" in cfg["net0"] and "tag=20" in cfg["net0"]
     assert unquote(cfg["sshkeys"]).splitlines() == ["ssh-ed25519 AAAAMY me", KEY]
     assert "size=32G" in cfg["scsi0"] and pve.vms[vmid]["status"] == "running"

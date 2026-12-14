@@ -44,8 +44,23 @@ class Engine:
                              port=vm.ssh_port, alias=f"{vm.name}-{vm.vmid or 0}")
 
     def forget_host_key(self, name: str, vmid: int | None) -> None:
-        """A new or destroyed VM gets a new host key: drop the old one so the next login does not fail."""
+        """A new, rebuilt or destroyed VM gets a new host key: drop the old one (known_hosts file of the
+        alias ``<name>-<vmid>``) so the next login does not fail, and close a connection that is still
+        shared with the old guest."""
         (self.store.state_dir / "ssh" / "known_hosts" / f"{name}-{vmid or 0}").unlink(missing_ok=True)
+        vm = self.store.try_vm(name)
+        host = (self.store.load_outputs().get(name) or {}).get("ipv4") or \
+            (vm.network.address.split("/")[0] if vm and vm.network.address else None)
+        if not vm or not host:
+            return
+        conn = self._ssh(vm.model_copy(update={"vmid": vmid}), str(host))
+        if conn.control_path().exists():
+            try:
+                subprocess.run(["ssh", "-O", "exit", "-o", f"ControlPath={conn.control_path()}", "proxer-guest"],
+                               capture_output=True, timeout=10, check=False)
+            except (OSError, subprocess.TimeoutExpired) as e:
+                log.debug("%s: shared ssh connection not closed: %s", name, type(e).__name__)
+            conn.control_path().unlink(missing_ok=True)
 
     def known_vmids(self) -> dict[str, int]:
         return {k: int(v["vm_id"]) for k, v in self.store.load_outputs().items()
@@ -91,7 +106,9 @@ class Engine:
             created: list[str] = []
 
             def on_vmid(name: str, vmid: int) -> None:
+                # Also after a replace: the rebuilt guest has a new host key and maybe a new address.
                 self.forget_host_key(name, vmid)
+                self.store.record_address(name, vmid, [])
                 self.store.set_vmid(name, vmid)
                 created.append(name)
                 try:
@@ -225,6 +242,10 @@ class Engine:
                 if cancelled(r):
                     r.log("! cancelled: the remaining machines are skipped")
                     break
+                if self.hands_off(vm, c):
+                    r.log(f"– {vm.name}: skipped, {HANDS_OFF}")
+                    r.event("host", vm=vm.name, status="skipped", note=HANDS_OFF)
+                    continue
                 host = self.address(vm, c)
                 if not host:
                     r.log(f"✘ {vm.name}: no address yet (static IP, or a running guest agent, is needed)")
@@ -258,6 +279,13 @@ class Engine:
                 c.close()
         return results
 
+    def hands_off(self, vm: VM, c: ProxmoxClient | None) -> bool:
+        """An imported VM is left alone, guest included, until it carries the ``proxer`` tag on Proxmox.
+        When Proxmox cannot be asked, it is left alone too."""
+        if not vm.imported:
+            return False
+        return MANAGED_TAG not in tags_of(self._pve_config(c, vm).get("tags"))
+
     def _pve_config(self, c: ProxmoxClient | None, vm: VM) -> dict:
         """The VM's Proxmox config (for the MAC addresses of its cards); empty when unknown."""
         if c is None or not vm.vmid:
@@ -284,6 +312,8 @@ class Engine:
             note = None
             if not vm.vmid:
                 note = "not created on Proxmox yet"
+            elif self.hands_off(vm, c):
+                note = HANDS_OFF
             elif not vm.started:
                 note = "not started in the spec"
             elif c is not None:
@@ -458,8 +488,10 @@ class Engine:
             # plan says so). Errors of existing VMs and broken spec files are: nothing was compared.
             pending = {vp.vm.name for vp in p.vms if not vp.exists}
             for ch in p.changes:
-                if ch.kind == "create" or (ch.kind == "error" and ch.vm in pending):
-                    continue
+                if ch.kind in ("create", "unmanaged") or (ch.kind == "error" and ch.vm in pending):
+                    continue  # 'unmanaged': imported and not handed over, nothing is compared on purpose
+                if ch.kind == "update" and ch.field == "image":
+                    continue  # the image record of a VM from before 0.8 is missing: nothing drifted
                 if ch.kind == "error":  # not managed, a disk that would shrink, a broken spec file, ...
                     plan_errors += 1
                 items.append({"level": "infra", **ch.to_dict()})
@@ -514,6 +546,9 @@ class Engine:
             return {img.id: b.versions(img.id, rows) for img in self.store.list_images()}
         finally:
             c.close()
+
+
+HANDS_OFF = "imported and not managed yet (no 'proxer' tag on Proxmox)"
 
 
 class _Quiet:

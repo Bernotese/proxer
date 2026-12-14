@@ -5,6 +5,12 @@ is written back into ``vms/<name>.yaml`` after it is created, so the spec alone 
 
 Every difference becomes a :class:`Change`. The same list is the plan (before apply), the
 drift report (on a schedule) and the input for *adopt* (copy what Proxmox has into the spec).
+
+The image a VM was built from is recorded on the VM itself, as the tag ``proxer-from-<image id>``
+(set when Proxer clones it, added to older VMs by the next apply). A spec with another image, or
+with another ``disk.storage`` than the one the boot disk is on, means *replace*: destroy and build
+again, only with ``allow_replace``. A VM that was imported (``imported: true``) was never built by
+Proxer: it has no recorded image and is never replaced.
 """
 from __future__ import annotations
 
@@ -26,6 +32,8 @@ log = logging.getLogger(__name__)
 
 MANAGED_TAG = "proxer"
 IMAGE_TAG = "proxer-image"
+SOURCE_TAG = "proxer-from-"  # + image id: the image a VM was built from
+_TAG_OK = re.compile(r"^[a-z0-9_][a-z0-9_+.-]*$")
 
 # Spec field shown to people for each compared Proxmox setting.
 SPEC_FIELD = {
@@ -42,7 +50,7 @@ DISK_KEYS = re.compile(r"^(scsi|virtio|sata|ide)\d+$")
 @dataclass
 class Change:
     vm: str
-    kind: str  # create | update | resize | start | stop | replace | destroy | error
+    kind: str  # create | update | resize | start | stop | replace | destroy | unmanaged | error
     field: str | None = None
     current: Any = None
     desired: Any = None
@@ -139,6 +147,28 @@ def net_spec(n: Network, s: Settings) -> str:
     return out
 
 
+def source_tag(image: str) -> str | None:
+    """The tag that records the image on a VM; None for a name Proxmox would not take as a tag."""
+    tag = f"{SOURCE_TAG}{(image or '').strip().lower()}"
+    return tag if image and _TAG_OK.match(tag) else None
+
+
+def built_from(tags: list[str]) -> str | None:
+    """The image id recorded on a VM, None when there is none (or more than one: unknown)."""
+    found = [t[len(SOURCE_TAG):] for t in tags if t.startswith(SOURCE_TAG)]
+    return found[0] if len(found) == 1 else None
+
+
+def user_tags(tags: Any) -> list[str]:
+    """Tags without the ones Proxer keeps for itself on a VM."""
+    return [t for t in (tags or []) if t != MANAGED_TAG and not t.startswith(SOURCE_TAG)]
+
+
+def own_tags(vm: VM) -> list[str]:
+    src = None if vm.imported else source_tag(vm.image)
+    return [MANAGED_TAG, *([src] if src else [])]
+
+
 def desired_state(vm: VM, s: Settings, proxer_key: str | None) -> dict[str, Any]:
     nics: dict[str, Any] = {}
     for i, n in enumerate(vm.networks):
@@ -152,7 +182,7 @@ def desired_state(vm: VM, s: Settings, proxer_key: str | None) -> dict[str, Any]
         **nics,
         "ciuser": vm.user,
         "sshkeys": ssh_keys_for(vm, s, proxer_key),
-        "tags": sorted({MANAGED_TAG, *vm.tags}),
+        "tags": sorted({*own_tags(vm), *vm.tags}),
         "description": vm.description.strip(),
         "onboot": vm.on_boot,
         "started": vm.started,
@@ -186,6 +216,13 @@ def boot_disk(config: dict) -> str | None:
         if key and DISK_KEYS.match(key) and v and "media=cdrom" not in v and "cloudinit" not in v:
             return key
     return None
+
+
+def disk_storage(config: dict) -> str | None:
+    """The storage the boot disk is on ('local-lvm:vm-100-disk-0,size=32G' -> 'local-lvm')."""
+    key = boot_disk(config)
+    volume = str(config.get(key, "")).split(",")[0] if key else ""
+    return volume.split(":", 1)[0] if ":" in volume else None
 
 
 def tags_of(value: Any) -> list[str]:
@@ -318,7 +355,13 @@ def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | No
         if row is None:
             p = VMPlan(vm=vm, vmid=vm.vmid, node=node, exists=False)
             src = resolve_source(vm, s, qemu)
-            if isinstance(src, str):
+            if vm.imported:
+                # Never built by Proxer and nothing to build it from: say so instead of cloning some image.
+                p.changes.append(Change(vm.name, "error", vmid=vm.vmid,
+                                        note="the imported VM no longer exists on Proxmox; remove the machine "
+                                             "from the spec, or set an image and remove 'imported' to let "
+                                             "Proxer build it"))
+            elif isinstance(src, str):
                 p.changes.append(Change(vm.name, "error", note=src))
             else:
                 p.source = src
@@ -336,17 +379,43 @@ def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | No
                                     note=f"ID {vmid} is a {'template' if row.get('template') else 'container'}"))
             continue
         if MANAGED_TAG not in tags_of(row.get("tags")):
-            p.changes.append(Change(vm.name, "error", vmid=vmid,
-                                    note=f"VM {vmid} '{row.get('name')}' exists but is not managed by Proxer "
-                                         f"(no '{MANAGED_TAG}' tag). Adopt it or pick another VM ID."))
+            if vm.imported:
+                # Imported and not handed over yet: read-only on purpose, not an error.
+                p.changes.append(Change(vm.name, "unmanaged", vmid=vmid,
+                                        note=f"not managed: tag missing. VM {vmid} was imported and Proxer does not "
+                                             f"touch it until it carries the '{MANAGED_TAG}' tag (machine page: "
+                                             f"'Let Proxer manage this VM')"))
+            else:
+                p.changes.append(Change(vm.name, "error", vmid=vmid,
+                                        note=f"VM {vmid} '{row.get('name')}' exists but is not managed by Proxer "
+                                             f"(no '{MANAGED_TAG}' tag). Import it (Machines → Import from Proxmox) "
+                                             f"or pick another VM ID."))
+            continue
+        if p.node != node and vm.imported:
+            p.changes.append(Change(vm.name, "error", "node", p.node, node, vmid=vmid,
+                                    note="an imported VM cannot be recreated on another node (there is no image to "
+                                         "build it from); migrate it in Proxmox or adopt the node"))
             continue
         if p.node != node:
             p.changes.append(Change(vm.name, "replace", "node", p.node, node, vmid=vmid, destructive=True,
-                                    note="moving to another node recreates the VM"))
+                                    note="moving to another node recreates the VM; data on its disk is lost"))
             continue
         p.config = client.get(f"/nodes/{p.node}/qemu/{vmid}/config") or {}
         p.actual = actual_state(p.config, p.status)
+        replace = replace_changes(vm, vmid, p.config)
+        if replace:
+            src = resolve_source(vm, s, qemu)
+            if isinstance(src, str):
+                p.changes.append(Change(vm.name, "error", vmid=vmid, note=f"cannot replace: {src}"))
+            p.changes.extend(replace)
+            continue
         p.changes.extend(diff(vm, vmid, desired_state(vm, s, proxer_key), p.actual))
+        tag = None if vm.imported else source_tag(vm.image)
+        if tag and built_from(p.actual["tags"]) is None:
+            # Built before Proxer recorded images (or the tag was removed by hand): the spec's image is
+            # taken as the one it was built from. Only a tag is written.
+            p.changes.append(Change(vm.name, "update", "image", None, vm.image, vmid=vmid,
+                                    note=f"records the image on the VM (tag '{tag}'); nothing else changes"))
 
     for r in qemu:
         tags = tags_of(r.get("tags"))
@@ -355,6 +424,25 @@ def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | No
             out.orphans.append(Change(str(r.get("name")), "destroy", vmid=int(r["vmid"]), destructive=True,
                                       current=r.get("node"),
                                       note="tagged 'proxer' on Proxmox but no longer in the spec"))
+    return out
+
+
+def replace_changes(vm: VM, vmid: int, config: dict) -> list[Change]:
+    """Differences only a rebuild can remove: another image, or the boot disk on another storage than
+    the one the spec names. Unknown is never a reason: no recorded image (older and imported VMs) and
+    no ``disk.storage`` in the spec (the VM stays where it is, whatever the default storage is now)."""
+    if vm.imported:
+        return []
+    out: list[Change] = []
+    lost = "the VM is destroyed and built again; data on its disk is lost"
+    recorded = built_from(tags_of(config.get("tags")))
+    if recorded and source_tag(vm.image) and recorded != vm.image.strip().lower():
+        out.append(Change(vm.name, "replace", "image", recorded, vm.image, vmid=vmid, destructive=True,
+                          note=f"image {recorded} → {vm.image}: {lost}"))
+    actual = disk_storage(config)
+    if vm.disk.storage and actual and actual != vm.disk.storage:
+        out.append(Change(vm.name, "replace", "storage", actual, vm.disk.storage, vmid=vmid, destructive=True,
+                          note=f"storage {actual} → {vm.disk.storage}: {lost}"))
     return out
 
 
@@ -372,6 +460,11 @@ def diff(vm: VM, vmid: int, want: dict, have: dict) -> list[Change]:
             note = "adds a network card" if current is None else ""
             out.append(Change(vm.name, "update", key, current, desired, vmid=vmid, note=note))
             continue
+        elif key == "tags":
+            # Proxer's own tags are not the user's: the image record shows up as 'image', never as tag drift.
+            desired, current = user_tags(desired), user_tags(current)
+            if desired == current:
+                continue
         elif desired == current:
             continue
         if key == "disk_gb":
@@ -414,7 +507,7 @@ def config_payload(changes: list[Change], config: dict, want: dict) -> dict[str,
             data[k] = net_value(config.get(k, ""), want[k])
         elif k == "sshkeys":
             data["sshkeys"] = encode_keys(want["sshkeys"])
-        elif k == "tags":
+        elif k in ("tags", "image"):  # 'image': only its record, the proxer-from-<id> tag
             data["tags"] = ";".join(want["tags"])
         elif k == "onboot":
             data["onboot"] = bool(want["onboot"])
@@ -488,6 +581,11 @@ class VMApplier:
                 self.r.log("! cancelled: the remaining machines are skipped")
                 self.failed.append("cancelled")
                 return False
+            unmanaged = [c for c in vp.changes if c.kind == "unmanaged"]
+            if unmanaged:  # imported, not handed over: left alone, and that is not a failure
+                self.r.log(f"– {vp.vm.name}: {unmanaged[0].note}; skipped")
+                self.r.event("change", **unmanaged[0].to_dict(), status="skipped")
+                continue
             errors = [c for c in vp.changes if c.kind == "error"]
             if errors:
                 for c in errors:
@@ -551,10 +649,14 @@ class VMApplier:
             return
         replace = [c for c in vp.changes if c.kind == "replace"]
         if replace:
+            why = "; ".join(c.note for c in replace)
             if not self.opts.allow_replace:
-                self.r.log(f"! {vm.name}: {replace[0].note}; skipped (needs 'allow replace')")
-                self.r.event("change", **replace[0].to_dict(), status="skipped")
+                self.r.log(f"! {vm.name}: {why}; skipped (needs 'allow replace')")
+                for c in replace:
+                    self.r.event("change", **c.to_dict(), status="skipped")
                 return
+            if vm.imported:  # the plan never proposes it; a second lock in front of the destroy
+                raise EngineError("an imported VM is never replaced")
             # Check the replacement can be built before the old VM goes (security review: a missing
             # template must not leave the user with neither VM).
             rows = [r for r in (self.c.get("/cluster/resources", type="vm") or []) if r.get("type") == "qemu"]
@@ -565,9 +667,14 @@ class VMApplier:
             nodes = {str(n.get("node")) for n in (self.c.get("/nodes") or [])}
             if nodes and target not in nodes:
                 raise EngineError(f"not replacing: node {target} does not exist; the old VM is kept")
+            self.r.log(f"… {vm.name}: replacing VM {vp.vmid} ({why})")
             self.destroy(vp.vmid or 0, vp.node, vm.name)
+            # Same VM ID, name and (where the spec fixes them) MAC addresses; its SSH host key is forgotten
+            # by on_vmid, so the rebuilt guest is accepted.
             self.create(VMPlan(vm=vm, vmid=vp.vmid, node=vm.node or self.s.default_node, exists=False,
                                source=src))
+            for c in replace:
+                self.r.event("change", **c.to_dict(), status="applied")
             return
         if not vp.changes:
             self.r.log(f"✔ {vm.name}: up to date")
@@ -615,7 +722,7 @@ class VMApplier:
         vm, s = vp.vm, self.s
         assert vp.source
         src_vmid, src_node = vp.source
-        vmid = vm.vmid or int(self.c.get("/cluster/nextid"))
+        vmid = vm.vmid or vp.vmid or int(self.c.get("/cluster/nextid"))
         node = vm.node or s.default_node
         storage = vm.disk.storage or s.default_storage
         self.r.log(f"… {vm.name}: cloning template {src_vmid} to VM {vmid} on {node}")
@@ -716,7 +823,13 @@ def adopt(vm: VM, change: dict) -> VM:
     elif key in ("bridge", "vlan"):  # drift reports from before 0.4
         data["networks"][0]["bridge" if key == "bridge" else "vlan"] = cur
     elif key == "tags":
-        data["tags"] = [t for t in (cur or []) if t != MANAGED_TAG]
+        data["tags"] = user_tags(cur)
+    elif key == "image" and cur:  # keep the VM as it is: back to the image it was built from
+        data["image"] = str(cur)
+    elif key == "storage" and cur:
+        data["disk"]["storage"] = str(cur)
+    elif key == "node" and cur:
+        data["node"] = str(cur)
     elif key == "description":
         data["description"] = cur or ""
     elif key == "onboot":

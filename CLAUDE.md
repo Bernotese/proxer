@@ -28,6 +28,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/proxmox.py      httpx client for the Proxmox REST API
   proxer/jobs.py         JobRunner: one run at a time, log + structured events, last 200 kept, SSE
   proxer/pipelines.py    Runs a job definition (stages, steps, host scopes, params), trigger tokens, hook limiter
+  proxer/import_api.py   Routes of the Proxmox import (/api/import/..., /api/vms/{name}/manage, /api/plan/preview)
   proxer/rollout.py      Rollout preview by stage (spec, Proxmox, guests, verify) for GET /api/rollout
   proxer/scheduler.py    Starts due triggers (job schedules, image `schedule:`, drift interval)
   proxer/notify.py       Discord message at the end of a run of a job definition
@@ -40,7 +41,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/doctor.py, backup.py, config.py
   proxer/AGENTS.workspace.md  Copied to the workspace as AGENTS.md on every start
   proxer/engine/
-    vms.py               Desired vs actual per VM, plan, VMApplier, destroy, adopt
+    vms.py               Desired vs actual per VM, plan, VMApplier, replace, destroy, adopt
+    importer.py          First import of existing Proxmox VMs (candidates, preview, hand-over)
     modules.py           Load + lint modules, ordering (requires/order), check/fix, handlers, facts
     steps.py             The ten step types: package, apt_repo, file, template, directory, line,
                          download, service, user, command
@@ -58,7 +60,7 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/login.ts           useLoginForm(): state of the login page and of the "session expired" dialog
   src/me.ts              Who is logged in; useRole() gives canWrite / admin for hiding write actions
   src/pages/*.tsx        One page per area: VmList, VmEditor, Rollout, Images, Updates + Vulns, Jobs +
-                         JobEditor, Schedules, Modules + ModuleEditor, Secrets, Variables, CodeBrowser,
+                         JobEditor, ImportVms, Schedules, Modules + ModuleEditor, Secrets, Variables, CodeBrowser,
                          History, Logs, Users, Settings, Login
   src/components/        Shared UI (ui.tsx, icons.tsx, ModuleInputs, PlanTable, RunButtons, LiveStatus,
                          SecretRef, CommandPalette, SessionExpired)
@@ -122,7 +124,8 @@ dependencies from `backend/requirements.lock` (hashes) and the UI's from `packag
   into git: Proxmox token in `/etc/proxer/secrets.env`, secret module inputs and every other
   secret in the encrypted secret store (`.proxer/vault.enc`, key in `/etc/proxer/vault.key`).
 - **Safety rules of the engine must hold:** only VMs tagged `proxer` are touched; `destroy` and
-  `replace` need `allow_destroy` / `allow_replace`; a job definition can never destroy VMs
+  `replace` need `allow_destroy` / `allow_replace`; imported VMs (`imported: true`) are never replaced
+  and stay untouched until they carry the tag; a job definition can never destroy VMs
   (`allow_destroy` / `destroy_vmids` are refused in job steps); disks only grow; templates are
   tagged `proxer-image` + `img-<id>`.
 - **Modules:** check-then-fix, idempotent. Every `command` step needs `creates`, `unless` or

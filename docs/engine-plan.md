@@ -81,8 +81,9 @@ baseline.yaml            modules every machine gets before its own
 
 **Ownership.** A VM is managed when it carries the `proxer` tag. Its VM ID is written back
 into `vms/<name>.yaml` right after creation, so the spec alone identifies it. VMs without the
-tag are never changed or destroyed. (Planned here: *adopting* such a VM into a spec file. Not
-built; "adopt" today means copying one drifted field of a managed VM into its spec.)
+tag are never changed or destroyed. Since 0.8 such a VM can be *imported* into a spec file
+(`imported: true`); it stays read-only until the user adds the tag in a separate step. "Adopt"
+means copying one drifted field of a managed VM into its spec.
 
 **Fields and how a change is applied** (Proxmox 9 API):
 
@@ -95,7 +96,7 @@ built; "adopt" today means copying one drifted field of a managed VM into its sp
 | `tags`, `description`, `on_boot` | `tags`, `description`, `onboot` | update |
 | `started` | status | start / stop |
 | `node` | location | replace (destroy + create): needs `allow_replace` |
-| `image`, `disk.storage` | clone source / disk location | used only when the VM is created. A change on an existing VM is not applied and shows no plan entry (the plan called for a replace; not built) |
+| `image`, `disk.storage` | tag `proxer-from-<image>` / storage of the boot disk | replace (destroy + create): needs `allow_replace`. Unknown image (no tag) or no `disk.storage` in the spec: no change. Never for `imported` VMs |
 | spec file deleted | VM still tagged | destroy: needs `allow_destroy` |
 
 **Apply order:** create missing VMs (clone → configure → resize → start → wait for the guest
@@ -260,7 +261,7 @@ The "State" column is the state as of 0.7; the version numbers the plan once gav
 | Health checks per module | "is nginx answering on :80?" shown in the UI | open |
 | Patch management | `apt upgrade` window with reboot policy | partly: update status, upgrade runs, `upgrade` steps in scheduled jobs; an automatic update and vulnerability schedule is open |
 | Git remote push | off-box copy of the spec (GitLab) | open |
-| Importing existing VMs | adopt what already runs on the cluster | open |
+| Importing existing VMs | adopt what already runs on the cluster | done in 0.8 (`engine/importer.py`, issue #4) |
 
 ## 12. Migration from the Terraform/Ansible version
 

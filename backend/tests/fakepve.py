@@ -84,7 +84,8 @@ class FakePVE:
         if template and self._lagging.get(vm["vmid"], 0) > 0:  # like pvestatd, a few seconds behind
             self._lagging[vm["vmid"]] -= 1
             template = 0
-        return {"id": f"qemu/{vm['vmid']}", "type": "qemu", "vmid": vm["vmid"], "name": c.get("name"),
+        kind = vm.get("type", "qemu")  # "lxc" for a container
+        return {"id": f"{kind}/{vm['vmid']}", "type": kind, "vmid": vm["vmid"], "name": c.get("name"),
                 "node": vm["node"], "status": vm["status"], "template": template,
                 "tags": c.get("tags", ""), "maxcpu": c.get("cores", 1), "maxmem": int(c.get("memory", 512)) << 20,
                 "cpu": 0.1 if vm["status"] == "running" else 0, "mem": 0, "uptime": 60 if vm["status"] == "running"

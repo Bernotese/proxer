@@ -176,7 +176,7 @@ def test_failed_create_keeps_the_clone_manageable():
     ok = VMApplier(client, s, KEY, r, lambda n, i: ids.__setitem__(n, i), lambda *a: None,
                    ApplyOptions(ip_timeout=1)).run(plan(client, s, [vm], KEY))
     assert not ok and ids == {"web01": 100}
-    assert pve.vms[100]["config"]["tags"] == "proxer;web"
+    assert pve.vms[100]["config"]["tags"] == "proxer;proxer-from-ubuntu-24.04;web"
     # the next plan sees a managed VM to bring in line, not "exists but is not managed by Proxer"
     again = plan(client, s, [vm.model_copy(update={"vmid": 100})], KEY)
     assert not again.errors and {c.kind for c in again.changes} <= {"update", "resize", "start"}

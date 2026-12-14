@@ -193,7 +193,7 @@ function StepEditor({ step, index, count, vms, mods, images, secretsSet, onChang
       )}
       {(step.action === 'apply' || step.action === 'deploy') && (
         <div className="row gap wrap">
-          <label className="check"><input type="checkbox" checked={!!o.allow_replace} onChange={(e) => opt('allow_replace', e.target.checked)} /> allow recreating VMs (disks are lost)</label>
+          <label className="check"><input type="checkbox" checked={!!o.allow_replace} onChange={(e) => opt('allow_replace', e.target.checked)} /> allow replacing VMs whose image, storage or node changed (destroyed and built again, the data on their disks is lost)</label>
           <span className="muted small">A job never destroys VMs: do that from the rollout page.</span>
         </div>
       )}
