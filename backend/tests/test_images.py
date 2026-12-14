@@ -255,8 +255,14 @@ def test_vendor_data_customisation():
     d = yaml.safe_load(vendor_data(i))
     assert d["timezone"] == "Europe/Berlin" and d["locale"] == "de_DE.UTF-8" and d["ntp"] == {"enabled": True}
     assert d["packages"] == ["qemu-guest-agent", "htop", "jq"]
-    assert d["write_files"] == [{"path": "/etc/proxer-image", "content": "built\n", "permissions": "0644",
-                                 "owner": "root:root"}]
+    assert d["write_files"][0] == {"path": "/etc/proxer-image", "content": "built\n", "permissions": "0644",
+                                   "owner": "root:root"}
+    # Clones keep the locale and timezone: cloud-init would reset the locale on their first boot.
+    keep = d["write_files"][1]
+    assert keep["path"] == "/etc/cloud/cloud.cfg.d/90-proxer-image.cfg"
+    assert yaml.safe_load(keep["content"]) == {"timezone": "Europe/Berlin", "locale": "de_DE.UTF-8"}
+    assert not any(f["path"].startswith("/etc/cloud/") for f in yaml.safe_load(vendor_data(img("debian-13")))
+                   .get("write_files", []))
     cmds = [" ".join(c) for c in d["runcmd"]]
     assert cmds[0].startswith("systemctl enable") and cmds[1] == "echo first"
     assert "( echo hi > /etc/motd ) ||" in cmds[2] and "touch /run/proxer-build-failed" in cmds[2]

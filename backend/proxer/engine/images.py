@@ -91,6 +91,12 @@ def vendor_data(img: Image) -> str:
             "packages": [*img.packages, *[p for p in extra.pop("packages", None) or [] if p not in img.packages]]}
     files = [{"path": f.path, "content": f.content, "permissions": f.mode if f.mode.startswith("0") else "0" + f.mode,
               "owner": f.owner} for f in img.files] + list(extra.pop("write_files", None) or [])
+    # cloud-init sets the locale again on the first boot of every clone (default C.UTF-8): keep the
+    # image's choice in the template's cloud-init config so its machines inherit it.
+    keep = {k: v for k, v in (("timezone", img.timezone), ("locale", img.locale)) if v}
+    if keep:
+        files.append({"path": "/etc/cloud/cloud.cfg.d/90-proxer-image.cfg", "permissions": "0644",
+                      "content": "# Managed by Proxer: image " + img.id + "\n" + yaml.safe_dump(keep)})
     if files:
         cfg["write_files"] = files
     runcmd: list = [["systemctl", "enable", "--now", "qemu-guest-agent"] if "qemu-guest-agent" in img.packages
