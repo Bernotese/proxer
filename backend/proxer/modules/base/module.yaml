@@ -33,6 +33,14 @@ steps:
     command:
       cmd: timedatectl set-timezone {{ inputs.timezone | quote }}
       unless: '[ "$(timedatectl show -p Timezone --value)" = {{ inputs.timezone | quote }} ]'
+  - name: No networking in the initramfs (dracut, Ubuntu 26.04+)
+    # A dracut initramfs with systemd-networkd takes a DHCP lease before cloud-init runs, so a
+    # static address never applies after a kernel update. Takes effect at the next boot.
+    command:
+      cmd: |
+        printf '# Managed by Proxer: no networking in the initramfs (static addresses from cloud-init)\nomit_dracutmodules+=" dyn-netconf net-lib systemd-networkd "\n' > /etc/dracut.conf.d/90-proxer-no-network.conf
+        dracut --regenerate-all --force
+      onlyif: command -v dracut >/dev/null 2>&1 && ! grep -qs dyn-netconf /etc/dracut.conf.d/90-proxer-no-network.conf
   - name: Upgrade packages
     when: inputs.upgrade
     command:

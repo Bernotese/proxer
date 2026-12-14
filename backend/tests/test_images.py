@@ -322,3 +322,18 @@ def test_image_api_catalog_preview_and_lean_file(tmp_path, monkeypatch):
         assert c.post("/api/images/preview", json={**body, "cpu": "bad cpu"}).status_code == 422
     monkeypatch.delenv("PROXER_AUTH")
     importlib.reload(config)
+
+
+def test_vendor_data_keeps_networking_out_of_dracut_initramfs():
+    import yaml as _yaml
+
+    from proxer.engine.images import DRACUT_NO_NETWORK_CONF, vendor_data
+    from proxer.models import Image
+
+    img = Image(id="ubuntu-26.04", name="Ubuntu 26.04", url="https://example.org/x.img", os="ubuntu")
+    cfg = _yaml.safe_load(vendor_data(img).split("\n", 1)[1] if vendor_data(img).startswith("#") else vendor_data(img))
+    cmds = [" ".join(c) for c in cfg["runcmd"]]
+    i = next(i for i, c in enumerate(cmds) if DRACUT_NO_NETWORK_CONF in c)
+    assert "systemd-networkd" in cmds[i] and "dracut --regenerate-all --force" in cmds[i]
+    assert "command -v dracut" in cmds[i]  # images without dracut (Debian, Ubuntu 24.04) skip it
+    assert i < next(i for i, c in enumerate(cmds) if c.startswith("apt-get clean"))
