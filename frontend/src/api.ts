@@ -1,5 +1,5 @@
 import type {
-  ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job,
+  ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job, LogLevel, Logs,
   JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
   ModuleDetail, ModuleSpec, NodesInfo, Plan, Rollout, VulnReport, Schedule, ScheduleRow, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMOut,
   SecretAudit, SecretIn, SecretKind, SecretMeta, SecretValue,
@@ -79,6 +79,8 @@ export const api = {
   files: () => req<string[]>('GET', '/api/files'),
   file: (path: string) => req<{ path: string; content: string }>('GET', `/api/files/content?path=${encodeURIComponent(path)}`),
   history: () => req<Commit[]>('GET', '/api/history'),
+  logs: (level: LogLevel, after = 0, q = '') =>
+    req<Logs>('GET', `/api/logs?level=${level}&after=${after}&limit=2000${q ? `&q=${encodeURIComponent(q)}` : ''}`),
   jobs: () => req<Job[]>('GET', '/api/jobs'),
   job: (id: string) => req<JobFull>('GET', `/api/jobs/${id}`),
   startJob: (action: JobAction, target?: string | null, options?: Record<string, unknown>) =>

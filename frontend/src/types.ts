@@ -96,8 +96,14 @@ export type Settings = {
   template_vmid_max: number
   drift_interval_min: number
   public_url?: string | null
+  /** null = PROXER_LOG_LEVEL from the environment (default info) */
+  log_level?: LogLevel | null
   templates: Record<string, Template>
 }
+
+export type LogLevel = 'debug' | 'info' | 'warning' | 'error'
+export interface LogLine { seq: number; t: number; level: LogLevel; logger: string; msg: string; trace?: string }
+export interface Logs { level: LogLevel; levels: LogLevel[]; size: number; lines: LogLine[] }
 
 export type Change = {
   vm: string; kind: string; field: string | null; spec_field: string | null; current: unknown; desired: unknown

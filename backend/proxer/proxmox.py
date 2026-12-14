@@ -11,6 +11,7 @@ Authentication uses an API token (``PROXMOX_VE_API_TOKEN`` in
 from __future__ import annotations
 
 import ipaddress
+import logging
 import os
 import ssl
 import threading
@@ -23,6 +24,8 @@ import httpx
 from pydantic import BaseModel
 
 from .models import VM, Settings
+
+log = logging.getLogger(__name__)
 
 TOKEN_VAR = "PROXMOX_VE_API_TOKEN"
 # The token is bound to this endpoint: Proxer sends it nowhere else, whatever proxer.yaml says
@@ -77,12 +80,17 @@ class ProxmoxClient:
 
     def _req(self, method: str, path: str, params: dict | None = None, data: dict | None = None,
              timeout: float | None = None) -> Any:
+        t0 = time.monotonic()
         try:
             r = self._http.request(method, path, params=params or None,
                                    data=_form(data) if data is not None else None,
                                    timeout=timeout or self._http.timeout)
         except httpx.HTTPError as e:
+            log.warning("%s %s: cannot reach Proxmox: %s", method, path, e)
             raise ProxmoxError(f"cannot reach Proxmox: {e}") from e
+        # Only method, path and status: parameters can carry cloud-init passwords and keys.
+        log.log(logging.WARNING if r.status_code >= 400 else logging.DEBUG, "%s %s -> %d in %.0f ms",
+                method, path, r.status_code, (time.monotonic() - t0) * 1000)
         if r.status_code == 401:
             raise ProxmoxError("Proxmox rejected the API token (401)")
         if r.status_code == 403:

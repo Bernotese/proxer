@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import threading
 import time
 import uuid
@@ -21,6 +22,8 @@ from .engine.service import Engine
 from .engine.vms import ApplyOptions
 from .models import JobDef, check_options
 from .proxmox import ProxmoxError
+
+log = logging.getLogger(__name__)
 
 Action = Literal["plan", "apply", "configure", "check", "deploy", "destroy", "drift", "image-build", "power",
                  "updates", "upgrade"]
@@ -163,12 +166,15 @@ class JobRunner:
         for p in sorted(self.jobs_dir.glob("*.json")):
             try:
                 job = Job.from_json(json.loads(p.read_text()))
-            except (ValueError, KeyError, OSError, TypeError):
+            except (ValueError, KeyError, OSError, TypeError) as err:
+                log.warning("saved job %s is unreadable and was skipped: %s", p.name, type(err).__name__)
                 continue
             if job.status in ("queued", "running"):
                 job.status = "failed"
                 job.finished = job.finished or p.stat().st_mtime
                 job.lines.append("✘ interrupted: Proxer stopped while this job was running")
+                log.warning("job %s (%s %s) was interrupted by a restart: marked failed", job.id, job.action,
+                            job.target or "-")
                 self._save(job)
             self.jobs[job.id] = job
 
@@ -182,8 +188,8 @@ class JobRunner:
             for p in old:
                 p.unlink(missing_ok=True)
                 self.jobs.pop(p.stem, None)
-        except OSError:
-            pass  # the log is still in memory; never fail a run over this
+        except OSError as err:  # the log is still in memory; never fail a run over this
+            log.warning("cannot save job %s to %s: %s", job.id, self.jobs_dir, err)
 
     def busy(self) -> bool:
         return any(j.status in ("queued", "running") for j in self.jobs.values())
@@ -203,6 +209,7 @@ class JobRunner:
                       actor=actor, job_def=jobdef.id if jobdef else None, params=params or {}, rerun_of=rerun_of)
             self.jobs[job.id] = job
         self._save(job)
+        log.info("job %s started: %s %s (source %s, by %s)", job.id, action, target or "-", source, actor or "-")
         t = threading.Thread(target=self._run, args=(job, jobdef), daemon=True)
         t.start()
         if wait:
@@ -221,6 +228,7 @@ class JobRunner:
         if not job or job.status not in ("queued", "running"):
             return False
         job.cancel_requested = True
+        log.info("job %s: cancel requested", job_id)
         job.log("! cancel requested: stopping after the current machine")
         return True
 
@@ -292,6 +300,7 @@ class JobRunner:
         except Exception as err:  # noqa: BLE001 - surface anything to the UI log
             final = "failed"
             job.log(f"✘ internal error: {err!r}")
+            log.exception("job %s (%s %s): internal error", job.id, job.action, job.target or "-")
         finally:
             # The job counts as running until the workspace is committed, the notification is sent and
             # the job is saved, so the next job (and anyone polling) sees the finished state.
@@ -300,6 +309,7 @@ class JobRunner:
                 self.after(job)
             except Exception as err:  # noqa: BLE001 - the git commit is part of the result (review A-15)
                 job.log(f"✘ saving the workspace (git commit) failed: {err!r}")
+                log.exception("job %s: saving the workspace (git commit) failed", job.id)
                 if final == "succeeded":
                     final = "failed"
             if jobdef is not None and self.notify is not None:
@@ -307,7 +317,12 @@ class JobRunner:
                     self.notify(job, jobdef, final)
                 except Exception as err:  # noqa: BLE001 - a notification never fails a run
                     job.log(f"! notification failed: {type(err).__name__}")
+                    log.exception("job %s: notification failed", job.id)
             job.status = final  # type: ignore[assignment]
             self._save(job)
+            last = job.lines[-1] if job.lines and final == "failed" else ""
+            log.log(logging.INFO if final == "succeeded" else logging.WARNING, "job %s %s: %s %s in %.1fs%s",
+                    job.id, final, job.action, job.target or "-", job.finished - (job.started or job.created),
+                    f" ({last[:200]})" if last else "")
             with job.cond:
                 job.cond.notify_all()

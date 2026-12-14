@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -14,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
-from . import __version__
+from . import __version__, logs
 from .auth import COOKIE, MIN_PASSWORD, OWNER, ROLE_SCOPE, ROLES, SESSION_TTL, Auth, LoginLimiter, TokenStore
 from .config import (
     AUTH_DISABLED,
@@ -71,6 +72,8 @@ from .vault import (
     valid_name,
 )
 
+log = logging.getLogger(__name__)
+
 vault = Vault(WORKSPACE / ".proxer" / "vault.enc", VAULT_KEY_FILE)
 store = Store(WORKSPACE, vault=vault)
 status = StatusService(SECRETS_ENV)
@@ -95,6 +98,7 @@ def notify_job(job: Job, jd: JobDef, final: str) -> None:
     url = vault.get(d.webhook_secret, actor=f"job:{jd.id}")
     if not url:
         job.log(f"! Discord: no secret named '{d.webhook_secret}' in the secret store")
+        log.warning("job %s: Discord not notified, no secret named %r in the secret store", job.id, d.webhook_secret)
         return
     try:
         send_discord(url, discord_payload(job, jd, final, store.load_settings().public_url, d.mention),
@@ -102,6 +106,7 @@ def notify_job(job: Job, jd: JobDef, final: str) -> None:
         job.log("✔ Discord notified")
     except NotifyError as e:
         job.log(f"! Discord notification failed: {e}")
+        log.warning("job %s: Discord notification failed: %s", job.id, e)
 
 
 DISCORD_TRANSPORT = None  # tests put an httpx.MockTransport here
@@ -114,20 +119,43 @@ def _pin_endpoint() -> None:
     try:
         if status.token() and not status.pinned_endpoint() and SECRETS_ENV.exists():
             status.pin(endpoint=store.load_settings().proxmox_endpoint)
-    except (OSError, ValueError):
-        pass
+    except (OSError, ValueError) as e:
+        log.warning("could not bind the Proxmox token to its endpoint: %s", e)
+
+
+def _apply_log_level() -> None:
+    """The workspace setting wins over PROXER_LOG_LEVEL; an unreadable proxer.yaml keeps the default."""
+    try:
+        logs.set_level(store.load_settings().log_level)
+    except Exception as e:  # noqa: BLE001 - logging must come up whatever the workspace looks like
+        log.warning("cannot read the log level from the settings: %s", type(e).__name__)
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    if not logs.configured():  # started without `proxer serve` (uvicorn proxer.main:app, tests)
+        logs.setup()
     vault.init()
     store.init()
+    _apply_log_level()
+    log.info("Proxer %s starting: workspace %s, log level %s", __version__, WORKSPACE, logs.current_level())
+    if AUTH_DISABLED:
+        log.warning("PROXER_AUTH is off: every request is treated as the admin. Only safe behind a "
+                    "reverse proxy that does the login.")
+    if not auth.configured and not AUTH_DISABLED:
+        log.warning("no admin password set yet: run `proxer passwd`")
     store.commit("proxer: update workspace")
     _pin_endpoint()
     runner.load()
+    for kind, broken in (("vms", store.broken_vms()), ("jobs", store.broken_jobdefs())):
+        for name, why in broken.items():
+            log.warning("%s/%s does not load and is ignored: %s", kind, name, str(why)[:300])
     scheduler.start()
+    log.info("ready: %d VMs, %d images, %d job definitions, %d saved runs", len(store.list_vms()),
+             len(store.list_images()), len(store.list_jobdefs()), len(runner.jobs))
     yield
     scheduler.stop()
+    log.info("Proxer stopped")
 
 
 app = FastAPI(title="Proxer", version=__version__, lifespan=lifespan,
@@ -154,7 +182,7 @@ SECURITY_HEADERS = {
 
 def _admin_only(method: str, path: str) -> bool:
     """Endpoints that can hand out or redirect credentials: admins (role or token scope) only."""
-    return path.startswith(("/api/tokens", "/api/users")) or \
+    return path.startswith(("/api/tokens", "/api/users", "/api/logs")) or \
         (path == "/api/settings" and method not in SAFE_METHODS) or \
         (path.startswith("/api/secret-envs") and (method not in SAFE_METHODS or path.endswith("/subjects")))
 
@@ -202,6 +230,40 @@ async def require_login(request: Request, call_next):
             response.headers.setdefault(k, v)
     if request.url.scheme == "https":
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+    return response
+
+
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    """One line per API request (outermost, so it also sees what the login guard refuses): who, what,
+    status, how long. Never the query string, headers or bodies. Reads that succeed are debug (the UI
+    polls a lot), changes are info, refusals and server errors are warnings or errors."""
+    path = request.url.path
+    t0 = time.monotonic()
+    try:
+        response = await call_next(request)
+    except Exception:  # noqa: BLE001 - nothing may leave without a trace and a clean answer
+        log.exception("%s %s failed with an unhandled error (%s)", request.method, path,
+                      getattr(request.state, "actor", None) or "-")
+        return JSONResponse({"detail": "Internal error. The Proxer log has the details "
+                                       "(System log in the UI, or `journalctl -u proxer`)."}, status_code=500)
+    code = response.status_code
+    # static files, the health probe and the log page's own polling would only bury the rest
+    if not path.startswith("/api/") or (code < 400 and path in ("/api/health", "/api/logs")):
+        return response
+    if code >= 500:
+        level = logging.ERROR if code == 500 else logging.WARNING
+    elif code in (401, 403, 429):
+        # the UI asks /api/auth/me and friends before the login: that is not a finding
+        level = logging.WARNING if request.method not in SAFE_METHODS or code != 401 else logging.DEBUG
+    elif code >= 400 or request.method not in SAFE_METHODS:
+        level = logging.INFO
+    else:
+        level = logging.DEBUG
+    if log.isEnabledFor(level):
+        client = request.client.host if request.client else "-"
+        log.log(level, "%s %s -> %d in %.0f ms (%s, %s)", request.method, path, code,
+                (time.monotonic() - t0) * 1000, getattr(request.state, "actor", None) or "anonymous", client)
     return response
 
 
@@ -299,15 +361,18 @@ async def login(body: LoginIn, request: Request, response: Response) -> dict:
     client = request.client.host if request.client else "?"
     wait = limiter.retry_after(client)
     if wait:
+        log.warning("login refused for %s: too many failed logins, locked for %d s", client, wait)
         raise HTTPException(429, f"Too many failed logins. Try again in {wait // 60 + 1} min.",
                             headers={"Retry-After": str(wait)})
     user = (body.username or OWNER).strip().lower()
     if not await asyncio.to_thread(auth.check_password, body.password, user):
         limiter.failed(client)
+        log.warning("failed login for user %r from %s", user[:64], client)
         await asyncio.sleep(1)  # slow down guessing
         raise HTTPException(401, "Wrong user name or password.")
     limiter.succeeded(client)
     _set_session(response, request, user)
+    log.info("login: user %s from %s", user, client)
     return {"ok": True, "user": user}
 
 
@@ -334,6 +399,7 @@ async def change_password(body: PasswordIn, request: Request, response: Response
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     revoked = tokens.revoke_all(keep={"cli"}) if body.revoke_tokens and request.state.role == "admin" else 0
+    log.info("password changed for user %s (%d API tokens revoked)", user, revoked)
     _set_session(response, request, user)
     return {"ok": True, "tokens_revoked": revoked}
 
@@ -688,7 +754,19 @@ def put_settings(s: Settings, request: Request) -> Settings:
     store.save_settings(s, commit=False)
     status.clear()
     _commit(request, "proxer: update settings")
+    if s.log_level != cur.log_level:
+        log.info("log level set to %s by %s", logs.set_level(s.log_level), _actor(request))
     return s
+
+
+@app.get("/api/logs")
+def get_logs(limit: int = 200, level: str = "info", after: int = 0, q: str = "") -> dict:
+    """The service's own log (admins only): the newest ``limit`` lines at ``level`` or above, oldest
+    first. ``after`` = the ``seq`` of the last line you have (for polling), ``q`` filters by text.
+    Kept in memory (the last 2000 lines since the start); the full log is in the journal
+    (``journalctl -u proxer``). Lines never contain secrets: see logs.redact."""
+    return {"level": logs.current_level(), "levels": list(logs.LEVELS), "size": logs.BUFFER_SIZE,
+            "lines": logs.buffer.tail(limit=limit, level=level, after=after, query=q)}
 
 
 # --- vms -----------------------------------------------------------------------

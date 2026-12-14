@@ -8,6 +8,7 @@ started trigger is updated with the run's final status once it ends.
 """
 from __future__ import annotations
 
+import logging
 import threading
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
@@ -18,6 +19,7 @@ from .jobs import DONE, JobRunner
 from .store import Store
 
 LATE_LIMIT = 30 * 60
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -117,7 +119,7 @@ class Scheduler:
             try:
                 self.run_due(datetime.now())
             except Exception:  # noqa: BLE001 - the scheduler must keep going
-                pass
+                log.exception("scheduler tick failed")
 
     def overview(self, now: datetime | None = None) -> list[dict]:
         now = now or datetime.now()
@@ -170,9 +172,12 @@ class Scheduler:
                 if (state.get(sid) or {}).get("status") == "pending":
                     state[sid] = {"due": due, "status": "dropped", "at": now.timestamp(),
                                   "error": "removed or disabled while it waited"}
+                    log.info("schedule %s dropped: removed or disabled while it waited", sid)
                 continue
             if now.timestamp() - due > LATE_LIMIT:
                 state[sid] = {"due": due, "status": "missed", "at": now.timestamp()}
+                log.warning("schedule %s missed: another job was running for more than %d min", sid,
+                            LATE_LIMIT // 60)
                 self.pending.pop(sid)
                 continue
             if self.runner.busy():
@@ -194,9 +199,11 @@ class Scheduler:
                 continue  # busy after all: try again on the next tick
             except ValueError as e:
                 state[sid] = {"due": due, "status": "failed", "at": now.timestamp(), "error": str(e)}
+                log.warning("schedule %s could not start: %s", sid, e)
                 self.pending.pop(sid)
                 continue
             state[sid] = {"due": due, "status": "started", "job": job.id, "at": now.timestamp()}
+            log.info("schedule %s started job %s", sid, job.id)
             self.pending.pop(sid)
             started.append(sid)
         self.store.save_schedule_state(state)

@@ -187,9 +187,16 @@ configure() {
   make_cert
   # Environment for the service and the `proxer` wrapper. Written as the service user (see create_user);
   # an older install has it root-owned, so remove it first (the service user owns the directory).
+  # Lines the admin added (PROXER_LOG_LEVEL, PROXER_FORWARDED_ALLOW_IPS, PROXER_AUTH, ...) survive an update.
+  local own="" managed='PROXER_WORKSPACE|PROXER_SECRETS|PROXER_CONFIG_DIR|PROXER_SSH_KEY|PROXER_STATIC|PROXER_HOST'
+  managed+='|PROXER_PORT|HOME|PATH|PROXER_BACKUP_DIR|PROXER_TLS_CERT|PROXER_TLS_KEY|PROXER_HTTP_REDIRECT_PORT'
+  if [[ -r "$CONF_DIR/proxer.env" ]]; then
+    own="$(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' "$CONF_DIR/proxer.env" | grep -Ev "^($managed)=" || true)"
+  fi
   as_proxer rm -f "$CONF_DIR/proxer.env"
   as_proxer tee "$CONF_DIR/proxer.env" >/dev/null <<EOF
-# Managed by the Proxer installer; re-written on every update.
+# Managed by the Proxer installer; re-written on every update. Variables you add yourself
+# (e.g. PROXER_LOG_LEVEL=debug) are kept.
 PROXER_WORKSPACE=$WORKSPACE
 PROXER_SECRETS=$CONF_DIR/secrets.env
 PROXER_CONFIG_DIR=$CONF_DIR
@@ -207,6 +214,9 @@ PROXER_TLS_CERT=$TLS_DIR/proxer.crt
 PROXER_TLS_KEY=$TLS_DIR/proxer.key
 PROXER_HTTP_REDIRECT_PORT=$PROXER_PORT
 EOF
+  fi
+  if [[ -n "$own" ]]; then
+    printf '%s\n' "$own" | as_proxer tee -a "$CONF_DIR/proxer.env" >/dev/null
   fi
   # Left over from Proxer 0.1 (Terraform + Ansible); no longer used.
   rm -rf "$DATA_DIR/.terraform.d"
@@ -370,6 +380,8 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 EOF
+  # Written under umask 077: systemd warns about unit files that are not world-readable.
+  chmod 0644 /etc/systemd/system/proxer-backup.service /etc/systemd/system/proxer-backup.timer
   systemctl daemon-reload
   systemctl enable -q --now proxer-backup.timer
   msg_ok "Daily backups to $DATA_DIR/backups (proxer-backup.timer, 14 kept)"
