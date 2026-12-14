@@ -134,7 +134,7 @@ resolve_version() {
   local tag
   if [[ -z "$PROXER_VERSION" || "$PROXER_VERSION" == latest ]]; then
     msg_info "Looking up the latest release of $PROXER_REPO"
-    tag="$(latest_release)"
+    tag="$(latest_release)" || { msg_error "could not read the tags of $PROXER_REPO"; exit 1; }
     [[ -n "$tag" ]] || { msg_error "found no release tag (vX.Y.Z) in $PROXER_REPO"; exit 1; }
     PROXER_TRACK=latest
   elif [[ "$PROXER_VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
