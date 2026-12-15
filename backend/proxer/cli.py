@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import getpass
 import os
+import shlex
 import sys
 
 from . import __version__
@@ -49,6 +50,8 @@ def main(argv: list[str] | None = None) -> int:
     rs.add_argument("--force", action="store_true", help="overwrite a non-empty workspace")
     rs.add_argument("--passphrase-file", help="file with the passphrase of an encrypted archive (default: "
                     "$PROXER_BACKUP_PASSPHRASE_FILE or /etc/proxer/backup.pass if it exists, else you are asked)")
+    rs.add_argument("--backup-token", action="store_true",
+                    help="take the Proxmox API token (and CA) from the archive although this machine has its own")
     tk = sub.add_parser("token", help="API tokens for scripts and AI agents")
     tks = tk.add_subparsers(dest="token_cmd", required=True)
     tc = tks.add_parser("create", help="create a token and print it once")
@@ -139,7 +142,7 @@ def main(argv: list[str] | None = None) -> int:
             return _set_backup_passphrase(args.stdin, args.force)
         return _backup(args.dest, args.keep)
     if args.cmd == "restore":
-        return _restore(args.archive, args.force, args.passphrase_file)
+        return _restore(args.archive, args.force, args.passphrase_file, args.backup_token)
 
     import uvicorn
 
@@ -599,7 +602,25 @@ def _restore_passphrase(archive: str, passphrase_file: str | None) -> tuple[str 
     return None, ""
 
 
-def _restore(archive: str, force: bool, passphrase_file: str | None = None) -> int:
+def _unreadable(e: PermissionError, given: list[str | None]) -> str:
+    """The message for a file the restore may not read: the `proxer` command runs as the service user,
+    which cannot see a file that root copied to /root."""
+    if e.filename is None or str(e.filename) not in [g for g in given if g]:
+        return str(e)
+    import pwd
+
+    from .config import WORKSPACE
+
+    try:
+        user = pwd.getpwuid(os.geteuid()).pw_name
+    except KeyError:
+        user = str(os.geteuid())
+    return (f"{e.filename} cannot be read by the user '{user}', which this command runs as. Copy it to a place "
+            f"that user can read, e.g.: install -o {user} -g {user} -m 600 {shlex.quote(str(e.filename))} "
+            f"{WORKSPACE.parent}/")
+
+
+def _restore(archive: str, force: bool, passphrase_file: str | None = None, backup_token: bool = False) -> int:
     from pathlib import Path
 
     from .backup import PassphraseRequired, WrongPassphrase, is_encrypted, restore_backup
@@ -609,16 +630,22 @@ def _restore(archive: str, force: bool, passphrase_file: str | None = None) -> i
         encrypted = is_encrypted(Path(archive))
         passphrase, source = _restore_passphrase(archive, passphrase_file) if encrypted else (None, "")
         try:
-            restore_backup(Path(archive), WORKSPACE, CONFIG_DIR, force, passphrase)
-        except WrongPassphrase:
+            kept_token = restore_backup(Path(archive), WORKSPACE, CONFIG_DIR, force, passphrase, backup_token)
+        except WrongPassphrase as e:
             # the passphrase file of this machine may be newer than the archive: ask once
-            if source != str(BACKUP_PASSPHRASE_FILE) or passphrase_file or not sys.stdin.isatty():
+            if source != str(BACKUP_PASSPHRASE_FILE) or passphrase_file:
                 raise
+            if not sys.stdin.isatty():
+                raise WrongPassphrase(f"{e}. Tried the one of this machine ({source}); pass the archive's with "
+                                      "--passphrase-file FILE, or run this in a terminal to type it") from None
             print(f"The passphrase in {BACKUP_PASSPHRASE_FILE} does not open this archive.", file=sys.stderr)
             passphrase = getpass.getpass(f"Passphrase of {archive}: ")
-            restore_backup(Path(archive), WORKSPACE, CONFIG_DIR, force, passphrase)
+            kept_token = restore_backup(Path(archive), WORKSPACE, CONFIG_DIR, force, passphrase, backup_token)
     except PassphraseRequired as e:
         print(f"{e}. Pass --passphrase-file FILE, or run this in a terminal to type it.", file=sys.stderr)
+        return 1
+    except PermissionError as e:
+        print(_unreadable(e, [archive, passphrase_file]), file=sys.stderr)
         return 1
     except (FileExistsError, ValueError, OSError) as e:
         print(e, file=sys.stderr)
@@ -629,6 +656,10 @@ def _restore(archive: str, force: bool, passphrase_file: str | None = None) -> i
     if problem:
         print(f"Warning: the secret store does not open: {problem}", file=sys.stderr)
     print(f"Restored {archive} into {WORKSPACE} and {CONFIG_DIR}. Start Proxer again: systemctl start proxer")
+    if kept_token:
+        print(f"Kept this machine's Proxmox API token in {CONFIG_DIR / 'secrets.env'}: the one in the archive differs, "
+              "and the installer removes the old token when it makes a new one (--backup-token takes the archive's).",
+              file=sys.stderr)
     if encrypted and not BACKUP_PASSPHRASE_FILE.exists():
         print(f"This machine has no {BACKUP_PASSPHRASE_FILE} (it is never part of a backup): new backups are "
               "unencrypted until you run `proxer backup --set-passphrase --stdin` with your passphrase.",

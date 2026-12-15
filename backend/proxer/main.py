@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from . import __version__, logs
 from .auth import COOKIE, MIN_PASSWORD, OWNER, ROLE_SCOPE, ROLES, SESSION_TTL, Auth, LoginLimiter, TokenStore
+from .backup import lock_workspace
 from .certificates_api import register as register_certificates
 from .config import (
     AUTH_DISABLED,
@@ -201,6 +202,7 @@ def _apply_log_level() -> None:
 async def lifespan(_: FastAPI):
     if not logs.configured():  # started without `proxer serve` (uvicorn proxer.main:app, tests)
         logs.setup()
+    in_use = lock_workspace(WORKSPACE)  # `proxer restore` refuses to replace it under a running service
     vault.init()
     store.init()
     _apply_log_level()
@@ -223,6 +225,8 @@ async def lifespan(_: FastAPI):
              len(store.list_images()), len(store.list_jobdefs()), len(runner.jobs))
     yield
     scheduler.stop()
+    if in_use is not None:
+        os.close(in_use)
     log.info("Proxer stopped")
 
 

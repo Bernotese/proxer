@@ -152,8 +152,10 @@ every VM next to your keys, so Proxer can log in even when a machine has its own
   daily and keeps 14. Copy them off the host, or back up the whole container with vzdump.
   Without the passphrase file (an install from before 0.8) the archive is a plain `.tar.gz` and
   `proxer doctor` warns; `proxer backup --set-passphrase` turns encryption on.
-- **Restore** into a fresh container: `systemctl stop proxer; proxer restore <file> --force;
-  systemctl start proxer`. It asks for the passphrase (or takes `--passphrase-file`).
+- **Restore** into a fresh container: copy the archive to a place the `proxer` user can read, then
+  `systemctl stop proxer; proxer restore <file> --force; systemctl start proxer`. It asks for the
+  passphrase (or takes `--passphrase-file`). Step by step:
+  [user guide, section 13](user-guide.md#restore).
 - **Run logs** are saved under `workspace/.proxer/jobs/` and survive restarts. A run that was
   in progress when Proxer stopped is shown as failed; read the plan on the Rollout page (or
   `proxer plan`) before starting it again.
