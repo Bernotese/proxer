@@ -64,8 +64,9 @@ export default function ImportVms() {
 
       {rows && !preview && (
         <Card title="1. Pick the VMs" actions={<span className="muted small">{importable.length} importable · {rows.length - importable.length} not</span>}>
+          <p className="muted small">A VM is missing? Proxer’s API token usually sees only its own pool. Add the VM to that pool in Proxmox (Datacenter &gt; Pools &gt; proxer &gt; Members), then refresh. That changes nothing on the VM.</p>
           {rows.length === 0
-            ? <Empty title="No VMs found">Proxmox shows no VM to Proxer’s API token. A token that is limited to a pool only sees the VMs in that pool.</Empty>
+            ? <Empty title="No VMs found">Proxmox shows no VM to Proxer’s API token.</Empty>
             : (
               <div className="table-wrap"><table className="table">
                 <thead><tr><th /><th>VM ID</th><th>Name on Proxmox</th><th>Node</th><th>State</th><th>CPU / memory</th><th>Tags</th><th>In the spec</th></tr></thead>
