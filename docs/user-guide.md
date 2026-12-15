@@ -1154,11 +1154,13 @@ lists all runs under `/api/jobs` and the definitions under `/api/job-defs`.
 - **Parameters** are variables a run can set (in the run dialog, the API or the webhook body). Use
   them as `${name}` in module inputs and step options. Only declared names are accepted.
 - Options are strict: `reboot: "false"` (a string) is refused instead of read as "yes".
-- **A job never destroys VMs.** The options `allow_destroy` and `destroy_vmids` are refused in
-  job steps (saving such a job fails), and there is no `destroy` step. An `apply` or `deploy` step
-  skips VMs that left the spec; destroy them from the Rollout page. `allow_replace` (destroy and
-  rebuild a VM whose image, storage or node changed) is allowed and shown in the editor; leave it
-  off unless the job is meant to rebuild machines, a step without it fails instead of replacing.
+- **A job never destroys or replaces VMs.** The options `allow_destroy`, `destroy_vmids` and
+  `allow_replace` are refused in job steps (saving such a job fails; the editor shows them locked),
+  and there is no `destroy` step. A replace deletes the VM and its disk, and a job runs unattended.
+  An `apply` or `deploy` step skips VMs that left the spec, and fails with "not replaced" when the
+  image, storage or node of a VM changed: confirm both on the [Rollout page](#rollout-plan-apply-configure-deploy).
+  Jobs from before 0.10 that had `allow_replace` lose the option when Proxer starts (a commit in the
+  workspace); a file that gets it by hand later is listed on the Jobs page as not loading.
 
 ### The Jobs page
 
@@ -1398,8 +1400,7 @@ vulnerabilities), `upgrade` (target: VM, or `options.all: true`; options `apt`, 
 these apt packages), `docker`, `stacks` (list of names, or `null` for all), `prune`, `reboot`),
 and `destroy` (needs a target, or `options.all: true` for every VM in the spec). Options for
 `apply` and `deploy` are `allow_destroy`, `destroy_vmids` and `allow_replace`. These are the
-options of ad-hoc runs; in the steps of a job definition `allow_destroy` and `destroy_vmids` are
-refused.
+options of ad-hoc runs; in the steps of a job definition all three are refused.
 
 With `allow_destroy`, pass the VM IDs you checked in the plan as `destroy_vmids` (the UI does).
 Nothing is destroyed while a file under `vms/` does not load: fix the file first (the plan lists it

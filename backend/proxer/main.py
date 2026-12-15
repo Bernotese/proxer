@@ -1839,7 +1839,11 @@ def _jobdef_out(jd: JobDef) -> dict:
 
 
 def _get_jobdef(job_id: str) -> JobDef:
-    jd = store.get_jobdef(job_id)
+    try:
+        jd = store.get_jobdef(job_id)
+    except ValidationError as e:  # a hand-edited file that does not load: say why
+        name = f"jobs/{job_id}.yaml"
+        raise HTTPException(422, f"{name} does not load: {store.broken_jobdefs().get(name, 'invalid')}") from e
     if not jd:
         raise HTTPException(404, "job definition not found")
     return jd

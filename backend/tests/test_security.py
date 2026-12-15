@@ -343,13 +343,14 @@ def test_request_limits_and_origin_check(env, monkeypatch):  # noqa: F811
     assert not c.main.auth.check_password("x" * 5000)
 
 
-def test_a_job_never_destroys(env):  # noqa: F811
+def test_a_job_never_destroys_or_replaces(env):  # noqa: F811
     from proxer.models import PipelineStep
 
-    for opts in ({"allow_destroy": True}, {"destroy_vmids": [100]}, {"allow_destroy": True, "destroy_vmids": [100]}):
-        with pytest.raises(ValidationError):
+    for opts in ({"allow_destroy": True}, {"destroy_vmids": [100]}, {"allow_destroy": True, "destroy_vmids": [100]},
+                 {"allow_replace": True}, {"allow_replace": False}, {"allow_replace": "${rebuild}"}):
+        with pytest.raises(ValidationError, match="a job never"):
             PipelineStep(name="x", action="apply", options=opts)
-    PipelineStep(name="x", action="apply", options={"allow_replace": True})
+    PipelineStep(name="x", action="apply")
 
 
 def test_restore_refuses_an_archive_without_a_workspace(tmp_path):
