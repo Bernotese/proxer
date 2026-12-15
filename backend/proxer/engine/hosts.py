@@ -22,7 +22,7 @@ from typing import Any
 
 from ..models import Host
 from . import EngineError
-from .ssh import Connection
+from .ssh import Connection, SSHConnection
 
 log = logging.getLogger(__name__)
 
@@ -147,6 +147,8 @@ def explain(err: str, host: Host) -> str:
 
 def check_connection(conn: Connection, host: Host) -> dict[str, Any]:
     """Log in and read the facts: {ok, error, facts, note}. Changes nothing on the host."""
+    if isinstance(conn, SSHConnection):
+        conn.unshare()  # a login from minutes ago says nothing about the key and the host key of now
     r = conn.run(CHECK_SCRIPT, timeout=60)
     if not r.ok:
         return {"ok": False, "error": explain(r.err or r.out, host), "facts": None, "note": None}

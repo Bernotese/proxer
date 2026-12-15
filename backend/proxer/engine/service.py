@@ -56,13 +56,7 @@ class Engine:
         if not vm or not host:
             return
         conn = self._ssh(vm if isinstance(vm, Host) else vm.model_copy(update={"vmid": vmid}), str(host))
-        if conn.control_path().exists():
-            try:
-                subprocess.run(["ssh", "-O", "exit", "-o", f"ControlPath={conn.control_path()}", "proxer-guest"],
-                               capture_output=True, timeout=10, check=False)
-            except (OSError, subprocess.TimeoutExpired) as e:
-                log.debug("%s: shared ssh connection not closed: %s", name, type(e).__name__)
-            conn.control_path().unlink(missing_ok=True)
+        conn.unshare("exit")
 
     def known_vmids(self) -> dict[str, int]:
         return {k: int(v["vm_id"]) for k, v in self.store.load_outputs().items()

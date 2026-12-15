@@ -224,3 +224,19 @@ def test_script_template_and_texts():
     assert "not supported" in support_note("fedora", "43", "amd64")
     h = Host(name="pi", address="10.0.0.1")
     assert "sudo" in explain("sudo: a password is required", h) and explain("", h) == "no answer"
+
+
+def test_the_connection_check_logs_in_anew(tmp_path, monkeypatch):
+    """A shared connection that is still open would hide a changed host key or a removed login."""
+    from proxer.engine import ssh
+    from proxer.engine.hosts import check_connection
+    from proxer.models import Host
+
+    conn = ssh.SSHConnection("192.168.1.60", "proxer", tmp_path / "k", tmp_path / "kh", tmp_path, alias="pi-0")
+    conn.control_path().touch()
+    calls = []
+    monkeypatch.setattr(ssh.subprocess, "run", lambda argv, **kw: calls.append(argv))
+    monkeypatch.setattr(conn, "run", lambda script, timeout=0: calls.append("login") or ssh.Result(255, "", "refused"))
+    assert not check_connection(conn, Host(name="pi", address="192.168.1.60"))["ok"]
+    assert calls[0][:3] == ["ssh", "-O", "stop"] and calls[1:] == ["login"]
+    assert not conn.control_path().exists()

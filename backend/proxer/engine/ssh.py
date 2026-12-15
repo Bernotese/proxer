@@ -98,6 +98,18 @@ class SSHConnection:
         ident = f"{self.alias or ''}|{self.user}|{self.host}|{self.port}|{self.key}"
         return self.control_dir / hashlib.sha256(ident.encode()).hexdigest()[:32]
 
+    def unshare(self, how: str = "stop") -> None:
+        """The next command logs in anew instead of using the shared connection. ``stop`` lets commands that
+        are running on it finish, ``exit`` ends them."""
+        if not self.control_path().exists():
+            return
+        try:
+            subprocess.run(["ssh", "-O", how, "-o", f"ControlPath={self.control_path()}", "proxer-guest"],
+                           capture_output=True, timeout=10, check=False)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            log.debug("%s: shared ssh connection not closed: %s", self.host, type(e).__name__)
+        self.control_path().unlink(missing_ok=True)
+
     def argv(self) -> list[str]:
         self.control_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.known_hosts.parent.mkdir(parents=True, exist_ok=True)
