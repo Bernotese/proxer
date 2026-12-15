@@ -33,10 +33,12 @@ from .models import (
     VM,
     Baseline,
     Certificate,
+    Host,
     HostScope,
     Image,
     Integration,
     JobDef,
+    Machine,
     PipelineStep,
     Settings,
     Stage,
@@ -73,6 +75,7 @@ class Store:
     def __init__(self, root: Path, vault: Vault | None = None):
         self.root = root
         self.vms_dir = root / "vms"
+        self.hosts_dir = root / "hosts"
         self.images_dir = root / "images"
         self.modules_dir = root / "modules"
         self.jobs_dir = root / "jobs"
@@ -100,7 +103,7 @@ class Store:
         self._seed_images(BUILTIN_IMAGES)
         if not (self.root / "baseline.yaml").exists():
             _write_yaml(self.root / "baseline.yaml", Baseline().model_dump(mode="json", exclude_none=True))
-        for d in (self.modules_dir, self.jobs_dir, self.integrations_dir):
+        for d in (self.modules_dir, self.jobs_dir, self.integrations_dir, self.hosts_dir):
             d.mkdir(exist_ok=True)
             keep = d / ".gitkeep"
             if not keep.exists():
@@ -151,7 +154,7 @@ class Store:
         moved = 0
         for name in flat:
             scope, key = name[len(INPUTS_PREFIX):].split("/", 1)
-            vm = self.get_vm(scope) if scope != BASELINE_SECRETS else None
+            vm = self.get_machine(scope) if scope != BASELINE_SECRETS else None
             in_scope = {m.id for m in (baseline.modules if scope == BASELINE_SECRETS else vm.modules if vm else [])}
             hits = [(m.id, k) for m in mods.values() for k, spec in m.inputs.items()
                     if spec.type == "secret" and m.secret_key(k) == key]
@@ -254,7 +257,7 @@ class Store:
                 elif value not in (None, ""):
                     self.vault.put(name, str(value), "password", f"input {key} of module {sel.id} ({scope})", actor)
 
-    def selections(self, vm: VM, baseline: Baseline | None = None) -> list[tuple[str, dict, str]]:
+    def selections(self, vm: Machine, baseline: Baseline | None = None) -> list[tuple[str, dict, str]]:
         """The modules that run on a VM: (id, inputs, 'baseline'|'vm'), baseline ones first."""
         b = baseline if baseline is not None else self.load_baseline()
         own = [(m.id, m.inputs, "vm") for m in vm.modules]
@@ -263,12 +266,12 @@ class Store:
         ids = {m.id for m in vm.modules}
         return [(m.id, m.inputs, "baseline") for m in b.modules if m.id not in ids] + own
 
-    def run_secrets(self, vm: VM | str, baseline: Baseline | None = None) -> dict[str, dict[str, str]]:
+    def run_secrets(self, vm: Machine | str, baseline: Baseline | None = None) -> dict[str, dict[str, str]]:
         """Stored secret inputs of the modules that run on a VM: {module id: {key: value}}. A module from
         the baseline gets the baseline's secrets, the VM's own modules get the VM's: nothing else (a
         disabled baseline, an excluded VM or a module the VM overrides gets no baseline secret)."""
         if isinstance(vm, str):
-            found = self.get_vm(vm)
+            found = self.get_machine(vm)
             if found is None:
                 return {}
             vm = found
@@ -361,6 +364,103 @@ class Store:
             self.forget_update(name)
             self.vault.delete_prefix(f"{INPUTS_PREFIX}{name}/", actor)
         return True
+
+    # --- hosts (physical machines) and machines (VMs + hosts) -----------------------
+    def list_hosts(self) -> list[Host]:
+        """Every host that loads. A broken file is skipped: see broken_hosts()."""
+        out = []
+        for p in sorted(self.hosts_dir.glob("*.yaml")):
+            try:
+                out.append(self._read_host(p))
+            except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError):
+                continue
+        return out
+
+    def broken_hosts(self) -> dict[str, str]:
+        """hosts/*.yaml files that do not load (or use the name of a VM), with the reason."""
+        bad = {}
+        for p in sorted(self.hosts_dir.glob("*.yaml")):
+            try:
+                self._read_host(p)
+            except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError) as e:
+                bad[f"hosts/{p.name}"] = str(e).splitlines()[0][:200]
+        return bad
+
+    def get_host(self, name: str) -> Host | None:
+        """The host, or None when there is no such file. Raises for a file that does not load."""
+        if not NAME_RE.match(name or ""):
+            return None
+        p = self.hosts_dir / f"{name}.yaml"
+        return self._read_host(p) if p.exists() else None
+
+    def try_host(self, name: str) -> Host | None:
+        try:
+            return self.get_host(name)
+        except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError):
+            return None
+
+    def _read_host(self, p: Path) -> Host:
+        host = Host(**(yaml.safe_load(p.read_text()) or {}))
+        if host.name != p.stem:
+            raise ValueError(f"name: the file is called {p.name}, the host in it {host.name}")
+        if (self.vms_dir / p.name).exists():  # secrets, scopes and state go by name: one machine per name
+            raise ValueError(f"name: there is a VM named {host.name} as well")
+        return host
+
+    def save_host(self, host: Host, actor: str = "user") -> None:
+        """Like save_vm: secret module inputs go to the vault."""
+        with self.lock:
+            host = host.model_copy(deep=True)
+            _drop_unknown_inputs(host.modules, self.modules())
+            self._split_secrets(host.name, host.modules, actor)
+            _write_yaml(self.hosts_dir / f"{host.name}.yaml", host.model_dump(mode="json", exclude_none=True))
+
+    def delete_host(self, name: str, actor: str = "user") -> bool:
+        with self.lock:
+            p = self.hosts_dir / f"{name}.yaml"
+            if not NAME_RE.match(name or "") or not p.exists():
+                return False
+            p.unlink()
+            self.forget_update(name)
+            self.save_host_state(name, None)
+            self.vault.delete_prefix(f"{INPUTS_PREFIX}{name}/", actor)
+        return True
+
+    def load_host_states(self) -> dict:
+        """Result of the connection checks: {host: {connected, endpoint, checked, ok, error, facts, ...}}."""
+        data = self._json("hosts.json", {})
+        return data if isinstance(data, dict) else {}
+
+    def save_host_state(self, name: str, state: dict | None) -> None:
+        with self.lock:
+            data = self.load_host_states()
+            if state is None:
+                if data.pop(name, None) is None:
+                    return
+            else:
+                data[name] = state
+            self._save_json("hosts.json", data)
+
+    def host_connected(self, host: Host) -> bool:
+        """True once a connection check with this address, port and user has succeeded."""
+        st = self.load_host_states().get(host.name) or {}
+        return bool(st.get("connected")) and st.get("endpoint") == host.endpoint
+
+    def list_machines(self) -> list[Machine]:
+        """Everything modules, updates and job scopes work on: the VMs, then the physical hosts."""
+        return [*self.list_vms(), *self.list_hosts()]
+
+    def get_machine(self, name: str) -> Machine | None:
+        return self.get_vm(name) or self.get_host(name)
+
+    def try_machine(self, name: str) -> Machine | None:
+        return self.try_vm(name) or self.try_host(name)
+
+    def name_taken(self, name: str) -> str | None:
+        """'vm' or 'host' when a file with this machine name exists (also one that does not load)."""
+        if (self.vms_dir / f"{name}.yaml").exists():
+            return "vm"
+        return "host" if (self.hosts_dir / f"{name}.yaml").exists() else None
 
     def _read_vm(self, p: Path) -> VM:
         vm = VM(**(yaml.safe_load(p.read_text()) or {}))

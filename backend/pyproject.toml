@@ -29,7 +29,7 @@ build-backend = "setuptools.build_meta"
 include = ["proxer*"]
 
 [tool.setuptools.package-data]
-proxer = ["modules/**/*", "AGENTS.workspace.md", "static/**/*"]
+proxer = ["modules/**/*", "engine/bootstrap.sh", "AGENTS.workspace.md", "static/**/*"]
 
 [tool.ruff]
 line-length = 120

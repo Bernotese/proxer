@@ -25,7 +25,16 @@ from typing import Any
 from .engine import EngineError, cancelled
 from .engine.service import Engine
 from .engine.vms import ApplyOptions
-from .models import INTEGRATION_ACTIONS, VM, HostScope, JobDef, ModuleSelection, PipelineStep, check_options
+from .models import (
+    INTEGRATION_ACTIONS,
+    Host,
+    HostScope,
+    JobDef,
+    Machine,
+    ModuleSelection,
+    PipelineStep,
+    check_options,
+)
 from .proxmox import ProxmoxError
 from .statefile import load_json
 
@@ -39,15 +48,16 @@ MAX_PARAM_LEN = 1000
 
 
 # --- host scope ----------------------------------------------------------------------------------
-def resolve_hosts(scope: HostScope, vms: list[VM]) -> list[str]:
-    """VM names matched by a scope, in spec order: all, or by name or tag; minus exclude."""
+def resolve_hosts(scope: HostScope, vms: list[Machine]) -> list[str]:
+    """Machine names (VMs, then physical hosts) matched by a scope, in spec order:
+    all, or by name or tag; minus exclude."""
     tags = set(scope.tags)
     names = set(scope.names)
     out = [v.name for v in vms if scope.all or v.name in names or tags & set(v.tags)]
     return [n for n in out if n not in set(scope.exclude)]
 
 
-def scope_preview(scope: HostScope, vms: list[VM]) -> dict:
+def scope_preview(scope: HostScope, vms: list[Machine]) -> dict:
     """What the editor shows: matched hosts, names that are not in the spec, hosts a run skips."""
     matched = resolve_hosts(scope, vms)
     by_name = {v.name: v for v in vms}
@@ -138,8 +148,9 @@ def _stopped(job: Any) -> bool:
     return bool(getattr(job, "stopped_early", job.cancelled()))
 
 
-def _structure(jd: JobDef, vms: list[VM]) -> list[dict]:
+def _structure(jd: JobDef, vms: list[Machine]) -> list[dict]:
     started = {v.name for v in vms if v.started}
+    physical = {v.name for v in vms if isinstance(v, Host)}
     stages = []
     for stage in jd.stages:
         steps = []
@@ -148,6 +159,8 @@ def _structure(jd: JobDef, vms: list[VM]) -> list[dict]:
             skipped: list[str] = []
             if st.action in SCOPED:
                 hosts = resolve_hosts(st.hosts, vms)
+                if st.action == "power":  # a physical host has no power control; one named explicitly fails
+                    hosts = [h for h in hosts if h not in physical or h in st.hosts.names]
                 if st.action in PER_HOST and st.action != "power":
                     # Machines that are off in the spec are skipped, unless named explicitly.
                     skipped = [h for h in hosts if h not in started and h not in st.hosts.names]
@@ -167,7 +180,7 @@ def _structure(jd: JobDef, vms: list[VM]) -> list[dict]:
 
 def run_pipeline(job: Any, engine: Engine, jd: JobDef, params: dict[str, Any]) -> bool:
     """Run every stage of a job definition. True if no step failed (allowed failures do not count)."""
-    vms = engine.store.list_vms()
+    vms = engine.store.list_machines()
     struct = _structure(jd, vms)
     job.event("pipeline", job=jd.id, name=jd.name or jd.id, stages=struct, params=params)
     job.log(f"▶ {jd.name or jd.id}: {len(jd.stages)} stage(s)" +
@@ -297,6 +310,10 @@ def _apply(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list[st
         return True
     from .jobs import skipped_replacements
 
+    physical = {h.name for h in engine.store.list_hosts()}
+    if hosts and physical.issuperset(hosts):
+        rep.log("Only physical hosts in the scope: nothing to apply on Proxmox")
+        return True
     mark = len(rep.job.events)
     # A job never destroys or replaces VMs (the model refuses the options; this is the second lock).
     ok = engine.apply(rep, ApplyOptions(
