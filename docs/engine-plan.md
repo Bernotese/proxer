@@ -299,11 +299,16 @@ check with Discord alerts on new findings, image or storage change as a real rep
 the expected value, import of existing Proxmox VMs, encrypted backups, installs pinned to
 releases with a dependency lockfile, the default image as a setting, session expiry as a dialog.
 
+Done in 0.9 (integrations): connections to external applications under Integrations
+(`integrations/<id>.yaml`), with DNS records for VMs on Pi-hole, AdGuard Home, Technitium, UniFi
+and Cloudflare (`dns-check` / `dns-apply`, #5); Let's Encrypt certificates over DNS-01 with
+Certbot, stored as certificate secrets, renewed every night and rolled out by the `ssl` module
+or a job (#2); Nginx Proxy Manager with proxy hosts and certificates from the secret store
+(`proxy-check` / `proxy-apply`, #6). Tested live against Technitium, Pi-hole, AdGuard Home,
+Nginx Proxy Manager and the ACME test server Pebble; UniFi and Cloudflare only against fakes.
+
 Planned (GitLab milestones):
 
-- **0.9, integrations:** modules that manage external applications over their API, with DNS
-  records for VMs as the first case (#5); Let's Encrypt certificates over DNS-01, stored as
-  `certificate` secrets and rolled out by a module (#2); Nginx Proxy Manager (#6).
 - **0.10:** physical Linux hosts in the inventory, connected with a bootstrap package (#3).
 
 Open, in no fixed order:

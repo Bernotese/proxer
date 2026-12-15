@@ -8,7 +8,7 @@
 # Settings (environment variables, all optional):
 #   PROXER_REPO              git URL of the Proxer source (default: GitLab main repo)
 #   PROXER_VERSION           release to install: "latest" (default: the newest tag vX.Y.Z) or a
-#                            version such as 0.8.0; `proxer-update` then stays on that version
+#                            version such as 0.9.0; `proxer-update` then stays on that version
 #   PROXER_REF               development only: a branch instead of a release (PROXER_VERSION wins)
 #   PROXER_SOURCE_TARBALL    install from this .tar.gz instead of cloning PROXER_REPO
 #   PROXER_BACKUP_ENCRYPT    yes (default): a new install gets a backup passphrase
@@ -141,7 +141,7 @@ resolve_version() {
     tag="v${PROXER_VERSION#v}"
     PROXER_TRACK="${PROXER_TRACK:-pinned}"
   else
-    msg_error "PROXER_VERSION must be 'latest' or a version like 0.8.0 (got '$PROXER_VERSION')"
+    msg_error "PROXER_VERSION must be 'latest' or a version like 0.9.0 (got '$PROXER_VERSION')"
     exit 1
   fi
   PROXER_VERSION="${tag#v}"
