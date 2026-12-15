@@ -1101,4 +1101,5 @@ tr.muted-row td { color: var(--ink-3); }
 .integ-records-input input:not(.num), .integ-records-input select { width: 100%; min-width: 86px; }
 .integ-records-input td { padding: 4px 6px 4px 0; }
 .integ-notes { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.integ-preview th { width: 200px; }
 .form-actions { margin-top: 16px; }

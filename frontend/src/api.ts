@@ -5,6 +5,7 @@ import type {
   SecretAudit, SecretIn, SecretKind, SecretMeta, SecretValue,
   CatalogImage, EnvIn, EnvSubjects, Me, SecretEnv, User, UserRole,
   Integration, IntegrationDetail, IntegrationOut, IntegrationTest, IntegrationType,
+  ProxyDetail, ProxyImportEntry, ProxyNotImported, ProxyOptions,
 } from './types'
 
 export type ModuleBody = { spec?: ModuleSpec; yaml?: string; templates?: Record<string, string>; files?: Record<string, string> }
@@ -184,6 +185,16 @@ export const api = {
     req<IntegrationTest>('POST', `/api/integrations/${encodeURIComponent(id)}/test`, draft),
   adoptDnsRecord: (id: string, body: { name: string; type: string; expected: string }) =>
     req<IntegrationDetail>('POST', `/api/integrations/${encodeURIComponent(id)}/dns/adopt`, body),
+  proxy: (id: string) => req<ProxyDetail>('GET', `/api/integrations/${encodeURIComponent(id)}/proxy`),
+  proxyOptions: (id: string) => req<ProxyOptions>('GET', `/api/integrations/${encodeURIComponent(id)}/proxy/options`),
+  adoptProxyHost: (id: string, body: { host_id: number; domains: string[] }) =>
+    req<ProxyDetail>('POST', `/api/integrations/${encodeURIComponent(id)}/proxy/adopt`, body),
+  proxyImportCandidates: (id: string) =>
+    req<{ hosts: ProxyImportEntry[]; not_imported: ProxyNotImported[] }>('GET', `/api/integrations/${encodeURIComponent(id)}/proxy/import`),
+  proxyImportPreview: (id: string, host_ids: number[]) =>
+    req<{ hosts: ProxyImportEntry[] }>('POST', `/api/integrations/${encodeURIComponent(id)}/proxy/import/preview`, { host_ids }),
+  proxyImport: (id: string, host_ids: number[]) =>
+    req<{ imported: string[]; hosts: ProxyImportEntry[] }>('POST', `/api/integrations/${encodeURIComponent(id)}/proxy/import`, { host_ids, confirm: true }),
   images: () => req<{ error: string | null; images: ImageOut[] }>('GET', '/api/images'),
   saveImage: (img: Image) => req<Image>('PUT', `/api/images/${encodeURIComponent(img.id)}`, img),
   deleteImage: (id: string) => req<{ ok: boolean; note?: string }>('DELETE', `/api/images/${encodeURIComponent(id)}`),

@@ -7,6 +7,8 @@ A *provider* is a class in this package that speaks one product's API. What a pr
 
     dns     list, create, update and delete A, AAAA and CNAME records (class DnsProvider, dns.py)
     txt     additionally set and remove TXT records (class TxtProvider; for ACME DNS-01)
+    proxy   list, create, update and delete proxy hosts and custom certificates of a reverse proxy
+            (class ProxyProvider, proxy.py; provider npm = Nginx Proxy Manager)
 
 The contract other parts of Proxer code against is in this file: ``Provider``, ``provider_types()``,
 ``open_provider()``, ``txt_provider()``, ``capabilities_of()`` and ``IntegrationError``. The HTTP rules

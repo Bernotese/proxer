@@ -231,7 +231,7 @@ export type Connection = { pinned_endpoint: string | null; tls: 'ca' | 'system' 
 export type NodesInfo = { ok: boolean; error?: string; nodes?: Record<string, unknown>[]; storages?: { storage: string; content?: string }[]; bridges?: string[] }
 
 export type JobAction = 'plan' | 'apply' | 'configure' | 'check' | 'deploy' | 'destroy' | 'drift' | 'image-build' | 'power'
-  | 'updates' | 'upgrade' | 'dns-check' | 'dns-apply'
+  | 'updates' | 'upgrade' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply'
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 export type Job = {
   id: string; action: JobAction | 'pipeline'; target: string | null; options: Record<string, unknown>; source: string
@@ -250,7 +250,7 @@ export type JobFull = Job & { log: string[]; events: JobEvent[]; pipeline: Pipel
 
 // Job definitions (jobs/<id>.yaml)
 export type JobDefAction = 'configure' | 'check' | 'apply' | 'deploy' | 'plan' | 'drift' | 'updates' | 'upgrade'
-  | 'image-build' | 'power' | 'backup' | 'dns-check' | 'dns-apply'
+  | 'image-build' | 'power' | 'backup' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply'
 export type HostScope = { all: boolean; names: string[]; tags: string[]; exclude: string[] }
 export type PipelineStep = {
   name: string; action: JobDefAction; hosts: HostScope; modules: ModuleSelection[] | null
@@ -355,7 +355,7 @@ export type Variables = {
 }
 
 // --- integrations (connections to external applications) ---
-export type IntegrationCapability = 'dns' | 'txt' | string
+export type IntegrationCapability = 'dns' | 'txt' | 'proxy' | string
 export type DnsRecordType = 'A' | 'AAAA' | 'CNAME'
 export type DnsRecordSpec = { name: string; type: DnsRecordType; value: string; ttl?: number | null }
 export type DnsMachines = { enabled: boolean; hosts: HostScope; pattern: string; ttl?: number | null }
@@ -384,6 +384,7 @@ export type DnsReport = {
 export type IntegrationOut = Integration & {
   label: string; capabilities: IntegrationCapability[]; status: IntegrationStatus | null
   dns_counts: DnsCounts | null; dns_checked: number | null
+  proxy_counts: ProxyCounts | null; proxy_checked: number | null
 }
 export type IntegrationDetail = IntegrationOut & {
   dns: DnsReport | null
@@ -397,3 +398,46 @@ export type IntegrationType = {
   config_schema: { properties?: Record<string, { type?: string; description?: string; default?: unknown; enum?: string[]; title?: string }> }
 }
 export type IntegrationTest = { ok: boolean; message: string; kind: string | null; checked: number }
+
+// --- proxy hosts of a proxy connection (Nginx Proxy Manager) ---
+/** One entry of config.proxy_hosts. Exactly one of forward_host and vm; certificate: a secret-store name or npm:<id or name>. */
+export type ProxyHostSpec = {
+  domains: string[]; scheme: 'http' | 'https'; forward_host?: string | null; vm?: string | null; forward_port: number
+  certificate?: string | null
+  ssl_forced: boolean; http2: boolean; hsts: boolean; hsts_subdomains: boolean
+  block_exploits: boolean; websockets: boolean; caching: boolean
+  access_list?: string | null; advanced_config: string; enabled: boolean
+}
+export type ProxyConfig = { proxy_hosts: ProxyHostSpec[] }
+export type ProxyStatus = 'ok' | 'create' | 'update' | 'conflict' | 'error' | 'delete' | 'foreign'
+export type ProxyCounts = Record<ProxyStatus, number>
+export type ProxyChange = { field: string; have: unknown; want: unknown }
+export type ProxyItem = {
+  key: string; domains: string[]; status: ProxyStatus; id: number | null; owned: boolean
+  target: string; vm: string | null; certificate: string | null; enabled: boolean
+  changes: ProxyChange[]; note: string; unmapped: string[]
+}
+export type ProxyCertItem = {
+  secret: string | null; status: 'ok' | 'upload' | 'replace' | 'error' | 'remove'; id: number | null
+  fingerprint: string | null; expires: number | null; note: string
+}
+export type ProxyReport = {
+  checked: number; mode: 'check' | 'apply'; ok: boolean; error: string | null
+  items: ProxyItem[]; certificates: ProxyCertItem[]; counts: ProxyCounts; changed: number; failed: number
+}
+export type ProxyDetail = {
+  id: string; report: ProxyReport | null
+  desired: (ProxyHostSpec & { key: string; address: string | null; error: string | null })[]
+  owned: { id: number; domains: string[] }[]
+  certificates: Record<string, { id: number; fingerprint: string; not_after: number }>
+}
+export type ProxyOptions = {
+  certificates: { id: number; name: string; custom: boolean; domains: string[]; expires: number | null; secret: string | null; ref: string }[]
+  access_lists: string[]
+}
+export type ProxyImportEntry = {
+  id: number; key: string; domains: string[]; action: 'add' | 'update' | 'same' | 'conflict'
+  host: ProxyHostSpec | null; current: ProxyHostSpec | null; unmapped: string[]; conflicts: string[]
+  owned: boolean; target: string; enabled: boolean; certificate: string | null
+}
+export type ProxyNotImported = { kind: string; id: number; domains: string[] }

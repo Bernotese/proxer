@@ -8,6 +8,7 @@ import type {
   DnsConfig, DnsItem, DnsRecordSpec, DnsStatus, HostScope, Integration, IntegrationDetail, IntegrationTest, IntegrationType, VMOut,
 } from '../types'
 import { DnsSummary, connectionState } from './Integrations'
+import ProxySection from './IntegrationProxy'
 import { HostPicker } from './JobEditor'
 import { when } from './jobUtils'
 
@@ -47,7 +48,7 @@ export default function IntegrationEditor({ id }: { id?: string }) {
   const leave = useDirtyGuard(dirty && canWrite)
 
   const take = (d: IntegrationDetail) => {
-    const { label: _l, capabilities: _c, status: _s, dns_counts: _n, dns_checked: _k, dns: _d, owned: _o, desired: _w, notes: _t, ...conn } = d
+    const { label: _l, capabilities: _c, status: _s, dns_counts: _n, dns_checked: _k, proxy_counts: _pn, proxy_checked: _pk, dns: _d, owned: _o, desired: _w, notes: _t, ...conn } = d
     setDetail(d); setDraft(conn); setClean(JSON.stringify(conn))
   }
   useEffect(() => {
@@ -57,7 +58,10 @@ export default function IntegrationEditor({ id }: { id?: string }) {
   }, [id])
 
   const type = useMemo(() => types.find((t) => t.type === draft?.type), [types, draft?.type])
+  const saved = useMemo(() => JSON.parse(clean) as Integration | null, [clean])
   const isDns = !!type?.capabilities.includes('dns')
+  const isProxy = !!type?.capabilities.includes('proxy')
+  const hasTabs = isDns || isProxy
   if (!draft) return <><header className="page-head"><h1>Connection</h1></header><ErrorBox error={error} /></>
 
   const set = (patch: Partial<Integration>) => { setDraft({ ...draft, ...patch }); setTest(null) }
@@ -65,7 +69,7 @@ export default function IntegrationEditor({ id }: { id?: string }) {
   const setCfg = (patch: Record<string, unknown>) => set({ config: { ...draft.config, ...patch } })
   const pickType = (t: string) => {
     const info = types.find((x) => x.type === t)
-    set({ type: t, config: info?.capabilities.includes('dns') ? { ...dnsDefaults(), zone: (cfg.zone as string) ?? '' } : {},
+    set({ type: t, config: info?.capabilities.includes('dns') ? { ...dnsDefaults(), zone: (cfg.zone as string) ?? '' } : info?.capabilities.includes('proxy') ? { proxy_hosts: [] } : {},
       endpoint: draft.endpoint || (info?.default_endpoint.includes('cloudflare') ? info.default_endpoint : '') })
   }
   const idOk = ID_RE.test(draft.id) && !['new', 'edit', 'types', 'test'].includes(draft.id)
@@ -80,14 +84,14 @@ export default function IntegrationEditor({ id }: { id?: string }) {
     } catch (e) { setError((e as Error).message) } finally { setSaving(false) }
   }
   const remove = async () => {
-    if (!id || !window.confirm(`Remove the connection ${id}? Records Proxer created on the server stay there.`)) return
+    if (!id || !window.confirm(`Remove the connection ${id}? ${isProxy ? 'Proxy hosts and certificates on the proxy' : 'Records Proxer created on the server'} stay there.`)) return
     try { const r = await api.deleteIntegration(id); leave(); setFlash(r.note ?? null); go('/integrations') } catch (e) { setError((e as Error).message) }
   }
   const runTest = async () => {
     setTest('running'); setError(null)
     try { setTest(await api.testIntegration(draft.id || 'draft', draft)) } catch (e) { setTest(null); setError((e as Error).message) }
   }
-  const run = async (action: 'dns-check' | 'dns-apply') => {
+  const run = async (action: 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply') => {
     setError(null)
     try { const job = await api.startJob(action, id); go(`/jobs/${job.id}`) } catch (e) { setError((e as Error).message) }
   }
@@ -117,19 +121,24 @@ export default function IntegrationEditor({ id }: { id?: string }) {
             <button title="Compare the records on the server with what Proxer wants. Changes nothing." onClick={() => run('dns-check')}>Check</button>
             <button className="primary" title="Create and update the records; remove Proxer’s own that are no longer wanted. Conflicts are left alone." onClick={() => run('dns-apply')}>Apply</button>
           </>}
+          {canWrite && id && isProxy && !dirty && draft.enabled && <>
+            <button title="Compare the proxy hosts and certificates on the proxy with what Proxer wants. Changes nothing." onClick={() => run('proxy-check')}>Check</button>
+            <button className="primary" title="Create and update the proxy hosts, upload renewed certificates, remove Proxer’s own hosts that are no longer wanted. Conflicts are left alone." onClick={() => run('proxy-apply')}>Apply</button>
+          </>}
         </div>
       </header>
       <ErrorBox error={error} />
-      {id && isDns && (
+      {id && hasTabs && (
         <div className="tabs" role="tablist">
-          <button role="tab" aria-selected={tab === 'records'} className={tab === 'records' ? 'tab active' : 'tab'} onClick={() => setTab('records')}>DNS records</button>
-          <button role="tab" aria-selected={tab === 'connection'} className={tab === 'connection' ? 'tab active' : 'tab'} onClick={() => setTab('connection')}>Connection and wanted records{dirty ? ' •' : ''}</button>
+          <button role="tab" aria-selected={tab === 'records'} className={tab === 'records' ? 'tab active' : 'tab'} onClick={() => setTab('records')}>{isProxy ? 'Proxy hosts' : 'DNS records'}</button>
+          <button role="tab" aria-selected={tab === 'connection'} className={tab === 'connection' ? 'tab active' : 'tab'} onClick={() => setTab('connection')}>{isProxy ? 'Connection' : 'Connection and wanted records'}{dirty ? ' •' : ''}</button>
         </div>
       )}
 
       {id && isDns && tab === 'records' && detail && <Records detail={detail} canWrite={canWrite} onAdopt={adopt} />}
+      {id && isProxy && tab === 'records' && detail && saved && <ProxySection conn={saved} canWrite={canWrite} locked={dirty} onSaved={take} />}
 
-      {(tab === 'connection' || !id || !isDns) && (
+      {(tab === 'connection' || !id || !hasTabs) && (
         <FormArea readOnly={!canWrite}>
           <div className="split">
             <div className="stack">
@@ -156,11 +165,11 @@ export default function IntegrationEditor({ id }: { id?: string }) {
               <Card title="Credentials">
                 <div className="form">
                   {type?.needs_username && (
-                    <Field label="User name"><input value={draft.credentials.username ?? ''} autoComplete="off" onChange={(e) => set({ credentials: { ...draft.credentials, username: e.target.value || null } })} /></Field>
+                    <Field label={isProxy ? 'User name (e-mail address)' : 'User name'}><input value={draft.credentials.username ?? ''} autoComplete="off" onChange={(e) => set({ credentials: { ...draft.credentials, username: e.target.value || null } })} /></Field>
                   )}
                   <Field label="Secret" hint={type?.credentials_help || 'The name of the secret-store entry that holds the token, key or password. The value never leaves the secret store.'}>
                     <span className="row gap center">
-                      <input className="mono grow" value={draft.credentials.secret ?? ''} placeholder="dns/token" onChange={(e) => set({ credentials: { ...draft.credentials, secret: e.target.value.trim() || null } })} />
+                      <input className="mono grow" value={draft.credentials.secret ?? ''} placeholder={isProxy ? 'npm/password' : 'dns/token'} onChange={(e) => set({ credentials: { ...draft.credentials, secret: e.target.value.trim() || null } })} />
                       <SecretRefButton plain onInsert={(name) => set({ credentials: { ...draft.credentials, secret: name } })} />
                     </span>
                   </Field>
@@ -181,7 +190,7 @@ export default function IntegrationEditor({ id }: { id?: string }) {
                   </div>
                 </div>
               </Card>
-              {type && !isDns && Object.keys(type.config_schema.properties ?? {}).length > 0 && (
+              {type && !isDns && !isProxy && Object.keys(type.config_schema.properties ?? {}).length > 0 && (
                 <Card title="Settings"><Extras type={type} config={draft.config} onChange={setCfg} skip={new Set()} /></Card>
               )}
             </div>
