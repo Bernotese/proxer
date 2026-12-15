@@ -1,0 +1,71 @@
+id: users
+name: Users
+description: Login users with their SSH keys and, if wanted, sudo. Removes the ones you list as gone.
+notes: |
+  Creates the users, puts the SSH keys into their authorized_keys and adds them to the groups. With
+  several people who need different keys or rights, duplicate this module and give each copy its users.
+
+  Keys are only ever added: a key you remove from the list stays on the machine until you delete it
+  there. Users under "Removed users" lose their login (the account is deleted, the home directory stays).
+  Proxer's own login cannot be removed here. Users get no password: they log in with a key, and sudo
+  for them works without a password.
+category: System
+icon: users
+order: 10
+inputs:
+  users: {type: list, default: [], label: Users, pattern: "[a-z_][a-z0-9_-]{0,31}"}
+  ssh_keys:
+    type: text
+    default: ""
+    label: SSH public keys
+    placeholder: ssh-ed25519 AAAA... name@laptop
+    help: One per line; every user above gets all of them
+    pattern: "(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh.com) [A-Za-z0-9+/=]+( .*)?"
+  sudo: {type: bool, default: false, label: Allow sudo without a password}
+  groups: {type: list, default: [], label: Extra groups, help: "e.g. docker (groups must exist)",
+           pattern: "[a-z_][a-z0-9_-]{0,31}"}
+  shell: {type: string, default: /bin/bash, label: Login shell, pattern: "/[A-Za-z0-9_./-]+"}
+  absent: {type: list, default: [], label: Removed users, help: Their home directories stay,
+           pattern: "[a-z_][a-z0-9_-]{0,31}"}
+steps:
+  - name: Users
+    loop: "{{ inputs.users }}"
+    user: {name: "{{ item }}", shell: "{{ inputs.shell }}", groups: "{{ inputs.groups }}"}
+  - name: SSH keys
+    loop: "{{ inputs.users }}"
+    when: inputs.ssh_keys | trim
+    command:
+      cmd: |
+        set -eu
+        h=$(getent passwd {{ item | quote }} | cut -d: -f6); g=$(id -gn {{ item | quote }})
+        [ ! -L "$h/.ssh" ] && [ ! -L "$h/.ssh/authorized_keys" ]
+        install -d -m 0700 -o {{ item | quote }} -g "$g" "$h/.ssh"
+        f="$h/.ssh/authorized_keys"; touch "$f"
+        if [ -s "$f" ] && [ -n "$(tail -c1 "$f")" ]; then echo >> "$f"; fi
+        printf '%s\n' {{ inputs.ssh_keys | quote }} | tr -d '\r' | grep -vE '^\s*(#|$)' | while IFS= read -r k; do
+          grep -qxF -- "$k" "$f" || printf '%s\n' "$k" >> "$f"
+        done
+        chown {{ item | quote }}:"$g" "$f"; chmod 0600 "$f"
+      unless: |
+        f=$(getent passwd {{ item | quote }} | cut -d: -f6)/.ssh/authorized_keys
+        printf '%s\n' {{ inputs.ssh_keys | quote }} | tr -d '\r' | grep -vE '^\s*(#|$)' | while IFS= read -r k; do
+          grep -qxF -- "$k" "$f" 2>/dev/null || exit 1
+        done
+  - name: sudo
+    loop: "{{ inputs.users }}"
+    when: item != vm.user
+    file:
+      dest: "/etc/sudoers.d/80-proxer-user-{{ item }}"
+      state: "{{ 'present' if inputs.sudo else 'absent' }}"
+      mode: "0440"
+      content: |
+        # Managed by Proxer (module users)
+        {{ item }} ALL=(ALL) NOPASSWD: ALL
+  - name: Removed users
+    loop: "{{ inputs.absent }}"
+    when: item != vm.user and item != 'root' and item not in inputs.users
+    command:
+      cmd: |
+        rm -f /etc/sudoers.d/80-proxer-user-{{ item }}
+        userdel {{ item | quote }}
+      onlyif: id -u {{ item | quote }} >/dev/null 2>&1 && [ "$(id -u {{ item | quote }})" -ge 1000 ]

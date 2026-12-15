@@ -9,13 +9,16 @@ from typing import Any
 
 import yaml
 from fastapi import FastAPI, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, StrictBool, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
 from .engine import EngineError
+from .engine import analyze as engine_analyze
 from .engine import hosts as engine_hosts
+from .engine.modules import dump_module
 from .engine.service import Engine
-from .models import Host
+from .models import Host, ModuleSelection
 from .store import Store
+from .vault import DEFAULT_ENV, Principal, Vault, VaultError, access_level, allows
 
 log = logging.getLogger(__name__)
 
@@ -25,7 +28,15 @@ class ForgetKeyIn(BaseModel):
     confirm: StrictBool = False
 
 
-def register(app: FastAPI, *, store: Store, engine: Engine, proxer_key: Callable[[], str | None],
+class ImportIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    modules: list[str] = Field(default_factory=list, max_length=50)
+    stacks: list[str] = Field(default_factory=list, max_length=50)
+    confirm: StrictBool = False
+
+
+def register(app: FastAPI, *, store: Store, engine: Engine, vault: Vault, principal: Callable[[Request], Principal],
+             proxer_key: Callable[[], str | None],
              commit: Callable[[Request, str], None], actor: Callable[[Request], str],
              describe: Callable[[Host], dict[str, Any]], preview: Callable[[Host], dict[str, str]],
              validate: Callable[[Request, Host, Host | None], None]) -> None:
@@ -167,3 +178,113 @@ def register(app: FastAPI, *, store: Store, engine: Engine, proxer_key: Callable
                 store.save_host_state(name, {**st, "connected": False})
         log.info("host %s: host key forgotten by %s", name, actor(request))
         return _out(host)
+
+    # --- application analysis and import: only when a person asks ----------------------------
+    @app.get("/api/hosts/{name}/analysis")
+    def get_analysis(name: str) -> dict:
+        """The last application analysis of this host, or ``analyzed: null``. Starts nothing."""
+        _get(name)
+        return store.load_analysis(name) or {"analyzed": None}
+
+    @app.post("/api/hosts/{name}/analyze")
+    def analyze_host(name: str, request: Request) -> dict:
+        """Look at what runs on the host: known software, Docker Compose stacks, containers, open ports,
+        enabled services. Read-only, and only on this call: no run, schedule or connection check does it."""
+        host = _connected(name)
+        rep = engine_analyze.analyze(engine.connect(host, host.address), host, store.modules())
+        rep = {"analyzed": time.time(), "by": actor(request), **rep}
+        if rep["error"]:  # says nothing about the host: keep the last result
+            return {**(store.load_analysis(name) or rep), "error": rep["error"]}
+        store.save_analysis(name, rep)
+        log.info("host %s: applications analysed by %s", name, actor(request))
+        return rep
+
+    def _connected(name: str) -> Host:
+        host = _get(name)
+        if not store.host_connected(host):
+            raise HTTPException(409, f"{name} is not connected yet: run its bootstrap package, then the connection "
+                                     "check")
+        return host
+
+    @app.post("/api/hosts/{name}/import")
+    def import_apps(name: str, body: ImportIn, request: Request) -> Any:
+        """Take what the analysis found into the spec (one commit): modules with their default inputs, and
+        Docker Compose stacks as workspace modules, each .env in the secret store. The host itself does not
+        change until a configure run. The stacks are read again; with a conflict in any, nothing is written."""
+        if not body.confirm:
+            raise HTTPException(400, "confirm: true is needed")
+        host = _connected(name)
+        rep = store.load_analysis(name)
+        if not rep:
+            raise HTTPException(409, "analyse the host first")
+        mods = store.modules()
+        have = {m.id for m in host.modules}
+        found = {m["id"] for m in rep["modules"]}
+        stacks = {s["name"]: s for s in rep["stacks"]}
+        want_mods = [m for m in dict.fromkeys(body.modules) if m not in have]
+        want_stacks = [s for s in dict.fromkeys(body.stacks)
+                       if engine_analyze.module_id(name, s) not in have]
+        errors = [f"{m}: not found on the host" for m in want_mods if m not in found or m not in mods] + \
+                 [f"{s}: no such stack on the host" for s in want_stacks if s not in stacks]
+        conn = engine.connect(host, host.address)
+        files: dict[str, str] = {}
+        secrets: dict[str, str] = {}
+        for s in [s for s in want_stacks if s in stacks]:
+            mid = engine_analyze.module_id(name, s)
+            conflicts, compose, env = engine_analyze.inspect_stack(conn, s, stacks[s])
+            if mid in mods or mid in files:
+                conflicts.append(f"there is already a module '{mid}'")
+            secret = f"hosts/{name}/{s}-env" if env and env.strip() else None
+            if secret and vault.exists(secret):
+                conflicts.append(f"there is already a secret '{secret}'")
+            if conflicts or compose is None:
+                errors += [f"{s}: {c}" for c in conflicts]
+                continue
+            if secret:
+                secrets[secret] = env or ""
+            files[mid] = dump_module(engine_analyze.stack_module(mid, name, s, compose, secret))
+        if errors:
+            raise HTTPException(409, "nothing was imported: " + "; ".join(errors))
+        if not want_mods and not files:
+            raise HTTPException(409, "nothing to import: it is all in the spec already")
+        if secrets:
+            _may_store(request)
+        new = host.model_copy(deep=True)
+        new.modules += [ModuleSelection(id=m) for m in [*want_mods, *files]]
+        with store.lock:
+            try:
+                for mid, text in files.items():
+                    store.save_module(mid, text, None, None)
+                bad = [f"{mid}: {e}" for mid in files for e in store.modules()[mid].errors]
+                if bad:
+                    raise ValueError("; ".join(bad))
+                for k, v in secrets.items():
+                    vault.put(k, v, "text", f".env of a stack imported from {name}", actor(request), env=DEFAULT_ENV)
+                validate(request, new, host)
+                store.save_host(new, actor=actor(request))
+            except (ValueError, VaultError, HTTPException) as e:
+                for mid in files:
+                    store.delete_module(mid)
+                for k in secrets:
+                    vault.delete(k, actor(request))
+                detail = e.detail if isinstance(e, HTTPException) else str(e)
+                raise HTTPException(409, f"nothing was imported: {detail}") from None
+            for m in rep["modules"]:
+                m["in_spec"] = m["in_spec"] or m["id"] in want_mods
+            for s in rep["stacks"]:
+                if s["module"] in files:
+                    s.update(in_spec=True, importable=False)
+            store.save_analysis(name, rep)
+        commit(request, f"proxer: import {', '.join([*want_mods, *want_stacks])} from host {name}")
+        return {**_out(_get(name)), "imported": {"modules": want_mods, "stacks": want_stacks,
+                                                 "secrets": sorted(secrets)}}
+
+    def _may_store(request: Request) -> None:
+        env = vault.env(DEFAULT_ENV) or {}
+        who = principal(request)
+        if not who.admin and not allows(access_level(env, who), "write"):
+            raise HTTPException(403, f"the .env files go to the secret environment '{DEFAULT_ENV}', where you may "
+                                     "not write")
+        if not env.get("jobs"):
+            raise HTTPException(409, f"jobs may not use the secret environment '{DEFAULT_ENV}', so a run could not "
+                                     "read the .env files there")

@@ -1152,7 +1152,8 @@ def _validate_host(request: Request, host: Host, old: Host | None) -> None:
                          _secret_names([m.inputs for m in old.modules]) if old else None)
 
 
-register_hosts(app, store=store, engine=engine, proxer_key=proxer_public_key, commit=_commit, actor=_actor,
+register_hosts(app, store=store, engine=engine, vault=vault, principal=_principal, proxer_key=proxer_public_key,
+                commit=_commit, actor=_actor,
                describe=_machine_out, preview=_machine_preview, validate=_validate_host)
 
 

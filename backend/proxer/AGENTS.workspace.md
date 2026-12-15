@@ -11,6 +11,7 @@ tools at `POST /api/mcp` (with an API token); `rollout_preview` shows what a dep
 |---|---|---|
 | `proxer.yaml` | Settings: `proxmox_endpoint`, `proxmox_insecure` (skip TLS verification; only used while no CA is pinned), `proxmox_pool` (pool for new VMs and templates), `default_node`, `default_storage`, `default_bridge`, `default_image` (the image of a VM file or API request without `image`: an image id or a `templates` key, empty = none), `ssh_user`, `default_ssh_keys`, `proxer_storage`, `storage_mount`, `template_vmid_min/max`, `drift_interval_min`, `updates_interval_hours` (update and vulnerability check every N hours, 0 = off), `alerts` (`{discord_webhook_secret, mention, min_severity}`: Discord message when a check finds vulnerabilities the last scan did not have), `public_url` (link base for notifications), `acme_email` (ACME account contact for certificates that name none; optional), `log_level` (`debug`, `info`, `warning`, `error`; unset = `PROXER_LOG_LEVEL`, default info), `templates` (static templates: key -> `{label, vmid, node}`) | yes |
 | `vms/<name>.yaml` | One VM each (fields below) | yes |
+| `hosts/<name>.yaml` | One physical host each (fields below) | yes |
 | `images/<id>.yaml` | OS images: `id`, `name`, `url`, `checksum_url` or `checksum`, `os`, `packages`, `upgrade`, `keep`, `schedule` (cron), `node`, `storage`; build VM: `build_disk_gb`, `cores`, `memory_mb`, `cpu`, `machine`, `bios`; customisation: `timezone`, `locale`, `remove_packages`, `files` (`[{path, content, mode, owner}]`), `commands`, `cloud_config`, `tags`; `vm_defaults` (`{cores, memory_mb, disk_gb, modules}` a new machine starts with); `description`. Full list: `/api/schema/image` | yes (or `PUT /api/images/<id>`) |
 | `modules/<id>/module.yaml` | Your own modules; same id as a built-in replaces it. Format: `GET /api/modules/<id>` for an example, `/api/schema/module`, step types: `GET /api/step-types` | yes (or `PUT /api/modules/<id>`) |
 | `baseline.yaml` | `enabled`, `modules: [{id, inputs}]`, `exclude: [vm names]`: modules every VM gets before its own | yes (or `PUT /api/baseline`) |
@@ -54,6 +55,30 @@ modules:
   - id: nginx
     inputs: {server_name: web01.lab, proxy_pass: "http://127.0.0.1:3000"}
 ```
+
+## Host file (`hosts/<name>.yaml`)
+
+A physical machine Proxmox does not know (Raspberry Pi, existing server), reached over SSH only. Names are
+shared with the VMs.
+
+```yaml
+name: pi                    # = file name
+description: ""
+address: 192.168.1.60       # IP address or DNS name
+ssh_port: 22
+user: proxer                # the login the bootstrap package sets up
+tags: [edge]
+enabled: true               # false: runs leave it out
+modules: []                 # like on a VM; in templates vm.kind is "host" (a VM: "vm")
+guest_drift: false
+baseline: false             # off by default, unlike a VM
+dns_names: []
+```
+
+A new host needs its bootstrap package (`GET /api/hosts/<name>/bootstrap`), run by a person on the machine, then
+`POST /api/hosts/<name>/check`. Until that has worked, runs skip the host. `apply`, `destroy` and `power` do not
+exist for it. `POST /api/hosts/<name>/analyze` and `.../import` (take over applications) only when the user asks
+for it: never start them on your own.
 
 ## Job file (`jobs/<id>.yaml`)
 
@@ -285,6 +310,8 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `PUT/DELETE /api/modules/{id}`, `POST /api/modules/validate`, `GET /api/step-types` | write and lint workspace modules |
 | `GET/PUT /api/baseline` | modules every VM gets |
 | `GET/POST /api/vms`, `GET/PUT/DELETE /api/vms/{name}`, `POST /api/preview` | VMs |
+| `GET/POST /api/hosts`, `GET/PUT/DELETE /api/hosts/{name}`, `GET .../bootstrap`, `POST .../check`, `POST .../forget-key` | physical hosts |
+| `POST /api/hosts/{name}/analyze`, `GET .../analysis`, `POST .../import {modules, stacks, confirm}` | what runs on a host, and taking it into the spec (manual only) |
 | `GET /api/plan`, `POST /api/plan/preview`, `GET /api/drift`, `POST /api/drift/adopt` | plan (all, or one unsaved VM) and drift |
 | `GET /api/import/vms`, `POST /api/import/vms/preview`, `POST /api/import/vms`, `POST /api/vms/<name>/manage` | import existing Proxmox VMs; hand one over (adds the `proxer` tag) |
 | `GET /api/rollout[?vm=]` | what a deploy would do, by stage: commits since the last rollout, Proxmox plan, modules per guest, last drift check |

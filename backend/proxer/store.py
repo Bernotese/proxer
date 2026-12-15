@@ -423,6 +423,7 @@ class Store:
             p.unlink()
             self.forget_update(name)
             self.save_host_state(name, None)
+            self.save_analysis(name, None)
             self.vault.delete_prefix(f"{INPUTS_PREFIX}{name}/", actor)
         return True
 
@@ -440,6 +441,22 @@ class Store:
             else:
                 data[name] = state
             self._save_json("hosts.json", data)
+
+    def load_analysis(self, name: str) -> dict | None:
+        """The last application analysis of a host (.proxer/analysis.json), or None."""
+        data = self._json("analysis.json", {})
+        return data.get(name) if isinstance(data, dict) else None
+
+    def save_analysis(self, name: str, report: dict | None) -> None:
+        with self.lock:
+            data = self._json("analysis.json", {})
+            data = data if isinstance(data, dict) else {}
+            if report is None:
+                if data.pop(name, None) is None:
+                    return
+            else:
+                data[name] = report
+            self._save_json("analysis.json", data)
 
     def host_connected(self, host: Host) -> bool:
         """True once a connection check with this address, port and user has succeeded."""
