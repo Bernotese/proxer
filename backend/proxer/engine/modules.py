@@ -812,8 +812,8 @@ def gather_facts(conn: Connection) -> dict[str, Any]:
     if not r.ok:
         if "host key verification failed" in r.err.lower():
             raise StepError(f"cannot reach {conn.host}: its SSH host key is not the one Proxer remembers. Either "
-                            "another machine answers on this address, or the guest was rebuilt outside Proxer (user guide, "
-                            "Troubleshooting: Host key verification failed)")
+                            "another machine answers on this address, or the guest was rebuilt outside Proxer (user "
+                            "guide, Troubleshooting: Host key verification failed)")
         raise StepError(f"cannot reach {conn.host}: {(r.err or r.out).strip()[-300:]}")
     keys = ["os_id", "os_version", "codename", "arch", "hostname", "cpus", "memory_mb"]
     lines = r.out.strip().splitlines()
