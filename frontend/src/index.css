@@ -117,13 +117,12 @@ h4 { font-size: var(--fs-md); font-weight: 600; margin: 18px 0 8px; color: var(-
 h4.muted { color: var(--ink-2); }
 p { margin: 0 0 8px; }
 .muted { color: var(--ink-2); } .small { font-size: var(--fs-sm); }
-.ok-text { color: var(--ok-ink); } .bad-text { color: var(--bad-ink); } .warn-text { color: var(--warn-ink); } .drift-text { color: var(--drift-ink); }
+.ok-text { color: var(--ok-ink); } .bad-text { color: var(--bad-ink); } .warn-text { color: var(--warn-ink); }
 .mono { font-family: var(--mono); }
 .grow { flex: 1; min-width: 0; } .wrap { flex-wrap: wrap; } .block { display: block; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .accent { color: var(--patch); }
 code.break, .break { word-break: break-all; }
-.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* --- shell: sidebar on desktop, top bar + drawer on narrow screens ------------------------- */
 .shell { display: grid; grid-template-columns: 236px minmax(0, 1fr); min-height: 100vh; background: linear-gradient(to right, var(--bezel) 235px, var(--rule) 235px 236px, transparent 236px); }
@@ -449,13 +448,12 @@ a.chip:hover { border-color: var(--patch); }
 .vm-actions button { font-size: var(--fs-sm); padding: 3px 9px; }
 .tree { display: flex; flex-direction: column; gap: 10px; }
 .tree-dir { font-family: var(--mono); font-size: var(--fs-xs); color: var(--ink-2); padding: 2px 8px; display: flex; align-items: center; gap: 6px; }
-.tree-file, .job-row {
+.tree-file {
   display: block; width: 100%; text-align: left; background: none; border: 1px solid transparent; box-shadow: none; border-radius: var(--r-2);
   padding: 4px 10px 4px 22px; font-family: var(--mono); font-size: var(--fs-sm); color: var(--ink); font-weight: 400;
 }
-.tree-file:hover:not(:disabled), .job-row:hover:not(:disabled) { background: var(--bezel-2); border-color: transparent; }
-.job-row { font-family: inherit; padding: 8px 10px; margin-bottom: 2px; }
-.tree-file.active, .job-row.active { background: var(--patch-soft); border-color: color-mix(in srgb, var(--patch) 35%, transparent); box-shadow: inset 3px 0 0 var(--patch); }
+.tree-file:hover:not(:disabled) { background: var(--bezel-2); border-color: transparent; }
+.tree-file.active { background: var(--patch-soft); border-color: color-mix(in srgb, var(--patch) 35%, transparent); box-shadow: inset 3px 0 0 var(--patch); }
 .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 18px 0 14px; }
 .toolbar .search { max-width: 260px; }
 .toolbar .chips { flex: 1; }
@@ -620,11 +618,8 @@ button .icon { margin-right: 0; }
 .mod-card:hover { border-color: var(--rule-strong); box-shadow: inset 0 1px 0 var(--edge), inset 3px 0 0 var(--c, var(--patch)); }
 .mod-card-head { display: flex; gap: 12px; align-items: center; }
 .mod-card-head h3 { font-size: var(--fs-lg); }
-.mod-desc { margin: 0; color: var(--ink-2); font-size: var(--fs-sm); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 2.9em; }
 .mod-meta { display: flex; gap: 12px; align-items: center; color: var(--ink-2); font-size: var(--fs-sm); }
 .mod-meta span { display: inline-flex; align-items: center; gap: 4px; }
-.step-strip { display: flex; gap: 2px; height: 5px; }
-.step-strip .seg { flex: 1; border-radius: 1px; background: var(--c); opacity: .85; max-width: 40px; }
 
 .baseline { border-color: color-mix(in srgb, var(--led-ok) 40%, var(--rule)); box-shadow: inset 0 1px 0 var(--edge), inset 4px 0 0 var(--led-ok); }
 .baseline.off { border-color: var(--rule); box-shadow: inset 0 1px 0 var(--edge), inset 4px 0 0 var(--led-off); opacity: .9; }
@@ -669,9 +664,6 @@ button .icon { margin-right: 0; }
 .dep-mini { display: flex; align-items: center; gap: 10px; color: var(--ink-2); }
 .dep-col { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; flex: 1; color: var(--ink); }
 .dep-col.center-col { align-items: center; flex: none; }
-.input-list { display: flex; flex-direction: column; }
-.input-row { padding: 8px 0; border-bottom: 1px solid var(--rule); display: flex; flex-direction: column; gap: 3px; }
-.input-row:last-child { border-bottom: none; }
 
 .timeline { list-style: none; margin: 0; padding: 0; position: relative; }
 .timeline li { display: flex; gap: 12px; position: relative; padding-bottom: 14px; }

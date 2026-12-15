@@ -6,10 +6,6 @@ export type RunTone = 'ok' | 'bad' | 'busy' | 'warn' | 'off' | 'none'
 export const tone = (s?: string): RunTone =>
   s === 'succeeded' ? 'ok' : s === 'failed' ? 'bad' : s === 'running' || s === 'queued' ? 'busy'
     : s === 'skipped' ? 'warn' : s === 'cancelled' ? 'off' : 'none'
-const ICONS: Record<string, string> = {
-  succeeded: '✔', failed: '✘', running: '●', queued: '○', pending: '○', skipped: '–', cancelled: '■',
-}
-export const statusIcon = (s?: string) => ICONS[s ?? ''] ?? '○'
 export const when = (t?: number | null) => (t ? new Date(t * 1000).toLocaleString() : '—')
 export const ago = (t?: number | null) => {
   if (!t) return '—'
@@ -139,7 +135,9 @@ export async function copy(text: string): Promise<boolean> {
 
 export function curlFor(id: string, token = '<token>', params?: Record<string, unknown>) {
   const base = window.location.origin
-  const body = params && Object.keys(params).length ? ` \\\n  -H 'Content-Type: application/json' -d '${JSON.stringify({ params })}'` : ''
+  // a ' in a value would end the shell's quoting: close it, add an escaped ', open it again
+  const json = JSON.stringify({ params }).replaceAll("'", "'\\''")
+  const body = params && Object.keys(params).length ? ` \\\n  -H 'Content-Type: application/json' -d '${json}'` : ''
   return `curl -X POST -H 'X-Proxer-Token: ${token}' ${base}/api/hooks/jobs/${id}${body}`
 }
 
