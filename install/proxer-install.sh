@@ -365,6 +365,12 @@ install -m 0700 "\$src/install/proxer-install.sh" /run/proxer-update.sh
 exec bash /run/proxer-update.sh
 EOF
   chmod 0755 /usr/local/bin/proxer /usr/local/bin/proxer-update
+  # `pct enter` and `pct exec` start with a PATH without /usr/local/bin: link the commands into
+  # /usr/bin as well, where both find them. A real file with that name (a package) is left alone.
+  local cmd
+  for cmd in proxer proxer-update; do
+    [[ -e "/usr/bin/$cmd" && ! -L "/usr/bin/$cmd" ]] || ln -sfn "/usr/local/bin/$cmd" "/usr/bin/$cmd"
+  done
   msg_ok "Wrote configuration to $CONF_DIR"
 }
 
