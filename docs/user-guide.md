@@ -1445,7 +1445,7 @@ proxer …`. The commands run as the `proxer` user.
 | `proxer set KEY VALUE` | Change one setting in `proxer.yaml` (validated and committed), e.g. `proxer set drift_interval_min 30` |
 | `proxer trust [--endpoint URL] [--ca FILE] [-y]` | Bind the Proxmox token to an endpoint and pin its certificate |
 | `proxer passwd [--stdin] [--user NAME]` | Set the password of `admin`, or of the user NAME |
-| `proxer backup [--dest DIR] [--keep N]`, `proxer backup --set-passphrase [--stdin] [--force]`, `proxer restore FILE [--force] [--passphrase-file FILE]` | Backups |
+| `proxer backup [--dest DIR] [--keep N]`, `proxer backup --set-passphrase [--stdin] [--force]`, `proxer restore FILE [--force] [--passphrase-file FILE] [--backup-token]` | Backups |
 | `proxer version` | Version |
 | `proxer-update` | Update Proxer |
 
@@ -1508,22 +1508,51 @@ refused. The exact layout is described at the top of `backend/proxer/backup.py`.
 
 ### Restore
 
-**Restore** into a fresh container:
+You need the archive and its passphrase. After losing the container:
 
-```bash
-systemctl stop proxer
-proxer restore /path/proxer-20261213-030000.tar.gz.enc --force
-systemctl start proxer
-```
+1. Install Proxer again ([section 2](#2-installation)). A new install already has a small workspace
+   and its own login; the restore replaces both (that is what `--force` is for).
+2. Copy the archive into the container, to a place the `proxer` user can read. The `proxer` command
+   always runs as that user, so a file in `/root` does not work. On the Proxmox host:
+
+   ```bash
+   pct push <CTID> proxer-20261213-030000.tar.gz.enc /var/lib/proxer/restore.tar.gz.enc
+   pct exec <CTID> -- chown proxer:proxer /var/lib/proxer/restore.tar.gz.enc
+   ```
+3. Restore inside the container (`pct enter <CTID>`):
+
+   ```bash
+   systemctl stop proxer
+   proxer restore /var/lib/proxer/restore.tar.gz.enc --force
+   systemctl start proxer
+   rm /var/lib/proxer/restore.tar.gz.enc
+   proxer doctor
+   ```
 
 `proxer restore` recognises an encrypted archive by itself. It takes the passphrase from
-`--passphrase-file FILE`, else from this machine's passphrase file if there is one, else it asks
-for it in the terminal. The archive is decrypted and checked completely before anything is
-touched: a wrong passphrase or a damaged or changed file gives an error and changes nothing.
+`--passphrase-file FILE`, else from this machine's passphrase file if that one opens the archive,
+else it asks for it in the terminal. The archive is checked completely before anything is touched:
+a wrong passphrase or a damaged or cut off file gives an error and changes nothing. It also refuses
+to run while the Proxer service is running.
 
-A fresh container has its own new passphrase file (or none), because the file is never part of a
-backup. To keep using your passphrase for new backups, run
-`proxer backup --set-passphrase --stdin --force` after the restore and type it in.
+What is different after a restore into a new container:
+
+- **Login:** users, passwords and API tokens are those of the backup. The admin password that the
+  new installation showed no longer works.
+- **Proxmox API token:** the new container keeps its own token and Proxmox CA. The host installer
+  creates a new token and removes the old one, so the token in the archive no longer works. If you
+  did not let the installer create a token, the one from the archive is restored.
+  `--backup-token` takes the archive's token (and CA) in any case.
+- **Proxmox address:** it comes from the backup, like all settings. If the host has a new address,
+  `proxer doctor` says that the token is bound to another endpoint: correct it under **Settings**.
+- **Backup passphrase:** the new container has its own (or none), because the file is never part of
+  a backup. To keep using yours for new backups, run
+  `proxer backup --set-passphrase --stdin --force` and type it in.
+- **Certificate of the web UI:** it is the old one, with the old name and IP address. For a new
+  self-signed one, delete `/etc/proxer/tls/proxer.crt` and `proxer.key` and run
+  `proxer-update`.
+- **`proxer.env`:** it is not in the backup. Add lines of your own (for example `PROXER_LOG_LEVEL`)
+  again.
 
 A restore that fails half-way puts the previous workspace and config files back. A backup refuses
 a workspace or config folder that holds symbolic links or special files and names them, because a

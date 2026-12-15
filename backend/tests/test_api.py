@@ -1,6 +1,7 @@
 """The HTTP API end to end, with the fake Proxmox VE 9 and a fake guest behind SSH."""
 import importlib
 import json
+import shutil
 import subprocess
 import time
 
@@ -431,7 +432,7 @@ def test_busy_runner_names_the_running_job(env):
 
 
 def test_backup_and_restore(env):
-    from proxer.backup import create_backup, restore_backup
+    from proxer.backup import WorkspaceInUse, create_backup, restore_backup
     c = env
     ws, etc = c.ws, c.tmp / "etc"
     c.put("/api/vms/web01", json=WEB)
@@ -449,6 +450,10 @@ def test_backup_and_restore(env):
     (etc2 / "proxer.env").write_text("KEEP=1\n")
     with pytest.raises(FileExistsError):
         restore_backup(out, ws, etc2)
+    with pytest.raises(WorkspaceInUse, match="systemctl stop proxer"):
+        restore_backup(out, ws, etc2, force=True)  # the app of this test is running
+    assert (ws / "vms" / "db01.yaml").exists()
+    ws = shutil.copytree(ws, c.tmp / "stopped" / "ws")
     restore_backup(out, ws, etc2, force=True)
     assert (ws / "vms" / "web01.yaml").exists() and not (ws / "vms" / "db01.yaml").exists()
     assert (etc2 / "proxer.env").read_text() == "KEEP=1\n"
