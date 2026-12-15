@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import { api } from '../api'
 import { InputField } from '../components/ModuleInputs'
 import { Badge, Card, ErrorBox, Field, FormArea, ReadOnlyNote } from '../components/ui'
@@ -162,6 +162,7 @@ function StepEditor({ step, index, count, vms, mods, images, connections, secret
   const set = (patch: Partial<PipelineStep>) => onChange({ ...step, ...patch })
   const opt = (k: string, v: unknown) => set({ options: { ...step.options, [k]: v } })
   const o = step.options
+  const lockedId = useId()
   const help = ACTIONS.find((a) => a.id === step.action)?.help
   return (
     <div className="step-edit">
@@ -223,9 +224,10 @@ function StepEditor({ step, index, count, vms, mods, images, connections, secret
         </div>
       )}
       {(step.action === 'apply' || step.action === 'deploy') && (
-        <div className="row gap wrap">
-          <label className="check"><input type="checkbox" checked={!!o.allow_replace} onChange={(e) => opt('allow_replace', e.target.checked)} /> allow replacing VMs whose image, storage or node changed (destroyed and built again, the data on their disks is lost)</label>
-          <span className="muted small">A job never destroys VMs: do that from the rollout page.</span>
+        <div className="stack tight">
+          <label className="check locked"><input type="checkbox" checked={false} disabled aria-describedby={lockedId} /> allow replacing VMs whose image, storage or node changed</label>
+          <label className="check locked"><input type="checkbox" checked={false} disabled aria-describedby={lockedId} /> allow destroying VMs that left the spec</label>
+          <p id={lockedId} className="field-hint">Locked in jobs: both delete the VM and its disk, and a job runs unattended. Confirm them on the <a href="#/rollout">Rollout page</a>.</p>
         </div>
       )}
       {step.action === 'drift' && (

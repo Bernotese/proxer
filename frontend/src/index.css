@@ -257,6 +257,7 @@ select.narrow { width: 90px; flex: none; }
 .field-label { font-size: var(--fs-sm); color: var(--ink); font-weight: 600; }
 .field-hint { font-size: var(--fs-xs); color: var(--ink-2); }
 .check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.check.locked { color: var(--ink-2); cursor: not-allowed; }
 
 .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--rule); margin: -4px 0 16px; overflow-x: auto; }
 .tab {

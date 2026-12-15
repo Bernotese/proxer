@@ -590,6 +590,9 @@ class PipelineStep(BaseModel):
         if "allow_destroy" in self.options or "destroy_vmids" in self.options:
             raise ValueError("options: a job never destroys VMs (allow_destroy, destroy_vmids); destroy from "
                              "the Rollout page or with an ad-hoc run")
+        if "allow_replace" in self.options:
+            raise ValueError("options: a job never replaces VMs (allow_replace): a replace deletes the VM and its "
+                             "disk; remove the option and confirm the replacement on the Rollout page")
         if self.action == "upgrade" and "all" in self.options:
             raise ValueError("options.all: the host scope picks the machines of a step")
         if self.target and self.action not in ("image-build", "certificate", *INTEGRATION_ACTIONS):

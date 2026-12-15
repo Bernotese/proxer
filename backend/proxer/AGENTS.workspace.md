@@ -73,9 +73,10 @@ stages:                     # run in order; the steps of a stage one after the o
         target: null          # image-build: the image id (null = every image); certificate: the certificate
                               #   id (null = every enabled certificate that is due)
         options: {}           # strict per action: upgrade {apt, packages, docker, stacks, prune, reboot},
-                              #   updates {vulns}, apply/deploy {allow_replace}, drift {guests}, power {action},
+                              #   updates {vulns}, drift {guests}, power {action},
                               #   certificate {force};
-                              #   booleans are true/false. allow_destroy and destroy_vmids are refused here
+                              #   booleans are true/false. allow_destroy, destroy_vmids and allow_replace
+                              #   are refused here (apply/deploy take no options)
         continue_on_error: false
 triggers:
   schedules: ["0 3 * * *"]   # cron, any number
@@ -227,7 +228,7 @@ module `ssl` with the inputs `certificate: ${secret:certs/web}`,
   Disks cannot shrink.
 - **Changing `image`, `disk.storage` or `node` of an existing VM means replace**: the VM is
   destroyed and built again (same VM ID and name), all data on its disk is lost. The plan shows
-  `replace`; it only happens with `options.allow_replace: true`. Ask the user before you set it.
+  `replace`; it only happens in an ad-hoc run with `options.allow_replace: true`, never in a job. Ask the user before you set it.
   `POST /api/plan/preview` with a VM body tells you before saving (`replace: [...]`). To keep the
   VM, set the value back or adopt it. The image a VM was built from is the tag
   `proxer-from-<image id>` on Proxmox; do not remove or edit it.
@@ -243,9 +244,9 @@ module `ssl` with the inputs `certificate: ${secret:certs/web}`,
 - **Words.** A *job* is a job definition (`jobs/<id>.yaml`, `/api/job-defs`); a *run* is one
   execution (`/api/jobs`, which also lists ad-hoc runs of single actions). Run statuses: `queued`,
   `running`, `succeeded`, `failed`, `cancelled`.
-- **A job (job definition) can never destroy VMs.** The options `allow_destroy` and
-  `destroy_vmids` are refused in job steps, and there is no `destroy` step; only an ad-hoc
-  `apply`/`deploy`/`destroy` run (`POST /api/jobs`) can destroy. Options are strict: `"false"` as
+- **A job (job definition) can never destroy or replace VMs.** The options `allow_destroy`,
+  `destroy_vmids` and `allow_replace` are refused in job steps, and there is no `destroy` step; only
+  an ad-hoc `apply`/`deploy`/`destroy` run (`POST /api/jobs`, the Rollout page) can. Options are strict: `"false"` as
   a string is refused. A run fails when anything in it failed or was skipped for safety (e.g. a
   replacement without `allow_replace`).
 - **Always plan first** (`GET /api/plan`) and read the changes before an apply.
