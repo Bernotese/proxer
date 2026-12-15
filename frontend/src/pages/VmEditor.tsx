@@ -227,6 +227,9 @@ export default function VmEditor({ name }: { name?: string }) {
               <Field label="Tags" hint="Comma separated. Shown as tags in Proxmox; 'proxer' is always added.">
                 <ListInput value={vm.tags} onChange={(tags) => set({ tags })} />
               </Field>
+              <Field label="Further DNS names" hint="Comma separated, next to the name a DNS connection builds (name.zone). “git” becomes git.<zone> on every DNS connection that covers this machine; a full name like git.lab.example is used by the connection with that zone. See Integrations.">
+                <ListInput className="mono" value={vm.dns_names ?? []} placeholder="git, shop.lab.example" onChange={(dns_names) => set({ dns_names })} />
+              </Field>
               <label className="check"><input type="checkbox" checked={vm.started} onChange={(e) => set({ started: e.target.checked })} /> Running</label>
               <label className="check"><input type="checkbox" checked={vm.on_boot} onChange={(e) => set({ on_boot: e.target.checked })} /> Start when the Proxmox host boots</label>
               <label className="check"><input type="checkbox" checked={vm.guest_drift} onChange={(e) => set({ guest_drift: e.target.checked })} /> Check the modules on the guest during drift checks</label>

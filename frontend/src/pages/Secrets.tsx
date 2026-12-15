@@ -327,6 +327,7 @@ function Copyable({ text }: { text: string }) {
 
 const USE_LINK: Record<SecretUse['kind'], (id: string) => string> = {
   vm: (id) => `#/vms/${id}`, baseline: () => '#/modules', job: (id) => `#/jobs/def/${id}`, module: (id) => `#/modules/${id}`,
+  integration: (id) => `#/integrations/${id}`,
 }
 
 function SecretDetail({ meta, env, onEdit, onDeleted }: { meta: SecretMeta; env?: SecretEnv; onEdit: () => void; onDeleted: () => void }) {

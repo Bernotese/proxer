@@ -43,11 +43,13 @@ images/<id>.yaml      one OS image: source URL, checksum URL, baked packages, ve
 modules/<id>/         your own modules; a folder with a built-in id replaces the built-in one
 baseline.yaml         modules every machine gets before its own
 jobs/<id>.yaml        job definitions: stages of steps (action + host scope + modules), triggers, Discord
+integrations/<id>.yaml  connections to external applications: endpoint, secret reference, TLS, provider config
 AGENTS.md             guide for people and AIs; rewritten on every start
 .proxer/              runtime, git-ignored: jobs/ (runs), drift.json, updates.json, vulns.json,
                       outputs.json (addresses), schedules.json (trigger state), job-tokens.json
                       (hashes of the jobs' trigger tokens), vault.enc (secret store),
-                      vault-audit.jsonl, osv/ (advisory cache), ssh/
+                      vault-audit.jsonl, integrations.json (DNS records Proxer owns, last checks),
+                      osv/ (advisory cache), ssh/
 ```
 
 Rules:
@@ -120,6 +122,7 @@ field=None)` and `vault:<name>` input references read the vault; generated entri
 | `images.py` | Cloud image → Proxer downloads and verifies it into `<storage>/import/` (Proxmox `download-url` only as a fallback) → build VM with `import-from` → one boot with vendor data → template; keeps `keep` versions. |
 | `updates.py` | Pending updates over SSH (apt simulation, reboot-required, docker images vs. registry digests) and the upgrade (apt or single packages, compose stacks, reboot). |
 | `vulns.py` | Vulnerability scan: package inventory of the guest and of running images, OSV.dev matching (querybatch + cached advisories), dpkg version compare, CVSS v3 score, fix state. |
+| `dns.py` | DNS records on connections: wanted records from the spec, diff with ownership, apply, take over (see Integrations). |
 | `cron.py` | Five-field cron plus `@hourly/@daily/@weekly/@monthly`. |
 | `service.py` | The `Engine` object that jobs, the scheduler and the API call. |
 
@@ -144,6 +147,46 @@ only, 10 s timeout, no redirects, URL never logged).
 `scheduler.py` starts due triggers: job schedules, image `schedule:` fields and the drift interval
 (`@every <n>m` when it does not fit a cron). Waiting triggers are kept in `.proxer/schedules.json`
 (status `pending`) across restarts; a started trigger gets its run's final status.
+
+### Integrations (`backend/proxer/integrations/`, `engine/dns.py`)
+
+```
+ integrations/lab-dns.yaml ──▶ provider (type) ──▶ the product's API (httpx, no redirects)
+   endpoint, tls, config            ▲
+   credentials.secret ──▶ secret store (read as the run's actor, audited)
+
+ dns-check / dns-apply:
+   wanted  = config.records + (config.machines: host scope × pattern, VM dns_names, VM address)
+   actual  = provider.list_records(zone)
+   owned   = .proxer/integrations.json  ∪  records with the marker in their comment
+   diff    ─▶ ok · create · update · conflict · delete · foreign ─▶ apply: delete, update, create
+```
+
+A **connection** (`models.Integration`) is one external application. A **provider** is a class
+registered in `integrations/__init__.py` with a `type`, `capabilities` (`dns`, `txt`), the supported
+`products` and a Pydantic `Config` for the connection's `config`. Other code uses only
+`provider_types()`, `open_provider(store, vault, id, actor)` (resolves the secret, audited; refuses a
+disabled connection and a secret whose environment jobs may not use), `txt_provider(...)` (a provider
+with `set_txt`/`delete_txt`, for ACME DNS-01), `capabilities_of(store, id)` and `IntegrationError`,
+whose message is safe to log and show. `integrations/http.py` is the one HTTP client: timeouts, the
+connection's CA or `verify: false`, never a redirect (so credentials never reach a host the
+connection does not name), and TLS failures, 401, 403, 404, timeouts and refused connections as
+readable messages with the credentials cut out of anything the product sent back.
+
+Providers: `pihole.py` (Pi-hole v6 session API, `dns.hosts` and `dns.cnameRecords`), `adguard.py`
+(DNS rewrites, Basic auth), `technitium.py` (zone records, token in the form body; TXT),
+`unifi.py` (official DNS policy API from Network 10.1, `static-dns` before; API key) and
+`cloudflare.py` (API v4, token; TXT). Each has a fake of its API in `tests/fakedns.py`.
+
+`engine/dns.py` owns the logic, providers only list and write. **Ownership:** Proxer changes and
+deletes only records it created or took over (`owned` in `.proxer/integrations.json`) and records
+that carry `managed by Proxer` in the product's comment field. A
+foreign record with the wanted value is `ok` and stays foreign; one with another value is a
+`conflict` and is left alone until `POST /api/integrations/{id}/dns/adopt` (which reads the record
+again and answers 409 when it changed). Errors stay per connection: a run goes through every
+connection and fails at the end if one had an error; differences and conflicts are not errors.
+DNS differences are not part of the drift report or the rollout preview (both would need a call to
+every DNS server); they have their own runs.
 
 ### Drift
 
@@ -185,7 +228,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/info`, `/api/health` | Version, SSH public key |
 | GET | `/api/auth/status` | Is the login on, is a password set, is this request logged in, minimum password length (public) |
 | POST | `/api/auth/login`, `/api/auth/logout`, `/api/auth/password` | Log in (`username`, `password`; sets the session cookie), log out, change your own password |
-| GET | `/api/schema/{vm,image,module,settings,baseline,job}` | JSON Schema of each file type |
+| GET | `/api/schema/{vm,image,module,settings,baseline,job,integration}` | JSON Schema of each file type |
 | GET/PUT | `/api/settings` | `proxer.yaml` (PUT: admin role or admin token; the endpoint stays the bound one; `default_image` must be an image or a static template, or empty) |
 | GET | `/api/settings/connection` | Endpoint the Proxmox token is bound to, TLS mode (`ca`, `system`, `off`) |
 | GET | `/api/modules`, `/api/modules/{id}` | Modules with inputs, steps as data, usage (`used_by`, `in_baseline`, `drift_on`); one module with its YAML, spec and templates |
@@ -231,8 +274,12 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/logs[?level=&after=&limit=&q=]` | The service log (admins): last 2000 lines in memory, redacted (`proxer/logs.py`); level from `log_level` in `proxer.yaml` or `PROXER_LOG_LEVEL` |
 | GET | `/api/rollout[?vm=]` | Rollout preview by stage: spec commits since the last rollout, Proxmox plan, modules per guest, last drift check, and which stages each action runs |
 | GET | `/api/vulns[?severity=&fixable=]` | Last vulnerability scan per VM (`engine/vulns.py`: dpkg/apk inventory over SSH, host and container images, matched against OSV.dev, fix state from the apt candidates and registry digests) |
+| GET | `/api/integrations`, `/api/integrations/types` | Connections with provider label, capabilities, last status and DNS counts (`{integrations, broken}`); the providers with supported products, credentials help and the JSON Schema of their `config` |
+| GET, PUT, DELETE | `/api/integrations/{id}` | One connection with its last DNS check (`dns`), the records Proxer owns (`owned`) and wants (`desired`); create or change it (`config` checked by the provider; the author needs read access to a new secret reference, also when the endpoint changes; the secret's environment must allow jobs; `?create=true` answers 409 when the id exists); remove it (409 while a job step names it; nothing changes on the application) |
+| POST | `/api/integrations/{id}/test` | Connection test of the saved connection, or of the connection in the body (nothing saved; needs read access to its secret): `{ok, message, kind}` |
+| POST | `/api/integrations/{id}/dns/adopt` | Take over a conflicting record `{name, type, expected}`: Proxer owns it from then on. Reads the record again, 409 when it no longer has `expected`. Changes nothing on the DNS server |
 | POST | `/api/mcp` | MCP server (Streamable HTTP, JSON-RPC: initialize, tools/list, tools/call). Each tool is one in-process REST call with the caller's token (`proxer/mcp.py`), so scopes and secret-store rules apply unchanged; `tools/list` shows only what the scope allows. `GET /api/mcp` answers 405 (no server-initiated stream) |
-| POST | `/api/jobs` `{action, target, options}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `image-build`, `power`, `updates`, `upgrade`. 409 with the running `job` when another run is in progress |
+| POST | `/api/jobs` `{action, target, options}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `image-build`, `power`, `updates`, `upgrade`, `dns-check`, `dns-apply` (target = connection id). 409 with the running `job` when another run is in progress |
 | GET | `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/stream` | Runs, one run with log, events and pipeline state, live SSE |
 | POST | `/api/jobs/{id}/cancel`, `/api/jobs/{id}/rerun` | Cooperative cancel; run again |
 | GET/PUT/DELETE | `/api/job-defs`, `/api/job-defs/{id}` | Job definitions with last runs, next run, token state |
@@ -279,5 +326,5 @@ login to a reverse proxy.
 See "Status as of 0.7" and "Current roadmap" in [engine-plan.md](engine-plan.md). Still open:
 snapshots before apply, a general audit log, git remote push, health checks per module, ntfy and
 e-mail notifications, a caddy module, multi-node, IPAM, VM dependencies and outputs, vzdump/PBS
-policies, LXC guests, DNS integration, an automatic update and vulnerability schedule, and global
+policies, LXC guests, further integrations (reverse proxy, certificates), an automatic update and vulnerability schedule, and global
 notifications.

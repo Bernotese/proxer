@@ -4,6 +4,7 @@ import type {
   ModuleDetail, ModuleSpec, NodesInfo, Rollout, VulnReport, ScheduleRow, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMOut,
   SecretAudit, SecretIn, SecretKind, SecretMeta, SecretValue,
   CatalogImage, EnvIn, EnvSubjects, Me, SecretEnv, User, UserRole,
+  Integration, IntegrationDetail, IntegrationOut, IntegrationTest, IntegrationType,
 } from './types'
 
 export type ModuleBody = { spec?: ModuleSpec; yaml?: string; templates?: Record<string, string>; files?: Record<string, string> }
@@ -172,6 +173,17 @@ export const api = {
     req<{ imported: string[]; vms: ImportEntry[] }>('POST', '/api/import/vms', { vmids, names, confirm: true }),
   manageVm: (name: string, vmid: number) =>
     req<{ ok: boolean; vmid: number; tags: string[] }>('POST', `/api/vms/${encodeURIComponent(name)}/manage`, { vmid, confirm: true }),
+  integrations: () => req<{ integrations: IntegrationOut[]; broken: Record<string, string> }>('GET', '/api/integrations'),
+  integrationTypes: () => req<IntegrationType[]>('GET', '/api/integrations/types'),
+  integration: (id: string) => req<IntegrationDetail>('GET', `/api/integrations/${encodeURIComponent(id)}`),
+  saveIntegration: (i: Integration, create = false) =>
+    req<IntegrationDetail>('PUT', `/api/integrations/${encodeURIComponent(i.id)}${create ? '?create=true' : ''}`, i),
+  deleteIntegration: (id: string) => req<{ ok: boolean; note?: string }>('DELETE', `/api/integrations/${encodeURIComponent(id)}`),
+  /** Connection test: of the saved connection, or of `draft` (nothing is saved). */
+  testIntegration: (id: string, draft?: Integration) =>
+    req<IntegrationTest>('POST', `/api/integrations/${encodeURIComponent(id)}/test`, draft),
+  adoptDnsRecord: (id: string, body: { name: string; type: string; expected: string }) =>
+    req<IntegrationDetail>('POST', `/api/integrations/${encodeURIComponent(id)}/dns/adopt`, body),
   images: () => req<{ error: string | null; images: ImageOut[] }>('GET', '/api/images'),
   saveImage: (img: Image) => req<Image>('PUT', `/api/images/${encodeURIComponent(img.id)}`, img),
   deleteImage: (id: string) => req<{ ok: boolean; note?: string }>('DELETE', `/api/images/${encodeURIComponent(id)}`),

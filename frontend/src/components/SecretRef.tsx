@@ -21,20 +21,22 @@ function secretRef(name: string, opts: { generate?: boolean; length?: number; ch
 /**
  * A key button next to an input: pick an existing secret or name a new one that the job generates,
  * and insert the reference. ``multiline``: the reference goes on a new line, optionally as KEY=… .
+ * ``plain``: pick an existing secret only and hand back its bare name (a field that holds a secret's name,
+ * like the credentials of a connection).
  */
-export function SecretRefButton({ onInsert, multiline }: { onInsert: (ref: string) => void; multiline?: boolean }) {
+export function SecretRefButton({ onInsert, multiline, plain }: { onInsert: (ref: string) => void; multiline?: boolean; plain?: boolean }) {
   const [open, setOpen] = useState(false)
   return (
     <>
       <button type="button" className="icon-btn ref-btn" title="Use a secret from the secret store" aria-label="Use a secret" onClick={() => setOpen(true)}>
         <Icon name="key" size={14} />
       </button>
-      {open && <SecretRefPicker multiline={multiline} onClose={() => setOpen(false)} onPick={(r) => { onInsert(r); setOpen(false) }} />}
+      {open && <SecretRefPicker multiline={multiline} plain={plain} onClose={() => setOpen(false)} onPick={(r) => { onInsert(r); setOpen(false) }} />}
     </>
   )
 }
 
-function SecretRefPicker({ onPick, onClose, multiline }: { onPick: (ref: string) => void; onClose: () => void; multiline?: boolean }) {
+function SecretRefPicker({ onPick, onClose, multiline, plain }: { onPick: (ref: string) => void; onClose: () => void; multiline?: boolean; plain?: boolean }) {
   const [items, setItems] = useState<SecretMeta[]>([])
   const [envs, setEnvs] = useState<SecretEnv[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -64,21 +66,21 @@ function SecretRefPicker({ onPick, onClose, multiline }: { onPick: (ref: string)
             <input className="mono" value={variable} placeholder="MARIADB_ROOT_PASSWORD" onChange={(e) => setVariable(e.target.value.replace(/[^A-Za-z0-9_]/g, ''))} />
           </Field>
         )}
-        <div className="ref-columns">
+        <div className={plain ? undefined : 'ref-columns'}>
           <div>
             <span className="field-label">An existing secret</span>
             <input className="search" placeholder="Filter" value={query} onChange={(e) => setQuery(e.target.value)} />
             <div className="ref-list">
               {shown.length === 0 && <p className="muted small">No secret here that jobs may use.</p>}
               {shown.map((m) => (
-                <button key={m.name} type="button" className="ref-item" onClick={() => onPick(wrap(secretRef(m.name)))}>
+                <button key={m.name} type="button" className="ref-item" onClick={() => onPick(plain ? m.name : wrap(secretRef(m.name)))}>
                   <span className={`env-dot env-${envOf[m.env]?.color ?? 'gray'}`} /><span className="mono grow ellipsis">{m.name}</span>
                   <span className="muted small">{m.kind}</span>
                 </button>
               ))}
             </div>
           </div>
-          <div>
+          {plain ? <p className="muted small">Not there yet? <a href="#/secrets">Create it under Secrets</a>, in an environment that jobs may use.</p> : <div>
             <span className="field-label">Or a new one the job creates</span>
             <div className="form">
               <Field label="Name" hint={exists ? 'Exists: the job uses it as it is.' : name && !valid ? 'Lowercase letters, digits and . _ / -' : 'For example apps/mariadb-root'}>
@@ -103,7 +105,7 @@ function SecretRefPicker({ onPick, onClose, multiline }: { onPick: (ref: string)
               <code className="small break">{wrap(secretRef(name || 'name', { generate, length, charset, env }))}</code>
               <button className="primary" type="button" disabled={!valid} onClick={() => onPick(wrap(secretRef(name, { generate, length, charset, env })))}>Insert</button>
             </div>
-          </div>
+          </div>}
         </div>
       </div>
     </Modal>

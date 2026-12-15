@@ -316,7 +316,7 @@ export type EnvSubjects = {
   users: { name: string; role: UserRole; display_name: string }[]; roles: UserRole[]
   tokens: { name: string; scope: TokenScope }[]
 }
-export type SecretUse = { kind: 'vm' | 'baseline' | 'job' | 'module'; id: string; generate: boolean }
+export type SecretUse = { kind: 'vm' | 'baseline' | 'job' | 'module' | 'integration'; id: string; generate: boolean }
 export type SecretMeta = {
   name: string; kind: SecretKind; description: string; tags: string[]; fields: string[]; env: string
   created: number; updated: number; created_by: string; updated_by: string; version: number; info: SecretInfo

@@ -253,7 +253,7 @@ The "State" column is the state as of 0.7; the version numbers the plan once gav
 | Backups of VMs (vzdump/PBS jobs) | the brain should also own backup policy | open |
 | Notifications (ntfy, email, webhook) | drift found, build failed, schedule missed | partly: Discord per job definition; ntfy, e-mail and global notifications are open |
 | IP address management | avoid collisions, hand out static IPs from a range | open |
-| DNS records (Pi-hole/AdGuard/Technitium) | `web01.lab` resolves without manual edits | open |
+| DNS records (Pi-hole/AdGuard/Technitium) | `web01.lab` resolves without manual edits | built in 0.9: connections under Integrations (Pi-hole, AdGuard Home, Technitium, UniFi, Cloudflare), `dns-check` / `dns-apply` |
 | LXC guests | many homelab services run better as containers | open |
 | Multi-node and HA | node picker, migrate, shared storage awareness | open (one rack per node is shown; a node change replaces the VM) |
 | Dependencies between VMs | DB before app; outputs of one module as inputs of another | open |
