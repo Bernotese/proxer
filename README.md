@@ -70,7 +70,7 @@ Unattended: `bash proxer.sh -y` with `PROXER_*` variables (see `proxer.sh --help
 `PROXER_CTID=150 PROXER_IP=192.168.1.20/24 PROXER_GW=192.168.1.1`. From a local checkout
 (also works when the repository is private): `bash install/proxer.sh --source .`.
 
-The installer installs the latest release (tag `vX.Y.Z`; `PROXER_VERSION=0.8.1` picks one) with
+The installer installs the latest release (tag `vX.Y.Z`; `PROXER_VERSION=X.Y.Z` picks one) with
 the dependency versions recorded in it (`backend/requirements.lock` with hashes,
 `frontend/package-lock.json`). Inside the container: `proxer-update` updates to the latest
 release, `PROXER_VERSION=X.Y.Z proxer-update` pins one (workspace and secrets stay), `proxer passwd` changes the admin password, logs are in `journalctl -u proxer`.

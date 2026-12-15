@@ -1,0 +1,148 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+// The session gate is module state, so every test gets a fresh copy of the module.
+let mod: typeof import('./api')
+const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>()
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+const expired = () => json({ detail: 'login required' }, 401)
+const requests = () => fetchMock.mock.calls.map(([url, init]) => `${init?.method} ${url}`)
+/** Let every promise that can settle do so. */
+const flush = () => new Promise((r) => setTimeout(r, 0))
+const failure = (p: Promise<unknown>) => p.then(() => { throw new Error('should have failed') }, (e) => e as InstanceType<typeof mod.ApiError>)
+
+beforeEach(async () => {
+  vi.resetModules()
+  mod = await import('./api')
+  fetchMock.mockReset()
+  vi.stubGlobal('fetch', fetchMock)
+})
+
+/** Counts the "session expired" events from now on. */
+function countExpired() {
+  const seen = vi.fn()
+  window.addEventListener(mod.UNAUTHORIZED, seen)
+  return seen
+}
+
+describe('session expiry', () => {
+  it('holds a GET that got a 401 and sends it again after the login', async () => {
+    const seen = countExpired()
+    fetchMock.mockResolvedValueOnce(expired())
+    const settled = vi.fn()
+    const result = mod.api.vms()
+    result.then(settled, settled)
+    await flush()
+    expect(seen).toHaveBeenCalledTimes(1)
+    expect(settled).not.toHaveBeenCalled()
+
+    fetchMock.mockResolvedValueOnce(json([{ name: 'web01' }]))
+    mod.sessionRestored()
+    await expect(result).resolves.toEqual([{ name: 'web01' }])
+    expect(requests()).toEqual(['GET /api/vms', 'GET /api/vms'])
+  })
+
+  it('sends nothing for a GET while the session is over, and one request per URL afterwards', async () => {
+    const seen = countExpired()
+    fetchMock.mockResolvedValueOnce(expired())
+    const polls = [mod.api.vms()]
+    await flush()
+    polls.push(mod.api.vms(), mod.api.vms())
+    const other = mod.api.modules()
+    await flush()
+    expect(requests()).toEqual(['GET /api/vms'])
+
+    fetchMock.mockImplementation(async (url) => json([url]))
+    mod.sessionRestored()
+    expect(await Promise.all(polls)).toEqual([['/api/vms'], ['/api/vms'], ['/api/vms']])
+    expect(await other).toEqual(['/api/modules'])
+    expect(requests().slice(1).sort()).toEqual(['GET /api/modules', 'GET /api/vms'])
+    expect(seen).toHaveBeenCalledTimes(1)
+  })
+
+  it('announces the expiry once when several requests are refused together', async () => {
+    const seen = countExpired()
+    fetchMock.mockImplementation(async () => expired())
+    void mod.api.vms()
+    void mod.api.modules()
+    await flush()
+    expect(seen).toHaveBeenCalledTimes(1)
+  })
+
+  it('fails a write with the session message and never repeats it', async () => {
+    const seen = countExpired()
+    fetchMock.mockResolvedValueOnce(expired())
+    const err = await failure(mod.api.deleteModule('nginx'))
+    expect(err).toBeInstanceOf(mod.ApiError)
+    expect(err.status).toBe(401)
+    expect(err.message).toBe(mod.SESSION_EXPIRED)
+    expect(seen).toHaveBeenCalledTimes(1)
+
+    mod.sessionRestored()
+    await flush()
+    expect(requests()).toEqual(['DELETE /api/modules/nginx'])
+  })
+
+  it('a wrong password is an ordinary error, not an expired session', async () => {
+    const seen = countExpired()
+    fetchMock.mockResolvedValueOnce(json({ detail: 'wrong user name or password' }, 401))
+    const err = await failure(mod.api.login('admin', 'x'))
+    expect(err.message).toBe('wrong user name or password')
+    expect(seen).not.toHaveBeenCalled()
+  })
+
+  it('lets the login and the status check through while other requests wait', async () => {
+    fetchMock.mockResolvedValueOnce(expired())
+    void mod.api.vms()
+    await flush()
+    fetchMock.mockImplementation(async () => json({ ok: true, user: 'admin' }))
+    await mod.api.login('admin', 'secret')
+    await mod.api.authStatus()
+    expect(requests()).toEqual(['GET /api/vms', 'POST /api/auth/login', 'GET /api/auth/status'])
+  })
+
+  it('asks again when the new session ends too, without losing the waiting request', async () => {
+    const seen = countExpired()
+    fetchMock.mockResolvedValueOnce(expired()).mockResolvedValueOnce(expired())
+    const result = mod.api.vms()
+    await flush()
+    mod.sessionRestored()
+    await flush()
+    expect(seen).toHaveBeenCalledTimes(2)
+
+    fetchMock.mockResolvedValueOnce(json([]))
+    mod.sessionRestored()
+    await expect(result).resolves.toEqual([])
+  })
+})
+
+describe('API errors', () => {
+  const messageFor = async (res: Response) => {
+    fetchMock.mockResolvedValueOnce(res)
+    return failure(mod.api.vms())
+  }
+
+  it('shows the detail of the API, or the status when the answer is not JSON', async () => {
+    expect((await messageFor(json({ detail: 'no such VM' }, 404))).message).toBe('no such VM')
+    const err = await messageFor(new Response('<html>', { status: 502, statusText: 'Bad Gateway' }))
+    expect(err.message).toBe('502 Bad Gateway')
+    expect(err.status).toBe(502)
+  })
+
+  it('names the field of a validation error', async () => {
+    const detail = [{ loc: ['body', 'disk', 'size'], msg: 'too small' }, { loc: ['body', 'name'], msg: 'required' }]
+    expect((await messageFor(json({ detail }, 422))).message).toBe('disk.size: too small; name: required')
+  })
+
+  it('explains a missing role', async () => {
+    const detail = "your role 'viewer' may only read"
+    expect((await messageFor(json({ detail }, 403))).message).toBe(`Your role (viewer) may not do this. (${detail})`)
+  })
+
+  it('links the run that is in the way', async () => {
+    const job = { id: 'abc123', action: 'deploy', target: 'web01' }
+    const err = await messageFor(json({ detail: 'busy', job }, 409))
+    expect(err.job).toEqual(job)
+    expect(err.message).toContain('deploy web01')
+    expect(err.message).toContain('[run abc123]')
+  })
+})

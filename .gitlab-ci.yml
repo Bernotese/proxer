@@ -90,6 +90,17 @@ backend:test:
     reports:
       junit: backend/report.xml
 
+frontend:test:
+  extends: .node
+  stage: test
+  needs: []
+  script:
+    - npm test -- --reporter=default --reporter=junit --outputFile=report.xml
+  artifacts:
+    when: always
+    reports:
+      junit: frontend/report.xml
+
 modules:lint:
   extends: .python
   stage: test
@@ -114,7 +125,7 @@ frontend:build:
 package:
   stage: build
   image: $PYTHON_IMAGE
-  needs: [frontend:build, backend:test]
+  needs: [frontend:build, frontend:test, backend:test]
   script:
     - pip install -q build
     - test -f backend/proxer/static/index.html
