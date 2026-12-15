@@ -62,10 +62,13 @@ def roundtrip(p: DnsProvider, zone=ZONE):
 # --- registry -----------------------------------------------------------------------------------
 def test_registry_and_types():
     types = provider_types()
-    assert set(types) == {"pihole", "adguard", "technitium", "unifi", "cloudflare"}
+    assert {t for t, c in types.items() if "dns" in c.capabilities} == {"pihole", "adguard", "technitium", "unifi",
+                                                                        "cloudflare"}
     assert {t for t, c in types.items() if "txt" in c.capabilities} == {"technitium", "cloudflare"}
     for d in describe_types():
-        assert d["products"] and d["label"] and "dns" in d["capabilities"]
+        assert d["products"] and d["label"]
+        if "dns" not in d["capabilities"]:
+            continue
         assert "zone" in d["config_schema"]["properties"]
     assert issubclass(types["cloudflare"], TxtProvider)
 

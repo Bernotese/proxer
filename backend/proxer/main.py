@@ -78,6 +78,8 @@ from .notify import (
 )
 from .pipelines import HookLimiter, TriggerTokens, resolve_params, scope_preview, substitute
 from .proxmox import ProxmoxError, StatusReport, StatusService
+from .proxy_api import register as register_proxy
+from .proxy_api import store_certificates
 from .rollout import rollout_preview
 from .scheduler import Scheduler, next_runs
 from .store import BASELINE_SECRETS, FILE_NAME_RE, INPUTS_PREFIX, JOB_SECRETS, Store, editable_file
@@ -262,6 +264,8 @@ def _scope_allows(scope: str, method: str, path: str, token: bool = True) -> boo
     if path.startswith(SECRET_PATHS) or path in ("/api/auth/password", "/api/auth/me", "/api/auth/logout"):
         return True
     if path.startswith("/api/import"):  # shows VMs that are not in the spec: not for read-only accounts
+        return scope == "write"
+    if path.startswith("/api/integrations/") and "/proxy/" in path:  # they log in at the proxy and read it
         return scope == "write"
     return scope == "write" or method in SAFE_METHODS or path in READ_ONLY_POSTS
 
@@ -1540,6 +1544,8 @@ def secret_usage() -> dict[str, list[dict]]:
     for integ in store.list_integrations():
         if integ.credentials.secret:
             add(integ.credentials.secret, "integration", integ.id)
+        for cert in store_certificates(integ):  # certificates its proxy hosts use
+            add(cert, "integration", integ.id)
     for m in store.modules().values():
         for name in module_vault_refs(m):
             add(name, "module", m.id)
@@ -1706,7 +1712,9 @@ def start_job(body: JobIn, request: Request) -> dict:
     target = VM or all), upgrade (target = VM, or options.all = true; options: apt, docker,
     stacks = [names] or null for all, prune, reboot), dns-check and dns-apply (DNS records of a
     connection; target = connection id or empty for every enabled DNS connection; dns-apply option
-    delete = false keeps records that are no longer wanted). apply options: allow_destroy, allow_replace."""
+    delete = false keeps records that are no longer wanted), proxy-check and proxy-apply (proxy hosts and
+    certificates of a proxy connection, the same way; proxy-apply option delete = false keeps hosts and
+    certificate uploads that are no longer wanted). apply options: allow_destroy, allow_replace."""
     source = "api" if getattr(request.state, "token", None) else "ui"
     if body.action == "destroy" and not body.target and not body.options.get("all"):
         raise HTTPException(422, "destroy needs a target VM (or options.all = true to destroy every VM in the spec)")
@@ -1988,9 +1996,11 @@ def _integration_out(integ: Integration, state: dict | None = None) -> dict:
     cls = provider_types().get(integ.type)
     st = state if state is not None else store.integration_state(integ.id)
     dns = st.get("dns") or {}
+    proxy = st.get("proxy") or {}
     return {**integ.model_dump(mode="json"), "label": cls.label if cls else integ.type,
             "capabilities": sorted(cls.capabilities) if cls else [], "status": st.get("status"),
-            "dns_counts": dns.get("counts"), "dns_checked": dns.get("checked")}
+            "dns_counts": dns.get("counts"), "dns_checked": dns.get("checked"),
+            "proxy_counts": proxy.get("counts"), "proxy_checked": proxy.get("checked")}
 
 
 def _get_integration(integration_id: str) -> Integration:
@@ -2071,6 +2081,30 @@ def _integration_secret_rights(request: Request, integ: Integration, was: Integr
                                  "jobs may not use; a connection is used by jobs")
 
 
+def _proxy_certificate_rights(request: Request, integ: Integration, was: Integration | None) -> None:
+    """The certificates a proxy connection's hosts take from the secret store are uploaded to its endpoint
+    with their private keys: the author needs read access to each one they add (the same rule as for the
+    credentials), and each must be a certificate that jobs may use."""
+    names = store_certificates(integ)
+    if not names:
+        return
+    same_target = was is not None and was.endpoint == integ.endpoint and was.type == integ.type
+    old = store_certificates(was) if was is not None and same_target else []
+    _check_secret_rights(request, {n: {"generate": False, "env": None} for n in names},
+                         {n: {"generate": False, "env": None} for n in old})
+    for name in names:
+        meta = _vault_call(vault.meta, name)
+        if meta is None:
+            raise HTTPException(422, f"proxy_hosts: no certificate named '{name}' in the secret store (use "
+                                     "npm:<id or name> for a certificate the proxy holds itself)")
+        if meta.get("kind") != "certificate":
+            raise HTTPException(422, f"proxy_hosts: the secret '{name}' is a {meta.get('kind')}, not a certificate")
+        env = _vault_call(vault.env, meta.get("env") or DEFAULT_ENV)
+        if env is not None and not env.get("jobs"):
+            raise HTTPException(422, f"proxy_hosts: the certificate '{name}' is in the environment '{env['id']}', "
+                                     "which jobs may not use")
+
+
 @app.put("/api/integrations/{integration_id}")
 def put_integration(integration_id: str, integ: Integration, request: Request, create: bool = False) -> dict:
     """Create or change a connection (integrations/<id>.yaml, one commit). ``config`` is checked by the
@@ -2090,6 +2124,7 @@ def put_integration(integration_id: str, integ: Integration, request: Request, c
     except IntegrationError as e:
         raise HTTPException(422, str(e)) from None
     _integration_secret_rights(request, integ, was)
+    _proxy_certificate_rights(request, integ, was)
     store.save_integration(integ)
     _commit(request, f"proxer: {'update' if was else 'add'} connection {integration_id}")
     return get_integration(integration_id)
@@ -2160,6 +2195,10 @@ def adopt_dns_record(integration_id: str, body: DnsAdoptIn, request: Request) ->
     except IntegrationError as e:
         raise _integration_error(e) from None
     return get_integration(integration_id)
+
+
+register_proxy(app, store=store, engine=engine, get_integration=_get_integration, commit=_commit, actor=_actor,
+               error=_integration_error, check_rights=_proxy_certificate_rights)
 
 
 # --- Discord -------------------------------------------------------------------------

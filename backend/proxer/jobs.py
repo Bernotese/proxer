@@ -26,7 +26,7 @@ from .proxmox import ProxmoxError
 log = logging.getLogger(__name__)
 
 Action = Literal["plan", "apply", "configure", "check", "deploy", "destroy", "drift", "image-build", "power",
-                 "updates", "upgrade", "dns-check", "dns-apply"]
+                 "updates", "upgrade", "dns-check", "dns-apply", "proxy-check", "proxy-apply"]
 Status = Literal["queued", "running", "succeeded", "failed", "cancelled"]
 DONE = ("succeeded", "failed", "cancelled")
 KEEP_JOBS = 200
@@ -315,6 +315,8 @@ class JobRunner:
                 ok = e.update(job, names, o)
             elif job.action in ("dns-check", "dns-apply"):
                 ok = e.dns(job, names, apply=job.action == "dns-apply", delete=o.get("delete", True) is not False)
+            elif job.action in ("proxy-check", "proxy-apply"):
+                ok = e.proxy(job, names, apply=job.action == "proxy-apply", delete=o.get("delete", True) is not False)
             else:
                 raise JobFailed(f"unknown action {job.action}")
             if job.stopped_early:

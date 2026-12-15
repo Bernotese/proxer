@@ -190,7 +190,7 @@ def describe_types() -> list[dict[str, Any]]:
             for c in sorted(_REGISTRY.values(), key=lambda c: c.label.lower())]
 
 
-from . import adguard, cloudflare, pihole, technitium, unifi  # noqa: E402, F401
+from . import adguard, cloudflare, npm, pihole, technitium, unifi  # noqa: E402, F401
 from .dns import MARKER, DnsConfig, DnsProvider, Record, TxtProvider  # noqa: E402
 
 __all__ = ["MARKER", "DnsConfig", "DnsProvider", "IntegrationError", "Provider", "Record", "TxtProvider",
