@@ -18,6 +18,8 @@ import History from './pages/History'
 import Logs from './pages/Logs'
 import SettingsPage from './pages/Settings'
 import Images from './pages/Images'
+import Integrations from './pages/Integrations'
+import IntegrationEditor from './pages/IntegrationEditor'
 import Modules from './pages/Modules'
 import ModuleEditor from './pages/ModuleEditor'
 import Schedules from './pages/Schedules'
@@ -42,6 +44,7 @@ const NAV: { group: string; items: [string, string, string][] }[] = [
   { group: 'Configuration', items: [
     ['modules', 'Modules', 'modules'],
     ['secrets', 'Secrets', 'key'],
+    ['integrations', 'Integrations', 'plug'],
     ['variables', 'Variables', 'variables'],
     ['code', 'Code', 'code'],
   ] },
@@ -125,6 +128,9 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     case 'code': page = <CodeBrowser initial={route.slice(1).join('/')} />; break
     case 'jobs': page = <Jobs route={route.slice(1)} />; break
     case 'images': page = <Images />; break
+    case 'integrations':
+      page = route[1] ? <IntegrationEditor key={route[1]} id={route[1] === 'new' ? undefined : route[1]} /> : <Integrations />
+      break
     case 'import': page = <ImportVms />; break
     case 'rollout': page = <RolloutPage key={route[1] ?? ''} vm={route[1]} />; break
     case 'modules':

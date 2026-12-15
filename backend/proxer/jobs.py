@@ -26,7 +26,7 @@ from .proxmox import ProxmoxError
 log = logging.getLogger(__name__)
 
 Action = Literal["plan", "apply", "configure", "check", "deploy", "destroy", "drift", "image-build", "power",
-                 "updates", "upgrade"]
+                 "updates", "upgrade", "dns-check", "dns-apply"]
 Status = Literal["queued", "running", "succeeded", "failed", "cancelled"]
 DONE = ("succeeded", "failed", "cancelled")
 KEEP_JOBS = 200
@@ -313,6 +313,8 @@ class JobRunner:
                 if not job.target and not o.get("all"):
                     raise JobFailed("upgrade needs a target VM (or options.all = true for every VM)")
                 ok = e.update(job, names, o)
+            elif job.action in ("dns-check", "dns-apply"):
+                ok = e.dns(job, names, apply=job.action == "dns-apply", delete=o.get("delete", True) is not False)
             else:
                 raise JobFailed(f"unknown action {job.action}")
             if job.stopped_early:

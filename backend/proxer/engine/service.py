@@ -526,6 +526,14 @@ class Engine:
             r.log(f"  ≠ {it['vm']} {what}: {it.get('note') or ''}".rstrip(": "))
         return report
 
+    # --- DNS records on connections (integrations) ------------------------------------
+    def dns(self, r: Reporter, ids: list[str] | None = None, apply: bool = False, delete: bool = True) -> bool:
+        """Check (``apply`` false) or apply the DNS records of the named connections, or of every enabled
+        DNS connection. False when a connection had an error; differences and conflicts are not errors."""
+        from .dns import DnsRunner
+
+        return DnsRunner(self.store, self.address, _actor(r)).run(r, ids, apply, delete)
+
     # --- images ----------------------------------------------------------------------
     def build_image(self, r: Reporter, image_id: str) -> int:
         img = self.store.get_image(image_id)

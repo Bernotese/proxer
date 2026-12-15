@@ -1090,3 +1090,15 @@ tr.muted-row td { color: var(--ink-3); }
 .field-hint.warn-text, .field-hint .warn-text { color: var(--warn-ink); }
 .modal.narrow { width: min(560px, 100%); }
 .ro-why { color: var(--bad-ink); font-size: var(--fs-sm); }
+
+/* --- integrations: connections and their DNS records (pages/Integrations.tsx, IntegrationEditor.tsx) --- */
+.integ-sub { margin-left: 20px; max-width: 520px; }
+.integ-test { max-width: 100%; min-width: 0; }
+.integ-test span:last-child { overflow-wrap: anywhere; }
+.integ-records td, .integ-records-input td { vertical-align: top; }
+.integ-records .badge { margin-left: 6px; }
+.integ-note { font-family: var(--sans); margin-top: 2px; }
+.integ-records-input input:not(.num), .integ-records-input select { width: 100%; min-width: 86px; }
+.integ-records-input td { padding: 4px 6px 4px 0; }
+.integ-notes { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.form-actions { margin-top: 16px; }

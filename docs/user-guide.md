@@ -26,6 +26,7 @@ enough. The module format is described in [modules.md](modules.md), and the inte
 14. [Updating Proxer](#14-updating-proxer)
 15. [Security notes](#15-security-notes)
 16. [Troubleshooting](#16-troubleshooting)
+17. [Integrations: DNS records for your machines](#17-integrations-dns-records-for-your-machines)
 
 ---
 
@@ -75,6 +76,8 @@ The UI, the API and this guide use these words in one meaning each.
 | **Revert** | Resolve infrastructure drift by putting the spec's value back on Proxmox (an apply; you review it on the Rollout page first). |
 | **Adopt** | Resolve infrastructure drift the other way: write Proxmox's value into the spec (a commit). |
 | **Fix** | Resolve guest drift: a configure run on that machine. |
+| **Connection** | One external application Proxer manages over its API (a DNS server), `integrations/<id>.yaml`. Listed under Integrations. |
+| **Take over** | Make a DNS record that exists already, and that Proxer did not create, one of Proxer's, so an apply may change it. |
 
 ---
 
@@ -417,6 +420,7 @@ saving would mean: the YAML file, the Proxmox settings, and the module steps in 
 | Node | Empty means `default_node`. Changing it on an existing VM replaces the VM. |
 | VM ID | Empty means the next free ID. Proxer writes the ID into the file after creating the VM. Locked once the VM exists on Proxmox. |
 | Tags | Comma separated. `proxer` is always added. |
+| Further DNS names | `dns_names`: names this machine gets on your DNS connections next to `<name>.<zone>`, see [section 17](#17-integrations-dns-records-for-your-machines). |
 | Running | Desired power state |
 | Start when the Proxmox host boots | `onboot` |
 | Check the modules on the guest during drift checks | `guest_drift`, see [section 8](#8-drift-adopt-revert-fix) |
@@ -1005,7 +1009,9 @@ lists all runs under `/api/jobs` and the definitions under `/api/job-defs`.
 
 - **Stages** run in order. The **steps** of a stage run one after the other.
 - Each step is one **action** on a **host scope**: `configure`, `check`, `deploy`, `apply`, `plan`,
-  `drift`, `updates`, `upgrade`, `power`, `image-build` or `backup`.
+  `drift`, `updates`, `upgrade`, `power`, `image-build`, `backup`, `dns-check` or `dns-apply` (the
+  last two work on a DNS connection instead of machines, see
+  [section 17](#17-integrations-dns-records-for-your-machines)).
 - **Host scope:** *all machines*, or machines by name and/or tag, minus *except*. The editor shows
   which machines match right now. Machines that are not started in the spec are skipped, unless
   you named them.
@@ -1211,7 +1217,9 @@ The tools: `whoami`, `proxer_info`, `get_schema`, `history`, `list_vms`, `get_vm
 `save_vm`, `delete_vm`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `import_candidates`,
 `import_preview`, `import_vms`, `manage_imported_vm`, `list_images`, `list_modules`,
 `get_module`, `get_updates`, `start_job`, `list_jobs`, `get_job`, `cancel_job`, `list_job_defs`,
-`run_job_def`, `get_vulnerabilities`, `list_secrets`, `get_secret`, `reveal_secret`, `put_secret`, `delete_secret`.
+`run_job_def`, `get_vulnerabilities`, `list_integrations`, `list_integration_types`, `get_integration`,
+`save_integration`, `delete_integration`, `test_integration`, `adopt_dns_record`, `list_secrets`,
+`get_secret`, `reveal_secret`, `put_secret`, `delete_secret`.
 
 Each tool is one REST call made **with the agent's own token**, so nothing new is allowed: a
 `read` token only sees and can only use the reading tools, a `secrets` token only the secret-store
@@ -1297,6 +1305,7 @@ proxer …`. The commands run as the `proxer` user.
 | `proxer configure [VM] [--check]` | Run the modules (or check them) |
 | `proxer drift` | Drift check |
 | `proxer image build ID` | Build an image |
+| `proxer dns check [CONNECTION]`, `proxer dns apply [CONNECTION] [--keep]` | Check or apply the DNS records of one connection, or of every enabled DNS connection (`--keep`: do not remove records that are no longer wanted) |
 | `proxer token create NAME [--scope read\|write\|admin\|secrets] [--expires-days N]`, `proxer token list\|revoke NAME` | API tokens |
 | `proxer user add NAME [--role admin\|operator\|viewer] [--stdin]`, `proxer user list`, `proxer user remove NAME` | Further logins with a role |
 | `proxer set KEY VALUE` | Change one setting in `proxer.yaml` (validated and committed), e.g. `proxer set drift_interval_min 30` |
@@ -1565,3 +1574,148 @@ written. The log of a single run (what a job did on which machine) is on the run
 | A page shows an internal error after a hand edit | A YAML file in the workspace is invalid. Check `git -C /var/lib/proxer/workspace diff` and fix or revert it. |
 | Login locked | Wait 15 minutes, or run `systemctl restart proxer` in the container. `proxer passwd` sets a new password. |
 | Web UI does not load | `systemctl status proxer` and `journalctl -u proxer -n 50` in the container. Check the port in `/etc/proxer/proxer.env`. |
+
+---
+
+## 17. Integrations: DNS records for your machines
+
+Proxer can manage applications outside the guests over their API. The first kind is DNS: Proxer
+creates and updates the DNS records of your machines on the DNS server you already run, so
+`web01.lab.example` resolves without anyone editing a list by hand.
+
+- A **connection** is one application Proxer talks to: its address, a **secret** with the
+  credentials, TLS options and what Proxer should manage there. It is a file,
+  `integrations/<id>.yaml`, committed like everything else. The credentials are never in that file:
+  it only names an entry of the [secret store](#secrets-the-secret-store).
+- A **provider** is the part of Proxer that speaks one product's API. The list below says which
+  products and versions each provider works with.
+
+### Add a connection
+
+1. Store the credentials under **Secrets** first (kind token or password; what exactly, see the
+   table below), in an environment that jobs may use.
+2. **Integrations > + New connection.** Pick the type, give the connection an ID, enter the
+   **endpoint** (the address of the product's web interface or API, `http://` or `https://`) and
+   pick the secret with the key button.
+3. **TLS.** For `https` endpoints Proxer verifies the certificate. A self-signed or private
+   certificate is trusted by pasting its CA (or the certificate itself) into **CA certificate**.
+   Switching verification off works too, but then anyone on the network path could read the
+   credentials.
+4. **Test connection** logs in and reads the version. A failed test says why in plain words:
+   "certificate of https://… is not trusted: add its CA to the connection or switch verification
+   off", "the credentials were refused (HTTP 401)", "the token lacks the permission for … (HTTP
+   403)". The same messages appear in the log of a run.
+5. Set the **zone** and the records (next section), then **Create connection**.
+
+Whoever saves a connection needs read access to the secret it names, and the secret's environment
+must allow jobs. Changing the endpoint of a connection counts as naming the secret anew, so nobody
+can point a connection, and with it the credentials, at another server without being allowed to
+read them. Proxer never follows a redirect from an endpoint and sends credentials only to the
+address in the connection.
+
+### Which records Proxer wants
+
+All of a DNS connection's records live in one **zone** (a domain such as `lab.example`). Proxer
+never reads or touches records outside it.
+
+- **Records from the machines.** With "One record per machine" on, every machine in the host
+  scope (all, or by name and tag, minus except: the same picker as in a job step) gets a record
+  from the **name pattern**, by default `{name}.{zone}`: `web01` becomes `web01.lab.example`. A
+  machine's **Further DNS names** (machine editor, `dns_names`) add more names for the same
+  address: `git` becomes `git.<zone>` on every DNS connection that covers the machine, a full name
+  like `git.lab.example` is used only by the connection with that zone.
+- **The address** is the static address of the machine's first network card. For a DHCP machine it
+  is the address Proxer last saw (from the guest agent, after an apply or a status check). A
+  machine without a known address gets **no record**; the check lists it under "Left out" instead
+  of guessing.
+- **Further records** are explicit ones for things that are not machines: `nas` → `192.168.1.20`,
+  an alias (`CNAME`), an IPv6 address (`AAAA`). A name without the zone is relative to it, `@` is
+  the zone itself. An explicit record wins over a machine record with the same name.
+
+The TTL is optional; empty means the server's default. Not every product stores one (see the table).
+
+### Check and apply
+
+Two runs work on DNS connections. Both are on the connection's page, in job definitions (actions
+**DNS check** and **DNS apply**, so they can run on a schedule or after a deploy), in the CLI
+(`proxer dns check`, `proxer dns apply`) and in the API (`dns-check`, `dns-apply`; the target is
+the connection, empty means every enabled DNS connection).
+
+- **Check** reads the zone and compares. It changes nothing. Differences do not fail the run;
+  only errors do (the server is unreachable, the credentials are refused).
+- **Apply** creates missing records, updates Proxer's records that differ and removes Proxer's
+  records that nothing wants any more (`--keep`, or the option `delete: false`, leaves those).
+
+One broken connection does not stop the others: each connection reports for itself, and the run
+fails at the end if any had an error. The page of a connection shows the last check:
+
+| State | Meaning | An apply |
+|---|---|---|
+| ok | The record is there with the wanted value | does nothing |
+| missing | No record with this name and type | creates it |
+| different | A record of Proxer's has another value or TTL | updates it |
+| conflict | A record with this name exists, has another value and is **not Proxer's** | leaves it alone |
+| to remove | A record Proxer created that is no longer wanted | removes it |
+| foreign | Any other record in the zone (hidden until you ask for them) | never touches it |
+
+Applying twice with the same wanted records changes nothing the second time: a record that is
+there already is "ok", it is never created again.
+
+### Conflicts and ownership
+
+Proxer only ever changes or deletes records it **owns**. It owns a record when it created it or
+when you took it over. That is recorded per connection in `.proxer/integrations.json` (runtime
+data, part of the backup), and where the product has a comment per record (Technitium,
+Cloudflare) Proxer also writes `managed by Proxer` there, so ownership survives a lost state file.
+
+- A record with a wanted name that exists with **another value** and is not Proxer's is a
+  **conflict**. The page shows both values. Nothing happens to it, whatever you run.
+- **Take over** (the button in that row; `POST /api/integrations/<id>/dns/adopt`) makes the record
+  Proxer's. Proxer reads the record again first and refuses when it changed meanwhile. Taking over
+  changes nothing on the server; the next apply sets the wanted value.
+- A record that exists with **exactly the wanted value** is "ok" and stays foreign (marked "not
+  Proxer's"): Proxer will not change or remove it later, also not when the machine goes away.
+- Removing a connection changes nothing on the server. Its records stay.
+
+### Supported products
+
+| Type | Product and versions | What Proxer manages | Credentials and rights |
+|---|---|---|---|
+| `pihole` | **Pi-hole v6.0 or newer** (the REST API of FTL v6; checked against FTL v6.0 to v6.9). Pi-hole v5 has another API and is not supported. | Local DNS records (A, AAAA) and local CNAME records. No TTL for A/AAAA. | The web interface password or an **app password**; no user name. An app password may only change records when `webserver.api.app_sudo` is on (Settings > All settings > Webserver and API). |
+| `adguard` | **AdGuard Home v0.107.30 or newer**, including v1.x (checked against v0.107.67 and v1.0.2). Older 0.107 versions work; an update is then remove + add. | DNS rewrites (an address is an A/AAAA rewrite, a host name a CNAME). No TTL. | User name and password of an AdGuard Home user. Every user may change rewrites. |
+| `technitium` | **Technitium DNS Server 9.0 or newer** (API tokens; checked against the API of 15.6). | A, AAAA and CNAME records of a primary zone that exists; TXT records for certificates. | An **API token** (Administration > Sessions > Create Token), best of a user of its own. That user needs View, Modify and Delete on the zone. |
+| `unifi` | **UniFi OS consoles and gateways with UniFi Network 9.0.114 or newer** (API keys). From Network 10.1 Proxer uses Ubiquiti's official API (DNS policies); on 9.0 to 10.0 the older `static-dns` API, which Ubiquiti does not document. A self-hosted Network Server without UniFi OS is not supported. | Local DNS records (A, AAAA, CNAME) of a site (`site`, default `default`). | An **API key** created on the console itself (Settings > Control Plane > Integrations); a key from unifi.ui.com does not work. The admin who created it needs at least Site Admin. |
+| `cloudflare` | **Cloudflare DNS**, API v4, public zones on every plan. Endpoint: `https://api.cloudflare.com/client/v4`. | A, AAAA and CNAME records of a zone; TXT records for certificates. New records are DNS-only unless `proxied` is on. | An **API token** (not the Global API Key) with Zone > DNS > Edit and Zone > Zone > Read for the zone. With the zone ID in the connection (`zone_id`), DNS > Edit is enough. |
+
+Things to know per product:
+
+- **Pi-hole** restarts its DNS service (FTL) whenever a CNAME record changes; address records do
+  not need that. Pi-hole's certificate is self-signed and renewed with a new CA, so pinning the CA
+  breaks on renewal: use a certificate of your own or switch verification off for it.
+- **AdGuard Home** blocks an address for some minutes after several failed logins and then refuses
+  correct credentials too. Fix the secret, wait, test again.
+- **UniFi** and **Pi-hole** and **AdGuard Home** have no comment per record, so ownership lives in
+  Proxer's own record only. Keep it in your backups.
+- **Cloudflare** is public DNS: records of private addresses are visible to everyone who asks.
+
+Nothing of this was tested against the real products, only against the vendors' API descriptions
+and fakes built from them. Test a new connection with one record first.
+
+### API
+
+```bash
+curl -s -H "$H" $P/api/integrations/types                 # providers, versions, config schema
+curl -s -H "$H" -X PUT $P/api/integrations/lab-dns -d '{
+  "id": "lab-dns", "type": "technitium", "endpoint": "http://dns.lab.example:5380",
+  "credentials": {"secret": "dns/technitium"},
+  "config": {"zone": "lab.example", "machines": {"enabled": true},
+             "records": [{"name": "nas", "type": "A", "value": "192.168.1.20"}]}}'
+curl -s -H "$H" -X POST $P/api/integrations/lab-dns/test  # {"ok": true, "message": "… reachable"}
+curl -s -H "$H" -X POST $P/api/jobs -d '{"action": "dns-check", "target": "lab-dns"}'
+curl -s -H "$H" $P/api/integrations/lab-dns               # last check: dns.items, owned, desired
+curl -s -H "$H" -X POST $P/api/jobs -d '{"action": "dns-apply", "target": "lab-dns"}'
+```
+
+DNS differences are not part of the drift check or the Rollout page; schedule a job with a
+**DNS check** or **DNS apply** step (for example as the last stage of your deploy job).
+

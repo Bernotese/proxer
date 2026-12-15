@@ -21,7 +21,8 @@ Read first: [docs/architecture.md](docs/architecture.md) (design, data flow, API
 ```
 backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyproject.toml
   proxer/main.py         FastAPI app, all /api routes, serves the built UI from proxer/static/
-  proxer/models.py       Pydantic models for every workspace file (VM, Image, Baseline, JobDef, Settings)
+  proxer/models.py       Pydantic models for every workspace file (VM, Image, Baseline, JobDef, Integration,
+                         Settings)
                          and the strict option models per action (check_options)
   proxer/store.py        Workspace git repo: read/write YAML, commit, migrations of old workspaces
   proxer/vault.py        Secret store: .proxer/vault.enc (AES-256-GCM), environments, access levels, audit
@@ -33,10 +34,13 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/scheduler.py    Starts due triggers (job schedules, image `schedule:`, drift interval)
   proxer/notify.py       Discord message at the end of a run of a job definition
   proxer/variables.py    Every input value per machine and its source (GET /api/variables)
+  proxer/integrations/   Connections to external applications: registry + Provider/DnsProvider/TxtProvider
+                         (__init__.py, dns.py), the shared HTTP client (http.py), one file per provider
+                         (pihole, adguard, technitium, unifi, cloudflare)
   proxer/mcp.py          MCP server (POST /api/mcp): each tool is one in-process REST call
   proxer/auth.py         Users and roles (scrypt), signed session cookie, API tokens with scopes, lockout
   proxer/cli.py          `proxer serve|passwd|user|token|doctor|trust|set|plan|apply|deploy|configure|
-                         drift|image build|backup|restore|version`
+                         drift|dns check|dns apply|image build|backup|restore|version`
   proxer/logs.py         Logging setup: levels, redaction of secrets, in-memory buffer for /api/logs
   proxer/doctor.py, backup.py, config.py
   proxer/AGENTS.workspace.md  Copied to the workspace as AGENTS.md on every start
@@ -47,12 +51,14 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
     steps.py             The ten step types: package, apt_repo, file, template, directory, line,
                          download, service, user, command
     images.py            Cloud image → verified download → build VM (import-from) → template, keep N versions
+    dns.py               DNS records on connections: wanted records, diff with ownership, apply, take over
     updates.py           Pending apt/docker updates over SSH, the upgrade run
     vulns.py             Vulnerability scan: package inventory matched against OSV.dev
     ssh.py               OpenSSH client wrapper, one shared connection per guest (LocalConnection for tests)
     cron.py              Cron parser; service.py: the Engine object used by API, jobs and scheduler
   proxer/modules/<id>/   Built-in modules: module.yaml (+ templates/*.j2, files/)
-  tests/                 pytest; fakepve.py = in-memory Proxmox VE 9 API via httpx.MockTransport
+  tests/                 pytest; fakepve.py = in-memory Proxmox VE 9 API via httpx.MockTransport;
+                         fakedns.py = fakes of the DNS products' APIs
 frontend/                React 19 + TypeScript + Vite; builds into backend/proxer/static/
   src/api.ts             Typed fetch wrapper for every endpoint (holds GETs while the session is expired);
                          src/types.ts mirrors the Pydantic models
@@ -60,7 +66,8 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/login.ts           useLoginForm(): state of the login page and of the "session expired" dialog
   src/me.ts              Who is logged in; useRole() gives canWrite / admin for hiding write actions
   src/pages/*.tsx        One page per area: VmList, VmEditor, Rollout, Images, Updates + Vulns, Jobs +
-                         JobEditor, ImportVms, Schedules, Modules + ModuleEditor, Secrets, Variables, CodeBrowser,
+                         JobEditor, ImportVms, Schedules, Modules + ModuleEditor, Secrets, Integrations +
+                         IntegrationEditor, Variables, CodeBrowser,
                          History, Logs, Users, Settings, Login
   src/components/        Shared UI (ui.tsx, icons.tsx, ModuleInputs, PlanTable, RunButtons, LiveStatus,
                          SecretRef, CommandPalette, SessionExpired)
@@ -127,7 +134,8 @@ dependencies from `backend/requirements.lock` (hashes) and the UI's from `packag
   `replace` need `allow_destroy` / `allow_replace`; imported VMs (`imported: true`) are never replaced
   and stay untouched until they carry the tag; a job definition can never destroy VMs
   (`allow_destroy` / `destroy_vmids` are refused in job steps); disks only grow; templates are
-  tagged `proxer-image` + `img-<id>`.
+  tagged `proxer-image` + `img-<id>`. On DNS connections Proxer changes and deletes only records it
+  owns (created or taken over); a foreign record is a conflict, never overwritten.
 - **Modules:** check-then-fix, idempotent. Every `command` step needs `creates`, `unless` or
   `onlyif`; quote shell values with `| quote`. New built-in modules must pass `modules:lint`.
 - **Tests** use `tests/fakepve.py` for Proxmox and `LocalConnection` / fake results for SSH;

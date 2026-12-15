@@ -4,6 +4,7 @@
     images/<id>.yaml     Image
     baseline.yaml        Baseline
     jobs/<id>.yaml       JobDef (pipelines: stages, steps, triggers, notifications)
+    integrations/<id>.yaml  Integration (a connection to an external application, e.g. a DNS server)
     proxer.yaml          Settings
 
 Older files written by the Terraform version (``template``, ``apps``, ``vars``) still load.
@@ -39,6 +40,8 @@ BRIDGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,14}$")
 USER_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 MAC_RE = re.compile(r"^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$")
 MAX_NICS = 8
+# A host name: labels of letters, digits, - and _ (as in _acme-challenge), optionally a leading "*." label.
+DNS_NAME_RE = re.compile(r"^(\*\.)?([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?)(\.[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?)*$")
 
 
 def _match(rx: re.Pattern, what: str, v: str | None) -> str | None:
@@ -174,6 +177,24 @@ class VM(BaseModel):
     # Taken over from Proxmox (Import from Proxmox), not built by Proxer: `image` is not used, the VM is
     # never replaced, and Proxer leaves it alone until the VM carries the `proxer` tag.
     imported: bool = False
+    # Further DNS names of this machine, next to the one a DNS connection builds from its pattern
+    # (integrations/*.yaml, config.machines). A single label ("git") gets the connection's zone; a full
+    # name ("git.lab.example") is used by the connection whose zone it lies in.
+    dns_names: list[str] = Field(default_factory=list)
+
+    @field_validator("dns_names")
+    @classmethod
+    def _dns_names(cls, v: list[str]) -> list[str]:
+        out: list[str] = []
+        for n in v:
+            n = n.strip().lower().rstrip(".")
+            if not n:
+                continue
+            if not DNS_NAME_RE.match(n) or len(n) > 253:
+                raise ValueError(f"not a DNS name: {n!r}")
+            if n not in out:
+                out.append(n)
+        return out
 
     @model_validator(mode="before")
     @classmethod
@@ -463,7 +484,12 @@ class NoOpts(_Opts):
     pass
 
 
-OPTION_MODELS: dict[str, type[_Opts]] = {"apply": ApplyOpts, "deploy": ApplyOpts, "destroy": DestroyOpts,
+class DnsApplyOpts(_Opts):
+    delete: StrictBool = True  # also remove records Proxer created earlier that are no longer wanted
+
+
+OPTION_MODELS: dict[str, type[_Opts]] = {"dns-apply": DnsApplyOpts,
+                                         "apply": ApplyOpts, "deploy": ApplyOpts, "destroy": DestroyOpts,
                                          "drift": DriftOpts, "power": PowerOpts, "upgrade": UpgradeOpts,
                                          "updates": UpdatesOpts}
 
@@ -481,7 +507,9 @@ def check_options(action: str, options: dict[str, Any] | None) -> dict[str, Any]
 
 # --- job definitions (pipelines) -----------------------------------------------------------------
 JobDefAction = Literal["configure", "check", "apply", "deploy", "plan", "drift", "updates", "upgrade",
-                       "image-build", "power", "backup"]
+                       "image-build", "power", "backup", "dns-check", "dns-apply"]
+# Actions whose `target` names a connection (integrations/<id>.yaml); empty = every enabled DNS connection.
+INTEGRATION_ACTIONS = ("dns-check", "dns-apply")
 # Names in the secret store (proxer/vault.py)
 VAULT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,127}$")
 PARAM_RE = re.compile(r"^[a-z_][a-z0-9_]{0,39}$")
@@ -521,7 +549,8 @@ class PipelineStep(BaseModel):
 
     ``modules`` (configure/check/deploy): null runs each VM's own modules incl. the baseline; a list
     runs exactly these modules with these inputs on every host (like a playbook against the inventory).
-    ``target``: the image id for image-build (empty = every image).
+    ``target``: the image id for image-build (empty = every image), the connection id for dns-check
+    and dns-apply (empty = every enabled DNS connection).
     """
     name: str = Field(min_length=1, max_length=80)
     action: JobDefAction
@@ -536,7 +565,7 @@ class PipelineStep(BaseModel):
     def _target(cls, v: str | None) -> str | None:
         v = (v or "").strip()
         if v and not ID_RE.match(v):
-            raise ValueError("an image id: lowercase letters, digits, dots and dashes")
+            raise ValueError("an image or connection id: lowercase letters, digits, dots and dashes")
         return v or None
 
     @model_validator(mode="after")
@@ -549,8 +578,9 @@ class PipelineStep(BaseModel):
                              "the Rollout page or with an ad-hoc run")
         if self.action == "upgrade" and "all" in self.options:
             raise ValueError("options.all: the host scope picks the machines of a step")
-        if self.target and self.action != "image-build":
-            raise ValueError("target is only for image-build (the image id)")
+        if self.target and self.action != "image-build" and self.action not in INTEGRATION_ACTIONS:
+            raise ValueError("target is only for image-build (the image id) and dns-check/dns-apply "
+                             "(the connection id)")
         return self
 
 
@@ -617,6 +647,91 @@ class JobDef(BaseModel):
         for k in v:
             if not PARAM_RE.match(k):
                 raise ValueError(f"param '{k}': lowercase letters, digits and _")
+        return v
+
+
+# --- integrations (connections to external applications) -----------------------------------------
+class IntegrationCredentials(BaseModel):
+    """Where the credentials of a connection are: an entry of the secret store, never the value."""
+    secret: str | None = None  # name of the secret-store entry (API token, API key or password)
+    username: str | None = Field(None, max_length=128)  # for products that log in with a user name
+
+    @field_validator("secret")
+    @classmethod
+    def _secret(cls, v: str | None) -> str | None:
+        v = (v or "").strip()
+        return (_match(VAULT_NAME_RE, "secret name", v) or v) if v else None
+
+    @field_validator("username")
+    @classmethod
+    def _username(cls, v: str | None) -> str | None:
+        v = (v or "").strip()
+        if any(c.isspace() or ord(c) < 32 for c in v):
+            raise ValueError("a user name without spaces")
+        return v or None
+
+
+class IntegrationTLS(BaseModel):
+    verify: bool = True  # false: accept any certificate (self-signed consoles); prefer `ca`
+    ca: str | None = None  # PEM certificate(s) the endpoint's certificate must chain to
+
+    @field_validator("ca")
+    @classmethod
+    def _ca(cls, v: str | None) -> str | None:
+        v = (v or "").strip()
+        if not v:
+            return None
+        if "-----BEGIN CERTIFICATE-----" not in v or "PRIVATE KEY" in v or len(v) > 65536:
+            raise ValueError("a PEM certificate (-----BEGIN CERTIFICATE-----), never a private key")
+        return v + "\n"
+
+
+class Integration(BaseModel):
+    """A connection to one external application Proxer talks to over its API (integrations/<id>.yaml).
+    ``type`` names the provider (GET /api/integrations/types); ``config`` is provider-specific and is
+    checked by the provider's own model when the connection is saved."""
+    id: str
+    name: str = Field("", max_length=80)
+    type: str
+    endpoint: str
+    credentials: IntegrationCredentials = Field(default_factory=IntegrationCredentials)
+    tls: IntegrationTLS = Field(default_factory=IntegrationTLS)
+    enabled: bool = True
+    config: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("id")
+    @classmethod
+    def _id(cls, v: str) -> str:
+        if not ID_RE.match(v):
+            raise ValueError("lowercase letters, digits, dots and dashes")
+        if v in RESERVED_NAMES or v in ("types", "test"):
+            raise ValueError(f"'{v}' is reserved, pick another id")
+        return v
+
+    @field_validator("type")
+    @classmethod
+    def _type(cls, v: str) -> str:
+        if not ID_RE.match(v):
+            raise ValueError("a provider id (see /api/integrations/types)")
+        return v
+
+    @field_validator("endpoint")
+    @classmethod
+    def _endpoint(cls, v: str) -> str:
+        from urllib.parse import urlsplit
+
+        v = v.strip().rstrip("/")
+        try:
+            u = urlsplit(v)
+            _ = u.port
+        except ValueError as e:
+            raise ValueError("not a valid URL") from e
+        if u.scheme.lower() not in ("http", "https") or not u.hostname or any(c.isspace() for c in v):
+            raise ValueError("must be an http:// or https:// URL like https://dns.lab.example:8443")
+        if u.username or u.password:
+            raise ValueError("no credentials in the URL: they belong into the secret store")
+        if u.query or u.fragment:
+            raise ValueError("no query string or fragment")
         return v
 
 

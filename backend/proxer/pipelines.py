@@ -25,7 +25,7 @@ from typing import Any
 from .engine import EngineError, cancelled
 from .engine.service import Engine
 from .engine.vms import ApplyOptions
-from .models import VM, HostScope, JobDef, ModuleSelection, PipelineStep, check_options
+from .models import INTEGRATION_ACTIONS, VM, HostScope, JobDef, ModuleSelection, PipelineStep, check_options
 from .proxmox import ProxmoxError
 from .statefile import load_json
 
@@ -156,7 +156,7 @@ def _structure(jd: JobDef, vms: list[VM]) -> list[dict]:
                     # The apply part covers every host (it is what keeps them stopped); the configure
                     # part skips the same machines a configure step would.
                     skipped = [h for h in hosts if h not in started and h not in st.hosts.names]
-            elif st.action == "image-build":
+            elif st.action == "image-build" or st.action in INTEGRATION_ACTIONS:
                 hosts = [st.target] if st.target else []
             steps.append({"name": st.name, "action": st.action, "hosts": hosts, "skipped_hosts": skipped,
                           "modules": [m.id for m in st.modules] if st.modules is not None else None,
@@ -271,6 +271,9 @@ def _run_step(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list
                 st, ok = "failed", False
             rep.job.event("step_host", stage=rep.stage, step=rep.step, host=img, status=st)
         return ok
+    if a in INTEGRATION_ACTIONS:
+        return engine.dns(rep, [step.target] if step.target else None, apply=a == "dns-apply",
+                          delete=opts.get("delete", True) is not False)
     if a == "backup":
         res = run_backup(engine.store.root)
         if res.get("status") == "succeeded":

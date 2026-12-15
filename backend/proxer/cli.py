@@ -1,6 +1,6 @@
 """`proxer` command: serve the app, manage the login and API tokens, and drive the engine.
 
-`plan`, `apply`, `deploy`, `configure`, `drift` and `image build` talk to the running
+`plan`, `apply`, `deploy`, `configure`, `drift`, `dns check|apply` and `image build` talk to the running
 service's API on this machine (https://127.0.0.1:$PROXER_PORT, or http without TLS), so they share its job queue
 and log. They authenticate with $PROXER_TOKEN, or with a token kept in CONFIG_DIR/cli.token
 that is created on first use.
@@ -79,6 +79,13 @@ def main(argv: list[str] | None = None) -> int:
     im = sub.add_parser("image", help="OS images and templates")
     ims = im.add_subparsers(dest="image_cmd", required=True)
     ims.add_parser("build", help="build a template from an image").add_argument("id")
+    dn = sub.add_parser("dns", help="DNS records on the DNS connections (Integrations)")
+    dns = dn.add_subparsers(dest="dns_cmd", required=True)
+    dc = dns.add_parser("check", help="show missing, different and conflicting records; changes nothing")
+    dc.add_argument("connection", nargs="?", help="only this connection (default: every enabled DNS connection)")
+    da = dns.add_parser("apply", help="create and update the records; remove Proxer's own that are no longer wanted")
+    da.add_argument("connection", nargs="?", help="only this connection (default: every enabled DNS connection)")
+    da.add_argument("--keep", action="store_true", help="do not remove records that are no longer wanted")
     args = ap.parse_args(argv)
 
     if args.cmd == "token":
@@ -88,7 +95,7 @@ def main(argv: list[str] | None = None) -> int:
         return _set(args.key, args.value)
     if args.cmd == "trust":
         return _trust(args.endpoint, args.ca, args.yes)
-    if args.cmd in ("plan", "apply", "deploy", "configure", "drift", "image"):
+    if args.cmd in ("plan", "apply", "deploy", "configure", "drift", "image", "dns"):
         return _job(args)
 
     if args.cmd == "version":
@@ -360,6 +367,10 @@ def _job(args: argparse.Namespace) -> int:
         body["action"] = "check"
     elif cmd == "image":
         body.update(action="image-build", target=args.id)
+    elif cmd == "dns":
+        body.update(action=f"dns-{args.dns_cmd}", target=args.connection)
+        if args.dns_cmd == "apply" and args.keep:
+            body["options"] = {"delete": False}
     try:
         with _http_client(url, token) as c:
             r = c.post("/api/jobs", json=body)

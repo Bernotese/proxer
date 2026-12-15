@@ -4,7 +4,7 @@ import { InputField } from '../components/ModuleInputs'
 import { Badge, Card, ErrorBox, Field, FormArea, ReadOnlyNote } from '../components/ui'
 import { go, useDirtyGuard } from '../router'
 import { useRole } from '../me'
-import type { HostPreview, HostScope, ImageOut, JobDef, JobDefAction, Module, NotifyOn, PipelineStep, Stage, VMOut } from '../types'
+import type { HostPreview, HostScope, ImageOut, IntegrationOut, JobDef, JobDefAction, Module, NotifyOn, PipelineStep, Stage, VMOut } from '../types'
 import { PipelineGraph } from './JobParts'
 import { copy, curlFor, describeCron, graphFromDef, when } from './jobUtils'
 
@@ -19,8 +19,11 @@ const ACTIONS: { id: JobDefAction; label: string; help: string }[] = [
   { id: 'upgrade', label: 'Upgrade', help: 'Install updates (apt, compose stacks), reboot if wanted' },
   { id: 'power', label: 'Power', help: 'Start, stop, shut down or reboot the machines' },
   { id: 'image-build', label: 'Image build', help: 'Build a new template version of an image' },
+  { id: 'dns-check', label: 'DNS check', help: 'DNS connections: which records are missing, different or in conflict (read-only)' },
+  { id: 'dns-apply', label: 'DNS apply', help: 'DNS connections: create and update the records, remove Proxer’s own that are no longer wanted' },
   { id: 'backup', label: 'Backup', help: 'Back up the workspace and Proxer config' },
 ]
+const DNS: JobDefAction[] = ['dns-check', 'dns-apply']
 const SCOPED: JobDefAction[] = ['configure', 'check', 'deploy', 'apply', 'updates', 'upgrade', 'power']
 const MODULES: JobDefAction[] = ['configure', 'check', 'deploy']
 
@@ -48,6 +51,7 @@ export default function JobEditor({ id }: { id?: string }) {
   const [vms, setVms] = useState<VMOut[]>([])
   const [mods, setMods] = useState<Module[]>([])
   const [images, setImages] = useState<ImageOut[]>([])
+  const [connections, setConnections] = useState<IntegrationOut[]>([])
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   // the job as loaded (or the empty one): anything else is an unsaved change
@@ -61,6 +65,7 @@ export default function JobEditor({ id }: { id?: string }) {
     api.vms().then(setVms).catch(() => {})
     api.modules().then(setMods).catch(() => {})
     api.images().then((r) => setImages(r.images)).catch(() => {})
+    api.integrations().then((r) => setConnections(r.integrations.filter((i) => i.capabilities.includes('dns')))).catch(() => {})
   }, [id])
 
   if (!jd) return <ErrorBox error={error} />
@@ -119,7 +124,7 @@ export default function JobEditor({ id }: { id?: string }) {
             <Field label="Stage name"><input value={stage.name} onChange={(e) => setStage(si, { ...stage, name: e.target.value })} /></Field>
             <div className="stack tight">
               {stage.steps.map((step, sj) => (
-                <StepEditor key={sj} step={step} index={sj} count={stage.steps.length} vms={vms} mods={mods} images={images}
+                <StepEditor key={sj} step={step} index={sj} count={stage.steps.length} vms={vms} mods={mods} images={images} connections={connections}
                   secretsSet={secretsSet}
                   onChange={(s) => setStage(si, { ...stage, steps: stage.steps.map((x, j) => (j === sj ? s : x)) })}
                   onMove={(d) => setStage(si, { ...stage, steps: move(stage.steps, sj, d) })}
@@ -146,8 +151,8 @@ export default function JobEditor({ id }: { id?: string }) {
 }
 
 // --- one step ----------------------------------------------------------------------------------------
-function StepEditor({ step, index, count, vms, mods, images, secretsSet, onChange, onMove, onRemove }: {
-  step: PipelineStep; index: number; count: number; vms: VMOut[]; mods: Module[]; images: ImageOut[]; secretsSet: string[]
+function StepEditor({ step, index, count, vms, mods, images, connections, secretsSet, onChange, onMove, onRemove }: {
+  step: PipelineStep; index: number; count: number; vms: VMOut[]; mods: Module[]; images: ImageOut[]; connections: IntegrationOut[]; secretsSet: string[]
   onChange: (s: PipelineStep) => void; onMove: (d: number) => void; onRemove: () => void
 }) {
   const set = (patch: Partial<PipelineStep>) => onChange({ ...step, ...patch })
@@ -169,7 +174,7 @@ function StepEditor({ step, index, count, vms, mods, images, secretsSet, onChang
         <Field label="Action" hint={help}>
           <select value={step.action} onChange={(e) => {
             const a = e.target.value as JobDefAction
-            set({ action: a, modules: MODULES.includes(a) ? step.modules : null, target: a === 'image-build' ? step.target : null, options: {} })
+            set({ action: a, modules: MODULES.includes(a) ? step.modules : null, target: a === step.action || (DNS.includes(a) && DNS.includes(step.action)) ? step.target : null, options: {} })
           }}>
             {ACTIONS.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
           </select>
@@ -183,6 +188,17 @@ function StepEditor({ step, index, count, vms, mods, images, secretsSet, onChang
             {images.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.id})</option>)}
           </select>
         </Field>
+      )}
+      {DNS.includes(step.action) && (
+        <Field label="Connection" hint="Connections are set up under Integrations.">
+          <select value={step.target ?? ''} onChange={(e) => set({ target: e.target.value || null })}>
+            <option value="">every enabled DNS connection</option>
+            {connections.map((i) => <option key={i.id} value={i.id}>{i.name || i.id} ({i.label})</option>)}
+          </select>
+        </Field>
+      )}
+      {step.action === 'dns-apply' && (
+        <label className="check"><input type="checkbox" checked={o.delete !== false} onChange={(e) => opt('delete', e.target.checked)} /> remove records Proxer created that are no longer wanted</label>
       )}
       {step.action === 'upgrade' && (
         <div className="row gap wrap">
@@ -226,7 +242,7 @@ function ChipInput({ values, options, placeholder, onChange }: { values: string[
   )
 }
 
-function HostPicker({ scope, vms, onChange }: { scope: HostScope; vms: VMOut[]; onChange: (s: HostScope) => void }) {
+export function HostPicker({ scope, vms, onChange }: { scope: HostScope; vms: VMOut[]; onChange: (s: HostScope) => void }) {
   const [preview, setPreview] = useState<HostPreview | null>(null)
   const names = vms.map((v) => v.vm.name)
   const tags = useMemo(() => [...new Set(vms.flatMap((v) => v.vm.tags))].sort(), [vms])
