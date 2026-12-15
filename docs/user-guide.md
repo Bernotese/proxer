@@ -420,8 +420,8 @@ saving would mean: the YAML file, the Proxmox settings, and the module steps in 
 |---|---|
 | Name | Lowercase letters, digits and dashes, must start with a letter, at most 63 characters. It becomes the file name and the VM name. It cannot be renamed later. |
 | Description | Shown as the VM's notes in Proxmox |
-| Image | An image id, or a static template key. A new machine starts with the first image that is built. Used when the VM is created: changing it later does not change an existing VM (see [Change a machine](#change-a-machine)). |
-| Node | Empty means `default_node`. Changing it on an existing VM replaces the VM. |
+| Image | An image id, or a static template key. A new machine starts with the first image that is built. Changing it on an existing VM **replaces the VM**: it is destroyed and built again and all data on its disks is lost. That only happens in a run with the "Allow replacing" tick (see [Change a machine](#change-a-machine)). |
+| Node | Empty means `default_node`. Changing it on an existing VM replaces the VM in the same way. |
 | VM ID | Empty means the next free ID. Proxer writes the ID into the file after creating the VM. Locked once the VM exists on Proxmox. |
 | Tags | Comma separated. `proxer` is always added. |
 | Further DNS names | `dns_names`: names this machine gets on your DNS connections next to `<name>.<zone>`, see [section 17](#17-integrations-dns-records-for-your-machines). |
@@ -1580,7 +1580,7 @@ If the container clones the repository itself (installation variant b):
 
 ```bash
 pct exec <CTID> -- proxer-update                              # what this install follows
-pct exec <CTID> -- env PROXER_VERSION=0.8.1 proxer-update     # this release, and stay on it
+pct exec <CTID> -- env PROXER_VERSION=X.Y.Z proxer-update     # this release, and stay on it
 pct exec <CTID> -- env PROXER_VERSION=latest proxer-update    # newest release, follow releases again
 ```
 
@@ -1593,7 +1593,7 @@ releases before 0.8 bring their own installer without the lockfile (to leave suc
 again, name the target as `PROXER_REF=vX.Y.Z proxer-update` once), and Proxer does not migrate a
 workspace backwards: restore a backup from that version if needed.
 
-`PROXER_VERSION` works the same for a new install (`PROXER_VERSION=0.8.1 bash proxer.sh`).
+`PROXER_VERSION` works the same for a new install (`PROXER_VERSION=X.Y.Z bash proxer.sh`).
 `PROXER_REF=<branch>` installs a development branch instead of a release; the dependencies still
 come from that branch's lockfile.
 
@@ -1606,7 +1606,7 @@ If you installed from a local checkout (variant a), there is no git remote in th
 Check out the release you want and copy it in:
 
 ```bash
-cd /root/proxer && git fetch --tags && git checkout v0.8.1
+cd /root/proxer && git fetch --tags && git checkout vX.Y.Z
 tar -czf /tmp/proxer-src.tar.gz --exclude=.git --exclude=node_modules .
 pct push <CTID> /tmp/proxer-src.tar.gz /root/proxer-src.tar.gz
 pct push <CTID> install/proxer-install.sh /root/proxer-install.sh

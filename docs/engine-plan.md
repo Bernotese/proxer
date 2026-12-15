@@ -1,8 +1,8 @@
 # Proxer engine plan: from Terraform + Ansible to a native engine
 
-Status: accepted (replaces the recommendation in `decision-engine.md`) · 2026-12-12
+Status: accepted · 2026-12-12
 
-> **Status as of 0.7.** This is the design plan the native engine was built from in v0.2. It is
+> **Status as of 0.9.** This is the design plan the native engine was built from in v0.2. It is
 > kept as a record of the reasoning; sections 1 to 12 were corrected where the code went another
 > way, and each such place says so. What the code does today is described in
 > [architecture.md](architecture.md) and [user-guide.md](user-guide.md).
@@ -11,7 +11,8 @@ Status: accepted (replaces the recommendation in `decision-engine.md`) · 2026-1
 > certificate, update status and upgrades (v0.3); job definitions (pipelines) with schedules,
 > webhooks and Discord notifications, the module editor, baseline (v0.4); the secret store with
 > environments and an audit trail, users and roles, image customisation (v0.5); the rollout page,
-> the MCP server, the vulnerability scan (v0.6); the system log (v0.7). Modules added: ssh,
+> the MCP server, the vulnerability scan (v0.6); the system log (v0.7); see
+> [Current roadmap](#14-current-roadmap) for what came with 0.8 and 0.9. Modules added: ssh,
 > firewall, motd, zsh, compose-app, container, apache, mariadb, nfs, router.
 >
 > Not built, although planned here: see [Current roadmap](#14-current-roadmap).
@@ -244,14 +245,14 @@ and shows the next run in the UI. Image `schedule:` fields and the drift interva
 
 ## 11. What was missing from the list
 
-The "State" column is the state as of 0.7; the version numbers the plan once gave are gone.
+The "State" column is the state as of 0.9; the version numbers the plan once gave are gone.
 
 | Topic | Why it matters | State |
 |---|---|---|
 | Secrets | DB passwords, tokens: kept out of git, injected at runtime | done: the secret store (v0.5) |
 | Snapshots before risky changes | one-click rollback when an apply or module run breaks a VM | open |
 | Backups of VMs (vzdump/PBS jobs) | the brain should also own backup policy | open |
-| Notifications (ntfy, email, webhook) | drift found, build failed, schedule missed | partly: Discord per job definition; ntfy, e-mail and global notifications are open |
+| Notifications (ntfy, email, webhook) | drift found, build failed, schedule missed | partly: Discord per job definition, and Discord alerts for new security findings (`alerts` in the settings, 0.8); ntfy, e-mail and other global notifications are open |
 | IP address management | avoid collisions, hand out static IPs from a range | open |
 | DNS records (Pi-hole/AdGuard/Technitium) | `web01.lab` resolves without manual edits | built in 0.9: connections under Integrations (Pi-hole, AdGuard Home, Technitium, UniFi, Cloudflare), `dns-check` / `dns-apply` |
 | LXC guests | many homelab services run better as containers | open |
@@ -259,7 +260,7 @@ The "State" column is the state as of 0.7; the version numbers the plan once gav
 | Dependencies between VMs | DB before app; outputs of one module as inputs of another | open |
 | Audit log | who changed what, through UI/API/token | partly: git author per commit, an audit trail for the secret store, the system log; a general audit log is open |
 | Health checks per module | "is nginx answering on :80?" shown in the UI | open |
-| Patch management | `apt upgrade` window with reboot policy | partly: update status, upgrade runs, `upgrade` steps in scheduled jobs; an automatic update and vulnerability schedule is open |
+| Patch management | `apt upgrade` window with reboot policy | done: update status, upgrade runs with an optional reboot, `upgrade` steps in scheduled jobs, and the automatic update and vulnerability check (`updates_interval_hours`, 0.8) |
 | Git remote push | off-box copy of the spec (GitLab) | open |
 | Importing existing VMs | adopt what already runs on the cluster | done in 0.8 (`engine/importer.py`, issue #4) |
 

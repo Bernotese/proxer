@@ -110,6 +110,7 @@ make lock-upgrade                      # move all locked versions to the newest
 npm ci
 npm run lint                           # oxlint
 npx tsc -b                             # type check
+npm test                               # Vitest (src/**/*.test.ts(x), happy-dom); npx vitest = watch mode
 npm run build                          # tsc + vite build into backend/proxer/static
 
 # dev servers (repo root)
@@ -124,6 +125,7 @@ shellcheck install/*.sh backend/proxer/engine/bootstrap.sh                # inst
 
 `backend:lint` (ruff) · `backend:lock` (`backend/requirements.lock` matches `pyproject.toml`) ·
 `frontend:lint` (oxlint + tsc) · `backend:test` (pytest, JUnit report) ·
+`frontend:test` (Vitest, JUnit report) ·
 `modules:lint` (every built-in module loads without errors) · `frontend:build` · `package`
 (wheel incl. UI and modules) · `release:upload` on tags `vX.Y.Z`. Pipelines run for MRs, for
 branches without an MR, and for tags. Run the local equivalents above before pushing.

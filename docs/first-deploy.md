@@ -25,7 +25,7 @@ re-running `proxer.sh` would create a second container. To update, copy the
 new source in and re-run the in-container installer:
 
 ```bash
-cd /root/proxer && git fetch --tags && git checkout v0.8.1   # the release to install
+cd /root/proxer && git fetch --tags && git checkout vX.Y.Z   # the release to install
 tar -czf /tmp/proxer-src.tar.gz --exclude=.git --exclude=node_modules .
 pct push <CTID> /tmp/proxer-src.tar.gz /root/proxer-src.tar.gz
 pct push <CTID> install/proxer-install.sh /root/proxer-install.sh
@@ -35,9 +35,9 @@ pct exec <CTID> -- env PROXER_SOURCE_TARBALL=/root/proxer-src.tar.gz bash /root/
 Option (b) is easier to keep up to date: `pct exec <CTID> -- proxer-update`.
 
 Which version: (b) installs the **latest release** (the newest tag `vX.Y.Z`), or the one named
-with `PROXER_VERSION=0.8.1`; `proxer-update` later follows the latest release or stays on the
+with `PROXER_VERSION=X.Y.Z`; `proxer-update` later follows the latest release or stays on the
 pinned one ([user guide, section 14](user-guide.md#14-updating-proxer)). (a) installs the checkout
-as it is, so check out the tag you want first (`git checkout v0.8.1`). Either way the Python and
+as it is, so check out the tag you want first (`git checkout vX.Y.Z`). Either way the Python and
 npm dependencies are installed exactly as recorded in that source (`backend/requirements.lock`
 with hashes, `frontend/package-lock.json`).
 

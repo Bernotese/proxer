@@ -415,8 +415,8 @@ login to a reverse proxy.
 
 ## Next milestones
 
-See "Status as of 0.7" and "Current roadmap" in [engine-plan.md](engine-plan.md). Still open:
+See "Status as of 0.9" and "Current roadmap" in [engine-plan.md](engine-plan.md). Still open:
 snapshots before apply, a general audit log, git remote push, health checks per module, ntfy and
 e-mail notifications, a caddy module, multi-node, IPAM, VM dependencies and outputs, vzdump/PBS
-policies, LXC guests, further integrations, an automatic update and vulnerability schedule, and global
-notifications.
+policies, LXC guests, further integrations, and global notifications beyond the
+security alerts.
