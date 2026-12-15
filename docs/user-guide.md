@@ -27,6 +27,7 @@ enough. The module format is described in [modules.md](modules.md), and the inte
 15. [Security notes](#15-security-notes)
 16. [Troubleshooting](#16-troubleshooting)
 17. [Integrations: DNS records for your machines](#17-integrations-dns-records-for-your-machines)
+18. [Integrations: Nginx Proxy Manager](#18-integrations-nginx-proxy-manager)
 
 ---
 
@@ -76,8 +77,9 @@ The UI, the API and this guide use these words in one meaning each.
 | **Revert** | Resolve infrastructure drift by putting the spec's value back on Proxmox (an apply; you review it on the Rollout page first). |
 | **Adopt** | Resolve infrastructure drift the other way: write Proxmox's value into the spec (a commit). |
 | **Fix** | Resolve guest drift: a configure run on that machine. |
-| **Connection** | One external application Proxer manages over its API (a DNS server), `integrations/<id>.yaml`. Listed under Integrations. |
-| **Take over** | Make a DNS record that exists already, and that Proxer did not create, one of Proxer's, so an apply may change it. |
+| **Connection** | One external application Proxer manages over its API (a DNS server, Nginx Proxy Manager), `integrations/<id>.yaml`. Listed under Integrations. |
+| **Take over** | Make a DNS record or a proxy host that exists already, and that Proxer did not create, one of Proxer's, so an apply may change it. |
+| **Proxy host** | One entry of Nginx Proxy Manager: a set of domain names forwarded to a target. Proxer identifies it by its domain names. |
 
 ---
 
@@ -1009,9 +1011,10 @@ lists all runs under `/api/jobs` and the definitions under `/api/job-defs`.
 
 - **Stages** run in order. The **steps** of a stage run one after the other.
 - Each step is one **action** on a **host scope**: `configure`, `check`, `deploy`, `apply`, `plan`,
-  `drift`, `updates`, `upgrade`, `power`, `image-build`, `backup`, `dns-check` or `dns-apply` (the
-  last two work on a DNS connection instead of machines, see
-  [section 17](#17-integrations-dns-records-for-your-machines)).
+  `drift`, `updates`, `upgrade`, `power`, `image-build`, `backup`, `dns-check`, `dns-apply`,
+  `proxy-check` or `proxy-apply` (the last four work on a connection instead of machines, see
+  [section 17](#17-integrations-dns-records-for-your-machines) and
+  [section 18](#18-integrations-nginx-proxy-manager)).
 - **Host scope:** *all machines*, or machines by name and/or tag, minus *except*. The editor shows
   which machines match right now. Machines that are not started in the spec are skipped, unless
   you named them.
@@ -1218,7 +1221,8 @@ The tools: `whoami`, `proxer_info`, `get_schema`, `history`, `list_vms`, `get_vm
 `import_preview`, `import_vms`, `manage_imported_vm`, `list_images`, `list_modules`,
 `get_module`, `get_updates`, `start_job`, `list_jobs`, `get_job`, `cancel_job`, `list_job_defs`,
 `run_job_def`, `get_vulnerabilities`, `list_integrations`, `list_integration_types`, `get_integration`,
-`save_integration`, `delete_integration`, `test_integration`, `adopt_dns_record`, `list_secrets`,
+`save_integration`, `delete_integration`, `test_integration`, `adopt_dns_record`, `get_proxy`,
+`adopt_proxy_host`, `preview_proxy_import`, `import_proxy_hosts`, `list_secrets`,
 `get_secret`, `reveal_secret`, `put_secret`, `delete_secret`.
 
 Each tool is one REST call made **with the agent's own token**, so nothing new is allowed: a
@@ -1306,6 +1310,7 @@ proxer …`. The commands run as the `proxer` user.
 | `proxer drift` | Drift check |
 | `proxer image build ID` | Build an image |
 | `proxer dns check [CONNECTION]`, `proxer dns apply [CONNECTION] [--keep]` | Check or apply the DNS records of one connection, or of every enabled DNS connection (`--keep`: do not remove records that are no longer wanted) |
+| `proxer proxy check [CONNECTION]`, `proxer proxy apply [CONNECTION] [--keep]` | Check or apply the proxy hosts and certificates of one proxy connection, or of every enabled one (`--keep`: do not remove hosts and certificate uploads that are no longer wanted) |
 | `proxer token create NAME [--scope read\|write\|admin\|secrets] [--expires-days N]`, `proxer token list\|revoke NAME` | API tokens |
 | `proxer user add NAME [--role admin\|operator\|viewer] [--stdin]`, `proxer user list`, `proxer user remove NAME` | Further logins with a role |
 | `proxer set KEY VALUE` | Change one setting in `proxer.yaml` (validated and committed), e.g. `proxer set drift_interval_min 30` |
@@ -1719,3 +1724,155 @@ curl -s -H "$H" -X POST $P/api/jobs -d '{"action": "dns-apply", "target": "lab-d
 DNS differences are not part of the drift check or the Rollout page; schedule a job with a
 **DNS check** or **DNS apply** step (for example as the last stage of your deploy job).
 
+---
+
+## 18. Integrations: Nginx Proxy Manager
+
+Proxer can manage the proxy hosts of an **Nginx Proxy Manager** (NPM) you already run: which domain
+goes to which machine, with which certificate. The wanted proxy hosts are part of the connection
+(`integrations/<id>.yaml`, committed); NPM is read live, like Proxmox.
+
+Supported: **Nginx Proxy Manager 2.9 or newer** (the API was checked against the API schema of
+2.9.22, 2.10.4, 2.11.3, 2.12.6, 2.13.5 and 2.17.1). Proxer manages **proxy hosts**, uploads
+**custom certificates** and refers to **access lists** by name.
+
+Out of scope, and never changed by Proxer: redirection hosts, 404 hosts, streams, the custom
+locations of a proxy host, "trust forwarded proto", access lists themselves, users and settings,
+and certificates NPM issues itself with Let's Encrypt (Proxer can assign them, NPM renews them).
+
+### Connect
+
+1. In NPM, create a user for Proxer (Users > Add User) with an e-mail address and a password, and
+   **no two-factor authentication**. Either make it an administrator, or give it these permissions:
+   item visibility **All Items**, **Manage** on Proxy Hosts and on Certificates, at least **View**
+   on Access Lists. Only an administrator may set a proxy host's advanced configuration.
+2. Put the password into the secret store (**Secrets > + New**, kind password, e.g. `npm/password`).
+3. **Integrations > + New connection**, type *Nginx Proxy Manager*. Endpoint: the address of NPM's
+   admin interface (port 81 by default, e.g. `http://npm.lab.example:81`). User name: the e-mail
+   address. Secret: the entry from step 2. **Test connection** logs in and reads the proxy hosts.
+
+Proxer logs in with e-mail address and password, gets a token that is valid for a day, and logs in
+again when the token runs out or NPM refuses it. Over plain `http` the password crosses the network
+unencrypted; put NPM's admin interface behind https where you can.
+
+### Proxy hosts
+
+On the connection's page, **+ Proxy host** (or `config.proxy_hosts` in the file):
+
+```yaml
+config:
+  proxy_hosts:
+    - domains: [git.example.com, www.git.example.com]
+      scheme: http                # how NPM talks to the target: http or https
+      vm: web01                   # a machine of this workspace ...
+      # forward_host: 192.168.1.20  # ... or a literal host name or address (exactly one of the two)
+      forward_port: 3000
+      certificate: certs/example  # see Certificates; leave out for http only
+      ssl_forced: true            # the switches: ssl_forced, http2, hsts, hsts_subdomains,
+      websockets: true            #   block_exploits, websockets, caching (all off by default)
+      access_list: staff          # an access list of NPM, by its name (optional)
+      advanced_config: ""         # extra nginx configuration (optional)
+      enabled: true
+```
+
+- **The target** is a machine (`vm`) or a literal host. For a machine Proxer looks up its address
+  at every check and apply the way the DNS records do: the first network card's static address,
+  else the address Proxer last saw. A machine without a known address is an error of that host;
+  nothing is guessed. Proxy hosts are always listed explicitly: there is no "one proxy host per
+  machine" pattern as DNS has it.
+- **The identity of a proxy host is its set of domain names.** Proxer finds a host again by its
+  domains, not by NPM's number. When you add or remove a domain of a host Proxer owns, the host is
+  changed in place.
+- `ssl_forced` and `http2` need a certificate, `hsts` needs `ssl_forced`, `hsts_subdomains` needs
+  `hsts`: NPM switches them off otherwise, so Proxer refuses the combination when you save.
+
+**Check** and **Apply** are runs, like for DNS: buttons on the connection's page, the actions
+**Proxy check** and **Proxy apply** in job definitions, `proxer proxy check|apply` in the CLI and
+`proxy-check` / `proxy-apply` in the API (target = the connection, empty = every enabled proxy
+connection). The check changes nothing. For every wanted host it says:
+
+| State | Meaning | Apply |
+|---|---|---|
+| ok | On the proxy as wanted. | nothing |
+| missing | No proxy host has any of these domains. | creates it |
+| different | A host Proxer owns differs (the row lists the settings). | updates it |
+| conflict | A host Proxer does **not** own has these domains (or some of them) with other settings. | leaves it alone |
+| error | Proxer cannot work the host out: unknown machine or address, certificate or access list. | leaves it alone; the run fails |
+| to remove | A host Proxer owns that is no longer wanted. | removes it (not with `--keep` / `delete: false`) |
+| foreign | Any other proxy host. | never touched |
+
+Applying twice changes nothing the second time. Errors stay with their host: the other hosts are
+still applied, and the run fails at the end.
+
+**Ownership.** Proxer changes and removes only proxy hosts it created, imported or took over. That
+is recorded per connection in `.proxer/integrations.json` (NPM's number of the host together with
+its domains) and as a marker in the host's `meta` in NPM, so ownership survives a lost state file.
+A host that was there before with exactly the wanted settings is *ok* and stays foreign. A host
+with other settings is a **conflict**: **Take over** in that row
+(`POST /api/integrations/<id>/proxy/adopt`) makes it Proxer's, after reading it again; the next
+apply then changes it. Settings Proxer does not manage (custom locations) stay as they are.
+
+### Certificates
+
+A proxy host's `certificate` is one of:
+
+- **the name of a certificate in Proxer's secret store** (kind *certificate*: the value is the
+  certificate PEM, the field `private_key` its key, the optional field `chain` the intermediates).
+  An apply uploads it to NPM as a custom certificate named `proxer:<secret name>` and assigns it to
+  every host that names it. When the secret store later holds **another certificate** under that
+  name (a renewal), the check shows the certificate as *to renew* and its hosts as *different*; the
+  apply uploads the new one, moves the hosts to it and removes the older upload once no proxy host
+  uses it any more. Which upload is current is kept in the state (its SHA-256 fingerprint and
+  expiry); without the state Proxer recognises its upload by name and expiry, so no duplicates
+  pile up.
+- **`npm:<id>` or `npm:<name>`**: a certificate NPM holds itself, for example one it issued with
+  Let's Encrypt. Proxer only assigns it; NPM keeps and renews it.
+- nothing: the host is served over http only.
+
+Whoever saves a proxy host with a certificate from the secret store needs read access to that
+entry (it is sent to NPM with its private key), and the entry's environment must allow jobs. The
+private key is passed to NPM and nowhere else: it is in no log, no run, no report and not in git.
+
+**Renewed certificates automatically.** Create a job definition with one step **Proxy apply** on
+the connection and start it whenever the certificate in the secret store changes: from the
+certificate's rollout hook when Proxer issues and renews it (Let's Encrypt), from a schedule (a
+daily Proxy apply is cheap: it writes nothing when nothing changed), or with the job's trigger
+token after you replaced the entry by hand or over the API. The step picks up whatever certificate
+the store holds at that moment.
+
+### Import what NPM already has
+
+**Import from the proxy** on the connection's page reads every proxy host and shows what an import
+would do; the same over the API:
+
+```bash
+curl -s -H "$H" $P/api/integrations/npm/proxy/import                 # candidates and what is left out
+curl -s -H "$H" -X POST $P/api/integrations/npm/proxy/import/preview -d '{"host_ids": [1, 2]}'
+curl -s -H "$H" -X POST $P/api/integrations/npm/proxy/import -d '{"host_ids": [1, 2], "confirm": true}'
+```
+
+The preview shows per host the entry that would be written, what **cannot be mapped** (custom
+locations, "trust forwarded proto"; these stay on the proxy as they are and Proxer does not manage
+them) and **conflicts**, with which a host cannot be imported: one of its domains is already in
+another wanted proxy host, its certificate or access list is not visible to Proxer's NPM user, or
+its target is not a plain host. Redirection hosts, 404 hosts and streams are listed as not imported.
+
+Confirming writes the entries into the connection (one commit) and records that the hosts are
+Proxer's. **Nothing changes in NPM**: an apply right after the import finds everything as wanted.
+Certificates NPM issued are referenced as `npm:<id>`, not copied; their keys stay in NPM. A
+certificate Proxer uploaded from the secret store is mapped back to its secret. Importing a host
+again maps it onto the entry with the same domains (no duplicates) and takes NPM's current settings
+into it; the dialog preselects only hosts that are new.
+
+### Good to know
+
+- Proxer was built against NPM's published API schema and source and is tested with a simulated
+  NPM. The API has been stable since 2.9 and Proxer sends only fields that exist in all of these
+  versions; if a release behaves differently, the run's log names the request that failed.
+- NPM applies a change to nginx when a proxy host is saved. A renewed certificate is therefore
+  uploaded as a new certificate and the hosts are moved to it, instead of overwriting the files
+  of the old one.
+- When NPM was set up anew (other numbers for the same hosts), run a check: hosts with Proxer's
+  marker are recognised, others show as conflict or foreign and can be imported or taken over.
+- Proxy differences are not part of the drift check or the Rollout page; schedule a job with a
+  **Proxy check** or **Proxy apply** step.

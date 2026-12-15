@@ -15,8 +15,8 @@ tools at `POST /api/mcp` (with an API token); `rollout_preview` shows what a dep
 | `modules/<id>/module.yaml` | Your own modules; same id as a built-in replaces it. Format: `GET /api/modules/<id>` for an example, `/api/schema/module`, step types: `GET /api/step-types` | yes (or `PUT /api/modules/<id>`) |
 | `baseline.yaml` | `enabled`, `modules: [{id, inputs}]`, `exclude: [vm names]`: modules every VM gets before its own | yes (or `PUT /api/baseline`) |
 | `jobs/<id>.yaml` | Job definitions (pipelines), see below; `/api/schema/job` | yes (or `PUT /api/job-defs/<id>`) |
-| `integrations/<id>.yaml` | Connections to external applications (DNS servers), see below; `/api/schema/integration`, provider configs: `GET /api/integrations/types` | yes (or `PUT /api/integrations/<id>`) |
-| `.proxer/` | Runtime (git-ignored): `integrations.json` (DNS records Proxer owns per connection, last checks), runs (`jobs/`), drift report, update status (`updates.json`), vulnerability scan (`vulns.json`), addresses, the encrypted secret store (`vault.enc`) and its audit log, SSH known hosts | **no** |
+| `integrations/<id>.yaml` | Connections to external applications (DNS servers, Nginx Proxy Manager), see below; `/api/schema/integration`, provider configs: `GET /api/integrations/types` | yes (or `PUT /api/integrations/<id>`) |
+| `.proxer/` | Runtime (git-ignored): `integrations.json` (DNS records and proxy hosts Proxer owns per connection, uploaded certificates, last checks), runs (`jobs/`), drift report, update status (`updates.json`), vulnerability scan (`vulns.json`), addresses, the encrypted secret store (`vault.enc`) and its audit log, SSH known hosts | **no** |
 
 ## VM file (`vms/<name>.yaml`)
 
@@ -88,7 +88,7 @@ params:                      # variables a run may set; used as ${name} in modul
 A connection is one external application Proxer manages over its API. Types (`GET /api/integrations/types`
 lists them with their `config` schema, supported versions and the rights the credentials need):
 `pihole`, `adguard`, `technitium`, `unifi`, `cloudflare`: all DNS; `technitium` and `cloudflare` can
-also set TXT records (capability `txt`).
+also set TXT records (capability `txt`). `npm` = Nginx Proxy Manager (capability `proxy`), see below.
 
 ```yaml
 id: lab-dns                 # = file name
@@ -122,6 +122,48 @@ Proxer` in the record's comment on Technitium and Cloudflare). A record with a w
 exists with another value and is not Proxer's is a **conflict**: shown with both values and left alone
 until someone takes it over (`POST /api/integrations/<id>/dns/adopt {name, type, expected}`; ask the
 user first). Never edit `.proxer/integrations.json` by hand.
+
+### Proxy connection (`type: npm`, Nginx Proxy Manager 2.9+)
+
+```yaml
+id: npm
+type: npm
+endpoint: http://npm.lab.example:81         # NPM's admin interface
+credentials:
+  username: proxer@lab.example              # e-mail address of an NPM user without 2FA
+  secret: npm/password                      # NAME of the secret-store entry with its password
+config:
+  proxy_hosts:                              # the proxy hosts Proxer wants; others are never changed
+    - domains: [git.example.com]            # the set of domains is the host's identity (unique per connection)
+      scheme: http                          # http | https, how NPM talks to the target
+      vm: web01                             # a machine of this workspace (its address is looked up per run) ...
+      # forward_host: 192.168.1.20          # ... or a literal host/address: exactly one of vm and forward_host
+      forward_port: 3000
+      certificate: certs/example            # NAME of a secret-store entry of kind certificate (value = PEM,
+                                            #   fields private_key and chain), or npm:<id or name> for a
+                                            #   certificate NPM holds itself, or left out
+      ssl_forced: false                     # needs a certificate; also: http2 (needs a certificate),
+      hsts: false                           #   hsts (needs ssl_forced), hsts_subdomains (needs hsts),
+      block_exploits: false                 #   websockets, caching
+      access_list: staff                    # an NPM access list by name (optional)
+      advanced_config: ""                   # extra nginx configuration (NPM: administrators only)
+      enabled: true
+```
+
+Runs: `proxy-check` (changes nothing) and `proxy-apply` (creates and updates hosts, uploads a store
+certificate as `proxer:<secret name>` and replaces it when the store holds another one, removes hosts
+Proxer owns that are no longer wanted and superseded uploads, unless `options.delete: false`);
+`target` = connection id, empty = every enabled proxy connection. Item states: `ok`, `create`,
+`update`, `conflict`, `error` (unknown machine/address, certificate or access list: the run fails,
+other hosts are still applied), `delete`, `foreign`. **Ownership:** Proxer only changes or deletes
+proxy hosts it created, imported or took over (`.proxer/integrations.json`, plus a marker in the
+host's `meta`). A host with wanted domains that is not Proxer's and differs is a **conflict**: left
+alone until `POST /api/integrations/<id>/proxy/adopt {host_id, domains}` (ask the user first).
+Existing hosts come in with `POST /api/integrations/<id>/proxy/import/preview {host_ids}` and
+`POST /api/integrations/<id>/proxy/import {host_ids, confirm: true}` (writes `proxy_hosts`, changes
+nothing in NPM; a host that is imported again replaces its entry). A job definition with a
+`proxy-apply` step is how a renewed certificate reaches NPM (start it from the certificate's rollout
+hook or a schedule). Never put a certificate or key into the connection file.
 
 ## Rules
 
@@ -227,9 +269,10 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET/POST /api/discord/webhooks`, `POST /api/discord/test` | Discord webhook URLs in the vault (names only) |
 | `GET /api/integrations`, `GET /api/integrations/types`, `GET/PUT/DELETE /api/integrations/{id}` | connections to external applications (DNS); one connection comes with its last DNS check (`dns.items`: `ok`, `create`, `update`, `conflict`, `delete`, `foreign`), the records Proxer owns and the ones it wants |
 | `POST /api/integrations/{id}/test`, `POST /api/integrations/{id}/dns/adopt` | connection test (`{ok, message}`; body = an unsaved connection to test that instead); take over a conflicting DNS record |
+| `GET /api/integrations/{id}/proxy`, `GET .../proxy/options`, `POST .../proxy/adopt`, `GET .../proxy/import`, `POST .../proxy/import/preview`, `POST .../proxy/import` | proxy connection: last check (`report.items`, `report.certificates`), wanted hosts and what Proxer owns; NPM's certificates and access lists for references; take over a conflicting host; import existing hosts (candidates, preview, confirm) |
 | `GET /api/status`, `GET /api/vms/{name}/status`, `GET /api/nodes` | live status |
 | `GET /api/doctor` | readiness checks |
-| `POST /api/jobs {action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `image-build`, `power` (`options.action`: start, stop, shutdown, reboot, reset), `updates` (option `vulns`), `upgrade` (target VM or `options.all`; options `apt`, `packages`, `docker`, `stacks`, `prune`, `reboot`), `dns-check`, `dns-apply` (target connection id or empty; option `delete`); `apply`/`deploy` options: `allow_destroy` + `destroy_vmids`, `allow_replace` |
+| `POST /api/jobs {action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `image-build`, `power` (`options.action`: start, stop, shutdown, reboot, reset), `updates` (option `vulns`), `upgrade` (target VM or `options.all`; options `apt`, `packages`, `docker`, `stacks`, `prune`, `reboot`), `dns-check`, `dns-apply` (target connection id or empty; option `delete`), `proxy-check`, `proxy-apply` (the same for proxy connections); `apply`/`deploy` options: `allow_destroy` + `destroy_vmids`, `allow_replace` |
 | `GET /api/jobs`, `GET /api/jobs/{id}`, `GET /api/jobs/{id}/stream`, `POST /api/jobs/{id}/cancel\|rerun` | runs (SSE stream; `pipeline` = stage/step/host status) |
 | `GET /api/files`, `GET /api/history` | workspace files, git log |
 

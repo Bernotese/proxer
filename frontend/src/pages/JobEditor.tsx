@@ -21,9 +21,12 @@ const ACTIONS: { id: JobDefAction; label: string; help: string }[] = [
   { id: 'image-build', label: 'Image build', help: 'Build a new template version of an image' },
   { id: 'dns-check', label: 'DNS check', help: 'DNS connections: which records are missing, different or in conflict (read-only)' },
   { id: 'dns-apply', label: 'DNS apply', help: 'DNS connections: create and update the records, remove Proxer’s own that are no longer wanted' },
+  { id: 'proxy-check', label: 'Proxy check', help: 'Proxy connections (Nginx Proxy Manager): which proxy hosts are missing, different or in conflict, which certificates are to renew (read-only)' },
+  { id: 'proxy-apply', label: 'Proxy apply', help: 'Proxy connections: create and update the proxy hosts, upload renewed certificates from the secret store, remove Proxer’s own hosts that are no longer wanted' },
   { id: 'backup', label: 'Backup', help: 'Back up the workspace and Proxer config' },
 ]
 const DNS: JobDefAction[] = ['dns-check', 'dns-apply']
+const PROXY: JobDefAction[] = ['proxy-check', 'proxy-apply']
 const SCOPED: JobDefAction[] = ['configure', 'check', 'deploy', 'apply', 'updates', 'upgrade', 'power']
 const MODULES: JobDefAction[] = ['configure', 'check', 'deploy']
 
@@ -65,7 +68,7 @@ export default function JobEditor({ id }: { id?: string }) {
     api.vms().then(setVms).catch(() => {})
     api.modules().then(setMods).catch(() => {})
     api.images().then((r) => setImages(r.images)).catch(() => {})
-    api.integrations().then((r) => setConnections(r.integrations.filter((i) => i.capabilities.includes('dns')))).catch(() => {})
+    api.integrations().then((r) => setConnections(r.integrations)).catch(() => {})
   }, [id])
 
   if (!jd) return <ErrorBox error={error} />
@@ -174,7 +177,7 @@ function StepEditor({ step, index, count, vms, mods, images, connections, secret
         <Field label="Action" hint={help}>
           <select value={step.action} onChange={(e) => {
             const a = e.target.value as JobDefAction
-            set({ action: a, modules: MODULES.includes(a) ? step.modules : null, target: a === step.action || (DNS.includes(a) && DNS.includes(step.action)) ? step.target : null, options: {} })
+            set({ action: a, modules: MODULES.includes(a) ? step.modules : null, target: a === step.action || (DNS.includes(a) && DNS.includes(step.action)) || (PROXY.includes(a) && PROXY.includes(step.action)) ? step.target : null, options: {} })
           }}>
             {ACTIONS.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
           </select>
@@ -189,13 +192,16 @@ function StepEditor({ step, index, count, vms, mods, images, connections, secret
           </select>
         </Field>
       )}
-      {DNS.includes(step.action) && (
+      {(DNS.includes(step.action) || PROXY.includes(step.action)) && (
         <Field label="Connection" hint="Connections are set up under Integrations.">
           <select value={step.target ?? ''} onChange={(e) => set({ target: e.target.value || null })}>
-            <option value="">every enabled DNS connection</option>
-            {connections.map((i) => <option key={i.id} value={i.id}>{i.name || i.id} ({i.label})</option>)}
+            <option value="">every enabled {PROXY.includes(step.action) ? 'proxy' : 'DNS'} connection</option>
+            {connections.filter((i) => i.capabilities.includes(PROXY.includes(step.action) ? 'proxy' : 'dns')).map((i) => <option key={i.id} value={i.id}>{i.name || i.id} ({i.label})</option>)}
           </select>
         </Field>
+      )}
+      {step.action === 'proxy-apply' && (
+        <label className="check"><input type="checkbox" checked={o.delete !== false} onChange={(e) => opt('delete', e.target.checked)} /> remove proxy hosts Proxer owns that are no longer wanted, and superseded certificate uploads</label>
       )}
       {step.action === 'dns-apply' && (
         <label className="check"><input type="checkbox" checked={o.delete !== false} onChange={(e) => opt('delete', e.target.checked)} /> remove records Proxer created that are no longer wanted</label>

@@ -272,8 +272,9 @@ def _run_step(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list
             rep.job.event("step_host", stage=rep.stage, step=rep.step, host=img, status=st)
         return ok
     if a in INTEGRATION_ACTIONS:
-        return engine.dns(rep, [step.target] if step.target else None, apply=a == "dns-apply",
-                          delete=opts.get("delete", True) is not False)
+        run = engine.proxy if a.startswith("proxy-") else engine.dns
+        return run(rep, [step.target] if step.target else None, apply=a.endswith("-apply"),
+                   delete=opts.get("delete", True) is not False)
     if a == "backup":
         res = run_backup(engine.store.root)
         if res.get("status") == "succeeded":

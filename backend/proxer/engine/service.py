@@ -534,6 +534,15 @@ class Engine:
 
         return DnsRunner(self.store, self.address, _actor(r)).run(r, ids, apply, delete)
 
+    # --- proxy hosts on connections (integrations) ------------------------------------
+    def proxy(self, r: Reporter, ids: list[str] | None = None, apply: bool = False, delete: bool = True) -> bool:
+        """Check (``apply`` false) or apply the proxy hosts and certificates of the named connections, or of
+        every enabled proxy connection. False when a connection or one of its hosts had an error;
+        differences and conflicts are not errors."""
+        from .proxy import ProxyRunner
+
+        return ProxyRunner(self.store, self.address, _actor(r)).run(r, ids, apply, delete)
+
     # --- images ----------------------------------------------------------------------
     def build_image(self, r: Reporter, image_id: str) -> int:
         img = self.store.get_image(image_id)

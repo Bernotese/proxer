@@ -48,7 +48,8 @@ AGENTS.md             guide for people and AIs; rewritten on every start
 .proxer/              runtime, git-ignored: jobs/ (runs), drift.json, updates.json, vulns.json,
                       outputs.json (addresses), schedules.json (trigger state), job-tokens.json
                       (hashes of the jobs' trigger tokens), vault.enc (secret store),
-                      vault-audit.jsonl, integrations.json (DNS records Proxer owns, last checks),
+                      vault-audit.jsonl, integrations.json (DNS records and proxy hosts Proxer owns,
+                      certificate uploads, last checks),
                       osv/ (advisory cache), ssh/
 ```
 
@@ -123,6 +124,7 @@ field=None)` and `vault:<name>` input references read the vault; generated entri
 | `updates.py` | Pending updates over SSH (apt simulation, reboot-required, docker images vs. registry digests) and the upgrade (apt or single packages, compose stacks, reboot). |
 | `vulns.py` | Vulnerability scan: package inventory of the guest and of running images, OSV.dev matching (querybatch + cached advisories), dpkg version compare, CVSS v3 score, fix state. |
 | `dns.py` | DNS records on connections: wanted records from the spec, diff with ownership, apply, take over (see Integrations). |
+| `proxy.py` | Proxy hosts on a proxy connection (Nginx Proxy Manager): wanted hosts, diff with ownership, certificates from the secret store, apply, take over, import (see Integrations). |
 | `cron.py` | Five-field cron plus `@hourly/@daily/@weekly/@monthly`. |
 | `service.py` | The `Engine` object that jobs, the scheduler and the API call. |
 
@@ -187,6 +189,39 @@ again and answers 409 when it changed). Errors stay per connection: a run goes t
 connection and fails at the end if one had an error; differences and conflicts are not errors.
 DNS differences are not part of the drift report or the rollout preview (both would need a call to
 every DNS server); they have their own runs.
+
+**Proxy (`integrations/proxy.py`, `integrations/npm.py`, `engine/proxy.py`, `proxy_api.py`).**
+Capability `proxy` follows the same split: `ProxyProvider` lists and writes proxy hosts, custom
+certificates and access lists; `engine/proxy.py` decides. The provider `npm` speaks Nginx Proxy
+Manager's REST API (2.9+; `POST /api/tokens` with identity and secret, bearer token, a new login
+when it expires or is refused; `/api/nginx/proxy-hosts`, `/api/nginx/certificates` with the
+multipart `upload`, `/api/nginx/access-lists`), faked in `tests/fakenpm.py`.
+
+```
+ proxy-check / proxy-apply:
+   wanted  = config.proxy_hosts (target = forward_host or the VM's address; certificate = none,
+             npm:<id|name>, or a secret-store entry of kind certificate)
+   actual  = provider.list_hosts() + list_certificates() + list_access_lists()
+   owned   = proxy_hosts in .proxer/integrations.json (id + domains)  ∪  hosts with the marker in meta
+   diff    → ok | create | update | conflict | error | delete | foreign      (identity = set of domains)
+   certs   → ok | upload | replace (store fingerprint ≠ proxy_certs[secret].fingerprint) | remove
+```
+
+A proxy host's identity is its set of domain names; the product's id is a handle that only counts
+together with a domain the host had (an id alone could be another host after NPM was set up anew).
+An owned host that holds some of a wanted host's domains is updated in place; a foreign one is a
+conflict until `POST /api/integrations/{id}/proxy/adopt`. A store certificate is uploaded as a new
+custom certificate `proxer:<secret name>` (uploading into an existing NPM certificate rewrites its
+files without reloading nginx), the hosts are moved to it, and uploads that are neither current nor
+used by a host are deleted. `proxy_certs` in the state maps the secret to the id, SHA-256
+fingerprint and expiry of its current upload; without it an upload is recognised by name and expiry.
+The private key is read from the secret store (audited as the run), handed to the provider and
+appears in no log, report, event or state. Errors stay per host (`error` items, failed changes),
+the run goes on and fails at the end. The import (`ProxyImport`: candidates, preview, confirm; the
+pattern of `engine/importer.py`) maps hosts to `ProxyHostSpec`, lists what cannot be mapped, refuses
+hosts whose import would later take something away (invisible certificate or access list, a domain
+already wanted elsewhere), writes the connection in one commit and records ownership without
+changing NPM.
 
 ### Drift
 
@@ -278,8 +313,13 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET, PUT, DELETE | `/api/integrations/{id}` | One connection with its last DNS check (`dns`), the records Proxer owns (`owned`) and wants (`desired`); create or change it (`config` checked by the provider; the author needs read access to a new secret reference, also when the endpoint changes; the secret's environment must allow jobs; `?create=true` answers 409 when the id exists); remove it (409 while a job step names it; nothing changes on the application) |
 | POST | `/api/integrations/{id}/test` | Connection test of the saved connection, or of the connection in the body (nothing saved; needs read access to its secret): `{ok, message, kind}` |
 | POST | `/api/integrations/{id}/dns/adopt` | Take over a conflicting record `{name, type, expected}`: Proxer owns it from then on. Reads the record again, 409 when it no longer has `expected`. Changes nothing on the DNS server |
+| GET | `/api/integrations/{id}/proxy` | Proxy connection, without asking the proxy: the last check or apply (`report`: `items`, `certificates`, `counts`), the wanted hosts with resolved targets (`desired`), owned hosts and uploaded certificates |
+| GET | `/api/integrations/{id}/proxy/options` | Read from the proxy now: its certificates (`ref` = `npm:<id>`, never key material) and access list names, for the host editor. Write scope (it logs in at the proxy) |
+| POST | `/api/integrations/{id}/proxy/adopt` | Take over a conflicting proxy host `{host_id, domains}`: reads it again, 409 when its domains changed. Changes nothing on the proxy |
+| GET | `/api/integrations/{id}/proxy/import` | Every proxy host with what an import would do (`action`: add, update, same, conflict) and `not_imported` (redirection hosts, 404 hosts, streams). Read-only, write scope |
+| POST | `/api/integrations/{id}/proxy/import/preview`, `/api/integrations/{id}/proxy/import` | `{host_ids}`: per host the entry (`host`), the replaced one (`current`), `unmapped` and `conflicts`; with `confirm: true` the entries are written into `config.proxy_hosts` (one commit, same domains = replaced) and ownership is recorded; 409 and nothing written when any host has a conflict. Nothing changes on the proxy |
 | POST | `/api/mcp` | MCP server (Streamable HTTP, JSON-RPC: initialize, tools/list, tools/call). Each tool is one in-process REST call with the caller's token (`proxer/mcp.py`), so scopes and secret-store rules apply unchanged; `tools/list` shows only what the scope allows. `GET /api/mcp` answers 405 (no server-initiated stream) |
-| POST | `/api/jobs` `{action, target, options}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `image-build`, `power`, `updates`, `upgrade`, `dns-check`, `dns-apply` (target = connection id). 409 with the running `job` when another run is in progress |
+| POST | `/api/jobs` `{action, target, options}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `image-build`, `power`, `updates`, `upgrade`, `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply` (target = connection id). 409 with the running `job` when another run is in progress |
 | GET | `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/stream` | Runs, one run with log, events and pipeline state, live SSE |
 | POST | `/api/jobs/{id}/cancel`, `/api/jobs/{id}/rerun` | Cooperative cancel; run again |
 | GET/PUT/DELETE | `/api/job-defs`, `/api/job-defs/{id}` | Job definitions with last runs, next run, token state |
@@ -326,5 +366,5 @@ login to a reverse proxy.
 See "Status as of 0.7" and "Current roadmap" in [engine-plan.md](engine-plan.md). Still open:
 snapshots before apply, a general audit log, git remote push, health checks per module, ntfy and
 e-mail notifications, a caddy module, multi-node, IPAM, VM dependencies and outputs, vzdump/PBS
-policies, LXC guests, further integrations (reverse proxy, certificates), an automatic update and vulnerability schedule, and global
+policies, LXC guests, further integrations, an automatic update and vulnerability schedule, and global
 notifications.

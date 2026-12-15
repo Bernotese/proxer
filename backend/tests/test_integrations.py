@@ -48,7 +48,7 @@ def items(c, cid="lab-dns"):
 def test_crud_commit_and_types(dns):
     c = dns
     types = {t["type"]: t for t in c.get("/api/integrations/types").json()}
-    assert set(types) == {"pihole", "adguard", "technitium", "unifi", "cloudflare"}
+    assert set(types) >= {"pihole", "adguard", "technitium", "unifi", "cloudflare"}
     assert types["technitium"]["capabilities"] == ["dns", "txt"] and "9.0" in types["technitium"]["products"]
     assert types["cloudflare"]["config_schema"]["properties"]["zone_id"]
     assert c.get("/api/schema/integration").json()["properties"]["endpoint"]

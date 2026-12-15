@@ -35,12 +35,14 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/notify.py       Discord message at the end of a run of a job definition
   proxer/variables.py    Every input value per machine and its source (GET /api/variables)
   proxer/integrations/   Connections to external applications: registry + Provider/DnsProvider/TxtProvider
-                         (__init__.py, dns.py), the shared HTTP client (http.py), one file per provider
-                         (pihole, adguard, technitium, unifi, cloudflare)
+                         (__init__.py, dns.py), ProxyProvider (proxy.py), the shared HTTP client (http.py),
+                         one file per provider (pihole, adguard, technitium, unifi, cloudflare, npm)
+  proxer/proxy_api.py    Routes of the proxy hosts of a connection (/api/integrations/{id}/proxy...: last check,
+                         editor options, take over, import with preview)
   proxer/mcp.py          MCP server (POST /api/mcp): each tool is one in-process REST call
   proxer/auth.py         Users and roles (scrypt), signed session cookie, API tokens with scopes, lockout
   proxer/cli.py          `proxer serve|passwd|user|token|doctor|trust|set|plan|apply|deploy|configure|
-                         drift|dns check|dns apply|image build|backup|restore|version`
+                         drift|dns check|dns apply|proxy check|proxy apply|image build|backup|restore|version`
   proxer/logs.py         Logging setup: levels, redaction of secrets, in-memory buffer for /api/logs
   proxer/doctor.py, backup.py, config.py
   proxer/AGENTS.workspace.md  Copied to the workspace as AGENTS.md on every start
@@ -52,13 +54,15 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          download, service, user, command
     images.py            Cloud image → verified download → build VM (import-from) → template, keep N versions
     dns.py               DNS records on connections: wanted records, diff with ownership, apply, take over
+    proxy.py             Proxy hosts on Nginx Proxy Manager: diff with ownership, store certificates (upload,
+                         renewal, cleanup), apply, take over, import of existing hosts
     updates.py           Pending apt/docker updates over SSH, the upgrade run
     vulns.py             Vulnerability scan: package inventory matched against OSV.dev
     ssh.py               OpenSSH client wrapper, one shared connection per guest (LocalConnection for tests)
     cron.py              Cron parser; service.py: the Engine object used by API, jobs and scheduler
   proxer/modules/<id>/   Built-in modules: module.yaml (+ templates/*.j2, files/)
   tests/                 pytest; fakepve.py = in-memory Proxmox VE 9 API via httpx.MockTransport;
-                         fakedns.py = fakes of the DNS products' APIs
+                         fakedns.py = fakes of the DNS products' APIs, fakenpm.py = Nginx Proxy Manager
 frontend/                React 19 + TypeScript + Vite; builds into backend/proxer/static/
   src/api.ts             Typed fetch wrapper for every endpoint (holds GETs while the session is expired);
                          src/types.ts mirrors the Pydantic models
@@ -135,7 +139,9 @@ dependencies from `backend/requirements.lock` (hashes) and the UI's from `packag
   and stay untouched until they carry the tag; a job definition can never destroy VMs
   (`allow_destroy` / `destroy_vmids` are refused in job steps); disks only grow; templates are
   tagged `proxer-image` + `img-<id>`. On DNS connections Proxer changes and deletes only records it
-  owns (created or taken over); a foreign record is a conflict, never overwritten.
+  owns (created or taken over); a foreign record is a conflict, never overwritten. The same holds for
+  proxy hosts on a proxy connection (owned = created, imported or taken over); a certificate's private
+  key goes to the provider and nowhere else (no log, report, event or state).
 - **Modules:** check-then-fix, idempotent. Every `command` step needs `creates`, `unless` or
   `onlyif`; quote shell values with `| quote`. New built-in modules must pass `modules:lint`.
 - **Tests** use `tests/fakepve.py` for Proxmox and `LocalConnection` / fake results for SSH;

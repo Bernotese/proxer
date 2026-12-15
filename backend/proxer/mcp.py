@@ -178,7 +178,9 @@ TOOLS: list[Tool] = [
                       "read-only), deploy (apply + configure), drift, updates (check), upgrade (install updates), "
                       "image-build (target = image id), power (options.action = start|stop|shutdown|reboot|reset), "
                       "destroy, dns-check (DNS records of the connections: what is missing, different or in "
-                      "conflict; read-only) and dns-apply (create and update them; target = connection id). "
+                      "conflict; read-only) and dns-apply (create and update them; target = connection id), "
+                      "proxy-check and proxy-apply (proxy hosts and certificates of a proxy connection, the same "
+                      "way). "
                       "apply/deploy take options allow_destroy, allow_replace (replace = a VM whose image, "
                       "disk storage or node changed is destroyed and built again: its disk is lost; ask the user "
                       "first). Returns the job; follow it "
@@ -186,8 +188,9 @@ TOOLS: list[Tool] = [
          "POST", lambda a: "/api/jobs",
          {"action": {"type": "string", "enum": ["plan", "apply", "configure", "check", "deploy", "destroy", "drift",
                                                 "image-build", "power", "updates", "upgrade", "dns-check",
-                                                "dns-apply"]},
-          "target": {"type": "string", "description": "VM name (image id; connection id for dns-*); omit for all"},
+                                                "dns-apply", "proxy-check", "proxy-apply"]},
+          "target": {"type": "string", "description": "VM name (image id; connection id for dns-* and proxy-*); "
+                                                      "omit for all"},
           "options": OBJ}, ["action"],
          body=lambda a: {"action": a["action"], "target": a.get("target"), "options": a.get("options") or {}},
          sample="/api/jobs", read_only=False, destructive=True),
@@ -234,6 +237,31 @@ TOOLS: list[Tool] = [
          ["id", "name", "type", "expected"],
          body=lambda a: {"name": a["name"], "type": a["type"], "expected": a["expected"]},
          sample="/api/integrations/x/dns/adopt", read_only=False),
+    Tool("get_proxy", "The proxy hosts of a proxy connection (Nginx Proxy Manager): the last check (items: ok, "
+                      "create, update, conflict, error, delete, foreign; certificates), the wanted hosts with "
+                      "their targets resolved and what Proxer owns. The wanted hosts are config.proxy_hosts of "
+                      "the connection (save_integration); start a proxy-check job for fresh data.", "GET",
+         lambda a: f"/api/integrations/{_q(a['id'])}/proxy", {"id": S}, ["id"], sample="/api/integrations/x/proxy"),
+    Tool("adopt_proxy_host", "Take over a proxy host that is in conflict (it exists on the proxy and is not "
+                             "Proxer's): Proxer may change it from then on. host_id and domains = what the check "
+                             "showed. Changes nothing on the proxy until the next proxy-apply; ask the user first.",
+         "POST", lambda a: f"/api/integrations/{_q(a['id'])}/proxy/adopt",
+         {"id": S, "host_id": {"type": "integer"}, "domains": {"type": "array", "items": S}},
+         ["id", "host_id", "domains"], body=lambda a: {"host_id": a["host_id"], "domains": a["domains"]},
+         sample="/api/integrations/x/proxy/adopt", read_only=False),
+    Tool("preview_proxy_import", "What an import of existing proxy hosts into a proxy connection would write: per "
+                                 "host the entry, the settings that cannot be mapped and conflicts. "
+                                 "Read-only.",
+         "POST", lambda a: f"/api/integrations/{_q(a['id'])}/proxy/import/preview",
+         {"id": S, "host_ids": {"type": "array", "items": {"type": "integer"}}}, ["id", "host_ids"],
+         body=lambda a: {"host_ids": a["host_ids"]}, sample="/api/integrations/x/proxy/import/preview"),
+    Tool("import_proxy_hosts", "Write existing proxy hosts into the connection's proxy_hosts (one commit) and mark "
+                               "them as Proxer's. Changes nothing on the proxy. Review preview_proxy_import and ask "
+                               "the user first.",
+         "POST", lambda a: f"/api/integrations/{_q(a['id'])}/proxy/import",
+         {"id": S, "host_ids": {"type": "array", "items": {"type": "integer"}}}, ["id", "host_ids"],
+         body=lambda a: {"host_ids": a["host_ids"], "confirm": True}, sample="/api/integrations/x/proxy/import",
+         read_only=False),
     # --- secret store ------------------------------------------------------------------------
     Tool("list_secrets", "Secret-store entries you may list: name, kind, environment, description, where used. "
                          "Never values.", "GET", lambda a: "/api/secrets",
