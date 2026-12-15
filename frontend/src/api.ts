@@ -3,7 +3,7 @@ import type {
   ImportCandidate, ImportEntry, PlanPreview, JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
   ModuleDetail, ModuleSpec, NodesInfo, Rollout, VulnReport, ScheduleRow, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMOut,
   SecretAudit, SecretIn, SecretKind, SecretMeta, SecretValue,
-  CatalogImage, EnvIn, EnvSubjects, Me, SecretEnv, User, UserRole,
+  CatalogImage, Certificate, CertificateOut, EnvIn, EnvSubjects, Me, SecretEnv, User, UserRole,
   Integration, IntegrationDetail, IntegrationOut, IntegrationTest, IntegrationType,
   ProxyDetail, ProxyImportEntry, ProxyNotImported, ProxyOptions,
 } from './types'
@@ -195,6 +195,11 @@ export const api = {
     req<{ hosts: ProxyImportEntry[] }>('POST', `/api/integrations/${encodeURIComponent(id)}/proxy/import/preview`, { host_ids }),
   proxyImport: (id: string, host_ids: number[]) =>
     req<{ imported: string[]; hosts: ProxyImportEntry[] }>('POST', `/api/integrations/${encodeURIComponent(id)}/proxy/import`, { host_ids, confirm: true }),
+  certificates: () => req<{ certificates: CertificateOut[]; broken: Record<string, string> }>('GET', '/api/certificates'),
+  certificate: (id: string) => req<CertificateOut>('GET', `/api/certificates/${encodeURIComponent(id)}`),
+  saveCertificate: (c: Certificate, create = false) =>
+    req<CertificateOut>('PUT', `/api/certificates/${encodeURIComponent(c.id)}${create ? '?create=true' : ''}`, c),
+  deleteCertificate: (id: string) => req<{ ok: boolean; note?: string }>('DELETE', `/api/certificates/${encodeURIComponent(id)}`),
   images: () => req<{ error: string | null; images: ImageOut[] }>('GET', '/api/images'),
   saveImage: (img: Image) => req<Image>('PUT', `/api/images/${encodeURIComponent(img.id)}`, img),
   deleteImage: (id: string) => req<{ ok: boolean; note?: string }>('DELETE', `/api/images/${encodeURIComponent(id)}`),

@@ -31,6 +31,7 @@ class Engine:
         self.osv_transport = None  # tests put an httpx.MockTransport here (OSV.dev)
         # called after an update check with {vm: [finding, ...]}: what the last scan did not have
         self.on_new_findings: Callable[[dict[str, list[dict]]], str | None] | None = None
+        self.certbot = None  # tests put a fake runner here (engine/certs.py: Runner)
 
     # --- plumbing -------------------------------------------------------------
     def client(self, timeout: float = 60) -> ProxmoxClient:
@@ -542,6 +543,14 @@ class Engine:
         from .proxy import ProxyRunner
 
         return ProxyRunner(self.store, self.address, _actor(r)).run(r, ids, apply, delete)
+
+    # --- certificates ------------------------------------------------------------------
+    def certificates(self, r: Reporter, target: str | None = None, force: bool = False,
+                     on_each: Callable[[str, str], None] | None = None) -> bool:
+        """Issue or renew one certificate, or every enabled one that is due (engine/certs.py)."""
+        from . import certs
+
+        return certs.run(self, r, target, force, on_each)
 
     # --- images ----------------------------------------------------------------------
     def build_image(self, r: Reporter, image_id: str) -> int:

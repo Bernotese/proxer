@@ -76,14 +76,34 @@ def backup_check(passphrase_file: Path) -> Check:
     return Check(id="backup", label=label, ok=True, detail=f"with the passphrase in {passphrase_file} (0600)")
 
 
+def certificate_checks(store: object) -> list[Check]:
+    """Only when certificates are defined: Certbot runs, and no certificate has failed or expired."""
+    from .engine import certs
+
+    if not (store.list_certificates() or store.broken_certificates()):  # type: ignore[attr-defined]
+        return []
+    version = certs.certbot_version()
+    bad = certs.problems(store)  # type: ignore[arg-type]
+    return [Check(id="certbot", label="Certbot", ok=bool(version), detail=version or "does not start",
+                  hint="Certbot is installed with Proxer (backend/requirements.lock): run proxer-update, or set "
+                       "PROXER_CERTBOT to a certbot executable.", warn_only=True),
+            Check(id="certificates", label="Certificates are current", ok=not bad, detail="; ".join(bad),
+                  hint="Open Certificates in the UI: the last run's log says why. `proxer cert issue <id>` tries "
+                       "again.", warn_only=True)]
+
+
 def run_checks(settings: Settings, status: StatusService, ssh_key: Path, password_set: bool,
-               workspace: Path, vault: Vault | None = None, backup_passphrase: Path | None = None) -> list[Check]:
+               workspace: Path, vault: Vault | None = None, backup_passphrase: Path | None = None,
+               store: object | None = None) -> list[Check]:
     checks: list[Check] = []
     add = checks.append
     if vault is not None:
         add(vault_check(vault))
     if backup_passphrase is not None:
         add(backup_check(backup_passphrase))
+
+    if store is not None:
+        checks.extend(certificate_checks(store))
 
     ssh = _tool_version(["ssh", "-V"]) or (shutil.which("ssh") and "installed")
     add(Check(id="ssh", label="OpenSSH client", ok=bool(ssh), detail=ssh or "not on PATH",

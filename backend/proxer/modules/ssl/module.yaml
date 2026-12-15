@@ -1,0 +1,100 @@
+id: ssl
+name: TLS certificate
+description: Puts a certificate from the secret store on the machine and reloads the services that use it.
+notes: |
+  Writes the certificate, its chain and the private key from one entry of the secret store (kind
+  certificate, e.g. the one Proxer keeps current under Certificates) to the paths you choose. Give
+  the three parts as references to the same entry: ${secret:certs/web} for the certificate,
+  ${secret:certs/web#private_key} for the key and ${secret:certs/web#chain} for the chain.
+
+  Only a file that changed triggers the reload, so the module can run as often as you like; after a
+  renewal the next run replaces the files and reloads once. Services in "reload" get
+  systemctl try-reload-or-restart, those in "restart" systemctl try-restart (both leave a stopped
+  service stopped); a command of your own runs last. The private key is readable by its owner only
+  (0600); pick 0640 and a group when a service that does not run as root reads it. Owner and group
+  must exist on the machine. Missing folders are created (root, 0755); existing ones are left alone.
+category: Security
+icon: shield
+order: 40
+inputs:
+  certificate: {type: secret, required: true, label: Certificate,
+                help: "The entry's value, e.g. ${secret:certs/web}"}
+  private_key: {type: secret, required: true, label: Private key,
+                help: "The entry's field private_key, e.g. ${secret:certs/web#private_key}"}
+  chain: {type: secret, label: Chain (intermediate certificates),
+          help: "The entry's field chain, e.g. ${secret:certs/web#chain}; needed for the full chain file"}
+  fullchain_path: {type: string, default: /etc/ssl/proxer/fullchain.pem, label: Full chain file,
+                   help: "Certificate followed by the chain: what nginx, HAProxy and most servers want. Empty = not written",
+                   pattern: "(/[A-Za-z0-9._@+-]+)*"}
+  key_path: {type: string, default: /etc/ssl/proxer/privkey.pem, label: Private key file,
+             pattern: "(/[A-Za-z0-9._@+-]+)+"}
+  cert_path: {type: string, default: "", label: Certificate file (optional),
+              help: "Only the certificate, e.g. for Apache's SSLCertificateFile. Empty = not written",
+              pattern: "(/[A-Za-z0-9._@+-]+)*"}
+  chain_path: {type: string, default: "", label: Chain file (optional),
+               help: "Only the chain. Empty = not written", pattern: "(/[A-Za-z0-9._@+-]+)*"}
+  owner: {type: string, default: root, label: Owner, pattern: "[a-z_][a-z0-9_-]*"}
+  group: {type: string, default: root, label: Group, help: "e.g. ssl-cert, or the group of the service",
+          pattern: "[a-z_][a-z0-9_-]*"}
+  key_mode: {type: choice, options: ["0600", "0640", "0400", "0440"], default: "0600", label: Mode of the private key,
+             help: "0640 or 0440 let the group read it"}
+  cert_mode: {type: choice, options: ["0644", "0640", "0600"], default: "0644", label: Mode of the certificate files}
+  reload: {type: list, default: [], label: Services to reload when a file changed, help: "e.g. nginx, haproxy",
+           pattern: "[A-Za-z0-9@._:-]+"}
+  restart: {type: list, default: [], label: Services to restart when a file changed, help: "e.g. postfix",
+            pattern: "[A-Za-z0-9@._:-]+"}
+  command: {type: string, default: "", label: Command to run when a file changed (optional),
+            help: "Runs after the services, as root, e.g. docker compose -f /opt/app/compose.yaml restart proxy"}
+steps:
+  - name: Folders
+    loop: "{{ [inputs.fullchain_path, inputs.key_path, inputs.cert_path, inputs.chain_path] | select | list }}"
+    command:
+      cmd: mkdir -p -m 0755 {{ (item.rsplit('/', 1)[0] or '/') | quote }}
+      creates: "{{ item.rsplit('/', 1)[0] or '/' }}"
+  - name: Private key
+    file:
+      dest: "{{ inputs.key_path }}"
+      content: "{{ inputs.private_key | trim ~ '\n' }}"
+      owner: "{{ inputs.owner }}"
+      group: "{{ inputs.group }}"
+      mode: "{{ inputs.key_mode }}"
+      sensitive: true
+    notify: reload
+  - name: Full chain
+    when: inputs.fullchain_path != ""
+    file:
+      dest: "{{ inputs.fullchain_path }}"
+      content: "{{ inputs.certificate | trim ~ '\n' ~ ((inputs.chain | trim ~ '\n') if inputs.chain | trim else '') }}"
+      owner: "{{ inputs.owner }}"
+      group: "{{ inputs.group }}"
+      mode: "{{ inputs.cert_mode }}"
+      sensitive: true
+    notify: reload
+  - name: Certificate
+    when: inputs.cert_path != ""
+    file:
+      dest: "{{ inputs.cert_path }}"
+      content: "{{ inputs.certificate | trim ~ '\n' }}"
+      owner: "{{ inputs.owner }}"
+      group: "{{ inputs.group }}"
+      mode: "{{ inputs.cert_mode }}"
+      sensitive: true
+    notify: reload
+  - name: Chain
+    when: inputs.chain_path != "" and inputs.chain | trim != ""
+    file:
+      dest: "{{ inputs.chain_path }}"
+      content: "{{ inputs.chain | trim ~ '\n' }}"
+      owner: "{{ inputs.owner }}"
+      group: "{{ inputs.group }}"
+      mode: "{{ inputs.cert_mode }}"
+      sensitive: true
+    notify: reload
+handlers:
+  reload:
+    command:
+      cmd: |
+        set -e
+        {% for s in inputs.reload %}systemctl try-reload-or-restart {{ s | quote }}
+        {% endfor %}{% for s in inputs.restart %}systemctl try-restart {{ s | quote }}
+        {% endfor %}{{ inputs.command }}

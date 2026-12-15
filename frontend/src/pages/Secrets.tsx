@@ -337,6 +337,16 @@ function SecretDetail({ meta, env, onEdit, onDeleted }: { meta: SecretMeta; env?
   const [error, setError] = useState<string | null>(null)
   const [audit, setAudit] = useState<SecretAudit[]>([])
   useEffect(() => { api.secretsAudit(meta.name).then((a) => setAudit(a.filter((r) => r.name === meta.name).slice(0, 8))).catch(() => {}) }, [meta.name])
+  // The certificate definition that keeps this entry current, if any (Certificates page).
+  const [managed, setManaged] = useState<{ secret: string; id: string } | null>(null)
+  useEffect(() => {
+    if (meta.kind !== 'certificate') return
+    api.certificates().then((r) => {
+      const c = r.certificates.find((x) => x.secret_name === meta.name)
+      setManaged(c ? { secret: meta.name, id: c.id } : null)
+    }).catch(() => {})
+  }, [meta.name, meta.kind])
+  const managedBy = managed?.secret === meta.name ? managed.id : null
   // One reveal per click (each one is audited); the value is not kept after the timer.
   const reveal = async (field?: string) => {
     const r = await api.revealSecret(meta.name)
@@ -389,6 +399,7 @@ function SecretDetail({ meta, env, onEdit, onDeleted }: { meta: SecretMeta; env?
             <dt>Issuer</dt><dd className="mono">{meta.info.issuer}</dd>
             {meta.info.dns_names?.length ? <><dt>Names</dt><dd className="mono">{meta.info.dns_names.join(', ')}</dd></> : null}
             <dt>Valid</dt><dd>{when(meta.info.not_before)} – {when(meta.info.not_after)}</dd>
+            {managedBy && <><dt>Renewed by</dt><dd>certificate <a className="text-link" href={`#/certificates/${encodeURIComponent(managedBy)}`}>{managedBy}</a> (Let's Encrypt, automatic)</dd></>}
           </dl>
         )}
         <dl className="vault-meta">

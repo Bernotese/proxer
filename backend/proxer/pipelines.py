@@ -156,7 +156,7 @@ def _structure(jd: JobDef, vms: list[VM]) -> list[dict]:
                     # The apply part covers every host (it is what keeps them stopped); the configure
                     # part skips the same machines a configure step would.
                     skipped = [h for h in hosts if h not in started and h not in st.hosts.names]
-            elif st.action == "image-build" or st.action in INTEGRATION_ACTIONS:
+            elif st.action in ("image-build", "certificate") or st.action in INTEGRATION_ACTIONS:
                 hosts = [st.target] if st.target else []
             steps.append({"name": st.name, "action": st.action, "hosts": hosts, "skipped_hosts": skipped,
                           "modules": [m.id for m in st.modules] if st.modules is not None else None,
@@ -275,6 +275,12 @@ def _run_step(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list
         run = engine.proxy if a.startswith("proxy-") else engine.dns
         return run(rep, [step.target] if step.target else None, apply=a.endswith("-apply"),
                    delete=opts.get("delete", True) is not False)
+    if a == "certificate":
+        def each(cert_id: str, status: str) -> None:
+            rep.at(cert_id)
+            rep.job.event("step_host", stage=rep.stage, step=rep.step, host=cert_id, status=status)
+
+        return engine.certificates(rep, step.target, force=bool(opts.get("force")), on_each=each)
     if a == "backup":
         res = run_backup(engine.store.root)
         if res.get("status") == "succeeded":

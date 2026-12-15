@@ -66,6 +66,7 @@ export function stepDetail(s: PipelineStep): string {
   const bits: string[] = []
   if (SCOPED.has(s.action)) bits.push(scopeText(s.hosts))
   if (s.action === 'image-build') bits.push(s.target || 'every image')
+  if (s.action === 'certificate') bits.push(s.target || 'every certificate that is due')
   if (s.modules) bits.push(s.modules.length ? `modules: ${s.modules.map((m) => m.id).join(', ')}` : 'no modules')
   else if (['configure', 'check', 'deploy'].includes(s.action)) bits.push("each VM's own modules")
   return bits.join(' · ')

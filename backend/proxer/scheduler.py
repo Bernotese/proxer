@@ -74,13 +74,22 @@ def _updates_triggers(store: Store) -> list[Trigger]:
                     builtin=True)]
 
 
+def _certificate_triggers(store: Store) -> list[Trigger]:
+    """Once a day (03:43, away from the usual top-of-the-hour jobs) while an enabled certificate exists."""
+    if not any(c.enabled for c in store.list_certificates()):
+        return []
+    return [Trigger(id="certificates", cron="43 3 * * *", action="certificate", name="Certificate renewal",
+                    builtin=True)]
+
+
 def all_schedules(store: Store) -> list[Trigger]:
     """Triggers from the four sources. A source that cannot be read (a broken proxer.yaml, an unreadable
     folder) is logged and left out; it never takes the schedules of the others down with it."""
     out: list[Trigger] = []
     for what, source in (("job definitions", _job_triggers), ("images", _image_triggers),
                          ("drift interval (proxer.yaml)", _drift_triggers),
-                         ("update check interval (proxer.yaml)", _updates_triggers)):
+                         ("update check interval (proxer.yaml)", _updates_triggers),
+                         ("certificates", _certificate_triggers)):
         try:
             out.extend(source(store))
         except Exception as e:  # noqa: BLE001 - whatever a hand-edited workspace file raises
@@ -137,6 +146,7 @@ class Scheduler:
         self._thread: threading.Thread | None = None
         self.pending: dict[str, float] = {}  # trigger id -> when it became due
         self._loaded = False
+        self.idle_hooks: list = []  # () -> None, called on every tick (e.g. the deploy job of a renewed certificate)
 
     def start(self) -> None:
         if self._thread is None:
@@ -150,6 +160,8 @@ class Scheduler:
         while not self._stop.wait(self.tick):
             try:
                 self.run_due(datetime.now())
+                for hook in self.idle_hooks:
+                    hook()
             except Exception:  # noqa: BLE001 - the scheduler must keep going
                 log.exception("scheduler tick failed")
 

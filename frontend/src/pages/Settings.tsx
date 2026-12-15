@@ -106,6 +106,9 @@ export default function SettingsPage({ authEnabled, minPassword = 8 }: { authEna
             <Field label="Default SSH public keys" hint="One per line. Used when a machine has no keys of its own. Proxer's own key (below) is always added so it can configure the guest.">
               <ListInput rows={3} value={s.default_ssh_keys} onChange={(default_ssh_keys) => set({ default_ssh_keys })} />
             </Field>
+            <Field label="ACME account e-mail (optional)" hint="Contact for Let's Encrypt accounts of certificates that name none. Let's Encrypt no longer sends expiry mails.">
+              <input type="email" value={s.acme_email ?? ''} placeholder="none" onChange={(e) => set({ acme_email: e.target.value.trim() || null })} />
+            </Field>
             {info?.ssh_public_key && (
               <p className="muted small">Proxer's SSH key: <code className="break">{info.ssh_public_key}</code></p>
             )}

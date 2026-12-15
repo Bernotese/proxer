@@ -94,7 +94,7 @@ TOOLS: list[Tool] = [
          "GET", lambda a: "/api/info", sample="/api/info"),
     Tool("get_schema", "JSON Schema of a workspace file type, to build valid input for save_vm and others.",
          "GET", lambda a: f"/api/schema/{_q(a['kind'])}",
-         {"kind": {"type": "string", "enum": ["vm", "image", "module", "settings", "baseline", "job"]}},
+         {"kind": {"type": "string", "enum": ["vm", "image", "module", "settings", "baseline", "job", "certificate"]}},
          ["kind"], sample="/api/schema/vm"),
     Tool("history", "The last commits of the workspace (every spec change is one).", "GET",
          lambda a: "/api/history", sample="/api/history"),
@@ -160,6 +160,21 @@ TOOLS: list[Tool] = [
          "GET", lambda a: "/api/modules", sample="/api/modules"),
     Tool("get_module", "One module: inputs, steps, templates.", "GET", lambda a: f"/api/modules/{_q(a['id'])}",
          {"id": S}, ["id"], sample="/api/modules/x"),
+    # --- certificates ------------------------------------------------------------------------
+    Tool("list_certificates", "Let's Encrypt certificates Proxer issues and renews (DNS-01): domains, DNS connection, "
+                              "target secret and status (state valid/expiring/expired/failed/never, expiry, last "
+                              "result and error, next renewal).",
+         "GET", lambda a: "/api/certificates", sample="/api/certificates"),
+    Tool("get_certificate", "One certificate definition with its status.", "GET",
+         lambda a: f"/api/certificates/{_q(a['id'])}", {"id": S}, ["id"], sample="/api/certificates/x"),
+    Tool("save_certificate", "Create or replace a certificate definition (certificates/<id>.yaml, committed). Issues "
+                             "nothing: use start_job('certificate', id) afterwards. See get_schema('certificate'); "
+                             "try staging: true first (Let's Encrypt's production limits are strict).",
+         "PUT", lambda a: f"/api/certificates/{_q(a['id'])}", {"id": S, "certificate": OBJ}, ["id", "certificate"],
+         body=lambda a: {**a["certificate"], "id": a["id"]}, sample="/api/certificates/x", read_only=False),
+    Tool("delete_certificate", "Remove a certificate definition. Its entry in the secret store stays.", "DELETE",
+         lambda a: f"/api/certificates/{_q(a['id'])}", {"id": S}, ["id"], sample="/api/certificates/x",
+         read_only=False, destructive=True),
     # --- updates -----------------------------------------------------------------------------
     Tool("get_updates", "Last update check per VM: pending apt packages (security ones marked), reboot needed, "
                         "Docker images and compose stacks with newer versions.",
@@ -181,6 +196,8 @@ TOOLS: list[Tool] = [
                       "conflict; read-only) and dns-apply (create and update them; target = connection id), "
                       "proxy-check and proxy-apply (proxy hosts and certificates of a proxy connection, the same "
                       "way). "
+                      "certificate (issue or renew a Let's Encrypt certificate: target = certificate id, "
+                      "or none for every enabled one that is due; options.force). "
                       "apply/deploy take options allow_destroy, allow_replace (replace = a VM whose image, "
                       "disk storage or node changed is destroyed and built again: its disk is lost; ask the user "
                       "first). Returns the job; follow it "
@@ -188,9 +205,9 @@ TOOLS: list[Tool] = [
          "POST", lambda a: "/api/jobs",
          {"action": {"type": "string", "enum": ["plan", "apply", "configure", "check", "deploy", "destroy", "drift",
                                                 "image-build", "power", "updates", "upgrade", "dns-check",
-                                                "dns-apply", "proxy-check", "proxy-apply"]},
-          "target": {"type": "string", "description": "VM name (image id; connection id for dns-* and proxy-*); "
-                                                      "omit for all"},
+                                                "dns-apply", "proxy-check", "proxy-apply", "certificate"]},
+          "target": {"type": "string", "description": "VM name (image id; connection id for dns-* and proxy-*; "
+                                                      "certificate id); omit for all"},
           "options": OBJ}, ["action"],
          body=lambda a: {"action": a["action"], "target": a.get("target"), "options": a.get("options") or {}},
          sample="/api/jobs", read_only=False, destructive=True),

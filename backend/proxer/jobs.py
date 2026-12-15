@@ -26,7 +26,7 @@ from .proxmox import ProxmoxError
 log = logging.getLogger(__name__)
 
 Action = Literal["plan", "apply", "configure", "check", "deploy", "destroy", "drift", "image-build", "power",
-                 "updates", "upgrade", "dns-check", "dns-apply", "proxy-check", "proxy-apply"]
+                 "updates", "upgrade", "dns-check", "dns-apply", "proxy-check", "proxy-apply", "certificate"]
 Status = Literal["queued", "running", "succeeded", "failed", "cancelled"]
 DONE = ("succeeded", "failed", "cancelled")
 KEEP_JOBS = 200
@@ -38,7 +38,7 @@ class Job:
     action: str  # an Action, or "pipeline" for a run of a job definition
     target: str | None = None
     options: dict[str, Any] = field(default_factory=dict)
-    source: str = "ui"  # ui | api | schedule | hook | cli | rerun
+    source: str = "ui"  # ui | api | schedule | hook | cli | rerun | certificate (a renewed certificate's deploy job)
     status: Status = "queued"
     created: float = field(default_factory=time.time)
     finished: float | None = None
@@ -171,6 +171,7 @@ def load_env_file(path: Path) -> dict[str, str]:
 class JobRunner:
     def __init__(self, root: Path, engine: Engine, after: Any = None,
                  notify: Callable[[Job, JobDef, str], None] | None = None):
+        self.idle: Callable[[], None] | None = None  # called when a run has ended and the runner is free again
         self.root = root
         self.engine = engine
         self.after = after or (lambda job: None)  # called after every job (commit, cache clear)
@@ -317,6 +318,8 @@ class JobRunner:
                 ok = e.dns(job, names, apply=job.action == "dns-apply", delete=o.get("delete", True) is not False)
             elif job.action in ("proxy-check", "proxy-apply"):
                 ok = e.proxy(job, names, apply=job.action == "proxy-apply", delete=o.get("delete", True) is not False)
+            elif job.action == "certificate":
+                ok = e.certificates(job, job.target, force=bool(o.get("force")))
             else:
                 raise JobFailed(f"unknown action {job.action}")
             if job.stopped_early:
@@ -359,3 +362,8 @@ class JobRunner:
                     f" ({last[:200]})" if last else "")
             with job.cond:
                 job.cond.notify_all()
+            if self.idle is not None:
+                try:
+                    self.idle()
+                except Exception:  # noqa: BLE001 - a follow-up that does not start never touches this run
+                    log.exception("job %s: follow-up after the run failed", job.id)

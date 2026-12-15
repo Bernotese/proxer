@@ -20,6 +20,7 @@ export default function Schedules() {
   const where = (r: ScheduleRow) =>
     r.job_def ? <a href={`#/jobs/def/${r.job_def}`}>{r.name || r.job_def}</a>
       : r.action === 'image-build' ? <a href="#/images">{r.name || r.target}</a>
+        : r.action === 'certificate' ? <a href="#/certificates">{r.name || r.id}</a>
         : <a href="#/settings">{r.name || r.id}</a>
 
   return (

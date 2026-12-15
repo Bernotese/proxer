@@ -22,16 +22,18 @@ Read first: [docs/architecture.md](docs/architecture.md) (design, data flow, API
 backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyproject.toml
   proxer/main.py         FastAPI app, all /api routes, serves the built UI from proxer/static/
   proxer/models.py       Pydantic models for every workspace file (VM, Image, Baseline, JobDef, Integration,
-                         Settings)
+                         Certificate, Settings)
                          and the strict option models per action (check_options)
   proxer/store.py        Workspace git repo: read/write YAML, commit, migrations of old workspaces
   proxer/vault.py        Secret store: .proxer/vault.enc (AES-256-GCM), environments, access levels, audit
   proxer/proxmox.py      httpx client for the Proxmox REST API
   proxer/jobs.py         JobRunner: one run at a time, log + structured events, last 200 kept, SSE
   proxer/pipelines.py    Runs a job definition (stages, steps, host scopes, params), trigger tokens, hook limiter
+  proxer/certificates_api.py  Routes of the certificate definitions (/api/certificates)
+  proxer/integrations/   Connections to other systems (DNS providers); certificates use txt_provider()
   proxer/import_api.py   Routes of the Proxmox import (/api/import/..., /api/vms/{name}/manage, /api/plan/preview)
   proxer/rollout.py      Rollout preview by stage (spec, Proxmox, guests, verify) for GET /api/rollout
-  proxer/scheduler.py    Starts due triggers (job schedules, image `schedule:`, drift interval)
+  proxer/scheduler.py    Starts due triggers (job schedules, image `schedule:`, drift interval, certificate renewal)
   proxer/notify.py       Discord message at the end of a run of a job definition
   proxer/variables.py    Every input value per machine and its source (GET /api/variables)
   proxer/integrations/   Connections to external applications: registry + Provider/DnsProvider/TxtProvider
@@ -42,7 +44,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/mcp.py          MCP server (POST /api/mcp): each tool is one in-process REST call
   proxer/auth.py         Users and roles (scrypt), signed session cookie, API tokens with scopes, lockout
   proxer/cli.py          `proxer serve|passwd|user|token|doctor|trust|set|plan|apply|deploy|configure|
-                         drift|dns check|dns apply|proxy check|proxy apply|image build|backup|restore|version`
+                         drift|dns check|dns apply|proxy check|proxy apply|image build|cert issue|renew|list|
+                         backup|restore|version` (+ `acme-hook`, called by Certbot)
   proxer/logs.py         Logging setup: levels, redaction of secrets, in-memory buffer for /api/logs
   proxer/doctor.py, backup.py, config.py
   proxer/AGENTS.workspace.md  Copied to the workspace as AGENTS.md on every start
@@ -58,6 +61,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          renewal, cleanup), apply, take over, import of existing hosts
     updates.py           Pending apt/docker updates over SSH, the upgrade run
     vulns.py             Vulnerability scan: package inventory matched against OSV.dev
+    certs.py             Let's Encrypt: Certbot run (DNS-01 with hooks), renewal timing, vault entry, deploy job
+    dnscheck.py          Minimal DNS client: is a TXT record on the zone's authoritative name servers
     ssh.py               OpenSSH client wrapper, one shared connection per guest (LocalConnection for tests)
     cron.py              Cron parser; service.py: the Engine object used by API, jobs and scheduler
   proxer/modules/<id>/   Built-in modules: module.yaml (+ templates/*.j2, files/)
@@ -70,8 +75,8 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/login.ts           useLoginForm(): state of the login page and of the "session expired" dialog
   src/me.ts              Who is logged in; useRole() gives canWrite / admin for hiding write actions
   src/pages/*.tsx        One page per area: VmList, VmEditor, Rollout, Images, Updates + Vulns, Jobs +
-                         JobEditor, ImportVms, Schedules, Modules + ModuleEditor, Secrets, Integrations +
-                         IntegrationEditor, Variables, CodeBrowser,
+                         JobEditor, ImportVms, Certificates, Schedules, Modules + ModuleEditor, Secrets,
+                         Integrations + IntegrationEditor, Variables, CodeBrowser,
                          History, Logs, Users, Settings, Login
   src/components/        Shared UI (ui.tsx, icons.tsx, ModuleInputs, PlanTable, RunButtons, LiveStatus,
                          SecretRef, CommandPalette, SessionExpired)
