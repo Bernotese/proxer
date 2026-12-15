@@ -200,7 +200,7 @@ TOOLS: list[Tool] = [
                       "or none for every enabled one that is due; options.force). "
                       "apply/deploy take options allow_destroy, allow_replace (replace = a VM whose image, "
                       "disk storage or node changed is destroyed and built again: its disk is lost; ask the user "
-                      "first). Returns the job; follow it "
+                      "first). Only here: the steps of a job definition refuse both. Returns the job; follow it "
                       "with get_job.",
          "POST", lambda a: "/api/jobs",
          {"action": {"type": "string", "enum": ["plan", "apply", "configure", "check", "deploy", "destroy", "drift",

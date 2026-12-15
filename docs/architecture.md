@@ -145,9 +145,9 @@ drift check or a failed git commit afterwards fail the run. Cancel is cooperativ
 machines and steps). Starting a run while another is queued or running answers 409 with
 `{"detail": "another job is still running", "job": {id, action, target}}`.
 
-`pipelines.py` runs a job definition. A job definition can never destroy VMs: the options
-`allow_destroy` and `destroy_vmids` are refused in job steps (`allow_replace` is allowed). It emits a `pipeline` event with the structure (stages, steps,
-resolved hosts), then `stage`, `step` and `step_host` events with a status each, and a `section`
+`pipelines.py` runs a job definition. A job definition can never destroy or replace VMs: the
+options `allow_destroy`, `destroy_vmids` and `allow_replace` are refused in job steps, and the runner
+never passes them on. It emits a `pipeline` event with the structure (stages, steps, resolved hosts), then `stage`, `step` and `step_host` events with a status each, and a `section`
 event (stage, step, host, line index) whenever the log switches to another box, so the UI can draw
 the graph and show one box's log. Events from the engine inside a step carry `ctx: {stage, step,
 host}`. It also holds the host-scope resolution, the per-job trigger tokens

@@ -140,12 +140,15 @@ class JobBusy(RuntimeError):
         self.job = job
 
 
-def skipped_replacements(r: Any, events: list[dict]) -> list[str]:
+def skipped_replacements(r: Any, events: list[dict], in_job: bool = False) -> list[str]:
     """VMs whose replacement was skipped (needs allow_replace): the apply did not do what the spec says,
-    so it must not count as a success, and a deploy must not configure the old guest (review A-28)."""
+    so it must not count as a success, and a deploy must not configure the old guest (review A-28).
+    ``in_job``: inside a job definition, where allow_replace does not exist."""
     names = [str(ev.get("vm")) for ev in events
              if ev.get("type") == "change" and ev.get("kind") == "replace" and ev.get("status") == "skipped"]
-    if names:
+    if names and in_job:
+        r.log(f"✘ not replaced (a job never replaces VMs; confirm it on the Rollout page): {', '.join(names)}")
+    elif names:
         r.log(f"✘ not replaced (needs 'allow replace'): {', '.join(names)}")
     return names
 

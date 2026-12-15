@@ -243,11 +243,11 @@ def _run_step(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list
         if a in PER_HOST and not hosts:
             rep.log("No machine matches the host scope")
             return True
-        if a == "deploy" and not _apply(rep, engine, step, hosts, opts):
+        if a == "deploy" and not _apply(rep, engine, step, hosts):
             return False
         return _per_host(rep, engine, a, [h for h in hosts if h not in (skip or [])], opts, modules, job_secrets)
     if a == "apply":
-        return _apply(rep, engine, step, hosts, opts)
+        return _apply(rep, engine, step, hosts)
     if a == "plan":
         p = engine.plan()
         engine._report_plan(rep, p)
@@ -291,19 +291,19 @@ def _run_step(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list
     raise EngineError(f"unknown action {a}")
 
 
-def _apply(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list[str], o: dict) -> bool:
+def _apply(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list[str]) -> bool:
     if not step.hosts.all and not hosts:
         rep.log("No machine matches the host scope")
         return True
     from .jobs import skipped_replacements
 
     mark = len(rep.job.events)
-    # A job never destroys VMs (the model refuses the options; this is the second lock).
+    # A job never destroys or replaces VMs (the model refuses the options; this is the second lock).
     ok = engine.apply(rep, ApplyOptions(
         allow_destroy=False,
-        allow_replace=bool(o.get("allow_replace")),
+        allow_replace=False,
         only=None if step.hosts.all and not step.hosts.exclude else set(hosts)))
-    return ok and not skipped_replacements(rep, rep.job.events[mark:])
+    return ok and not skipped_replacements(rep, rep.job.events[mark:], in_job=True)
 
 
 def _per_host(rep: StepReporter, engine: Engine, a: str, hosts: list[str], opts: dict,

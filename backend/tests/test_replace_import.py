@@ -333,3 +333,75 @@ def test_imported_vm_that_is_gone_or_on_another_node(pve, client):
     assert adopt(far, p.changes[0].to_dict()).node == "pve2"
     ok, _, _ = apply(client, [far], allow_replace=True)
     assert not ok and 301 in pve.vms
+
+
+def test_a_job_never_replaces_a_vm(env):  # noqa: F811
+    from test_pipelines import start
+
+    c = env
+    c.pve.add_image_template(9001, image="debian-13", name="debian-13-20261201-0400")
+    assert c.put("/api/vms/web01", json={"name": "web01", "modules": [{"id": "base"}]}).status_code == 200
+    assert run(c, "deploy")["status"] == "succeeded"
+    body = {**c.get("/api/vms/web01").json()["vm"], "image": "debian-13"}
+    assert c.put("/api/vms/web01", json=body).status_code == 200
+
+    step = {"name": "roll", "action": "deploy", "hosts": {"all": True}}
+    jd = {"id": "nightly", "stages": [{"name": "s", "steps": [step]}]}
+    locked = {**jd, "stages": [{"name": "s", "steps": [{**step, "options": {"allow_replace": True}}]}]}
+    r = c.put("/api/job-defs/nightly", json=locked)  # refused at save
+    assert r.status_code == 422 and "a job never replaces VMs" in r.text and "Rollout page" in r.text
+
+    def not_replaced(j):
+        assert j["status"] == "failed" and c.get("/api/plan").json()["summary"] == {"replace": 1}
+        assert any("not replaced (a job never replaces VMs; confirm it on the Rollout page): web01" in line
+                   for line in j["log"])
+
+    assert c.put("/api/job-defs/nightly", json=jd).status_code == 200
+    not_replaced(start(c))
+
+    # refused at run: even a definition that got past the model never passes the option on
+    from proxer.models import JobDef
+
+    loose = JobDef(**jd)
+    for action in ("deploy", "apply"):
+        loose.stages[0].steps[0].action = action
+        loose.stages[0].steps[0].options = {"allow_replace": True}
+        not_replaced(c.get(f"/api/jobs/{c.main.runner.submit_pipeline(loose, wait=True).id}").json())
+
+    # a file edited by hand: listed with the reason, and it does not start
+    f = c.main.store.jobs_dir / "nightly.yaml"
+    f.write_text(yaml.safe_dump(locked))
+    assert "a job never replaces VMs" in c.get("/api/job-defs").json()["broken"]["jobs/nightly.yaml"]
+    r = c.post("/api/job-defs/nightly/run", json={})
+    assert r.status_code == 422 and "a job never replaces VMs" in r.json()["detail"]
+
+    assert run(c, "apply", allow_replace=True)["status"] == "succeeded"  # the Rollout page still can
+    assert c.get("/api/plan").json()["summary"] == {}
+
+
+def test_allow_replace_is_removed_from_existing_jobs(tmp_path, caplog):
+    from proxer.store import Store
+
+    st = Store(tmp_path / "ws")
+    st.init()
+    old = {"id": "nightly", "triggers": {"schedules": ["0 3 * * *"]}, "stages": [{"name": "s", "steps": [
+        {"name": "a", "action": "apply", "options": {"allow_replace": True}},
+        {"name": "d", "action": "deploy", "options": {"allow_replace": "${rebuild}"}},
+        {"name": "u", "action": "upgrade", "options": {"reboot": True}}]}]}
+    (st.jobs_dir / "nightly.yaml").write_text(yaml.safe_dump(old))
+    (st.jobs_dir / "broken.yaml").write_text("stages: [1, {steps: 3}]\n")
+    (st.root / "schedules.yaml").write_text(yaml.safe_dump({"schedules": [  # a 0.3 workspace
+        {"id": "roll", "cron": "0 4 * * 0", "action": "apply", "options": {"allow_replace": True}}]}))
+    st.commit("old workspace")
+    assert st.list_jobdefs() == []
+
+    st.init()
+    jd = st.get_jobdef("nightly")
+    assert [s.options for s in jd.stages[0].steps] == [{}, {}, {"reboot": True}]
+    assert jd.enabled and jd.triggers.schedules == ["0 3 * * *"]
+    roll = st.get_jobdef("roll")
+    assert roll.enabled and roll.stages[0].steps[0].options == {} and "allow_replace" in roll.description
+    assert st.history(1)[0]["subject"] == "proxer: remove allow_replace from jobs (nightly)"
+    assert "allow_replace removed from the job(s) nightly" in caplog.text
+    assert not st._git("status", "--porcelain").strip() and list(st.broken_jobdefs()) == ["jobs/broken.yaml"]
+    assert st.migrate_job_replace() == []  # once

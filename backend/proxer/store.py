@@ -116,6 +116,7 @@ class Store:
             self._git("init", "-q", "-b", "main")
             self.commit("proxer: initialize workspace")
         self.migrate_schedules()
+        self.migrate_job_replace()
         self.migrate_default_image()
         self.migrate_secrets()
         self.migrate_secret_names()
@@ -486,7 +487,10 @@ class Store:
         for p in sorted(self.jobs_dir.glob("*.yaml")):
             try:
                 self._read_jobdef(p)
-            except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError) as e:
+            except ValidationError as e:  # the first line of str(e) is only "1 validation error for JobDef"
+                err = e.errors()[0]
+                bad[f"jobs/{p.name}"] = f"{'.'.join(map(str, err['loc']))}: {err['msg']}"[:300]
+            except (yaml.YAMLError, TypeError, ValueError, OSError) as e:
                 bad[f"jobs/{p.name}"] = str(e).splitlines()[0][:200]
         return bad
 
@@ -618,6 +622,8 @@ class Store:
             image = sc.action == "image-build"
             hosts = HostScope(all=True) if image or not sc.target else HostScope(names=[sc.target])
             note = "Moved from schedules.yaml"
+            if sc.action == "apply" and sc.options.pop("allow_replace", None):
+                note += "; allow_replace was removed (a job never replaces VMs)"
             try:
                 step = PipelineStep(name=sc.action, action=sc.action, hosts=hosts,
                                     target=sc.target if image else None, options=dict(sc.options))
@@ -639,6 +645,31 @@ class Store:
         if made:
             log.info("schedules.yaml: %d schedule(s) moved into jobs/ (%s), file removed", len(made), ", ".join(made))
         return made
+
+    def migrate_job_replace(self) -> list[str]:
+        """Up to 0.9 an apply or deploy step of a job could carry ``allow_replace``; the model refuses it now
+        (a job never replaces VMs). Remove the option from such files, in a commit, so the jobs and their
+        schedules keep loading. Returns the changed job ids."""
+        changed = []
+        with self.lock:
+            for f in sorted(self.jobs_dir.glob("*.yaml")):
+                try:
+                    data = yaml.safe_load(f.read_text())
+                    found = [st["options"] for stage in data["stages"] for st in stage["steps"]
+                             if st.get("action") in ("apply", "deploy")
+                             and "allow_replace" in (st.get("options") or {})]
+                except (yaml.YAMLError, KeyError, TypeError, AttributeError, ValueError, OSError):
+                    continue  # a broken file stays as it is (see broken_jobdefs())
+                if found:
+                    for options in found:
+                        del options["allow_replace"]
+                    _write_yaml(f, data)
+                    changed.append(f.stem)
+            if changed:
+                self.commit(f"proxer: remove allow_replace from jobs ({', '.join(changed)})")
+                log.warning("allow_replace removed from the job(s) %s: a job never replaces VMs, confirm a "
+                            "replacement on the Rollout page", ", ".join(changed))
+        return changed
 
     def migrate_default_image(self) -> list[str]:
         """Up to 0.7 a machine without ``image`` got ubuntu-24.04; since 0.8 it gets settings.default_image.
@@ -739,7 +770,8 @@ class Store:
         # One commit at a time: API threads and the job thread would otherwise meet at git's index.lock.
         with self.lock:
             self._git("add", "-A")
-            if not self._git("status", "--porcelain").strip():
+            # Only what is staged counts: another thread may write a file after the add (its own commit follows).
+            if not self._git("diff", "--cached", "--name-only").strip():
                 return False
             args = ["commit", "-q", "-m", message]
             if author:

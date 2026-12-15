@@ -143,8 +143,8 @@ dependencies from `backend/requirements.lock` (hashes) and the UI's from `packag
   secret in the encrypted secret store (`.proxer/vault.enc`, key in `/etc/proxer/vault.key`).
 - **Safety rules of the engine must hold:** only VMs tagged `proxer` are touched; `destroy` and
   `replace` need `allow_destroy` / `allow_replace`; imported VMs (`imported: true`) are never replaced
-  and stay untouched until they carry the tag; a job definition can never destroy VMs
-  (`allow_destroy` / `destroy_vmids` are refused in job steps); disks only grow; templates are
+  and stay untouched until they carry the tag; a job definition can never destroy or replace
+  VMs (`allow_destroy` / `destroy_vmids` / `allow_replace` are refused in job steps); disks only grow; templates are
   tagged `proxer-image` + `img-<id>`. On DNS connections Proxer changes and deletes only records it
   owns (created or taken over); a foreign record is a conflict, never overwritten. The same holds for
   proxy hosts on a proxy connection (owned = created, imported or taken over); a certificate's private

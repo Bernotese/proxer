@@ -46,3 +46,10 @@ def test_installer_installs_from_the_lockfile():
     script = (BACKEND.parent / "install" / "proxer-install.sh").read_text()
     assert "--require-hashes" in script and "requirements.lock" in script and "--no-deps" in script
     assert "npm ci" in script
+
+
+def test_installer_links_the_commands_where_pct_enter_finds_them():
+    """`pct enter` gives a shell whose PATH has no /usr/local/bin: `proxer` must be in /usr/bin too."""
+    text = (BACKEND.parent / "install" / "proxer-install.sh").read_text()
+    assert "for cmd in proxer proxer-update; do" in text
+    assert 'ln -sfn "/usr/local/bin/$cmd" "/usr/bin/$cmd"' in text
