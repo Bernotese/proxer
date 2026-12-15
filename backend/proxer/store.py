@@ -849,6 +849,13 @@ class Store:
     def save_drift(self, drift: dict) -> None:
         self._save_json("drift.json", drift)
 
+    def load_notify_state(self) -> dict:
+        """``drift_known``: the drift items the last checks saw (proxer/notifications.py)."""
+        return self._json("notify.json", {})  # type: ignore[return-value]
+
+    def save_notify_state(self, data: dict) -> None:
+        self._save_json("notify.json", data)
+
     def load_updates(self) -> dict:
         """Last update check per VM: {name: report} (see engine/updates.py)."""
         return self._json("updates.json", {})  # type: ignore[return-value]

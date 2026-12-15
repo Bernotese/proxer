@@ -320,7 +320,7 @@ function SecretValueRow({ label, reveal, multiline }: { label: string; reveal: (
 
 const USE_LINK: Record<SecretUse['kind'], (id: string) => string> = {
   vm: (id) => machineHref(id), host: (id) => machineHref(id, 'host'), baseline: () => '#/modules', job: (id) => `#/jobs/def/${id}`, module: (id) => `#/modules/${id}`,
-  integration: (id) => `#/integrations/${id}`,
+  integration: (id) => `#/integrations/${id}`, settings: () => '#/settings',
 }
 
 function SecretDetail({ meta, env, onEdit, onDeleted }: { meta: SecretMeta; env?: SecretEnv; onEdit: () => void; onDeleted: () => void }) {

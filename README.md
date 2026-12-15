@@ -19,7 +19,8 @@ modules. Every change is a git commit. Drift checks show what was changed by han
 - **Rollout page.** One place that shows what a change does, stage by stage (spec, Proxmox,
   guests, drift check), before you run it.
 - **Jobs (pipelines).** Job definitions in `jobs/*.yaml` with stages and steps, run by hand, on a
-  cron schedule or from a webhook, with Discord notifications.
+  cron schedule or from a webhook, with Discord notifications;
+  failed runs, new drift and new vulnerabilities also reach you over Discord, ntfy or e-mail.
 - **Secret store.** An encrypted vault with environments and per-user access; specs only hold
   references.
 - **Updates and vulnerabilities.** Pending apt packages, newer container images and known

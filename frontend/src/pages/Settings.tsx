@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { Card, ErrorBox, Field, FormArea, ListInput, ReadOnlyNote } from '../components/ui'
+import { NotificationsCard } from '../components/NotificationsCard'
 import { useDirtyGuard } from '../router'
 import { Icon } from '../components/icons'
 import type { ApiToken, Check, Connection, ImageOut, Info, Settings, TokenScope } from '../types'
 import { useMe, useRole } from '../me'
 
 const SECTIONS = [
-  ['ready', 'Ready to deploy?'], ['proxmox', 'Proxmox connection'], ['defaults', 'Defaults'], ['engine', 'Engine'], ['alerts', 'Checks and alerts'],
+  ['ready', 'Ready to deploy?'], ['proxmox', 'Proxmox connection'], ['defaults', 'Defaults'], ['engine', 'Engine'], ['alerts', 'Checks and alerts'], ['notifications', 'Notifications'],
   ['tokens', 'API tokens'], ['password', 'Your password'], ['templates', 'Static templates'],
 ] as const
 
@@ -168,6 +169,7 @@ export default function SettingsPage({ authEnabled, minPassword = 8 }: { authEna
             </div>
           </div></FormArea>
         </Card>
+        <NotificationsCard channels={s.notifications} hooks={hooks.map((h) => h.name)} publicUrl={s.public_url} admin={admin} onChange={(notifications) => set({ notifications })} />
         {admin && <TokensCard key={tokensEpoch} />}
         {authEnabled && <PasswordCard admin={admin} minPassword={minPassword} onTokensRevoked={() => setTokensEpoch((n) => n + 1)} />}
         <Card id="s-templates" title="Static templates" actions={<span className="muted small">existing cloud-init templates; usually you build images instead</span>}>

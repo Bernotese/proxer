@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from typing import Any, ClassVar, Literal
+from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import (
     BaseModel,
@@ -988,6 +988,134 @@ class Alerts(BaseModel):
         return v or None
 
 
+# What a notification channel can subscribe to (proxer/notifications.py decides when each one happened).
+NotifyEvent = Literal["run_failed", "image_failed", "certificate_failed", "backup_failed", "drift", "vulns"]
+NTFY_TOPIC_RE = re.compile(r"^[-_A-Za-z0-9]{1,64}$")
+MAIL_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+$")
+MAIL_HOST_RE = re.compile(r"^[A-Za-z0-9._-]{1,253}$|^[0-9A-Fa-f:.]{2,45}$")
+
+
+def _entry_name(v: str | None) -> str | None:
+    v = (v or "").strip()
+    return (_match(VAULT_NAME_RE, "secret name", v) or v) if v else None
+
+
+class ChannelBase(BaseModel):
+    """What every notification channel has. A credential is always the NAME of a secret-store entry."""
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=40, pattern=r"^[A-Za-z0-9]([A-Za-z0-9 ._-]*[A-Za-z0-9])?$")
+    events: list[NotifyEvent] = Field(default_factory=lambda: [
+        "run_failed", "image_failed", "certificate_failed", "backup_failed", "drift", "vulns"])
+
+    @field_validator("events")
+    @classmethod
+    def _events(cls, v: list[str]) -> list[str]:
+        return list(dict.fromkeys(v))
+
+
+class DiscordChannel(ChannelBase):
+    type: Literal["discord"]
+    secret: str  # secret-store entry (kind url) with the webhook URL
+    mention: str | None = None  # @here, @everyone, <@user id> or <@&role id>
+
+    @field_validator("secret")
+    @classmethod
+    def _secret(cls, v: str) -> str:
+        return _match(VAULT_NAME_RE, "secret name", v) or v
+
+    @field_validator("mention")
+    @classmethod
+    def _mention(cls, v: str | None) -> str | None:
+        return DiscordNotify._mention(v)
+
+
+class NtfyChannel(ChannelBase):
+    type: Literal["ntfy"]
+    url: str = "https://ntfy.sh"  # the server's root URL, without the topic
+    topic: str | None = None
+    # On a server without access control the topic is the password: then it belongs into the secret store.
+    topic_secret: str | None = None  # secret-store entry that holds the topic, instead of ``topic``
+    secret: str | None = None  # secret-store entry with an access token (tk_...)
+    tls: IntegrationTLS = Field(default_factory=IntegrationTLS)
+
+    @field_validator("url")
+    @classmethod
+    def _url(cls, v: str) -> str:
+        return Integration._endpoint(v)
+
+    @field_validator("topic")
+    @classmethod
+    def _topic(cls, v: str | None) -> str | None:
+        v = (v or "").strip()
+        if v and not NTFY_TOPIC_RE.match(v):
+            raise ValueError("up to 64 letters, digits, - and _")
+        return v or None
+
+    @field_validator("secret", "topic_secret")
+    @classmethod
+    def _secrets(cls, v: str | None) -> str | None:
+        return _entry_name(v)
+
+    @model_validator(mode="after")
+    def _one_topic(self) -> NtfyChannel:
+        if bool(self.topic) == bool(self.topic_secret):
+            raise ValueError("ntfy needs either topic or topic_secret")
+        return self
+
+
+class SmtpChannel(ChannelBase):
+    type: Literal["smtp"]
+    host: str
+    port: int = Field(587, ge=1, le=65535)
+    security: Literal["starttls", "tls", "none"] = "starttls"
+    username: str | None = Field(None, max_length=254)
+    secret: str | None = None  # secret-store entry with the password
+    sender: str
+    to: list[str] = Field(min_length=1, max_length=20)
+    tls: IntegrationTLS = Field(default_factory=IntegrationTLS)
+
+    @field_validator("host")
+    @classmethod
+    def _host(cls, v: str) -> str:
+        v = v.strip()
+        if not MAIL_HOST_RE.match(v):
+            raise ValueError("a host name or IP address, without port")
+        return v
+
+    @field_validator("username")
+    @classmethod
+    def _user(cls, v: str | None) -> str | None:
+        v = (v or "").strip()
+        if not v.isprintable():
+            raise ValueError("no control characters")
+        return v or None
+
+    @field_validator("secret")
+    @classmethod
+    def _secret(cls, v: str | None) -> str | None:
+        return _entry_name(v)
+
+    @field_validator("sender", "to")
+    @classmethod
+    def _mail(cls, v: str | list[str]) -> str | list[str]:
+        out = [a.strip() for a in ([v] if isinstance(v, str) else v)]
+        for a in out:
+            if len(a) > 254 or not MAIL_RE.match(a):
+                raise ValueError(f"not an e-mail address: {a[:80]}")
+        return out[0] if isinstance(v, str) else list(dict.fromkeys(out))
+
+    @model_validator(mode="after")
+    def _login(self) -> SmtpChannel:
+        if bool(self.username) != bool(self.secret):
+            raise ValueError("a login needs both username and secret (the entry with the password)")
+        if self.secret and self.security == "none":
+            raise ValueError("a login needs security starttls or tls: the password would cross the network in clear")
+        return self
+
+
+NotifyChannel = Annotated[DiscordChannel | NtfyChannel | SmtpChannel, Field(discriminator="type")]
+
+
 class Settings(BaseModel):
     proxmox_endpoint: str = "https://proxmox.local:8006/"
     # Skip TLS verification. Only used while no CA is configured (PROXMOX_VE_CA / pve-ca.pem next to
@@ -1011,6 +1139,8 @@ class Settings(BaseModel):
     # Check every running machine for pending updates and known vulnerabilities every N hours. 0 = off.
     updates_interval_hours: int = Field(0, ge=0, le=720)
     alerts: Alerts = Field(default_factory=Alerts)
+    # Global notifications: channels and what each one is told about. Empty = nothing is sent.
+    notifications: list[NotifyChannel] = Field(default_factory=list, max_length=20)
     # ACME account contact for certificates that name none (optional: Let's Encrypt sends no expiry mails).
     acme_email: str | None = None
     # The image of a machine that names none: preselected for a new machine in the UI and used for a
@@ -1039,6 +1169,14 @@ class Settings(BaseModel):
             return None
         if not v.lower().startswith(("https://", "http://")) or any(c.isspace() for c in v):
             raise ValueError("must be a URL like https://proxer.lab:8443")
+        return v
+
+    @field_validator("notifications")
+    @classmethod
+    def _channels(cls, v: list[Any]) -> list[Any]:
+        names = [c.name.lower() for c in v]
+        if len(names) != len(set(names)):
+            raise ValueError("two channels have the same name")
         return v
 
     @field_validator("acme_email")

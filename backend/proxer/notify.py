@@ -1,4 +1,5 @@
-"""Notifications at the end of a pipeline run. For now: Discord webhooks.
+"""Discord messages: at the end of a pipeline run, and for new vulnerability findings. The global channels
+(Discord, ntfy, e-mail) are in notifications.py.
 
 The webhook URL is a credential (anyone with it can post), so it lives in the secret store and is
 never logged or returned by the API. Only Discord's own webhook URLs are accepted, so a job file
@@ -96,10 +97,9 @@ SEV_ORDER = ("critical", "high", "medium", "low", "negligible", "unknown")
 SEV_COLORS = {"critical": 0xD1242F, "high": 0xD1242F, "medium": 0xBF8700, "low": 0x8C959F}
 
 
-def new_findings_payload(fresh: dict[str, list[dict]], min_severity: str, public_url: str | None,
-                         mention: str | None) -> dict | None:
-    """One message for an update check: per machine, the findings at ``min_severity`` or worse that the
-    last scan did not have (kernel advisories only when a fix exists). None when nothing reaches the level."""
+def findings_summary(fresh: dict[str, list[dict]], min_severity: str) -> tuple[str, list[dict], str] | None:
+    """(title, one {name, value} per machine, worst severity) of the findings at ``min_severity`` or worse
+    (kernel advisories only when a fix exists). None when nothing reaches the level."""
     cut = SEV_ORDER.index(min_severity)
     fields, total, worst = [], 0, len(SEV_ORDER)
     for vm in sorted(fresh):
@@ -119,12 +119,23 @@ def new_findings_payload(fresh: dict[str, list[dict]], min_severity: str, public
             fields.append({"name": vm, "value": value[:1000], "inline": False})
     if not total:
         return None
+    title = (f"{total} new known vulnerabilit{'y' if total == 1 else 'ies'} on {len(fields)} "
+             f"machine{'' if len(fields) == 1 else 's'}")
+    return title, fields, SEV_ORDER[worst]
+
+
+def new_findings_payload(fresh: dict[str, list[dict]], min_severity: str, public_url: str | None,
+                         mention: str | None) -> dict | None:
+    """One message for an update check: per machine, the findings that the last scan did not have."""
+    found = findings_summary(fresh, min_severity)
+    if found is None:
+        return None
+    title, fields, worst = found
     embed: dict[str, Any] = {
-        "title": f"{total} new known vulnerabilit{'y' if total == 1 else 'ies'} on {len(fields)} "
-                 f"machine{'' if len(fields) == 1 else 's'}"[:250],
+        "title": title[:250],
         "description": f"Found by the update check ({min_severity} and worse). Not in the last scan of these "
                        "machines.",
-        "color": SEV_COLORS.get(SEV_ORDER[worst], 0x8C959F),
+        "color": SEV_COLORS.get(worst, 0x8C959F),
         "fields": fields,
         "footer": {"text": "Proxer · vulnerability scan (OSV.dev)"},
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),

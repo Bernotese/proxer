@@ -314,8 +314,35 @@ Proxer can configure the guest. Add your own key here too, so that you can log i
 | Proxmox pool | `proxer` (set by the installer) | The pool new VMs and templates are put in (`proxmox_pool`); Proxer's role is granted on it |
 | Template VM IDs from / to | 9000–9999 | Range for image build VMs and templates |
 | Drift check every (min) | 15 | `0` turns the automatic drift check off |
-| Public URL | empty | How people reach Proxer (e.g. `https://proxer.lab:8443`); links in Discord notifications |
+| Public URL | empty | How people reach Proxer (e.g. `https://proxer.lab:8443`); links in notifications |
 | Log level | default (info) | How much Proxer writes to its own log: `debug`, `info`, `warning` or `error`. Applies when you save. See [Troubleshooting](#16-troubleshooting) |
+
+### Notifications
+
+*Settings › Notifications* (admins) holds the channels Proxer reports problems to by itself. Nothing
+is sent until you add one. **+ Discord**, **+ ntfy** or **+ E-mail** adds a channel, **Send test**
+tries it with the values on the page, **Save & commit** switches it on.
+
+| Channel | What it needs |
+|---|---|
+| Discord | A webhook from the secret store (kind *URL*), optionally a mention. Only Discord's own addresses are accepted |
+| ntfy | The server (`https://ntfy.sh` or your own, also on a private address), a topic and, if the server has access control, the name of a secret with an access token. On a public server the topic is the only protection: tick **Keep the topic in the secret store** |
+| E-mail | Mail server, security (STARTTLS, TLS or none), sender and recipients; for a login the user name and the name of the secret with the password. Without encryption there is no login |
+
+Credentials are always entries of the [secret store](#secrets-the-secret-store); the settings hold
+only their names. For a self-signed certificate paste its CA under **TLS certificate**.
+
+| Event | When |
+|---|---|
+| Any run failed | Every failed run: started by hand, by a schedule, over the API, as a job, or cut short by a restart of Proxer. Cancelled runs are not reported. A drift or update check that keeps failing on its schedule is reported once, until it worked again |
+| Image build failed, Certificate renewal failed, Backup step failed | The same for this kind of work only, also when a job lets the step fail and goes on. The nightly backup timer runs outside the app and is not covered |
+| New drift | A drift check found something the check before did not have. The same drift is not repeated; drift that was gone and comes back is new. VMs and physical hosts count alike; a machine that cannot be reached is not drift |
+| New vulnerabilities | An update check found something new, from the severity set under *Checks and alerts* |
+
+One run sends at most one such message per channel, and none to a Discord channel that already gets
+the job's own message or the alert of *Checks and alerts*. A message has names, status, counts and (with
+a **Public URL**) a link, never log output. Sending happens in the background and is tried once: a
+failure shows up on the channel in Settings and in the system log, and never changes a run.
 
 ### Ready to deploy?
 
@@ -1213,6 +1240,9 @@ With a login or an API token (scope `write`) the normal endpoint works too:
 
 ### Discord notifications
 
+This is the message of one job. To hear about every failed run, use the channels under
+[Notifications](#notifications) in Settings.
+
 In the editor, tick *Post to a Discord channel when a run ends*, pick a webhook from the secret
 store or add one (**+ New webhook**: a name like `discord/alerts` and the URL from Discord's
 channel settings → Integrations → Webhooks), choose when (`failure`, `success`, `always`) and an
@@ -1647,6 +1677,9 @@ Proxer is built for a trusted home network. Know these points:
   it only writes `/var/lib/proxer`, `/etc/proxer` and the shared storage.
 - **API tokens have scopes, users have roles.** Only an admin (role or token scope) can manage
   users and tokens, read the system log and change the settings. Nothing in the UI or the API can send the Proxmox token to another host.
+- **Notification channels can point into your network.** ntfy and mail servers may have private
+  addresses, so only admins can add, change or test a channel. Redirects are not followed and the
+  answer of the other side is never shown, only a general reason.
 - **Logs hide secrets.** Values of `secret` inputs are masked as `••••`, and files with a private
   mode (`0600`, for example `.env` of a compose stack) never show a diff.
 - **Secrets:** the secret store is encrypted (AES-256-GCM), but its key sits next to it in

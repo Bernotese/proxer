@@ -1,4 +1,4 @@
-import type {
+import type { ChannelStatus, NotifyChannel,
   ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job, LogLevel, Logs,
   ImportCandidate, ImportEntry, PlanPreview, JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
   ModuleDetail, ModuleSpec, NodesInfo, Rollout, VulnReport, ScheduleRow, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMOut,
@@ -232,6 +232,8 @@ export const api = {
   tokens: () => req<ApiToken[]>('GET', '/api/tokens'),
   createToken: (name: string, scope: TokenScope = 'write', expires_days: number | null = null) =>
     req<{ name: string; token: string; scope: TokenScope }>('POST', '/api/tokens', { name, scope, expires_days }),
+  notificationStatus: () => req<Record<string, ChannelStatus>>('GET', '/api/notifications/status'),
+  testNotification: (channel: NotifyChannel) => req<{ ok: boolean }>('POST', '/api/notifications/test', { channel }),
   connection: () => req<Connection>('GET', '/api/settings/connection'),
   revokeToken: (name: string) => req<{ ok: boolean }>('DELETE', `/api/tokens/${encodeURIComponent(name)}`),
   nodes: () => req<NodesInfo>('GET', '/api/nodes'),

@@ -155,6 +155,16 @@ host}`. It also holds the host-scope resolution, the per-job trigger tokens
 `notify.py` posts a Discord embed at the end of a run (webhook URL from the vault, Discord hosts
 only, 10 s timeout, no redirects, URL never logged).
 
+`notifications.py` holds the global channels (`notifications` in `proxer.yaml`: Discord, ntfy over
+its JSON API, SMTP) and decides who hears about what. `JobRunner` calls it at the end of every run
+(also for runs a restart cut short), `Engine.drift` after every check, `updates_check` with new
+findings. One worker thread sends with 10 s timeouts, so a run only queues its message; there is no
+retry, the result goes to the system log and to `GET /api/notifications/status`. Messages are built
+from names, statuses and counts, never from log lines. New drift is what is not in `drift_known`
+(`.proxer/notify.json`); items a check could not compare (Proxmox or a machine not reachable, a
+cancelled run) stay known. A Discord channel is skipped when the job's own notification, or
+`alerts`, already posts to the same webhook.
+
 `scheduler.py` starts due triggers: job schedules, image `schedule:` fields, the nightly certificate renewal and the drift interval
 (`@every <n>m` when it does not fit a cron). Waiting triggers are kept in `.proxer/schedules.json`
 (status `pending`) across restarts; a started trigger gets its run's final status.
@@ -309,7 +319,9 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/auth/status` | Is the login on, is a password set, is this request logged in, minimum password length (public) |
 | POST | `/api/auth/login`, `/api/auth/logout`, `/api/auth/password` | Log in (`username`, `password`; sets the session cookie), log out, change your own password |
 | GET | `/api/schema/{vm,image,module,settings,baseline,job,integration,certificate}` | JSON Schema of each file type |
-| GET/PUT | `/api/settings` | `proxer.yaml` (PUT: admin role or admin token; the endpoint stays the bound one; `default_image` must be an image or a static template, or empty) |
+| GET/PUT | `/api/settings` | `proxer.yaml` (PUT: admin role or admin token; the endpoint stays the bound one; `default_image` must be an image or a static template, or empty; secrets of new or changed `notifications` channels must exist and fit) |
+| GET | `/api/notifications/status` | Last delivery per notification channel since the start: `{name: {at, ok, error}}` (admin) |
+| POST | `/api/notifications/test` `{channel}` | Send a test message to a channel, saved or not (admin); 502 with a general reason, never the other side's answer |
 | GET | `/api/settings/connection` | Endpoint the Proxmox token is bound to, TLS mode (`ca`, `system`, `off`) |
 | GET | `/api/modules`, `/api/modules/{id}` | Modules with inputs, steps as data, usage (`used_by`, `in_baseline`, `drift_on`); one module with its YAML, spec and templates |
 | PUT, DELETE | `/api/modules/{id}` | Create or replace a workspace module (`spec` or raw `yaml`, plus `templates`/`files`; files the editor cannot edit are kept, `GET` lists them as `kept_files`; `?create=true` answers 409 when the id exists); delete it (an override falls back to the built-in) |
@@ -416,7 +428,6 @@ login to a reverse proxy.
 ## Next milestones
 
 See "Status as of 0.9" and "Current roadmap" in [engine-plan.md](engine-plan.md). Still open:
-snapshots before apply, a general audit log, git remote push, health checks per module, ntfy and
-e-mail notifications, a caddy module, multi-node, IPAM, VM dependencies and outputs, vzdump/PBS
-policies, LXC guests, further integrations, and global notifications beyond the
-security alerts.
+snapshots before apply, a general audit log, git remote push, health checks per module, a caddy
+module, multi-node, IPAM, VM dependencies and outputs, vzdump/PBS policies, LXC guests, further
+integrations, and more events for the notification channels (missed schedules).

@@ -1132,3 +1132,8 @@ tr.muted-row td { color: var(--ink-3); }
 .host-ports { max-width: 620px; }
 @media (max-width: 720px) { .table-wrap .host-table { min-width: 960px; } }
 @media (max-width: 860px) { .host-intro { grid-template-columns: minmax(0, 1fr); } }
+
+/* --- settings: notification channels -------------------------------------------------------- */
+.channel-row { flex-wrap: wrap; }
+.channel-form { padding: 12px 0 16px; border-bottom: 1px solid var(--rule); }
+.channel-form .check { align-items: baseline; padding: 3px 0; }
