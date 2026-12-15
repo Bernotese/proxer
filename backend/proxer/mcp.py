@@ -94,7 +94,8 @@ TOOLS: list[Tool] = [
          "GET", lambda a: "/api/info", sample="/api/info"),
     Tool("get_schema", "JSON Schema of a workspace file type, to build valid input for save_vm and others.",
          "GET", lambda a: f"/api/schema/{_q(a['kind'])}",
-         {"kind": {"type": "string", "enum": ["vm", "image", "module", "settings", "baseline", "job", "certificate"]}},
+         {"kind": {"type": "string", "enum": ["vm", "host", "image", "module", "settings", "baseline", "job",
+                                              "certificate"]}},
          ["kind"], sample="/api/schema/vm"),
     Tool("history", "The last commits of the workspace (every spec change is one).", "GET",
          lambda a: "/api/history", sample="/api/history"),
@@ -112,6 +113,18 @@ TOOLS: list[Tool] = [
     Tool("delete_vm", "Remove a VM from the spec. The VM keeps running on Proxmox until an apply with "
                       "allow_destroy removes it.", "DELETE", lambda a: f"/api/vms/{_q(a['name'])}",
          {"name": S}, ["name"], sample="/api/vms/x", read_only=False, destructive=True),
+    Tool("list_hosts", "Physical hosts (machines Proxmox does not know, reached over SSH) with their modules, the "
+                       "result of the last connection check and the supported systems.", "GET",
+         lambda a: "/api/hosts", sample="/api/hosts"),
+    Tool("save_host", "Create or replace a physical host (hosts/<name>.yaml, committed to git). Changes nothing on "
+                      "the machine. Get the format with get_schema('host'). A new host needs its bootstrap package "
+                      "run by a person, then check_host.",
+         "PUT", lambda a: f"/api/hosts/{_q(a['host'].get('name', ''))}", {"host": OBJ}, ["host"],
+         body=lambda a: a["host"], sample="/api/hosts/x", read_only=False),
+    Tool("check_host", "Log in to a physical host once and read distribution, architecture and hardware. The first "
+                       "success connects it: from then on runs include the host.",
+         "POST", lambda a: f"/api/hosts/{_q(a['name'])}/check", {"name": S}, ["name"], sample="/api/hosts/x/check",
+         read_only=False),
     Tool("rollout_preview", "What a deploy would do, stage by stage, without changing anything: spec commits since "
                             "the last rollout, Proxmox changes (create/update/resize/replace/destroy), the modules "
                             "each guest would run, and the last drift check. Optional vm limits it to one machine.",

@@ -22,6 +22,7 @@ A repeated apply changes nothing: an existing record with the wanted value is ``
 """
 from __future__ import annotations
 
+import ipaddress
 import logging
 import time
 from collections import defaultdict
@@ -31,7 +32,7 @@ from typing import Any
 
 from ..integrations import DnsProvider, IntegrationError, open_provider, provider_class
 from ..integrations.dns import DnsConfig, Record, check_record, in_zone, norm_name
-from ..models import VM, Integration
+from ..models import Host, Integration, Machine
 from . import Reporter
 
 log = logging.getLogger(__name__)
@@ -52,7 +53,7 @@ def full_name(name: str, zone: str) -> str:
     return name if in_zone(name, zone) else f"{name}.{zone}"
 
 
-def vm_names(vm: VM, cfg: DnsConfig) -> list[str]:
+def vm_names(vm: Machine, cfg: DnsConfig) -> list[str]:
     """The names a VM gets on this connection: the pattern, then its dns_names (a single label gets the
     zone; a full name counts only when it lies in this zone)."""
     zone = cfg.zone
@@ -64,8 +65,8 @@ def vm_names(vm: VM, cfg: DnsConfig) -> list[str]:
     return out
 
 
-def desired_records(cfg: DnsConfig, vms: list[VM], address: Callable[[VM], str | None]) -> tuple[list[Wanted],
-                                                                                              list[dict]]:
+def desired_records(cfg: DnsConfig, vms: list[Machine],
+                    address: Callable[[Machine], str | None]) -> tuple[list[Wanted], list[dict]]:
     """The records a connection should hold and notes about what could not be worked out
     ([{name?, vm?, note}]). Explicit records win over machine records with the same name."""
     from ..pipelines import resolve_hosts
@@ -100,9 +101,20 @@ def desired_records(cfg: DnsConfig, vms: list[VM], address: Callable[[VM], str |
                 notes.append({"vm": name, "note": "no known address yet (no static address in the spec and Proxer "
                                                   "has not seen one): no record"})
                 continue
+            if isinstance(vm, Host) and not _is_ip(ip):
+                notes.append({"vm": name, "note": f"its address is a name ({ip}), not an IP address: no record"})
+                continue
             for fq in vm_names(vm, cfg):
                 add(Record(fq, "AAAA" if ":" in ip else "A", ip, cfg.machines.ttl), f"vm:{name}")
     return wanted, notes
+
+
+def _is_ip(v: str) -> bool:
+    try:
+        ipaddress.ip_address(v)
+    except ValueError:
+        return False
+    return True
 
 
 def _src(source: str) -> str:
@@ -207,7 +219,7 @@ def _counts(items: list[dict]) -> dict[str, int]:
 class DnsRunner:
     """Check or apply the DNS records of connections. One broken connection does not stop the others."""
 
-    def __init__(self, store: Any, address: Callable[[VM], str | None], actor: str):
+    def __init__(self, store: Any, address: Callable[[Machine], str | None], actor: str):
         self.store, self.address, self.actor = store, address, actor
 
     def targets(self, ids: list[str] | None) -> list[Integration]:
@@ -261,7 +273,7 @@ class DnsRunner:
                 raise IntegrationError(f"connection '{integ.id}' is not a DNS connection", kind="config")
             cfg: DnsConfig = provider.config
             report["zone"] = cfg.zone
-            wanted, notes = desired_records(cfg, self.store.list_vms(), self.address)
+            wanted, notes = desired_records(cfg, self.store.list_machines(), self.address)
             report["notes"] = notes
             for n in notes:
                 r.log(f"  ! {n.get('vm') or n.get('name')}: {n['note']}")
@@ -359,7 +371,7 @@ def _summary(c: dict[str, int]) -> str:
     return ", ".join(parts)
 
 
-def adopt(store: Any, address: Callable[[VM], str | None], integration_id: str, name: str, rtype: str,
+def adopt(store: Any, address: Callable[[Machine], str | None], integration_id: str, name: str, rtype: str,
           expected: str, actor: str) -> dict:
     """Take over a record Proxer does not own: after this Proxer may change it. The record must exist
     with ``expected`` as its value right now (IntegrationError with kind "conflict" otherwise) and be
@@ -373,7 +385,7 @@ def adopt(store: Any, address: Callable[[VM], str | None], integration_id: str, 
         if not isinstance(provider, DnsProvider):
             raise IntegrationError(f"connection '{integ.id}' is not a DNS connection", kind="config")
         cfg: DnsConfig = provider.config
-        wanted, _ = desired_records(cfg, store.list_vms(), address)
+        wanted, _ = desired_records(cfg, store.list_machines(), address)
         if not any(w.record.name == name for w in wanted):
             raise IntegrationError(f"{name} is not a record Proxer wants on this connection: nothing to take over",
                                    kind="config")

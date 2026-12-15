@@ -7,7 +7,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from ..models import VM, ModuleSelection
+from ..models import Host, Machine, ModuleSelection
 from ..proxmox import ProxmoxClient, ProxmoxError, StatusService
 from ..store import Store
 from . import EngineError, Reporter, cancelled
@@ -37,7 +37,7 @@ class Engine:
     def client(self, timeout: float = 60) -> ProxmoxClient:
         return self.status.client(self.store.load_settings(), timeout=timeout)
 
-    def _ssh(self, vm: VM, host: str) -> Connection:
+    def _ssh(self, vm: Machine, host: str) -> Connection:
         st = self.store.state_dir / "ssh"
         return SSHConnection(host, vm.user or self.store.load_settings().ssh_user, self.ssh_key,
                              known_hosts=st / "known_hosts" / f"{vm.name}-{vm.vmid or 0}",
@@ -49,12 +49,13 @@ class Engine:
         alias ``<name>-<vmid>``) so the next login does not fail, and close a connection that is still
         shared with the old guest."""
         (self.store.state_dir / "ssh" / "known_hosts" / f"{name}-{vmid or 0}").unlink(missing_ok=True)
-        vm = self.store.try_vm(name)
-        host = (self.store.load_outputs().get(name) or {}).get("ipv4") or \
+        vm = self.store.try_machine(name)
+        host = vm.address if isinstance(vm, Host) else \
+            (self.store.load_outputs().get(name) or {}).get("ipv4") or \
             (vm.network.address.split("/")[0] if vm and vm.network.address else None)
         if not vm or not host:
             return
-        conn = self._ssh(vm.model_copy(update={"vmid": vmid}), str(host))
+        conn = self._ssh(vm if isinstance(vm, Host) else vm.model_copy(update={"vmid": vmid}), str(host))
         if conn.control_path().exists():
             try:
                 subprocess.run(["ssh", "-O", "exit", "-o", f"ControlPath={conn.control_path()}", "proxer-guest"],
@@ -67,9 +68,11 @@ class Engine:
         return {k: int(v["vm_id"]) for k, v in self.store.load_outputs().items()
                 if isinstance(v, dict) and v.get("vm_id")}
 
-    def address(self, vm: VM, client: ProxmoxClient | None = None) -> str | None:
+    def address(self, vm: Machine, client: ProxmoxClient | None = None) -> str | None:
         """Where Proxer reaches the VM: net0's static address, else what the guest agent reports for
         net0 (its MAC), else the last address recorded for this very VM ID."""
+        if isinstance(vm, Host):
+            return vm.address
         if vm.network.mode == "static" and vm.network.address:
             return vm.network.address.split("/")[0]
         if client and vm.vmid:
@@ -195,6 +198,8 @@ class Engine:
             c.close()
 
     def power(self, r: Reporter, name: str, action: str) -> None:
+        if self.store.try_host(name):
+            raise EngineError(f"{name} is a physical host: Proxer has no power control over it")
         vm = self.store.get_vm(name)
         if not vm or not vm.vmid:
             raise EngineError(f"{name} has no VM on Proxmox yet")
@@ -228,12 +233,12 @@ class Engine:
         these modules with these inputs on every VM in ``names`` (a job's own module list); ``secrets``
         then holds the stored secret inputs of that list and wins over the VM's own."""
         baseline = self.store.load_baseline()
-        vms = [v for v in self.store.list_vms() if (names is None or v.name in names)
+        vms = [v for v in self.store.list_machines() if (names is None or v.name in names)
                and (modules is not None or self.store.selections(v, baseline))]
         if names is None:
             vms = [v for v in vms if v.started]
         if not vms or modules == []:
-            r.log(f"{', '.join(names)}: no modules to configure" if names else "No VM with modules to configure")
+            r.log(f"{', '.join(names)}: no modules to configure" if names else "No machine with modules to configure")
             return []
         mods = self.store.modules()
         results = []
@@ -243,9 +248,9 @@ class Engine:
                 if cancelled(r):
                     r.log("! cancelled: the remaining machines are skipped")
                     break
-                if self.hands_off(vm, c):
-                    r.log(f"– {vm.name}: skipped, {HANDS_OFF}")
-                    r.event("host", vm=vm.name, status="skipped", note=HANDS_OFF)
+                if note := self.hands_off(vm, c):
+                    r.log(f"– {vm.name}: skipped, {note}")
+                    r.event("host", vm=vm.name, status="skipped", note=note)
                     continue
                 host = self.address(vm, c)
                 if not host:
@@ -280,14 +285,17 @@ class Engine:
                 c.close()
         return results
 
-    def hands_off(self, vm: VM, c: ProxmoxClient | None) -> bool:
-        """An imported VM is left alone, guest included, until it carries the ``proxer`` tag on Proxmox.
-        When Proxmox cannot be asked, it is left alone too."""
+    def hands_off(self, vm: Machine, c: ProxmoxClient | None) -> str | None:
+        """Why runs leave this machine alone, or None. An imported VM: guest included, until it carries the
+        ``proxer`` tag on Proxmox (also when Proxmox cannot be asked). A physical host: until its first
+        successful connection check, the moment somebody handed it over on purpose."""
+        if isinstance(vm, Host):
+            return None if self.store.host_connected(vm) else NOT_CONNECTED
         if not vm.imported:
-            return False
-        return MANAGED_TAG not in tags_of(self._pve_config(c, vm).get("tags"))
+            return None
+        return None if MANAGED_TAG in tags_of(self._pve_config(c, vm).get("tags")) else HANDS_OFF
 
-    def _pve_config(self, c: ProxmoxClient | None, vm: VM) -> dict:
+    def _pve_config(self, c: ProxmoxClient | None, vm: Machine) -> dict:
         """The VM's Proxmox config (for the MAC addresses of its cards); empty when unknown."""
         if c is None or not vm.vmid:
             return {}
@@ -299,22 +307,24 @@ class Engine:
 
     # --- updates -------------------------------------------------------------------
     def _update_targets(self, r: Reporter, names: list[str] | None,
-                        c: ProxmoxClient | None) -> list[tuple[VM, str]]:
-        """VMs from the spec that are started and have an address; the rest is logged and recorded."""
-        vms = self.store.list_vms()
+                        c: ProxmoxClient | None) -> list[tuple[Machine, str]]:
+        """Machines from the spec that are started and have an address; the rest is logged and recorded."""
+        vms = self.store.list_machines()
         if names is not None:
             unknown = sorted(set(names) - {v.name for v in vms})
             if unknown:
-                raise EngineError(f"no VM named {', '.join(unknown)} in the spec")
+                raise EngineError(f"no machine named {', '.join(unknown)} in the spec")
             vms = [v for v in vms if v.name in names]
         out = []
         s = self.store.load_settings()
         for vm in vms:
             note = None
-            if not vm.vmid:
+            if isinstance(vm, Host):
+                note = "disabled in the spec" if not vm.enabled else self.hands_off(vm, c)
+            elif not vm.vmid:
                 note = "not created on Proxmox yet"
-            elif self.hands_off(vm, c):
-                note = HANDS_OFF
+            elif off := self.hands_off(vm, c):
+                note = off
             elif not vm.started:
                 note = "not started in the spec"
             elif c is not None:
@@ -367,7 +377,7 @@ class Engine:
                 r.log(f"    container {ct.name} ({ct.image}): {ct.status}" + (f", {ct.note}" if ct.note else ""))
         return data
 
-    def _pkg_modules(self, vm: VM) -> dict[str, list[str]]:
+    def _pkg_modules(self, vm: Machine) -> dict[str, list[str]]:
         """{apt package: [module ids]} for the packages the VM's modules install (literal names only)."""
         mods = self.store.modules()
         out: dict[str, list[str]] = {}
@@ -380,7 +390,7 @@ class Engine:
                         out.setdefault(n, []).append(mid)
         return out
 
-    def _vulns(self, r: Reporter, conn: Connection, vm: VM, update: dict) -> dict:
+    def _vulns(self, r: Reporter, conn: Connection, vm: Machine, update: dict) -> dict:
         """Scan one guest for known vulnerabilities; saved to .proxer/vulns.json."""
         r.log(f"… {vm.name}: scanning for known vulnerabilities (OSV.dev)")
         osv = Osv(self.store.state_dir / "osv", transport=self.osv_transport)
@@ -425,7 +435,7 @@ class Engine:
             if c:
                 c.close()
         if not targets:
-            r.log("No running VM to check")
+            r.log("No running machine to check")
         out = []
         fresh: dict[str, list[dict]] = {}
         for vm, host in targets:
@@ -461,7 +471,7 @@ class Engine:
             if c:
                 c.close()
         if not targets:
-            r.log("No running VM to update")
+            r.log("No running machine to update")
             return names is None
         ok = True
         for vm, host in targets:
@@ -506,7 +516,7 @@ class Engine:
             error = str(e)
         if guests:
             baseline = self.store.load_baseline()
-            names = [v.name for v in self.store.list_vms()
+            names = [v.name for v in self.store.list_machines()
                      if v.guest_drift and v.started and self.store.selections(v, baseline)]
             if names:
                 for res in self.configure(r, names, check_only=True):
@@ -575,6 +585,7 @@ class Engine:
             c.close()
 
 
+NOT_CONNECTED = "not connected yet (run its bootstrap package, then the connection check)"
 HANDS_OFF = "imported and not managed yet (no 'proxer' tag on Proxmox)"
 
 

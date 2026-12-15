@@ -74,7 +74,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, get_integration: Cal
         integ, cfg = _proxy(integration_id)
         st = store.integration_state(integ.id)
         desired = [{**w.spec.model_dump(mode="json", exclude_none=True), "key": w.key, "address": w.forward_host,
-                    "error": w.error} for w in desired_hosts(cfg, store.list_vms(), engine.address)]
+                    "error": w.error} for w in desired_hosts(cfg, store.list_machines(), engine.address)]
         return {"id": integ.id, "report": st.get("proxy"), "desired": desired,
                 "owned": [{"id": i, "domains": sorted(d)} for i, d in sorted(owned_hosts(st).items())],
                 "certificates": st.get("proxy_certs") or {}}

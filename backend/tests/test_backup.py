@@ -307,3 +307,127 @@ def test_job_backup_step_encrypts(cli_site):
     assert res["status"] == "succeeded" and res["file"].endswith(".tar.gz.enc")
     (etc / "backup.pass").write_text("")
     assert run_backup(ws)["status"] == "failed"
+
+
+# --- restore into a fresh install (found by restoring into a new container) --------------------
+OLD = "PROXMOX_VE_API_TOKEN=proxer@pve!proxer=old\n"
+NEW = "PROXMOX_VE_API_TOKEN=proxer@pve!proxer=new\n"
+
+
+def test_restore_keeps_the_new_machines_proxmox_token(site):
+    """install/proxer.sh replaces the token on Proxmox, so the one in the archive is dead by then."""
+    ws, etc, tmp = site
+    (etc / "secrets.env").write_text(OLD)
+    (etc / "pve-ca.pem").write_text("old ca")
+    (etc / "vault.key").write_text("old key")
+    out = _encrypted(site)
+
+    def fresh(name, secrets_env, ca="new ca"):
+        cfg = tmp / name
+        cfg.mkdir()
+        (cfg / "secrets.env").write_text(secrets_env)
+        (cfg / "vault.key").write_text("new key")
+        if ca:
+            (cfg / "pve-ca.pem").write_text(ca)
+        return cfg
+
+    def restore(cfg, **kw):
+        kept = backup.restore_backup(out, tmp / "ws2", cfg, force=True, passphrase="correct horse battery", **kw)
+        assert (cfg / "vault.key").read_text() == "old key"  # everything else is the backup's
+        return kept, (cfg / "secrets.env").read_text(), (cfg / "pve-ca.pem").read_text()
+
+    assert restore(fresh("e1", NEW)) == (True, NEW, "new ca")
+    assert restore(fresh("e2", NEW), backup_token=True) == (False, OLD, "old ca")
+    assert restore(fresh("e3", "# the installer's template, no token yet\n")) == (False, OLD, "old ca")
+    assert restore(fresh("e4", OLD)) == (False, OLD, "new ca")
+    assert restore(fresh("e5", NEW, ca=None)) == (True, NEW, "old ca")
+
+
+def test_restore_drops_a_cli_token_the_backup_does_not_know(site):
+    ws, etc, tmp = site
+    (etc / "api-tokens.json").write_text("[]")
+    out = _encrypted(site)
+    etc2 = tmp / "etc2"
+    etc2.mkdir()
+    (etc2 / "cli.token").write_text("pxr_of_the_fresh_install\n")
+    backup.restore_backup(out, tmp / "ws2", etc2, passphrase="correct horse battery")
+    assert not (etc2 / "cli.token").exists()
+
+
+def test_restore_keeps_the_modes_of_folders(site):
+    import os
+
+    ws, etc, tmp = site
+    (etc / "ssh").mkdir()
+    (etc / "ssh" / "id").write_text("k")
+    for d in (etc / "ssh", ws / "vms"):
+        d.chmod(0o750)
+    (etc / "ssh" / "id").chmod(0o600)
+    out = _encrypted(site)
+    old = os.umask(0o022)
+    try:
+        backup.restore_backup(out, tmp / "ws2", tmp / "etc2", passphrase="correct horse battery")
+    finally:
+        os.umask(old)
+    assert (tmp / "etc2" / "ssh").stat().st_mode & 0o777 == 0o750
+    assert (tmp / "ws2" / "vms").stat().st_mode & 0o777 == 0o750
+    assert (tmp / "etc2" / "ssh" / "id").stat().st_mode & 0o777 == 0o600
+
+
+def test_broken_plain_archives_give_a_message_and_change_nothing(cli_site, capsys):
+    import gzip
+
+    ws, etc, tmp = cli_site
+    good = backup.create_backup(ws, etc, tmp / "b").read_bytes()
+    (ws / "vms" / "web.yaml").write_text("current\n")
+    bad = tmp / "x.tar.gz"
+    cases = {"cut off": good[:len(good) // 2], "checksum": good[:-8] + bytes([good[-8] ^ 1]) + good[-7:],
+             "trailer missing": good[:-4], "text": b"hello", "empty": b"", "no tar": gzip.compress(b"hello" * 200)}
+    for what, data in cases.items():
+        bad.write_bytes(data)
+        assert cli.main(["restore", str(bad), "--force"]) == 1, what
+        assert "nothing was changed" in capsys.readouterr().err, what
+        assert (ws / "vms" / "web.yaml").read_text() == "current\n", what
+        assert not list(tmp.glob(".restore-*")), what
+
+
+def test_restore_is_refused_while_the_service_runs(cli_site, capsys):
+    import os
+
+    ws, etc, tmp = cli_site
+    out = backup.create_backup(ws, etc, tmp / "b")
+    (ws / "vms" / "web.yaml").write_text("current\n")
+    service, second = backup.lock_workspace(ws), backup.lock_workspace(ws)  # shared
+    os.close(second)
+    assert cli.main(["restore", str(out), "--force"]) == 1
+    assert "systemctl stop proxer" in capsys.readouterr().err
+    assert (ws / "vms" / "web.yaml").read_text() == "current\n"
+    os.close(service)
+    assert cli.main(["restore", str(out), "--force"]) == 0
+    assert (ws / "vms" / "web.yaml").read_text() == "name: web\n"
+    # and the service does not start in the middle of a restore
+    restore = backup.lock_workspace(ws, exclusive=True)
+    with pytest.raises(backup.WorkspaceInUse, match="restore"):
+        backup.lock_workspace(ws)
+    os.close(restore)
+
+
+def test_cli_restore_explains_an_unreadable_archive(cli_site, capsys, monkeypatch):
+    def denied(path):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(backup, "is_encrypted", denied)
+    assert cli.main(["restore", "/root/proxer.tar.gz.enc", "--force"]) == 1
+    err = capsys.readouterr().err
+    assert "cannot be read by the user" in err and "install -o" in err and "/root/proxer.tar.gz.enc" in err
+
+
+def test_cli_names_the_passphrase_file_it_tried(cli_site, capsys, monkeypatch):
+    ws, etc, tmp = cli_site
+    backup.set_passphrase(etc / "backup.pass")
+    out = backup.create_backup(ws, etc, tmp / "b", passphrase_file=etc / "backup.pass")
+    backup.set_passphrase(etc / "backup.pass", force=True)
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    assert cli.main(["restore", str(out), "--force"]) == 1
+    err = capsys.readouterr().err
+    assert str(etc / "backup.pass") in err and "--passphrase-file" in err

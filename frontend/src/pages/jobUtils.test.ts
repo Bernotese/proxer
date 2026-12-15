@@ -71,8 +71,8 @@ describe('steps in words', () => {
     expect(scopeText(scope())).toBe('no hosts')
   })
 
-  it("tells each VM's own modules from a fixed list and from none", () => {
-    expect(stepDetail(step({}))).toBe("all machines · each VM's own modules")
+  it("tells each machine's own modules from a fixed list and from none", () => {
+    expect(stepDetail(step({}))).toBe("all machines · each machine's own modules")
     expect(stepDetail(step({ modules: [{ id: 'nginx', vars: {} }] as unknown as PipelineStep['modules'] }))).toBe('all machines · modules: nginx')
     expect(stepDetail(step({ modules: [] }))).toBe('all machines · no modules')
   })

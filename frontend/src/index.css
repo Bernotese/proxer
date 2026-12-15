@@ -1102,3 +1102,33 @@ tr.muted-row td { color: var(--ink-3); }
 .cert-chips { margin: 3px 0; }
 .cert-chips:empty { display: none; }
 .cert-error { max-width: 44ch; overflow-wrap: anywhere; margin-top: 2px; }
+
+/* --- physical hosts ------------------------------------------------------------------------- */
+.host-table td { vertical-align: top; }
+.host-table .vm-actions { flex-wrap: nowrap; }
+.host-card > .card-head { flex-wrap: wrap; }
+.host-card > .card-head h3 { overflow: visible; white-space: normal; }
+.host-sub { margin-left: 17px; max-width: 360px; display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; }
+.host-state { align-items: flex-start; }
+.host-intro, .host-steps, .host-found { list-style: none; margin: 0; padding: 0; }
+.host-intro { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding-top: 16px; border-top: 1px solid var(--rule); }
+.host-intro li, .host-steps > li { display: flex; gap: 10px; align-items: flex-start; }
+.host-steps { display: flex; flex-direction: column; gap: 18px; }
+.host-step { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding-top: 2px; }
+.host-step p { margin: 0; max-width: 80ch; }
+.host-cmd { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; }
+.host-facts { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+.host-facts > div { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px; }
+.host-facts dd { overflow-wrap: anywhere; }
+.host-keys { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--rule); display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.host-keys code { overflow-wrap: anywhere; } .host-keys p { margin: 0; max-width: 80ch; }
+.host-more { margin-top: 14px; } .host-more > summary { cursor: pointer; color: var(--ink-2); font-size: var(--fs-sm); } .host-more[open] > summary { margin-bottom: 10px; }
+.host-found > li { display: flex; gap: 6px 14px; align-items: flex-start; flex-wrap: wrap; padding: 9px 0; border-top: 1px solid var(--rule); }
+.host-found > li > .check { min-width: 170px; }
+.host-found > li > .grow { flex-basis: 240px; }
+.host-path { overflow-wrap: anywhere; }
+.host-import { display: flex; justify-content: flex-end; align-items: center; gap: 8px 14px; flex-wrap: wrap; padding-top: 12px; border-top: 1px solid var(--rule); }
+.host-done { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; margin-bottom: 14px; border: 1px solid var(--rule); border-radius: var(--r-2); background: var(--bezel-2); }
+.host-ports { max-width: 620px; }
+@media (max-width: 720px) { .table-wrap .host-table { min-width: 960px; } }
+@media (max-width: 860px) { .host-intro { grid-template-columns: minmax(0, 1fr); } }

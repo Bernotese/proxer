@@ -12,7 +12,7 @@ archive, so it has to be kept somewhere else as well: without it the archive can
 
     proxer backup [--dest DIR] [--keep N]     -> DIR/proxer-YYYYmmdd-HHMMSS.tar.gz[.enc]
     proxer backup --set-passphrase [--stdin] [--force]
-    proxer restore FILE [--force] [--passphrase-file FILE]
+    proxer restore FILE [--force] [--passphrase-file FILE] [--backup-token]
 
 Encrypted archive (``.tar.gz.enc``), all integers big-endian:
 
@@ -37,6 +37,9 @@ from __future__ import annotations
 
 import base64
 import copy
+import fcntl
+import gzip
+import logging
 import os
 import secrets
 import shutil
@@ -44,12 +47,15 @@ import struct
 import tarfile
 import tempfile
 import time
+import zlib
 from pathlib import Path
 from typing import BinaryIO
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+
+log = logging.getLogger(__name__)
 
 # backup.pass: the passphrase must not travel with the archive it protects
 SKIP_CONFIG = {"proxer.env", "backup.pass"}
@@ -72,6 +78,30 @@ class PassphraseRequired(ValueError):
 
 class WrongPassphrase(ValueError):
     """The passphrase does not open the archive."""
+
+
+class WorkspaceInUse(OSError):
+    """The service runs on this workspace, or a restore is replacing it."""
+
+
+def lock_workspace(workspace: Path, exclusive: bool = False) -> int | None:
+    """Lock the workspace folder itself (flock, so no lock file and nothing left after a crash): the
+    service holds a shared lock while it runs, a restore an exclusive one. Returns the open file
+    descriptor that holds the lock, None on a file system without locks."""
+    workspace.mkdir(parents=True, exist_ok=True)
+    fd = os.open(workspace, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        raise WorkspaceInUse("Proxer is running: stop it first (systemctl stop proxer); nothing was changed"
+                             if exclusive else f"a restore is replacing {workspace}; start Proxer when it is "
+                                               "through") from None
+    except OSError as e:
+        log.warning("%s cannot be locked (%s): a restore will not notice a running service", workspace, e)
+        os.close(fd)
+        return None
+    return fd
 
 
 def _derive(passphrase: str, salt: bytes, log2_n: int, r: int, p: int) -> bytes:
@@ -296,8 +326,14 @@ def unrestorable(root: Path) -> list[Path]:
     return sorted(out)
 
 
+def _proxmox_token(secrets_env: Path) -> str:
+    from .jobs import load_env_file
+
+    return load_env_file(secrets_env).get("PROXMOX_VE_API_TOKEN", "")
+
+
 def restore_backup(archive: Path, workspace: Path, config_dir: Path, force: bool = False,
-                   passphrase: str | None = None) -> None:
+                   passphrase: str | None = None, backup_token: bool = False) -> bool:
     """Make the workspace exactly the backup's, and put the backup's config files in place.
 
     Everything is extracted into staging folders first, so a broken archive changes nothing.
@@ -308,26 +344,54 @@ def restore_backup(archive: Path, workspace: Path, config_dir: Path, force: bool
     An encrypted archive needs ``passphrase``. It is decrypted and checked as a whole into a
     private temporary file before anything is touched, so a wrong passphrase or a changed file
     changes nothing.
+
+    A machine that has a Proxmox API token keeps it, with its pve-ca.pem: the host installer makes
+    a new token for a new container and removes the old one, so the archive's is dead by then.
+    ``backup_token`` takes the archive's anyway. Returns True when a different token was kept.
+
+    Refused while the service runs (WorkspaceInUse).
     """
     if workspace.exists() and any(workspace.iterdir()) and not force:
         raise FileExistsError(f"{workspace} is not empty; stop proxer and pass --force to overwrite it")
-    if not is_encrypted(archive):
-        _restore_plain(archive, workspace, config_dir)
-        return
-    if not passphrase:
+    encrypted = is_encrypted(archive)
+    if encrypted and not passphrase:
         raise PassphraseRequired(f"{archive} is encrypted: its passphrase is needed")
-    workspace.parent.mkdir(parents=True, exist_ok=True)
+    lock = lock_workspace(workspace, exclusive=True)
+    try:
+        if encrypted:
+            return _restore_encrypted(archive, workspace, config_dir, passphrase or "", backup_token)
+        return _restore_plain(archive, workspace, config_dir, backup_token)
+    finally:
+        if lock is not None:
+            os.close(lock)
+
+
+def _restore_encrypted(archive: Path, workspace: Path, config_dir: Path, passphrase: str,
+                       backup_token: bool) -> bool:
     # next to the workspace (not /tmp): private to the service user, and on a disk rather than in memory
     fd, name = tempfile.mkstemp(prefix=".restore-plain-", suffix=".tar.gz", dir=workspace.parent)
     try:
         with os.fdopen(fd, "wb") as plain, open(archive, "rb") as src:
             decrypt_archive(src, plain, passphrase)
-        _restore_plain(Path(name), workspace, config_dir)
+        return _restore_plain(Path(name), workspace, config_dir, backup_token)
     finally:
         Path(name).unlink(missing_ok=True)
 
 
-def _restore_plain(archive: Path, workspace: Path, config_dir: Path) -> None:
+def _check_gzip(archive: Path) -> None:
+    """Read a plain archive to its end, which also compares the checksum."""
+    try:
+        with gzip.open(archive, "rb") as f:
+            while f.read(_CHUNK):
+                pass
+        with tarfile.open(archive, "r:gz") as tar:
+            tar.getmembers()
+    except (EOFError, zlib.error, gzip.BadGzipFile, tarfile.TarError) as e:
+        raise ValueError(f"not a Proxer backup, or damaged or cut off ({e}); nothing was changed") from None
+
+
+def _restore_plain(archive: Path, workspace: Path, config_dir: Path, backup_token: bool) -> bool:
+    _check_gzip(archive)
     workspace.parent.mkdir(parents=True, exist_ok=True)
     with tarfile.open(archive, "r:gz") as tar:
         members = tar.getmembers()
@@ -355,6 +419,18 @@ def _restore_plain(archive: Path, workspace: Path, config_dir: Path) -> None:
                         tar.extract(m, stage, filter="data")
                     except TypeError:  # Python without extraction filters; entries were checked above
                         tar.extract(m, stage)
+                    if m.isdir():  # the data filter leaves folders to the umask: 0750 came back as 0755
+                        os.chmod(stage / m.name, (m.mode & 0o755) | 0o700)
+            # This machine's own Proxmox token and CA stay (see restore_backup).
+            own, theirs = (_proxmox_token(d / "secrets.env") for d in (config_dir, staged["config"]))
+            if own and not backup_token:
+                for name in ("secrets.env", "pve-ca.pem"):
+                    if (config_dir / name).exists():
+                        (staged["config"] / name).unlink(missing_ok=True)
+            # The CLI's token of this machine is not in the backup's token list: without the file the
+            # CLI makes itself a new one.
+            stale_cli = (staged["config"] / "api-tokens.json").exists() \
+                and not (staged["config"] / "cli.token").exists()
             # The workspace becomes the backup (no files left over from after it was made).
             old_ws = Path(tempfile.mkdtemp(prefix=".restore-old-workspace-", dir=workspace.parent))
             old_cfg = Path(tempfile.mkdtemp(prefix=".restore-old-config-", dir=workspace.parent))
@@ -384,9 +460,14 @@ def _restore_plain(archive: Path, workspace: Path, config_dir: Path) -> None:
                         else:
                             cfg_new.append(dst)
                         shutil.move(src, dst)
+                if stale_cli and (config_dir / "cli.token").exists():
+                    keep = old_cfg / "cli.token"
+                    shutil.move(config_dir / "cli.token", keep)
+                    cfg_old.append((keep, config_dir / "cli.token"))
             except BaseException:
                 _put_back(workspace, old_ws, moved_in, cfg_new, cfg_old)
                 raise
+            return bool(own and theirs and own != theirs and not backup_token)
         finally:
             for stage in staged.values():
                 shutil.rmtree(stage, ignore_errors=True)

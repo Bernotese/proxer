@@ -75,7 +75,7 @@ install:lint:
   image:
     name: koalaman/shellcheck-alpine:stable
   script:
-    - shellcheck install/*.sh
+    - shellcheck install/*.sh backend/proxer/engine/bootstrap.sh
 
 # --- test -----------------------------------------------------------------------
 backend:test:

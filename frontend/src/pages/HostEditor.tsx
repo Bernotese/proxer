@@ -1,0 +1,150 @@
+import { useEffect, useRef, useState } from 'react'
+import { api } from '../api'
+import { Card, CodeBlock, ErrorBox, Field, FormArea, ListInput, ReadOnlyNote } from '../components/ui'
+import { useRole } from '../me'
+import { go, setFlash, useDirtyGuard } from '../router'
+import { emptyHost, type Baseline, type Host, type HostOut, type HostSupport, type Module } from '../types'
+import HostAnalysis from './HostAnalysis'
+import HostConnectionPanel from './HostConnection'
+import ModuleSelector from './ModuleSelector'
+
+const BASELINE_NOTE = 'Off by default on a host, unlike on a VM: the machine was set up before Proxer knew it, and the baseline (SSH settings, automatic updates and so on) would change that. Switch it on when you want that, and run a check first.'
+
+/** #/hosts/new and #/hosts/<name>: the spec of a physical host, its connection, and the applications found on it. */
+export default function HostEditor({ name }: { name?: string }) {
+  const isNew = !name
+  const [host, setHost] = useState<Host | null>(isNew ? emptyHost() : null)
+  const [out, setOut] = useState<HostOut | null>(null)
+  const [clean, setClean] = useState(() => JSON.stringify(host))
+  const [catalog, setCatalog] = useState<Module[]>([])
+  const [baseline, setBaseline] = useState<Baseline | null>(null)
+  const [support, setSupport] = useState<HostSupport | null>(null)
+  const [tab, setTab] = useState<'general' | 'modules'>('general')
+  const [preview, setPreview] = useState<Record<string, string>>({})
+  const [previewFile, setPreviewFile] = useState(0)
+  const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const { canWrite, role } = useRole()
+  const dirty = !!host && JSON.stringify(host) !== clean
+  const leave = useDirtyGuard(dirty && canWrite)
+
+  const take = (o: HostOut) => { setOut(o); setHost(o.host); setClean(JSON.stringify(o.host)) }
+  useEffect(() => {
+    api.modules().then(setCatalog).catch((e) => setError(e.message))
+    api.baseline().then((r) => setBaseline(r.baseline)).catch(() => {})
+    api.hosts().then((r) => setSupport(r.support)).catch(() => {})
+    if (name) api.host(name).then(take).catch((e) => setError(e.message))
+  }, [name])
+
+  // Live preview of the spec file and the module steps, debounced. The API needs an address to accept it.
+  const timer = useRef<number | undefined>(undefined)
+  useEffect(() => {
+    if (!host?.address) return
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => {
+      api.previewHost({ ...host, name: host.name || 'new-host' }).then(setPreview).catch(() => {})
+    }, 300)
+    return () => window.clearTimeout(timer.current)
+  }, [host])
+
+  if (!host) return <><ErrorBox error={error} />{!error && <p className="muted">Loading…</p>}</>
+
+  const set = (patch: Partial<Host>) => { setSaved(false); setHost((h) => (h ? { ...h, ...patch } : h)) }
+  const save = async () => {
+    setSaving(true); setError(null)
+    try {
+      const o = isNew ? await api.createHost(host) : await api.saveHost(host)
+      take(o); setSaved(true)
+      if (isNew) { leave(); go(`/hosts/${o.host.name}`) }
+    } catch (e) { setError((e as Error).message) } finally { setSaving(false) }
+  }
+  const remove = async () => {
+    if (!name || !window.confirm(`Remove ${name} from the inventory?\n\nIts spec file, stored module secrets and check results are deleted. The machine itself is not touched: software stays installed, and Proxer’s login stays there until you run “sudo bash bootstrap.sh --remove” on it. Download the bootstrap package first if you no longer have it.`)) return
+    try {
+      const r = await api.deleteHost(name)
+      setFlash(`${name} was removed. ${r.note ?? ''}`)
+      leave(); go('/hosts')
+    } catch (e) { setError((e as Error).message) }
+  }
+  const was = out?.host
+  const moved = !!was && out!.connection.connected && (was.address !== host.address || was.ssh_port !== host.ssh_port || was.user !== host.user)
+  const files = Object.keys(preview)
+  const connection = <HostConnectionPanel out={out} dirty={dirty} support={support} onChange={setOut} />
+
+  return (
+    <>
+      <header className="page-head">
+        <div>
+          <a className="muted small" href="#/hosts">← Hosts</a>
+          <h1>{isNew ? 'New host' : name}</h1>
+        </div>
+        <div className="row gap wrap">
+          {canWrite && !isNew && <button className="danger" title="Remove the host from the inventory. The machine itself is not touched." onClick={remove}>Remove</button>}
+          {canWrite
+            ? <button className={isNew || dirty ? 'primary' : undefined} disabled={saving || !host.name || !host.address} onClick={save}>{saving ? 'Saving…' : dirty ? 'Save & commit •' : saved ? 'Saved ✓' : 'Save & commit'}</button>
+            : <ReadOnlyNote role={role} />}
+        </div>
+      </header>
+      <ErrorBox error={error} />
+      {moved && <div className="warn" role="status">Another address, port or user counts as another machine: after saving, runs leave {name} alone until a new connection check has worked.</div>}
+      {out?.module_warnings.map((w) => <div key={w} className="warn small">{w}</div>)}
+      <div className="stack">
+        {!isNew && connection}
+        <div className="split">
+          <Card>
+            <div className="tabs">
+              <button className={tab === 'general' ? 'tab active' : 'tab'} onClick={() => setTab('general')}>General</button>
+              <button className={tab === 'modules' ? 'tab active' : 'tab'} onClick={() => setTab('modules')}>Modules{host.modules.length ? ` (${host.modules.length})` : ''}</button>
+            </div>
+            <FormArea readOnly={!canWrite}>
+              {tab === 'general' && (
+                <div className="form">
+                  <Field label="Name" hint={isNew ? 'The name in Proxer, shared with the VMs: every machine needs its own. Cannot be changed later. The machine keeps its own host name.' : 'Renaming is not supported yet.'}>
+                    <input value={host.name} disabled={!isNew} placeholder="pi-kitchen" onChange={(e) => set({ name: e.target.value.toLowerCase() })} />
+                  </Field>
+                  <Field label="Description"><input value={host.description} onChange={(e) => set({ description: e.target.value })} /></Field>
+                  <Field label="Address" hint="IP address or DNS name, without port. Give the machine a fixed address, for example a DHCP reservation in your router.">
+                    <input className="mono" value={host.address} placeholder="192.168.1.60" onChange={(e) => set({ address: e.target.value.trim() })} />
+                  </Field>
+                  <div className="row gap">
+                    <Field label="User" hint="The login the bootstrap package sets up, with Proxer’s key and passwordless sudo.">
+                      <input className="mono" value={host.user} onChange={(e) => set({ user: e.target.value.trim() })} />
+                    </Field>
+                    <Field label="SSH port" hint="The port the host’s SSH server listens on.">
+                      <input type="number" min={1} max={65535} value={host.ssh_port || ''} onChange={(e) => set({ ssh_port: Number(e.target.value) })} onBlur={() => { if (!host.ssh_port) set({ ssh_port: 22 }) }} />
+                    </Field>
+                  </div>
+                  <Field label="Tags" hint="Comma separated. Jobs can pick machines by tag.">
+                    <ListInput value={host.tags} onChange={(tags) => set({ tags })} />
+                  </Field>
+                  <Field label="Further DNS names" hint="Comma separated, next to the name a DNS connection builds (name.zone). Needs an IP address above. See Integrations.">
+                    <ListInput className="mono" value={host.dns_names} placeholder="dns, print.lab.example" onChange={(dns_names) => set({ dns_names })} />
+                  </Field>
+                  <label className="check"><input type="checkbox" checked={host.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> Enabled: runs on all machines include this host</label>
+                  <label className="check"><input type="checkbox" checked={host.guest_drift} onChange={(e) => set({ guest_drift: e.target.checked })} /> Check the modules on this host during drift checks</label>
+                </div>
+              )}
+              {tab === 'modules' && (
+                <ModuleSelector name={host.name} modules={host.modules} getsBaseline={host.baseline} baseline={baseline} catalog={catalog}
+                  secretsSet={out?.secrets_set ?? []} note={BASELINE_NOTE} onChange={set} />
+              )}
+            </FormArea>
+          </Card>
+          <Card title="Preview" actions={<span className="muted small">live: spec file, module steps</span>}>
+            {!host.address ? <p className="muted small">Enter an address to see the file Proxer will write.</p> : <>
+              <div className="tabs">
+                {files.map((f, i) => <button key={f} className={previewFile === i ? 'tab active' : 'tab'} onClick={() => setPreviewFile(i)}>{f.split('/').pop()}</button>)}
+              </div>
+              <CodeBlock code={preview[files[previewFile]] ?? ''} />
+            </>}
+          </Card>
+        </div>
+        {isNew && connection}
+        {!isNew && out && <HostAnalysis name={out.host.name} connected={out.connection.connected} saved={out.host.modules.map((m) => m.id)} dirty={dirty}
+          // an imported stack is a new module of the workspace: the module list needs it too
+          onImported={(o) => { take(o); api.modules().then(setCatalog).catch(() => {}) }} />}
+      </div>
+    </>
+  )
+}

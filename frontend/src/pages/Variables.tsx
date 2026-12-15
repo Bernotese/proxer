@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api } from '../api'
 import { Card, ErrorBox } from '../components/ui'
+import { copyText } from '../copy'
+import { machineHref } from '../machines'
 import { Icon, categoryLook } from '../components/icons'
 import type { VarInput, VarMachine, VarModule, VarSource, Variables as VarsData } from '../types'
 
@@ -44,20 +46,6 @@ export function SourceTag({ source }: { source: VarSource | 'setting' }) {
   return <span className={`src src-${source}`}>{source === 'setting' ? 'setting' : SOURCE_LABEL[source]}</span>
 }
 
-async function copyText(text: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text)
-  } catch {
-    // http:// is not a secure context, so the clipboard API may be missing: fall back to a selection.
-    const ta = document.createElement('textarea')
-    ta.value = text
-    document.body.appendChild(ta)
-    ta.select()
-    document.execCommand('copy')
-    ta.remove()
-  }
-}
-
 export function CopyExpr({ expr }: { expr: string }) {
   const [done, setDone] = useState(false)
   return (
@@ -80,20 +68,24 @@ function ModBadge({ m }: { m: Pick<VarModule, 'category' | 'icon' | 'name' | 'mo
   )
 }
 
-const editLink = (scope: Scope, owner: string) =>
-  scope === 'machine' ? `#/vms/${encodeURIComponent(owner)}` : scope === 'baseline' ? '#/modules/~baseline' : '#/settings'
+const kindOf = (m: VarMachine) => (m.vm.some((f) => f.key === 'vm.kind' && f.value === 'host') ? 'host' : 'vm')
+/** The editor of the machine these values belong to: a VM's or a physical host's page. */
+export const varMachineHref = (m: VarMachine) => machineHref(m.name, kindOf(m))
+
+const editLink = (scope: Scope, owner: VarMachine | null) =>
+  scope === 'machine' && owner ? varMachineHref(owner) : scope === 'baseline' ? '#/modules/~baseline' : '#/settings'
 
 function flatten(d: VarsData): Row[] {
   const rows: Row[] = d.settings.map((s) => ({
     scope: 'settings', owner: 'proxer.yaml', module: '', moduleName: '', key: s.key, value: s.value, source: 'setting',
     expr: '', help: s.help, edit: '#/settings',
   }))
-  const add = (scope: Scope, owner: string, m: VarModule) => m.inputs.forEach((i) => rows.push({
+  const add = (scope: Scope, owner: string, m: VarModule, machine: VarMachine | null = null) => m.inputs.forEach((i) => rows.push({
     scope, owner, module: m.module, moduleName: m.name, input: i, key: i.key, value: i.value, source: i.source,
-    expr: i.expr, help: i.help || i.label, edit: editLink(scope, owner),
+    expr: i.expr, help: i.help || i.label, edit: editLink(scope, machine),
   }))
   d.baseline.modules.forEach((m) => add('baseline', 'baseline.yaml', m))
-  d.machines.forEach((vm) => vm.modules.forEach((m) => add('machine', vm.name, m)))
+  d.machines.forEach((vm) => vm.modules.forEach((m) => add('machine', vm.name, m, vm)))
   return rows
 }
 
@@ -147,7 +139,7 @@ export default function Variables({ view: initial }: { view?: string }) {
           <span>Where a value comes from:</span>
           <SourceTag source="default" /><span>not set anywhere, the module's default</span>
           <SourceTag source="baseline" /><span>set in <code>baseline.yaml</code></span>
-          <SourceTag source="machine" /><span>set in <code>vms/&lt;name&gt;.yaml</code> (wins)</span>
+          <SourceTag source="machine" /><span>set in the machine’s file in <code>vms/</code> or <code>hosts/</code> (wins)</span>
         </div>
 
         <div className="toolbar">
@@ -184,7 +176,7 @@ export default function Variables({ view: initial }: { view?: string }) {
 }
 
 // --- by machine -------------------------------------------------------------------------------
-function InputTable({ inputs, scope, owner }: { inputs: VarInput[]; scope: Scope; owner: string }) {
+function InputTable({ inputs, scope, owner }: { inputs: VarInput[]; scope: Scope; owner: VarMachine }) {
   return (
     <table className="table var-table">
       <thead><tr><th>Input</th><th>Value</th><th>Source</th><th className="var-expr-col">Use in templates</th></tr></thead>
@@ -205,7 +197,7 @@ function InputTable({ inputs, scope, owner }: { inputs: VarInput[]; scope: Scope
   )
 }
 
-function ModuleBlock({ m, inputs, scope, owner, note }: { m: VarModule; inputs: VarInput[]; scope: Scope; owner: string; note?: ReactNode }) {
+function ModuleBlock({ m, inputs, scope, owner, note }: { m: VarModule; inputs: VarInput[]; scope: Scope; owner: VarMachine; note?: ReactNode }) {
   return (
     <div className="var-block">
       <div className="var-block-head">
@@ -240,8 +232,8 @@ function ByMachine({ data, keep }: { data: VarsData; keep: (i: VarInput, ...ctx:
         return (
           <section key={vm.name} className="card var-machine">
             <header className="var-machine-head" onClick={() => toggle(vm.name)} title={collapsed ? 'Show' : 'Hide'}>
-              <Icon name="server" size={18} />
-              <a href={`#/vms/${encodeURIComponent(vm.name)}`} onClick={(e) => e.stopPropagation()}><h3>{vm.name}</h3></a>
+              <Icon name={kindOf(vm) === 'host' ? 'host' : 'server'} size={18} />
+              <a href={varMachineHref(vm)} onClick={(e) => e.stopPropagation()}><h3>{vm.name}</h3></a>
               {vm.description && <span className="muted small ellipsis">{vm.description}</span>}
               <span className="grow" />
               {vm.baseline ? <span className="badge ok">baseline</span> : <span className="badge" title={vm.baseline_note}>no baseline · {vm.baseline_note}</span>}
@@ -252,7 +244,7 @@ function ByMachine({ data, keep }: { data: VarsData; keep: (i: VarInput, ...ctx:
               {vm.warnings.length > 0 && <div className="warn small">{vm.warnings.map((w) => <div key={w}><Icon name="alert" size={12} /> {w}</div>)}</div>}
               {!vm.modules.length && <p className="muted small">No modules on this machine.</p>}
               {shown.map(({ m, inputs }) => (
-                <ModuleBlock key={m.module} m={m} inputs={inputs} scope="machine" owner={vm.name}
+                <ModuleBlock key={m.module} m={m} inputs={inputs} scope="machine" owner={vm}
                   note={m.origin === 'baseline' ? <span className="badge ok">from baseline</span>
                     : m.overrides_baseline ? <span className="badge busy" title="This machine lists the module itself: its values replace the baseline's">replaces baseline</span> : null} />
               ))}
@@ -277,7 +269,7 @@ export function moduleColumns(data: VarsData): Map<string, { meta: VarModule; co
     groups.set(m.module, g)
   }
   data.baseline.modules.forEach((m) => add('baseline', '#/modules/~baseline', 'baseline', m))
-  data.machines.forEach((vm) => vm.modules.forEach((m) => add(vm.name, `#/vms/${encodeURIComponent(vm.name)}`, 'machine', m)))
+  data.machines.forEach((vm) => vm.modules.forEach((m) => add(vm.name, varMachineHref(vm), 'machine', m)))
   return groups
 }
 
@@ -419,7 +411,7 @@ function Context({ data }: { data: VarsData }) {
         </select>)}>
         {!vm && <p className="muted small">No machines yet.</p>}
         {vm && <>
-          <p className="muted small">What <code>vm</code> holds on <a className="accent" href={`#/vms/${encodeURIComponent(vm.name)}`}>{vm.name}</a>: its spec plus <code>vm.address</code>.</p>
+          <p className="muted small">What <code>vm</code> holds on <a className="accent" href={varMachineHref(vm)}>{vm.name}</a>: its spec plus <code>vm.address</code>.</p>
           <table className="table var-table">
             <tbody>
               {vm.vm.map((p) => {

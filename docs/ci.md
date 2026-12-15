@@ -8,7 +8,7 @@ It pulls `python:3.12`, `node:22-alpine`, `koalaman/shellcheck-alpine` and `curl
 | lint | `backend:lint` | `ruff check` on the backend |
 | lint | `frontend:lint` | `oxlint` and the TypeScript compiler |
 | lint | `backend:lock` | `backend/requirements.lock` is what `make lock` writes for `pyproject.toml` |
-| lint | `install:lint` | `shellcheck` on the installers in `install/` |
+| lint | `install:lint` | `shellcheck` on the installers in `install/` and the host bootstrap script |
 | test | `backend:test` | `pytest` against a mocked Proxmox API and a local SSH stand-in (results in the MR's test report) |
 | test | `frontend:test` | `vitest` on the UI's logic: session expiry and retry in `api.ts`, router, run and job helpers, formatting (results in the MR's test report) |
 | test | `modules:lint` | Loads every built-in module and fails on any error (unknown step type, missing parameter, missing template, unknown handler) |
@@ -74,5 +74,5 @@ cd backend && ruff check . && pytest -q
 make -C .. lock && git diff --exit-code requirements.lock     # the lockfile is up to date
 python -c "from proxer.engine.modules import load_modules; print({k: v.errors for k, v in load_modules().items()})"
 cd ../frontend && npm run lint && npx tsc -b && npm test && npm run build
-shellcheck install/*.sh
+shellcheck install/*.sh backend/proxer/engine/bootstrap.sh
 ```

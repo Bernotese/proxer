@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, type ApiError } from '../api'
 import { Badge, Card, Empty, ErrorBox, Field, Led, ListInput, Modal, type Tone } from '../components/ui'
+import { hrefOf } from '../machines'
 import { useDirtyGuard } from '../router'
 import type {
   Integration, IntegrationDetail, ProxyConfig, ProxyCounts, ProxyDetail, ProxyHostSpec, ProxyImportEntry, ProxyItem,
-  ProxyNotImported, ProxyOptions, ProxyStatus, SecretMeta, VMOut,
+  ProxyNotImported, ProxyOptions, ProxyStatus, SecretMeta, MachineRef,
 } from '../types'
 import { when } from './jobUtils'
 
@@ -64,7 +65,7 @@ export default function ProxySection({ conn, canWrite, locked, onSaved }: {
   conn: Integration; canWrite: boolean; locked: boolean; onSaved: (d: IntegrationDetail) => void
 }) {
   const [detail, setDetail] = useState<ProxyDetail | null>(null)
-  const [vms, setVms] = useState<VMOut[]>([])
+  const [vms, setVms] = useState<MachineRef[]>([])
   const [error, setError] = useState<string | null>(null)
   const [editing, setEditing] = useState<{ index: number; spec: ProxyHostSpec } | null>(null)
   const [importing, setImporting] = useState(false)
@@ -73,7 +74,7 @@ export default function ProxySection({ conn, canWrite, locked, onSaved }: {
   const hosts = useMemo(() => ((conn.config as ProxyConfig).proxy_hosts ?? []), [conn])
 
   const load = () => api.proxy(conn.id).then(setDetail).catch((e) => setError((e as Error).message))
-  useEffect(() => { load(); api.vms().then(setVms).catch(() => {}) }, [conn.id, conn.config])
+  useEffect(() => { load(); api.machines().then(setVms).catch(() => {}) }, [conn.id, conn.config])
 
   const saveHosts = async (next: ProxyHostSpec[]) => {
     setBusy(true); setError(null)
@@ -151,7 +152,7 @@ export default function ProxySection({ conn, canWrite, locked, onSaved }: {
                           {spec && !spec.enabled && <Badge tone="off">disabled</Badge>}
                         </td>
                         <td className="mono small">
-                          {spec ? <>{spec.scheme}://{spec.vm ? <a href={`#/vms/${spec.vm}`}>{spec.vm}</a> : spec.forward_host}:{spec.forward_port}{spec.vm && <div className="muted">{r.address ?? 'no address yet'}</div>}</> : it?.target}
+                          {spec ? <>{spec.scheme}://{spec.vm ? <a href={hrefOf(vms, spec.vm)}>{spec.vm}</a> : spec.forward_host}:{spec.forward_port}{spec.vm && <div className="muted">{r.address ?? 'no address yet'}</div>}</> : it?.target}
                         </td>
                         <td className="small">{certLabel(spec ? spec.certificate : it?.certificate)}</td>
                         <td className="small">
@@ -227,7 +228,7 @@ export default function ProxySection({ conn, canWrite, locked, onSaved }: {
 
 /** One proxy host: domains, target (a machine or a host), certificate, switches. */
 function HostEditor({ conn, spec, isNew, vms, others, onClose, onSave }: {
-  conn: Integration; spec: ProxyHostSpec; isNew: boolean; vms: VMOut[]; others: ProxyHostSpec[]
+  conn: Integration; spec: ProxyHostSpec; isNew: boolean; vms: MachineRef[]; others: ProxyHostSpec[]
   onClose: () => void; onSave: (s: ProxyHostSpec) => Promise<boolean>
 }) {
   const [h, setH] = useState<ProxyHostSpec>({ ...blankHost(), ...spec })
@@ -286,11 +287,11 @@ function HostEditor({ conn, spec, isNew, vms, others, onClose, onSave }: {
             </select>
           </Field>
           {mode === 'vm' ? (
-            <Field label="Machine" hint="Its address is looked up at every check and apply: the static address, else the one Proxer last saw.">
+            <Field label="Machine" hint="Its address is looked up at every check and apply: a VM’s static address, else the one Proxer last saw; a physical host’s own address.">
               <select value={h.vm ?? ''} onChange={(e) => set({ vm: e.target.value || null })}>
                 <option value="" disabled>Choose…</option>
-                {h.vm && !vms.some((v) => v.vm.name === h.vm) && <option value={h.vm}>{h.vm} (not in the workspace)</option>}
-                {vms.map((v) => <option key={v.vm.name} value={v.vm.name}>{v.vm.name}{v.address ? ` (${v.address})` : ''}</option>)}
+                {h.vm && !vms.some((v) => v.name === h.vm) && <option value={h.vm}>{h.vm} (not in the workspace)</option>}
+                {vms.map((v) => <option key={v.name} value={v.name}>{v.name}{v.address ? ` (${v.address})` : ''}</option>)}
               </select>
             </Field>
           ) : (
