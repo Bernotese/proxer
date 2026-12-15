@@ -2,6 +2,7 @@
 import json
 import re
 import shlex
+import subprocess
 import time
 
 import yaml
@@ -19,6 +20,7 @@ from proxer.engine.updates import (
     parse_docker,
     registry_error,
     registry_script,
+    sections,
     stack_script,
     upgrade,
 )
@@ -180,6 +182,25 @@ def test_scripts_quote_values():
 
 
 # --- flow ----------------------------------------------------------------------------------------
+def test_registry_digest_with_an_old_buildx(tmp_path):
+    """buildx 0.13 ignores --format and prints the index with all its platforms: the index digest counts."""
+    index, arm = "sha256:" + "a" * 64, "sha256:" + "b" * 64
+    fake = tmp_path / "docker"
+    fake.write_text(f"""#!/bin/sh
+[ "$2" = version ] && exit 0
+for a; do ref=$a; done
+[ "$ref" = gone ] && {{ echo "ERROR: gone: not found"; exit 1; }}
+printf 'Name: docker.io/library/web:latest\\nDigest:    {index}\\nManifests:\\n'
+printf '  Name: docker.io/library/web:latest@{arm}\\n  Platform: linux/arm/v7\\n\\n\\n'
+""")
+    fake.chmod(0o755)
+    out = subprocess.run(["bash", "-c", registry_script(["web", "gone"])], capture_output=True, text=True,
+                         env={"PATH": f"{tmp_path}:/usr/bin:/bin"}).stdout
+    sec = sections(out)
+    assert sec["ref 0 0"] == [index]
+    assert sec["ref 1 1"] == ["ERROR: gone: not found"]
+
+
 def test_collect_full_report():
     g = Guest()
     rep = collect(g, "web01")

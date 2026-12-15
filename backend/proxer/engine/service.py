@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import subprocess
 import time
 from collections.abc import Callable
@@ -16,11 +17,12 @@ from .modules import RunResult, run_modules, vm_context
 from .ssh import Connection, SSHConnection
 from .steps import StepError
 from .updates import UpdateReport, UpgradeOptions, collect, upgrade
-from .vms import MANAGED_TAG, ApplyOptions, Plan, VMApplier, VMPlan, nic_mac, plan, tags_of
+from .vms import MANAGED_TAG, ApplyOptions, Plan, VMApplier, VMPlan, is_cloudinit, nic_mac, plan, tags_of
 from .vulns import Osv, finding_key, new_findings
 from .vulns import scan as vuln_scan
 
 log = logging.getLogger(__name__)
+SSH_KEY = re.compile(r"^(ssh-|ecdsa-|sk-)\S+ AAAA\S+")
 
 
 class Engine:
@@ -42,13 +44,25 @@ class Engine:
         return SSHConnection(host, vm.user or self.store.load_settings().ssh_user, self.ssh_key,
                              known_hosts=st / "known_hosts" / f"{vm.name}-{vm.vmid or 0}",
                              control_dir=Path("/tmp") / f"proxer-ssh-{self.store.root.stat().st_ino}",
-                             port=vm.ssh_port, alias=f"{vm.name}-{vm.vmid or 0}")
+                             port=vm.ssh_port, alias=f"{vm.name}-{vm.vmid or 0}",
+                             rekey=self._rekey(vm.name, vm.vmid))
+
+    def _rekey(self, name: str, vmid: int | None) -> Path:
+        return self.store.state_dir / "ssh" / "rekey" / f"{name}-{vmid or 0}"
+
+    def expect_new_host_key(self, name: str, vmid: int | None) -> None:
+        """Other cloud-init data (user, SSH keys, address) make cloud-init treat the next boot as a first
+        boot: it creates new SSH host keys. Proxer caused that change, so it accepts one new key."""
+        f = self._rekey(name, vmid)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.touch()
 
     def forget_host_key(self, name: str, vmid: int | None) -> None:
         """A new, rebuilt or destroyed VM gets a new host key: drop the old one (known_hosts file of the
         alias ``<name>-<vmid>``) so the next login does not fail, and close a connection that is still
         shared with the old guest."""
         (self.store.state_dir / "ssh" / "known_hosts" / f"{name}-{vmid or 0}").unlink(missing_ok=True)
+        self._rekey(name, vmid).unlink(missing_ok=True)
         vm = self.store.try_machine(name)
         host = vm.address if isinstance(vm, Host) else \
             (self.store.load_outputs().get(name) or {}).get("ipv4") or \
@@ -56,13 +70,7 @@ class Engine:
         if not vm or not host:
             return
         conn = self._ssh(vm if isinstance(vm, Host) else vm.model_copy(update={"vmid": vmid}), str(host))
-        if conn.control_path().exists():
-            try:
-                subprocess.run(["ssh", "-O", "exit", "-o", f"ControlPath={conn.control_path()}", "proxer-guest"],
-                               capture_output=True, timeout=10, check=False)
-            except (OSError, subprocess.TimeoutExpired) as e:
-                log.debug("%s: shared ssh connection not closed: %s", name, type(e).__name__)
-            conn.control_path().unlink(missing_ok=True)
+        conn.unshare("exit")
 
     def known_vmids(self) -> dict[str, int]:
         return {k: int(v["vm_id"]) for k, v in self.store.load_outputs().items()
@@ -129,6 +137,10 @@ class Engine:
 
             applier = VMApplier(c, self.store.load_settings(), self.proxer_key(), r, on_vmid, on_address, opts)
             ok = applier.run(p)
+            for vp in p.vms:
+                if vp.exists and vp.vm.name not in applier.failed and any(
+                        ch.kind == "update" and is_cloudinit(ch.field) for ch in vp.changes):
+                    self.expect_new_host_key(vp.vm.name, vp.vmid)
             if applier.destroyed:  # VMs removed from the spec: forget their address and host key too
                 with self.store.lock:
                     out = self.store.load_outputs()
@@ -604,5 +616,8 @@ def _actor(r: Reporter) -> str:
 
 
 def _short(v: object) -> str:
+    if isinstance(v, list):  # an SSH key by its comment (else its end): the beginning is the same for all
+        v = [k.split(None, 2)[2] if len(k.split(None, 2)) > 2 else f"key …{k[-8:]}"
+             if SSH_KEY.match(k) else k for k in map(str, v)]
     s = ", ".join(map(str, v)) if isinstance(v, list) else ("—" if v in (None, "") else str(v))
     return s if len(s) <= 60 else s[:57] + "…"
