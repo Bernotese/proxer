@@ -372,6 +372,23 @@ def test_parallel_commits_do_not_collide(tmp_path):
                           text=True).stdout.strip() == ""
 
 
+def test_commit_ignores_a_file_written_after_the_add(tmp_path, monkeypatch):
+    st = Store(tmp_path / "ws")
+    st.vault.key_file = tmp_path / "vault.key"
+    st.init()
+    git = st._git
+
+    def racing(*args):
+        out = git(*args)
+        if args[0] == "add":
+            (st.root / "late.txt").write_text("x")  # another thread, between the add and the commit
+        return out
+
+    monkeypatch.setattr(st, "_git", racing)
+    assert st.commit("nothing staged") is False
+    assert st.commit("the late file") is True
+
+
 def test_commit_failure_is_not_an_error_of_the_request_or_the_apply(env, caplog):  # noqa: F811
     c = env
     real = c.main.store._git

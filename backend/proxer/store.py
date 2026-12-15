@@ -770,7 +770,8 @@ class Store:
         # One commit at a time: API threads and the job thread would otherwise meet at git's index.lock.
         with self.lock:
             self._git("add", "-A")
-            if not self._git("status", "--porcelain").strip():
+            # Only what is staged counts: another thread may write a file after the add (its own commit follows).
+            if not self._git("diff", "--cached", "--name-only").strip():
                 return False
             args = ["commit", "-q", "-m", message]
             if author:
