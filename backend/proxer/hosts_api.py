@@ -117,13 +117,21 @@ def register(app: FastAPI, *, store: Store, engine: Engine, vault: Vault, princi
         """Remove a host from the inventory, with its stored secrets and check results. The machine itself
         is not touched: `bootstrap.sh --remove` on it takes Proxer's login away."""
         host = store.try_host(name)
+        stacks = (store.load_analysis(name) or {}).get("stacks", [])
+        mods = store.modules()
+        kept = [s["module"] for s in stacks if s["module"] in mods] + \
+               [k for s in stacks if vault.exists(k := f"hosts/{name}/{s['name']}-env")]
         if host:
             engine.forget_host_key(name, None)
         if not store.delete_host(name, actor=actor(request)):
             raise HTTPException(404, "host not found")
         commit(request, f"proxer: remove host {name}")
-        return {"ok": True, "note": "Nothing was changed on the machine. Proxer's login stays there until you run "
-                                    "`sudo bash bootstrap.sh --remove` on it."}
+        note = ("Nothing was changed on the machine. Proxer's login stays there until you run "
+                "`sudo bash bootstrap.sh --remove` on it.")
+        if kept:
+            note += (f" Its imported stacks stay as modules and secrets: {', '.join(kept)}. Delete them yourself if "
+                     "you no longer need them.")
+        return {"ok": True, "kept": kept, "note": note}
 
     @app.post("/api/hosts/{name}/preview")
     def preview_host(name: str, host: Host) -> dict[str, str]:
@@ -183,8 +191,17 @@ def register(app: FastAPI, *, store: Store, engine: Engine, vault: Vault, princi
     @app.get("/api/hosts/{name}/analysis")
     def get_analysis(name: str) -> dict:
         """The last application analysis of this host, or ``analyzed: null``. Starts nothing."""
-        _get(name)
-        return store.load_analysis(name) or {"analyzed": None}
+        host = _get(name)
+        rep = store.load_analysis(name)
+        if not rep:
+            return {"analyzed": None}
+        have = {m.id for m in host.modules}  # the spec may have changed since the analysis
+        for m in rep["modules"]:
+            m["in_spec"] = m["id"] in have
+        for s in rep["stacks"]:
+            s["in_spec"] = s["module"] in have
+            s["importable"] = s["importable"] and not s["in_spec"]
+        return rep
 
     @app.post("/api/hosts/{name}/analyze")
     def analyze_host(name: str, request: Request) -> dict:

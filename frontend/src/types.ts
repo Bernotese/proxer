@@ -319,7 +319,7 @@ export type JobDefOut = {
   job: JobDef; runs: Job[]; next: number | null; token: { created: number; last_used: number | null } | null
   secrets_set: string[]; running: boolean; schedules?: { cron: string; error: string | null; next: number[] }[]
 }
-export type HostPreview = { hosts: string[]; unknown: string[]; not_started: string[] }
+export type HostPreview = { hosts: string[]; unknown: string[]; not_started: string[]; not_connected: string[] }
 export type Info = {
   version: string; workspace: string; engine?: string; secrets_file: string
   secrets_present: boolean  // secrets.env exists

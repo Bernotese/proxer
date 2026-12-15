@@ -123,7 +123,7 @@ def test_host_scopes_dns_and_rollout(c):
     ms = c.main.store.list_machines()
     assert resolve_hosts(HostScope(tags=["edge"]), ms) == ["pi"]
     prev = c.post("/api/job-defs/preview-hosts", json={"all": True}).json()
-    assert prev == {"hosts": ["nas", "pi"], "unknown": [], "not_started": ["nas"]}
+    assert prev == {"hosts": ["nas", "pi"], "unknown": [], "not_started": ["nas"], "not_connected": ["nas", "pi"]}
     cfg = DnsConfig(zone="lab.test", machines={"enabled": True, "hosts": {"all": True}})
     wanted, notes = desired_records(cfg, ms, c.main.engine.address)
     assert [(w.record.name, w.record.value) for w in wanted] == [("pi.lab.test", "192.168.1.60")]

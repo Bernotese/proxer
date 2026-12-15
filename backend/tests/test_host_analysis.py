@@ -110,6 +110,16 @@ def test_import_writes_the_spec_and_nothing_else(c):
     assert again.status_code == 409 and "all in the spec" in again.text
     assert c.post("/api/hosts/pi/import", json={"modules": ["mariadb"], "confirm": True}).status_code == 409
 
+    # the stored analysis follows the spec, and removing the host says what stays behind
+    host = c.get("/api/hosts/pi").json()["host"]
+    assert c.put("/api/hosts/pi", json={**host, "modules": [{"id": "nginx"}]}).status_code == 200
+    rep = c.get("/api/hosts/pi/analysis").json()
+    assert {m["id"]: m["in_spec"] for m in rep["modules"]} == {"docker": False, "nginx": True}
+    assert next(s for s in rep["stacks"] if s["name"] == "shop")["in_spec"] is False
+    gone = c.delete("/api/hosts/pi").json()
+    assert gone["kept"] == ["pi-shop", "hosts/pi/shop-env"] and "pi-shop" in gone["note"]
+    assert c.main.vault.exists("hosts/pi/shop-env") and "pi-shop" in c.main.store.modules()
+
 
 def test_secret_literals_in_compose_do_not_reach_git():
     text = "services: {db: {image: x, environment: [MYSQL_PASSWORD=abc, MYSQL_PASSWORD_FILE=/run/x, A=$TOKEN]}}"

@@ -291,9 +291,11 @@ export function HostPicker({ scope, vms, onChange }: { scope: HostScope; vms: Ma
       {preview && (
         <div className="small">
           <span className="muted">Matches now: </span>
-          {preview.hosts.length === 0 ? <span className="bad-text">no machine</span> : preview.hosts.map((h) => (
-            <span key={h} className={`chip${preview.not_started.includes(h) ? ' off' : ''}`} title={preview.not_started.includes(h) ? 'not started (VM) or disabled (host) in the spec: skipped' : ''}>{h}</span>
-          ))}
+          {preview.hosts.length === 0 ? <span className="bad-text">no machine</span> : preview.hosts.map((h) => {
+            const skipped = preview.not_started.includes(h) ? 'not started (VM) or disabled (host) in the spec: skipped'
+              : preview.not_connected.includes(h) ? 'not connected yet: skipped until its first connection check' : ''
+            return <span key={h} className={`chip${skipped ? ' off' : ''}`} title={skipped}>{h}</span>
+          })}
           {preview.unknown.length > 0 && <span className="bad-text"> · not in the spec: {preview.unknown.join(', ')}</span>}
         </div>
       )}

@@ -1964,8 +1964,12 @@ def delete_jobdef(job_id: str, request: Request) -> dict:
 
 @app.post("/api/job-defs/preview-hosts")
 def preview_hosts(scope: HostScope) -> dict:
-    """Which machines a host scope matches right now."""
-    return scope_preview(scope, store.list_machines())
+    """Which machines a host scope matches right now. ``not_connected``: hosts a run leaves alone until their
+    first connection check."""
+    machines = store.list_machines()
+    res = scope_preview(scope, machines)
+    waiting = {m.name for m in machines if isinstance(m, Host) and not store.host_connected(m)}
+    return {**res, "not_connected": [n for n in res["hosts"] if n in waiting]}
 
 
 class CronIn(BaseModel):
