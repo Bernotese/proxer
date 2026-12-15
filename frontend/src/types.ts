@@ -77,6 +77,55 @@ export type VMOut = {
   module_warnings: string[]
 }
 
+/** One target of modules, updates and job scopes: a VM or a physical host (names are unique across both). */
+export type MachineRef = { kind: 'vm' | 'host'; name: string; tags: string[]; address: string | null }
+
+// --- physical hosts (models.Host, hosts_api.py) ---
+export type Host = {
+  name: string; description: string
+  /** IP address or DNS name Proxer connects to */
+  address: string
+  ssh_port: number; user: string; tags: string[]
+  /** false: runs leave the host out */
+  enabled: boolean
+  modules: ModuleSelection[]; guest_drift: boolean
+  /** off by default, unlike a VM: the machine existed before */
+  baseline: boolean
+  dns_names: string[]
+}
+export type HostFacts = {
+  os_id: string; os_version: string; os_name: string; arch: string; kernel: string; hostname: string
+  cpus: number; memory_mb: number; model: string; virt: string
+}
+/** Result of the last connection check with the saved address, port and user. connected: one has succeeded. */
+export type HostConnection = {
+  connected: boolean; checked: number | null; ok: boolean | null; error: string | null; last_ok: number | null
+  facts: HostFacts | null; note: string | null; fingerprints: string[]
+}
+export type HostOut = {
+  host: Host; connection: HostConnection; secrets_set: string[]; drift: number
+  modules_effective: VMOut['modules_effective']; module_warnings: string[]
+}
+export type HostSupport = { os: { id: string; label: string; versions: string[]; note: string }[]; arch: { id: string; label: string }[] }
+export type HostList = { hosts: HostOut[]; broken: Record<string, string>; support: HostSupport }
+
+/** GET /api/hosts/<name>/analysis: what the last requested analysis found. Never runs on its own. */
+export type AnalysisContainer = { name: string; image: string; state: string }
+export type AnalysisStack = {
+  name: string; services: AnalysisContainer[]; folder: string; files: string[]; env_file: boolean
+  importable: boolean; conflicts: string[]
+  /** id of the module an import would create */
+  module: string
+  in_spec: boolean
+}
+export type HostAnalysis = {
+  analyzed: number; by: string | null; error: string | null
+  modules: { id: string; name: string; packages: string[]; in_spec: boolean }[]
+  stacks: AnalysisStack[]; containers: AnalysisContainer[]
+  ports: { port: number; proto: string; address: string; process: string }[]; services: string[]
+}
+export type HostImport = { modules: string[]; stacks: string[]; secrets: string[] }
+
 export type VMStatus = {
   found: boolean; vmid: number | null; node: string | null; status: string | null; uptime: number
   cpu: number; cpus: number; mem: number; maxmem: number; maxdisk: number; netin: number; netout: number
@@ -128,7 +177,7 @@ export type RolloutStage = 'spec' | 'proxmox' | 'guests' | 'verify'
 export type RunRef = { id: string; action: string; target: string | null; finished: number; actor: string | null }
 export type Commit = { hash: string; author: string; date: string; subject: string }
 export type RolloutGuest = {
-  vm: string; vmid: number | null; exists: boolean; new: boolean; started: boolean; runs: boolean; reason: string
+  vm: string; vmid: number | null; kind?: 'vm' | 'host'; exists: boolean; new: boolean; started: boolean; runs: boolean; reason: string
   modules: { id: string; name: string; source: string; steps: number; error: string | null }[]
   warnings: string[]; drift: number
 }
@@ -297,6 +346,11 @@ export const emptyVM = (): VM => ({
   started: true, on_boot: true, guest_drift: false, baseline: true, imported: false, modules: [],
 })
 
+export const emptyHost = (): Host => ({
+  name: '', description: '', address: '', ssh_port: 22, user: 'proxer', tags: [], enabled: true,
+  modules: [], guest_drift: false, baseline: false, dns_names: [],
+})
+
 // --- secret store (vault) ---
 export type SecretKind = 'password' | 'token' | 'certificate' | 'ssh-key' | 'text' | 'url'
 export type SecretInfo = {
@@ -317,7 +371,7 @@ export type EnvSubjects = {
   users: { name: string; role: UserRole; display_name: string }[]; roles: UserRole[]
   tokens: { name: string; scope: TokenScope }[]
 }
-export type SecretUse = { kind: 'vm' | 'baseline' | 'job' | 'module' | 'integration'; id: string; generate: boolean }
+export type SecretUse = { kind: 'vm' | 'host' | 'baseline' | 'job' | 'module' | 'integration'; id: string; generate: boolean }
 export type SecretMeta = {
   name: string; kind: SecretKind; description: string; tags: string[]; fields: string[]; env: string
   created: number; updated: number; created_by: string; updated_by: string; version: number; info: SecretInfo

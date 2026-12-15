@@ -3,6 +3,7 @@ import { api } from '../api'
 import { Icon } from '../components/icons'
 import { show } from '../components/PlanTable'
 import { Badge, Card, ErrorBox, Led, ReadOnlyNote, type Tone } from '../components/ui'
+import { machineHref } from '../machines'
 import { go, takeFlash } from '../router'
 import { useRole } from '../me'
 import type { Change, Job, JobAction, JobEvent, Rollout, RolloutStage } from '../types'
@@ -12,7 +13,7 @@ import { ago, when } from './jobUtils'
 const MODES: { action: JobAction; title: string; verb: string; text: string }[] = [
   { action: 'deploy', title: 'Full rollout', verb: 'Deploy', text: 'Deploy = apply, then configure: create and change the VMs on Proxmox, then install and configure the software on them.' },
   { action: 'apply', title: 'Infrastructure only', verb: 'Apply', text: 'Apply the plan: create, change or remove VMs on Proxmox. Nothing runs inside the guests.' },
-  { action: 'configure', title: 'Software only', verb: 'Configure', text: 'Run the modules on the running guests. The VMs on Proxmox stay as they are.' },
+  { action: 'configure', title: 'Software only', verb: 'Configure', text: 'Run the modules on the running guests and the connected hosts. The VMs on Proxmox stay as they are.' },
   { action: 'check', title: 'Dry run on guests', verb: 'Check', text: 'Log in to the guests and report what the modules would change. Changes nothing.' },
   { action: 'drift', title: 'Drift check', verb: 'Check drift', text: 'Compare Proxmox and every guest with the spec and list what differs. Changes nothing.' },
 ]
@@ -111,7 +112,7 @@ export default function RolloutPage({ vm }: { vm?: string }) {
   const [data, setData] = useState<Rollout | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
-  const [mode, setMode] = useState<JobAction>('deploy')
+  const [picked, setMode] = useState<JobAction>('deploy')
   const [allowDestroy, setAllowDestroy] = useState(false)
   const [allowReplace, setAllowReplace] = useState(false)
   const [starting, setStarting] = useState(false)
@@ -125,7 +126,15 @@ export default function RolloutPage({ vm }: { vm?: string }) {
   }, [vm])
   useEffect(load, [load])
 
-  const views = useMemo(() => (data ? stageViews(data) : {}), [data])
+  // A physical host has no Proxmox part: only the modules and the drift check run for it.
+  const physical = !!vm && data?.guests.vms.find((g) => g.vm === vm)?.kind === 'host'
+  const modes = physical ? MODES.filter((x) => !['deploy', 'apply'].includes(x.action)) : MODES
+  const mode = modes.some((x) => x.action === picked) ? picked : 'configure'
+  const views = useMemo(() => {
+    if (!data) return {}
+    const all = stageViews(data)
+    return physical ? { ...all, proxmox: { tone: 'none' as const, headline: 'not used', detail: 'physical host, SSH only' } } : all
+  }, [data, physical])
   const active = data?.actions[mode] ?? []
   const changes = data?.proxmox.changes ?? []
   const touchesPve = active.includes('proxmox')
@@ -165,7 +174,7 @@ export default function RolloutPage({ vm }: { vm?: string }) {
     <>
       <header className="page-head">
         <div>
-          {vm && <div className="muted small"><a href="#/">Machines</a> / <a href={`#/vms/${encodeURIComponent(vm)}`}>{vm}</a> / rollout</div>}
+          {vm && <div className="muted small">{physical ? <a href="#/hosts">Hosts</a> : <a href="#/">Machines</a>} / <a href={machineHref(vm, physical ? 'host' : 'vm')}>{vm}</a> / rollout</div>}
           <h1>Rollout{vm ? `: ${vm}` : ''}</h1>
           <p className="muted">How a change gets from the spec in git onto Proxmox and into the guests. Pick what to run; the lit stages are the ones it touches.</p>
         </div>
@@ -179,7 +188,7 @@ export default function RolloutPage({ vm }: { vm?: string }) {
           <Card className="ro-card">
             <StageFlow views={views} active={active} onPick={scroll} />
             <div className="ro-modes" role="radiogroup" aria-label="What to run">
-              {MODES.map((x) => (
+              {modes.map((x) => (
                 <label key={x.action} className={`ro-mode${mode === x.action ? ' sel' : ''}`}>
                   <input type="radio" name="ro-mode" checked={mode === x.action} onChange={() => setMode(x.action)} />
                   <span className="ro-mode-title">{x.title} <code className="small">{x.action}</code></span>
@@ -209,7 +218,7 @@ export default function RolloutPage({ vm }: { vm?: string }) {
           </Card>
 
           <SpecStage r={data} on />
-          <ProxmoxStage r={data} on={active.includes('proxmox')} />
+          {!physical && <ProxmoxStage r={data} on={active.includes('proxmox')} />}
           <GuestStage r={data} on={active.includes('guests')} check={mode === 'check'} />
           <VerifyStage r={data} on={active.includes('verify')} />
         </div>
@@ -308,7 +317,8 @@ function GuestStage({ r, on, check }: { r: Rollout; on: boolean; check: boolean 
           <div key={v.vm} className={`ro-guest${v.runs ? '' : ' dim'}`}>
             <div className="ro-vm-head">
               <Led tone={!v.runs ? 'none' : v.drift ? 'drift' : v.new ? 'busy' : 'ok'} />
-              <a className="mono" href={`#/vms/${encodeURIComponent(v.vm)}`}><strong>{v.vm}</strong></a>
+              <a className="mono" href={machineHref(v.vm, v.kind)}><strong>{v.vm}</strong></a>
+              {v.kind === 'host' && <Badge>host</Badge>}
               {v.new && <Badge tone="busy">new</Badge>}
               {v.drift > 0 && <Badge tone="drift">{v.drift} drift</Badge>}
               {!v.runs && <span className="muted small">skipped: {v.reason}</span>}

@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import { Card, CodeBlock, ErrorBox, Field, FormArea, ListInput, ReadOnlyNote } from '../components/ui'
 import { Icon } from '../components/icons'
 import { show } from '../components/PlanTable'
 import RunButtons from '../components/RunButtons'
-import { InputField } from '../components/ModuleInputs'
-import { ModIcon } from './Modules'
+import ModuleSelector from './ModuleSelector'
 import { go, setFlash, useDirtyGuard } from '../router'
 import { useRole } from '../me'
 import { LivePanel, useLiveStatus } from '../components/LiveStatus'
@@ -79,23 +78,9 @@ export default function VmEditor({ name }: { name?: string }) {
   }, [name, image, storage, node, vmid, imported, impactTick])
 
   const set = (patch: Partial<VM>) => { setSaved(false); setDirty(true); setVm((v) => (v ? { ...v, ...patch } : v)) }
-  const byCategory = useMemo(() => {
-    const m: Record<string, Module[]> = {}
-    catalog.forEach((a) => (m[a.category] ??= []).push(a))
-    return m
-  }, [catalog])
 
   if (!vm || !settings) return <><ErrorBox error={error} /><p className="muted">Loading…</p></>
 
-  const toggleModule = (id: string) => {
-    const has = vm.modules.some((a) => a.id === id)
-    set({ modules: has ? vm.modules.filter((a) => a.id !== id) : [...vm.modules, { id, inputs: {} }] })
-  }
-  const setInput = (id: string, key: string, value: unknown) =>
-    set({ modules: vm.modules.map((a) => (a.id === id ? { ...a, inputs: { ...a.inputs, [key]: value } } : a)) })
-  // What runs on this machine as edited (not yet saved): the baseline unless opted out or excluded, then its own.
-  const baselineOn = !!baseline?.enabled && vm.baseline !== false && !baseline.exclude.includes(vm.name)
-  const effective = new Set([...(baselineOn ? baseline!.modules.map((b) => b.id) : []), ...vm.modules.map((m) => m.id)])
   const storages = (nodes?.storages ?? []).filter((x) => String(x.content ?? '').includes('images')).map((x) => x.storage)
   const bridges = nodes?.bridges ?? []
 
@@ -271,62 +256,7 @@ export default function VmEditor({ name }: { name?: string }) {
           )}
 
           {tab === 'modules' && (
-            <div className="apps">
-              {baseline && baseline.enabled && baseline.modules.length > 0 && (
-                <div className={vm.baseline !== false && !baseline.exclude.includes(vm.name) ? 'baseline-note' : 'baseline-note off'}>
-                  <div className="row between center">
-                    <strong>Baseline</strong>
-                    <label className="check small"><input type="checkbox" checked={vm.baseline !== false} onChange={(e) => set({ baseline: e.target.checked })} /> This machine gets the baseline</label>
-                  </div>
-                  <div className="chips">
-                    {baseline.modules.map((b) => {
-                      const m = catalog.find((x) => x.id === b.id)
-                      const own = vm.modules.some((x) => x.id === b.id)
-                      return <a key={b.id} className="chip" href={`#/modules/${b.id}`} title={own ? 'Also selected below: the values below win' : ''}>{m ? m.name : b.id}{own ? ' (own values)' : ''}</a>
-                    })}
-                  </div>
-                  <div className="muted small">{baseline.exclude.includes(vm.name) ? 'Excluded in the baseline settings.' : 'Runs before the modules below. Edit it under Modules → Baseline.'}</div>
-                </div>
-              )}
-              {Object.entries(byCategory).map(([cat, mods]) => (
-                <div key={cat}>
-                  <h4 className="muted">{cat}</h4>
-                  {mods.map((mod) => {
-                    const sel = vm.modules.find((a) => a.id === mod.id)
-                    const inputs = Object.entries(mod.inputs)
-                    const missing = mod.requires.filter((r) => !effective.has(r))
-                    const clash = mod.conflicts.filter((r) => effective.has(r))
-                    return (
-                      <div key={mod.id} className={sel ? 'app selected' : 'app'}>
-                        <label className="app-head">
-                          <input type="checkbox" checked={!!sel} onChange={() => toggleModule(mod.id)} />
-                          <ModIcon m={mod} size={14} />
-                          <div className="grow">
-                            <strong>{mod.name}</strong>{mod.source === 'workspace' && <span className="chip tag"> yours</span>}
-                            {mod.in_baseline && <span className="chip"> baseline</span>}
-                            <div className="muted small">{mod.description}</div>
-                            {sel && missing.map((r) => (
-                              <div key={r} className="bad-text small">Needs the {r} module too. <button className="link small" onClick={(e) => { e.preventDefault(); toggleModule(r) }}>Add {r}</button></div>
-                            ))}
-                            {sel && clash.map((r) => <div key={r} className="bad-text small">Conflicts with {r} on the same machine.</div>)}
-                          </div>
-                          <a className="muted small" href={`#/modules/${mod.id}`} onClick={(e) => e.stopPropagation()}>details</a>
-                        </label>
-                        {sel && inputs.length > 0 && (
-                          <div className="app-vars">
-                            {inputs.map(([key, spec]) => (
-                              <InputField key={key} name={key} spec={spec} value={sel.inputs[key]}
-                                isSet={secretsSet.includes(`${mod.id}/${key}`) || secretsSet.includes(`${mod.id.replace(/-/g, '_')}_${key}`)}
-                                onChange={(val) => setInput(mod.id, key, val)} />
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-              ))}
-            </div>
+            <ModuleSelector name={vm.name} modules={vm.modules} getsBaseline={vm.baseline !== false} baseline={baseline} catalog={catalog} secretsSet={secretsSet} onChange={set} />
           )}
           </FormArea>
           <datalist id="pve-storages">{storages.map((x) => <option key={x} value={x} />)}</datalist>

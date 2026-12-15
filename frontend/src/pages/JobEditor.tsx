@@ -4,7 +4,7 @@ import { InputField } from '../components/ModuleInputs'
 import { Badge, Card, ErrorBox, Field, FormArea, ReadOnlyNote } from '../components/ui'
 import { go, useDirtyGuard } from '../router'
 import { useRole } from '../me'
-import type { HostPreview, HostScope, ImageOut, IntegrationOut, JobDef, JobDefAction, Module, NotifyOn, PipelineStep, Stage, VMOut } from '../types'
+import type { HostPreview, HostScope, ImageOut, IntegrationOut, JobDef, JobDefAction, MachineRef, Module, NotifyOn, PipelineStep, Stage } from '../types'
 import { PipelineGraph } from './JobParts'
 import { copy, curlFor, describeCron, graphFromDef, when } from './jobUtils'
 
@@ -52,7 +52,7 @@ export default function JobEditor({ id }: { id?: string }) {
   const [jd, setJd] = useState<JobDef | null>(id ? null : emptyJob())
   const [secretsSet, setSecretsSet] = useState<string[]>([])
   const [token, setToken] = useState<{ created: number; last_used: number | null } | null>(null)
-  const [vms, setVms] = useState<VMOut[]>([])
+  const [vms, setVms] = useState<MachineRef[]>([])
   const [mods, setMods] = useState<Module[]>([])
   const [images, setImages] = useState<ImageOut[]>([])
   const [connections, setConnections] = useState<IntegrationOut[]>([])
@@ -66,7 +66,7 @@ export default function JobEditor({ id }: { id?: string }) {
 
   useEffect(() => {
     if (id) api.jobDef(id).then((o) => { setJd(o.job); setClean(JSON.stringify(o.job)); setSecretsSet(o.secrets_set); setToken(o.token) }).catch((e) => setError(e.message))
-    api.vms().then(setVms).catch(() => {})
+    api.machines().then(setVms).catch(() => {})
     api.modules().then(setMods).catch(() => {})
     api.images().then((r) => setImages(r.images)).catch(() => {})
     api.integrations().then((r) => setConnections(r.integrations)).catch(() => {})
@@ -156,7 +156,7 @@ export default function JobEditor({ id }: { id?: string }) {
 
 // --- one step ----------------------------------------------------------------------------------------
 function StepEditor({ step, index, count, vms, mods, images, connections, secretsSet, onChange, onMove, onRemove }: {
-  step: PipelineStep; index: number; count: number; vms: VMOut[]; mods: Module[]; images: ImageOut[]; connections: IntegrationOut[]; secretsSet: string[]
+  step: PipelineStep; index: number; count: number; vms: MachineRef[]; mods: Module[]; images: ImageOut[]; connections: IntegrationOut[]; secretsSet: string[]
   onChange: (s: PipelineStep) => void; onMove: (d: number) => void; onRemove: () => void
 }) {
   const set = (patch: Partial<PipelineStep>) => onChange({ ...step, ...patch })
@@ -186,6 +186,9 @@ function StepEditor({ step, index, count, vms, mods, images, connections, secret
         </Field>
       </div>
       {SCOPED.includes(step.action) && <HostPicker scope={step.hosts} vms={vms} onChange={(hosts) => set({ hosts })} />}
+      {['apply', 'deploy', 'power'].includes(step.action) && vms.some((v) => v.kind === 'host') && (
+        <p className="muted small">{step.action === 'deploy' ? 'On physical hosts this only runs the modules.' : 'Physical hosts have no VM on Proxmox: this step leaves them out.'}</p>
+      )}
       {step.action === 'image-build' && (
         <Field label="Image">
           <select value={step.target ?? ''} onChange={(e) => set({ target: e.target.value || null })}>
@@ -259,10 +262,10 @@ function ChipInput({ values, options, placeholder, onChange }: { values: string[
   )
 }
 
-export function HostPicker({ scope, vms, onChange }: { scope: HostScope; vms: VMOut[]; onChange: (s: HostScope) => void }) {
+export function HostPicker({ scope, vms, onChange }: { scope: HostScope; vms: MachineRef[]; onChange: (s: HostScope) => void }) {
   const [preview, setPreview] = useState<HostPreview | null>(null)
-  const names = vms.map((v) => v.vm.name)
-  const tags = useMemo(() => [...new Set(vms.flatMap((v) => v.vm.tags))].sort(), [vms])
+  const names = vms.map((v) => v.name)
+  const tags = useMemo(() => [...new Set(vms.flatMap((v) => v.tags))].sort(), [vms])
   const key = JSON.stringify(scope)
   useEffect(() => {
     const t = window.setTimeout(() => api.previewHosts(scope).then(setPreview).catch(() => setPreview(null)), 250)
@@ -289,7 +292,7 @@ export function HostPicker({ scope, vms, onChange }: { scope: HostScope; vms: VM
         <div className="small">
           <span className="muted">Matches now: </span>
           {preview.hosts.length === 0 ? <span className="bad-text">no machine</span> : preview.hosts.map((h) => (
-            <span key={h} className={`chip${preview.not_started.includes(h) ? ' off' : ''}`} title={preview.not_started.includes(h) ? 'not started in the spec: skipped' : ''}>{h}</span>
+            <span key={h} className={`chip${preview.not_started.includes(h) ? ' off' : ''}`} title={preview.not_started.includes(h) ? 'not started (VM) or disabled (host) in the spec: skipped' : ''}>{h}</span>
           ))}
           {preview.unknown.length > 0 && <span className="bad-text"> · not in the spec: {preview.unknown.join(', ')}</span>}
         </div>
@@ -306,7 +309,7 @@ function ModulePicker({ step, mods, secretsSet, onChange }: { step: PipelineStep
       <div className="row gap center">
         <span className="field-label">Modules</span>
         <div className="segmented">
-          <button className={list === null ? 'active' : ''} onClick={() => onChange(null)}>Each VM's own</button>
+          <button className={list === null ? 'active' : ''} onClick={() => onChange(null)}>Each machine's own</button>
           <button className={list !== null ? 'active' : ''} onClick={() => onChange(list ?? [])}>These modules</button>
         </div>
       </div>

@@ -268,8 +268,9 @@ function RackBar({ vms, live, updates }: { vms: VMOut[]; live: StatusReport | nu
 /** Drift rows that are not a setting to put back: a VM without a spec, or a spec without its VM. */
 const ORPHAN = ['destroy', 'missing']
 
-function DriftCard({ onChange }: { onChange: () => void }) {
-  const [drift, setDrift] = useState<Drift | null>(null)
+/** `only`: the drift of these machines, and nothing at all while they have none. */
+export function DriftCard({ onChange, only }: { onChange: () => void; only?: string[] }) {
+  const [report, setDrift] = useState<Drift | null>(null)
   const [error, setError] = useState<string | null>(null)
   const { canWrite } = useRole()
   const load = () => api.drift().then(setDrift).catch((e) => setError(e.message))
@@ -289,7 +290,8 @@ function DriftCard({ onChange }: { onChange: () => void }) {
     try { const j = await api.startJob('configure', vm); go(`/jobs/${j.id}`) } catch (e) { setError((e as Error).message) }
   }
 
-  if (!drift) return null
+  const drift = report && only ? { ...report, items: report.items.filter((i) => only.includes(i.vm)) } : report
+  if (!drift || (only && !drift.items.length)) return null
   const title = <span className="row gap center"><Led tone={drift.items.length ? 'drift' : drift.checked ? 'ok' : 'none'} />Drift</span>
   return (
     <Card title={title} actions={<span className="muted small">{drift.checked ? `checked ${new Date(drift.checked * 1000).toLocaleString()}` : 'not checked yet'}</span>}>

@@ -2,7 +2,9 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { go } from '../router'
 import { Badge, Card, ErrorBox, Field, Modal } from '../components/ui'
+import { CopyCode } from '../components/CopyCode'
 import { Icon } from '../components/icons'
+import { machineHref } from '../machines'
 import { useMe } from '../me'
 import type { EnvGrant, EnvLevel, EnvSubjects, SecretAudit, SecretEnv, SecretIn, SecretKind, SecretMeta, SecretUse } from '../types'
 
@@ -316,17 +318,8 @@ function SecretValueRow({ label, reveal, multiline }: { label: string; reveal: (
   )
 }
 
-function Copyable({ text }: { text: string }) {
-  const [ok, setOk] = useState(false)
-  return (
-    <button className="copy-code" title="Copy" onClick={() => { navigator.clipboard.writeText(text).then(() => { setOk(true); window.setTimeout(() => setOk(false), 1500) }).catch(() => {}) }}>
-      <code>{text}</code><Icon name={ok ? 'check' : 'copy'} size={13} />
-    </button>
-  )
-}
-
 const USE_LINK: Record<SecretUse['kind'], (id: string) => string> = {
-  vm: (id) => `#/vms/${id}`, baseline: () => '#/modules', job: (id) => `#/jobs/def/${id}`, module: (id) => `#/modules/${id}`,
+  vm: (id) => machineHref(id), host: (id) => machineHref(id, 'host'), baseline: () => '#/modules', job: (id) => `#/jobs/def/${id}`, module: (id) => `#/modules/${id}`,
   integration: (id) => `#/integrations/${id}`,
 }
 
@@ -374,7 +367,7 @@ function SecretDetail({ meta, env, onEdit, onDeleted }: { meta: SecretMeta; env?
         {meta.description && <p className="vault-desc">{meta.description}</p>}
         {input && (
           <p className="muted small">
-            Secret module input of {input[1] === '_baseline' ? <a href="#/modules">the baseline</a> : <>machine <a href={`#/vms/${input[1]}`}>{input[1]}</a></>}.
+            Secret module input of {input[1] === '_baseline' ? <a href="#/modules">the baseline</a> : <>machine <a href={machineHref(input[1], meta.used_by?.some((u) => u.kind === 'host' && u.id === input[1]) ? 'host' : 'vm')}>{input[1]}</a></>}.
           </p>
         )}
         {canRead ? (
@@ -408,10 +401,10 @@ function SecretDetail({ meta, env, onEdit, onDeleted }: { meta: SecretMeta; env?
         </dl>
         <span className="field-label">Use it</span>
         <dl className="vault-meta use-it">
-          <dt>Module input, pipeline</dt><dd><Copyable text={`\${secret:${meta.name}}`} /></dd>
-          {secretFields.map((f) => <Fragment key={f}><dt>Field {FIELD_LABEL[f] ?? f}</dt><dd><Copyable text={`\${secret:${meta.name}#${f}}`} /></dd></Fragment>)}
-          <dt>Module template</dt><dd><Copyable text={`{{ secret('${meta.name}') }}`} /></dd>
-          <dt>API (POST)</dt><dd><Copyable text={`${location.origin}/api/secrets/${meta.name}/reveal`} /></dd>
+          <dt>Module input, pipeline</dt><dd><CopyCode text={`\${secret:${meta.name}}`} /></dd>
+          {secretFields.map((f) => <Fragment key={f}><dt>Field {FIELD_LABEL[f] ?? f}</dt><dd><CopyCode text={`\${secret:${meta.name}#${f}}`} /></dd></Fragment>)}
+          <dt>Module template</dt><dd><CopyCode text={`{{ secret('${meta.name}') }}`} /></dd>
+          <dt>API (POST)</dt><dd><CopyCode text={`${location.origin}/api/secrets/${meta.name}/reveal`} /></dd>
           {env && !env.jobs && <><dt>Jobs</dt><dd className="warn-text small">Jobs may not use the environment {env.name}: a reference fails until an admin allows it.</dd></>}
         </dl>
         {!!meta.used_by?.length && (

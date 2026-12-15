@@ -3,10 +3,11 @@ import { api } from '../api'
 import { Badge, Card, CodeBlock, ErrorBox, Modal } from '../components/ui'
 import { Icon, categoryLook, stepLook } from '../components/icons'
 import { InputField } from '../components/ModuleInputs'
+import { machineHref } from '../machines'
 import { go } from '../router'
 import { useRole } from '../me'
 import type { Baseline, Module, ModuleDetail, StepInfo, Variables } from '../types'
-import { CopyExpr, ModuleValuesTable, SourceTag, ValueView, fmtValue, moduleColumns } from './Variables'
+import { CopyExpr, ModuleValuesTable, SourceTag, ValueView, fmtValue, moduleColumns, varMachineHref } from './Variables'
 
 /** Modules: overview (baseline, cards, dependency map) and one module's page. */
 export default function Modules({ selected }: { selected?: string }) {
@@ -209,7 +210,7 @@ function ModuleMatrix({ mods }: { mods: Module[] }) {
           <tbody>
             {data.machines.map((vm) => (
               <tr key={vm.name}>
-                <th className="mx-row"><a href={`#/vms/${encodeURIComponent(vm.name)}`}>{vm.name}</a>
+                <th className="mx-row"><a href={varMachineHref(vm)}>{vm.name}</a>
                   {vm.warnings.length > 0 && <span className="warn-text" title={vm.warnings.join('\n')}> <Icon name="alert" size={12} /></span>}
                   {!vm.baseline && <div className="muted small" title={vm.baseline_note}>no baseline</div>}</th>
                 {cols.map((m) => {
@@ -371,7 +372,7 @@ function BaselineEditor({ initial, mods, secretsSet, onClose, onSaved }: {
   const [error, setError] = useState<string | null>(null)
   const [open, setOpen] = useState<string | null>(initial.modules[0]?.id ?? null)
   const [machines, setMachines] = useState<string[]>([])
-  useEffect(() => { api.vms().then((r) => setMachines(r.map((x) => x.vm.name))).catch(() => {}) }, [])
+  useEffect(() => { api.machines().then((r) => setMachines(r.map((x) => x.name))).catch(() => {}) }, [])
   const has = (id: string) => b.modules.some((m) => m.id === id)
   const toggle = (id: string) => {
     setB({ ...b, modules: has(id) ? b.modules.filter((m) => m.id !== id) : [...b.modules, { id, inputs: {} }] })
@@ -596,11 +597,11 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
               {m.used_by.map((n) => {
                 const col = usage?.cols.find((c) => c.scope === 'machine' && c.label === n)
                 const from = col?.m.origin === 'baseline' ? 'baseline' : 'own'
-                return <a key={n} className={m.drift_on.includes(n) ? 'chip drift-chip' : 'chip'} href={`#/vms/${n}`} title={from === 'baseline' ? 'from the baseline' : "the machine's own"}>
+                return <a key={n} className={m.drift_on.includes(n) ? 'chip drift-chip' : 'chip'} href={col?.href ?? machineHref(n)} title={from === 'baseline' ? 'from the baseline' : "the machine's own"}>
                   <Icon name={from === 'baseline' ? 'shield' : 'server'} size={12} /> {n}{m.drift_on.includes(n) ? ' · drift' : ''}</a>
               })}
             </div>
-            {m.in_baseline && <p className="muted small">In the baseline, so every machine gets it (<a className="accent" href="#/modules/~baseline">edit baseline</a>).</p>}
+            {m.in_baseline && <p className="muted small">In the baseline, so every machine that takes the baseline gets it (<a className="accent" href="#/modules/~baseline">edit baseline</a>).</p>}
           </Card>
         </div>
       </div>
