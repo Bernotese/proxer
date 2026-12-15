@@ -17,6 +17,8 @@ from datetime import datetime
 from typing import Any
 
 from .engine.modules import order_modules, plan_lines, resolve_inputs, vm_context
+from .engine.service import NOT_CONNECTED
+from .models import Host
 from .proxmox import ProxmoxError
 
 # Which stages an action runs. The UI and the MCP server show the same mapping.
@@ -67,7 +69,7 @@ def _run_ref(run: tuple[Any, float] | None) -> dict | None:
 
 def rollout_preview(engine: Any, store: Any, jobs: list[Any], target: str | None = None) -> dict:
     """Everything the rollout page shows. ``target`` limits it to one VM."""
-    vms = [v for v in store.list_vms() if target is None or v.name == target]
+    vms = [v for v in store.list_machines() if target is None or v.name == target]
 
     # 1. spec: commits since the last successful apply/deploy/configure
     last = _last_run(jobs, ROLLOUT_ACTIONS, target)
@@ -77,7 +79,7 @@ def rollout_preview(engine: Any, store: Any, jobs: list[Any], target: str | None
     else:
         since = history[:10]
     spec = {"head": history[0] if history else None, "since_last_rollout": since, "last_rollout": _run_ref(last),
-            "vms": len(vms), "broken": store.broken_vms() if target is None else {}}
+            "vms": len(vms), "broken": {**store.broken_vms(), **store.broken_hosts()} if target is None else {}}
 
     # 2. proxmox: the live plan
     proxmox: dict[str, Any] = {"checked": None, "summary": {}, "changes": [], "error": None}
@@ -123,15 +125,19 @@ def rollout_preview(engine: Any, store: Any, jobs: list[Any], target: str | None
         vp = vm_plans.get(vm.name)
         exists = bool(vp and vp.exists)
         created = any(c.kind == "create" for c in (vp.changes if vp else []))
-        if any(c.kind == "unmanaged" for c in (vp.changes if vp else [])):
+        physical = isinstance(vm, Host)
+        if physical and not store.host_connected(vm):
+            runs, reason = False, NOT_CONNECTED
+        elif any(c.kind == "unmanaged" for c in (vp.changes if vp else [])):
             runs, reason = False, "imported and not managed yet (no 'proxer' tag on Proxmox)"
         elif not modules:
             runs, reason = False, "no modules"
         elif not vm.started:
             runs, reason = False, "not started in the spec"
         else:
-            runs, reason = True, ("first run on a new VM" if created or not exists else "")
-        guests.append({"vm": vm.name, "vmid": vm.vmid, "exists": exists, "new": created or not exists,
+            runs, reason = True, ("first run on a new VM" if not physical and (created or not exists) else "")
+        guests.append({"vm": vm.name, "vmid": vm.vmid, "kind": "host" if physical else "vm",
+                       "exists": exists or physical, "new": not physical and (created or not exists),
                        "started": vm.started, "runs": runs, "reason": reason, "modules": modules,
                        "warnings": warnings, "drift": guest_drift.get(vm.name, 0)})
 

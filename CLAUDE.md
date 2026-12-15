@@ -21,7 +21,7 @@ Read first: [docs/architecture.md](docs/architecture.md) (design, data flow, API
 ```
 backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyproject.toml
   proxer/main.py         FastAPI app, all /api routes, serves the built UI from proxer/static/
-  proxer/models.py       Pydantic models for every workspace file (VM, Image, Baseline, JobDef, Integration,
+  proxer/models.py       Pydantic models for every workspace file (VM, Host, Image, Baseline, JobDef, Integration,
                          Certificate, Settings)
                          and the strict option models per action (check_options)
   proxer/store.py        Workspace git repo: read/write YAML, commit, migrations of old workspaces
@@ -32,6 +32,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/certificates_api.py  Routes of the certificate definitions (/api/certificates)
   proxer/integrations/   Connections to other systems (DNS providers); certificates use txt_provider()
   proxer/import_api.py   Routes of the Proxmox import (/api/import/..., /api/vms/{name}/manage, /api/plan/preview)
+  proxer/hosts_api.py    Routes of the physical hosts (/api/hosts): inventory, bootstrap package, check, import
   proxer/rollout.py      Rollout preview by stage (spec, Proxmox, guests, verify) for GET /api/rollout
   proxer/scheduler.py    Starts due triggers (job schedules, image `schedule:`, drift interval, certificate renewal)
   proxer/notify.py       Discord message at the end of a run of a job definition
@@ -52,6 +53,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/engine/
     vms.py               Desired vs actual per VM, plan, VMApplier, replace, destroy, adopt
     importer.py          First import of existing Proxmox VMs (candidates, preview, hand-over)
+    hosts.py             Physical hosts: bootstrap package (bootstrap.sh) and connection check
+    analyze.py           What runs on a physical host, and its import (only when a person asks)
     modules.py           Load + lint modules, ordering (requires/order), check/fix, handlers, facts
     steps.py             The ten step types: package, apt_repo, file, template, directory, line,
                          download, service, user, command
@@ -114,7 +117,7 @@ make passwd                            # admin password for the dev backend (./d
 make dev-backend                       # API on :8080, workspace in ./workspace
 make dev-frontend                      # Vite on :5173, proxies /api to :8080
 
-shellcheck install/*.sh                # installers
+shellcheck install/*.sh backend/proxer/engine/bootstrap.sh                # installers
 ```
 
 ## CI (`.gitlab-ci.yml`, GitLab Docker runner)
@@ -143,7 +146,9 @@ dependencies from `backend/requirements.lock` (hashes) and the UI's from `packag
   `replace` need `allow_destroy` / `allow_replace`; imported VMs (`imported: true`) are never replaced
   and stay untouched until they carry the tag; a job definition can never destroy or replace
   VMs (`allow_destroy` / `destroy_vmids` / `allow_replace` are refused in job steps); disks only grow; templates are
-  tagged `proxer-image` + `img-<id>`. On DNS connections Proxer changes and deletes only records it
+  tagged `proxer-image` + `img-<id>`. A physical host is left alone until its first successful connection
+  check, and nothing but a person's own call starts its application analysis. On DNS connections Proxer changes and
+  deletes only records it
   owns (created or taken over); a foreign record is a conflict, never overwritten. The same holds for
   proxy hosts on a proxy connection (owned = created, imported or taken over); a certificate's private
   key goes to the provider and nowhere else (no log, report, event or state).

@@ -331,6 +331,11 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/updates`, `/api/vms/{name}/updates` | Last update check per VM (apt, reboot, docker stacks and images) |
 | GET | `/api/images` | Images with their built versions (there is no GET for one image) |
 | PUT, DELETE | `/api/images/{id}` | Create or change an image; remove it (409 while a machine uses it or it is the default image) |
+| GET, POST | `/api/hosts` | Physical hosts with `connection` (last check, facts, host key fingerprints); create. `support`: distributions and architectures; `broken`: files that do not load |
+| GET, PUT, DELETE | `/api/hosts/{name}` | One host. A new address, port or user needs a new connection check. Delete touches nothing on the machine |
+| GET | `/api/hosts/{name}/bootstrap` | The bootstrap package (`bootstrap.sh`, `README.txt`): Proxer's public key, no secret |
+| POST | `/api/hosts/{name}/check`, `/forget-key` | Log in once and read the facts (the first success connects the host); forget the SSH host key (`confirm`) |
+| GET, POST | `/api/hosts/{name}/analysis`, `/analyze`, `/import` | Application analysis, started by a person only: no run or schedule calls it. The import writes modules, the host file and secrets, all or nothing |
 | GET | `/api/certificates`, `/api/certificates/{id}` | Certificate definitions with `status` (`state`: valid, expiring, expired, failed, never; expiry, last attempt, result, error, next renewal); `broken` lists files that do not load |
 | PUT, DELETE | `/api/certificates/{id}` | Create or change a definition (`?create=true`: 409 when it exists; the DNS connection must be able to set TXT records, the deploy job must exist, the author needs write access to the target secret's environment and jobs must be allowed there); remove it (the secret stays). Issuing is the job action `certificate` |
 | GET | `/api/schedules` | All cron triggers (jobs, images, drift) with next and last run (read-only: schedules are triggers of job definitions) |

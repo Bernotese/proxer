@@ -28,6 +28,7 @@ enough. The module format is described in [modules.md](modules.md), and the inte
 16. [Troubleshooting](#16-troubleshooting)
 17. [Integrations: DNS records for your machines](#17-integrations-dns-records-for-your-machines)
 18. [Integrations: Nginx Proxy Manager](#18-integrations-nginx-proxy-manager)
+19. [Physical hosts](#19-physical-hosts)
 
 ---
 
@@ -797,6 +798,7 @@ its own still gets its base configuration.
 | `ssl` | A TLS certificate from the secret store (certificate, chain, private key 0600) at paths you choose; reloads or restarts the services that use it when a file changed. See [Certificates](#certificates). | `certificate`, `private_key`, `chain` (secret references), `fullchain_path`, `key_path`, `cert_path`, `chain_path`, `owner`, `group`, `key_mode`, `cert_mode`, `reload`, `restart`, `command` |
 | `ssh` | OpenSSH server settings in a drop-in that wins over the others, checked with `sshd -t` before it is used; never locks Proxer out | `port` (+ `confirm_port`), `password_auth`, `pubkey_only`, `permit_root_login`, `allow_users`, `allow_groups`, forwarding toggles, `modern_crypto`, `banner`, `authorized_keys` |
 | `motd` | Removes the vendor login message and installs a fast, colourful status screen (system, storage, network, updates, reboot, Docker, last login, Proxer modules) | `banner`, `banner_text`, `colors`, `accent`, `compact`, `message`, `show_docker` |
+| `users` | Login users with SSH keys, groups and optional sudo; deletes the accounts you list as removed (their home directories stay) | `users`, `ssh_keys`, `sudo`, `groups`, `shell`, `absent` |
 | `zsh` | zsh with autosuggestions, syntax highlighting, fzf and a fast git-aware prompt for every user; good for the baseline | `users`, `prompt`, `fzf`, `starship`, `history_size`, `aliases`, `extra_aliases`, `extra` |
 
 Modules run in this order: `requires` first, then `order` (base 0, firewall 5, docker 10, the
@@ -2037,3 +2039,81 @@ into it; the dialog preselects only hosts that are new.
   marker are recognised, others show as conflict or foreign and can be imported or taken over.
 - Proxy differences are not part of the drift check or the Rollout page; schedule a job with a
   **Proxy check** or **Proxy apply** step.
+
+## 19. Physical hosts
+
+A Raspberry Pi, a thin client or a server that runs already can be managed next to your VMs. Proxer
+reaches such a host over SSH only. Modules, updates, vulnerability checks, drift and DNS records work
+like on a VM; creating, resizing, starting, stopping and destroying do not exist for it.
+
+Do not add the Proxmox host that runs Proxer itself: a module or an update there affects everything on it.
+
+**Supported:** Debian 12 and 13 (with 64-bit Raspberry Pi OS), Ubuntu 22.04, 24.04 and 26.04, and 32-bit
+Raspberry Pi OS with limits (no vulnerability scan, some modules have no 32-bit packages);
+architectures amd64, arm64 and armhf. The bootstrap script stops on anything else unless you pass `--force`.
+
+### Connect a host
+
+1. **Hosts → New host:** name, address, SSH port and the user Proxer logs in as (default `proxer`). This
+   writes `hosts/<name>.yaml` and touches nothing. Hosts and VMs share one set of names.
+2. **Download the bootstrap package**, copy it to the host and run it there:
+
+   ```bash
+   tar xzf proxer-bootstrap-pi.tar.gz && cd proxer-bootstrap-pi
+   sudo bash bootstrap.sh --check     # only shows what it would do
+   sudo bash bootstrap.sh
+   ```
+
+   It installs `openssh-server` and `sudo` if they are missing, creates the user without a password, adds
+   Proxer's public key and allows it to use sudo without a password. It changes no other user, key or SSH
+   setting. The package holds no secret. `sudo bash bootstrap.sh --remove` takes the login away again.
+3. **Check connection:** Proxer logs in once and shows distribution, architecture and hardware. Compare the
+   host key fingerprint with the one the script printed. From the first success on the host is *connected*.
+
+Until then every run leaves the host out ("not connected yet"). After that it is a target like any VM: it is
+part of the scope *all machines* of your jobs, so look at scheduled upgrades before you connect it, or set
+`enabled: false`. Another address, port or user needs a new check.
+
+The baseline is **off** for a new host. The machine existed before, and the baseline would change its SSH
+settings and automatic updates without being asked. Switch it on per host when you want it.
+
+After a reinstall the host has a new host key and the login is refused. Run the bootstrap package again,
+then use **Forget host key** and check the connection again.
+
+Removing a host deletes its file, its stored secret inputs and its check results. The login on the machine
+stays until you run `bootstrap.sh --remove` there.
+
+### Users on a host
+
+The built-in module `users` creates login users with SSH keys, groups and sudo, and removes the ones you
+list. It works on VMs too.
+
+### Find and import applications
+
+**Analyse applications** looks at what runs on a connected host: software a built-in module covers, Docker
+Compose stacks, other containers, open ports and enabled services. It only reads, and it only runs when you
+press the button: adding a host, the bootstrap, connection checks, updates and schedules never start it.
+
+**Import** takes what you select into the spec. Nothing changes on the host until the next configure run.
+
+- Found software becomes a module with its **default inputs**. Set the inputs, then run **Check** and read
+  what would change: a module writes its own configuration and can replace the one that is there.
+- A Compose stack becomes a module of its own (`<host>-<stack>`) with the compose file. Its `.env` goes to
+  the secret store as `hosts/<host>/<stack>-env`, never into git. The stack runs from `/opt/stacks/<stack>`
+  afterwards; the old folder stays.
+- A stack is refused, with the reason, when it would not survive that move or would put a password into git:
+  paths relative to its folder, `build`, `extends` or `include`, several compose files, or a password
+  written in the compose file itself.
+
+### API
+
+| Call | Purpose |
+|---|---|
+| `GET/POST /api/hosts`, `GET/PUT/DELETE /api/hosts/{name}` | Inventory with connection state; `support` lists systems |
+| `GET /api/hosts/{name}/bootstrap` | The bootstrap package (`.tar.gz`) |
+| `POST /api/hosts/{name}/check` | Connection check |
+| `POST /api/hosts/{name}/forget-key {"confirm": true}` | Forget the SSH host key |
+| `POST /api/hosts/{name}/analyze`, `GET .../analysis` | Analyse applications now; the last result |
+| `POST /api/hosts/{name}/import {"modules": [], "stacks": [], "confirm": true}` | Import into the spec |
+
+`configure`, `check`, `updates` and `upgrade` (`POST /api/jobs`) take a host as `target`.

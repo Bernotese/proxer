@@ -307,9 +307,9 @@ or a job (#2); Nginx Proxy Manager with proxy hosts and certificates from the se
 (`proxy-check` / `proxy-apply`, #6). Tested live against Technitium, Pi-hole, AdGuard Home,
 Nginx Proxy Manager and the ACME test server Pebble; UniFi and Cloudflare only against fakes.
 
-Planned (GitLab milestones):
-
-- **0.10:** physical Linux hosts in the inventory, connected with a bootstrap package (#3).
+Done in 0.10: physical Linux hosts in the inventory (`hosts/<name>.yaml`), connected with a bootstrap
+package, as targets for modules, updates, vulnerability checks and drift; application analysis and import
+on demand (#3); a `users` module.
 
 Open, in no fixed order:
 

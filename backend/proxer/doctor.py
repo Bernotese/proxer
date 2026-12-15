@@ -127,13 +127,13 @@ def run_checks(settings: Settings, status: StatusService, ssh_key: Path, passwor
     import yaml
 
     broken = []
-    for f in sorted((workspace / "vms").glob("*.yaml")):
-        try:
-            from .models import VM
+    from .models import VM, Host
 
-            VM(**(yaml.safe_load(f.read_text()) or {}))
+    for f in [*sorted((workspace / "vms").glob("*.yaml")), *sorted((workspace / "hosts").glob("*.yaml"))]:
+        try:
+            (Host if f.parent.name == "hosts" else VM)(**(yaml.safe_load(f.read_text()) or {}))
         except Exception as e:  # noqa: BLE001 - any reason a file does not load
-            broken.append(f"vms/{f.name}: {str(e).splitlines()[0][:120]}")
+            broken.append(f"{f.parent.name}/{f.name}: {str(e).splitlines()[0][:120]}")
     add(Check(id="workspace", label="Workspace files load", ok=not broken, detail="; ".join(broken),
               hint="Fix or remove these files (Code page or git); they are skipped until then."))
 

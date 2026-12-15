@@ -2,9 +2,10 @@ import { Fragment, useEffect, useState } from 'react'
 import { api } from '../api'
 import { Badge, Card, ErrorBox, Modal } from '../components/ui'
 import { useRole } from '../me'
+import { machineHref } from '../machines'
 import { go } from '../router'
 import { Icon } from '../components/icons'
-import type { ContainerStatus, UpdateContainer, UpdateReport, VMOut, VulnReport } from '../types'
+import type { ContainerStatus, MachineRef, UpdateContainer, UpdateReport, VulnReport } from '../types'
 import Vulnerabilities from './Vulns'
 
 const when = (t?: number | null) => (t ? new Date(t * 1000).toLocaleString() : '—')
@@ -36,7 +37,7 @@ function ContainerBadge({ c }: { c: UpdateContainer }) {
 }
 
 export default function Updates() {
-  const [vms, setVms] = useState<VMOut[]>([])
+  const [vms, setVms] = useState<MachineRef[]>([])
   const [reports, setReports] = useState<Record<string, UpdateReport>>({})
   const [vulns, setVulns] = useState<Record<string, VulnReport>>({})
   const [open, setOpen] = useState<Record<string, boolean>>({})
@@ -45,7 +46,7 @@ export default function Updates() {
   const [dialog, setDialog] = useState<string | null>(null)
   const { canWrite } = useRole()
 
-  const load = () => Promise.all([api.vms(), api.updates(), api.vulns()])
+  const load = () => Promise.all([api.machines(), api.updates(), api.vulns()])
     .then(([v, u, x]) => { setVms(v); setReports(u.vms); setVulns(x.vms) }).catch((e) => setError(e.message))
   useEffect(() => { load() }, [])
 
@@ -102,7 +103,7 @@ export default function Updates() {
           <div className="table-wrap"><table className="table upd-table">
             <thead><tr><th /><th>Machine</th><th>Packages</th><th>Containers</th><th>Reboot</th><th>Checked</th><th /></tr></thead>
             <tbody>
-              {vms.map(({ vm }) => {
+              {vms.map((vm) => {
                 const r = reports[vm.name]
                 const s = r?.summary
                 const isOpen = !!open[vm.name] && !!s
@@ -111,7 +112,7 @@ export default function Updates() {
                     <tr className={s ? 'upd-row' : ''} onClick={() => s && setOpen((o) => ({ ...o, [vm.name]: !o[vm.name] }))}>
                       <td className="upd-caret muted">{s && <button className="icon-btn" aria-expanded={isOpen} aria-label={`${isOpen ? 'Hide' : 'Show'} details for ${vm.name}`}
                         onClick={(e) => { e.stopPropagation(); setOpen((o) => ({ ...o, [vm.name]: !o[vm.name] })) }}><Icon name={isOpen ? 'down' : 'right'} size={14} /></button>}</td>
-                      <td><strong>{vm.name}</strong>{r?.os && <div className="muted small">{r.os}</div>}</td>
+                      <td><a href={machineHref(vm.name, vm.kind)} onClick={(e) => e.stopPropagation()}><strong>{vm.name}</strong></a>{vm.kind === 'host' && <> <Badge>host</Badge></>}{r?.os && <div className="muted small">{r.os}</div>}</td>
                       {r?.error ? <td colSpan={3} className="bad-text small">{r.error}</td>
                         : !s ? <td colSpan={3} className="muted small">{r?.skipped ? `Skipped: ${r.skipped}` : 'Not checked yet'}</td>
                           : <>

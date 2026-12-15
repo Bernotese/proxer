@@ -52,6 +52,7 @@ from .engine.modules import (
 from .engine.service import Engine
 from .engine.steps import STEP_SCHEMA
 from .engine.vms import adopt, desired_state, spec_field
+from .hosts_api import register as register_hosts
 from .import_api import register as register_import
 from .integrations import IntegrationError
 from .jobs import DONE, Action, Job, JobBusy, JobRunner
@@ -64,10 +65,12 @@ from .models import (
     VM,
     Baseline,
     Certificate,
+    Host,
     HostScope,
     Image,
     Integration,
     JobDef,
+    Machine,
     ModuleSelection,
     Settings,
 )
@@ -215,13 +218,15 @@ async def lifespan(_: FastAPI):
     store.commit("proxer: update workspace")
     _pin_endpoint()
     runner.load()
-    for kind, broken in (("vms", store.broken_vms()), ("images", store.broken_images()),
+    for kind, broken in (("vms", store.broken_vms()), ("hosts", store.broken_hosts()),
+                         ("images", store.broken_images()),
                          ("jobs", store.broken_jobdefs()), ("integrations", store.broken_integrations()),
                          ("certificates", store.broken_certificates())):
         for name, why in broken.items():  # the name already carries its folder (vms/x.yaml)
             log.warning("%s: %s does not load and is ignored: %s", kind, name, str(why)[:300])
     scheduler.start()
-    log.info("ready: %d VMs, %d images, %d job definitions, %d saved runs", len(store.list_vms()),
+    log.info("ready: %d VMs, %d hosts, %d images, %d job definitions, %d saved runs", len(store.list_vms()),
+             len(store.list_hosts()),
              len(store.list_images()), len(store.list_jobdefs()), len(runner.jobs))
     yield
     scheduler.stop()
@@ -602,12 +607,12 @@ def info() -> dict:
 
 SCHEMAS: dict[str, type[BaseModel]] = {"vm": VM, "image": Image, "module": Module, "settings": Settings,
                                        "baseline": Baseline, "job": JobDef, "integration": Integration,
-                                       "certificate": Certificate}
+                                       "certificate": Certificate, "host": Host}
 
 
 @app.get("/api/schema/{kind}")
 def schema(kind: str) -> dict:
-    """JSON Schema of a workspace file type: vm, image, module, settings, baseline, job, certificate,
+    """JSON Schema of a workspace file type: vm, host, image, module, settings, baseline, job, certificate,
     integration (the provider-specific ``config`` of a connection: GET /api/integrations/types)."""
     model = SCHEMAS.get(kind)
     if not model:
@@ -620,7 +625,7 @@ def _usage() -> tuple[dict[str, list[str]], set[str], dict[str, list[str]]]:
     """Which VMs run each module (baseline included), the baseline ids, and VMs with guest drift per module."""
     baseline = store.load_baseline()
     used: dict[str, list[str]] = {}
-    for vm in store.list_vms():
+    for vm in store.list_machines():
         for mid, _, _ in store.selections(vm, baseline):
             used.setdefault(mid, []).append(vm.name)
     drift: dict[str, list[str]] = {}
@@ -908,14 +913,19 @@ class VMOut(BaseModel):
 def _vm_out(vm: VM, baseline: Baseline | None = None, mods: dict[str, Module] | None = None) -> VMOut:
     out = store.load_outputs().get(vm.name) or {}
     addr = vm.network.address.split("/")[0] if vm.network.mode == "static" and vm.network.address else out.get("ipv4")
+    return VMOut(vm=vm, address=addr, **_machine_out(vm, baseline, mods))
+
+
+def _machine_out(vm: Machine, baseline: Baseline | None = None, mods: dict[str, Module] | None = None) -> dict:
+    """What the API says about a VM and a physical host alike."""
     drift = sum(1 for i in store.load_drift().get("items", []) if i.get("vm") == vm.name)
     sels = store.selections(vm, baseline)
     order, warnings = order_modules([m for m, _, _ in sels], mods if mods is not None else store.modules())
     src = {m: s for m, _, s in sels}
     eff = [EffectiveModule(id=m, source=src[m]) for m in order] + \
         [EffectiveModule(id=m, source=s) for m, _, s in sels if m not in order]
-    return VMOut(vm=vm, secrets_set=store.secret_keys(vm.name), address=addr, drift=drift,
-                 modules_effective=eff, module_warnings=warnings)
+    return {"secrets_set": store.secret_keys(vm.name), "drift": drift, "modules_effective": eff,
+            "module_warnings": warnings}
 
 
 @app.get("/api/vms")
@@ -939,6 +949,8 @@ def get_vm(name: str) -> VMOut:
 def _validate_vm(name: str, vm: VM) -> None:
     if vm.name != name:
         raise HTTPException(400, "name in path and body differ (renaming is not supported yet)")
+    if store.name_taken(name) == "host":
+        raise HTTPException(422, f"name: there is a physical host named {name}; every machine needs its own name")
     s = store.load_settings()
     if vm.uses_default_image:  # the default image, written into the spec
         if not s.default_image:
@@ -975,7 +987,7 @@ def _validate_vm(name: str, vm: VM) -> None:
 @app.post("/api/vms", status_code=201)
 def create_vm(vm: VM, request: Request) -> VMOut:
     """Create a new VM spec; 409 when one with this name exists (PUT would replace it)."""
-    if store.try_vm(vm.name) or (store.vms_dir / f"{vm.name}.yaml").exists():
+    if store.name_taken(vm.name):
         raise HTTPException(409, f"a machine named {vm.name} already exists")
     _validate_vm(vm.name, vm)
     _check_secret_rights(request, _secret_names([m.inputs for m in vm.modules]))
@@ -1021,6 +1033,16 @@ def preview(vm: VM) -> dict[str, str]:
     if vm.uses_default_image:
         vm.image = s.default_image
     want = desired_state(vm, s, proxer_public_key())
+    pve = dict(want)
+    pve["sshkeys"] = [k.split(" ")[-1] if len(k) > 40 else k for k in want["sshkeys"]]
+    files = _machine_preview(vm)
+    spec = next(iter(files))
+    return {spec: files[spec],
+            "proxmox (desired)": "\n".join(f"{k}: {json.dumps(v)}" for k, v in pve.items()) + "\n",
+            **{k: v for k, v in files.items() if k != spec}}
+
+
+def _machine_preview(vm: Machine) -> dict[str, str]:
     mods = store.modules()
     secrets = store.run_secrets(vm)
     lines = []
@@ -1043,11 +1065,9 @@ def preview(vm: VM) -> dict[str, str]:
         for k, spec in (mod.inputs.items() if mod else []):
             if spec.type == "secret":
                 sel.get("inputs", {}).pop(k, None)
-    pve = dict(want)
-    pve["sshkeys"] = [k.split(" ")[-1] if len(k) > 40 else k for k in want["sshkeys"]]
+    folder = "hosts" if isinstance(vm, Host) else "vms"
     return {
-        f"vms/{vm.name}.yaml": yaml.safe_dump(data, sort_keys=False, allow_unicode=True),
-        "proxmox (desired)": "\n".join(f"{k}: {json.dumps(v)}" for k, v in pve.items()) + "\n",
+        f"{folder}/{vm.name}.yaml": yaml.safe_dump(data, sort_keys=False, allow_unicode=True),
         "modules (run order)": "\n".join(lines or ["no modules"]) + "\n",
     }
 
@@ -1066,7 +1086,7 @@ def get_plan() -> dict:
 def get_rollout(vm: str | None = None) -> dict:
     """The rollout preview, stage by stage: spec (git) → Proxmox (VMs) → guests (modules) → verify
     (drift). Read-only; ``actions`` says which stages apply, configure, check, deploy and drift run."""
-    if vm is not None and not store.try_vm(vm):
+    if vm is not None and not store.try_machine(vm):
         raise HTTPException(404, "VM not found")
     return rollout_preview(engine, store, runner.all(), vm)
 
@@ -1130,6 +1150,17 @@ register_import(app, store=store, engine=engine, proxer_key=proxer_public_key, c
                 clear_status=status.clear)
 
 
+def _validate_host(request: Request, host: Host, old: Host | None) -> None:
+    _validate_selections(host.modules, set(store.secret_keys(host.name)))
+    _check_secret_rights(request, _secret_names([m.inputs for m in host.modules]),
+                         _secret_names([m.inputs for m in old.modules]) if old else None)
+
+
+register_hosts(app, store=store, engine=engine, vault=vault, principal=_principal, proxer_key=proxer_public_key,
+                commit=_commit, actor=_actor,
+               describe=_machine_out, preview=_machine_preview, validate=_validate_host)
+
+
 register_certificates(app, store=store, vault=vault, commit=_commit, principal=_principal)
 
 
@@ -1138,7 +1169,7 @@ register_certificates(app, store=store, vault=vault, commit=_commit, principal=_
 def get_updates() -> dict:
     """Last update check per VM in the spec: apt packages, reboot, docker stacks and images."""
     data = store.load_updates()
-    return {"vms": {vm.name: data[vm.name] for vm in store.list_vms() if vm.name in data}}
+    return {"vms": {vm.name: data[vm.name] for vm in store.list_machines() if vm.name in data}}
 
 
 @app.get("/api/vulns")
@@ -1152,7 +1183,7 @@ def get_vulns(severity: str | None = None, fixable: bool = False) -> dict:
     data = store.load_vulns()
     cut = SEVERITIES.index(severity) if severity in SEVERITIES else len(SEVERITIES)
     out = {}
-    for vm in store.list_vms():
+    for vm in store.list_machines():
         rep = data.get(vm.name)
         if not rep:
             continue
@@ -1166,8 +1197,8 @@ def get_vulns(severity: str | None = None, fixable: bool = False) -> dict:
 
 @app.get("/api/vms/{name}/updates")
 def get_vm_updates(name: str) -> dict:
-    if not store.try_vm(name):
-        raise HTTPException(404, "VM not found")
+    if not store.try_machine(name):
+        raise HTTPException(404, "machine not found")
     return store.load_updates().get(name) or {"vm": name, "checked": None}
 
 
@@ -1558,8 +1589,8 @@ def secret_usage() -> dict[str, list[dict]]:
             if text.startswith(VAULT_REF):
                 add(text[len(VAULT_REF):], kind, ident)
 
-    for vm in store.list_vms():
-        scan([m.inputs for m in vm.modules], "vm", vm.name)
+    for vm in store.list_machines():
+        scan([m.inputs for m in vm.modules], "host" if isinstance(vm, Host) else "vm", vm.name)
     scan([m.inputs for m in store.load_baseline().modules], "baseline", "baseline")
     for jd in store.list_jobdefs():
         scan(jd.model_dump(mode="json"), "job", jd.id)
@@ -1576,7 +1607,8 @@ def secret_usage() -> dict[str, list[dict]]:
         if len(parts) >= 2:
             scope = parts[0]
             kind, ident = ("baseline", "baseline") if scope == BASELINE_SECRETS else \
-                ("job", scope[len(JOB_SECRETS):]) if scope.startswith(JOB_SECRETS) else ("vm", scope)
+                ("job", scope[len(JOB_SECRETS):]) if scope.startswith(JOB_SECRETS) else \
+                ("host" if store.try_host(scope) else "vm", scope)
             add(e["name"], kind, ident)
     return out
 
@@ -1936,8 +1968,12 @@ def delete_jobdef(job_id: str, request: Request) -> dict:
 
 @app.post("/api/job-defs/preview-hosts")
 def preview_hosts(scope: HostScope) -> dict:
-    """Which machines a host scope matches right now."""
-    return scope_preview(scope, store.list_vms())
+    """Which machines a host scope matches right now. ``not_connected``: hosts a run leaves alone until their
+    first connection check."""
+    machines = store.list_machines()
+    res = scope_preview(scope, machines)
+    waiting = {m.name for m in machines if isinstance(m, Host) and not store.host_connected(m)}
+    return {**res, "not_connected": [n for n in res["hosts"] if n in waiting]}
 
 
 class CronIn(BaseModel):
@@ -2080,7 +2116,7 @@ def get_integration(integration_id: str) -> dict:
     try:
         cfg = parse_config(provider_class(integ), integ.config)
         if isinstance(cfg, DnsConfig):
-            wanted, notes = desired_records(cfg, store.list_vms(), engine.address)
+            wanted, notes = desired_records(cfg, store.list_machines(), engine.address)
             out["desired"] = [{"name": w.record.name, "type": w.record.type, "value": w.record.value,
                                "ttl": w.record.ttl, "source": w.source} for w in wanted]
             out["notes"] = notes

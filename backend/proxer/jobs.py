@@ -272,9 +272,14 @@ class JobRunner:
         e = self.engine
         o = job.options
         names = [job.target] if job.target else None
+        physical = bool(job.target) and job.action != "pipeline" and e.store.try_host(job.target) is not None
         try:
             ok = True
-            if job.action == "pipeline":
+            if physical and job.action in ("apply", "destroy"):
+                raise JobFailed(f"{job.target} is a physical host: there is nothing to {job.action} on Proxmox")
+            if physical and job.action == "deploy":  # no Proxmox part: only the modules
+                ok = not any(r.failed for r in e.configure(job, names))
+            elif job.action == "pipeline":
                 from .pipelines import run_pipeline
 
                 if jobdef is None:

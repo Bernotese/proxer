@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
 import { Badge, Card, Empty, ErrorBox, Field, FormArea, Led, ReadOnlyNote, type Tone } from '../components/ui'
 import { SecretRefButton } from '../components/SecretRef'
+import { hrefOf } from '../machines'
 import { go, setFlash, useDirtyGuard } from '../router'
 import { useRole } from '../me'
 import type {
-  DnsConfig, DnsItem, DnsRecordSpec, DnsStatus, HostScope, Integration, IntegrationDetail, IntegrationTest, IntegrationType, VMOut,
+  DnsConfig, DnsItem, DnsRecordSpec, DnsStatus, HostScope, Integration, IntegrationDetail, IntegrationTest, IntegrationType, MachineRef,
 } from '../types'
 import { DnsSummary, connectionState } from './Integrations'
 import ProxySection from './IntegrationProxy'
@@ -39,7 +40,7 @@ export default function IntegrationEditor({ id }: { id?: string }) {
   const [detail, setDetail] = useState<IntegrationDetail | null>(null)
   const [draft, setDraft] = useState<Integration | null>(id ? null : blank())
   const [clean, setClean] = useState(() => JSON.stringify(draft))
-  const [vms, setVms] = useState<VMOut[]>([])
+  const [vms, setVms] = useState<MachineRef[]>([])
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [test, setTest] = useState<IntegrationTest | 'running' | null>(null)
@@ -53,7 +54,7 @@ export default function IntegrationEditor({ id }: { id?: string }) {
   }
   useEffect(() => {
     api.integrationTypes().then(setTypes).catch((e) => setError(e.message))
-    api.vms().then(setVms).catch(() => {})
+    api.machines().then(setVms).catch(() => {})
     if (id) api.integration(id).then(take).catch((e) => setError(e.message))
   }, [id])
 
@@ -135,7 +136,7 @@ export default function IntegrationEditor({ id }: { id?: string }) {
         </div>
       )}
 
-      {id && isDns && tab === 'records' && detail && <Records detail={detail} canWrite={canWrite} onAdopt={adopt} />}
+      {id && isDns && tab === 'records' && detail && <Records machines={vms} detail={detail} canWrite={canWrite} onAdopt={adopt} />}
       {id && isProxy && tab === 'records' && detail && saved && <ProxySection conn={saved} canWrite={canWrite} locked={dirty} onSaved={take} />}
 
       {(tab === 'connection' || !id || !hasTabs) && (
@@ -218,7 +219,7 @@ export default function IntegrationEditor({ id }: { id?: string }) {
                           <input className="num" type="number" min={1} value={cfg.machines.ttl ?? ''} onChange={(e) => setCfg({ machines: { ...cfg.machines, ttl: e.target.value ? Number(e.target.value) : null } })} />
                         </Field>
                       </div>
-                      <p className="muted small">The address is the first network card’s static address, else the address Proxer last saw. A machine without a known address gets no record; the check says so.</p>
+                      <p className="muted small">The address is the first network card’s static address, else the address Proxer last saw; for a physical host it is the host’s own address when that is an IP. A machine without a known address gets no record; the check says so.</p>
                     </>}
                   </div>
                 </Card>
@@ -295,7 +296,7 @@ function RecordsInput({ records, zone, onChange }: { records: DnsRecordSpec[]; z
 }
 
 /** The last check: every wanted record with its state, then Proxer's leftovers, then the rest of the zone. */
-function Records({ detail, canWrite, onAdopt }: { detail: IntegrationDetail; canWrite: boolean; onAdopt: (it: DnsItem) => void }) {
+function Records({ detail, machines, canWrite, onAdopt }: { detail: IntegrationDetail; machines: MachineRef[]; canWrite: boolean; onAdopt: (it: DnsItem) => void }) {
   const [showForeign, setShowForeign] = useState(false)
   const rep = detail.dns
   if (!rep) {
@@ -314,7 +315,7 @@ function Records({ detail, canWrite, onAdopt }: { detail: IntegrationDetail; can
             </div>
           </Card>
         )}
-        <Notes notes={detail.notes} />
+        <Notes notes={detail.notes} machines={machines} />
       </div>
     )
   }
@@ -345,7 +346,7 @@ function Records({ detail, canWrite, onAdopt }: { detail: IntegrationDetail; can
                           {it.note && <div className="muted small integ-note">{it.note}</div>}
                         </td>
                         <td className="small">
-                          {it.source?.startsWith('vm:') ? <a href={`#/vms/${it.source.slice(3)}`}>{it.source.slice(3)}</a> : sourceLabel(it.source)}
+                          {it.source?.startsWith('vm:') ? <a href={hrefOf(machines, it.source.slice(3))}>{it.source.slice(3)}</a> : sourceLabel(it.source)}
                           {it.status === 'ok' && !it.owned && <Badge title="The record was there already with this value. Proxer did not create it and will not change or remove it.">not Proxer’s</Badge>}
                         </td>
                         <td>{canWrite && it.status === 'conflict' && <button className="small" title="Proxer may change this record from then on; the next apply sets the wanted value" onClick={() => onAdopt(it)}>Take over</button>}</td>
@@ -361,17 +362,17 @@ function Records({ detail, canWrite, onAdopt }: { detail: IntegrationDetail; can
           )}
         </div>
       </Card>
-      <Notes notes={rep.notes} />
+      <Notes notes={rep.notes} machines={machines} />
     </div>
   )
 }
 
-function Notes({ notes }: { notes: IntegrationDetail['notes'] }) {
+function Notes({ notes, machines }: { notes: IntegrationDetail['notes']; machines: MachineRef[] }) {
   if (!notes.length) return null
   return (
     <Card title="Left out">
       <ul className="integ-notes">
-        {notes.map((n, i) => <li key={i}>{n.vm ? <a href={`#/vms/${n.vm}`}>{n.vm}</a> : n.name ? <span className="mono small">{n.name}</span> : null}{(n.vm || n.name) && ': '}{n.note}</li>)}
+        {notes.map((n, i) => <li key={i}>{n.vm ? <a href={hrefOf(machines, n.vm)}>{n.vm}</a> : n.name ? <span className="mono small">{n.name}</span> : null}{(n.vm || n.name) && ': '}{n.note}</li>)}
       </ul>
     </Card>
   )

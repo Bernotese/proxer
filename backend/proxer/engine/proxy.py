@@ -53,7 +53,7 @@ from ..integrations.proxy import (
     ProxyProvider,
     domain_key,
 )
-from ..models import VM, Integration
+from ..models import Integration, Machine
 from . import NullReporter, Reporter
 
 log = logging.getLogger(__name__)
@@ -76,7 +76,7 @@ class Wanted:
         return self.spec.key
 
 
-def desired_hosts(cfg: ProxyConfig, vms: list[VM], address: Callable[[VM], str | None]) -> list[Wanted]:
+def desired_hosts(cfg: ProxyConfig, vms: list[Machine], address: Callable[[Machine], str | None]) -> list[Wanted]:
     """The wanted hosts with their targets resolved. A machine that is unknown or has no known address is
     the host's ``error``."""
     by_name = {v.name: v for v in vms}
@@ -456,7 +456,7 @@ def superseded(certs: list[ProxyCert], plans: dict[str, CertPlan], wanted: list[
 class ProxyRunner:
     """Check or apply the proxy hosts of connections. One broken connection does not stop the others."""
 
-    def __init__(self, store: Any, address: Callable[[VM], str | None], actor: str):
+    def __init__(self, store: Any, address: Callable[[Machine], str | None], actor: str):
         self.store, self.address, self.actor = store, address, actor
 
     def targets(self, ids: list[str] | None) -> list[Integration]:
@@ -530,7 +530,7 @@ class ProxyRunner:
             r.log(f"── Proxy {integ.id} ({cls.label})")
             provider = self.open(integ)
             cfg: ProxyConfig = provider.config
-            wanted = desired_hosts(cfg, self.store.list_vms(), self.address)
+            wanted = desired_hosts(cfg, self.store.list_machines(), self.address)
             state = self.store.integration_state(integ.id)
             owned = owned_hosts(state)
             hosts, look = self.read(provider, wanted, state)
@@ -706,7 +706,7 @@ class ProxyRunner:
         r.log(f"  = {_summary(_counts(items))}" + (" after the apply" if applied else ""))
 
 
-def adopt(store: Any, address: Callable[[VM], str | None], integration_id: str, host_id: int,
+def adopt(store: Any, address: Callable[[Machine], str | None], integration_id: str, host_id: int,
           expected: list[str], actor: str) -> dict:
     """Take over a proxy host Proxer does not own: after this Proxer may change it. The host must exist
     with exactly the ``expected`` domains right now (IntegrationError with kind "conflict" otherwise) and
@@ -740,7 +740,8 @@ def _spec_json(spec: ProxyHostSpec) -> dict:
 
 
 def map_host(h: ProxyHost, look: Lookups, known_certs: dict[str, dict], vault: Any, existing: ProxyHostSpec | None,
-             vms: list[VM], address: Callable[[VM], str | None]) -> tuple[ProxyHostSpec | None, list[str], list[str]]:
+             vms: list[Machine],
+             address: Callable[[Machine], str | None]) -> tuple[ProxyHostSpec | None, list[str], list[str]]:
     """A proxy host as an entry of the desired state: (spec, unmapped, conflicts). ``unmapped`` are
     settings the entry cannot hold (they stay on the proxy as they are); with ``conflicts`` the host
     cannot be imported, since an apply would then take something away from it."""
@@ -797,7 +798,7 @@ def map_host(h: ProxyHost, look: Lookups, known_certs: dict[str, dict], vault: A
 class ProxyImport:
     """Read the proxy hosts of a connection and write chosen ones into its desired state."""
 
-    def __init__(self, store: Any, address: Callable[[VM], str | None], actor: str):
+    def __init__(self, store: Any, address: Callable[[Machine], str | None], actor: str):
         self.store, self.address, self.actor = store, address, actor
         self.runner = ProxyRunner(store, address, actor)
 
@@ -821,7 +822,7 @@ class ProxyImport:
             provider.close()
         return integ, cfg, hosts, Lookups(certs, {}, access), other
 
-    def _entry(self, h: ProxyHost, cfg: ProxyConfig, look: Lookups, state: dict, vms: list[VM]) -> dict:
+    def _entry(self, h: ProxyHost, cfg: ProxyConfig, look: Lookups, state: dict, vms: list[Machine]) -> dict:
         existing = next((s for s in cfg.proxy_hosts if s.key == h.key), None)
         spec, unmapped, conflicts = map_host(h, look, cert_state(state), self.store.vault, existing, vms,
                                              self.address)
@@ -845,13 +846,13 @@ class ProxyImport:
         """Every proxy host with what an import would do with it (``action``: add, update, same or
         conflict), and what the proxy serves besides proxy hosts (``not_imported``). Read-only."""
         integ, cfg, hosts, look, other = self._read(integration_id, others=True)
-        state, vms = self.store.integration_state(integ.id), self.store.list_vms()
+        state, vms = self.store.integration_state(integ.id), self.store.list_machines()
         return {"hosts": [self._entry(h, cfg, look, state, vms) for h in sorted(hosts, key=lambda h: h.key)],
                 "not_imported": other}
 
     def preview(self, integration_id: str, host_ids: list[int]) -> tuple[Integration, ProxyConfig, list[dict]]:
         integ, cfg, hosts, look, _ = self._read(integration_id)
-        state, vms = self.store.integration_state(integ.id), self.store.list_vms()
+        state, vms = self.store.integration_state(integ.id), self.store.list_machines()
         by_id = {h.id: h for h in hosts}
         entries = []
         for i in dict.fromkeys(host_ids):

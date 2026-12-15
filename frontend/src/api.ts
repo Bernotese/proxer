@@ -5,6 +5,7 @@ import type {
   SecretAudit, SecretIn, SecretKind, SecretMeta, SecretValue,
   CatalogImage, Certificate, CertificateOut, EnvIn, EnvSubjects, Me, SecretEnv, User, UserRole,
   Integration, IntegrationDetail, IntegrationOut, IntegrationTest, IntegrationType,
+  Host, HostAnalysis, HostImport, HostList, HostOut, MachineRef,
   ProxyDetail, ProxyImportEntry, ProxyNotImported, ProxyOptions,
 } from './types'
 
@@ -30,10 +31,10 @@ function closeGate() {
   window.dispatchEvent(new Event(UNAUTHORIZED))
 }
 
-function afterLogin<T>(url: string): Promise<T> {
+function afterLogin<T>(url: string, blob: boolean): Promise<T> {
   let w = waiting.get(url)
   if (!w) {
-    w = gate!.opened.then(() => req<T>('GET', url))
+    w = gate!.opened.then(() => req<T>('GET', url, undefined, blob))
     waiting.set(url, w)
   }
   return w as Promise<T>
@@ -58,9 +59,10 @@ export class ApiError extends Error {
   constructor(message: string, status: number) { super(message); this.status = status }
 }
 
-async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
+/** `blob`: the answer is a file, not JSON. */
+async function req<T>(method: string, url: string, body?: unknown, blob = false): Promise<T> {
   const session = !ownAuth(url)
-  if (session && gate && method === 'GET') return afterLogin<T>(url)
+  if (session && gate && method === 'GET') return afterLogin<T>(url, blob)
   const res = await fetch(url, {
     method,
     headers: body ? { 'Content-Type': 'application/json' } : undefined,
@@ -68,7 +70,7 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   })
   if (res.status === 401 && session) {
     closeGate()
-    if (method === 'GET') return afterLogin<T>(url)
+    if (method === 'GET') return afterLogin<T>(url, blob)
     throw new ApiError(SESSION_EXPIRED, 401)
   }
   if (!res.ok) {
@@ -91,7 +93,7 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
     err.job = job
     throw err
   }
-  return res.json()
+  return blob ? res.blob() as Promise<T> : res.json()
 }
 
 export const api = {
@@ -133,6 +135,29 @@ export const api = {
   /** create only: 409 when a machine with that name exists */
   createVm: (vm: VM) => req<VMOut>('POST', '/api/vms', vm),
   deleteVm: (name: string) => req<{ ok: boolean; note?: string }>('DELETE', `/api/vms/${encodeURIComponent(name)}`),
+  hosts: () => req<HostList>('GET', '/api/hosts'),
+  host: (name: string) => req<HostOut>('GET', `/api/hosts/${encodeURIComponent(name)}`),
+  /** create only: 409 when a VM or a host with that name exists */
+  createHost: (h: Host) => req<HostOut>('POST', '/api/hosts', h),
+  saveHost: (h: Host) => req<HostOut>('PUT', `/api/hosts/${encodeURIComponent(h.name)}`, h),
+  deleteHost: (name: string) => req<{ ok: boolean; note?: string }>('DELETE', `/api/hosts/${encodeURIComponent(name)}`),
+  previewHost: (h: Host) => req<Record<string, string>>('POST', `/api/hosts/${encodeURIComponent(h.name)}/preview`, h),
+  hostBootstrap: (name: string) => req<Blob>('GET', `/api/hosts/${encodeURIComponent(name)}/bootstrap`, undefined, true),
+  checkHost: (name: string) => req<HostOut>('POST', `/api/hosts/${encodeURIComponent(name)}/check`, {}),
+  forgetHostKey: (name: string) => req<HostOut>('POST', `/api/hosts/${encodeURIComponent(name)}/forget-key`, { confirm: true }),
+  hostAnalysis: (name: string) => req<HostAnalysis | { analyzed: null }>('GET', `/api/hosts/${encodeURIComponent(name)}/analysis`),
+  /** Reads the applications on the host over SSH. Only ever call this from a button. */
+  analyzeHost: (name: string) => req<HostAnalysis>('POST', `/api/hosts/${encodeURIComponent(name)}/analyze`, {}),
+  importHostApps: (name: string, modules: string[], stacks: string[]) =>
+    req<HostOut & { imported: HostImport }>('POST', `/api/hosts/${encodeURIComponent(name)}/import`, { modules, stacks, confirm: true }),
+  /** Everything modules, updates, job scopes and DNS work on: the VMs, then the physical hosts. */
+  machines: async (): Promise<MachineRef[]> => {
+    const [vms, { hosts }] = await Promise.all([api.vms(), api.hosts()])
+    return [
+      ...vms.map(({ vm, address }) => ({ kind: 'vm' as const, name: vm.name, tags: vm.tags, address })),
+      ...hosts.map(({ host }) => ({ kind: 'host' as const, name: host.name, tags: host.tags, address: host.address })),
+    ]
+  },
   status: () => req<StatusReport>('GET', '/api/status'),
   vmStatus: (name: string) => req<StatusReport>('GET', `/api/vms/${encodeURIComponent(name)}/status`),
   checkProxmox: () => req<{ ok: boolean; error?: string; version?: string; release?: string }>('GET', '/api/proxmox/check'),

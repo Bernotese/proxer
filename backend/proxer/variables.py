@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .engine.modules import Module, check_inputs, order_modules
-from .models import VM, Baseline, ModuleSelection, Settings
+from .models import Baseline, Host, Machine, ModuleSelection, Settings
 from .store import BASELINE_SECRETS, VAULT_REF, Store, input_secret_name
 
 SETTINGS_HELP: dict[str, str] = {
@@ -44,7 +44,8 @@ FACTS: list[dict[str, str]] = [
 ]
 CONTEXT: list[dict[str, str]] = [
     {"key": "inputs.<name>", "type": "any", "help": "The module's resolved input values (see the tables)"},
-    {"key": "vm.<field>", "type": "any", "help": "The machine spec (vms/<name>.yaml) plus vm.address"},
+    {"key": "vm.<field>", "type": "any", "help": "The machine spec (vms/ or hosts/<name>.yaml) plus vm.address"},
+    {"key": "vm.kind", "type": "string", "help": "vm, or host for a physical machine"},
     {"key": "vm.address", "type": "string", "help": "The address Proxer reaches the guest on"},
     {"key": "registered.<name>", "type": "bool", "help": "True when a step with `register: <name>` changed something"},
     {"key": "item", "type": "any", "help": "The current element inside a step with `loop:`"},
@@ -191,7 +192,7 @@ def collect(store: Store) -> dict[str, Any]:
     }
 
     machines = []
-    for vm in store.list_vms():
+    for vm in store.list_machines():
         vm_keys = set(store.secret_keys(vm.name))
         gets_baseline = baseline.enabled and vm.baseline and vm.name not in baseline.exclude
         why = "" if gets_baseline else "baseline is off" if not baseline.enabled else \
@@ -217,10 +218,14 @@ def collect(store: Store) -> dict[str, Any]:
             "context": CONTEXT, "facts": FACTS}
 
 
-def _vm_context(vm: VM, store: Store) -> dict[str, Any]:
+def _vm_context(vm: Machine, store: Store) -> dict[str, Any]:
     """What modules see as ``vm`` (engine/service.py passes the spec plus ``address``)."""
     out = store.load_outputs().get(vm.name) or {}
     data = vm.model_dump(mode="json")
+    data["kind"] = "host" if isinstance(vm, Host) else "vm"
+    if isinstance(vm, Host):
+        data.pop("modules", None)
+        return data
     data.pop("modules", None)  # shown in the module tables instead
     nets = data.get("networks") or [data.get("network") or {}]
     first = nets[0] if nets else {}

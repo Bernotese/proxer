@@ -33,6 +33,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined, TemplateError
 from jinja2.sandbox import ImmutableSandboxedEnvironment, SecurityError
 from pydantic import BaseModel, Field, ValidationError
 
+from ..models import Host
 from . import Reporter
 from .ssh import Connection
 from .steps import COMMON_KEYS, STEP_SCHEMA, STEP_TYPES, Step, StepError, q
@@ -668,11 +669,13 @@ IFNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,15}$")
 
 def vm_context(vm: Any, host: str | None, pve_config: dict | None = None,
                modules: list[str] | None = None) -> dict[str, Any]:
-    """``vm`` as modules see it: the spec plus ``address``, ``networks[i].index`` and ``.mac``
+    """``vm`` as modules see it: the spec plus ``kind`` (vm | host), ``address``,
+    ``networks[i].index`` and ``.mac``
     (from Proxmox when the spec does not fix one), ``network`` (= networks[0]) and ``all_modules``."""
     from .vms import nic_mac  # late import: vms imports nothing from here, but keep the engine layering flat
 
     data = vm.model_dump(mode="json")
+    data["kind"] = "host" if isinstance(vm, Host) else "vm"
     cfg = pve_config or {}
     nets = []
     for i, n in enumerate(data.get("networks") or []):
@@ -705,6 +708,9 @@ class NicResolver:
                 raise ValueError(f"not an interface name: {name!r}")
             return name
         nets = self.vm.get("networks") or []
+        if self.vm.get("kind") == "host":
+            raise ValueError(f"{self.vm.get('name')} is a physical host: use the name of the interface (e.g. "
+                             f"eth0) instead of a card number")
         if i >= len(nets):
             raise ValueError(f"the VM has no network card {i} (it has {len(nets)})")
         if self.preview:

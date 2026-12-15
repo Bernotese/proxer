@@ -27,8 +27,9 @@ inputs:
                 help: "e.g. 500M or 2G; empty = distribution default", pattern: "([0-9]+[KMG]?)?"}
 steps:
   - name: Guest agent and tools
-    package: {name: "{{ ['qemu-guest-agent'] + inputs.extra_packages }}"}
+    package: {name: "{{ (['qemu-guest-agent'] if vm.kind == 'vm' else []) + inputs.extra_packages }}"}
   - name: Guest agent running
+    when: vm.kind == 'vm'
     service: {name: qemu-guest-agent, state: started}
   - name: Timezone
     command:
@@ -36,7 +37,9 @@ steps:
       unless: '[ "$(timedatectl show -p Timezone --value)" = {{ inputs.timezone | quote }} ]'
   - name: No networking in the initramfs (dracut, Ubuntu 26.04+)
     # A dracut initramfs with systemd-networkd takes a DHCP lease before cloud-init runs, so a
-    # static address never applies after a kernel update. Takes effect at the next boot.
+    # static address never applies after a kernel update. Takes effect at the next boot. Not on a
+    # physical host: it may need that networking (netboot, remote disk unlock).
+    when: vm.kind == 'vm'
     command:
       cmd: |
         printf '# Managed by Proxer: no networking in the initramfs (static addresses from cloud-init)\nomit_dracutmodules+=" dyn-netconf net-lib systemd-networkd "\n' > /etc/dracut.conf.d/90-proxer-no-network.conf

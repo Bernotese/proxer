@@ -38,7 +38,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, proxer_key: Callable
              commit: Callable[[Request, str], None], actor: Callable[[Request], str],
              clear_status: Callable[[], None]) -> None:
     def _taken() -> set[str]:
-        return {p.stem for p in store.vms_dir.glob("*.yaml")}
+        return {p.stem for d in (store.vms_dir, store.hosts_dir) for p in d.glob("*.yaml")}
 
     def _preview(body: ImportPreviewIn) -> list[dict]:
         c = engine.client()

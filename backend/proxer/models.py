@@ -1,6 +1,7 @@
 """Desired-state models: what the UI edits and what lives in the workspace as YAML.
 
     vms/<name>.yaml      VM
+    hosts/<name>.yaml    Host (a physical or otherwise existing Linux machine, reached over SSH only)
     images/<id>.yaml     Image
     baseline.yaml        Baseline
     jobs/<id>.yaml       JobDef (pipelines: stages, steps, triggers, notifications)
@@ -14,7 +15,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 from pydantic import (
     BaseModel,
@@ -64,6 +65,19 @@ def _clean_tags(v: list[str]) -> list[str]:
             raise ValueError(f"tag '{t}': only a-z, 0-9, _ + . - allowed")
         if t not in out:
             out.append(t)
+    return out
+
+
+def _clean_dns_names(v: list[str]) -> list[str]:
+    out: list[str] = []
+    for n in v:
+        n = n.strip().lower().rstrip(".")
+        if not n:
+            continue
+        if not DNS_NAME_RE.match(n) or len(n) > 253:
+            raise ValueError(f"not a DNS name: {n!r}")
+        if n not in out:
+            out.append(n)
     return out
 
 
@@ -186,16 +200,7 @@ class VM(BaseModel):
     @field_validator("dns_names")
     @classmethod
     def _dns_names(cls, v: list[str]) -> list[str]:
-        out: list[str] = []
-        for n in v:
-            n = n.strip().lower().rstrip(".")
-            if not n:
-                continue
-            if not DNS_NAME_RE.match(n) or len(n) > 253:
-                raise ValueError(f"not a DNS name: {n!r}")
-            if n not in out:
-                out.append(n)
-        return out
+        return _clean_dns_names(v)
 
     @model_validator(mode="before")
     @classmethod
@@ -247,6 +252,77 @@ class VM(BaseModel):
     @classmethod
     def _tags(cls, v: list[str]) -> list[str]:
         return _clean_tags(v)
+
+
+class Host(BaseModel):
+    """A Linux machine that Proxer did not build and Proxmox does not know: a Raspberry Pi, a thin client,
+    an existing server (hosts/<name>.yaml). It is reached over SSH only. Modules, updates and
+    vulnerability checks work like on a VM; everything about the hardware (create, resize, power,
+    destroy) does not exist here. Runs leave a host alone until its first successful connection check."""
+    model_config = ConfigDict(extra="forbid")
+
+    name: str  # shares one namespace with the VMs: job scopes, secrets and DNS names go by it
+    description: str = ""
+    address: str = Field(description="IP address or DNS name Proxer connects to.")
+    ssh_port: int = Field(22, ge=1, le=65535)
+    user: str = "proxer"  # the login the bootstrap package sets up (passwordless sudo, Proxer's key only)
+    tags: list[str] = Field(default_factory=list)
+    enabled: bool = True  # false: runs leave the host out
+    modules: list[ModuleSelection] = Field(default_factory=list)
+    guest_drift: bool = False  # also check its modules during drift runs
+    # Off by default, unlike a VM: the machine existed before and the baseline (SSH hardening, automatic
+    # updates, ...) would change it without being asked.
+    baseline: bool = False
+    dns_names: list[str] = Field(default_factory=list)  # like VM.dns_names
+
+    # What code written for a VM reads. A host has no VM ID, no node and no cards known to Proxmox.
+    vmid: ClassVar[None] = None
+    node: ClassVar[None] = None
+    imported: ClassVar[bool] = False
+
+    @property
+    def started(self) -> bool:
+        return self.enabled
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        return VM._name(v)
+
+    @field_validator("user")
+    @classmethod
+    def _user(cls, v: str) -> str:
+        return _match(USER_RE, "Linux user name", v) or "proxer"
+
+    @field_validator("address")
+    @classmethod
+    def _address(cls, v: str) -> str:
+        v = v.strip().lower().rstrip(".")
+        try:
+            return str(ipaddress.ip_address(v))
+        except ValueError:
+            pass
+        if not DNS_NAME_RE.match(v) or v.startswith(("*", "-")) or len(v) > 253 or re.fullmatch(r"[0-9.]+", v):
+            raise ValueError("an IP address or a DNS name (no port, no prefix length)")
+        return v
+
+    @field_validator("tags")
+    @classmethod
+    def _tags(cls, v: list[str]) -> list[str]:
+        return _clean_tags(v)
+
+    @field_validator("dns_names")
+    @classmethod
+    def _dns_names(cls, v: list[str]) -> list[str]:
+        return _clean_dns_names(v)
+
+    @property
+    def endpoint(self) -> str:
+        """What a connection check was made against: a change here needs a new check."""
+        return f"{self.user}@{self.address}:{self.ssh_port}"
+
+
+Machine = VM | Host  # everything modules, updates and job scopes work on
 
 
 class Baseline(BaseModel):
