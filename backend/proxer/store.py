@@ -32,6 +32,7 @@ from .models import (
     NAME_RE,
     VM,
     Baseline,
+    Certificate,
     HostScope,
     Image,
     Integration,
@@ -76,6 +77,7 @@ class Store:
         self.modules_dir = root / "modules"
         self.jobs_dir = root / "jobs"
         self.integrations_dir = root / "integrations"
+        self.certificates_dir = root / "certificates"
         self.state_dir = root / ".proxer"  # runtime data, not committed
         # Read-modify-write of secrets.yml, outputs.json, updates.json and VM files: API requests run in
         # parallel threads (security review #18).
@@ -419,6 +421,55 @@ class Store:
             return False
         p.unlink()
         return True
+
+    # --- certificates (certificates/<id>.yaml; the folder appears with the first one) -------
+    def list_certificates(self) -> list[Certificate]:
+        out = []
+        for p in sorted(self.certificates_dir.glob("*.yaml")):
+            try:
+                out.append(self._read_certificate(p))
+            except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError):
+                continue
+        return out
+
+    def broken_certificates(self) -> dict[str, str]:
+        bad = {}
+        for p in sorted(self.certificates_dir.glob("*.yaml")):
+            try:
+                self._read_certificate(p)
+            except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError) as e:
+                bad[f"certificates/{p.name}"] = str(e).splitlines()[0][:200]
+        return bad
+
+    def get_certificate(self, cert_id: str) -> Certificate | None:
+        if not ID_RE.match(cert_id):
+            return None
+        p = self.certificates_dir / f"{cert_id}.yaml"
+        return self._read_certificate(p) if p.exists() else None
+
+    def _read_certificate(self, p: Path) -> Certificate:
+        data = yaml.safe_load(p.read_text()) or {}
+        data.setdefault("id", p.stem)
+        return Certificate(**data)
+
+    def save_certificate(self, cert: Certificate) -> None:
+        data = cert.model_dump(mode="json", exclude_none=True, exclude_defaults=True)
+        _write_yaml(self.certificates_dir / f"{cert.id}.yaml",
+                    {"id": cert.id, "domains": cert.domains, "dns": cert.dns, **data})
+
+    def delete_certificate(self, cert_id: str) -> bool:
+        p = self.certificates_dir / f"{cert_id}.yaml"
+        if not ID_RE.match(cert_id) or not p.exists():
+            return False
+        p.unlink()
+        return True
+
+    def load_certificate_state(self) -> dict:
+        """Per certificate: last attempt, result, error, expiry, next renewal (see engine/certs.py)."""
+        return self._json("certificates.json", {})  # type: ignore[return-value]
+
+    def save_certificate_state(self, data: dict) -> None:
+        self._save_json("certificates.json", data)
 
     # --- job definitions -----------------------------------------------------------
     def list_jobdefs(self) -> list[JobDef]:

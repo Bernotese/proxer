@@ -13,7 +13,7 @@ modules/<id>/
 
 Built-in modules ship with Proxer (`backend/proxer/modules/`): `base`, `firewall`, `docker`,
 `compose-app`, `container`, `nginx`, `apache`, `postgresql`, `mariadb`, `node-exporter`, `router`, `nfs`,
-`ssh`, `motd`, `zsh` (the user guide's "Built-in modules" table says what each does). Your own go in the
+`ssl`, `ssh`, `motd`, `zsh` (the user guide's "Built-in modules" table says what each does). Your own go in the
 workspace under `modules/<id>/`. A workspace folder with the same id as a built-in module
 replaces it. The easiest way to write or customise one is the module editor in the UI
 (Modules → New module, or Customize on a built-in one); it writes the same files.
@@ -193,6 +193,13 @@ accept a line break.
 A `file` or `template` step whose mode gives no rights to group and others (`0600`, `0400`, ...) or
 that sets `sensitive: true` never shows a content diff in job logs or drift reports, and values of
 `secret` inputs and of everything read with `secret()` are masked as `••••` in every log line of the VM.
+
+A certificate entry is distributed by the built-in module `ssl`: its secret inputs `certificate`,
+`private_key` and `chain` take `${secret:certs/web}`, `${secret:certs/web#private_key}` and
+`${secret:certs/web#chain}`, it writes them to `fullchain_path`, `key_path` (0600) and, if set,
+`cert_path` and `chain_path`, and its handler reloads the services in `reload` only when a file
+changed. It is also the pattern for your own modules that ship secret files: `file` steps with
+`sensitive: true`, content from secret inputs, one handler (user guide, "Certificates").
 
 ### Handlers
 

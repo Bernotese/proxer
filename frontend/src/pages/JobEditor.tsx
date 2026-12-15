@@ -23,6 +23,7 @@ const ACTIONS: { id: JobDefAction; label: string; help: string }[] = [
   { id: 'dns-apply', label: 'DNS apply', help: 'DNS connections: create and update the records, remove Proxer’s own that are no longer wanted' },
   { id: 'proxy-check', label: 'Proxy check', help: 'Proxy connections (Nginx Proxy Manager): which proxy hosts are missing, different or in conflict, which certificates are to renew (read-only)' },
   { id: 'proxy-apply', label: 'Proxy apply', help: 'Proxy connections: create and update the proxy hosts, upload renewed certificates from the secret store, remove Proxer’s own hosts that are no longer wanted' },
+  { id: 'certificate', label: 'Certificate', help: 'Issue or renew a Let’s Encrypt certificate (Certificates page)' },
   { id: 'backup', label: 'Backup', help: 'Back up the workspace and Proxer config' },
 ]
 const DNS: JobDefAction[] = ['dns-check', 'dns-apply']
@@ -205,6 +206,14 @@ function StepEditor({ step, index, count, vms, mods, images, connections, secret
       )}
       {step.action === 'dns-apply' && (
         <label className="check"><input type="checkbox" checked={o.delete !== false} onChange={(e) => opt('delete', e.target.checked)} /> remove records Proxer created that are no longer wanted</label>
+      )}
+      {step.action === 'certificate' && (
+        <div className="row gap">
+          <Field label="Certificate ID" hint="Empty = every enabled certificate that is due">
+            <input className="mono" value={step.target ?? ''} placeholder="every certificate that is due" onChange={(e) => set({ target: e.target.value.trim() || null })} />
+          </Field>
+          <label className="check"><input type="checkbox" checked={!!o.force} onChange={(e) => opt('force', e.target.checked)} /> renew even when not due</label>
+        </div>
       )}
       {step.action === 'upgrade' && (
         <div className="row gap wrap">

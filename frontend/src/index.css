@@ -1103,3 +1103,9 @@ tr.muted-row td { color: var(--ink-3); }
 .integ-notes { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 .integ-preview th { width: 200px; }
 .form-actions { margin-top: 16px; }
+
+/* --- certificates ------------------------------------------------------------------------------ */
+.nowrap { white-space: nowrap; flex-wrap: nowrap; }
+.cert-chips { margin: 3px 0; }
+.cert-chips:empty { display: none; }
+.cert-error { max-width: 44ch; overflow-wrap: anywhere; margin-top: 2px; }

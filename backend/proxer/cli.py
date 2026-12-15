@@ -1,9 +1,9 @@
 """`proxer` command: serve the app, manage the login and API tokens, and drive the engine.
 
-`plan`, `apply`, `deploy`, `configure`, `drift`, `dns check|apply`, `proxy check|apply` and `image build` talk
-to the running
-service's API on this machine (https://127.0.0.1:$PROXER_PORT, or http without TLS), so they share its job queue
-and log. They authenticate with $PROXER_TOKEN, or with a token kept in CONFIG_DIR/cli.token
+`plan`, `apply`, `deploy`, `configure`, `drift`, `dns check|apply`, `proxy check|apply`, `image build` and
+`cert issue|renew` talk to the running service's API on this machine (https://127.0.0.1:$PROXER_PORT, or http
+without TLS), so they share its job queue and log. They authenticate with $PROXER_TOKEN, or with a token kept
+in CONFIG_DIR/cli.token
 that is created on first use.
 """
 from __future__ import annotations
@@ -96,7 +96,24 @@ def main(argv: list[str] | None = None) -> int:
     pa.add_argument("connection", nargs="?", help="only this connection (default: every enabled proxy connection)")
     pa.add_argument("--keep", action="store_true", help="do not remove hosts and certificates that are no longer "
                                                         "wanted")
+    ce = sub.add_parser("cert", help="Let's Encrypt certificates (certificates/<id>.yaml)")
+    ces = ce.add_subparsers(dest="cert_cmd", required=True)
+    ci = ces.add_parser("issue", help="issue or renew one certificate now")
+    ci.add_argument("id")
+    ci.add_argument("--force", action="store_true", help="also when it is not due yet")
+    cr = ces.add_parser("renew", help="renew every enabled certificate that is due (what the daily schedule does)")
+    cr.add_argument("--force", action="store_true", help="renew all of them now (mind the CA's rate limits)")
+    ces.add_parser("list", help="certificates with state and expiry")
+    ah = sub.add_parser("acme-hook", help="called by Certbot during a certificate run; not for use by hand")
+    ah.add_argument("action", choices=["auth", "cleanup"])
     args = ap.parse_args(argv)
+
+    if args.cmd == "acme-hook":
+        from .engine.certs import hook
+
+        return hook(args.action, os.environ)
+    if args.cmd == "cert" and args.cert_cmd == "list":
+        return _cert_list()
 
     if args.cmd == "token":
         return _token(args.token_cmd, getattr(args, "name", None), getattr(args, "scope", "write"),
@@ -105,7 +122,7 @@ def main(argv: list[str] | None = None) -> int:
         return _set(args.key, args.value)
     if args.cmd == "trust":
         return _trust(args.endpoint, args.ca, args.yes)
-    if args.cmd in ("plan", "apply", "deploy", "configure", "drift", "image", "dns", "proxy"):
+    if args.cmd in ("plan", "apply", "deploy", "configure", "drift", "image", "dns", "proxy", "cert"):
         return _job(args)
 
     if args.cmd == "version":
@@ -385,6 +402,8 @@ def _job(args: argparse.Namespace) -> int:
         body.update(action=f"proxy-{args.proxy_cmd}", target=args.connection)
         if args.proxy_cmd == "apply" and args.keep:
             body["options"] = {"delete": False}
+    elif cmd == "cert":
+        body.update(action="certificate", target=getattr(args, "id", None), options={"force": args.force})
     try:
         with _http_client(url, token) as c:
             r = c.post("/api/jobs", json=body)
@@ -461,6 +480,25 @@ def _user(args: argparse.Namespace) -> int:
         return 1
 
 
+def _cert_list() -> int:
+    import time
+
+    from .config import WORKSPACE
+    from .engine.certs import status
+    from .store import Store
+
+    store = Store(WORKSPACE)
+    state = store.load_certificate_state()
+    for cert in store.list_certificates():
+        s = status(cert, state.get(cert.id) or {})
+        until = time.strftime("%Y-%m-%d", time.gmtime(s["not_after"])) if s["not_after"] else "-"
+        print(f"{cert.id:<24} {s['state']:<9} until {until:<10} {', '.join(cert.domains)}"
+              + (f"\n{'':<24} last error: {s['error'][:200]}" if s["state"] == "failed" else ""))
+    for name, why in store.broken_certificates().items():
+        print(f"{name}: does not load: {why}", file=sys.stderr)
+    return 0
+
+
 def _doctor() -> int:
     from .auth import Auth
     from .config import (
@@ -479,11 +517,13 @@ def _doctor() -> int:
     from .store import Store
     from .vault import Vault
 
-    settings = Store(WORKSPACE).load_settings() if (WORKSPACE / "proxer.yaml").exists() else Settings()
+    store = Store(WORKSPACE)
+    settings = store.load_settings() if (WORKSPACE / "proxer.yaml").exists() else Settings()
     password_set = AUTH_DISABLED or Auth(PASSWORD_FILE, SESSION_KEY_FILE).configured
     checks = run_checks(settings, StatusService(SECRETS_ENV), SSH_KEY, password_set, WORKSPACE,
                         vault=Vault(WORKSPACE / ".proxer" / "vault.enc", VAULT_KEY_FILE),
-                        backup_passphrase=BACKUP_PASSPHRASE_FILE)
+                        backup_passphrase=BACKUP_PASSPHRASE_FILE,
+                        store=store if (WORKSPACE / "certificates").is_dir() else None)
     failed = 0
     for c in checks:
         mark = "✔" if c.ok else ("!" if c.warn_only else "✘")

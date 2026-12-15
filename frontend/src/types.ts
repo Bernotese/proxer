@@ -86,6 +86,7 @@ export type StatusReport = { configured: boolean; ok: boolean; error: string | n
 
 export type Template = { label: string; vmid: number; node?: string | null }
 export type Settings = {
+  acme_email?: string | null
   proxmox_endpoint: string
   proxmox_insecure: boolean
   proxmox_pool: string | null
@@ -170,7 +171,7 @@ export type Image = {
 export type ImageOut = Image & { versions: ImageVersion[] }
 export type CatalogImage = Image & { added: boolean }
 
-export type ScheduleAction = 'image-build' | 'drift' | 'configure' | 'apply' | 'backup' | 'updates' | 'upgrade'
+export type ScheduleAction = 'image-build' | 'drift' | 'configure' | 'apply' | 'backup' | 'updates' | 'upgrade' | 'certificate'
 /** A cron trigger (GET /api/schedules): of a job definition (action 'pipeline'), an image or the drift check. */
 export type ScheduleRow = {
   id: string; cron: string; action: ScheduleAction | 'pipeline'; target?: string | null; enabled: boolean
@@ -231,7 +232,7 @@ export type Connection = { pinned_endpoint: string | null; tls: 'ca' | 'system' 
 export type NodesInfo = { ok: boolean; error?: string; nodes?: Record<string, unknown>[]; storages?: { storage: string; content?: string }[]; bridges?: string[] }
 
 export type JobAction = 'plan' | 'apply' | 'configure' | 'check' | 'deploy' | 'destroy' | 'drift' | 'image-build' | 'power'
-  | 'updates' | 'upgrade' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply'
+  | 'updates' | 'upgrade' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'certificate'
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 export type Job = {
   id: string; action: JobAction | 'pipeline'; target: string | null; options: Record<string, unknown>; source: string
@@ -250,7 +251,7 @@ export type JobFull = Job & { log: string[]; events: JobEvent[]; pipeline: Pipel
 
 // Job definitions (jobs/<id>.yaml)
 export type JobDefAction = 'configure' | 'check' | 'apply' | 'deploy' | 'plan' | 'drift' | 'updates' | 'upgrade'
-  | 'image-build' | 'power' | 'backup' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply'
+  | 'image-build' | 'power' | 'backup' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'certificate'
 export type HostScope = { all: boolean; names: string[]; tags: string[]; exclude: string[] }
 export type PipelineStep = {
   name: string; action: JobDefAction; hosts: HostScope; modules: ModuleSelection[] | null
@@ -441,3 +442,20 @@ export type ProxyImportEntry = {
   owned: boolean; target: string; enabled: boolean; certificate: string | null
 }
 export type ProxyNotImported = { kind: string; id: number; domains: string[] }
+
+// --- certificates (models.Certificate, engine/certs.py status) ---------------------------------
+export type Certificate = {
+  id: string; description: string; domains: string[]; email: string | null; dns: string
+  secret: string; secret_env: string; key_type: 'ecdsa' | 'rsa'; staging: boolean; profile: string | null
+  server: string | null; server_ca: string | null
+  renew_days_before: number; propagation_seconds: number; propagation_check: boolean; enabled: boolean; deploy: string | null
+}
+export type CertificateState = 'valid' | 'expiring' | 'expired' | 'failed' | 'never'
+export type CertificateStatus = {
+  state: CertificateState; not_before: number | null; not_after: number | null; days_left: number | null
+  next_renewal: number | null; last_attempt: number | null; last_success: number | null
+  result: 'issued' | 'renewed' | 'unchanged' | 'failed' | null; error: string; job: string | null
+  issuer: string | null; dns_names: string[]; serial: string | null; staging: boolean | null
+  deploy_pending: string | null; deploy_job: string | null; deploy_error: string
+}
+export type CertificateOut = Certificate & { secret_name: string; status: CertificateStatus }

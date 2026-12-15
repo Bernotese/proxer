@@ -5,6 +5,7 @@
     baseline.yaml        Baseline
     jobs/<id>.yaml       JobDef (pipelines: stages, steps, triggers, notifications)
     integrations/<id>.yaml  Integration (a connection to an external application, e.g. a DNS server)
+    certificates/<id>.yaml  Certificate (Let's Encrypt over DNS-01, stored in the secret store)
     proxer.yaml          Settings
 
 Older files written by the Terraform version (``template``, ``apps``, ``vars``) still load.
@@ -493,7 +494,12 @@ class ProxyApplyOpts(_Opts):
     delete: StrictBool = True
 
 
+class CertificateOpts(_Opts):
+    force: StrictBool = False  # renew although the certificate is not due yet
+
+
 OPTION_MODELS: dict[str, type[_Opts]] = {"dns-apply": DnsApplyOpts, "proxy-apply": ProxyApplyOpts,
+                                         "certificate": CertificateOpts,
                                          "apply": ApplyOpts, "deploy": ApplyOpts, "destroy": DestroyOpts,
                                          "drift": DriftOpts, "power": PowerOpts, "upgrade": UpgradeOpts,
                                          "updates": UpdatesOpts}
@@ -512,7 +518,8 @@ def check_options(action: str, options: dict[str, Any] | None) -> dict[str, Any]
 
 # --- job definitions (pipelines) -----------------------------------------------------------------
 JobDefAction = Literal["configure", "check", "apply", "deploy", "plan", "drift", "updates", "upgrade",
-                       "image-build", "power", "backup", "dns-check", "dns-apply", "proxy-check", "proxy-apply"]
+                       "image-build", "power", "backup", "dns-check", "dns-apply", "proxy-check", "proxy-apply",
+                       "certificate"]
 # Actions whose `target` names a connection (integrations/<id>.yaml); empty = every enabled connection
 # with that capability (DNS for dns-*, proxy for proxy-*).
 INTEGRATION_ACTIONS = ("dns-check", "dns-apply", "proxy-check", "proxy-apply")
@@ -556,7 +563,8 @@ class PipelineStep(BaseModel):
     ``modules`` (configure/check/deploy): null runs each VM's own modules incl. the baseline; a list
     runs exactly these modules with these inputs on every host (like a playbook against the inventory).
     ``target``: the image id for image-build (empty = every image), the connection id for dns-check,
-    dns-apply, proxy-check and proxy-apply (empty = every enabled DNS or proxy connection).
+    dns-apply, proxy-check and proxy-apply (empty = every enabled DNS or proxy connection), the certificate
+    id for certificate (empty = every enabled certificate that is due).
     """
     name: str = Field(min_length=1, max_length=80)
     action: JobDefAction
@@ -571,7 +579,7 @@ class PipelineStep(BaseModel):
     def _target(cls, v: str | None) -> str | None:
         v = (v or "").strip()
         if v and not ID_RE.match(v):
-            raise ValueError("an image or connection id: lowercase letters, digits, dots and dashes")
+            raise ValueError("an image, connection or certificate id: lowercase letters, digits, dots and dashes")
         return v or None
 
     @model_validator(mode="after")
@@ -584,9 +592,9 @@ class PipelineStep(BaseModel):
                              "the Rollout page or with an ad-hoc run")
         if self.action == "upgrade" and "all" in self.options:
             raise ValueError("options.all: the host scope picks the machines of a step")
-        if self.target and self.action != "image-build" and self.action not in INTEGRATION_ACTIONS:
-            raise ValueError("target is only for image-build (the image id) and the dns-* and proxy-* "
-                             "actions (the connection id)")
+        if self.target and self.action not in ("image-build", "certificate", *INTEGRATION_ACTIONS):
+            raise ValueError("target is only for image-build (the image id), the dns-* and proxy-* "
+                             "actions (the connection id) and certificate (the certificate id)")
         return self
 
 
@@ -654,6 +662,144 @@ class JobDef(BaseModel):
             if not PARAM_RE.match(k):
                 raise ValueError(f"param '{k}': lowercase letters, digits and _")
         return v
+
+
+# --- certificates ------------------------------------------------------------------------------
+# One DNS name of a certificate: lowercase labels, optionally a leading "*." (a wildcard needs DNS-01 anyway).
+DOMAIN_RE = re.compile(r"^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$")
+EMAIL_RE = re.compile(r"^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$")
+PROFILE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+
+
+class Certificate(BaseModel):
+    """A Let's Encrypt certificate (certificates/<id>.yaml): Certbot issues and renews it over DNS-01
+    through one of Proxer's DNS connections; certificate, private key and chain are kept together in
+    one entry of the secret store (kind ``certificate``, fields ``private_key`` and ``chain``)."""
+    model_config = ConfigDict(extra="forbid")
+    id: str
+    description: str = ""
+    domains: list[str] = Field(min_length=1, max_length=100)  # the first one is the common name
+    email: str | None = None  # ACME account contact; empty = settings.acme_email (may be empty too)
+    dns: str  # id of a DNS connection (integrations/<id>.yaml) whose provider can set TXT records
+    secret: str = ""  # vault entry that receives the result; empty = certs/<id>
+    secret_env: str = "default"  # environment a new entry is created in (jobs must be allowed there)
+    key_type: Literal["ecdsa", "rsa"] = "ecdsa"  # ecdsa: P-256; rsa: 2048 bit
+    staging: bool = False  # Let's Encrypt's staging environment: untrusted certificates, generous limits
+    profile: str | None = None  # ACME profile to prefer (classic, tlsserver, shortlived); empty = the CA's default
+    # Another ACME CA (step-ca, ZeroSSL, Buypass, a test server): its directory URL. Empty = Let's Encrypt.
+    server: str | None = None
+    server_ca: str | None = None  # PEM of the CA that signed the ACME server's own TLS certificate (private CAs)
+    renew_days_before: int = Field(30, ge=1, le=365)  # at most half the certificate's lifetime is used
+    propagation_seconds: int = Field(10, ge=0, le=3600)  # wait at least this long after the TXT record is set
+    # true: then ask the zone's name servers until all have the record. false: only wait (zones whose
+    # name servers answer differently from where Proxer runs, e.g. split-horizon DNS).
+    propagation_check: bool = True
+    enabled: bool = True  # false: the daily renewal skips it ("issue now" still works)
+    deploy: str | None = None  # job definition to start after a certificate was issued or renewed
+
+    @field_validator("id")
+    @classmethod
+    def _id(cls, v: str) -> str:
+        if not ID_RE.match(v) or v in RESERVED_NAMES:
+            raise ValueError("lowercase letters, digits, dots and dashes (not 'new' or 'edit')")
+        return v
+
+    @field_validator("domains")
+    @classmethod
+    def _domains(cls, v: list[str]) -> list[str]:
+        out: list[str] = []
+        for d in (x.strip().lower().rstrip(".") for x in v):
+            if not d:
+                continue
+            if not DOMAIN_RE.match(d) or len(d) > 253:
+                raise ValueError(f"not a DNS name: {d!r} (e.g. example.org or *.example.org)")
+            if d not in out:
+                out.append(d)
+        if not out:
+            raise ValueError("at least one domain")
+        return out
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, v: str | None) -> str | None:
+        v = (v or "").strip()
+        if v and not EMAIL_RE.match(v):
+            raise ValueError("not an e-mail address")
+        return v or None
+
+    @field_validator("dns")
+    @classmethod
+    def _dns(cls, v: str) -> str:
+        return _match(ID_RE, "DNS connection id", v) or v
+
+    @field_validator("secret")
+    @classmethod
+    def _secret(cls, v: str) -> str:
+        v = v.strip()
+        if v and (not VAULT_NAME_RE.match(v) or v.startswith("inputs/") or ".." in v or "//" in v
+                  or v.endswith("/")):
+            raise ValueError("a secret name: lowercase letters, digits and . _ / - (not under inputs/)")
+        return v
+
+    @field_validator("secret_env")
+    @classmethod
+    def _env(cls, v: str) -> str:
+        v = v.strip() or "default"
+        if not re.match(r"^[a-z0-9][a-z0-9-]{0,31}$", v) or v == "modules":
+            raise ValueError("a secret environment id (not 'modules')")
+        return v
+
+    @field_validator("profile")
+    @classmethod
+    def _profile(cls, v: str | None) -> str | None:
+        return _match(PROFILE_RE, "ACME profile name", v) if v and v.strip() else None
+
+    @field_validator("deploy")
+    @classmethod
+    def _deploy(cls, v: str | None) -> str | None:
+        return _match(ID_RE, "job id", v) if v and v.strip() else None
+
+    @field_validator("server")
+    @classmethod
+    def _server(cls, v: str | None) -> str | None:
+        from urllib.parse import urlsplit
+
+        v = (v or "").strip()
+        if not v:
+            return None
+        try:
+            u = urlsplit(v)
+            _ = u.port
+        except ValueError as e:
+            raise ValueError("not a valid URL") from e
+        if u.scheme != "https" or not u.hostname or len(v) > 500 or any(c.isspace() or ord(c) < 32 for c in v):
+            raise ValueError("the https:// URL of an ACME directory, e.g. https://ca.lab.example/acme/acme/directory")
+        if u.username or u.password or u.fragment:
+            raise ValueError("no credentials or fragment in the URL")
+        return v
+
+    @field_validator("server_ca")
+    @classmethod
+    def _server_ca(cls, v: str | None) -> str | None:
+        v = (v or "").strip()
+        if not v:
+            return None
+        if "-----BEGIN CERTIFICATE-----" not in v or "PRIVATE KEY" in v or len(v) > 65536:
+            raise ValueError("a PEM certificate (-----BEGIN CERTIFICATE-----), never a private key")
+        return v + "\n"
+
+    @model_validator(mode="after")
+    def _one_ca(self) -> Certificate:
+        if self.server and self.staging:
+            raise ValueError("staging is Let's Encrypt's test environment: switch it off when `server` names "
+                             "another ACME server")
+        if self.server_ca and not self.server:
+            raise ValueError("server_ca is only for a certificate with its own `server`")
+        return self
+
+    @property
+    def secret_name(self) -> str:
+        return self.secret or f"certs/{self.id}"
 
 
 # --- integrations (connections to external applications) -----------------------------------------
@@ -786,6 +932,8 @@ class Settings(BaseModel):
     # Check every running machine for pending updates and known vulnerabilities every N hours. 0 = off.
     updates_interval_hours: int = Field(0, ge=0, le=720)
     alerts: Alerts = Field(default_factory=Alerts)
+    # ACME account contact for certificates that name none (optional: Let's Encrypt sends no expiry mails).
+    acme_email: str | None = None
     # The image of a machine that names none: preselected for a new machine in the UI and used for a
     # vms/*.yaml file or an API request without `image`. An image id or a static template key; empty = none.
     default_image: str = DEFAULT_IMAGE
@@ -813,6 +961,14 @@ class Settings(BaseModel):
         if not v.lower().startswith(("https://", "http://")) or any(c.isspace() for c in v):
             raise ValueError("must be a URL like https://proxer.lab:8443")
         return v
+
+    @field_validator("acme_email")
+    @classmethod
+    def _acme_email(cls, v: str | None) -> str | None:
+        v = (v or "").strip()
+        if v and not EMAIL_RE.match(v):
+            raise ValueError("not an e-mail address")
+        return v or None
 
     @field_validator("default_image", mode="before")
     @classmethod

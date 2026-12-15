@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from . import __version__, logs
 from .auth import COOKIE, MIN_PASSWORD, OWNER, ROLE_SCOPE, ROLES, SESSION_TTL, Auth, LoginLimiter, TokenStore
+from .certificates_api import register as register_certificates
 from .config import (
     AUTH_DISABLED,
     BACKUP_PASSPHRASE_FILE,
@@ -61,6 +62,7 @@ from .models import (
     RESERVED_NAMES,
     VM,
     Baseline,
+    Certificate,
     HostScope,
     Image,
     Integration,
@@ -167,6 +169,17 @@ runner = JobRunner(WORKSPACE, engine, after=after_job, notify=notify_job)
 scheduler = Scheduler(store, runner)
 
 
+def _certificate_deploys() -> None:
+    """The deploy job of certificates that were issued or renewed (engine/certs.py)."""
+    from .engine.certs import start_pending_deploys
+
+    start_pending_deploys(store, runner)
+
+
+runner.idle = _certificate_deploys
+scheduler.idle_hooks.append(_certificate_deploys)
+
+
 def _pin_endpoint() -> None:
     """Installs from before 0.3 have no endpoint next to the token: bind it to today's endpoint once."""
     try:
@@ -201,7 +214,8 @@ async def lifespan(_: FastAPI):
     _pin_endpoint()
     runner.load()
     for kind, broken in (("vms", store.broken_vms()), ("images", store.broken_images()),
-                         ("jobs", store.broken_jobdefs()), ("integrations", store.broken_integrations())):
+                         ("jobs", store.broken_jobdefs()), ("integrations", store.broken_integrations()),
+                         ("certificates", store.broken_certificates())):
         for name, why in broken.items():  # the name already carries its folder (vms/x.yaml)
             log.warning("%s: %s does not load and is ignored: %s", kind, name, str(why)[:300])
     scheduler.start()
@@ -583,13 +597,14 @@ def info() -> dict:
 
 
 SCHEMAS: dict[str, type[BaseModel]] = {"vm": VM, "image": Image, "module": Module, "settings": Settings,
-                                       "baseline": Baseline, "job": JobDef, "integration": Integration}
+                                       "baseline": Baseline, "job": JobDef, "integration": Integration,
+                                       "certificate": Certificate}
 
 
 @app.get("/api/schema/{kind}")
 def schema(kind: str) -> dict:
-    """JSON Schema of a workspace file type: vm, image, module, settings, baseline, job, integration
-    (the provider-specific ``config`` of a connection: GET /api/integrations/types)."""
+    """JSON Schema of a workspace file type: vm, image, module, settings, baseline, job, certificate,
+    integration (the provider-specific ``config`` of a connection: GET /api/integrations/types)."""
     model = SCHEMAS.get(kind)
     if not model:
         raise HTTPException(404, f"unknown kind; one of {', '.join(SCHEMAS)}")
@@ -1111,6 +1126,9 @@ register_import(app, store=store, engine=engine, proxer_key=proxer_public_key, c
                 clear_status=status.clear)
 
 
+register_certificates(app, store=store, vault=vault, commit=_commit, principal=_principal)
+
+
 # --- updates (read-only; checking and applying are the jobs `updates` and `upgrade`) -----
 @app.get("/api/updates")
 def get_updates() -> dict:
@@ -1267,7 +1285,7 @@ def doctor() -> list[dict]:
     """Preflight checks for the Settings page (same as `proxer doctor`)."""
     return [c.model_dump() for c in run_checks(store.load_settings(), status, SSH_KEY,
                                                 AUTH_DISABLED or auth.configured, WORKSPACE, vault=vault,
-                                                backup_passphrase=BACKUP_PASSPHRASE_FILE)]
+                                                backup_passphrase=BACKUP_PASSPHRASE_FILE, store=store)]
 
 
 # --- API tokens ---------------------------------------------------------------------
@@ -1714,7 +1732,9 @@ def start_job(body: JobIn, request: Request) -> dict:
     connection; target = connection id or empty for every enabled DNS connection; dns-apply option
     delete = false keeps records that are no longer wanted), proxy-check and proxy-apply (proxy hosts and
     certificates of a proxy connection, the same way; proxy-apply option delete = false keeps hosts and
-    certificate uploads that are no longer wanted). apply options: allow_destroy, allow_replace."""
+    certificate uploads that are no longer wanted), certificate (issue or renew; target = certificate id,
+    or none for every enabled one that is due; options.force renews before it is due).
+    apply options: allow_destroy, allow_replace."""
     source = "api" if getattr(request.state, "token", None) else "ui"
     if body.action == "destroy" and not body.target and not body.options.get("all"):
         raise HTTPException(422, "destroy needs a target VM (or options.all = true to destroy every VM in the spec)")

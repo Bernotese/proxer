@@ -44,14 +44,21 @@ modules/<id>/         your own modules; a folder with a built-in id replaces the
 baseline.yaml         modules every machine gets before its own
 jobs/<id>.yaml        job definitions: stages of steps (action + host scope + modules), triggers, Discord
 integrations/<id>.yaml  connections to external applications: endpoint, secret reference, TLS, provider config
+certificates/<id>.yaml  Let's Encrypt certificates: domains, DNS connection, target secret, deploy job
 AGENTS.md             guide for people and AIs; rewritten on every start
 .proxer/              runtime, git-ignored: jobs/ (runs), drift.json, updates.json, vulns.json,
                       outputs.json (addresses), schedules.json (trigger state), job-tokens.json
                       (hashes of the jobs' trigger tokens), vault.enc (secret store),
                       vault-audit.jsonl, integrations.json (DNS records and proxy hosts Proxer owns,
                       certificate uploads, last checks),
-                      osv/ (advisory cache), ssh/
+                      osv/ (advisory cache), ssh/, certificates.json (per certificate: last
+                      attempt, result, error, expiry, pending deploy job)
 ```
+
+Next to the workspace, `/var/lib/proxer/acme/{production,staging,server-<host>-<hash>}/{config,work,logs}`
+(`PROXER_ACME_DIR`) is Certbot's own data: ACME account keys and its copies of certificates and
+keys (0700). It is not in git and not in backups (its `live/` folder is symbolic links); the
+certificates in use are in the secret store and the folder is re-created by the next renewal.
 
 Rules:
 
@@ -125,6 +132,8 @@ field=None)` and `vault:<name>` input references read the vault; generated entri
 | `vulns.py` | Vulnerability scan: package inventory of the guest and of running images, OSV.dev matching (querybatch + cached advisories), dpkg version compare, CVSS v3 score, fix state. |
 | `dns.py` | DNS records on connections: wanted records from the spec, diff with ownership, apply, take over (see Integrations). |
 | `proxy.py` | Proxy hosts on a proxy connection (Nginx Proxy Manager): wanted hosts, diff with ownership, certificates from the secret store, apply, take over, import (see Integrations). |
+| `certs.py` | Let's Encrypt certificates: when one is due, the Certbot run, the DNS-01 hooks, the write to the secret store, the deploy job afterwards. |
+| `dnscheck.py` | A minimal DNS client: is a TXT record on every authoritative name server of its zone? |
 | `cron.py` | Five-field cron plus `@hourly/@daily/@weekly/@monthly`. |
 | `service.py` | The `Engine` object that jobs, the scheduler and the API call. |
 
@@ -146,7 +155,7 @@ host}`. It also holds the host-scope resolution, the per-job trigger tokens
 `notify.py` posts a Discord embed at the end of a run (webhook URL from the vault, Discord hosts
 only, 10 s timeout, no redirects, URL never logged).
 
-`scheduler.py` starts due triggers: job schedules, image `schedule:` fields and the drift interval
+`scheduler.py` starts due triggers: job schedules, image `schedule:` fields, the nightly certificate renewal and the drift interval
 (`@every <n>m` when it does not fit a cron). Waiting triggers are kept in `.proxer/schedules.json`
 (status `pending`) across restarts; a started trigger gets its run's final status.
 
@@ -223,6 +232,42 @@ hosts whose import would later take something away (invisible certificate or acc
 already wanted elsewhere), writes the connection in one commit and records ownership without
 changing NPM.
 
+### Certificates
+
+```
+ certificates/web.yaml ──▶ run "certificate" (nightly 03:43, Issue now, CLI, job step)
+        │   due? renew_days_before (max. half the lifetime), changed names/key type/profile/CA, force
+        │   check: target secret is a certificate in an environment jobs may write; DNS connection can do TXT
+        ▼
+ certbot certonly --manual --preferred-challenges dns --manual-auth-hook/--manual-cleanup-hook
+        │   --config-dir/--work-dir/--logs-dir below /var/lib/proxer/acme/<production|staging>,
+        │   --cert-name <id>, --force-renewal when due, else --keep-until-expiring (Certbot asks ARI)
+        │   own CA: --server <url>, REQUESTS_CA_BUNDLE=<folder>/server-ca.pem when server_ca is set
+        ├──▶ per name: `proxer acme-hook auth`  (PROXER_ACME_CERT=<id> in the environment, no secret)
+        │        integrations.txt_provider(dns).set_txt(_acme-challenge.<name>, value)
+        │        wait propagation_seconds, then until every authoritative name server answers it
+        ├──▶ CA validates, Certbot writes live/<id>/{cert,chain,privkey}.pem
+        └──▶ per name: `proxer acme-hook cleanup` ─▶ delete_txt
+        ▼
+ key matches certificate, names match ─▶ ONE vault.put(secret, cert, fields {private_key, chain})
+        ▼
+ .proxer/certificates.json (result, expiry) ─▶ deploy job, when the entry changed (after the run)
+```
+
+Certbot is a Python dependency (pinned with hashes in `requirements.lock`, pure-Python wheels plus
+`cryptography`), so it is installed with Proxer into the same virtualenv and runs as the `proxer`
+user: no distribution package, no root, nothing in `/etc/letsencrypt`. `engine/certs.py` starts
+`<venv>/bin/certbot` (`PROXER_CERTBOT` overrides it) as a subprocess with umask 077 and a
+20-minute limit and copies its output into the run's log. The hooks are separate processes started
+by Certbot; they find the certificate id in `PROXER_ACME_CERT`, read the definition from the
+workspace and the DNS connection's credentials from the vault, and refuse names that are not in
+the definition. Certbot continues when an auth hook fails (it only logs it), so Proxer opens the
+DNS connection once before Certbot starts: a broken connection then costs no failed validation at
+the CA. A failed run never touches the vault entry. The entry is replaced only when Certbot's
+certificate has another serial than the stored one, which is also what starts the `deploy` job:
+`certs.start_pending_deploys` runs when a run ends (`JobRunner.idle`) and on every scheduler tick,
+so the job is queued behind the current run and survives a restart.
+
 ### Drift
 
 - **Infrastructure:** a plan without applying. Each difference is an item with spec value and
@@ -263,7 +308,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/info`, `/api/health` | Version, SSH public key |
 | GET | `/api/auth/status` | Is the login on, is a password set, is this request logged in, minimum password length (public) |
 | POST | `/api/auth/login`, `/api/auth/logout`, `/api/auth/password` | Log in (`username`, `password`; sets the session cookie), log out, change your own password |
-| GET | `/api/schema/{vm,image,module,settings,baseline,job,integration}` | JSON Schema of each file type |
+| GET | `/api/schema/{vm,image,module,settings,baseline,job,integration,certificate}` | JSON Schema of each file type |
 | GET/PUT | `/api/settings` | `proxer.yaml` (PUT: admin role or admin token; the endpoint stays the bound one; `default_image` must be an image or a static template, or empty) |
 | GET | `/api/settings/connection` | Endpoint the Proxmox token is bound to, TLS mode (`ca`, `system`, `off`) |
 | GET | `/api/modules`, `/api/modules/{id}` | Modules with inputs, steps as data, usage (`used_by`, `in_baseline`, `drift_on`); one module with its YAML, spec and templates |
@@ -286,6 +331,8 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/updates`, `/api/vms/{name}/updates` | Last update check per VM (apt, reboot, docker stacks and images) |
 | GET | `/api/images` | Images with their built versions (there is no GET for one image) |
 | PUT, DELETE | `/api/images/{id}` | Create or change an image; remove it (409 while a machine uses it or it is the default image) |
+| GET | `/api/certificates`, `/api/certificates/{id}` | Certificate definitions with `status` (`state`: valid, expiring, expired, failed, never; expiry, last attempt, result, error, next renewal); `broken` lists files that do not load |
+| PUT, DELETE | `/api/certificates/{id}` | Create or change a definition (`?create=true`: 409 when it exists; the DNS connection must be able to set TXT records, the deploy job must exist, the author needs write access to the target secret's environment and jobs must be allowed there); remove it (the secret stays). Issuing is the job action `certificate` |
 | GET | `/api/schedules` | All cron triggers (jobs, images, drift) with next and last run (read-only: schedules are triggers of job definitions) |
 | GET | `/api/status`, `/api/vms/{name}/status`, `/api/nodes` | Live status, node usage, storages, bridges |
 | GET | `/api/doctor`, `/api/proxmox/check` | Readiness checks |
@@ -319,7 +366,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/integrations/{id}/proxy/import` | Every proxy host with what an import would do (`action`: add, update, same, conflict) and `not_imported` (redirection hosts, 404 hosts, streams). Read-only, write scope |
 | POST | `/api/integrations/{id}/proxy/import/preview`, `/api/integrations/{id}/proxy/import` | `{host_ids}`: per host the entry (`host`), the replaced one (`current`), `unmapped` and `conflicts`; with `confirm: true` the entries are written into `config.proxy_hosts` (one commit, same domains = replaced) and ownership is recorded; 409 and nothing written when any host has a conflict. Nothing changes on the proxy |
 | POST | `/api/mcp` | MCP server (Streamable HTTP, JSON-RPC: initialize, tools/list, tools/call). Each tool is one in-process REST call with the caller's token (`proxer/mcp.py`), so scopes and secret-store rules apply unchanged; `tools/list` shows only what the scope allows. `GET /api/mcp` answers 405 (no server-initiated stream) |
-| POST | `/api/jobs` `{action, target, options}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `image-build`, `power`, `updates`, `upgrade`, `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply` (target = connection id). 409 with the running `job` when another run is in progress |
+| POST | `/api/jobs` `{action, target, options}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `image-build`, `power`, `updates`, `upgrade`, `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply` (target = connection id), `certificate` (target = certificate id or none = every enabled one, `options.force`). 409 with the running `job` when another run is in progress |
 | GET | `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/stream` | Runs, one run with log, events and pipeline state, live SSE |
 | POST | `/api/jobs/{id}/cancel`, `/api/jobs/{id}/rerun` | Cooperative cancel; run again |
 | GET/PUT/DELETE | `/api/job-defs`, `/api/job-defs/{id}` | Job definitions with last runs, next run, token state |

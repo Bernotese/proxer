@@ -28,6 +28,7 @@ import Secrets from './pages/Secrets'
 import Variables from './pages/Variables'
 import RolloutPage from './pages/Rollout'
 import ImportVms from './pages/ImportVms'
+import Certificates from './pages/Certificates'
 
 /** Sidebar navigation: [path, label, icon] per group. Add a page by adding a line to its group. */
 const NAV: { group: string; items: [string, string, string][] }[] = [
@@ -45,6 +46,7 @@ const NAV: { group: string; items: [string, string, string][] }[] = [
     ['modules', 'Modules', 'modules'],
     ['secrets', 'Secrets', 'key'],
     ['integrations', 'Integrations', 'plug'],
+    ['certificates', 'Certificates', 'shield'],
     ['variables', 'Variables', 'variables'],
     ['code', 'Code', 'code'],
   ] },
@@ -139,6 +141,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
       else page = <Modules key={route[1] ?? ''} selected={route[1]} />
       break
     case 'schedules': page = <Schedules />; break
+    case 'certificates': page = <Certificates key={route[1] ?? ''} route={route.slice(1)} />; break
     case 'variables': page = <Variables key={route[1] ?? ''} view={route[1]} />; break
     case 'updates': page = <Updates />; break
     case 'secrets': page = <Secrets selected={route.slice(1).join('/') || undefined} />; break

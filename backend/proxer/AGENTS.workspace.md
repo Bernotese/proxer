@@ -9,14 +9,15 @@ tools at `POST /api/mcp` (with an API token); `rollout_preview` shows what a dep
 
 | Path | What | Edit? |
 |---|---|---|
-| `proxer.yaml` | Settings: `proxmox_endpoint`, `proxmox_insecure` (skip TLS verification; only used while no CA is pinned), `proxmox_pool` (pool for new VMs and templates), `default_node`, `default_storage`, `default_bridge`, `default_image` (the image of a VM file or API request without `image`: an image id or a `templates` key, empty = none), `ssh_user`, `default_ssh_keys`, `proxer_storage`, `storage_mount`, `template_vmid_min/max`, `drift_interval_min`, `updates_interval_hours` (update and vulnerability check every N hours, 0 = off), `alerts` (`{discord_webhook_secret, mention, min_severity}`: Discord message when a check finds vulnerabilities the last scan did not have), `public_url` (link base for notifications), `log_level` (`debug`, `info`, `warning`, `error`; unset = `PROXER_LOG_LEVEL`, default info), `templates` (static templates: key -> `{label, vmid, node}`) | yes |
+| `proxer.yaml` | Settings: `proxmox_endpoint`, `proxmox_insecure` (skip TLS verification; only used while no CA is pinned), `proxmox_pool` (pool for new VMs and templates), `default_node`, `default_storage`, `default_bridge`, `default_image` (the image of a VM file or API request without `image`: an image id or a `templates` key, empty = none), `ssh_user`, `default_ssh_keys`, `proxer_storage`, `storage_mount`, `template_vmid_min/max`, `drift_interval_min`, `updates_interval_hours` (update and vulnerability check every N hours, 0 = off), `alerts` (`{discord_webhook_secret, mention, min_severity}`: Discord message when a check finds vulnerabilities the last scan did not have), `public_url` (link base for notifications), `acme_email` (ACME account contact for certificates that name none; optional), `log_level` (`debug`, `info`, `warning`, `error`; unset = `PROXER_LOG_LEVEL`, default info), `templates` (static templates: key -> `{label, vmid, node}`) | yes |
 | `vms/<name>.yaml` | One VM each (fields below) | yes |
 | `images/<id>.yaml` | OS images: `id`, `name`, `url`, `checksum_url` or `checksum`, `os`, `packages`, `upgrade`, `keep`, `schedule` (cron), `node`, `storage`; build VM: `build_disk_gb`, `cores`, `memory_mb`, `cpu`, `machine`, `bios`; customisation: `timezone`, `locale`, `remove_packages`, `files` (`[{path, content, mode, owner}]`), `commands`, `cloud_config`, `tags`; `vm_defaults` (`{cores, memory_mb, disk_gb, modules}` a new machine starts with); `description`. Full list: `/api/schema/image` | yes (or `PUT /api/images/<id>`) |
 | `modules/<id>/module.yaml` | Your own modules; same id as a built-in replaces it. Format: `GET /api/modules/<id>` for an example, `/api/schema/module`, step types: `GET /api/step-types` | yes (or `PUT /api/modules/<id>`) |
 | `baseline.yaml` | `enabled`, `modules: [{id, inputs}]`, `exclude: [vm names]`: modules every VM gets before its own | yes (or `PUT /api/baseline`) |
 | `jobs/<id>.yaml` | Job definitions (pipelines), see below; `/api/schema/job` | yes (or `PUT /api/job-defs/<id>`) |
 | `integrations/<id>.yaml` | Connections to external applications (DNS servers, Nginx Proxy Manager), see below; `/api/schema/integration`, provider configs: `GET /api/integrations/types` | yes (or `PUT /api/integrations/<id>`) |
-| `.proxer/` | Runtime (git-ignored): `integrations.json` (DNS records and proxy hosts Proxer owns per connection, uploaded certificates, last checks), runs (`jobs/`), drift report, update status (`updates.json`), vulnerability scan (`vulns.json`), addresses, the encrypted secret store (`vault.enc`) and its audit log, SSH known hosts | **no** |
+| `certificates/<id>.yaml` | Let's Encrypt certificates (Certbot, DNS-01), see below; `/api/schema/certificate` | yes (or `PUT /api/certificates/<id>`) |
+| `.proxer/` | Runtime (git-ignored): `integrations.json` (DNS records and proxy hosts Proxer owns per connection, uploaded certificates, last checks), `certificates.json` (last attempt and expiry per certificate), runs (`jobs/`), drift report, update status (`updates.json`), vulnerability scan (`vulns.json`), addresses, the encrypted secret store (`vault.enc`) and its audit log, SSH known hosts | **no** |
 
 ## VM file (`vms/<name>.yaml`)
 
@@ -65,13 +66,15 @@ stages:                     # run in order; the steps of a stage one after the o
   - name: configure
     steps:
       - name: web servers
-        action: configure     # configure|check|deploy|apply|plan|drift|updates|upgrade|power|image-build|backup
+        action: configure     # configure|check|deploy|apply|plan|drift|updates|upgrade|power|image-build|backup|certificate
         hosts: {all: false, names: [], tags: [web], exclude: []}
         modules: null         # null = each VM's own modules (+ baseline); a list = exactly these, on every host:
                               #   [{id: nginx, inputs: {server_name: "${domain}"}}]  (secret inputs via the API only)
-        target: null          # image-build only: the image id (null = every image)
+        target: null          # image-build: the image id (null = every image); certificate: the certificate
+                              #   id (null = every enabled certificate that is due)
         options: {}           # strict per action: upgrade {apt, packages, docker, stacks, prune, reboot},
-                              #   updates {vulns}, apply/deploy {allow_replace}, drift {guests}, power {action};
+                              #   updates {vulns}, apply/deploy {allow_replace}, drift {guests}, power {action},
+                              #   certificate {force};
                               #   booleans are true/false. allow_destroy and destroy_vmids are refused here
         continue_on_error: false
 triggers:
@@ -165,6 +168,36 @@ nothing in NPM; a host that is imported again replaces its entry). A job definit
 `proxy-apply` step is how a renewed certificate reaches NPM (start it from the certificate's rollout
 hook or a schedule). Never put a certificate or key into the connection file.
 
+## Certificate file (`certificates/<id>.yaml`)
+
+```yaml
+id: web                     # = file name; also Certbot's certificate name
+domains: [example.org, "*.example.org"]   # first = common name; a wildcard does not cover the bare domain
+dns: cloudflare             # id of a DNS connection (integrations/) whose provider can set TXT records
+staging: true               # Let's Encrypt staging: untrusted test certificates, generous limits. Try this
+                            #   first; production allows 5 certificates a week for the same names
+secret: certs/web           # vault entry (kind certificate) that receives the result; default certs/<id>.
+                            #   value = certificate, fields private_key and chain; updated at every renewal
+secret_env: default         # environment for a new entry (jobs must be allowed to use it)
+key_type: ecdsa             # ecdsa | rsa
+profile: null               # ACME profile: classic | tlsserver | shortlived; null = the CA's default
+renew_days_before: 30       # at most half the lifetime is used
+propagation_seconds: 10     # wait after the TXT record is set, before the name servers are asked
+propagation_check: true     # false: only wait (split-horizon DNS); an internal zone is detected by itself
+server: null                # directory URL (https) of another ACME CA (step-ca, ZeroSSL, Pebble); null = Let's Encrypt
+server_ca: null             # PEM of the CA that signed that server's TLS certificate (private CA); only with server
+email: null                 # ACME account contact; null = settings.acme_email
+enabled: true               # false: the nightly renewal (03:43) skips it
+deploy: null                # job definition to start after the certificate was issued or renewed
+```
+
+Saving issues nothing. Issue or renew with `POST /api/jobs {"action": "certificate", "target": "web"}`
+(`"options": {"force": true}` renews before it is due; no target = every enabled certificate that is
+due). `GET /api/certificates` shows state, expiry and the last error. To put it on machines use the
+module `ssl` with the inputs `certificate: ${secret:certs/web}`,
+`private_key: ${secret:certs/web#private_key}`, `chain: ${secret:certs/web#chain}` and
+`reload: [nginx]`. Never write a private key into a YAML file.
+
 ## Rules
 
 - **Never put secrets in git.** Inputs of type `secret` (passwords, tokens) must be sent
@@ -245,7 +278,7 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/schema/{vm,image,module,settings,baseline,job,integration}` | JSON Schema of each file type |
+| `GET /api/schema/{vm,image,module,settings,baseline,job,integration,certificate}` | JSON Schema of each file type |
 | `GET/PUT /api/settings` | settings |
 | `GET /api/modules`, `GET /api/modules/{id}` | modules, inputs, lint errors, YAML, usage |
 | `PUT/DELETE /api/modules/{id}`, `POST /api/modules/validate`, `GET /api/step-types` | write and lint workspace modules |

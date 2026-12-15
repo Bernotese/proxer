@@ -176,6 +176,7 @@ Inside the **container**:
 | `/etc/proxer/proxer.env` | Service environment (rewritten on every update) |
 | `/var/lib/proxer/workspace` | The workspace (git repository) |
 | `/var/lib/proxer/backups` | Daily backups |
+| `/var/lib/proxer/acme` | Certbot's data for [certificates](#certificates): ACME account keys and its own copies (mode 700; not in backups, re-created when missing) |
 | `/etc/proxer/backup.pass` | Passphrase the backups are encrypted with (mode 600, never part of a backup) |
 | `/etc/proxer/tls/` | Self-signed certificate of the web UI (`proxer.crt`, `proxer.key`) |
 | `/etc/proxer/pve-ca.pem` | Proxmox cluster CA the API certificate is verified against |
@@ -793,6 +794,7 @@ its own still gets its base configuration.
 | `node-exporter` | Prometheus node exporter on port 9100 | none |
 | `router` | IPv4 forwarding and NAT between two network cards (WAN = net0, LAN = net1), optional DHCP server, DNS forwarder (dnsmasq) and firewall with port forwards (nftables table `inet proxer_router`). See [Router](#a-router-between-an-internal-bridge-and-your-network). | `wan`, `lan`, `nat`, `dhcp`, `dhcp_start`/`dhcp_end`, `static_leases`, `dns_forwarder`, `upstream_dns`, `local_domain`, `firewall`, `input_allow`, `allow_from_wan`, `port_forwards` |
 | `nfs` | Mounts NFS shares through /etc/fstab (optionally as systemd automounts); `remove` unmounts and deletes entries | `mounts` (one `server:/export /mnt/point [options]` per line), `options`, `version`, `automount`, `idle_timeout`, `remove` |
+| `ssl` | A TLS certificate from the secret store (certificate, chain, private key 0600) at paths you choose; reloads or restarts the services that use it when a file changed. See [Certificates](#certificates). | `certificate`, `private_key`, `chain` (secret references), `fullchain_path`, `key_path`, `cert_path`, `chain_path`, `owner`, `group`, `key_mode`, `cert_mode`, `reload`, `restart`, `command` |
 | `ssh` | OpenSSH server settings in a drop-in that wins over the others, checked with `sshd -t` before it is used; never locks Proxer out | `port` (+ `confirm_port`), `password_auth`, `pubkey_only`, `permit_root_login`, `allow_users`, `allow_groups`, forwarding toggles, `modern_crypto`, `banner`, `authorized_keys` |
 | `motd` | Removes the vendor login message and installs a fast, colourful status screen (system, storage, network, updates, reboot, Docker, last login, Proxer modules) | `banner`, `banner_text`, `colors`, `accent`, `compact`, `message`, `show_docker` |
 | `zsh` | zsh with autosuggestions, syntax highlighting, fzf and a fast git-aware prompt for every user; good for the baseline | `users`, `prompt`, `fzf`, `starship`, `history_size`, `aliases`, `extra_aliases`, `extra` |
@@ -912,6 +914,129 @@ their own passphrase, see [section 13](#13-backups-and-restore)).
 Note: the MariaDB and PostgreSQL modules create the user once. Changing the password afterwards
 does not change it in the database yet.
 
+### Certificates
+
+The **Certificates** page (Configuration) manages Let's Encrypt certificates from the request to the
+machines that use them: Proxer has [Certbot](https://certbot.eff.org/) issue a certificate, keeps
+it in the secret store, renews it before it expires and, if you want, starts a job that rolls the
+new files out.
+
+**How the proof works (DNS-01).** Let's Encrypt only issues a certificate for a name whose owner
+can put a given value into the TXT record `_acme-challenge.<name>`. Proxer sets that record through
+one of your **DNS connections** (Integrations page): any connection whose provider can set TXT
+records, such as Cloudflare or Technitium. The names must be in a zone that connection manages, and
+the zone must be answered by name servers that Let's Encrypt can reach from the internet; the
+machines themselves need not be reachable, and wildcards (`*.example.org`) work. After setting the
+record Proxer waits *DNS wait* seconds, then asks the zone's own name servers until all of them
+return the value (up to 3 minutes), and only then lets the CA check. Afterwards the record is
+removed. `*.example.org` and `example.org` use the same record name with two values; both are set
+at once. Not supported: a `_acme-challenge` name that is a CNAME into another zone (the wait is then
+only the fixed time).
+
+**Define one.** *New certificate*:
+
+| Field | Meaning |
+|---|---|
+| ID | File `certificates/<id>.yaml`; also Certbot's name for the certificate. |
+| Domains | One per line, the first is the common name. A wildcard does not cover the bare domain: list both. |
+| DNS connection | `dns`: which connection sets the challenge record. |
+| Use Let's Encrypt staging | `staging`. On for a new certificate: see below. |
+| Key type | `key_type`: `ecdsa` (P-256, default) or `rsa` (2048 bit). A new key is made at every renewal. |
+| Profile | `profile`: empty = the CA's default (90 days today, 64 days from February 2027, 45 days from February 2028); `tlsserver` (45 days) and `shortlived` (6 days) are available now. |
+| Renew days before expiry | `renew_days_before`, default 30. At most half the certificate's lifetime is used, so short-lived certificates are not renewed on every check. |
+| DNS wait | `propagation_seconds`, default 10. |
+| Advanced: ACME server | `server`: the directory URL (https) of another ACME CA, e.g. step-ca, ZeroSSL, Buypass or a test server such as Pebble. Empty = Let's Encrypt; not together with staging. Each server has its own account and folder. |
+| Advanced: CA of the ACME server | `server_ca`: the PEM certificate of the CA that signed the ACME server's own TLS certificate, for a private CA. Certbot then trusts only this CA for the run. Never a private key. |
+| Advanced: ask the name servers | `propagation_check`, default on: after the DNS wait Proxer asks every authoritative name server of the zone until all answer the record (3 minutes at most). When the zone's name servers cannot be found or reached from the container (an internal zone), it only waits. Switch it off when the name servers answer differently for Proxer than for the CA (split-horizon DNS). |
+| Account e-mail | `email`, optional; empty = *ACME account e-mail* from Settings (`acme_email`). Let's Encrypt has not sent expiry mails since June 2025; Proxer shows expiry itself. |
+| Target secret | `secret`, default `certs/<id>`; `secret_env` is the environment a new entry is created in. Jobs must be allowed to use that environment, and you need write access to it to save the definition. |
+| After a renewal, run the job | `deploy`: a job definition, see "Roll out" below. |
+| Renew automatically | `enabled`. Off: the nightly check skips it; *Issue now* still works. |
+
+Saving writes the file and commits; it issues nothing. **Issue now** (or *Save & issue*) starts a
+run of the action `certificate`; its log shows Certbot's command line and output and what the DNS
+hooks did.
+
+**Staging first.** Let's Encrypt's staging environment issues certificates that no browser trusts,
+with limits you will not hit (30,000 per week for the same names). Leave the switch on until a run
+succeeds, then switch it off and press *Issue now*: the next run gets the real certificate into the
+same secret. The production limits are strict: **5 certificates per week for the same set of
+names**, 50 per week per registered domain, 300 new orders per account in 3 hours, and **5 failed
+validations per name and hour**. Renewals of the same names do not count against the per-domain
+limit. A forced renewal (*Renew now* on a valid certificate) counts like any other, so the button
+asks first. Staging and production have separate accounts and never share a certificate.
+
+**What is stored where.** After a successful run the secret (kind *certificate*) holds the
+certificate as its value and the fields `private_key` and `chain` (the intermediate certificates),
+written in one step, so nobody ever reads a new certificate with the old key. The Secrets page shows
+subject, names and expiry and links back to the certificate. A run that fails changes nothing: the
+entry keeps the last valid certificate, the page shows *failed* with the reason, and
+`proxer doctor` reports it. Certbot's own files (the ACME account key and its copies of every
+certificate and key) are in `/var/lib/proxer/acme/production` and `…/staging` (`…/server-<host>-<hash>` for an own ACME
+server), readable only by
+the `proxer` user (folders 0700, keys 0600); nothing of it is in git.
+
+**Renewal.** While at least one certificate has *Renew automatically* on, a built-in schedule
+("Certificate renewal" under Schedules) starts a `certificate` run every night at 03:43. It
+renews every certificate that is inside its renewal window, and for the others asks Certbot, which
+renews earlier when the CA asks for it (ACME Renewal Information) or when a third of the lifetime
+is left. One certificate that fails does not stop the others; the run then ends as failed and the
+next night tries again. `proxer cert renew` does the same by hand, `proxer cert issue <id>
+[--force]` one certificate, `proxer cert list` prints state and expiry. A job step with the action
+*Certificate* can do it inside a pipeline.
+
+**Put it on machines: the `ssl` module.** The module writes the files from a secret and reloads
+services when one changed. Its three inputs are references to the same entry:
+
+```yaml
+# vms/web01.yaml and vms/web02.yaml (or once in baseline.yaml for every machine)
+modules:
+  - id: nginx
+    inputs: {server_name: "example.org www.example.org"}
+  - id: ssl
+    inputs:
+      certificate: ${secret:certs/web}
+      private_key: ${secret:certs/web#private_key}
+      chain: ${secret:certs/web#chain}
+      fullchain_path: /etc/ssl/proxer/fullchain.pem   # certificate + chain: what nginx wants
+      key_path: /etc/ssl/proxer/privkey.pem           # 0600 root:root by default
+      reload: [nginx]
+```
+
+Further inputs: `cert_path` and `chain_path` (separate files, e.g. for Apache), `owner`, `group`,
+`key_mode` (`0600`; `0640` with a `group` for a service that does not run as root), `cert_mode`,
+`restart` (services to restart instead of reload) and `command` (your own command, run last).
+Services get `systemctl try-reload-or-restart` (or `try-restart`), which leaves a stopped service
+stopped. Only a changed file triggers the reload, once per run, so the module is safe in every
+configure run and in the baseline. The key never appears in a run's log, in events or in drift
+reports (the file steps are marked sensitive and every value read from the secret store is masked).
+The module does not edit your web server's configuration: point `ssl_certificate` and
+`ssl_certificate_key` (nginx) at the two paths yourself, for example with your own module or the
+`nginx` module's site template in a workspace copy. A machine can carry the module once; for a
+second certificate on the same machine use a job step with its own module list, or a copy of the
+module under another id.
+
+**Roll out after a renewal.** Create a job that configures the machines which use the certificate,
+for example one step *Configure* on the tag `web` with the module list `ssl` (inputs as above), and
+select it as *After a renewal, run the job*. When a run issued or renewed the certificate, that job
+starts as soon as the run has ended (and no other run is in the way; it is not lost across a
+restart). Its run shows success or failure per machine like every job, and its Discord
+notification tells you when a machine did not get the new certificate. The job does not start when
+nothing changed or the renewal failed. Without a deploy job the machines get the new files with
+their next configure run.
+
+The same job is how a renewed certificate reaches **Nginx Proxy Manager**: give it a *Proxy apply*
+step (`proxy-apply`) on the proxy connection whose hosts name the secret as their `certificate`.
+The step uploads the new certificate from the secret store and moves the proxy hosts to it
+([section 18](#18-integrations-nginx-proxy-manager)). One deploy job can do both: a *Configure*
+step with `ssl` for the machines, then *Proxy apply*.
+
+**Backups.** The certificate definitions are in git and the certificates in the secret store, so
+both are in every backup. Certbot's folder `/var/lib/proxer/acme` is not (it consists of symbolic
+links, which a backup cannot hold) and does not need to be: after a restore the certificates in
+the secret store stay in use, and the first renewal that is due registers a new ACME account and
+issues a fresh certificate.
+
 ### What a module run does
 
 1. Proxer connects over SSH as the VM's user, with `sudo` if that user is not root.
@@ -1014,7 +1139,8 @@ lists all runs under `/api/jobs` and the definitions under `/api/job-defs`.
   `drift`, `updates`, `upgrade`, `power`, `image-build`, `backup`, `dns-check`, `dns-apply`,
   `proxy-check` or `proxy-apply` (the last four work on a connection instead of machines, see
   [section 17](#17-integrations-dns-records-for-your-machines) and
-  [section 18](#18-integrations-nginx-proxy-manager)).
+  [section 18](#18-integrations-nginx-proxy-manager)) or `certificate` (issues or renews certificates,
+  see [Certificates](#certificates)).
 - **Host scope:** *all machines*, or machines by name and/or tag, minus *except*. The editor shows
   which machines match right now. Machines that are not started in the spec are skipped, unless
   you named them.
@@ -1111,7 +1237,9 @@ schedules are edited where they belong:
 - the schedules of your jobs (edit them in the job),
 - image rebuilds (`image:<id>`, from each image's *schedule* on the Images page),
 - the drift check (`drift`, from Settings; an interval that does not fit a cron, like 90 minutes,
-  runs as a true interval).
+  runs as a true interval),
+- the nightly certificate renewal (`certificates`, 03:43; present while a certificate with
+  automatic renewal exists, see [Certificates](#certificates)).
 
 A due trigger that cannot start because another run is busy waits up to 30 minutes, also across a
 restart of Proxer; after that it is recorded as *missed*. A job that is disabled while it waits is
@@ -1311,6 +1439,7 @@ proxer …`. The commands run as the `proxer` user.
 | `proxer image build ID` | Build an image |
 | `proxer dns check [CONNECTION]`, `proxer dns apply [CONNECTION] [--keep]` | Check or apply the DNS records of one connection, or of every enabled DNS connection (`--keep`: do not remove records that are no longer wanted) |
 | `proxer proxy check [CONNECTION]`, `proxer proxy apply [CONNECTION] [--keep]` | Check or apply the proxy hosts and certificates of one proxy connection, or of every enabled one (`--keep`: do not remove hosts and certificate uploads that are no longer wanted) |
+| `proxer cert issue ID [--force]`, `proxer cert renew [--force]`, `proxer cert list` | Issue or renew one certificate, renew every certificate that is due, list state and expiry |
 | `proxer token create NAME [--scope read\|write\|admin\|secrets] [--expires-days N]`, `proxer token list\|revoke NAME` | API tokens |
 | `proxer user add NAME [--role admin\|operator\|viewer] [--stdin]`, `proxer user list`, `proxer user remove NAME` | Further logins with a role |
 | `proxer set KEY VALUE` | Change one setting in `proxer.yaml` (validated and committed), e.g. `proxer set drift_interval_min 30` |
@@ -1337,7 +1466,9 @@ API tokens and the **secret store's key**. Vault and key are always saved togeth
 opens the vault again (`proxer restore` warns if it does not, and `proxer doctor` checks the key).
 Because the key is inside, an archive is as sensitive as all your secrets.
 
-The backup does not contain your VMs. Back those up with Proxmox (vzdump or PBS).
+The backup does not contain your VMs. Back those up with Proxmox (vzdump or PBS). It also leaves
+out Certbot's working folder `/var/lib/proxer/acme`: the certificates themselves are in the secret
+store, and the folder is re-created by the next renewal ([Certificates](#certificates)).
 
 ### Encrypted backups
 
