@@ -1,0 +1,158 @@
+"""The HTTP client every provider uses: timeouts, the connection's TLS options, no redirects, and
+failures turned into IntegrationError messages a person can act on.
+
+Rules that hold for every provider:
+
+- only http and https endpoints (the model checks it; private addresses are fine, an admin or operator
+  configured the endpoint);
+- a redirect is never followed, so credentials are never sent to a host the connection does not name;
+- an error message never contains credentials: the URL is shown without query string, and the values
+  given as ``redact`` are cut out of whatever text the product sent back.
+"""
+from __future__ import annotations
+
+import logging
+import ssl
+from collections.abc import Callable
+from typing import Any
+from urllib.parse import urlsplit
+
+import httpx
+
+from ..models import Integration
+from . import IntegrationError
+
+log = logging.getLogger(__name__)
+TIMEOUT = httpx.Timeout(20.0, connect=8.0)
+MAX_DETAIL = 240
+
+
+def origin(url: str) -> str:
+    """scheme://host[:port] of a URL: what error messages show (never path secrets or a query)."""
+    u = urlsplit(url)
+    host = f"[{u.hostname}]" if u.hostname and ":" in u.hostname else (u.hostname or "")
+    return f"{u.scheme}://{host}" + (f":{u.port}" if u.port else "")
+
+
+def _verify(integration: Integration) -> Any:
+    if not integration.endpoint.lower().startswith("https://"):
+        return True
+    if integration.tls.ca:
+        try:
+            return ssl.create_default_context(cadata=integration.tls.ca)
+        except ssl.SSLError as e:
+            raise IntegrationError("the CA certificate of the connection is not a valid PEM certificate",
+                                   kind="config") from e
+    return bool(integration.tls.verify)
+
+
+def _chain(e: BaseException) -> list[BaseException]:
+    out, seen = [], set()
+    cur: BaseException | None = e
+    while cur is not None and id(cur) not in seen:
+        out.append(cur)
+        seen.add(id(cur))
+        cur = cur.__cause__ or cur.__context__
+    return out
+
+
+class Http:
+    """One connection's HTTP session. ``detail`` turns a product's error body into a short text."""
+
+    def __init__(self, integration: Integration, transport: httpx.BaseTransport | None = None,
+                 headers: dict[str, str] | None = None, auth: Any = None,
+                 redact: list[str | None] | None = None,
+                 detail: Callable[[httpx.Response], str] | None = None):
+        self.base = integration.endpoint.rstrip("/")
+        self.origin = origin(self.base)
+        self.redact = [s for s in (redact or []) if s and len(s) >= 4]
+        self.detail = detail
+        kwargs: dict[str, Any] = {"timeout": TIMEOUT, "follow_redirects": False, "headers": headers or {},
+                                  "auth": auth, "trust_env": False}
+        if transport is not None:
+            kwargs["transport"] = transport
+        else:
+            kwargs["verify"] = _verify(integration)
+        self.client = httpx.Client(**kwargs)
+
+    def close(self) -> None:
+        self.client.close()
+
+    def clean(self, text: str) -> str:
+        """Text from the other side, safe to show: one line, short, without the credentials."""
+        text = " ".join(str(text).split())
+        for s in self.redact:
+            text = text.replace(s, "***")
+        return text[:MAX_DETAIL]
+
+    def request(self, method: str, path: str, *, what: str = "", allow: tuple[int, ...] = (),
+                **kwargs: Any) -> httpx.Response:
+        """Send one request. 2xx and the statuses in ``allow`` come back; anything else raises
+        IntegrationError. ``what`` names the operation for the message ("reading the DNS records")."""
+        url = self.base + path
+        try:
+            resp = self.client.request(method, url, **kwargs)
+        except httpx.TimeoutException as e:
+            raise IntegrationError(f"{self.origin} did not answer in time (timeout)", kind="timeout") from e
+        except httpx.TransportError as e:
+            raise self._transport_error(e) from e
+        if resp.status_code in allow or 200 <= resp.status_code < 300:
+            return resp
+        raise self.error(resp, what)
+
+    def json(self, resp: httpx.Response, what: str = "") -> Any:
+        try:
+            return resp.json()
+        except ValueError as e:
+            raise IntegrationError(f"{self.origin} answered{' ' + what if what else ''} with something that is "
+                                   "not JSON: is the endpoint the product's API address?", kind="api") from e
+
+    def _transport_error(self, e: httpx.TransportError) -> IntegrationError:
+        chain = _chain(e)
+        text = " ".join(str(x) for x in chain)
+        cert = next((x for x in chain if isinstance(x, ssl.SSLCertVerificationError)), None)
+        if cert is not None or "CERTIFICATE_VERIFY_FAILED" in text:
+            if "Hostname mismatch" in text or "IP address mismatch" in text or "doesn't match" in text:
+                return IntegrationError(
+                    f"the certificate of {self.origin} is for another name (hostname mismatch): use the name the "
+                    "certificate was issued for as the endpoint, or switch verification off", kind="tls")
+            return IntegrationError(f"certificate of {self.origin} is not trusted: add its CA to the connection or "
+                                    "switch verification off", kind="tls")
+        if any(isinstance(x, ssl.SSLError) for x in chain) or "SSL" in text or "TLS" in text.upper().split():
+            return IntegrationError(f"TLS handshake with {self.origin} failed: is the endpoint really https?",
+                                    kind="tls")
+        if any(isinstance(x, ConnectionRefusedError) for x in chain) or "refused" in text.lower():
+            return IntegrationError(f"{self.origin} refused the connection: check address and port", kind="connect")
+        if "Name or service not known" in text or "getaddrinfo" in text or "resolution" in text.lower():
+            return IntegrationError(f"the host name of {self.origin} cannot be resolved", kind="connect")
+        return IntegrationError(f"cannot reach {self.origin} ({type(e).__name__})", kind="connect")
+
+    def error(self, resp: httpx.Response, what: str = "") -> IntegrationError:
+        """The IntegrationError for an answer with an error status."""
+        code = resp.status_code
+        detail = ""
+        if self.detail is not None:
+            try:
+                detail = self.clean(self.detail(resp) or "")
+            except Exception as e:  # noqa: BLE001 - an odd error body must not hide the status
+                log.debug("error body of %s not understood: %s", self.origin, type(e).__name__)
+        tail = f": {detail}" if detail else ""
+        op = what or "this request"
+        if 300 <= code < 400:
+            target = resp.headers.get("location", "")
+            to = origin(target) if "://" in target else self.clean(target.split("?")[0])
+            return IntegrationError(f"{self.origin} redirects to {to or 'another address'} (HTTP {code}); Proxer "
+                                    "does not follow redirects: put the final address into the connection",
+                                    kind="redirect", status=code)
+        if code == 401:
+            return IntegrationError(f"the credentials were refused (HTTP 401){tail}", kind="auth", status=code)
+        if code == 403:
+            return IntegrationError(f"the token lacks the permission for {op} (HTTP 403){tail}",
+                                    kind="permission", status=code)
+        if code == 404:
+            return IntegrationError(f"{op}: not found at {self.origin} (HTTP 404){tail}; check the endpoint and "
+                                    "the product version", kind="not_found", status=code)
+        if code == 429:
+            return IntegrationError(f"{self.origin} limits requests right now (HTTP 429){tail}; try again later",
+                                    kind="rate", status=code)
+        return IntegrationError(f"{op} failed at {self.origin} (HTTP {code}){tail}", kind="http", status=code)

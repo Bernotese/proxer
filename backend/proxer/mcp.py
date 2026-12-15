@@ -177,14 +177,17 @@ TOOLS: list[Tool] = [
     Tool("start_job", "Start a run. Actions: plan, apply (Proxmox), configure (modules on guests), check (modules, "
                       "read-only), deploy (apply + configure), drift, updates (check), upgrade (install updates), "
                       "image-build (target = image id), power (options.action = start|stop|shutdown|reboot|reset), "
-                      "destroy. apply/deploy take options allow_destroy, allow_replace (replace = a VM whose image, "
+                      "destroy, dns-check (DNS records of the connections: what is missing, different or in "
+                      "conflict; read-only) and dns-apply (create and update them; target = connection id). "
+                      "apply/deploy take options allow_destroy, allow_replace (replace = a VM whose image, "
                       "disk storage or node changed is destroyed and built again: its disk is lost; ask the user "
                       "first). Returns the job; follow it "
                       "with get_job.",
          "POST", lambda a: "/api/jobs",
          {"action": {"type": "string", "enum": ["plan", "apply", "configure", "check", "deploy", "destroy", "drift",
-                                                "image-build", "power", "updates", "upgrade"]},
-          "target": {"type": "string", "description": "VM name (or image id); omit for all"},
+                                                "image-build", "power", "updates", "upgrade", "dns-check",
+                                                "dns-apply"]},
+          "target": {"type": "string", "description": "VM name (image id; connection id for dns-*); omit for all"},
           "options": OBJ}, ["action"],
          body=lambda a: {"action": a["action"], "target": a.get("target"), "options": a.get("options") or {}},
          sample="/api/jobs", read_only=False, destructive=True),
@@ -201,6 +204,36 @@ TOOLS: list[Tool] = [
     Tool("run_job_def", "Run a job definition (pipeline) now, with optional params.", "POST",
          lambda a: f"/api/job-defs/{_q(a['id'])}/run", {"id": S, "params": OBJ}, ["id"],
          body=lambda a: {"params": a.get("params") or {}}, sample="/api/job-defs/x/run", read_only=False),
+    # --- integrations ------------------------------------------------------------------------
+    Tool("list_integrations", "Connections to external applications (DNS servers: Pi-hole, AdGuard Home, Technitium, "
+                              "UniFi, Cloudflare) with capabilities, last status and DNS counts.", "GET",
+         lambda a: "/api/integrations", sample="/api/integrations"),
+    Tool("list_integration_types", "The providers a connection can use: type, capabilities, supported products and "
+                                   "versions, what the credentials must be and the JSON Schema of `config`.", "GET",
+         lambda a: "/api/integrations/types", sample="/api/integrations/types"),
+    Tool("get_integration", "One connection with its last DNS check (items: ok, create, update, conflict, delete, "
+                            "foreign), the records Proxer owns and the records it wants.", "GET",
+         lambda a: f"/api/integrations/{_q(a['id'])}", {"id": S}, ["id"], sample="/api/integrations/x"),
+    Tool("save_integration", "Create or replace a connection (integrations/<id>.yaml, committed). credentials.secret "
+                             "names a secret-store entry you can read; the secret itself never goes into the file. "
+                             "Changes nothing on the application until a dns-apply job runs.", "PUT",
+         lambda a: f"/api/integrations/{_q(a['integration'].get('id', ''))}", {"integration": OBJ}, ["integration"],
+         body=lambda a: a["integration"], sample="/api/integrations/x", read_only=False),
+    Tool("delete_integration", "Remove a connection from the workspace. Records on the application stay.", "DELETE",
+         lambda a: f"/api/integrations/{_q(a['id'])}", {"id": S}, ["id"], sample="/api/integrations/x",
+         read_only=False, destructive=True),
+    Tool("test_integration", "Connection test of a saved connection: log in and read the version. Returns "
+                             "{ok, message}; TLS and permission problems are named in the message.", "POST",
+         lambda a: f"/api/integrations/{_q(a['id'])}/test", {"id": S}, ["id"], body=lambda a: None,
+         sample="/api/integrations/x/test", read_only=False),
+    Tool("adopt_dns_record", "Take over a DNS record that is in conflict (it exists and is not Proxer's): Proxer may "
+                             "change it from then on. expected = the value the record has now (from get_integration). "
+                             "Changes nothing on the DNS server until the next dns-apply; ask the user first.", "POST",
+         lambda a: f"/api/integrations/{_q(a['id'])}/dns/adopt",
+         {"id": S, "name": S, "type": {"type": "string", "enum": ["A", "AAAA", "CNAME"]}, "expected": S},
+         ["id", "name", "type", "expected"],
+         body=lambda a: {"name": a["name"], "type": a["type"], "expected": a["expected"]},
+         sample="/api/integrations/x/dns/adopt", read_only=False),
     # --- secret store ------------------------------------------------------------------------
     Tool("list_secrets", "Secret-store entries you may list: name, kind, environment, description, where used. "
                          "Never values.", "GET", lambda a: "/api/secrets",

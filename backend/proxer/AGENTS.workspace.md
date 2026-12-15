@@ -15,7 +15,8 @@ tools at `POST /api/mcp` (with an API token); `rollout_preview` shows what a dep
 | `modules/<id>/module.yaml` | Your own modules; same id as a built-in replaces it. Format: `GET /api/modules/<id>` for an example, `/api/schema/module`, step types: `GET /api/step-types` | yes (or `PUT /api/modules/<id>`) |
 | `baseline.yaml` | `enabled`, `modules: [{id, inputs}]`, `exclude: [vm names]`: modules every VM gets before its own | yes (or `PUT /api/baseline`) |
 | `jobs/<id>.yaml` | Job definitions (pipelines), see below; `/api/schema/job` | yes (or `PUT /api/job-defs/<id>`) |
-| `.proxer/` | Runtime (git-ignored): runs (`jobs/`), drift report, update status (`updates.json`), vulnerability scan (`vulns.json`), addresses, the encrypted secret store (`vault.enc`) and its audit log, SSH known hosts | **no** |
+| `integrations/<id>.yaml` | Connections to external applications (DNS servers), see below; `/api/schema/integration`, provider configs: `GET /api/integrations/types` | yes (or `PUT /api/integrations/<id>`) |
+| `.proxer/` | Runtime (git-ignored): `integrations.json` (DNS records Proxer owns per connection, last checks), runs (`jobs/`), drift report, update status (`updates.json`), vulnerability scan (`vulns.json`), addresses, the encrypted secret store (`vault.enc`) and its audit log, SSH known hosts | **no** |
 
 ## VM file (`vms/<name>.yaml`)
 
@@ -44,6 +45,9 @@ baseline: true              # also run the modules from baseline.yaml (first)
 imported: false             # true: taken over from Proxmox (POST /api/import/vms), not built by Proxer.
                             #   `image` is unused, the VM is never replaced, and Proxer leaves it alone
                             #   until it carries the `proxer` tag (POST /api/vms/<name>/manage)
+dns_names: []               # further DNS names next to the one a DNS connection builds ({name}.{zone}):
+                            #   "git" = git.<zone> on every DNS connection that covers this VM,
+                            #   "git.lab.example" = only on the connection whose zone it lies in
 modules:
   - id: base
   - id: nginx
@@ -78,6 +82,46 @@ notify:
 params:                      # variables a run may set; used as ${name} in module inputs and options
   domain: {description: "", default: web.lab}
 ```
+
+## Connection file (`integrations/<id>.yaml`)
+
+A connection is one external application Proxer manages over its API. Types (`GET /api/integrations/types`
+lists them with their `config` schema, supported versions and the rights the credentials need):
+`pihole`, `adguard`, `technitium`, `unifi`, `cloudflare`: all DNS; `technitium` and `cloudflare` can
+also set TXT records (capability `txt`).
+
+```yaml
+id: lab-dns                 # = file name
+name: Lab DNS
+type: technitium            # the provider
+endpoint: http://dns.lab.example:5380       # http or https; redirects are never followed
+credentials:
+  secret: dns/technitium    # NAME of a secret-store entry (API token, API key or password); never the value
+  username: null            # only where the product logs in with a user name (adguard)
+tls: {verify: true, ca: null}               # ca: PEM of the CA that signed the endpoint's certificate
+enabled: true
+config:                     # checked by the provider; DNS providers share these keys
+  zone: lab.example         # records outside this zone are never read or touched
+  records:                  # explicit records; name relative to the zone ("nas"), full, or "@"
+    - {name: nas, type: A, value: 192.168.1.20, ttl: null}      # type: A, AAAA or CNAME
+  machines:                 # records from the VM files
+    enabled: true
+    hosts: {all: true, names: [], tags: [], exclude: []}        # a host scope, as in job steps
+    pattern: "{name}.{zone}"                # plus each VM's dns_names
+    ttl: null
+  # unifi: site: default, api: auto|official|legacy    cloudflare: zone_id, proxied
+```
+
+The address of a VM's records is the first card's static address, else the address Proxer last saw;
+a VM without a known address gets no record and the check says so. Runs: `dns-check` (what is missing,
+different or in conflict; changes nothing and only fails on errors) and `dns-apply` (creates and
+updates; removes records Proxer created that are no longer wanted, unless `options.delete: false`);
+`target` = connection id, empty = every enabled DNS connection. **Ownership:** Proxer only changes or
+deletes records it created or took over (`.proxer/integrations.json`, plus the marker `managed by
+Proxer` in the record's comment on Technitium and Cloudflare). A record with a wanted name that
+exists with another value and is not Proxer's is a **conflict**: shown with both values and left alone
+until someone takes it over (`POST /api/integrations/<id>/dns/adopt {name, type, expected}`; ask the
+user first). Never edit `.proxer/integrations.json` by hand.
 
 ## Rules
 
@@ -159,7 +203,7 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/schema/{vm,image,module,settings,baseline,job}` | JSON Schema of each file type |
+| `GET /api/schema/{vm,image,module,settings,baseline,job,integration}` | JSON Schema of each file type |
 | `GET/PUT /api/settings` | settings |
 | `GET /api/modules`, `GET /api/modules/{id}` | modules, inputs, lint errors, YAML, usage |
 | `PUT/DELETE /api/modules/{id}`, `POST /api/modules/validate`, `GET /api/step-types` | write and lint workspace modules |
@@ -181,9 +225,11 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `POST/DELETE /api/job-defs/{id}/token` | the job's trigger token (shown once) for `POST /api/hooks/jobs/{id}` |
 | `POST /api/job-defs/preview-hosts`, `POST /api/cron/preview` | which hosts a scope matches; next cron runs |
 | `GET/POST /api/discord/webhooks`, `POST /api/discord/test` | Discord webhook URLs in the vault (names only) |
+| `GET /api/integrations`, `GET /api/integrations/types`, `GET/PUT/DELETE /api/integrations/{id}` | connections to external applications (DNS); one connection comes with its last DNS check (`dns.items`: `ok`, `create`, `update`, `conflict`, `delete`, `foreign`), the records Proxer owns and the ones it wants |
+| `POST /api/integrations/{id}/test`, `POST /api/integrations/{id}/dns/adopt` | connection test (`{ok, message}`; body = an unsaved connection to test that instead); take over a conflicting DNS record |
 | `GET /api/status`, `GET /api/vms/{name}/status`, `GET /api/nodes` | live status |
 | `GET /api/doctor` | readiness checks |
-| `POST /api/jobs {action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `image-build`, `power` (`options.action`: start, stop, shutdown, reboot, reset), `updates` (option `vulns`), `upgrade` (target VM or `options.all`; options `apt`, `packages`, `docker`, `stacks`, `prune`, `reboot`); `apply`/`deploy` options: `allow_destroy` + `destroy_vmids`, `allow_replace` |
+| `POST /api/jobs {action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `image-build`, `power` (`options.action`: start, stop, shutdown, reboot, reset), `updates` (option `vulns`), `upgrade` (target VM or `options.all`; options `apt`, `packages`, `docker`, `stacks`, `prune`, `reboot`), `dns-check`, `dns-apply` (target connection id or empty; option `delete`); `apply`/`deploy` options: `allow_destroy` + `destroy_vmids`, `allow_replace` |
 | `GET /api/jobs`, `GET /api/jobs/{id}`, `GET /api/jobs/{id}/stream`, `POST /api/jobs/{id}/cancel\|rerun` | runs (SSE stream; `pipeline` = stage/step/host status) |
 | `GET /api/files`, `GET /api/history` | workspace files, git log |
 

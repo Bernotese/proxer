@@ -6,6 +6,7 @@
     modules/<id>/      your own modules (override built-in ones with the same id)
     baseline.yaml      modules every machine gets
     jobs/<id>.yaml     job definitions: pipelines of stages and steps, with triggers and notifications
+    integrations/<id>.yaml  connections to external applications (DNS servers, ...)
     AGENTS.md          how the files fit together (for people and AIs); rewritten on start
     .proxer/           runtime data, git-ignored: jobs, drift, secrets, addresses, SSH state
 """
@@ -33,6 +34,7 @@ from .models import (
     Baseline,
     HostScope,
     Image,
+    Integration,
     JobDef,
     PipelineStep,
     Settings,
@@ -73,6 +75,7 @@ class Store:
         self.images_dir = root / "images"
         self.modules_dir = root / "modules"
         self.jobs_dir = root / "jobs"
+        self.integrations_dir = root / "integrations"
         self.state_dir = root / ".proxer"  # runtime data, not committed
         # Read-modify-write of secrets.yml, outputs.json, updates.json and VM files: API requests run in
         # parallel threads (security review #18).
@@ -95,7 +98,8 @@ class Store:
         self._seed_images(BUILTIN_IMAGES)
         if not (self.root / "baseline.yaml").exists():
             _write_yaml(self.root / "baseline.yaml", Baseline().model_dump(mode="json", exclude_none=True))
-        for d in (self.modules_dir, self.jobs_dir):
+        for d in (self.modules_dir, self.jobs_dir, self.integrations_dir):
+            d.mkdir(exist_ok=True)
             keep = d / ".gitkeep"
             if not keep.exists():
                 keep.write_text("")
@@ -467,6 +471,75 @@ class Store:
 
     def job_secrets(self, job_id: str) -> dict:
         return self.load_secrets().get(JOB_SECRETS + job_id, {})
+
+    # --- integrations (connections to external applications) ------------------------------------
+    def list_integrations(self) -> list[Integration]:
+        """Every connection that loads. A broken file is skipped: see broken_integrations()."""
+        out = []
+        for p in sorted(self.integrations_dir.glob("*.yaml")):
+            try:
+                out.append(self._read_integration(p))
+            except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError):
+                continue
+        return out
+
+    def broken_integrations(self) -> dict[str, str]:
+        bad = {}
+        for p in sorted(self.integrations_dir.glob("*.yaml")):
+            try:
+                self._read_integration(p)
+            except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError) as e:
+                bad[f"integrations/{p.name}"] = str(e).splitlines()[0][:200]
+        return bad
+
+    def get_integration(self, integration_id: str) -> Integration | None:
+        """The connection, or None when there is no such file. Raises for a file that does not load."""
+        if not ID_RE.match(integration_id or ""):
+            return None
+        p = self.integrations_dir / f"{integration_id}.yaml"
+        return self._read_integration(p) if p.exists() else None
+
+    def _read_integration(self, p: Path) -> Integration:
+        data = yaml.safe_load(p.read_text()) or {}
+        data.setdefault("id", p.stem)
+        return Integration(**data)
+
+    def save_integration(self, integration: Integration) -> None:
+        """Write integrations/<id>.yaml. Only the reference to the credentials is in it, never a secret."""
+        with self.lock:
+            _write_yaml(self.integrations_dir / f"{integration.id}.yaml",
+                        integration.model_dump(mode="json", exclude_none=True))
+
+    def delete_integration(self, integration_id: str) -> bool:
+        """Remove the file and the connection's runtime state (ownership record, last check)."""
+        with self.lock:
+            p = self.integrations_dir / f"{integration_id}.yaml"
+            if not ID_RE.match(integration_id) or not p.exists():
+                return False
+            p.unlink()
+            state = self.load_integration_state()
+            if state.pop(integration_id, None) is not None:
+                self._save_json("integrations.json", state)
+        return True
+
+    def load_integration_state(self) -> dict:
+        """Runtime state per connection (.proxer/integrations.json): ``owned`` (the DNS records Proxer
+        created or took over: [{name, type, value}]), ``status`` (last connection test) and ``dns`` (last
+        check or apply)."""
+        return self._json("integrations.json", {})  # type: ignore[return-value]
+
+    def integration_state(self, integration_id: str) -> dict:
+        return dict(self.load_integration_state().get(integration_id) or {})
+
+    def update_integration_state(self, integration_id: str, **values: Any) -> dict:
+        """Set keys of one connection's state (read-modify-write under the store lock)."""
+        with self.lock:
+            state = self.load_integration_state()
+            entry = dict(state.get(integration_id) or {})
+            entry.update(values)
+            state[integration_id] = entry
+            self._save_json("integrations.json", state)
+            return entry
 
     def migrate_schedules(self) -> list[str]:
         """Proxer 0.3 kept cron schedules in schedules.yaml. Each entry becomes a job definition with one

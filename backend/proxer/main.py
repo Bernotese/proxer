@@ -51,10 +51,23 @@ from .engine.service import Engine
 from .engine.steps import STEP_SCHEMA
 from .engine.vms import adopt, desired_state, spec_field
 from .import_api import register as register_import
+from .integrations import IntegrationError
 from .jobs import DONE, Action, Job, JobBusy, JobRunner
 from .mcp import McpServer, asgi_call
 from .mcp import _error as mcp_error
-from .models import ID_RE, RESERVED_NAMES, VM, Baseline, HostScope, Image, JobDef, ModuleSelection, Settings
+from .models import (
+    ID_RE,
+    INTEGRATION_ACTIONS,
+    RESERVED_NAMES,
+    VM,
+    Baseline,
+    HostScope,
+    Image,
+    Integration,
+    JobDef,
+    ModuleSelection,
+    Settings,
+)
 from .notify import (
     NotifyError,
     check_webhook,
@@ -186,7 +199,7 @@ async def lifespan(_: FastAPI):
     _pin_endpoint()
     runner.load()
     for kind, broken in (("vms", store.broken_vms()), ("images", store.broken_images()),
-                         ("jobs", store.broken_jobdefs())):
+                         ("jobs", store.broken_jobdefs()), ("integrations", store.broken_integrations())):
         for name, why in broken.items():  # the name already carries its folder (vms/x.yaml)
             log.warning("%s: %s does not load and is ignored: %s", kind, name, str(why)[:300])
     scheduler.start()
@@ -566,12 +579,13 @@ def info() -> dict:
 
 
 SCHEMAS: dict[str, type[BaseModel]] = {"vm": VM, "image": Image, "module": Module, "settings": Settings,
-                                       "baseline": Baseline, "job": JobDef}
+                                       "baseline": Baseline, "job": JobDef, "integration": Integration}
 
 
 @app.get("/api/schema/{kind}")
 def schema(kind: str) -> dict:
-    """JSON Schema of a workspace file type: vm, image, module, settings, baseline, job."""
+    """JSON Schema of a workspace file type: vm, image, module, settings, baseline, job, integration
+    (the provider-specific ``config`` of a connection: GET /api/integrations/types)."""
     model = SCHEMAS.get(kind)
     if not model:
         raise HTTPException(404, f"unknown kind; one of {', '.join(SCHEMAS)}")
@@ -1523,6 +1537,9 @@ def secret_usage() -> dict[str, list[dict]]:
     scan([m.inputs for m in store.load_baseline().modules], "baseline", "baseline")
     for jd in store.list_jobdefs():
         scan(jd.model_dump(mode="json"), "job", jd.id)
+    for integ in store.list_integrations():
+        if integ.credentials.secret:
+            add(integ.credentials.secret, "integration", integ.id)
     for m in store.modules().values():
         for name in module_vault_refs(m):
             add(name, "module", m.id)
@@ -1687,7 +1704,9 @@ def start_job(body: JobIn, request: Request) -> dict:
     check mode), destroy, drift, image-build (target = image id), power (target = VM,
     options.action = start|stop|shutdown|reboot|reset), updates (check pending apt/docker updates;
     target = VM or all), upgrade (target = VM, or options.all = true; options: apt, docker,
-    stacks = [names] or null for all, prune, reboot). apply options: allow_destroy, allow_replace."""
+    stacks = [names] or null for all, prune, reboot), dns-check and dns-apply (DNS records of a
+    connection; target = connection id or empty for every enabled DNS connection; dns-apply option
+    delete = false keeps records that are no longer wanted). apply options: allow_destroy, allow_replace."""
     source = "api" if getattr(request.state, "token", None) else "ui"
     if body.action == "destroy" and not body.target and not body.options.get("all"):
         raise HTTPException(422, "destroy needs a target VM (or options.all = true to destroy every VM in the spec)")
@@ -1830,6 +1849,8 @@ def _validate_jobdef(jd: JobDef) -> None:
                 errors.append(f"{where}: pick the hosts (all, names or tags)")
             if st.action == "image-build" and st.target and st.target not in images:
                 errors.append(f"{where}: no image '{st.target}'")
+            if st.action in INTEGRATION_ACTIONS and st.target and not store.get_integration(st.target):
+                errors.append(f"{where}: no connection '{st.target}'")
             if st.modules is not None and st.action not in ("configure", "check", "deploy"):
                 errors.append(f"{where}: a module list only works with configure, check or deploy")
             ids = [m.id for m in st.modules or []]
@@ -1958,6 +1979,187 @@ async def hook_job(job_id: str, request: Request) -> dict:
             raise HTTPException(422, "the body must be JSON: {\"params\": {...}}")
         params = data.get("params") or {}
     return _start_def(jd, params, "hook", "hook")
+
+
+# --- integrations (connections to external applications) -----------------------------------------
+def _integration_out(integ: Integration, state: dict | None = None) -> dict:
+    from .integrations import provider_types
+
+    cls = provider_types().get(integ.type)
+    st = state if state is not None else store.integration_state(integ.id)
+    dns = st.get("dns") or {}
+    return {**integ.model_dump(mode="json"), "label": cls.label if cls else integ.type,
+            "capabilities": sorted(cls.capabilities) if cls else [], "status": st.get("status"),
+            "dns_counts": dns.get("counts"), "dns_checked": dns.get("checked")}
+
+
+def _get_integration(integration_id: str) -> Integration:
+    try:
+        integ = store.get_integration(integration_id)
+    except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError) as e:
+        raise HTTPException(422, f"integrations/{integration_id}.yaml does not load: "
+                                 f"{str(e).splitlines()[0][:200]}") from None
+    if not integ:
+        raise HTTPException(404, "connection not found")
+    return integ
+
+
+def _integration_error(e: IntegrationError) -> HTTPException:
+    code = 409 if e.kind == "conflict" else 422 if e.kind == "config" else 502
+    return HTTPException(code, str(e))
+
+
+@app.get("/api/integrations")
+def list_integrations() -> dict:
+    """Connections to external applications, each with its provider's label and capabilities, the last
+    connection status and (DNS) the counts of the last check."""
+    state = store.load_integration_state()
+    return {"integrations": [_integration_out(i, state.get(i.id) or {}) for i in store.list_integrations()],
+            "broken": store.broken_integrations()}
+
+
+@app.get("/api/integrations/types")
+def integration_types() -> list[dict]:
+    """The providers: type, label, capabilities, supported products and versions, what the credentials
+    must be, and the JSON Schema of the provider's ``config``."""
+    from .integrations import describe_types
+
+    return describe_types()
+
+
+@app.get("/api/integrations/{integration_id}")
+def get_integration(integration_id: str) -> dict:
+    """One connection with its last DNS check (``dns``), the records Proxer owns there (``owned``) and
+    the records it wants right now (``desired``, worked out from the spec without asking the product)."""
+    from .engine.dns import desired_records
+    from .integrations import parse_config, provider_class
+    from .integrations.dns import DnsConfig
+
+    integ = _get_integration(integration_id)
+    st = store.integration_state(integ.id)
+    out = {**_integration_out(integ, st), "dns": st.get("dns"), "owned": st.get("owned") or [], "desired": [],
+           "notes": []}
+    try:
+        cfg = parse_config(provider_class(integ), integ.config)
+        if isinstance(cfg, DnsConfig):
+            wanted, notes = desired_records(cfg, store.list_vms(), engine.address)
+            out["desired"] = [{"name": w.record.name, "type": w.record.type, "value": w.record.value,
+                               "ttl": w.record.ttl, "source": w.source} for w in wanted]
+            out["notes"] = notes
+    except IntegrationError as e:
+        out["notes"] = [{"note": str(e)}]
+    return out
+
+
+def _integration_secret_rights(request: Request, integ: Integration, was: Integration | None) -> None:
+    """The author needs read access to the secret a connection sends to its endpoint. A stored reference
+    stays allowed only while endpoint and type stay the same: otherwise someone without access could
+    point the connection (and with it the secret) at a server of their own."""
+    name = integ.credentials.secret
+    if not name:
+        return
+    same_target = was is not None and was.credentials.secret == name and was.endpoint == integ.endpoint \
+        and was.type == integ.type
+    ref = {name: {"generate": False, "env": None}}
+    _check_secret_rights(request, ref, ref if same_target else None)
+    meta = _vault_call(vault.meta, name)
+    if meta is None:
+        raise HTTPException(422, f"credentials: no secret named '{name}' in the secret store")
+    env = _vault_call(vault.env, meta.get("env") or DEFAULT_ENV)
+    if env is not None and not env.get("jobs"):
+        raise HTTPException(422, f"credentials: the secret '{name}' is in the environment '{env['id']}', which "
+                                 "jobs may not use; a connection is used by jobs")
+
+
+@app.put("/api/integrations/{integration_id}")
+def put_integration(integration_id: str, integ: Integration, request: Request, create: bool = False) -> dict:
+    """Create or change a connection (integrations/<id>.yaml, one commit). ``config`` is checked by the
+    provider. ``?create=true`` answers 409 when the id exists."""
+    from .integrations import check_integration
+
+    if integ.id != integration_id:
+        raise HTTPException(422, "the id in the body must match the URL")
+    try:
+        was = store.get_integration(integration_id)
+    except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError):
+        was = None  # a file that does not load is replaced
+    if create and (was is not None or (store.integrations_dir / f"{integration_id}.yaml").exists()):
+        raise HTTPException(409, f"a connection '{integration_id}' exists already")
+    try:
+        integ = check_integration(integ)
+    except IntegrationError as e:
+        raise HTTPException(422, str(e)) from None
+    _integration_secret_rights(request, integ, was)
+    store.save_integration(integ)
+    _commit(request, f"proxer: {'update' if was else 'add'} connection {integration_id}")
+    return get_integration(integration_id)
+
+
+@app.delete("/api/integrations/{integration_id}")
+def delete_integration(integration_id: str, request: Request) -> dict:
+    users = sorted({jd.id for jd in store.list_jobdefs() for stage in jd.stages for st in stage.steps
+                    if st.action in INTEGRATION_ACTIONS and st.target == integration_id})
+    if users:
+        raise HTTPException(409, f"connection {integration_id} is used by the job(s) {', '.join(users)}; change "
+                                 "those first")
+    if not store.delete_integration(integration_id):
+        raise HTTPException(404, "connection not found")
+    _commit(request, f"proxer: remove connection {integration_id}")
+    return {"ok": True, "note": "Nothing was changed on the application: records Proxer created stay there."}
+
+
+@app.post("/api/integrations/{integration_id}/test")
+def test_integration(integration_id: str, request: Request, draft: Integration | None = None) -> dict:
+    """Connection test: log in and read something cheap. Without a body the saved connection is tested;
+    with a connection in the body that draft is (nothing is saved; you need read access to its secret).
+    Answers ``{ok, message}``; a failed test is ``ok: false`` with the reason, not an HTTP error."""
+    from .integrations import check_integration, instantiate, open_provider
+
+    provider = None
+    try:
+        if draft is None:
+            _get_integration(integration_id)
+            provider = open_provider(store, vault, integration_id, _actor(request))
+        else:
+            draft = check_integration(draft)
+            secret = None
+            if draft.credentials.secret:
+                _need(request, draft.credentials.secret, "read")  # sending it somewhere is a use of the value
+                secret = vault.get(draft.credentials.secret, actor=_actor(request))
+            provider = instantiate(draft, secret)
+        result = {"ok": True, "message": provider.test(), "kind": None}
+    except IntegrationError as e:
+        result = {"ok": False, "message": str(e), "kind": e.kind}
+    finally:
+        if provider is not None:
+            provider.close()
+    result["checked"] = time.time()
+    if draft is None:
+        store.update_integration_state(integration_id, status={"ok": result["ok"], "message": result["message"],
+                                                               "checked": result["checked"]})
+    log.info("connection test %s by %s: %s", integration_id, _actor(request), "ok" if result["ok"] else "failed")
+    return result
+
+
+class DnsAdoptIn(BaseModel):
+    name: str
+    type: str = "A"
+    expected: str  # the value the record has now, as the check showed it
+
+
+@app.post("/api/integrations/{integration_id}/dns/adopt")
+def adopt_dns_record(integration_id: str, body: DnsAdoptIn, request: Request) -> dict:
+    """Take over a record Proxer does not own (a conflict): from now on Proxer may change it. The record
+    is read again; when it no longer has the ``expected`` value the answer is 409. Nothing changes on the
+    DNS server until the next dns-apply run. Returns the connection with the new check."""
+    from .engine.dns import adopt
+
+    _get_integration(integration_id)
+    try:
+        adopt(store, engine.address, integration_id, body.name, body.type, body.expected, _actor(request))
+    except IntegrationError as e:
+        raise _integration_error(e) from None
+    return get_integration(integration_id)
 
 
 # --- Discord -------------------------------------------------------------------------

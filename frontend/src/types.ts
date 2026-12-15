@@ -67,6 +67,8 @@ export type VM = {
   baseline?: boolean
   /** taken over from Proxmox, not built by Proxer: image unused, never replaced, hands off until tagged `proxer` */
   imported?: boolean
+  /** further DNS names next to the one a DNS connection builds from its pattern */
+  dns_names?: string[]
 }
 export type VMOut = {
   vm: VM; secrets_set: string[]; address: string | null; drift: number
@@ -229,7 +231,7 @@ export type Connection = { pinned_endpoint: string | null; tls: 'ca' | 'system' 
 export type NodesInfo = { ok: boolean; error?: string; nodes?: Record<string, unknown>[]; storages?: { storage: string; content?: string }[]; bridges?: string[] }
 
 export type JobAction = 'plan' | 'apply' | 'configure' | 'check' | 'deploy' | 'destroy' | 'drift' | 'image-build' | 'power'
-  | 'updates' | 'upgrade'
+  | 'updates' | 'upgrade' | 'dns-check' | 'dns-apply'
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 export type Job = {
   id: string; action: JobAction | 'pipeline'; target: string | null; options: Record<string, unknown>; source: string
@@ -248,7 +250,7 @@ export type JobFull = Job & { log: string[]; events: JobEvent[]; pipeline: Pipel
 
 // Job definitions (jobs/<id>.yaml)
 export type JobDefAction = 'configure' | 'check' | 'apply' | 'deploy' | 'plan' | 'drift' | 'updates' | 'upgrade'
-  | 'image-build' | 'power' | 'backup'
+  | 'image-build' | 'power' | 'backup' | 'dns-check' | 'dns-apply'
 export type HostScope = { all: boolean; names: string[]; tags: string[]; exclude: string[] }
 export type PipelineStep = {
   name: string; action: JobDefAction; hosts: HostScope; modules: ModuleSelection[] | null
@@ -351,3 +353,47 @@ export type Variables = {
   machines: VarMachine[]
   context: VarDoc[]; facts: VarDoc[]
 }
+
+// --- integrations (connections to external applications) ---
+export type IntegrationCapability = 'dns' | 'txt' | string
+export type DnsRecordType = 'A' | 'AAAA' | 'CNAME'
+export type DnsRecordSpec = { name: string; type: DnsRecordType; value: string; ttl?: number | null }
+export type DnsMachines = { enabled: boolean; hosts: HostScope; pattern: string; ttl?: number | null }
+/** config of every DNS connection; providers add their own keys (unifi: site, api; cloudflare: zone_id, proxied) */
+export type DnsConfig = { zone: string; records: DnsRecordSpec[]; machines: DnsMachines } & Record<string, unknown>
+export type Integration = {
+  id: string; name: string; type: string; endpoint: string
+  credentials: { secret?: string | null; username?: string | null }
+  tls: { verify: boolean; ca?: string | null }
+  enabled: boolean
+  config: Record<string, unknown>
+}
+export type IntegrationStatus = { ok: boolean; message: string; checked: number }
+export type DnsStatus = 'ok' | 'create' | 'update' | 'conflict' | 'delete' | 'foreign'
+export type DnsCounts = Record<DnsStatus, number>
+export type DnsItem = {
+  name: string; type: DnsRecordType; status: DnsStatus
+  want: string | null; want_ttl: number | null; have: string | null; have_ttl: number | null; have_type?: string
+  owned: boolean; source: string | null; note: string
+}
+export type DnsNote = { vm?: string; name?: string; note: string }
+export type DnsReport = {
+  checked: number; mode: 'check' | 'apply'; ok: boolean; error: string | null; zone: string | null
+  items: DnsItem[]; notes: DnsNote[]; counts: DnsCounts; changed: number; failed: number
+}
+export type IntegrationOut = Integration & {
+  label: string; capabilities: IntegrationCapability[]; status: IntegrationStatus | null
+  dns_counts: DnsCounts | null; dns_checked: number | null
+}
+export type IntegrationDetail = IntegrationOut & {
+  dns: DnsReport | null
+  owned: { name: string; type: string; value: string }[]
+  desired: { name: string; type: DnsRecordType; value: string; ttl: number | null; source: string }[]
+  notes: DnsNote[]
+}
+export type IntegrationType = {
+  type: string; label: string; capabilities: IntegrationCapability[]; products: string
+  credentials_help: string; permissions: string; needs_username: boolean; default_endpoint: string
+  config_schema: { properties?: Record<string, { type?: string; description?: string; default?: unknown; enum?: string[]; title?: string }> }
+}
+export type IntegrationTest = { ok: boolean; message: string; kind: string | null; checked: number }
