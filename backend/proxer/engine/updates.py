@@ -138,7 +138,11 @@ def registry_script(refs: list[str]) -> str:
            "if ! docker buildx version >/dev/null 2>&1; then echo '@@nobuildx'; exit 0; fi"]
     for i, ref in enumerate(refs):
         out.append("o=$(timeout 45 docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "
-                   f"{shlex.quote(ref)} 2>&1); rc=$?; echo \"@@ref {i} $rc\"; printf '%s\\n' \"$o\" | tail -n 5")
+                   f"{shlex.quote(ref)} 2>&1); rc=$?; echo \"@@ref {i} $rc\"; "
+                   # buildx 0.13 (Debian's package) ignores this --format and prints the whole index: the
+                   # first digest is the index's own, the later ones belong to single platforms
+                   "if [ $rc = 0 ]; then printf '%s\\n' \"$o\" | grep -m1 -oE 'sha256:[0-9a-f]{64}'; "
+                   "else printf '%s\\n' \"$o\" | tail -n 5; fi")
     return "\n".join(out) + "\n"
 
 

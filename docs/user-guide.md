@@ -587,9 +587,10 @@ each:
 **Machines > Import from Proxmox** (operator or admin) takes VMs that were made by hand, or by
 another tool, into the spec:
 
-1. **Pick.** The list shows every VM Proxmox shows to Proxer's API token (templates left out;
-   a token limited to a pool only sees that pool). VMs that are already in the spec, matched by
-   VM ID, are marked and cannot be picked; neither can containers.
+1. **Pick.** The list shows every VM Proxmox shows to Proxer's API token (templates left out).
+   An installed Proxer only sees the pool `proxer`: first add the VM there under
+   Datacenter > Pools > proxer > Members, which changes nothing on the VM. VMs that are already in
+   the spec, matched by VM ID, are marked and cannot be picked; neither can containers.
 2. **Review.** For each VM the preview shows what would be written: VM ID, name, node, cores,
    memory, boot disk (size and storage), every network card (bridge, VLAN, MAC, address), user,
    SSH keys, tags, running state. Below it, what a spec **cannot hold or what is missing**: extra
@@ -608,7 +609,9 @@ machine and chooses **Let Proxer manage this VM…** (operators can import, but 
 Proxer may change or destroy). That adds the `proxer` tag on Proxmox (one more
 confirmation, nothing else changes). From then on the plan compares the VM with its spec and an
 apply changes it like any other machine: typically it adds Proxer's SSH key to the cloud-init
-keys and removes tags the spec does not list. Review the plan first. To take a VM back, remove
+keys and removes tags the spec does not list. Review the plan first. The key reaches the guest at
+its next boot, so **reboot the VM once** before you configure software on it; cloud-init also
+creates new SSH host keys then, which your own SSH client will notice. To take a VM back, remove
 the tag in Proxmox.
 
 An imported machine stays marked `imported: true`. Proxer did not build it, so there is no
@@ -1699,7 +1702,9 @@ Proxer is built for a trusted home network. Know these points:
   keep secrets that only admins should ever use in an environment with *jobs may use* off.
 - **Host keys belong to the machine.** Proxer remembers a guest's SSH host key under the machine's
   name and VM ID, not its address, so a guest that reports another machine's address is refused.
-  The first contact with a new machine is trusted (it was just created from your image).
+  The first contact with a new machine is trusted (it was just created from your image). After Proxer
+  changed the login user, SSH keys or address of a VM, cloud-init creates new host keys at the next
+  boot: Proxer then accepts one new key.
 - **Limits against overload.** One password check runs at a time (each needs 128 MiB), request
   bodies over 8 MiB and guest output over 32 MiB are refused, and input patterns that could take
   forever are matched with a 2 s limit.
