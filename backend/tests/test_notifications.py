@@ -155,7 +155,7 @@ def test_smtp_starttls_login_and_content(tmp_path):
         n.send(channel(**MAIL | login, port=srv.port, tls={"ca": pem}), msg)
         m = srv.mails[0]
         mail = email.message_from_string(m["data"], policy=email.policy.default)
-        assert m["tls"] and m["user"] == "proxer" and m["rcpt"] == ["rcpt to:<me@lab.example>"]
+        assert m["tls"] and m["user"] == "proxer" and m["rcpt"] == ["<me@lab.example>"]
         assert mail["Subject"] == "[Proxer] Run failed: Nächtlich Bcc: x@evil" and mail["Bcc"] is None
         assert mail["From"] == "Proxer <proxer@lab.example>" and mail["Auto-Submitted"] == "auto-generated"
         assert mail.get_content().splitlines() == ["Run: Nächtlich", "web01 X: y", "",

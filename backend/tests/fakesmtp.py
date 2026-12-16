@@ -92,7 +92,7 @@ class _Handler(socketserver.BaseRequestHandler):
                 else:
                     say(f"535 wrong password {p}")  # a server that quotes the password
             elif cmd == "RCPT":
-                rcpt.append(line)
+                rcpt.append(line.split(":", 1)[1])
                 say("550 no such user" if srv.refuse else "250 ok")
             elif cmd == "DATA":
                 say("354 go")
