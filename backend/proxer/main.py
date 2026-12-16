@@ -74,6 +74,9 @@ from .models import (
     ModuleSelection,
     Settings,
 )
+from .notifications import Notifier, channel_secrets
+from .notifications_api import check_channels
+from .notifications_api import register as register_notifications
 from .notify import (
     NotifyError,
     check_webhook,
@@ -125,8 +128,12 @@ def after_job(job) -> None:
     store.commit(f"proxer: after {job.action}" + (f" {job.target}" if job.target else ""))
 
 
-def notify_job(job: Job, jd: JobDef, final: str) -> None:
-    """Discord at the end of a pipeline run, per ``notify.discord.on``. Never logs the webhook URL."""
+def notify_job(job: Job, jd: JobDef | None, final: str) -> None:
+    """The end of a run: the global channels (queued), then the job's own Discord message per
+    ``notify.discord.on``. Never logs the webhook URL."""
+    notifier.run_ended(job, jd, final)
+    if jd is None:
+        return
     d = jd.notify.discord
     if not d or not should_notify(d.on, final):
         return
@@ -167,10 +174,17 @@ def alert_new_findings(fresh: dict[str, list[dict]]) -> str | None:
     return "✔ Discord notified about new findings"
 
 
-engine.on_new_findings = alert_new_findings
+def on_new_findings(fresh: dict[str, list[dict]]) -> str | None:
+    notes = [alert_new_findings(fresh), notifier.new_findings(fresh)]
+    return " · ".join(n for n in notes if n) or None
+
+
+engine.on_new_findings = on_new_findings
 DISCORD_TRANSPORT = None  # tests put an httpx.MockTransport here
 runner = JobRunner(WORKSPACE, engine, after=after_job, notify=notify_job)
 scheduler = Scheduler(store, runner)
+notifier = Notifier(store, vault, runs=runner.all, discord_transport=lambda: DISCORD_TRANSPORT)
+engine.on_drift = notifier.drift_checked
 
 
 def _certificate_deploys() -> None:
@@ -225,11 +239,14 @@ async def lifespan(_: FastAPI):
         for name, why in broken.items():  # the name already carries its folder (vms/x.yaml)
             log.warning("%s: %s does not load and is ignored: %s", kind, name, str(why)[:300])
     scheduler.start()
+    for job in runner.interrupted:  # failed while nobody was there to say so
+        notifier.run_ended(job, None, "failed")
     log.info("ready: %d VMs, %d hosts, %d images, %d job definitions, %d saved runs", len(store.list_vms()),
              len(store.list_hosts()),
              len(store.list_images()), len(store.list_jobdefs()), len(runner.jobs))
     yield
     scheduler.stop()
+    notifier.flush(5)
     if in_use is not None:
         os.close(in_use)
     log.info("Proxer stopped")
@@ -262,7 +279,7 @@ def _admin_only(method: str, path: str) -> bool:
     """Endpoints that can hand out or redirect credentials: admins (role or token scope) only."""
     # .../manage puts a VM that Proxer did not build under its control (the `proxer` tag): from then on
     # it can be changed, stopped and destroyed through Proxer.
-    return path.startswith(("/api/tokens", "/api/users", "/api/logs")) or \
+    return path.startswith(("/api/tokens", "/api/users", "/api/logs", "/api/notifications")) or \
         (path.startswith("/api/vms/") and path.endswith("/manage") and path.count("/") == 4) or \
         (path == "/api/settings" and method not in SAFE_METHODS) or \
         (path.startswith("/api/secret-envs") and (method not in SAFE_METHODS or path.endswith("/subjects")))
@@ -872,6 +889,7 @@ def put_settings(s: Settings, request: Request) -> Settings:
         m = _need(request, hook, "read")
         if m["kind"] != "url":
             raise HTTPException(422, f"alerts: the secret '{hook}' is not a webhook (kind url)")
+    check_channels(s.notifications, cur.notifications, lambda name: _need(request, name, "read"))
     if s.default_image and s.default_image not in s.templates and not store.get_image(s.default_image):
         raise HTTPException(422, f"default_image: unknown image '{s.default_image}' (pick an image from Images or "
                                  "a static template, or leave it empty)")
@@ -1599,6 +1617,16 @@ def secret_usage() -> dict[str, list[dict]]:
             add(integ.credentials.secret, "integration", integ.id)
         for cert in store_certificates(integ):  # certificates its proxy hosts use
             add(cert, "integration", integ.id)
+    try:
+        settings = store.load_settings()
+    except Exception as e:  # noqa: BLE001 - a hand-edited proxer.yaml must not hide the secrets
+        log.debug("secret usage without the settings: %s", type(e).__name__)
+    else:
+        if settings.alerts.discord_webhook_secret:
+            add(settings.alerts.discord_webhook_secret, "settings", "alerts")
+        for ch in settings.notifications:
+            for name in channel_secrets(ch):
+                add(name, "settings", ch.name)
     for m in store.modules().values():
         for name in module_vault_refs(m):
             add(name, "module", m.id)
@@ -2325,6 +2353,9 @@ def test_webhook(body: NotifyTestIn, request: Request) -> dict:
     except NotifyError as e:
         raise HTTPException(502, str(e)) from e
     return {"ok": True}
+
+
+register_notifications(app, notifier=notifier, need=_need)
 
 
 # --- MCP server (proxer/mcp.py) -----------------------------------------------------------------

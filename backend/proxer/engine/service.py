@@ -33,6 +33,8 @@ class Engine:
         self.osv_transport = None  # tests put an httpx.MockTransport here (OSV.dev)
         # called after an update check with {vm: [finding, ...]}: what the last scan did not have
         self.on_new_findings: Callable[[dict[str, list[dict]]], str | None] | None = None
+        # called after a drift check: (reporter, the report before, the new one, guests checked, cut short)
+        self.on_drift: Callable[[Reporter, dict, dict, bool, bool], None] | None = None
         self.certbot = None  # tests put a fake runner here (engine/certs.py: Runner)
 
     # --- plumbing -------------------------------------------------------------
@@ -541,12 +543,18 @@ class Engine:
         if plan_errors and error is None:
             error = f"{plan_errors} VM(s) or spec file(s) could not be compared (see the items)"
         report = {"checked": time.time(), "ok": error is None, "error": error, "items": items}
+        before = self.store.load_drift()
         self.store.save_drift(report)
         r.event("drift", **report)
         r.log(f"Drift: {len(items)} item(s)" + (f" (Proxmox: {error})" if error else ""))
         for it in items:
             what = it.get("spec_field") or it.get("step") or ""
             r.log(f"  ≠ {it['vm']} {what}: {it.get('note') or ''}".rstrip(": "))
+        if self.on_drift:
+            try:
+                self.on_drift(r, before, report, guests, cancelled(r))
+            except Exception as e:  # noqa: BLE001 - a notification never fails the check
+                log.warning("notification about drift failed: %s", type(e).__name__)
         return report
 
     # --- DNS records on connections (integrations) ------------------------------------

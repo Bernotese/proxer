@@ -9,7 +9,7 @@ tools at `POST /api/mcp` (with an API token); `rollout_preview` shows what a dep
 
 | Path | What | Edit? |
 |---|---|---|
-| `proxer.yaml` | Settings: `proxmox_endpoint`, `proxmox_insecure` (skip TLS verification; only used while no CA is pinned), `proxmox_pool` (pool for new VMs and templates), `default_node`, `default_storage`, `default_bridge`, `default_image` (the image of a VM file or API request without `image`: an image id or a `templates` key, empty = none), `ssh_user`, `default_ssh_keys`, `proxer_storage`, `storage_mount`, `template_vmid_min/max`, `drift_interval_min`, `updates_interval_hours` (update and vulnerability check every N hours, 0 = off), `alerts` (`{discord_webhook_secret, mention, min_severity}`: Discord message when a check finds vulnerabilities the last scan did not have), `public_url` (link base for notifications), `acme_email` (ACME account contact for certificates that name none; optional), `log_level` (`debug`, `info`, `warning`, `error`; unset = `PROXER_LOG_LEVEL`, default info), `templates` (static templates: key -> `{label, vmid, node}`) | yes |
+| `proxer.yaml` | Settings: `proxmox_endpoint`, `proxmox_insecure` (skip TLS verification; only used while no CA is pinned), `proxmox_pool` (pool for new VMs and templates), `default_node`, `default_storage`, `default_bridge`, `default_image` (the image of a VM file or API request without `image`: an image id or a `templates` key, empty = none), `ssh_user`, `default_ssh_keys`, `proxer_storage`, `storage_mount`, `template_vmid_min/max`, `drift_interval_min`, `updates_interval_hours` (update and vulnerability check every N hours, 0 = off), `alerts` (`{discord_webhook_secret, mention, min_severity}`: Discord message when a check finds vulnerabilities the last scan did not have), `notifications` (global notification channels, see below), `public_url` (link base for notifications), `acme_email` (ACME account contact for certificates that name none; optional), `log_level` (`debug`, `info`, `warning`, `error`; unset = `PROXER_LOG_LEVEL`, default info), `templates` (static templates: key -> `{label, vmid, node}`) | yes |
 | `vms/<name>.yaml` | One VM each (fields below) | yes |
 | `hosts/<name>.yaml` | One physical host each (fields below) | yes |
 | `images/<id>.yaml` | OS images: `id`, `name`, `url`, `checksum_url` or `checksum`, `os`, `packages`, `upgrade`, `keep`, `schedule` (cron), `node`, `storage`; build VM: `build_disk_gb`, `cores`, `memory_mb`, `cpu`, `machine`, `bios`; customisation: `timezone`, `locale`, `remove_packages`, `files` (`[{path, content, mode, owner}]`), `commands`, `cloud_config`, `tags`; `vm_defaults` (`{cores, memory_mb, disk_gb, modules}` a new machine starts with); `description`. Full list: `/api/schema/image` | yes (or `PUT /api/images/<id>`) |
@@ -19,6 +19,35 @@ tools at `POST /api/mcp` (with an API token); `rollout_preview` shows what a dep
 | `integrations/<id>.yaml` | Connections to external applications (DNS servers, Nginx Proxy Manager), see below; `/api/schema/integration`, provider configs: `GET /api/integrations/types` | yes (or `PUT /api/integrations/<id>`) |
 | `certificates/<id>.yaml` | Let's Encrypt certificates (Certbot, DNS-01), see below; `/api/schema/certificate` | yes (or `PUT /api/certificates/<id>`) |
 | `.proxer/` | Runtime (git-ignored): `integrations.json` (DNS records and proxy hosts Proxer owns per connection, uploaded certificates, last checks), `certificates.json` (last attempt and expiry per certificate), runs (`jobs/`), drift report, update status (`updates.json`), vulnerability scan (`vulns.json`), addresses, the encrypted secret store (`vault.enc`) and its audit log, SSH known hosts | **no** |
+
+## Notification channels (`proxer.yaml`, `notifications`)
+
+```yaml
+notifications:              # empty = nothing is sent; only admins can change the settings through the API
+  - type: ntfy
+    name: phone             # unique
+    url: https://ntfy.lab.example   # the server's root URL, default https://ntfy.sh
+    topic: proxer           # or topic_secret: <vault entry that holds the topic>, never both
+    secret: ntfy/token      # vault entry with an access token; optional
+    events: [run_failed, image_failed, certificate_failed, backup_failed, drift, vulns]   # default: all
+  - type: smtp
+    name: mail
+    host: mail.lab.example
+    port: 587
+    security: starttls      # starttls | tls | none (none: no login)
+    username: proxer        # username and secret together, or neither
+    secret: mail/password
+    sender: proxer@lab.example
+    to: [me@lab.example]
+  - type: discord
+    name: ops
+    secret: discord/ops     # vault entry (kind url) with the webhook URL
+    mention: null
+```
+
+`secret` and `topic_secret` are names of secret-store entries, never the values. ntfy and smtp also take
+`tls: {verify: true, ca: null}`. `drift` reports only drift the last check did not have; `vulns` uses
+`alerts.min_severity`.
 
 ## VM file (`vms/<name>.yaml`)
 

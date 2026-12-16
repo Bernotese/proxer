@@ -36,6 +36,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/rollout.py      Rollout preview by stage (spec, Proxmox, guests, verify) for GET /api/rollout
   proxer/scheduler.py    Starts due triggers (job schedules, image `schedule:`, drift interval, certificate renewal)
   proxer/notify.py       Discord message at the end of a run of a job definition
+  proxer/notifications.py  Global channels (Discord, ntfy, SMTP) and their events, sent by one worker thread;
+                         notifications_api.py: status, test message, checks of the channels' secrets
   proxer/variables.py    Every input value per machine and its source (GET /api/variables)
   proxer/integrations/   Connections to external applications: registry + Provider/DnsProvider/TxtProvider
                          (__init__.py, dns.py), ProxyProvider (proxy.py), the shared HTTP client (http.py),

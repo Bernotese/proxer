@@ -252,7 +252,7 @@ The "State" column is the state as of 0.9; the version numbers the plan once gav
 | Secrets | DB passwords, tokens: kept out of git, injected at runtime | done: the secret store (v0.5) |
 | Snapshots before risky changes | one-click rollback when an apply or module run breaks a VM | open |
 | Backups of VMs (vzdump/PBS jobs) | the brain should also own backup policy | open |
-| Notifications (ntfy, email, webhook) | drift found, build failed, schedule missed | partly: Discord per job definition, and Discord alerts for new security findings (`alerts` in the settings, 0.8); ntfy, e-mail and other global notifications are open |
+| Notifications (ntfy, email, webhook) | drift found, build failed, schedule missed | done: Discord per job definition; global channels (Discord, ntfy, e-mail) for failed runs, image builds, certificates and backup steps, new drift and new findings. Missed schedules and a generic webhook are open |
 | IP address management | avoid collisions, hand out static IPs from a range | open |
 | DNS records (Pi-hole/AdGuard/Technitium) | `web01.lab` resolves without manual edits | built in 0.9: connections under Integrations (Pi-hole, AdGuard Home, Technitium, UniFi, Cloudflare), `dns-check` / `dns-apply` |
 | LXC guests | many homelab services run better as containers | open |
@@ -310,7 +310,8 @@ Nginx Proxy Manager and the ACME test server Pebble; UniFi and Cloudflare only a
 
 Done in 0.10: physical Linux hosts in the inventory (`hosts/<name>.yaml`), connected with a bootstrap
 package, as targets for modules, updates, vulnerability checks and drift; application analysis and import
-on demand (#3); a `users` module.
+on demand (#3); a `users` module; global notifications over Discord, ntfy and
+e-mail (failed run, image build, certificate, backup step, new drift, new vulnerabilities).
 
 Open, in no fixed order:
 
@@ -319,8 +320,6 @@ Open, in no fixed order:
   secret store's audit trail.
 - Git remote push: an off-box copy of the workspace.
 - Health checks per module.
-- Notifications over ntfy and e-mail, and more global notifications (failed run, drift found,
-  failed image build).
 - A caddy module.
 - Multi-node: node picker, migration instead of replace, shared-storage awareness.
 - IPAM: static addresses from a range.

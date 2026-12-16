@@ -152,6 +152,8 @@ export type Settings = {
   /** update and vulnerability check of every running machine every N hours; 0 = off */
   updates_interval_hours: number
   alerts: Alerts
+  /** global notification channels; empty = nothing is sent */
+  notifications: NotifyChannel[]
   /** image of a machine that names none (an image id or a static template key); '' = none */
   default_image: string
   public_url?: string | null
@@ -162,6 +164,17 @@ export type Settings = {
 
 /** Discord message when an update check finds vulnerabilities the last scan did not have */
 export type Alerts = { discord_webhook_secret?: string | null; mention?: string | null; min_severity: 'critical' | 'high' | 'medium' | 'low' }
+
+export type NotifyEvent = 'run_failed' | 'image_failed' | 'certificate_failed' | 'backup_failed' | 'drift' | 'vulns'
+export type ChannelTLS = { verify: boolean; ca?: string | null }
+/** secret, topic_secret: names of secret-store entries, never values */
+export type NotifyChannel = { name: string; events: NotifyEvent[] } & (
+  | { type: 'discord'; secret: string; mention?: string | null }
+  | { type: 'ntfy'; url: string; topic: string | null; topic_secret: string | null; secret: string | null; tls: ChannelTLS }
+  | { type: 'smtp'; host: string; port: number; security: 'starttls' | 'tls' | 'none'; username: string | null; secret: string | null; sender: string; to: string[]; tls: ChannelTLS }
+)
+/** last delivery since Proxer started */
+export type ChannelStatus = { at: number; ok: boolean; error: string | null }
 
 export type LogLevel = 'debug' | 'info' | 'warning' | 'error'
 export interface LogLine { seq: number; t: number; level: LogLevel; logger: string; msg: string; trace?: string }
@@ -371,7 +384,7 @@ export type EnvSubjects = {
   users: { name: string; role: UserRole; display_name: string }[]; roles: UserRole[]
   tokens: { name: string; scope: TokenScope }[]
 }
-export type SecretUse = { kind: 'vm' | 'host' | 'baseline' | 'job' | 'module' | 'integration'; id: string; generate: boolean }
+export type SecretUse = { kind: 'vm' | 'host' | 'baseline' | 'job' | 'module' | 'integration' | 'settings'; id: string; generate: boolean }
 export type SecretMeta = {
   name: string; kind: SecretKind; description: string; tags: string[]; fields: string[]; env: string
   created: number; updated: number; created_by: string; updated_by: string; version: number; info: SecretInfo

@@ -173,12 +173,13 @@ def load_env_file(path: Path) -> dict[str, str]:
 
 class JobRunner:
     def __init__(self, root: Path, engine: Engine, after: Any = None,
-                 notify: Callable[[Job, JobDef, str], None] | None = None):
+                 notify: Callable[[Job, JobDef | None, str], None] | None = None):
         self.idle: Callable[[], None] | None = None  # called when a run has ended and the runner is free again
         self.root = root
         self.engine = engine
         self.after = after or (lambda job: None)  # called after every job (commit, cache clear)
-        self.notify = notify  # called at the end of a pipeline run with its final status
+        self.notify = notify  # called at the end of every run with its final status
+        self.interrupted: list[Job] = []  # runs that load() marked failed
         self.jobs: dict[str, Job] = {}
         self._lock = threading.RLock()
 
@@ -203,6 +204,7 @@ class JobRunner:
                 log.warning("job %s (%s %s) was interrupted by a restart: marked failed", job.id, job.action,
                             job.target or "-")
                 self._save(job)
+                self.interrupted.append(job)
             self.jobs[job.id] = job
 
     def _save(self, job: Job) -> None:
@@ -356,7 +358,7 @@ class JobRunner:
                 log.exception("job %s: saving the workspace (git commit) failed", job.id)
                 if final == "succeeded":
                     final = "failed"
-            if jobdef is not None and self.notify is not None:
+            if self.notify is not None:
                 try:
                     self.notify(job, jobdef, final)
                 except Exception as err:  # noqa: BLE001 - a notification never fails a run
