@@ -28,7 +28,7 @@
 # PROXER_TOKEN (yes/no) PROXER_VM_STORAGE PROXER_TEMPLATES (yes/no, legacy templates)
 # PROXER_STORAGE_ID (default proxer) PROXER_STORAGE_PATH (default /var/lib/proxer-storage)
 # PROXER_REPO PROXER_RAW
-# PROXER_VERSION           release to install: latest (default, the newest tag vX.Y.Z) or e.g. 0.9.0
+# PROXER_VERSION           release to install: latest (default, the newest tag vX.Y.Z) or e.g. 0.10.0
 # PROXER_REF               development only: a branch instead of a release
 # PROXER_BACKUP_ENCRYPT    yes (default): backups are encrypted, the passphrase is shown once at the end
 set -Eeuo pipefail
@@ -131,7 +131,7 @@ PROXER_BRIDGE PROXER_VLAN PROXER_IP (dhcp or CIDR) PROXER_GW PROXER_PORT (HTTP,
 redirects) PROXER_HTTPS_PORT PROXER_TLS (yes/no) PROXER_POOL PROXER_TOKEN (yes/no) PROXER_VM_STORAGE PROXER_TEMPLATES (yes/no: also build the
 legacy templates 9000/9001 with install/proxer-template.sh; images are normally built
 in the web UI) PROXER_STORAGE_ID PROXER_STORAGE_PATH PROXER_REPO PROXER_RAW
-PROXER_VERSION (latest (default) or a release such as 0.9.0) PROXER_REF (development: a
+PROXER_VERSION (latest (default) or a release such as 0.10.0) PROXER_REF (development: a
 branch instead of a release) PROXER_BACKUP_ENCRYPT (yes/no: encrypted backups, default yes)
 EOF
   exit 0

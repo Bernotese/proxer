@@ -2,7 +2,7 @@
 
 Status: accepted · 2026-12-12
 
-> **Status as of 0.9.** This is the design plan the native engine was built from in v0.2. It is
+> **Status as of 0.10.** This is the design plan the native engine was built from in v0.2. It is
 > kept as a record of the reasoning; sections 1 to 12 were corrected where the code went another
 > way, and each such place says so. What the code does today is described in
 > [architecture.md](architecture.md) and [user-guide.md](user-guide.md).
@@ -245,7 +245,7 @@ and shows the next run in the UI. Image `schedule:` fields and the drift interva
 
 ## 11. What was missing from the list
 
-The "State" column is the state as of 0.9; the version numbers the plan once gave are gone.
+The "State" column is the state as of 0.10; the version numbers the plan once gave are gone.
 
 | Topic | Why it matters | State |
 |---|---|---|
@@ -312,6 +312,9 @@ Done in 0.10: physical Linux hosts in the inventory (`hosts/<name>.yaml`), conne
 package, as targets for modules, updates, vulnerability checks and drift; application analysis and import
 on demand (#3); a `users` module; global notifications over Discord, ntfy and
 e-mail (failed run, image build, certificate, backup step, new drift, new vulnerabilities).
+Jobs can no longer replace a VM, and a restore into a fresh container keeps its Proxmox token. Tested
+live with a VM as stand-in for a physical host and with the import of an untagged VM; ARM hardware and
+a real mail provider are not tested.
 
 Open, in no fixed order:
 
