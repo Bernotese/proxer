@@ -58,6 +58,12 @@ STORAGE_PATH="${PROXER_STORAGE_PATH:-/var/lib/proxer-storage}"
 STORAGE_MOUNT=/mnt/proxer-storage
 ADVANCED=no
 FIX_CTID=""
+# Set when an existing Proxer container is updated instead of creating a new one.
+UPDATE_CTID=""
+FORCE_NEW=no
+PROXER_SNAPSHOT="${PROXER_SNAPSHOT:-yes}"
+SNAPSHOT_PREFIX="proxer-pre-update-"
+SNAPSHOT_KEEP=2
 
 TOKEN_USER="proxer@pve"
 TOKEN_NAME="proxer"
@@ -116,12 +122,18 @@ EOF
 
 usage() {
   cat <<'EOF'
-Usage: proxer.sh [-y|--yes] [--advanced] [--source DIR]
+Usage: proxer.sh [-y|--yes] [--advanced] [--source DIR] [--new]
        proxer.sh --fix-permissions CTID
+
+Installs Proxer in a new container. When this host already has a Proxer container, the script
+updates that one instead: it takes a snapshot of the container (where the storage can), saves a
+rollback point inside it and installs the new version. A failed update is put back automatically;
+`pct exec CTID -- proxer-rollback` goes back by hand.
 
   -y, --yes                use the defaults (or PROXER_* variables) without asking
   --advanced               go straight to the advanced settings
   --source DIR             install from a local Proxer checkout instead of git
+  --new                    create a new container even when a Proxer container exists
   --fix-permissions CTID   narrow the Proxmox role of an existing Proxer container to its pool,
                            pin the Proxmox CA and move its VMs and templates into the pool
 
@@ -133,6 +145,8 @@ legacy templates 9000/9001 with install/proxer-template.sh; images are normally 
 in the web UI) PROXER_STORAGE_ID PROXER_STORAGE_PATH PROXER_REPO PROXER_RAW
 PROXER_VERSION (latest (default) or a release such as 0.10.0) PROXER_REF (development: a
 branch instead of a release) PROXER_BACKUP_ENCRYPT (yes/no: encrypted backups, default yes)
+PROXER_SNAPSHOT (yes/no: snapshot of the container before an update, default yes). For an update,
+PROXER_CTID names the container and PROXER_VERSION the release (default: what the install follows).
 EOF
   exit 0
 }
@@ -565,6 +579,142 @@ build_templates() {
     msg_warn "Could not add the templates $ids to pool $POOL"
 }
 
+# --- update of an existing Proxer container ---------------------------------------------------
+# Containers that look like a Proxer install: the installer tags them `proxer`.
+proxer_containers() {
+  local id
+  for id in $(pct list 2>/dev/null | awk 'NR>1 {print $1}'); do
+    if grep -qE '^tags:.*[ ;,]proxer($|[ ;,])' <<<"$(pct config "$id" 2>/dev/null)"; then echo "$id"; fi
+  done
+}
+
+# Sets UPDATE_CTID when this run updates an existing container instead of creating one.
+detect_existing() {
+  [[ "$FORCE_NEW" != yes ]] || return 0
+  local found=() id
+  mapfile -t found < <(proxer_containers)
+  if [[ -n "${PROXER_CTID:-}" ]]; then
+    for id in "${found[@]}"; do
+      if [[ "$id" == "$PROXER_CTID" ]]; then UPDATE_CTID="$id"; fi
+    done
+    return 0 # another ID: a new container (validate refuses an ID that is in use)
+  fi
+  [[ ${#found[@]} -gt 0 ]] || return 0
+  if [[ "$UNATTENDED" == yes ]]; then
+    [[ ${#found[@]} -eq 1 ]] ||
+      die "Several Proxer containers (${found[*]}): name one with PROXER_CTID, or use --new for another install."
+    UPDATE_CTID="${found[0]}"
+    return 0
+  fi
+  local items=() choice
+  for id in "${found[@]}"; do
+    items+=("$id" "Update the Proxer container $id ($(pct config "$id" | sed -n 's/^hostname: //p'))")
+  done
+  items+=("new" "Install another Proxer in a new container")
+  choice="$(wt --title "$APP is already installed" --menu \
+    "This host already has a Proxer container. Updating keeps the workspace, settings and secrets, and saves a rollback point first." \
+    16 76 4 "${items[@]}")" || die "Cancelled."
+  if [[ "$choice" != new ]]; then UPDATE_CTID="$choice"; fi
+}
+
+ct_proxer_version() {
+  local v
+  v="$(pct exec "$CTID" -- /usr/local/bin/proxer version 2>/dev/null | tr -d '\r' | tail -n 1 || true)"
+  if [[ "$v" =~ ^[0-9]+\.[0-9]+ ]]; then echo "$v"; else echo unknown; fi
+}
+
+# A snapshot of the whole container: the rollback for everything, also outside Proxer (system
+# packages). Not every storage can do it, so it is tried and the update goes on without it.
+snapshot_container() {
+  [[ "$PROXER_SNAPSHOT" == yes ]] || return 0
+  local name old
+  name="${SNAPSHOT_PREFIX}$(date +%Y%m%d-%H%M%S)"
+  msg_info "Taking the snapshot $name of container $CTID"
+  if pct snapshot "$CTID" "$name" --description "Proxer $1 before the update by proxer.sh" >/dev/null 2>&1; then
+    SNAPSHOT="$name"
+    msg_ok "Snapshot $name (back to it with: pct rollback $CTID $name)"
+  else
+    msg_warn "No snapshot (the container's storage cannot do it); the rollback point inside the container is still saved"
+    return 0
+  fi
+  # Only this script's own snapshots, and only the older ones.
+  while IFS= read -r old; do
+    [[ -n "$old" ]] || continue
+    pct delsnapshot "$CTID" "$old" >/dev/null 2>&1 || msg_warn "Could not remove the old snapshot $old"
+  done < <(pct listsnapshot "$CTID" 2>/dev/null | grep -oE "${SNAPSHOT_PREFIX}[0-9]{8}-[0-9]{6}" | sort -u | head -n "-$SNAPSHOT_KEEP")
+}
+
+update_existing() {
+  CTID="$UPDATE_CTID"
+  SNAPSHOT=""
+  local before after target envs=() rc=0
+  if [[ "$(pct status "$CTID" 2>/dev/null)" != *running* ]]; then
+    msg_info "Starting container $CTID"
+    pct start "$CTID"
+    sleep 5
+  fi
+  pct exec "$CTID" -- test -x /opt/proxer/venv/bin/proxer ||
+    die "Container $CTID is tagged 'proxer' but holds no Proxer install. Use --new, or PROXER_CTID for another container."
+  before="$(ct_proxer_version)"
+  target="what this install follows (normally the latest release)"
+  if [[ -n "$PROXER_SOURCE" ]]; then
+    [[ -f "$PROXER_SOURCE/install/proxer-install.sh" ]] || die "--source $PROXER_SOURCE is not a Proxer checkout."
+    target="the local source $PROXER_SOURCE"
+  elif [[ -n "$PROXER_VERSION" ]]; then
+    target="release $PROXER_VERSION"
+    envs+=("PROXER_VERSION=$PROXER_VERSION")
+  elif [[ -n "$PROXER_REF" ]]; then
+    target="branch $PROXER_REF"
+    envs+=("PROXER_REF=$PROXER_REF")
+  fi
+  if [[ -z "$PROXER_SOURCE" ]] && ! pct exec "$CTID" -- test -d /opt/proxer/src/.git; then
+    die "Container $CTID was installed from a local checkout (--source), so it cannot fetch a release itself. Update it the same way: bash proxer.sh --source <checkout of the new version>"
+  fi
+  if [[ "$UNATTENDED" != yes ]]; then
+    wt --title "Update $APP?" --yesno "Container:   $CTID\nInstalled:   Proxer $before\nUpdate to:   $target\n\nBefore anything changes, a snapshot of the container is taken (where the storage can) and a rollback point is saved inside it. Proxer is offline for about a minute. If the update fails, the old version is put back automatically." 16 76 || die "Cancelled."
+  else
+    printf '   Updating the Proxer container %s (Proxer %s) to %s\n' "$CTID" "$before" "$target"
+  fi
+  snapshot_container "$before"
+
+  echo
+  msg_info "Updating Proxer inside the container (this takes a few minutes)"
+  envs+=("PROXER_HOST_INSTALL=yes")
+  if [[ -n "$PROXER_SOURCE" ]]; then
+    tar -czf "$TMP/src.tar.gz" -C "$PROXER_SOURCE" \
+      --exclude=.git --exclude=node_modules --exclude=.venv --exclude=workspace \
+      --exclude=backend/proxer/static --exclude='__pycache__' .
+    pct push "$CTID" "$TMP/src.tar.gz" /root/proxer-src.tar.gz
+    pct push "$CTID" "$PROXER_SOURCE/install/proxer-install.sh" /root/proxer-install.sh --perms 0755
+    pct exec "$CTID" -- env "${envs[@]}" PROXER_SOURCE_TARBALL=/root/proxer-src.tar.gz bash /root/proxer-install.sh || rc=$?
+    pct exec "$CTID" -- rm -f /root/proxer-install.sh /root/proxer-src.tar.gz || true
+  else
+    pct exec "$CTID" -- env "${envs[@]}" /usr/local/bin/proxer-update || rc=$?
+  fi
+  after="$(ct_proxer_version)"
+  echo
+  if [[ $rc -ne 0 ]]; then
+    msg_error "The update failed. Container $CTID runs Proxer $after (the installer puts the old version back; see its output above)."
+    [[ -z "$SNAPSHOT" ]] || printf '   Snapshot:   pct rollback %s %s   (the whole container as it was before)\n' "$CTID" "$SNAPSHOT"
+    exit 1
+  fi
+  if [[ "$before" == "$after" ]]; then
+    msg_ok "${BD}$APP $after is installed again${CL} (container $CTID was already on this version)"
+  else
+    msg_ok "${BD}$APP is updated from $before to $after${CL} (container $CTID)"
+  fi
+  printf '\n   Web UI:     as before (workspace, settings, secrets and login are kept)\n'
+  if pct exec "$CTID" -- test -x /usr/local/bin/proxer-rollback 2>/dev/null; then
+    printf '   Rollback:   pct exec %s -- proxer-rollback   (Proxer as it was before this update)\n' "$CTID"
+  else
+    msg_warn "Proxer $after has no proxer-rollback yet (it comes with 0.10.1)"
+  fi
+  [[ -z "$SNAPSHOT" ]] || printf '   Snapshot:   pct rollback %s %s   (the whole container)\n' "$CTID" "$SNAPSHOT"
+  echo
+  pct exec "$CTID" -- /usr/local/bin/proxer doctor 2>/dev/null | sed 's/^/  /' || true
+  echo
+}
+
 # --- Proxer inside the container ----------------------------------------------------------
 install_proxer() {
   local script="$TMP/proxer-install.sh" envs=()
@@ -625,7 +775,8 @@ finish() {
   fi
   [[ "$TLS" == yes ]] && printf '   Certificate: self-signed; your browser warns once. Replace /etc/proxer/tls/proxer.{crt,key} with your own.\n' 
   printf '   Shell:      pct enter %s\n' "$CTID"
-  printf '   Update:     pct exec %s -- proxer-update   (a fixed release: env PROXER_VERSION=X.Y.Z proxer-update)\n' "$CTID"
+  printf '   Update:     run this script again (it finds this container, saves a rollback point and updates),\n'
+  printf '               or: pct exec %s -- proxer-update   (a fixed release: env PROXER_VERSION=X.Y.Z proxer-update)\n' "$CTID"
   printf '   Workspace:  /var/lib/proxer/workspace (git repo: vms/, images/, modules/, schedules.yaml)\n'
   printf '   API token:  pct exec %s -- proxer token create my-laptop\n' "$CTID"
   echo
@@ -643,6 +794,7 @@ main() {
         PROXER_SOURCE="$(cd "${2:?--source needs a directory}" && pwd)"
         shift
         ;;
+      --new) FORCE_NEW=yes ;;
       --fix-permissions)
         FIX_CTID="${2:?--fix-permissions needs the container ID}"
         shift
@@ -662,6 +814,11 @@ main() {
     STORAGE_PATH="$(pvesh get "/storage/$STORAGE_ID" --output-format json 2>/dev/null | jq -r '.path // empty')"
     [[ -n "$STORAGE_PATH" ]] || STORAGE_PATH="${PROXER_STORAGE_PATH:-/var/lib/proxer-storage}"
     fix_permissions
+  fi
+  detect_existing
+  if [[ -n "$UPDATE_CTID" ]]; then
+    update_existing
+    exit 0
   fi
   defaults
   choose_settings

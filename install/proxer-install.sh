@@ -5,6 +5,10 @@
 # script (install/proxer.sh) pushes this file into a fresh container and runs it, but it
 # is safe to run again: every step is idempotent, so `proxer-update` simply re-runs it.
 #
+# On an existing install it first saves a rollback point (the installed program, its settings,
+# secrets and data) in /var/lib/proxer-rollback. When a later step fails, that state is put back
+# automatically; `proxer-rollback` does the same by hand after an update that went through.
+#
 # Settings (environment variables, all optional):
 #   PROXER_REPO              git URL of the Proxer source (default: GitLab main repo)
 #   PROXER_VERSION           release to install: "latest" (default: the newest tag vX.Y.Z) or a
@@ -19,7 +23,9 @@
 #   PROXER_TLS               yes (default): HTTPS with a self-signed certificate; no: plain HTTP
 #   PROXER_HTTPS_PORT        HTTPS port of the web UI (default: 8443)
 #   PROXER_PORT              plain HTTP port (default: 8080); with TLS it only redirects to HTTPS
+#                            (an existing install keeps its ports and TLS setting unless named here)
 #   PROXER_NODE_MAJOR        Node.js major used to build the UI (default: 22)
+#   PROXER_ROLLBACK_KEEP     how many rollback points to keep (default: 2)
 #   PROXER_SEED_ENDPOINT, PROXER_SEED_NODE, PROXER_SEED_STORAGE, PROXER_SEED_BRIDGE, PROXER_SEED_POOL
 #                            first-run settings written to proxer.yaml (only on a new workspace)
 set -Eeuo pipefail
@@ -34,9 +40,13 @@ PROXER_HOST_INSTALL="${PROXER_HOST_INSTALL:-no}"
 # What `proxer-update` follows: "latest" (the newest release) or "pinned" (this version or branch).
 # Internal: handed on when the installer of the fetched release takes over.
 PROXER_TRACK="${PROXER_TRACK:-}"
-PROXER_PORT="${PROXER_PORT:-8080}"
-PROXER_HTTPS_PORT="${PROXER_HTTPS_PORT:-8443}"
-PROXER_TLS="${PROXER_TLS:-yes}"
+# Empty = not named by the caller: an existing install keeps its value (see keep_settings).
+PROXER_PORT="${PROXER_PORT:-}"
+PROXER_HTTPS_PORT="${PROXER_HTTPS_PORT:-}"
+PROXER_TLS="${PROXER_TLS:-}"
+PROXER_ROLLBACK_KEEP="${PROXER_ROLLBACK_KEEP:-2}"
+# Internal: the source commit before this update, handed on when the fetched installer takes over.
+PREV_COMMIT="${PROXER_PREV_COMMIT:-}"
 PROXER_NODE_MAJOR="${PROXER_NODE_MAJOR:-22}"
 
 APP_DIR=/opt/proxer
@@ -54,6 +64,10 @@ SVC_USER=proxer
 SRC_REF=""     # what fetch_source checks out: refs/tags/vX.Y.Z or a branch
 FRESH=no       # yes on the first install into this container
 BACKUP_PASS="" # the generated backup passphrase, until it has been shown
+# Root only, outside the directories the service user owns: a rollback point holds the secrets.
+ROLLBACK_DIR=/var/lib/proxer-rollback
+ROLLBACK_POINT=""   # name of this run's rollback point, once it exists
+SERVICE_STOPPED=no  # yes while this run holds proxer.service stopped
 
 export DEBIAN_FRONTEND=noninteractive
 
@@ -68,6 +82,27 @@ msg_ok() { printf ' %s✔%s %s\n' "$GN" "$CL" "$1"; }
 msg_warn() { printf ' %s!%s %s\n' "$YW" "$CL" "$1"; }
 msg_error() { printf ' %s✘%s %s\n' "$RD" "$CL" "$1" >&2; }
 trap 'msg_error "line $LINENO: \"$BASH_COMMAND\" failed (exit $?)"' ERR
+
+# A failed update does not leave a half-installed Proxer behind: once the rollback point exists,
+# any failure puts it back. Before that point nothing of the running install was changed, so the
+# service is only started again.
+on_exit() {
+  local code=$?
+  trap - EXIT ERR
+  [[ $code -ne 0 ]] || return 0
+  if [[ -n "$ROLLBACK_POINT" ]]; then
+    msg_warn "The update failed: going back to the rollback point $ROLLBACK_POINT"
+    if /usr/local/bin/proxer-rollback --yes --no-backup "$ROLLBACK_POINT"; then
+      msg_warn "Proxer runs as before the update. Nothing was changed."
+    else
+      msg_error "The rollback failed too. Try again with: proxer-rollback $ROLLBACK_POINT"
+    fi
+  elif [[ "$SERVICE_STOPPED" == yes ]]; then
+    systemctl start proxer.service || true
+  fi
+  exit "$code"
+}
+trap on_exit EXIT
 
 # Run a command quietly; show its output only when it fails.
 quiet() {
@@ -164,8 +199,15 @@ fetch_source() {
     git -C "$SRC_DIR" remote add origin "$PROXER_REPO"
   fi
   git -C "$SRC_DIR" remote set-url origin "$PROXER_REPO"
+  [[ -n "$PREV_COMMIT" ]] || PREV_COMMIT="$(git -C "$SRC_DIR" rev-parse -q --verify HEAD 2>/dev/null || true)"
   quiet git -C "$SRC_DIR" fetch --depth 1 origin "$SRC_REF"
   git -C "$SRC_DIR" reset -q --hard FETCH_HEAD
+  # Taken over from an installer that does not hand the previous commit on (before 0.10.1): that
+  # one has already moved the source, so the commit before it is the newest other one in the reflog.
+  if [[ -n "${PROXER_INSTALLER_REEXEC:-}" && -z "${PROXER_PREV_COMMIT:-}" ]]; then
+    PREV_COMMIT="$(git -C "$SRC_DIR" reflog --format=%H 2>/dev/null |
+      grep -vxF "$(git -C "$SRC_DIR" rev-parse HEAD)" | head -n 1 || true)"
+  fi
   msg_ok "Fetched Proxer ${SRC_REF#refs/tags/} (commit $(git -C "$SRC_DIR" rev-parse --short HEAD))"
 }
 
@@ -179,9 +221,71 @@ use_release_installer() {
   ! cmp -s "$own" "$theirs" || return 0
   msg_ok "Continuing with the installer of ${SRC_REF#refs/tags/}"
   export PROXER_INSTALLER_REEXEC=1 PROXER_REPO PROXER_VERSION PROXER_TRACK PROXER_PORT PROXER_HTTPS_PORT \
-    PROXER_TLS PROXER_NODE_MAJOR PROXER_BACKUP_ENCRYPT PROXER_HOST_INSTALL
+    PROXER_TLS PROXER_NODE_MAJOR PROXER_BACKUP_ENCRYPT PROXER_HOST_INSTALL PROXER_ROLLBACK_KEEP
+  export PROXER_PREV_COMMIT="$PREV_COMMIT"
   export PROXER_REF="${SRC_REF#refs/tags/}"
   exec bash "$theirs"
+}
+
+# Ports and TLS of an existing install stay as they are unless the caller names others. They are
+# read from the root-owned `proxer-update` wrapper, never from the service user's proxer.env.
+keep_settings() {
+  local wrapper=/usr/local/bin/proxer-update port="" https="" tls=""
+  if [[ "$FRESH" != yes && -f "$wrapper" && ! -L "$wrapper" ]]; then
+    port="$(sed -n 's/^export PROXER_REPO PROXER_PORT="\([0-9]\{1,5\}\)" PROXER_HTTPS_PORT="[0-9]*".*/\1/p' "$wrapper" | head -n 1)"
+    https="$(sed -n 's/^export PROXER_REPO PROXER_PORT="[0-9]*" PROXER_HTTPS_PORT="\([0-9]\{1,5\}\)".*/\1/p' "$wrapper" | head -n 1)"
+    # shellcheck disable=SC2016  # the literal text of the wrapper
+    tls="$(sed -n 's/^export PROXER_TLS="\${PROXER_TLS:-\(yes\|no\)}".*/\1/p' "$wrapper" | head -n 1)"
+  fi
+  PROXER_PORT="${PROXER_PORT:-${port:-8080}}"
+  PROXER_HTTPS_PORT="${PROXER_HTTPS_PORT:-${https:-8443}}"
+  PROXER_TLS="${PROXER_TLS:-${tls:-yes}}"
+}
+
+# Everything an update changes, saved before it changes: the installed program (venv), settings
+# and secrets ($CONF_DIR), the data ($DATA_DIR without the backup archives), the systemd units and
+# the wrappers. The service is stopped from here until the new version starts, so the copy is
+# consistent and nothing is written to it afterwards.
+create_rollback_point() {
+  [[ "$FRESH" != yes && -x "$VENV/bin/python" ]] || return 0
+  local tool="$SRC_DIR/install/proxer-rollback.sh" version name dir paths=() p
+  if [[ ! -f "$tool" ]]; then
+    msg_warn "This source has no install/proxer-rollback.sh (before 0.10.1): updating without a rollback point"
+    return 0
+  fi
+  version="$("$VENV/bin/python" -c 'import proxer; print(proxer.__version__)' 2>/dev/null || echo unknown)"
+  [[ "$version" =~ ^[A-Za-z0-9._+-]+$ ]] || version=unknown
+  name="$(date +%Y%m%d-%H%M%S)-v$version"
+  dir="$ROLLBACK_DIR/$name"
+  msg_info "Saving a rollback point of Proxer $version (the service stops until the update is done)"
+  install -m 0755 "$tool" /usr/local/bin/proxer-rollback
+  [[ -e /usr/bin/proxer-rollback && ! -L /usr/bin/proxer-rollback ]] ||
+    ln -sfn /usr/local/bin/proxer-rollback /usr/bin/proxer-rollback
+  SERVICE_STOPPED=yes
+  systemctl stop proxer.service 2>/dev/null || true
+  install -d -m 0700 "$ROLLBACK_DIR" "$dir"
+  for p in "$VENV" "$CONF_DIR" "$DATA_DIR" /etc/systemd/system/proxer.service \
+    /etc/systemd/system/proxer-backup.service /etc/systemd/system/proxer-backup.timer \
+    /usr/local/bin/proxer /usr/local/bin/proxer-update /etc/motd; do
+    [[ -e "$p" ]] && paths+=("${p#/}")
+  done
+  (
+    umask 077
+    {
+      echo "version=$version"
+      echo "commit=$PREV_COMMIT"
+      echo "created=$(date -Is)"
+      echo "target=${SRC_REF#refs/tags/}"
+    } >"$dir/meta"
+    tar -czpf "$dir/files.tar.gz" --numeric-owner -C / --exclude="${DATA_DIR#/}/backups" "${paths[@]}"
+  ) || { rm -rf "$dir"; msg_error "could not save the rollback point (disk full?): nothing was changed"; exit 1; }
+  ROLLBACK_POINT="$name"
+  # Keep the newest ones (the names sort by date).
+  local old
+  while IFS= read -r old; do
+    [[ -n "$old" && -d "$ROLLBACK_DIR/$old" ]] && rm -rf "${ROLLBACK_DIR:?}/$old"
+  done < <(find "$ROLLBACK_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort | head -n "-$PROXER_ROLLBACK_KEEP")
+  msg_ok "Saved the rollback point $name ($(du -sh "$dir" | cut -f1) in $ROLLBACK_DIR)"
 }
 
 build_ui() {
@@ -545,6 +649,7 @@ motd() {
   Proxer: $(ui_url)
   Service:  systemctl status proxer   Logs: journalctl -u proxer -f
   Update:   proxer-update             Proxmox token: $CONF_DIR/secrets.env
+  Undo it:  proxer-rollback           (the state before the last update)
   Check:    proxer doctor             Backup: proxer backup (daily timer, $DATA_DIR/backups)
   Version:  PROXER_VERSION=X.Y.Z proxer-update pins a release
   API:      proxer token create NAME  (then: curl -H "Authorization: Bearer pxr_..." .../api/vms)
@@ -556,12 +661,15 @@ EOF
 main() {
   [[ $(id -u) -eq 0 ]] || { msg_error "run as root"; exit 1; }
   [[ -e "$CONF_DIR/proxer.env" || -e "$WORKSPACE/proxer.yaml" ]] || FRESH=yes
+  [[ "$PROXER_ROLLBACK_KEEP" =~ ^[1-9][0-9]*$ ]] || PROXER_ROLLBACK_KEEP=2
+  keep_settings
   install_packages
   create_user
   resolve_version
   fetch_source
   use_release_installer
   build_ui
+  create_rollback_point
   install_app
   configure
   set_admin_password
@@ -571,7 +679,12 @@ main() {
   install_backup_timer
   check_storage_mount
   motd
-  msg_ok "Proxer is installed"
+  if [[ -n "$ROLLBACK_POINT" ]]; then
+    msg_ok "Proxer is updated. To go back to the state before: proxer-rollback"
+    ROLLBACK_POINT=""
+  else
+    msg_ok "Proxer is installed"
+  fi
   show_backup_passphrase
 }
 
