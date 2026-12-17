@@ -65,7 +65,7 @@ list_points() {
     [[ -n "$p" ]] || continue
     found=yes
     printf '%-28s Proxer %-10s saved %s, %s\n' "$p" "$(meta "$p" version)" "$(meta "$p" created)" \
-      "$(du -sh "$ROLLBACK_DIR/$p" | cut -f1)"
+      "$(du -sh --apparent-size "$ROLLBACK_DIR/$p" | cut -f1)"
   done < <(points)
   [[ "$found" == yes ]] || echo "No rollback points in $ROLLBACK_DIR (an update saves one)."
 }
@@ -97,9 +97,12 @@ restore() {
   systemctl daemon-reload
   systemctl start proxer.service
   [[ ! -f /etc/systemd/system/proxer-backup.timer ]] || systemctl start proxer-backup.timer 2>/dev/null || true
-  local i
-  for i in $(seq 1 30); do
-    if systemctl is-active -q proxer.service && [[ "$i" -ge 3 ]]; then
+  # Running for a few seconds in a row: a service that crashes on start is restarted by systemd
+  # and looks active in between.
+  local up=0
+  for _ in $(seq 1 30); do
+    if systemctl is-active -q proxer.service; then up=$((up + 1)); else up=0; fi
+    if [[ $up -ge 5 ]]; then
       msg_ok "Proxer $(installed_version) is running again (rollback point $name)"
       return 0
     fi

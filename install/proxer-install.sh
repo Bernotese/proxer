@@ -168,9 +168,9 @@ resolve_version() {
   fi
   local tag
   if [[ -z "$PROXER_VERSION" || "$PROXER_VERSION" == latest ]]; then
-    msg_info "Looking up the latest release of $PROXER_REPO"
-    tag="$(latest_release)" || { msg_error "could not read the tags of $PROXER_REPO"; exit 1; }
-    [[ -n "$tag" ]] || { msg_error "found no release tag (vX.Y.Z) in $PROXER_REPO"; exit 1; }
+    msg_info "Looking up the latest release of $(repo_label)"
+    tag="$(latest_release)" || { msg_error "could not read the tags of $(repo_label)"; exit 1; }
+    [[ -n "$tag" ]] || { msg_error "found no release tag (vX.Y.Z) in $(repo_label)"; exit 1; }
     PROXER_TRACK=latest
   elif [[ "$PROXER_VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     tag="v${PROXER_VERSION#v}"
@@ -183,6 +183,9 @@ resolve_version() {
   SRC_REF="refs/tags/$tag"
 }
 
+# The repository URL without the access token it may carry (https://user:token@host/...).
+repo_label() { sed -E 's#^([a-z+]+://)[^/@]*@#\1#' <<<"$PROXER_REPO"; }
+
 fetch_source() {
   if [[ -n "$PROXER_SOURCE_TARBALL" ]]; then
     msg_info "Unpacking Proxer source from $PROXER_SOURCE_TARBALL"
@@ -192,7 +195,7 @@ fetch_source() {
     msg_ok "Unpacked Proxer source"
     return
   fi
-  msg_info "Fetching Proxer (${SRC_REF#refs/tags/}) from $PROXER_REPO"
+  msg_info "Fetching Proxer (${SRC_REF#refs/tags/}) from $(repo_label)"
   if [[ ! -d "$SRC_DIR/.git" ]]; then
     rm -rf "$SRC_DIR"
     quiet git init -q "$SRC_DIR"
@@ -285,7 +288,7 @@ create_rollback_point() {
   while IFS= read -r old; do
     [[ -n "$old" && -d "$ROLLBACK_DIR/$old" ]] && rm -rf "${ROLLBACK_DIR:?}/$old"
   done < <(find "$ROLLBACK_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort | head -n "-$PROXER_ROLLBACK_KEEP")
-  msg_ok "Saved the rollback point $name ($(du -sh "$dir" | cut -f1) in $ROLLBACK_DIR)"
+  msg_ok "Saved the rollback point $name ($(du -sh --apparent-size "$dir" | cut -f1) in $ROLLBACK_DIR)"
 }
 
 build_ui() {
