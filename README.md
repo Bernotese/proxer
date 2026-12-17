@@ -73,7 +73,9 @@ Unattended: `bash proxer.sh -y` with `PROXER_*` variables (see `proxer.sh --help
 
 The installer installs the latest release (tag `vX.Y.Z`; `PROXER_VERSION=X.Y.Z` picks one) with
 the dependency versions recorded in it (`backend/requirements.lock` with hashes,
-`frontend/package-lock.json`). Inside the container: `proxer-update` updates to the latest
+`frontend/package-lock.json`). To update, run the installer again: it finds the container, takes a
+snapshot, saves a rollback point and installs the new version; a failed update is put back
+automatically and `proxer-rollback` goes back by hand. Inside the container: `proxer-update` updates to the latest
 release, `PROXER_VERSION=X.Y.Z proxer-update` pins one (workspace and secrets stay), `proxer passwd` changes the admin password, logs are in `journalctl -u proxer`.
 
 | Path | What |
