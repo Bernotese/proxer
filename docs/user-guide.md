@@ -1620,7 +1620,8 @@ bash /root/proxer/install/proxer.sh --source /root/proxer # installed with varia
 
 It finds the container tagged `proxer` and offers to update it instead of creating a new one
 (`-y` updates without asking; `PROXER_CTID` picks one of several, `--new` creates another install,
-`PROXER_VERSION=X.Y.Z` names the release). Then it
+`PROXER_VERSION=X.Y.Z` names the release; without it the container gets the latest release and
+follows releases from then on, also when it was pinned to one before). Then it
 
 1. takes a snapshot of the container, `proxer-pre-update-<date>` (where the container's storage
    can do snapshots; the two newest are kept, `PROXER_SNAPSHOT=no` skips it),
