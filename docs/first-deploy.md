@@ -20,9 +20,11 @@ PROXER_REPO=https://oauth2:<TOKEN>@github.com/Bernotese/proxer.git \
   bash /root/proxer/install/proxer.sh
 ```
 
-With (a), `proxer-update` cannot fetch anything (there is no git remote in the container), and
-re-running `proxer.sh` would create a second container. To update, copy the
-new source in and re-run the in-container installer:
+Running `proxer.sh` again later **updates** the container it finds (tag `proxer`) instead of
+creating a second one: it takes a snapshot, saves a rollback point and installs the new version
+([user guide, section 14](user-guide.md#14-updating-proxer)). With (a), pass the updated checkout
+again (`--source /root/proxer`), because `proxer-update` cannot fetch anything (there is no git
+remote in the container). The same by hand:
 
 ```bash
 cd /root/proxer && git fetch --tags && git checkout vX.Y.Z   # the release to install

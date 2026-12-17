@@ -1483,7 +1483,8 @@ proxer …`. The commands run as the `proxer` user.
 | `proxer passwd [--stdin] [--user NAME]` | Set the password of `admin`, or of the user NAME |
 | `proxer backup [--dest DIR] [--keep N]`, `proxer backup --set-passphrase [--stdin] [--force]`, `proxer restore FILE [--force] [--passphrase-file FILE] [--backup-token]` | Backups |
 | `proxer version` | Version |
-| `proxer-update` | Update Proxer |
+| `proxer-update` | Update Proxer (saves a rollback point first) |
+| `proxer-rollback` | Go back to the state before the last update (`--list` shows the rollback points) |
 
 The job commands talk to the running service and print its log. They use `$PROXER_TOKEN`, or a
 token named `cli` that is created on first use and stored in `/etc/proxer/cli.token`.
@@ -1609,7 +1610,45 @@ takes exactly that source and exactly the dependency versions recorded in it: th
 from `backend/requirements.lock` (every file is checked against its SHA-256 hash, wheels only) and
 the UI's packages from `frontend/package-lock.json` (`npm ci`).
 
-If the container clones the repository itself (installation variant b):
+The simplest way is to **run the installer again** on the Proxmox host, exactly as for the first
+install:
+
+```bash
+bash /root/proxer/install/proxer.sh                       # installed with variant b (the container clones)
+bash /root/proxer/install/proxer.sh --source /root/proxer # installed with variant a (after `git pull` or a checkout of the tag)
+```
+
+It finds the container tagged `proxer` and offers to update it instead of creating a new one
+(`-y` updates without asking; `PROXER_CTID` picks one of several, `--new` creates another install,
+`PROXER_VERSION=X.Y.Z` names the release). Then it
+
+1. takes a snapshot of the container, `proxer-pre-update-<date>` (where the container's storage
+   can do snapshots; the two newest are kept, `PROXER_SNAPSHOT=no` skips it),
+2. fetches and builds the new version while the old one keeps running,
+3. stops Proxer and saves a **rollback point** inside the container: the installed program and web
+   UI, `/etc/proxer` (settings, secrets, keys), `/var/lib/proxer` (workspace, secret store, run
+   history; not the backup archives), the systemd units and the wrappers,
+4. installs the new version and starts it. Proxer is offline for about a minute.
+
+If any step after the rollback point fails, or the new version does not answer, the installer puts
+the rollback point back by itself and the old version runs again. Nothing is left half-updated.
+
+To go back by hand after an update that went through:
+
+```bash
+pct exec <CTID> -- proxer-rollback --list     # the rollback points (the two newest are kept)
+pct exec <CTID> -- proxer-rollback            # back to the state before the last update (asks first)
+pct rollback <CTID> proxer-pre-update-<date>  # the whole container, also the system packages
+```
+
+`proxer-rollback` replaces everything written since the update (spec changes, secrets, settings)
+with the saved state; before it does, it adds the current state to the normal backups
+(`/var/lib/proxer/backups`), which a rollback never touches. VMs on Proxmox are not changed by a
+rollback. The rollback points are in `/var/lib/proxer-rollback` (root only, because they hold the
+secrets and keys of the install, like `/etc/proxer` itself).
+
+The same update, with the same rollback point, runs from inside the container when it cloned the
+repository itself (installation variant b):
 
 ```bash
 pct exec <CTID> -- proxer-update                              # what this install follows
@@ -1649,7 +1688,10 @@ pct exec <CTID> -- env PROXER_SOURCE_TARBALL=/root/proxer-src.tar.gz bash /root/
 The tarball is installed as it is (it is your copy of the source); its `requirements.lock` and
 `package-lock.json` pin the dependencies in the same way.
 
-Do not re-run `proxer.sh` to update, because it creates a second container. To fix the Proxmox
+The rollback point and `proxer-rollback` come with the installer of 0.10.1: an update *to* an
+older release has only the container snapshot.
+
+To fix the Proxmox
 role (after an upgrade from PVE 8 to 9, after adding a storage, or to move an install from before
 0.3 to the least-privilege setup), run `bash proxer.sh --fix-permissions <CTID>` on the host. It
 narrows the role to the pool and the paths above, makes the token privilege separated, moves the
@@ -1659,7 +1701,7 @@ restarts Proxer.
 The update to 0.3 moves the UI to `https://<ip>:8443` with a self-signed certificate; the old
 `http://<ip>:8080` redirects there. `PROXER_TLS=no proxer-update` keeps plain HTTP.
 
-Make a backup first (`proxer backup`). An update has no automatic rollback.
+An existing install keeps its ports and its TLS setting on every update.
 
 ---
 

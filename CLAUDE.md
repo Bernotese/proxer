@@ -86,8 +86,11 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/components/        Shared UI (ui.tsx, icons.tsx, ModuleInputs, PlanTable, RunButtons, LiveStatus,
                          SecretRef, CommandPalette, SessionExpired)
 install/                 Bash installers in the style of the Proxmox community scripts
-  proxer.sh              Runs on the PVE host: storage, LXC, PVE user/role/token, then calls:
-  proxer-install.sh      Runs inside the container: build UI, venv, proxer.service, SSH key, backup timer
+  proxer.sh              Runs on the PVE host: storage, LXC, PVE user/role/token, then calls the next one.
+                         Run again, it updates the existing container (snapshot, then `proxer-update`)
+  proxer-install.sh      Runs inside the container: build UI, venv, proxer.service, SSH key, backup timer;
+                         on an update it saves a rollback point first and puts it back when a step fails
+  proxer-rollback.sh     Installed as `proxer-rollback`: puts a rollback point back
   proxer-template.sh
 docs/                    English user and design docs
 ```
