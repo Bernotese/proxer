@@ -146,7 +146,7 @@ in the web UI) PROXER_STORAGE_ID PROXER_STORAGE_PATH PROXER_REPO PROXER_RAW
 PROXER_VERSION (latest (default) or a release such as 0.10.0) PROXER_REF (development: a
 branch instead of a release) PROXER_BACKUP_ENCRYPT (yes/no: encrypted backups, default yes)
 PROXER_SNAPSHOT (yes/no: snapshot of the container before an update, default yes). For an update,
-PROXER_CTID names the container and PROXER_VERSION the release (default: what the install follows).
+PROXER_CTID names the container and PROXER_VERSION the release (default: the latest).
 EOF
   exit 0
 }
@@ -656,7 +656,9 @@ update_existing() {
   pct exec "$CTID" -- test -x /opt/proxer/venv/bin/proxer ||
     die "Container $CTID is tagged 'proxer' but holds no Proxer install. Use --new, or PROXER_CTID for another container."
   before="$(ct_proxer_version)"
-  target="what this install follows (normally the latest release)"
+  # Like a new install: the latest release unless another one is named. (Inside the container,
+  # a plain `proxer-update` stays on a pinned release instead.)
+  target="the latest release"
   if [[ -n "$PROXER_SOURCE" ]]; then
     [[ -f "$PROXER_SOURCE/install/proxer-install.sh" ]] || die "--source $PROXER_SOURCE is not a Proxer checkout."
     target="the local source $PROXER_SOURCE"
@@ -666,6 +668,8 @@ update_existing() {
   elif [[ -n "$PROXER_REF" ]]; then
     target="branch $PROXER_REF"
     envs+=("PROXER_REF=$PROXER_REF")
+  else
+    envs+=("PROXER_VERSION=latest")
   fi
   if [[ -z "$PROXER_SOURCE" ]] && ! pct exec "$CTID" -- test -d /opt/proxer/src/.git; then
     die "Container $CTID was installed from a local checkout (--source), so it cannot fetch a release itself. Update it the same way: bash proxer.sh --source <checkout of the new version>"
