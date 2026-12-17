@@ -245,9 +245,20 @@ keep_settings() {
   PROXER_TLS="${PROXER_TLS:-${tls:-yes}}"
 }
 
-# Everything an update changes, saved before it changes: the installed program (venv), settings
-# and secrets ($CONF_DIR), the data ($DATA_DIR without the backup archives), the systemd units and
-# the wrappers. The service is stopped from here until the new version starts, so the copy is
+# The built web UI is served from the source directory, which fetch_source and build_ui replace:
+# set the installed one aside before that, for the rollback point.
+STATIC_DIR="$SRC_DIR/backend/proxer/static"
+save_previous_ui() {
+  [[ "$FRESH" != yes && -f "$STATIC_DIR/index.html" ]] || return 0
+  install -d -m 0700 "$ROLLBACK_DIR"
+  rm -rf "$ROLLBACK_DIR/.staging"
+  mkdir -p "$ROLLBACK_DIR/.staging${STATIC_DIR%/*}"
+  cp -a "$STATIC_DIR" "$ROLLBACK_DIR/.staging${STATIC_DIR%/*}/"
+}
+
+# Everything an update changes, saved before it changes: the installed program (venv and web UI),
+# settings and secrets ($CONF_DIR), the data ($DATA_DIR without the backup archives), the systemd
+# units and the wrappers. The service is stopped from here until the new version starts, so the copy is
 # consistent and nothing is written to it afterwards.
 create_rollback_point() {
   [[ "$FRESH" != yes && -x "$VENV/bin/python" ]] || return 0
@@ -256,6 +267,8 @@ create_rollback_point() {
     msg_warn "This source has no install/proxer-rollback.sh (before 0.10.1): updating without a rollback point"
     return 0
   fi
+  local staging="$ROLLBACK_DIR/.staging" ui=()
+  [[ ! -d "$staging$STATIC_DIR" ]] || ui=(-C "$staging" "${STATIC_DIR#/}")
   version="$("$VENV/bin/python" -c 'import proxer; print(proxer.__version__)' 2>/dev/null || echo unknown)"
   [[ "$version" =~ ^[A-Za-z0-9._+-]+$ ]] || version=unknown
   name="$(date +%Y%m%d-%H%M%S)-v$version"
@@ -280,14 +293,15 @@ create_rollback_point() {
       echo "created=$(date -Is)"
       echo "target=${SRC_REF#refs/tags/}"
     } >"$dir/meta"
-    tar -czpf "$dir/files.tar.gz" --numeric-owner -C / --exclude="${DATA_DIR#/}/backups" "${paths[@]}"
+    tar -czpf "$dir/files.tar.gz" --numeric-owner -C / --exclude="${DATA_DIR#/}/backups" "${paths[@]}" "${ui[@]}"
   ) || { rm -rf "$dir"; msg_error "could not save the rollback point (disk full?): nothing was changed"; exit 1; }
+  rm -rf "$staging"
   ROLLBACK_POINT="$name"
   # Keep the newest ones (the names sort by date).
   local old
   while IFS= read -r old; do
     [[ -n "$old" && -d "$ROLLBACK_DIR/$old" ]] && rm -rf "${ROLLBACK_DIR:?}/$old"
-  done < <(find "$ROLLBACK_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort | head -n "-$PROXER_ROLLBACK_KEEP")
+  done < <(find "$ROLLBACK_DIR" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -printf '%f\n' | sort | head -n "-$PROXER_ROLLBACK_KEEP")
   msg_ok "Saved the rollback point $name ($(du -sh --apparent-size "$dir" | cut -f1) in $ROLLBACK_DIR)"
 }
 
@@ -666,6 +680,7 @@ main() {
   [[ -e "$CONF_DIR/proxer.env" || -e "$WORKSPACE/proxer.yaml" ]] || FRESH=yes
   [[ "$PROXER_ROLLBACK_KEEP" =~ ^[1-9][0-9]*$ ]] || PROXER_ROLLBACK_KEEP=2
   keep_settings
+  save_previous_ui
   install_packages
   create_user
   resolve_version

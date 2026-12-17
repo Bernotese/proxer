@@ -2,7 +2,7 @@
 # Proxer rollback (installed as /usr/local/bin/proxer-rollback inside the Proxer container)
 #
 # Puts back a rollback point: the state the in-container installer (install/proxer-install.sh)
-# saved right before an update. That is the installed program (venv), settings and secrets
+# saved right before an update. That is the installed program (venv and web UI), settings and secrets
 # (/etc/proxer), the data (/var/lib/proxer without the backup archives), the systemd units and the
 # wrappers. The installer calls this itself when an update fails.
 #
@@ -23,6 +23,7 @@ VENV="$APP_DIR/venv"
 CONF_DIR=/etc/proxer
 DATA_DIR=/var/lib/proxer
 ROLLBACK_DIR=/var/lib/proxer-rollback
+STATIC_DIR="$SRC_DIR/backend/proxer/static"
 
 if [[ -t 1 ]]; then
   GN=$'\e[1;92m' RD=$'\e[01;31m' YW=$'\e[33m' CL=$'\e[m'
@@ -49,7 +50,7 @@ points() {
   local d
   while IFS= read -r d; do
     [[ -s "$ROLLBACK_DIR/$d/files.tar.gz" && -f "$ROLLBACK_DIR/$d/meta" ]] && echo "$d"
-  done < <(find "$ROLLBACK_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort)
+  done < <(find "$ROLLBACK_DIR" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -printf '%f\n' | sort)
   return 0
 }
 
@@ -80,6 +81,8 @@ restore() {
 
   msg_info "Putting back Proxer $(meta "$name" version)"
   rm -rf "$VENV"
+  # The web UI is served from the source directory; the rollback point holds the build that was installed.
+  if tar -tzf "$dir/files.tar.gz" "${STATIC_DIR#/}/index.html" >/dev/null 2>&1; then rm -rf "$STATIC_DIR"; fi
   local d
   for d in "$CONF_DIR" "$DATA_DIR"; do
     [[ -d "$d" && ! -L "$d" ]] || continue
