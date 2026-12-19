@@ -14,7 +14,9 @@ read live as the actual state.
 Read first: [docs/architecture.md](docs/architecture.md) (design, data flow, API table),
 [docs/engine-plan.md](docs/engine-plan.md) (plan and roadmap, section 13 = next milestones),
 [docs/modules.md](docs/modules.md) (module format), [docs/user-guide.md](docs/user-guide.md),
-[docs/first-deploy.md](docs/first-deploy.md), [docs/ci.md](docs/ci.md).
+[docs/first-deploy.md](docs/first-deploy.md), [docs/reference.md](docs/reference.md) (installer, paths,
+environment variables, CLI), [docs/development.md](docs/development.md), [docs/ci.md](docs/ci.md).
+The README is the short overview with screenshots; details belong in `docs/`.
 
 ## Layout
 

@@ -1,190 +1,120 @@
 # Proxer
 
-The brain of your Proxmox homelab: VMs, OS images and the software on them, from one web UI,
-one API and one git repository.
+Manage the VMs of your Proxmox homelab, their OS images and the software on them from one web UI,
+with everything kept as plain YAML in a git repository.
 
-Proxer runs in one LXC container on your Proxmox host. You click a VM together (or write
-`vms/web01.yaml`, or call the API), Proxer shows a plan of what will change on Proxmox, then
-applies it through the Proxmox API and configures the guest over SSH with small, readable
-modules. Every change is a git commit. Drift checks show what was changed by hand.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/machines-dark.png">
+  <img src="docs/screenshots/machines-light.png" alt="The Machines page: every VM with its state, size, address and load">
+</picture>
 
-- **Native engine.** No Terraform, no Ansible, no state file: Proxmox is read live, the spec in
-  git is the desired state. Proxmox VE 8.4+ and 9, Ubuntu and Debian guests.
-- **Images.** Ubuntu 26.04/24.04/22.04 and Debian 13/12 cloud images become templates, one per image,
-  with the guest agent baked in, customised (packages, files, commands) and rebuilt on a schedule
-  if you like.
-- **Modules.** `base`, `ssh`, `firewall`, `motd`, `zsh`, `docker`, `compose-app`, `container`,
-  `nginx`, `apache`, `postgresql`, `mariadb`, `nfs`, `router`, `node-exporter`, and your own in a
-  few lines of YAML ([docs/modules.md](docs/modules.md)).
-- **Rollout page.** One place that shows what a change does, stage by stage (spec, Proxmox,
-  guests, drift check), before you run it.
-- **Jobs (pipelines).** Job definitions in `jobs/*.yaml` with stages and steps, run by hand, on a
-  cron schedule or from a webhook, with Discord notifications;
-  failed runs, new drift and new vulnerabilities also reach you over Discord, ntfy or e-mail.
-- **Secret store.** An encrypted vault with environments and per-user access; specs only hold
-  references.
-- **Updates and vulnerabilities.** Pending apt packages, newer container images and known
-  vulnerabilities (OSV.dev) per machine; upgrades run as jobs.
-- **Users and roles** (admin, operator, viewer), **API tokens** with scopes, and an **MCP server**
-  for AI agents. Everything in the UI is also in the API.
-- **Drift, schedules, live status, system log.**
+## What it does
 
-**Deploying for the first time? Follow [docs/first-deploy.md](docs/first-deploy.md).**
-Day-to-day use (settings, images, machines, modules, drift, API, backups, updates):
-[docs/user-guide.md](docs/user-guide.md).
-Design: [docs/architecture.md](docs/architecture.md), plan and roadmap:
-[docs/engine-plan.md](docs/engine-plan.md), CI: [docs/ci.md](docs/ci.md).
+- **Click a VM together.** Name, image, size, network and software in four steps. Proxer shows a plan
+  of what will change on Proxmox before anything runs.
+- **Software as modules.** Docker, Nginx, PostgreSQL, a firewall and more are ticked per machine;
+  your own module is a few lines of YAML.
+- **Clean infrastructure as code.** Every change in the UI is a commit in a git repository of
+  readable YAML files. Edit them by hand, through the API or with an AI agent instead, it is the same.
+- **Jobs and schedules.** Run rollouts, checks and upgrades by hand, on a cron schedule or from a
+  webhook, and get told on Discord, ntfy or by e-mail when something fails.
+- **Drift.** See what was changed by hand on Proxmox or on a guest, then take it over or put it back.
+- **Updates and vulnerabilities.** Pending packages, newer container images and known
+  vulnerabilities per machine; upgrades run as jobs.
 
-## Install on Proxmox
+Proxer runs in one LXC container on the Proxmox host (Proxmox VE 8.4+ and 9) and manages Ubuntu and
+Debian guests. The full list of features is in the [reference](docs/reference.md#features-in-full).
 
-Run this on the Proxmox VE host (8.4+ or 9) as root:
+## Quick start
+
+Run this on the Proxmox VE host as root:
 
 ```bash
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/Bernotese/proxer/main/install/proxer.sh)"
 ```
 
-It shows one settings form in the terminal (ID, hostname, CPU/RAM/disk, storages, bridge, VLAN,
-static IP, ports, version, repository and access token): select a line to change it, then
-**Install**. After that it:
+1. Check the settings form in the terminal (container ID, storage, bridge, address) and choose
+   **Install**. At the end the installer prints the URL, the admin password and the backup
+   passphrase. Store the passphrase somewhere else.
+2. Open the URL, log in as `admin` and build the `ubuntu-24.04` image under **Images**.
+3. Create your first machine under **Machines** with **New machine**, then **Review & roll out**.
 
-1. creates the directory storage `proxer` (`/var/lib/proxer-storage`, content `snippets` and
-   `import`) for cloud-init snippets and image downloads,
-2. creates an unprivileged Debian LXC (`nesting=1`, starts on boot, tag `proxer`) with that
-   storage bind-mounted at `/mnt/proxer-storage`,
-3. creates the Proxmox user `proxer@pve`, a role `Proxer` with only the privileges the engine
-   needs, the pool `proxer` (every VM and template Proxer creates goes there) and a privilege
-   separated API token. The role is granted on that pool, the VM storages, the node and the
-   bridges, not on `/`. The token is stored in `/etc/proxer/secrets.env` together with the
-   endpoint it is bound to, and the cluster CA goes to `/etc/proxer/pve-ca.pem`,
-4. builds the UI and installs Proxer as `proxer.service`, generates Proxer's SSH key
-   (`/etc/proxer/ssh/id_ed25519`) and seeds the settings (endpoint, node, storage, bridge),
-5. creates a self-signed certificate (the UI is served over HTTPS on port 8443; port 8080 only
-   redirects), sets a random admin password, creates a backup passphrase and installs a daily
-   timer for encrypted backups, and prints the URL, the password and the backup passphrase (once
-   each: store the passphrase somewhere else) and a `proxer doctor` readiness report.
+To update, run the same command again. The walk-through with every step and what to do when
+something fails is in [docs/first-deploy.md](docs/first-deploy.md).
 
-An install from before 0.3 is brought to the same least-privilege setup with
-`bash proxer.sh --fix-permissions <CTID>` on the host.
+## A short tour
 
-Then build the `ubuntu-24.04` image under **Images** and create your first VM.
+<table>
+  <tr>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/machine-new-step1-dark.png">
+        <img src="docs/screenshots/machine-new-step1-light.png" alt="New machine, step 1 of 4">
+      </picture>
+      <b>New machine.</b> Four steps from the name to the rollout, with a summary beside the form.
+    </td>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/modules-dark.png">
+        <img src="docs/screenshots/modules-light.png" alt="The Modules page">
+      </picture>
+      <b>Modules.</b> The software you can put on a machine, built in or your own.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/run-dark.png">
+        <img src="docs/screenshots/run-light.png" alt="A run of a job with its stages and log">
+      </picture>
+      <b>Runs.</b> Each run of a job shows its stages, the machines it touched and the log.
+    </td>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/code-dark.png">
+        <img src="docs/screenshots/code-light.png" alt="The Code page with the YAML file of a machine">
+      </picture>
+      <b>Code.</b> The git repository behind the UI: one YAML file per machine, image, module and job.
+    </td>
+  </tr>
+</table>
 
-Unattended: `bash proxer.sh -y` with `PROXER_*` variables (see `proxer.sh --help`), e.g.
-`PROXER_CTID=150 PROXER_IP=192.168.1.20/24 PROXER_GW=192.168.1.1`. From a local checkout
-(also works when the repository is private): `bash install/proxer.sh --source .`. For a private
-repository, run the installer from a checkout cloned with an access token (it takes repository and
-token from there), or set the token in the form or as `PROXER_REPO_TOKEN`.
+## How it works
 
-The installer installs the latest release (tag `vX.Y.Z`; `PROXER_VERSION=X.Y.Z` picks one) with
-the dependency versions recorded in it (`backend/requirements.lock` with hashes,
-`frontend/package-lock.json`). To update, run the installer again: it finds the container, takes a
-snapshot, saves a rollback point and installs the new version; a failed update is put back
-automatically and `proxer-rollback` goes back by hand. Inside the container: `proxer-update` updates to the latest
-release, `PROXER_VERSION=X.Y.Z proxer-update` pins one (workspace and secrets stay), `proxer passwd` changes the admin password, logs are in `journalctl -u proxer`.
+The git repository (the workspace) is the desired state, and Proxmox is read live as the actual
+state. Proxer compares the two, shows the difference as a plan and applies it through the Proxmox
+API. The guests are then configured over SSH by the modules, which check first and change only
+what differs. There is no Terraform, no Ansible, no database and no state file. Details:
+[docs/architecture.md](docs/architecture.md).
 
-| Path | What |
+```mermaid
+flowchart LR
+  you([Web UI, API, CLI]) --> ws[(Workspace<br>YAML in git)]
+  ws --> engine[Proxer engine]
+  engine -->|REST API| pve[Proxmox VE]
+  engine -->|SSH, modules| guests[Guests]
+  pve -. actual state .-> engine
+```
+
+## Keyboard shortcuts
+
+| Key | What |
 |---|---|
-| `/opt/proxer/{src,venv}` | source and Proxer venv |
-| `/etc/proxer/` | `proxer.env`, `secrets.env` (Proxmox token), `ssh/`, `admin.hash`, `api-tokens.json`, `vault.key` (key of the secret store), `backup.pass` (backup passphrase) |
-| `/var/lib/proxer/workspace` | the git repo: `vms/`, `images/`, `modules/`, `jobs/`, `baseline.yaml`, `proxer.yaml` |
-| `/mnt/proxer-storage` | the host's `proxer` storage (snippets, image imports) |
+| `Ctrl K` or `/` | Search and jump to a page, machine, image or module |
+| `1` to `9`, `0` | Open one of the ten areas of the navigation |
+| `,` | Settings |
+| `T` | Switch between light and dark |
+| `Ctrl Enter` | Machine editor: next step, or save |
+| `B` | Machine editor: show or hide the blueprint (YAML) |
+| `?` | All shortcuts |
 
-## API
+## More
 
-Everything the UI does goes through the REST API (OpenAPI at `/api/docs`). For scripts and AI
-agents, create a token (Settings > API tokens, or `proxer token create NAME` in the container):
-
-```bash
-export PROXER=https://192.168.1.20:8443 TOKEN=pxr_…   # add --cacert or -k for the self-signed certificate
-curl -s -H "Authorization: Bearer $TOKEN" $PROXER/api/plan
-curl -s -H "Authorization: Bearer $TOKEN" -X PUT $PROXER/api/vms/web01 \
-  -H 'Content-Type: application/json' \
-  -d '{"name": "web01", "image": "ubuntu-24.04", "cores": 2, "memory_mb": 2048,
-       "modules": [{"id": "base"}, {"id": "docker"}]}'
-curl -s -H "Authorization: Bearer $TOKEN" -X POST $PROXER/api/jobs \
-  -H 'Content-Type: application/json' -d '{"action": "deploy", "target": "web01"}'
-```
-
-JSON Schemas for every file type:
-`/api/schema/{vm,image,module,settings,baseline,job}`. The
-workspace's `AGENTS.md` explains the layout and rules for AI agents.
-
-## Development
-
-```bash
-# backend
-cd backend && python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
-make passwd             # set the admin password for the dev backend (stored in ./dev-config)
-make dev-backend        # http://localhost:8080 (API), workspace in ./workspace
-
-# frontend
-cd frontend && npm install
-make dev-frontend       # http://localhost:5173, proxies /api
-
-make test               # backend tests
-make build              # UI into backend/proxer/static, then `proxer serve` serves everything on :8080
-```
-
-Runs need `ssh` on the PATH and a Proxmox API token in `/etc/proxer/secrets.env` (override
-with `PROXER_SECRETS`):
-
-```
-PROXMOX_VE_API_TOKEN=proxer@pve!proxer=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
-```
-
-## Login
-
-The UI and API are behind a login with a user name and a password. The owner account is `admin`:
-set its password inside the container with `proxer passwd` (or
-`echo "$PW" | proxer passwd --stdin` from a script). Further users with a role are created under
-**Users** or with `proxer user add NAME --role admin|operator|viewer`:
-
-| Role | May |
-|---|---|
-| admin | everything, including users, API tokens, settings, secret environments and the system log |
-| operator | change the spec and start runs (machines, images, modules, jobs, rollouts, updates) |
-| viewer | read only; the UI shows its pages without the write actions |
-
-What a user sees of the secret store is set per secret environment, not by the role alone.
-
-Everyone changes their own password under Settings. The scrypt hash of the owner is stored in
-`/etc/proxer/admin.hash`, further users in `/etc/proxer/users.json`, and sessions are signed with
-`/etc/proxer/session.key` (all mode 600). Changing a password logs out that user's sessions
-(changing the owner's logs out everyone). After 5 wrong passwords from one address, login is
-locked for that address for 15 minutes.
-
-If a reverse proxy with its own login (Authelia, Authentik, …) sits in front of Proxer, you can
-turn the built-in login off with `PROXER_AUTH=off`. Never do that on a port others can reach.
-
-## Configuration
-
-Environment variables: `PROXER_WORKSPACE` (default `./workspace`), `PROXER_CONFIG_DIR`
-(default `/etc/proxer`), `PROXER_SECRETS` (default `$PROXER_CONFIG_DIR/secrets.env`),
-`PROXER_SSH_KEY`, `PROXER_TOKENS_FILE`, `PROXER_AUTH` (`on`/`off`), `PROXER_HOST` (default
-`0.0.0.0`), `PROXER_PORT` (default `8080`), `PROXER_TLS_CERT` and `PROXER_TLS_KEY` (serve HTTPS),
-`PROXER_HTTP_REDIRECT_PORT` (plain HTTP that only redirects to HTTPS), `PROXER_LOG_LEVEL`
-(`debug`, `info` (default), `warning`, `error`; the Log level setting in the UI wins),
-`PROXER_LOG_FORMAT` (`text` or `json`), `PROXER_LOG_FILE` (also log to this file, rotated),
-`PROXER_FORWARDED_ALLOW_IPS` (reverse proxies whose `X-Forwarded-*` headers are trusted, default
-`127.0.0.1`), `PROXER_BACKUP_DIR` (default: `backups/` next to the workspace), `PROXER_BACKUP_PASSPHRASE_FILE`
-(default: `backup.pass` in `$PROXER_CONFIG_DIR`; backups are encrypted when it exists),
-`PROXER_VAULT_KEY_FILE`, `PROXER_PASSWORD_FILE`, `PROXER_SESSION_KEY_FILE` (default: `vault.key`,
-`admin.hash`, `session.key` in `$PROXER_CONFIG_DIR`), `PROXER_STATIC` (directory of the built
-UI), `PROXER_GIT_NAME` and `PROXER_GIT_EMAIL` (author of the workspace commits). For the CLI's
-job commands: `PROXER_URL` (default: the local service) and `PROXER_TOKEN` (an API token; by
-default the CLI keeps its own in `$PROXER_CONFIG_DIR/cli.token`).
-
-CLI:
-
-| Command | What |
-|---|---|
-| `proxer serve [--host H] [--port P]` | run the web UI and API (default) |
-| `proxer passwd [--stdin] [--user NAME]` | set the password of `admin` (or of NAME) |
-| `proxer user add NAME [--role R] [--stdin]`, `proxer user list`, `proxer user remove NAME` | further logins with a role |
-| `proxer token create NAME [--scope read\|write\|admin\|secrets] [--expires-days N]`, `proxer token list`, `proxer token revoke NAME` | API tokens |
-| `proxer doctor` | readiness checks |
-| `proxer trust [--endpoint URL] [--ca FILE] [-y]` | bind the Proxmox token to an endpoint and pin its certificate |
-| `proxer set KEY VALUE` | change one setting in `proxer.yaml` (validated and committed) |
-| `proxer plan`, `proxer apply [VM]`, `proxer deploy [VM]` (`--allow-destroy`, `--allow-replace`), `proxer configure [VM] [--check]`, `proxer drift`, `proxer image build ID` | start a run through the local API and follow its log |
-| `proxer backup [--dest DIR] [--keep N]`, `proxer restore FILE [--force] [--passphrase-file FILE] [--backup-token]` | archive and restore workspace and `/etc/proxer` (encrypted when a passphrase file exists) |
-| `proxer backup --set-passphrase [--stdin] [--force]` | create the passphrase file that makes backups encrypted (prints a generated passphrase once) |
-| `proxer version` | print the version |
+- [First deploy](docs/first-deploy.md): install, first image, first VM, troubleshooting
+- [User guide](docs/user-guide.md): every page and setting, backups, updating,
+  [security notes](docs/user-guide.md#15-security-notes)
+- [Reference](docs/reference.md): what the installer does, paths, login and roles, API,
+  environment variables, CLI
+- [Modules](docs/modules.md): the module format and how to write your own
+- [Architecture](docs/architecture.md) and [plan and roadmap](docs/engine-plan.md)
+- [Development](docs/development.md), [CI](docs/ci.md) and [UI design](docs/ui-design.md)
