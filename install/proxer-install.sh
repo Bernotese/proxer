@@ -419,8 +419,6 @@ EOF
   if [[ -n "$own" ]]; then
     printf '%s\n' "$own" | as_proxer tee -a "$CONF_DIR/proxer.env" >/dev/null
   fi
-  # Left over from Proxer 0.1 (Terraform + Ansible); no longer used.
-  rm -rf "$DATA_DIR/.terraform.d"
   as_proxer chmod 0644 "$CONF_DIR/proxer.env"
 
   # Proxmox API token. The host script fills it in; otherwise leave a template.

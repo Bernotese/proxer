@@ -174,14 +174,6 @@ every VM next to your keys, so Proxer can log in even when a machine has its own
   in progress when Proxer stopped is shown as failed; read the plan on the Rollout page (or
   `proxer plan`) before starting it again.
 
-## Upgrading from 0.1 (Terraform + Ansible)
-
-`vms/*.yaml` keeps working (`template` is read as `image`, `apps` as `modules`). VMs created by
-Terraform already carry the `proxer` tag and are matched by the VM ID in `.proxer/outputs.json`
-or by name on the first plan. Templates from `install/proxer-template.sh` keep working when they
-are listed under Settings > static templates. The old `terraform/` and `ansible/` folders are
-no longer used and can be deleted from the workspace.
-
 ## Troubleshooting
 
 | Symptom | Cause / fix |

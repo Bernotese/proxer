@@ -266,8 +266,11 @@ The "State" column is the state as of 0.10; the version numbers the plan once ga
 
 ## 12. Migration from the Terraform/Ansible version
 
-- `vms/*.yaml` keeps its shape. `template:` becomes `image:` (old key still read).
-  `apps:` becomes `modules:` (old key still read); app vars map 1:1 to module inputs.
+Historical: the old keys below were read up to 0.11.1; later versions no longer load a workspace
+written by 0.1.
+
+- `vms/*.yaml` keeps its shape. `template:` becomes `image:`. `apps:` becomes `modules:`; app vars
+  map 1:1 to module inputs.
 - The five catalog apps are ported to modules: base, docker, nginx, postgresql, node-exporter.
 - Templates built by `install/proxer-template.sh` keep working as *static templates*
   (`settings.templates`), so nothing needs rebuilding.

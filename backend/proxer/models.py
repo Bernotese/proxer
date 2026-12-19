@@ -8,8 +8,6 @@
     integrations/<id>.yaml  Integration (a connection to an external application, e.g. a DNS server)
     certificates/<id>.yaml  Certificate (Let's Encrypt over DNS-01, stored in the secret store)
     proxer.yaml          Settings
-
-Older files written by the Terraform version (``template``, ``apps``, ``vars``) still load.
 """
 from __future__ import annotations
 
@@ -154,14 +152,6 @@ class ModuleSelection(BaseModel):
     id: str
     inputs: dict[str, Any] = Field(default_factory=dict)
 
-    @model_validator(mode="before")
-    @classmethod
-    def _legacy(cls, data: Any) -> Any:
-        if isinstance(data, dict) and "vars" in data and "inputs" not in data:
-            data = {**data, "inputs": data["vars"]}
-            data.pop("vars")
-        return data
-
 
 class VM(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
@@ -207,12 +197,6 @@ class VM(BaseModel):
     def _legacy(cls, data: Any) -> Any:
         if isinstance(data, dict):
             data = dict(data)
-            if "template" in data and "image" not in data:
-                data["image"] = data.pop("template")
-            data.pop("template", None)
-            if "apps" in data and "modules" not in data:
-                data["modules"] = data.pop("apps")
-            data.pop("apps", None)
             if "network" in data:  # files and clients from before 0.4 have one card: it becomes net0
                 legacy = data.pop("network")
                 rest = list(data.get("networks") or [])[1:]
@@ -1215,11 +1199,3 @@ class Settings(BaseModel):
     @classmethod
     def _duser(cls, v: str) -> str:
         return _match(USER_RE, "Linux user name", v) or v
-
-    @model_validator(mode="before")
-    @classmethod
-    def _legacy(cls, data: Any) -> Any:
-        if isinstance(data, dict) and "ansible_user" in data:
-            data = dict(data)
-            data.setdefault("ssh_user", data.pop("ansible_user"))
-        return data

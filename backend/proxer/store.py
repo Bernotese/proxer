@@ -109,10 +109,8 @@ class Store:
             if not keep.exists():
                 keep.write_text("")
         gi = self.root / ".gitignore"
-        if not gi.exists() or "terraform" in gi.read_text():
-            gi.write_text(GITIGNORE + ("\n# Left over from Proxer 0.1\nterraform/.terraform/\nterraform/*.tfstate*\n"
-                                       "ansible/host_vars/*/secrets.yml\n" if (self.root / "terraform").exists()
-                                       else ""))
+        if not gi.exists():
+            gi.write_text(GITIGNORE)
         if AGENTS_MD.exists():
             (self.root / "AGENTS.md").write_text(AGENTS_MD.read_text())
         if not (self.root / ".git").exists():
@@ -808,7 +806,7 @@ class Store:
                     data = yaml.safe_load(f.read_text())
                 except (yaml.YAMLError, OSError):
                     continue  # a broken file stays as it is (see broken_vms())
-                if isinstance(data, dict) and not data.get("image") and not data.get("template"):
+                if isinstance(data, dict) and not data.get("image"):
                     _write_yaml(f, {**data, "image": DEFAULT_IMAGE})
                     changed.append(f.stem)
             templates = raw.get("templates") or {}
