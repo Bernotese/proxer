@@ -109,7 +109,7 @@ export default function Vulnerabilities({ reports, busy, onStarted }: { reports:
             <div key={r.vm} className="vul-vm">
               <div className="row between center vul-vm-head">
                 <span><Led tone={rank(worst(props.flatMap((p) => p.findings))) <= 1 ? 'bad' : 'warn'} /> <strong className="mono">{r.vm}</strong> <span className="muted small">{r.os}</span></span>
-                {canWrite && <button className="primary" disabled={busy} onClick={() => setConfirm({ vm: r.vm, props })}><Icon name="up" /> Install {props.length} fix{props.length === 1 ? '' : 'es'}…</button>}
+                {canWrite && <button disabled={busy} onClick={() => setConfirm({ vm: r.vm, props })}><Icon name="up" /> Install {props.length} fix{props.length === 1 ? '' : 'es'}…</button>}
               </div>
               <div className="vul-props">
                 {props.map((p) => {

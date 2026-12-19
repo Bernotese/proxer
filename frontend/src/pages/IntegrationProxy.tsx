@@ -128,7 +128,7 @@ export default function ProxySection({ conn, canWrite, locked, onSaved }: {
         actions={<span className="row gap center wrap">
           {rep && <span className="muted small">last {rep.mode} {when(rep.checked)}</span>}
           {editable && <button className="small" disabled={busy} title="Read the proxy hosts that exist on the proxy and take chosen ones into the wanted hosts. Changes nothing on the proxy." onClick={() => setImporting(true)}>Import from the proxy</button>}
-          {editable && <button className="small primary" disabled={busy} onClick={() => setEditing({ index: -1, spec: blankHost() })}>+ Proxy host</button>}
+          {editable && <button className="small" disabled={busy} onClick={() => setEditing({ index: -1, spec: blankHost() })}>+ Proxy host</button>}
         </span>}
       >
         <div className="stack tight">

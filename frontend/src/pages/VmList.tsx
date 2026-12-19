@@ -32,62 +32,58 @@ export default function VmList() {
     try { const j = await api.startJob(action, target, options); go(`/jobs/${j.id}`) } catch (e) { setError((e as Error).message) }
   }
 
-  // one rack per Proxmox node, in the order the machines come
-  const racks: [string, VMOut[]][] = []
+  // one list per Proxmox node, in the order the machines come
+  const groups: [string, VMOut[]][] = []
   for (const v of vms ?? []) {
     const node = live?.vms[v.vm.name]?.node ?? v.vm.node ?? ''
-    const r = racks.find(([n]) => n === node)
-    if (r) r[1].push(v); else racks.push([node, [v]])
+    const r = groups.find(([n]) => n === node)
+    if (r) r[1].push(v); else groups.push([node, [v]])
   }
-  // machines without a known node (not created yet) go into the only rack, if there is just one node
-  const unplaced = racks.findIndex(([n]) => n === '')
-  if (unplaced >= 0 && racks.length === 2) {
-    const [, list] = racks.splice(unplaced, 1)[0]
-    racks[0][1].push(...list)
+  // machines without a known node (not created yet) go into the only list, if there is just one node
+  const unplaced = groups.findIndex(([n]) => n === '')
+  if (unplaced >= 0 && groups.length === 2) {
+    const [, list] = groups.splice(unplaced, 1)[0]
+    groups[0][1].push(...list)
   }
 
   return (
     <>
       <header className="page-head">
         <div>
-          <h1>Machines</h1>
+          <div className="title-row">
+            <h1>Machines</h1>
+            {vms && vms.length > 0 && <MachineFacts vms={vms} live={live} updates={updates} />}
+          </div>
           <p>Each machine is a file in <code>vms/</code>. Proxer creates it through the Proxmox API and configures the guest with modules.</p>
         </div>
         <div className="row gap wrap">
-          <RunButtons />
           {canWrite && <button title="Take VMs that already exist on Proxmox into the spec. The import changes nothing on Proxmox." onClick={() => go('/import')}>Import from Proxmox</button>}
-          {canWrite && <button className="primary" onClick={() => go('/vms/new')}><Icon name="plus" />New machine</button>}
+          {canWrite && <button onClick={() => go('/vms/new')}><Icon name="plus" />New machine</button>}
+          <RunButtons />
         </div>
       </header>
       <ErrorBox error={error} />
-      {vms && vms.length > 0 && <RackBar vms={vms} live={live} updates={updates} />}
+      {live && !live.ok && <p className="status-line warn-text" role="status">Live status unavailable: {live.error}</p>}
       {vms && vms.length === 0 && (
-        <section className="rack" aria-label="Empty rack">
-          <div className="rack-head"><span>No machines yet</span><span className="mono">0 units</span></div>
-          <div className="rack-units">
-            <div className="unit-blank rack-empty">
-              <div className="empty">
-                <h3>Put the first machine in the rack</h3>
-                <p className="muted">Build an OS image under Images, then create a machine: size it, pick an image and the modules to install.</p>
-                <Readiness />
-                <div className="row gap">
-                  {canWrite && <button className="primary" onClick={() => go('/vms/new')}><Icon name="plus" />Create a machine</button>}
-                  <button onClick={() => go('/images')}>Go to images</button>
-                </div>
-              </div>
+        <section className="card" aria-label="No machines yet">
+          <div className="empty">
+            <h3>Create the first machine</h3>
+            <p className="muted">Build an OS image under Images, then create a machine: size it, pick an image and the modules to install.</p>
+            <Readiness />
+            <div className="row gap">
+              {canWrite && <button className="primary" onClick={() => go('/vms/new')}><Icon name="plus" />Create a machine</button>}
+              <button onClick={() => go('/images')}>Go to images</button>
             </div>
-            <div className="unit-blank" aria-hidden="true" />
-            <div className="unit-blank" aria-hidden="true" />
           </div>
         </section>
       )}
-      {racks.map(([node, list]) => (
-        <section key={node} className="rack" aria-label={node ? `Node ${node}` : 'Machines'}>
-          <div className="rack-head">
-            <span>{node ? <>Node <span className="mono">{node}</span></> : 'Machines'}</span>
-            <span className="mono">{list.length} {list.length === 1 ? 'unit' : 'units'}</span>
+      {groups.map(([node, list]) => (
+        <section key={node} className="mlist" aria-label={node ? `Node ${node}` : 'Machines'}>
+          <div className="mlist-head">
+            <span>{node ? `Node ${node}` : 'Machines'}</span>
+            <span>{list.length} {list.length === 1 ? 'machine' : 'machines'}</span>
           </div>
-          <div className="rack-units">
+          <div className="mlist-rows">
             {list.map(({ vm, address, drift, modules_effective }) => {
               const st = live?.vms[vm.name]
               // Baseline modules count too: a machine without its own modules still gets them (B-14).
@@ -97,18 +93,18 @@ export default function VmList() {
               const running = st?.status === 'running'
               const state = liveState(st, vm, live)
               return (
-                <article key={vm.name} className="unit" aria-label={vm.name}>
+                <article key={vm.name} className="mrow" aria-label={vm.name}>
                   <Led tone={state.tone} label={state.text} size="lg" />
-                  <div className="unit-id">
-                    <div className="unit-name">
-                      <a className="unit-label" href={`#/vms/${vm.name}`}>{vm.name}</a>
-                      <span className={`unit-state ${state.tone}`}>
+                  <div className="mrow-id">
+                    <div className="mrow-name">
+                      <a className="mrow-label" href={`#/vms/${vm.name}`}>{vm.name}</a>
+                      <span className={`mrow-state ${state.tone}`}>
                         {state.text}{running && st?.uptime ? ` ${fmtUptime(st.uptime)}` : ''}{state.hint ? `, ${state.hint}` : ''}
                       </span>
                       {drift > 0 && <Badge tone="drift" title="Differences between spec and reality, see Drift below">{drift} drift</Badge>}
                       <UpdateBadges report={updates[vm.name]} />
                     </div>
-                    {vm.description && <div className="unit-desc" title={vm.description}>{vm.description}</div>}
+                    {vm.description && <div className="mrow-desc" title={vm.description}>{vm.description}</div>}
                     {(hasModules || vm.tags.length > 0) && (
                       <div className="chips small">
                         {vm.modules.map((a) => <a key={a.id} className="chip" href={`#/modules/${a.id}`}>{mods[a.id]?.name ?? a.id}</a>)}
@@ -117,20 +113,20 @@ export default function VmList() {
                       </div>
                     )}
                   </div>
-                  <div className="unit-hw">
+                  <div className="mrow-hw">
                     <div className="spec-line" title="vCPU, memory, disk">
                       <span><b>{vm.cores}</b> vCPU</span><span><b>{gb(vm.memory_mb)}</b></span><span><b>{vm.disk.size_gb}</b> GB</span>
                     </div>
                     <div className="sub-line" title="Image">{vm.image}</div>
                   </div>
-                  <div className="unit-net">
+                  <div className="mrow-net">
                     {ip ? <span className="ip">{ip}</span> : <span className="sub-line">no address yet</span>}
-                    <span className="sub-line mono">{st?.vmid ?? vm.vmid ? `#${st?.vmid ?? vm.vmid}` : 'no VM ID'}</span>
+                    <span className="sub-line">{st?.vmid ?? vm.vmid ? `VM ${st?.vmid ?? vm.vmid}` : 'no VM ID'}</span>
                   </div>
-                  <div className="unit-load">
+                  <div className="mrow-load">
                     {running ? <MiniUsage st={st} /> : <span className="sub-line">{st?.found ? 'not running' : ''}</span>}
                   </div>
-                  <div className="unit-actions vm-actions">
+                  <div className="mrow-actions vm-actions">
                     {canWrite && st?.found && (running
                       ? <>
                           <button className="icon-btn" title="Shut down…" aria-label={`Shut down ${vm.name}`} onClick={() => setPower({ vm, action: 'shutdown' })}><Icon name="power" /></button>
@@ -242,8 +238,8 @@ function Readiness() {
   )
 }
 
-/** A one-line census of the rack: what runs, what is off, what needs a look. */
-function RackBar({ vms, live, updates }: { vms: VMOut[]; live: StatusReport | null; updates: Record<string, UpdateReport> }) {
+/** The facts beside the page title: how many machines, what runs, what needs a look. */
+function MachineFacts({ vms, live, updates }: { vms: VMOut[]; live: StatusReport | null; updates: Record<string, UpdateReport> }) {
   const states = vms.map(({ vm }) => liveState(live?.vms[vm.name], vm, live))
   const n = (t: string) => states.filter((s) => s.tone === t).length
   const drifting = vms.filter((v) => v.drift > 0).length
@@ -253,15 +249,14 @@ function RackBar({ vms, live, updates }: { vms: VMOut[]; live: StatusReport | nu
     ['bad', n('bad'), 'in an unknown state'], ['none', n('none'), live?.ok === false ? 'without status' : 'not created'],
   ]
   return (
-    <div className="rack-bar" role="status">
-      {items.filter(([, c], i) => c > 0 || i < 2).map(([tone, c, label]) => (
-        <span key={label} className="count"><Led tone={tone as 'ok'} /><strong>{c}</strong> {label}</span>
+    <span className="page-facts" role="status">
+      <span className="fact"><strong>{vms.length}</strong> {vms.length === 1 ? 'machine' : 'machines'}</span>
+      {items.filter(([, c], i) => c > 0 || i === 0).map(([tone, c, label]) => (
+        <span key={label} className="fact"><Led tone={tone as 'ok'} /><strong>{c}</strong> {label}</span>
       ))}
-      {drifting > 0 && <span className="count"><Led tone="drift" /><strong>{drifting}</strong> with drift</span>}
-      {pending > 0 && <a className="count" href="#/updates"><Led tone="warn" /><strong>{pending}</strong> with updates</a>}
-      {live && !live.ok && <span className="rack-bar-note warn-text">Live status unavailable: {live.error}</span>}
-      {live?.ok && <span className="rack-bar-note small">live, updated {new Date(live.checked * 1000).toLocaleTimeString()}</span>}
-    </div>
+      {drifting > 0 && <span className="fact"><Led tone="drift" /><strong>{drifting}</strong> with drift</span>}
+      {pending > 0 && <a className="fact" href="#/updates"><Led tone="warn" /><strong>{pending}</strong> with updates</a>}
+    </span>
   )
 }
 

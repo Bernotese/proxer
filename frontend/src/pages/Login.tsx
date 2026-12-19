@@ -8,7 +8,7 @@ export default function Login({ configured, onLogin }: { configured: boolean; on
     <div className="login-wrap">
       <form className="card login" onSubmit={submit}>
         <div className="login-bar">
-          <span className="brand"><span className="brand-tape">Proxer</span></span>
+          <span className="brand"><span className="orb" aria-hidden="true" />PROXER</span>
           <span className="login-lamps" aria-hidden="true"><Led tone={configured ? (error ? 'bad' : busy ? 'busy' : 'ok') : 'warn'} /> {configured ? (error ? (locked ? 'locked' : 'refused') : busy ? 'checking' : 'ready') : 'setup'}</span>
         </div>
         <div className="login-face">

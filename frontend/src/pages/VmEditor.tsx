@@ -127,7 +127,7 @@ export default function VmEditor({ name }: { name?: string }) {
           <h1>{isNew ? 'New machine' : vm.name}</h1>
         </div>
         <div className="row gap">
-          {!isNew && <RunButtons target={vm.name} />}
+          {!isNew && <RunButtons target={vm.name} quiet />}
           {canWrite && !isNew && <button className="danger" title="Remove the machine from the spec. The VM stays on Proxmox until it is destroyed from the rollout page." onClick={remove}>Remove</button>}
           {canWrite
             ? <button className="primary" disabled={saving} onClick={save}>{saving ? 'Saving…' : saved ? 'Saved ✓' : dirty ? 'Save & commit •' : 'Save & commit'}</button>

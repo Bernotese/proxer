@@ -1,91 +1,111 @@
-# UI design: "Rack & label"
+# UI design: "Glass"
 
-Proxer's UI borrows from the hardware it manages: a server rack with labelled units and status
-lamps. The machines page is literally a rack, every other page is a quiet panel around it. This file
-is the reference for anyone adding a page; the tokens live at the top of
-`frontend/src/index.css`.
+Proxer's UI is calm frosted glass over soft fields of colour: round shapes, a lot of air, one accent.
+Nothing shouts; a state is a small lamp and a word. This file is the reference for anyone adding a
+page; the tokens live at the top of `frontend/src/index.css`.
 
 ## Principles
 
-1. **One bold element.** The rack on the machines page (dark frame, rails with cage-nut holes, one
-   unit per machine, a label-tape name) is the signature. Everything else stays flat and calm.
-2. **Status is a lamp, not a colour wash.** A state is shown as a small LED plus a word. Never
-   colour a whole card or row by state.
-3. **Yellow means "Proxer" and "do it".** Label-tape yellow is the brand mark, the primary button
-   and the marker of the current page. It is never a status.
-4. **Infra density.** 14px base, compact rows, numbers in tabular figures, machine values (IPs,
-   IDs, paths, YAML) in the mono face. Labels stay in the sans face, sentence case, never all caps.
-5. **Light and dark are equal.** "Daylight" (cool rack steel) and "Lights out" (dark rack). The
-   mode follows the OS; the sidebar button cycles system → light → dark (stored per browser).
-6. **Motion only when something happens.** The busy LED pulses; dialogs pop in briefly. Nothing
-   else moves. `prefers-reduced-motion` turns all of it off (busy becomes a static ring).
+1. **Glass on colour.** The page is one colour with three soft colour fields that stay fixed. Cards,
+   tables and the navigation are sheets of frosted glass above it. A panel inside a panel is a plain
+   inset box, never a second sheet.
+2. **Status is a lamp, not a colour wash.** A state is shown as a round dot plus a word, as a lamp or
+   as a status pill on a tint of its own colour. Never colour a whole card or row by state.
+3. **One primary action per view.** Exactly one filled, blue button; it sits at the outer right of the
+   page header. Everything else is a glass button. A dialog is a view of its own.
+4. **Little monospace.** The mono face is for code, logs, IP addresses, IDs and keys. Labels, names
+   and numbers are in the text face.
+5. **Light and dark are equal.** The mode follows the system; the button in the top line (or `T`)
+   switches it and the choice is stored per browser. Switching back to what the system asks for
+   forgets the choice.
+6. **Motion only when something happens.** The busy lamp pulses, dialogs and menus pop in briefly.
+   `prefers-reduced-motion` turns all of it off.
 
 ## Status language
 
-| State | LED | Text token | Used for |
-|-------|-----|------------|----------|
+| State | Lamp | Text token | Used for |
+|-------|------|------------|----------|
 | ok | solid green | `--ok-ink` | running, succeeded, built, check passed |
 | busy | pulsing blue | `--busy-ink` | job running, VM locked, changed |
 | warn | solid amber | `--warn-ink` | updates pending, reboot needed, not as specified, skipped |
-| drift | solid magenta | `--drift-ink` | spec and reality differ |
-| bad | solid red | `--bad-ink` | failed, unreachable, security updates |
-| off | hollow ring | `--ink-2` | stopped |
-| none | dashed ring | `--ink-2` | not created yet, no status |
+| drift | solid violet | `--drift-ink` | spec and reality differ |
+| bad | solid red | `--crit-ink` | failed, unreachable, security updates |
+| off | hollow ring | `--muted` | stopped |
+| none | dashed ring | `--muted` | not created yet, no status |
 
-Components: `<Led tone=… />` and `<Badge tone=…>` in `components/ui.tsx`; the job-result words use
-`.status-<word>` classes.
+Components: `<Led tone=… />` and `<Badge tone=…>` (the status pill) in `components/ui.tsx`; the
+job-result words use `.status-<word>` classes. Load bars (`<Meter>`) are 6px, round, filled in the
+accent and amber above 80%.
 
 ## Tokens
 
-Colour (light / dark):
+Every colour is written once as `light-dark(light, dark)`. Colour (light / dark):
 
 | Token | Light | Dark | Role |
 |-------|-------|------|------|
-| `--steel` | `#dce1e5` | `#0f1418` | page background |
-| `--bezel` | `#f5f7f8` | `#171e24` | panels, cards, rack units |
-| `--bezel-2` | `#e9edf0` | `#1f2830` | inset areas, hover |
-| `--rule` | `#c4cbd2` | `#2a343d` | hairlines |
-| `--ink` / `--ink-2` | `#121c26` / `#4d5b68` | `#e1e7ea` / `#9aa7b2` | text / secondary text |
-| `--tape` | `#f5c400` | `#f5c400` | brand, primary action, current page |
-| `--patch` | `#1c5bc9` | `#74a9ff` | links, focus ring, selection |
-| `--rack` | `#2a333b` | `#070a0c` | rack frame |
-| `--console` | `#0f151a` | `#0a0f12` | job logs (dark in both modes, like a serial console) |
+| `--bg` | `#eef3f9` | `#0a0f1e` | page background |
+| `--b1` `--b2` `--b3` | `#bfe0ff` `#dccbff` `#bff1e2` | `#16407a` `#43257c` `#0e5550` | the three colour fields |
+| `--panel` | white 58% | white 7% | glass: cards, tables, the island |
+| `--panel-solid` | white 92% | white 16% | active entries, inputs |
+| `--panel-2` | ink 4.5% | white 5% | inset areas inside a panel |
+| `--pop` | near-white 86% | deep blue 84% | dialogs, command palette, menus |
+| `--line` | white 85% | white 14% | the edge of a glass surface |
+| `--rule` / `--rule-strong` | ink 8% / 16% | white 10% / 20% | separators / input borders |
+| `--text` / `--muted` | `#182033` / `#566178` | `#eef2fb` / `#a7b2c9` | text / secondary text |
+| `--accent` | `#2f6bff` | `#5b8dff` | focus ring, fills, selection |
+| `--accent-ink` | `#1b4fd6` | `#9dbbff` | links and accent-coloured text |
+| `--primary` | `#2f6bff` | `#3a69e8` | the primary button (white text at 4.5:1) |
+| `--led-ok` / `--ok-ink` | `#0b8f4d` / `#066a38` | `#3ddc84` | lamp / text |
+| `--led-warn` / `--warn-ink` | `#a86a00` / `#7f4f00` | `#ffc53d` | lamp / text |
+| `--led-crit` / `--crit-ink` | `#d11f36` / `#b8182d` | `#ff6b7d` / `#ff9aa6` | lamp / text |
+| `--console` | `#141b2e` | `#0c1222` | code and logs (dark in both modes) |
 
-All text tokens meet WCAG AA (4.5:1) on `--bezel` and `--steel` in both modes. Module categories use
-`--cat-*` (via `.c-blue` … `.c-coral`), tuned per mode.
+The lamp colours are for dots, bars and borders; text uses the `-ink` token, which keeps 4.5:1 on
+glass in both modes, also inside a status pill. Module categories use `--cat-*` (via `.c-blue` …
+`.c-coral`).
 
-Type (self-hosted in `src/assets/fonts`, OFL, latin subset):
+The glass surface: `background: var(--panel)`, `border: 1px solid var(--line)`,
+`backdrop-filter: blur(22px) saturate(170%)`, a lit top edge and one soft shadow
+(`--glass-shadow`). Without `backdrop-filter` the panels become nearly opaque (`@supports`).
+Because a surface with `backdrop-filter` holds `position: fixed` children in its own box, `<Modal>`
+renders into the shell's `#overlays` layer.
 
-- **Barlow** 400/500/600/700: UI text. Its roots in road signage keep small sizes legible.
-- **Barlow Semi Condensed** 600/700: headings, the brand tape, unit labels, big numbers.
-- **Red Hat Mono** 400/600: values only (IPs, VM IDs, paths, code, logs).
-- Scale: 11.5 / 12.5 / 14 / 16 / 20 / 28 px (`--fs-xs` … `--fs-2xl`).
+Type (self-hosted, the CSP allows only 'self'):
 
-Shape: radii 2 / 4 / 6 px (`--r-1` tape and chips, `--r-2` controls, `--r-3` panels). Panels get a
-1px border and a machined top-edge highlight (`--edge`), no soft drop shadows. Only floating things
-(dialogs, palette, drawer) cast a shadow (`--shadow-pop`).
+- **Figtree** (variable, `@fontsource-variable/figtree`): all text, 14.5px base, 12.5px smallest.
+- **Outfit** (variable, `@fontsource-variable/outfit`): page titles (500, 31px, -0.015em), the logo and
+  big numbers.
+- **Red Hat Mono** 400/600 (`src/assets/fonts`): code, logs, IPs, IDs.
+- Scale: 12.5 / 13 / 14.5 / 16 / 20 / 31 px (`--fs-xs` … `--fs-2xl`).
+
+Shape: 22px for cards and tables (`--r-3`), 12px for inputs and inner boxes (`--r-2`), 16px for code
+(`--r-code`), pills for buttons, status pills, tabs and the navigation (`--r-pill`). Buttons and
+inputs are 38px high (`--control`). Focus is a 2px accent ring with a 2px gap, on everything.
 
 ## Layout
 
 ```
-+----------+---------------------------------------------------------+
-| PROXER   |  Machines        [Review & roll out][Check drift][+ New] |
-| [Go to…] |  ● 4 running  ○ 1 stopped  ● 2 with drift              |
-|          |  +-rack----------------------------------------------+  |
-| Infra-   |  |▪ ● [gateway] running   2 vCPU 2 GB   10.0.0.101 ▪|  |
-| structure|  |▪ ● [db-01]   running   4 vCPU 8 GB   10.0.0.105 ▪|  |
-| Automat. |  |▪ ○ [builder] stopped   8 vCPU 16 GB             ▪|  |
-| Config.  |  +---------------------------------------------------+  |
-| System   |  Drift (table)                                         |
-| ● token  |                                                         |
-+----------+---------------------------------------------------------+
+ ● PROXER  Machines / db-01            [Search and jump  Ctrl K] ● pve  ☾ ⚙ v0.11.0
+        ( Machines Images Modules Variables Secrets | Jobs Schedules Updates | Code History | More )
+
+ Machines   4 machines · 3 running · 1 with drift        [Import] [New machine] [Review & roll out]
+ +-------------------------------------------------------------------------------------------+
+ | ● gateway  running      2 vCPU 2 GB     10.0.0.101     CPU ▬▬  RAM ▬▬▬      ⏻ ↻ Configure   |
+ | ● db-01    running      4 vCPU 8 GB     10.0.0.105     CPU ▬   RAM ▬▬▬▬     ⏻ ↻ Configure   |
+ +-------------------------------------------------------------------------------------------+
 ```
 
-- Sidebar (236px) with four groups: Infrastructure, Automation, Configuration, System. Add a page by
-  adding one line to `NAV` in `App.tsx`.
-- Below 860px the sidebar becomes a drawer behind a top bar; rack units stack.
-- `Ctrl/Cmd+K` or `/` opens the command palette (pages, machines, images, modules).
-- Content is left aligned, page header = condensed title + one sentence on what the page is.
+- No sidebar. The top line holds the logo, the path of the open page (clickable on sub-pages), the
+  search pill, the Proxmox connection (lamp + node), a counter of going runs, the light/dark switch,
+  the settings and the version (which opens the shortcut overview).
+- Below it floats the **island**: ten areas in three groups (Build, Run, Trace) and **More** (hosts,
+  rollout, integrations, certificates, users, system log). It stays in view while scrolling
+  (`--sticky-top` is where sticky page parts stop below it). Add an area by adding one line to `NAV`
+  in `App.tsx`. Below 1180px the island shows icons only.
+- Keys: `Ctrl/Cmd+K` or `/` search, `1`-`9` and `0` the ten areas, `,` settings, `T` light/dark,
+  `?` the overview. They do nothing while typing in a field or while a dialog is open.
+- Content is centred, at most 1400px wide. Page header = title, a short line of facts beside it
+  (`.title-row` + `.page-facts`), the actions on the right with the primary one outermost.
 - Plan, apply, configure and deploy have no buttons of their own in page headers: "Review & roll
   out" opens the Rollout page, which shows the plan and starts the run.
 
@@ -114,5 +134,5 @@ Reuse the shared classes: `page-head`, `card` (or `<Card>`), `stack`, `split`, `
 (wrap wide tables in `.table-wrap`), `tabs`/`tab`, `segmented`, `field`/`<Field>`, `chip`,
 `badge`/`<Badge>`, `<Led>`, `<Empty>` for empty states, `<Modal>` for dialogs (focus, Escape, focus
 trap), `<ListInput>` for list fields (keeps trailing commas and new lines while typing), `button.primary` for the one main action of
-a view, `button.danger` for removals. Put page CSS in its own section at the end of `index.css` and
+a view (`<RunButtons quiet>` where a save button is that action), `button.danger` for removals. Put page CSS in its own section at the end of `index.css` and
 use tokens, never raw colours.

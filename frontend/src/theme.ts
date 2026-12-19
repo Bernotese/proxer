@@ -1,28 +1,43 @@
 import { useEffect, useState } from 'react'
 
-/** Colour mode: follow the OS, or force light / dark. Stored per browser. */
-export type ThemeMode = 'system' | 'light' | 'dark'
+/** Colour mode. It follows the system until the user picks one; the choice is stored per browser. */
+export type Theme = 'light' | 'dark'
 const KEY = 'proxer.theme'
 
-const read = (): ThemeMode => {
+const stored = (): Theme | null => {
   try {
     const v = localStorage.getItem(KEY)
-    return v === 'light' || v === 'dark' ? v : 'system'
-  } catch { return 'system' }
+    return v === 'light' || v === 'dark' ? v : null
+  } catch { return null }
 }
+const DARK = '(prefers-color-scheme: dark)'
+const system = (): Theme => (window.matchMedia?.(DARK).matches ? 'dark' : 'light')
 
-export const applyTheme = (mode: ThemeMode = read()) => {
+/** Without a choice <html> carries no data-theme and the CSS follows the system (light-dark()). */
+export const applyTheme = (choice: Theme | null = stored()) => {
   const root = document.documentElement
-  if (mode === 'system') root.removeAttribute('data-theme')
-  else root.setAttribute('data-theme', mode)
+  if (choice) root.setAttribute('data-theme', choice)
+  else root.removeAttribute('data-theme')
 }
 
-export function useTheme(): [ThemeMode, () => void] {
-  const [mode, setMode] = useState<ThemeMode>(read)
+/** The mode shown now and a toggle. Toggling back to what the system asks for forgets the choice. */
+export function useTheme(): [Theme, () => void] {
+  const [choice, setChoice] = useState<Theme | null>(stored)
+  const [sys, setSys] = useState<Theme>(system)
   useEffect(() => {
-    applyTheme(mode)
-    try { if (mode === 'system') localStorage.removeItem(KEY); else localStorage.setItem(KEY, mode) } catch { /* private mode */ }
-  }, [mode])
-  const next = () => setMode((m) => (m === 'system' ? 'light' : m === 'light' ? 'dark' : 'system'))
-  return [mode, next]
+    const mq = window.matchMedia?.(DARK)
+    if (!mq) return
+    const on = () => setSys(system())
+    mq.addEventListener('change', on)
+    return () => mq.removeEventListener('change', on)
+  }, [])
+  const theme = choice ?? sys
+  const toggle = () => {
+    const next: Theme = theme === 'dark' ? 'light' : 'dark'
+    const c = next === sys ? null : next
+    try { if (c) localStorage.setItem(KEY, c); else localStorage.removeItem(KEY) } catch { /* private mode */ }
+    applyTheme(c)
+    setChoice(c)
+  }
+  return [theme, toggle]
 }

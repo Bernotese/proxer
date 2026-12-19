@@ -120,7 +120,7 @@ function JobsHome() {
             })}
           </div>
         </Card>
-        <Card title="Ad-hoc runs" actions={<RunButtons />}>
+        <Card title="Ad-hoc runs" actions={<RunButtons quiet />}>
           <p className="muted small">Quick actions from the UI, the API (<code>POST /api/jobs</code>) and the machine pages.</p>
           {adhoc.length === 0 ? <p className="muted">None yet.</p> : (
             <div className="table-wrap"><table className="table">

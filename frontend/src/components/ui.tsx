@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Icon } from './icons'
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
@@ -22,14 +23,14 @@ export function Card({ title, actions, children, className, id }: { title?: Reac
 
 export type Tone = 'neutral' | 'ok' | 'bad' | 'busy' | 'warn' | 'drift' | 'off'
 
-/** A status label. Toned badges carry a small LED in front of the text. */
+/** A status pill: a round dot and a word on a tint of its colour. */
 export function Badge({ tone = 'neutral', children, title }: { tone?: Tone; children: ReactNode; title?: string }) {
   return <span className={`badge ${tone}`} title={title}>{children}</span>
 }
 
 /**
  * The status lamp used everywhere: steady green = running / ok, pulsing blue = busy, amber = needs attention,
- * magenta = drift (spec and reality differ), red = failed, hollow = stopped, dashed = does not exist yet.
+ * violet = drift (spec and reality differ), red = failed, hollow = stopped, dashed = does not exist yet.
  */
 export function Led({ tone, label, size }: { tone: Tone | 'none'; label?: string; size?: 'lg' }) {
   return <span className={`led led-${tone}${size ? ` led-${size}` : ''}`} role={label ? 'img' : undefined} aria-label={label} title={label} />
@@ -76,7 +77,8 @@ export function CodeBlock({ code }: { code: string }) {
 
 /**
  * A dialog: role=dialog + aria-modal, focus moves in on open and back on close, Escape and a click on
- * the backdrop close it, Tab stays inside.
+ * the backdrop close it, Tab stays inside. It renders into the shell's #overlays layer: a glass surface
+ * (backdrop-filter) would otherwise hold a dialog opened from inside it in its own box.
  */
 export function Modal({ title, onClose, children, className }: { title: string; onClose: () => void; children: ReactNode; className?: string }) {
   const box = useRef<HTMLDivElement>(null)
@@ -101,7 +103,7 @@ export function Modal({ title, onClose, children, className }: { title: string; 
     document.addEventListener('keydown', onKey)
     return () => { document.removeEventListener('keydown', onKey); before?.focus?.() }
   }, [])
-  return (
+  return createPortal(
     <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <div ref={box} className={className ? `modal ${className}` : 'modal'} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
         <section className="card">
@@ -110,7 +112,8 @@ export function Modal({ title, onClose, children, className }: { title: string; 
           {children}
         </section>
       </div>
-    </div>
+    </div>,
+    document.getElementById('overlays') ?? document.body,
   )
 }
 
