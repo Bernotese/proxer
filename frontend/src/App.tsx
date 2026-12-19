@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError, sessionRestored, UNAUTHORIZED } from './api'
-import { useRoute } from './router'
+import { go, useRoute } from './router'
 import { useTheme } from './theme'
-import type { AuthStatus, Info, Me } from './types'
+import type { AuthStatus, Info, Job, Me, StatusReport } from './types'
 import { MeContext } from './me'
 import Users from './pages/Users'
 import { Icon } from './components/icons'
-import { Led } from './components/ui'
+import { Led, Modal } from './components/ui'
 import CommandPalette, { type PaletteItem } from './components/CommandPalette'
 import Login from './pages/Login'
 import SessionExpired from './components/SessionExpired'
@@ -32,36 +32,81 @@ import RolloutPage from './pages/Rollout'
 import ImportVms from './pages/ImportVms'
 import Certificates from './pages/Certificates'
 
-/** Sidebar navigation: [path, label, icon] per group. Add a page by adding a line to its group. */
-const NAV: { group: string; items: [string, string, string][] }[] = [
-  { group: 'Infrastructure', items: [
+/** One entry of the navigation: [path, label, icon]. */
+type NavItem = [string, string, string]
+/**
+ * The navigation island: ten areas in three groups. The digit keys 1-9 and 0 jump to them in this order.
+ * Add an area by adding a line to its group (an eleventh has no digit key).
+ */
+const NAV: { group: string; items: NavItem[] }[] = [
+  { group: 'Build', items: [
     ['', 'Machines', 'machines'],
-    ['hosts', 'Hosts', 'host'],
-    ['rollout', 'Rollout', 'play'],
     ['images', 'Images', 'image'],
-    ['updates', 'Updates', 'updates'],
+    ['modules', 'Modules', 'modules'],
+    ['variables', 'Variables', 'variables'],
+    ['secrets', 'Secrets', 'key'],
   ] },
-  { group: 'Automation', items: [
+  { group: 'Run', items: [
     ['jobs', 'Jobs', 'jobs'],
     ['schedules', 'Schedules', 'clock'],
+    ['updates', 'Updates', 'updates'],
   ] },
-  { group: 'Configuration', items: [
-    ['modules', 'Modules', 'modules'],
-    ['secrets', 'Secrets', 'key'],
-    ['integrations', 'Integrations', 'plug'],
-    ['certificates', 'Certificates', 'shield'],
-    ['variables', 'Variables', 'variables'],
+  { group: 'Trace', items: [
     ['code', 'Code', 'code'],
-  ] },
-  { group: 'System', items: [
     ['history', 'History', 'history'],
-    ['logs', 'System log', 'log'],
-    ['users', 'Users', 'users'],
-    ['settings', 'Settings', 'settings'],
   ] },
 ]
+/** The pages behind "More" at the end of the island. */
+const MORE: NavItem[] = [
+  ['hosts', 'Hosts', 'host'],
+  ['rollout', 'Rollout', 'play'],
+  ['integrations', 'Integrations', 'plug'],
+  ['certificates', 'Certificates', 'shield'],
+  ['users', 'Users', 'users'],
+  ['logs', 'System log', 'log'],
+]
+const SETTINGS: NavItem = ['settings', 'Settings', 'settings']
 /** Pages only admins can use. */
 const ADMIN_PAGES = new Set(['users', 'logs'])
+const AREAS = NAV.flatMap((g) => g.items)
+const DIGITS = '1234567890'
+const LABELS = Object.fromEntries([...AREAS, ...MORE, SETTINGS].map(([path, label]) => [path, label]))
+const SUB_LABELS: Record<string, string> = { new: 'New', edit: 'Edit' }
+
+/** The path shown beside the logo: the area, then what is open inside it. */
+function crumbs(route: string[]): { label: string; href?: string }[] {
+  const [head, ...rest] = route
+  if (head === 'vms') return [{ label: 'Machines', href: '#/' }, { label: rest[0] === 'new' ? 'New machine' : rest[0] ?? '' }]
+  if (head === 'import') return [{ label: 'Machines', href: '#/' }, { label: 'Import from Proxmox' }]
+  const area = { label: LABELS[head ?? ''] ?? head ?? 'Machines', href: `#/${head ?? ''}` }
+  if (!rest.length) return [{ label: area.label }]
+  return [area, ...rest.map((seg, i) => ({
+    label: SUB_LABELS[seg] ?? seg,
+    href: i < rest.length - 1 && head !== 'code' && head !== 'secrets' ? `#/${[head, ...rest.slice(0, i + 1)].map(encodeURIComponent).join('/')}` : undefined,
+  }))]
+}
+
+const POLL_MS = 15000
+/** What the top line shows about the system: can Proxer reach Proxmox, and which runs are going. */
+function useSystemStatus() {
+  const [conn, setConn] = useState<StatusReport | null>(null)
+  const [runs, setRuns] = useState<Job[]>([])
+  useEffect(() => {
+    let stop = false
+    let timer: number | undefined
+    const tick = () => {
+      if (!document.hidden) {
+        api.status().then((r) => { if (!stop) setConn(r) })
+          .catch((e) => { if (!stop) setConn({ configured: true, ok: false, error: (e as Error).message, checked: Date.now() / 1000, vms: {} }) })
+        api.jobs().then((j) => { if (!stop) setRuns(j.filter((x) => x.status === 'running' || x.status === 'queued')) }).catch(() => {})
+      }
+      timer = window.setTimeout(tick, POLL_MS)
+    }
+    tick()
+    return () => { stop = true; window.clearTimeout(timer) }
+  }, [])
+  return { conn, runs }
+}
 
 export default function App() {
   const [auth, setAuth] = useState<AuthStatus | null>(null)
@@ -95,8 +140,14 @@ export default function App() {
     expired={expired} onResumed={() => setExpired(false)} />
 }
 
-const THEME_LABEL = { system: 'Theme: follows the system', light: 'Theme: light', dark: 'Theme: dark' } as const
-const THEME_ICON = { system: 'auto', light: 'sun', dark: 'moon' } as const
+const SHORTCUTS: [string[], string][] = [
+  [['Ctrl K', '/'], 'Search and jump to a page, machine, host, image or module'],
+  [['1', '…', '9', '0'], 'Open an area of the navigation, in its order'],
+  [[','], 'Open the settings'],
+  [['T'], 'Switch between light and dark'],
+  [['?'], 'Show this overview'],
+  [['Esc'], 'Close a dialog'],
+]
 
 function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
   authEnabled: boolean; minPassword: number; onLogout: () => Promise<void>; expired: boolean; onResumed: () => void
@@ -104,28 +155,62 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
   const route = useRoute()
   const [info, setInfo] = useState<Info | null>(null)
   const [me, setMe] = useState<Me | null>(null)
-  const [menu, setMenu] = useState(false)
+  const [node, setNode] = useState('')
+  const [more, setMore] = useState(false)
   const [palette, setPalette] = useState(false)
-  const [theme, nextTheme] = useTheme()
+  const [help, setHelp] = useState(false)
+  const [theme, toggleTheme] = useTheme()
+  const { conn, runs } = useSystemStatus()
   const [logoutError, setLogoutError] = useState<string | null>(null)
   const [loggingOut, setLoggingOut] = useState(false)
+  const moreBox = useRef<HTMLDivElement>(null)
   const logout = async () => {
     setLoggingOut(true); setLogoutError(null)
     try { await onLogout() } catch (e) { setLogoutError((e as Error).message) } finally { setLoggingOut(false) }
   }
   useEffect(() => { api.info().then(setInfo).catch(() => setInfo(null)) }, [])
   useEffect(() => { api.me().then(setMe).catch(() => setMe(null)) }, [])
-  const nav = useMemo(() => NAV.map((g) => ({ ...g, items: g.items.filter(([p]) => !ADMIN_PAGES.has(p) || me?.admin) })), [me])
+  useEffect(() => { api.settings().then((s) => setNode(s.default_node ?? '')).catch(() => {}) }, [])
+  const moreItems = useMemo(() => MORE.filter(([p]) => !ADMIN_PAGES.has(p) || me?.admin), [me])
+  // keyboard: Ctrl/Cmd+K and "/" search, digits jump to the areas, "," settings, T theme, ? the overview
+  const keys = useRef({ toggleTheme })
+  useEffect(() => { keys.current = { toggleTheme } })
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const typing = e.target instanceof HTMLElement && (e.target.closest('input, textarea, select, [contenteditable]') !== null)
-      if ((e.key === 'k' && (e.metaKey || e.ctrlKey)) || (e.key === '/' && !typing)) { e.preventDefault(); setPalette(true) }
+      if ((e.key === 'k' && (e.metaKey || e.ctrlKey)) || (e.key === '/' && !typing)) { e.preventDefault(); setPalette(true); return }
+      if (typing || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('[aria-modal="true"]')) return
+      const digit = e.key.length === 1 ? DIGITS.indexOf(e.key) : -1
+      if (digit >= 0 && AREAS[digit]) { e.preventDefault(); go(`/${AREAS[digit][0]}`) }
+      else if (e.key === ',') { e.preventDefault(); go('/settings') }
+      else if (e.key === 't' || e.key === 'T') { e.preventDefault(); keys.current.toggleTheme() }
+      else if (e.key === '?') { e.preventDefault(); setHelp(true) }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
+  // the "More" menu closes on Escape, on a click outside and when the page changes
+  useEffect(() => {
+    if (!more) return
+    const onDown = (e: MouseEvent) => { if (!moreBox.current?.contains(e.target as Node)) setMore(false) }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMore(false) }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey) }
+  }, [more])
   const section = route[0] === 'vms' || route[0] === 'import' ? '' : route[0] ?? ''
-  const pages = useMemo<PaletteItem[]>(() => nav.flatMap((g) => g.items.map(([path, label, icon]) => ({ label, hint: g.group, icon, path: `/${path}` }))), [nav])
+  const pages = useMemo<PaletteItem[]>(() => [
+    ...NAV.flatMap((g) => g.items.map(([path, label, icon]) => ({ label, hint: g.group, icon, path: `/${path}` }))),
+    ...[...moreItems, SETTINGS].map(([path, label, icon]) => ({ label, hint: 'More', icon, path: `/${path}` })),
+  ], [moreItems])
+  const trail = crumbs(route)
+  const tokenSet = info ? (info.token_present ?? info.secrets_present) : true
+  const connTone = !tokenSet ? 'warn' : !conn ? 'none' : conn.ok ? 'ok' : conn.configured ? 'bad' : 'warn'
+  const connNode = Object.values(conn?.vms ?? {}).find((v) => v.node)?.node ?? node
+  const connText = !tokenSet ? 'No Proxmox token' : !conn ? 'Connecting…' : conn.ok ? (connNode || 'Proxmox') : conn.configured ? 'Proxmox unreachable' : 'No Proxmox token'
+  const connTitle = !tokenSet && info ? `No Proxmox token yet. Add it to ${info.secrets_file}.`
+    : conn?.ok ? `Connected to Proxmox${connNode ? `, node ${connNode}` : ''}` : conn?.error ?? connText
+  const themeLabel = theme === 'dark' ? 'Switch to light (T)' : 'Switch to dark (T)'
 
   let page
   switch (route[0]) {
@@ -160,60 +245,108 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
 
   return (
     <MeContext.Provider value={me}>
-    <div className={menu ? 'shell menu-open' : 'shell'} inert={expired}>
+    <div className="shell" inert={expired}>
       <a className="skip-link" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus() }}>Skip to content</a>
       <header className="topbar">
-        <button className="icon-btn" aria-label="Menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)}><Icon name={menu ? 'x' : 'menu'} size={20} /></button>
-        <a href="#/" className="brand"><span className="brand-tape">Proxer</span></a>
-        <button className="icon-btn" aria-label="Search" onClick={() => setPalette(true)}><Icon name="search" size={20} /></button>
-      </header>
-      <aside className="sidebar">
-        <a href="#/" onClick={() => setMenu(false)} className="brand"><span className="brand-tape">Proxer</span><span className="brand-sub">homelab control</span></a>
-        <button className="search-btn" onClick={() => setPalette(true)}>
-          <Icon name="search" /><span className="grow">Go to…</span><kbd>Ctrl K</kbd>
-        </button>
-        <nav aria-label="Main">
-          {nav.map((g) => (
-            <div key={g.group} className="nav-group">
-              <div className="nav-title" id={`nav-${g.group}`}>{g.group}</div>
-              <ul aria-labelledby={`nav-${g.group}`}>
-                {g.items.map(([path, label, icon]) => (
-                  <li key={path}>
-                    <a href={`#/${path}`} onClick={() => setMenu(false)} className={section === path ? 'active' : ''} aria-current={section === path ? 'page' : undefined}>
-                      <Icon name={icon} />{label}
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
+        <a href="#/" className="brand" aria-label="Proxer, to the machines"><span className="orb" aria-hidden="true" />PROXER</a>
+        <nav className="crumbs" aria-label="Breadcrumb">
+          <ol>
+            {trail.map((c, i) => (
+              <li key={`${i}-${c.label}`}>
+                {c.href && i < trail.length - 1 ? <a href={c.href}>{c.label}</a> : <span aria-current="page">{c.label}</span>}
+              </li>
+            ))}
+          </ol>
         </nav>
-        <div className="sidebar-foot">
-          {info && (
-            (info.token_present ?? info.secrets_present)
-              ? <div className="conn"><Led tone="ok" /> <span>Proxmox token set</span></div>
-              : <div className="conn warn-conn"><Led tone="warn" /><span>No Proxmox token yet. Add it to <code>{info.secrets_file}</code>.</span></div>
+        <div className="top-tools">
+          <button className="search-btn" onClick={() => setPalette(true)} aria-label="Search and jump (Ctrl K)">
+            <Icon name="search" /><span className="grow">Search and jump</span><kbd>Ctrl K</kbd>
+          </button>
+          <a className="conn-pill" href="#/settings" title={connTitle} role="status">
+            <Led tone={connTone} /><span>{connText}</span>
+          </a>
+          {runs.length > 0 && (
+            <a className="conn-pill" href={`#/jobs/${runs[0].id}`} title="Open the run that is going">
+              <Led tone="busy" /><span>{runs.length} {runs.length === 1 ? 'run' : 'runs'}</span>
+            </a>
           )}
+          <button className="icon-btn" onClick={toggleTheme} title={themeLabel} aria-label={themeLabel}><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={18} /></button>
+          <a className={section === 'settings' ? 'icon-btn active' : 'icon-btn'} href="#/settings" title="Settings (,)" aria-label="Settings"
+            aria-current={section === 'settings' ? 'page' : undefined}><Icon name="settings" size={18} /></a>
+          <button className="version-btn" onClick={() => setHelp(true)} title="Version and keyboard shortcuts (?)">v{info?.version ?? '…'}</button>
           {me && authEnabled && (
-            <div className="foot-user" title={me.kind === 'token' ? `API token ${me.name}` : `Signed in as ${me.name}`}>
-              <Icon name="user" /><span className="grow ellipsis mono">{me.name}</span>
+            <span className="who" title={me.kind === 'token' ? `API token ${me.name}` : `Signed in as ${me.name}`}>
+              <span className="who-name">{me.name}</span>
               <span className={`role-chip role-${me.role ?? 'viewer'}`}>{me.role ?? me.scope}</span>
-            </div>
+            </span>
           )}
-          <div className="foot-row">
-            <span className="muted small mono">v{info?.version ?? '…'}</span>
-            <span className="grow" />
-            <button className="icon-btn" onClick={nextTheme} title={THEME_LABEL[theme]} aria-label={THEME_LABEL[theme]}><Icon name={THEME_ICON[theme]} /></button>
-            {authEnabled && <button className="icon-btn" onClick={logout} disabled={loggingOut} title="Log out" aria-label="Log out"><Icon name="logout" /></button>}
-          </div>
+          {authEnabled && <button className="icon-btn" onClick={logout} disabled={loggingOut} title="Log out" aria-label="Log out"><Icon name="logout" size={18} /></button>}
         </div>
-      </aside>
-      <div className="scrim" onClick={() => setMenu(false)} />
+      </header>
+      <div className="island-wrap">
+        <nav className="island" aria-label="Main">
+          <div className="island-scroll">
+            {NAV.map((g, gi) => (
+              <Fragment key={g.group}>
+                {gi > 0 && <span className="island-sep" aria-hidden="true" />}
+                <ul aria-label={g.group}>
+                  {g.items.map(([path, label, icon]) => {
+                    const key = DIGITS[AREAS.findIndex(([p]) => p === path)]
+                    return (
+                      <li key={path}>
+                        <a href={`#/${path}`} className={section === path ? 'active' : ''} aria-current={section === path ? 'page' : undefined}
+                          title={`${label} (${key})`} aria-keyshortcuts={key}>
+                          <Icon name={icon} size={17} /><span>{label}</span>
+                        </a>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </Fragment>
+            ))}
+          </div>
+          <span className="island-sep" aria-hidden="true" />
+          <div ref={moreBox}>
+            <button className={moreItems.some(([p]) => p === section) ? 'island-more active' : 'island-more'} aria-haspopup="true" aria-expanded={more}
+              title="More pages" onClick={() => setMore((m) => !m)}>
+              <Icon name="more" size={17} /><span>More</span>
+            </button>
+            {more && (
+              <div className="menu">
+                {moreItems.map(([path, label, icon]) => (
+                  <a key={path} href={`#/${path}`} className={section === path ? 'active' : ''} aria-current={section === path ? 'page' : undefined}
+                    onClick={() => setMore(false)}>
+                    <Icon name={icon} size={17} /><span>{label}</span>
+                  </a>
+                ))}
+              </div>
+            )}
+          </div>
+        </nav>
+      </div>
       <main className="content" id="main" tabIndex={-1}>
         {logoutError && <div className="error" role="alert"><Icon name="alert" /><span className="grow">{logoutError}</span><button onClick={logout}>Try again</button></div>}
         {page}
       </main>
-      {palette && <CommandPalette pages={pages} onClose={() => { setPalette(false); setMenu(false) }} />}
+      <div id="overlays" />
+      {palette && <CommandPalette pages={pages} onClose={() => setPalette(false)} />}
+      {help && (
+        <Modal className="narrow" title="Proxer" onClose={() => setHelp(false)}>
+          <div className="about-line">
+            <span>Version <strong>{info?.version ?? '…'}</strong></span>
+            <span className="row gap center"><Led tone={connTone} />{connText}</span>
+          </div>
+          <h4 className="keys-title">Keyboard shortcuts</h4>
+          <dl className="keys">
+            {SHORTCUTS.map(([k, what]) => (
+              <Fragment key={what}>
+                <dt>{k.map((x) => (x === '…' ? <span key={x} className="muted">…</span> : <kbd key={x}>{x}</kbd>))}</dt>
+                <dd>{what}</dd>
+              </Fragment>
+            ))}
+          </dl>
+        </Modal>
+      )}
     </div>
     {expired && <SessionExpired user={me?.kind === 'user' ? me.name : null}
       onResumed={() => { onResumed(); api.me().then(setMe).catch(() => {}) }} />}

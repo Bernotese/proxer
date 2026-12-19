@@ -223,7 +223,7 @@ restart Proxer. The installer shows the password once and does not keep it; set 
 - **Forgot the password:** run `pct exec <CTID> -- proxer passwd` on the host.
 - **Lockout:** After 5 wrong passwords from one address, that address is locked for 15 minutes.
   Restarting the service (`systemctl restart proxer`) also lifts the lockout.
-- **Session:** A login is valid for 12 hours. "Log out" is at the bottom of the sidebar.
+- **Session:** A login is valid for 12 hours. "Log out" is at the right end of the top line.
   When the session ends while you work (after 12 hours, a password change, a logout in another
   tab), a **Session expired** dialog opens on top of the page instead of the login page: sign in
   again and the page is exactly as you left it, including unsaved input in an editor. What the page
@@ -298,7 +298,7 @@ If you skipped the token during installation, create one in Proxmox (Datacenter 
 API Tokens, user `proxer@pve`, privilege separated, and grant it the role `Proxer` on the paths
 listed above). Then put it into that file, owned by `proxer` with
 mode 600. No restart is needed, because Proxer reads the file on every call. As long as the token is
-missing, the sidebar shows a warning.
+missing, the connection status in the top line shows a warning.
 
 ### Defaults
 
@@ -516,7 +516,7 @@ the new form on the next save.
 ### Rollout: plan, apply, configure, deploy
 
 **Review & roll out** on the Machines page (all VMs) or in the editor (one VM) opens the
-**Rollout** page (also in the sidebar). It shows how a change travels, in four stages:
+**Rollout** page (also under **More** in the navigation). It shows how a change travels, in four stages:
 
 | Stage | What it is | Run by |
 |---|---|---|
@@ -1811,7 +1811,7 @@ Proxer writes one line per event, with a level:
 | `info` (default) | What happened: start and stop, logins, every changing API request with who made it, jobs started and finished, schedules |
 | `debug` | How it happened: every request, every Proxmox API call, every SSH run with its duration |
 
-- **System log page** (sidebar, admins only): the last 2000 lines since the start, with a level filter,
+- **System log page** (under **More** in the navigation, admins only): the last 2000 lines since the start, with a level filter,
   a text filter and "follow". `GET /api/logs?level=warning` gives the same to scripts.
 - **Journal:** the full log. `journalctl -u proxer -p warning` shows only warnings and errors,
   `journalctl -u proxer -f` follows.
@@ -1827,7 +1827,7 @@ written. The log of a single run (what a job did on which machine) is on the run
 
 | Symptom | Cause and fix |
 |---|---|
-| Sidebar: "No Proxmox token yet" | Add `PROXMOX_VE_API_TOKEN=…` to `/etc/proxer/secrets.env` (owner `proxer`, mode 600). |
+| Top line: "No Proxmox token" | Add `PROXMOX_VE_API_TOKEN=…` to `/etc/proxer/secrets.env` (owner `proxer`, mode 600). |
 | Test connection: "rejected the API token (401)" | Token wrong or deleted. Create a new one for `proxer@pve` and replace it in `secrets.env`. |
 | 403 from Proxmox | The token lacks a privilege, or the VM, template or storage is outside the pool and paths the role is granted on. Run `bash proxer.sh --fix-permissions <CTID>` on the host, or check the `Proxer` role and ACLs under Datacenter > Permissions. |
 | "not the one the API token is bound to" | The endpoint in Settings differs from `PROXMOX_VE_ENDPOINT` in `secrets.env`. Run `proxer trust --endpoint URL` in the container. |

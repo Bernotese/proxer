@@ -107,7 +107,7 @@ function List() {
                           <div className="row gap nowrap">
                             {issued && s.state !== 'expired'
                               ? <button title="Get a new certificate now, although this one is not due" onClick={() => issue(c, s.state === 'valid')}><Icon name="updates" />Renew now</button>
-                              : <button className="primary" title="Run Certbot for this certificate" onClick={() => issue(c, false)}><Icon name="play" />Issue now</button>}
+                              : <button title="Run Certbot for this certificate" onClick={() => issue(c, false)}><Icon name="play" />Issue now</button>}
                             <button onClick={() => go(`/certificates/${encodeURIComponent(c.id)}`)}><Icon name="edit" />Edit</button>
                           </div>
                         )}

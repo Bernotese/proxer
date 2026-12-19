@@ -171,7 +171,7 @@ dependencies from `backend/requirements.lock` (hashes) and the UI's from `packag
   oxlint clean, plain CSS in `index.css`.
 - **Words:** a *job* is a job definition, a *run* is one execution (glossary in
   [docs/user-guide.md](docs/user-guide.md#glossary)); keep button labels and docs to it.
-- **UI:** follow [docs/ui-design.md](docs/ui-design.md) (tokens, status LEDs, shared classes,
+- **UI:** follow [docs/ui-design.md](docs/ui-design.md) (glass tokens, status lamps and pills, shared classes,
   `useRole()` for write actions, `useDirtyGuard()` in editors);
   use CSS tokens, never raw colours, and keep fonts self-hosted (the CSP allows only 'self').
 - Repo docs, code comments, commit messages and pull request texts are in **English**.

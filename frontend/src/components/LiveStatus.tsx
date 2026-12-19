@@ -62,7 +62,7 @@ export function Meter({ label, value, text, title }: { label: string; value: num
   return (
     <div className="meter" title={title ?? `${label}: ${text}`}>
       <div className="meter-head"><span className="muted">{label}</span><span>{text}</span></div>
-      <div className="meter-track"><div className={`meter-fill${value >= 90 ? ' hot' : ''}`} style={{ width: `${value}%` }} /></div>
+      <div className="meter-track"><div className={`meter-fill${value > 80 ? ' hot' : ''}`} style={{ width: `${value}%` }} /></div>
     </div>
   )
 }

@@ -58,7 +58,7 @@ export default function SessionExpired({ user, onResumed }: { user: string | nul
     <div className="modal-backdrop session-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) e.preventDefault() }}>
       <form ref={box} className="card login session-expired" role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={textId} onSubmit={submit}>
         <div className="login-bar">
-          <span className="brand"><span className="brand-tape">Proxer</span></span>
+          <span className="brand"><span className="orb" aria-hidden="true" />PROXER</span>
           <span className="login-lamps" aria-hidden="true"><Led tone={error ? 'bad' : busy ? 'busy' : 'warn'} /> {error ? (locked ? 'locked' : 'refused') : busy ? 'checking' : 'session expired'}</span>
         </div>
         <div className="login-face">

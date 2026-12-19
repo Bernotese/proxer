@@ -256,7 +256,7 @@ The "State" column is the state as of 0.10; the version numbers the plan once ga
 | IP address management | avoid collisions, hand out static IPs from a range | open |
 | DNS records (Pi-hole/AdGuard/Technitium) | `web01.lab` resolves without manual edits | built in 0.9: connections under Integrations (Pi-hole, AdGuard Home, Technitium, UniFi, Cloudflare), `dns-check` / `dns-apply` |
 | LXC guests | many homelab services run better as containers | open |
-| Multi-node and HA | node picker, migrate, shared storage awareness | open (one rack per node is shown; a node change replaces the VM) |
+| Multi-node and HA | node picker, migrate, shared storage awareness | open (one list per node is shown; a node change replaces the VM) |
 | Dependencies between VMs | DB before app; outputs of one module as inputs of another | open |
 | Audit log | who changed what, through UI/API/token | partly: git author per commit, an audit trail for the secret store, the system log; a general audit log is open |
 | Health checks per module | "is nginx answering on :80?" shown in the UI | open |
