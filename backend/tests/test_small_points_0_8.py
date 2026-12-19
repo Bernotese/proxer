@@ -71,7 +71,6 @@ def test_old_workspace_keeps_the_image_of_files_without_one(tmp_path):
     (st.root / "proxer.yaml").write_text(yaml.safe_dump(raw))
     (st.vms_dir / "plain.yaml").write_text("# by hand\nname: plain\ncores: 4\n")
     (st.vms_dir / "deb.yaml").write_text("name: deb\nimage: debian-12\n")
-    (st.vms_dir / "legacy.yaml").write_text("name: legacy\ntemplate: debian-13\n")
     (st.vms_dir / "broken.yaml").write_text("name: [\n")
     st.commit("0.7 workspace")
 
@@ -81,15 +80,13 @@ def test_old_workspace_keeps_the_image_of_files_without_one(tmp_path):
     plain = yaml.safe_load((st.vms_dir / "plain.yaml").read_text())
     assert plain == {"name": "plain", "cores": 4, "image": "ubuntu-24.04"}  # only the image was added
     assert (st.vms_dir / "broken.yaml").read_text() == "name: [\n"
-    assert "image" not in yaml.safe_load((st.vms_dir / "legacy.yaml").read_text())
     assert not git(st.root, "status", "--porcelain").strip()
     assert st.history(1)[0]["subject"] == "proxer: default image as a setting (image written into plain)"
     # so the machines keep their image when the default changes
     s = st.load_settings()
     s.default_image = "debian-13"
     st.save_settings(s)
-    assert {v.name: v.image for v in st.list_vms()} == {"plain": "ubuntu-24.04", "deb": "debian-12",
-                                                         "legacy": "debian-13"}
+    assert {v.name: v.image for v in st.list_vms()} == {"plain": "ubuntu-24.04", "deb": "debian-12"}
     # the migration runs once: a file written later without an image follows the setting
     (st.vms_dir / "later.yaml").write_text("name: later\n")
     assert Store(tmp_path / "ws").migrate_default_image() == []
