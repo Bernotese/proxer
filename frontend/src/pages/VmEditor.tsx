@@ -1,17 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import { Card, CodeBlock, ErrorBox, Field, FormArea, ListInput, ReadOnlyNote } from '../components/ui'
+import PlanTable, { show } from '../components/PlanTable'
 import { Icon } from '../components/icons'
-import { show } from '../components/PlanTable'
 import RunButtons from '../components/RunButtons'
 import ModuleSelector from './ModuleSelector'
 import { go, setFlash, useDirtyGuard } from '../router'
 import { useRole } from '../me'
 import { LivePanel, useLiveStatus } from '../components/LiveStatus'
 import { emptyVM, MAX_NICS, type Baseline, type ImageOut, type Module, type Network, type NodesInfo, type PlanPreview, type Settings, type VM } from '../types'
-
-type Tab = 'general' | 'hardware' | 'network' | 'access' | 'modules'
-const TABS: [Tab, string][] = [['general', 'General'], ['hardware', 'Hardware'], ['network', 'Network'], ['access', 'Access'], ['modules', 'Modules']]
+import { gb, NAME_OK, SIZES, sizeOf, STEPS, type Step } from './machineSteps'
 
 export default function VmEditor({ name }: { name?: string }) {
   const isNew = !name
@@ -22,7 +20,10 @@ export default function VmEditor({ name }: { name?: string }) {
   const [images, setImages] = useState<ImageOut[]>([])
   const [nodes, setNodes] = useState<NodesInfo | null>(null)
   const [baseline, setBaseline] = useState<Baseline | null>(null)
-  const [tab, setTab] = useState<Tab>('general')
+  const [step, setStep] = useState<Step>('basics')
+  const [reached, setReached] = useState(0)  // a new machine: the furthest step opened so far
+  const [blueprint, setBlueprint] = useState(false)
+  const [customSize, setCustomSize] = useState(false)
   const [preview, setPreview] = useState<Record<string, string>>({})
   const [previewFile, setPreviewFile] = useState(0)
   const [error, setError] = useState<string | null>(null)
@@ -67,15 +68,16 @@ export default function VmEditor({ name }: { name?: string }) {
   // Only the fields that can mean a replace (and after a save or hand-over) ask Proxmox again, debounced.
   const impactTimer = useRef<number | undefined>(undefined)
   const [image, storage, node, vmid, imported] = [vm?.image, vm?.disk.storage, vm?.node, vm?.vmid, vm?.imported]
+  const planNow = !!name || (step === 'review' && NAME_OK.test(vm?.name ?? ''))
   useEffect(() => {
-    if (!name || !vm) return
+    if (!planNow || !vm) return
     window.clearTimeout(impactTimer.current)
     impactTimer.current = window.setTimeout(() => {
       api.planPreview(vm).then(setImpact).catch(() => setImpact(null))
     }, 400)
     return () => window.clearTimeout(impactTimer.current)
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- every other field cannot mean a replace
-  }, [name, image, storage, node, vmid, imported, impactTick])
+  }, [planNow, image, storage, node, vmid, imported, impactTick])
 
   const set = (patch: Partial<VM>) => { setSaved(false); setDirty(true); setVm((v) => (v ? { ...v, ...patch } : v)) }
 
@@ -85,7 +87,7 @@ export default function VmEditor({ name }: { name?: string }) {
   const bridges = nodes?.bridges ?? []
 
   const replaceText = (cs: PlanPreview['replace']) => cs.map((c) => `${c.spec_field ?? c.field} ${show(c.current)} → ${show(c.desired)}`).join(', ')
-  const save = async () => {
+  const save = async (then?: 'rollout') => {
     setSaving(true); setError(null)
     try {
       if (!isNew) {
@@ -96,7 +98,7 @@ export default function VmEditor({ name }: { name?: string }) {
       }
       const r = isNew ? await api.createVm(vm) : await api.saveVm(vm)
       setVm(r.vm); setSecretsSet(r.secrets_set); setSaved(true); setDirty(false); setImpactTick((n) => n + 1)
-      if (isNew) { leave(); go(`/vms/${r.vm.name}`) }
+      if (isNew) { leave(); go(then === 'rollout' ? `/rollout/${encodeURIComponent(r.vm.name)}` : `/vms/${r.vm.name}`) }
     } catch (e) { setError((e as Error).message) } finally { setSaving(false) }
   }
   const remove = async () => {
@@ -119,21 +121,46 @@ export default function VmEditor({ name }: { name?: string }) {
   const noImage = images.length === 0 && Object.keys(settings.templates).length === 0
 
   const files = Object.keys(preview)
+  const at = STEPS.findIndex(([id]) => id === step)
+  const nameError = !vm.name ? 'Give the machine a name first.' : NAME_OK.test(vm.name) ? null : 'Lowercase letters, digits and hyphens; starts with a letter, ends with a letter or digit.'
+  const open = (i: number) => { setStep(STEPS[i][0]); setReached((r) => Math.max(r, i)); window.scrollTo({ top: 0 }) }
+  const next = () => { if (!(isNew && nameError)) open(Math.min(at + 1, STEPS.length - 1)) }
+  const review = step === 'review'
+  const forward = () => { if (!canWrite) return; if (isNew && !review) next(); else if (!saving) save() }
+  const size = customSize ? undefined : sizeOf(vm)
+  const imageName = images.find((i) => i.id === vm.image)?.name ?? settings.templates[vm.image]?.label ?? (vm.image || 'no image yet')
+  const baselineOn = !!baseline?.enabled && baseline.modules.length > 0 && vm.baseline !== false && !baseline.exclude.includes(vm.name)
+  const moduleName = (id: string) => catalog.find((m) => m.id === id)?.name ?? id
+  const changes = impact?.changes ?? []
+
+  const blueprintCard = (
+    <Card title="Blueprint" actions={<span className="muted small">live: spec file, Proxmox settings, module steps</span>}>
+      <div className="tabs">
+        {files.map((f, i) => <button key={f} className={previewFile === i ? 'tab active' : 'tab'} onClick={() => setPreviewFile(i)}>{f.startsWith('vms/') ? f.split('/').pop() : f}</button>)}
+      </div>
+      <CodeBlock code={preview[files[previewFile]] ?? ''} />
+    </Card>
+  )
+
   return (
     <>
       <header className="page-head">
         <div>
           <a className="muted small" href="#/">← Machines</a>
-          <h1>{isNew ? 'New machine' : vm.name}</h1>
+          <div className="title-row">
+            <h1>{isNew ? 'New machine' : vm.name}</h1>
+            {isNew && <span className="page-facts">Step {at + 1} of {STEPS.length}: {STEPS[at][1]}</span>}
+          </div>
         </div>
-        <div className="row gap">
+        <div className="row gap wrap">
           {!isNew && <RunButtons target={vm.name} quiet />}
           {canWrite && !isNew && <button className="danger" title="Remove the machine from the spec. The VM stays on Proxmox until it is destroyed from the rollout page." onClick={remove}>Remove</button>}
-          {canWrite
-            ? <button className="primary" disabled={saving} onClick={save}>{saving ? 'Saving…' : saved ? 'Saved ✓' : dirty ? 'Save & commit •' : 'Save & commit'}</button>
-            : <ReadOnlyNote role={role} />}
+          {isNew && <button onClick={() => go('/')}>Cancel</button>}
+          {!canWrite ? <ReadOnlyNote role={role} />
+            : !isNew && <button className="primary" disabled={saving} title="Ctrl+Enter" onClick={() => save()}>{saving ? 'Saving…' : saved ? 'Saved ✓' : dirty ? 'Save & commit •' : 'Save & commit'}</button>}
         </div>
       </header>
+      <EditorKeys onForward={forward} onBlueprint={review ? undefined : () => setBlueprint((b) => !b)} />
       <ErrorBox error={error} />
       {replaces.length > 0 && (
         <div className="error" role="alert">
@@ -159,21 +186,39 @@ export default function VmEditor({ name }: { name?: string }) {
         </div>
       )}
       {!isNew && <div className="stack-gap"><Card><LivePanel vm={vm} report={live} /></Card></div>}
-      <div className="split">
-        <Card>
-          <div className="tabs">
-            {TABS.map(([t, l]) => (
-              <button key={t} className={tab === t ? 'tab active' : 'tab'} onClick={() => setTab(t)}>
-                {l}{t === 'modules' && vm.modules.length ? ` (${vm.modules.length})` : ''}
-              </button>
-            ))}
-          </div>
 
+      {isNew ? (
+        <ol className="steps" aria-label="Steps">
+          {STEPS.map(([id, label], i) => {
+            const done = i < at || (i <= reached && i !== at)
+            return (
+              <li key={id}>
+                <button className={step === id ? 'step active' : done ? 'step done' : 'step'} aria-current={step === id ? 'step' : undefined}
+                  disabled={i > 0 && !!nameError} title={i > 0 && nameError ? nameError : undefined} onClick={() => open(i)}>
+                  <span className="step-mark">{done ? <Icon name="check" size={13} /> : i + 1}</span>{label}
+                </button>
+              </li>
+            )
+          })}
+        </ol>
+      ) : (
+        <div className="tabs" role="tablist">
+          {STEPS.map(([id, label]) => (
+            <button key={id} role="tab" aria-selected={step === id} className={step === id ? 'tab active' : 'tab'} onClick={() => setStep(id)}>
+              {label}{id === 'modules' && vm.modules.length ? <span className="tab-count">{vm.modules.length}</span> : null}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className={blueprint && !review ? 'wizard with-blueprint' : 'wizard'}>
+        <Card>
           <FormArea readOnly={!canWrite}>
-          {tab === 'general' && (
+          {step === 'basics' && (
             <div className="form">
-              <Field label="Name" hint={isNew ? 'Hostname and file name. Cannot be changed later.' : 'Renaming is not supported yet.'}>
-                <input value={vm.name} disabled={!isNew} placeholder="web01" onChange={(e) => set({ name: e.target.value.toLowerCase() })} />
+              <Field label="Name" hint={isNew ? nameError && vm.name ? nameError : 'Hostname and file name. Cannot be changed later.' : 'Renaming is not supported yet.'}>
+                <input value={vm.name} disabled={!isNew} placeholder="web01" autoFocus={isNew} aria-invalid={isNew && !!vm.name && !!nameError}
+                  onChange={(e) => set({ name: e.target.value.toLowerCase() })} />
               </Field>
               <Field label="Description">
                 <input value={vm.description} onChange={(e) => set({ description: e.target.value })} />
@@ -199,6 +244,37 @@ export default function VmEditor({ name }: { name?: string }) {
                   {!images.some((i) => i.id === vm.image) && !(vm.image in settings.templates) && <option value={vm.image}>{vm.image ? `${vm.image} (unknown)` : '(no image yet)'}</option>}
                 </select>
               </Field>
+
+              <div className="field">
+                <span className="field-label" id="size-label">Size</span>
+                <div className="size-grid" role="radiogroup" aria-labelledby="size-label">
+                  {SIZES.map((z) => (
+                    <button key={z.id} type="button" role="radio" aria-checked={size?.id === z.id} className={size?.id === z.id ? 'size-card active' : 'size-card'}
+                      onClick={() => { setCustomSize(false); set({ cores: z.cores, memory_mb: z.memory_mb, disk: { ...vm.disk, size_gb: z.disk_gb } }) }}>
+                      <strong>{z.label}</strong>
+                      <span className="muted small">{z.cores} vCPU · {gb(z.memory_mb)} · {z.disk_gb} GB disk</span>
+                    </button>
+                  ))}
+                  <button type="button" role="radio" aria-checked={!size} className={!size ? 'size-card active' : 'size-card'} onClick={() => setCustomSize(true)}>
+                    <strong>Custom</strong>
+                    <span className="muted small">{size ? 'Set cores, memory and disk yourself' : `${vm.cores} vCPU · ${gb(vm.memory_mb)} · ${vm.disk.size_gb} GB disk`}</span>
+                  </button>
+                </div>
+                {exists && <span className="field-hint">A disk only grows: a smaller size is not applied to an existing VM.</span>}
+              </div>
+              {!size && (
+                <>
+                  <Slider label="CPU cores" value={vm.cores} min={1} max={32} unit="vCPU" onChange={(cores) => set({ cores })} />
+                  <Slider label="Memory" value={vm.memory_mb} min={512} max={65536} step={512} unit="MB" onChange={(memory_mb) => set({ memory_mb })} />
+                  <Slider label="Disk" value={vm.disk.size_gb} min={8} max={1024} step={8} unit="GB" onChange={(size_gb) => set({ disk: { ...vm.disk, size_gb } })} />
+                </>
+              )}
+              <Field label="Storage" hint={exists
+                ? vm.imported ? 'Where the boot disk is. Not applied: an imported VM is never moved or replaced.'
+                  : `Empty = the disk stays where it is (new VMs: ${settings.default_storage}). Naming another storage than the one the disk is on replaces the VM: destroyed and built again (only with “Allow replacing”), the data on its disk is lost.`
+                : `Default: ${settings.default_storage}`}>
+                <input list="pve-storages" value={vm.disk.storage ?? ''} placeholder={settings.default_storage} onChange={(e) => set({ disk: { ...vm.disk, storage: e.target.value || null } })} />
+              </Field>
               <div className="row gap">
                 <Field label="Node" hint={exists
                   ? `Default: ${settings.default_node}. Changing the node replaces the VM: it is destroyed and built again on the other node (only with “Allow replacing”, the data on its disk is lost).`
@@ -212,35 +288,19 @@ export default function VmEditor({ name }: { name?: string }) {
               <Field label="Tags" hint="Comma separated. Shown as tags in Proxmox; 'proxer' is always added.">
                 <ListInput value={vm.tags} onChange={(tags) => set({ tags })} />
               </Field>
+              <label className="check"><input type="checkbox" checked={vm.started} onChange={(e) => set({ started: e.target.checked })} /> Running</label>
+              <label className="check"><input type="checkbox" checked={vm.on_boot} onChange={(e) => set({ on_boot: e.target.checked })} /> Start when the Proxmox host boots</label>
+            </div>
+          )}
+
+          {step === 'network' && (
+            <div className="form">
+              <h3>Network</h3>
+              <NetworkCards nets={vm.networks} bridges={bridges} defaultBridge={settings.default_bridge} onChange={(networks) => set({ networks })} />
               <Field label="Further DNS names" hint="Comma separated, next to the name a DNS connection builds (name.zone). “git” becomes git.<zone> on every DNS connection that covers this machine; a full name like git.lab.example is used by the connection with that zone. See Integrations.">
                 <ListInput className="mono" value={vm.dns_names ?? []} placeholder="git, shop.lab.example" onChange={(dns_names) => set({ dns_names })} />
               </Field>
-              <label className="check"><input type="checkbox" checked={vm.started} onChange={(e) => set({ started: e.target.checked })} /> Running</label>
-              <label className="check"><input type="checkbox" checked={vm.on_boot} onChange={(e) => set({ on_boot: e.target.checked })} /> Start when the Proxmox host boots</label>
-              <label className="check"><input type="checkbox" checked={vm.guest_drift} onChange={(e) => set({ guest_drift: e.target.checked })} /> Check the modules on the guest during drift checks</label>
-            </div>
-          )}
-
-          {tab === 'hardware' && (
-            <div className="form">
-              <Slider label="CPU cores" value={vm.cores} min={1} max={32} unit="vCPU" onChange={(cores) => set({ cores })} />
-              <Slider label="Memory" value={vm.memory_mb} min={512} max={65536} step={512} unit="MB" onChange={(memory_mb) => set({ memory_mb })} />
-              <Slider label="Disk" value={vm.disk.size_gb} min={8} max={1024} step={8} unit="GB" onChange={(size_gb) => set({ disk: { ...vm.disk, size_gb } })} />
-              <Field label="Storage" hint={exists
-                ? vm.imported ? 'Where the boot disk is. Not applied: an imported VM is never moved or replaced.'
-                  : `Empty = the disk stays where it is (new VMs: ${settings.default_storage}). Naming another storage than the one the disk is on replaces the VM: destroyed and built again (only with “Allow replacing”), the data on its disk is lost.`
-                : `Default: ${settings.default_storage}`}>
-                <input list="pve-storages" value={vm.disk.storage ?? ''} placeholder={settings.default_storage} onChange={(e) => set({ disk: { ...vm.disk, storage: e.target.value || null } })} />
-              </Field>
-            </div>
-          )}
-
-          {tab === 'network' && (
-            <NetworkCards nets={vm.networks} bridges={bridges} defaultBridge={settings.default_bridge} onChange={(networks) => set({ networks })} />
-          )}
-
-          {tab === 'access' && (
-            <div className="form">
+              <h3 className="form-section">Access</h3>
               <div className="row gap">
                 <Field label="User" hint="Created by cloud-init; Proxer connects as this user over SSH.">
                   <input value={vm.user} onChange={(e) => set({ user: e.target.value })} />
@@ -255,22 +315,98 @@ export default function VmEditor({ name }: { name?: string }) {
             </div>
           )}
 
-          {tab === 'modules' && (
-            <ModuleSelector name={vm.name} modules={vm.modules} getsBaseline={vm.baseline !== false} baseline={baseline} catalog={catalog} secretsSet={secretsSet} onChange={set} />
+          {step === 'modules' && (
+            <div className="form">
+              <ModuleSelector name={vm.name} modules={vm.modules} getsBaseline={vm.baseline !== false} baseline={baseline} catalog={catalog} secretsSet={secretsSet} onChange={set} />
+              <label className="check"><input type="checkbox" checked={vm.guest_drift} onChange={(e) => set({ guest_drift: e.target.checked })} /> Check the modules on the guest during drift checks</label>
+            </div>
           )}
           </FormArea>
+
+          {review && (
+            <div className="form">
+              <div>
+                <h3>What happens on Proxmox</h3>
+                <p className="muted small review-note">
+                  {isNew ? 'Saving writes the spec file and commits it. Nothing changes on Proxmox until you roll out.'
+                    : dirty ? 'The plan for the machine as edited here. Save first; the rollout works from the saved spec.' : 'The plan for the saved spec. Roll out to apply it.'}
+                </p>
+                {nameError && isNew ? <p className="warn-text">{nameError}</p>
+                  : impact ? <PlanTable changes={changes} empty="Proxmox already matches this spec." />
+                    : <p className="muted">Reading the plan from Proxmox…</p>}
+              </div>
+              <div>
+                <h3>On the guest</h3>
+                <p className="review-mods">
+                  {baselineOn && baseline!.modules.map((b) => <span key={`b-${b.id}`} className="chip">{moduleName(b.id)} <span className="muted">baseline</span></span>)}
+                  {vm.modules.map((m) => <span key={m.id} className="chip">{moduleName(m.id)}</span>)}
+                  {!baselineOn && vm.modules.length === 0 && <span className="muted">No modules: the machine is created and left as the image made it.</span>}
+                </p>
+              </div>
+              {blueprintCard}
+            </div>
+          )}
           <datalist id="pve-storages">{storages.map((x) => <option key={x} value={x} />)}</datalist>
+
+          {isNew && canWrite && (
+            <div className="wizard-foot">
+              <button disabled={at === 0} onClick={() => open(at - 1)}>Back</button>
+              <span className="grow" />
+              {review ? (
+                <>
+                  <button disabled={saving || !!nameError} title="Save and commit the spec, then open the rollout page for this machine" onClick={() => save('rollout')}>Save &amp; review rollout</button>
+                  <button className="primary" disabled={saving || !!nameError} onClick={() => save()}>{saving ? 'Saving…' : 'Save & commit'} <kbd>Ctrl ↵</kbd></button>
+                </>
+              ) : (
+                <button className="primary" disabled={!!nameError} title={nameError ?? undefined} onClick={next}>Next: {STEPS[at + 1][1]} <kbd>Ctrl ↵</kbd></button>
+              )}
+            </div>
+          )}
         </Card>
 
-        <Card title="Preview" actions={<span className="muted small">live: spec file, Proxmox settings, module steps</span>}>
-          <div className="tabs">
-            {files.map((f, i) => <button key={f} className={previewFile === i ? 'tab active' : 'tab'} onClick={() => setPreviewFile(i)}>{f.startsWith('vms/') ? f.split('/').pop() : f}</button>)}
-          </div>
-          <CodeBlock code={preview[files[previewFile]] ?? ''} />
-        </Card>
+        <aside className="wizard-side">
+          <Card title={isNew ? 'Your machine' : 'This machine'}>
+            <dl className="machine-summary">
+              <dt>Name</dt><dd>{vm.name || <span className="muted">not named yet</span>}</dd>
+              <dt>Image</dt><dd>{imageName}</dd>
+              <dt>Size</dt><dd>{vm.cores} vCPU · {gb(vm.memory_mb)} · {vm.disk.size_gb} GB{sizeOf(vm) ? ` (${sizeOf(vm)!.label})` : ''}</dd>
+              <dt>Network</dt>
+              <dd>
+                {vm.networks.map((n, i) => (
+                  <div key={i}>{n.mode === 'dhcp' ? 'DHCP' : <span className="mono">{n.address || 'no address yet'}</span>} on {n.bridge ?? settings.default_bridge}{n.vlan ? `, VLAN ${n.vlan}` : ''}</div>
+                ))}
+              </dd>
+              <dt>Access</dt><dd>{vm.user}, port {vm.ssh_port ?? 22}{vm.ssh_keys.length ? `, ${vm.ssh_keys.length} own key${vm.ssh_keys.length === 1 ? '' : 's'}` : ''}</dd>
+              <dt>Modules</dt>
+              <dd>{vm.modules.length ? vm.modules.map((m) => moduleName(m.id)).join(', ') : 'none of its own'}{baselineOn ? ' + baseline' : ''}</dd>
+              <dt>State</dt><dd>{vm.started ? 'running' : 'stopped'}{vm.on_boot ? ', starts with the host' : ''}</dd>
+            </dl>
+            {!review && (
+              <button className="blueprint-btn" aria-pressed={blueprint} onClick={() => setBlueprint((b) => !b)}>
+                <Icon name="code" />{blueprint ? 'Hide blueprint' : 'Show blueprint'} <kbd>B</kbd>
+              </button>
+            )}
+          </Card>
+          {blueprint && !review && blueprintCard}
+        </aside>
       </div>
     </>
   )
+}
+
+/** Keys of the editor: Ctrl/Cmd+Enter goes on (a new machine: next step, then save; an existing one: save), B shows the blueprint. */
+function EditorKeys({ onForward, onBlueprint }: { onForward: () => void; onBlueprint?: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector('[aria-modal="true"]')) return
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); onForward(); return }
+      const typing = e.target instanceof HTMLElement && e.target.closest('input, textarea, select, [contenteditable]') !== null
+      if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'b' || e.key === 'B') && onBlueprint) { e.preventDefault(); onBlueprint() }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
+  return null
 }
 
 function Slider({ label, value, min, max, step = 1, unit, onChange }: { label: string; value: number; min: number; max: number; step?: number; unit: string; onChange: (n: number) => void }) {

@@ -146,6 +146,8 @@ const SHORTCUTS: [string[], string][] = [
   [[','], 'Open the settings'],
   [['T'], 'Switch between light and dark'],
   [['?'], 'Show this overview'],
+  [['Ctrl Enter'], 'Machine editor: next step, or save'],
+  [['B'], 'Machine editor: show or hide the blueprint (YAML)'],
   [['Esc'], 'Close a dialog'],
 ]
 

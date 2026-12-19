@@ -461,10 +461,17 @@ Proxmox (running or stopped, CPU, memory, address) and a drift badge.
 
 ### Create a machine
 
-**+ New machine** opens the editor with five tabs. The **Preview** on the right shows live what
-saving would mean: the YAML file, the Proxmox settings, and the module steps in run order.
+**+ New machine** leads through four steps: **Basics** (name, image, size), **Network & access**,
+**Modules** and **Review & roll out**. **Next** (or `Ctrl+Enter`) goes on, a step you have been to
+can be opened again from the row of steps. The card **Your machine** on the right sums up what you
+have chosen. **Show blueprint** there (key `B`) opens the live preview of what saving would mean:
+the YAML file, the Proxmox settings, and the module steps in run order. The last step shows the
+blueprint together with the plan: what a rollout would do on Proxmox. **Save & commit** (or
+`Ctrl+Enter`) writes the file, **Save & review rollout** also opens the Rollout page for the machine.
 
-**General**
+An existing machine shows the same four areas as tabs, in any order.
+
+**Basics**
 
 | Field | Note |
 |---|---|
@@ -474,12 +481,13 @@ saving would mean: the YAML file, the Proxmox settings, and the module steps in 
 | Node | Empty means `default_node`. Changing it on an existing VM replaces the VM in the same way. |
 | VM ID | Empty means the next free ID. Proxer writes the ID into the file after creating the VM. Locked once the VM exists on Proxmox. |
 | Tags | Comma separated. `proxer` is always added. |
-| Further DNS names | `dns_names`: names this machine gets on your DNS connections next to `<name>.<zone>`, see [section 17](#17-integrations-dns-records-for-your-machines). |
+| Further DNS names (step Network & access) | `dns_names`: names this machine gets on your DNS connections next to `<name>.<zone>`, see [section 17](#17-integrations-dns-records-for-your-machines). |
 | Running | Desired power state |
 | Start when the Proxmox host boots | `onboot` |
-| Check the modules on the guest during drift checks | `guest_drift`, see [section 8](#8-drift-adopt-revert-fix) |
+| Check the modules on the guest during drift checks (step Modules) | `guest_drift`, see [section 8](#8-drift-adopt-revert-fix) |
 
-**Hardware:** CPU cores, memory (MiB), disk size (GB) and storage. Disks can only **grow**.
+**Size:** Small (2 vCPU, 2 GB, 32 GB disk), Medium (4 vCPU, 4 GB, 64 GB) or Large (8 vCPU, 16 GB,
+128 GB), or **Custom** for your own CPU cores, memory (MiB) and disk size (GB). Disks can only **grow**.
 Shrinking shows an error in the plan. The storage is used when the VM is created; changing it
 later does not move the disk of an existing VM.
 
