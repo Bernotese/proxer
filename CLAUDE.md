@@ -126,14 +126,15 @@ make dev-frontend                      # Vite on :5173, proxies /api to :8080
 shellcheck install/*.sh backend/proxer/engine/bootstrap.sh                # installers
 ```
 
-## CI (`.gitlab-ci.yml`, GitLab Docker runner)
+## CI (`.github/workflows/ci.yml`, GitHub Actions)
 
 `backend:lint` (ruff) · `backend:lock` (`backend/requirements.lock` matches `pyproject.toml`) ·
 `frontend:lint` (oxlint + tsc) · `backend:test` (pytest, JUnit report) ·
 `frontend:test` (Vitest, JUnit report) ·
-`modules:lint` (every built-in module loads without errors) · `frontend:build` · `package`
-(wheel incl. UI and modules) · `release:upload` on tags `vX.Y.Z`. Pipelines run for MRs, for
-branches without an MR, and for tags. Run the local equivalents above before pushing.
+`install:lint` (shellcheck) · `modules:lint` (every built-in module loads without errors) · `package`
+(UI build, then the wheel incl. UI and modules) · `release:upload` on tags `vX.Y.Z` (GitHub release).
+The workflow runs for pull requests, for pushes to `main`, and for tags. Run the local equivalents
+above before pushing.
 
 Release: bump `__version__` in `backend/proxer/__init__.py` **and** `version` in
 `backend/pyproject.toml`, merge, then tag `vX.Y.Z` on `main`. The tag is what installs and

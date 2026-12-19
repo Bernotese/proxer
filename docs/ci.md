@@ -1,7 +1,7 @@
 # CI/CD
 
-The pipeline is in `.gitlab-ci.yml` and needs a GitLab Runner with the **Docker executor**.
-It pulls `python:3.12`, `node:22-alpine`, `koalaman/shellcheck-alpine` and `curlimages/curl`.
+The checks are a GitHub Actions workflow, `.github/workflows/ci.yml`, on GitHub's hosted runners
+(`ubuntu-latest`) with Python 3.12 and Node 22.
 
 | Stage | Job | What it checks |
 |---|---|---|
@@ -9,20 +9,19 @@ It pulls `python:3.12`, `node:22-alpine`, `koalaman/shellcheck-alpine` and `curl
 | lint | `frontend:lint` | `oxlint` and the TypeScript compiler |
 | lint | `backend:lock` | `backend/requirements.lock` is what `make lock` writes for `pyproject.toml` |
 | lint | `install:lint` | `shellcheck` on the installers in `install/` and the host bootstrap script |
-| test | `backend:test` | `pytest` against a mocked Proxmox API and a local SSH stand-in (results in the MR's test report) |
-| test | `frontend:test` | `vitest` on the UI's logic: session expiry and retry in `api.ts`, router, run and job helpers, formatting (results in the MR's test report) |
+| test | `backend:test` | `pytest` against a mocked Proxmox API and a local SSH stand-in (JUnit report as artifact `backend-test-report`) |
+| test | `frontend:test` | `vitest` on the UI's logic: session expiry and retry in `api.ts`, router, run and job helpers, formatting (JUnit report as artifact `frontend-test-report`) |
 | test | `modules:lint` | Loads every built-in module and fails on any error (unknown step type, missing parameter, missing template, unknown handler) |
-| build | `frontend:build` | Builds the UI into `backend/proxer/static` |
-| build | `package` | Builds the Python wheel with the UI and the built-in modules inside it, and adds `requirements.lock` and `SHA256SUMS` (artifact `dist/`) |
-| release | `release:upload` | On tags `vX.Y.Z`: uploads the wheel, `requirements.lock` and `SHA256SUMS` to the project's Generic Package Registry |
+| build | `package` | Builds the UI into `backend/proxer/static` (step `frontend:build`), then the Python wheel with the UI and the built-in modules inside it, and adds `requirements.lock` and `SHA256SUMS` (artifact `dist`) |
+| release | `release:upload` | On tags `vX.Y.Z`: creates the GitHub release of the tag with the wheel, `requirements.lock` and `SHA256SUMS` |
 
-Pipelines run for merge requests, for pushes to branches without an open MR, and for tags.
+The workflow runs for pull requests, for pushes to `main`, and for tags `vX.Y.Z`.
 
 ## Workflow
 
-- `main` stays green. Work goes on a branch, then a merge request, and is merged once the pipeline passes.
+- `main` stays green. Work goes on a branch, then a pull request, and is merged once the checks pass.
 - To release, bump `__version__` in `backend/proxer/__init__.py` (and `pyproject.toml`), merge,
-  then tag `vX.Y.Z` on `main`. The pipeline uploads the wheel to the package registry.
+  then tag `vX.Y.Z` on `main`. The workflow publishes the wheel as a GitHub release.
 - The tag **is** the release: the installer and `proxer-update` install the newest tag `vX.Y.Z`
   (or the one named with `PROXER_VERSION`), build the UI with `npm ci` and install the Python
   dependencies from that tag's `backend/requirements.lock`. Never move a tag once it is pushed.
@@ -56,8 +55,8 @@ The UI is pinned by `frontend/package-lock.json` (`npm ci`); update it with `npm
 
 ## Release files
 
-`release:upload` publishes three files per version under
-`<gitlab>/api/v4/projects/<id>/packages/generic/proxer/<version>/`: the wheel (UI and modules
+`release:upload` publishes three files per version as assets of the GitHub release
+`vX.Y.Z` (`https://github.com/Bernotese/proxer/releases`): the wheel (UI and modules
 inside), the `requirements.lock` it was built with, and `SHA256SUMS` over both. The installer
 does not download them (it builds from the git tag); to install the wheel by hand, check it first:
 
