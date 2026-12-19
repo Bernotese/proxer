@@ -104,6 +104,10 @@ inputs are 38px high (`--control`). Focus is a 2px accent ring with a 2px gap, o
   in `App.tsx`. Below 1180px the island shows icons only.
 - Keys: `Ctrl/Cmd+K` or `/` search, `1`-`9` and `0` the ten areas, `,` settings, `T` light/dark,
   `?` the overview. They do nothing while typing in a field or while a dialog is open.
+- A flow in steps (new machine) is a row of `.steps` pills: the number in an accent circle on the open
+  step, a green tick on the ones done. `Ctrl/Cmd+Enter` goes on and saves on the last step. The same
+  areas of an existing object are plain `.tabs`. Layout: `.wizard` (form card + `.wizard-side` summary),
+  `.wizard-foot` for Back/Next. Code previews stay closed until asked for (`B`, "Show blueprint").
 - Content is centred, at most 1400px wide. Page header = title, a short line of facts beside it
   (`.title-row` + `.page-facts`), the actions on the right with the primary one outermost.
 - Plan, apply, configure and deploy have no buttons of their own in page headers: "Review & roll
