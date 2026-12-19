@@ -100,20 +100,22 @@ The UI, the API and this guide use these words in one meaning each.
 Run this as root on the Proxmox host:
 
 ```bash
-bash -c "$(curl -fsSL https://github.com/Bernotese/proxer/-/raw/main/install/proxer.sh)"
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/Bernotese/proxer/main/install/proxer.sh)"
 ```
 
-While the repository is private, the one-liner does not work without credentials. In that case,
-clone it with an access token (GitLab: a personal, project or group access token with
-`read_repository`) and run the installer from the checkout. It takes the repository and the token
-from the checkout, so you do not enter them again
+The repository is public, so this needs no credentials. You can also clone it and run the installer
+from the checkout; it then takes the repository from the checkout
 ([first-deploy.md](first-deploy.md#1-install-proxer-on-the-proxmox-host) has the variants):
 
 ```bash
 apt install -y git
-git clone https://oauth2:<TOKEN>@github.com/Bernotese/proxer.git /root/proxer
+git clone https://github.com/Bernotese/proxer.git /root/proxer
 bash /root/proxer/install/proxer.sh
 ```
+
+A private fork needs an access token that can read it: clone with
+`https://x-access-token:<TOKEN>@github.com/<owner>/<repo>.git`, or enter the token in the form
+(line "Access token") or as `PROXER_REPO_TOKEN`.
 
 The installer shows **one settings form** in the terminal: every setting with its value. Select a
 line and press Enter to change it (the cursor then moves on to the next line), and choose
@@ -1784,7 +1786,7 @@ Proxer is built for a trusted home network. Know these points:
 - **Installs are pinned.** A release installs the dependency versions recorded in its lockfiles,
   each Python package checked against its hash, so an install made later gets the same code as
   one made on release day. The release itself is taken from a git tag over HTTPS; the tags are
-  not signed, so the installer trusts the GitLab instance it clones from.
+  not signed, so the installer trusts the host it clones from (GitHub by default).
 - **AI agents (MCP):** give an agent a `read` token unless it really must start runs. What guests
   print (logs, package names) reaches the agent as text and could contain instructions.
 - **Workspace modules run with Proxer's rights on the guests.** Their templates run in a Jinja2

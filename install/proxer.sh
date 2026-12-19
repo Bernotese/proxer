@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Proxer LXC installer. Run on the Proxmox VE host as root:
 #
-#   bash -c "$(curl -fsSL https://github.com/Bernotese/proxer/-/raw/main/install/proxer.sh)"
+#   bash -c "$(curl -fsSL https://raw.githubusercontent.com/Bernotese/proxer/main/install/proxer.sh)"
 #
 # Creates an unprivileged Debian LXC, a Proxmox API token for Proxer, and the directory storage
 # "proxer" (snippets + import, bind-mounted into the container for image builds), then installs
@@ -29,7 +29,7 @@
 # PROXER_TOKEN (yes/no) PROXER_VM_STORAGE PROXER_TEMPLATES (yes/no, legacy templates)
 # PROXER_STORAGE_ID (default proxer) PROXER_STORAGE_PATH (default /var/lib/proxer-storage)
 # PROXER_REPO (git URL; default: the origin of the checkout this script runs from, else the main
-# repository) PROXER_REPO_TOKEN (access token for a private repository, read_repository) PROXER_RAW
+# repository) PROXER_REPO_TOKEN (access token, only for a private repository) PROXER_RAW
 # PROXER_VERSION           release to install: latest (default, the newest tag vX.Y.Z) or e.g. 0.10.0
 # PROXER_REF               development only: a branch instead of a release
 # PROXER_BACKUP_ENCRYPT    yes (default): backups are encrypted, the passphrase is shown once at the end
@@ -299,7 +299,7 @@ init_repo() {
   fi
   PROXER_REPO="${PROXER_REPO:-$DEFAULT_REPO}"
   split_repo
-  if [[ -n "$PROXER_REPO_TOKEN" ]]; then REPO_CRED="oauth2:$PROXER_REPO_TOKEN"; fi
+  if [[ -n "$PROXER_REPO_TOKEN" ]]; then REPO_CRED="x-access-token:$PROXER_REPO_TOKEN"; fi
   join_repo
 }
 
@@ -312,9 +312,20 @@ set_raw() {
   else
     RAW_REF="${PROXER_REF:-main}"
   fi
+  PROXER_RAW="${RAW_GIVEN:-$(raw_base)/${RAW_REF}}"
+}
+
+# Where single files of the repository are served: raw.githubusercontent.com for a repository on
+# github.com, <repository>/raw for other hosts. PROXER_RAW overrides the whole address.
+raw_base() {
   local base="${REPO_URL%/}"
   [[ "$base" =~ ^https?:// ]] || base="${DEFAULT_REPO}"
-  PROXER_RAW="${RAW_GIVEN:-${base%.git}/-/raw/${RAW_REF}}"
+  base="${base%.git}"
+  if [[ "$base" =~ ^https?://(www\.)?github\.com/(.+)$ ]]; then
+    echo "https://raw.githubusercontent.com/${BASH_REMATCH[2]}"
+  else
+    echo "$base/raw"
+  fi
 }
 
 # curl with the repository's credentials, given on stdin so that they are in no process list.
@@ -324,7 +335,7 @@ curl_repo() { # curl_repo user|token curl-args...
   if [[ -z "$REPO_CRED" ]]; then
     curl -fsSL --max-time 30 "$@"
   elif [[ "$how" == token ]]; then
-    printf 'header = "PRIVATE-TOKEN: %s"\n' "${REPO_CRED#*:}" | curl -fsSL --max-time 30 -K - "$@"
+    printf 'header = "Authorization: Bearer %s"\n' "${REPO_CRED#*:}" | curl -fsSL --max-time 30 -K - "$@"
   else
     printf 'user = "%s"\n' "$REPO_CRED" | curl -fsSL --max-time 30 -K - "$@"
   fi
@@ -342,18 +353,14 @@ release_tags() {
   repo_refs | grep -aoE 'refs/tags/v[0-9]+\.[0-9]+\.[0-9]+' | sed 's|refs/tags/v||' | sort -urV | head -n 8
 }
 
-# One file of the repository at RAW_REF: the raw URL (public repositories), else GitLab's API with
-# the access token. A login page instead of the script does not count.
+# One file of the repository at RAW_REF from the raw URL: without credentials (public repositories),
+# else with the access token. A login page instead of the script does not count.
 fetch_repo_file() { # fetch_repo_file install/x.sh DEST
   if curl -fsSL --max-time 30 -o "$2" "$PROXER_RAW/$1" 2>/dev/null && [[ "$(head -c 2 "$2")" == '#!' ]]; then
     return 0
   fi
-  [[ -n "$REPO_CRED" && "$REPO_URL" =~ ^(https?://[^/]+)/(.+)$ ]] || return 1
-  local host="${BASH_REMATCH[1]}" project="${BASH_REMATCH[2]%/}"
-  project="${project%.git}"
-  curl_repo token -o "$2" \
-    "$host/api/v4/projects/${project//\//%2F}/repository/files/${1//\//%2F}/raw?ref=$RAW_REF" 2>/dev/null &&
-    [[ "$(head -c 2 "$2")" == '#!' ]]
+  [[ -n "$REPO_CRED" ]] || return 1
+  curl_repo token -o "$2" "$PROXER_RAW/$1" 2>/dev/null && [[ "$(head -c 2 "$2")" == '#!' ]]
 }
 
 # --- settings form ------------------------------------------------------------------
@@ -406,9 +413,9 @@ edit_ip() {
 
 edit_token() {
   local t
-  t="$(wt --title "Access token" --passwordbox "Access token for the repository (GitLab: a personal, project or group access token with read_repository). Only a private repository needs one.\n\nIt is stored in the container's git remote (root only), so that updates can fetch new releases. Leave it empty to keep what is set now." 15 70)" || return 0
+  t="$(wt --title "Access token" --passwordbox "Access token for the repository (GitHub: a personal access token that can read the repository's contents). Only a private repository needs one.\n\nIt is stored in the container's git remote (root only), so that updates can fetch new releases. Leave it empty to keep what is set now." 15 70)" || return 0
   if [[ -n "$t" ]]; then
-    REPO_CRED="oauth2:$t"
+    REPO_CRED="x-access-token:$t"
   elif [[ -n "$REPO_CRED" ]] && wt --title "Access token" --defaultno --yesno "Remove the access token that is set?" 8 70; then
     REPO_CRED=""
   fi

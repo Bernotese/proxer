@@ -5,27 +5,27 @@ Every step can be re-run.
 
 ## 1. Install Proxer on the Proxmox host
 
-The repository is private, so the `curl | bash` one-liner from the README does not work
-without credentials. Use one of these, as root on the Proxmox host. `<TOKEN>` is a GitLab personal,
-project or group access token with `read_repository`.
+The repository is public, so no credentials are needed. Use one of these, as root on the Proxmox
+host.
 
 ```bash
-# a) Recommended: clone, then run the installer. The container clones the repository itself, with
-#    the repository and token of this checkout, so `proxer-update` keeps working. The token is
-#    then stored in the container's git remote (/opt/proxer/src, root only).
+# a) The one-liner: downloads the installer and runs it.
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/Bernotese/proxer/main/install/proxer.sh)"
+
+# b) Clone, then run the installer. The container clones the repository itself, from the origin
+#    of this checkout, so `proxer-update` keeps working.
 apt install -y git
-git clone https://oauth2:<TOKEN>@github.com/Bernotese/proxer.git /root/proxer
+git clone https://github.com/Bernotese/proxer.git /root/proxer
 bash /root/proxer/install/proxer.sh
 
-# b) Without git on the host: download only the installer and enter the token in its form
-#    (line "Access token"), or give it as PROXER_REPO_TOKEN.
-curl -fsSL -H "PRIVATE-TOKEN: <TOKEN>" -o proxer.sh \
-  "https://git.example.org/api/v4/projects/apps%2Fproxer/repository/files/install%2Fproxer.sh/raw?ref=main"
-bash proxer.sh
-
-# c) From the checkout only, no token in the container (it then cannot fetch updates itself).
+# c) From the checkout only, no git remote in the container (it then cannot fetch updates itself).
 bash /root/proxer/install/proxer.sh --source /root/proxer
 ```
+
+A private fork needs an access token that can read it. Clone it with
+`https://x-access-token:<TOKEN>@github.com/<owner>/<repo>.git` (the container then uses the same
+token, stored in its git remote `/opt/proxer/src`, root only), or enter the token in the form (line
+"Access token") or give it as `PROXER_REPO_TOKEN`.
 
 The installer shows one settings form in the terminal (container ID, hostname, resources,
 storages, bridge and VLAN, address, ports, version, repository, access token): select a line to

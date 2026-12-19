@@ -173,17 +173,14 @@ dependencies from `backend/requirements.lock` (hashes) and the UI's from `packag
 - **UI:** follow [docs/ui-design.md](docs/ui-design.md) (tokens, status LEDs, shared classes,
   `useRole()` for write actions, `useDirtyGuard()` in editors);
   use CSS tokens, never raw colours, and keep fonts self-hosted (the CSP allows only 'self').
-- Repo docs, code comments, commit messages and MR texts are in **English**. Chat with the maintainer
-  is in **German**.
+- Repo docs, code comments, commit messages and pull request texts are in **English**.
 - Installer scripts are bash, `set -Eeuo pipefail`, shellcheck clean, must keep working
   unattended (`proxer.sh -y` with `PROXER_*` variables).
 
 ## Working rules for agents
 
-- **Autonomous up to milestones.** Branch from `main` (`feature/…`, `fix/…`, `docs/…`), commit,
-  push, open the MR on GitLab (`github.com/Bernotese/proxer`, via `glab mr create`) and merge it
-  yourself once the pipeline is green (`glab mr merge`). Do not ask first. The maintainer reviews at
-  milestones, in GitLab or on the instance, and says what to improve.
+- **Work through pull requests.** Branch from `main` (`feature/…`, `fix/…`, `docs/…`), commit,
+  push and open a pull request. It is merged once the checks are green.
 - `main` stays green. Never push directly to `main`, never force-push `main`.
 - **On a real Proxmox host, touch only test VMs.** Do not stop, change, destroy or reconfigure
   other VMs/CTs, their storage or the host network. Test VMs must carry the `proxer` tag and be

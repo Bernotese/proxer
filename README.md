@@ -40,7 +40,7 @@ Design: [docs/architecture.md](docs/architecture.md), plan and roadmap:
 Run this on the Proxmox VE host (8.4+ or 9) as root:
 
 ```bash
-bash -c "$(curl -fsSL https://github.com/Bernotese/proxer/-/raw/main/install/proxer.sh)"
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/Bernotese/proxer/main/install/proxer.sh)"
 ```
 
 It shows one settings form in the terminal (ID, hostname, CPU/RAM/disk, storages, bridge, VLAN,

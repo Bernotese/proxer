@@ -10,7 +10,7 @@
 # automatically; `proxer-rollback` does the same by hand after an update that went through.
 #
 # Settings (environment variables, all optional):
-#   PROXER_REPO              git URL of the Proxer source (default: GitLab main repo)
+#   PROXER_REPO              git URL of the Proxer source (default: the main repository on GitHub)
 #   PROXER_VERSION           release to install: "latest" (default: the newest tag vX.Y.Z) or a
 #                            version such as 0.10.0; `proxer-update` then stays on that version
 #   PROXER_REF               development only: a branch instead of a release (PROXER_VERSION wins)
