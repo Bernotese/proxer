@@ -261,7 +261,7 @@ The "State" column is the state as of 0.10; the version numbers the plan once ga
 | Audit log | who changed what, through UI/API/token | partly: git author per commit, an audit trail for the secret store, the system log; a general audit log is open |
 | Health checks per module | "is nginx answering on :80?" shown in the UI | open |
 | Patch management | `apt upgrade` window with reboot policy | done: update status, upgrade runs with an optional reboot, `upgrade` steps in scheduled jobs, and the automatic update and vulnerability check (`updates_interval_hours`, 0.8) |
-| Git remote push | off-box copy of the spec (GitLab) | open |
+| Git remote push | off-box copy of the spec (a git remote) | open |
 | Importing existing VMs | adopt what already runs on the cluster | done in 0.8 (`engine/importer.py`, issue #4) |
 
 ## 12. Migration from the Terraform/Ansible version
