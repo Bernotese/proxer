@@ -23,6 +23,8 @@
 #   PROXER_TLS               yes (default): HTTPS with a self-signed certificate; no: plain HTTP
 #   PROXER_HTTPS_PORT        HTTPS port of the web UI (default: 8443)
 #   PROXER_PORT              plain HTTP port (default: 8080); with TLS it only redirects to HTTPS
+#                            (for a port below 1024, e.g. 443 and 80, the service gets
+#                            CAP_NET_BIND_SERVICE and nothing else)
 #                            (an existing install keeps its ports and TLS setting unless named here)
 #   PROXER_NODE_MAJOR        Node.js major used to build the UI (default: 22)
 #   PROXER_ROLLBACK_KEEP     how many rollback points to keep (default: 2)
@@ -514,6 +516,17 @@ seed_workspace() {
   msg_ok "Seeded first-run settings in $WORKSPACE/proxer.yaml"
 }
 
+# The capabilities of the service: none, unless it listens on a port below 1024 (HTTPS on 443, the
+# redirect on 80). The service user can bind such a port only with CAP_NET_BIND_SERVICE.
+low_port() { [[ "$1" =~ ^[0-9]+$ && "$1" -lt 1024 ]]; }
+service_capabilities() {
+  if low_port "$(serve_port)" || { [[ "$PROXER_TLS" == yes ]] && low_port "$PROXER_PORT"; }; then
+    printf 'CapabilityBoundingSet=CAP_NET_BIND_SERVICE\nAmbientCapabilities=CAP_NET_BIND_SERVICE\n'
+  else
+    printf 'CapabilityBoundingSet=\n'
+  fi
+}
+
 install_service() {
   cat >/etc/systemd/system/proxer.service <<EOF
 [Unit]
@@ -545,7 +558,7 @@ RestrictRealtime=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
 SystemCallArchitectures=native
-CapabilityBoundingSet=
+$(service_capabilities)
 UMask=0027
 
 [Install]
@@ -654,7 +667,11 @@ wait_healthy() {
     fi
     sleep 1
   done
-  msg_error "Proxer did not come up; see: journalctl -u proxer -n 50"
+  msg_error "Proxer did not come up on $scheme port $(serve_port). The state of proxer.service and its last log lines:"
+  {
+    systemctl status proxer.service --no-pager --lines=0 || true
+    journalctl -u proxer.service -n 50 --no-pager || true
+  } 2>&1 | sed 's/^/   /' >&2
   exit 1
 }
 

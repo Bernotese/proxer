@@ -125,7 +125,8 @@ make passwd                            # admin password for the dev backend (./d
 make dev-backend                       # API on :8080, workspace in ./workspace
 make dev-frontend                      # Vite on :5173, proxies /api to :8080
 
-shellcheck install/*.sh backend/proxer/engine/bootstrap.sh                # installers
+shellcheck install/*.sh backend/proxer/engine/bootstrap.sh .github/scripts/*.sh   # installers
+.github/scripts/install-test.sh        # a complete fresh install in a Debian 13 container (docker, ~5 min)
 ```
 
 ## CI (`.github/workflows/ci.yml`, GitHub Actions)
@@ -133,7 +134,8 @@ shellcheck install/*.sh backend/proxer/engine/bootstrap.sh                # inst
 `backend:lint` (ruff) · `backend:lock` (`backend/requirements.lock` matches `pyproject.toml`) ·
 `frontend:lint` (oxlint + tsc) · `backend:test` (pytest, JUnit report) ·
 `frontend:test` (Vitest, JUnit report) ·
-`install:lint` (shellcheck) · `modules:lint` (every built-in module loads without errors) · `package`
+`install:lint` (shellcheck) · `install:test` (a fresh install in a Debian 13 container with systemd,
+HTTPS on port 443) · `modules:lint` (every built-in module loads without errors) · `package`
 (UI build, then the wheel incl. UI and modules) · `release:upload` on tags `vX.Y.Z` (GitHub release).
 The workflow runs for pull requests, for pushes to `main`, and for tags. Run the local equivalents
 above before pushing.
