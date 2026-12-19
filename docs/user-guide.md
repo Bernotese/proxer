@@ -104,36 +104,50 @@ bash -c "$(curl -fsSL https://github.com/Bernotese/proxer/-/raw/main/install/pro
 ```
 
 While the repository is private, the one-liner does not work without credentials. In that case,
-use a checkout. Both variants are explained in [first-deploy.md](first-deploy.md#1-install-proxer-on-the-proxmox-host):
+clone it with an access token (GitLab: a personal, project or group access token with
+`read_repository`) and run the installer from the checkout. It takes the repository and the token
+from the checkout, so you do not enter them again
+([first-deploy.md](first-deploy.md#1-install-proxer-on-the-proxmox-host) has the variants):
 
 ```bash
+apt install -y git
 git clone https://oauth2:<TOKEN>@github.com/Bernotese/proxer.git /root/proxer
-
-# a) install from the local checkout
-bash /root/proxer/install/proxer.sh --source /root/proxer
-
-# b) let the container clone the repo itself, so that `proxer-update` works later
-PROXER_REPO=https://oauth2:<TOKEN>@github.com/Bernotese/proxer.git bash /root/proxer/install/proxer.sh
+bash /root/proxer/install/proxer.sh
 ```
 
-The installer asks whether you want **Default settings** or **Advanced settings**. The advanced
-mode asks for the following:
+The installer shows **one settings form** in the terminal: every setting with its value. Select a
+line and press Enter to change it (the cursor then moves on to the next line), and choose
+**Install** at the bottom when everything is right; with the defaults that is one press of Enter.
+Nothing on the host changes before that. A problem (an ID in use, a static address without a
+gateway, a repository that cannot be read with the token) is shown in the form instead of ending
+the run. Every setting can also be given as an environment variable, which then is the value the
+form starts with:
 
-| Setting | Default | Environment variable |
+| Setting in the form | Default | Environment variable |
 |---|---|---|
 | Container ID | next free ID | `PROXER_CTID` |
 | Hostname | `proxer` | `PROXER_HOSTNAME` |
-| CPU cores / RAM (MiB) / disk (GiB) | 2 / 2048 / 8 | `PROXER_CORES`, `PROXER_RAM` (at least 1024), `PROXER_DISK` (at least 4) |
-| Storage for the container disk | first storage with `rootdir` | `PROXER_STORAGE` |
-| Storage for the LXC template | first storage with `vztmpl` | `PROXER_TEMPLATE_STORAGE` |
-| Bridge / VLAN | `vmbr0` / none | `PROXER_BRIDGE`, `PROXER_VLAN` |
-| IP | `dhcp` | `PROXER_IP` (CIDR, e.g. `192.168.1.20/24`) and `PROXER_GW` |
-| Web UI (HTTPS) port | `8443` | `PROXER_HTTPS_PORT` (`PROXER_TLS=no` serves plain HTTP on `PROXER_PORT`) |
-| Plain HTTP port (redirects to HTTPS) | `8080` | `PROXER_PORT` |
-| Proxmox pool for Proxer's VMs | `proxer` | `PROXER_POOL` |
-| Default storage for new VMs | first storage with `images` | `PROXER_VM_STORAGE` |
-| Create Proxmox user and API token | yes | `PROXER_TOKEN=yes\|no` |
-| Shared storage id / path | `proxer` / `/var/lib/proxer-storage` | `PROXER_STORAGE_ID`, `PROXER_STORAGE_PATH` |
+| CPU cores / Memory (MiB) / Disk (GiB) | 2 / 2048 / 8 | `PROXER_CORES`, `PROXER_RAM` (at least 1024), `PROXER_DISK` (at least 4) |
+| Disk storage | first storage with `rootdir` | `PROXER_STORAGE` |
+| Template storage (the Debian LXC template) | first storage with `vztmpl` | `PROXER_TEMPLATE_STORAGE` |
+| Bridge / VLAN tag | `vmbr0` / none | `PROXER_BRIDGE`, `PROXER_VLAN` |
+| IPv4 address / Gateway | `dhcp` | `PROXER_IP` (CIDR, e.g. `192.168.1.20/24`) and `PROXER_GW` |
+| HTTPS port (the web UI) | `8443` | `PROXER_HTTPS_PORT` |
+| HTTP port (redirects to HTTPS) | `8080` | `PROXER_PORT` |
+| VM pool (Proxmox pool for Proxer's VMs) | `proxer` | `PROXER_POOL` |
+| VM storage (default for new VMs) | first storage with `images` | `PROXER_VM_STORAGE` |
+| API token (create the Proxmox user and token) | yes | `PROXER_TOKEN=yes\|no` |
+| Version | latest release (the form lists the releases) | `PROXER_VERSION` (`latest` or `X.Y.Z`) |
+| Repository | the origin of the checkout, else the main repository | `PROXER_REPO` |
+| Access token (private repository) | the one the checkout was cloned with | `PROXER_REPO_TOKEN` |
+| Backups | encrypted | `PROXER_BACKUP_ENCRYPT=yes\|no` |
+
+Only as environment variables: `PROXER_TLS=no` (plain HTTP on `PROXER_PORT`), `PROXER_STORAGE_ID`
+and `PROXER_STORAGE_PATH` (the shared storage, default `proxer` at `/var/lib/proxer-storage`) and
+`PROXER_REF` (development: a branch instead of a release).
+
+The access token is stored in the container's git remote (`/opt/proxer/src`, root only), so that
+updates can fetch new releases. The form, the summary and the installer's output never show it.
 
 For an unattended install, use `-y` together with the variables, for example:
 
@@ -1614,11 +1628,12 @@ The simplest way is to **run the installer again** on the Proxmox host, exactly 
 install:
 
 ```bash
-bash /root/proxer/install/proxer.sh                       # installed with variant b (the container clones)
-bash /root/proxer/install/proxer.sh --source /root/proxer # installed with variant a (after `git pull` or a checkout of the tag)
+bash /root/proxer/install/proxer.sh                       # installed with variant a or b (the container clones)
+bash /root/proxer/install/proxer.sh --source /root/proxer # installed with variant c (after `git pull` or a checkout of the tag)
 ```
 
-It finds the container tagged `proxer` and offers to update it instead of creating a new one
+It finds the container tagged `proxer` and offers to update it instead of creating a new one;
+the dialog also lets you choose another release than the latest
 (`-y` updates without asking; `PROXER_CTID` picks one of several, `--new` creates another install,
 `PROXER_VERSION=X.Y.Z` names the release; without it the container gets the latest release and
 follows releases from then on, also when it was pinned to one before). Then it
@@ -1649,7 +1664,7 @@ rollback. The rollback points are in `/var/lib/proxer-rollback` (root only, beca
 secrets and keys of the install, like `/etc/proxer` itself).
 
 The same update, with the same rollback point, runs from inside the container when it cloned the
-repository itself (installation variant b):
+repository itself (installation variant a or b):
 
 ```bash
 pct exec <CTID> -- proxer-update                              # what this install follows
@@ -1675,7 +1690,7 @@ come from that branch's lockfile.
 following `main` and says so). Backups stay unencrypted until you run
 `proxer backup --set-passphrase` ([section 13](#13-backups-and-restore)).
 
-If you installed from a local checkout (variant a), there is no git remote in the container.
+If you installed from a local checkout (variant c), there is no git remote in the container.
 Check out the release you want and copy it in:
 
 ```bash

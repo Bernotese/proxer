@@ -43,8 +43,9 @@ Run this on the Proxmox VE host (8.4+ or 9) as root:
 bash -c "$(curl -fsSL https://github.com/Bernotese/proxer/-/raw/main/install/proxer.sh)"
 ```
 
-It asks for default or advanced settings (ID, hostname, CPU/RAM/disk, storage, bridge,
-VLAN, static IP, port), then:
+It shows one settings form in the terminal (ID, hostname, CPU/RAM/disk, storages, bridge, VLAN,
+static IP, ports, version, repository and access token): select a line to change it, then
+**Install**. After that it:
 
 1. creates the directory storage `proxer` (`/var/lib/proxer-storage`, content `snippets` and
    `import`) for cloud-init snippets and image downloads,
@@ -69,7 +70,9 @@ Then build the `ubuntu-24.04` image under **Images** and create your first VM.
 
 Unattended: `bash proxer.sh -y` with `PROXER_*` variables (see `proxer.sh --help`), e.g.
 `PROXER_CTID=150 PROXER_IP=192.168.1.20/24 PROXER_GW=192.168.1.1`. From a local checkout
-(also works when the repository is private): `bash install/proxer.sh --source .`.
+(also works when the repository is private): `bash install/proxer.sh --source .`. For a private
+repository, run the installer from a checkout cloned with an access token (it takes repository and
+token from there), or set the token in the form or as `PROXER_REPO_TOKEN`.
 
 The installer installs the latest release (tag `vX.Y.Z`; `PROXER_VERSION=X.Y.Z` picks one) with
 the dependency versions recorded in it (`backend/requirements.lock` with hashes,

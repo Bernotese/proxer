@@ -6,23 +6,35 @@ Every step can be re-run.
 ## 1. Install Proxer on the Proxmox host
 
 The repository is private, so the `curl | bash` one-liner from the README does not work
-without credentials. Use one of these, as root on the Proxmox host:
+without credentials. Use one of these, as root on the Proxmox host. `<TOKEN>` is a GitLab personal,
+project or group access token with `read_repository`.
 
 ```bash
-# a) From a checkout (simplest). Use a GitLab personal or deploy token with read_repository.
+# a) Recommended: clone, then run the installer. The container clones the repository itself, with
+#    the repository and token of this checkout, so `proxer-update` keeps working. The token is
+#    then stored in the container's git remote (/opt/proxer/src, root only).
+apt install -y git
 git clone https://oauth2:<TOKEN>@github.com/Bernotese/proxer.git /root/proxer
-bash /root/proxer/install/proxer.sh --source /root/proxer
+bash /root/proxer/install/proxer.sh
 
-# b) Let the container clone it itself, so `proxer-update` keeps working.
-#    The token is then stored in the container's git remote (/opt/proxer/src, root only).
-git clone https://oauth2:<TOKEN>@github.com/Bernotese/proxer.git /root/proxer
-PROXER_REPO=https://oauth2:<TOKEN>@github.com/Bernotese/proxer.git \
-  bash /root/proxer/install/proxer.sh
+# b) Without git on the host: download only the installer and enter the token in its form
+#    (line "Access token"), or give it as PROXER_REPO_TOKEN.
+curl -fsSL -H "PRIVATE-TOKEN: <TOKEN>" -o proxer.sh \
+  "https://git.example.org/api/v4/projects/apps%2Fproxer/repository/files/install%2Fproxer.sh/raw?ref=main"
+bash proxer.sh
+
+# c) From the checkout only, no token in the container (it then cannot fetch updates itself).
+bash /root/proxer/install/proxer.sh --source /root/proxer
 ```
+
+The installer shows one settings form in the terminal (container ID, hostname, resources,
+storages, bridge and VLAN, address, ports, version, repository, access token): select a line to
+change it, then **Install**. `-y` with `PROXER_*` variables runs it without the form
+([user guide, section 2](user-guide.md#2-installation)).
 
 Running `proxer.sh` again later **updates** the container it finds (tag `proxer`) instead of
 creating a second one: it takes a snapshot, saves a rollback point and installs the new version
-([user guide, section 14](user-guide.md#14-updating-proxer)). With (a), pass the updated checkout
+([user guide, section 14](user-guide.md#14-updating-proxer)). With (c), pass the updated checkout
 again (`--source /root/proxer`), because `proxer-update` cannot fetch anything (there is no git
 remote in the container). The same by hand:
 
@@ -34,16 +46,16 @@ pct push <CTID> install/proxer-install.sh /root/proxer-install.sh
 pct exec <CTID> -- env PROXER_SOURCE_TARBALL=/root/proxer-src.tar.gz bash /root/proxer-install.sh
 ```
 
-Option (b) is easier to keep up to date: `pct exec <CTID> -- proxer-update`.
+Options (a) and (b) are easier to keep up to date: `pct exec <CTID> -- proxer-update`.
 
-Which version: (b) installs the **latest release** (the newest tag `vX.Y.Z`), or the one named
-with `PROXER_VERSION=X.Y.Z`; `proxer-update` later follows the latest release or stays on the
-pinned one ([user guide, section 14](user-guide.md#14-updating-proxer)). (a) installs the checkout
+Which version: (a) and (b) install the **latest release** (the newest tag `vX.Y.Z`), or the one
+chosen in the form or named with `PROXER_VERSION=X.Y.Z`; `proxer-update` later follows the latest release or stays on the
+pinned one ([user guide, section 14](user-guide.md#14-updating-proxer)). (c) installs the checkout
 as it is, so check out the tag you want first (`git checkout vX.Y.Z`). Either way the Python and
 npm dependencies are installed exactly as recorded in that source (`backend/requirements.lock`
 with hashes, `frontend/package-lock.json`).
 
-The installer asks for defaults or advanced settings, then:
+After **Install** it:
 
 - creates the directory storage `proxer` at `/var/lib/proxer-storage` (content `snippets` and
   `import`) and bind-mounts it into the LXC at `/mnt/proxer-storage`,
