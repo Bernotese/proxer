@@ -221,7 +221,7 @@ export type ImageFile = { path: string; content: string; mode: string; owner: st
 export type ImageVMDefaults = { cores?: number | null; memory_mb?: number | null; disk_gb?: number | null; modules: string[] }
 export type Image = {
   id: string; name: string; description?: string; url: string; checksum_url?: string | null; checksum?: string | null
-  os: 'ubuntu' | 'debian' | 'other'; packages: string[]; upgrade: boolean; keep: number; schedule?: string | null
+  os: 'ubuntu' | 'debian' | 'other'; packages: string[]; upgrade: boolean; schedule?: string | null
   build_disk_gb?: number
   node?: string | null; storage?: string | null
   // build VM (models.Image)

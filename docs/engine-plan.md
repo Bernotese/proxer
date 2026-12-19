@@ -61,7 +61,7 @@ or an AI can read and write.
 | Proxmox driver | `proxer/proxmox.py` | Typed API client: tasks (UPID wait), VM config, clone, resize, power, agent, storage, download-url. |
 | VM reconciler | `proxer/engine/vms.py` | Desired (spec) vs. actual (API) → plan → apply. Also drift and adopt. |
 | Module runner | `proxer/engine/modules.py`, `proxer/engine/steps.py`, `proxer/engine/ssh.py` | Loads modules, renders steps, runs check/fix over SSH, handlers, facts. |
-| Image builder | `proxer/engine/images.py` | Cloud image → verified download → build VM → bake → template; versions and retention. |
+| Image builder | `proxer/engine/images.py` | Cloud image → verified download → build VM → bake → template; one per image, replaced by a rebuild. |
 | Scheduler | `proxer/scheduler.py` | Starts due triggers: schedules of job definitions, image `schedule:` fields, the drift interval. (A backup runs as a step of a job definition, not as a schedule of its own.) |
 | Jobs | `proxer/jobs.py` | One mutating job at a time, persisted logs and events, SSE stream. |
 
@@ -185,7 +185,6 @@ url: https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.i
 checksum_url: https://cloud-images.ubuntu.com/noble/current/SHA256SUMS
 packages: [qemu-guest-agent]   # baked into the template
 upgrade: true
-keep: 2                        # template versions to keep
 build_disk_gb: 6               # build VM disk; room for the first upgrade
 schedule: "0 4 * * 0"          # optional: weekly rebuild
 ```
@@ -201,9 +200,10 @@ Build pipeline (all through the API plus the shared storage):
 4. Create the build VM with `scsi0: <storage>:0,import-from=proxer:import/<file>`,
    a cloud-init drive, serial console, guest agent on, `cicustom: vendor=…`.
 5. Start it, wait until it powers itself off, drop `cicustom`, convert to a template.
-6. Name `ubuntu-24-04-20261212-0400` (id with dots as dashes, then `YYYYmmdd-HHMM` in UTC), tags
-   `proxer-image` and `img-ubuntu-24.04`. VMs that use
-   `image: ubuntu-24.04` clone the newest version. Older versions beyond `keep` are deleted.
+6. Name `ubuntu-24-04` (id with dots as dashes), tags `proxer-image` and `img-ubuntu-24.04`; the
+   build time is in the description. VMs that use `image: ubuntu-24.04` clone it. One template per
+   image: the one of the build before is renamed `ubuntu-24-04-old` and deleted once the new one is
+   ready (0.11; before that, `keep` versions named `<id>-<YYYYmmdd-HHMM>`).
 
 Shipped images: Ubuntu 26.04, Ubuntu 24.04, Ubuntu 22.04, Debian 13, Debian 12.
 

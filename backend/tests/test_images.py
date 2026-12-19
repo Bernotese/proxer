@@ -12,7 +12,7 @@ from proxer.engine.cron import Cron, CronError, validate
 from proxer.engine.images import BUILTIN_IMAGES, ImageBuilder, fetch_checksum, vendor_data
 from proxer.engine.vms import image_templates
 from proxer.models import Image, ImageFile, Settings
-from proxer.proxmox import ProxmoxClient
+from proxer.proxmox import ProxmoxClient, ProxmoxError
 
 SHA256 = "a" * 64
 SHA512 = "b" * 128
@@ -94,18 +94,71 @@ def test_build_image(pve, client, tmp_path):
     assert "qemu-guest-agent" in snippet.read_text()
 
     t = pve.vms[9001]["config"]
-    assert t["template"] == 1 and "cicustom" not in t and t["name"].startswith("ubuntu-24-04-")
+    assert t["template"] == 1 and "cicustom" not in t and t["name"] == "ubuntu-24-04"
+    assert t["description"].startswith("Proxer template ubuntu-24.04, built ")
     assert t["tags"] == "proxer-image;img-ubuntu-24.04"
     assert [v["vmid"] for v in b.versions("ubuntu-24.04")] == [9001]
 
-    # a second build reuses the download; keep=2 prunes the oldest of three
-    pve.vms[9001]["config"]["name"] = "ubuntu-24-04-20260101-0000"
-    b.build(img("ubuntu-24.04"))
+    # a rebuild reuses the download and replaces the template: one per image, same short name
+    assert b.build(img("ubuntu-24.04")) == 9002
     assert len(pve.data_for("POST", r"/download-url$")) == 1
-    pve.vms[9002]["config"]["name"] = "ubuntu-24-04-20260201-0000"
-    b.build(img("ubuntu-24.04"))
-    left = [v["vmid"] for v in b.versions("ubuntu-24.04")]
-    assert len(left) == 2 and 9001 not in left and 9000 in pve.vms
+    assert [(v["vmid"], v["name"]) for v in b.versions("ubuntu-24.04")] == [(9002, "ubuntu-24-04")]
+    assert 9001 not in pve.vms and 9000 in pve.vms
+    # the free ID is used again; the template is still the only one
+    assert b.build(img("ubuntu-24.04")) == 9001
+    assert [v["vmid"] for v in b.versions("ubuntu-24.04")] == [9001]
+
+
+def test_rebuild_removes_templates_of_older_proxer_versions(pve, client, tmp_path):
+    """Proxer before 0.11 kept several templates per image, named <image>-<stamp>."""
+    s = Settings(storage_mount=str(tmp_path))
+    pve.add_image_template(9000, "ubuntu-24.04", "ubuntu-24-04-20261201-0400")
+    pve.add_image_template(9005, "ubuntu-24.04", "ubuntu-24-04-20261218-0400")
+    pve.add_image_template(9003, "debian-13", "debian-13-20261218-0400")  # another image: untouched
+    pve.add_vm(9004, "ubuntu-24-04", template=True)  # same name, not Proxer's: untouched
+    b = ImageBuilder(client, s, NullReporter(), http=sums_client(), poll=0)
+    assert [v["vmid"] for v in b.versions("ubuntu-24.04")] == [9005, 9000]
+    vmid = b.build(img("ubuntu-24.04"))
+    assert vmid == 9001
+    assert [(v["vmid"], v["name"]) for v in b.versions("ubuntu-24.04")] == [(9001, "ubuntu-24-04")]
+    assert set(pve.vms) == {9001, 9003, 9004}
+
+
+def test_rebuild_keeps_a_template_proxmox_will_not_delete(pve, client, tmp_path):
+    """A template with linked clones cannot be destroyed: the build still succeeds, new machines use the
+    new template (lower VM ID or not), the old one is named <image>-old and goes with a later build."""
+    s = Settings(storage_mount=str(tmp_path))
+    r = NullReporter()
+    b = ImageBuilder(client, s, r, http=sums_client(), poll=0)
+    pve.add_image_template(9005, "ubuntu-24.04", "ubuntu-24-04")
+    pve.undeletable.add(9005)
+    vmid = b.build(img("ubuntu-24.04"))
+    assert vmid == 9000
+    assert [(v["vmid"], v["name"]) for v in b.versions("ubuntu-24.04")] == \
+        [(9000, "ubuntu-24-04"), (9005, "ubuntu-24-04-old")]
+    assert any("could not remove the old template 9005" in line for line in r.lines)
+    rows = client.get("/cluster/resources", type="vm")
+    assert image_templates(rows, "ubuntu-24.04")[0]["vmid"] == 9000
+
+    pve.undeletable.clear()
+    assert b.build(img("ubuntu-24.04")) == 9001
+    assert [v["vmid"] for v in b.versions("ubuntu-24.04")] == [9001]
+
+
+def test_build_that_fails_at_the_template_step_keeps_the_old_template(pve, client, tmp_path):
+    """The name comes last: what a failed build leaves is never taken for the image's template."""
+    s = Settings(storage_mount=str(tmp_path))
+    pve.add_image_template(9005, "ubuntu-24.04", "ubuntu-24-04")
+    pve.fail_tasks.add("qmtemplate")
+    b = ImageBuilder(client, s, NullReporter(), http=sums_client(), poll=0)
+    with pytest.raises(ProxmoxError):
+        b.build(img("ubuntu-24.04"))
+    assert pve.vms[9000]["config"]["name"] == "build-ubuntu-24-04"
+    assert pve.vms[9005]["config"]["name"] == "ubuntu-24-04"  # the old template is still the current one
+    assert b.versions("ubuntu-24.04")[0]["vmid"] == 9005
+    pve.fail_tasks.clear()
+    assert b.build(img("ubuntu-24.04")) == 9001
+    assert set(pve.vms) == {9001}
 
 
 def test_build_waits_until_proxmox_lists_the_template(pve, client, tmp_path):
@@ -283,6 +336,11 @@ def test_vendor_data_customisation():
     assert "apt-get purge -y snapd" in cmds[4] and cmds[-1].startswith("sh -c truncate")
     assert d["power_state"]["condition"][2] == "dpkg -s qemu-guest-agent htop >/dev/null && " \
                                                "[ ! -e /run/proxer-build-failed ]"
+
+
+def test_image_file_with_keep_from_older_versions_still_loads():
+    old = Image.model_validate({"id": "x", "name": "x", "url": "https://e/x.img", "keep": 2})
+    assert "keep" not in old.model_dump()
 
 
 def test_image_model_validation():

@@ -60,7 +60,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
     modules.py           Load + lint modules, ordering (requires/order), check/fix, handlers, facts
     steps.py             The ten step types: package, apt_repo, file, template, directory, line,
                          download, service, user, command
-    images.py            Cloud image → verified download → build VM (import-from) → template, keep N versions
+    images.py            Cloud image → verified download → build VM (import-from) → template, one per image
     dns.py               DNS records on connections: wanted records, diff with ownership, apply, take over
     proxy.py             Proxy hosts on Nginx Proxy Manager: diff with ownership, store certificates (upload,
                          renewal, cleanup), apply, take over, import of existing hosts

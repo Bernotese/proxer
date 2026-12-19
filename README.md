@@ -10,7 +10,7 @@ modules. Every change is a git commit. Drift checks show what was changed by han
 
 - **Native engine.** No Terraform, no Ansible, no state file: Proxmox is read live, the spec in
   git is the desired state. Proxmox VE 8.4+ and 9, Ubuntu and Debian guests.
-- **Images.** Ubuntu 26.04/24.04/22.04 and Debian 13/12 cloud images become versioned templates
+- **Images.** Ubuntu 26.04/24.04/22.04 and Debian 13/12 cloud images become templates, one per image,
   with the guest agent baked in, customised (packages, files, commands) and rebuilt on a schedule
   if you like.
 - **Modules.** `base`, `ssh`, `firewall`, `motd`, `zsh`, `docker`, `compose-app`, `container`,

@@ -394,7 +394,7 @@ class ImageVMDefaults(BaseModel):
 
 
 class Image(BaseModel):
-    """An OS cloud image that Proxer turns into versioned Proxmox templates."""
+    """An OS cloud image that Proxer turns into a Proxmox template (one per image, replaced by a rebuild)."""
     id: str
     name: str
     description: str = ""
@@ -404,7 +404,6 @@ class Image(BaseModel):
     os: Literal["ubuntu", "debian", "other"] = "other"
     packages: list[str] = Field(default_factory=lambda: ["qemu-guest-agent"])
     upgrade: bool = True
-    keep: int = Field(2, ge=1, le=20)
     # The build VM's disk. Cloud images ship nearly full (Ubuntu: 3.5 GiB), so the first upgrade
     # (a new kernel) can fill it and the packages are then not installed. VMs grow it further.
     build_disk_gb: int = Field(6, ge=2, le=1024)
