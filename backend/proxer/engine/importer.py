@@ -1,4 +1,4 @@
-"""First import of VMs that exist on Proxmox but not in the spec (GitLab issue #4).
+"""First import of VMs that exist on Proxmox but not in the spec.
 
 Read-only towards Proxmox: the import lists VMs, maps what a spec can hold and writes ``vms/<name>.yaml``
 with ``imported: true`` and the VM ID. It never changes the VM. The engine only touches VMs tagged

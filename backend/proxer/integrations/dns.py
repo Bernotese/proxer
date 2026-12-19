@@ -152,7 +152,6 @@ class DnsProvider(Provider):
     """Capability "dns". Records passed in and out are normalized (see Record.normalized)."""
     capabilities: ClassVar[frozenset[str]] = frozenset({"dns"})
     Config: ClassVar[type[BaseModel]] = DnsConfig
-    has_comments: ClassVar[bool] = False  # the product stores a comment per record (ownership marker)
     ttl_types: ClassVar[frozenset[str]] = frozenset(RECORD_TYPES)  # record types whose TTL can be set
 
     def list_records(self, zone: str) -> list[Record]:

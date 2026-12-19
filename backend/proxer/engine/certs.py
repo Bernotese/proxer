@@ -80,10 +80,6 @@ def acme_dirs(store: Store, cert: Certificate, create: bool = True) -> dict[str,
     return dirs
 
 
-def live_dir(store: Store, cert: Certificate) -> Path:
-    return acme_dirs(store, cert, create=False)["config"] / "live" / cert.id
-
-
 def certbot_argv() -> list[str]:
     """Certbot from Proxer's own environment (it is a locked dependency), else from PATH."""
     if os.environ.get("PROXER_CERTBOT"):

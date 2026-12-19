@@ -60,7 +60,6 @@ class Cloudflare(TxtProvider):
                    "has both for a token of your user).")
     default_endpoint = "https://api.cloudflare.com/client/v4"
     Config = CloudflareConfig
-    has_comments = True
 
     def __init__(self, integration: Integration, secret: str | None, username: str | None,
                  transport: httpx.BaseTransport | None = None):

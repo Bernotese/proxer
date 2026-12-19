@@ -39,7 +39,6 @@ class Technitium(TxtProvider):
                         "No user name.")
     permissions = "The token's user needs View, Modify and Delete on the zone (Zones > the zone > Permissions)."
     default_endpoint = "http://dns.lab.example:5380"
-    has_comments = True
 
     def __init__(self, integration: Integration, secret: str | None, username: str | None,
                  transport: httpx.BaseTransport | None = None):

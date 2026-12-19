@@ -613,7 +613,7 @@ def test_ui_guards_image_in_use_reserved_names_token_flag(env):
 
 def test_power_and_destroy_only_touch_proxer_vms(env):
     c = env
-    c.pve.add_vm(500, "infra", status="running")  # not tagged proxer, e.g. the GitLab VM
+    c.pve.add_vm(500, "infra", status="running")  # not tagged proxer, e.g. an infrastructure VM
     r = c.put("/api/vms/web01", json={"name": "web01", "vmid": 500})
     assert r.status_code == 200, r.text
     j = run(c, "power", "web01", action="stop")
