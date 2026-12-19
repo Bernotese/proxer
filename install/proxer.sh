@@ -13,50 +13,52 @@
 # VMs, and it has no Sys.Modify and no guest-agent exec.
 #
 # Options:
-#   -y, --yes                use the defaults without asking (unattended)
-#   --advanced               go straight to the advanced settings
+#   -y, --yes                use the defaults (or PROXER_* variables) without asking (unattended)
 #   --source DIR             install from a local Proxer checkout instead of git (DIR = repo root)
 #   --fix-permissions CTID   for an existing Proxer container: narrow the role, pool and ACLs to the
 #                            above, pin the Proxmox CA and move Proxer's VMs and templates into the pool
 #   -h, --help               show this help
 #
-# Every setting can also be given as an environment variable, e.g.
+# Without -y the script shows one settings form in the terminal (whiptail): every setting below
+# with its value, changed by selecting it. Every setting can also be given as an environment
+# variable; the form then starts with that value, and with -y nothing is asked at all, e.g.
 #   PROXER_CTID=150 PROXER_IP=192.168.1.20/24 PROXER_GW=192.168.1.1 bash proxer.sh -y
 # PROXER_CTID PROXER_HOSTNAME PROXER_CORES PROXER_RAM (MiB) PROXER_DISK (GiB) PROXER_STORAGE
 # PROXER_TEMPLATE_STORAGE PROXER_BRIDGE PROXER_VLAN PROXER_IP (dhcp or CIDR) PROXER_GW
 # PROXER_PORT (HTTP, redirects to HTTPS) PROXER_HTTPS_PORT PROXER_TLS (yes/no) PROXER_POOL (default proxer)
 # PROXER_TOKEN (yes/no) PROXER_VM_STORAGE PROXER_TEMPLATES (yes/no, legacy templates)
 # PROXER_STORAGE_ID (default proxer) PROXER_STORAGE_PATH (default /var/lib/proxer-storage)
-# PROXER_REPO PROXER_RAW
+# PROXER_REPO (git URL; default: the origin of the checkout this script runs from, else the main
+# repository) PROXER_REPO_TOKEN (access token for a private repository, read_repository) PROXER_RAW
 # PROXER_VERSION           release to install: latest (default, the newest tag vX.Y.Z) or e.g. 0.10.0
 # PROXER_REF               development only: a branch instead of a release
 # PROXER_BACKUP_ENCRYPT    yes (default): backups are encrypted, the passphrase is shown once at the end
 set -Eeuo pipefail
 
 APP="Proxer"
-PROXER_REPO="${PROXER_REPO:-https://github.com/Bernotese/proxer.git}"
+DEFAULT_REPO="https://github.com/Bernotese/proxer.git"
+PROXER_REPO="${PROXER_REPO:-}"
+PROXER_REPO_TOKEN="${PROXER_REPO_TOKEN:-}"
 PROXER_VERSION="${PROXER_VERSION:-}"
 PROXER_REF="${PROXER_REF:-}"
 PROXER_BACKUP_ENCRYPT="${PROXER_BACKUP_ENCRYPT:-yes}"
-# Where the in-container installer is downloaded from when this script does not run from a checkout:
-# the tag of a pinned version, else main. That copy only fetches the release; the installer inside
-# the release then takes over (see use_release_installer in proxer-install.sh).
-if [[ "$PROXER_VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  RAW_REF="v${PROXER_VERSION#v}"
-else
-  RAW_REF="${PROXER_REF:-main}"
-fi
-PROXER_RAW="${PROXER_RAW:-https://github.com/Bernotese/proxer/-/raw/${RAW_REF}}"
+# Where the in-container installer is downloaded from when this script does not run from a
+# checkout; set_raw fills in the default once the version is known.
+PROXER_RAW="${PROXER_RAW:-}"
+RAW_GIVEN="$PROXER_RAW"
+RAW_REF=main
 PROXER_SOURCE="${PROXER_SOURCE:-}"
 # Set when this script runs from a file (a checkout) rather than `bash -c "$(curl …)"`.
 SCRIPT_DIR=""
 [[ -f "${BASH_SOURCE[0]:-}" ]] && SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The repository without credentials, and the credentials (user:password) for it; see split_repo.
+REPO_URL=""
+REPO_CRED=""
 UNATTENDED="${PROXER_UNATTENDED:-no}"
 # Directory storage on this host for cloud-init snippets and image imports, shared with the LXC.
 STORAGE_ID="${PROXER_STORAGE_ID:-proxer}"
 STORAGE_PATH="${PROXER_STORAGE_PATH:-/var/lib/proxer-storage}"
 STORAGE_MOUNT=/mnt/proxer-storage
-ADVANCED=no
 FIX_CTID=""
 # Set when an existing Proxer container is updated instead of creating a new one.
 UPDATE_CTID=""
@@ -122,27 +124,29 @@ EOF
 
 usage() {
   cat <<'EOF'
-Usage: proxer.sh [-y|--yes] [--advanced] [--source DIR] [--new]
+Usage: proxer.sh [-y|--yes] [--source DIR] [--new]
        proxer.sh --fix-permissions CTID
 
-Installs Proxer in a new container. When this host already has a Proxer container, the script
+Installs Proxer in a new container. Without -y it shows a settings form in the terminal: every
+setting with its value (container, network, web UI, version, repository and access token), which
+you change by selecting it; "Install" starts. When this host already has a Proxer container, the script
 updates that one instead: it takes a snapshot of the container (where the storage can), saves a
 rollback point inside it and installs the new version. A failed update is put back automatically;
 `pct exec CTID -- proxer-rollback` goes back by hand.
 
   -y, --yes                use the defaults (or PROXER_* variables) without asking
-  --advanced               go straight to the advanced settings
   --source DIR             install from a local Proxer checkout instead of git
   --new                    create a new container even when a Proxer container exists
   --fix-permissions CTID   narrow the Proxmox role of an existing Proxer container to its pool,
                            pin the Proxmox CA and move its VMs and templates into the pool
 
-Settings as environment variables: PROXER_CTID PROXER_HOSTNAME PROXER_CORES
+Settings as environment variables (they prefill the form; with -y nothing is asked): PROXER_CTID PROXER_HOSTNAME PROXER_CORES
 PROXER_RAM (MiB) PROXER_DISK (GiB) PROXER_STORAGE PROXER_TEMPLATE_STORAGE
 PROXER_BRIDGE PROXER_VLAN PROXER_IP (dhcp or CIDR) PROXER_GW PROXER_PORT (HTTP,
 redirects) PROXER_HTTPS_PORT PROXER_TLS (yes/no) PROXER_POOL PROXER_TOKEN (yes/no) PROXER_VM_STORAGE PROXER_TEMPLATES (yes/no: also build the
 legacy templates 9000/9001 with install/proxer-template.sh; images are normally built
-in the web UI) PROXER_STORAGE_ID PROXER_STORAGE_PATH PROXER_REPO PROXER_RAW
+in the web UI) PROXER_STORAGE_ID PROXER_STORAGE_PATH PROXER_REPO (git URL; default: the origin of the
+checkout this script runs from) PROXER_REPO_TOKEN (access token for a private repository) PROXER_RAW
 PROXER_VERSION (latest (default) or a release such as 0.10.0) PROXER_REF (development: a
 branch instead of a release) PROXER_BACKUP_ENCRYPT (yes/no: encrypted backups, default yes)
 PROXER_SNAPSHOT (yes/no: snapshot of the container before an update, default yes). For an update,
@@ -168,6 +172,9 @@ preflight() {
   esac
   if [[ "$UNATTENDED" != yes ]] && ! command -v whiptail >/dev/null; then
     die "whiptail is missing; install it (apt install whiptail) or use --yes."
+  fi
+  if [[ "$UNATTENDED" != yes ]] && ! [[ -t 0 && -t 1 ]]; then
+    die "The settings form needs a terminal. For a run without one use --yes with PROXER_* variables (see --help)."
   fi
 }
 
@@ -208,86 +215,376 @@ defaults() {
   NODE="$(hostname)"
 }
 
-validate() {
-  [[ "$CTID" =~ ^[0-9]+$ && "$CTID" -ge 100 ]] || die "Container ID must be a number >= 100 (got '$CTID')."
-  if pct status "$CTID" >/dev/null 2>&1 || qm status "$CTID" >/dev/null 2>&1; then
-    die "ID $CTID is already in use."
+# Prints what is wrong with the settings (the first problem) and returns 1, or returns 0.
+check_settings() {
+  local problem=""
+  if ! [[ "$CTID" =~ ^[0-9]+$ && "$CTID" -ge 100 ]]; then
+    problem="Container ID must be a number >= 100 (got '$CTID')."
+  elif pct status "$CTID" >/dev/null 2>&1 || qm status "$CTID" >/dev/null 2>&1; then
+    problem="ID $CTID is already in use."
+  elif ! [[ "$CT_HOSTNAME" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?$ ]]; then
+    problem="Invalid hostname '$CT_HOSTNAME'."
+  elif ! [[ "$CORES" =~ ^[0-9]+$ && "$CORES" -ge 1 ]]; then
+    problem="Cores must be a positive number."
+  elif ! [[ "$RAM" =~ ^[0-9]+$ && "$RAM" -ge 1024 ]]; then
+    problem="RAM must be at least 1024 MiB (the UI build needs it)."
+  elif ! [[ "$DISK" =~ ^[0-9]+$ && "$DISK" -ge 4 ]]; then
+    problem="Disk must be at least 4 GiB."
+  elif [[ -z "$STORAGE" ]]; then
+    problem="No storage for containers (content 'rootdir') found."
+  elif [[ -z "$TEMPLATE_STORAGE" ]]; then
+    problem="No storage for templates (content 'vztmpl') found."
+  elif ! ip link show "$BRIDGE" >/dev/null 2>&1; then
+    problem="Bridge '$BRIDGE' does not exist."
+  elif ! [[ -z "$VLAN" || "$VLAN" =~ ^[0-9]+$ ]]; then
+    problem="VLAN must be a number."
+  elif [[ "$IP" != dhcp ]] && ! [[ "$IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/[0-9]+$ ]]; then
+    problem="IP must be 'dhcp' or CIDR like 192.168.1.20/24."
+  elif [[ "$IP" != dhcp && -z "$GW" ]]; then
+    problem="A static IP needs a gateway (PROXER_GW)."
+  elif [[ -n "$GW" ]] && ! [[ "$GW" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    problem="Gateway must be an IPv4 address (got '$GW')."
+  elif ! [[ "$PORT" =~ ^[0-9]+$ && "$PORT" -ge 1 && "$PORT" -le 65535 ]]; then
+    problem="Invalid port '$PORT'."
+  elif ! [[ "$HTTPS_PORT" =~ ^[0-9]+$ && "$HTTPS_PORT" -ge 1 && "$HTTPS_PORT" -le 65535 ]]; then
+    problem="Invalid port '$HTTPS_PORT'."
+  elif [[ "$TLS" == yes && "$PORT" == "$HTTPS_PORT" ]]; then
+    problem="The HTTP and the HTTPS port must differ."
+  elif ! [[ "$POOL" =~ ^[A-Za-z][A-Za-z0-9._-]*$ ]]; then
+    problem="Invalid pool name '$POOL'."
+  elif [[ -n "$PROXER_VERSION" && "$PROXER_VERSION" != latest ]] && ! [[ "$PROXER_VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    problem="Version must be 'latest' or a release like 0.10.2 (got '$PROXER_VERSION')."
+  elif [[ -z "$PROXER_SOURCE" && -z "$REPO_URL" ]]; then
+    problem="The repository URL is empty."
+  elif [[ "$REPO_CRED" == *[[:space:]/@]* ]]; then
+    problem="The access token must not contain spaces, '/' or '@'."
   fi
-  [[ "$CT_HOSTNAME" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?$ ]] || die "Invalid hostname '$CT_HOSTNAME'."
-  [[ "$CORES" =~ ^[0-9]+$ && "$CORES" -ge 1 ]] || die "Cores must be a positive number."
-  [[ "$RAM" =~ ^[0-9]+$ && "$RAM" -ge 1024 ]] || die "RAM must be at least 1024 MiB (the UI build needs it)."
-  [[ "$DISK" =~ ^[0-9]+$ && "$DISK" -ge 4 ]] || die "Disk must be at least 4 GiB."
-  [[ -n "$STORAGE" ]] || die "No storage for containers (content 'rootdir') found."
-  [[ -n "$TEMPLATE_STORAGE" ]] || die "No storage for templates (content 'vztmpl') found."
-  ip link show "$BRIDGE" >/dev/null 2>&1 || die "Bridge '$BRIDGE' does not exist."
-  [[ -z "$VLAN" || "$VLAN" =~ ^[0-9]+$ ]] || die "VLAN must be a number."
-  if [[ "$IP" != dhcp ]]; then
-    [[ "$IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/[0-9]+$ ]] || die "IP must be 'dhcp' or CIDR like 192.168.1.20/24."
-    [[ -n "$GW" ]] || die "A static IP needs a gateway (PROXER_GW)."
-  fi
-  [[ "$PORT" =~ ^[0-9]+$ && "$PORT" -ge 1 && "$PORT" -le 65535 ]] || die "Invalid port '$PORT'."
-  [[ "$HTTPS_PORT" =~ ^[0-9]+$ && "$HTTPS_PORT" -ge 1 && "$HTTPS_PORT" -le 65535 ]] || die "Invalid port '$HTTPS_PORT'."
-  [[ "$POOL" =~ ^[A-Za-z][A-Za-z0-9._-]*$ ]] || die "Invalid pool name '$POOL'."
+  [[ -z "$problem" ]] && return 0
+  echo "$problem"
+  return 1
 }
 
-# --- interactive settings -----------------------------------------------------------
+validate() {
+  local problem
+  problem="$(check_settings)" || die "$problem"
+}
+
+# --- repository, access token, version ------------------------------------------------
+# PROXER_REPO may carry credentials (https://user:token@host/path). They are kept apart, so that
+# the form, the summary and the log never show them.
+split_repo() {
+  if [[ "$PROXER_REPO" =~ ^(https?://)([^/@]+)@(.*)$ ]]; then
+    REPO_URL="${BASH_REMATCH[1]}${BASH_REMATCH[3]}"
+    REPO_CRED="${BASH_REMATCH[2]}"
+  else
+    REPO_URL="$PROXER_REPO"
+  fi
+}
+
+join_repo() {
+  if [[ -n "$REPO_CRED" && "$REPO_URL" =~ ^(https?://)(.*)$ ]]; then
+    PROXER_REPO="${BASH_REMATCH[1]}${REPO_CRED}@${BASH_REMATCH[2]}"
+  else
+    PROXER_REPO="$REPO_URL"
+  fi
+}
+
+# Without PROXER_REPO: the origin of the checkout this script runs from (with the credentials it
+# was cloned with, so a private repository needs no second token), else the main repository.
+init_repo() {
+  local origin=""
+  if [[ -z "$PROXER_REPO" && -n "$SCRIPT_DIR" ]] && command -v git >/dev/null; then
+    origin="$(git -C "$SCRIPT_DIR" remote get-url origin 2>/dev/null || true)"
+    [[ "$origin" =~ ^https?:// ]] && PROXER_REPO="$origin"
+  fi
+  PROXER_REPO="${PROXER_REPO:-$DEFAULT_REPO}"
+  split_repo
+  if [[ -n "$PROXER_REPO_TOKEN" ]]; then REPO_CRED="oauth2:$PROXER_REPO_TOKEN"; fi
+  join_repo
+}
+
+# The tag of a pinned version, else main (or the development branch). The installer downloaded
+# from there only fetches the release; the installer inside the release then takes over (see
+# use_release_installer in proxer-install.sh).
+set_raw() {
+  if [[ "$PROXER_VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    RAW_REF="v${PROXER_VERSION#v}"
+  else
+    RAW_REF="${PROXER_REF:-main}"
+  fi
+  local base="${REPO_URL%/}"
+  [[ "$base" =~ ^https?:// ]] || base="${DEFAULT_REPO}"
+  PROXER_RAW="${RAW_GIVEN:-${base%.git}/-/raw/${RAW_REF}}"
+}
+
+# curl with the repository's credentials, given on stdin so that they are in no process list.
+curl_repo() { # curl_repo user|token curl-args...
+  local how=$1
+  shift
+  if [[ -z "$REPO_CRED" ]]; then
+    curl -fsSL --max-time 30 "$@"
+  elif [[ "$how" == token ]]; then
+    printf 'header = "PRIVATE-TOKEN: %s"\n' "${REPO_CRED#*:}" | curl -fsSL --max-time 30 -K - "$@"
+  else
+    printf 'user = "%s"\n' "$REPO_CRED" | curl -fsSL --max-time 30 -K - "$@"
+  fi
+}
+
+# What the repository offers over git's smart HTTP: fails when it cannot be read (wrong URL,
+# private without a valid token). Only for http(s) URLs.
+repo_refs() {
+  [[ "$REPO_URL" =~ ^https?:// ]] || return 1
+  curl_repo user "${REPO_URL%/}/info/refs?service=git-upload-pack" 2>/dev/null | tr -d '\0' | grep -a 'refs/'
+}
+
+# The releases of the repository, newest first (without the leading v).
+release_tags() {
+  repo_refs | grep -aoE 'refs/tags/v[0-9]+\.[0-9]+\.[0-9]+' | sed 's|refs/tags/v||' | sort -urV | head -n 8
+}
+
+# One file of the repository at RAW_REF: the raw URL (public repositories), else GitLab's API with
+# the access token. A login page instead of the script does not count.
+fetch_repo_file() { # fetch_repo_file install/x.sh DEST
+  if curl -fsSL --max-time 30 -o "$2" "$PROXER_RAW/$1" 2>/dev/null && [[ "$(head -c 2 "$2")" == '#!' ]]; then
+    return 0
+  fi
+  [[ -n "$REPO_CRED" && "$REPO_URL" =~ ^(https?://[^/]+)/(.+)$ ]] || return 1
+  local host="${BASH_REMATCH[1]}" project="${BASH_REMATCH[2]%/}"
+  project="${project%.git}"
+  curl_repo token -o "$2" \
+    "$host/api/v4/projects/${project//\//%2F}/repository/files/${1//\//%2F}/raw?ref=$RAW_REF" 2>/dev/null &&
+    [[ "$(head -c 2 "$2")" == '#!' ]]
+}
+
+# --- settings form ------------------------------------------------------------------
 wt() { whiptail --backtitle "Proxer installer" "$@" 3>&1 1>&2 2>&3; }
-ask() { # ask VAR "Title" "Question"
+note() { wt --title "$1" --msgbox "$2" 12 70 || true; }
+ask() { # ask VAR "Title" "Question": Cancel keeps the value
   local v
-  v="$(wt --title "$2" --inputbox "$3" 10 64 "${!1}")" || die "Cancelled."
-  printf -v "$1" '%s' "$v"
+  v="$(wt --title "$2" --inputbox "$3" 11 70 "${!1}")" || return 0
+  v="${v#"${v%%[![:space:]]*}"}"
+  printf -v "$1" '%s' "${v%"${v##*[![:space:]]}"}"
 }
 pick() { # pick VAR "Title" "Question" option...
   local var=$1 title=$2 text=$3 v
   shift 3
+  if [[ $# -eq 0 ]]; then
+    note "$title" "There is nothing to choose from on this host."
+    return 0
+  fi
   local items=() o
   for o in "$@"; do items+=("$o" ""); done
-  v="$(wt --title "$title" --default-item "${!var}" --menu "$text" 16 64 6 "${items[@]}")" || die "Cancelled."
+  v="$(wt --title "$title" --default-item "${!var}" --menu "$text" 16 70 6 "${items[@]}")" || return 0
   printf -v "$var" '%s' "$v"
 }
+yesno() { # yesno VAR "Title" "Question"
+  local def=()
+  [[ "${!1}" == yes ]] || def=(--defaultno)
+  if wt --title "$2" "${def[@]}" --yesno "$3" 12 70; then printf -v "$1" yes; else printf -v "$1" no; fi
+}
 
-advanced_settings() {
-  ask CTID "Container ID" "Container ID:"
-  ask CT_HOSTNAME "Hostname" "Hostname of the container:"
-  ask CORES "CPU" "CPU cores:"
-  ask RAM "Memory" "RAM in MiB (at least 1024):"
-  ask DISK "Disk" "Disk size in GiB:"
-  # shellcheck disable=SC2046
-  pick STORAGE "Storage" "Storage for the container disk:" $(storages_for rootdir)
-  # shellcheck disable=SC2046
-  pick BRIDGE "Network" "Bridge:" $(ip -o link show type bridge | awk -F': ' '{print $2}' | cut -d@ -f1)
-  ask VLAN "Network" "VLAN tag (empty for none):"
-  ask IP "Network" "IPv4 address in CIDR (e.g. 192.168.1.20/24) or 'dhcp':"
-  if [[ "$IP" != dhcp ]]; then ask GW "Network" "Gateway:"; fi
-  ask HTTPS_PORT "Web UI" "HTTPS port of the Proxer web UI:"
-  ask PORT "Web UI" "HTTP port (only redirects to HTTPS):"
-  # shellcheck disable=SC2046
-  [[ -z "$VM_STORAGE" ]] || pick VM_STORAGE "VM defaults" "Default storage for the VMs Proxer creates:" $(storages_for images)
-  if wt --title "API token" --yesno "Create the Proxmox user $TOKEN_USER with an API token for Proxer and store it in the container?\n\nWithout it you add a token by hand later." 12 64; then
-    TOKEN=yes
-  else
-    TOKEN=no
+edit_ip() {
+  local mode
+  mode="$(wt --title "IPv4 address" --default-item "$([[ "$IP" == dhcp ]] && echo dhcp || echo static)" \
+    --menu "How does the container get its address?" 12 70 2 \
+    dhcp "from the DHCP server of the network" static "a fixed address")" || return 0
+  if [[ "$mode" == dhcp ]]; then
+    IP=dhcp GW=""
+    return 0
   fi
+  local hostnet
+  hostnet="$(ip -4 -o addr show dev "$BRIDGE" 2>/dev/null | awk '{print $4}' | head -1)"
+  [[ "$IP" != dhcp ]] || IP=""
+  ask IP "IPv4 address" "Address of the container with its prefix length, e.g. 192.168.1.20/24.${hostnet:+\n\nThis host has $hostnet on $BRIDGE.}"
+  if [[ -z "$IP" ]]; then
+    IP=dhcp GW=""
+    return 0
+  fi
+  [[ -n "$GW" ]] || GW="$(ip -4 route show default 2>/dev/null | awk '/default/ {print $3; exit}')"
+  ask GW "Gateway" "Gateway of the container:"
+}
+
+edit_token() {
+  local t
+  t="$(wt --title "Access token" --passwordbox "Access token for the repository (GitLab: a personal, project or group access token with read_repository). Only a private repository needs one.\n\nIt is stored in the container's git remote (root only), so that updates can fetch new releases. Leave it empty to keep what is set now." 15 70)" || return 0
+  if [[ -n "$t" ]]; then
+    REPO_CRED="oauth2:$t"
+  elif [[ -n "$REPO_CRED" ]] && wt --title "Access token" --defaultno --yesno "Remove the access token that is set?" 8 70; then
+    REPO_CRED=""
+  fi
+}
+
+choose_version() {
+  local tags=() items=() t v
+  mapfile -t tags < <(release_tags 2>/dev/null || true)
+  if [[ ${#tags[@]} -eq 0 ]]; then
+    v="$(wt --title "Version" --inputbox "Release to install: 'latest' or a version such as 0.10.2.\n\n(The list of releases could not be read from the repository. Is it private? Then set the access token.)" 13 70 "${PROXER_VERSION:-latest}")" || return 0
+  else
+    items=(latest "the newest release (now ${tags[0]})")
+    for t in "${tags[@]}"; do items+=("$t" ""); done
+    items+=(other "type another version")
+    v="$(wt --title "Version" --default-item "${PROXER_VERSION:-latest}" --menu "Release to install:" 20 70 10 "${items[@]}")" || return 0
+    if [[ "$v" == other ]]; then
+      v="$(wt --title "Version" --inputbox "Release to install, e.g. 0.10.2:" 10 70 "")" || return 0
+    fi
+  fi
+  v="${v//[[:space:]]/}"
+  v="${v#v}"
+  if [[ "$v" != latest ]] && ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    note "Version" "'$v' is not a version. Use 'latest' or a release such as 0.10.2."
+    return 0
+  fi
+  PROXER_VERSION="$v"
+  PROXER_REF=""
+}
+
+# One form with every setting: selecting a line changes it, the cursor then moves on to the next
+# line, and "Install" starts. Nothing on the host changes before that.
+settings_form() {
+  local order=("Container ID" "Hostname" "CPU cores" "Memory (MiB)" "Disk (GiB)" "Disk storage"
+    "Template storage" "Bridge" "VLAN tag" "IPv4 address" "Gateway" "HTTPS port" "HTTP port"
+    "VM pool" "VM storage" "API token")
+  [[ -n "$PROXER_SOURCE" ]] || order+=("Version" "Repository" "Access token")
+  order+=("Backups" "Install")
+  local sel="Install" problem items opts key i rows height text
+  while true; do
+    problem="$(check_settings)" || true
+    items=()
+    for key in "${order[@]}"; do
+      case "$key" in
+        "Container ID") items+=("$key" "$CTID") ;;
+        "Hostname") items+=("$key" "$CT_HOSTNAME") ;;
+        "CPU cores") items+=("$key" "$CORES") ;;
+        "Memory (MiB)") items+=("$key" "$RAM") ;;
+        "Disk (GiB)") items+=("$key" "$DISK") ;;
+        "Disk storage") items+=("$key" "${STORAGE:-none found}") ;;
+        "Template storage") items+=("$key" "${TEMPLATE_STORAGE:-none found}") ;;
+        "Bridge") items+=("$key" "$BRIDGE") ;;
+        "VLAN tag") items+=("$key" "${VLAN:-none}") ;;
+        "IPv4 address") items+=("$key" "$IP") ;;
+        "Gateway") items+=("$key" "$(if [[ "$IP" == dhcp ]]; then echo "from DHCP"; else echo "${GW:-not set}"; fi)") ;;
+        "HTTPS port") items+=("$key" "$(if [[ "$TLS" == yes ]]; then echo "$HTTPS_PORT"; else echo "off (PROXER_TLS=no)"; fi)") ;;
+        "HTTP port") items+=("$key" "$PORT$([[ "$TLS" != yes ]] || echo " (redirects to HTTPS)")") ;;
+        "VM pool") items+=("$key" "$POOL") ;;
+        "VM storage") items+=("$key" "${VM_STORAGE:-none found}") ;;
+        "API token") items+=("$key" "$(if [[ "$TOKEN" == yes ]]; then echo "create $TOKEN_USER!$TOKEN_NAME"; else echo "do not create"; fi)") ;;
+        "Version") items+=("$key" "$(source_label)") ;;
+        "Repository") items+=("$key" "$REPO_URL") ;;
+        "Access token") items+=("$key" "$(if [[ -n "$REPO_CRED" ]]; then echo "set"; else echo "none (public repository)"; fi)") ;;
+        "Backups") items+=("$key" "$(if [[ "$PROXER_BACKUP_ENCRYPT" == yes ]]; then echo "encrypted"; else echo "not encrypted"; fi)") ;;
+        "Install") items+=("$key" "create the container with these settings") ;;
+      esac
+    done
+    rows="$(tput lines 2>/dev/null || echo 24)"
+    [[ "$rows" =~ ^[0-9]+$ && "$rows" -ge 16 ]] || rows=24
+    height=$((${#order[@]} + 10))
+    [[ "$height" -le $((rows - 2)) ]] || height=$((rows - 2))
+    text="Select a setting to change it. \"Install\" creates the container."
+    [[ -z "$problem" ]] || text="Fix this first: $problem"
+    sel="$(wt --title "$APP: settings of the new container" --ok-button "Select" --cancel-button "Quit" \
+      --default-item "$sel" --menu "$text" "$height" 76 $((height - 10)) "${items[@]}")" || die "Cancelled."
+    case "$sel" in
+      "Container ID") ask CTID "$sel" "ID of the new container (100 or higher, not in use):" ;;
+      "Hostname") ask CT_HOSTNAME "$sel" "Hostname of the container:" ;;
+      "CPU cores") ask CORES "$sel" "CPU cores:" ;;
+      "Memory (MiB)") ask RAM "$sel" "RAM in MiB (at least 1024):" ;;
+      "Disk (GiB)") ask DISK "$sel" "Disk size in GiB (at least 4):" ;;
+      "Disk storage")
+        mapfile -t opts < <(storages_for rootdir)
+        pick STORAGE "$sel" "Storage for the container disk:" "${opts[@]}"
+        ;;
+      "Template storage")
+        mapfile -t opts < <(storages_for vztmpl)
+        pick TEMPLATE_STORAGE "$sel" "Storage for the Debian container template:" "${opts[@]}"
+        ;;
+      "Bridge")
+        mapfile -t opts < <(ip -o link show type bridge | awk -F': ' '{print $2}' | cut -d@ -f1)
+        pick BRIDGE "$sel" "Bridge the container is attached to:" "${opts[@]}"
+        ;;
+      "VLAN tag") ask VLAN "$sel" "VLAN tag (empty for none):" ;;
+      "IPv4 address") edit_ip ;;
+      "Gateway")
+        if [[ "$IP" == dhcp ]]; then
+          note "$sel" "With DHCP the gateway comes from the DHCP server. Set a fixed IPv4 address first."
+        else
+          ask GW "$sel" "Gateway of the container:"
+        fi
+        ;;
+      "HTTPS port")
+        if [[ "$TLS" == yes ]]; then
+          ask HTTPS_PORT "$sel" "HTTPS port of the Proxer web UI:"
+        else
+          note "$sel" "HTTPS is turned off with PROXER_TLS=no; the web UI is served on the HTTP port."
+        fi
+        ;;
+      "HTTP port") ask PORT "$sel" "HTTP port$([[ "$TLS" != yes ]] || echo " (it only redirects to HTTPS)"):" ;;
+      "VM pool") ask POOL "$sel" "Proxmox pool for the VMs and templates Proxer creates. Its API token only has rights there:" ;;
+      "VM storage")
+        mapfile -t opts < <(storages_for images)
+        pick VM_STORAGE "$sel" "Default storage for the disks of the VMs Proxer creates:" "${opts[@]}"
+        ;;
+      "API token") yesno TOKEN "$sel" "Create the Proxmox user $TOKEN_USER with an API token for Proxer and store it in the container?\n\nWithout it you add a token by hand later." ;;
+      "Version") choose_version ;;
+      "Repository")
+        ask REPO_URL "$sel" "Git URL of the Proxer repository (https). The container fetches releases from it:"
+        if [[ "$REPO_URL" =~ ^https?://[^/@]+@ ]]; then
+          PROXER_REPO="$REPO_URL"
+          split_repo
+        fi
+        ;;
+      "Access token") edit_token ;;
+      "Backups") yesno PROXER_BACKUP_ENCRYPT "$sel" "Encrypt the daily backups?\n\nThe passphrase is created in the container and shown once at the end. Without it a backup cannot be restored." ;;
+      "Install")
+        if problem="$(check_settings)"; then
+          repo_ok && return 0
+        else
+          note "Not yet" "$problem"
+        fi
+        continue
+        ;;
+    esac
+    # A fixed address asks for the gateway right away.
+    if [[ "$sel" == "IPv4 address" ]]; then sel="Gateway"; fi
+    for i in "${!order[@]}"; do
+      if [[ "${order[$i]}" == "$sel" ]]; then sel="${order[$((i + 1))]}"; break; fi
+    done
+  done
+}
+
+# Is the repository readable with what was entered? Found out now and not after the container exists.
+repo_ok() {
+  [[ -z "$PROXER_SOURCE" && "$REPO_URL" =~ ^https?:// ]] || return 0
+  repo_refs >/dev/null 2>&1 && return 0
+  local why="$REPO_URL cannot be read from this host"
+  if [[ -n "$REPO_CRED" ]]; then why+=" with the access token that is set."; else why+=". A private repository needs an access token."; fi
+  if [[ "$UNATTENDED" == yes ]]; then
+    msg_warn "$why The install inside the container will probably fail."
+    return 0
+  fi
+  if wt --title "Repository" --yes-button "Back" --no-button "Install anyway" --yesno "$why\n\nGo back and change the repository or the access token?" 12 70; then
+    return 1
+  fi
+  return 0
 }
 
 choose_settings() {
-  if [[ "$UNATTENDED" == yes ]]; then return; fi
-  if [[ "$ADVANCED" != yes ]]; then
-    local mode
-    mode="$(wt --title "$APP" --menu "How do you want to set up the $APP container?" 12 64 2 \
-      "1" "Default settings" "2" "Advanced settings")" || die "Cancelled."
-    [[ "$mode" == 2 ]] && ADVANCED=yes
+  if [[ "$UNATTENDED" == yes ]]; then
+    validate
+    repo_ok
+  else
+    settings_form
   fi
-  [[ "$ADVANCED" == yes ]] && advanced_settings
-  validate
-  wt --title "Create $APP container?" --yesno "$(summary)" 20 64 || die "Cancelled."
+  join_repo
+  set_raw
 }
 
 source_label() {
   if [[ -z "$PROXER_VERSION" && -n "$PROXER_REF" ]]; then
     echo "branch $PROXER_REF"
+  elif [[ -z "$PROXER_VERSION" || "$PROXER_VERSION" == latest ]]; then
+    echo "latest release"
   else
-    echo "release ${PROXER_VERSION:-latest}"
+    echo "release $PROXER_VERSION"
   fi
 }
 
@@ -302,7 +599,8 @@ Web UI:         $(if [[ "$TLS" == yes ]]; then echo "https port $HTTPS_PORT (htt
 API token:      $TOKEN ($TOKEN_USER!$TOKEN_NAME, role $ROLE on pool $POOL)
 Shared storage: $STORAGE_ID ($STORAGE_PATH -> $STORAGE_MOUNT in the container)
 VM defaults:    node $NODE, storage ${VM_STORAGE:-?}, bridge $BRIDGE
-Source:         ${PROXER_SOURCE:-$PROXER_REPO ($(source_label))}
+Source:         ${PROXER_SOURCE:-$REPO_URL ($(source_label)$([[ -z "$REPO_CRED" ]] || echo ", with access token"))}
+Backups:        $(if [[ "$PROXER_BACKUP_ENCRYPT" == yes ]]; then echo encrypted; else echo "not encrypted"; fi)
 EOF
 }
 
@@ -565,7 +863,7 @@ build_templates() {
   elif [[ -n "$SCRIPT_DIR" && -f "$SCRIPT_DIR/proxer-template.sh" ]]; then
     cp "$SCRIPT_DIR/proxer-template.sh" "$script"
   else
-    curl -fsSL -o "$script" "$PROXER_RAW/install/proxer-template.sh" || {
+    fetch_repo_file install/proxer-template.sh "$script" || {
       msg_warn "Could not download proxer-template.sh; create the templates later"
       return 0
     }
@@ -641,7 +939,26 @@ snapshot_container() {
   while IFS= read -r old; do
     [[ -n "$old" ]] || continue
     pct delsnapshot "$CTID" "$old" >/dev/null 2>&1 || msg_warn "Could not remove the old snapshot $old"
-  done < <(pct listsnapshot "$CTID" 2>/dev/null | grep -oE "${SNAPSHOT_PREFIX}[0-9]{8}-[0-9]{6}" | sort -u | head -n "-$SNAPSHOT_KEEP")
+  done < <(pct listsnapshot "$CTID" 2>/dev/null | grep -oE "${SNAPSHOT_PREFIX}[0-9]{8}-[0-9]{6}" | sort -u | head -n "-$SNAPSHOT_KEEP" || true)
+}
+
+# Sets target (for people) and envs (for the installer in the container). Like a new install: the
+# latest release unless another one is named. (Inside the container, a plain `proxer-update` stays
+# on a pinned release instead.)
+update_target() {
+  envs=()
+  if [[ -n "$PROXER_SOURCE" ]]; then
+    target="the local source $PROXER_SOURCE"
+  elif [[ -n "$PROXER_VERSION" && "$PROXER_VERSION" != latest ]]; then
+    target="release $PROXER_VERSION"
+    envs+=("PROXER_VERSION=$PROXER_VERSION")
+  elif [[ -z "$PROXER_VERSION" && -n "$PROXER_REF" ]]; then
+    target="branch $PROXER_REF"
+    envs+=("PROXER_REF=$PROXER_REF")
+  else
+    target="the latest release"
+    envs+=("PROXER_VERSION=latest")
+  fi
 }
 
 update_existing() {
@@ -656,26 +973,27 @@ update_existing() {
   pct exec "$CTID" -- test -x /opt/proxer/venv/bin/proxer ||
     die "Container $CTID is tagged 'proxer' but holds no Proxer install. Use --new, or PROXER_CTID for another container."
   before="$(ct_proxer_version)"
-  # Like a new install: the latest release unless another one is named. (Inside the container,
-  # a plain `proxer-update` stays on a pinned release instead.)
-  target="the latest release"
-  if [[ -n "$PROXER_SOURCE" ]]; then
-    [[ -f "$PROXER_SOURCE/install/proxer-install.sh" ]] || die "--source $PROXER_SOURCE is not a Proxer checkout."
-    target="the local source $PROXER_SOURCE"
-  elif [[ -n "$PROXER_VERSION" ]]; then
-    target="release $PROXER_VERSION"
-    envs+=("PROXER_VERSION=$PROXER_VERSION")
-  elif [[ -n "$PROXER_REF" ]]; then
-    target="branch $PROXER_REF"
-    envs+=("PROXER_REF=$PROXER_REF")
-  else
-    envs+=("PROXER_VERSION=latest")
-  fi
   if [[ -z "$PROXER_SOURCE" ]] && ! pct exec "$CTID" -- test -d /opt/proxer/src/.git; then
     die "Container $CTID was installed from a local checkout (--source), so it cannot fetch a release itself. Update it the same way: bash proxer.sh --source <checkout of the new version>"
   fi
+  if [[ -n "$PROXER_SOURCE" ]]; then
+    [[ -f "$PROXER_SOURCE/install/proxer-install.sh" ]] || die "--source $PROXER_SOURCE is not a Proxer checkout."
+  fi
+  update_target
   if [[ "$UNATTENDED" != yes ]]; then
-    wt --title "Update $APP?" --yesno "Container:   $CTID\nInstalled:   Proxer $before\nUpdate to:   $target\n\nBefore anything changes, a snapshot of the container is taken (where the storage can) and a rollback point is saved inside it. Proxer is offline for about a minute. If the update fails, the old version is put back automatically." 16 76 || die "Cancelled."
+    local choice items
+    while true; do
+      items=(update "Update to $target now")
+      [[ -n "$PROXER_SOURCE" ]] || items+=(version "Choose another release")
+      choice="$(wt --title "Update $APP?" --menu "Container:   $CTID\nInstalled:   Proxer $before\nUpdate to:   $target\n\nBefore anything changes, a snapshot of the container is taken (where the storage can) and a rollback point is saved inside it. Proxer is offline for about a minute. If the update fails, the old version is put back automatically." \
+        20 76 2 "${items[@]}")" || die "Cancelled."
+      [[ "$choice" == version ]] || break
+      # The releases are listed from the repository the container fetches from.
+      PROXER_REPO="$(pct exec "$CTID" -- git -C /opt/proxer/src remote get-url origin 2>/dev/null | tr -d '\r' || true)"
+      split_repo
+      choose_version
+      update_target
+    done
   else
     printf '   Updating the Proxer container %s (Proxer %s) to %s\n' "$CTID" "$before" "$target"
   fi
@@ -720,11 +1038,24 @@ update_existing() {
 }
 
 # --- Proxer inside the container ----------------------------------------------------------
-install_proxer() {
-  local script="$TMP/proxer-install.sh" envs=()
+# The in-container installer, fetched before anything is created on the host: a repository that
+# cannot be read stops the run here.
+prepare_installer() {
+  INSTALL_SCRIPT="$TMP/proxer-install.sh"
   if [[ -n "$PROXER_SOURCE" ]]; then
     [[ -f "$PROXER_SOURCE/install/proxer-install.sh" ]] || die "--source $PROXER_SOURCE is not a Proxer checkout."
-    cp "$PROXER_SOURCE/install/proxer-install.sh" "$script"
+    cp "$PROXER_SOURCE/install/proxer-install.sh" "$INSTALL_SCRIPT"
+  elif [[ -n "$SCRIPT_DIR" && -f "$SCRIPT_DIR/proxer-install.sh" ]]; then
+    cp "$SCRIPT_DIR/proxer-install.sh" "$INSTALL_SCRIPT" # the container still clones PROXER_REPO
+  else
+    fetch_repo_file install/proxer-install.sh "$INSTALL_SCRIPT" ||
+      die "Could not download $PROXER_RAW/install/proxer-install.sh (a private repository needs an access token: PROXER_REPO_TOKEN or the settings form)"
+  fi
+}
+
+install_proxer() {
+  local script="$INSTALL_SCRIPT" envs=()
+  if [[ -n "$PROXER_SOURCE" ]]; then
     msg_info "Packing the local source $PROXER_SOURCE"
     tar -czf "$TMP/src.tar.gz" -C "$PROXER_SOURCE" \
       --exclude=.git --exclude=node_modules --exclude=.venv --exclude=workspace \
@@ -732,11 +1063,6 @@ install_proxer() {
     pct push "$CTID" "$TMP/src.tar.gz" /root/proxer-src.tar.gz
     envs+=("PROXER_SOURCE_TARBALL=/root/proxer-src.tar.gz")
     msg_ok "Copied the local source into the container"
-  elif [[ -n "$SCRIPT_DIR" && -f "$SCRIPT_DIR/proxer-install.sh" ]]; then
-    cp "$SCRIPT_DIR/proxer-install.sh" "$script" # the container still clones PROXER_REPO
-  else
-    curl -fsSL -o "$script" "$PROXER_RAW/install/proxer-install.sh" ||
-      die "Could not download $PROXER_RAW/install/proxer-install.sh (is the repository public?)"
   fi
   pct push "$CTID" "$script" /root/proxer-install.sh --perms 0755
   envs+=(
@@ -793,7 +1119,7 @@ main() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
       -y | --yes) UNATTENDED=yes ;;
-      --advanced) ADVANCED=yes ;;
+      --advanced) ;; # until 0.10.2: a second set of dialogs; the form now shows every setting
       --source)
         PROXER_SOURCE="$(cd "${2:?--source needs a directory}" && pwd)"
         shift
@@ -825,9 +1151,11 @@ main() {
     exit 0
   fi
   defaults
+  init_repo
   choose_settings
-  validate
-  [[ "$UNATTENDED" == yes ]] && summary | sed 's/^/   /'
+  summary | sed 's/^/   /'
+  echo
+  prepare_installer
   setup_storage
   download_template
   create_container
