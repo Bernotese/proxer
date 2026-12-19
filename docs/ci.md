@@ -11,6 +11,7 @@ The checks are a GitHub Actions workflow, `.github/workflows/ci.yml`, on GitHub'
 | lint | `install:lint` | `shellcheck` on the installers in `install/` and the host bootstrap script |
 | test | `backend:test` | `pytest` against a mocked Proxmox API and a local SSH stand-in (JUnit report as artifact `backend-test-report`) |
 | test | `frontend:test` | `vitest` on the UI's logic: session expiry and retry in `api.ts`, router, run and job helpers, formatting (JUnit report as artifact `frontend-test-report`) |
+| test | `install:test` | A complete fresh install from the checkout in a Debian 13 container with systemd (`.github/scripts/install-test.sh`): HTTPS on port 443, the redirect on port 80, the service runs as its own user and answers |
 | test | `modules:lint` | Loads every built-in module and fails on any error (unknown step type, missing parameter, missing template, unknown handler) |
 | build | `package` | Builds the UI into `backend/proxer/static` (step `frontend:build`), then the Python wheel with the UI and the built-in modules inside it, and adds `requirements.lock` and `SHA256SUMS` (artifact `dist`) |
 | release | `release:upload` | On tags `vX.Y.Z`: creates the GitHub release of the tag with the wheel, `requirements.lock` and `SHA256SUMS` |

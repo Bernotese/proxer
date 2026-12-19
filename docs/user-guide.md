@@ -134,8 +134,8 @@ form starts with:
 | Template storage (the Debian LXC template) | first storage with `vztmpl` | `PROXER_TEMPLATE_STORAGE` |
 | Bridge / VLAN tag | `vmbr0` / none | `PROXER_BRIDGE`, `PROXER_VLAN` |
 | IPv4 address / Gateway | `dhcp` | `PROXER_IP` (CIDR, e.g. `192.168.1.20/24`) and `PROXER_GW` |
-| HTTPS port (the web UI) | `8443` | `PROXER_HTTPS_PORT` |
-| HTTP port (redirects to HTTPS) | `8080` | `PROXER_PORT` |
+| HTTPS port (the web UI) | `8443` | `PROXER_HTTPS_PORT` (`443` works too, see below) |
+| HTTP port (redirects to HTTPS) | `8080` | `PROXER_PORT` (`80` works too) |
 | VM pool (Proxmox pool for Proxer's VMs) | `proxer` | `PROXER_POOL` |
 | VM storage (default for new VMs) | first storage with `images` | `PROXER_VM_STORAGE` |
 | API token (create the Proxmox user and token) | yes | `PROXER_TOKEN=yes\|no` |
@@ -147,6 +147,11 @@ form starts with:
 Only as environment variables: `PROXER_TLS=no` (plain HTTP on `PROXER_PORT`), `PROXER_STORAGE_ID`
 and `PROXER_STORAGE_PATH` (the shared storage, default `proxer` at `/var/lib/proxer-storage`) and
 `PROXER_REF` (development: a branch instead of a release).
+
+The ports can be the standard ones (HTTPS `443`, HTTP `80`). The service still runs as its own user
+`proxer`, not as root: for a port below 1024 its systemd unit gets the one capability to bind it
+(`CAP_NET_BIND_SERVICE`) and no other. If the service does not come up at the end of an install,
+the installer prints the state of `proxer.service` and its last 50 log lines.
 
 The access token is stored in the container's git remote (`/opt/proxer/src`, root only), so that
 updates can fetch new releases. The form, the summary and the installer's output never show it.
