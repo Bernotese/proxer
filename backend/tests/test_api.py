@@ -150,16 +150,6 @@ def test_vm_networks_validation_and_legacy_file(env):
     assert "net1" in prev["proxmox (desired)"] and "ipconfig1" in prev["proxmox (desired)"]
 
 
-def test_legacy_vm_file_loads(env):
-    c = env
-    (c.ws / "vms" / "old.yaml").write_text(yaml.safe_dump({
-        "name": "old", "template": "debian-12", "apps": [{"id": "nginx", "vars": {"server_name": "x"}}]}))
-    vm = c.get("/api/vms/old").json()["vm"]
-    assert vm["image"] == "debian-12" and vm["modules"] == [{"id": "nginx", "inputs": {"server_name": "x"}}]
-    (c.ws / "proxer.yaml").write_text(yaml.safe_dump({"ansible_user": "ops", "default_node": "pve"}))
-    assert c.get("/api/settings").json()["ssh_user"] == "ops"
-
-
 def test_preview_and_modules(env):
     c = env
     p = c.post("/api/preview", json=WEB).json()

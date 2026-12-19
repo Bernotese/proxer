@@ -1756,11 +1756,11 @@ def delete_env(env_id: str, request: Request) -> dict:
 # --- workspace files & history -------------------------------------------------------
 @app.get("/api/files")
 def list_files() -> list[str]:
-    skip = {".git", ".proxer"}  # and *.tfstate: state files of a 0.1 workspace can hold credentials
+    skip = {".git", ".proxer"}
     out = []
     for p in sorted(WORKSPACE.rglob("*")):
         rel = p.relative_to(WORKSPACE)
-        if p.is_file() and not (set(rel.parts) & skip) and p.name != "secrets.yml" and ".tfstate" not in p.name:
+        if p.is_file() and not (set(rel.parts) & skip) and p.name != "secrets.yml":
             out.append(rel.as_posix())
     return out
 

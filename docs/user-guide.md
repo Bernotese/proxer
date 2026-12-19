@@ -371,7 +371,7 @@ the Machines page shows the failing checks too, with links to Settings and Image
 ### Static templates
 
 You only need these if you already have cloud-init templates on Proxmox, for example from
-`install/proxer-template.sh` or from Proxer 0.1. Add a key (e.g. `ubuntu-legacy`), its VM ID and,
+`install/proxer-template.sh`. Add a key (e.g. `ubuntu-legacy`), its VM ID and,
 optionally, its node. A VM can then use `image: ubuntu-legacy`. Normally you build images instead
 (next section).
 
