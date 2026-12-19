@@ -381,7 +381,7 @@ See [section 12](#12-api-tokens-and-cli).
 
 ## 5. Images
 
-An *image* is an OS cloud image that Proxer turns into versioned, ready-to-clone Proxmox
+An *image* is an OS cloud image that Proxer turns into a ready-to-clone Proxmox
 templates. New VMs are always cloned from the **newest** template of their image.
 
 Built in: `ubuntu-26.04`, `ubuntu-24.04`, `ubuntu-22.04`, `debian-13`, `debian-12` (all amd64).
@@ -398,14 +398,22 @@ Built in: `ubuntu-26.04`, `ubuntu-24.04`, `ubuntu-22.04`, `debian-13`, `debian-1
    the guest agent, empty the machine-id, power off,
 4. creates a build VM with an ID from the template range, which imports the disk and boots once,
 5. waits until the VM powers itself off (at most 40 minutes),
-6. turns it into the template `<image>-<YYYYmmdd-HHMM>`, tagged `proxer-image` and
-   `img-<image id>`,
-7. deletes old templates beyond **Versions to keep**.
+6. turns it into the template named like the image, with dots as dashes (`ubuntu-24-04`), tagged
+   `proxer-image` and `img-<image id>`. The build time is in the template's notes,
+7. deletes the template of the build before.
+
+There is one template per image. A rebuild builds the new template next to the old one, renames the
+old one to `<image>-old`, gives the new one the name and only then deletes the old one, so a failed
+build leaves the working template in place. Machines are full clones and do not depend on their
+template: deleting it changes nothing for them. A template that Proxmox refuses to delete (for
+example because you made linked clones of it by hand) stays as `<image>-old`, the run log says so,
+and the next build tries again. The first build after an update from Proxer 0.10 or older also
+removes the templates it left (`<image>-<YYYYmmdd-HHMM>`, two per image).
 
 If the build fails, the build VM is kept so that you can look at its console. Delete it by hand
 afterwards.
 
-The Images page shows the built versions (VM ID and name) for every image.
+The Images page shows the built template (VM ID and name) for every image.
 
 ### Image fields
 
@@ -419,7 +427,6 @@ The Images page shows the built versions (VM ID and name) for every image.
 | OS | `ubuntu`, `debian` or `other` |
 | Packages baked in | Comma separated. Keep `qemu-guest-agent`, otherwise DHCP VMs cannot report their address. |
 | Upgrade | Upgrade all packages during the build |
-| Versions to keep | 1–20, default 2 |
 | Build disk (GB) | Size of the build VM's disk (`build_disk_gb`). It must hold the image plus the packages and the upgrade; raise it when a build runs out of space. |
 | Rebuild schedule (cron) | e.g. `0 4 * * 0` (Sundays 04:00). Empty means manual builds only. |
 | Node / storage | Where the template is built. Defaults come from Settings. |

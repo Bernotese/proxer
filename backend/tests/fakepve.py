@@ -33,6 +33,7 @@ class FakePVE:
         self.auto_poweroff = True  # a started VM with cicustom powers itself off (image builds)
         self.fail_tasks: set[str] = set()  # task types that end with an error
         self.status_code: int | None = None  # force every answer to this status
+        self.undeletable: set[int] = set()  # templates with linked clones: Proxmox refuses the destroy
         self.resource_lag = 0  # /cluster/resources shows a new template only after this many more reads
         self._lagging: dict[int, int] = {}
         self._mac = itertools.count(0x10)
@@ -237,6 +238,8 @@ class FakePVE:
             if method == "DELETE" and rest == "":
                 if vm["status"] == "running":
                     raise ValueError("VM is running - destroy failed")
+                if vmid in self.undeletable:
+                    raise ValueError("base volume is still in use by linked cloned")
                 del self.vms[vmid]
                 return self._upid("qmdestroy", vmid)
         return httpx.Response(501, json={"data": None, "message": f"fake has no {method} {path}"})

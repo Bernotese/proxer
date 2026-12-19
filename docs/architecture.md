@@ -39,7 +39,7 @@ Every run is a job with a live log and structured events (`plan`, `change`, `tas
 ```
 proxer.yaml           settings: endpoint, node/storage/bridge/image defaults, shared storage, drift interval
 vms/<name>.yaml       one VM: hardware, network, image, modules and their inputs
-images/<id>.yaml      one OS image: source URL, checksum URL, baked packages, versions to keep, schedule
+images/<id>.yaml      one OS image: source URL, checksum URL, baked packages, schedule
 modules/<id>/         your own modules; a folder with a built-in id replaces the built-in one
 baseline.yaml         modules every machine gets before its own
 jobs/<id>.yaml        job definitions: stages of steps (action + host scope + modules), triggers, Discord
@@ -127,7 +127,7 @@ field=None)` and `vault:<name>` input references read the vault; generated entri
 | `importer.py` | First import of existing Proxmox VMs: candidates, mapping to a spec with notes and conflicts, the hand-over (tag). |
 | `modules.py` | Loads and lints modules, orders them (`requires`, `order`), runs check/fix, handlers, facts. |
 | `steps.py` | Step types: `package`, `apt_repo`, `file`, `template`, `directory`, `line`, `download`, `service`, `user`, `command`. |
-| `images.py` | Cloud image → Proxer downloads and verifies it into `<storage>/import/` (Proxmox `download-url` only as a fallback) → build VM with `import-from` → one boot with vendor data → template; keeps `keep` versions. |
+| `images.py` | Cloud image → Proxer downloads and verifies it into `<storage>/import/` (Proxmox `download-url` only as a fallback) → build VM with `import-from` → one boot with vendor data → template `<id with dashes>`; one per image, a rebuild replaces it. |
 | `updates.py` | Pending updates over SSH (apt simulation, reboot-required, docker images vs. registry digests) and the upgrade (apt or single packages, compose stacks, reboot). |
 | `vulns.py` | Vulnerability scan: package inventory of the guest and of running images, OSV.dev matching (querybatch + cached advisories), dpkg version compare, CVSS v3 score, fix state. |
 | `dns.py` | DNS records on connections: wanted records from the spec, diff with ownership, apply, take over (see Integrations). |
@@ -341,7 +341,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | POST | `/api/import/vms` | With `confirm: true`: write `vms/<name>.yaml` (`imported: true`, the VM ID) in one commit; 409 and nothing written when any VM has a conflict. Changes nothing on Proxmox |
 | POST | `/api/vms/{name}/manage` | Hand an imported VM over: add the `proxer` tag on Proxmox (`{vmid, confirm: true}`; the VM ID must match the spec). Admins only |
 | GET | `/api/updates`, `/api/vms/{name}/updates` | Last update check per VM (apt, reboot, docker stacks and images) |
-| GET | `/api/images` | Images with their built versions (there is no GET for one image) |
+| GET | `/api/images` | Images with their built template (`versions`; there is no GET for one image) |
 | PUT, DELETE | `/api/images/{id}` | Create or change an image; remove it (409 while a machine uses it or it is the default image) |
 | GET, POST | `/api/hosts` | Physical hosts with `connection` (last check, facts, host key fingerprints); create. `support`: distributions and architectures; `broken`: files that do not load |
 | GET, PUT, DELETE | `/api/hosts/{name}` | One host. A new address, port or user needs a new connection check. Delete touches nothing on the machine |

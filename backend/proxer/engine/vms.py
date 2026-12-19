@@ -310,11 +310,19 @@ def find_row(vm: VM, rows: list[dict], known_vmid: int | None = None) -> dict | 
     return named[0] if len(named) == 1 else None
 
 
+def template_name(image_id: str) -> str:
+    """The name of an image's template on Proxmox: the image ID as a DNS name (``ubuntu-24-04``)."""
+    return image_id.replace(".", "-")
+
+
 def image_templates(rows: list[dict], image_id: str) -> list[dict]:
-    """Templates Proxer built for an image, newest first."""
-    tag = image_tag(image_id)
+    """Templates Proxer built for an image, the current one first. There is one per image, named
+    ``template_name()``; others exist only while a rebuild swaps them (``<name>-old``), when an old one
+    could not be deleted, or from Proxer before 0.11 (``<name>-<YYYYmmdd-HHMM>``, newest first)."""
+    tag, current = image_tag(image_id), template_name(image_id)
     found = [r for r in rows if r.get("template") and tag in tags_of(r.get("tags"))]
-    return sorted(found, key=lambda r: (str(r.get("name") or ""), r.get("vmid", 0)), reverse=True)
+    return sorted(found, key=lambda r: (r.get("name") == current, str(r.get("name") or ""), r.get("vmid", 0)),
+                  reverse=True)
 
 
 def image_tag(image_id: str) -> str:

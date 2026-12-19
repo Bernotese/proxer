@@ -1,4 +1,4 @@
-"""Image builder: an OS cloud image becomes a versioned, ready-to-clone Proxmox template.
+"""Image builder: an OS cloud image becomes a ready-to-clone Proxmox template, one per image.
 
 1. Read the checksum for the image file from ``checksum_url`` (or the fixed ``checksum``).
 2. Proxer downloads the file into ``<storage mount>/import/`` and verifies it. Only when that folder
@@ -6,8 +6,10 @@
 3. Proxer writes a cloud-init vendor snippet (packages, upgrade, clean-up, power off) into
    the shared storage, which is bind-mounted into the container.
 4. A build VM imports the disk (``import-from``), boots once, runs the snippet, powers off.
-5. The build VM becomes the template ``<image>-<YYYYmmdd-HHMM>`` tagged ``proxer-image`` and
-   ``img-<image>``. Templates beyond ``keep`` are deleted, oldest first.
+5. The build VM becomes the template ``<image>`` (dots as dashes, e.g. ``ubuntu-24-04``) tagged
+   ``proxer-image`` and ``img-<image>``. The template of the build before is renamed ``<image>-old``
+   first and deleted once the new one is ready, so there is one template per image. Machines are full
+   clones and do not depend on the template they came from.
 """
 from __future__ import annotations
 
@@ -25,7 +27,7 @@ import yaml
 from ..models import Image, Settings
 from ..proxmox import ProxmoxClient, ProxmoxError
 from . import EngineError, Reporter, cancelled
-from .vms import IMAGE_TAG, MANAGED_TAG, image_tag, image_templates, tags_of
+from .vms import IMAGE_TAG, MANAGED_TAG, image_tag, image_templates, tags_of, template_name
 
 log = logging.getLogger(__name__)
 
@@ -277,12 +279,15 @@ class ImageBuilder:
                                       f"boot hangs. Open its console in Proxmox to see why (it is kept for "
                                       f"debugging, /var/log/cloud-init.log)")
                 time.sleep(self.poll)
-            self.c.wait_task(node, self.c.post(f"{base}/config", delete="cicustom",
-                                               name=f"{img.id.replace('.', '-')}-{stamp}",
+            self.c.wait_task(node, self.c.post(f"{base}/config", delete="cicustom"))
+            self.c.wait_task(node, self.c.post(f"{base}/template"), timeout=600)
+            # Only now the name: a build that fails before this point leaves a VM that still looks like a
+            # build VM (name, description), which the next build removes.
+            self.retire(img, vmid)
+            self.c.wait_task(node, self.c.post(f"{base}/config", name=template_name(img.id),
                                                description=f"Proxer template {img.id}, built {stamp} UTC from "
                                                            f"{img.url} ({algo}:{digest})"
                                                            + (f"\n\n{img.description}" if img.description else "")))
-            self.c.wait_task(node, self.c.post(f"{base}/template"), timeout=600)
             if self.s.proxmox_pool:
                 self.r.log(f"✔ {img.id}: template {vmid} is in pool {self.s.proxmox_pool}")
         except (ProxmoxError, EngineError):
@@ -292,7 +297,7 @@ class ImageBuilder:
         self.wait_listed(vmid, image_tag(img.id))
         self.r.log(f"✔ {img.id}: template {vmid} ready")
         self.r.event("image", image=img.id, step="template", status="done", vmid=vmid)
-        self.prune(img)
+        self.prune(img, vmid)
         if own:
             for old in import_dir.glob(f"proxer-{img.id}-*.qcow2"):
                 # The exact pattern, not just the prefix: image "ubuntu" must not match "ubuntu-24.04".
@@ -389,16 +394,36 @@ class ImageBuilder:
         self.r.log(f"… build VM {vmid}: growing scsi0 to {size_gb} GB for the first upgrade")
         self.c.wait_task(node, self.c.put(f"/nodes/{node}/qemu/{vmid}/resize", disk="scsi0", size=f"{size_gb}G"))
 
-    def prune(self, img: Image) -> None:
-        versions = image_templates(self.rows(), img.id)
-        for r in versions[img.keep:]:
-            tags = tags_of(r.get("tags"))
-            if IMAGE_TAG not in tags or MANAGED_TAG in tags:
+    def retire(self, img: Image, new_vmid: int) -> None:
+        """Rename the template that carries the image's name to ``<name>-old``, so the new one can take the
+        name and stays the one machines are cloned from even when the old one cannot be deleted. Never fatal."""
+        name = template_name(img.id)
+        for r in image_templates(self.rows(), img.id):
+            if int(r["vmid"]) == new_vmid or r.get("type") != "qemu" or r.get("name") != name \
+                    or MANAGED_TAG in tags_of(r.get("tags")):
                 continue
-            self.r.log(f"… {img.id}: removing old template {r['vmid']} ({r.get('name')})")
+            try:
+                self.c.wait_task(str(r["node"]), self.c.post(f"/nodes/{r['node']}/qemu/{r['vmid']}/config",
+                                                             name=f"{name}-old"))
+            except ProxmoxError as e:
+                log.warning("image %s: old template %s not renamed: %s", img.id, r["vmid"], e)
+                self.r.log(f"! {img.id}: could not rename the old template {r['vmid']}: {e}")
+
+    def prune(self, img: Image, keep_vmid: int) -> None:
+        """Delete every other template of this image: the one of the build before, and what older
+        versions of Proxer left (they kept several). Machines are full clones, so none depends on them;
+        a template Proxmox refuses to delete (linked clones made by hand, a lock) stays and is tried
+        again by the next build."""
+        for r in image_templates(self.rows(), img.id):
+            tags = tags_of(r.get("tags"))
+            if int(r["vmid"]) == keep_vmid or r.get("type") != "qemu" or IMAGE_TAG not in tags \
+                    or MANAGED_TAG in tags:
+                continue
+            self.r.log(f"… {img.id}: removing the old template {r['vmid']} ({r.get('name')})")
             try:
                 self.c.wait_task(str(r["node"]), self.c.delete(f"/nodes/{r['node']}/qemu/{r['vmid']}", purge=1),
                                  timeout=600)
             except ProxmoxError as e:
                 log.warning("image %s: old template %s not removed: %s", img.id, r["vmid"], e)
-                self.r.log(f"! {img.id}: could not remove template {r['vmid']}: {e}")
+                self.r.log(f"! {img.id}: could not remove the old template {r['vmid']} ({r.get('name')}): {e}. "
+                           f"New machines use {keep_vmid}; the next build tries again")

@@ -118,9 +118,9 @@ deploy?**. The same checks run on the CLI with `pct exec <CTID> -- proxer doctor
    only when that directory is not writable),
 2. creates a build VM (ID from 9000–9999) that imports the disk, boots once with vendor data
    (upgrade, `qemu-guest-agent`, new machine-id) and powers itself off,
-3. turns it into the template `ubuntu-24-04-<YYYYmmdd-HHMM>` tagged `proxer-image`, `img-ubuntu-24.04`.
+3. turns it into the template `ubuntu-24-04` tagged `proxer-image`, `img-ubuntu-24.04`.
 
-It takes a few minutes. Older versions beyond `keep` (default 2) are deleted. Add a schedule
+It takes a few minutes. There is one template per image: a rebuild replaces it. Add a schedule
 on the image (e.g. `0 4 * * 0`, Sundays 04:00) to rebuild it weekly.
 
 ## 5. First VM

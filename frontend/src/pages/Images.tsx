@@ -6,7 +6,7 @@ import { go } from '../router'
 import { useRole } from '../me'
 import type { CatalogImage, Image, ImageFile, ImageOut, Module, VMOut } from '../types'
 
-const blank = (): Image => ({ id: '', name: '', url: '', checksum_url: '', os: 'ubuntu', packages: ['qemu-guest-agent'], upgrade: true, keep: 2, schedule: '' })
+const blank = (): Image => ({ id: '', name: '', url: '', checksum_url: '', os: 'ubuntu', packages: ['qemu-guest-agent'], upgrade: true, schedule: '' })
 const ID_RE = /^[a-z0-9]([a-z0-9.-]{0,40}[a-z0-9])?$/
 
 type Tab = 'source' | 'build' | 'customize' | 'machines' | 'preview'
@@ -75,7 +75,7 @@ export default function Images() {
       <header className="page-head">
         <div>
           <h1>Images</h1>
-          <p>OS cloud images in <code>images/</code>. A build downloads and verifies the image, boots it once with your customisation (packages, files, commands, timezone) and turns it into a versioned template.</p>
+          <p>OS cloud images in <code>images/</code>. A build downloads and verifies the image, boots it once with your customisation (packages, files, commands, timezone) and turns it into the image's template. There is one template per image, named like the image; a rebuild replaces it.</p>
         </div>
         {canWrite ? (
           <div className="row gap">
@@ -85,7 +85,7 @@ export default function Images() {
         ) : <ReadOnlyNote role={role} />}
       </header>
       <ErrorBox error={error} />
-      {pveError && <p className="status-line warn-text"><Led tone="warn" />Proxmox unavailable, built versions are not shown: {pveError}</p>}
+      {pveError && <p className="status-line warn-text"><Led tone="warn" />Proxmox unavailable, built templates are not shown: {pveError}</p>}
       {images && images.length === 0 && (
         <Card>
           <Empty title="No images yet" action={canWrite ? <button className="primary" onClick={() => setCatalogOpen(true)}><Icon name="download" />Pick one from the catalog</button> : undefined}>
@@ -97,7 +97,7 @@ export default function Images() {
         {images?.map((img) => (
           <Card key={img.id} className="img-card" title={<><Led tone={img.versions.length ? 'ok' : 'none'} label={img.versions.length ? 'built' : pveError ? 'unknown, Proxmox unavailable' : 'not built yet'} />{img.name || img.id}</>} actions={canWrite &&
             <>
-              <button className="primary" title="Download the cloud image and build a new template version from it" onClick={() => build(img.id)}><Icon name="play" />Build now</button>
+              <button className="primary" title="Download the cloud image and build the template from it. An existing template is replaced once the new one is ready; machines made from it are not touched" onClick={() => build(img.id)}><Icon name="play" />Build now</button>
               <button onClick={() => { setEditing(clean(img)); setIsNew(false) }}><Icon name="edit" />Edit</button>
               <button onClick={() => startNew(img, '-custom')} title="A new image with these settings"><Icon name="copy" />Duplicate</button>
               <button className="danger" onClick={() => remove(img.id)}><Icon name="trash" />Remove</button>
@@ -107,7 +107,6 @@ export default function Images() {
             <dl className="img-facts">
               <div><dt>ID</dt><dd>{img.id}</dd></div>
               <div><dt>OS</dt><dd>{img.os}</dd></div>
-              <div><dt>Versions kept</dt><dd>{img.keep}</dd></div>
               <div><dt>Rebuild</dt><dd>{img.schedule || 'manual only'}</dd></div>
               <div><dt>Packages baked in</dt><dd>{img.packages.join(', ') || 'none'}</dd></div>
               {(img.node || img.storage) && <div><dt>Placement</dt><dd>{img.node ?? 'default node'} / {img.storage ?? 'default storage'}</dd></div>}
@@ -116,15 +115,15 @@ export default function Images() {
             {custom(img).length > 0 && <div className="chips">{custom(img).map((c) => <span key={c} className="chip">{c}</span>)}{img.tags?.map((t) => <span key={t} className="chip tag">{t}</span>)}</div>}
             <div className="img-url" title="Image URL">{img.url}</div>
             {img.versions.length === 0
-              ? <p className="muted small">{pveError ? 'Built versions are unknown while Proxmox is unavailable.' : 'Not built yet. Build it once before you create machines from it.'}</p>
+              ? <p className="muted small">{pveError ? 'Whether it is built is unknown while Proxmox is unavailable.' : 'Not built yet. Build it once before you create machines from it.'}</p>
               : (
-                <ol className="versions" aria-label="Built templates, newest first">
+                <ol className="versions" aria-label="Built template">
                   {img.versions.map((v, i) => (
                     <li key={v.vmid} className={i === 0 ? 'current' : ''}>
                       <Led tone={i === 0 ? 'ok' : 'off'} />
                       <code>{v.name}</code>
                       <span className="muted mono">#{v.vmid} on {v.node}</span>
-                      {i === 0 ? <Badge tone="ok">used for new machines</Badge> : <span className="muted small">older</span>}
+                      {i === 0 ? <Badge tone="ok">used for new machines</Badge> : <span className="muted small" title="Left from an earlier build; the next build removes it">old, removed by the next build</span>}
                     </li>
                   ))}
                 </ol>
@@ -232,7 +231,6 @@ function ImageEditor({ image, isNew, taken, onClose, onSaved }: { image: Image; 
             <Field label="…or fixed checksum" hint="sha256:<hex>"><input className="mono" value={img.checksum ?? ''} onChange={(e) => set({ checksum: e.target.value })} /></Field>
             <div className="row gap">
               <Field label="Rebuild schedule (cron)" hint="e.g. 0 4 * * 0 = Sundays 04:00. Empty = manual only."><input className="mono" value={img.schedule ?? ''} onChange={(e) => set({ schedule: e.target.value })} /></Field>
-              <Field label="Versions to keep"><input type="number" min={1} max={20} value={img.keep} onChange={(e) => set({ keep: Number(e.target.value) })} /></Field>
             </div>
           </>
         )}

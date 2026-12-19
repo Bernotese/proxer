@@ -521,7 +521,8 @@ def test_build_removes_leftovers_of_failed_builds_only(tmp_path):
     vmid = b.build(builtin_image("ubuntu-24.04"))
     assert vmid == 9000, r.lines  # the freed ID is used again
     assert pve.vms[9000]["config"].get("template") == 1
-    assert {9001, 9002, 9003, 9004, 9005, 9006} <= set(pve.vms)
+    assert {9001, 9002, 9003, 9004, 9006} <= set(pve.vms)
+    assert 9005 not in pve.vms  # the template of the build before: replaced, one template per image
     assert any("removing build VM 9000 left over from a failed build" in line for line in r.lines)
 
     imp = tmp_path / "imp"
