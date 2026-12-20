@@ -357,7 +357,7 @@ function BaselineCard({ mods, onSaved, startEditing }: { mods: Module[]; onSaved
             </div>
           )
         })}
-        {!ordered.length && <span className="muted small">No modules yet. Add the ones every machine should have, e.g. Base system.</span>}
+        {!ordered.length && <span className="muted small">No modules yet. Add the ones every machine should have, e.g. Timezone, APT packages, Unattended upgrades.</span>}
       </div>
       {editing && <BaselineEditor initial={b} mods={mods} secretsSet={secretsSet} onClose={() => { setEditing(false); if (startEditing) window.history.replaceState(null, '', '#/modules') }}
         onSaved={(nb, ss) => { setB(nb); setSecretsSet(ss); setEditing(false); if (startEditing) window.history.replaceState(null, '', '#/modules'); onSaved() }} />}

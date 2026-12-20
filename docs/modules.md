@@ -11,9 +11,12 @@ modules/<id>/
   files/*            static files for `file` steps with `src` (a `src` must stay inside files/ or templates/: no absolute paths, `..` or symlinks out)
 ```
 
-Built-in modules ship with Proxer (`backend/proxer/modules/`): `base`, `firewall`, `docker`,
-`compose-app`, `container`, `nginx`, `apache`, `postgresql`, `mariadb`, `node-exporter`, `router`, `nfs`,
-`ssl`, `ssh`, `motd`, `zsh` (the user guide's "Built-in modules" table says what each does). Your own go in the
+Built-in modules ship with Proxer (`backend/proxer/modules/`): the base setup (`qemu-guest-agent`,
+`timezone`, `apt`, `unattended-upgrades`, `ssh-hardening`, `journald`), `logrotate`, `sudo`, `users`, `ssh`,
+`firewall`, `docker`, `compose-app`, `container`, `portainer`, `nginx`, `apache`, `postgresql`, `mariadb`,
+`node-exporter`, `prometheus`, `grafana`, the router modules (`router`, `dhcp-server`, `dns-forwarder`,
+`router-firewall`, `port-forward`), `nfs`, `ssl`, `motd`, `zsh` (the user guide's "Built-in modules" table
+says what each does). Your own go in the
 workspace under `modules/<id>/`. A workspace folder with the same id as a built-in module
 replaces it. The easiest way to write or customise one is the module editor in the UI
 (Modules → New module, or Customize on a built-in one); it writes the same files.
@@ -56,7 +59,7 @@ version: 1
 os: [ubuntu, debian]      # facts.os_id must be one of these, else the module is skipped
 requires: [docker]        # run after these (they must be on the same VM; a warning otherwise)
 conflicts: [apache]       # must not be on the same VM (a warning in the plan and the editor)
-order: 50                 # lower runs first (base is 0, firewall 5, docker 10)
+order: 50                 # lower runs first (the base setup is 0 to 2, firewall 5, docker 10)
 ports:                    # informational, shown in the UI
   - {port: 8080, proto: tcp, label: Web UI}
 inputs: {}                # see below
@@ -147,7 +150,7 @@ Context:
 | Name | What |
 |---|---|
 | `inputs` | This module's inputs with defaults applied |
-| `vm` | The VM spec (`vm.name`, `vm.cores`, `vm.tags`, `vm.user`, `vm.ssh_port`, …) plus `vm.address` (where Proxer connects), `vm.networks` (each card with `index`, `bridge`, `vlan`, `mode`, `address`, `gateway`, `mac`; the MAC comes from Proxmox when the spec does not fix one), `vm.network` (= `vm.networks[0]`) and `vm.all_modules` (ids of every module of this run, in run order) |
+| `vm` | The VM spec (`vm.name`, `vm.cores`, `vm.tags`, `vm.user`, `vm.ssh_port`, …) plus `vm.address` (where Proxer connects), `vm.networks` (each card with `index`, `bridge`, `vlan`, `mode`, `address`, `gateway`, `mac`; the MAC comes from Proxmox when the spec does not fix one), `vm.network` (= `vm.networks[0]`), `vm.all_modules` (ids of every module of this run, in run order) and `vm.machine_modules` (ids of every module the machine has in its spec, baseline included, also when a job runs only some of them: use it for "is module X on this machine", e.g. `'dns-forwarder' in vm.machine_modules`) |
 | `facts` | `os_id`, `os_version`, `codename`, `arch`, `hostname`, `cpus`, `memory_mb` and `interfaces` (from `ip -j addr`: `[{name, mac, addresses: ['10.0.0.5/24', …]}]`) from the guest |
 | `nic(x)` | Interface name on the guest: `nic(1)` (or `nic('1')`) is the VM's second card, found by its MAC (by position when no MAC is known); a name like `nic('ens19')` is returned as it is. Fails when the card does not exist |
 | `nic_address(x)` | That card's IPv4 in CIDR form: the static address from the spec, else the guest's, else `''` |
@@ -267,6 +270,7 @@ services:
 5. Add it to a VM and run **Check** (job `check`, nothing is changed) to see what it would do,
    then **Configure**.
 
-Tips: keep one module per service; put shared base setup into `base` via `requires`; make every
+Tips: keep one module per service or concern (the built-in base setup and router are split that way), and give
+each its own configuration file so one can change without the others; make every
 `command` guarded; use `secret` inputs for passwords; `when: facts.os_id == 'ubuntu'` for
 distro differences.

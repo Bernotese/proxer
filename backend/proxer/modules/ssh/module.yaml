@@ -4,7 +4,7 @@ description: Configures the OpenSSH server (port, logins, forwarding, modern cry
 notes: |
   Writes /etc/ssh/sshd_config.d/05-proxer-ssh.conf. sshd uses the first value it reads for most
   settings and reads the drop-ins in name order, so this file wins over the main sshd_config,
-  cloud-init's 50-cloud-init.conf and the base module's 10-proxer.conf. The new file is checked
+  cloud-init's 50-cloud-init.conf and the SSH hardening module's 10-proxer.conf. The new file is checked
   with `sshd -t` before it is put in place: when sshd rejects it, the old file stays and the step
   fails with sshd's message. sshd is then reloaded (on Ubuntu 22.10 and later, where ssh.socket
   listens instead of sshd, the socket is restarted when the port changes).

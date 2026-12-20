@@ -1,0 +1,91 @@
+id: grafana
+name: Grafana
+description: Grafana dashboards from the official Grafana repository, with an optional Prometheus data source.
+notes: |
+  Installs Grafana from apt.grafana.com and writes /etc/grafana/grafana.ini (everything not listed
+  here keeps Grafana's default). Grafana restarts when the file changes.
+
+  The admin password is used when Grafana starts for the first time. Leave it empty and Grafana
+  starts with admin / admin and asks for a new password at the first login. Changing the input later
+  does not change an existing admin's password (do that in Grafana, or with
+  `grafana cli admin reset-admin-password`).
+
+  With a "Prometheus URL" (e.g. http://127.0.0.1:9090 when the Prometheus module is on the same
+  machine) a data source named Prometheus is provisioned and set as default. Plugins are installed by
+  id (grafana-clock-panel); plugins taken out of the list stay installed.
+
+  Behind a reverse proxy set "Public URL" to the address people use, so links and redirects are right.
+  "Listen address" 127.0.0.1 keeps Grafana reachable through the proxy only.
+category: Monitoring
+icon: activity
+homepage: https://grafana.com/docs/grafana/latest/
+ports:
+  - {port: 3000, label: Web UI}
+inputs:
+  edition: {type: choice, options: [oss, enterprise], default: oss, label: Edition,
+            help: "Enterprise is the same without a licence, plus the option to add one"}
+  port: {type: int, default: 3000, min: 1, max: 65535, label: Port}
+  listen_address: {type: string, default: "", label: Listen address, help: "Empty = every address of the machine",
+                   pattern: "([0-9]{1,3}(\\.[0-9]{1,3}){3})?"}
+  domain: {type: string, default: "", label: Domain, placeholder: grafana.lab, help: "Empty = the machine's name",
+           pattern: "([A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?)?"}
+  root_url: {type: string, default: "", label: Public URL, placeholder: "https://grafana.lab/",
+             help: "Set it behind a reverse proxy", pattern: "(https?://[A-Za-z0-9._~:/-]+)?"}
+  admin_user: {type: string, default: admin, label: Admin user, pattern: "[A-Za-z0-9._@-]+"}
+  admin_password: {type: secret, label: Admin password, help: "Used at the first start only; empty = admin (Grafana asks for a new one)"}
+  allow_sign_up: {type: bool, default: false, label: Visitors may create an account}
+  anonymous: {type: bool, default: false, label: Read access without login (role Viewer)}
+  prometheus_url: {type: string, default: "", label: Prometheus URL, placeholder: "http://127.0.0.1:9090",
+                   help: "Adds Prometheus as the default data source; empty = none",
+                   pattern: "(https?://[A-Za-z0-9._~:/-]+)?"}
+  plugins: {type: list, default: [], label: Plugins, help: "Plugin ids, e.g. grafana-clock-panel",
+            pattern: "[a-z0-9][a-z0-9-]*"}
+steps:
+  - name: Prerequisites
+    package: {name: [apt-transport-https, ca-certificates]}
+  - name: Grafana repository
+    apt_repo:
+      name: grafana
+      key_url: https://apt.grafana.com/gpg.key
+      uri: https://apt.grafana.com
+      suites: stable
+      components: [main]
+  - name: Grafana
+    package: {name: "{{ 'grafana-enterprise' if inputs.edition == 'enterprise' else 'grafana' }}"}
+  - name: Settings
+    template: {src: grafana.ini.j2, dest: /etc/grafana/grafana.ini, owner: root, group: grafana, mode: "0640",
+               sensitive: true}
+    notify: restart
+  - name: Prometheus data source
+    when: inputs.prometheus_url != ""
+    file:
+      dest: /etc/grafana/provisioning/datasources/proxer.yaml
+      owner: root
+      group: grafana
+      mode: "0640"
+      content: |
+        # Managed by Proxer (module grafana)
+        apiVersion: 1
+        datasources:
+          - name: Prometheus
+            type: prometheus
+            access: proxy
+            url: {{ inputs.prometheus_url | to_json }}
+            isDefault: true
+            editable: false
+    notify: restart
+  - name: Prometheus data source removed
+    when: inputs.prometheus_url == ""
+    file: {dest: /etc/grafana/provisioning/datasources/proxer.yaml, state: absent}
+    notify: restart
+  - name: Plugins
+    loop: "{{ inputs.plugins }}"
+    command:
+      cmd: grafana cli plugins install {{ item | quote }}
+      creates: "/var/lib/grafana/plugins/{{ item }}"
+    notify: restart
+  - name: Grafana running
+    service: {name: grafana-server, state: started, enabled: true, daemon_reload: true}
+handlers:
+  restart:
+    service: {name: grafana-server, state: restarted}

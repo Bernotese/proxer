@@ -1,0 +1,19 @@
+#!/usr/sbin/nft -f
+# Managed by Proxer (module port-forward). Loaded by proxer-port-forward.service.
+# Only this table is replaced (create, delete, define in one transaction): ufw and other tables stay.
+{%- set wan = nic(inputs.wan) %}
+table inet proxer_portfwd
+delete table inet proxer_portfwd
+
+table inet proxer_portfwd {
+{%- if inputs.forwards %}
+	chain prerouting {
+		type nat hook prerouting priority dstnat; policy accept;
+{%- for f in inputs.forwards %}
+{%- set left, right = f.split('=') %}
+{%- set port = left.split('/')[0] | int %}
+		iifname "{{ wan }}" {{ (left.split('/') + ['tcp'])[1] }} dport {{ port }} dnat ip to {{ right.split(':')[0] }}:{{ (right.split(':') + [port])[1] | int }}
+{%- endfor %}
+	}
+{%- endif %}
+}

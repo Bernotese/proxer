@@ -1,0 +1,72 @@
+id: port-forward
+name: Port forwards
+description: Forwards ports that arrive on the WAN interface of a router to machines in the LAN.
+notes: |
+  For a machine with the Router module. Each entry is `WANPORT[/tcp|udp]=LANIP[:PORT]`, e.g.
+  `8080/tcp=10.10.0.10:80` (tcp and the same port when left out). The rules (destination NAT) live in
+  their own nftables table `inet proxer_portfwd` in /etc/proxer/port-forward.nft, loaded by
+  proxer-port-forward.service. Only that table is replaced.
+
+  The Router firewall module lets forwarded ports through by itself. With the Firewall (ufw) module
+  on the router, this module adds the `ufw route allow` rule each forward needs. Forwards taken out
+  of the list stop working at once; their ufw route rule stays until you delete it on the machine.
+category: Network
+icon: network
+order: 23
+requires: [router]
+inputs:
+  wan: {type: string, default: "0", label: WAN interface, help: "Card number (0 = net0) or interface name",
+        pattern: "[0-7]|[A-Za-z][A-Za-z0-9_.-]{0,14}"}
+  lan: {type: string, default: "1", label: LAN interface, help: "Card number (1 = net1) or interface name",
+        pattern: "[0-7]|[A-Za-z][A-Za-z0-9_.-]{0,14}"}
+  forwards: {type: list, default: [], label: Port forwards from the WAN,
+             help: "WANPORT[/tcp|udp]=LANIP[:PORT], e.g. 8080/tcp=10.10.0.10:80",
+             pattern: "[0-9]{1,5}(/(tcp|udp))?=[0-9]{1,3}(\\.[0-9]{1,3}){3}(:[0-9]{1,5})?"}
+steps:
+  - name: Install nftables
+    package: {name: nftables}
+  - name: Port forward rules
+    template: {src: port-forward.nft.j2, dest: /etc/proxer/port-forward.nft}
+    notify: nft
+  - name: Rules service
+    file:
+      dest: /etc/systemd/system/proxer-port-forward.service
+      content: |
+        # Managed by Proxer (module port-forward)
+        [Unit]
+        Description=Proxer port forwards (nftables table inet proxer_portfwd)
+        Wants=network-pre.target
+        Before=network-pre.target shutdown.target
+        Conflicts=shutdown.target
+        DefaultDependencies=no
+
+        [Service]
+        Type=oneshot
+        RemainAfterExit=yes
+        ExecStart=/usr/sbin/nft -f /etc/proxer/port-forward.nft
+        ExecReload=/usr/sbin/nft -f /etc/proxer/port-forward.nft
+        ExecStop=-/usr/sbin/nft delete table inet proxer_portfwd
+
+        [Install]
+        WantedBy=sysinit.target
+    notify: units
+  - name: Rules loaded
+    service: {name: proxer-port-forward, state: started, enabled: true, daemon_reload: true}
+  - name: ufw allows the port forwards (only when ufw is installed)
+    loop: "{{ inputs.forwards }}"
+    command:
+      cmd: >-
+        ufw route allow in on {{ nic(inputs.wan) | quote }} out on {{ nic(inputs.lan) | quote }}
+        to {{ item.split('=')[1].split(':')[0] | quote }}
+        port {{ (item.split('=')[1].split(':') + [item.split('=')[0].split('/')[0]])[1] | quote }}
+        proto {{ (item.split('=')[0].split('/') + ['tcp'])[1] | quote }}
+      unless: >-
+        ! command -v ufw >/dev/null 2>&1 || ufw show added | grep -qxF {{ ('ufw route allow in on ' ~ nic(inputs.wan)
+        ~ ' out on ' ~ nic(inputs.lan) ~ ' to ' ~ item.split('=')[1].split(':')[0]
+        ~ ' port ' ~ (item.split('=')[1].split(':') + [item.split('=')[0].split('/')[0]])[1]
+        ~ ' proto ' ~ (item.split('=')[0].split('/') + ['tcp'])[1]) | quote }}
+handlers:
+  units:
+    command: {cmd: systemctl daemon-reload}
+  nft:
+    command: {cmd: nft -c -f /etc/proxer/port-forward.nft && systemctl daemon-reload && systemctl reload-or-restart proxer-port-forward}

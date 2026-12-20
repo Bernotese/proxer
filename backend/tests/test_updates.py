@@ -284,7 +284,7 @@ def test_upgrade_selected_stacks_only_and_failures():
 
 # --- jobs, API, schedules ------------------------------------------------------------------------
 def _web(c, **extra):
-    r = c.put("/api/vms/web01", json={"name": "web01", "modules": [{"id": "base"}],
+    r = c.put("/api/vms/web01", json={"name": "web01", "modules": [{"id": "timezone"}],
                                       "network": {"mode": "static", "address": "10.0.0.5/24"}, **extra})
     assert r.status_code == 200, r.text
 

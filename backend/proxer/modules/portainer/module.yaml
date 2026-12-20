@@ -1,0 +1,48 @@
+id: portainer
+name: Portainer
+description: Portainer web UI for Docker, or the Portainer agent for a machine that another Portainer manages. Needs the docker module.
+notes: |
+  Runs Portainer as a Compose stack in /opt/portainer. Mode "server" is the web UI
+  (https://<machine>:9443); its data is in /opt/portainer/data. Open it soon after the first start:
+  Portainer asks you to create the admin user and locks itself after a few minutes without one
+  (restart the container to get the setup page again).
+
+  Mode "agent" runs only the Portainer agent (port 9001). Add the machine in your Portainer server
+  under Environments → Agent with <machine>:9001. Server and agent both get the Docker socket, which
+  is full control over Docker on the machine: keep the ports inside your network.
+
+  "Image tag" picks the version: lts (long-term support), sts (newest features) or a fixed version
+  such as 2.33.1. When an input changes, Proxer pulls the image and recreates the container; the
+  data stays. The edge tunnel port (8000) is only needed for edge agents.
+category: Containers
+icon: box
+homepage: https://docs.portainer.io
+requires: [docker]
+ports:
+  - {port: 9443, label: Web UI (HTTPS, server)}
+  - {port: 9001, label: Agent (agent mode)}
+inputs:
+  mode: {type: choice, options: [server, agent], default: server, label: Mode}
+  edition: {type: choice, options: [ce, ee], default: ce, label: Edition, help: "ee = Business Edition (needs a licence key)"}
+  version: {type: string, default: lts, label: Image tag, help: "lts, sts or a version such as 2.33.1",
+            pattern: "[A-Za-z0-9][A-Za-z0-9._-]*"}
+  https_port: {type: int, default: 9443, min: 1, max: 65535, label: HTTPS port (server)}
+  http_port: {type: int, default: 0, min: 0, max: 65535, label: HTTP port (server), help: "0 = off; 9000 is Portainer's usual one"}
+  edge_port: {type: int, default: 0, min: 0, max: 65535, label: Edge tunnel port (server), help: "0 = off; 8000 is Portainer's usual one"}
+  agent_port: {type: int, default: 9001, min: 1, max: 65535, label: Agent port (agent)}
+  listen_address: {type: string, default: "", label: Listen address, help: "Empty = every address of the machine",
+                   pattern: "([0-9]{1,3}(\\.[0-9]{1,3}){3})?"}
+steps:
+  - name: Stack folder
+    directory: {path: /opt/portainer, mode: "0750"}
+  - name: compose.yaml
+    template: {src: compose.yaml.j2, dest: /opt/portainer/compose.yaml, mode: "0640"}
+    notify: up
+  - name: Running
+    command:
+      cmd: docker compose up -d
+      chdir: /opt/portainer
+      unless: test -n "$(docker compose ps -q --status running)"
+handlers:
+  up:
+    command: {cmd: docker compose pull -q && docker compose up -d --remove-orphans, chdir: /opt/portainer}

@@ -1,0 +1,78 @@
+id: prometheus
+name: Prometheus
+description: Prometheus server that collects metrics from node exporters and other targets and keeps them for a set time.
+notes: |
+  Installs Prometheus from the distribution and writes /etc/prometheus/prometheus.yml. The new file
+  is checked with `promtool check config` before Prometheus is restarted: when promtool rejects it,
+  the step fails with its message and the running Prometheus keeps its old configuration.
+
+  "Node exporter targets" are machines with the Node exporter module: host or host:port (9100 when
+  left out), e.g. web01.lab, 192.168.1.20:9100. "Further scrape jobs" takes one job per line as
+  `name=host:port,host:port`, optionally with a metrics path: `name=/path=host:port`. Anything more
+  special goes into "Extra scrape configs" as YAML, added to `scrape_configs` as it is.
+
+  The web UI and API have no login. Keep the port inside your network (firewall module, "Listen
+  address") or put a reverse proxy with authentication in front. Data is in /var/lib/prometheus;
+  "Keep data for" and "Maximum size" limit it (whichever is reached first).
+
+  Grafana on the same or another machine: give the Grafana module this server's URL as
+  "Prometheus URL".
+category: Monitoring
+icon: activity
+homepage: https://prometheus.io
+ports:
+  - {port: 9090, label: Web UI and API}
+inputs:
+  port: {type: int, default: 9090, min: 1, max: 65535, label: Port}
+  listen_address: {type: string, default: "", label: Listen address, help: "Empty = every address of the machine",
+                   pattern: "([0-9]{1,3}(\\.[0-9]{1,3}){3})?"}
+  external_url: {type: string, default: "", label: External URL, placeholder: "https://prometheus.lab",
+                 help: "How people reach it, when it is behind a reverse proxy", pattern: "(https?://[A-Za-z0-9._~:/-]+)?"}
+  retention: {type: string, default: 15d, label: Keep data for, help: "e.g. 15d, 12w, 1y", pattern: "[0-9]+[hdwy]"}
+  retention_size: {type: string, default: "", label: Maximum size, help: "e.g. 10GB; empty = no size limit",
+                   pattern: "([0-9]+(MB|GB|TB))?"}
+  scrape_interval: {type: string, default: 15s, label: Scrape interval, pattern: "[0-9]+(s|m)"}
+  scrape_self: {type: bool, default: true, label: Collect Prometheus' own metrics}
+  node_targets: {type: list, default: [], label: Node exporter targets, help: "host or host:port, e.g. web01.lab, 192.168.1.20:9100",
+                 pattern: "[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?"}
+  jobs:
+    type: text
+    default: ""
+    label: Further scrape jobs
+    placeholder: "docker=10.0.0.5:9323,10.0.0.6:9323"
+    help: "One per line: name=host:port,host:port (or name=/metrics/path=host:port)"
+    pattern: "[A-Za-z_][A-Za-z0-9_-]*=(/[A-Za-z0-9_./-]*=)?[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?:[0-9]{1,5}(,[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?:[0-9]{1,5})*"
+  alertmanagers: {type: list, default: [], label: Alertmanagers, help: "host:port, e.g. 127.0.0.1:9093",
+                  pattern: "[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?:[0-9]{1,5}"}
+  rule_files: {type: list, default: [], label: Rule files, help: "Paths on the machine, e.g. /etc/prometheus/rules/*.yml",
+               pattern: "/[A-Za-z0-9_.*/-]+"}
+  extra_scrape_configs: {type: text, default: "", label: Extra scrape configs (YAML),
+                         help: "A YAML list of scrape configs, added as it is"}
+steps:
+  - name: Install Prometheus
+    package: {name: prometheus}
+  - name: Start options
+    file:
+      dest: /etc/default/prometheus
+      content: |
+        # Managed by Proxer (module prometheus)
+        ARGS="--web.listen-address={{ inputs.listen_address }}:{{ inputs.port }} --storage.tsdb.retention.time={{ inputs.retention }}{% if inputs.retention_size %} --storage.tsdb.retention.size={{ inputs.retention_size }}{% endif %}{% if inputs.external_url %} --web.external-url={{ inputs.external_url }}{% endif %}"
+    notify: restart
+  - name: New configuration
+    template: {src: prometheus.yml.j2, dest: /etc/prometheus/prometheus.yml.proxer}
+  - name: Configuration checked and in place
+    command:
+      cmd: |
+        new=/etc/prometheus/prometheus.yml.proxer
+        if ! out=$(promtool check config "$new" 2>&1); then
+          echo "promtool rejected the new configuration, the old one stays: $out" >&2
+          exit 1
+        fi
+        install -m 0644 "$new" /etc/prometheus/prometheus.yml
+      unless: cmp -s /etc/prometheus/prometheus.yml.proxer /etc/prometheus/prometheus.yml
+    notify: restart
+  - name: Prometheus running
+    service: {name: prometheus, state: started, enabled: true}
+handlers:
+  restart:
+    service: {name: prometheus, state: restarted}

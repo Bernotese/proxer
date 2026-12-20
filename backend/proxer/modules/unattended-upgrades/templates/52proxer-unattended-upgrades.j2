@@ -1,0 +1,17 @@
+// Managed by Proxer (module unattended-upgrades)
+Unattended-Upgrade::Automatic-Reboot "{{ 'true' if inputs.auto_reboot else 'false' }}";
+Unattended-Upgrade::Automatic-Reboot-Time "{{ inputs.reboot_time }}";
+Unattended-Upgrade::Remove-Unused-Kernel-Packages "{{ 'true' if inputs.remove_unused_kernels else 'false' }}";
+{%- if inputs.remove_unused_dependencies %}
+Unattended-Upgrade::Remove-Unused-Dependencies "true";
+{%- endif %}
+{%- if inputs.all_updates %}
+Unattended-Upgrade::Origins-Pattern:: "origin=*";
+{%- endif %}
+{%- for p in inputs.blacklist %}
+Unattended-Upgrade::Package-Blacklist:: "{{ p }}";
+{%- endfor %}
+{%- if inputs.mail %}
+Unattended-Upgrade::Mail "{{ inputs.mail }}";
+Unattended-Upgrade::MailReport "{{ 'only-on-error' if inputs.mail_only_on_error else 'on-change' }}";
+{%- endif %}

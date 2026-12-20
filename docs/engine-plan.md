@@ -13,7 +13,9 @@ Status: accepted · 2026-12-12
 > environments and an audit trail, users and roles, image customisation (v0.5); the rollout page,
 > the MCP server, the vulnerability scan (v0.6); the system log (v0.7); see
 > [Current roadmap](#14-current-roadmap) for what came with 0.8 and 0.9. Modules added: ssh,
-> firewall, motd, zsh, compose-app, container, apache, mariadb, nfs, router.
+> firewall, motd, zsh, compose-app, container, apache, mariadb, nfs, router. With 0.12 the
+> base setup and the router were split into one module per concern, and apt, sudo, journald, logrotate,
+> unattended-upgrades, prometheus, grafana and portainer were added.
 >
 > Not built, although planned here: see [Current roadmap](#14-current-roadmap).
 
@@ -117,7 +119,7 @@ description: Nginx web server with an optional reverse proxy site.
 category: Web
 version: 1
 os: [ubuntu, debian]          # checked against facts before running
-requires: [base]              # run after these modules
+requires: [docker]            # run after these modules
 inputs:
   server_name: {type: string, default: "_", label: Server name}
   proxy_pass:  {type: string, default: "", label: Reverse proxy target}

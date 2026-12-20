@@ -14,7 +14,7 @@ def test_rollout_stages_before_and_after_deploy(env):  # noqa: F811
     (g,) = d["guests"]["vms"]
     assert g["vm"] == "web01" and g["new"] and g["runs"] and g["reason"] == "first run on a new VM"
     ids = [m["id"] for m in g["modules"]]
-    assert "base" in ids and "postgresql" in ids and all(m["steps"] > 0 for m in g["modules"])
+    assert "timezone" in ids and "postgresql" in ids and all(m["steps"] > 0 for m in g["modules"])
     assert d["verify"]["checked"] is None
 
     assert run(c, "deploy")["status"] == "succeeded"

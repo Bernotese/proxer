@@ -83,7 +83,7 @@ def git(ws, *args):
 
 
 WEB = {"name": "web01", "cores": 2, "tags": ["web"],
-       "modules": [{"id": "base"}, {"id": "postgresql", "inputs": {"db_password": "s3cret", "db_name": "shop"}}]}
+       "modules": [{"id": "timezone"}, {"id": "postgresql", "inputs": {"db_password": "s3cret", "db_name": "shop"}}]}
 
 
 def test_workspace_layout(env):
@@ -155,7 +155,7 @@ def test_preview_and_modules(env):
     p = c.post("/api/preview", json=WEB).json()
     assert "s3cret" not in p["vms/web01.yaml"] and "shop" in p["vms/web01.yaml"]
     assert 'cores: 2' in p["proxmox (desired)"]
-    assert "Base system (base)" in p["modules (run order)"] and "PostgreSQL" in p["modules (run order)"]
+    assert "Timezone (timezone)" in p["modules (run order)"] and "PostgreSQL" in p["modules (run order)"]
     assert "(skipped: when)" in p["modules (run order)"]  # listen_all is off
     mods = {m["id"]: m for m in c.get("/api/modules").json()}
     assert mods["nginx"]["inputs"]["server_name"]["default"] == "_" and mods["nginx"]["steps"]
@@ -214,7 +214,7 @@ def test_deploy_drift_adopt(env):
     c.put("/api/vms/web01", json={**vm, "guest_drift": True})
     run(c, "drift")
     items = c.get("/api/drift").json()["items"]
-    assert any(i["level"] == "guest" and i["module"] == "base" for i in items)
+    assert any(i["level"] == "guest" and i["module"] == "apt" for i in items)  # apt comes from the baseline
 
     j = run(c, "power", "web01", action="shutdown")
     assert j["status"] == "succeeded" and c.pve.vms[100]["status"] == "stopped"
@@ -540,39 +540,41 @@ def test_module_crud_from_the_ui(env):
     vm["modules"][0]["inputs"] = {"port": 8081, "greeting": "hello there"}
     assert c.put("/api/vms/h1", json=vm).status_code == 200
     mods = {m["id"]: m for m in c.get("/api/modules").json()}
-    assert "h1" in mods["hello"]["used_by"] and "h1" in mods["base"]["used_by"] and mods["base"]["in_baseline"]
+    assert "h1" in mods["hello"]["used_by"] and "h1" in mods["timezone"]["used_by"] and mods["timezone"]["in_baseline"]
 
     assert c.delete("/api/modules/hello").status_code == 409  # used by h1
-    assert c.delete("/api/modules/base").status_code == 404  # built-in
+    assert c.delete("/api/modules/timezone").status_code == 404  # built-in
     c.delete("/api/vms/h1")
     assert c.delete("/api/modules/hello").json()["ok"]
     assert not (c.ws / "modules" / "hello").exists()
 
     # override a built-in, then fall back to it
-    base = c.get("/api/modules/base").json()
+    base = c.get("/api/modules/timezone").json()
     spec = {**base["spec"], "description": "My base"}
-    assert c.put("/api/modules/base", json={"spec": spec}).json()["overrides"]
-    assert c.get("/api/modules/base").json()["description"] == "My base"
-    assert c.delete("/api/modules/base").json()["note"]
-    assert c.get("/api/modules/base").json()["source"] == "builtin"
+    assert c.put("/api/modules/timezone", json={"spec": spec}).json()["overrides"]
+    assert c.get("/api/modules/timezone").json()["description"] == "My base"
+    assert c.delete("/api/modules/timezone").json()["note"]
+    assert c.get("/api/modules/timezone").json()["source"] == "builtin"
 
 
 def test_baseline_runs_on_every_machine(env):
     c = env
     b = c.get("/api/baseline").json()
-    assert b["baseline"]["enabled"] and [m["id"] for m in b["baseline"]["modules"]] == ["base"]
+    assert b["baseline"]["enabled"] and [m["id"] for m in b["baseline"]["modules"]] == [
+        "qemu-guest-agent", "timezone", "apt", "unattended-upgrades", "ssh-hardening", "journald"]
     r = c.put("/api/baseline", json={"enabled": True, "modules": [
-        {"id": "base", "inputs": {"timezone": "UTC"}}, {"id": "node-exporter"}]})
+        {"id": "timezone", "inputs": {"timezone": "UTC"}}, {"id": "node-exporter"}]})
     assert r.status_code == 200, r.text
-    assert c.put("/api/baseline", json={"modules": [{"id": "base"}, {"id": "base"}]}).status_code == 422
-    assert c.put("/api/baseline", json={"modules": [{"id": "base", "inputs": {"timezone": "a b"}}]}).status_code == 422
+    assert c.put("/api/baseline", json={"modules": [{"id": "timezone"}, {"id": "timezone"}]}).status_code == 422
+    bad = {"modules": [{"id": "timezone", "inputs": {"timezone": "a b"}}]}
+    assert c.put("/api/baseline", json=bad).status_code == 422
     assert "proxer: update baseline" in git(c.ws, "log", "--oneline")
 
     c.put("/api/vms/plain", json={"name": "plain"})  # no modules of its own
-    c.put("/api/vms/own", json={"name": "own", "modules": [{"id": "base", "inputs": {"timezone": "Europe/Paris"}}]})
+    c.put("/api/vms/own", json={"name": "own", "modules": [{"id": "timezone", "inputs": {"timezone": "Europe/Paris"}}]})
     c.put("/api/vms/out", json={"name": "out", "baseline": False})
     p = c.post("/api/preview", json={"name": "plain"}).json()["modules (run order)"]
-    assert "Base system (base)  [baseline]" in p and "Node exporter" in p
+    assert "Timezone (timezone)  [baseline]" in p and "Node exporter" in p
 
     j = run(c, "deploy")
     assert j["status"] == "succeeded", "\n".join(j["log"])

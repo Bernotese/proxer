@@ -132,17 +132,18 @@ def test_host_scopes_dns_and_rollout(c):
     assert guests["pi"]["kind"] == "host" and not guests["pi"]["runs"] and "not connected" in guests["pi"]["reason"]
 
 
-def test_base_module_has_no_guest_agent_on_a_host(c):
-    add(c, modules=[{"id": "base"}])
+def test_guest_agent_module_does_nothing_on_a_host(c):
+    add(c, modules=[{"id": "qemu-guest-agent"}])
     text = c.post("/api/hosts/pi/preview", json=c.get("/api/hosts/pi").json()["host"]).json()
     assert "hosts/pi.yaml" in text
     from proxer.engine.modules import build_step, make_env, resolve_inputs, vm_context
 
-    mod = c.main.store.modules()["base"]
+    mod = c.main.store.modules()["qemu-guest-agent"]
     for m, has in ((Host(name="pi", address="10.0.0.1"), False), (c.main.VM(name="web"), True)):
         ctx = {"inputs": resolve_inputs(mod, {}, {}), "vm": vm_context(m, None), "facts": {}}
-        step = build_step(mod.steps[0], make_env(None), ctx, Path("."))
-        assert ("qemu-guest-agent" in step.p("name")) is has
+        jinja = make_env(None)
+        assert all(bool(jinja.compile_expression(s["when"])(**ctx)) is has for s in mod.steps)
+        assert build_step(mod.steps[0], jinja, ctx, Path(".")).p("name") == "qemu-guest-agent"
 
 
 # --- bootstrap package ---------------------------------------------------------------------------

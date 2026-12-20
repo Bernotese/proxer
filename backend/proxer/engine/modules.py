@@ -668,10 +668,12 @@ IFNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,15}$")
 
 
 def vm_context(vm: Any, host: str | None, pve_config: dict | None = None,
-               modules: list[str] | None = None) -> dict[str, Any]:
+               modules: list[str] | None = None, assigned: list[str] | None = None) -> dict[str, Any]:
     """``vm`` as modules see it: the spec plus ``kind`` (vm | host), ``address``,
     ``networks[i].index`` and ``.mac``
-    (from Proxmox when the spec does not fix one), ``network`` (= networks[0]) and ``all_modules``."""
+    (from Proxmox when the spec does not fix one), ``network`` (= networks[0]), ``all_modules`` (the
+    modules of this run) and ``machine_modules`` (``assigned``: every module the machine has in its
+    spec, baseline included, whatever this run executes; left out, the run's own list is used)."""
     from .vms import nic_mac  # late import: vms imports nothing from here, but keep the engine layering flat
 
     data = vm.model_dump(mode="json")
@@ -683,6 +685,8 @@ def vm_context(vm: Any, host: str | None, pve_config: dict | None = None,
         nets.append({**n, "index": i, "mac": mac})
     data.update(networks=nets, network=nets[0] if nets else {}, address=host,
                 all_modules=list(modules if modules is not None else [m["id"] for m in data.get("modules", [])]))
+    if assigned is not None or modules is not None:
+        data["machine_modules"] = list(assigned if assigned is not None else modules or [])
     return data
 
 
@@ -925,6 +929,7 @@ def _run_all(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mod
     given = dict(selections)
     order, warnings = order_modules([s[0] for s in selections], mods)
     vm = {**vm, "all_modules": order}
+    vm.setdefault("machine_modules", order)
     for w in warnings:
         report.log(f"! {name}: {w}")
     try:

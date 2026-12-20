@@ -53,7 +53,8 @@ def start(c, jid="nightly", **params):
 def vms(c):
     for n, (name, tags) in enumerate((("web01", ["web"]), ("web02", ["web"]), ("db01", ["db"]))):
         net = {"mode": "static", "address": f"10.0.0.{10 + n}/24"}
-        r = c.put(f"/api/vms/{name}", json={"name": name, "tags": tags, "modules": [{"id": "base"}], "network": net})
+        r = c.put(f"/api/vms/{name}",
+                  json={"name": name, "tags": tags, "modules": [{"id": "timezone"}], "network": net})
         assert r.status_code == 200, r.text
 
 
@@ -209,7 +210,7 @@ def test_failure_halts_unless_continue_on_error(env):  # noqa: F811
     c = env
     vms(c)
     # dhcp, never created: no address, so configure fails on it
-    assert c.put("/api/vms/ghost", json={"name": "ghost", "modules": [{"id": "base"}]}).status_code == 200
+    assert c.put("/api/vms/ghost", json={"name": "ghost", "modules": [{"id": "timezone"}]}).status_code == 200
     stages = [{"name": "one", "steps": [{"name": "ghost", "action": "configure", "hosts": {"names": ["ghost"]}}]},
               {"name": "two", "steps": [{"name": "web", "action": "configure", "hosts": {"names": ["web01"]}}]}]
     c.put("/api/job-defs/nightly", json=jobdef(stages=stages))
@@ -433,7 +434,7 @@ def test_discord_notification_on_run_end(env):  # noqa: F811
     missing = jobdef(notify={"discord": {"webhook_secret": "discord/nope"}})
     assert "no secret named" in c.put("/api/job-defs/nightly", json=missing).json()["detail"]
 
-    assert c.put("/api/vms/ghost", json={"name": "ghost", "modules": [{"id": "base"}]}).status_code == 200
+    assert c.put("/api/vms/ghost", json={"name": "ghost", "modules": [{"id": "timezone"}]}).status_code == 200
     failing = jobdef(stages=[{"name": "one", "steps": [{"name": "g", "action": "configure",
                                                         "hosts": {"names": ["ghost"]}}]}],
                      notify={"discord": {"webhook_secret": "discord/ops", "on": ["failure"]}})

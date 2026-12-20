@@ -1,5 +1,5 @@
 id: router
-name: Router (NAT, DHCP, DNS)
+name: Router (forwarding and NAT)
 description: Turns the machine into a small router between two networks, e.g. an internal Proxmox bridge and your home network.
 notes: |
   The machine needs two network cards (Network tab of the machine). Card 0 is the WAN side, for
@@ -8,25 +8,21 @@ notes: |
   with a static address and no gateway, e.g. 10.10.0.1/24. The address comes from cloud-init, so
   set it in the machine's networks; this module does not edit netplan or ifupdown. Other machines
   on the internal bridge use the router's LAN address (10.10.0.1) as their gateway, either set
-  statically on their card or handed out by the DHCP server of this module.
+  statically on their card or handed out by the DHCP server module.
 
-  Always on: IPv4 forwarding (/etc/sysctl.d/90-proxer-router.conf) and, unless turned off, NAT
-  (masquerade) from the LAN out of the WAN interface. The rules live in their own nftables table
-  `inet proxer_router` in /etc/proxer/router.nft, loaded by proxer-router.service. Only that table
-  is replaced, so existing ufw or nftables rules are left alone; Debian's nftables.service (which
-  flushes the whole ruleset) is not used.
+  This module does the routing itself: IPv4 forwarding (/etc/sysctl.d/90-proxer-router.conf) and,
+  unless turned off, NAT (masquerade) from the LAN out of the WAN interface. The rule lives in its
+  own nftables table `inet proxer_router` in /etc/proxer/router.nft, loaded by
+  proxer-router.service. Only that table is replaced, so existing ufw or nftables rules are left
+  alone; Debian's nftables.service (which flushes the whole ruleset) is not used.
 
-  Optional, off by default: a DHCP server and a DNS forwarder for the LAN (dnsmasq, listening on
-  the LAN interface only, so it does not clash with systemd-resolved's stub on 127.0.0.53), and a
-  firewall (forwarding dropped except LAN to WAN and replies, input allowlist, port forwards from
-  the WAN to LAN machines). Turning an option off removes its configuration and stops dnsmasq again.
-  With the DNS forwarder the router's own name (and <name>.<local domain>) resolves to its LAN
-  address; the router's /etc/hosts is not served to the LAN (it maps the name to 127.0.1.1).
+  Everything else a router does is in its own module, added to the same machine as needed: DHCP
+  server (dhcp-server), DNS forwarder (dns-forwarder), Router firewall (router-firewall) and Port
+  forwards (port-forward). Each has its own configuration file, so one can be changed or left out
+  without touching the others.
 
   With the firewall module (ufw) on the same machine, ufw also filters forwarded traffic (its
-  default forward policy is drop). The router then adds `ufw route allow in on <lan> out on <wan>`
-  and the ufw rules for DHCP and DNS on the LAN. Port forwards need a matching ufw route rule too,
-  which the module adds. Use either ufw or the router firewall for the router's own ports.
+  default forward policy is drop). The router then adds `ufw route allow in on <lan> out on <wan>`.
 
   Proxer reaches the LAN machines only when your network knows the way: add a static route for the
   LAN network (e.g. 10.10.0.0/24) via the router's WAN address on your home router or in the Proxer
@@ -36,46 +32,12 @@ notes: |
 category: Network
 icon: network
 order: 20
-ports:
-  - {port: 53, proto: udp, label: DNS (with the DNS forwarder)}
-  - {port: 53, proto: tcp, label: DNS (with the DNS forwarder)}
-  - {port: 67, proto: udp, label: DHCP (with the DHCP server)}
 inputs:
   wan: {type: string, default: "0", label: WAN interface, help: "Card number (0 = net0) or interface name",
         pattern: "[0-7]|[A-Za-z][A-Za-z0-9_.-]{0,14}"}
   lan: {type: string, default: "1", label: LAN interface, help: "Card number (1 = net1) or interface name",
         pattern: "[0-7]|[A-Za-z][A-Za-z0-9_.-]{0,14}"}
   nat: {type: bool, default: true, label: NAT (masquerade) from the LAN to the WAN}
-  dhcp: {type: bool, default: false, label: DHCP server on the LAN}
-  dhcp_start: {type: string, default: "", label: DHCP range start, placeholder: 10.10.0.100,
-               help: "Empty = .100 of the LAN network", pattern: "([0-9]{1,3}(\\.[0-9]{1,3}){3})?"}
-  dhcp_end: {type: string, default: "", label: DHCP range end, placeholder: 10.10.0.200,
-             help: "Empty = .200 of the LAN network", pattern: "([0-9]{1,3}(\\.[0-9]{1,3}){3})?"}
-  dhcp_lease: {type: string, default: 12h, label: Lease time, help: "e.g. 12h, 1d, 30m or infinite",
-               pattern: "[0-9]+[smhdw]?|infinite"}
-  dhcp_gateway: {type: string, default: "", label: Gateway handed out, help: "Empty = the router's LAN address",
-                 pattern: "([0-9]{1,3}(\\.[0-9]{1,3}){3})?"}
-  dhcp_dns: {type: list, default: [], label: DNS servers handed out,
-             help: "Empty = the router itself with the DNS forwarder on, else the upstream servers (or 9.9.9.9, 1.1.1.1)",
-             pattern: "[0-9]{1,3}(\\.[0-9]{1,3}){3}"}
-  static_leases: {type: list, default: [], label: Static leases, help: "MAC=IP or MAC=IP=hostname, e.g. bc:24:11:aa:bb:cc=10.10.0.20=db01",
-                  pattern: "[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}=[0-9]{1,3}(\\.[0-9]{1,3}){3}(=[A-Za-z0-9][A-Za-z0-9-]{0,62})?"}
-  dns_forwarder: {type: bool, default: false, label: DNS forwarder for the LAN}
-  upstream_dns: {type: list, default: [], label: Upstream DNS servers,
-                 help: "Empty = the router's own resolver (from DHCP or cloud-init)", pattern: "[0-9]{1,3}(\\.[0-9]{1,3}){3}(#[0-9]{1,5})?"}
-  local_domain: {type: string, default: "", label: Local domain, placeholder: lab.internal,
-                 help: "Names of DHCP clients resolve as <name>.<domain>; queries for it never leave the LAN",
-                 pattern: "([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*)?"}
-  firewall: {type: bool, default: false, label: Firewall (drop forwarding except LAN to WAN)}
-  trust_lan: {type: bool, default: true, label: "Firewall: allow everything from the LAN to the router"}
-  input_allow: {type: list, default: [], label: "Firewall: open ports on the router", help: "e.g. 80/tcp, 51820/udp; SSH is always open",
-                pattern: "[0-9]{1,5}(/(tcp|udp))?"}
-  allow_from_wan: {type: list, default: [], label: "Firewall: allowed from the WAN to the LAN",
-                   help: "Networks or hosts (CIDR), e.g. Proxer's address 192.168.1.20/32 so it can configure LAN machines",
-                   pattern: "[0-9]{1,3}(\\.[0-9]{1,3}){3}/[0-9]{1,2}"}
-  port_forwards: {type: list, default: [], label: Port forwards from the WAN,
-                  help: "WANPORT[/tcp|udp]=LANIP[:PORT], e.g. 8080/tcp=10.10.0.10:80",
-                  pattern: "[0-9]{1,5}(/(tcp|udp))?=[0-9]{1,3}(\\.[0-9]{1,3}){3}(:[0-9]{1,5})?"}
 steps:
   - name: WAN and LAN are different interfaces
     when: nic(inputs.wan) == nic(inputs.lan)
@@ -100,7 +62,7 @@ steps:
     command:
       cmd: sysctl -q -w net.ipv4.ip_forward=1
       unless: '[ "$(sysctl -n net.ipv4.ip_forward)" = 1 ]'
-  - name: NAT and firewall rules
+  - name: NAT rules
     template: {src: router.nft.j2, dest: /etc/proxer/router.nft}
     notify: nft
   - name: Rules service
@@ -109,7 +71,7 @@ steps:
       content: |
         # Managed by Proxer (module router)
         [Unit]
-        Description=Proxer router: NAT and firewall (nftables table inet proxer_router)
+        Description=Proxer router: NAT (nftables table inet proxer_router)
         Wants=network-pre.target
         Before=network-pre.target shutdown.target
         Conflicts=shutdown.target
@@ -127,68 +89,12 @@ steps:
     notify: units
   - name: Rules loaded
     service: {name: proxer-router, state: started, enabled: true, daemon_reload: true}
-  - name: dnsmasq configuration
-    when: inputs.dhcp or inputs.dns_forwarder
-    template: {src: dnsmasq.conf.j2, dest: /etc/dnsmasq.d/proxer-router.conf}
-    notify: dnsmasq
-  - name: dnsmasq configuration removed
-    when: not (inputs.dhcp or inputs.dns_forwarder)
-    file: {dest: /etc/dnsmasq.d/proxer-router.conf, state: absent}
-  - name: Install dnsmasq
-    when: inputs.dhcp or inputs.dns_forwarder
-    package: {name: dnsmasq}
-  - name: dnsmasq uses the system resolver as upstream
-    # Debian/Ubuntu's dnsmasq helper otherwise reads /run/dnsmasq/resolv.conf from resolvconf, which
-    # systemd-resolved never writes: without upstream servers every query is REFUSED.
-    when: inputs.dhcp or inputs.dns_forwarder
-    line:
-      path: /etc/default/dnsmasq
-      regexp: "^#?\\s*IGNORE_RESOLVCONF="
-      line: IGNORE_RESOLVCONF=yes
-    notify: dnsmasq
-  - name: dnsmasq running
-    when: inputs.dhcp or inputs.dns_forwarder
-    service: {name: dnsmasq, state: started, enabled: true}
-  - name: dnsmasq stopped
-    when: not (inputs.dhcp or inputs.dns_forwarder)
-    service: {name: dnsmasq, state: stopped, enabled: false}
-  - name: ufw allows routing, DHCP and DNS (only when ufw is installed)
-    loop: >-
-      {{ ['route allow in on ' ~ nic(inputs.lan) ~ ' out on ' ~ nic(inputs.wan)]
-      + (['allow in on ' ~ nic(inputs.lan) ~ ' to any port 67 proto udp'] if inputs.dhcp else [])
-      + (['allow in on ' ~ nic(inputs.lan) ~ ' to any port 53'] if inputs.dns_forwarder else []) }}
+  - name: ufw allows routing from the LAN to the WAN (only when ufw is installed)
     command:
-      cmd: ufw {% for w in item.split() %}{{ w | quote }} {% endfor %}
-      unless: "! command -v ufw >/dev/null 2>&1 || ufw show added | grep -qxF {{ ('ufw ' ~ item) | quote }}"
-  - name: ufw rules for options that are off
-    loop: >-
-      {{ ([] if inputs.dhcp else ['allow in on ' ~ nic(inputs.lan) ~ ' to any port 67 proto udp'])
-      + ([] if inputs.dns_forwarder else ['allow in on ' ~ nic(inputs.lan) ~ ' to any port 53']) }}
-    command:
-      cmd: ufw delete {% for w in item.split() %}{{ w | quote }} {% endfor %}
-      onlyif: command -v ufw >/dev/null 2>&1 && ufw show added | grep -qxF {{ ('ufw ' ~ item) | quote }}
-  - name: ufw allows the port forwards (only when ufw is installed)
-    loop: "{{ inputs.port_forwards }}"
-    command:
-      cmd: >-
-        ufw route allow in on {{ nic(inputs.wan) | quote }} out on {{ nic(inputs.lan) | quote }}
-        to {{ item.split('=')[1].split(':')[0] | quote }}
-        port {{ (item.split('=')[1].split(':') + [item.split('=')[0].split('/')[0]])[1] | quote }}
-        proto {{ (item.split('=')[0].split('/') + ['tcp'])[1] | quote }}
-      unless: >-
-        ! command -v ufw >/dev/null 2>&1 || ufw show added | grep -qxF {{ ('ufw route allow in on ' ~ nic(inputs.wan)
-        ~ ' out on ' ~ nic(inputs.lan) ~ ' to ' ~ item.split('=')[1].split(':')[0]
-        ~ ' port ' ~ (item.split('=')[1].split(':') + [item.split('=')[0].split('/')[0]])[1]
-        ~ ' proto ' ~ (item.split('=')[0].split('/') + ['tcp'])[1]) | quote }}
+      cmd: ufw route allow in on {{ nic(inputs.lan) | quote }} out on {{ nic(inputs.wan) | quote }}
+      unless: "! command -v ufw >/dev/null 2>&1 || ufw show added | grep -qxF {{ ('ufw route allow in on ' ~ nic(inputs.lan) ~ ' out on ' ~ nic(inputs.wan)) | quote }}"
 handlers:
   units:
     command: {cmd: systemctl daemon-reload}
   nft:
     command: {cmd: nft -c -f /etc/proxer/router.nft && systemctl daemon-reload && systemctl reload-or-restart proxer-router}
-  dnsmasq:
-    command:
-      cmd: |
-        if [ -f /etc/dnsmasq.d/proxer-router.conf ]; then
-          dnsmasq --test --conf-file=/etc/dnsmasq.conf --conf-dir=/etc/dnsmasq.d,.dpkg-dist,.dpkg-old,.dpkg-new
-          systemctl restart dnsmasq
-        fi

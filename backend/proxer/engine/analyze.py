@@ -30,6 +30,7 @@ MODULE_PACKAGES: dict[str, tuple[str, ...]] = {
     "docker": ("docker-ce", "docker.io"), "nginx": ("nginx",), "apache": ("apache2",),
     "mariadb": ("mariadb-server",), "postgresql": ("postgresql",),
     "node-exporter": ("prometheus-node-exporter",), "firewall": ("ufw",), "zsh": ("zsh",),
+    "prometheus": ("prometheus",), "grafana": ("grafana", "grafana-enterprise"),
 }
 STACK_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
 SECRET_WORD_RE = re.compile(r"pass|secret|token|api_?key|private_?key|credential", re.I)

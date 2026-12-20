@@ -119,6 +119,7 @@ class Store:
         self.migrate_schedules()
         self.migrate_job_replace()
         self.migrate_default_image()
+        self.migrate_split_modules()
         self.migrate_secrets()
         self.migrate_secret_names()
 
@@ -817,6 +818,54 @@ class Store:
                         + (f" (image written into {', '.join(changed)})" if changed else ""))
         return changed
 
+    def migrate_split_modules(self) -> list[str]:
+        """Up to 0.11 the module ``base`` held the whole base setup and ``router`` every part of a router.
+        Both are split into one module per concern (see SPLIT_MODULES). Every list of modules in the
+        workspace (baseline.yaml, vms/, hosts/, the module lists of jobs/, vm_defaults of images/) that names
+        an old module gets the new ones in its place, with the old values under their new names, so the
+        guests end up configured as before. An old id the workspace has its own module for
+        (``modules/base/``) is left alone: that module still exists. Returns the changed files."""
+        own = {d.name for d in self.modules_dir.iterdir() if (d / "module.yaml").exists()} \
+            if self.modules_dir.is_dir() else set()
+        old_ids = set(SPLIT_MODULES) - own
+        changed: list[str] = []
+        with self.lock:
+            files = [self.root / "baseline.yaml", *sorted(self.vms_dir.glob("*.yaml")),
+                     *sorted(self.hosts_dir.glob("*.yaml")), *sorted(self.jobs_dir.glob("*.yaml")),
+                     *sorted(self.images_dir.glob("*.yaml"))]
+            for f in files:
+                try:
+                    data = yaml.safe_load(f.read_text())
+                except (yaml.YAMLError, OSError):
+                    continue  # a broken or missing file stays as it is
+                if not isinstance(data, dict):
+                    continue
+                try:
+                    lists = [data] if f.parent != self.jobs_dir else \
+                        [st for stage in data.get("stages") or [] if isinstance(stage, dict)
+                         for st in stage.get("steps") or [] if isinstance(st, dict)]
+                except TypeError:
+                    continue  # stages or steps that are no lists: a broken file, see broken_jobdefs()
+                hit = False
+                for holder in lists:
+                    if isinstance(holder.get("modules"), list):
+                        new = split_selections(holder["modules"], old_ids)
+                        if new != holder["modules"]:
+                            holder["modules"], hit = new, True
+                defaults = data.get("vm_defaults") if f.parent == self.images_dir else None
+                if isinstance(defaults, dict) and isinstance(defaults.get("modules"), list):
+                    ids = [s["id"] for s in split_selections([{"id": i} for i in defaults["modules"]], old_ids)]
+                    if ids != defaults["modules"]:
+                        defaults["modules"], hit = ids, True
+                if hit:
+                    _write_yaml(f, data)
+                    changed.append(str(f.relative_to(self.root)))
+            if changed:
+                self.commit("proxer: one module per concern (base and router split up) in " + ", ".join(changed))
+                log.info("modules base and router were split up: %d file(s) now list the new modules (%s)",
+                         len(changed), ", ".join(changed))
+        return changed
+
     # --- runtime state -------------------------------------------------------
     def _json(self, name: str, default: object) -> object:
         # A corrupt file is moved aside (<name>.corrupt-<timestamp>) and logged, never silently replaced.
@@ -925,6 +974,87 @@ class Store:
                         " ".join((e.stderr or "").split())[:300])
             raise
         return res.stdout
+
+
+def _base_split(inp: dict) -> list[tuple[str, dict]]:
+    """The modules that replace ``base`` and their inputs, from the inputs of a ``base`` entry."""
+    def take(pairs: dict[str, str]) -> dict:
+        return {new: inp[old] for old, new in pairs.items() if old in inp}
+    return [
+        ("qemu-guest-agent", {}),
+        ("timezone", take({"timezone": "timezone"})),
+        ("apt", take({"extra_packages": "packages", "upgrade": "upgrade"})),
+        ("unattended-upgrades", take({"unattended_upgrades": "enabled", "auto_reboot": "auto_reboot",
+                                      "reboot_time": "reboot_time"})),
+        ("ssh-hardening", take({"ssh_hardening": "enabled"})),
+        ("journald", take({"journal_max": "max_use"})),
+    ]
+
+
+def _router_split(inp: dict) -> list[tuple[str, dict]]:
+    """The modules that replace the all-in-one ``router`` and their inputs. The optional parts (DHCP, DNS,
+    firewall, port forwards) become a module only where they were switched on."""
+    def take(pairs: dict[str, str]) -> dict:
+        return {new: inp[old] for old, new in pairs.items() if old in inp}
+    out = [("router", take({"wan": "wan", "lan": "lan", "nat": "nat"}))]
+    if _on(inp.get("dns_forwarder")):
+        out.append(("dns-forwarder", take({"lan": "interface", "upstream_dns": "upstream",
+                                           "local_domain": "local_domain"})))
+    if _on(inp.get("dhcp")):
+        dhcp = take({"lan": "interface", "dhcp_start": "start", "dhcp_end": "end", "dhcp_lease": "lease",
+                     "dhcp_gateway": "gateway", "dhcp_dns": "dns", "static_leases": "static_leases"})
+        upstream = inp.get("upstream_dns")
+        if not dhcp.get("dns") and not _on(inp.get("dns_forwarder")) and isinstance(upstream, list) and upstream:
+            # Without the forwarder the old module handed out the upstream servers (port left off).
+            dhcp["dns"] = [str(u).replace("#53", "") for u in upstream]
+        out.append(("dhcp-server", dhcp))
+    if _on(inp.get("firewall")):
+        out.append(("router-firewall", take({"wan": "wan", "lan": "lan", "trust_lan": "trust_lan",
+                                             "input_allow": "input_allow", "allow_from_wan": "allow_from_wan"})))
+    if inp.get("port_forwards"):
+        out.append(("port-forward", take({"wan": "wan", "lan": "lan", "port_forwards": "forwards"})))
+    return out
+
+
+def _on(value: Any) -> bool:
+    """A switch as a hand-edited file may hold it. An expression (``${param}``) counts as on: the module
+    is then on the machine and reads the value."""
+    return value is True or (isinstance(value, str) and value.strip().lower() not in ("", "false", "no", "0", "off"))
+
+
+# Old module id -> (what replaces an entry of it, the inputs only the old module had).
+SPLIT_MODULES: dict[str, tuple[Any, frozenset[str]]] = {
+    "base": (_base_split, frozenset({"extra_packages", "unattended_upgrades", "ssh_hardening", "journal_max",
+                                     "timezone", "upgrade", "auto_reboot", "reboot_time"})),
+    "router": (_router_split, frozenset({"dhcp", "dns_forwarder", "firewall", "port_forwards", "dhcp_start",
+                                         "dhcp_end", "dhcp_lease", "dhcp_gateway", "dhcp_dns", "static_leases",
+                                         "upstream_dns", "local_domain", "trust_lan", "input_allow",
+                                         "allow_from_wan"})),
+}
+
+
+def split_selections(selections: list, old_ids: set[str] | None = None) -> list:
+    """A list of module entries (``{id, inputs}``) with every entry of a split-up module replaced by the
+    modules that took over, in its place. A ``router`` entry that is already the new, smaller module (none
+    of the old inputs) and modules the list names itself already stay as they are."""
+    old_ids = set(SPLIT_MODULES) if old_ids is None else old_ids
+    present = {s.get("id") for s in selections if isinstance(s, dict)}
+    out: list = []
+    for sel in selections:
+        mid = sel.get("id") if isinstance(sel, dict) else None
+        if mid not in old_ids:
+            out.append(sel)
+            continue
+        split, old_keys = SPLIT_MODULES[mid]
+        inputs = sel.get("inputs") if isinstance(sel.get("inputs"), dict) else {}
+        if mid == "router" and not (old_keys & set(inputs)):
+            out.append(sel)  # nothing of the old module in it
+            continue
+        for new_id, new_inputs in split(inputs):
+            if new_id != mid and new_id in present:
+                continue  # the list sets that module itself: its entry wins
+            out.append({"id": new_id, **({"inputs": new_inputs} if new_inputs else {})})
+    return out
 
 
 def input_secret_name(scope: str, module_id: str, key: str) -> str:

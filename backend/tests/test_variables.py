@@ -14,7 +14,7 @@ def _inp(mod: dict, key: str) -> dict:
 
 def _setup(c) -> None:
     r = c.put("/api/baseline", json={"enabled": True, "modules": [
-        {"id": "base", "inputs": {"timezone": "UTC"}},
+        {"id": "apt", "inputs": {"packages": ["curl"]}},
         {"id": "mariadb", "inputs": {"db_password": "base-pw-123"}},
     ], "exclude": ["lonely"]})
     assert r.status_code == 200, r.text
@@ -23,7 +23,7 @@ def _setup(c) -> None:
         {"id": "postgresql", "inputs": {"db_password": "vm-pw-4567", "db_name": "shop"}},
     ]})
     assert r.status_code == 200, r.text
-    r = c.put("/api/vms/db01", json={"name": "db01", "modules": [{"id": "base", "inputs": {"journal_max": "1G"}}]})
+    r = c.put("/api/vms/db01", json={"name": "db01", "modules": [{"id": "apt", "inputs": {"upgrade": True}}]})
     assert r.status_code == 200, r.text
     assert c.put("/api/vms/lonely", json={"name": "lonely"}).status_code == 200
 
@@ -39,18 +39,18 @@ def test_variables_sources(env):  # noqa: F811
     assert settings["default_bridge"]["value"] == "vmbr0" and settings["default_bridge"]["help"]
 
     base = {m["module"]: m for m in data["baseline"]["modules"]}
-    assert _inp(base["base"], "timezone")["source"] == "baseline"
-    assert _inp(base["base"], "upgrade")["source"] == "default"
+    assert _inp(base["apt"], "packages")["source"] == "baseline"
+    assert _inp(base["apt"], "upgrade")["source"] == "default"
     pw = _inp(base["mariadb"], "db_password")
     assert pw["secret"] and pw["set"] and pw["value"] is None and pw["source"] == "baseline"
 
     machines = {m["name"]: m for m in data["machines"]}
     web = machines["web01"]
     assert web["baseline"] is True
-    assert [m["module"] for m in web["modules"]][:2] == ["base", "mariadb"]
-    assert _mod(web, "base")["origin"] == "baseline"
-    assert _inp(_mod(web, "base"), "timezone")["value"] == "UTC"
-    assert _inp(_mod(web, "base"), "timezone")["source"] == "baseline"
+    assert [m["module"] for m in web["modules"]][:2] == ["apt", "mariadb"]
+    assert _mod(web, "apt")["origin"] == "baseline"
+    assert _inp(_mod(web, "apt"), "packages")["value"] == ["curl"]
+    assert _inp(_mod(web, "apt"), "packages")["source"] == "baseline"
     nginx = _mod(web, "nginx")
     assert nginx["origin"] == "vm"
     assert _inp(nginx, "server_name")["source"] == "machine" and _inp(nginx, "server_name")["value"] == "example.org"
@@ -61,11 +61,11 @@ def test_variables_sources(env):  # noqa: F811
 
     # A machine that lists a baseline module itself: its own values win, the baseline's are not used.
     db = machines["db01"]
-    own = _mod(db, "base")
+    own = _mod(db, "apt")
     assert own["origin"] == "vm" and own["overrides_baseline"]
-    assert _inp(own, "journal_max")["source"] == "machine"
-    assert _inp(own, "timezone")["source"] == "default" and _inp(own, "timezone")["value"] == "Europe/Berlin"
-    assert [m["module"] for m in db["modules"]].count("base") == 1
+    assert _inp(own, "upgrade")["source"] == "machine"
+    assert _inp(own, "packages")["source"] == "default" and _inp(own, "packages")["value"] == ["curl", "htop", "vim"]
+    assert [m["module"] for m in db["modules"]].count("apt") == 1
 
     lonely = machines["lonely"]
     assert lonely["baseline"] is False and "excluded" in lonely["baseline_note"] and lonely["modules"] == []
@@ -102,7 +102,7 @@ def test_variables_unset_required_secret_and_read_token(env):  # noqa: F811
 
 def test_effective_modules_respect_baseline_exclusion(env):  # noqa: F811
     c = env
-    assert c.put("/api/baseline", json={"enabled": True, "modules": [{"id": "base"}, {"id": "docker"}],
+    assert c.put("/api/baseline", json={"enabled": True, "modules": [{"id": "timezone"}, {"id": "docker"}],
                                         "exclude": ["web01"]}).status_code == 200
     stack = {"id": "compose-app", "inputs": {"name": "app", "compose": "services: {}\n"}}
     assert c.put("/api/vms/web01", json={"name": "web01", "modules": [stack]}).status_code == 200
@@ -110,13 +110,13 @@ def test_effective_modules_respect_baseline_exclusion(env):  # noqa: F811
     vms = {v["vm"]["name"]: v for v in c.get("/api/vms").json()}
     # app01 gets docker from the baseline, so compose-app's dependency is met; web01 is excluded.
     assert [(m["id"], m["source"]) for m in vms["app01"]["modules_effective"]] == \
-        [("base", "baseline"), ("docker", "baseline"), ("compose-app", "vm")]
+        [("timezone", "baseline"), ("docker", "baseline"), ("compose-app", "vm")]
     assert vms["app01"]["module_warnings"] == []
     assert [m["id"] for m in vms["web01"]["modules_effective"]] == ["compose-app"]
     assert any("docker" in w for w in vms["web01"]["module_warnings"])
     # A machine without own modules still has the baseline (Configure/Check apply to it).
     assert c.put("/api/vms/bare", json={"name": "bare"}).status_code == 200
-    assert [m["id"] for m in c.get("/api/vms/bare").json()["modules_effective"]] == ["base", "docker"]
+    assert [m["id"] for m in c.get("/api/vms/bare").json()["modules_effective"]] == ["timezone", "docker"]
     machines = {m["name"]: m for m in c.get("/api/variables").json()["machines"]}
     assert any("docker" in w for w in machines["web01"]["warnings"]) and machines["app01"]["warnings"] == []
 

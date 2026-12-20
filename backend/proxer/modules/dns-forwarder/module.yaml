@@ -1,0 +1,66 @@
+id: dns-forwarder
+name: DNS forwarder
+description: Answers DNS queries on one network of the machine and forwards them upstream (dnsmasq), e.g. for the LAN of a router.
+notes: |
+  Runs dnsmasq as a caching DNS forwarder on one interface, by default card 1 (the LAN side of a
+  machine with the Router module). Queries go to the upstream servers you list, or to the machine's
+  own resolver (from DHCP or cloud-init) when the list is empty.
+
+  The machine's own name (and <name>.<local domain>) resolves to its address on that interface; its
+  /etc/hosts is not served (it maps the name to 127.0.1.1). With a local domain and the DHCP server
+  module on the same machine, the names of DHCP clients resolve as <name>.<domain>, and queries for
+  that domain never leave the network.
+
+  The configuration is /etc/dnsmasq.d/proxer-dns.conf. dnsmasq listens on that interface only, so it
+  does not clash with systemd-resolved on 127.0.0.53. With the firewall module (ufw) on the machine,
+  DNS is allowed on the interface.
+category: Network
+icon: globe
+order: 23
+ports:
+  - {port: 53, proto: udp, label: DNS}
+  - {port: 53, proto: tcp, label: DNS}
+inputs:
+  interface: {type: string, default: "1", label: Interface, help: "Card number (1 = net1) or interface name",
+              pattern: "[0-7]|[A-Za-z][A-Za-z0-9_.-]{0,14}"}
+  upstream: {type: list, default: [], label: Upstream DNS servers,
+             help: "Empty = the machine's own resolver (from DHCP or cloud-init)", pattern: "[0-9]{1,3}(\\.[0-9]{1,3}){3}(#[0-9]{1,5})?"}
+  local_domain: {type: string, default: "", label: Local domain, placeholder: lab.internal,
+                 help: "Names of DHCP clients resolve as <name>.<domain>; queries for it never leave the network",
+                 pattern: "([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*)?"}
+  cache_size: {type: int, default: 1000, min: 0, max: 100000, label: Cached names, help: "0 = no cache"}
+steps:
+  - name: Interface has an IPv4 address
+    command:
+      cmd: |
+        echo "Interface {{ nic(inputs.interface) }} has no IPv4 address. Give the card a static address in the machine's networks (e.g. 10.10.0.1/24), apply and reboot the machine." >&2
+        exit 1
+      unless: ip -4 -o addr show dev {{ nic(inputs.interface) | quote }} | grep -q inet
+  - name: Configuration of the former router module removed
+    file: {dest: /etc/dnsmasq.d/proxer-router.conf, state: absent}
+    notify: dnsmasq
+  - name: DNS configuration
+    template: {src: dns.conf.j2, dest: /etc/dnsmasq.d/proxer-dns.conf}
+    notify: dnsmasq
+  - name: Install dnsmasq
+    package: {name: dnsmasq}
+  - name: dnsmasq uses the system resolver as upstream
+    # Debian/Ubuntu's dnsmasq helper otherwise reads /run/dnsmasq/resolv.conf from resolvconf, which
+    # systemd-resolved never writes: without upstream servers every query is REFUSED.
+    line:
+      path: /etc/default/dnsmasq
+      regexp: "^#?\\s*IGNORE_RESOLVCONF="
+      line: IGNORE_RESOLVCONF=yes
+    notify: dnsmasq
+  - name: dnsmasq running
+    service: {name: dnsmasq, state: started, enabled: true}
+  - name: ufw allows DNS (only when ufw is installed)
+    command:
+      cmd: ufw allow in on {{ nic(inputs.interface) | quote }} to any port 53
+      unless: "! command -v ufw >/dev/null 2>&1 || ufw show added | grep -qxF {{ ('ufw allow in on ' ~ nic(inputs.interface) ~ ' to any port 53') | quote }}"
+handlers:
+  dnsmasq:
+    command:
+      cmd: |
+        dnsmasq --test --conf-file=/etc/dnsmasq.conf --conf-dir=/etc/dnsmasq.d,.dpkg-dist,.dpkg-old,.dpkg-new
+        systemctl restart dnsmasq

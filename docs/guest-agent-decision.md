@@ -11,7 +11,7 @@ status, instead of (or next to) the current agentless approach?
 
 | Channel | Used for | Needs on the guest |
 |---|---|---|
-| Proxmox API + `qemu-guest-agent` | IP addresses, power state, live status | `qemu-guest-agent` (installed by every image build and the `base` module) |
+| Proxmox API + `qemu-guest-agent` | IP addresses, power state, live status | `qemu-guest-agent` (installed by every image build and the `qemu-guest-agent` module) |
 | SSH from the container (`engine/ssh.py`) | Module runs (`configure`, `check`), guest drift, update status and upgrades | `sshd`, the `proxer` user with Proxer's public key and passwordless sudo (cloud-init) |
 
 Everything is **push**: the container connects out when a job runs (by hand, on a schedule, or

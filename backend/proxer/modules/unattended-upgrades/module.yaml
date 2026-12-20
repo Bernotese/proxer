@@ -1,0 +1,53 @@
+id: unattended-upgrades
+name: Unattended upgrades
+description: Installs security updates automatically every day, with an optional reboot when one needs it.
+notes: |
+  Installs unattended-upgrades and switches on the daily run (/etc/apt/apt.conf.d/20auto-upgrades).
+  Its own settings are in /etc/apt/apt.conf.d/52proxer-unattended-upgrades, so the file of the
+  distribution stays as it is.
+
+  By default only security updates are installed. "All updates" adds every package source the machine
+  has, also third-party ones such as Docker's. Packages under "Never upgraded" are held back
+  (the names are regular expressions, as unattended-upgrades reads them).
+
+  With automatic reboot on, the machine restarts at the given time (its local time, see the timezone
+  module) when an update needs it. Without it, a pending reboot shows on the Updates page.
+
+  Switching "Enabled" off removes the package and both files again. It is in the baseline by default
+  (Modules → Baseline).
+category: System
+icon: shield
+homepage: https://wiki.debian.org/UnattendedUpgrades
+order: 2
+inputs:
+  enabled: {type: bool, default: true, label: Enabled, help: "Off removes unattended-upgrades and its settings"}
+  all_updates: {type: bool, default: false, label: "All updates, not only security updates"}
+  auto_reboot: {type: bool, default: false, label: Reboot automatically when an update needs it}
+  reboot_time: {type: string, default: "04:00", label: Reboot time, help: "HH:MM, local time",
+                pattern: "([01][0-9]|2[0-3]):[0-5][0-9]"}
+  remove_unused_kernels: {type: bool, default: true, label: Remove kernels that are no longer used}
+  remove_unused_dependencies: {type: bool, default: false, label: Remove dependencies that are no longer needed (autoremove)}
+  blacklist: {type: list, default: [], label: Never upgraded, help: "Package names (regular expressions), e.g. docker-ce, linux-",
+              pattern: "[A-Za-z0-9+.*^$\\[\\]-]+"}
+  mail: {type: string, default: "", label: Report by mail to, help: "Needs a working mail setup on the machine; empty = no mail",
+         pattern: "([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+)?"}
+  mail_only_on_error: {type: bool, default: true, label: Mail only when something failed}
+steps:
+  - name: Unattended upgrades
+    package:
+      name: unattended-upgrades
+      state: "{{ 'present' if inputs.enabled else 'absent' }}"
+  - name: Daily update schedule
+    file:
+      dest: /etc/apt/apt.conf.d/20auto-upgrades
+      state: "{{ 'present' if inputs.enabled else 'absent' }}"
+      content: |
+        // Managed by Proxer (module unattended-upgrades)
+        APT::Periodic::Update-Package-Lists "1";
+        APT::Periodic::Unattended-Upgrade "1";
+  - name: Upgrade settings
+    template: {src: 52proxer-unattended-upgrades.j2, dest: /etc/apt/apt.conf.d/52proxer-unattended-upgrades}
+    when: inputs.enabled
+  - name: Upgrade settings removed
+    when: not inputs.enabled
+    file: {dest: /etc/apt/apt.conf.d/52proxer-unattended-upgrades, state: absent}

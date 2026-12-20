@@ -2,61 +2,11 @@
 # Managed by Proxer (module router). Loaded by proxer-router.service.
 # Only this table is replaced (create, delete, define in one transaction): ufw and other tables stay.
 {%- set wan = nic(inputs.wan) %}
-{%- set lan = nic(inputs.lan) %}
-{%- set ssh_port = vm.ssh_port | default(22) | int %}
 table inet proxer_router
 delete table inet proxer_router
 
 table inet proxer_router {
-{%- if inputs.firewall %}
-	chain input {
-		type filter hook input priority filter; policy drop;
-		ct state established,related accept
-		ct state invalid drop
-		iif "lo" accept
-		meta l4proto { icmp, ipv6-icmp } accept
-		tcp dport {{ ssh_port }} accept comment "SSH, Proxer keeps access"
-		udp sport 67 udp dport 68 accept comment "DHCP client"
-		udp dport 546 accept comment "DHCPv6 client"
-{%- if inputs.trust_lan %}
-		iifname "{{ lan }}" accept comment "everything from the LAN"
-{%- else %}
-{%- if inputs.dhcp %}
-		iifname "{{ lan }}" udp dport 67 accept comment "DHCP server"
-{%- endif %}
-{%- if inputs.dns_forwarder %}
-		iifname "{{ lan }}" meta l4proto { tcp, udp } th dport 53 accept comment "DNS forwarder"
-{%- endif %}
-{%- endif %}
-{%- for p in inputs.input_allow %}
-		{{ (p.split('/') + ['tcp'])[1] }} dport {{ p.split('/')[0] | int }} accept
-{%- endfor %}
-	}
-
-	chain forward {
-		type filter hook forward priority filter; policy drop;
-		ct state established,related accept
-		ct state invalid drop
-		iifname "{{ lan }}" oifname "{{ wan }}" accept comment "LAN to WAN"
-		ct status dnat accept comment "port forwards"
-{%- for net in inputs.allow_from_wan %}
-		iifname "{{ wan }}" oifname "{{ lan }}" ip saddr {{ net }} accept
-{%- endfor %}
-	}
-{%- endif %}
-{%- if inputs.port_forwards %}
-
-	chain prerouting {
-		type nat hook prerouting priority dstnat; policy accept;
-{%- for f in inputs.port_forwards %}
-{%- set left, right = f.split('=') %}
-{%- set port = left.split('/')[0] | int %}
-		iifname "{{ wan }}" {{ (left.split('/') + ['tcp'])[1] }} dport {{ port }} dnat ip to {{ right.split(':')[0] }}:{{ (right.split(':') + [port])[1] | int }}
-{%- endfor %}
-	}
-{%- endif %}
 {%- if inputs.nat %}
-
 	chain postrouting {
 		type nat hook postrouting priority srcnat; policy accept;
 		oifname "{{ wan }}" masquerade

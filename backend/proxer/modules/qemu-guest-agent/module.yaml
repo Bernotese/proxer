@@ -1,0 +1,34 @@
+id: qemu-guest-agent
+name: QEMU guest agent
+description: The guest agent Proxmox uses to read addresses and shut the machine down cleanly.
+notes: |
+  Installs and starts qemu-guest-agent on a VM. Proxer reads the machine's addresses through it, and
+  Proxmox uses it for a clean shutdown and for consistent snapshots. On a physical host the module
+  does nothing.
+
+  On guests that build their initramfs with dracut (Ubuntu 26.04 and later) it also takes networking
+  out of the initramfs: otherwise the initramfs takes a DHCP lease before cloud-init runs, and a static
+  address no longer applies after a kernel update. That takes effect at the next boot.
+
+  It is in the baseline by default (Modules → Baseline), so every VM gets it before its own modules.
+category: System
+icon: server
+homepage: https://pve.proxmox.com/wiki/Qemu-guest-agent
+order: 0
+steps:
+  - name: Guest agent
+    when: vm.kind == 'vm'
+    package: {name: qemu-guest-agent}
+  - name: Guest agent running
+    when: vm.kind == 'vm'
+    service: {name: qemu-guest-agent, state: started}
+  - name: No networking in the initramfs (dracut, Ubuntu 26.04+)
+    # A dracut initramfs with systemd-networkd takes a DHCP lease before cloud-init runs, so a
+    # static address never applies after a kernel update. Takes effect at the next boot. Not on a
+    # physical host: it may need that networking (netboot, remote disk unlock).
+    when: vm.kind == 'vm'
+    command:
+      cmd: |
+        printf '# Managed by Proxer: no networking in the initramfs (static addresses from cloud-init)\nomit_dracutmodules+=" dyn-netconf net-lib systemd-networkd "\n' > /etc/dracut.conf.d/90-proxer-no-network.conf
+        dracut --regenerate-all --force
+      onlyif: command -v dracut >/dev/null 2>&1 && ! grep -qs dyn-netconf /etc/dracut.conf.d/90-proxer-no-network.conf
