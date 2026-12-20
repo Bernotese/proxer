@@ -178,11 +178,11 @@ describe('the commit of a save', () => {
 
 describe('hub calls', () => {
   it('carries what still uses a module when the hub refuses to remove it', async () => {
-    fetchMock.mockResolvedValueOnce(json({ detail: 'module docker is still in use', used_by: ['web-01', 'baseline'] }, 409))
+    fetchMock.mockResolvedValueOnce(json({ detail: 'module docker is still in use', used_by: ['vm:web-01', 'baseline'] }, 409))
     const err = await failure(mod.api.hubRemove('docker'))
     expect(requests()).toEqual(['DELETE /api/hub/modules/docker'])
     expect(err.message).toBe('module docker is still in use')
-    expect(err.usedBy).toEqual(['web-01', 'baseline'])
+    expect(err.usedBy).toEqual(['vm:web-01', 'baseline'])
   })
 
   it('sends an archive as a form, so the browser writes the multipart header', async () => {
@@ -202,9 +202,14 @@ describe('hub calls', () => {
     await mod.api.hubModule('docker', '1.0.0')
     await mod.api.hubUpdate('nginx', { version: '1.2.0', mode: 'keep' })
     await mod.api.hubInstallSet('base')
+    await mod.api.hubInstallSet('base', { baseline: true })
+    await mod.api.hubAddImage('debian-13')
+    await mod.api.hubAddImage('debian-13', true)
     expect(requests()).toEqual(['GET /api/hub/modules/docker', 'GET /api/hub/modules/docker?version=1.0.0',
-      'POST /api/hub/modules/nginx/update', 'POST /api/hub/sets/base/install'])
-    expect(fetchMock.mock.calls[2][1]?.body).toBe('{"version":"1.2.0","mode":"keep"}')
-    expect(fetchMock.mock.calls[3][1]?.body).toBe('{"images":false}')
+      'POST /api/hub/modules/nginx/update', 'POST /api/hub/sets/base/install', 'POST /api/hub/sets/base/install',
+      'POST /api/hub/images/debian-13/add', 'POST /api/hub/images/debian-13/add'])
+    const bodies = fetchMock.mock.calls.map(([, init]) => init?.body)
+    expect(bodies.slice(2)).toEqual(['{"version":"1.2.0","mode":"keep"}', '{"images":false,"baseline":false}',
+      '{"images":false,"baseline":true}', '{}', '{"default":true}'])
   })
 })

@@ -47,9 +47,10 @@ export default function Setup() {
     setBusy(true); setError(null)
     try {
       // two hub calls; when the second fails the first stays done and the dialog says so
-      const set = base ? await api.hubInstallSet(BASE) : { installed: [] }
+      // a usable start: the set's modules go into the baseline, the image becomes the default when none is set
+      const set = base ? await api.hubInstallSet(BASE, { baseline: true }) : { installed: [] }
       if (image) {
-        try { await api.hubAddImage(image) } catch (e) {
+        try { await api.hubAddImage(image, true) } catch (e) {
           throw new Error(`${base ? `The set is installed (${plural(set.installed.length, 'module')}), but the image was not added: ` : ''}${(e as Error).message}`, { cause: e })
         }
       }
@@ -61,17 +62,17 @@ export default function Setup() {
   if (done) return (
     <Modal title="The workspace is set up" onClose={close} className="narrow">
       <p className="status-line ok-text setup-done"><Led tone="ok" />
-        {done.modules.length > 0 && <>Installed {plural(done.modules.length, 'module')} from the hub. </>}
-        {done.image && <>Added the image {hub.images.find((i) => i.id === done.image)?.name ?? done.image}.</>}</p>
+        <span>{base && <>Installed {plural(done.modules.length, 'module')} from the hub and put the set into the baseline. </>}
+        {done.image && <>Added the image {hub.images.find((i) => i.id === done.image)?.name ?? done.image}; new machines start from it unless another default image is set.</>}</span></p>
       <ol className="setup-next">
         {done.image && <li><strong>Build the image</strong> once on the Images page: Proxer downloads it and turns it into a Proxmox template.</li>}
-        {done.modules.length > 0 && <li><strong>Choose the baseline</strong>: the modules every machine gets, under Modules.</li>}
+        {base && <li><strong>Look at the baseline</strong> under Modules: the set's modules are in it, so every machine gets them. Change it as you like.</li>}
         <li><strong>Create a machine</strong> under Machines.</li>
       </ol>
       <div className="row gap modal-foot">
         <span className="grow" />
         <button onClick={close}>Close</button>
-        {done.modules.length > 0 && <button onClick={() => { close(); go('/modules/~baseline') }}>Edit the baseline</button>}
+        {base && <button onClick={() => { close(); go('/modules/~baseline') }}>Edit the baseline</button>}
         <button className="primary" onClick={() => { close(); go(done.image ? '/images' : '/modules') }}>{done.image ? 'Open Images' : 'Open Modules'}</button>
       </div>
     </Modal>
@@ -80,7 +81,7 @@ export default function Setup() {
   return (
     <Modal title="Set up this workspace" onClose={close} className="setup">
       <ErrorBox error={error} />
-      <p>This workspace has no modules and no images yet. Both come from the <strong>hub</strong>, the public catalog Proxer installs from. Start with what every machine should have; everything can be changed or removed later.</p>
+      <p>This workspace has no modules and no images yet. Both come from the <strong>hub</strong>, the public catalog Proxer installs from. Start with what every machine should have: its modules go into the baseline and the image becomes the default for new machines. Everything can be changed or removed later.</p>
       {base && (
         <section className="setup-part">
           <h4><Icon name="layers" size={15} /> Set: {base.name} <span className="muted small">{plural(base.modules.length, 'module')}</span></h4>

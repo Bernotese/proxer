@@ -30,6 +30,23 @@ export function sourceLabel(source: string | null | undefined, sources: HubSourc
   try { return new URL(source).host } catch { return source }
 }
 
+/** One user of a module, from a `used_by` entry of the hub: vm:<name>, host:<name>, baseline, job:<id>, image:<id>. */
+export type ModuleUse = { kind: string; name: string; href?: string; icon: string }
+const USE_KINDS: Record<string, { kind: string; icon: string; href: (name: string) => string }> = {
+  vm: { kind: 'Machine', icon: 'server', href: (n) => `#/vms/${encodeURIComponent(n)}` },
+  host: { kind: 'Host', icon: 'host', href: (n) => `#/hosts/${encodeURIComponent(n)}` },
+  job: { kind: 'Job', icon: 'jobs', href: (n) => `#/jobs/def/${encodeURIComponent(n)}` },
+  image: { kind: 'Image', icon: 'image', href: () => '#/images' },
+}
+/** Kind and name of a `used_by` entry; an entry in a form this UI does not know is shown as it is. */
+export function moduleUse(entry: string): ModuleUse {
+  if (entry === 'baseline') return { kind: 'Baseline', name: 'every machine that takes it', href: '#/modules/~baseline', icon: 'shield' }
+  const at = entry.indexOf(':')
+  const known = at > 0 ? USE_KINDS[entry.slice(0, at)] : undefined
+  const name = entry.slice(at + 1)
+  return known && name ? { kind: known.kind, name, href: known.href(name), icon: known.icon } : { kind: '', name: entry, icon: 'link' }
+}
+
 /** The class of one line of a unified diff. */
 export const diffLineClass = (l: string) =>
   l.startsWith('+++') || l.startsWith('---') ? 'diff-file' : l.startsWith('@@') ? 'diff-hunk' : l.startsWith('+') ? 'diff-add' : l.startsWith('-') ? 'diff-del' : undefined

@@ -2,11 +2,10 @@ import { useEffect, useState } from 'react'
 import { api, ApiError } from '../api'
 import { Badge, Card, CodeBlock, Empty, ErrorBox, Led, Modal, ReadOnlyNote } from '../components/ui'
 import { DiffView, HubStateBadge, HubUpdateBadge } from '../components/HubBits'
-import { cmpVersion, plural, sourceLabel, useHub, when } from '../hub'
+import { cmpVersion, moduleUse, plural, sourceLabel, useHub, when } from '../hub'
 import { Icon, categoryLook } from '../components/icons'
-import { machineHref } from '../machines'
 import { useRole } from '../me'
-import type { HubCatalog, HubFile, HubModule, HubPreview, HubSet, HubSource, Module, StepInfo } from '../types'
+import type { HubCatalog, HubFile, HubModule, HubPreview, HubSet, HubSource, MachineRef, Module, StepInfo } from '../types'
 import { ModIcon, StepTimeline } from './Modules'
 
 /** Which sources the catalog comes from, and whether they could be reached. */
@@ -322,6 +321,7 @@ function FileList({ files, installed }: { files: HubFile[]; installed: boolean }
 export function SetDialog({ set, hub, onClose, onDone }: { set: HubSet; hub: HubCatalog; onClose: () => void; onDone: (message: string) => void }) {
   const { canWrite, role } = useRole()
   const [withImages, setWithImages] = useState(set.images.length > 0)
+  const [baseline, setBaseline] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const mods = new Map(hub.modules.map((m) => [m.id, m]))
@@ -331,10 +331,11 @@ export function SetDialog({ set, hub, onClose, onDone }: { set: HubSet; hub: Hub
   const run = async () => {
     setBusy(true); setError(null)
     try {
-      const r = await api.hubInstallSet(set.id, withImages)
+      const r = await api.hubInstallSet(set.id, { images: withImages, baseline })
       const parts = [r.installed.length ? `${plural(r.installed.length, 'module')} (${r.installed.map((x) => x.id).join(', ')})` : '',
         r.images?.length ? `${plural(r.images.length, 'image')} (${r.images.join(', ')})` : ''].filter(Boolean)
-      onDone(parts.length ? `Set ${set.name}: installed ${parts.join(' and ')}.` : `Set ${set.name}: everything was in the workspace already.`)
+      const inBaseline = baseline ? ' Its modules are in the baseline now.' : ''
+      onDone((parts.length ? `Set ${set.name}: installed ${parts.join(' and ')}.` : `Set ${set.name}: everything was in the workspace already.`) + inBaseline)
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
   return (
@@ -369,11 +370,15 @@ export function SetDialog({ set, hub, onClose, onDone }: { set: HubSet; hub: Hub
       {missingImages.length > 0 && canWrite && (
         <label className="check"><input type="checkbox" checked={withImages} onChange={(e) => setWithImages(e.target.checked)} /> Also add the set's {plural(missingImages.length, 'image')}</label>
       )}
+      {canWrite && (
+        <label className="check"><input type="checkbox" checked={baseline} onChange={(e) => setBaseline(e.target.checked)} />
+          <span>Put the set's modules into the baseline <span className="muted small">Every machine that takes the baseline then gets them with the next rollout.</span></span></label>
+      )}
       <div className="row gap modal-foot center">
         {!canWrite && <ReadOnlyNote role={role} />}
         <span className="grow" />
         <button onClick={onClose}>Cancel</button>
-        {canWrite && <button className="primary" disabled={busy || n === 0} onClick={run}>{busy ? 'Installing…' : n === 0 ? 'Nothing to install' : `Install ${plural(n, 'part')}`}</button>}
+        {canWrite && <button className="primary" disabled={busy || (n === 0 && !baseline)} onClick={run}>{busy ? 'Installing…' : n === 0 ? (baseline ? 'Put into the baseline' : 'Nothing to install') : `Install ${plural(n, 'part')}`}</button>}
       </div>
     </Modal>
   )
@@ -424,8 +429,12 @@ export function RemoveModuleDialog({ m, onClose, onRemoved }: { m: Module; onClo
   const [usedBy, setUsedBy] = useState<string[] | null>(null)
   const [busy, setBusy] = useState(false)
   const state = m.hub?.state ?? 'own'
-  const known = [...m.used_by, ...(m.in_baseline ? ['the baseline'] : [])]
-  const blocked = usedBy ?? (known.length ? known : null)
+  const [machines, setMachines] = useState<MachineRef[]>([])
+  useEffect(() => { api.machines().then(setMachines).catch(() => { /* the names are shown without knowing VM or host */ }) }, [])
+  // before the API is asked, the module itself says which machines list it; the API's answer then names everything
+  const kindOf = (n: string) => machines.find((x) => x.name === n)?.kind ?? 'vm'
+  const known = [...(m.in_baseline ? ['baseline'] : []), ...m.used_by.map((n) => `${kindOf(n)}:${n}`)]
+  const blocked = (usedBy ?? (known.length ? known : null))?.map(moduleUse) ?? null
   const run = async () => {
     setBusy(true); setError(null)
     try {
@@ -445,8 +454,9 @@ export function RemoveModuleDialog({ m, onClose, onRemoved }: { m: Module; onClo
         <p><strong>{m.name}</strong> cannot be removed yet, because it is still used here:</p>
         <ul className="hub-used">
           {blocked.map((u) => (
-            <li key={u}><Icon name={u === 'the baseline' ? 'shield' : 'server'} size={14} />
-              {m.used_by.includes(u) ? <a className="accent" href={machineHref(u)}>{u}</a> : u === 'the baseline' ? <a className="accent" href="#/modules/~baseline">the baseline</a> : <span>{u}</span>}</li>
+            <li key={`${u.kind}:${u.name}`}><Icon name={u.icon} size={14} />
+              {u.kind && <span className="hub-used-kind">{u.kind}</span>}
+              {u.href ? <a className="accent" href={u.href}>{u.name}</a> : <span>{u.name}</span>}</li>
           ))}
         </ul>
         <p className="muted small">Take the module off these first: a machine under Machines → Modules, the baseline under Modules, a job in its steps, an image under New machines.</p>
