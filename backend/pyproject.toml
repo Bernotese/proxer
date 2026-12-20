@@ -3,6 +3,7 @@ name = "proxer"
 version = "0.11.2"
 description = "Proxmox homelab brain: VMs, images and modules from one web UI, API and git repo"
 requires-python = ">=3.11"
+license = "Apache-2.0"
 dependencies = [
   "fastapi>=0.115",
   "uvicorn[standard]>=0.30",
@@ -22,7 +23,7 @@ dev = ["pytest>=8", "ruff>=0.6", "build>=1.2"]
 proxer = "proxer.cli:main"
 
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
