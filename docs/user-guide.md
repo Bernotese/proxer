@@ -482,6 +482,9 @@ The Images page shows the built template (VM ID and name) for every image.
 (**Customise a copy**). **Duplicate** does the same for an image you already have. The **cloud-init**
 tab shows the vendor data a build would use.
 
+The search (`Ctrl+K`) finds an image by its name and by its ID and opens the page at that image
+(`#/images/<id>`); the address can be kept as a link to one image.
+
 **Remove** only deletes the image definition. Templates that were already built stay on
 Proxmox. An image that a machine still uses cannot be removed (the API answers 409 and names the
 machines): move those machines to another image first. The same goes for the **default image**

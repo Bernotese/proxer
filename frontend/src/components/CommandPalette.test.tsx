@@ -5,12 +5,12 @@ import { searchKey } from '../shortcuts'
 import CommandPalette, { type PaletteItem } from './CommandPalette'
 import { Modal } from './ui'
 
-const lists = vi.hoisted(() => ({ vms: [] as { vm: { name: string } }[] }))
+const lists = vi.hoisted(() => ({ vms: [] as { vm: { name: string } }[], images: [] as { id: string; name?: string }[] }))
 vi.mock('../api', () => ({
   api: {
     vms: () => Promise.resolve(lists.vms),
     hosts: () => Promise.resolve({ hosts: [] }),
-    images: () => Promise.resolve({ images: [] }),
+    images: () => Promise.resolve({ images: lists.images }),
     modules: () => Promise.resolve([]),
   },
 }))
@@ -62,6 +62,7 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   window.history.replaceState(null, '', '#/')
   lists.vms = []
+  lists.images = []
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -133,6 +134,37 @@ describe('search: list', () => {
     await press('Enter')
     expect($('.cmdk')).not.toBeNull()
     expect(window.location.hash).toBe('#/')
+  })
+})
+
+describe('search: images', () => {
+  const SAME = [{ id: 'ubuntu-24', name: 'Ubuntu' }, { id: 'ubuntu-24-custom', name: 'Ubuntu' }, { id: 'debian-13' }]
+
+  it('leads to the image itself, also for two images with the same name', async () => {
+    lists.images = SAME
+    await open()
+    await type('ubuntu')
+    expect(options()).toEqual(['UbuntuImage · ubuntu-24', 'UbuntuImage · ubuntu-24-custom'])
+    await press('ArrowDown')
+    await press('Enter')
+    expect(window.location.hash).toBe('#/images/ubuntu-24-custom')
+  })
+
+  it('finds an image by its ID when the name says something else', async () => {
+    lists.images = [{ id: 'noble-base', name: 'Ubuntu LTS' }, ...SAME]
+    await open()
+    await type('noble')
+    expect(options()).toEqual(['Ubuntu LTSImage · noble-base'])
+    await press('Enter')
+    expect(window.location.hash).toBe('#/images/noble-base')
+  })
+
+  it('keeps the Images page itself in the list', async () => {
+    lists.images = SAME
+    await open()
+    await type('images')
+    await press('Enter')
+    expect(window.location.hash).toBe('#/images')
   })
 })
 
