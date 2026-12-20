@@ -9,7 +9,7 @@ import { ModIcon, StepTimeline } from './Modules'
 
 type Draft = {
   id: string; name: string; description: string; notes: string; category: string; icon: string; homepage: string
-  version: number; os: string[]; requires: string[]; conflicts: string[]; order: number; ports: Port[]
+  version: number | string; min_proxer: string; os: string[]; requires: string[]; conflicts: string[]; order: number; ports: Port[]
   inputs: [string, ModuleInput][]; steps: RawStep[]; handlers: [string, RawStep][]
 }
 type Tab = 'general' | 'inputs' | 'steps' | 'handlers' | 'files' | 'yaml'
@@ -18,7 +18,7 @@ const INPUT_TYPES: InputType[] = ['string', 'text', 'int', 'bool', 'list', 'choi
 const OSES = ['ubuntu', 'debian']
 
 const blank = (): Draft => ({
-  id: '', name: '', description: '', notes: '', category: 'Other', icon: '', homepage: '', version: 1, os: ['ubuntu', 'debian'],
+  id: '', name: '', description: '', notes: '', category: 'Other', icon: '', homepage: '', version: '1.0.0', min_proxer: '', os: ['ubuntu', 'debian'],
   requires: [], conflicts: [], order: 50, ports: [], inputs: [], steps: [], handlers: [],
 })
 const newInput = (): ModuleInput => ({ type: 'string', label: '', help: '', default: '', options: [], required: false })
@@ -26,7 +26,7 @@ const newInput = (): ModuleInput => ({ type: 'string', label: '', help: '', defa
 function fromSpec(s: ModuleSpec): Draft {
   return {
     ...blank(), ...s, description: s.description ?? '', notes: s.notes ?? '', category: s.category ?? 'Other', icon: s.icon ?? '',
-    homepage: s.homepage ?? '', version: s.version ?? 1, os: s.os ?? [], requires: s.requires ?? [], conflicts: s.conflicts ?? [],
+    homepage: s.homepage ?? '', version: s.version ?? 1, min_proxer: s.min_proxer ?? '', os: s.os ?? [], requires: s.requires ?? [], conflicts: s.conflicts ?? [],
     order: s.order ?? 50, ports: s.ports ?? [], inputs: Object.entries(s.inputs ?? {}), steps: s.steps ?? [],
     handlers: Object.entries(s.handlers ?? {}),
   }
@@ -198,7 +198,10 @@ function ModuleEditorForm({ id, from }: { id?: string; from?: string }) {
                 <Field label="Run order" hint="Lower runs first (base 0, firewall 5, docker 10, apps 50)">
                   <input type="number" value={draft.order} onChange={(e) => set({ order: Number(e.target.value) })} />
                 </Field>
-                <Field label="Version"><input type="number" min={1} value={draft.version} onChange={(e) => set({ version: Number(e.target.value) })} /></Field>
+                <Field label="Version" hint="MAJOR.MINOR.PATCH">
+                  <input className="mono" placeholder="1.0.0" value={String(draft.version)}
+                    onChange={(e) => set({ version: /^\d+$/.test(e.target.value) ? Number(e.target.value) : e.target.value })} />
+                </Field>
               </div>
               <Field label="Icon">
                 <div className="icon-picker">

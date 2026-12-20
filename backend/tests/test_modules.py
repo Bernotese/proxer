@@ -435,3 +435,22 @@ def test_module_files_cannot_leave_the_module_folder(tmp_path):
     """)
     res = run_modules(LocalWithFacts(), {"name": "a"}, [("evil2", {})], load_modules(mods_dir), {}, NullReporter())
     assert res.failed and not (tmp_path / "out4").exists()
+
+
+def test_module_version_is_semver_or_the_old_whole_number(tmp_path):
+    from proxer.engine.modules import version_text, version_tuple
+
+    write_module(tmp_path, "semver", "name: S\nversion: 1.4.2\nmin_proxer: 0.13.0\nsteps: []\n")
+    write_module(tmp_path, "whole", "name: W\nversion: 3\nsteps: []\n")
+    write_module(tmp_path, "bad", "name: B\nversion: 1.2\nsteps: []\n")
+    write_module(tmp_path, "badmin", "name: B\nmin_proxer: soon\nsteps: []\n")
+    mods = load_modules(tmp_path)
+    assert mods["semver"].errors == [] and mods["semver"].version == "1.4.2" and mods["semver"].min_proxer == "0.13.0"
+    assert mods["whole"].errors == [] and mods["whole"].version == 3
+    assert "MAJOR.MINOR.PATCH" in mods["bad"].errors[0]
+    assert "min_proxer" in mods["badmin"].errors[0]
+    assert version_tuple("1.4.2") == (1, 4, 2) and version_tuple(3) == (3, 0, 0) and version_tuple("x") == (0, 0, 0)
+    assert version_tuple("1.10.0") > version_tuple("1.9.9") and version_text(2) == "2.0.0"
+    # the editor writes the version back as it was given
+    text = dump_module(mods["semver"].spec())
+    assert "version: 1.4.2" in text and "min_proxer: 0.13.0" in text
