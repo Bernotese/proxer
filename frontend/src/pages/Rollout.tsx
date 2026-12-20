@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api } from '../api'
 import { Icon } from '../components/icons'
 import { show } from '../components/PlanTable'
@@ -111,8 +111,13 @@ export function StageFlow({ views, active, status, onPick }: {
 /** #/rollout and #/rollout/<vm>: what a deploy would do, stage by stage, and the button that does it. */
 export default function RolloutPage({ vm }: { vm?: string }) {
   const [data, setData] = useState<Rollout | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  // Three things kept apart: is a read under way, what was read last (and when), and why the last read failed.
+  // `data` stays on screen after a failed refresh, but it is only a valid plan while `fresh` is true.
   const [loading, setLoading] = useState(false)
+  const [loadedAt, setLoadedAt] = useState<number | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [fresh, setFresh] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const [picked, setMode] = useState<JobAction>('deploy')
   const [allowDestroy, setAllowDestroy] = useState(false)
   const [allowReplace, setAllowReplace] = useState(false)
@@ -120,10 +125,21 @@ export default function RolloutPage({ vm }: { vm?: string }) {
   const [flash] = useState(takeFlash)
   const { canWrite, role } = useRole()
 
+  // What the start handler trusts: set and cleared in the same tick as the read, not one render later.
+  const freshPlan = useRef(false)
+  const reads = useRef(0)
   const load = useCallback(() => {
-    setLoading(true); setError(null)
-    api.rollout(vm).then((d) => { setData(d); setAllowDestroy(false); setAllowReplace(false) })
-      .catch((e) => setError((e as Error).message)).finally(() => setLoading(false))
+    const read = ++reads.current
+    // The approvals belong to the plan that was on screen: they go the moment it is read again,
+    // not when (and if) the answer arrives.
+    freshPlan.current = false
+    setFresh(false); setAllowDestroy(false); setAllowReplace(false)
+    setLoading(true); setLoadError(null); setError(null)
+    api.rollout(vm).then((d) => {
+      if (read !== reads.current) return
+      setData(d); setLoadedAt(Date.now() / 1000); setFresh(true); freshPlan.current = true
+    }).catch((e) => { if (read === reads.current) setLoadError((e as Error).message) })
+      .finally(() => { if (read === reads.current) setLoading(false) })
   }, [vm])
   useEffect(load, [load])
 
@@ -147,12 +163,16 @@ export default function RolloutPage({ vm }: { vm?: string }) {
   const planErrors = touchesPve ? names('error') : []
   // a run that touches Proxmox cannot succeed while Proxmox is unreachable or the plan has errors
   const blocked = !touchesPve ? null
+    : !fresh ? (loading ? 'The plan is being read again. Apply and deploy are locked until it is here.'
+      : 'This plan could not be read again and may be out of date. Apply and deploy are locked until a retry succeeds.')
     : data?.proxmox.error ? `Proxmox is not reachable: ${data.proxmox.error}`
       : planErrors.length ? `The plan has ${planErrors.length === 1 ? 'an error' : 'errors'} for ${planErrors.join(', ')}. Fix ${planErrors.length === 1 ? 'it' : 'them'} first (see stage 2 below), or run “Software only”.`
         : null
   const m = MODES.find((x) => x.action === mode)!
 
   const start = async () => {
+    // Never change Proxmox from a plan that is being read again or whose refresh failed.
+    if (touchesPve && !freshPlan.current) return
     setStarting(true); setError(null)
     const options: Record<string, unknown> = mode === 'drift' ? { guests: true } : {}
     if (touchesPve && allowReplace && hasReplace) {
@@ -184,8 +204,24 @@ export default function RolloutPage({ vm }: { vm?: string }) {
         <button onClick={load} disabled={loading}><Icon name="loop" /> {loading ? 'Reading…' : 'Refresh'}</button>
       </header>
       <ErrorBox error={error} />
+      {data && !fresh && (
+        <p className="warn" role="status">
+          <Icon name="alert" size={14} />
+          <span>
+            {loading ? 'Reading the spec and Proxmox again… ' : <>Could not read the rollout again: {loadError}. </>}
+            Showing the last state, read {ago(loadedAt)} ({when(loadedAt)}).
+          </span>
+          {!loading && <button type="button" className="small" onClick={load}><Icon name="loop" /> Retry</button>}
+        </p>
+      )}
+      {!data && loadError && (
+        <div className="row">
+          <ErrorBox error={loadError} />
+          <button type="button" onClick={load}><Icon name="loop" /> Retry</button>
+        </div>
+      )}
       {flash && <p className="warn" role="status"><Icon name="alert" size={14} /> <span>{flash}</span></p>}
-      {!data && !error && <p className="muted">Reading the spec and Proxmox…</p>}
+      {!data && !loadError && <p className="muted">Reading the spec and Proxmox…</p>}
       {data && (
         <div className="stack">
           <Card className="ro-card">
@@ -206,8 +242,8 @@ export default function RolloutPage({ vm }: { vm?: string }) {
             </div>
             <div className="ro-go">
               <div className="stack-tight">
-                {canWrite && hasDestroy && <label className="check"><input type="checkbox" checked={allowDestroy} onChange={(e) => setAllowDestroy(e.target.checked)} /> <span>Allow destroying <strong className="mono">{destroys.join(', ')}</strong>: no longer in the spec, the VM and its disks are deleted</span></label>}
-                {canWrite && hasReplace && <label className="check"><input type="checkbox" checked={allowReplace} onChange={(e) => setAllowReplace(e.target.checked)} /> <span>Allow replacing <strong className="mono">{replaces.join(', ')}</strong>: the image, storage or node changed, so the VM is destroyed and built again. All data on its disks is lost</span></label>}
+                {canWrite && hasDestroy && <label className="check"><input type="checkbox" checked={allowDestroy} disabled={!fresh} onChange={(e) => setAllowDestroy(e.target.checked)} /> <span>Allow destroying <strong className="mono">{destroys.join(', ')}</strong>: no longer in the spec, the VM and its disks are deleted</span></label>}
+                {canWrite && hasReplace && <label className="check"><input type="checkbox" checked={allowReplace} disabled={!fresh} onChange={(e) => setAllowReplace(e.target.checked)} /> <span>Allow replacing <strong className="mono">{replaces.join(', ')}</strong>: the image, storage or node changed, so the VM is destroyed and built again. All data on its disks is lost</span></label>}
                 {blocked && <span className="ro-why" role="alert">{blocked}</span>}
                 {!blocked && (hasDestroy || hasReplace) && <span className="muted small">Without the tick these VMs are left as they are.</span>}
                 {!blocked && !hasDestroy && !hasReplace && <span className="muted small">{m.text}</span>}
