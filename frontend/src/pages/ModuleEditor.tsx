@@ -57,7 +57,7 @@ function ModuleEditorForm({ id, from }: { id?: string; from?: string }) {
   const [files, setFiles] = useState<Record<string, string>>({})
   const [types, setTypes] = useState<StepTypes>({})
   const [mods, setMods] = useState<Module[]>([])
-  const [source, setSource] = useState<'builtin' | 'workspace' | null>(null)
+  const [fromHub, setFromHub] = useState(false)
   const [tab, setTab] = useState<Tab>('general')
   const [check, setCheck] = useState<ModuleCheck | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -75,7 +75,7 @@ function ModuleEditorForm({ id, from }: { id?: string; from?: string }) {
     if (src) api.module(src).then((m) => {
       const d = fromSpec(m.spec)
       if (from) { d.id = `${m.id}-copy`; d.name = `${m.name} (copy)` }
-      setDraft(d); setTemplates(m.templates); setFiles(m.static_files); setSource(id ? m.source : null); setKept(m.kept_files ?? [])
+      setDraft(d); setTemplates(m.templates); setFiles(m.static_files); setFromHub(!!id && m.hub?.state === 'hub'); setKept(m.kept_files ?? [])
     }).catch((e) => setError(e.message))
   }, [id, from])
 
@@ -154,8 +154,8 @@ function ModuleEditorForm({ id, from }: { id?: string; from?: string }) {
       <header className="page-head">
         <div>
           <a className="muted small" href={id ? `#/modules/${encodeURIComponent(id)}` : '#/modules'}>← {id ? draft.name : 'Modules'}</a>
-          <h1>{isNew ? (from ? 'Duplicate module' : 'New module') : source === 'builtin' ? `Customize ${draft.name}` : `Edit ${draft.name}`}</h1>
-          {source === 'builtin' && <p className="muted small">Saving writes your copy to <code>modules/{draft.id}/</code> in the workspace. It replaces the built-in module until you delete it.</p>}
+          <h1>{isNew ? (from ? 'Duplicate module' : 'New module') : `Edit ${draft.name}`}</h1>
+          {!isNew && fromHub && <p className="muted small">This module is from the hub. Saving a change marks it as modified: an update from the hub then asks whether to take the new version or keep yours.</p>}
         </div>
         <div className="row gap center">
           {validating ? <Badge>checking…</Badge> : check && (errors.length === 0 ? <Badge tone="ok">✓ valid</Badge> : <Badge tone="bad">{errors.length} problem{errors.length === 1 ? '' : 's'}</Badge>)}

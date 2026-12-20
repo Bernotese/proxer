@@ -4,7 +4,10 @@ import { Badge, Card, CodeBlock, Empty, ErrorBox, Field, Led, ListInput, Modal, 
 import { Icon } from '../components/icons'
 import { go } from '../router'
 import { useRole } from '../me'
-import type { CatalogImage, Image, ImageFile, ImageOut, Module, VMOut } from '../types'
+import { DiffView, HubStateBadge, HubUpdateBadge } from '../components/HubBits'
+import { sourceLabel } from '../hub'
+import type { HubCatalog, HubImage, HubImageDetail, Image, ImageFile, ImageOut, Module, VMOut } from '../types'
+import { HubSources } from './Hub'
 
 const blank = (): Image => ({ id: '', name: '', url: '', checksum_url: '', os: 'ubuntu', packages: ['qemu-guest-agent'], upgrade: true, schedule: '' })
 const ID_RE = /^[a-z0-9]([a-z0-9.-]{0,40}[a-z0-9])?$/
@@ -49,10 +52,15 @@ export default function Images({ focus }: { focus?: string }) {
   const [isNew, setIsNew] = useState(false)
   const [catalogOpen, setCatalogOpen] = useState(false)
   const [vms, setVms] = useState<VMOut[]>([])
+  const [hub, setHub] = useState<HubCatalog | null>(null)
+  const [updating, setUpdating] = useState<string | null>(null)
+  const [note, setNote] = useState<string | null>(null)
 
   const load = () => {
     api.images().then((r) => { setImages(r.images); setPveError(r.error) }).catch((e) => setError(e.message))
     api.vms().then(setVms).catch(() => {})
+    // the hub says where an image came from and whether it has a newer definition; the page works without it
+    api.hub().then(setHub).catch(() => setHub(null))
   }
   useEffect(() => { load() }, [])
   const usedBy = (id: string) => vms.filter(({ vm }) => vm.image === id).map(({ vm }) => vm.name)
@@ -88,16 +96,17 @@ export default function Images({ focus }: { focus?: string }) {
       <header className="page-head">
         <div>
           <h1>Images</h1>
-          <p>OS cloud images in <code>images/</code>. A build downloads and verifies the image, boots it once with your customisation (packages, files, commands, timezone) and turns it into the image's template. There is one template per image, named like the image; a rebuild replaces it.</p>
+          <p>OS cloud images in <code>images/</code>, added from the hub or written here. A build downloads and verifies the image, boots it once with your customisation (packages, files, commands, timezone) and turns it into the image's template. There is one template per image, named like the image; a rebuild replaces it.</p>
         </div>
         {canWrite ? (
           <div className="row gap">
-            <button onClick={() => setCatalogOpen(true)}><Icon name="download" />From catalog</button>
+            <button onClick={() => setCatalogOpen(true)}><Icon name="cloud" />From the hub</button>
             <button className="primary" onClick={() => startNew()}><Icon name="plus" />Own image</button>
           </div>
         ) : <ReadOnlyNote role={role} />}
       </header>
       <ErrorBox error={error} />
+      {note && <p className="status-line ok-text" role="status"><Led tone="ok" />{note}</p>}
       {pveError && <p className="status-line warn-text"><Led tone="warn" />Proxmox unavailable, built templates are not shown: {pveError}</p>}
       {loaded && focus && !found && (
         <p className="status-line warn-text" role="status"><Led tone="warn" />There is no image <code>{focus}</code>. It may have been removed or renamed.
@@ -105,15 +114,17 @@ export default function Images({ focus }: { focus?: string }) {
       )}
       {images && images.length === 0 && (
         <Card>
-          <Empty title="No images yet" action={canWrite ? <button className="primary" onClick={() => setCatalogOpen(true)}><Icon name="download" />Pick one from the catalog</button> : undefined}>
+          <Empty title="No images yet" action={canWrite ? <button className="primary" onClick={() => setCatalogOpen(true)}><Icon name="cloud" />Pick one from the hub</button> : undefined}>
             An image is an OS cloud image (Ubuntu, Debian, …) that Proxer turns into a Proxmox template. Every machine starts from one.
           </Empty>
         </Card>
       )}
       <div className="stack">
-        {images?.map((img) => (
-          <Card key={img.id} id={cardId(img.id)} tabIndex={img.id === focus ? -1 : undefined} className={img.id === focus ? 'img-card img-target' : 'img-card'} title={<><Led tone={img.versions.length ? 'ok' : 'none'} label={img.versions.length ? 'built' : pveError ? 'unknown, Proxmox unavailable' : 'not built yet'} />{img.name || img.id}</>} actions={canWrite &&
+        {images?.map((img) => { const h = hub?.images.find((x) => x.id === img.id); return (
+          <Card key={img.id} id={cardId(img.id)} tabIndex={img.id === focus ? -1 : undefined} className={img.id === focus ? 'img-card img-target' : 'img-card'} title={<><Led tone={img.versions.length ? 'ok' : 'none'} label={img.versions.length ? 'built' : pveError ? 'unknown, Proxmox unavailable' : 'not built yet'} />{img.name || img.id}
+            {hub && <HubStateBadge state={h?.installed?.state ?? 'own'} what="image" />}{h?.update && <HubUpdateBadge version={h.update} />}</>} actions={canWrite &&
             <>
+              {h?.update && <button onClick={() => setUpdating(img.id)} title="Shows what changes in the definition before anything is written"><Icon name="download" />Update to {h.update}…</button>}
               <button title="Download the cloud image and build the template from it. An existing template is replaced once the new one is ready; machines made from it are not touched" onClick={() => build(img.id)}><Icon name="play" />Build now</button>
               <button onClick={() => { setEditing(clean(img)); setIsNew(false) }}><Icon name="edit" />Edit</button>
               <button onClick={() => startNew(img, '-custom')} title="A new image with these settings"><Icon name="copy" />Duplicate</button>
@@ -123,6 +134,7 @@ export default function Images({ focus }: { focus?: string }) {
             {img.description && <p className="muted small img-desc">{img.description}</p>}
             <dl className="img-facts">
               <div><dt>ID</dt><dd>{img.id}</dd></div>
+              {h?.installed && h.installed.state !== 'own' && <div><dt>Hub version</dt><dd>{h.installed.version} <span className="muted">from {sourceLabel(h.source, hub?.sources)}</span></dd></div>}
               <div><dt>OS</dt><dd>{img.os}</dd></div>
               <div><dt>Rebuild</dt><dd>{img.schedule || 'manual only'}</dd></div>
               <div><dt>Packages baked in</dt><dd>{img.packages.join(', ') || 'none'}</dd></div>
@@ -146,35 +158,101 @@ export default function Images({ focus }: { focus?: string }) {
                 </ol>
               )}
           </Card>
-        ))}
+        ) })}
       </div>
-      {catalogOpen && <Catalog onClose={() => setCatalogOpen(false)} have={ids}
-        onPick={(c, copy) => { setCatalogOpen(false); if (copy) startNew(c, '-custom'); else { setEditing(clean(c)); setIsNew(true) } }} />}
+      {catalogOpen && <Catalog onClose={() => setCatalogOpen(false)}
+        onAdded={(msg) => { setCatalogOpen(false); setNote(msg); load() }}
+        onUpdate={(id) => { setCatalogOpen(false); setUpdating(id) }}
+        onCopy={(c) => { setCatalogOpen(false); startNew({ ...blank(), ...c }, '-custom') }} />}
+      {updating && <ImageUpdateDialog id={updating} onClose={() => setUpdating(null)} onDone={(msg) => { setUpdating(null); setNote(msg); load() }} />}
       {editing && <ImageEditor image={editing} isNew={isNew} taken={ids} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load() }} />}
     </>
   )
 }
 
-function Catalog({ onClose, onPick, have }: { onClose: () => void; onPick: (img: Image, copy: boolean) => void; have: Set<string> }) {
-  const [items, setItems] = useState<CatalogImage[] | null>(null)
+/** The hub's images: add one as it is, start an own image from it, or update the one in the workspace. */
+function Catalog({ onClose, onAdded, onUpdate, onCopy }: {
+  onClose: () => void; onAdded: (message: string) => void; onUpdate: (id: string) => void; onCopy: (img: Image) => void
+}) {
+  const [hub, setHub] = useState<HubCatalog | null>(null)
   const [error, setError] = useState<string | null>(null)
-  useEffect(() => { api.imageCatalog().then(setItems).catch((e) => setError(e.message)) }, [])
+  const [busy, setBusy] = useState<string | null>(null)
+  useEffect(() => { api.hub().then(setHub).catch((e) => setError(e.message)) }, [])
+  const add = async (c: HubImage) => {
+    setBusy(c.id); setError(null)
+    try { const r = await api.hubAddImage(c.id); onAdded(`Added ${c.name} (version ${r.version}). Build it once before you create machines from it.`) }
+    catch (e) { setError((e as Error).message) } finally { setBusy(null) }
+  }
   return (
-    <Modal title="Image catalog" onClose={onClose} className="wide">
+    <Modal title="Images in the hub" onClose={onClose} className="wide">
       <ErrorBox error={error} />
-      <p className="muted small">Official cloud images Proxer knows. Add one as it is, or start your own image from it (another ID, your packages and commands).</p>
-      <div className="catalog-grid">
-        {items?.map((c) => (
-          <div key={c.id} className="catalog-item">
-            <div className="row between center"><strong>{c.name}</strong><span className="chip">{c.os}</span></div>
-            <code className="small muted break">{c.url}</code>
-            <div className="row gap" style={{ marginTop: 'auto' }}>
-              <button className="primary" disabled={have.has(c.id)} onClick={() => onPick(c, false)}>{have.has(c.id) ? 'Added' : 'Add'}</button>
-              <button onClick={() => onPick(c, true)}>Customise a copy</button>
+      {!hub && !error && <p className="muted">Reading the hub…</p>}
+      {hub && <>
+        <HubSources hub={hub} />
+        <p className="muted small">Cloud images the hub describes, each with the version of its definition. Add one as it is, or start your own image from it (another ID, your packages and commands).</p>
+        {!hub.images.length && <p className="muted">The hub has no images.</p>}
+        <div className="catalog-grid">
+          {hub.images.map((c) => (
+            <div key={c.id} className="catalog-item">
+              <div className="row between center"><strong>{c.name}</strong><span className="chip">{c.os}</span></div>
+              {c.description && <div className="muted small">{c.description}</div>}
+              <code className="small muted break">{c.image.url}</code>
+              <div className="row gap center wrap small">
+                <span className="mono muted" title="Version of the definition in the hub">{c.version}</span>
+                {c.installed && <><HubStateBadge state={c.installed.state} what="image" /><span className="muted">{c.installed.version} in the workspace</span></>}
+                {c.update && <HubUpdateBadge version={c.update} />}
+                {!c.compatible && <Badge tone="warn">needs Proxer {c.min_proxer}</Badge>}
+              </div>
+              <div className="row gap" style={{ marginTop: 'auto' }}>
+                {c.update ? <button className="primary" onClick={() => onUpdate(c.id)}>Update to {c.update}…</button>
+                  : <button className="primary" disabled={!!c.installed || !c.compatible || busy !== null} onClick={() => add(c)}>{c.installed ? 'Added' : busy === c.id ? 'Adding…' : 'Add'}</button>}
+                <button onClick={() => onCopy({ ...c.image, id: c.image.id || c.id })}>Customise a copy</button>
+              </div>
             </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      </>}
+    </Modal>
+  )
+}
+
+/** The diff of an image's definition before the hub's version is taken; a changed image asks which one to keep. */
+export function ImageUpdateDialog({ id, onClose, onDone }: { id: string; onClose: () => void; onDone: (message: string) => void }) {
+  const [d, setD] = useState<HubImageDetail | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [mode, setMode] = useState<'replace' | 'keep' | null>(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { api.hubImage(id).then(setD).catch((e) => setError(e.message)) }, [id])
+  const modified = d?.installed?.state === 'modified'
+  const run = async () => {
+    setBusy(true); setError(null)
+    try {
+      const r = await api.hubUpdateImage(id, modified && mode ? mode : undefined)
+      onDone(mode === 'keep' ? `Kept your ${id}; it now counts as version ${r.version}.` : `${id} is now version ${r.version}. Rebuild it to get a template from the new definition.`)
+    } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
+  }
+  return (
+    <Modal title={d ? `Update ${d.image.name || id} to ${d.version}` : `Update ${id}`} onClose={onClose} className="wide">
+      <ErrorBox error={error} />
+      {!d && !error && <p className="muted">Reading the hub…</p>}
+      {d && <>
+        <p className="muted small">From <code>images/{id}.yaml</code> in the workspace{d.installed ? ` (version ${d.installed.version})` : ''} to the hub's version {d.version}. Node, storage and rebuild schedule are yours and stay. Templates already built are not touched until the next build.</p>
+        {d.diff ? <DiffView diff={d.diff} /> : <p className="muted">The definition in the workspace equals the hub's.</p>}
+        {modified && (
+          <fieldset className="hub-choice">
+            <legend>You changed this image. What should happen to your version?</legend>
+            <label className="check"><input type="radio" name="hub-image-mode" checked={mode === 'replace'} onChange={() => setMode('replace')} />
+              <span><strong>Take the new version</strong> <span className="muted small">The definition becomes the hub's {d.version}. Your changes are dropped (they stay in the git history).</span></span></label>
+            <label className="check"><input type="radio" name="hub-image-mode" checked={mode === 'keep'} onChange={() => setMode('keep')} />
+              <span><strong>Keep mine</strong> <span className="muted small">The file stays as it is and only counts as {d.version} from now on, so this hint goes away.</span></span></label>
+          </fieldset>
+        )}
+        <div className="row gap modal-foot">
+          <span className="grow" />
+          <button onClick={onClose}>Cancel</button>
+          <button className="primary" disabled={busy || !d.update || (modified && !mode)} onClick={run}>{busy ? 'Working…' : modified && mode === 'keep' ? `Keep mine, mark as ${d.version}` : `Update to ${d.version}`}</button>
+        </div>
+      </>}
     </Modal>
   )
 }

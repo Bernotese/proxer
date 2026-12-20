@@ -1,0 +1,117 @@
+import { useEffect, useState } from 'react'
+import { api } from '../api'
+import { useRole } from '../me'
+import { go } from '../router'
+import type { HubCatalog } from '../types'
+import { plural } from '../hub'
+import { Icon } from './icons'
+import { ErrorBox, Led, Modal } from './ui'
+
+/** Set once the setup step was done or put off, per browser: it is an offer, not a state of the workspace. */
+export const SETUP_SEEN = 'proxer:setup-seen'
+const BASE = 'base'
+const seen = () => { try { return localStorage.getItem(SETUP_SEEN) === '1' } catch { return false } }
+const remember = () => { try { localStorage.setItem(SETUP_SEEN, '1') } catch { /* private mode: asked again next time */ } }
+
+/**
+ * The first step in a new workspace: it has no modules and no images, so the first login offers the hub's set
+ * "base" and one image. One button does both; each is one hub call and one commit.
+ */
+export default function Setup() {
+  const { canWrite } = useRole()
+  const [hub, setHub] = useState<HubCatalog | null>(null)
+  const [image, setImage] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [done, setDone] = useState<{ modules: string[]; image: string } | null>(null)
+
+  useEffect(() => {
+    if (!canWrite || seen()) return
+    let stale = false
+    Promise.all([api.modules(), api.images(), api.hub()]).then(([mods, imgs, h]) => {
+      if (stale || mods.length > 0 || imgs.images.length > 0) return
+      const usable = h.images.filter((i) => i.compatible)
+      if (!h.sets.some((s) => s.id === BASE) && !usable.length) return
+      setImage((usable.find((i) => i.id.startsWith('ubuntu')) ?? usable[0])?.id ?? '')
+      setHub(h)
+    }).catch(() => { /* no hub, no offer: the pages show their own errors */ })
+    return () => { stale = true }
+  }, [canWrite])
+
+  if (!hub) return null
+  const base = hub.sets.find((s) => s.id === BASE)
+  const images = hub.images.filter((i) => i.compatible)
+  const names = new Map(hub.modules.map((m) => [m.id, m.name]))
+  const close = () => { remember(); setHub(null) }
+  const run = async () => {
+    setBusy(true); setError(null)
+    try {
+      // two hub calls; when the second fails the first stays done and the dialog says so
+      const set = base ? await api.hubInstallSet(BASE) : { installed: [] }
+      if (image) {
+        try { await api.hubAddImage(image) } catch (e) {
+          throw new Error(`${base ? `The set is installed (${plural(set.installed.length, 'module')}), but the image was not added: ` : ''}${(e as Error).message}`, { cause: e })
+        }
+      }
+      remember()
+      setDone({ modules: set.installed.map((x) => x.id), image })
+    } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
+  }
+
+  if (done) return (
+    <Modal title="The workspace is set up" onClose={close} className="narrow">
+      <p className="status-line ok-text setup-done"><Led tone="ok" />
+        {done.modules.length > 0 && <>Installed {plural(done.modules.length, 'module')} from the hub. </>}
+        {done.image && <>Added the image {hub.images.find((i) => i.id === done.image)?.name ?? done.image}.</>}</p>
+      <ol className="setup-next">
+        {done.image && <li><strong>Build the image</strong> once on the Images page: Proxer downloads it and turns it into a Proxmox template.</li>}
+        {done.modules.length > 0 && <li><strong>Choose the baseline</strong>: the modules every machine gets, under Modules.</li>}
+        <li><strong>Create a machine</strong> under Machines.</li>
+      </ol>
+      <div className="row gap modal-foot">
+        <span className="grow" />
+        <button onClick={close}>Close</button>
+        {done.modules.length > 0 && <button onClick={() => { close(); go('/modules/~baseline') }}>Edit the baseline</button>}
+        <button className="primary" onClick={() => { close(); go(done.image ? '/images' : '/modules') }}>{done.image ? 'Open Images' : 'Open Modules'}</button>
+      </div>
+    </Modal>
+  )
+
+  return (
+    <Modal title="Set up this workspace" onClose={close} className="setup">
+      <ErrorBox error={error} />
+      <p>This workspace has no modules and no images yet. Both come from the <strong>hub</strong>, the public catalog Proxer installs from. Start with what every machine should have; everything can be changed or removed later.</p>
+      {base && (
+        <section className="setup-part">
+          <h4><Icon name="layers" size={15} /> Set: {base.name} <span className="muted small">{plural(base.modules.length, 'module')}</span></h4>
+          <p className="muted small">{base.description}</p>
+          <div className="chips small">{base.modules.map((id) => <span key={id} className="chip" title={id}>{names.get(id) ?? id}</span>)}</div>
+        </section>
+      )}
+      {images.length > 0 && (
+        <section className="setup-part">
+          <h4><Icon name="image" size={15} /> Image <span className="muted small">the system new machines start from</span></h4>
+          <div className="setup-images" role="radiogroup" aria-label="Image">
+            {images.map((i) => (
+              <label key={i.id} className={image === i.id ? 'setup-image active' : 'setup-image'}>
+                <input type="radio" name="setup-image" checked={image === i.id} onChange={() => setImage(i.id)} />
+                <span><strong>{i.name}</strong><span className="muted small"> {i.version}</span></span>
+              </label>
+            ))}
+            <label className={image === '' ? 'setup-image active' : 'setup-image'}>
+              <input type="radio" name="setup-image" checked={image === ''} onChange={() => setImage('')} />
+              <span>No image now</span>
+            </label>
+          </div>
+        </section>
+      )}
+      <p className="muted small">More modules, sets and images are under Modules → Hub and Images → From the hub.</p>
+      <div className="row gap modal-foot">
+        <span className="grow" />
+        <button onClick={close} title="The hub stays available under Modules and Images">Not now</button>
+        <button className="primary" disabled={busy || (!base && !image)} onClick={run}>
+          {busy ? 'Setting up…' : base && image ? 'Install the set and add the image' : base ? 'Install the set' : 'Add the image'}</button>
+      </div>
+    </Modal>
+  )
+}
