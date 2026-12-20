@@ -779,3 +779,26 @@ def test_destroy_that_finished_keeps_its_real_status(env, cancel_after_destroy):
     j = run_any(c, "destroy", "a01")  # one target: nothing is left to skip when the cancel arrives
     assert j["status"] == "succeeded" and j["cancel_requested"], j["log"]
     assert 100 not in c.pve.vms
+
+
+def test_two_spec_files_for_one_vm_block_apply_and_destroy(env):
+    c = env
+    assert c.put("/api/vms/web01", json={"name": "web01"}).status_code == 200
+    assert run(c, "apply")["status"] == "succeeded" and 100 in c.pve.vms
+    # a hand edit in git: a second file with another name inside and the same VM ID
+    spec = yaml.safe_load((c.ws / "vms" / "web01.yaml").read_text())
+    (c.ws / "vms" / "copy.yaml").write_text(yaml.safe_dump({**spec, "name": "web02", "cores": 8}))
+    c.pve.calls.clear()
+    j = run(c, "plan")
+    notes = [e for e in j["events"] if e["type"] == "plan"][0]["changes"]
+    assert [n["kind"] for n in notes] == ["error", "error"]
+    assert all("vms/copy.yaml, vms/web01.yaml" in n["note"] for n in notes)
+    for act, target, opts in (("apply", None, {"allow_destroy": True, "allow_replace": True}),
+                              ("destroy", None, {"all": True}), ("destroy", "web02", {})):
+        j = run(c, act, target, **opts)
+        assert j["status"] == "failed", j["log"]
+        assert any("vms/copy.yaml, vms/web01.yaml" in line for line in j["log"])
+    assert not any(c.pve.paths(m) for m in ("POST", "PUT", "DELETE"))
+    assert c.pve.vms[100]["config"]["cores"] != "8"
+    (c.ws / "vms" / "copy.yaml").unlink()
+    assert run(c, "apply")["status"] == "succeeded"

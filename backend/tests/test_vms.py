@@ -426,3 +426,69 @@ def test_cancel_after_the_last_orphan_is_not_a_stop(pve, client):
     ok = VMApplier(client, Settings(), KEY, r, lambda *a: None, lambda *a: None,
                    ApplyOptions(allow_destroy=True, destroy_vmids={130})).run(plan(client, Settings(), [], KEY))
     assert ok and not r.stopped and 130 not in pve.vms
+
+
+WRITES = ("POST", "PUT", "DELETE")
+
+
+def conflict_apply(client, s, vms, files, opts=None, known=None):
+    r = NullReporter()
+    p = plan(client, s, vms, KEY, known, files=files)
+    applier = VMApplier(client, s, KEY, r, lambda *a: None, lambda *a: None, opts or ApplyOptions(ip_timeout=1))
+    return applier.run(p), r, p
+
+
+def test_two_files_with_the_same_vm_id_block_each_other(pve, client):
+    pve.add_vm(120, "web", tags="proxer", status="running")
+    specs = [VM(name="web", vmid=120, cores=4), VM(name="other", vmid=120, memory_mb=8192)]
+    files = ["vms/web.yaml", "vms/copy.yaml"]
+    p = plan(client, Settings(), specs, KEY, files=files)
+    assert [(c.kind, c.vm, c.vmid) for c in p.changes] == [("error", "web", 120), ("error", "other", 120)]
+    assert all("vms/copy.yaml, vms/web.yaml" in c.note and "VM 120" in c.note for c in p.changes)
+    assert not p.orphans  # claimed twice is still in the spec
+    ok, r, _ = conflict_apply(client, Settings(), specs, files, ApplyOptions(allow_destroy=True, allow_replace=True))
+    assert not ok and not any(pve.paths(m) for m in WRITES)
+    assert sum("vms/copy.yaml, vms/web.yaml" in line for line in r.lines) == 2
+
+
+def test_conflict_through_remembered_id_and_through_the_name(pve, client):
+    pve.add_vm(120, "web", tags="proxer")
+    pve.add_vm(121, "db", tags="proxer")
+    # "web" has no ID in its file and is found by name; "app" is remembered as VM 121 from an earlier apply
+    specs = [VM(name="web"), VM(name="web-new", vmid=120), VM(name="app"), VM(name="db", vmid=121)]
+    files = [f"vms/{n}.yaml" for n in ("web", "web-new", "app", "db")]
+    ok, r, p = conflict_apply(client, Settings(), specs, files, known={"app": 121})
+    assert not ok and len(p.conflicts) == 4 and not any(pve.paths(m) for m in WRITES)
+    notes = {c.vm: c.note for c in p.conflicts}
+    assert "vms/web-new.yaml, vms/web.yaml" in notes["web"] and "VM 120" in notes["web-new"]
+    assert "vms/app.yaml, vms/db.yaml" in notes["app"] and "VM 121" in notes["db"]
+
+
+def test_two_files_with_the_same_name_are_not_built_twice(pve, client):
+    specs = [VM(name="web"), VM(name="web", cores=4)]
+    ok, r, p = conflict_apply(client, Settings(), specs, ["vms/web.yaml", "vms/web2.yaml"])
+    assert not ok and [c.kind for c in p.changes] == ["error", "error"]
+    assert all("'web'" in c.note and "vms/web.yaml, vms/web2.yaml" in c.note for c in p.changes)
+    assert not any(pve.paths(m) for m in WRITES)
+
+
+def test_a_conflict_blocks_destroy_and_replace_but_not_other_machines(pve, client):
+    s = Settings()
+    assert apply(client, s, [VM(name="keep"), VM(name="moved")])[0]
+    pve.add_image_template(9001, "debian-13", "debian-13")
+    pve.add_vm(130, "old", tags="proxer")
+    pve.add_vm(120, "web", tags="proxer")
+    pve.calls.clear()
+    specs = [VM(name="keep", vmid=100, cores=4), VM(name="moved", vmid=101, image="debian-13"),
+             VM(name="web", vmid=120), VM(name="twin", vmid=120)]
+    files = [f"vms/{n}.yaml" for n in ("keep", "moved", "web", "twin")]
+    ok, r, p = conflict_apply(client, s, specs, files,
+                              ApplyOptions(allow_destroy=True, allow_replace=True, destroy_vmids={130}, ip_timeout=1))
+    assert not ok and not pve.paths("DELETE")
+    assert {100, 101, 120, 130} <= set(pve.vms) and pve.vms[100]["config"]["cores"] == "4"
+    assert r.lines.index(next(x for x in r.lines if "vms/twin.yaml" in x)) < \
+        r.lines.index(next(x for x in r.lines if "keep" in x and "vms/" not in x))
+    # without the second file the same plan runs
+    ok, r, p = conflict_apply(client, s, specs[:3], files[:3],
+                              ApplyOptions(allow_destroy=True, allow_replace=True, destroy_vmids={130}, ip_timeout=1))
+    assert ok and not p.conflicts and 130 not in pve.vms, r.lines

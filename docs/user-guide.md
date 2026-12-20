@@ -1633,6 +1633,9 @@ options of ad-hoc runs; in the steps of a job definition all three are refused.
 With `allow_destroy`, pass the VM IDs you checked in the plan as `destroy_vmids` (the UI does).
 Nothing is destroyed while a file under `vms/` does not load: fix the file first (the plan lists it
 as an error).
+The same holds while two files under `vms/` describe the same VM (the same `vmid` or the same
+`name`, which a hand edit in git can produce): the plan shows an error with both file names, these
+machines are left alone, and nothing is destroyed or replaced until one of the files is removed.
 Without the list Proxer destroys at most 3 VMs that left the spec, and none when the spec has no
 VMs at all, so a wrong or empty workspace cannot wipe the cluster.
 

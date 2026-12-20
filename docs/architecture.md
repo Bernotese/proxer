@@ -79,6 +79,9 @@ Rules:
   they are never replaced, and without the `proxer` tag the plan lists them as `unmanaged` and
   every run skips them, guest included. The tag is added only by `POST /api/vms/{name}/manage`.
   While any `vms/*.yaml` does not load, nothing is destroyed (its VM would look like an orphan).
+  Two spec files that claim the same VM (the same VM ID, also a remembered one or one found by name,
+  or the same machine name) are an error for both: the plan names the files, those machines are left
+  alone and the run neither destroys nor replaces anything until one file is gone.
   A replace first checks that the new VM can be built (template, node) and keeps the old one
   otherwise. Templates are never destroyed by VM actions. Disks only grow.
 - **Module files stay in the module.** `file.src` and `template.src` must resolve inside the
