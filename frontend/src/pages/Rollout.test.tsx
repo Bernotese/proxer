@@ -97,3 +97,30 @@ describe('approvals of a plan that is read again', () => {
     expect(button('Deploy')!.disabled).toBe(false)
   })
 })
+
+describe('what the start button says about unticked changes', () => {
+  const hints = () => [...host.querySelectorAll('.ro-hint')].map((e) => e.textContent ?? '')
+  const pick = (n: number) => click(host.querySelectorAll('input[type=radio]')[n])
+
+  it('explains destroy and replace on their own, per action, and follows the ticks', async () => {
+    rollout.mockResolvedValueOnce(plan([change('old01', 'destroy', 101), change('web01', 'replace', 102)]))
+    await render()
+    expect(hints()).toHaveLength(2)
+    expect(hints()[0]).toContain('old01 (#101) is left as it is')
+    expect(hints()[1]).toContain('web01 (#102) is not replaced and the run fails')
+    expect(hints()[1]).toContain('no software is installed or configured')
+    await pick(1) // apply
+    expect(hints()[1]).toContain('the spec is not applied for it')
+    await click(ticks()[0])
+    expect(hints()).toHaveLength(1)
+    expect(hints()[0]).toContain('web01')
+  })
+
+  it('says nothing about replacements for software only', async () => {
+    rollout.mockResolvedValueOnce(plan([change('web01', 'replace', 102)]))
+    await render()
+    await pick(2) // configure
+    expect(hints()).toEqual([])
+    expect(host.querySelector('.ro-go')!.textContent).not.toMatch(/replac|tick/i)
+  })
+})
