@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, type ApiError } from '../api'
-import { Badge, Card, ErrorBox, Led, Modal } from '../components/ui'
+import { Badge, Card, ErrorBox, ErrorText, Led, Modal } from '../components/ui'
 import { Icon } from '../components/icons'
 import RunButtons from '../components/RunButtons'
 import { show } from '../components/PlanTable'
@@ -151,31 +151,41 @@ export default function VmList() {
   )
 }
 
-type PowerAction = 'start' | 'shutdown' | 'stop' | 'reboot'
+export type PowerAction = 'start' | 'shutdown' | 'stop' | 'reboot'
 const POWER_WORD: Record<PowerAction, string> = { start: 'Start', shutdown: 'Shut down', stop: 'Stop', reboot: 'Reboot' }
 
 /**
  * Asks before a power action and says what it does not do: the spec stays as it is. For start and
  * shutdown/stop it offers to write `started` into the spec too (PUT /api/vms/<name>), so the next deploy agrees.
+ * These are two steps and the dialog reports them apart: the spec can be saved while the run did not start
+ * (409, another run is in the way). Trying again then does only the step that is missing.
  */
-function PowerDialog({ vm, action, onClose, onSpecChange }: { vm: VM; action: PowerAction; onClose: () => void; onSpecChange: () => void }) {
+export function PowerDialog({ vm, action, onClose, onSpecChange }: { vm: VM; action: PowerAction; onClose: () => void; onSpecChange: () => void }) {
   const [act, setAct] = useState<PowerAction>(action)
   const wantStarted = act === 'start'
   const differs = act !== 'reboot' && vm.started !== wantStarted
   const [alsoSpec, setAlsoSpec] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [saved, setSaved] = useState(false)
+  const [failed, setFailed] = useState<{ step: 'save' | 'run'; message: string } | null>(null)
   const run = async () => {
-    setBusy(true); setError(null)
+    setBusy(true); setFailed(null)
+    if (differs && alsoSpec && !saved) {
+      // not saved means no power run either: the spec and the machine would disagree without a word
+      try { await api.saveVm({ ...vm, started: wantStarted }) } catch (e) {
+        setFailed({ step: 'save', message: (e as Error).message }); setBusy(false)
+        return
+      }
+      setSaved(true); onSpecChange()
+    }
     try {
-      if (differs && alsoSpec) { await api.saveVm({ ...vm, started: wantStarted }); onSpecChange() }
       const j = await api.startJob('power', vm.name, { action: act })
       go(`/jobs/${j.id}`)
-    } catch (e) { setError((e as Error).message); setBusy(false) }
+    } catch (e) { setFailed({ step: 'run', message: (e as Error).message }); setBusy(false) }
   }
+  const word = POWER_WORD[act]
   return (
-    <Modal className="narrow" title={`${POWER_WORD[act]} ${vm.name}?`} onClose={onClose}>
-      <ErrorBox error={error} />
+    <Modal className="narrow" title={`${word} ${vm.name}?`} onClose={onClose}>
       <div className="stack">
         {act !== 'start' && act !== 'reboot' && (
           <div className="segmented" role="radiogroup" aria-label="How to stop">
@@ -188,9 +198,9 @@ function PowerDialog({ vm, action, onClose, onSpecChange }: { vm: VM; action: Po
             : act === 'start' ? 'The VM is started on Proxmox now.'
               : act === 'stop' ? 'The VM is switched off at once, like pulling the plug.'
                 : 'The guest is asked to shut down cleanly.'}
-          {' '}This is a one-off action: the spec is not changed.
+          {!saved && ' This is a one-off action: the spec is not changed.'}
         </p>
-        {differs && (
+        {differs && !saved && (
           <>
             <p className="warn small">
               <Icon name="alert" size={13} />
@@ -203,10 +213,23 @@ function PowerDialog({ vm, action, onClose, onSpecChange }: { vm: VM; action: Po
             </label>
           </>
         )}
+        {(saved || failed) && (
+          <div className="stack small">
+            {saved && <p data-step="save" role="status"><Led tone="ok" label="done" /> Spec saved: it now says <code>started: {String(wantStarted)}</code> (one commit).</p>}
+            {failed?.step === 'save' && (
+              <p data-step="save" role="alert"><Led tone="bad" label="failed" /> Spec not saved: <ErrorText error={failed.message} /> No run was started, the machine is as it was.</p>
+            )}
+            {failed?.step === 'run' && (
+              <p data-step="run" role="alert"><Led tone="bad" label="failed" /> Run not started: <ErrorText error={failed.message} />
+                {saved && <> The machine itself is unchanged; “{word} again” starts only the run.</>}</p>
+            )}
+            {busy && saved && <p data-step="run"><Led tone="busy" label="in progress" /> Starting the run…</p>}
+          </div>
+        )}
       </div>
       <div className="row gap modal-foot" style={{ justifyContent: 'flex-end' }}>
-        <button onClick={onClose}>Cancel</button>
-        <button className={act === 'start' ? 'primary' : 'danger'} disabled={busy} onClick={run}>{POWER_WORD[act]}</button>
+        <button onClick={onClose}>{saved ? 'Close' : 'Cancel'}</button>
+        <button className={act === 'start' ? 'primary' : 'danger'} disabled={busy} onClick={run}>{failed ? `${word} again` : word}</button>
       </div>
     </Modal>
   )
