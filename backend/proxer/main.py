@@ -515,7 +515,10 @@ async def login(body: LoginIn, request: Request, response: Response) -> dict:
         log.warning("failed login for user %r from %s", user[:64], client)
         await asyncio.sleep(1)  # slow down guessing
         raise HTTPException(401, "Wrong user name or password.")
-    _set_session(response, request, user)
+    try:
+        _set_session(response, request, user)
+    except KeyError:  # the account was removed while its password was checked
+        raise HTTPException(401, "Wrong user name or password.") from None
     log.info("login: user %s from %s", user, client)
     return {"ok": True, "user": user}
 

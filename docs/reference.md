@@ -105,7 +105,8 @@ What a user sees of the secret store is set per secret environment, not by the r
 Everyone changes their own password under Settings. The scrypt hash of the owner is stored in
 `/etc/proxer/admin.hash`, further users in `/etc/proxer/users.json`, and sessions are signed with
 `/etc/proxer/session.key` (all mode 600). Changing a password logs out that user's sessions
-(changing the owner's logs out everyone). After 5 wrong passwords from one address, login is
+(changing the owner's logs out everyone). Deleting a user ends their sessions for good: a new
+account with the same name is a different account, and an old session is not valid for it. After 5 wrong passwords from one address, login is
 locked for that address for 15 minutes.
 
 If a reverse proxy with its own login (Authelia, Authentik, …) sits in front of Proxer, you can

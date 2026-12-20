@@ -407,8 +407,14 @@ Users or with `proxer user add`. A role maps to a token scope (`admin` → admin
 write, `viewer` → read), so users and tokens pass the same check (`main._scope_allows`).
 
 A login sets an HttpOnly, SameSite=Strict cookie holding
-`<user>-<epoch>-<random hex>.<expiry>.<HMAC-SHA256>`, signed with `/etc/proxer/session.key`;
-sessions last 12 hours and survive restarts. Logging out puts the session on a revocation list
+`<user>-<account id>-<epoch>-<random hex>.<expiry>.<HMAC-SHA256>` (the owner's:
+`admin-0-<random hex>.…`), signed with `/etc/proxer/session.key`; sessions last 12 hours and
+survive restarts. The account id is a random value written to `users.json` when the account is
+created and never used again, so a session belongs to exactly one account: it ends when the
+account is deleted and stays ended when a new account gets the same name. Accounts created
+before account ids existed get theirs at the next login; session cookies of further users from
+before that update are not accepted, so those users log in once again (the owner's sessions keep
+working). Logging out puts the session on a revocation list
 (`sessions-revoked.json`) until it would expire. Changing the owner's password rotates the key,
 which ends every session; changing another user's password or role, or disabling them, bumps that
 user's epoch, which ends only their sessions. Old password hashes (scrypt N=2^14) are re-hashed

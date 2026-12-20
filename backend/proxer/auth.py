@@ -8,10 +8,17 @@ by an admin in the UI or with `proxer user`; each has a role:
     operator  changes the spec and runs jobs; secrets only in environments that grant it access
     viewer    reads the spec, the jobs and the logs; secrets only where an environment grants it
 
-Sessions are HMAC-signed cookies (``<user>-<epoch>-<random>.<expiry>.<sig>``), so they survive
-restarts and need no database. Changing the owner's password rotates the signing key, which logs
-out every session; changing another user's password, role or disabling them bumps their epoch,
-which logs out that user's sessions only.
+Sessions are HMAC-signed cookies, so they survive restarts and need no database. The owner's is
+``admin-0-<random>.<expiry>.<sig>``; a further user's is
+``<user>-<account id>-<epoch>-<random>.<expiry>.<sig>``. The account id is made once when the
+account is created and never reused, so a session belongs to one account for its whole life: it
+ends with the account, also when a new account gets the same name later. Changing the owner's
+password rotates the signing key, which logs out every session; changing another user's password,
+role or disabling them bumps their epoch, which logs out that user's sessions only.
+
+Accounts from before account ids get theirs at the next login. Cookies of further users from
+before (``<user>-<epoch>-<random>``) are not accepted any more: those users log in once again.
+The owner's cookies keep working.
 """
 from __future__ import annotations
 
@@ -100,6 +107,10 @@ def _write_private(path: Path, content: str) -> None:
     os.replace(tmp, path)
 
 
+def _new_account_id() -> str:
+    return secrets.token_hex(8)
+
+
 OWNER = "admin"
 ROLES = ("admin", "operator", "viewer")
 # What a role may do with the API, in token scopes (see main._scope_allows).
@@ -158,6 +169,20 @@ class Auth:
         return ok
 
     # --- further users (users.json) ---------------------------------------------------------------
+    def _account_id(self, name: str, create: bool = False) -> str:
+        """The id the account was created with ("" if there is no such account). An account from
+        before account ids gets one when `create` is set."""
+        u = self._users().get(name)
+        if u is None:
+            return ""
+        if not u.get("id") and create:
+            try:
+                self._set_user(name)
+            except KeyError:
+                return ""
+            u = self._users().get(name) or {}
+        return str(u.get("id") or "")
+
     def _users(self) -> dict[str, dict]:
         data = load_json(self.users_file, {})  # a corrupt file is moved aside, never overwritten
         return {k: v for k, v in data.items() if isinstance(v, dict) and k != OWNER}
@@ -171,6 +196,8 @@ class Auth:
             if name not in data:
                 raise KeyError(name)
             data[name].update(changes)
+            if not data[name].get("id"):  # an account from before account ids
+                data[name]["id"] = _new_account_id()
             if bump:
                 data[name]["epoch"] = int(data[name].get("epoch", 0)) + 1
             self._save_users(data)
@@ -221,7 +248,7 @@ class Auth:
             if name == OWNER or name in data:
                 raise ValueError(f"a user named '{name}' exists already")
             data[name] = {"hash": hash_password(password), "role": role, "display_name": display_name[:64],
-                          "disabled": False, "created": time.time(), "epoch": 0}
+                          "disabled": False, "created": time.time(), "epoch": 0, "id": _new_account_id()}
             self._save_users(data)
 
     def update_user(self, name: str, *, role: str | None = None, disabled: bool | None = None,
@@ -266,7 +293,14 @@ class Auth:
         return 0 if name == OWNER else int(self._users().get(name, {}).get("epoch", 0))
 
     def issue(self, user: str = OWNER) -> str:
-        payload = f"{user}-{self._epoch(user)}-{secrets.token_hex(8)}.{int(time.time()) + SESSION_TTL}"
+        """A session cookie for the user. Raises KeyError when there is no such account."""
+        who = user
+        if user != OWNER:
+            account = self._account_id(user, create=True)
+            if not account:
+                raise KeyError(user)
+            who = f"{user}-{account}"
+        payload = f"{who}-{self._epoch(user)}-{secrets.token_hex(8)}.{int(time.time()) + SESSION_TTL}"
         return f"{payload}.{self._sign(payload)}"
 
     def _revoked(self) -> dict[str, float]:
@@ -278,8 +312,8 @@ class Auth:
             return {}
 
     def session_user(self, token: str | None) -> str | None:
-        """The user a valid session cookie belongs to (None: invalid, expired, logged out, user gone
-        or disabled, or their password/role changed since)."""
+        """The user a valid session cookie belongs to (None: invalid, expired, logged out, the account
+        it was issued for is gone or disabled, or its password/role changed since)."""
         if not token or token.count(".") != 2:
             return None
         sid, exp, sig = token.split(".")
@@ -292,9 +326,16 @@ class Auth:
         parts = sid.split("-")
         if len(parts) == 2 and parts[0] == OWNER:  # sessions from before 0.5
             return OWNER
-        if len(parts) != 3 or not parts[1].isdigit():
+        if len(parts) == 3 and parts[0] == OWNER:
+            return OWNER if parts[1] == "0" else None
+        # A further user's session names the account it was issued for. The three-part form from
+        # before account ids names none and is refused.
+        if len(parts) != 4 or parts[0] == OWNER or not parts[2].isdigit():
             return None
-        user, epoch = parts[0], int(parts[1])
+        user, account, epoch = parts[0], parts[1], int(parts[2])
+        stored = self._account_id(user)
+        if not stored or not hmac.compare_digest(account.encode(), stored.encode()):
+            return None
         if self.role(user) is None or epoch != self._epoch(user):
             return None
         return user
