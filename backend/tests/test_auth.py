@@ -121,3 +121,46 @@ def test_cli_passwd(tmp_path, monkeypatch, mod):
     assert mod.auth.check_password("from stdin pw")
     monkeypatch.setattr("sys.stdin", io.StringIO("short\n"))
     assert cli.main(["passwd", "--stdin"]) == 1
+
+
+def test_password_length_limits_are_the_same_everywhere(client, mod, monkeypatch):
+    import io
+
+    from proxer import cli
+    longest, too_long = "p" * mod.MAX_PASSWORD, "p" * (mod.MAX_PASSWORD + 1)
+    st = client.get("/api/auth/status").json()
+    assert (st["min_password"], st["max_password"]) == (8, 1024)
+    client.post("/api/auth/login", json={"password": PW})
+
+    # account creation: refused before anything is written, the longest allowed one works
+    for bad in ("short", too_long):
+        r = client.post("/api/users", json={"name": "erin", "password": bad})
+        assert r.status_code == 422 and "password must be at" in r.json()["detail"]
+    assert mod.auth.role("erin") is None
+    assert client.post("/api/users", json={"name": "erin", "password": longest, "role": "operator"}).status_code == 200
+    with TestClient(mod.app) as erin:
+        assert erin.post("/api/auth/login", json={"username": "erin", "password": longest}).status_code == 200
+
+        # an admin sets a user's password: a refused one changes nothing, not even the role sent with it
+        r = client.put("/api/users/erin", json={"password": too_long, "role": "viewer"})
+        assert r.status_code == 422 and mod.auth.role("erin") == "operator"
+        assert erin.get("/api/vms").status_code == 200  # still logged in
+        # the user's own change
+        for bad in ("short", too_long):
+            assert erin.post("/api/auth/password", json={"current": longest, "new": bad}).status_code == 422
+        assert erin.get("/api/vms").status_code == 200 and mod.auth.check_password(longest, "erin")
+
+    # the owner: API and CLI refuse the same lengths, password and session stay as they were
+    assert client.post("/api/auth/password", json={"current": PW, "new": too_long}).status_code == 422
+    for bad in ("short", too_long):
+        monkeypatch.setattr("sys.stdin", io.StringIO(bad + "\n"))
+        assert cli.main(["passwd", "--stdin"]) == 1
+        monkeypatch.setattr("sys.stdin", io.StringIO(bad + "\n"))
+        assert cli.main(["passwd", "--user", "erin", "--stdin"]) == 1
+        monkeypatch.setattr("sys.stdin", io.StringIO(bad + "\n"))
+        assert cli.main(["user", "add", "frank", "--stdin"]) == 1
+    assert mod.auth.role("frank") is None and mod.auth.check_password(longest, "erin")
+    assert client.get("/api/vms").status_code == 200 and mod.auth.check_password(PW)
+    assert not mod.auth.check_password(too_long)
+    assert client.post("/api/auth/password", json={"current": PW, "new": longest}).status_code == 200
+    assert client.get("/api/vms").status_code == 200 and mod.auth.check_password(longest)

@@ -19,7 +19,19 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
 from . import __version__, logs
-from .auth import COOKIE, MIN_PASSWORD, OWNER, ROLE_SCOPE, ROLES, SESSION_TTL, Auth, LoginLimiter, TokenStore
+from .auth import (
+    COOKIE,
+    MAX_PASSWORD,
+    MIN_PASSWORD,
+    OWNER,
+    ROLE_SCOPE,
+    ROLES,
+    SESSION_TTL,
+    Auth,
+    LoginLimiter,
+    TokenStore,
+    validate_password,
+)
 from .backup import lock_workspace
 from .certificates_api import register as register_certificates
 from .config import (
@@ -456,7 +468,7 @@ def health() -> dict:
 def auth_status(request: Request) -> dict:
     return {"auth_enabled": not AUTH_DISABLED, "configured": auth.configured,
             "logged_in": AUTH_DISABLED or auth.valid(request.cookies.get(COOKIE)),
-            "min_password": MIN_PASSWORD}
+            "min_password": MIN_PASSWORD, "max_password": MAX_PASSWORD}
 
 
 @app.get("/api/auth/me")
@@ -558,6 +570,8 @@ def update_user(name: str, body: UserIn, request: Request) -> dict:
         raise HTTPException(403, "only the owner can change the owner's password (log in as 'admin' and use "
                                  "Settings, or run `proxer passwd` in the container)")
     try:
+        if body.password:
+            validate_password(body.password)  # before the role or anything else changes
         if name != OWNER or body.role not in (None, "admin") or body.disabled:
             auth.update_user(name, role=body.role, disabled=body.disabled, display_name=body.display_name)
         if body.password:
