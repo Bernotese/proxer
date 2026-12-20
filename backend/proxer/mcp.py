@@ -92,6 +92,11 @@ TOOLS: list[Tool] = [
          "GET", lambda a: "/api/auth/me", sample="/api/auth/me"),
     Tool("proxer_info", "Proxer version, workspace path and whether the Proxmox token and SSH key are set.",
          "GET", lambda a: "/api/info", sample="/api/info"),
+    Tool("proxer_update_check", "Before an update of Proxer itself (read-only, starts nothing): installed version, "
+         "what an update installs, releases in between, free disk space, rollback points, the commands root runs. "
+         "lookup=true also asks the repository for its releases.",
+         "GET", lambda a: "/api/update" + ("?lookup=true" if a.get("lookup") else ""),
+         {"lookup": {"type": "boolean"}}, sample="/api/update"),
     Tool("get_schema", "JSON Schema of a workspace file type, to build valid input for save_vm and others.",
          "GET", lambda a: f"/api/schema/{_q(a['kind'])}",
          {"kind": {"type": "string", "enum": ["vm", "host", "image", "module", "settings", "baseline", "job",

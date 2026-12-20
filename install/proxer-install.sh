@@ -304,7 +304,21 @@ create_rollback_point() {
   while IFS= read -r old; do
     [[ -n "$old" && -d "$ROLLBACK_DIR/$old" ]] && rm -rf "${ROLLBACK_DIR:?}/$old"
   done < <(find "$ROLLBACK_DIR" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -printf '%f\n' | sort | head -n "-$PROXER_ROLLBACK_KEEP")
+  publish_rollback_points || msg_warn "Could not write the list of rollback points for the web UI"
   msg_ok "Saved the rollback point $name ($(du -sh --apparent-size "$dir" | cut -f1) in $ROLLBACK_DIR)"
+}
+
+# Names, versions, dates and sizes of the rollback points, for the update check of the web UI
+# (GET /api/update): the service user cannot read $ROLLBACK_DIR, and this list holds nothing secret.
+publish_rollback_points() {
+  local d list="$APP_DIR/rollback-points"
+  while IFS= read -r d; do
+    [[ -f "$ROLLBACK_DIR/$d/meta" ]] || continue
+    printf '%s\t%s\t%s\t%s\n' "$d" "$(sed -n 's/^version=//p' "$ROLLBACK_DIR/$d/meta" | head -n 1)" \
+      "$(sed -n 's/^created=//p' "$ROLLBACK_DIR/$d/meta" | head -n 1)" "$(du -sb "$ROLLBACK_DIR/$d" | cut -f1)"
+  done < <(find "$ROLLBACK_DIR" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -printf '%f\n' | sort) >"$list.tmp"
+  chmod 0644 "$list.tmp"
+  mv "$list.tmp" "$list"
 }
 
 build_ui() {
