@@ -435,10 +435,10 @@ def test_allow_replace_is_removed_from_existing_jobs(tmp_path, caplog):
 # --- a replace is bound to what was confirmed ----------------------------------------------------
 def two_built(client, pve):
     """web01 (VM 100) and db01 (VM 101, with a data disk), both built from ubuntu-24.04."""
-    ok, r, ids = apply(client, [VM(name="web01"), VM(name="db01", disks=[{"size_gb": 50}])])
+    ok, r, ids = apply(client, [VM(name="web01", image=IMG), VM(name="db01", image=IMG, disks=[{"size_gb": 50}])])
     assert ok and ids == {"web01": 100, "db01": 101}, r.lines
     pve.calls.clear()
-    return VM(name="web01", vmid=100), VM(name="db01", vmid=101, disks=[{"size_gb": 50}])
+    return VM(name="web01", image=IMG, vmid=100), VM(name="db01", image=IMG, vmid=101, disks=[{"size_gb": 50}])
 
 
 WRITES = ("POST", "PUT", "DELETE")
@@ -587,7 +587,7 @@ HOUR = 3600
 
 def replace_plan(client, pve, s):
     """web01 = VM 100 with a data disk, and a spec that replaces it."""
-    ok, r, ids = apply(client, [VM(name="web01", disks=[{"size_gb": 50}])], s)
+    ok, r, ids = apply(client, [VM(name="web01", image=IMG, disks=[{"size_gb": 50}])], s)
     assert ok and ids == {"web01": 100}, r.lines
     pve.calls.clear()
     return VM(name="web01", vmid=100, image="debian-13", disks=[{"size_gb": 50}])
@@ -654,7 +654,7 @@ def test_block_rule_lets_a_current_backup_through_and_warn_only_says_it(pve, cli
     # warn (the default): a missing backup is said, the confirmed replace still happens
     s = Settings()
     pve.storage_content["pbs"] = []
-    back = VM(name="web01", vmid=100, disks=[{"size_gb": 50}])
+    back = VM(name="web01", image=IMG, vmid=100, disks=[{"size_gb": 50}])
     ok, r, _ = apply(client, [back], s, allow_replace=True)
     assert ok and any(line.startswith("! web01: last backup of VM 100: none found on pbs") for line in r.lines)
 

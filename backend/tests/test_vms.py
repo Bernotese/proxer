@@ -399,7 +399,7 @@ def test_cancel_keeps_the_remaining_orphans(pve, client):
     pve.add_vm(130, "old1", tags="proxer", status="running")
     pve.add_vm(131, "old2", tags="proxer", status="running")
     pve.add_vm(150, "keep", tags="proxer")
-    s, keep = Settings(), VM(name="keep", vmid=150)
+    s, keep = Settings(), VM(name="keep", image=IMG, vmid=150)
     r = Cancelling("VM 130 destroyed")
     applier = VMApplier(client, s, KEY, r, lambda *a: None, lambda *a: None,
                         ApplyOptions(allow_destroy=True, destroy_vmids={130, 131}))
@@ -441,7 +441,7 @@ def conflict_apply(client, s, vms, files, opts=None, known=None):
 
 def test_two_files_with_the_same_vm_id_block_each_other(pve, client):
     pve.add_vm(120, "web", tags="proxer", status="running")
-    specs = [VM(name="web", vmid=120, cores=4), VM(name="other", vmid=120, memory_mb=8192)]
+    specs = [VM(name="web", image=IMG, vmid=120, cores=4), VM(name="other", image=IMG, vmid=120, memory_mb=8192)]
     files = ["vms/web.yaml", "vms/copy.yaml"]
     p = plan(client, Settings(), specs, KEY, files=files)
     assert [(c.kind, c.vm, c.vmid) for c in p.changes] == [("error", "web", 120), ("error", "other", 120)]
@@ -456,7 +456,8 @@ def test_conflict_through_remembered_id_and_through_the_name(pve, client):
     pve.add_vm(120, "web", tags="proxer")
     pve.add_vm(121, "db", tags="proxer")
     # "web" has no ID in its file and is found by name; "app" is remembered as VM 121 from an earlier apply
-    specs = [VM(name="web"), VM(name="web-new", vmid=120), VM(name="app"), VM(name="db", vmid=121)]
+    specs = [VM(name="web", image=IMG), VM(name="web-new", image=IMG, vmid=120), VM(name="app", image=IMG),
+             VM(name="db", image=IMG, vmid=121)]
     files = [f"vms/{n}.yaml" for n in ("web", "web-new", "app", "db")]
     ok, r, p = conflict_apply(client, Settings(), specs, files, known={"app": 121})
     assert not ok and len(p.conflicts) == 4 and not any(pve.paths(m) for m in WRITES)
@@ -466,7 +467,7 @@ def test_conflict_through_remembered_id_and_through_the_name(pve, client):
 
 
 def test_two_files_with_the_same_name_are_not_built_twice(pve, client):
-    specs = [VM(name="web"), VM(name="web", cores=4)]
+    specs = [VM(name="web", image=IMG), VM(name="web", image=IMG, cores=4)]
     ok, r, p = conflict_apply(client, Settings(), specs, ["vms/web.yaml", "vms/web2.yaml"])
     assert not ok and [c.kind for c in p.changes] == ["error", "error"]
     assert all("'web'" in c.note and "vms/web.yaml, vms/web2.yaml" in c.note for c in p.changes)
@@ -475,13 +476,13 @@ def test_two_files_with_the_same_name_are_not_built_twice(pve, client):
 
 def test_a_conflict_blocks_destroy_and_replace_but_not_other_machines(pve, client):
     s = Settings()
-    assert apply(client, s, [VM(name="keep"), VM(name="moved")])[0]
+    assert apply(client, s, [VM(name="keep", image=IMG), VM(name="moved", image=IMG)])[0]
     pve.add_image_template(9001, "debian-13", "debian-13")
     pve.add_vm(130, "old", tags="proxer")
     pve.add_vm(120, "web", tags="proxer")
     pve.calls.clear()
     specs = [VM(name="keep", vmid=100, cores=4), VM(name="moved", vmid=101, image="debian-13"),
-             VM(name="web", vmid=120), VM(name="twin", vmid=120)]
+             VM(name="web", image=IMG, vmid=120), VM(name="twin", image=IMG, vmid=120)]
     files = [f"vms/{n}.yaml" for n in ("keep", "moved", "web", "twin")]
     ok, r, p = conflict_apply(client, s, specs, files,
                               ApplyOptions(allow_destroy=True, allow_replace=True, destroy_vmids={130},
