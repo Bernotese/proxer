@@ -1787,8 +1787,13 @@ the dialog also lets you choose another release than the latest
 `PROXER_VERSION=X.Y.Z` names the release; without it the container gets the latest release and
 follows releases from then on, also when it was pinned to one before). Then it
 
-1. takes a snapshot of the container, `proxer-pre-update-<date>` (where the container's storage
-   can do snapshots; the two newest are kept, `PROXER_SNAPSHOT=no` skips it),
+1. takes a snapshot of the container, `proxer-pre-update-<date>` (the two newest are kept,
+   `PROXER_SNAPSHOT=no` skips it). When Proxmox takes none, the update goes on and the script says
+   why, with the message of `pct snapshot`: a storage of the container without snapshots (a
+   directory storage with a raw disk, plain LVM), a bind or device mount among the container's
+   mount points, or anything else. A container installed until 0.12.0 has the shared storage as the
+   bind mount `mp0`, which alone rules a snapshot out; the script first rewrites it as an
+   `lxc.mount.entry` line (same mount, no restart),
 2. fetches and builds the new version while the old one keeps running,
 3. stops Proxer and saves a **rollback point** inside the container: the installed program and web
    UI, `/etc/proxer` (settings, secrets, keys), `/var/lib/proxer` (workspace, secret store, run
@@ -1977,7 +1982,7 @@ written. The log of a single run (what a job did on which machine) is on the run
 | Plan error: "disks can only grow" | Set the disk size back, or recreate the VM. |
 | Module `disks`: "disk … not found on the machine" | The disk is in the layout but not attached yet: run **apply** first (a full rollout does both in order). |
 | Module `disks`: "… already holds a … file system" | The partition has another file system than the layout names. Proxer never formats it: set the layout to what is there, or empty the partition yourself. |
-| Image build: "cannot write the cloud-init snippet" | `/mnt/proxer-storage/snippets` is missing or not writable. Check `pct config <CTID>` for the `mp0` line and the owner ([first-deploy.md](first-deploy.md), step 1). |
+| Image build: "cannot write the cloud-init snippet" | `/mnt/proxer-storage/snippets` is missing or not writable. Check `pct config <CTID>` for the `lxc.mount.entry` line (`mp0` in older installs) and the owner ([first-deploy.md](first-deploy.md), step 1). |
 | Image build: `download-url` 400, "wrong content type" | Storage `proxer` lacks `import` (`pvesm set proxer --content snippets,import`) or PVE is older than 8.4. |
 | Image build: "did not power off" | The build VM could not reach the package mirrors (bridge, VLAN, DHCP). Open its console in Proxmox. It is kept for debugging. |
 | Deploy: "no address yet" | No guest agent (static template) or DHCP failed. Use an image built by Proxer, or set a static IP. |

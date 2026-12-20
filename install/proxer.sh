@@ -130,7 +130,7 @@ Usage: proxer.sh [-y|--yes] [--source DIR] [--new]
 Installs Proxer in a new container. Without -y it shows a settings form in the terminal: every
 setting with its value (container, network, web UI, version, repository and access token), which
 you change by selecting it; "Install" starts. When this host already has a Proxer container, the script
-updates that one instead: it takes a snapshot of the container (where the storage can), saves a
+updates that one instead: it takes a snapshot of the container (where Proxmox can), saves a
 rollback point inside it and installs the new version. A failed update is put back automatically;
 `pct exec CTID -- proxer-rollback` goes back by hand.
 
@@ -611,6 +611,116 @@ Backups:        $(if [[ "$PROXER_BACKUP_ENCRYPT" == yes ]]; then echo encrypted;
 EOF
 }
 
+# --- the shared storage inside the container ---------------------------------------------
+# The host directory is bind-mounted with a raw `lxc.mount.entry` line, not as a mount point
+# (mpN): Proxmox takes no snapshot of a container that has a bind mount as mount point ("snapshot
+# feature is not available", whatever the storage of its root disk can do), and an update starts
+# with a snapshot. Raw lxc.* lines are part of a snapshot's config, so a rollback keeps the mount.
+# `pct set` refuses lxc.* keys, so the line goes into the container's config file, the way
+# Proxmox writes that file itself: under its lock, into a temporary file, then renamed.
+PVE_LXC_DIR=/etc/pve/lxc
+PVE_LOCK_DIR=/run/lock/lxc
+ct_conf() { echo "$PVE_LXC_DIR/$CTID.conf"; }
+# The current config: everything before the first section ([pve:pending], [snapshot name]).
+conf_main() { awk '/^\[/ { exit } { print }' "$(ct_conf)"; }
+conf_pending() { awk '/^\[/ { p = (tolower($0) ~ /^\[pve:pending\]/); next } p { print }' "$(ct_conf)"; }
+
+storage_entry() { printf 'lxc.mount.entry: %s %s none bind,create=dir 0 0' "$1" "${STORAGE_MOUNT#/}"; }
+has_storage_entry() {
+  grep -Eq "^lxc\.mount\.entry[:=[:space:]].*[[:space:]]${STORAGE_MOUNT#/}[[:space:]]" <<<"$(conf_main)"
+}
+
+# Mount points of the current config whose volume is a path on this host (a bind mount or a
+# device), one per line: key, volume, target and the other options, separated by tabs.
+host_mounts() {
+  local line vol target rest part parts
+  while IFS= read -r line; do
+    vol="" target="" rest=""
+    IFS=, read -r -a parts <<<"$(sed -E 's/^mp[0-9]+:[[:space:]]*//' <<<"$line")"
+    for part in "${parts[@]}"; do
+      case "$part" in
+        volume=*) vol="${part#volume=}" ;;
+        mp=*) target="${part#mp=}" ;;
+        *=*) rest+="${rest:+,}$part" ;;
+        *) vol="$part" ;;
+      esac
+    done
+    [[ "$vol" != /* ]] || printf '%s\t%s\t%s\t%s\n' "${line%%:*}" "$vol" "$target" "$rest"
+  done < <(conf_main | grep -E '^mp[0-9]+:' || true)
+}
+
+# rewrite_ct_conf KEY LINE: in the current config, drop the option KEY and add LINE (either may
+# be empty). Sections after it (pending changes, snapshots) stay as they are. When Proxmox cannot
+# read the result, the file is put back.
+rewrite_ct_conf() {
+  local drop="$1" add="$2" conf new lock
+  conf="$(ct_conf)"
+  new="$conf.tmp.$$"
+  lock="$PVE_LOCK_DIR/pve-config-$CTID.lock"
+  [[ -d "$PVE_LOCK_DIR" ]] || lock="$TMP/ct-$CTID.lock"
+  (
+    flock -w 30 9 || exit 1
+    cp "$conf" "$TMP/ct-$CTID.conf" || exit 1
+    awk -v drop="$drop" -v add="$add" '
+      !insec && /^\[/ { insec = 1; if (add != "") print add; for (; blanks > 0; blanks--) print "" }
+      insec { print; next }
+      /^[ \t]*$/ { blanks++; next }
+      drop != "" && index($0, drop ":") == 1 { next }
+      { for (; blanks > 0; blanks--) print ""; print }
+      END { if (!insec && add != "") print add }
+    ' "$TMP/ct-$CTID.conf" >"$new" || exit 1
+    mv "$new" "$conf" || exit 1
+    if ! pct config "$CTID" >/dev/null 2>&1; then
+      cat "$TMP/ct-$CTID.conf" >"$conf"
+      exit 1
+    fi
+  ) 9>"$lock"
+}
+
+# A new container: the mount is in place before the first start.
+attach_storage() {
+  if [[ ! "$STORAGE_PATH" =~ [[:space:]] ]] && rewrite_ct_conf "" "$(storage_entry "$STORAGE_PATH")"; then
+    return 0
+  fi
+  msg_warn "Could not write the mount of $STORAGE_PATH as lxc.mount.entry; using the mount point mp0 (Proxmox takes no snapshots of this container then)"
+  pct set "$CTID" --mp0 "$STORAGE_PATH,mp=$STORAGE_MOUNT" >/dev/null
+}
+
+# An existing container (until 0.12.0 the storage was the mount point mp0): the same mount as an
+# lxc.mount.entry line. The running container keeps the mount it has, the changed config is what
+# its next start reads, so nothing restarts and nothing is unmounted here.
+migrate_storage_mount() {
+  local key vol target rest add path plain='^((backup|replicate|shared|size)=[^,]*,?)*$'
+  [[ -f "$(ct_conf)" ]] || return 0
+  while IFS=$'\t' read -r key vol target rest; do
+    [[ "$target" == "$STORAGE_MOUNT" && "$vol" != /dev/* ]] || continue
+    if [[ "$vol" =~ [[:space:]] || ! "$rest" =~ $plain ]]; then
+      msg_warn "The mount point $key ($vol) has options or a path this script does not rewrite; it stays as it is"
+      return 0
+    fi
+    if grep -Eq "^($key:|delete:(.*[ ,])?$key([ ,]|\$))" <<<"$(conf_pending)"; then
+      msg_warn "The mount point $key has a pending change in Proxmox; it stays as it is"
+      return 0
+    fi
+    add="$(storage_entry "$vol")"
+    if has_storage_entry; then add=""; fi
+    if rewrite_ct_conf "$key" "$add"; then
+      msg_ok "The shared storage $vol is now mounted by an lxc.mount.entry line instead of $key (Proxmox takes no snapshot of a container with a bind mount as mount point); no restart needed"
+    else
+      msg_warn "Could not rewrite the mount point $key in $(ct_conf); it stays as it is"
+    fi
+    return 0
+  done < <(host_mounts)
+  has_storage_entry && return 0
+  # No mount at all in the config (removed by hand, or a rollback to a very old snapshot).
+  pct exec "$CTID" -- mountpoint -q "$STORAGE_MOUNT" 2>/dev/null && return 0
+  path="$(pvesh get "/storage/$STORAGE_ID" --output-format json 2>/dev/null | jq -r '.path // empty' 2>/dev/null || true)"
+  [[ -n "$path" && -d "$path" && ! "$path" =~ [[:space:]] ]] || return 0
+  if rewrite_ct_conf "" "$(storage_entry "$path")"; then
+    msg_warn "The container had no mount of the shared storage $path; it is in its config again and mounted from the next start (pct reboot $CTID)"
+  fi
+}
+
 # --- container ------------------------------------------------------------------------
 download_template() {
   msg_info "Updating the LXC template list"
@@ -639,12 +749,12 @@ create_container() {
     --rootfs "$STORAGE:$DISK" \
     --net0 "$net" \
     --unprivileged 1 --features nesting=1 \
-    --mp0 "$STORAGE_PATH,mp=$STORAGE_MOUNT" \
     --onboot 1 --tags proxer \
     --ostype debian \
     --description "Proxer — the homelab brain for this Proxmox. Update with: pct exec $CTID -- proxer-update" \
     >/dev/null
   CT_CREATED=yes
+  attach_storage
   pct start "$CTID"
   msg_ok "Created and started LXC $CTID"
 
@@ -928,18 +1038,37 @@ ct_proxer_version() {
   if [[ "$v" =~ ^[0-9]+\.[0-9]+ ]]; then echo "$v"; else echo unknown; fi
 }
 
+# Why `pct snapshot` refused, from its output and the container's config. Proxmox answers
+# "snapshot feature is not available" for two different things: a mount point that is a path on
+# the host, and a volume on a storage without snapshots.
+snapshot_failure() {
+  local out="$1" mounts volumes
+  if grep -qi 'snapshot feature is not available' <<<"$out"; then
+    mounts="$(host_mounts | awk -F'\t' '{ printf "%s%s (%s)", sep, $1, $2; sep = ", " }')"
+    if [[ -n "$mounts" ]]; then
+      echo "Proxmox takes no snapshot of a container with a bind or device mount as mount point: $mounts"
+      return 0
+    fi
+    volumes="$(conf_main | sed -nE 's/^(rootfs|mp[0-9]+):[[:space:]]*(volume=)?([^:,/]+):.*/\1 on \3/p' | paste -sd, - | sed 's/,/, /g')"
+    echo "a storage of the container cannot take snapshots${volumes:+ ($volumes)}"
+    return 0
+  fi
+  echo "pct snapshot failed"
+}
+
 # A snapshot of the whole container: the rollback for everything, also outside Proxer (system
-# packages). Not every storage can do it, so it is tried and the update goes on without it.
+# packages). It is tried, and the update goes on without it; the reason is said, with pct's own words.
 snapshot_container() {
   [[ "$PROXER_SNAPSHOT" == yes ]] || return 0
-  local name old
+  local name old out
   name="${SNAPSHOT_PREFIX}$(date +%Y%m%d-%H%M%S)"
   msg_info "Taking the snapshot $name of container $CTID"
-  if pct snapshot "$CTID" "$name" --description "Proxer $1 before the update by proxer.sh" >/dev/null 2>&1; then
+  if out="$(pct snapshot "$CTID" "$name" --description "Proxer $1 before the update by proxer.sh" 2>&1)"; then
     SNAPSHOT="$name"
     msg_ok "Snapshot $name (back to it with: pct rollback $CTID $name)"
   else
-    msg_warn "No snapshot (the container's storage cannot do it); the rollback point inside the container is still saved"
+    msg_warn "No snapshot: $(snapshot_failure "$out"). The rollback point inside the container is still saved"
+    [[ -z "${out//[[:space:]]/}" ]] || tail -n 5 <<<"$out" | sed 's/^/   pct snapshot: /'
     return 0
   fi
   # Only this script's own snapshots, and only the older ones.
@@ -992,7 +1121,7 @@ update_existing() {
     while true; do
       items=(update "Update to $target now")
       [[ -n "$PROXER_SOURCE" ]] || items+=(version "Choose another release")
-      choice="$(wt --title "Update $APP?" --menu "Container:   $CTID\nInstalled:   Proxer $before\nUpdate to:   $target\n\nBefore anything changes, a snapshot of the container is taken (where the storage can) and a rollback point is saved inside it. Proxer is offline for about a minute. If the update fails, the old version is put back automatically." \
+      choice="$(wt --title "Update $APP?" --menu "Container:   $CTID\nInstalled:   Proxer $before\nUpdate to:   $target\n\nBefore anything changes, a snapshot of the container is taken (where Proxmox can) and a rollback point is saved inside it. Proxer is offline for about a minute. If the update fails, the old version is put back automatically." \
         20 76 2 "${items[@]}")" || die "Cancelled."
       [[ "$choice" == version ]] || break
       # The releases are listed from the repository the container fetches from.
@@ -1004,6 +1133,7 @@ update_existing() {
   else
     printf '   Updating the Proxer container %s (Proxer %s) to %s\n' "$CTID" "$before" "$target"
   fi
+  migrate_storage_mount
   snapshot_container "$before"
 
   echo
@@ -1173,4 +1303,5 @@ main() {
   finish
 }
 
-main "$@"
+# PROXER_SH_LIB: the tests load the functions without running anything.
+[[ -n "${PROXER_SH_LIB:-}" ]] || main "$@"
