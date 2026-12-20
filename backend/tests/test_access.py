@@ -6,9 +6,10 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 from test_api import PW, env, run  # noqa: F401  (fixture)
+from testhub import hub_modules
 
 from proxer.auth import Auth
-from proxer.engine.modules import check_inputs, check_secret_refs, load_modules, resolve_inputs, secret_refs
+from proxer.engine.modules import check_inputs, check_secret_refs, resolve_inputs, secret_refs
 from proxer.vault import Principal, Vault, access_level
 
 
@@ -124,7 +125,7 @@ def test_secret_refs_parse_and_check():
     assert check_secret_refs(v) == []
     assert check_secret_refs("${secret:Bad}") and check_secret_refs("${secret:a|length=3}")
     assert check_secret_refs("${secret:a|nope}") and check_secret_refs("${secret:a")
-    mod = load_modules()["container"]
+    mod = hub_modules()["container"]
     # pattern checks are skipped for a reference, the value is checked once read
     assert check_inputs(mod, {"image": "${secret:img/name}", "env": v}) == []
     out = resolve_inputs(mod, {"env": v}, {}, refs=lambda n, f, o: f"<{n}:{f}:{o.get('length')}>")

@@ -40,7 +40,6 @@ from .steps import COMMON_KEYS, STEP_SCHEMA, STEP_TYPES, Step, StepError, q
 
 log = logging.getLogger(__name__)
 
-BUILTIN_DIR = Path(__file__).resolve().parent.parent / "modules"
 MIN_SECRET = 6  # shortest secret input value (shorter ones could not be masked in logs)
 VAULT_REF = "vault:"  # a secret input given as vault:<name> takes its value from that vault entry
 log = logging.getLogger(__name__)
@@ -139,7 +138,7 @@ class Module(BaseModel):
     inputs: dict[str, Input] = Field(default_factory=dict)
     steps: list[dict[str, Any]] = Field(default_factory=list)
     handlers: dict[str, dict[str, Any]] = Field(default_factory=dict)
-    source: str = "builtin"  # builtin | workspace
+    source: str = "workspace"  # where it was loaded from; always the workspace (modules/<id>/) since the hub
     path: str = ""
     errors: list[str] = Field(default_factory=list)
 
@@ -498,12 +497,13 @@ def load_module(folder: Path, source: str) -> Module:
 
 
 def load_modules(workspace_dir: Path | None = None) -> dict[str, Module]:
+    """The modules of a workspace (``modules/<id>/``). Proxer ships none itself: they are installed from the
+    hub (docs/hub.md) or written here."""
     mods: dict[str, Module] = {}
-    for base, source in ((BUILTIN_DIR, "builtin"), (workspace_dir, "workspace")):
-        if base and base.is_dir():
-            for d in sorted(base.iterdir()):
-                if d.is_dir() and (d / "module.yaml").exists():
-                    mods[d.name] = load_module(d, source)
+    if workspace_dir and workspace_dir.is_dir():
+        for d in sorted(workspace_dir.iterdir()):
+            if d.is_dir() and (d / "module.yaml").exists():
+                mods[d.name] = load_module(d, "workspace")
     return mods
 
 

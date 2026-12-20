@@ -5,9 +5,11 @@ import json
 import textwrap
 
 import pytest
+import testhub
 import yaml
 from test_api import WEB, env, run  # noqa: F401  (fixture)
 from test_modules import ME, MYGROUP, LocalWithFacts, write_module
+from testhub import hub_modules
 
 from proxer.engine import NullReporter
 from proxer.engine.modules import check_inputs, load_modules, make_env, render_value, run_modules
@@ -118,6 +120,7 @@ def test_certificate_info(tmp_path):
 def test_migration_from_secrets_yml(tmp_path):
     ws = tmp_path / "ws"
     (ws / ".proxer").mkdir(parents=True)
+    testhub.install_modules(ws, "postgresql")
     (ws / ".proxer" / "secrets.yml").write_text(yaml.safe_dump(
         {"web01": {"postgresql_db_password": "pw-web01"}, "_baseline": {"base_x": "pw-base"}}))
     st = Store(ws, vault=Vault(ws / ".proxer" / "vault.enc", tmp_path / "etc" / "vault.key"))
@@ -128,7 +131,7 @@ def test_migration_from_secrets_yml(tmp_path):
     assert st.vault.get("inputs/web01/postgresql_db_password") is None
     assert st.vault.meta("inputs/_baseline/base_x")["created_by"] == "migration"
     assert st.secret_keys("web01") == ["postgresql/db_password", "postgresql_db_password"]
-    st.save_vm(VM(name="web01", modules=[ModuleSelection(id="postgresql")]))
+    st.save_vm(VM(name="web01", image="debian-13", modules=[ModuleSelection(id="postgresql")]))
     assert st.run_secrets("web01") == {"postgresql": {"db_password": "pw-web01"}}
     st.init()  # again: nothing to do
     assert st.vault.meta("inputs/web01/postgresql/db_password")["version"] == 1
@@ -338,7 +341,7 @@ def test_secret_rules_lint_and_short_values(tmp_path):
         steps: []
     """)
     assert any("cannot have a default" in e for e in load_modules(mods_dir)["bad"].errors)
-    pg = load_modules()["postgresql"]
+    pg = hub_modules()["postgresql"]
     assert any("at least 6" in e for e in check_inputs(pg, {"db_password": "abc"}))
     assert check_inputs(pg, {"db_password": "long-enough"}) == []
     v = make_vault(tmp_path)
@@ -361,7 +364,7 @@ class _Down:
 def test_results_are_masked_too(tmp_path):
     """Errors, step labels (loop items) and details are masked in the result, which drift.json stores."""
     r = NullReporter()
-    res = run_modules(_Down("stored-secret-1"), {"name": "a"}, [("postgresql", {})], load_modules(),
+    res = run_modules(_Down("stored-secret-1"), {"name": "a"}, [("postgresql", {})], hub_modules(),
                       {"postgresql": {"db_password": "stored-secret-1"}}, r)
     assert res.error and "stored-secret-1" not in res.error and "stored-secret-1" not in json.dumps(r.lines)
 
@@ -388,7 +391,7 @@ def test_results_are_masked_too(tmp_path):
 def test_compose_env_from_vault(tmp_path):
     v = make_vault(tmp_path)
     v.put("stacks/app/env", "DB_PASSWORD=compose-secret-1\n", "text")
-    mods = load_modules()
+    mods = hub_modules()
     r = NullReporter()
 
     class Guest(LocalWithFacts):

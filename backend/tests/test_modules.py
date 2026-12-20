@@ -7,6 +7,7 @@ import textwrap
 from pathlib import Path
 
 import yaml
+from testhub import hub_modules
 
 from proxer.engine import NullReporter
 from proxer.engine.modules import (
@@ -67,12 +68,12 @@ def write_module(root: Path, mid: str, body: str, templates: dict | None = None)
 
 
 def test_builtin_modules_load_cleanly():
-    mods = load_modules()
+    mods = hub_modules()
     assert {"timezone", "apt", "docker", "nginx", "postgresql", "node-exporter", "apache", "mariadb",
             "compose-app"} <= set(mods)
     for m in mods.values():
         assert m.errors == [], (m.id, m.errors)
-        assert m.source == "builtin"
+        assert m.source == "workspace"
 
 
 def test_broken_module_reports_errors(tmp_path):
@@ -101,15 +102,16 @@ def test_broken_module_reports_errors(tmp_path):
     assert load_module(tmp_path / "yaml", "workspace").errors
 
 
-def test_workspace_module_overrides_builtin(tmp_path):
+def test_only_the_workspace_has_modules(tmp_path):
+    """Proxer ships no modules: what is not in the workspace does not exist."""
+    assert load_modules() == {} and load_modules(tmp_path) == {} and load_modules(tmp_path / "missing") == {}
     write_module(tmp_path, "nginx", "name: My nginx\nsteps: []\n")
     mods = load_modules(tmp_path)
-    assert mods["nginx"].name == "My nginx" and mods["nginx"].source == "workspace"
-    assert mods["docker"].source == "builtin"
+    assert list(mods) == ["nginx"] and mods["nginx"].name == "My nginx" and mods["nginx"].source == "workspace"
 
 
 def test_order_modules():
-    mods = load_modules()
+    mods = hub_modules()
     order, warn = order_modules(["compose-app", "nginx", "docker", "apt", "timezone"], mods)
     assert order == ["timezone", "apt", "docker", "compose-app", "nginx"] and warn == []
     order, warn = order_modules(["compose-app", "nope"], mods)
@@ -118,7 +120,7 @@ def test_order_modules():
 
 
 def test_resolve_inputs_types_and_secrets():
-    mods = load_modules()
+    mods = hub_modules()
     pg = mods["postgresql"]
     got = resolve_inputs(pg, {"db_name": "shop", "listen_all": "yes"}, {"db_password": "s3"})
     assert got == {"db_name": "shop", "db_user": "app", "db_password": "s3", "listen_all": True,
@@ -226,7 +228,7 @@ def test_unreachable_host():
             return Result(255, "", "ssh: connect to host 10.9.9.9 port 22: No route to host")
 
     r = NullReporter()
-    res = run_modules(Down(), {"name": "a"}, [("timezone", {})], load_modules(), {}, r)
+    res = run_modules(Down(), {"name": "a"}, [("timezone", {})], hub_modules(), {}, r)
     assert res.failed and "No route to host" in res.error
 
 
@@ -282,7 +284,7 @@ def test_apt_repo_step():
 
 
 def _cmd(module_id, step_name, inputs):
-    mods = load_modules()
+    mods = hub_modules()
     mod = mods[module_id]
     raw = next(s for s in mod.steps if s.get("name") == step_name)
     env = make_env(Path(mod.path))
@@ -306,7 +308,7 @@ def test_database_commands_are_quoted():
 
 
 def test_compose_app_renders_files():
-    mods = load_modules()
+    mods = hub_modules()
     mod = mods["compose-app"]
     env = make_env(Path(mod.path))
     ctx = {"inputs": resolve_inputs(mod, {"name": "web", "compose": "services: {}\n"}, {}), "vm": {}, "facts": {},
@@ -346,7 +348,7 @@ def test_input_checks_and_lint(tmp_path):
 
 
 def test_dump_module_round_trip():
-    mods = load_modules()
+    mods = hub_modules()
     for mod in mods.values():
         text = dump_module(mod.spec())
         again = yaml.safe_load(text)
@@ -355,13 +357,13 @@ def test_dump_module_round_trip():
 
 
 def test_builtin_modules_validate_their_defaults():
-    for mod in load_modules().values():
+    for mod in hub_modules().values():
         given = {k: v.default for k, v in mod.inputs.items() if v.type != "secret"}
         assert [e for e in check_inputs(mod, given) if "required" not in e] == [], mod.id
 
 
 def test_firewall_rules_render():
-    mods = load_modules()
+    mods = hub_modules()
     mod = mods["firewall"]
     env = make_env(Path(mod.path))
     inputs = resolve_inputs(mod, {"allow": "80/tcp, 9100", "allow_from": "192.168.1.0/24"}, {})
@@ -373,7 +375,7 @@ def test_firewall_rules_render():
 
 
 def test_docker_users_default_to_the_vm_user():
-    mods = load_modules()
+    mods = hub_modules()
     mod = mods["docker"]
     env = make_env(Path(mod.path))
     raw = next(s for s in mod.steps if s.get("name") == "Users in the docker group")
@@ -383,7 +385,7 @@ def test_docker_users_default_to_the_vm_user():
 
 
 def test_container_module_renders_docker_run():
-    mods = load_modules()
+    mods = hub_modules()
     mod = mods["container"]
     assert not mod.errors and mod.requires == ["docker"]
     inputs = resolve_inputs(mod, {"name": "web", "ports": ["8080:80", "53:53/udp"], "volumes": ["data:/srv:ro"]}, {})

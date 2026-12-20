@@ -3,7 +3,7 @@
     proxer.yaml        settings
     vms/<name>.yaml    VMs
     images/<id>.yaml   OS images that become templates
-    modules/<id>/      your own modules (override built-in ones with the same id)
+    modules/<id>/      modules: installed from the hub (docs/hub.md) or written here
     baseline.yaml      modules every machine gets
     jobs/<id>.yaml     job definitions: pipelines of stages and steps, with triggers and notifications
     integrations/<id>.yaml  connections to external applications (DNS servers, ...)
@@ -31,8 +31,10 @@ from pydantic import BaseModel, Field, ValidationError
 
 from .engine.modules import Module, load_modules
 from .models import (
-    DEFAULT_IMAGE,
+    BASELINE_MODULES,
     ID_RE,
+    LEGACY_BASELINE_MODULES,
+    LEGACY_DEFAULT_IMAGE,
     NAME_RE,
     VM,
     Baseline,
@@ -44,6 +46,7 @@ from .models import (
     Integration,
     JobDef,
     Machine,
+    ModuleSelection,
     PipelineStep,
     Settings,
     Stage,
@@ -99,16 +102,19 @@ class Store:
 
     # --- setup -----------------------------------------------------------
     def init(self) -> None:
-        from .engine.images import BUILTIN_IMAGES
-
+        # A new workspace starts empty: no modules, no images, an empty baseline, no default image. All of
+        # them come from the hub (docs/hub.md). One that exists keeps what it had up to 0.12.
+        fresh = not (self.root / "proxer.yaml").exists()
         self.root.mkdir(parents=True, exist_ok=True)
         for d in (self.vms_dir, self.images_dir, self.modules_dir, self.jobs_dir, self.state_dir):
             d.mkdir(exist_ok=True)
         if not (self.root / "proxer.yaml").exists():
             self.save_settings(Settings(), commit=False)
-        self._seed_images(BUILTIN_IMAGES)
         if not (self.root / "baseline.yaml").exists():
-            _write_yaml(self.root / "baseline.yaml", Baseline().model_dump(mode="json", exclude_none=True))
+            # An older workspace without the file had the seven modules of its time by default: it keeps them.
+            ids = BASELINE_MODULES if fresh else LEGACY_BASELINE_MODULES
+            _write_yaml(self.root / "baseline.yaml", Baseline(modules=[ModuleSelection(id=i) for i in ids])
+                        .model_dump(mode="json", exclude_none=True))
         for d in (self.modules_dir, self.jobs_dir, self.integrations_dir, self.hosts_dir):
             d.mkdir(exist_ok=True)
             keep = d / ".gitkeep"
@@ -169,21 +175,6 @@ class Store:
             if hit and self.vault.rename(name, input_secret_name(scope, *hit), source="migration"):
                 moved += 1
         return moved
-
-    def _seed_images(self, builtin: list[Image]) -> None:
-        """Add built-in images once each. One you removed is not added again; a new built-in is."""
-        marker = self.state_dir / "images-seeded"
-        if marker.exists():
-            text = marker.read_text().split()
-            # Proxer 0.2 wrote "1" after seeding its four images.
-            seeded = set(text) if text != ["1"] else {"ubuntu-24.04", "ubuntu-22.04", "debian-13", "debian-12"}
-        else:
-            seeded = set() if not any(self.images_dir.glob("*.yaml")) else {i.id for i in builtin}
-        for img in builtin:
-            if img.id not in seeded and not (self.images_dir / f"{img.id}.yaml").exists():
-                self.save_image(img)
-            seeded.add(img.id)
-        marker.write_text("\n".join(sorted(seeded)) + "\n")
 
     # --- settings --------------------------------------------------------
     def load_settings(self) -> Settings:
@@ -837,11 +828,11 @@ class Store:
                 except (yaml.YAMLError, OSError):
                     continue  # a broken file stays as it is (see broken_vms())
                 if isinstance(data, dict) and not data.get("image"):
-                    _write_yaml(f, {**data, "image": DEFAULT_IMAGE})
+                    _write_yaml(f, {**data, "image": LEGACY_DEFAULT_IMAGE})
                     changed.append(f.stem)
             templates = raw.get("templates") or {}
-            known = (self.images_dir / f"{DEFAULT_IMAGE}.yaml").exists() or DEFAULT_IMAGE in templates
-            raw["default_image"] = DEFAULT_IMAGE if known else ""
+            known = (self.images_dir / f"{LEGACY_DEFAULT_IMAGE}.yaml").exists() or LEGACY_DEFAULT_IMAGE in templates
+            raw["default_image"] = LEGACY_DEFAULT_IMAGE if known else ""
             _write_yaml(p, raw)
             self.commit("proxer: default image as a setting"
                         + (f" (image written into {', '.join(changed)})" if changed else ""))

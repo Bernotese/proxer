@@ -477,16 +477,21 @@ def test_cli_tokens_and_jobs(env, monkeypatch, capsys):
     assert "no image 'nope'" in capsys.readouterr().out
 
 
-def test_new_builtin_images_are_seeded_once(env):
+@pytest.mark.empty_workspace
+def test_a_new_workspace_is_empty(env):
+    """Proxer ships no modules and no images: a new workspace has none, an empty baseline and no default
+    image. They come from the hub. Starting again adds nothing either."""
     c = env
-    st = c.main.store
-    (c.ws / "images" / "ubuntu-26.04.yaml").unlink()
-    (c.ws / ".proxer" / "images-seeded").write_text("1")  # a 0.2 workspace
-    st.init()
-    assert (c.ws / "images" / "ubuntu-26.04.yaml").exists()
-    (c.ws / "images" / "ubuntu-26.04.yaml").unlink()  # removed on purpose: stays removed
-    st.init()
-    assert not (c.ws / "images" / "ubuntu-26.04.yaml").exists()
+    for _ in range(2):
+        assert c.get("/api/modules").json() == [] and c.get("/api/images").json()["images"] == []
+        assert c.get("/api/baseline").json()["baseline"]["modules"] == []
+        assert c.get("/api/settings").json()["default_image"] == ""
+        assert not list((c.ws / "images").glob("*.yaml"))
+        assert [p.name for p in (c.ws / "modules").iterdir()] == [".gitkeep"]
+        c.main.store.init()
+    # a machine without an image is refused with a clear message, one with an unknown module gets a warning
+    r = c.put("/api/vms/a1", json={"name": "a1"})
+    assert r.status_code == 422, r.text
 
 
 MOD = {
@@ -543,18 +548,20 @@ def test_module_crud_from_the_ui(env):
     assert "h1" in mods["hello"]["used_by"] and "h1" in mods["timezone"]["used_by"] and mods["timezone"]["in_baseline"]
 
     assert c.delete("/api/modules/hello").status_code == 409  # used by h1
-    assert c.delete("/api/modules/timezone").status_code == 404  # built-in
+    assert c.delete("/api/modules/timezone").status_code == 409  # in the baseline: used by every machine
+    assert c.delete("/api/modules/no-such").status_code == 404
     c.delete("/api/vms/h1")
     assert c.delete("/api/modules/hello").json()["ok"]
     assert not (c.ws / "modules" / "hello").exists()
 
-    # override a built-in, then fall back to it
-    base = c.get("/api/modules/timezone").json()
-    spec = {**base["spec"], "description": "My base"}
-    assert c.put("/api/modules/timezone", json={"spec": spec}).json()["overrides"]
-    assert c.get("/api/modules/timezone").json()["description"] == "My base"
-    assert c.delete("/api/modules/timezone").json()["note"]
-    assert c.get("/api/modules/timezone").json()["source"] == "builtin"
+    # a module from the hub is a module of the workspace like any other: changed in place, gone when deleted
+    base = c.get("/api/modules/zsh").json()
+    assert base["source"] == "workspace" and not base["overrides"]
+    spec = {**base["spec"], "description": "My shell"}
+    assert c.put("/api/modules/zsh", json={"spec": spec}).status_code == 200
+    assert c.get("/api/modules/zsh").json()["description"] == "My shell"
+    assert c.delete("/api/modules/zsh").json()["ok"]
+    assert c.get("/api/modules/zsh").status_code == 404
 
 
 def test_baseline_runs_on_every_machine(env):
@@ -679,7 +686,10 @@ def test_api_layout_roundtrip(env):
     b["modules"] = [m for m in b["modules"] if m["id"] != "disks"]
     assert c.put("/api/baseline", json=b).status_code == 200
     assert "module 'disks'" in c.get("/api/vms/web01").json()["module_warnings"][0]
+    assert "is not assigned" in c.get("/api/vms/web01").json()["module_warnings"][0]
     assert c.get("/api/vms/db01").json()["module_warnings"] == []
+    shutil.rmtree(c.ws / "modules" / "disks")  # not in the workspace at all: it comes from the hub
+    assert "is not installed (install it from the hub" in c.get("/api/vms/web01").json()["module_warnings"][0]
 
 
 def test_schema_describes_the_layout(env):

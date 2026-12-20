@@ -9,13 +9,13 @@ import time
 from pathlib import Path
 
 import pytest
+from testhub import hub_modules
 
 from proxer.engine import NullReporter
 from proxer.engine.modules import (
     NicResolver,
     build_step,
     check_inputs,
-    load_modules,
     make_env,
     parse_interfaces,
     plan_lines,
@@ -57,20 +57,20 @@ def ctx_for(mod, given, vm=None, facts=None, item=None, modules=None):
 
 
 def render(mid, tpl, given=None, **kw):  # kw: vm, facts, modules (further modules on the machine)
-    mod = load_modules()[mid]
+    mod = hub_modules()[mid]
     return make_env(Path(mod.path)).get_template(tpl).render(**ctx_for(mod, given or {}, **kw))
 
 
 def step(mid, name, given=None, item=None):
-    mod = load_modules()[mid]
+    mod = hub_modules()[mid]
     raw = next(s for s in mod.steps if s.get("name") == name)
     return build_step(raw, make_env(Path(mod.path)), ctx_for(mod, given or {}, item=item), Path(mod.path))
 
 
 @pytest.mark.parametrize("mid", NEW)
 def test_new_modules_lint_and_preview(mid):
-    mod = load_modules()[mid]
-    assert mod.errors == [] and mod.source == "builtin"
+    mod = hub_modules()[mid]
+    assert mod.errors == [] and mod.source == "workspace"
     assert mod.notes and mod.category and mod.icon
     for key, spec in mod.inputs.items():
         assert spec.label, f"{mid}.{key} has no label"
@@ -125,12 +125,12 @@ def test_facts_include_interfaces():
 
 
 def test_text_inputs_check_every_line():
-    mod = load_modules()["nfs"]
+    mod = hub_modules()["nfs"]
     ok = "# media\nnas.lab:/volume1/media /mnt/media\n\n10.0.0.5:/srv/b /mnt/b rw,vers=4.2\n"
     assert check_inputs(mod, {"mounts": ok}) == []
     errs = check_inputs(mod, {"mounts": "nas:/x /mnt/x\nnas:/y relative/path"})
     assert len(errs) == 1 and "line 2" in errs[0]
-    assert check_inputs(load_modules()["ssh"], {"extra_config": "Match User x\n  PasswordAuthentication yes"})
+    assert check_inputs(hub_modules()["ssh"], {"extra_config": "Match User x\n  PasswordAuthentication yes"})
 
 
 # --- router -------------------------------------------------------------------------------------
@@ -141,7 +141,7 @@ def test_router_rules_are_nat_only():
     assert "chain input" not in out and "chain forward" not in out and "prerouting" not in out
     assert "flush ruleset" not in out  # never touches ufw's or anyone else's tables
     assert "masquerade" not in render("router", "router.nft.j2", {"nat": False})
-    assert set(load_modules()["router"].inputs) == {"wan", "lan", "nat"}
+    assert set(hub_modules()["router"].inputs) == {"wan", "lan", "nat"}
 
 
 def test_router_firewall_rules():
@@ -212,7 +212,7 @@ def test_dns_forwarder_config():
 
 def test_machine_modules_do_not_depend_on_what_a_run_executes():
     """A job that runs only dhcp-server on a machine that also has dns-forwarder must not switch DNS off."""
-    mods = load_modules()
+    mods = hub_modules()
     vm = vm_context(router_vm(), "192.168.1.50", {"net1": "virtio=BC:24:11:00:00:02,bridge=vmbr1"},
                     assigned=["router", "dns-forwarder", "dhcp-server"])
     assert vm["machine_modules"] == ["router", "dns-forwarder", "dhcp-server"]
@@ -249,7 +249,7 @@ class Guest:
 
 @pytest.mark.parametrize("extra", [[], ["dns-forwarder", "dhcp-server", "router-firewall", "port-forward"]])
 def test_router_modules_run_end_to_end(extra):
-    mods = load_modules()
+    mods = hub_modules()
     vm = vm_context(router_vm(), "192.168.1.50", {"net1": "virtio=BC:24:11:00:00:02,bridge=vmbr1"})
     conn = Guest()
     sels = [("router", {}), *[(m, {"forwards": ["8080=10.10.0.10:80"]} if m == "port-forward" else {}) for m in extra]]
@@ -269,7 +269,7 @@ def test_router_modules_run_end_to_end(extra):
 
 
 def test_router_refuses_one_card():
-    mods = load_modules()
+    mods = hub_modules()
     vm = vm_context(VM(name="r", networks=[Network(mac="BC:24:11:00:00:01")]), "192.168.1.50")
     res = run_modules(Guest(), vm, [("router", {})], mods, {}, NullReporter())
     assert res.failed and "no network card 1" in res.results[-1].detail
@@ -287,7 +287,7 @@ def test_nfs_fstab_lines():
     assert not rx.search("# nas:/old /mnt/m.x nfs defaults 0 0") and not rx.search("x /mnt/m.x/sub nfs d 0 0")
     s = step("nfs", "fstab entry", {}, item=["nas:/m", "/mnt/m", "ro,soft"])
     assert s.params["line"] == "nas:/m /mnt/m nfs ro,soft 0 0"
-    mod = load_modules()["nfs"]
+    mod = hub_modules()["nfs"]
     loop = next(x for x in mod.steps if x.get("name") == "Mount point")["loop"]
     from proxer.engine.modules import render_value
     items = render_value(make_env(Path(mod.path)), loop, ctx_for(mod, {"mounts": "# c\n a:/x  /mnt/x \n\nb:/y /y o\n"}))
@@ -338,7 +338,7 @@ def test_ssh_modern_crypto_by_release():
 
 
 def test_ssh_port_change_needs_confirmation():
-    mods = load_modules()
+    mods = hub_modules()
     vm = vm_context(router_vm(), "192.168.1.50")
     on_purpose = ("on purpose", Result(1, "", "Port 2222: tick ..."))
     res = run_modules(Guest([on_purpose]), vm, [("ssh", {"port": 2222})], mods, {}, NullReporter())
@@ -408,7 +408,7 @@ def test_motd_script_shellcheck(motd_script):
     for given in ({}, {"colors": "truecolor"}):
         r = subprocess.run(["shellcheck", "-s", "bash", str(motd_script(given))], capture_output=True, text=True)
         assert r.returncode == 0, r.stdout
-    files = Path(load_modules()["motd"].path) / "files" / "update-count"
+    files = Path(hub_modules()["motd"].path) / "files" / "update-count"
     assert subprocess.run(["shellcheck", str(files)], capture_output=True).returncode == 0
 
 
@@ -426,7 +426,7 @@ def test_zshrc_renders(prompt, tmp_path):
 
 
 def test_zsh_shell_defaults_to_the_vm_user():
-    mods = load_modules()
+    mods = hub_modules()
     conn = Guest()
     res = run_modules(conn, vm_context(router_vm(), "h"), [("zsh", {})], mods, {}, NullReporter())
     assert not res.failed

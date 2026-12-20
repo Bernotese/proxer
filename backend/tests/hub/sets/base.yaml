@@ -1,0 +1,4 @@
+id: base
+name: Base setup
+description: What every machine should have.
+modules: [disks, qemu-guest-agent, timezone, apt, unattended-upgrades, ssh-hardening, journald]

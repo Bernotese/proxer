@@ -10,6 +10,7 @@ from proxer.models import VM, Network, Settings, Template
 from proxer.proxmox import ProxmoxClient
 
 KEY = "ssh-ed25519 AAAAPROXERKEY proxer@ct"
+IMG = "ubuntu-24.04"  # a VM built in code names its image: there is no default image without a workspace
 
 
 @pytest.fixture
@@ -43,7 +44,7 @@ def kinds(p):
 
 def test_create_from_built_image_then_no_changes(pve, client):
     s = Settings()
-    vm = VM(name="web01", cores=4, memory_mb=4096, tags=["web"], ssh_keys=["ssh-ed25519 AAAAMY me"],
+    vm = VM(name="web01", image=IMG, cores=4, memory_mb=4096, tags=["web"], ssh_keys=["ssh-ed25519 AAAAMY me"],
             network=Network(vlan=20))
     p = plan(client, s, [vm], KEY)
     assert kinds(p) == [("create", None)]
@@ -82,13 +83,13 @@ def test_create_from_static_template(pve, client):
 
 def test_newest_image_template_wins(pve, client):
     pve.add_image_template(9001, name="ubuntu-24.04-20261212-0400")
-    p = plan(client, Settings(), [VM(name="a")], KEY)
+    p = plan(client, Settings(), [VM(name="a", image=IMG)], KEY)
     assert p.vms[0].source == (9001, "pve")
 
 
 def test_field_diffs_and_update(pve, client):
     s = Settings()
-    vm = VM(name="web01")
+    vm = VM(name="web01", image=IMG)
     ok, _, ids, _, _ = apply(client, s, [vm])
     vm = vm.model_copy(update={"vmid": ids["web01"]})
     mac = pve.vms[100]["config"]["net0"].split(",")[0]
@@ -125,8 +126,8 @@ def test_field_diffs_and_update(pve, client):
 
 def test_stop_and_start(pve, client):
     s = Settings()
-    _, _, ids, _, _ = apply(client, s, [VM(name="a")])
-    vm = VM(name="a", vmid=ids["a"], started=False)
+    _, _, ids, _, _ = apply(client, s, [VM(name="a", image=IMG)])
+    vm = VM(name="a", image=IMG, vmid=ids["a"], started=False)
     ok, r, *_ = apply(client, s, [vm])
     assert ok and pve.vms[ids["a"]]["status"] == "stopped"
     assert any(p.endswith("/status/shutdown") for p in pve.paths("POST"))
@@ -134,21 +135,21 @@ def test_stop_and_start(pve, client):
 
 def test_unmanaged_vm_with_same_id_is_an_error(pve, client):
     pve.add_vm(150, "someone-else", status="running")
-    p = plan(client, Settings(), [VM(name="a", vmid=150)], KEY)
+    p = plan(client, Settings(), [VM(name="a", image=IMG, vmid=150)], KEY)
     assert p.errors and "not managed by Proxer" in p.errors[0].note
-    ok, r, *_ = apply(client, Settings(), [VM(name="a", vmid=150)])
+    ok, r, *_ = apply(client, Settings(), [VM(name="a", image=IMG, vmid=150)])
     assert not ok and pve.vms[150]["config"]["name"] == "someone-else"
 
 
 def test_found_by_name_when_vmid_unknown(pve, client):
     pve.add_vm(120, "a", tags="proxer", status="running")
-    p = plan(client, Settings(), [VM(name="a")], KEY)
+    p = plan(client, Settings(), [VM(name="a", image=IMG)], KEY)
     assert p.vms[0].exists and p.vms[0].vmid == 120
 
 
 def test_node_change_needs_allow_replace(pve, client):
     pve.add_vm(120, "a", tags="proxer", status="running", node="pve")
-    vm = VM(name="a", vmid=120, node="pve2")
+    vm = VM(name="a", image=IMG, vmid=120, node="pve2")
     p = plan(client, Settings(), [vm], KEY)
     assert kinds(p) == [("replace", "node")]
     ok, r, *_ = apply(client, Settings(), [vm])
@@ -156,7 +157,7 @@ def test_node_change_needs_allow_replace(pve, client):
 
 
 def test_clone_into_pool(pve, client):
-    ok, *_ = apply(client, Settings(proxmox_pool="proxer"), [VM(name="pooled")])
+    ok, *_ = apply(client, Settings(proxmox_pool="proxer"), [VM(name="pooled", image=IMG)])
     assert ok and pve.data_for("POST", r"/qemu/9000/clone$")[-1]["pool"] == "proxer"
 
 
@@ -178,7 +179,7 @@ def test_orphans_destroyed_only_when_allowed(pve, client):
 def test_many_orphans_need_an_explicit_list(pve, client):
     for i in range(4):
         pve.add_vm(140 + i, f"old{i}", tags="proxer")
-    keep = VM(name="keep", vmid=150)
+    keep = VM(name="keep", image=IMG, vmid=150)
     pve.add_vm(150, "keep", tags="proxer")
     ok, r, *_ = apply(client, Settings(), [keep], ApplyOptions(allow_destroy=True))
     assert not ok and all(140 + i in pve.vms for i in range(4))
@@ -197,7 +198,7 @@ def test_targeted_apply_destroys_only_its_orphan(pve, client):
 
 def test_failed_task_is_reported(pve, client):
     pve.fail_tasks.add("qmclone")
-    ok, r, *_ = apply(client, Settings(), [VM(name="a")])
+    ok, r, *_ = apply(client, Settings(), [VM(name="a", image=IMG)])
     assert not ok and any("failed" in line and "ERROR" in line for line in r.lines)
 
 
@@ -222,21 +223,21 @@ def test_failed_task_is_reported(pve, client):
     ("ipconfig0", "ip=dhcp", lambda v: v.network.mode == "dhcp" and v.network.address is None),
 ])
 def test_adopt(field, current, check):
-    vm = VM(name="a", network=Network(mode="static", address="10.0.0.1/24"))
+    vm = VM(name="a", image=IMG, network=Network(mode="static", address="10.0.0.1/24"))
     assert check(adopt(vm, {"field": field, "current": current}))
 
 
 def test_adopt_refuses_sshkeys():
     from proxer.engine import EngineError
     with pytest.raises(EngineError):
-        adopt(VM(name="a"), {"field": "sshkeys", "current": []})
+        adopt(VM(name="a", image=IMG), {"field": "sshkeys", "current": []})
 
 
 def test_clearing_description_deletes_it(pve, client):
     s = Settings()
-    _, _, ids, _, _ = apply(client, s, [VM(name="a", description="x")])
+    _, _, ids, _, _ = apply(client, s, [VM(name="a", image=IMG, description="x")])
     assert pve.vms[ids["a"]]["config"]["description"] == "x"
-    ok, *_ = apply(client, s, [VM(name="a", vmid=ids["a"])])
+    ok, *_ = apply(client, s, [VM(name="a", image=IMG, vmid=ids["a"])])
     assert ok and "description" not in pve.vms[ids["a"]]["config"]
     assert pve.data_for("POST", r"/config$")[-1]["delete"] == "description"
 
@@ -244,7 +245,7 @@ def test_clearing_description_deletes_it(pve, client):
 def test_broken_spec_file_blocks_every_orphan_destroy(pve, client):
     """A typo in vms/db.yaml makes its VM look like an orphan; it must never be destroyed for that."""
     pve.add_vm(130, "db", tags="proxer", status="running")
-    keep = VM(name="keep", vmid=150)
+    keep = VM(name="keep", image=IMG, vmid=150)
     pve.add_vm(150, "keep", tags="proxer")
     broken = {"vms/db.yaml": "mapping values are not allowed here"}
     p = plan(client, Settings(), [keep], KEY, broken=broken)
@@ -259,7 +260,7 @@ def test_broken_spec_file_blocks_every_orphan_destroy(pve, client):
 def test_replace_keeps_the_old_vm_when_the_new_one_cannot_be_built(pve, client):
     pve.add_vm(120, "a", tags="proxer", status="running", node="pve")
     # target node does not exist on the cluster
-    ok, r, *_ = apply(client, Settings(), [VM(name="a", vmid=120, node="pve2")],
+    ok, r, *_ = apply(client, Settings(), [VM(name="a", image=IMG, vmid=120, node="pve2")],
                       ApplyOptions(allow_replace=True, replace={120: None}, ip_timeout=1))
     assert not ok and 120 in pve.vms and any("old VM is kept" in line for line in r.lines)
     assert not pve.data_for("DELETE", r"/qemu/120$")
@@ -267,7 +268,7 @@ def test_replace_keeps_the_old_vm_when_the_new_one_cannot_be_built(pve, client):
     pve.add_vm(121, "b", tags="proxer", status="running", node="pve")
     pve.nodes_extra = ["pve3"]
     del pve.vms[9000]
-    ok, r, *_ = apply(client, Settings(), [VM(name="b", vmid=121, node="pve3")],
+    ok, r, *_ = apply(client, Settings(), [VM(name="b", image=IMG, vmid=121, node="pve3")],
                       ApplyOptions(allow_replace=True, replace={121: None}, ip_timeout=1))
     assert not ok and 121 in pve.vms and any("old VM is kept" in line for line in r.lines)
 
@@ -286,17 +287,17 @@ def test_legacy_network_loads_as_first_card():
     assert len(vm.networks) == 1 and vm.network.bridge == "vmbr1" and vm.networks[0].vlan == 3
     dumped = vm.model_dump(mode="json")
     assert "network" not in dumped and dumped["networks"][0]["address"] == "10.0.0.5/24"
-    assert VM(name="b").networks == [Network()]
+    assert VM(name="b", image=IMG).networks == [Network()]
     with pytest.raises(ValueError):
-        VM(name="c", networks=[])
+        VM(name="c", image=IMG, networks=[])
     with pytest.raises(ValueError):
-        VM(name="c", networks=[{}] * 9)
-    assert VM(name="d", networks=[{"mac": "bc:24:11:00:00:0a"}]).network.mac == "BC:24:11:00:00:0A"
+        VM(name="c", image=IMG, networks=[{}] * 9)
+    assert VM(name="d", image=IMG, networks=[{"mac": "bc:24:11:00:00:0a"}]).network.mac == "BC:24:11:00:00:0A"
 
 
 def test_two_cards_create_add_remove(pve, client):
     s = Settings()
-    router = VM(name="router", networks=[
+    router = VM(name="router", image=IMG, networks=[
         Network(),  # WAN: DHCP on vmbr0, default route
         Network(bridge="vmbr1", mode="static", address="10.10.0.1/24"),  # LAN: no gateway
     ])
@@ -347,7 +348,7 @@ def test_two_cards_create_add_remove(pve, client):
 
 def test_fixed_mac_and_firewall_flag(pve, client):
     s = Settings()
-    vm = VM(name="a", networks=[Network(mac="BC:24:11:12:34:56", firewall=False)])
+    vm = VM(name="a", image=IMG, networks=[Network(mac="BC:24:11:12:34:56", firewall=False)])
     ok, r, ids, _, _ = apply(client, s, [vm])
     assert ok, r.lines
     cfg = pve.vms[ids["a"]]["config"]
@@ -358,13 +359,13 @@ def test_fixed_mac_and_firewall_flag(pve, client):
     cfg["net0"] = cfg["net0"].replace(",firewall=0", "")
     assert kinds(plan(client, s, [vm], KEY)) == [("update", "net0")]
     # Without a firewall setting in the spec, Proxmox's flag is left alone.
-    loose = VM(name="a", vmid=ids["a"], networks=[Network(mac="BC:24:11:12:34:56")])
+    loose = VM(name="a", image=IMG, vmid=ids["a"], networks=[Network(mac="BC:24:11:12:34:56")])
     assert plan(client, s, [loose], KEY).changes == []
 
 
 def test_template_cards_beyond_the_spec_are_removed(pve, client):
     pve.vms[9000]["config"]["net1"] = "virtio=BC:24:11:00:00:99,bridge=vmbr1"
-    ok, r, ids, _, _ = apply(client, Settings(), [VM(name="a")])
+    ok, r, ids, _, _ = apply(client, Settings(), [VM(name="a", image=IMG)])
     assert ok and "net1" not in pve.vms[ids["a"]]["config"]
 
 

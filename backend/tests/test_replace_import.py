@@ -13,6 +13,7 @@ from proxer.models import VM, Disk, Network, Settings
 from proxer.proxmox import ProxmoxClient
 
 KEY = "ssh-ed25519 AAAAPROXERKEY proxer@ct"
+IMG = "ubuntu-24.04"  # a VM built in code names its image: there is no default image without a workspace
 
 
 @pytest.fixture
@@ -67,7 +68,7 @@ def kinds(p):
 # --- replace ----------------------------------------------------------------------------------
 def test_image_change_is_a_replace_only_with_allow_replace(pve, client):
     s = Settings()
-    vm = VM(name="web01", network=Network(mac="BC:24:11:12:34:56"))
+    vm = VM(name="web01", image=IMG, network=Network(mac="BC:24:11:12:34:56"))
     ok, r, ids = apply(client, [vm])
     assert ok and ids == {"web01": 100}, r.lines
     vm = vm.model_copy(update={"vmid": 100})
@@ -102,8 +103,8 @@ def test_image_change_is_a_replace_only_with_allow_replace(pve, client):
 
 def test_storage_change_is_a_replace_only_when_the_spec_names_a_storage(pve, client):
     s = Settings()
-    ok, _, _ = apply(client, [VM(name="db01")])
-    vm = VM(name="db01", vmid=100)
+    ok, _, _ = apply(client, [VM(name="db01", image=IMG)])
+    vm = VM(name="db01", image=IMG, vmid=100)
     # another default storage in the settings moves nothing: the VM has no storage of its own in the spec
     assert plan(client, Settings(default_storage="fast"), [vm], KEY).changes == []
     assert plan(client, s, [vm.model_copy(update={"disk": Disk(storage="local-lvm")})], KEY).changes == []
@@ -119,7 +120,7 @@ def test_storage_change_is_a_replace_only_when_the_spec_names_a_storage(pve, cli
 
 
 def test_replace_keeps_the_old_vm_when_the_new_image_has_no_template(pve, client):
-    apply(client, [VM(name="web01")])
+    apply(client, [VM(name="web01", image=IMG)])
     new = VM(name="web01", vmid=100, image="debian-12")
     p = plan(client, Settings(), [new], KEY)
     assert kinds(p) == [("error", None), ("replace", "image")]

@@ -1,0 +1,6 @@
+id: debian-12
+name: Debian 12 (Bookworm)
+os: debian
+url: https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2
+checksum_url: https://cloud.debian.org/images/cloud/bookworm/latest/SHA512SUMS
+version: 1.0.0

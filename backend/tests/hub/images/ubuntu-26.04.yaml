@@ -1,0 +1,6 @@
+id: ubuntu-26.04
+name: Ubuntu 26.04 LTS (Resolute)
+os: ubuntu
+url: https://cloud-images.ubuntu.com/resolute/current/resolute-server-cloudimg-amd64.img
+checksum_url: https://cloud-images.ubuntu.com/resolute/current/SHA256SUMS
+version: 1.0.0

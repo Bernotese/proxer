@@ -20,10 +20,11 @@ from pydantic import ValidationError
 from test_api import PW, env, run  # noqa: F401 - pytest fixture
 from test_modules import LocalWithFacts
 from test_vault import make_vault
+from testhub import hub_modules
 
 from proxer import integrations
 from proxer.engine import NullReporter, certs, dnscheck
-from proxer.engine.modules import load_modules, run_modules
+from proxer.engine.modules import run_modules
 from proxer.models import Certificate, JobDef
 
 ME = pwd.getpwuid(os.getuid()).pw_name
@@ -834,7 +835,7 @@ def test_ssl_module_distributes_reloads_once_and_hides_the_key(tmp_path):
     v = make_vault(tmp_path)
     pem, key, chain = make_cert(["example.org"])
     v.put("certs/web", pem, "certificate", fields={"private_key": key, "chain": chain})
-    mods = load_modules()
+    mods = hub_modules()
     assert mods["ssl"].errors == []
     root = tmp_path / "guest"
     marker = root / "reloads"

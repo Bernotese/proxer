@@ -242,8 +242,13 @@ def register(app: FastAPI, *, store: Store, engine: Engine, vault: Vault, princi
         want_mods = [m for m in dict.fromkeys(body.modules) if m not in have]
         want_stacks = [s for s in dict.fromkeys(body.stacks)
                        if engine_analyze.module_id(name, s) not in have]
-        errors = [f"{m}: not found on the host" for m in want_mods if m not in found or m not in mods] + \
+        errors = [f"{m}: not found on the host" for m in want_mods if m not in found] + \
+                 [f"{m}: the module is not installed: install it from the hub first"
+                  for m in want_mods if m in found and m not in mods] + \
                  [f"{s}: no such stack on the host" for s in want_stacks if s not in stacks]
+        missing = engine_analyze.stack_module_missing(mods) if want_stacks else ""
+        if missing:
+            raise HTTPException(409, f"nothing was imported: {missing}")
         conn = engine.connect(host, host.address)
         files: dict[str, str] = {}
         secrets: dict[str, str] = {}
@@ -260,7 +265,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, vault: Vault, princi
                 continue
             if secret:
                 secrets[secret] = env or ""
-            files[mid] = dump_module(engine_analyze.stack_module(mid, name, s, compose, secret))
+            base = mods[engine_analyze.STACK_MODULE]
+            files[mid] = dump_module(engine_analyze.stack_module(base, mid, name, s, compose, secret))
         if errors:
             raise HTTPException(409, "nothing was imported: " + "; ".join(errors))
         if not want_mods and not files:

@@ -1,8 +1,10 @@
 """Application analysis of a physical host and the import of what it found."""
 import base64
 import json
+import shutil
 
 import pytest
+import testhub
 from test_api import env, git, run  # noqa: F401 - pytest fixture
 from test_hosts import FACTS, add
 
@@ -119,6 +121,32 @@ def test_import_writes_the_spec_and_nothing_else(c):
     gone = c.delete("/api/hosts/pi").json()
     assert gone["kept"] == ["pi-shop", "hosts/pi/shop-env"] and "pi-shop" in gone["note"]
     assert c.main.vault.exists("hosts/pi/shop-env") and "pi-shop" in c.main.store.modules()
+
+
+def test_what_needs_a_module_from_the_hub_says_so(c):
+    """Proxer ships no modules. Software whose module is not installed is still found, and the import of a
+    stack names the module it needs (compose-app) instead of assuming it."""
+    for mid in ("nginx", "compose-app"):
+        shutil.rmtree(c.ws / "modules" / mid)
+    rep = analyse(c)
+    assert [(m["id"], m["name"], m["installed"]) for m in rep["modules"]] == [
+        ("docker", "Docker", True), ("nginx", "nginx", False)]
+    shop = next(s for s in rep["stacks"] if s["name"] == "shop")
+    assert not shop["importable"]
+    assert shop["conflicts"] == ["the import of a Docker Compose stack needs the module 'compose-app', which is "
+                                 "not installed: install it from the hub first"]
+    r = c.post("/api/hosts/pi/import", json={"stacks": ["shop"], "confirm": True})
+    assert r.status_code == 409 and "needs the module 'compose-app'" in r.text and "from the hub" in r.text
+    r = c.post("/api/hosts/pi/import", json={"modules": ["nginx"], "confirm": True})
+    assert r.status_code == 409 and "nginx: the module is not installed: install it from the hub first" in r.text
+    assert c.get("/api/hosts/pi").json()["host"]["modules"] == [] and "pi-shop" not in c.main.store.modules()
+
+    testhub.install_modules(c.ws, "nginx", "compose-app")  # what an install from the hub does
+    rep = analyse(c)
+    assert all(m["installed"] for m in rep["modules"])
+    assert next(s for s in rep["stacks"] if s["name"] == "shop")["importable"]
+    r = c.post("/api/hosts/pi/import", json={"modules": ["nginx"], "stacks": ["shop"], "confirm": True})
+    assert r.status_code == 200, r.text
 
 
 def test_secret_literals_in_compose_do_not_reach_git():

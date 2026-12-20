@@ -3,13 +3,14 @@ from datetime import datetime
 
 import httpx
 import pytest
+import testhub
 import yaml
 from fakepve import FakePVE
 from pydantic import ValidationError
 
 from proxer.engine import EngineError, NullReporter
 from proxer.engine.cron import Cron, CronError, validate
-from proxer.engine.images import BUILTIN_IMAGES, ImageBuilder, fetch_checksum, vendor_data
+from proxer.engine.images import ImageBuilder, fetch_checksum, vendor_data
 from proxer.engine.vms import image_templates
 from proxer.models import Image, ImageFile, Settings
 from proxer.proxmox import ProxmoxClient, ProxmoxError
@@ -32,7 +33,7 @@ def sums_client():
 
 
 def img(id_):
-    return next(i for i in BUILTIN_IMAGES if i.id == id_)
+    return next(i for i in testhub.images() if i.id == id_)
 
 
 def test_fetch_checksum():
@@ -381,11 +382,11 @@ def test_image_api_catalog_preview_and_lean_file(tmp_path, monkeypatch):
     importlib.reload(config)
     importlib.reload(main)
     with TestClient(main.app) as c:
-        cat = c.get("/api/images/catalog").json()
-        assert {"ubuntu-24.04", "debian-13"} <= {i["id"] for i in cat}
-        body = {**next(i for i in cat if i["id"] == "debian-13"), "id": "debian-13-docker", "commands": ["true"],
+        assert c.get("/api/images/catalog").json() == []  # Proxer knows no images itself: they come from the hub
+        cat = c.get("/api/images").json()["images"]
+        base = {k: v for k, v in next(i for i in cat if i["id"] == "debian-13").items() if k != "versions"}
+        body = {**base, "id": "debian-13-docker", "commands": ["true"],
                 "vm_defaults": {"modules": ["docker"]}}
-        body.pop("added")
         assert c.put("/api/images/debian-13-docker", json=body).status_code == 200
         text = (tmp_path / "ws" / "images" / "debian-13-docker.yaml").read_text()
         assert "commands:" in text and "bios" not in text and "files" not in text and "url:" in text

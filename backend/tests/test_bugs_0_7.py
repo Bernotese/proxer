@@ -32,6 +32,7 @@ from proxer.rollout import _last_run
 from proxer.scheduler import Scheduler, all_schedules
 from proxer.store import Store
 
+IMG = "ubuntu-24.04"  # a VM built in code names its image: there is no default image without a workspace
 KEY = "ssh-ed25519 AAAAPROXERKEY proxer@ct"
 VMCTX = {"name": "t1"}
 
@@ -171,7 +172,7 @@ def test_failed_create_keeps_the_clone_manageable():
     pve.add_image_template()
     big = lambda req: req.method == "POST" and req.url.path.endswith("/config") and b"cores=" in req.content  # noqa: E731
     client = ProxmoxClient("https://pve:8006", "a@pve!b=c", transport=failing(pve, big))
-    s, vm = Settings(), VM(name="web01", tags=["web"], network=Network(vlan=20))
+    s, vm = Settings(), VM(name="web01", image=IMG, tags=["web"], network=Network(vlan=20))
     r, ids = NullReporter(), {}
     ok = VMApplier(client, s, KEY, r, lambda n, i: ids.__setitem__(n, i), lambda *a: None,
                    ApplyOptions(ip_timeout=1)).run(plan(client, s, [vm], KEY))
@@ -484,7 +485,7 @@ def test_failed_cloudinit_regeneration_fails_the_apply():
     pve.add_image_template()
     regen = lambda req: req.method == "PUT" and req.url.path.endswith("/cloudinit")  # noqa: E731
     client = ProxmoxClient("https://pve:8006", "a@pve!b=c", transport=failing(pve, regen))
-    s, vm = Settings(), VM(name="web01")
+    s, vm = Settings(), VM(name="web01", image=IMG)
 
     def apply(v):
         r = NullReporter()
@@ -569,7 +570,7 @@ def test_apply_stops_between_machines_when_cancelled():
     pve.add_image_template()
     client = ProxmoxClient("https://pve:8006", "a@pve!b=c", transport=pve.transport())
     s = Settings()
-    specs = [VM(name=n) for n in ("a01", "b01", "c01")]
+    specs = [VM(name=n, image=IMG) for n in ("a01", "b01", "c01")]
     r = Cancelling("a01: created")
     ok = VMApplier(client, s, KEY, r, lambda *a: None, lambda *a: None,
                    ApplyOptions(ip_timeout=1)).run(plan(client, s, specs, KEY))
