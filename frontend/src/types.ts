@@ -11,12 +11,12 @@ export type StepInfo = {
 export type RawStep = Record<string, unknown>
 export type ModuleSpec = {
   id: string; name: string; description?: string; notes?: string; category?: string; icon?: string; homepage?: string
-  version?: number; os?: string[]; requires?: string[]; conflicts?: string[]; order?: number; ports?: Port[]
+  version?: number | string; min_proxer?: string; os?: string[]; requires?: string[]; conflicts?: string[]; order?: number; ports?: Port[]
   inputs?: Record<string, ModuleInput>; steps?: RawStep[]; handlers?: Record<string, RawStep>
 }
 export type Module = {
   id: string; name: string; description: string; notes: string; category: string; icon: string; homepage: string
-  version: number; os: string[]; requires: string[]; conflicts: string[]; order: number; ports: Port[]
+  version: number | string; min_proxer?: string; os: string[]; requires: string[]; conflicts: string[]; order: number; ports: Port[]
   inputs: Record<string, ModuleInput>; steps: string[]; step_info: StepInfo[]; handlers: Record<string, StepInfo>
   source: 'builtin' | 'workspace'; errors: string[]
   used_by: string[]; in_baseline: boolean; drift_on: string[]; overrides: boolean

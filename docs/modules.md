@@ -55,7 +55,8 @@ notes: |                  # optional longer text for the module page; blank line
 category: Web             # groups modules in the UI
 icon: globe               # optional: server, box, layers, globe, database, activity, shield, terminal, ...
 homepage: https://example.org
-version: 1
+version: 1.0.0            # MAJOR.MINOR.PATCH (a whole number from older modules is still read)
+min_proxer: 0.13.0        # optional: the oldest Proxer version the module works with
 os: [ubuntu, debian]      # facts.os_id must be one of these, else the module is skipped
 requires: [docker]        # run after these (they must be on the same VM; a warning otherwise)
 conflicts: [apache]       # must not be on the same VM (a warning in the plan and the editor)

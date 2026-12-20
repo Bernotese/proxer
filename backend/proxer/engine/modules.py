@@ -31,7 +31,7 @@ from typing import Any, Literal
 import yaml
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, TemplateError, UndefinedError
 from jinja2.sandbox import ImmutableSandboxedEnvironment, SecurityError
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from ..models import Host
 from . import Reporter
@@ -79,6 +79,22 @@ SECRET_REF = "${secret:"
 SECRET_REF_RE = re.compile(r"\$\{secret:([^}#|\s]*)(?:#([^}|\s]*))?(?:\|([^}]*))?\}")
 REF_OPTIONS = {"generate", "length", "charset", "kind", "env", "description"}
 
+SEMVER_RE = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
+
+
+def version_tuple(v: Any) -> tuple[int, int, int]:
+    """A module or Proxer version as a tuple to compare: ``1.4.2`` -> (1, 4, 2); the whole number older
+    modules carry counts as its major version (``3`` -> (3, 0, 0)); anything else is (0, 0, 0)."""
+    if isinstance(v, int) and not isinstance(v, bool):
+        return (v, 0, 0)
+    m = SEMVER_RE.match(str(v).strip())
+    return (int(m[1]), int(m[2]), int(m[3])) if m else (0, 0, 0)
+
+
+def version_text(v: Any) -> str:
+    return ".".join(map(str, version_tuple(v)))
+
+
 InputType = Literal["string", "text", "bool", "int", "list", "secret", "choice"]
 
 
@@ -112,7 +128,9 @@ class Module(BaseModel):
     category: str = "Other"
     icon: str = ""  # one of the UI's icon names (box, globe, database, ...); empty = by category
     homepage: str = ""
-    version: int = 1
+    # MAJOR.MINOR.PATCH (what the hub uses); a whole number, as modules had up to 0.12, is still read
+    version: int | str = 1
+    min_proxer: str = ""  # oldest Proxer version this module works with (MAJOR.MINOR.PATCH); empty = any
     os: list[str] = Field(default_factory=lambda: ["ubuntu", "debian"])
     requires: list[str] = Field(default_factory=list)
     conflicts: list[str] = Field(default_factory=list)  # must not be on the same VM
@@ -124,6 +142,25 @@ class Module(BaseModel):
     source: str = "builtin"  # builtin | workspace
     path: str = ""
     errors: list[str] = Field(default_factory=list)
+
+    @field_validator("version", mode="before")
+    @classmethod
+    def _version(cls, v: Any) -> Any:
+        if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
+            return v
+        if isinstance(v, str) and SEMVER_RE.match(v.strip()):
+            return v.strip()
+        raise ValueError("version must be MAJOR.MINOR.PATCH like 1.2.0 (in quotes when it would read as a "
+                         "number), or a whole number")
+
+    @field_validator("min_proxer", mode="before")
+    @classmethod
+    def _min_proxer(cls, v: Any) -> Any:
+        if v in (None, ""):
+            return ""
+        if isinstance(v, str) and SEMVER_RE.match(v.strip()):
+            return v.strip()
+        raise ValueError("min_proxer must be a Proxer version like 0.13.0")
 
     @property
     def role(self) -> str:
@@ -146,8 +183,8 @@ class Module(BaseModel):
         return self.model_dump(mode="json", exclude={"source", "path", "errors"})
 
 
-SPEC_ORDER = ["id", "name", "description", "notes", "category", "icon", "homepage", "version", "os", "requires",
-              "conflicts", "order", "ports", "inputs", "steps", "handlers"]
+SPEC_ORDER = ["id", "name", "description", "notes", "category", "icon", "homepage", "version", "min_proxer", "os",
+              "requires", "conflicts", "order", "ports", "inputs", "steps", "handlers"]
 STEP_KEY_ORDER = ["name", "when", "loop"]
 
 
