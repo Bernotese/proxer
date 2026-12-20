@@ -1287,6 +1287,12 @@ class Settings(BaseModel):
     template_vmid_min: int = Field(9000, ge=100)
     template_vmid_max: int = Field(9999, ge=100)
     drift_interval_min: int = Field(15, ge=0)  # 0 = off
+    # Before a VM is replaced (destroyed and built again) Proxer looks for its newest backup on the backup
+    # storages of Proxmox. "warn": plan and run say what was found; "block": without a backup that is at
+    # most replace_backup_max_age_hours old the VM is not replaced (also when the storages cannot be
+    # read); "off": no check.
+    replace_backup: Literal["off", "warn", "block"] = "warn"
+    replace_backup_max_age_hours: int = Field(24, ge=1, le=8760)
     # Check every running machine for pending updates and known vulnerabilities every N hours. 0 = off.
     updates_interval_hours: int = Field(0, ge=0, le=720)
     alerts: Alerts = Field(default_factory=Alerts)

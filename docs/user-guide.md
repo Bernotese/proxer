@@ -365,6 +365,8 @@ Proxer can configure the guest. Add your own key here too, so that you can log i
 | Proxmox pool | `proxer` (set by the installer) | The pool new VMs and templates are put in (`proxmox_pool`); Proxer's role is granted on it |
 | Template VM IDs from / to | 9000–9999 | Range for image build VMs and templates |
 | Drift check every (min) | 15 | `0` turns the automatic drift check off |
+| Backup before a VM is replaced | Show the last backup and warn | What Proxer does about backups before it replaces a VM (`replace_backup`: `warn`, `block`, `off`), see [the last backup before a replace](#the-last-backup-before-a-replace) |
+| Current means at most (hours) | 24 | How old the newest backup may be to count (`replace_backup_max_age_hours`) |
 | Public URL | empty | How people reach Proxer (e.g. `https://proxer.lab:8443`); links in notifications |
 | Log level | default (info) | How much Proxer writes to its own log: `debug`, `info`, `warning` or `error`. Applies when you save. See [Troubleshooting](#16-troubleshooting) |
 
@@ -595,7 +597,8 @@ Proxer only ever **adds** here:
   is copied to the new file system first. Programs with open files there keep the old place until
   they restart, so the machine then asks for a reboot.
 - Replacing a VM (another image, storage or node, with "Allow replacing") destroys it **with its
-  data disks**.
+  data disks**. The plan and the confirmation list every disk that goes, and the newest backup of
+  the VM ([the last backup before a replace](#the-last-backup-before-a-replace)).
 
 **The default layout** (Settings → Defaults → Default disk layout, `default_layout` in
 `proxer.yaml`) is what a new machine starts with: the editor fills it in, and a `vms/*.yaml` file or
@@ -1712,6 +1715,39 @@ Because the key is inside, an archive is as sensitive as all your secrets.
 The backup does not contain your VMs. Back those up with Proxmox (vzdump or PBS). It also leaves
 out Certbot's working folder `/var/lib/proxer/acme`: the certificates themselves are in the secret
 store, and the folder is re-created by the next renewal ([Certificates](#certificates)).
+
+### The last backup before a replace
+
+A replace deletes the VM with all its disks before the new one is cloned, and neither `proxer backup`
+nor a rollback point of the Proxer container holds guest data. So Proxer looks for the newest
+finished backup of the VM on the backup storages of its Proxmox node (vzdump on a directory, NFS or
+Proxmox Backup Server storage) and says what it found: in the plan next to the `replace` change, in
+the confirmation on the Rollout page, and in the log of the run right before the VM is stopped.
+
+| Found | Meaning |
+|---|---|
+| `current` | A backup that is at most "Current means at most (hours)" old, with time and storage |
+| `stale` | The newest backup is older than that |
+| `missing` | The backup storages were read and hold no backup of this VM |
+| `unknown` | A backup storage, or the list of storages, could not be read. That is no proof either way |
+
+A backup whose verification failed (Proxmox Backup Server) does not count. Proxer only reads: it
+creates no backup and restores nothing, and it does not test whether a backup can be restored. Do
+that in Proxmox (restore to a new VM ID) for the machines that matter.
+
+The rule is a setting (Settings, or `proxer set replace_backup block`):
+
+- `warn` (default): the replace you confirmed happens; the log line starts with `!` unless the backup
+  is current.
+- `block`: without a `current` backup the VM is not replaced. The run asks again right before it
+  would stop the VM and fails for this machine with "not replacing: no current backup"; the old VM
+  is kept as it is. `unknown` blocks too.
+- `off`: no check.
+
+Proxer's API token needs read access for this: `Datastore.Audit` on the backup storage
+(`/storage/<id>`), and Proxmox shows the backups of a VM only to a token that may back up that VM
+(`VM.Backup`) or manage the storage. The role the installer creates is limited to Proxer's pool and
+does not include a backup storage, so the answer is `unknown` until you grant that.
 
 ### Encrypted backups
 

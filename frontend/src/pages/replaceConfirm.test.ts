@@ -34,13 +34,15 @@ describe('replaceConfirms', () => {
 describe('replaceLines', () => {
   it('names the reason and, once per VM, the disks that are deleted', () => {
     const disks = ['scsi0: 20 GB on local-lvm', 'scsi10: 50 GB on local-lvm']
+    const backup = { state: 'stale' as const, time: 1, storage: 'pbs', volid: 'pbs:backup/vm/100/1', text: '2026-12-01 03:00 UTC on pbs (19 days old, older than 24 h)' }
     const lines = replaceLines([
-      change({ loses: disks }),
-      change({ field: 'storage', spec_field: 'disk.storage', current: 'local-lvm', desired: 'fast', loses: disks }),
+      change({ loses: disks, backup }),
+      change({ field: 'storage', spec_field: 'disk.storage', current: 'local-lvm', desired: 'fast', loses: disks, backup }),
     ])
     expect(lines).toEqual([
       '• web01 (#100): image ubuntu-24.04 → debian-13',
       '   deleted with it: scsi0: 20 GB on local-lvm, scsi10: 50 GB on local-lvm',
+      '   last backup: 2026-12-01 03:00 UTC on pbs (19 days old, older than 24 h)',
       '• web01 (#100): disk.storage local-lvm → fast',
     ])
   })

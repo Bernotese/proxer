@@ -20,6 +20,7 @@ class FakePVE:
         self.node = node
         self.vms: dict[int, dict] = {}
         self.storage_content: dict[str, list[dict]] = {"proxer": [], "local-lvm": []}
+        self.forbidden_storages: set[str] = set()  # reading their content answers 403
         self.storages = [
             {"storage": "local-lvm", "content": "images,rootdir", "type": "lvmthin"},
             {"storage": "proxer", "content": "snippets,import", "type": "dir"},
@@ -61,6 +62,15 @@ class FakePVE:
     def add_image_template(self, vmid: int = UBUNTU_TEMPLATE, image: str = "ubuntu-24.04",
                            name: str = "ubuntu-24.04-20261201-0400") -> dict:
         return self.add_vm(vmid, name, template=True, tags=f"proxer-image;img-{image}")
+
+    def add_backup(self, vmid: int, ctime: float, storage: str = "backups", **extra) -> dict:
+        """A finished vzdump backup of a VM on a backup storage (created on first use)."""
+        if not any(s["storage"] == storage for s in self.storages):
+            self.storages.append({"storage": storage, "content": "backup", "type": "pbs"})
+        item = {"volid": f"{storage}:backup/vm/{vmid}/{int(ctime)}", "content": "backup", "vmid": vmid,
+                "ctime": int(ctime), "format": "pbs-vm", "size": 1 << 30, **extra}
+        self.storage_content.setdefault(storage, []).append(item)
+        return item
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self)
@@ -143,6 +153,8 @@ class FakePVE:
         if m:
             st = m.group(1)
             if m.group(2) == "content":
+                if st in self.forbidden_storages:
+                    return httpx.Response(403, json={"data": None, "message": "Permission check failed"})
                 return [x for x in self.storage_content.get(st, [])
                         if not params.get("content") or x["content"] == params["content"]]
             for k in ("url", "filename", "content", "checksum", "checksum-algorithm"):

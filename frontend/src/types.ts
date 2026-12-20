@@ -164,6 +164,9 @@ export type Settings = {
   template_vmid_min: number
   template_vmid_max: number
   drift_interval_min: number
+  /** before a replace: look for the VM's newest backup. warn = say it, block = no replace without a current one */
+  replace_backup: 'off' | 'warn' | 'block'
+  replace_backup_max_age_hours: number
   /** update and vulnerability check of every running machine every N hours; 0 = off */
   updates_interval_hours: number
   alerts: Alerts
@@ -197,12 +200,20 @@ export type LogLevel = 'debug' | 'info' | 'warning' | 'error'
 export interface LogLine { seq: number; t: number; level: LogLevel; logger: string; msg: string; trace?: string }
 export interface Logs { level: LogLevel; levels: LogLevel[]; size: number; lines: LogLine[] }
 
+/** state: current (young enough), stale, missing (storages read, none found), unknown (not readable) */
+export interface ReplaceBackup {
+  state: 'current' | 'stale' | 'missing' | 'unknown'
+  time: number | null; storage: string | null; volid: string | null; text: string
+}
+
 // kind: create | update | resize | start | stop | replace | destroy | unmanaged | error (engine/vms.py)
 export type Change = {
   vm: string; kind: string; field: string | null; spec_field: string | null; current: unknown; desired: unknown
   note: string; destructive: boolean; vmid: number | null; status?: string
   /** replace only: every disk of the VM as it is now; all of them go with it */
   loses?: string[] | null
+  /** replace only, unless the check is off: the newest backup of the VM on Proxmox's backup storages */
+  backup?: ReplaceBackup | null
 }
 // GET /api/rollout (proxer/rollout.py): a deploy stage by stage
 export type RolloutStage = 'spec' | 'proxmox' | 'guests' | 'verify'

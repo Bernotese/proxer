@@ -64,6 +64,8 @@ class Change:
     vmid: int | None = None
     # replace only: the disks of the VM as it is now, all of which go with it (lost_disks())
     loses: list[str] | None = None
+    # replace only, unless settings.replace_backup is "off": the newest backup of the VM (last_backup())
+    backup: dict | None = None
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -263,6 +265,53 @@ def lost_disks(config: dict) -> list[str]:
         elif re.match(r"^unused\d+$", key):
             out.append(f"{key}: {volume}")
     return out
+
+
+def last_backup(client: ProxmoxClient, node: str, vmid: int, max_age_hours: int,
+                now: float | None = None) -> dict:
+    """The newest finished backup of a VM on the backup storages of its node, as proof that its data
+    exists somewhere else before a replace deletes the disks. ``state``: ``current`` (not older than
+    ``max_age_hours``), ``stale``, ``missing`` (every backup storage was read, none holds one) or
+    ``unknown`` (a storage could not be read, usually a missing privilege: no proof either way).
+    A backup whose verification failed is not counted. Read-only: nothing is created or restored."""
+    now = time.time() if now is None else now
+    try:
+        storages = [str(s.get("storage")) for s in (client.get(f"/nodes/{node}/storage") or [])
+                    if "backup" in str(s.get("content") or "").split(",") and s.get("storage")
+                    and s.get("enabled", 1) not in (0, "0")]
+    except ProxmoxError as e:
+        log.debug("backup check of VM %s: storages of %s not readable (%s)", vmid, node, type(e).__name__)
+        return {"state": "unknown", "time": None, "storage": None, "volid": None,
+                "text": "unknown: the backup storages cannot be read (missing privilege?)"}
+    best: dict | None = None
+    unread: list[str] = []
+    for st in sorted(storages):
+        try:
+            items = client.get(f"/nodes/{node}/storage/{st}/content", content="backup", vmid=vmid) or []
+        except ProxmoxError as e:
+            log.debug("backup check of VM %s: storage %s not readable (%s)", vmid, st, type(e).__name__)
+            unread.append(st)
+            continue
+        for it in items:
+            if it.get("content") not in (None, "backup") or str(it.get("vmid")) != str(vmid) or not it.get("ctime"):
+                continue
+            if (it.get("verification") or {}).get("state") == "failed":
+                continue
+            if best is None or float(it["ctime"]) > best["time"]:
+                best = {"time": float(it["ctime"]), "storage": st, "volid": str(it.get("volid") or "")}
+    if best is None:
+        if unread or not storages:
+            why = (f"cannot be read: {', '.join(unread)} (missing privilege?)" if unread
+                   else "no backup storage is visible")
+            return {"state": "unknown", "time": None, "storage": None, "volid": None, "text": f"unknown: {why}"}
+        return {"state": "missing", "time": None, "storage": None, "volid": None,
+                "text": f"none found on {', '.join(sorted(storages))}"}
+    age = max(0.0, now - best["time"])
+    when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(best["time"]))
+    old = f"{int(age // 3600)} h old" if age < 72 * 3600 else f"{int(age // 86400)} days old"
+    fresh = age <= max_age_hours * 3600
+    return {**best, "state": "current" if fresh else "stale",
+            "text": f"{when} on {best['storage']} ({old}{'' if fresh else f', older than {max_age_hours} h'})"}
 
 
 def disk_storage(config: dict) -> str | None:
@@ -496,12 +545,14 @@ def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | No
         if p.node != node:
             p.changes.append(Change(vm.name, "replace", "node", p.node, node, vmid=vmid, destructive=True,
                                     note="moving to another node recreates the VM; data on its disk is lost",
-                                    loses=lost_disks(p.config)))
+                                    loses=lost_disks(p.config), backup=backup_of(client, s, p.node, vmid)))
             continue
         p.actual = actual_state(p.config, p.status)
         replace = replace_changes(vm, vmid, p.config)
+        proof = backup_of(client, s, p.node, vmid) if replace else None
         for ch in replace:
             ch.loses = lost_disks(p.config)
+            ch.backup = proof
         if replace:
             src = resolve_source(vm, s, qemu)
             if isinstance(src, str):
@@ -524,6 +575,13 @@ def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | No
                                       current=r.get("node"),
                                       note="tagged 'proxer' on Proxmox but no longer in the spec"))
     return out
+
+
+def backup_of(client: ProxmoxClient, s: Settings, node: str, vmid: int) -> dict | None:
+    """last_backup() for a VM that would be replaced; None when the check is switched off."""
+    if s.replace_backup == "off":
+        return None
+    return last_backup(client, node, vmid, s.replace_backup_max_age_hours)
 
 
 def replace_changes(vm: VM, vmid: int, config: dict) -> list[Change]:
@@ -856,6 +914,15 @@ class VMApplier:
             nodes = {str(n.get("node")) for n in (self.c.get("/nodes") or [])}
             if nodes and target not in nodes:
                 raise EngineError(f"not replacing: node {target} does not exist; the old VM is kept")
+            # Asked again here, not taken from the plan: the last thing before the VM is stopped.
+            proof = backup_of(self.c, self.s, vp.node, vp.vmid or 0)
+            if proof and proof["state"] != "current" and self.s.replace_backup == "block":
+                raise EngineError(f"not replacing: no current backup of VM {vp.vmid} (last backup: {proof['text']}); "
+                                  f"the old VM is kept. Back it up first, or change the rule in Settings "
+                                  f"(replace_backup)")
+            if proof:
+                self.r.log(f"{'…' if proof['state'] == 'current' else '!'} {vm.name}: last backup of VM "
+                           f"{vp.vmid}: {proof['text']}")
             self.r.log(f"… {vm.name}: replacing VM {vp.vmid} ({why})")
             self.destroy(vp.vmid or 0, vp.node, vm.name)
             # Same VM ID, name and (where the spec fixes them) MAC addresses; its SSH host key is forgotten

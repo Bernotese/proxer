@@ -71,7 +71,10 @@ Rules:
   `replace_vms` holds the VM IDs and the plan values a person saw (reason, from, to, and every disk
   that goes with the VM), the run compares them with the plan it makes at its start and stops before
   the first write when a VM, a reason or a disk is not among them; without the list a replace needs
-  one target machine. The image a VM was built from is recorded on
+  one target machine. Before a replace the newest backup of the VM is looked up on the backup storages
+  of its node (`last_backup()`: current, stale, missing, or unknown when a storage cannot be read);
+  the plan shows it, and with `replace_backup: block` the VM is not replaced without a current one
+  (asked again right before the VM is stopped). The image a VM was built from is recorded on
   the VM as the tag `proxer-from-<image id>`; without it (older VMs, imported VMs) the image is
   unknown and never a reason to replace. `disk.storage` is only compared when the spec sets it.
 - **Data disks only grow.** The disks of `disks` are the slots `scsi10` and up, so a disk attached by

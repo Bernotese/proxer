@@ -294,6 +294,7 @@ function ProxmoxStage({ r, on }: { r: Rollout; on: boolean }) {
                         : <span>{kk.word}</span>}
                       {c.note && <span className="muted small"> {c.note}</span>}
                       {c.kind === 'replace' && !!c.loses?.length && <span className="muted small"> Deleted with it: <span className="mono">{c.loses.join(', ')}</span></span>}
+                      {c.kind === 'replace' && c.backup && <span className={`small ${c.backup.state === 'current' ? 'muted' : 'ro-backup-warn'}`}> Last backup: {c.backup.text}</span>}
                     </li>
                   )
                 })}
