@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError, sessionRestored, UNAUTHORIZED } from './api'
 import { go, useRoute } from './router'
+import { dialogOpen, isTyping, searchKey } from './shortcuts'
 import { useTheme } from './theme'
 import type { AuthStatus, Info, Job, Me, StatusReport } from './types'
 import { MeContext } from './me'
@@ -179,9 +180,13 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
   useEffect(() => { keys.current = { toggleTheme } })
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const typing = e.target instanceof HTMLElement && (e.target.closest('input, textarea, select, [contenteditable]') !== null)
-      if ((e.key === 'k' && (e.metaKey || e.ctrlKey)) || (e.key === '/' && !typing)) { e.preventDefault(); setPalette(true); return }
-      if (typing || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('[aria-modal="true"]')) return
+      // a dialog on top (the search itself included) keeps the keyboard: no search and no shortcut behind it
+      const search = searchKey(e)
+      if (search) {
+        if (search === 'open') { e.preventDefault(); setPalette(true) }
+        return
+      }
+      if (isTyping(e) || e.metaKey || e.ctrlKey || e.altKey || dialogOpen()) return
       const digit = e.key.length === 1 ? DIGITS.indexOf(e.key) : -1
       if (digit >= 0 && AREAS[digit]) { e.preventDefault(); go(`/${AREAS[digit][0]}`) }
       else if (e.key === ',') { e.preventDefault(); go('/settings') }

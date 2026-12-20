@@ -6,6 +6,7 @@ import { Icon } from '../components/icons'
 import RunButtons from '../components/RunButtons'
 import ModuleSelector from './ModuleSelector'
 import { go, setFlash, useDirtyGuard } from '../router'
+import { dialogOpen } from '../shortcuts'
 import { useRole } from '../me'
 import { LivePanel, useLiveStatus } from '../components/LiveStatus'
 import { DataDisksEditor } from '../components/DiskLayout'
@@ -418,7 +419,7 @@ export default function VmEditor({ name }: { name?: string }) {
 function EditorKeys({ onForward, onBlueprint }: { onForward: () => void; onBlueprint?: () => void }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (document.querySelector('[aria-modal="true"]')) return
+      if (dialogOpen()) return
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); onForward(); return }
       const typing = e.target instanceof HTMLElement && e.target.closest('input, textarea, select, [contenteditable]') !== null
       if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'b' || e.key === 'B') && onBlueprint) { e.preventDefault(); onBlueprint() }

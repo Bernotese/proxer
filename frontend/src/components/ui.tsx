@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from './icons'
 
@@ -75,34 +75,53 @@ export function CodeBlock({ code }: { code: string }) {
   )
 }
 
+/** The dialogs that are open, the topmost last: only that one answers Escape and Tab. */
+const openDialogs: symbol[] = []
+
 /**
- * A dialog: role=dialog + aria-modal, focus moves in on open and back on close, Escape and a click on
- * the backdrop close it, Tab stays inside. It renders into the shell's #overlays layer: a glass surface
- * (backdrop-filter) would otherwise hold a dialog opened from inside it in its own box.
+ * What every dialog does with the keyboard: focus moves in on open and back to where it was on close,
+ * Tab stays inside, Escape closes. Of several open dialogs only the topmost reacts.
  */
-export function Modal({ title, onClose, children, className }: { title: string; onClose: () => void; children: ReactNode; className?: string }) {
-  const box = useRef<HTMLDivElement>(null)
-  const titleId = useId()
+export function useDialogFocus(box: RefObject<HTMLElement | null>, onClose: () => void) {
   const close = useRef(onClose)
   useEffect(() => { close.current = onClose })
   useEffect(() => {
+    const me = Symbol('dialog')
+    openDialogs.push(me)
     const before = document.activeElement as HTMLElement | null
     const el = box.current
     const focusable = () => Array.from(el?.querySelectorAll<HTMLElement>('button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])') ?? [])
     ;(el?.querySelector<HTMLElement>('[autofocus]') ?? focusable().find((f) => f.tagName !== 'BUTTON') ?? focusable()[0] ?? el)?.focus()
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.stopPropagation(); close.current() }
+      if (openDialogs[openDialogs.length - 1] !== me) return
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close.current() }
       if (e.key === 'Tab') {
         const f = focusable()
-        if (!f.length) return
+        if (!f.length) { e.preventDefault(); return }
         const first = f[0], last = f[f.length - 1]
-        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
-        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
+        const inside = el?.contains(document.activeElement) ?? false
+        if (e.shiftKey && (!inside || document.activeElement === first)) { e.preventDefault(); last.focus() }
+        else if (!e.shiftKey && (!inside || document.activeElement === last)) { e.preventDefault(); first.focus() }
       }
     }
     document.addEventListener('keydown', onKey)
-    return () => { document.removeEventListener('keydown', onKey); before?.focus?.() }
-  }, [])
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      openDialogs.splice(openDialogs.indexOf(me), 1)
+      before?.focus?.()
+    }
+  }, [box])
+}
+
+/**
+ * A dialog: role=dialog + aria-modal, focus moves in on open and back on close, Escape and a click on
+ * the backdrop close it, Tab stays inside (useDialogFocus). It renders into the shell's #overlays layer: a
+ * glass surface (backdrop-filter) would otherwise hold a dialog opened from inside it in its own box.
+ */
+export function Modal({ title, onClose, children, className }: { title: string; onClose: () => void; children: ReactNode; className?: string }) {
+  const box = useRef<HTMLDivElement>(null)
+  const titleId = useId()
+  useDialogFocus(box, onClose)
   return createPortal(
     <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <div ref={box} className={className ? `modal ${className}` : 'modal'} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
