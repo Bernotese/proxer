@@ -25,6 +25,9 @@ export default function Hosts() {
   const [checking, setChecking] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [flash] = useState(takeFlash)
+  // the compact list of a narrow screen: which hosts show their details
+  const [open, setOpen] = useState<Set<string>>(new Set())
+  const toggle = (name: string) => setOpen((o) => { const n = new Set(o); if (!n.delete(name)) n.add(name); return n })
   const { canWrite } = useRole()
 
   const load = () => { api.hosts().then(setData).catch((e) => setError(e.message)) }
@@ -46,53 +49,99 @@ export default function Hosts() {
     } catch (e) { setError((e as Error).message) } finally { setChecking(null) }
   }
 
-  const row = ({ host, connection: c, drift, modules_effective }: HostOut) => {
+  /** The cells of one host: the table of a wide screen and the compact list of a narrow one show the same. */
+  const parts = ({ host, connection: c, drift, modules_effective }: HostOut) => {
     const st = connectionState(c)
     const own = new Set(host.modules.map((m) => m.id))
     const extra = modules_effective.filter((m) => !own.has(m.id))
+    return {
+      st,
+      name: <>
+        <a href={`#/hosts/${host.name}`}><strong>{host.name}</strong></a>
+        {!host.enabled && <Badge tone="off" title="Runs leave this host out">disabled</Badge>}
+      </>,
+      state: <span className={st.tone === 'bad' ? 'bad-text' : 'muted'} title={c.checked ? `checked ${when(c.checked)}` : undefined}>{st.text}</span>,
+      about: <>
+        {st.tone === 'bad' && c.error && <div className="muted">{c.error}</div>}
+        {host.description && <div className="muted">{host.description}</div>}
+        {host.tags.length > 0 && <div className="chips small">{host.tags.map((t) => <span key={t} className="chip tag">#{t}</span>)}</div>}
+      </>,
+      address: <>{host.address}{host.ssh_port !== 22 && <span className="muted"> port {host.ssh_port}</span>}</>,
+      system: <>
+        {c.facts ? <>{c.facts.os_name || c.facts.os_id}<div className="muted">{factsLine(c.facts)}</div></> : <span className="muted">unknown until the first check</span>}
+        {c.note && <div className="warn-text">{c.note}</div>}
+      </>,
+      modules: (
+        <div className="chips small">
+          {host.modules.map((m) => <a key={m.id} className="chip" href={`#/modules/${m.id}`}>{mods[m.id]?.name ?? m.id}</a>)}
+          {extra.length > 0 && <a className="chip" href="#/modules" title={`From the baseline: ${extra.map((m) => mods[m.id]?.name ?? m.id).join(', ')}`}>+{extra.length} baseline</a>}
+          {modules_effective.length === 0 && <span className="muted small">none</span>}
+        </div>
+      ),
+      checks: (
+        <div className="stack-tight host-state">
+          {drift > 0 && <Badge tone="drift" title="Differences between spec and reality, see Drift below">{drift} drift</Badge>}
+          <UpdateBadges report={updates[host.name]} />
+          {drift === 0 && !updates[host.name]?.checked && <span className="muted small">not checked</span>}
+        </div>
+      ),
+      actions: (
+        <div className="vm-actions">
+          {canWrite && (c.connected && st.tone === 'ok'
+            ? modules_effective.length > 0 && <>
+                <button title="Check: report what the modules would change, without changing anything" onClick={() => run('check', host.name)}><Icon name="eye" />Check</button>
+                <button title="Configure: run the modules on this host" onClick={() => run('configure', host.name)}><Icon name="wrench" />Configure</button>
+              </>
+            : <button disabled={checking !== null} title="Log in once and read the system’s facts; changes nothing on the host" onClick={() => check(host.name)}><Icon name="plug" />{checking === host.name ? 'Checking…' : 'Check connection'}</button>)}
+          <button className="icon-btn" title={canWrite ? 'Edit' : 'Open'} aria-label={`${canWrite ? 'Edit' : 'Open'} ${host.name}`} onClick={() => go(`/hosts/${host.name}`)}><Icon name={canWrite ? 'edit' : 'eye'} /></button>
+        </div>
+      ),
+    }
+  }
+
+  const row = (h: HostOut) => {
+    const p = parts(h)
     return (
-      <tr key={host.name}>
+      <tr key={h.host.name}>
         <td>
-          <span className="row gap center"><Led tone={st.tone} label={st.text} /><a href={`#/hosts/${host.name}`}><strong>{host.name}</strong></a>
-            {!host.enabled && <Badge tone="off" title="Runs leave this host out">disabled</Badge>}</span>
-          <div className="small host-sub">
-            <span className={st.tone === 'bad' ? 'bad-text' : 'muted'} title={c.checked ? `checked ${when(c.checked)}` : undefined}>{st.text}</span>
-            {st.tone === 'bad' && c.error && <div className="muted">{c.error}</div>}
-            {host.description && <div className="muted">{host.description}</div>}
-            {host.tags.length > 0 && <div className="chips small">{host.tags.map((t) => <span key={t} className="chip tag">#{t}</span>)}</div>}
-          </div>
+          <span className="row gap center"><Led tone={p.st.tone} label={p.st.text} />{p.name}</span>
+          <div className="small host-sub">{p.state}{p.about}</div>
         </td>
-        <td className="mono small">{host.address}{host.ssh_port !== 22 && <span className="muted"> port {host.ssh_port}</span>}</td>
-        <td className="small">
-          {c.facts ? <>{c.facts.os_name || c.facts.os_id}<div className="muted">{factsLine(c.facts)}</div></> : <span className="muted">unknown until the first check</span>}
-          {c.note && <div className="warn-text">{c.note}</div>}
-        </td>
-        <td>
-          <div className="chips small">
-            {host.modules.map((m) => <a key={m.id} className="chip" href={`#/modules/${m.id}`}>{mods[m.id]?.name ?? m.id}</a>)}
-            {extra.length > 0 && <a className="chip" href="#/modules" title={`From the baseline: ${extra.map((m) => mods[m.id]?.name ?? m.id).join(', ')}`}>+{extra.length} baseline</a>}
-            {modules_effective.length === 0 && <span className="muted small">none</span>}
-          </div>
-        </td>
-        <td>
-          <div className="stack-tight host-state">
-            {drift > 0 && <Badge tone="drift" title="Differences between spec and reality, see Drift below">{drift} drift</Badge>}
-            <UpdateBadges report={updates[host.name]} />
-            {drift === 0 && !updates[host.name]?.checked && <span className="muted small">not checked</span>}
-          </div>
-        </td>
-        <td>
-          <div className="vm-actions">
-            {canWrite && (c.connected && st.tone === 'ok'
-              ? modules_effective.length > 0 && <>
-                  <button title="Check: report what the modules would change, without changing anything" onClick={() => run('check', host.name)}><Icon name="eye" />Check</button>
-                  <button title="Configure: run the modules on this host" onClick={() => run('configure', host.name)}><Icon name="wrench" />Configure</button>
-                </>
-              : <button disabled={checking !== null} title="Log in once and read the system’s facts; changes nothing on the host" onClick={() => check(host.name)}><Icon name="plug" />{checking === host.name ? 'Checking…' : 'Check connection'}</button>)}
-            <button className="icon-btn" title={canWrite ? 'Edit' : 'Open'} aria-label={`${canWrite ? 'Edit' : 'Open'} ${host.name}`} onClick={() => go(`/hosts/${host.name}`)}><Icon name={canWrite ? 'edit' : 'eye'} /></button>
-          </div>
-        </td>
+        <td className="mono small">{p.address}</td>
+        <td className="small">{p.system}</td>
+        <td>{p.modules}</td>
+        <td>{p.checks}</td>
+        <td>{p.actions}</td>
       </tr>
+    )
+  }
+
+  /** A narrow screen: name, state and the actions at a glance, the rest behind "Details". */
+  const item = (h: HostOut) => {
+    const p = parts(h)
+    const name = h.host.name
+    const shown = open.has(name)
+    return (
+      <li key={name} className="host-item" aria-label={name}>
+        <div className="host-item-head">
+          <Led tone={p.st.tone} label={p.st.text} />
+          <div className="host-item-id">
+            <div className="host-item-name">{p.name}</div>
+            <div className="small">{p.state}</div>
+          </div>
+          <button className="host-item-toggle" aria-expanded={shown} aria-controls={`host-details-${name}`} onClick={() => toggle(name)}>
+            <Icon name={shown ? 'up' : 'down'} size={14} />Details<span className="sr-only"> of {name}</span>
+          </button>
+        </div>
+        {p.actions}
+        <dl className="host-item-details" id={`host-details-${name}`} hidden={!shown}>
+          <div><dt>Address</dt><dd className="mono small">{p.address}</dd></div>
+          <div><dt>System</dt><dd className="small">{p.system}</dd></div>
+          <div><dt>Modules</dt><dd>{p.modules}</dd></div>
+          <div><dt>State</dt><dd>{p.checks}</dd></div>
+          {(h.host.description || h.host.tags.length > 0 || (p.st.tone === 'bad' && h.connection.error)) && <div><dt>About</dt><dd className="small host-item-about">{p.about}</dd></div>}
+        </dl>
+      </li>
     )
   }
 
@@ -123,7 +172,8 @@ export default function Hosts() {
             </Card>
           ) : (
             <Card>
-              <div className="table-wrap"><table className="table host-table">
+              <ul className="host-list" aria-label="Hosts">{data.hosts.map(item)}</ul>
+              <div className="table-wrap host-wide"><table className="table host-table">
                 <thead><tr><th>Host</th><th>Address</th><th>System</th><th>Modules</th><th>State</th><th /></tr></thead>
                 <tbody>{data.hosts.map(row)}</tbody>
               </table></div>
