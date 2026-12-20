@@ -23,7 +23,7 @@ export default function Setup() {
   const [image, setImage] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [done, setDone] = useState<{ modules: string[]; image: string } | null>(null)
+  const [done, setDone] = useState<{ modules: number; baseline: number; image: string; isDefault: boolean } | null>(null)
 
   useEffect(() => {
     if (!canWrite || seen()) return
@@ -48,22 +48,23 @@ export default function Setup() {
     try {
       // two hub calls; when the second fails the first stays done and the dialog says so
       // a usable start: the set's modules go into the baseline, the image becomes the default when none is set
-      const set = base ? await api.hubInstallSet(BASE, { baseline: true }) : { installed: [] }
+      const set = base ? await api.hubInstallSet(BASE, { baseline: true }) : { installed: [], baseline: [] }
+      let isDefault = false
       if (image) {
-        try { await api.hubAddImage(image, true) } catch (e) {
+        try { isDefault = (await api.hubAddImage(image, true)).default } catch (e) {
           throw new Error(`${base ? `The set is installed (${plural(set.installed.length, 'module')}), but the image was not added: ` : ''}${(e as Error).message}`, { cause: e })
         }
       }
       remember()
-      setDone({ modules: set.installed.map((x) => x.id), image })
+      setDone({ modules: set.installed.length, baseline: set.baseline?.length ?? 0, image, isDefault })
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
 
   if (done) return (
     <Modal title="The workspace is set up" onClose={close} className="narrow">
       <p className="status-line ok-text setup-done"><Led tone="ok" />
-        <span>{base && <>Installed {plural(done.modules.length, 'module')} from the hub and put the set into the baseline. </>}
-        {done.image && <>Added the image {hub.images.find((i) => i.id === done.image)?.name ?? done.image}; new machines start from it unless another default image is set.</>}</span></p>
+        <span>{base && <>Installed {plural(done.modules, 'module')} from the hub{done.baseline > 0 ? <> and put {done.baseline === done.modules ? 'them' : `${done.baseline} of the set's`} into the baseline</> : <>; the baseline had the set's modules already</>}. </>}
+        {done.image && <>Added the image {hub.images.find((i) => i.id === done.image)?.name ?? done.image}{done.isDefault ? ': it is the default image, so new machines start from it.' : '. The default image stays as it was.'}</>}</span></p>
       <ol className="setup-next">
         {done.image && <li><strong>Build the image</strong> once on the Images page: Proxer downloads it and turns it into a Proxmox template.</li>}
         {base && <li><strong>Look at the baseline</strong> under Modules: the set's modules are in it, so every machine gets them. Change it as you like.</li>}

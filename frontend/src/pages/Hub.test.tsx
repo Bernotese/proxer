@@ -163,17 +163,17 @@ describe('hub view', () => {
     // the baseline is an offer, off unless ticked
     expect(calls.hubInstallSet).toHaveBeenCalledWith('base', { images: false, baseline: false })
     expect(text()).toContain('Set Base setup: installed 2 modules (disks, ssh-hardening).')
-    expect(text()).not.toContain('in the baseline now')
+    expect(text()).not.toContain('baseline:')
   })
 
   it('puts the modules of a set into the baseline when asked to', async () => {
-    calls.hubInstallSet.mockResolvedValue({ installed: [{ id: 'disks', version: '1.0.0' }], images: [], commit: 'abc' })
+    calls.hubInstallSet.mockResolvedValue({ installed: [{ id: 'disks', version: '1.0.0' }], images: [], baseline: ['disks', 'ssh-hardening'], commit: 'abc' })
     await show(<HubView onChanged={() => {}} />)
     await click(button('Install 2 parts…'))
     await click(Array.from(document.querySelectorAll('.modal label.check')).find((l) => l.textContent?.includes('baseline'))?.querySelector('input'))
     await click(button('Install 2 parts'))
     expect(calls.hubInstallSet).toHaveBeenCalledWith('base', { images: false, baseline: true })
-    expect(text()).toContain('Its modules are in the baseline now.')
+    expect(text()).toContain('Put into the baseline: disks, ssh-hardening.')
   })
 
   it('gives a viewer the preview but no button that writes', async () => {
@@ -216,6 +216,26 @@ describe('update of a hub module', () => {
     await click(button('Keep mine, mark as 1.2.0'))
     expect(calls.hubUpdate).toHaveBeenCalledWith('nginx', { version: '1.2.0', mode: 'keep' })
     expect(done).toHaveBeenCalledWith('Kept your Nginx; it now counts as version 1.2.0.')
+  })
+
+  it('puts a modified module back as the hub delivered its version', async () => {
+    const done = vi.fn()
+    calls.hubModule.mockResolvedValue({ ...nginxPreview, installed: { version: nginxPreview.version, state: 'modified' } })
+    calls.hubUpdate.mockResolvedValue({ id: 'nginx', version: '1.2.0', state: 'hub', installed: [], commit: 'abc' })
+    await show(<HubModuleDialog id="nginx" onClose={() => {}} onDone={done} />)
+    expect(text()).toContain('This version is in the workspace, with your changes')
+    await click(button("Drop my changes, back to the hub's 1.2.0"))
+    expect(calls.hubUpdate).toHaveBeenCalledWith('nginx', { version: '1.2.0', mode: 'replace' })
+    expect(done).toHaveBeenCalledWith('Nginx is back as the hub delivered 1.2.0.')
+  })
+
+  it('names the requirements an update brought', async () => {
+    const done = vi.fn()
+    calls.hubModule.mockResolvedValue(dockerPreview)
+    calls.hubUpdate.mockResolvedValue({ id: 'docker', version: '1.1.0', state: 'hub', installed: [{ id: 'apt', version: '1.0.0' }], commit: 'abc' })
+    await show(<HubModuleDialog id="docker" onClose={() => {}} onDone={done} />)
+    await click(button('Update to 1.1.0'))
+    expect(done).toHaveBeenCalledWith('Docker is now version 1.1.0. Also installed, because it needs them: apt.')
   })
 
   it('keeps the dialog open and shows why when the update is refused', async () => {
@@ -359,8 +379,8 @@ describe('setup step', () => {
 
   it('offers the set "base" and an image in an empty workspace and does both with one click', async () => {
     empty()
-    calls.hubInstallSet.mockResolvedValue({ installed: emptyCatalog.sets[0].modules.map((id) => ({ id, version: '1.0.0' })), images: [], commit: 'abc' })
-    calls.hubAddImage.mockResolvedValue({ id: 'ubuntu-24.04', version: '1.1.0', commit: 'def' })
+    calls.hubInstallSet.mockResolvedValue({ installed: emptyCatalog.sets[0].modules.map((id) => ({ id, version: '1.0.0' })), images: [], baseline: emptyCatalog.sets[0].modules, commit: 'abc' })
+    calls.hubAddImage.mockResolvedValue({ id: 'ubuntu-24.04', version: '1.1.0', default: true, commit: 'def' })
     await show(<Setup />)
     expect(text()).toContain('Set up this workspace')
     expect(text()).toContain('Base setup')
@@ -369,7 +389,8 @@ describe('setup step', () => {
     await click(button('Install the set and add the image'))
     expect(calls.hubInstallSet).toHaveBeenCalledWith('base', { baseline: true })
     expect(calls.hubAddImage).toHaveBeenCalledWith('ubuntu-24.04', true)
-    expect(text()).toContain('Installed 4 modules from the hub and put the set into the baseline.')
+    expect(text()).toContain('Installed 4 modules from the hub and put them into the baseline.')
+    expect(text()).toContain('it is the default image')
     expect(localStorage.getItem(SETUP_SEEN)).toBe('1')
     await click(button('Open Images'))
     expect(window.location.hash).toBe('#/images')

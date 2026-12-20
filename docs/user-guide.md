@@ -960,6 +960,8 @@ The hub is the public catalog Proxer installs modules, images and sets from
 - **Sets** are named bundles (for example *Base setup*). A set's card shows which of its parts
   are in the workspace; **Install … parts…** lists what would be installed and installs the rest. Tick *Put the set's
   modules into the baseline* there to give them to every machine; it is off unless you tick it.
+  The message afterwards names the modules the baseline did not have yet. A set that is complete
+  keeps a **Show** button, so its modules can still be put into the baseline later.
 - Search, the chips *Not installed*, *In the workspace*, *Update available* and one chip per
   category narrow the list. A card shows the newest version, the version in the workspace with
   its label, and what the module needs. A module that needs a newer Proxer says so and cannot be
@@ -1004,6 +1006,8 @@ For a module with the label *hub* the button updates it. For a *modified* module
 **Take the new version** (the files become the hub's; your changes are dropped but stay in the
 git history) or **Keep mine** (no file changes; the module only counts as the new version, so the
 hint goes away). An own module has no updates.
+A *modified* module that is at the hub's version already can be put back: open it in the hub,
+look at *Changes*, and **Drop my changes** makes the files the hub's again.
 
 **Remove** (on the module's page) deletes the module from the workspace. While a machine, a
 physical host, the baseline, a job or an image's *New machines* defaults still names it, the
