@@ -197,6 +197,12 @@ class Engine:
             applier = VMApplier(c, self.store.load_settings(), self.proxer_key(), r,
                                 lambda *_: None, lambda *_: None, ApplyOptions())
             for vp in targets:
+                # Before every target, not only the first: a cancel stops the run in front of the next
+                # destroy. The one that already started is finished, with its address data cleaned up.
+                if cancelled(r):
+                    r.log("! cancelled: the remaining machines are not destroyed")
+                    ok = False
+                    break
                 try:
                     applier.destroy(vp.vmid or 0, vp.node, vp.vm.name)
                     self.forget_host_key(vp.vm.name, vp.vmid)

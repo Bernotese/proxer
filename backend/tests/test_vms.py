@@ -378,3 +378,51 @@ def test_guest_address_prefers_the_primary_card(pve, client):
     ]
     assert client.guest_ipv4("pve", 170) == ["10.10.0.1", "192.168.1.50"]
     assert client.guest_ipv4("pve", 170, "BC:24:11:00:00:01") == ["192.168.1.50", "10.10.0.1"]
+
+
+class Cancelling(NullReporter):
+    """A reporter (like a Job) whose run is cancelled once a log line contains ``needle``."""
+
+    def __init__(self, needle="", always=False):
+        super().__init__()
+        self.needle, self.always, self.stopped = needle, always, False
+
+    def cancelled(self):
+        return self.always or any(self.needle in line for line in self.lines)
+
+    def mark_stopped(self):
+        self.stopped = True
+
+
+def test_cancel_keeps_the_remaining_orphans(pve, client):
+    pve.add_vm(130, "old1", tags="proxer", status="running")
+    pve.add_vm(131, "old2", tags="proxer", status="running")
+    pve.add_vm(150, "keep", tags="proxer")
+    s, keep = Settings(), VM(name="keep", vmid=150)
+    r = Cancelling("VM 130 destroyed")
+    applier = VMApplier(client, s, KEY, r, lambda *a: None, lambda *a: None,
+                        ApplyOptions(allow_destroy=True, destroy_vmids={130, 131}))
+    ok = applier.run(plan(client, s, [keep], KEY))
+    # The destroy that had started is finished and recorded; the next one never starts.
+    assert not ok and r.stopped and applier.destroyed == [("old1", 130)]
+    assert 130 not in pve.vms and pve.vms[131]["status"] == "running"
+    assert not pve.data_for("DELETE", r"/qemu/131$") and not pve.data_for("POST", r"/qemu/131/")
+    assert [e["status"] for e in r.events if e.get("vmid") == 131] == ["skipped"]
+
+
+def test_cancel_before_the_first_orphan_destroys_nothing(pve, client):
+    pve.add_vm(130, "old1", tags="proxer", status="running")
+    pve.add_vm(131, "old2", tags="proxer", status="running")
+    r = Cancelling(always=True)
+    ok = VMApplier(client, Settings(), KEY, r, lambda *a: None, lambda *a: None,
+                   ApplyOptions(allow_destroy=True, destroy_vmids={130, 131})).run(plan(client, Settings(), [], KEY))
+    assert not ok and r.stopped and {130, 131} <= set(pve.vms)
+    assert not pve.paths("DELETE") and not pve.paths("POST")
+
+
+def test_cancel_after_the_last_orphan_is_not_a_stop(pve, client):
+    pve.add_vm(130, "old1", tags="proxer")
+    r = Cancelling("VM 130 destroyed")
+    ok = VMApplier(client, Settings(), KEY, r, lambda *a: None, lambda *a: None,
+                   ApplyOptions(allow_destroy=True, destroy_vmids={130})).run(plan(client, Settings(), [], KEY))
+    assert ok and not r.stopped and 130 not in pve.vms

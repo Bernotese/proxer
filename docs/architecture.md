@@ -147,7 +147,8 @@ field=None)` and `vault:<name>` input references read the vault; generated entri
 (`action: pipeline`); it ends as `succeeded`, `failed` or `cancelled`. Options are validated per
 action with strict models (`models.check_options`); a skipped replacement, plan errors, a failed
 drift check or a failed git commit afterwards fail the run. Cancel is cooperative (between
-machines and steps). Starting a run while another is queued or running answers 409 with
+machines and steps, and before every further VM a run would destroy; the destroy that already
+started is finished). Starting a run while another is queued or running answers 409 with
 `{"detail": "another job is still running", "job": {id, action, target}}`.
 
 `pipelines.py` runs a job definition. A job definition can never destroy or replace VMs: the

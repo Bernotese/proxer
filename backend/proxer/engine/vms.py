@@ -661,6 +661,7 @@ class VMApplier:
                        f"{' (the spec has no VMs at all)' if not p.vms else ''} without an explicit list: pass "
                        f"options.destroy_vmids = [{', '.join(str(c.vmid) for c in orphans)}] after checking them")
             self.failed.append("destroy")
+        stopped = False
         for c in orphans:
             if bulk_refused:
                 self.r.event("change", **c.to_dict(), status="skipped")
@@ -673,6 +674,15 @@ class VMApplier:
             if not self.opts.allow_destroy:
                 self.r.log(f"! {c.vm} (VM {c.vmid}) is no longer in the spec; skipped. Destroy it with "
                            f"'allow destroy' or remove the 'proxer' tag in Proxmox to stop managing it.")
+                self.r.event("change", **c.to_dict(), status="skipped")
+                continue
+            # Asked only in front of a destroy that would really happen, and before every one of them: a
+            # cancel during the machines above, or during the previous destroy, keeps the rest.
+            if stopped or cancelled(self.r):
+                if not stopped:
+                    self.r.log("! cancelled: the remaining VMs that are not in the spec are kept")
+                    self.failed.append("cancelled")
+                    stopped = True
                 self.r.event("change", **c.to_dict(), status="skipped")
                 continue
             try:
