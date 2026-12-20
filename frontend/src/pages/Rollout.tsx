@@ -9,6 +9,7 @@ import { useRole } from '../me'
 import type { Change, Job, JobAction, JobEvent, Rollout, RolloutStage } from '../types'
 import { ago, when } from './jobUtils'
 import { replaceConfirms, replaceLines } from './replaceConfirm'
+import { skipHints } from './rolloutHints'
 
 /** What each action does, in the words the page uses. Stages come from the API (`actions`). */
 const MODES: { action: JobAction; title: string; verb: string; text: string }[] = [
@@ -169,6 +170,7 @@ export default function RolloutPage({ vm }: { vm?: string }) {
       : planErrors.length ? `The plan has ${planErrors.length === 1 ? 'an error' : 'errors'} for ${planErrors.join(', ')}. Fix ${planErrors.length === 1 ? 'it' : 'them'} first (see stage 2 below), or run “Software only”.`
         : null
   const m = MODES.find((x) => x.action === mode)!
+  const hints = skipHints(mode, destroys, replaces, { destroy: allowDestroy, replace: allowReplace })
 
   const start = async () => {
     // Never change Proxmox from a plan that is being read again or whose refresh failed.
@@ -245,8 +247,8 @@ export default function RolloutPage({ vm }: { vm?: string }) {
                 {canWrite && hasDestroy && <label className="check"><input type="checkbox" checked={allowDestroy} disabled={!fresh} onChange={(e) => setAllowDestroy(e.target.checked)} /> <span>Allow destroying <strong className="mono">{destroys.join(', ')}</strong>: no longer in the spec, the VM and its disks are deleted</span></label>}
                 {canWrite && hasReplace && <label className="check"><input type="checkbox" checked={allowReplace} disabled={!fresh} onChange={(e) => setAllowReplace(e.target.checked)} /> <span>Allow replacing <strong className="mono">{replaces.join(', ')}</strong>: the image, storage or node changed, so the VM is destroyed and built again. All data on its disks is lost</span></label>}
                 {blocked && <span className="ro-why" role="alert">{blocked}</span>}
-                {!blocked && (hasDestroy || hasReplace) && <span className="muted small">Without the tick these VMs are left as they are.</span>}
-                {!blocked && !hasDestroy && !hasReplace && <span className="muted small">{m.text}</span>}
+                {!blocked && hints.map((h) => <span key={h} className="muted small ro-hint">{h}</span>)}
+                {!blocked && hints.length === 0 && <span className="muted small">{m.text}</span>}
               </div>
               {canWrite
                 ? <button className="primary" disabled={starting || !!blocked} title={blocked ?? undefined} onClick={start}>
