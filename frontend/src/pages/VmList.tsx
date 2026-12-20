@@ -3,6 +3,7 @@ import { api, type ApiError } from '../api'
 import { Badge, Card, ErrorBox, ErrorText, Led, Modal } from '../components/ui'
 import { Icon } from '../components/icons'
 import RunButtons from '../components/RunButtons'
+import SoftwareButtons from '../components/SoftwareButtons'
 import { show } from '../components/PlanTable'
 import { MiniUsage, fmtUptime, liveState, useLiveStatus } from '../components/LiveStatus'
 import { go } from '../router'
@@ -133,10 +134,7 @@ export default function VmList() {
                           <button className="icon-btn" title="Reboot…" aria-label={`Reboot ${vm.name}`} onClick={() => setPower({ vm, action: 'reboot' })}><Icon name="reboot" /></button>
                         </>
                       : <button className="icon-btn" title="Start…" aria-label={`Start ${vm.name}`} onClick={() => (vm.started ? job('power', vm.name, { action: 'start' }) : setPower({ vm, action: 'start' }))}><Icon name="play" /></button>)}
-                    {canWrite && st?.found && hasModules && <>
-                      <button title="Configure: run the modules on this machine" onClick={() => job('configure', vm.name)}><Icon name="wrench" />Configure</button>
-                      <button title="Check: report what the modules would change, without changing anything" onClick={() => job('check', vm.name)}><Icon name="eye" />Check</button>
-                    </>}
+                    {canWrite && st?.found && hasModules && <SoftwareButtons target={vm.name} onRun={(action) => job(action, vm.name)} />}
                     <button className="icon-btn" title={canWrite ? 'Edit' : 'Open'} aria-label={`${canWrite ? 'Edit' : 'Open'} ${vm.name}`} onClick={() => go(`/vms/${vm.name}`)}><Icon name={canWrite ? 'edit' : 'eye'} /></button>
                   </div>
                 </article>
@@ -332,7 +330,7 @@ export function DriftCard({ onChange, only }: { onChange: () => void; only?: str
                         {canWrite && it.level === 'infra' && it.field && <button title="Adopt: write what Proxmox has into the spec (one commit)" onClick={() => adopt(it.vm, it.field!, it.current)}>Adopt</button>}
                         {it.level === 'infra' && !ORPHAN.includes(it.kind) && <button title="Revert: open the rollout page for this machine, review the plan, then apply the spec to Proxmox" onClick={() => go(`/rollout/${encodeURIComponent(it.vm)}`)}>Revert…</button>}
                         {it.level === 'infra' && ORPHAN.includes(it.kind) && <button title={it.kind === 'destroy' ? 'This VM is on Proxmox but no longer in the spec: destroy it from the rollout page, or add it to the spec again' : 'This VM is in the spec but not on Proxmox: see the plan on the rollout page'} onClick={() => go('/rollout')}>Open rollout</button>}
-                        {canWrite && it.level === 'guest' && <button title="Fix: run configure on this machine (all its modules)" onClick={() => fix(it.vm)}>Fix</button>}
+                        {canWrite && it.level === 'guest' && <button title={`Fix: apply software on ${it.vm} (runs all its modules, job configure)`} onClick={() => fix(it.vm)}>Fix</button>}
                       </div>
                     </td>
                   </tr>

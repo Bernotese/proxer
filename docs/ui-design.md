@@ -88,10 +88,10 @@ inputs are 38px high (`--control`). Focus is a 2px accent ring with a 2px gap, o
  ● PROXER  Machines / db-01            [Search and jump  Ctrl K] ● pve  ☾ ⚙ v0.11.0
       ( ▦ Machines Images Modules Variables Secrets | Jobs Schedules Updates | Code History | More )
 
- Machines   4 machines · 3 running · 1 with drift        [Import] [New machine] [Review & roll out]
+ Machines   4 machines · 3 running · 1 with drift        [Import] [New machine] [Review rollout]
  +-------------------------------------------------------------------------------------------+
- | ● gateway  running      2 vCPU 2 GB     10.0.0.101     CPU ▬▬  RAM ▬▬▬      ⏻ ↻ Configure   |
- | ● db-01    running      4 vCPU 8 GB     10.0.0.105     CPU ▬   RAM ▬▬▬▬     ⏻ ↻ Configure   |
+ | ● gateway  running      2 vCPU 2 GB     10.0.0.101     CPU ▬▬  RAM ▬▬▬   ⏻ ↻ Check Apply |
+ | ● db-01    running      4 vCPU 8 GB     10.0.0.105     CPU ▬   RAM ▬▬▬▬  ⏻ ↻ Check Apply |
  +-------------------------------------------------------------------------------------------+
 ```
 

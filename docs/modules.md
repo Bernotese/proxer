@@ -268,8 +268,8 @@ services:
    draft, `GET /api/modules/<id>` lists errors of a saved module (unknown step type or parameter,
    missing parameter, missing template, unknown handler, bad pattern). `GET /api/schema/module`
    is the JSON Schema, `GET /api/step-types` lists every step type with its parameters.
-5. Add it to a VM and run **Check** (job `check`, nothing is changed) to see what it would do,
-   then **Configure**.
+5. Add it to a VM and run **Check software** (job `check`, nothing is changed) to see what it would do,
+   then **Apply software** (job `configure`).
 
 Tips: keep one module per service or concern (the built-in base setup and router are split that way), and give
 each its own configuration file so one can change without the others; make every

@@ -69,10 +69,10 @@ The UI, the API and this guide use these words in one meaning each.
 | **Run** | One execution with a log and a status (`queued`, `running`, `succeeded`, `failed`, `cancelled`). Either a run of a job definition or an **ad-hoc run** of a single action started from a page, the CLI or the API. API: `/api/jobs` (the API calls a run a "job" for historical reasons). |
 | **Plan** | What an apply would change on Proxmox, computed without changing anything. Shown as stage 2 of the Rollout page; also `proxer plan` and `GET /api/plan`. There is no separate Plan button. |
 | **Apply** | Carry out the plan on Proxmox. Rollout page: "Infrastructure only". |
-| **Configure** | Run the modules inside the guests (check each step, fix what differs). Rollout page: "Software only". |
+| **Configure** | Run the modules inside the guests (check each step, fix what differs). Rollout page: "Software only". On a machine or host the button is **Apply software**. |
 | **Deploy** | Apply, then configure. Rollout page: "Full rollout". |
-| **Rollout** | Getting a change from the spec onto Proxmox and into the guests; the **Rollout page** shows it stage by stage and starts an apply, configure or deploy. "Review & roll out" opens that page. |
-| **Check** | A configure in check mode: logs in and reports what the modules would change, changes nothing. Rollout page: "Dry run on guests". Not the same as the *update check* (Updates page) or the *readiness checks* (Settings, `proxer doctor`). |
+| **Rollout** | Getting a change from the spec onto Proxmox and into the guests; the **Rollout page** shows it stage by stage and starts an apply, configure or deploy. **Review rollout** opens that page; opening it changes nothing. |
+| **Check** | A configure in check mode: logs in and reports what the modules would change, changes nothing. Rollout page: "Dry run on guests"; on a machine or host the button is **Check software**. Not the same as the *update check* (Updates page) or the *readiness checks* (Settings, `proxer doctor`). |
 | **Drift** | A difference between the spec and reality, on Proxmox (infrastructure) or in a guest. |
 | **Drift check** | The read-only run that finds drift: a plan plus a check on the guests that opted in. "Check drift" starts one; stage 4 "Verify" of the Rollout page shows the last one. |
 | **Revert** | Resolve infrastructure drift by putting the spec's value back on Proxmox (an apply; you review it on the Rollout page first). |
@@ -628,7 +628,7 @@ the new form on the next save.
 
 ### Rollout: plan, apply, configure, deploy
 
-**Review & roll out** on the Machines page (all VMs) or in the editor (one VM) opens the
+**Review rollout** on the Machines page (all VMs) or in the editor (one VM) opens the
 **Rollout** page (also under **More** in the navigation). It shows how a change travels, in four stages:
 
 | Stage | What it is | Run by |
@@ -690,8 +690,16 @@ the Storage field empty the disk stays where it is, whatever the default storage
 
 ### Power and modules from the list
 
-Each machine card has **Shut down**, **Reboot** or **Start**, **Configure** (run the modules) and
-**Check** (check mode, nothing changes). They start a run and open its log.
+Each machine row has **Shut down**, **Reboot** or **Start**, and two buttons for its software:
+
+| Button | Run | What it does |
+|---|---|---|
+| **Check software** | `check` | Reports what the modules would change on this machine. Changes nothing. |
+| **Apply software** | `configure` | Runs the modules on this machine and changes what differs. |
+
+Both start a run and open its log. The tooltip of each button names the machine and the effect.
+**Review rollout** at the top of the page is the third word of the family: a preview of all
+machines that starts nothing by itself. Viewers see **Review rollout** only.
 
 A power button is a one-off action: it does not change the spec. Shut down and Reboot ask first
 (the dialog also offers a hard **Stop**). If the spec says *Running* and you shut the machine
@@ -714,7 +722,7 @@ links to it ("Another job is still running: drift. Open that run").
 
 ### Change a machine
 
-Open it, change something, and click **Save & commit**. Then click **Review & roll out**: the
+Open it, change something, and click **Save & commit**. Then click **Review rollout**: the
 rollout page shows the effect, and **Full rollout** (or **Infrastructure only**) carries it out.
 
 Three fields behave differently once the VM exists on Proxmox, and the editor says so next to
@@ -2482,7 +2490,7 @@ press the button: adding a host, the bootstrap, connection checks, updates and s
 
 **Import** takes what you select into the spec. Nothing changes on the host until the next configure run.
 
-- Found software becomes a module with its **default inputs**. Set the inputs, then run **Check** and read
+- Found software becomes a module with its **default inputs**. Set the inputs, then run **Check software** and read
   what would change: a module writes its own configuration and can replace the one that is there.
 - A Compose stack becomes a module of its own (`<host>-<stack>`) with the compose file. Its `.env` goes to
   the secret store as `hosts/<host>/<stack>-env`, never into git. The stack runs from `/opt/stacks/<stack>`
