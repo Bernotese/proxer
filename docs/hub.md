@@ -5,8 +5,11 @@ whose published index Proxer reads, in the way Ansible Galaxy or the Terraform r
 official hub is [github.com/Bernotese/proxer-hub](https://github.com/Bernotese/proxer-hub).
 
 This page is the contract between the hub repository, the backend, the UI and the migration of
-existing workspaces. Status: the hub is being built; what is written here is what the parts are
-built against.
+existing workspaces. Status: the hub repository and the backend (`backend/proxer/hub.py`, the routes,
+the CLI and the MCP tools of section 5, the snapshot of section 6) exist; the UI and the migration of
+section 7 are built against what is written here. Until the migration is in, the modules inside
+Proxer still load next to the workspace's: a requirement counts as met by any module that loads,
+and removing a workspace module that has a twin inside Proxer is not refused (it falls back to it).
 
 ## 1. The hub repository
 
@@ -125,8 +128,12 @@ Stable URLs (no token needed):
 refuses an archive (from the hub or uploaded) with: an absolute path or `..`, anything but regular
 files and folders (no links, devices), a top folder other than one `<id>/`, entries other than
 `module.yaml`, `README.md`, `templates/`, `files/`, a file above 1 MiB or more than 5 MiB in all,
-or a `module.yaml` whose `id` is not `<id>`. After unpacking, the module must load without errors
-(`load_module`).
+or a `module.yaml` whose `id` is not `<id>`. Also refused: a file or folder whose name starts with
+a dot and `__pycache__` (the tree hash leaves them out, so they would be content nobody checked),
+more than 2000 entries, and an archive above 6 MiB compressed. After unpacking, the module must load
+without errors (`load_module`) and carry the version the index names. An `archive` that is neither
+a relative path nor an `https://` URL is not followed. Nothing reaches the workspace before every
+archive of an action passed all of this.
 
 ## 4. hub.lock.yaml
 
@@ -164,7 +171,12 @@ and times do not count.
 | `modified` | from the hub, changed here | a lock entry, and the current hash differs |
 | `own` | written here | no lock entry |
 
-A lock entry whose module or image is gone from the workspace is dropped with the next hub action.
+For an image the fields that belong to an installation (`node`, `storage`, `schedule`) do not
+count: they are left out of the hash that is compared with the lock, so a rebuild schedule does not
+make a hub image `modified`, and an update keeps them.
+
+A lock entry whose module or image is gone from the workspace is dropped with the next hub action
+(and by `DELETE /api/modules/{id}` and `DELETE /api/images/{id}`).
 An **update is available** when the index of a source has a version higher than the lock's
 `version` (for images: the index version) that this Proxer can run (`min_proxer`).
 
@@ -179,11 +191,17 @@ hub:
   refresh_hours: 24              # how often the scheduler fetches the indexes again; 0 = never
 ```
 
-The fetched indexes are cached outside git. A source that cannot be reached keeps its last cached
-index; without a cache the bundled snapshot stands in for the official hub.
+A source is an `http(s)://` URL; at most ten. The fetched indexes are cached outside git
+(`.proxer/hub/`, with the downloaded archives). A source that cannot be reached keeps its last cached
+index; without a cache the bundled snapshot stands in for the official hub. Reading never fetches:
+only `POST /api/hub/refresh` and the scheduler do (every `refresh_hours`, counted from the last
+attempt, so the first one comes shortly after the first start). Archives are downloaded when a
+version is previewed or installed.
 
-All routes need a login; the ones that change the workspace need write access. Every change is one
-commit.
+All routes need a login; the ones that change the workspace need write access (`POST
+/api/hub/refresh` does not change it and works with read access). Every change is one commit, and
+`commit` in an answer is its short hash (`""` when nothing changed). A refusal answers
+`{detail, ...}` with the status named below.
 
 | Method | Route | Body | Answer |
 |---|---|---|---|
@@ -192,13 +210,13 @@ commit.
 | GET | `/api/hub/updates` | | `{checked_at, modules: [{id, name, installed, latest, state}], images: [{id, name, installed, latest, state}]}` |
 | GET | `/api/hub/modules/{id}?version=` | | preview of a version (default: latest), see below |
 | POST | `/api/hub/modules/{id}/install` | `{version?, with_requires?: true}` | `{installed: [{id, version}], commit}`; 409 when the module exists |
-| POST | `/api/hub/modules/{id}/update` | `{version?, mode?: "replace" \| "keep"}` | `{id, version, state, commit}` |
-| DELETE | `/api/hub/modules/{id}` | | `{removed: id, commit}`; 409 `{detail, used_by: [..]}` while in use |
-| POST | `/api/hub/sets/{id}/install` | `{images?: false}` | `{installed: [{id, version}], images: [id], commit}`; what is there already is skipped |
-| GET | `/api/hub/images/{id}` | | `{id, version, image, installed, update, diff}` (`diff`: unified diff of the YAML, `""` when not installed) |
-| POST | `/api/hub/images/{id}/add` | | `{id, version, commit}`; 409 when the image exists |
+| POST | `/api/hub/modules/{id}/update` | `{version?, mode?: "replace" \| "keep"}` | `{id, version, state, installed: [{id, version}], commit}` (`installed`: requirements the new version brought) |
+| DELETE | `/api/hub/modules/{id}` | | `{removed: id, commit}`; 409 `{detail, used_by: [..]}` while in use; 409 for a module with the state `own` |
+| POST | `/api/hub/sets/{id}/install` | `{images?: false, baseline?: false}` | `{installed: [{id, version}], images: [id], baseline: [id], commit}`; what is there already is skipped |
+| GET | `/api/hub/images/{id}` | | `{id, version, image, installed, update, diff}` (`installed` and `update` as in the catalog; `diff`: unified diff of the YAML, `""` when not installed) |
+| POST | `/api/hub/images/{id}/add` | `{default?: false}` | `{id, version, default, commit}`; 409 when the image exists |
 | POST | `/api/hub/images/{id}/update` | `{mode?: "replace" \| "keep"}` | `{id, version, state, commit}` |
-| POST | `/api/hub/upload` | multipart `file` (a module archive), `?replace=true` | `{installed: [{id, version}], commit}`; lock source `upload` |
+| POST | `/api/hub/upload` | multipart `file` (a module archive), `?replace=true` | `{installed: [{id, version}], commit}`; lock source `upload`; 409 when the module exists (without `replace`), 422 for a refused archive |
 | GET | `/api/images/catalog` | | as before, from the hub: `[{...image, version, source, added}]` |
 
 **Catalog** (`GET /api/hub`):
@@ -245,27 +263,53 @@ apply) and answers
 `files[].status` is `added`, `changed`, `removed` or `same` against the module in the workspace
 (all `added` when it is not installed); the diff is from the workspace's file to the new one.
 
+In `/api/hub/updates`, `installed` and `latest` are version strings (`latest` is the version an
+update would install).
+
 **Install** verifies the checksum, unpacks, validates, installs missing `requires` first (with
-`with_requires`, the default; without it 409 names them), writes `modules/<id>/` and the lock.
+`with_requires`, the default; without it 409 names them in `requires_missing`), writes
+`modules/<id>/` and the lock. A requirement that is neither there nor in a hub is a 409 too. A
+version that needs a newer Proxer answers 409, an unknown id or version 404, a wrong checksum or a
+refused archive 422.
 
 **Update:** state `hub`: replaces the folder. State `modified`: `mode` is required (409 without
 it): `replace` takes the new version and drops the local changes, `keep` leaves the files alone and
 only moves the lock to the new version (the module stays `modified`, the update hint goes away).
-State `own`: 409.
+State `own`: 409. Without `version` the target is the newest version this Proxer can run, and 409
+when that is not newer than the installed one. A named `version` may be any the hub has; naming
+the installed version with `mode: replace` puts a `modified` module back as the hub delivered it.
+Requirements the new version brings are installed in the same commit.
 
-**Remove** is refused while a machine, a physical host, the baseline, a job definition or an
-image's `vm_defaults` names the module. `DELETE /api/modules/{id}` keeps working and drops the lock
-entry too.
+**Upload** has no preview: the archive is validated like one from a hub before anything is
+written. The module's version comes from its `module.yaml`. The body may also be the archive itself
+(any other content type than multipart).
+
+**Sets:** `baseline: true` also puts the set's modules into `baseline.yaml` (entries that are there
+stay as they are, with their inputs; a missing file is written, switched on). **Images:**
+`default: true` makes the added image `default_image` in `proxer.yaml` when the settings name none
+(or one that does not exist); `default` in the answer says whether it is the default now. Both
+belong to the same commit.
+
+**Remove** is for modules that came from a hub (state `hub` or `modified`); one written here is
+deleted with `DELETE /api/modules/{id}`. It is refused while a machine, a physical host, the
+baseline, a job definition or an image's `vm_defaults` names the module; `used_by` lists them as
+strings: `vm:<name>`, `host:<name>`, `baseline`, `job:<id>`, `image:<id>`.
+`DELETE /api/modules/{id}` keeps working and drops the lock entry too.
 
 **Other routes:** every item of `GET /api/modules` and `GET /api/modules/{id}` gains
 `"hub": {"state": "hub" | "modified" | "own", "version": "1.0.0" | null, "source": "…" | null, "update": "1.1.0" | null}`.
 The badge on the Modules page is the number of items with `hub.update` (the same number as
-`modules.length` of `/api/hub/updates`); the Updates page lists `/api/hub/updates`.
+`modules.length` of `/api/hub/updates`); the Updates page lists `/api/hub/updates`. Every item of
+`GET /api/images` gains the same `hub` field. It is derived from the lock, not from the index: an
+image or module stays `hub` or `modified` when its id is gone from the hub (`update` is then null).
+A module that still ships inside Proxer has `state: "own"` and nulls.
 
 CLI: `proxer hub list [--installed|--updates]`, `proxer hub install <id>[@version] ...`,
 `proxer hub install --set <id>`, `proxer hub update [<id> ...] [--keep|--replace]`,
-`proxer hub remove <id>`, `proxer hub refresh`. MCP tools: `hub_list`, `hub_preview`, `hub_install`,
-`hub_update`, `hub_remove`, each one REST call.
+`proxer hub install --set <id> [--images]`, `proxer hub remove <id>`, `proxer hub refresh`. The CLI
+talks to the running service (like `proxer plan`), so each action is the same commit as from the UI;
+`proxer hub update` without ids updates every module and image that has an update. MCP tools:
+`hub_list`, `hub_preview`, `hub_install`, `hub_update`, `hub_remove`, each one REST call.
 
 ## 6. The bundled snapshot
 
@@ -279,8 +323,8 @@ backend/proxer/hub_snapshot/modules/<id>/<id>-<version>.tar.gz     the latest ve
 It is the published layout of section 3, cut down to the latest versions, with relative `archive`
 paths, so the same code reads it and a fetched index. It is committed to the repository (an install
 builds from the git tag), listed in `package-data`, and refreshed with `make hub-snapshot`, which
-downloads the official index and archives and verifies every checksum. Its source name is
-`bundled`. Proxer never installs from it by itself, apart from the migration of section 7: it is
+downloads the official index and archives, verifies every checksum and unpacks every archive under
+the rules of section 3 (`PROXER_HUB_INDEX` names another index). Its source name is `bundled`. Proxer never installs from it by itself, apart from the migration of section 7: it is
 what the catalog shows when a source cannot be reached and has no cached index.
 
 ## 7. Existing workspaces

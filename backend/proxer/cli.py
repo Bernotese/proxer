@@ -107,6 +107,24 @@ def main(argv: list[str] | None = None) -> int:
     cr = ces.add_parser("renew", help="renew every enabled certificate that is due (what the daily schedule does)")
     cr.add_argument("--force", action="store_true", help="renew all of them now (mind the CA's rate limits)")
     ces.add_parser("list", help="certificates with state and expiry")
+    hb = sub.add_parser("hub", help="modules and images from the hub: list, install, update, remove")
+    hbs = hb.add_subparsers(dest="hub_cmd", required=True)
+    hl = hbs.add_parser("list", help="what the hub offers and what is installed")
+    hl.add_argument("--installed", action="store_true", help="only what is in the workspace")
+    hl.add_argument("--updates", action="store_true", help="only what has a newer version in the hub")
+    hi = hbs.add_parser("install", help="install modules (with the modules they require), or a set")
+    hi.add_argument("ids", nargs="*", metavar="id[@version]")
+    hi.add_argument("--set", dest="set_id", metavar="ID", help="install the modules of a set that are missing")
+    hi.add_argument("--images", action="store_true", help="with --set: also add the set's images")
+    hu = hbs.add_parser("update", help="update installed modules and images (all with an update when none is named)")
+    hu.add_argument("ids", nargs="*", metavar="id")
+    hm = hu.add_mutually_exclusive_group()
+    hm.add_argument("--keep", action="store_const", dest="mode", const="keep",
+                    help="changed here: leave the files alone, only record the new version")
+    hm.add_argument("--replace", action="store_const", dest="mode", const="replace",
+                    help="changed here: take the new version and drop the local changes")
+    hbs.add_parser("remove", help="remove a module from the workspace (refused while it is used)").add_argument("id")
+    hbs.add_parser("refresh", help="fetch the hub indexes now")
     ah = sub.add_parser("acme-hook", help="called by Certbot during a certificate run; not for use by hand")
     ah.add_argument("action", choices=["auth", "cleanup"])
     args = ap.parse_args(argv)
@@ -118,6 +136,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "cert" and args.cert_cmd == "list":
         return _cert_list()
 
+    if args.cmd == "hub":
+        return _hub(args)
     if args.cmd == "token":
         return _token(args.token_cmd, getattr(args, "name", None), getattr(args, "scope", "write"),
                       getattr(args, "expires_days", None))
@@ -425,6 +445,101 @@ def _job(args: argparse.Namespace) -> int:
     except httpx.HTTPError as e:
         print(f"cannot reach Proxer at {url}: {e} (is the service running?)", file=sys.stderr)
         return 1
+
+
+def _hub(args: argparse.Namespace) -> int:
+    """``proxer hub ...``: each action is the REST call of the running service (so it is one commit by
+    the CLI's token, exactly as from the UI)."""
+    import httpx
+
+    url = os.environ.get("PROXER_URL", _local_url())
+    token = _cli_token()
+    if not token:
+        print("No API token: set PROXER_TOKEN or run as the proxer user.", file=sys.stderr)
+        return 1
+    failed = False
+
+    def call(c, method: str, path: str, body: dict | None = None) -> dict | None:
+        nonlocal failed
+        r = c.request(method, path, json=body) if body is not None else c.request(method, path)
+        if r.status_code == 200:
+            return r.json()
+        failed = True
+        try:
+            data = r.json()
+        except ValueError:
+            data = {}
+        print(f"{r.status_code}: {data.get('detail', r.text[:300])}", file=sys.stderr)
+        return None
+
+    try:
+        with _http_client(url, token) as c:
+            cmd = args.hub_cmd
+            if cmd in ("list", "refresh"):
+                cat = call(c, "POST", "/api/hub/refresh") if cmd == "refresh" else call(c, "GET", "/api/hub")
+                if cat is None:
+                    return 1
+                for src in cat["sources"]:
+                    note = "bundled snapshot" if src["bundled"] else "cached" if src["fetched_at"] else "no index"
+                    print(f"# {src['url']} ({note}{'' if src['ok'] else ', last fetch failed: ' + src['error']})")
+                if cmd == "refresh":
+                    print(f"{len(cat['modules'])} modules, {len(cat['images'])} images, {len(cat['sets'])} sets, "
+                          f"{cat['updates']} updates")
+                    return 0
+                for kind in ("modules", "images"):
+                    for it in cat[kind]:
+                        inst = it["installed"]
+                        if (args.installed and not inst) or (args.updates and not it["update"]):
+                            continue
+                        latest = it["latest"] if kind == "modules" else it["version"]
+                        state = f"{inst['state']} {inst['version'] or ''}".strip() if inst else "-"
+                        hint = f"update {it['update']}" if it["update"] else "" if it["compatible"] \
+                            else f"needs Proxer {it['min_proxer']}"
+                        print(f"{kind[:-1]:<7} {it['id']:<24} {latest:<8} {state:<16} {hint}".rstrip())
+                return 0
+            if cmd == "install":
+                if not args.ids and not args.set_id:
+                    print("Name a module (id or id@version) or a set (--set ID).", file=sys.stderr)
+                    return 1
+                if args.set_id:
+                    res = call(c, "POST", f"/api/hub/sets/{args.set_id}/install", {"images": args.images})
+                    if res:
+                        print("installed: " + (", ".join(f"{i['id']} {i['version']}" for i in res["installed"])
+                                               or "nothing (all there already)")
+                              + (f"; images: {', '.join(res['images'])}" if res["images"] else ""))
+                for spec in args.ids:
+                    mid, _, version = spec.partition("@")
+                    res = call(c, "POST", f"/api/hub/modules/{mid}/install", {"version": version or None})
+                    if res:
+                        print("installed: " + ", ".join(f"{i['id']} {i['version']}" for i in res["installed"]))
+            elif cmd == "update":
+                todo = [("modules", i) for i in args.ids]
+                if not args.ids:
+                    ups = call(c, "GET", "/api/hub/updates")
+                    if ups is None:
+                        return 1
+                    todo = [(k, it["id"]) for k in ("modules", "images") for it in ups[k]]
+                    if not todo:
+                        print("Everything is up to date.")
+                for kind, item in todo:
+                    body = {"mode": args.mode} if args.mode else {}
+                    r = c.post(f"/api/hub/{kind}/{item}/update", json=body)
+                    if r.status_code == 404 and args.ids:  # not a module: an image of that id
+                        r = c.post(f"/api/hub/images/{item}/update", json=body)
+                    if r.status_code == 200:
+                        res = r.json()
+                        print(f"{item}: now at {res['version']} ({res['state']})")
+                    else:
+                        failed = True
+                        print(f"{item}: {r.status_code}: {r.json().get('detail', r.text[:300])}", file=sys.stderr)
+            elif cmd == "remove":
+                res = call(c, "DELETE", f"/api/hub/modules/{args.id}")
+                if res:
+                    print(f"removed: {res['removed']}")
+    except httpx.HTTPError as e:
+        print(f"cannot reach Proxer at {url}: {e} (is the service running?)", file=sys.stderr)
+        return 1
+    return 1 if failed else 0
 
 
 def _read_password(from_stdin: bool, prompt: str) -> str | None:

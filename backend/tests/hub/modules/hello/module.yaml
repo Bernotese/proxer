@@ -1,0 +1,13 @@
+id: hello
+name: Hello
+description: Writes a greeting. The module of the test hub.
+category: Test
+version: 1.0.0
+min_proxer: 0.13.0
+inputs:
+  greeting: {type: string, default: hello, label: Greeting}
+steps:
+  - name: Greeting file
+    template: {src: hello.txt.j2, dest: /etc/hello.txt}
+  - name: Mark the machine
+    command: {cmd: "touch /var/lib/hello-done", creates: /var/lib/hello-done}

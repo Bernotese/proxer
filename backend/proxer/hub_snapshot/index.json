@@ -1,0 +1,862 @@
+{
+  "format": 1,
+  "homepage": "https://github.com/Bernotese/proxer-hub",
+  "images": {
+    "debian-12": {
+      "description": "The official Debian generic cloud image, amd64.",
+      "image": {
+        "checksum_url": "https://cloud.debian.org/images/cloud/bookworm/latest/SHA512SUMS",
+        "description": "The official Debian generic cloud image, amd64.",
+        "id": "debian-12",
+        "name": "Debian 12 (Bookworm)",
+        "os": "debian",
+        "url": "https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2"
+      },
+      "min_proxer": "0.13.0",
+      "name": "Debian 12 (Bookworm)",
+      "os": "debian",
+      "version": "1.0.0"
+    },
+    "debian-13": {
+      "description": "The official Debian generic cloud image, amd64.",
+      "image": {
+        "checksum_url": "https://cloud.debian.org/images/cloud/trixie/latest/SHA512SUMS",
+        "description": "The official Debian generic cloud image, amd64.",
+        "id": "debian-13",
+        "name": "Debian 13 (Trixie)",
+        "os": "debian",
+        "url": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2"
+      },
+      "min_proxer": "0.13.0",
+      "name": "Debian 13 (Trixie)",
+      "os": "debian",
+      "version": "1.0.0"
+    },
+    "ubuntu-22.04": {
+      "description": "The official Ubuntu Server cloud image, amd64. Supported by Canonical until 2027.",
+      "image": {
+        "checksum_url": "https://cloud-images.ubuntu.com/jammy/current/SHA256SUMS",
+        "description": "The official Ubuntu Server cloud image, amd64. Supported by Canonical until 2027.",
+        "id": "ubuntu-22.04",
+        "name": "Ubuntu 22.04 LTS (Jammy)",
+        "os": "ubuntu",
+        "url": "https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img"
+      },
+      "min_proxer": "0.13.0",
+      "name": "Ubuntu 22.04 LTS (Jammy)",
+      "os": "ubuntu",
+      "version": "1.0.0"
+    },
+    "ubuntu-24.04": {
+      "description": "The official Ubuntu Server cloud image, amd64. Supported by Canonical until 2029.",
+      "image": {
+        "checksum_url": "https://cloud-images.ubuntu.com/noble/current/SHA256SUMS",
+        "description": "The official Ubuntu Server cloud image, amd64. Supported by Canonical until 2029.",
+        "id": "ubuntu-24.04",
+        "name": "Ubuntu 24.04 LTS (Noble)",
+        "os": "ubuntu",
+        "url": "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"
+      },
+      "min_proxer": "0.13.0",
+      "name": "Ubuntu 24.04 LTS (Noble)",
+      "os": "ubuntu",
+      "version": "1.0.0"
+    },
+    "ubuntu-26.04": {
+      "description": "The official Ubuntu Server cloud image, amd64. Supported by Canonical until 2031.",
+      "image": {
+        "checksum_url": "https://cloud-images.ubuntu.com/resolute/current/SHA256SUMS",
+        "description": "The official Ubuntu Server cloud image, amd64. Supported by Canonical until 2031.",
+        "id": "ubuntu-26.04",
+        "name": "Ubuntu 26.04 LTS (Resolute)",
+        "os": "ubuntu",
+        "url": "https://cloud-images.ubuntu.com/resolute/current/resolute-server-cloudimg-amd64.img"
+      },
+      "min_proxer": "0.13.0",
+      "name": "Ubuntu 26.04 LTS (Resolute)",
+      "os": "ubuntu",
+      "version": "1.0.0"
+    }
+  },
+  "modules": {
+    "apache": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/apache/apache-1.0.0.tar.gz",
+          "category": "Web",
+          "conflicts": [
+            "nginx"
+          ],
+          "description": "Apache HTTP server with a static site or a reverse proxy.",
+          "homepage": "",
+          "icon": "globe",
+          "min_proxer": "0.13.0",
+          "name": "Apache",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "82bf4d165dc78ae58cbaf98e34902f66d1b23017c0849f5de20b50c6f67d6018",
+          "size": 1261,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "apt": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/apt/apt-1.0.0.tar.gz",
+          "category": "System",
+          "conflicts": [],
+          "description": "Packages every machine should have, package sources, an APT proxy and optional upgrades on every run.",
+          "homepage": "",
+          "icon": "box",
+          "min_proxer": "0.13.0",
+          "name": "APT packages",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "3425eb1672c8016252eab8f364dcecc90ef19ae7018653a6e4b8f5d10222c15d",
+          "size": 1882,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "compose-app": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/compose-app/compose-app-1.0.0.tar.gz",
+          "category": "Containers",
+          "conflicts": [],
+          "description": "Runs one Docker Compose stack from a compose file you paste in. Needs the docker module.",
+          "homepage": "",
+          "icon": "layers",
+          "min_proxer": "0.13.0",
+          "name": "Docker Compose app",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [
+            "docker"
+          ],
+          "sha256": "424520a95d7f294f02d7fac88e36415b3a6442f00ed6c0589034b60eb4bb98ed",
+          "size": 1316,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "container": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/container/container-1.0.0.tar.gz",
+          "category": "Containers",
+          "conflicts": [],
+          "description": "Runs one container with docker run, without a compose file. Needs the docker module.",
+          "homepage": "",
+          "icon": "box",
+          "min_proxer": "0.13.0",
+          "name": "Docker container",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [
+            "docker"
+          ],
+          "sha256": "0aa3bfb314f521566c659fd4a61d07390a2e5330f161699350239c5e4c133c1d",
+          "size": 1674,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "dhcp-server": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/dhcp-server/dhcp-server-1.0.0.tar.gz",
+          "category": "Network",
+          "conflicts": [],
+          "description": "Hands out addresses, gateway and DNS servers on one network of the machine (dnsmasq), e.g. the LAN of a router.",
+          "homepage": "",
+          "icon": "network",
+          "min_proxer": "0.13.0",
+          "name": "DHCP server",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "823c2143a08f77e8dbc8cfdfd6e092bfd318387ef4ef6bafb13f559dd14abb8c",
+          "size": 2648,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "disks": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/disks/disks-1.0.0.tar.gz",
+          "category": "System",
+          "conflicts": [],
+          "description": "Partitions, formats and mounts the data disks of a VM as its disk layout says (Hardware tab of the machine).",
+          "homepage": "",
+          "icon": "database",
+          "min_proxer": "0.13.0",
+          "name": "Disks and file systems",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "ddd6f2cacc08cb5cd826e0245f1f8470383ea557d12220d55cded958c8b65a21",
+          "size": 4025,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "dns-forwarder": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/dns-forwarder/dns-forwarder-1.0.0.tar.gz",
+          "category": "Network",
+          "conflicts": [],
+          "description": "Answers DNS queries on one network of the machine and forwards them upstream (dnsmasq), e.g. for the LAN of a router.",
+          "homepage": "",
+          "icon": "globe",
+          "min_proxer": "0.13.0",
+          "name": "DNS forwarder",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "dea0d79a8a7e132a66f91cd75099a5064e71602e1b59af45b1b4c1834aeb07e4",
+          "size": 2259,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "docker": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/docker/docker-1.0.0.tar.gz",
+          "category": "Containers",
+          "conflicts": [],
+          "description": "Docker Engine and the compose plugin from the official Docker repository, with log rotation.",
+          "homepage": "https://docs.docker.com/engine/install/",
+          "icon": "box",
+          "min_proxer": "0.13.0",
+          "name": "Docker",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "39594b8ddf76739bc8b87b6e53ea56bf2e9f5057d15390aff554935a27f59c5c",
+          "size": 1258,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "firewall": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/firewall/firewall-1.0.0.tar.gz",
+          "category": "Security",
+          "conflicts": [],
+          "description": "Blocks incoming traffic except SSH and the ports you list.",
+          "homepage": "",
+          "icon": "shield",
+          "min_proxer": "0.13.0",
+          "name": "Firewall (ufw)",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "1fcb7981437ca0a360826b12e05a021e7c8da62a28b41792bd7c1c189fe3a7f3",
+          "size": 1397,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "grafana": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/grafana/grafana-1.0.0.tar.gz",
+          "category": "Monitoring",
+          "conflicts": [],
+          "description": "Grafana dashboards from the official Grafana repository, with an optional Prometheus data source.",
+          "homepage": "https://grafana.com/docs/grafana/latest/",
+          "icon": "activity",
+          "min_proxer": "0.13.0",
+          "name": "Grafana",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "31d8baf327c8670d506f40b248e591d93a0546ca8851cea4d3ce7117bdf35ec7",
+          "size": 2533,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "journald": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/journald/journald-1.0.0.tar.gz",
+          "category": "System",
+          "conflicts": [],
+          "description": "Limits how much disk space and time the systemd journal keeps.",
+          "homepage": "https://www.freedesktop.org/software/systemd/man/latest/journald.conf.html",
+          "icon": "activity",
+          "min_proxer": "0.13.0",
+          "name": "Journal (journald)",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "dadce0f28dd76161200a380e682bb9161681cdb03eef23f045ddfc4a67a416bf",
+          "size": 1610,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "logrotate": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/logrotate/logrotate-1.0.0.tar.gz",
+          "category": "System",
+          "conflicts": [],
+          "description": "How often log files are rotated, how many are kept, and rotation for your own log files.",
+          "homepage": "https://github.com/logrotate/logrotate",
+          "icon": "activity",
+          "min_proxer": "0.13.0",
+          "name": "Log rotation (logrotate)",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "6e2a21ca2b4e7b24e19a21f186c07d37b16a574aef622aa18114990272c2430c",
+          "size": 1945,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "mariadb": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/mariadb/mariadb-1.0.0.tar.gz",
+          "category": "Databases",
+          "conflicts": [],
+          "description": "MariaDB server from the distribution with one database and user.",
+          "homepage": "",
+          "icon": "database",
+          "min_proxer": "0.13.0",
+          "name": "MariaDB (MySQL)",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "c0a44a3d8d68eab1387d89603eaee3eb0ea6bb5a82de536c902227aa75e45232",
+          "size": 1290,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "motd": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/motd/motd-1.0.0.tar.gz",
+          "category": "System",
+          "conflicts": [],
+          "description": "Replaces the distribution's login message with a fast, colourful status screen for the machine.",
+          "homepage": "",
+          "icon": "terminal",
+          "min_proxer": "0.13.0",
+          "name": "Login message (MOTD)",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "e7bfbfebdc0661e2c7a3063821d6ad2ccd5bce70eda2d2b8987a91088d79ae43",
+          "size": 7239,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "nfs": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/nfs/nfs-1.0.0.tar.gz",
+          "category": "Storage",
+          "conflicts": [],
+          "description": "Mounts NFS shares (e.g. from a NAS) through /etc/fstab, optionally as systemd automounts.",
+          "homepage": "",
+          "icon": "database",
+          "min_proxer": "0.13.0",
+          "name": "NFS mounts",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "acebcf92403c8cbb118cc09abef9516ba0bd8dda6d147748ea3582d42e1a14bf",
+          "size": 1985,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "nginx": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/nginx/nginx-1.0.0.tar.gz",
+          "category": "Web",
+          "conflicts": [
+            "apache"
+          ],
+          "description": "Nginx web server with a static site or a reverse proxy.",
+          "homepage": "",
+          "icon": "globe",
+          "min_proxer": "0.13.0",
+          "name": "Nginx",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "f23ba3eb586b4102f118609814190c297c0b99090e3ee9ff33f582550c4ba8c8",
+          "size": 1415,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "node-exporter": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/node-exporter/node-exporter-1.0.0.tar.gz",
+          "category": "Monitoring",
+          "conflicts": [],
+          "description": "Prometheus node exporter for host metrics (CPU, memory, disks, network) on port 9100.",
+          "homepage": "https://github.com/prometheus/node_exporter",
+          "icon": "activity",
+          "min_proxer": "0.13.0",
+          "name": "Node exporter",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "0fa2d39f288d8d5fc86e9bc5e62ee4e68ba3dde1311d2820df7c31b9fdd7c721",
+          "size": 1481,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "port-forward": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/port-forward/port-forward-1.0.0.tar.gz",
+          "category": "Network",
+          "conflicts": [],
+          "description": "Forwards ports that arrive on the WAN interface of a router to machines in the LAN.",
+          "homepage": "",
+          "icon": "network",
+          "min_proxer": "0.13.0",
+          "name": "Port forwards",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [
+            "router"
+          ],
+          "sha256": "abd0cf3e1793e8f8be2ed019e18e5173699cc6a2b5324f685519975d488b43ea",
+          "size": 2016,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "portainer": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/portainer/portainer-1.0.0.tar.gz",
+          "category": "Containers",
+          "conflicts": [],
+          "description": "Portainer web UI for Docker, or the Portainer agent for a machine that another Portainer manages. Needs the docker module.",
+          "homepage": "https://docs.portainer.io",
+          "icon": "box",
+          "min_proxer": "0.13.0",
+          "name": "Portainer",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [
+            "docker"
+          ],
+          "sha256": "8285da464613aeb06464f99b1a34008d95ea478a99e120a236e63584836cb44c",
+          "size": 1954,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "postgresql": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/postgresql/postgresql-1.0.0.tar.gz",
+          "category": "Databases",
+          "conflicts": [],
+          "description": "PostgreSQL from the distribution with one database and its owner.",
+          "homepage": "",
+          "icon": "database",
+          "min_proxer": "0.13.0",
+          "name": "PostgreSQL",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "bcd11a8227af2799259bc27bc46b22676df58a43af99a224f27ee2861737a814",
+          "size": 1449,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "prometheus": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/prometheus/prometheus-1.0.0.tar.gz",
+          "category": "Monitoring",
+          "conflicts": [],
+          "description": "Prometheus server that collects metrics from node exporters and other targets and keeps them for a set time.",
+          "homepage": "https://prometheus.io",
+          "icon": "activity",
+          "min_proxer": "0.13.0",
+          "name": "Prometheus",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "7fa30371be50446a8b39cd529bf854f11a0bb9f05b256fb3f03de1cc9e513f59",
+          "size": 2747,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "qemu-guest-agent": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/qemu-guest-agent/qemu-guest-agent-1.0.0.tar.gz",
+          "category": "System",
+          "conflicts": [],
+          "description": "The guest agent Proxmox uses to read addresses and shut the machine down cleanly.",
+          "homepage": "https://pve.proxmox.com/wiki/Qemu-guest-agent",
+          "icon": "server",
+          "min_proxer": "0.13.0",
+          "name": "QEMU guest agent",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "d7f5ce1612e3849320f3b0e3b7461beb6870d8a457e54ea9eeaf125637032d88",
+          "size": 1097,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "router": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/router/router-1.0.0.tar.gz",
+          "category": "Network",
+          "conflicts": [],
+          "description": "Turns the machine into a small router between two networks, e.g. an internal Proxmox bridge and your home network.",
+          "homepage": "",
+          "icon": "network",
+          "min_proxer": "0.13.0",
+          "name": "Router (forwarding and NAT)",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "b53347ccbdda99787c59c1e8e1cf3f28706720be6c96030fc3781125d8acbeaf",
+          "size": 2724,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "router-firewall": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/router-firewall/router-firewall-1.0.0.tar.gz",
+          "category": "Network",
+          "conflicts": [],
+          "description": "Firewall of a router. Forwarding is dropped except LAN to WAN and replies, and the router's own ports are limited.",
+          "homepage": "",
+          "icon": "shield",
+          "min_proxer": "0.13.0",
+          "name": "Router firewall",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [
+            "router"
+          ],
+          "sha256": "b16abe653440e7f75220de037c6044f16b05e322e406ac429f01897a61ce17af",
+          "size": 2217,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "ssh": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/ssh/ssh-1.0.0.tar.gz",
+          "category": "Security",
+          "conflicts": [],
+          "description": "Configures the OpenSSH server (port, logins, forwarding, modern crypto, banner, extra keys) without locking Proxer out.",
+          "homepage": "",
+          "icon": "terminal",
+          "min_proxer": "0.13.0",
+          "name": "SSH server",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "c6feb775f258cf61cf8acb1f7008bb36fe204ec4774b86fd8513ca4dc20d6920",
+          "size": 4348,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "ssh-hardening": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/ssh-hardening/ssh-hardening-1.0.0.tar.gz",
+          "category": "Security",
+          "conflicts": [],
+          "description": "SSH logins with keys only and no root password login.",
+          "homepage": "",
+          "icon": "terminal",
+          "min_proxer": "0.13.0",
+          "name": "SSH hardening",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "1343e3a2efbc05fd640d116efc56b22f684612080fbc1e3ab69505133aa6e15f",
+          "size": 986,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "ssl": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/ssl/ssl-1.0.0.tar.gz",
+          "category": "Security",
+          "conflicts": [],
+          "description": "Puts a certificate from the secret store on the machine and reloads the services that use it.",
+          "homepage": "",
+          "icon": "shield",
+          "min_proxer": "0.13.0",
+          "name": "TLS certificate",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "edf38a057b5bf715745db714a301bf7681e2738b5991baf38b4e2c98accd2a57",
+          "size": 2202,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "sudo": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/sudo/sudo-1.0.0.tar.gz",
+          "category": "Security",
+          "conflicts": [],
+          "description": "Who may use sudo, with or without a password, plus your own sudoers rules and sudo's defaults.",
+          "homepage": "https://www.sudo.ws",
+          "icon": "shield",
+          "min_proxer": "0.13.0",
+          "name": "sudo",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "bb21aefd09ff85ad2e258a4d52956259207d9321675148abb684c11236d50bca",
+          "size": 1912,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "timezone": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/timezone/timezone-1.0.0.tar.gz",
+          "category": "System",
+          "conflicts": [],
+          "description": "Sets the machine's timezone.",
+          "homepage": "",
+          "icon": "server",
+          "min_proxer": "0.13.0",
+          "name": "Timezone",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "e6acf5a55e7700fc7cb3a152ca6ec01e08290537805d6d634a116c1df46b062b",
+          "size": 706,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "unattended-upgrades": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/unattended-upgrades/unattended-upgrades-1.0.0.tar.gz",
+          "category": "System",
+          "conflicts": [],
+          "description": "Installs security updates automatically every day, with an optional reboot when one needs it.",
+          "homepage": "https://wiki.debian.org/UnattendedUpgrades",
+          "icon": "shield",
+          "min_proxer": "0.13.0",
+          "name": "Unattended upgrades",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "6406a5bb1c0a23ca247553e034107c21927b77703c059b9b2e0ef7c28d1f54ef",
+          "size": 1865,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "users": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/users/users-1.0.0.tar.gz",
+          "category": "System",
+          "conflicts": [],
+          "description": "Login users with their SSH keys and, if wanted, sudo. Removes the ones you list as gone.",
+          "homepage": "",
+          "icon": "users",
+          "min_proxer": "0.13.0",
+          "name": "Users",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "48a71204fedfa12beb4609917a46f5af789cff015f5a552ed7cabd059551b19a",
+          "size": 1780,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "zsh": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/zsh/zsh-1.0.0.tar.gz",
+          "category": "System",
+          "conflicts": [],
+          "description": "Zsh with autosuggestions, syntax highlighting, a fast git-aware prompt and sane defaults for every user.",
+          "homepage": "",
+          "icon": "terminal",
+          "min_proxer": "0.13.0",
+          "name": "Zsh",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "d59a8840a5da16f8a109ecd88c35dbaaad581b66ed8892e673670f2548ecd131",
+          "size": 3684,
+          "version": "1.0.0"
+        }
+      ]
+    }
+  },
+  "name": "Proxer Hub",
+  "sets": {
+    "base": {
+      "description": "What every machine should have - disks, guest agent, time zone, package sources, security updates, SSH hardening and a bounded journal. A good baseline.",
+      "images": [],
+      "modules": [
+        "disks",
+        "qemu-guest-agent",
+        "timezone",
+        "apt",
+        "unattended-upgrades",
+        "ssh-hardening",
+        "journald"
+      ],
+      "name": "Base setup"
+    },
+    "router": {
+      "description": "Turns a machine with two network cards into a router - NAT, a firewall, port forwarding, DHCP and DNS for the network behind it.",
+      "images": [],
+      "modules": [
+        "router",
+        "router-firewall",
+        "port-forward",
+        "dhcp-server",
+        "dns-forwarder"
+      ],
+      "name": "Router"
+    }
+  }
+}

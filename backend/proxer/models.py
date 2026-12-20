@@ -1248,6 +1248,31 @@ class SmtpChannel(ChannelBase):
 NotifyChannel = Annotated[DiscordChannel | NtfyChannel | SmtpChannel, Field(discriminator="type")]
 
 
+# The official hub's published index (docs/hub.md). A source that cannot be reached and has no cached index is
+# stood in for by the snapshot inside Proxer when it is this one.
+HUB_INDEX = "https://raw.githubusercontent.com/Bernotese/proxer-hub/gh-pages/index.json"
+
+
+class HubSettings(BaseModel):
+    """Where modules and images are installed from (docs/hub.md)."""
+    # Index URLs, searched in this order: the first one that has an id wins.
+    sources: list[str] = Field(default_factory=lambda: [HUB_INDEX], max_length=10)
+    # How often the scheduler fetches the indexes again. 0 = never.
+    refresh_hours: int = Field(24, ge=0, le=720)
+
+    @field_validator("sources")
+    @classmethod
+    def _sources(cls, v: list[str]) -> list[str]:
+        out: list[str] = []
+        for url in v:
+            url = url.strip()
+            if not url.lower().startswith(("https://", "http://")) or any(c.isspace() for c in url) or len(url) > 500:
+                raise ValueError("a hub source must be the URL of an index.json (https://...)")
+            if url not in out:
+                out.append(url)
+        return out
+
+
 class Settings(BaseModel):
     proxmox_endpoint: str = "https://proxmox.local:8006/"
     # Skip TLS verification. Only used while no CA is configured (PROXMOX_VE_CA / pve-ca.pem next to
@@ -1286,6 +1311,8 @@ class Settings(BaseModel):
     public_url: str | None = None
     # How much the service logs: debug, info, warning or error. Unset = PROXER_LOG_LEVEL (default info).
     log_level: Literal["debug", "info", "warning", "error"] | None = None
+    # The hubs modules and images are installed from, and how often their indexes are fetched.
+    hub: HubSettings = Field(default_factory=HubSettings)
     # Templates that already exist on Proxmox. A VM's `image` may name one of these.
     templates: dict[str, Template] = Field(default_factory=dict)
 

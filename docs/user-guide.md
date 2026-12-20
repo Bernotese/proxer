@@ -1511,7 +1511,7 @@ Every token has a **scope** and can **expire**:
 
 | Scope | May |
 |---|---|
-| `read` | `GET` everything except users, tokens and the system log, plus the POSTs that change nothing: `/api/preview`, `/api/images/preview`, `/api/job-defs/preview-hosts`, `/api/cron/preview` and `/api/secrets/generate`. `POST /api/modules/validate` is **not** among them: validating a module draft needs `write`. |
+| `read` | `GET` everything except users, tokens and the system log, plus the POSTs that change nothing: `/api/preview`, `/api/images/preview`, `/api/job-defs/preview-hosts`, `/api/cron/preview`, `/api/hub/refresh` and `/api/secrets/generate`. `POST /api/modules/validate` is **not** among them: validating a module draft needs `write`. |
 | `write` (default) | Everything a deploy needs: VMs, images, modules, jobs, runs. Not users, tokens, the system log or `PUT /api/settings` |
 | `admin` | Everything |
 | `secrets` | Only the secret store (`/api/secrets*`, `/api/secret-envs`), within the environments the token is granted; for agents and CI that only fetch secrets |
@@ -1547,7 +1547,7 @@ claude mcp add --transport http proxer https://192.168.1.20:8443/api/mcp \
 The tools: `whoami`, `proxer_info`, `get_schema`, `history`, `list_vms`, `get_vm`, `status`,
 `save_vm`, `delete_vm`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `import_candidates`,
 `import_preview`, `import_vms`, `manage_imported_vm`, `list_images`, `list_modules`,
-`get_module`, `get_updates`, `start_job`, `list_jobs`, `get_job`, `cancel_job`, `list_job_defs`,
+`get_module`, `hub_list`, `hub_preview`, `hub_install`, `hub_update`, `hub_remove`, `get_updates`, `start_job`, `list_jobs`, `get_job`, `cancel_job`, `list_job_defs`,
 `run_job_def`, `get_vulnerabilities`, `list_integrations`, `list_integration_types`, `get_integration`,
 `save_integration`, `delete_integration`, `test_integration`, `adopt_dns_record`, `get_proxy`,
 `adopt_proxy_host`, `preview_proxy_import`, `import_proxy_hosts`, `list_secrets`,

@@ -1,0 +1,8 @@
+id: tiny
+name: Tiny Linux
+description: An image of the test hub.
+os: debian
+url: https://images.test/tiny.qcow2
+checksum_url: https://images.test/SHA256SUMS
+version: 1.0.0
+min_proxer: 0.13.0

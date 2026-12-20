@@ -1,0 +1,9 @@
+id: from-the-future
+name: From the future
+description: Needs a Proxer that does not exist yet.
+category: Test
+version: 1.0.0
+min_proxer: 99.0.0
+steps:
+  - name: Nothing
+    directory: {path: /opt/future}
