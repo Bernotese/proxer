@@ -141,6 +141,16 @@ export default function SettingsPage({ authEnabled, minPassword = 8 }: { authEna
               <Field label="to"><input type="number" value={s.template_vmid_max} onChange={(e) => set({ template_vmid_max: Number(e.target.value) })} /></Field>
               <Field label="Drift check every (min)" hint="0 = off"><input type="number" min={0} value={s.drift_interval_min} onChange={(e) => set({ drift_interval_min: Number(e.target.value) })} /></Field>
             </div>
+            <div className="row gap">
+              <Field label="Backup before a VM is replaced" hint="A replace deletes the VM with its disks. Proxer looks for its newest backup on Proxmox's backup storages; if they cannot be read, the answer is “unknown”.">
+                <select value={s.replace_backup} onChange={(e) => set({ replace_backup: e.target.value as Settings['replace_backup'] })}>
+                  <option value="warn">Show the last backup and warn</option>
+                  <option value="block">Do not replace without a current backup</option>
+                  <option value="off">Do not check</option>
+                </select>
+              </Field>
+              {s.replace_backup !== 'off' && <Field label="Current means at most (hours)"><input type="number" min={1} max={8760} value={s.replace_backup_max_age_hours} onChange={(e) => set({ replace_backup_max_age_hours: Number(e.target.value) })} /></Field>}
+            </div>
             <Field label="Public URL" hint="How people reach Proxer, e.g. https://proxer.lab:8443. Used for links in notifications."><input value={s.public_url ?? ''} placeholder="https://proxer.lab:8443" onChange={(e) => set({ public_url: e.target.value || null })} /></Field>
             <Field label="Log level" hint="How much Proxer writes to its log (System log page, journalctl -u proxer). Debug adds every request, Proxmox call and SSH run; applies when you save.">
               <select value={s.log_level ?? ''} onChange={(e) => set({ log_level: (e.target.value || null) as Settings['log_level'] })}>

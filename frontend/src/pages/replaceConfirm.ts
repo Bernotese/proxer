@@ -31,6 +31,7 @@ export function replaceLines(changes: Change[]): string[] {
     const who = `${c.vm}${c.vmid ? ` (#${c.vmid})` : ''}`
     out.push(`• ${who}: ${c.spec_field ?? c.field} ${text(c.current) ?? '–'} → ${text(c.desired) ?? '–'}`)
     if (!seen.has(who) && c.loses?.length) out.push(`   deleted with it: ${c.loses.join(', ')}`)
+    if (!seen.has(who) && c.backup) out.push(`   last backup: ${c.backup.text}`)
     seen.add(who)
   }
   return out

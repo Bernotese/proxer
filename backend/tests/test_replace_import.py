@@ -578,3 +578,107 @@ def test_cli_replace_needs_the_vm_ids_or_a_name(env, monkeypatch, capsys):  # no
     vm = {**c.get("/api/vms/web01").json()["vm"], "image": "ubuntu-24.04"}
     assert c.put("/api/vms/web01", json=vm).status_code == 200
     assert cli.main(["apply", "web01", "--allow-replace"]) == 0 and len(c.pve.paths("DELETE")) == 3
+
+
+# --- the last backup before a replace ---------------------------------------------------------
+HOUR = 3600
+
+
+def replace_plan(client, pve, s):
+    """web01 = VM 100 with a data disk, and a spec that replaces it."""
+    ok, r, ids = apply(client, [VM(name="web01", disks=[{"size_gb": 50}])], s)
+    assert ok and ids == {"web01": 100}, r.lines
+    pve.calls.clear()
+    return VM(name="web01", vmid=100, image="debian-13", disks=[{"size_gb": 50}])
+
+
+def backup_of_plan(client, s, new):
+    ch, = [c for c in plan(client, s, [new], KEY).changes if c.kind == "replace"]
+    return ch.backup
+
+
+def test_plan_names_time_and_place_of_the_last_backup(pve, client):
+    s = Settings()
+    new = replace_plan(client, pve, s)
+    assert backup_of_plan(client, s, new)["state"] == "unknown"  # no backup storage is visible at all
+    now = time.time()
+    pve.add_backup(100, now - 30 * HOUR, "nas")
+    pve.add_backup(100, now - 2 * HOUR, "pbs")
+    pve.add_backup(100, now - 1 * HOUR, "pbs", verification={"state": "failed"})  # no proof
+    pve.add_backup(101, now, "pbs")  # another VM
+    b = backup_of_plan(client, s, new)
+    assert b["state"] == "current" and b["storage"] == "pbs" and abs(b["time"] - (now - 2 * HOUR)) < 2
+    assert b["volid"].startswith("pbs:backup/vm/100/") and "on pbs (2 h old)" in b["text"]
+    # stale: older than the configured age
+    b = backup_of_plan(client, s.model_copy(update={"replace_backup_max_age_hours": 1}), new)
+    assert b["state"] == "stale" and "older than 1 h" in b["text"]
+    # missing: the storages are readable and hold nothing for this VM
+    pve.storage_content["pbs"] = pve.storage_content["nas"] = []
+    b = backup_of_plan(client, s, new)
+    assert b["state"] == "missing" and b["text"] == "none found on nas, pbs" and b["time"] is None
+    # not readable: unknown, never "missing"
+    pve.forbidden_storages.add("pbs")
+    b = backup_of_plan(client, s, new)
+    assert b["state"] == "unknown" and "pbs" in b["text"]
+    # switched off: nothing is asked
+    pve.calls.clear()
+    assert backup_of_plan(client, s.model_copy(update={"replace_backup": "off"}), new) is None
+    assert not [p for p in pve.paths("GET") if "/storage" in p]
+    assert not any(pve.paths(m) for m in WRITES)  # the check itself only reads
+
+
+@pytest.mark.parametrize("case", ["stale", "missing", "unreadable"])
+def test_block_rule_keeps_the_vm_before_it_is_stopped(pve, client, case):
+    s = Settings(replace_backup="block")
+    new = replace_plan(client, pve, s)
+    pve.add_backup(100, time.time() - 30 * HOUR, "pbs")
+    if case == "missing":
+        pve.storage_content["pbs"] = []
+    elif case == "unreadable":
+        pve.forbidden_storages.add("pbs")
+    ok, r, _ = apply(client, [new], s, allow_replace=True)
+    assert not ok and any("not replacing: no current backup of VM 100" in line for line in r.lines), r.lines
+    assert not any(pve.paths(m) for m in WRITES) and pve.vms[100]["status"] == "running"
+    assert "scsi10" in pve.vms[100]["config"]
+
+
+def test_block_rule_lets_a_current_backup_through_and_warn_only_says_it(pve, client):
+    s = Settings(replace_backup="block")
+    new = replace_plan(client, pve, s)
+    pve.add_backup(100, time.time() - 3 * HOUR, "pbs")
+    ok, r, _ = apply(client, [new], s, allow_replace=True)
+    assert ok and pve.data_for("DELETE", r"/qemu/100$"), r.lines
+    said = next(i for i, line in enumerate(r.lines) if "last backup of VM 100" in line and "on pbs (3 h old)" in line)
+    assert said < next(i for i, line in enumerate(r.lines) if "stopping VM 100" in line)
+    # warn (the default): a missing backup is said, the confirmed replace still happens
+    s = Settings()
+    pve.storage_content["pbs"] = []
+    back = VM(name="web01", vmid=100, disks=[{"size_gb": 50}])
+    ok, r, _ = apply(client, [back], s, allow_replace=True)
+    assert ok and any(line.startswith("! web01: last backup of VM 100: none found on pbs") for line in r.lines)
+
+
+def test_backup_rule_is_a_validated_setting(env):  # noqa: F811
+    c = env
+    st = c.get("/api/settings").json()
+    st = st.get("settings", st)
+    assert st["replace_backup"] == "warn" and st["replace_backup_max_age_hours"] == 24
+    assert c.put("/api/settings", json={**st, "replace_backup": "sometimes"}).status_code == 422
+    assert c.put("/api/settings", json={**st, "replace_backup_max_age_hours": 0}).status_code == 422
+    assert c.put("/api/settings", json={**st, "replace_backup": "block"}).status_code == 200
+    # over the API: the plan carries the proof, the blocked run changes nothing
+    c.pve.add_image_template(9001, image="debian-13", name="debian-13")
+    assert c.put("/api/vms/web01", json={"name": "web01"}).status_code == 200
+    assert run(c, "apply")["status"] == "succeeded"
+    vm = {**c.get("/api/vms/web01").json()["vm"], "image": "debian-13"}
+    assert c.put("/api/vms/web01", json=vm).status_code == 200
+    c.pve.add_backup(100, time.time() - 100 * HOUR, "pbs")
+    ch, = [x for x in c.get("/api/plan").json()["changes"] if x["kind"] == "replace"]
+    assert ch["backup"]["state"] == "stale" and ch["backup"]["storage"] == "pbs"
+    c.pve.calls.clear()
+    j = run(c, "apply", allow_replace=True, replace_vms=seen_replaces(c))
+    assert j["status"] == "failed" and any("no current backup of VM 100" in line for line in j["log"])
+    assert not any(c.pve.paths(m) for m in WRITES)
+    c.pve.add_backup(100, time.time() - HOUR, "pbs")
+    j = run(c, "apply", allow_replace=True, replace_vms=seen_replaces(c))
+    assert j["status"] == "succeeded", j["log"]
