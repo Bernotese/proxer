@@ -29,6 +29,7 @@ from .auth import (
     SESSION_TTL,
     Auth,
     LoginLimiter,
+    LoginRefused,
     TokenStore,
     validate_password,
 )
@@ -488,18 +489,32 @@ async def login(body: LoginIn, request: Request, response: Response) -> dict:
     if not auth.configured:
         raise HTTPException(409, "No admin password set yet. Run `proxer passwd` inside the container.")
     client = request.client.host if request.client else "?"
-    wait = limiter.retry_after(client)
-    if wait:
-        log.warning("login refused for %s: too many failed logins, locked for %d s", client, wait)
-        raise HTTPException(429, f"Too many failed logins. Try again in {wait // 60 + 1} min.",
-                            headers={"Retry-After": str(wait)})
+    try:
+        slot = limiter.reserve(client)
+    except LoginRefused as e:
+        if e.locked:
+            log.warning("login refused for %s: too many failed logins, locked for %d s", client, e.wait)
+            detail = f"Too many failed logins. Try again in {-(-e.wait // 60)} min."
+        else:
+            log.warning("login refused for %s: too many logins are being checked", client)
+            detail = "Too many logins at the same time. Try again in a moment."
+        raise HTTPException(429, detail, headers={"Retry-After": str(e.wait)}) from None
     user = (body.username or OWNER).strip().lower()
-    if not await asyncio.to_thread(auth.check_password, body.password, user):
-        limiter.failed(client)
+
+    def check() -> bool:
+        # The slot goes back in the thread that does the work, so it is held exactly as long as the
+        # check waits and runs, also when this request is cancelled meanwhile.
+        ok = None
+        try:
+            ok = auth.check_password(body.password, user)
+            return ok
+        finally:
+            limiter.release(slot, ok)
+
+    if not await asyncio.to_thread(check):
         log.warning("failed login for user %r from %s", user[:64], client)
         await asyncio.sleep(1)  # slow down guessing
         raise HTTPException(401, "Wrong user name or password.")
-    limiter.succeeded(client)
     _set_session(response, request, user)
     log.info("login: user %s from %s", user, client)
     return {"ok": True, "user": user}

@@ -19,12 +19,13 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import secrets
 import threading
 import time
-from collections import defaultdict, deque
+from collections import deque
 from pathlib import Path
 
 from .statefile import load_json, set_aside
@@ -313,33 +314,92 @@ class Auth:
             _write_private(self.revoked_file, json.dumps(data))
 
 
-class LoginLimiter:
-    """Locks out a client after too many failed logins in a time window."""
+class LoginRefused(Exception):
+    """No password check for this client now. wait: seconds until it is worth trying again."""
 
-    def __init__(self, max_failures: int = 5, window: float = 15 * 60):
+    def __init__(self, wait: int, locked: bool):
+        super().__init__(f"login refused for {wait} s")
+        self.wait = wait
+        self.locked = locked  # too many failed logins (else: too many checks at the same time)
+
+
+class LoginLimiter:
+    """Locks out a client after too many failed logins in a time window, and bounds the password
+    checks that run at the same time.
+
+    A login first reserves a slot (`reserve`) and gives it back with its result (`release`); both are
+    atomic. A reserved slot counts like a failure until its result is known, so requests sent in
+    parallel get no more tries than requests sent one after another. A client holds at most
+    `max_pending_client` slots and all clients together `max_pending`, which keeps the number of
+    threads waiting for the one scrypt at a time (see Auth.check_password) small.
+    """
+
+    def __init__(self, max_failures: int = 5, window: float = 15 * 60, max_pending: int = 8,
+                 max_pending_client: int = 2, pending_ttl: float = 60):
         self.max_failures = max_failures
         self.window = window
-        self._fails: dict[str, deque[float]] = defaultdict(deque)
+        self.max_pending = max_pending
+        self.max_pending_client = max_pending_client
+        # A slot that was never given back (its request died before the check started) ends after this.
+        self.pending_ttl = pending_ttl
+        self._lock = threading.Lock()
+        self._fails: dict[str, deque[float]] = {}
+        self._pending: dict[int, tuple[str, float]] = {}  # slot -> (client, reserved at)
+        self._next = 0
 
-    def _recent(self, client: str) -> deque[float]:
-        q = self._fails[client]
-        cutoff = time.monotonic() - self.window
-        while q and q[0] < cutoff:
-            q.popleft()
-        return q
+    def _clean(self, now: float) -> None:
+        """Drop what has run out: old failures, clients without any, slots nobody gave back."""
+        for client in list(self._fails):
+            q = self._fails[client]
+            while q and q[0] <= now - self.window:
+                q.popleft()
+            if not q:
+                del self._fails[client]
+        for slot in [s for s, (_, at) in self._pending.items() if at <= now - self.pending_ttl]:
+            del self._pending[slot]
+
+    def _lock_left(self, client: str, now: float) -> int:
+        q = self._fails.get(client)
+        if not q or len(q) < self.max_failures:
+            return 0
+        return max(1, math.ceil(q[0] + self.window - now))
 
     def retry_after(self, client: str) -> int:
         """Seconds until the client may try again, 0 if not locked out."""
-        q = self._recent(client)
-        if len(q) < self.max_failures:
-            return 0
-        return max(1, int(q[0] + self.window - time.monotonic()))
+        with self._lock:
+            now = time.monotonic()
+            self._clean(now)
+            return self._lock_left(client, now)
 
-    def failed(self, client: str) -> None:
-        self._recent(client).append(time.monotonic())
+    def reserve(self, client: str) -> int:
+        """A slot for one password check; it must go back with `release`. Raises LoginRefused when the
+        client is locked out or too many checks are running."""
+        with self._lock:
+            now = time.monotonic()
+            self._clean(now)
+            wait = self._lock_left(client, now)
+            if wait:
+                raise LoginRefused(wait, locked=True)
+            mine = sum(1 for c, _ in self._pending.values() if c == client)
+            fails = len(self._fails.get(client, ()))
+            if (mine >= self.max_pending_client or fails + mine >= self.max_failures
+                    or len(self._pending) >= self.max_pending):
+                raise LoginRefused(1, locked=False)  # a running check takes about a second
+            self._next += 1
+            self._pending[self._next] = (client, now)
+            return self._next
 
-    def succeeded(self, client: str) -> None:
-        self._fails.pop(client, None)
+    def release(self, slot: int, ok: bool | None) -> None:
+        """Give a slot back. ok: the password was right (forget the failures), wrong (count one), or
+        None when the check did not finish (nothing is counted)."""
+        with self._lock:
+            client, _ = self._pending.pop(slot, (None, 0.0))
+            if client is None:
+                return  # given back already, or run out
+            if ok:
+                self._fails.pop(client, None)
+            elif ok is False:
+                self._fails.setdefault(client, deque()).append(time.monotonic())
 
 
 class TokenStore:
