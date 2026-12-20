@@ -244,6 +244,33 @@ restart Proxer. The installer shows the password once and does not keep it; set 
 
 If no password is set yet, the login page tells you to run `proxer passwd` in the container.
 
+### The dashboard
+
+After the login Proxer opens the **Dashboard** (`#/`, the first entry of the navigation, the logo,
+or the key `D`). It answers "is everything all right?" at one glance and changes nothing itself:
+every part opens the page behind it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/dashboard-dark.png">
+  <img src="screenshots/dashboard-light.png" alt="The dashboard: key figures, what needs attention, machines, runs, Proxmox nodes, updates, hosts and schedules">
+</picture>
+
+- **Key figures:** machines in total, running, stopped, with drift, pending updates and the failed
+  runs of the last 24 hours. A failed run no longer counts once a later run of the same job on the
+  same target has succeeded.
+- **Needs attention:** Proxmox unreachable or without a token, machines that are not as specified,
+  failed runs, hosts whose last connection check failed, security updates, pending reboots,
+  certificates that failed or expire, schedules that cannot run, drift, and workspace files that do
+  not load. The worst comes first; the list is empty when nothing needs you.
+- **Machines** (what needs a look first, with state, address and load) and **Runs** (the going ones,
+  then the last ones with result and duration).
+- **Proxmox nodes** with CPU, memory and disk load, **Updates** per machine, **Physical hosts** with
+  their connection, and the **next schedules** that are due.
+
+Each part loads on its own, so the page also works without a Proxmox token or while one source
+fails; it then says what is missing. The live state is read every 5 seconds, the rest every 30. The
+list of all machines is the **Machines** page (`#/machines`).
+
 ### Users and roles
 
 The installer creates the owner account `admin`. Under **System > Users** an admin adds further

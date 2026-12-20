@@ -164,7 +164,7 @@ export default function VmEditor({ name }: { name?: string }) {
     <>
       <header className="page-head">
         <div>
-          <a className="muted small" href="#/">← Machines</a>
+          <a className="muted small" href="#/machines">← Machines</a>
           <div className="title-row">
             <h1>{isNew ? 'New machine' : vm.name}</h1>
             {isNew && <span className="page-facts">Step {at + 1} of {STEPS.length}: {STEPS[at][1]}</span>}
@@ -173,7 +173,7 @@ export default function VmEditor({ name }: { name?: string }) {
         <div className="row gap wrap">
           {!isNew && <RunButtons target={vm.name} quiet />}
           {canWrite && !isNew && <button className="danger" title="Remove the machine from the spec. The VM stays on Proxmox until it is destroyed from the rollout page." onClick={remove}>Remove</button>}
-          {isNew && <button onClick={() => go('/')}>Cancel</button>}
+          {isNew && <button onClick={() => go('/machines')}>Cancel</button>}
           {!canWrite ? <ReadOnlyNote role={role} />
             : !isNew && <button className="primary" disabled={saving} title="Ctrl+Enter" onClick={() => save()}>{saving ? 'Saving…' : saved ? 'Saved ✓' : dirty ? 'Save & commit •' : 'Save & commit'}</button>}
         </div>
