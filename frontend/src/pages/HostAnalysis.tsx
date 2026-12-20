@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import NeedsModule from '../components/NeedsModule'
 import { api } from '../api'
 import { Icon } from '../components/icons'
 import { Badge, Card, ErrorBox, Led, Modal, type Tone } from '../components/ui'
@@ -91,6 +92,7 @@ export default function HostAnalysis({ name, connected, saved, dirty, onImported
           </ul>
         )}
         <h4>Docker Compose stacks</h4>
+        {data.stacks.length > 0 && <NeedsModule id="compose-app">An imported stack runs through the module compose-app.</NeedsModule>}
         {data.stacks.length === 0 ? <p className="muted small">None found.</p> : (
           <ul className="host-found">
             {data.stacks.map((s) => <StackRow key={s.name} s={s} canWrite={canWrite} picked={stacks.has(s.name)} onToggle={() => setStacks((x) => toggled(x, s.name))} />)}

@@ -1,6 +1,7 @@
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import NeedsModule from '../components/NeedsModule'
 import Setup, { SETUP_SEEN } from '../components/Setup'
 import { cmpVersion, diffLineClass, moduleUse, sourceLabel } from '../hub'
 import { MeContext } from '../me'
@@ -312,6 +313,44 @@ describe('upload', () => {
     await click(button('Upload & install'))
     expect(text()).toContain('archive has a link: motd/evil')
     expect(document.querySelector('.modal input[type="checkbox"]')).toBeNull()
+  })
+})
+
+describe('a feature that needs a module', () => {
+  it('says nothing while the module is in the workspace', async () => {
+    calls.modules.mockResolvedValue([workspaceModule('ssl', 'TLS certificate', undefined)])
+    await show(<NeedsModule id="ssl">A certificate gets onto a machine through the module ssl.</NeedsModule>)
+    expect(text()).toBe('')
+  })
+
+  it('offers the install from the hub in place, with the preview, and says when it is done', async () => {
+    const installed = vi.fn()
+    calls.modules.mockResolvedValue([workspaceModule('motd', 'MOTD', undefined)])
+    calls.hubModule.mockResolvedValue({ ...composePreview, id: 'ssl', requires_missing: [], module: { ...composePreview.module, id: 'ssl', name: 'TLS certificate' } })
+    calls.hubInstall.mockResolvedValue({ installed: [{ id: 'ssl', version: '1.0.0' }], commit: 'abc' })
+    await show(<NeedsModule id="ssl" onInstalled={installed}>A certificate gets onto a machine through the module ssl.</NeedsModule>)
+    expect(document.querySelector('[role="note"]')?.textContent).toContain('The module ssl is not in the workspace yet.')
+    await click(button('Install from the hub…'))
+    expect(calls.hubModule).toHaveBeenCalledWith('ssl', undefined)
+    expect(calls.hubInstall).not.toHaveBeenCalled()
+    await click(button('Install 1.0.0'))
+    expect(calls.hubInstall).toHaveBeenCalledWith('ssl', '1.0.0')
+    expect(installed).toHaveBeenCalledTimes(1)
+    expect(document.querySelector('[role="note"]')).toBeNull()
+    expect(document.querySelector('[role="status"]')?.textContent).toBe('Installed TLS certificate 1.0.0.')
+  })
+
+  it('points a viewer to the hub instead of offering the install', async () => {
+    calls.modules.mockResolvedValue([])
+    await show(<NeedsModule id="disks">Data disks are set up by the module disks.</NeedsModule>, viewer)
+    expect(button('Install from the hub…')).toBeUndefined()
+    expect(document.querySelector('[role="note"] a')?.getAttribute('href')).toBe('#/modules/~hub')
+  })
+
+  it('stays quiet when the module list cannot be read', async () => {
+    calls.modules.mockRejectedValue(new Error('offline'))
+    await show(<NeedsModule id="disks">Data disks are set up by the module disks.</NeedsModule>)
+    expect(text()).toBe('')
   })
 })
 

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import NeedsModule from '../components/NeedsModule'
 import { api } from '../api'
 import { Card, CodeBlock, ErrorBox, Field, FormArea, ListInput, ReadOnlyNote } from '../components/ui'
 import PlanTable, { show } from '../components/PlanTable'
@@ -330,9 +331,10 @@ export default function VmEditor({ name }: { name?: string }) {
                   <span className="field-label">Data disks</span>
                   <span className="field-hint">
                     Further disks next to the boot disk, with their partitions, file systems and mount points, e.g. one for /var/lib/docker or /var/log.
-                    Apply adds them on Proxmox, the module <a href="#/modules/disks">Disks and file systems</a> (in the baseline) sets them up on the guest.
+                    Apply adds them on Proxmox, the module <a href="#/modules/disks">disks</a> (put it in the baseline or on the machine) sets them up on the guest.
                     {exists ? ' Nothing is ever formatted again or deleted: disks only grow, and a disk or partition you remove here stays where it is.' : ''}
                   </span>
+                  <NeedsModule id="disks" onInstalled={() => api.modules().then(setCatalog).catch(() => {})}>Data disks are partitioned, formatted and mounted on the guest by the module disks.</NeedsModule>
                   <DataDisksEditor disks={vm.disks ?? []} onChange={(disks) => set({ disks })} defaultStorage={settings.default_storage}
                     existing={exists ? savedDisks.length : 0} sizes={savedDisks} />
                 </div>

@@ -1020,6 +1020,18 @@ hub publishes: one folder named like the module with `module.yaml` and, if neede
 `templates/` and `files/`. Proxer checks the archive before it writes anything. When a module
 with that id exists, the dialog asks before it replaces it.
 
+**Features that need a module.** Some features work through a module: certificates on a machine
+(`ssl`), data disks (`disks`) and the import of Docker Compose stacks found on a physical host
+(`compose-app`). When that module is not in the workspace, the place where you use the feature
+says so and offers **Install from the hub…**, with the same preview as on the Hub tab. The hint
+is on the certificate's page under *Use it on machines*, in the machine editor under *Data disks*
+and in a host's application analysis above the stacks.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/needs-module-dark.png">
+  <img src="screenshots/needs-module-light.png" alt="A certificate's page says that the module ssl is missing and offers its install from the hub">
+</picture>
+
 ### Create and edit modules in the UI
 
 **New module** opens the editor; **Edit** and **Duplicate** open it for an existing one. Editing

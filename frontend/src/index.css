@@ -1257,6 +1257,9 @@ input[aria-invalid='true'] { border-color: var(--led-crit); }
 .hub-set-list li { display: flex; gap: 12px; align-items: center; padding: 8px 12px; border-radius: var(--r-2); background: var(--panel-2); }
 .hub-used li { display: flex; gap: 8px; align-items: center; padding: 6px 12px; border-radius: var(--r-2); background: var(--panel-2); font-size: var(--fs-sm); }
 .img-card .card-head h3 .badge { font-family: var(--text-face, inherit); }
+.needs-module { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 12px; padding: 8px 12px; border-radius: var(--r-2); background: var(--panel-2); border: 1px solid color-mix(in srgb, var(--led-warn) 40%, var(--rule)); font-size: var(--fs-sm); }
+.needs-module.ok-text { border-color: color-mix(in srgb, var(--led-ok) 40%, var(--rule)); }
+.field > .needs-module { margin: 6px 0; }
 .hub-used-kind { color: var(--muted); min-width: 68px; }
 .modal.setup { width: min(640px, 100%); }
 .setup-part { border-top: 1px solid var(--rule); padding: 14px 0 4px; }
