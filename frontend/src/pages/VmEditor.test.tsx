@@ -42,6 +42,10 @@ const type = (input: HTMLInputElement, value: string) => act(async () => {
   input.dispatchEvent(new Event('input', { bubbles: true }))
 })
 const click = (b: HTMLElement) => act(async () => { b.click() })
+/** Lets the debounced questions (preview 300 ms, plan 400 ms) go out. */
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 450)) })
+const REPLACE = { vm: 'web01', kind: 'replace', field: 'node', spec_field: 'node', current: 'pve', desired: 'pve2', note: '', destructive: true, vmid: 100 }
+const tab = (label: string) => [...box.querySelectorAll<HTMLElement>('[role="tab"]')].find((b) => b.textContent!.startsWith(label))!
 const ctrlEnter = () => act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true })) })
 
 beforeEach(() => {
@@ -159,5 +163,119 @@ describe('creating a machine', () => {
     await flush()
     expect(window.location.hash).toBe('#/vms/web02')
     expect(hasUnsavedChanges()).toBe(false)
+  })
+})
+
+describe('the plan of the machine as edited', () => {
+  it('shows only the answer to the latest question, whatever order the answers come in', async () => {
+    await render('web01')
+    await settle()
+    const asked: { vm: VM; answer: ReturnType<typeof deferred<PlanPreview>> }[] = []
+    calls.planPreview = ((vm: VM) => { const answer = deferred<PlanPreview>(); asked.push({ vm, answer }); return answer.promise }) as never
+
+    await type(field('Node'), 'pve2')
+    await settle()
+    await type(field('Node'), '')
+    await settle()
+    expect(asked.map((a) => a.vm.node)).toEqual(['pve2', null])
+
+    // the answer for the node that is back to the default comes first, the older one (a replace) after it
+    await act(async () => asked[1].answer.resolve(NO_CHANGE))
+    await act(async () => asked[0].answer.resolve({ ...NO_CHANGE, replace: [REPLACE], changes: [REPLACE] }))
+    await flush()
+    expect(box.textContent).not.toContain('is replaced')
+
+    // and the other way round: the latest answer is the replace, a late "no change" does not take the warning away
+    await type(field('Node'), 'pve2')
+    await settle()
+    await type(field('Node'), 'pve3')
+    await settle()
+    await act(async () => asked[3].answer.resolve({ ...NO_CHANGE, replace: [REPLACE], changes: [REPLACE] }))
+    await act(async () => asked[2].answer.resolve(NO_CHANGE))
+    await flush()
+    expect(box.textContent).toContain('Saving this change means the VM is replaced')
+  })
+
+  it('says the effect is unknown when Proxmox cannot be asked, and asks again on request', async () => {
+    const planPreview = vi.fn(async (): Promise<PlanPreview> => { throw new Error('502: Proxmox is not reachable') })
+    calls.planPreview = planPreview
+    await render('web01')
+    await settle()
+    expect(box.textContent).toContain('Effect unknown')
+    await click(tab('Review'))
+    await settle()
+    expect(box.textContent).toContain('The plan could not be read from Proxmox')
+    expect(box.textContent).not.toContain('Proxmox already matches this spec.')
+
+    planPreview.mockImplementation(async () => NO_CHANGE)
+    await click(button('Check again'))
+    await settle()
+    expect(box.textContent).not.toContain('Effect unknown')
+    expect(box.textContent).toContain('Proxmox already matches this spec.')
+  })
+
+  it('saves without the check only when the user chooses to', async () => {
+    calls.planPreview = async () => { throw new Error('502') }
+    const saveVm = vi.fn(async (vm: VM) => out(vm))
+    calls.saveVm = saveVm as never
+    const confirm = vi.fn(() => false)
+    vi.stubGlobal('confirm', confirm)
+    await render('web01')
+    await type(field('Description'), 'second')
+
+    await click(button('Save & commit'))
+    await flush()
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(confirm.mock.calls[0]).toEqual([expect.stringContaining('unknown')])
+    expect(saveVm).not.toHaveBeenCalled()
+    expect(field('Description').value).toBe('second')
+    expect(box.textContent).toContain('Effect unknown')
+
+    confirm.mockReturnValue(true)
+    await click(button('Save & commit'))
+    await flush()
+    expect(saveVm).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks again for a data disk, and for every edit once the review step shows the plan', async () => {
+    const planPreview = vi.fn(async (_vm: VM) => NO_CHANGE)
+    calls.planPreview = planPreview as never
+    await render('web01')
+    await settle()
+    expect(planPreview).toHaveBeenCalledTimes(1)
+
+    await type(field('Description'), 'cannot change Proxmox')
+    await settle()
+    expect(planPreview).toHaveBeenCalledTimes(1)
+
+    await click(button('Add data disk'))
+    await settle()
+    expect(planPreview).toHaveBeenCalledTimes(2)
+    expect(planPreview.mock.calls[1][0].disks).toHaveLength(1)
+
+    await click(button('Large'))  // more cores and memory: a change on Proxmox the review step has to show
+    await settle()
+    expect(planPreview).toHaveBeenCalledTimes(2)
+    await click(tab('Review'))
+    await settle()
+    expect(planPreview).toHaveBeenCalledTimes(3)
+    expect(planPreview.mock.calls[2][0].cores).toBeGreaterThan(2)
+  })
+})
+
+describe('the blueprint', () => {
+  it('shows the files of the latest draft when an older answer comes late', async () => {
+    const asked: { vm: VM; answer: ReturnType<typeof deferred<Record<string, string>>> }[] = []
+    calls.preview = ((vm: VM) => { const answer = deferred<Record<string, string>>(); asked.push({ vm, answer }); return answer.promise }) as never
+    await render('web01')
+    await click(button('Show blueprint'))
+    await settle()
+    await type(field('Description'), 'second')
+    await settle()
+    expect(asked.map((a) => a.vm.description)).toEqual(['first', 'second'])
+    await act(async () => asked[1].answer.resolve({ 'vms/web01.yaml': 'description: second' }))
+    await act(async () => asked[0].answer.resolve({ 'vms/web01.yaml': 'description: first' }))
+    await flush()
+    expect(box.querySelector('pre')!.textContent).toContain('description: second')
   })
 })

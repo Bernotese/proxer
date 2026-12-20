@@ -67,29 +67,42 @@ export default function VmEditor({ name }: { name?: string }) {
     if (name) api.vm(name).then((r) => { setVm(r.vm); setSavedDisks((r.vm.disks ?? []).map((d) => d.size_gb)); setSecretsSet(r.secrets_set) }).catch((e) => setError(e.message))
   }, [name])
 
-  // Live IaC preview, debounced.
+  // Live IaC preview, debounced. Every request gets a number and only the answer to the latest one is shown:
+  // a slow answer to an older draft cannot replace a newer one.
   const timer = useRef<number | undefined>(undefined)
+  const previewSeq = useRef(0)
   useEffect(() => {
     if (!vm) return
     window.clearTimeout(timer.current)
+    const seq = ++previewSeq.current
     timer.current = window.setTimeout(() => {
-      api.preview({ ...vm, name: vm.name || 'new-vm' }).then(setPreview).catch(() => {})
+      api.preview({ ...vm, name: vm.name || 'new-vm' }).then((p) => { if (seq === previewSeq.current) setPreview(p) }).catch(() => {})
     }, 300)
   }, [vm])
 
-  // Only the fields that can mean a replace (and after a save or hand-over) ask Proxmox again, debounced.
+  // The fields that can mean a replace and the data disks (a disk added or grown is a change on Proxmox) ask Proxmox
+  // again, debounced; so do a save, a hand-over and "Check again". The review step shows the whole plan, so there every
+  // edit asks. Each question gets a number: only the answer to the latest one counts, and until it is there the review
+  // step shows no plan instead of the one of an older draft. A failed question leaves the effect unknown, not harmless.
   const impactTimer = useRef<number | undefined>(undefined)
+  const impactSeq = useRef(0)
+  const [checked, setChecked] = useState<{ key: string; ok: boolean } | null>(null)  // the question last answered
   const [image, storage, node, vmid, imported] = [vm?.image, vm?.disk.storage, vm?.node, vm?.vmid, vm?.imported]
+  const disksKey = JSON.stringify(vm?.disks ?? [])
   const planNow = !!name || (step === 'review' && NAME_OK.test(vm?.name ?? ''))
+  const planKey = JSON.stringify([image, storage, node, vmid, imported, disksKey, step === 'review' ? vm : null, impactTick])
+  const impactState = checked?.key !== planKey ? 'checking' : checked.ok ? 'known' : 'unknown'
   useEffect(() => {
     if (!planNow || !vm) return
-    window.clearTimeout(impactTimer.current)
+    const seq = ++impactSeq.current
     impactTimer.current = window.setTimeout(() => {
-      api.planPreview(vm).then(setImpact).catch(() => setImpact(null))
+      api.planPreview(vm)
+        .then((p) => { if (seq === impactSeq.current) { setImpact(p); setChecked({ key: planKey, ok: true }) } })
+        .catch(() => { if (seq === impactSeq.current) { setImpact(null); setChecked({ key: planKey, ok: false }) } })
     }, 400)
     return () => window.clearTimeout(impactTimer.current)
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- every other field cannot mean a replace
-  }, [planNow, image, storage, node, vmid, imported, impactTick])
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- planKey holds every field that changes what is shown
+  }, [planNow, planKey])
 
   const set = (patch: Partial<VM>) => { edits.current += 1; setSaved(false); setDirty(true); setVm((v) => (v ? { ...v, ...patch } : v)) }
 
@@ -107,8 +120,12 @@ export default function VmEditor({ name }: { name?: string }) {
     try {
       if (!isNew) {
         // Ask Proxmox with exactly what is saved: a change of image, storage or node replaces an existing VM.
+        const seq = ++impactSeq.current
+        window.clearTimeout(impactTimer.current)
         const now = await api.planPreview(vm).catch(() => null)
-        if (now) setImpact(now)
+        if (seq === impactSeq.current) { setImpact(now); setChecked({ key: planKey, ok: !!now }) }
+        // No answer: nobody knows whether this save means a replace. That is said, and the person decides.
+        if (!now && !window.confirm(`Proxer could not ask Proxmox what this change does to ${vm.name}, so whether it replaces the VM is unknown.\n\nThe save itself changes nothing on Proxmox. If the change does mean a replace, the next apply or deploy with “Allow replacing” destroys the VM and builds it again from the image: all data on its disks is lost. The rollout page shows the plan before anything is applied.\n\nSave without the check?`)) return
         if (now?.replace.length && !window.confirm(`Saving this means ${vm.name} is replaced: ${replaceText(now.replace)}.\n\nThe save itself changes nothing on Proxmox. The next apply or deploy with “Allow replacing” destroys VM ${now.vmid ?? ''} and builds it again from the image: all data on its disks is lost. Without that tick, apply and deploy fail for this machine.\n\nSave anyway?`)) return
       }
       const r = isNew ? await api.createVm(vm) : await api.saveVm(vm)
@@ -134,6 +151,7 @@ export default function VmEditor({ name }: { name?: string }) {
     try { await api.manageVm(vm.name, vm.vmid); setImpactTick((n) => n + 1) } catch (e) { setError((e as Error).message) }
   }
   const replaces = impact?.replace ?? []
+  const checkAgain = <button onClick={() => setImpactTick((n) => n + 1)}>Check again</button>
   // Proxmox has this VM: some fields of the spec can no longer change it in place
   const exists = !isNew && !!live?.vms[vm.name]?.found
   const noImage = images.length === 0 && Object.keys(settings.templates).length === 0
@@ -180,6 +198,15 @@ export default function VmEditor({ name }: { name?: string }) {
       </header>
       <EditorKeys onForward={forward} onBlueprint={review ? undefined : () => setBlueprint((b) => !b)} />
       <ErrorBox error={error} />
+      {planNow && impactState === 'unknown' && (
+        <div className="warn stack-tight" role="alert" style={{ marginBottom: 14 }}>
+          <span>
+            <strong>Effect unknown.</strong> Proxer could not read the plan for this machine from Proxmox, so it cannot say whether
+            {dirty ? ' saving this change' : ' the saved spec'} replaces the VM. Nothing is ruled out until the check works.
+          </span>
+          <span>{checkAgain}</span>
+        </div>
+      )}
       {replaces.length > 0 && (
         <div className="error" role="alert">
           <Icon name="alert" />
@@ -363,8 +390,9 @@ export default function VmEditor({ name }: { name?: string }) {
                     : dirty ? 'The plan for the machine as edited here. Save first; the rollout works from the saved spec.' : 'The plan for the saved spec. Roll out to apply it.'}
                 </p>
                 {nameError && isNew ? <p className="warn-text">{nameError}</p>
-                  : impact ? <PlanTable changes={changes} empty="Proxmox already matches this spec." />
-                    : <p className="muted">Reading the plan from Proxmox…</p>}
+                  : impactState === 'unknown' ? <p className="warn-text">The plan could not be read from Proxmox: what happens there is unknown. {checkAgain}</p>
+                    : impact && impactState === 'known' ? <PlanTable changes={changes} empty="Proxmox already matches this spec." />
+                      : <p className="muted">Reading the plan from Proxmox…</p>}
               </div>
               <div>
                 <h3>On the guest</h3>
