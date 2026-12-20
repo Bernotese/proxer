@@ -5,7 +5,14 @@ import type { Change, Rollout } from '../types'
 
 const rollout = vi.fn<(vm?: string) => Promise<Rollout>>()
 const startJob = vi.fn<(action: string, target?: string | null, options?: Record<string, unknown>) => Promise<{ id: string }>>()
-vi.mock('../api', () => ({ api: { rollout: (vm?: string) => rollout(vm), startJob: (...a: Parameters<typeof startJob>) => startJob(...a) } }))
+const vms = vi.fn<() => Promise<unknown[]>>()
+const hosts = vi.fn<() => Promise<{ hosts: unknown[] }>>()
+vi.mock('../api', () => ({
+  api: {
+    rollout: (vm?: string) => rollout(vm), startJob: (...a: Parameters<typeof startJob>) => startJob(...a),
+    vms: () => vms(), hosts: () => hosts(),
+  },
+}))
 vi.mock('../me', () => ({ useRole: () => ({ me: null, canWrite: true, admin: true, role: 'admin' }) }))
 
 const { default: RolloutPage } = await import('./Rollout')
@@ -31,7 +38,8 @@ const click = (el: Element | undefined) => act(async () => { (el as HTMLElement)
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   window.history.replaceState(null, '', '#/rollout')
-  rollout.mockReset(); startJob.mockReset()
+  rollout.mockReset(); startJob.mockReset(); vms.mockReset(); hosts.mockReset()
+  vms.mockResolvedValue([{}, {}, {}]); hosts.mockResolvedValue({ hosts: [{}] })
   startJob.mockResolvedValue({ id: 'j1' })
   host = document.createElement('div')
   document.body.append(host)
@@ -122,5 +130,56 @@ describe('what the start button says about unticked changes', () => {
     await pick(2) // configure
     expect(hints()).toEqual([])
     expect(host.querySelector('.ro-go')!.textContent).not.toMatch(/replac|tick/i)
+  })
+})
+
+describe('the reach of the drift check', () => {
+  const pickDrift = () => click(host.querySelectorAll('input[type=radio]')[host.querySelectorAll('input[type=radio]').length - 1])
+  const one = (name: string, kind: 'vm' | 'host'): Rollout => {
+    const r = plan([])
+    r.target = name
+    r.spec.vms = 1
+    r.guests.vms = [{ vm: name, vmid: null, kind, exists: true, new: false, started: true, runs: true, reason: '', modules: [], warnings: [], drift: 0 }]
+    return r
+  }
+
+  it('names every machine on the button of one VM, and sends no target', async () => {
+    rollout.mockResolvedValueOnce(one('web01', 'vm'))
+    await render('web01')
+    expect(button('Deploy')!.textContent).toContain('Deploy web01')
+    await pickDrift()
+    const confirm = vi.fn(() => true)
+    vi.stubGlobal('confirm', confirm)
+    expect(button('Check drift')!.textContent!.trim()).toBe('Check drift on all 4 machines')
+    await click(button('Check drift'))
+    expect(startJob).toHaveBeenCalledExactlyOnceWith('drift', null, { guests: true })
+    expect(confirm).not.toHaveBeenCalled()
+  })
+
+  it('does the same for a physical host', async () => {
+    rollout.mockResolvedValueOnce(one('nas01', 'host'))
+    await render('nas01')
+    await pickDrift()
+    expect(button('Check drift')!.textContent!.trim()).toBe('Check drift on all 4 machines')
+    await click(button('Check drift'))
+    expect(startJob).toHaveBeenCalledExactlyOnceWith('drift', null, { guests: true })
+  })
+
+  it('gives no number when the inventory could not be read', async () => {
+    hosts.mockRejectedValue(new Error('offline'))
+    rollout.mockResolvedValueOnce(one('web01', 'vm'))
+    await render('web01')
+    await pickDrift()
+    expect(button('Check drift')!.textContent!.trim()).toBe('Check drift on all machines')
+  })
+
+  it('keeps the plain label on the fleet page and does not ask for the inventory', async () => {
+    rollout.mockResolvedValueOnce(plan([]))
+    await render()
+    await pickDrift()
+    expect(button('Check drift')!.textContent!.trim()).toBe('Check drift')
+    expect(vms).not.toHaveBeenCalled()
+    await click(button('Check drift'))
+    expect(startJob).toHaveBeenCalledExactlyOnceWith('drift', null, { guests: true })
   })
 })

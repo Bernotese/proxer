@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { skipHints } from './rolloutHints'
+import { skipHints, startLabel } from './rolloutHints'
 
 const none = { destroy: false, replace: false }
 
@@ -46,5 +46,22 @@ describe('skipHints', () => {
     for (const action of ['configure', 'check', 'drift'] as const) {
       expect(skipHints(action, ['old01'], ['web01'], none)).toEqual([])
     }
+  })
+})
+
+describe('startLabel', () => {
+  it('names the machine for what runs on one machine', () => {
+    expect(startLabel('deploy', 'Deploy', 'web01', 4)).toBe('Deploy web01')
+    expect(startLabel('configure', 'Configure', 'nas01', null)).toBe('Configure nas01')
+  })
+  it('names the whole inventory for a drift check started from one machine', () => {
+    expect(startLabel('drift', 'Check drift', 'web01', 12)).toBe('Check drift on all 12 machines')
+    expect(startLabel('drift', 'Check drift', 'web01', null)).toBe('Check drift on all machines')
+    expect(startLabel('drift', 'Check drift', 'web01')).toBe('Check drift on all machines')
+    expect(startLabel('drift', 'Check drift', 'web01', 1)).toBe('Check drift on all machines')
+  })
+  it('keeps the verb on the fleet page', () => {
+    expect(startLabel('drift', 'Check drift', undefined, 12)).toBe('Check drift')
+    expect(startLabel('apply', 'Apply')).toBe('Apply')
   })
 })
