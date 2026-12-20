@@ -9,7 +9,7 @@ import { useRole } from '../me'
 import type { Change, Job, JobAction, JobEvent, Rollout, RolloutStage } from '../types'
 import { ago, when } from './jobUtils'
 import { replaceConfirms, replaceLines } from './replaceConfirm'
-import { skipHints } from './rolloutHints'
+import { skipHints, startLabel } from './rolloutHints'
 
 /** What each action does, in the words the page uses. Stages come from the API (`actions`). */
 const MODES: { action: JobAction; title: string; verb: string; text: string }[] = [
@@ -128,6 +128,9 @@ export default function RolloutPage({ vm }: { vm?: string }) {
 
   // What the start handler trusts: set and cleared in the same tick as the read, not one render later.
   const freshPlan = useRef(false)
+  // How many machines the inventory has (VMs and physical hosts). The rollout of one machine does not say,
+  // so the two lists are asked; null while either is not here, and the drift button then names no number.
+  const [machines, setMachines] = useState<number | null>(null)
   const reads = useRef(0)
   const load = useCallback(() => {
     const read = ++reads.current
@@ -136,6 +139,12 @@ export default function RolloutPage({ vm }: { vm?: string }) {
     freshPlan.current = false
     setFresh(false); setAllowDestroy(false); setAllowReplace(false)
     setLoading(true); setLoadError(null); setError(null)
+    setMachines(null)
+    if (vm) {
+      Promise.all([api.vms(), api.hosts()])
+        .then(([v, h]) => { if (read === reads.current) setMachines(v.length + h.hosts.length) })
+        .catch(() => { /* no number on the button, nothing else depends on it */ })
+    }
     api.rollout(vm).then((d) => {
       if (read !== reads.current) return
       setData(d); setLoadedAt(Date.now() / 1000); setFresh(true); freshPlan.current = true
@@ -252,7 +261,7 @@ export default function RolloutPage({ vm }: { vm?: string }) {
               </div>
               {canWrite
                 ? <button className="primary" disabled={starting || !!blocked} title={blocked ?? undefined} onClick={start}>
-                    <Icon name="play" /> {m.verb}{vm && mode !== 'drift' ? ` ${vm}` : ''}
+                    <Icon name="play" /> {startLabel(mode, m.verb, vm, machines)}
                   </button>
                 : <ReadOnlyNote role={role} what="you can read the plan but not run it" />}
             </div>

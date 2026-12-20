@@ -23,3 +23,14 @@ export function skipHints(action: JobAction, destroys: string[], replaces: strin
   }
   return out
 }
+
+/**
+ * The label of the start button. A drift check always compares the whole inventory, also when the page
+ * shows one machine, so there the button names that reach instead of the machine. `machines` is the
+ * number of machines in the inventory, or null while it is not known: then the label gives no number.
+ */
+export function startLabel(action: JobAction, verb: string, vm?: string, machines?: number | null): string {
+  if (!vm) return verb
+  if (action !== 'drift') return `${verb} ${vm}`
+  return machines != null && machines > 1 ? `Check drift on all ${machines} machines` : 'Check drift on all machines'
+}
