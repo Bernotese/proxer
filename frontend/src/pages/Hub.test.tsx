@@ -218,6 +218,12 @@ describe('update of a hub module', () => {
     expect(done).toHaveBeenCalledWith('Kept your Nginx; it now counts as version 1.2.0.')
   })
 
+  it('names the hub a version comes from when the page did not load the catalog', async () => {
+    calls.hubModule.mockResolvedValue(dockerPreview)
+    await show(<HubModuleDialog id="docker" onClose={() => {}} onDone={() => {}} />)
+    expect(text()).toContain('From Proxer Hub')
+  })
+
   it('puts a modified module back as the hub delivered its version', async () => {
     const done = vi.fn()
     calls.hubModule.mockResolvedValue({ ...nginxPreview, installed: { version: nginxPreview.version, state: 'modified' } })
@@ -284,7 +290,7 @@ describe('remove', () => {
     const removed = vi.fn()
     await show(<RemoveModuleDialog m={workspaceModule('docker', 'Docker', hubState)} onClose={() => {}} onRemoved={removed} />)
     await click(button(/Remove & commit/))
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain('still in use')
+    expect(document.querySelector('[role="alert"]')).toBeNull()
     expect(Array.from(document.querySelectorAll('.hub-used li')).map((li) => li.textContent))
       .toEqual(['Machineweb-01', 'Hostnas', 'Baselineevery machine that takes it', 'Jobnightly', 'Imageubuntu-24.04'])
     expect(Array.from(document.querySelectorAll('.hub-used a')).map((a) => a.getAttribute('href')))

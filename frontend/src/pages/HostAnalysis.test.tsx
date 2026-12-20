@@ -6,7 +6,7 @@ import HostAnalysis from './HostAnalysis'
 import { composePreview, workspaceModule } from './hubFixtures'
 
 const calls = vi.hoisted(() => ({
-  hostAnalysis: vi.fn(), modules: vi.fn(), hubModule: vi.fn(), hubInstall: vi.fn(), importHostApps: vi.fn(),
+  hostAnalysis: vi.fn(), modules: vi.fn(), hub: vi.fn(), hubModule: vi.fn(), hubInstall: vi.fn(), importHostApps: vi.fn(),
 }))
 vi.mock('../api', () => {
   class ApiError extends Error {
@@ -38,6 +38,7 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   Object.values(calls).forEach((c) => c.mockReset())
   calls.hostAnalysis.mockResolvedValue(ANALYSIS)
+  calls.hub.mockResolvedValue({ sources: [], modules: [], images: [], sets: [], updates: 0 })
   const overlays = document.createElement('div')
   overlays.id = 'overlays'
   host = document.createElement('div')

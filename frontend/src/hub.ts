@@ -55,6 +55,18 @@ export const when = (t?: number | null) => (t ? new Date(t * 1000).toLocaleStrin
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
 /** Loads the hub catalog; `refresh` asks every source again. */
+/** The hub sources, for naming where a module came from on a page that does not load the catalog itself. */
+export function useHubSources(skip = false): HubSource[] | undefined {
+  const [sources, setSources] = useState<HubSource[]>()
+  useEffect(() => {
+    if (skip) return
+    let stale = false
+    api.hub().then((h) => { if (!stale) setSources(h.sources) }).catch(() => { /* the label falls back to the host of the URL */ })
+    return () => { stale = true }
+  }, [skip])
+  return sources
+}
+
 export function useHub() {
   const [hub, setHub] = useState<HubCatalog | null>(null)
   const [error, setError] = useState<string | null>(null)

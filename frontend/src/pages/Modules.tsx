@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { api } from '../api'
 import { Badge, Card, CodeBlock, Empty, ErrorBox, Led, Modal } from '../components/ui'
 import { HubStateBadge, HubUpdateBadge } from '../components/HubBits'
-import { hubOf, plural, sourceLabel } from '../hub'
+import { hubOf, plural, sourceLabel, useHubSources } from '../hub'
 import { Icon, categoryLook, stepLook } from '../components/icons'
 import { InputField } from '../components/ModuleInputs'
 import { machineHref } from '../machines'
@@ -463,6 +463,7 @@ function BaselineEditor({ initial, mods, secretsSet, onClose, onSaved }: {
 // --- one module ---------------------------------------------------------------------------------
 function ModulePage({ id, all }: { id: string; all: Module[] }) {
   const { canWrite } = useRole()
+  const sources = useHubSources()
   const [m, setM] = useState<ModuleDetail | null>(null)
   const [vars, setVars] = useState<Variables | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -516,7 +517,7 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
       {hub.update && <p className="status-line warn-text"><Led tone="warn" />Version {hub.update} is in the hub; the workspace has {hub.version ?? m.version}.
         {canWrite ? <> <button className="link" onClick={() => setUpdating(true)}>See what changes</button></> : null}</p>}
       {removing && <RemoveModuleDialog m={m} onClose={() => setRemoving(false)} onRemoved={() => go('/modules')} />}
-      {updating && <HubModuleDialog id={m.id} version={hub.update ?? undefined} onClose={() => setUpdating(false)}
+      {updating && <HubModuleDialog id={m.id} version={hub.update ?? undefined} sources={sources} onClose={() => setUpdating(false)}
         onDone={(msg) => { setUpdating(false); setNote(msg); load() }} />}
       {m.errors.length > 0 && <div className="error">{m.errors.map((e) => <div key={e}>{e}</div>)}</div>}
       <nav className="section-nav">
@@ -603,7 +604,7 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
               <dt>Systems</dt><dd>{m.os.length ? m.os.join(', ') : 'any'}</dd>
               <dt>Run order</dt><dd>{m.order} <span className="muted small">(lower runs first)</span></dd>
               <dt>Version</dt><dd>{hub.version ?? m.version}{hub.update && <> <HubUpdateBadge version={hub.update} /></>}</dd>
-              <dt>Source</dt><dd>{sourceLabel(hub.source)} <HubStateBadge state={hub.state} /></dd>
+              <dt>Source</dt><dd>{sourceLabel(hub.source, sources)} <HubStateBadge state={hub.state} /></dd>
               <dt>Ports</dt><dd className="chips">{m.ports.length ? m.ports.map((p) => <span key={`${p.port}${p.proto}`} className="chip">{p.port}/{p.proto ?? 'tcp'}{p.label ? ` ${p.label}` : ''}</span>) : <span className="muted">none</span>}</dd>
             </dl>
           </Card>

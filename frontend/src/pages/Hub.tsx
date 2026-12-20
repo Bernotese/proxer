@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api, ApiError } from '../api'
 import { Badge, Card, CodeBlock, Empty, ErrorBox, Led, Modal, ReadOnlyNote } from '../components/ui'
 import { DiffView, HubStateBadge, HubUpdateBadge } from '../components/HubBits'
-import { cmpVersion, moduleUse, plural, sourceLabel, useHub, when } from '../hub'
+import { cmpVersion, moduleUse, plural, sourceLabel, useHub, useHubSources, when } from '../hub'
 import { Icon, categoryLook } from '../components/icons'
 import { useRole } from '../me'
 import type { HubCatalog, HubFile, HubModule, HubPreview, HubSet, HubSource, MachineRef, Module, StepInfo } from '../types'
@@ -179,10 +179,12 @@ const FILE_TONE: Record<HubFile['status'], 'ok' | 'drift' | 'bad' | 'neutral'> =
  * What a version of a hub module would do, before it is installed: its steps, every shell line it runs on a
  * guest and its files (as a diff against the module in the workspace). The one button installs or updates.
  */
-export function HubModuleDialog({ id, version, versions = [], sources, onClose, onDone }: {
+export function HubModuleDialog({ id, version, versions = [], sources: given, onClose, onDone }: {
   id: string; version?: string; versions?: string[]; sources?: HubSource[]; onClose: () => void; onDone: (message: string) => void
 }) {
   const { canWrite, role } = useRole()
+  const loaded = useHubSources(!!given)
+  const sources = given ?? loaded
   const [ver, setVer] = useState(version ?? '')
   // the answer is kept with the version it was asked for, so a slower answer for another version is never shown
   const [got, setGot] = useState<{ ver: string; p?: HubPreview; error?: string } | null>(null)
@@ -453,8 +455,9 @@ export function RemoveModuleDialog({ m, onClose, onRemoved }: { m: Module; onClo
       else await api.hubRemove(m.id)
       onRemoved()
     } catch (e) {
-      if (e instanceof ApiError && e.usedBy) setUsedBy(e.usedBy)
-      setError((e as Error).message)
+      // the list below says it readably; the message would only repeat it with the raw names
+      if (e instanceof ApiError && e.usedBy?.length) setUsedBy(e.usedBy)
+      else setError((e as Error).message)
     } finally { setBusy(false) }
   }
   return (
