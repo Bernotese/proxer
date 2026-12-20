@@ -91,7 +91,7 @@ export function HubView({ onChanged }: { onChanged: () => void }) {
                   <div className="mod-meta">
                     <span>{total - s.missing.length} of {total} in the workspace</span>
                     <span className="grow" />
-                    {s.missing.length === 0 ? <Badge tone="ok">installed</Badge>
+                    {s.missing.length === 0 ? <><Badge tone="ok">installed</Badge> <button className="small" onClick={() => setOpenSet(s)}>Show</button></>
                       : <button className="small" onClick={() => setOpenSet(s)}>{canWrite ? `Install ${plural(s.missing.length, 'part')}…` : 'Show'}</button>}
                   </div>
                 </div>
@@ -208,6 +208,8 @@ export function HubModuleDialog({ id, version, versions = [], sources, onClose, 
   const handlers = Object.entries(p?.module.handlers ?? {})
   const inputs = Object.keys(p?.module.inputs ?? {})
   const needsMode = kind === 'update' && inst?.state === 'modified'
+  // the installed version of a module changed here: the hub's files can be put back
+  const canReset = kind === 'same' && inst?.state === 'modified'
 
   const run = async () => {
     if (!p) return
@@ -217,9 +219,13 @@ export function HubModuleDialog({ id, version, versions = [], sources, onClose, 
         const r = await api.hubInstall(id, p.version)
         const also = r.installed.filter((x) => x.id !== id).map((x) => x.id)
         onDone(`Installed ${p.module.name} ${p.version}${also.length ? `, and what it needs: ${also.join(', ')}` : ''}.`)
+      } else if (canReset) {
+        const r = await api.hubUpdate(id, { version: p.version, mode: 'replace' })
+        onDone(`${p.module.name} is back as the hub delivered ${r.version}.`)
       } else {
         const r = await api.hubUpdate(id, { version: p.version, ...(needsMode && mode ? { mode } : {}) })
-        onDone(mode === 'keep' ? `Kept your ${p.module.name}; it now counts as version ${r.version}.` : `${p.module.name} is now version ${r.version}.`)
+        const brought = r.installed?.length ? ` Also installed, because it needs them: ${r.installed.map((x) => x.id).join(', ')}.` : ''
+        onDone((mode === 'keep' ? `Kept your ${p.module.name}; it now counts as version ${r.version}.` : `${p.module.name} is now version ${r.version}.`) + brought)
       }
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
@@ -291,6 +297,9 @@ export function HubModuleDialog({ id, version, versions = [], sources, onClose, 
           {canWrite && (kind === 'install' || kind === 'update') && (
             <button className="primary" disabled={busy || (needsMode && !mode)} onClick={run}>{busy ? 'Working…' : needsMode && mode === 'keep' ? `Keep mine, mark as ${p.version}` : label}</button>
           )}
+          {canWrite && canReset && changed.length > 0 && (
+            <button className="danger" disabled={busy} onClick={run} title="The files become the hub's again. Your changes stay in the git history.">{busy ? 'Working…' : `Drop my changes, back to the hub's ${p.version}`}</button>
+          )}
         </div>
       </>}
     </Modal>
@@ -334,7 +343,8 @@ export function SetDialog({ set, hub, onClose, onDone }: { set: HubSet; hub: Hub
       const r = await api.hubInstallSet(set.id, { images: withImages, baseline })
       const parts = [r.installed.length ? `${plural(r.installed.length, 'module')} (${r.installed.map((x) => x.id).join(', ')})` : '',
         r.images?.length ? `${plural(r.images.length, 'image')} (${r.images.join(', ')})` : ''].filter(Boolean)
-      const inBaseline = baseline ? ' Its modules are in the baseline now.' : ''
+      // the answer names the modules the baseline did not have yet
+      const inBaseline = !baseline ? '' : r.baseline?.length ? ` Put into the baseline: ${r.baseline.join(', ')}.` : ' The baseline had its modules already.'
       onDone((parts.length ? `Set ${set.name}: installed ${parts.join(' and ')}.` : `Set ${set.name}: everything was in the workspace already.`) + inBaseline)
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }

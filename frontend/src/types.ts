@@ -316,8 +316,12 @@ export type HubPreview = {
 }
 /** GET /api/hub/images/{id}: `diff` is a unified diff of the YAML, empty when the image is not in the workspace. */
 export type HubImageDetail = { id: string; version: string; image: Image; installed: HubInstalled | null; update: string | null; diff: string }
-export type HubInstallResult = { installed: { id: string; version: string }[]; images?: string[]; commit: string }
-export type HubUpdateResult = { id: string; version: string; state: HubState; commit: string }
+/** `images` and `baseline` come with a set: the images it added and the modules it newly put into the baseline. */
+export type HubInstallResult = { installed: { id: string; version: string }[]; images?: string[]; baseline?: string[]; commit: string }
+/** `default`: whether the added image is the default image now. */
+export type HubImageAdded = { id: string; version: string; default: boolean; commit: string }
+/** `installed`: requirements the new version of a module brought. */
+export type HubUpdateResult = { id: string; version: string; state: HubState; installed?: { id: string; version: string }[]; commit: string }
 
 export type ScheduleAction = 'image-build' | 'drift' | 'configure' | 'apply' | 'backup' | 'updates' | 'upgrade' | 'certificate'
 /** A cron trigger (GET /api/schedules): of a job definition (action 'pipeline'), an image or the drift check. */

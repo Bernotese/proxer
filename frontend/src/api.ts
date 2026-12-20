@@ -8,7 +8,7 @@ import type { ChannelStatus, CommitDetail, NotifyChannel, PendingCommit, UpdateS
   Integration, IntegrationDetail, IntegrationOut, IntegrationTest, IntegrationType,
   Host, HostAnalysis, HostImport, HostList, HostOut, MachineRef,
   ProxyDetail, ProxyImportEntry, ProxyNotImported, ProxyOptions,
-  HubCatalog, HubImageDetail, HubInstallResult, HubPreview, HubUpdateResult, HubUpdates,
+  HubCatalog, HubImageAdded, HubImageDetail, HubInstallResult, HubPreview, HubUpdateResult, HubUpdates,
 } from './types'
 
 export type ModuleBody = { spec?: ModuleSpec; yaml?: string; templates?: Record<string, string>; files?: Record<string, string> }
@@ -141,9 +141,9 @@ export const api = {
   hubInstallSet: (id: string, opts: { images?: boolean; baseline?: boolean } = {}) =>
     req<HubInstallResult>('POST', `/api/hub/sets/${encodeURIComponent(id)}/install`, { images: !!opts.images, baseline: !!opts.baseline }),
   hubImage: (id: string) => req<HubImageDetail>('GET', `/api/hub/images/${encodeURIComponent(id)}`),
-  /** `asDefault`: make it the default image when none is set. */
+  /** `asDefault`: make it the default image when none is set; `default` in the answer says whether it is now. */
   hubAddImage: (id: string, asDefault = false) =>
-    req<{ id: string; version: string; commit: string }>('POST', `/api/hub/images/${encodeURIComponent(id)}/add`, asDefault ? { default: true } : {}),
+    req<HubImageAdded>('POST', `/api/hub/images/${encodeURIComponent(id)}/add`, asDefault ? { default: true } : {}),
   hubUpdateImage: (id: string, mode?: 'replace' | 'keep') =>
     req<HubUpdateResult>('POST', `/api/hub/images/${encodeURIComponent(id)}/update`, mode ? { mode } : {}),
   /** A module archive (.tar.gz) from this computer; `replace` overwrites a module with the same id. */

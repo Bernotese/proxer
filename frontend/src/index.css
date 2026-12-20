@@ -1249,6 +1249,7 @@ input[aria-invalid='true'] { border-color: var(--led-crit); }
 .hub-set .mod-meta button { margin-left: auto; }
 .hub-preview-head { margin-bottom: 14px; }
 .hub-preview-body { min-height: 180px; max-height: max(220px, calc(90vh - 400px)); overflow: auto; padding-right: 4px; }
+.hub-preview-body + .status-line { margin-top: 14px; }
 .hub-file { border: 1px solid var(--rule); border-radius: var(--r-2); background: var(--panel-2); padding: 8px 12px; }
 .hub-file > summary { cursor: pointer; display: flex; align-items: center; gap: 10px; font-size: var(--fs-sm); }
 .hub-file > summary code { background: none; border: none; padding: 0; }
