@@ -154,7 +154,7 @@ jobs:
       - run: pip install -q -e '.[dev]'
       - run: |
           python -c "from pathlib import Path; from proxer.engine.modules import load_modules;
-          m=load_modules(Path('tests/hub/modules')); bad={k: v.errors for k, v in m.items() if v.errors};
+          m=load_modules(Path('tests/hub012/modules')); bad={k: v.errors for k, v in m.items() if v.errors};
           print(sorted(m), bad); raise SystemExit(1 if bad or not m else 0)"
 
   # --- build ----------------------------------------------------------------------

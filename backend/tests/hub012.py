@@ -1,4 +1,4 @@
-"""The test hub (tests/hub/): modules, images and sets for tests, without network.
+"""The modules, images and base set Proxer carried up to 0.12 (tests/hub012/), as fixtures, without network.
 
 Proxer ships no modules and no images. A new workspace is empty, and most tests of the engine and the
 API need some. They get them from here:
@@ -10,6 +10,9 @@ API need some. They get them from here:
 
 ``conftest.py`` seeds every workspace a test creates. A test that needs the workspace as Proxer makes
 it, empty, carries ``@pytest.mark.empty_workspace``.
+
+Not to be confused with tests/hub/ and fakehub.py: that is a small published hub for the tests of the
+hub client itself.
 """
 from __future__ import annotations
 
@@ -22,7 +25,7 @@ from proxer.engine.modules import Module, load_modules
 from proxer.models import Baseline, Image, ModuleSelection
 from proxer.store import Store
 
-HUB = Path(__file__).parent / "hub"
+HUB = Path(__file__).parent / "hub012"
 MODULES = HUB / "modules"
 DEFAULT_IMAGE = "ubuntu-24.04"
 
@@ -36,7 +39,7 @@ def set_modules(set_id: str = "base") -> list[str]:
 
 
 def images() -> list[Image]:
-    """The image definitions of the test hub (``version`` belongs to the hub, not to the Image model)."""
+    """The image definitions of the fixtures (``version`` belongs to the hub, not to the Image model)."""
     out = []
     for f in sorted((HUB / "images").glob("*.yaml"), reverse=True):
         data = yaml.safe_load(f.read_text())
@@ -46,7 +49,7 @@ def images() -> list[Image]:
 
 
 def install_modules(root: Path, *ids: str, overwrite: bool = False) -> list[str]:
-    """Copy modules of the test hub into ``<root>/modules/``; without ids, all of them. One that is there
+    """Copy modules of the fixtures into ``<root>/modules/``; without ids, all of them. One that is there
     stays as it is unless ``overwrite`` is set."""
     done = []
     for mid in ids or module_ids():
@@ -67,7 +70,7 @@ def add_images(store: Store, *ids: str) -> None:
 
 
 def seed(store: Store, commit: bool = True) -> None:
-    """Everything of the test hub into a workspace, the set ``base`` as baseline, a default image."""
+    """Every module and image of the fixtures into a workspace, the set ``base`` as baseline, a default image."""
     install_modules(store.root)
     add_images(store)
     path = store.root / "baseline.yaml"
@@ -80,9 +83,9 @@ def seed(store: Store, commit: bool = True) -> None:
         settings.default_image = DEFAULT_IMAGE
         store.save_settings(settings, commit=False)
     if commit:
-        store.commit("test hub: modules, images, baseline, default image")
+        store.commit("fixtures: modules, images, baseline, default image")
 
 
 def hub_modules() -> dict[str, Module]:
-    """Every module of the test hub, loaded where it lies (for tests that need no workspace)."""
+    """Every module of the fixtures, loaded where it lies (for tests that need no workspace)."""
     return load_modules(MODULES)

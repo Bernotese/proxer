@@ -4,12 +4,12 @@ import datetime
 import json
 import textwrap
 
+import hub012
 import pytest
-import testhub
 import yaml
+from hub012 import hub_modules
 from test_api import WEB, env, run  # noqa: F401  (fixture)
 from test_modules import ME, MYGROUP, LocalWithFacts, write_module
-from testhub import hub_modules
 
 from proxer.engine import NullReporter
 from proxer.engine.modules import check_inputs, load_modules, make_env, render_value, run_modules
@@ -120,7 +120,7 @@ def test_certificate_info(tmp_path):
 def test_migration_from_secrets_yml(tmp_path):
     ws = tmp_path / "ws"
     (ws / ".proxer").mkdir(parents=True)
-    testhub.install_modules(ws, "postgresql")
+    hub012.install_modules(ws, "postgresql")
     (ws / ".proxer" / "secrets.yml").write_text(yaml.safe_dump(
         {"web01": {"postgresql_db_password": "pw-web01"}, "_baseline": {"base_x": "pw-base"}}))
     st = Store(ws, vault=Vault(ws / ".proxer" / "vault.enc", tmp_path / "etc" / "vault.key"))

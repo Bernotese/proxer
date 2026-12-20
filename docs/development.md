@@ -28,22 +28,22 @@ PROXMOX_VE_API_TOKEN=proxer@pve!proxer=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
 Changes go through pull requests against `main`; they are merged once the checks are green. Run the local
 equivalents first ([ci.md](ci.md#running-the-checks-locally)).
 
-## Tests and the test hub
+## Tests and their modules
 
 Proxer ships no modules and no images: a new workspace is empty, and everything comes from the hub
-([hub.md](hub.md)). Tests run without network, so they have their own small hub in
-`backend/tests/hub/` (`modules/<id>/`, `images/<id>.yaml`, `sets/<id>.yaml`, the layout of the hub
-repository). `backend/tests/testhub.py` installs from it:
+([hub.md](hub.md)). Tests run without network, so the modules, images and base set Proxer carried up
+to 0.12 live on as fixtures in `backend/tests/hub012/` (`modules/<id>/`, `images/<id>.yaml`,
+`sets/<id>.yaml`). `backend/tests/hub012.py` installs from there:
 
 ```python
-import testhub
+import hub012
 
-testhub.install_modules(workspace, "docker", "nginx")   # into <workspace>/modules/
-testhub.hub_modules()                                   # every module, loaded where it lies
-testhub.seed(store)                                     # all modules and images, set `base` as baseline
+hub012.install_modules(workspace, "docker", "nginx")   # into <workspace>/modules/
+hub012.hub_modules()                                   # every module, loaded where it lies
+hub012.seed(store)                                     # all modules and images, set `base` as baseline
 ```
 
 `conftest.py` seeds every workspace a test creates, so a test of the engine or the API finds the
 modules it names. A test of the empty workspace itself carries `@pytest.mark.empty_workspace`.
-The modules there are fixtures as Proxer 0.12 carried them; the ones people install live in the hub
-repository and are tested there.
+The modules people install live in the hub repository and are tested there. The tests of the hub
+client use their own small hub (`backend/tests/hub/`, published by `fakehub.py`).

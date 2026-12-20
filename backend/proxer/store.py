@@ -61,6 +61,7 @@ GITIGNORE = """\
 """
 
 AGENTS_MD = Path(__file__).parent / "AGENTS.workspace.md"
+HUB_MIGRATED = "hub-migrated"  # in .proxer/: migrate_hub() ran for this workspace (or it was created without modules)
 BASELINE_SECRETS = "_baseline"  # scope of the baseline's secret inputs (VM names start with a letter)
 INPUTS_PREFIX = "inputs/"  # vault entries of secret module inputs: inputs/<vm or _baseline>/<module id>/<key>
 VAULT_REF = "vault:"  # a secret input with the value vault:<name> uses that vault entry
@@ -133,8 +134,143 @@ class Store:
         self.migrate_default_image()
         self.migrate_default_layout()
         self.migrate_split_modules()
+        # After the migrations that change which modules the workspace names, before the one that reads the
+        # modules (migrate_secret_names).
+        self.migrate_hub(fresh)
         self.migrate_secrets()
         self.migrate_secret_names()
+
+    def migrate_hub(self, fresh: bool = False) -> dict[str, list[str]] | None:
+        """Up to 0.12 the modules were part of Proxer and five images were written into every workspace.
+        Now both come from a hub (docs/hub.md, section 7). Once per workspace, without network, from the
+        snapshot inside Proxer, in one commit:
+
+        - every module the workspace names (machines, physical hosts, the baseline, job definitions, the
+          ``vm_defaults`` of images) that has no folder ``modules/<id>/`` is unpacked there, unchanged, and
+          recorded in hub.lock.yaml;
+        - a folder that exists is not touched: with an id of the snapshot it is recorded too, so the hub
+          shows it as changed here (or as unchanged when it is identical);
+        - images stay as they are, the ones the snapshot has are recorded;
+        - a baseline.yaml without ``modules`` gets the list it had by default written out.
+
+        What the installation does stays the same. Entries hub.lock.yaml has already are kept: that file may
+        exist before this ran (a hub action of a Proxer that still carried the modules), so the marker
+        ``.proxer/hub-migrated`` says whether it did, not the file. A new workspace only gets the marker.
+        Returns what was done (``copied``, ``recorded``, ``images``, ``failed``), None when there was nothing
+        to do. When a module could not be copied, the rest is done and the next start tries again."""
+        marker = self.state_dir / HUB_MIGRATED
+        if marker.exists():
+            return None
+        if fresh:
+            marker.write_text("new workspace\n")
+            return None
+        from .hub import (  # hub.py imports this module
+            HubError,
+            copy_snapshot_module,
+            read_lock,
+            snapshot_image_entry,
+            snapshot_index,
+            snapshot_module_entry,
+            write_lock,
+        )
+
+        index = snapshot_index()
+        if index is None:
+            log.error("the hub snapshot inside Proxer does not read: the modules this workspace uses were not "
+                      "copied into it; the next start tries again")
+            return None
+        done: dict[str, list[str]] = {"copied": [], "recorded": [], "images": [], "failed": []}
+        with self.lock:
+            self._baseline_keeps_its_modules()
+            lock = read_lock(self.root)
+            known = set(index.get("modules") or {})
+            for mid in sorted(self._named_modules() & known):
+                if (self.modules_dir / mid).exists():
+                    continue
+                try:
+                    lock["modules"][mid] = copy_snapshot_module(self.root, mid)
+                    done["copied"].append(mid)
+                except (HubError, OSError) as e:
+                    log.error("module %s could not be copied from the hub snapshot: %s", mid,
+                              str(e).splitlines()[0][:200])
+                    done["failed"].append(mid)
+            own = sorted(d.name for d in self.modules_dir.iterdir() if (d / "module.yaml").exists())
+            for mid in own:
+                if mid in known and mid not in lock["modules"]:
+                    try:
+                        entry = snapshot_module_entry(mid)
+                    except (HubError, OSError) as e:
+                        log.warning("module %s: its version in the hub snapshot does not read (%s)", mid,
+                                    type(e).__name__)
+                        continue
+                    if entry:
+                        lock["modules"][mid] = entry
+                        done["recorded"].append(mid)
+            for f in sorted(self.images_dir.glob("*.yaml")):
+                entry = snapshot_image_entry(f.stem) if f.stem not in lock["images"] else None
+                if entry:
+                    lock["images"][f.stem] = entry
+                    done["images"].append(f.stem)
+            if lock["modules"] or lock["images"]:
+                write_lock(self.root, lock)
+            self.commit("proxer: modules and images come from the hub"
+                        + (f" (copied into the workspace: {', '.join(done['copied'])})" if done["copied"] else ""))
+            if not done["failed"]:
+                marker.write_text("migrated\n")
+        log.info("hub migration: %d modules copied into the workspace, %d existing ones and %d images recorded"
+                 "%s", len(done["copied"]), len(done["recorded"]), len(done["images"]),
+                 f", {len(done['failed'])} failed" if done["failed"] else "")
+        return done
+
+    def _baseline_keeps_its_modules(self) -> None:
+        """Up to 0.12 a baseline.yaml without ``modules`` meant the seven modules of the base setup. Now it
+        would mean none, so the list is written out."""
+        p = self.root / "baseline.yaml"
+        try:
+            data = yaml.safe_load(p.read_text()) if p.exists() else None
+        except (yaml.YAMLError, OSError):
+            return  # a file that does not load stays as it is
+        if data is None and p.exists():
+            data = {}
+        if isinstance(data, dict) and "modules" not in data:
+            _write_yaml(p, {**data, "modules": [{"id": i} for i in LEGACY_BASELINE_MODULES]})
+
+    def _named_modules(self) -> set[str]:
+        """Every module id a file of the workspace names: machines, physical hosts, the baseline, the module
+        lists of job definitions, the ``vm_defaults`` of images. Read from the raw YAML, so a file that
+        does not fit its model still counts; one that is not YAML is skipped."""
+        def load(path: Path) -> Any:
+            try:
+                return yaml.safe_load(path.read_text())
+            except (yaml.YAMLError, OSError, UnicodeDecodeError):
+                return None
+
+        def ids(entries: Any) -> set[str]:
+            out = set()
+            for e in entries if isinstance(entries, list) else []:
+                mid = e.get("id") if isinstance(e, dict) else e
+                if isinstance(mid, str):
+                    out.add(mid)
+            return out
+
+        named: set[str] = set()
+        files = [*self.vms_dir.glob("*.yaml"), *self.hosts_dir.glob("*.yaml"), self.root / "baseline.yaml"]
+        for f in files:
+            data = load(f) if f.exists() else None
+            if isinstance(data, dict):
+                named |= ids(data.get("modules"))
+        for f in self.jobs_dir.glob("*.yaml"):
+            data = load(f)
+            for stage in (data.get("stages") if isinstance(data, dict) else None) or []:
+                for step in (stage.get("steps") if isinstance(stage, dict) else None) or []:
+                    if isinstance(step, dict):
+                        named |= ids(step.get("modules"))
+        for f in self.images_dir.glob("*.yaml"):
+            data = load(f)
+            defaults = data.get("vm_defaults") if isinstance(data, dict) else None
+            if isinstance(defaults, dict):
+                named |= ids(defaults.get("modules"))
+        return named
 
     def migrate_secrets(self) -> int:
         """Move .proxer/secrets.yml (Proxer up to 0.3) into the vault; the file is removed once every

@@ -3,8 +3,8 @@ import base64
 import json
 import shutil
 
+import hub012
 import pytest
-import testhub
 from test_api import env, git, run  # noqa: F401 - pytest fixture
 from test_hosts import FACTS, add
 
@@ -141,7 +141,7 @@ def test_what_needs_a_module_from_the_hub_says_so(c):
     assert r.status_code == 409 and "nginx: the module is not installed: install it from the hub first" in r.text
     assert c.get("/api/hosts/pi").json()["host"]["modules"] == [] and "pi-shop" not in c.main.store.modules()
 
-    testhub.install_modules(c.ws, "nginx", "compose-app")  # what an install from the hub does
+    hub012.install_modules(c.ws, "nginx", "compose-app")  # what an install from the hub does
     rep = analyse(c)
     assert all(m["installed"] for m in rep["modules"])
     assert next(s for s in rep["stacks"] if s["name"] == "shop")["importable"]

@@ -16,11 +16,11 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
+from hub012 import hub_modules
 from pydantic import ValidationError
 from test_api import PW, env, run  # noqa: F401 - pytest fixture
 from test_modules import LocalWithFacts
 from test_vault import make_vault
-from testhub import hub_modules
 
 from proxer import integrations
 from proxer.engine import NullReporter, certs, dnscheck

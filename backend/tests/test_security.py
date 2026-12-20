@@ -7,9 +7,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
+from hub012 import hub_modules
 from pydantic import ValidationError
 from test_api import env  # noqa: F401  (the API fixture)
-from testhub import hub_modules
 
 from proxer.auth import Auth, hash_password, needs_rehash
 from proxer.engine import NullReporter

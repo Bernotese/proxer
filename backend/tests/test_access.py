@@ -5,8 +5,8 @@ import json
 
 import pytest
 from fastapi.testclient import TestClient
+from hub012 import hub_modules
 from test_api import PW, env, run  # noqa: F401  (fixture)
-from testhub import hub_modules
 
 from proxer.auth import Auth
 from proxer.engine.modules import check_inputs, check_secret_refs, resolve_inputs, secret_refs

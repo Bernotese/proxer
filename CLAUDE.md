@@ -79,8 +79,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
     ssh.py               OpenSSH client wrapper, one shared connection per guest (LocalConnection for tests)
     cron.py              Cron parser; service.py: the Engine object used by API, jobs and scheduler
   tests/                 pytest; fakepve.py = in-memory Proxmox VE 9 API via httpx.MockTransport;
-                         hub/ = the test hub (modules, images, sets), testhub.py installs from it and
-                         conftest.py fills every workspace a test creates (`@pytest.mark.empty_workspace`: not);
+                         hub012/ = the modules and images Proxer 0.12 carried, as fixtures: hub012.py installs
+                         from it, conftest.py fills every workspace a test creates (`@pytest.mark.empty_workspace`: not);
                          fakedns.py = fakes of the DNS products' APIs, fakenpm.py = Nginx Proxy Manager;
                          fakehub.py = a hub published from tests/hub/
 frontend/                React 19 + TypeScript + Vite; builds into backend/proxer/static/
@@ -120,8 +120,8 @@ make lock                              # after changing dependencies in backend/
 make lock-upgrade                      # move all locked versions to the newest
 make hub-snapshot                      # refresh backend/proxer/hub_snapshot/ from the official hub (network); commit it
 
-# module lint of the test hub (what CI's modules:lint runs, from backend/)
-.venv/bin/python -c "from pathlib import Path; from proxer.engine.modules import load_modules; print({k: v.errors for k, v in load_modules(Path('tests/hub/modules')).items() if v.errors})"
+# module lint of the test fixtures (what CI's modules:lint runs, from backend/)
+.venv/bin/python -c "from pathlib import Path; from proxer.engine.modules import load_modules; print({k: v.errors for k, v in load_modules(Path('tests/hub012/modules')).items() if v.errors})"
 
 # frontend (from frontend/)
 npm ci
@@ -146,7 +146,7 @@ shellcheck install/*.sh backend/proxer/engine/bootstrap.sh .github/scripts/*.sh 
 `frontend:lint` (oxlint + tsc) · `backend:test` (pytest, JUnit report) ·
 `frontend:test` (Vitest, JUnit report) ·
 `install:lint` (shellcheck, `host-test.sh`) · `install:test` (a fresh install in a Debian 13 container with systemd,
-HTTPS on port 443) · `modules:lint` (every module of the test hub loads without errors) · `package`
+HTTPS on port 443) · `modules:lint` (every module of the test fixtures loads without errors) · `package`
 (UI build, then the wheel incl. UI and the hub snapshot) · `release:upload` on tags `vX.Y.Z` (GitHub release).
 The workflow runs for pull requests, for pushes to `main`, and for tags. Run the local equivalents
 above before pushing.
@@ -177,7 +177,7 @@ dependencies from `backend/requirements.lock` (hashes) and the UI's from `packag
   key goes to the provider and nowhere else (no log, report, event or state).
 - **Modules:** check-then-fix, idempotent. Every `command` step needs `creates`, `unless` or
   `onlyif`; quote shell values with `| quote`. Proxer ships no modules: they live in the hub repository
-  ([docs/hub.md](docs/hub.md)) and are installed into the workspace. `backend/tests/hub/` holds fixtures only.
+  ([docs/hub.md](docs/hub.md)) and are installed into the workspace. `backend/tests/hub012/` holds fixtures only.
 - **Tests** use `tests/fakepve.py` for Proxmox and `LocalConnection` / fake results for SSH;
   never a real host. Add a test with every engine or API change.
 - **Logging:** `log = logging.getLogger(__name__)` per module (see `logs.py` for what each level

@@ -7,7 +7,7 @@ import textwrap
 from pathlib import Path
 
 import yaml
-from testhub import hub_modules
+from hub012 import hub_modules
 
 from proxer.engine import NullReporter
 from proxer.engine.modules import (

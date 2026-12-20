@@ -6,10 +6,10 @@ import re
 import shutil
 from pathlib import Path
 
+import hub012
 import pytest
-import testhub
 import yaml
-from testhub import hub_modules
+from hub012 import hub_modules
 
 from proxer.engine import NullReporter
 from proxer.engine.modules import (
@@ -87,7 +87,7 @@ def test_modules_lint_and_preview(mid):
 def test_base_and_the_all_in_one_router_are_gone():
     mods = hub_modules()
     assert "base" not in mods
-    assert Baseline().modules == [] and testhub.set_modules("base") == BASE  # a new baseline is empty
+    assert Baseline().modules == [] and hub012.set_modules("base") == BASE  # a new baseline is empty
     assert all(i in mods for i in BASE)
     # the base setup still runs first, before a firewall, Docker or an application
     order, warn = order_modules(["nginx", "docker", "firewall", *reversed(BASE)], mods)
@@ -407,7 +407,7 @@ def test_old_workspace_is_migrated_on_start(tmp_path):
     assert "id: base" in (tmp_path / "ws/vms/broken.yaml").read_text()  # a file that does not load stays
 
     # what runs on the machines: every module exists, and a machine with its own entries still overrides
-    testhub.install_modules(tmp_path / "ws")
+    hub012.install_modules(tmp_path / "ws")
     mods = st.modules()
     for vm in st.list_machines():
         ids = [i for i, _, _ in st.selections(vm)]

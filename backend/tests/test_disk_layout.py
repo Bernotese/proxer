@@ -9,10 +9,10 @@ from pathlib import Path
 import pytest
 import yaml
 from fakepve import FakePVE
+from hub012 import hub_modules
 from pydantic import ValidationError
 from test_module_split import Guest, ctx
 from test_vms import KEY, apply, kinds
-from testhub import hub_modules
 
 from proxer.engine import NullReporter
 from proxer.engine.modules import disk_context, plan_lines, resolve_inputs, run_modules, vm_context
