@@ -227,6 +227,8 @@ restart Proxer. The installer shows the password once and does not keep it; set 
   `echo "$PW" | proxer passwd --stdin` from a script.
 - **Forgot the password:** run `pct exec <CTID> -- proxer passwd` on the host.
 - **Lockout:** After 5 wrong passwords from one address, that address is locked for 15 minutes.
+  Logins sent at the same time count too: an address gets two password checks at once, all
+  addresses together eight; one more is answered with "try again in a moment" (HTTP 429).
   Restarting the service (`systemctl restart proxer`) also lifts the lockout.
 - **Session:** A login is valid for 12 hours. "Log out" is at the right end of the top line.
   When the session ends while you work (after 12 hours, a password change, a logout in another
