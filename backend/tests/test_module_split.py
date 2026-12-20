@@ -89,7 +89,7 @@ def test_base_and_the_all_in_one_router_are_gone():
     assert all(i in mods for i in BASE)
     # the base setup still runs first, before a firewall, Docker or an application
     order, warn = order_modules(["nginx", "docker", "firewall", *reversed(BASE)], mods)
-    assert warn == [] and set(order[:6]) == set(BASE) and order[6:] == ["firewall", "docker", "nginx"]
+    assert warn == [] and set(order[:len(BASE)]) == set(BASE) and order[len(BASE):] == ["firewall", "docker", "nginx"]
     assert mods["portainer"].requires == ["docker"]
     for mid in ("router-firewall", "port-forward"):
         assert mods[mid].requires == ["router"]
@@ -102,7 +102,7 @@ def test_modules_run_end_to_end_on_a_fake_guest(mids):
     res = run_modules(conn, vm_context(VM(name="web01"), "10.0.0.5"), [(m, {}) for m in mids], load_modules(), {},
                       NullReporter())
     assert not res.failed, [r.to_dict() for r in res.results if r.status == "failed"]
-    assert {r.module for r in res.results} == set(mids)
+    assert {r.module for r in res.results} == set(mids) - {"disks"}  # no data disks: nothing to do there
 
 
 # --- the base setup, module by module -------------------------------------------------------------------
@@ -300,6 +300,7 @@ def test_split_selections_base():
                                      "ssh_hardening": False, "journal_max": ""}},
            {"id": "nginx", "inputs": {"server_name": "x"}}]
     assert split_selections(old) == [
+        {"id": "disks"},
         {"id": "qemu-guest-agent"},
         {"id": "timezone", "inputs": {"timezone": "UTC"}},
         {"id": "apt", "inputs": {"packages": ["git"], "upgrade": True}},
@@ -385,16 +386,16 @@ def test_old_workspace_is_migrated_on_start(tmp_path):
 
     b = st.load_baseline()
     assert [m.id for m in b.modules] == [*BASE, "node-exporter"]
-    assert b.modules[1].inputs == {"timezone": "UTC"} and b.enabled
+    assert b.modules[2].inputs == {"timezone": "UTC"} and b.enabled
     web = st.get_vm("web01")
     assert [m.id for m in web.modules] == [*BASE, "nginx"]
-    assert web.modules[2].inputs == {"packages": ["git"]} and web.modules[5].inputs == {"max_use": "1G"}
+    assert web.modules[3].inputs == {"packages": ["git"]} and web.modules[6].inputs == {"max_use": "1G"}
     router = st.get_vm("router01")
     assert [m.id for m in router.modules] == ["router", "dhcp-server", "router-firewall", "port-forward"]
     assert router.modules[3].inputs == {"forwards": ["8080=10.10.0.10:80"]}
     assert [m.id for m in st.get_host("pi").modules] == BASE
     steps = st.get_jobdef("nightly").stages[0].steps
-    assert [m.id for m in steps[0].modules] == BASE and steps[0].modules[2].inputs == {"upgrade": True}
+    assert [m.id for m in steps[0].modules] == BASE and steps[0].modules[3].inputs == {"upgrade": True}
     assert steps[1].modules is None
     assert st.get_image("debian-13").vm_defaults.modules == [*BASE, "docker"]
     assert (tmp_path / "ws/vms/plain.yaml").read_text() == before  # nothing to change: not rewritten
@@ -405,7 +406,8 @@ def test_old_workspace_is_migrated_on_start(tmp_path):
     for vm in st.list_machines():
         ids = [i for i, _, _ in st.selections(vm)]
         assert all(i in mods for i in ids) and len(ids) == len(set(ids)), (vm.name, ids)
-    assert [src for _, _, src in st.selections(web)] == ["baseline", *["vm"] * 7]  # node-exporter from the baseline
+    # node-exporter comes from the baseline, the rest is the machine's own
+    assert [src for _, _, src in st.selections(web)] == ["baseline", *["vm"] * (len(BASE) + 1)]
     assert dict((i, inp) for i, inp, _ in st.selections(st.get_vm("plain")))["timezone"] == {"timezone": "UTC"}
     for mid, inputs, _ in st.selections(router):
         assert check_inputs(mods[mid], inputs) == [], mid

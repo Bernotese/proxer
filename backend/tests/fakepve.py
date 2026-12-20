@@ -159,6 +159,7 @@ class FakePVE:
             if "scsi0" in cfg:
                 size = "3584M"
                 cfg["scsi0"] = f"local-lvm:vm-{vmid}-disk-0,size={size}"
+            _allocate(cfg, vmid)
             vm = {"vmid": vmid, "node": n, "status": "stopped", "config": cfg, "polls": 0}
             self.vms[vmid] = vm
             return self._upid("qmcreate", vmid)
@@ -210,6 +211,7 @@ class FakePVE:
                         elif not re.fullmatch(r"\w+=([0-9A-F]{2}:){5}[0-9A-F]{2}", model):
                             raise ValueError(f"invalid format - {k}: {v}")
                 cfg.update(data)
+                _allocate(cfg, vmid)
                 return self._upid("qmconfig", vmid) if method == "POST" else None
             if method == "PUT" and rest == "/resize":
                 disk, size = data["disk"], data["size"]
@@ -243,3 +245,11 @@ class FakePVE:
                 del self.vms[vmid]
                 return self._upid("qmdestroy", vmid)
         return httpx.Response(501, json={"data": None, "message": f"fake has no {method} {path}"})
+
+
+def _allocate(cfg: dict, vmid: int) -> None:
+    """``scsi10=local-lvm:50,discard=on`` asks for a new 50 GB volume; Proxmox stores the volume it made."""
+    for key, value in list(cfg.items()):
+        m = re.fullmatch(r"([\w-]+):(\d+)((?:,.*)?)", str(value)) if re.fullmatch(r"scsi\d+", key) else None
+        if m:
+            cfg[key] = f"{m.group(1)}:vm-{vmid}-disk-{key[4:]}{m.group(3)},size={m.group(2)}G"

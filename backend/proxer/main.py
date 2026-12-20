@@ -942,6 +942,9 @@ def _machine_out(vm: Machine, baseline: Baseline | None = None, mods: dict[str, 
     src = {m: s for m, _, s in sels}
     eff = [EffectiveModule(id=m, source=src[m]) for m in order] + \
         [EffectiveModule(id=m, source=s) for m, _, s in sels if m not in order]
+    if any(d.partitions for d in getattr(vm, "disks", None) or []) and "disks" not in src:
+        warnings = [*warnings, "the disk layout has partitions, but the module 'disks' that sets them up on the "
+                               "guest is not assigned (add it to the machine or to the baseline)"]
     return {"secrets_set": store.secret_keys(vm.name), "drift": drift, "modules_effective": eff,
             "module_warnings": warnings}
 
@@ -974,6 +977,7 @@ def _validate_vm(name: str, vm: VM) -> None:
         if not s.default_image:
             raise HTTPException(422, "image: the machine names no image and no default image is set (Settings)")
         vm.image = s.default_image
+    vm.with_layout(s.default_layout)  # the default layout, written into the spec
     if not vm.imported and not store.get_image(vm.image) and vm.image not in s.templates:
         raise HTTPException(422, f"unknown image '{vm.image}' (add it under Images or as a static template)")
     def statics(v: VM) -> list[str]:
@@ -1050,6 +1054,7 @@ def preview(vm: VM) -> dict[str, str]:
     s = store.load_settings()
     if vm.uses_default_image:
         vm.image = s.default_image
+    vm.with_layout(s.default_layout)
     want = desired_state(vm, s, proxer_public_key())
     pve = dict(want)
     pve["sshkeys"] = [k.split(" ")[-1] if len(k) > 40 else k for k in want["sshkeys"]]

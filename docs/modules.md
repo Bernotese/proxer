@@ -11,7 +11,7 @@ modules/<id>/
   files/*            static files for `file` steps with `src` (a `src` must stay inside files/ or templates/: no absolute paths, `..` or symlinks out)
 ```
 
-Built-in modules ship with Proxer (`backend/proxer/modules/`): the base setup (`qemu-guest-agent`,
+Built-in modules ship with Proxer (`backend/proxer/modules/`): the base setup (`disks`, `qemu-guest-agent`,
 `timezone`, `apt`, `unattended-upgrades`, `ssh-hardening`, `journald`), `logrotate`, `sudo`, `users`, `ssh`,
 `firewall`, `docker`, `compose-app`, `container`, `portainer`, `nginx`, `apache`, `postgresql`, `mariadb`,
 `node-exporter`, `prometheus`, `grafana`, the router modules (`router`, `dhcp-server`, `dns-forwarder`,
@@ -150,7 +150,7 @@ Context:
 | Name | What |
 |---|---|
 | `inputs` | This module's inputs with defaults applied |
-| `vm` | The VM spec (`vm.name`, `vm.cores`, `vm.tags`, `vm.user`, `vm.ssh_port`, …) plus `vm.address` (where Proxer connects), `vm.networks` (each card with `index`, `bridge`, `vlan`, `mode`, `address`, `gateway`, `mac`; the MAC comes from Proxmox when the spec does not fix one), `vm.network` (= `vm.networks[0]`), `vm.all_modules` (ids of every module of this run, in run order) and `vm.machine_modules` (ids of every module the machine has in its spec, baseline included, also when a job runs only some of them: use it for "is module X on this machine", e.g. `'dns-forwarder' in vm.machine_modules`) |
+| `vm` | The VM spec (`vm.name`, `vm.cores`, `vm.tags`, `vm.user`, `vm.ssh_port`, …) plus `vm.address` (where Proxer connects), `vm.networks` (each card with `index`, `bridge`, `vlan`, `mode`, `address`, `gateway`, `mac`; the MAC comes from Proxmox when the spec does not fix one), `vm.network` (= `vm.networks[0]`), `vm.all_modules` (ids of every module of this run, in run order) and `vm.machine_modules` (ids of every module the machine has in its spec, baseline included, also when a job runs only some of them: use it for "is module X on this machine", e.g. `'dns-forwarder' in vm.machine_modules`). For disks: `vm.data_disks` (each data disk with `index`, `slot` like `scsi10`, `device` = its stable path on the guest, `size_gb`, `partitions` = how many) and `vm.filesystems` (every partition of them in order: `disk`, `slot`, `device`, `number`, `size_gb`, `rest` = takes what is left of the disk, `fs`, `mount`, `options`, `label`); both are empty lists on a machine without data disks and on a physical host |
 | `facts` | `os_id`, `os_version`, `codename`, `arch`, `hostname`, `cpus`, `memory_mb` and `interfaces` (from `ip -j addr`: `[{name, mac, addresses: ['10.0.0.5/24', …]}]`) from the guest |
 | `nic(x)` | Interface name on the guest: `nic(1)` (or `nic('1')`) is the VM's second card, found by its MAC (by position when no MAC is known); a name like `nic('ens19')` is returned as it is. Fails when the card does not exist |
 | `nic_address(x)` | That card's IPv4 in CIDR form: the static address from the spec, else the guest's, else `''` |

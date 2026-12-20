@@ -9,12 +9,12 @@ tools at `POST /api/mcp` (with an API token); `rollout_preview` shows what a dep
 
 | Path | What | Edit? |
 |---|---|---|
-| `proxer.yaml` | Settings: `proxmox_endpoint`, `proxmox_insecure` (skip TLS verification; only used while no CA is pinned), `proxmox_pool` (pool for new VMs and templates), `default_node`, `default_storage`, `default_bridge`, `default_image` (the image of a VM file or API request without `image`: an image id or a `templates` key, empty = none), `ssh_user`, `default_ssh_keys`, `proxer_storage`, `storage_mount`, `template_vmid_min/max`, `drift_interval_min`, `updates_interval_hours` (update and vulnerability check every N hours, 0 = off), `alerts` (`{discord_webhook_secret, mention, min_severity}`: Discord message when a check finds vulnerabilities the last scan did not have), `notifications` (global notification channels, see below), `public_url` (link base for notifications), `acme_email` (ACME account contact for certificates that name none; optional), `log_level` (`debug`, `info`, `warning`, `error`; unset = `PROXER_LOG_LEVEL`, default info), `templates` (static templates: key -> `{label, vmid, node}`) | yes |
+| `proxer.yaml` | Settings: `proxmox_endpoint`, `proxmox_insecure` (skip TLS verification; only used while no CA is pinned), `proxmox_pool` (pool for new VMs and templates), `default_node`, `default_storage`, `default_bridge`, `default_image` (the image of a VM file or API request without `image`: an image id or a `templates` key, empty = none), `default_layout` (`{root_gb, disks: [...]}`: boot disk size and data disks, written like `disks` of a VM, for a VM file or API request that names no `disk` / no `disks`; machines that exist keep theirs), `ssh_user`, `default_ssh_keys`, `proxer_storage`, `storage_mount`, `template_vmid_min/max`, `drift_interval_min`, `updates_interval_hours` (update and vulnerability check every N hours, 0 = off), `alerts` (`{discord_webhook_secret, mention, min_severity}`: Discord message when a check finds vulnerabilities the last scan did not have), `notifications` (global notification channels, see below), `public_url` (link base for notifications), `acme_email` (ACME account contact for certificates that name none; optional), `log_level` (`debug`, `info`, `warning`, `error`; unset = `PROXER_LOG_LEVEL`, default info), `templates` (static templates: key -> `{label, vmid, node}`) | yes |
 | `vms/<name>.yaml` | One VM each (fields below) | yes |
 | `hosts/<name>.yaml` | One physical host each (fields below) | yes |
 | `images/<id>.yaml` | OS images: `id`, `name`, `url`, `checksum_url` or `checksum`, `os`, `packages`, `upgrade`, `schedule` (cron), `node`, `storage`; build VM: `build_disk_gb`, `cores`, `memory_mb`, `cpu`, `machine`, `bios`; customisation: `timezone`, `locale`, `remove_packages`, `files` (`[{path, content, mode, owner}]`), `commands`, `cloud_config`, `tags`; `vm_defaults` (`{cores, memory_mb, disk_gb, modules}` a new machine starts with); `description`. Full list: `/api/schema/image` | yes (or `PUT /api/images/<id>`) |
 | `modules/<id>/module.yaml` | Your own modules; same id as a built-in replaces it. Format: `GET /api/modules/<id>` for an example, `/api/schema/module`, step types: `GET /api/step-types` | yes (or `PUT /api/modules/<id>`) |
-| `baseline.yaml` | `enabled`, `modules: [{id, inputs}]`, `exclude: [vm names]`: modules every VM gets before its own. By default the base setup, one module per concern: `qemu-guest-agent`, `timezone`, `apt`, `unattended-upgrades`, `ssh-hardening`, `journald` (there is no module `base` any more; a router is `router` plus `dhcp-server`, `dns-forwarder`, `router-firewall`, `port-forward` as needed) | yes (or `PUT /api/baseline`) |
+| `baseline.yaml` | `enabled`, `modules: [{id, inputs}]`, `exclude: [vm names]`: modules every VM gets before its own. By default the base setup, one module per concern: `disks` (sets up the data disks of a VM's `disks`; does nothing without any), `qemu-guest-agent`, `timezone`, `apt`, `unattended-upgrades`, `ssh-hardening`, `journald` (there is no module `base` any more; a router is `router` plus `dhcp-server`, `dns-forwarder`, `router-firewall`, `port-forward` as needed) | yes (or `PUT /api/baseline`) |
 | `jobs/<id>.yaml` | Job definitions (pipelines), see below; `/api/schema/job` | yes (or `PUT /api/job-defs/<id>`) |
 | `integrations/<id>.yaml` | Connections to external applications (DNS servers, Nginx Proxy Manager), see below; `/api/schema/integration`, provider configs: `GET /api/integrations/types` | yes (or `PUT /api/integrations/<id>`) |
 | `certificates/<id>.yaml` | Let's Encrypt certificates (Certbot, DNS-01), see below; `/api/schema/certificate` | yes (or `PUT /api/certificates/<id>`) |
@@ -59,7 +59,16 @@ vmid: 105                   # leave out for new VMs; Proxer writes it back after
 node: null                  # default: settings.default_node (single node for now)
 cores: 2
 memory_mb: 2048
-disk: {size_gb: 32, storage: null}          # disks only grow
+disk: {size_gb: 32, storage: null}          # the boot disk; disks only grow; left out = settings.default_layout.root_gb
+disks:                      # 0-8 data disks (Proxmox scsi10, scsi11, ...); left out = settings.default_layout.disks
+  - size_gb: 50             # only grows; a disk taken out of the list stays on Proxmox with its data
+    storage: null           # where it is created (default: settings.default_storage); never moved
+    partitions:             # 0-8, set up on the guest by the module `disks` (in the baseline)
+      - {mount: /var/log, fs: ext4, size_gb: 10, options: defaults, label: null}
+      - {fs: swap, size_gb: 2}                 # swap has no mount
+      - {mount: /var/lib/docker, fs: xfs}      # no size_gb = the rest of the disk (last partition only)
+                            # refused: mount "/" or a system path (/boot /etc /usr /bin /sbin /lib /root ...),
+                            # a mount point used twice, partitions larger than the disk
 networks:                   # 1-8 cards: net0, net1, ... (old files with one `network:` still load)
   - {bridge: null, vlan: null, mode: dhcp, address: null, gateway: null, mac: null, firewall: null}
                             # static: mode: static, address: 192.168.1.50/24, gateway: 192.168.1.1

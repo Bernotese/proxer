@@ -561,7 +561,7 @@ def test_baseline_runs_on_every_machine(env):
     c = env
     b = c.get("/api/baseline").json()
     assert b["baseline"]["enabled"] and [m["id"] for m in b["baseline"]["modules"]] == [
-        "qemu-guest-agent", "timezone", "apt", "unattended-upgrades", "ssh-hardening", "journald"]
+        "disks", "qemu-guest-agent", "timezone", "apt", "unattended-upgrades", "ssh-hardening", "journald"]
     r = c.put("/api/baseline", json={"enabled": True, "modules": [
         {"id": "timezone", "inputs": {"timezone": "UTC"}}, {"id": "node-exporter"}]})
     assert r.status_code == 200, r.text
@@ -636,3 +636,53 @@ def test_cached_address_must_belong_to_the_same_vmid(env):
     assert eng.address(VM(name="cached", vmid=202)) is None  # recreated VM, old address
     static = VM(name="cached", vmid=202, networks=[{"mode": "static", "address": "10.0.0.7/24"}])
     assert eng.address(static) == "10.0.0.7"
+
+
+# --- disk layout ---------------------------------------------------------------------------------------------------
+def test_api_layout_roundtrip(env):
+    c = env
+    docker = {"size_gb": 50, "partitions": [{"mount": "/var/lib/docker"}]}
+    s = c.get("/api/settings").json()
+    assert s["default_layout"] == {"root_gb": 32, "disks": []}
+    bad = {**s, "default_layout": {"root_gb": 32, "disks": [{"size_gb": 5, "partitions": [{"mount": "/etc"}]}]}}
+    r = c.put("/api/settings", json=bad)
+    assert r.status_code == 422 and "belongs to the system" in r.text
+    s["default_layout"] = {"root_gb": 20, "disks": [docker]}
+    assert c.put("/api/settings", json=s).status_code == 200
+
+    # a new machine that names no layout starts with the default, written into its file
+    r = c.put("/api/vms/web01", json={"name": "web01"})
+    assert r.status_code == 200, r.text
+    vm = c.get("/api/vms/web01").json()
+    assert vm["vm"]["disk"]["size_gb"] == 20
+    assert vm["vm"]["disks"][0]["partitions"][0] == {"mount": "/var/lib/docker", "fs": "ext4", "size_gb": None,
+                                                     "options": "defaults", "label": None}
+    assert vm["module_warnings"] == []  # `disks` comes with the baseline
+    # its own layout, validated as a whole
+    r = c.put("/api/vms/db01", json={"name": "db01", "disks": [docker, docker]})
+    assert r.status_code == 422 and "mounted twice" in r.text
+    r = c.put("/api/vms/db01", json={"name": "db01", "disk": {"size_gb": 64}, "disks": []})
+    assert r.status_code == 200 and c.get("/api/vms/db01").json()["vm"]["disks"] == []
+    # changing the default later leaves both alone
+    s["default_layout"] = {"root_gb": 8, "disks": []}
+    assert c.put("/api/settings", json=s).status_code == 200
+    assert c.get("/api/vms/web01").json()["vm"]["disk"]["size_gb"] == 20
+
+    plan_ = c.get("/api/plan").json()
+    assert any(ch["kind"] == "create" for ch in plan_["changes"])
+    preview = c.post("/api/preview", json=vm["vm"])
+    assert preview.status_code == 200 and "Disks and file systems (disks)  [baseline]" in preview.text
+    assert "- Partition table" in preview.text and "- File system" in preview.text
+
+    # without the module the partitions would never be made: the machine says so
+    b = c.get("/api/baseline").json()["baseline"]
+    b["modules"] = [m for m in b["modules"] if m["id"] != "disks"]
+    assert c.put("/api/baseline", json=b).status_code == 200
+    assert "module 'disks'" in c.get("/api/vms/web01").json()["module_warnings"][0]
+    assert c.get("/api/vms/db01").json()["module_warnings"] == []
+
+
+def test_schema_describes_the_layout(env):
+    c = env
+    vm = c.get("/api/schema/vm").json()
+    assert "DataDisk" in str(vm) and "Partition" in str(vm)

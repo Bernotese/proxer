@@ -1,0 +1,65 @@
+id: disks
+name: Disks and file systems
+description: Partitions, formats and mounts the data disks of a VM as its disk layout says (Hardware tab of the machine).
+notes: |
+  The layout itself is part of the machine, not of this module: its data disks with their
+  partitions, file systems and mount points (Hardware tab → Disks; the default for new machines is
+  under Settings → Default disk layout). Apply adds the disks on Proxmox, this module sets them up on
+  the guest: a GPT partition table, the partitions in the order of the layout, ext4, xfs or swap, an
+  /etc/fstab entry by UUID and the mount. It has no inputs.
+
+  It only ever adds. A disk is only partitioned when it is empty, a partition that holds a file
+  system is never formatted again, and nothing is deleted when you take a partition or a disk out of
+  the layout. What can change later: a disk can grow (never shrink), a partition that takes "the rest
+  of the disk" then grows with it together with its file system, new partitions can be added at the
+  end while there is space, and mount options can change.
+
+  A mount point that already has content on the boot disk (e.g. /var/log or /home) is moved: the
+  content is copied onto the new file system before it is mounted. Programs with open files there
+  keep the old place until they restart, so the machine then asks for a reboot (Updates page).
+  For /var/lib/docker put this module before Docker starts: it runs first by itself (order 0).
+
+  The boot disk is not handled here: it keeps the partitions of its image, and its root file system
+  grows with the disk size of the machine. On a physical host and on a machine without data disks
+  the module does nothing. It is in the baseline by default (Modules → Baseline).
+category: System
+icon: database
+order: 0
+steps:
+  - name: Tools
+    when: vm.filesystems | default([]) | length > 0
+    package:
+      name: "{{ ['fdisk', 'parted', 'cloud-guest-utils', 'e2fsprogs'] + (['xfsprogs'] if 'xfs' in (vm.filesystems | map(attribute='fs') | list) else []) }}"
+  - name: Helper script
+    when: vm.filesystems | default([]) | length > 0
+    file: {src: proxer-disks.sh, dest: /usr/local/sbin/proxer-disks, mode: "0755"}
+  - name: Partition table
+    loop: "{{ vm.data_disks | default([]) | selectattr('partitions') | list }}"
+    command:
+      cmd: /usr/local/sbin/proxer-disks table {{ item.device | quote }}
+      unless: /usr/local/sbin/proxer-disks is-table {{ item.device | quote }}
+  - name: Partition
+    loop: "{{ vm.filesystems | default([]) }}"
+    command:
+      cmd: /usr/local/sbin/proxer-disks part {{ item.device | quote }} {{ item.number }} {{ 'rest' if item.rest else item.size_gb }} {{ 'swap' if item.fs == 'swap' else 'linux' }}
+      unless: /usr/local/sbin/proxer-disks is-part {{ item.device | quote }} {{ item.number }}
+  - name: Last partition grows with the disk
+    loop: "{{ vm.filesystems | default([]) | selectattr('rest') | list }}"
+    command:
+      cmd: /usr/local/sbin/proxer-disks grow {{ item.device | quote }} {{ item.number }}
+      unless: /usr/local/sbin/proxer-disks is-grown {{ item.device | quote }} {{ item.number }}
+  - name: File system
+    loop: "{{ vm.filesystems | default([]) }}"
+    command:
+      cmd: /usr/local/sbin/proxer-disks mkfs {{ item.device | quote }} {{ item.number }} {{ item.fs }} {{ (item.label or '') | quote }}
+      unless: /usr/local/sbin/proxer-disks is-fs {{ item.device | quote }} {{ item.number }} {{ item.fs }}
+  - name: Mounted
+    loop: "{{ vm.filesystems | default([]) }}"
+    command:
+      cmd: /usr/local/sbin/proxer-disks mount {{ item.device | quote }} {{ item.number }} {{ item.fs }} {{ (item.mount or 'none') | quote }} {{ item.options | quote }}
+      unless: /usr/local/sbin/proxer-disks is-mounted {{ item.device | quote }} {{ item.number }} {{ item.fs }} {{ (item.mount or 'none') | quote }} {{ item.options | quote }}
+  - name: File system fills its partition
+    loop: "{{ vm.filesystems | default([]) | selectattr('rest') | list }}"
+    command:
+      cmd: /usr/local/sbin/proxer-disks fill {{ item.device | quote }} {{ item.number }} {{ item.fs }}
+      unless: /usr/local/sbin/proxer-disks is-full {{ item.device | quote }} {{ item.number }} {{ item.fs }}

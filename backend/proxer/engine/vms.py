@@ -9,8 +9,12 @@ drift report (on a schedule) and the input for *adopt* (copy what Proxmox has in
 The image a VM was built from is recorded on the VM itself, as the tag ``proxer-from-<image id>``
 (set when Proxer clones it, added to older VMs by the next apply). A spec with another image, or
 with another ``disk.storage`` than the one the boot disk is on, means *replace*: destroy and build
-again, only with ``allow_replace``. A VM that was imported (``imported: true``) was never built by
-Proxer: it has no recorded image and is never replaced.
+again, only with ``allow_replace``.
+
+Data disks (``disks``) are the slots ``scsi10`` and up (:func:`data_slot`). A missing one is added, a
+smaller one grows; nothing else ever happens to them: a disk the spec no longer lists stays attached,
+and a disk on another storage than the spec names is not moved. A VM that was imported
+(``imported: true``) was never built by Proxer: it has no recorded image and is never replaced.
 """
 from __future__ import annotations
 
@@ -24,7 +28,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote
 
-from ..models import VM, Network, Settings
+from ..models import DATA_DISK_SLOT, MAX_DATA_DISKS, VM, DataDisk, Network, Settings
 from ..proxmox import ProxmoxClient, ProxmoxError
 from . import EngineError, Reporter, cancelled
 
@@ -42,6 +46,7 @@ SPEC_FIELD = {
     "onboot": "on_boot", "started": "started",
 }
 NIC_KEY = re.compile(r"^(net|ipconfig)(\d+)$")
+DATA_DISK_KEY = re.compile(r"^disk(\d+)_gb$")  # disk1_gb = disks[0], on Proxmox scsi10
 REBOOT_FIELDS = {"cores", "memory", "ciuser", "sshkeys"}  # plus every ipconfig<i>
 CLOUDINIT_FIELDS = {"ciuser", "sshkeys"}  # plus every ipconfig<i>
 DISK_KEYS = re.compile(r"^(scsi|virtio|sata|ide)\d+$")
@@ -68,7 +73,26 @@ def spec_field(key: str | None) -> str | None:
     m = NIC_KEY.match(key or "")
     if m:
         return f"networks[{m.group(2)}]"
+    i = data_index(key)
+    if i is not None:
+        return f"disks[{i}].size_gb"
     return SPEC_FIELD.get(key or "", key)
+
+
+def data_index(key: str | None) -> int | None:
+    """Index into ``vm.disks`` for a ``disk<n>_gb`` field, else None."""
+    m = DATA_DISK_KEY.match(key or "")
+    return int(m.group(1)) - 1 if m else None
+
+
+def data_slot(index: int) -> str:
+    """The Proxmox slot of data disk ``index`` (0 = the first one): scsi10, scsi11, ..."""
+    return f"scsi{DATA_DISK_SLOT + index}"
+
+
+def data_volume(disk: DataDisk, s: Settings) -> str:
+    """What creates the disk on Proxmox: '<storage>:<size in GB>', with discard passed down to the storage."""
+    return f"{disk.storage or s.default_storage}:{disk.size_gb},discard=on"
 
 
 def nic_index(key: str | None) -> int | None:
@@ -179,6 +203,7 @@ def desired_state(vm: VM, s: Settings, proxer_key: str | None) -> dict[str, Any]
         "cores": vm.cores,
         "memory": vm.memory_mb,
         "disk_gb": vm.disk.size_gb,
+        **{f"disk{i + 1}_gb": d.size_gb for i, d in enumerate(vm.disks or [])},
         **nics,
         "ciuser": vm.user,
         "sshkeys": ssh_keys_for(vm, s, proxer_key),
@@ -290,6 +315,8 @@ def actual_state(config: dict, status: str | None) -> dict[str, Any]:
         "cores": int(config.get("cores") or 1) * int(config.get("sockets") or 1),
         "memory": int(str(config.get("memory") or 512)),
         "disk_gb": size_gb(config.get(disk_key, "")) if disk_key else 0,
+        **{f"disk{i + 1}_gb": size_gb(config[data_slot(i)]) for i in range(MAX_DATA_DISKS)
+           if config.get(data_slot(i)) and data_slot(i) != disk_key},
         **nics,
         "ciuser": config.get("ciuser"),
         "sshkeys": [k.strip() for k in keys.splitlines() if k.strip()],
@@ -475,7 +502,11 @@ def diff(vm: VM, vmid: int, want: dict, have: dict) -> list[Change]:
                 continue
         elif desired == current:
             continue
-        if key == "disk_gb":
+        if data_index(key) is not None and current is None:
+            out.append(Change(vm.name, "update", key, None, desired, vmid=vmid,
+                              note=f"adds a {desired} GB disk ({data_slot(data_index(key) or 0)})"))
+            continue
+        if key == "disk_gb" or data_index(key) is not None:
             if desired < current:
                 out.append(Change(vm.name, "error", key, current, desired, vmid=vmid,
                                   note="disks can only grow; set the size back or recreate the VM"))
@@ -508,6 +539,8 @@ def config_payload(changes: list[Change], config: dict, want: dict) -> dict[str,
         if c.kind != "update" or c.field is None:
             continue
         k = c.field
+        if data_index(k) is not None:
+            continue  # a new data disk: VMApplier adds it (it needs the storage from the spec)
         i = nic_index(k)
         if i is not None and c.desired is None:
             delete += [k] + ([f"ipconfig{i}"] if k.startswith("net") and config.get(f"ipconfig{i}") else [])
@@ -691,6 +724,10 @@ class VMApplier:
         want = desired_state(vm, self.s, self.key)
         base = f"/nodes/{vp.node}/qemu/{vp.vmid}"
         data = config_payload(vp.changes, vp.config, want)
+        for c in vp.changes:
+            i = data_index(c.field)
+            if c.kind == "update" and i is not None and i < len(vm.disks or []):
+                data[data_slot(i)] = data_volume((vm.disks or [])[i], self.s)
         regen_error = ""
         if data:
             self.r.log(f"… {vm.name}: updating {', '.join(sorted(data))}")
@@ -703,7 +740,8 @@ class VMApplier:
                     log.warning("%s: cloud-init drive of VM %s not regenerated: %s", vm.name, vp.vmid, e)
         for c in vp.changes:
             if c.kind == "resize":
-                disk = boot_disk(vp.config) or "scsi0"
+                i = data_index(c.field)
+                disk = data_slot(i) if i is not None else boot_disk(vp.config) or "scsi0"
                 self.r.log(f"… {vm.name}: growing {disk} to {c.desired} GB")
                 self.c.wait_task(vp.node, self.c.put(f"{base}/resize", disk=disk, size=f"{c.desired}G"))
         for c in vp.changes:
@@ -766,6 +804,9 @@ class VMApplier:
         if not any("cloudinit" in str(v) for k, v in config.items() if DISK_KEYS.match(k)):
             # On virtio-scsi, not IDE: on q35 an IDE drive sits on AHCI, which the Debian 12 cloud kernel lacks.
             data["scsi1"] = f"{storage}:cloudinit"
+        for i, d in enumerate(vm.disks or []):
+            if not config.get(data_slot(i)):
+                data[data_slot(i)] = data_volume(d, s)
         self.c.wait_task(node, self.c.post(f"{base}/config", **data), timeout=self.opts.task_timeout)
         disk = boot_disk(config) or "scsi0"
         if want["disk_gb"] > size_gb(config.get(disk, "")):
@@ -828,6 +869,12 @@ def adopt(vm: VM, change: dict) -> VM:
         data["memory_mb"] = int(cur)
     elif key == "disk_gb":
         data["disk"]["size_gb"] = int(cur)
+    elif data_index(key) is not None:
+        i = data_index(key) or 0
+        if cur is None or i >= len(data.get("disks") or []):
+            raise EngineError(f"'{spec_field(key)}': the disk does not exist on Proxmox yet; apply adds it, or "
+                              f"take it out of the spec")
+        data["disks"][i]["size_gb"] = int(cur)
     elif key in ("bridge", "vlan"):  # drift reports from before 0.4
         data["networks"][0]["bridge" if key == "bridge" else "vlan"] = cur
     elif key == "tags":

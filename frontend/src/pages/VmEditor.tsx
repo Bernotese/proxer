@@ -8,6 +8,8 @@ import ModuleSelector from './ModuleSelector'
 import { go, setFlash, useDirtyGuard } from '../router'
 import { useRole } from '../me'
 import { LivePanel, useLiveStatus } from '../components/LiveStatus'
+import { DataDisksEditor } from '../components/DiskLayout'
+import { describeDisk } from '../diskLayout'
 import { emptyVM, MAX_NICS, type Baseline, type ImageOut, type Module, type Network, type NodesInfo, type PlanPreview, type Settings, type VM } from '../types'
 import { gb, NAME_OK, SIZES, sizeOf, STEPS, type Step } from './machineSteps'
 
@@ -24,6 +26,8 @@ export default function VmEditor({ name }: { name?: string }) {
   const [reached, setReached] = useState(0)  // a new machine: the furthest step opened so far
   const [blueprint, setBlueprint] = useState(false)
   const [customSize, setCustomSize] = useState(false)
+  // the data disk sizes of the machine as it was saved: those disks only grow
+  const [savedDisks, setSavedDisks] = useState<number[]>([])
   const [preview, setPreview] = useState<Record<string, string>>({})
   const [previewFile, setPreviewFile] = useState(0)
   const [error, setError] = useState<string | null>(null)
@@ -40,8 +44,11 @@ export default function VmEditor({ name }: { name?: string }) {
   useEffect(() => {
     const loaded = api.settings().then((st) => {
       setSettings(st)
-      // a new machine starts with the SSH user and the default image from Settings
-      if (!name) setVm((v) => (v ? { ...v, user: v.user === 'proxer' ? st.ssh_user || v.user : v.user, image: v.image || st.default_image } : v))
+      // a new machine starts with the SSH user, the default image and the default disk layout from Settings
+      if (!name) setVm((v) => (v ? {
+        ...v, user: v.user === 'proxer' ? st.ssh_user || v.user : v.user, image: v.image || st.default_image,
+        disk: { ...v.disk, size_gb: st.default_layout?.root_gb ?? v.disk.size_gb }, disks: structuredClone(st.default_layout?.disks ?? []),
+      } : v))
     }).catch((e) => setError(e.message))
     api.modules().then(setCatalog).catch((e) => setError(e.message))
     api.images().then(async (r) => {
@@ -52,7 +59,7 @@ export default function VmEditor({ name }: { name?: string }) {
     }).catch(() => {})
     api.nodes().then(setNodes).catch(() => {})
     api.baseline().then((r) => setBaseline(r.baseline)).catch(() => {})
-    if (name) api.vm(name).then((r) => { setVm(r.vm); setSecretsSet(r.secrets_set) }).catch((e) => setError(e.message))
+    if (name) api.vm(name).then((r) => { setVm(r.vm); setSavedDisks((r.vm.disks ?? []).map((d) => d.size_gb)); setSecretsSet(r.secrets_set) }).catch((e) => setError(e.message))
   }, [name])
 
   // Live IaC preview, debounced.
@@ -97,7 +104,7 @@ export default function VmEditor({ name }: { name?: string }) {
         if (now?.replace.length && !window.confirm(`Saving this means ${vm.name} is replaced: ${replaceText(now.replace)}.\n\nThe save itself changes nothing on Proxmox. The next apply or deploy with “Allow replacing” destroys VM ${now.vmid ?? ''} and builds it again from the image: all data on its disks is lost. Without that tick, apply and deploy fail for this machine.\n\nSave anyway?`)) return
       }
       const r = isNew ? await api.createVm(vm) : await api.saveVm(vm)
-      setVm(r.vm); setSecretsSet(r.secrets_set); setSaved(true); setDirty(false); setImpactTick((n) => n + 1)
+      setVm(r.vm); setSavedDisks((r.vm.disks ?? []).map((d) => d.size_gb)); setSecretsSet(r.secrets_set); setSaved(true); setDirty(false); setImpactTick((n) => n + 1)
       if (isNew) { leave(); go(then === 'rollout' ? `/rollout/${encodeURIComponent(r.vm.name)}` : `/vms/${r.vm.name}`) }
     } catch (e) { setError((e as Error).message) } finally { setSaving(false) }
   }
@@ -275,6 +282,18 @@ export default function VmEditor({ name }: { name?: string }) {
                 : `Default: ${settings.default_storage}`}>
                 <input list="pve-storages" value={vm.disk.storage ?? ''} placeholder={settings.default_storage} onChange={(e) => set({ disk: { ...vm.disk, storage: e.target.value || null } })} />
               </Field>
+              {!vm.imported && (
+                <div className="field">
+                  <span className="field-label">Data disks</span>
+                  <span className="field-hint">
+                    Further disks next to the boot disk, with their partitions, file systems and mount points, e.g. one for /var/lib/docker or /var/log.
+                    Apply adds them on Proxmox, the module <a href="#/modules/disks">Disks and file systems</a> (in the baseline) sets them up on the guest.
+                    {exists ? ' Nothing is ever formatted again or deleted: disks only grow, and a disk or partition you remove here stays where it is.' : ''}
+                  </span>
+                  <DataDisksEditor disks={vm.disks ?? []} onChange={(disks) => set({ disks })} defaultStorage={settings.default_storage}
+                    existing={exists ? savedDisks.length : 0} sizes={savedDisks} />
+                </div>
+              )}
               <div className="row gap">
                 <Field label="Node" hint={exists
                   ? `Default: ${settings.default_node}. Changing the node replaces the VM: it is destroyed and built again on the other node (only with “Allow replacing”, the data on its disk is lost).`
@@ -370,6 +389,7 @@ export default function VmEditor({ name }: { name?: string }) {
               <dt>Name</dt><dd>{vm.name || <span className="muted">not named yet</span>}</dd>
               <dt>Image</dt><dd>{imageName}</dd>
               <dt>Size</dt><dd>{vm.cores} vCPU · {gb(vm.memory_mb)} · {vm.disk.size_gb} GB{sizeOf(vm) ? ` (${sizeOf(vm)!.label})` : ''}</dd>
+              {(vm.disks ?? []).length > 0 && <><dt>Data disks</dt><dd>{(vm.disks ?? []).map((d, i) => <div key={i}>{describeDisk(d)}</div>)}</dd></>}
               <dt>Network</dt>
               <dd>
                 {vm.networks.map((n, i) => (

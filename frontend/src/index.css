@@ -880,6 +880,12 @@ tr.click { cursor: pointer; } tr.click:hover td { background: var(--panel-2); }
 /* === C: VmEditor network cards === */
 .nic-list { gap: 12px; }
 .nic-card { border: 1px solid var(--rule); border-radius: var(--r-2); background: var(--panel-2); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.part-table { display: flex; flex-direction: column; gap: 6px; }
+.part-row { display: grid; grid-template-columns: minmax(140px, 2fr) 92px 110px minmax(110px, 1.3fr) minmax(80px, 1fr) auto; gap: 8px; align-items: center; }
+.part-row input, .part-row select { min-width: 0; width: 100%; }
+.part-head { font-size: var(--fs-xs); color: var(--muted); }
+.plain-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+@media (max-width: 760px) { .part-row { grid-template-columns: 1fr 1fr; } .part-head { display: none; } }
 .nic-card details summary { cursor: pointer; }
 .nic-card details[open] summary { margin-bottom: 6px; }
 

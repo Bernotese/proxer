@@ -70,6 +70,11 @@ Rules:
   unless `allow_destroy` / `allow_replace` is set. The image a VM was built from is recorded on
   the VM as the tag `proxer-from-<image id>`; without it (older VMs, imported VMs) the image is
   unknown and never a reason to replace. `disk.storage` is only compared when the spec sets it.
+- **Data disks only grow.** The disks of `disks` are the slots `scsi10` and up, so a disk attached by
+  hand is never taken for one. Apply adds a missing one and grows a smaller one; a disk the spec no
+  longer lists stays attached, a disk on another storage than the spec names is not moved. On the
+  guest the module `disks` partitions only an empty disk and never formats a partition that holds a
+  file system. A spec without `disk` / `disks` gets `settings.default_layout` when it is read.
 - **Imported VMs** (`imported: true`, written by `/api/import/vms`) were not built by Proxer:
   they are never replaced, and without the `proxer` tag the plan lists them as `unmanaged` and
   every run skips them, guest included. The tag is added only by `POST /api/vms/{name}/manage`.
