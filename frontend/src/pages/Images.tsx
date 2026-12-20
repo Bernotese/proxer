@@ -36,7 +36,11 @@ function custom(img: Image): string[] {
   return out
 }
 
-export default function Images() {
+/** The element id of an image's card. */
+const cardId = (id: string) => `image-${id}`
+
+/** `focus`: the image the address names (#/images/<id>, a hit of the search); its card is scrolled to and marked. */
+export default function Images({ focus }: { focus?: string }) {
   const { canWrite, role } = useRole()
   const [images, setImages] = useState<ImageOut[] | null>(null)
   const [pveError, setPveError] = useState<string | null>(null)
@@ -53,6 +57,15 @@ export default function Images() {
   useEffect(() => { load() }, [])
   const usedBy = (id: string) => vms.filter(({ vm }) => vm.image === id).map(({ vm }) => vm.name)
   const ids = new Set((images ?? []).map((i) => i.id))
+  // the image from the address: once the list is there, bring its card into view and put the focus on it
+  const loaded = images !== null
+  const found = !!focus && ids.has(focus)
+  useEffect(() => {
+    if (!loaded || !focus || !found) return
+    const card = document.getElementById(cardId(focus))
+    card?.scrollIntoView?.({ block: 'center' })
+    card?.focus({ preventScroll: true })
+  }, [loaded, focus, found])
 
   const build = async (id: string) => {
     try { const j = await api.startJob('image-build', id); go(`/jobs/${j.id}`) } catch (e) { setError((e as Error).message) }
@@ -86,6 +99,10 @@ export default function Images() {
       </header>
       <ErrorBox error={error} />
       {pveError && <p className="status-line warn-text"><Led tone="warn" />Proxmox unavailable, built templates are not shown: {pveError}</p>}
+      {loaded && focus && !found && (
+        <p className="status-line warn-text" role="status"><Led tone="warn" />There is no image <code>{focus}</code>. It may have been removed or renamed.
+          <a className="text-link" href="#/images">Show all images</a></p>
+      )}
       {images && images.length === 0 && (
         <Card>
           <Empty title="No images yet" action={canWrite ? <button className="primary" onClick={() => setCatalogOpen(true)}><Icon name="download" />Pick one from the catalog</button> : undefined}>
@@ -95,7 +112,7 @@ export default function Images() {
       )}
       <div className="stack">
         {images?.map((img) => (
-          <Card key={img.id} className="img-card" title={<><Led tone={img.versions.length ? 'ok' : 'none'} label={img.versions.length ? 'built' : pveError ? 'unknown, Proxmox unavailable' : 'not built yet'} />{img.name || img.id}</>} actions={canWrite &&
+          <Card key={img.id} id={cardId(img.id)} tabIndex={img.id === focus ? -1 : undefined} className={img.id === focus ? 'img-card img-target' : 'img-card'} title={<><Led tone={img.versions.length ? 'ok' : 'none'} label={img.versions.length ? 'built' : pveError ? 'unknown, Proxmox unavailable' : 'not built yet'} />{img.name || img.id}</>} actions={canWrite &&
             <>
               <button title="Download the cloud image and build the template from it. An existing template is replaced once the new one is ready; machines made from it are not touched" onClick={() => build(img.id)}><Icon name="play" />Build now</button>
               <button onClick={() => { setEditing(clean(img)); setIsNew(false) }}><Icon name="edit" />Edit</button>
