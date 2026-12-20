@@ -153,12 +153,12 @@ jobs:
       - run: pip install -q --require-hashes -r requirements.lock
       - run: pip install -q -e '.[dev]'
       - run: |
-          python -c "from proxer.engine.modules import load_modules;
-          m=load_modules(); bad={k: v.errors for k, v in m.items() if v.errors};
-          print(sorted(m), bad); raise SystemExit(1 if bad else 0)"
+          python -c "from pathlib import Path; from proxer.engine.modules import load_modules;
+          m=load_modules(Path('tests/hub/modules')); bad={k: v.errors for k, v in m.items() if v.errors};
+          print(sorted(m), bad); raise SystemExit(1 if bad or not m else 0)"
 
   # --- build ----------------------------------------------------------------------
-  # Builds the UI, then the wheel with the UI and the built-in modules inside it.
+  # Builds the UI, then the wheel with the UI inside it.
   package:
     name: package
     runs-on: ubuntu-latest

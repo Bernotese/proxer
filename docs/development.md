@@ -27,3 +27,23 @@ PROXMOX_VE_API_TOKEN=proxer@pve!proxer=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
 
 Changes go through pull requests against `main`; they are merged once the checks are green. Run the local
 equivalents first ([ci.md](ci.md#running-the-checks-locally)).
+
+## Tests and the test hub
+
+Proxer ships no modules and no images: a new workspace is empty, and everything comes from the hub
+([hub.md](hub.md)). Tests run without network, so they have their own small hub in
+`backend/tests/hub/` (`modules/<id>/`, `images/<id>.yaml`, `sets/<id>.yaml`, the layout of the hub
+repository). `backend/tests/testhub.py` installs from it:
+
+```python
+import testhub
+
+testhub.install_modules(workspace, "docker", "nginx")   # into <workspace>/modules/
+testhub.hub_modules()                                   # every module, loaded where it lies
+testhub.seed(store)                                     # all modules and images, set `base` as baseline
+```
+
+`conftest.py` seeds every workspace a test creates, so a test of the engine or the API finds the
+modules it names. A test of the empty workspace itself carries `@pytest.mark.empty_workspace`.
+The modules there are fixtures as Proxer 0.12 carried them; the ones people install live in the hub
+repository and are tested there.

@@ -75,7 +75,7 @@ Proxmox can run commands in the guest through the guest agent (`/agent/exec`).
 ### E. Existing agents (Prometheus node exporter, Netdata, osquery, Wazuh)
 
 Good at metrics and inventory, not at desired state. Monitoring is a separate concern: the
-built-in `node-exporter` module already installs one, and a future monitoring module can install
+`node-exporter` module of the hub already installs one, and a future monitoring module can install
 others. They do not replace module checks.
 
 ## Recommendation

@@ -262,8 +262,7 @@ class Network(BaseModel):
             raise ValueError(f"not an IPv4 address: {v}") from e
         return v.strip()
 
-# The default of settings.default_image: none. Images are added from the hub (docs/hub.md), and the first one
-# added becomes the default image.
+# The default of settings.default_image: none. Images are added from the hub (docs/hub.md).
 DEFAULT_IMAGE = ""
 # The image every machine without `image` had up to 0.7, and the default of settings.default_image up to 0.12.
 # Only the migrations of older workspaces use it.

@@ -73,7 +73,7 @@ or an AI can read and write.
 proxer.yaml              settings: endpoint, defaults, storage names
 vms/<name>.yaml          one VM: hardware, network, image, modules + inputs
 images/<id>.yaml         one OS image: source URL, checksum, bake steps, retention
-modules/<id>/            your own modules (override or extend the built-in ones)
+modules/<id>/            modules: installed from the hub or your own
 jobs/<id>.yaml           job definitions (pipelines, cron and API triggers)
 AGENTS.md                generated guide for AIs: formats, commands, rules
 baseline.yaml            modules every machine gets before its own
@@ -108,8 +108,8 @@ call that returns a task ID is awaited, and its log tail is attached to the even
 
 ## 5. Modules: the role-like format
 
-A module is a folder: `module.yaml` plus optional `templates/` and `files/`. Built-in
-modules ship in the package; a folder in the workspace `modules/` with the same id wins.
+A module is a folder: `module.yaml` plus optional `templates/` and `files/`. Proxer ships
+none: they are installed from the hub ([hub.md](hub.md)) into the workspace's `modules/` or written there.
 
 ```yaml
 # modules/nginx/module.yaml

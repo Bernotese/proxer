@@ -11,15 +11,15 @@ modules/<id>/
   files/*            static files for `file` steps with `src` (a `src` must stay inside files/ or templates/: no absolute paths, `..` or symlinks out)
 ```
 
-Built-in modules ship with Proxer (`backend/proxer/modules/`): the base setup (`disks`, `qemu-guest-agent`,
-`timezone`, `apt`, `unattended-upgrades`, `ssh-hardening`, `journald`), `logrotate`, `sudo`, `users`, `ssh`,
-`firewall`, `docker`, `compose-app`, `container`, `portainer`, `nginx`, `apache`, `postgresql`, `mariadb`,
-`node-exporter`, `prometheus`, `grafana`, the router modules (`router`, `dhcp-server`, `dns-forwarder`,
-`router-firewall`, `port-forward`), `nfs`, `ssl`, `motd`, `zsh` (the user guide's "Built-in modules" table
-says what each does). Your own go in the
-workspace under `modules/<id>/`. A workspace folder with the same id as a built-in module
-replaces it. The easiest way to write or customise one is the module editor in the UI
-(Modules → New module, or Customize on a built-in one); it writes the same files.
+Proxer ships no modules itself. Every module is a folder `modules/<id>/` in the workspace: installed
+from the hub ([hub.md](hub.md)) or written by you. The official hub has the base setup (`disks`,
+`qemu-guest-agent`, `timezone`, `apt`, `unattended-upgrades`, `ssh-hardening`, `journald`), `logrotate`,
+`sudo`, `users`, `ssh`, `firewall`, `docker`, `compose-app`, `container`, `portainer`, `nginx`, `apache`,
+`postgresql`, `mariadb`, `node-exporter`, `prometheus`, `grafana`, the router modules (`router`,
+`dhcp-server`, `dns-forwarder`, `router-firewall`, `port-forward`), `nfs`, `ssl`, `motd`, `zsh` (the user
+guide's "Modules of the hub" table says what each does). The easiest way to write or change one is the
+module editor in the UI (Modules → New module, or Edit); it writes the same files. A module from the
+hub that you change stays yours: the hub shows it as modified and asks before an update replaces it.
 
 Modules listed in `baseline.yaml` run on every machine before its own modules (see the user guide,
 "Baseline").
@@ -198,7 +198,7 @@ A `file` or `template` step whose mode gives no rights to group and others (`060
 that sets `sensitive: true` never shows a content diff in job logs or drift reports, and values of
 `secret` inputs and of everything read with `secret()` are masked as `••••` in every log line of the VM.
 
-A certificate entry is distributed by the built-in module `ssl`: its secret inputs `certificate`,
+A certificate entry is distributed by the module `ssl` (install it from the hub): its secret inputs `certificate`,
 `private_key` and `chain` take `${secret:certs/web}`, `${secret:certs/web#private_key}` and
 `${secret:certs/web#chain}`, it writes them to `fullchain_path`, `key_path` (0600) and, if set,
 `cert_path` and `chain_path`, and its handler reloads the services in `reload` only when a file
@@ -271,7 +271,7 @@ services:
 5. Add it to a VM and run **Check** (job `check`, nothing is changed) to see what it would do,
    then **Configure**.
 
-Tips: keep one module per service or concern (the built-in base setup and router are split that way), and give
+Tips: keep one module per service or concern (the hub's base setup and router are split that way), and give
 each its own configuration file so one can change without the others; make every
 `command` guarded; use `secret` inputs for passwords; `when: facts.os_id == 'ubuntu'` for
 distro differences.
