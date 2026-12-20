@@ -1,4 +1,4 @@
-import type { ChannelStatus, NotifyChannel,
+import type { ChannelStatus, NotifyChannel, UpdateStatus,
   ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job, LogLevel, Logs,
   ImportCandidate, ImportEntry, PlanPreview, JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
   ModuleDetail, ModuleSpec, NodesInfo, Rollout, VulnReport, ScheduleRow, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMOut,
@@ -162,6 +162,8 @@ export const api = {
   vmStatus: (name: string) => req<StatusReport>('GET', `/api/vms/${encodeURIComponent(name)}/status`),
   checkProxmox: () => req<{ ok: boolean; error?: string; version?: string; release?: string }>('GET', '/api/proxmox/check'),
   doctor: () => req<Check[]>('GET', '/api/doctor'),
+  /** Read-only. lookup: also ask the repository for its releases (the server keeps the answer for ten minutes). */
+  updateStatus: (lookup = false) => req<UpdateStatus>('GET', `/api/update${lookup ? '?lookup=true' : ''}`),
   preview: (vm: VM) => req<Record<string, string>>('POST', '/api/preview', vm),
   files: () => req<string[]>('GET', '/api/files'),
   file: (path: string) => req<{ path: string; content: string }>('GET', `/api/files/content?path=${encodeURIComponent(path)}`),

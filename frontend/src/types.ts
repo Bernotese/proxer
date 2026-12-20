@@ -543,3 +543,18 @@ export type CertificateStatus = {
   deploy_pending: string | null; deploy_job: string | null; deploy_error: string
 }
 export type CertificateOut = Certificate & { secret_name: string; status: CertificateStatus }
+
+/** GET /api/update: the read-only check before an update of Proxer itself. */
+export type UpdateRelease = { version: string; name: string; published: string | null; url: string | null; notes: string[]; notes_available: boolean }
+export type UpdateStatus = {
+  installed: { version: string; commit: string | null }
+  source: { kind: 'git' | 'local' | 'unknown'; repo: string | null }
+  follows: { kind: 'latest' | 'release' | 'branch' | 'unknown'; value: string | null }
+  remote: { checked: boolean; ok: boolean; at: string | null; error: string | null; latest: string | null; possible: boolean }
+  target: { version: string | null; state: 'current' | 'update' | 'newer_installed' | 'branch' | 'local' | 'unknown'; detail: string }
+  changes: { available: boolean; releases: UpdateRelease[]; compare_url: string | null; reason: string }
+  disk: { available: boolean; volumes: { paths: string[]; uses: string[]; free: number; total: number; low: boolean }[]; needed: number; basis: string; reason: string }
+  rollback: { available: boolean; points: { name: string; version: string; created: string; size: number | null }[]; reason: string }
+  host: { available: boolean; reason: string }
+  procedure: { steps: { where: string; command: string; what: string }[]; docs: string }
+}

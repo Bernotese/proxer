@@ -83,6 +83,7 @@ release, `PROXER_VERSION=X.Y.Z proxer-update` pins one (workspace and secrets st
 | Path | What |
 |---|---|
 | `/opt/proxer/{src,venv}` | source and Proxer venv |
+| `/opt/proxer/rollback-points` | names, versions, dates and sizes of the rollback points, written by the installer for the update check in Settings (the points are in `/var/lib/proxer-rollback`, root only) |
 | `/etc/proxer/` | `proxer.env`, `secrets.env` (Proxmox token), `ssh/`, `admin.hash`, `api-tokens.json`, `vault.key` (key of the secret store), `backup.pass` (backup passphrase) |
 | `/var/lib/proxer/workspace` | the git repo: `vms/`, `images/`, `modules/`, `jobs/`, `baseline.yaml`, `proxer.yaml` |
 | `/mnt/proxer-storage` | the host's `proxer` storage (snippets, image imports) |

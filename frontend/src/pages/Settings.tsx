@@ -3,6 +3,7 @@ import { api } from '../api'
 import { Card, ErrorBox, Field, FormArea, ListInput, ReadOnlyNote } from '../components/ui'
 import { DataDisksEditor } from '../components/DiskLayout'
 import { NotificationsCard } from '../components/NotificationsCard'
+import { UpdateCard } from '../components/UpdateCard'
 import { useDirtyGuard } from '../router'
 import { Icon } from '../components/icons'
 import type { ApiToken, Check, Connection, ImageOut, Info, Settings, TokenScope } from '../types'
@@ -10,7 +11,7 @@ import { useMe, useRole } from '../me'
 
 const SECTIONS = [
   ['ready', 'Ready to deploy?'], ['proxmox', 'Proxmox connection'], ['defaults', 'Defaults'], ['engine', 'Engine'], ['alerts', 'Checks and alerts'], ['notifications', 'Notifications'],
-  ['tokens', 'API tokens'], ['password', 'Your password'], ['templates', 'Static templates'],
+  ['tokens', 'API tokens'], ['password', 'Your password'], ['templates', 'Static templates'], ['update', 'Proxer update'],
 ] as const
 
 export default function SettingsPage({ authEnabled, minPassword = 8 }: { authEnabled: boolean; minPassword?: number }) {
@@ -208,6 +209,7 @@ export default function SettingsPage({ authEnabled, minPassword = 8 }: { authEna
           </div>
           </FormArea>
         </Card>
+        <UpdateCard />
       </div>
       </div>
     </>

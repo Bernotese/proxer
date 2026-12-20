@@ -321,6 +321,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/info`, `/api/health` | Version, SSH public key |
+| GET | `/api/update` `?lookup=true` | Before an update of Proxer itself, read-only: installed version and source, what the install follows, the version an update installs, the releases in between, free disk space, rollback points, the commands root runs. `lookup` asks the repository (cached ten minutes). What cannot be read (host data, root-only rollback points) is `available: false` with a `reason`. There is no call that starts an update |
 | GET | `/api/auth/status` | Is the login on, is a password set, is this request logged in, minimum password length (public) |
 | POST | `/api/auth/login`, `/api/auth/logout`, `/api/auth/password` | Log in (`username`, `password`; sets the session cookie), log out, change your own password |
 | GET | `/api/schema/{vm,image,module,settings,baseline,job,integration,certificate}` | JSON Schema of each file type |

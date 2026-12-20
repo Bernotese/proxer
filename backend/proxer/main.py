@@ -105,6 +105,8 @@ from .proxy_api import store_certificates
 from .rollout import rollout_preview
 from .scheduler import Scheduler, next_runs
 from .store import BASELINE_SECRETS, FILE_NAME_RE, INPUTS_PREFIX, JOB_SECRETS, Change, Store, editable_file
+from .updatecheck import Paths as UpdatePaths
+from .updatecheck import UpdateCheck
 from .variables import collect as collect_variables
 from .variables import module_texts, yaml_strings
 from .variables import vault_refs as module_vault_refs
@@ -2393,6 +2395,20 @@ def test_webhook(body: NotifyTestIn, request: Request) -> dict:
 
 
 register_notifications(app, notifier=notifier, need=_need)
+
+
+# --- before an update of Proxer itself (proxer/updatecheck.py) ----------------------------------
+update_check = UpdateCheck(paths=UpdatePaths(data=WORKSPACE), installed=__version__)
+
+
+@app.get("/api/update")
+def update_status(lookup: bool = False) -> dict:
+    """What an update of Proxer itself would do, read-only: installed version and source, what the install
+    follows, the version an update installs, the releases in between, free disk space, the rollback points
+    and the commands that run the update (as root; this API cannot start one). ``lookup=true`` also asks the
+    repository for its releases (cached for ten minutes); without it only local facts are read. Data of the
+    Proxmox host is ``available: false`` with the reason."""
+    return update_check.status(lookup=lookup)
 
 
 # --- MCP server (proxer/mcp.py) -----------------------------------------------------------------
