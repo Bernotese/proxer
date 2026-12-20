@@ -2073,8 +2073,8 @@ Proxer is built for a trusted home network. Know these points:
   changed the login user, SSH keys or address of a VM, cloud-init creates new host keys at the next
   boot: Proxer then accepts one new key.
 - **Limits against overload.** One password check runs at a time (each needs 128 MiB), request
-  bodies over 8 MiB and guest output over 32 MiB are refused, and input patterns that could take
-  forever are matched with a 2 s limit.
+  bodies over 8 MiB (counted as they arrive, with or without a declared length) and guest output
+  over 32 MiB are refused, and input patterns that could take forever are matched with a 2 s limit.
 - **Only the owner changes the owner's password**: from the owner's own login, or with
   `proxer passwd` in the container. Another admin or an admin token cannot.
 - **Backups contain everything**: the secret store together with its key, the SSH key and the
