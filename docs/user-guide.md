@@ -224,7 +224,7 @@ restart Proxer. The installer shows the password once and does not keep it; set 
 
 **A new workspace** has no modules and no images. The first login of an admin or operator therefore
 opens *Set up this workspace*: it offers the hub's set **Base setup** (the modules every machine
-should have) and one image. **Install the set and add the image** does both, each as one commit:
+should have) and one image (the newest Ubuntu is preselected). **Install the set and add the image** does both, each as one commit:
 the set's modules also go into the baseline, and the image becomes the default image when none is
 set, so a first machine can be created right away. **Not now** closes it for this browser. Everything it offers stays available under Modules → Hub
 and Images → From the hub. It never shows in a workspace that already has a module or an image.
@@ -1016,7 +1016,7 @@ job, image), each with a link. What a module set up on a machine stays.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/hub-remove-dark.png">
-  <img src="screenshots/hub-remove-light.png" alt="Remove refused: the machine, host, baseline, job and image that still use the module">
+  <img src="screenshots/hub-remove-light.png" alt="Remove refused: the dialog lists the machines that still use the module">
 </picture>
 
 **Upload archive** (Hub tab) installs a module from a `.tar.gz` on your computer, in the form the

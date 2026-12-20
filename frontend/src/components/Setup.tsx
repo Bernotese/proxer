@@ -32,7 +32,9 @@ export default function Setup() {
       if (stale || mods.length > 0 || imgs.images.length > 0) return
       const usable = h.images.filter((i) => i.compatible)
       if (!h.sets.some((s) => s.id === BASE) && !usable.length) return
-      setImage((usable.find((i) => i.id.startsWith('ubuntu')) ?? usable[0])?.id ?? '')
+      // the suggestion: the newest Ubuntu, else the first image
+      const ubuntu = usable.filter((i) => i.os === 'ubuntu').sort((a, b) => b.id.localeCompare(a.id, undefined, { numeric: true }))
+      setImage((ubuntu[0] ?? usable[0])?.id ?? '')
       setHub(h)
     }).catch(() => { /* no hub, no offer: the pages show their own errors */ })
     return () => { stale = true }
