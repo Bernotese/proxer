@@ -685,9 +685,34 @@ def vm_context(vm: Any, host: str | None, pve_config: dict | None = None,
         nets.append({**n, "index": i, "mac": mac})
     data.update(networks=nets, network=nets[0] if nets else {}, address=host,
                 all_modules=list(modules if modules is not None else [m["id"] for m in data.get("modules", [])]))
+    data["data_disks"], data["filesystems"] = disk_context(data.get("disks"))
     if assigned is not None or modules is not None:
         data["machine_modules"] = list(assigned if assigned is not None else modules or [])
     return data
+
+
+def disk_context(disks: list[dict] | None) -> tuple[list[dict], list[dict]]:
+    """``vm.data_disks`` and ``vm.filesystems`` for the module `disks`: every data disk with its device on
+    the guest (Proxmox names a SCSI disk after its slot), and every partition of them in the order they are
+    made. ``rest``: the partition takes what is left of the disk (and grows with it)."""
+    from ..models import DATA_DISK_SLOT
+
+    out: list[dict] = []
+    fss: list[dict] = []
+    for i, d in enumerate(disks or []):
+        slot = f"scsi{DATA_DISK_SLOT + i}"
+        dev = f"/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-{slot}"
+        parts = d.get("partitions") or []
+        out.append({"index": i, "slot": slot, "device": dev, "size_gb": d.get("size_gb"), "partitions": len(parts)})
+        fixed = sum(p.get("size_gb") or 0 for p in parts)
+        for n, p in enumerate(parts, 1):
+            # the last partition also takes the rest when the sizes add up to the whole disk: the
+            # partition table itself needs a little room, so the full size would not fit
+            rest = n == len(parts) and (p.get("size_gb") is None or fixed >= (d.get("size_gb") or 0))
+            fss.append({"disk": i, "slot": slot, "device": dev, "number": n, "size_gb": p.get("size_gb"),
+                        "rest": rest, "fs": p.get("fs", "ext4"), "mount": p.get("mount"),
+                        "options": p.get("options") or "defaults", "label": p.get("label")})
+    return out, fss
 
 
 class NicResolver:

@@ -55,7 +55,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/doctor.py, backup.py, config.py
   proxer/AGENTS.workspace.md  Copied to the workspace as AGENTS.md on every start
   proxer/engine/
-    vms.py               Desired vs actual per VM, plan, VMApplier, replace, destroy, adopt
+    vms.py               Desired vs actual per VM (incl. data disks on scsi10+), plan, VMApplier, replace, destroy,
+                         adopt
     importer.py          First import of existing Proxmox VMs (candidates, preview, hand-over)
     hosts.py             Physical hosts: bootstrap package (bootstrap.sh) and connection check
     analyze.py           What runs on a physical host, and its import (only when a person asks)

@@ -44,6 +44,19 @@ export type Network = {
 }
 export const MAX_NICS = 8
 export type ModuleSelection = { id: string; inputs: Record<string, unknown> }
+/** One partition of a data disk: its file system and where it is mounted (swap has no mount point). */
+export type Partition = {
+  mount?: string | null
+  fs: 'ext4' | 'xfs' | 'swap'
+  /** null = the rest of the disk (the last partition only) */
+  size_gb?: number | null
+  options: string
+  label?: string | null
+}
+/** A further disk of a VM (scsi10 and up) and its partitions. It only grows. */
+export type DataDisk = { size_gb: number; storage?: string | null; partitions: Partition[] }
+/** What a new machine starts with: the size of the boot disk and the data disks. */
+export type DiskLayout = { root_gb: number; disks: DataDisk[] }
 export type VM = {
   name: string
   description: string
@@ -53,6 +66,8 @@ export type VM = {
   cores: number
   memory_mb: number
   disk: { size_gb: number; storage?: string | null }
+  /** data disks; the module `disks` sets their partitions up on the guest */
+  disks?: DataDisk[] | null
   /** net0, net1, …: the first card carries the default gateway and is the one Proxer connects to. */
   networks: Network[]
   user: string
@@ -156,6 +171,8 @@ export type Settings = {
   notifications: NotifyChannel[]
   /** image of a machine that names none (an image id or a static template key); '' = none */
   default_image: string
+  /** layout of a machine that names none: boot disk size and data disks */
+  default_layout: DiskLayout
   public_url?: string | null
   /** null = PROXER_LOG_LEVEL from the environment (default info) */
   log_level?: LogLevel | null
@@ -355,7 +372,7 @@ export type User = {
 
 export const emptyVM = (): VM => ({
   name: '', description: '', image: '', cores: 2, memory_mb: 2048,
-  disk: { size_gb: 32 }, networks: [{ mode: 'dhcp' }], user: 'proxer', ssh_port: 22, ssh_keys: [], tags: [],
+  disk: { size_gb: 32 }, disks: [], networks: [{ mode: 'dhcp' }], user: 'proxer', ssh_port: 22, ssh_keys: [], tags: [],
   started: true, on_boot: true, guest_drift: false, baseline: true, imported: false, modules: [],
 })
 

@@ -11,7 +11,7 @@ roles, the API, the environment variables and the CLI. Step by step for a first 
 - **Images.** Ubuntu 26.04/24.04/22.04 and Debian 13/12 cloud images become templates, one per image,
   with the guest agent baked in, customised (packages, files, commands) and rebuilt on a schedule
   if you like.
-- **Modules.** The base setup (`qemu-guest-agent`, `timezone`, `apt`, `unattended-upgrades`,
+- **Modules.** The base setup (`disks`, `qemu-guest-agent`, `timezone`, `apt`, `unattended-upgrades`,
   `ssh-hardening`, `journald`), `logrotate`, `sudo`, `users`, `ssh`, `firewall`, `motd`, `zsh`, `docker`,
   `compose-app`, `container`, `portainer`, `nginx`, `apache`, `postgresql`, `mariadb`, `nfs`, the router
   modules (`router`, `dhcp-server`, `dns-forwarder`, `router-firewall`, `port-forward`), `node-exporter`,

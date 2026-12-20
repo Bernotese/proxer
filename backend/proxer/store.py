@@ -33,6 +33,7 @@ from .models import (
     VM,
     Baseline,
     Certificate,
+    DiskLayout,
     Host,
     HostScope,
     Image,
@@ -119,6 +120,7 @@ class Store:
         self.migrate_schedules()
         self.migrate_job_replace()
         self.migrate_default_image()
+        self.migrate_default_layout()
         self.migrate_split_modules()
         self.migrate_secrets()
         self.migrate_secret_names()
@@ -484,7 +486,17 @@ class Store:
             vm.image = self.default_image()
             if not vm.image:
                 raise ValueError("no image: the file names none and no default image is set (Settings)")
+        if any(vm.uses_default_layout):
+            vm.with_layout(self.default_layout())
         return vm
+
+    def default_layout(self) -> DiskLayout:
+        """settings.default_layout; the built-in one when proxer.yaml does not load."""
+        try:
+            return self.load_settings().default_layout
+        except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError) as e:
+            log.debug("default layout not available: proxer.yaml does not load (%s)", type(e).__name__)
+            return DiskLayout()
 
     def default_image(self) -> str:
         """settings.default_image; empty when there is none or proxer.yaml does not load."""
@@ -818,6 +830,58 @@ class Store:
                         + (f" (image written into {', '.join(changed)})" if changed else ""))
         return changed
 
+    def migrate_default_layout(self) -> list[str]:
+        """Up to 0.11 a machine had one disk, 32 GB unless its file said otherwise. Since 0.12 a file without
+        ``disk`` or ``disks`` gets settings.default_layout. Once, for a workspace whose proxer.yaml has no
+        ``default_layout`` yet: every vms/*.yaml gets what it had written into it (the old 32 GB where it
+        named no disk, and no data disks), so it keeps its layout whatever the setting becomes, and the
+        setting is added. Returns the changed VM files."""
+        p = self.root / "proxer.yaml"
+        try:
+            raw = yaml.safe_load(p.read_text()) or {}
+        except (yaml.YAMLError, OSError) as e:
+            log.warning("proxer.yaml does not load, default layout not migrated: %s", str(e).splitlines()[0][:200])
+            return []
+        if not isinstance(raw, dict) or "default_layout" in raw:
+            return []
+        changed = []
+        with self.lock:
+            for f in sorted(self.vms_dir.glob("*.yaml")):
+                try:
+                    data = yaml.safe_load(f.read_text())
+                except (yaml.YAMLError, OSError):
+                    continue  # a broken file stays as it is (see broken_vms())
+                if not isinstance(data, dict) or ("disk" in data and "disks" in data):
+                    continue
+                data.setdefault("disk", {"size_gb": 32})
+                data.setdefault("disks", [])
+                _write_yaml(f, data)
+                changed.append(f.stem)
+            raw["default_layout"] = DiskLayout().model_dump(mode="json", exclude_none=True)
+            _write_yaml(p, raw)
+            self._baseline_gets_disks()
+            self.commit("proxer: default disk layout as a setting"
+                        + (f" (layout written into {', '.join(changed)})" if changed else ""))
+        return changed
+
+    def _baseline_gets_disks(self) -> None:
+        """The module that sets the data disks up on the guest joins a baseline written before it existed
+        (it does nothing on a machine without data disks). Not when the baseline still names ``base``
+        (migrate_split_modules() adds it then) or the workspace has its own module ``disks``."""
+        p = self.root / "baseline.yaml"
+        try:
+            data = yaml.safe_load(p.read_text()) if p.exists() else None
+        except (yaml.YAMLError, OSError):
+            return
+        mods = data.get("modules") if isinstance(data, dict) else None
+        if not isinstance(mods, list) or (self.modules_dir / "disks" / "module.yaml").exists():
+            return
+        ids = [m.get("id") for m in mods if isinstance(m, dict)]
+        if "disks" in ids or "base" in ids:
+            return
+        data["modules"] = [{"id": "disks"}, *mods]
+        _write_yaml(p, data)
+
     def migrate_split_modules(self) -> list[str]:
         """Up to 0.11 the module ``base`` held the whole base setup and ``router`` every part of a router.
         Both are split into one module per concern (see SPLIT_MODULES). Every list of modules in the
@@ -981,6 +1045,7 @@ def _base_split(inp: dict) -> list[tuple[str, dict]]:
     def take(pairs: dict[str, str]) -> dict:
         return {new: inp[old] for old, new in pairs.items() if old in inp}
     return [
+        ("disks", {}),
         ("qemu-guest-agent", {}),
         ("timezone", take({"timezone": "timezone"})),
         ("apt", take({"extra_packages": "packages", "upgrade": "upgrade"})),

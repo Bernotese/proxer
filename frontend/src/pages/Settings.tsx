@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { Card, ErrorBox, Field, FormArea, ListInput, ReadOnlyNote } from '../components/ui'
+import { DataDisksEditor } from '../components/DiskLayout'
 import { NotificationsCard } from '../components/NotificationsCard'
 import { useDirtyGuard } from '../router'
 import { Icon } from '../components/icons'
@@ -101,6 +102,19 @@ export default function SettingsPage({ authEnabled, minPassword = 8 }: { authEna
                 {s.default_image && !(images ?? []).some((i) => i.id === s.default_image) && !(s.default_image in s.templates) && <option value={s.default_image}>{s.default_image}{images ? ' (unknown)' : ''}</option>}
               </select>
             </Field>
+            <div className="field">
+              <span className="field-label">Default disk layout</span>
+              <span className="field-hint">
+                What a new machine starts with: the size of its boot disk and its data disks with partitions, file systems and mount points.
+                Each machine can change it for itself (Basics → Data disks). Machines that exist keep the layout they have.
+              </span>
+              <div className="row gap">
+                <Field label="Boot disk (GB)" hint="The root file system; it keeps the partitions of the image and grows with this size.">
+                  <input type="number" min={1} max={65536} value={s.default_layout.root_gb || ''} onChange={(e) => set({ default_layout: { ...s.default_layout, root_gb: Number(e.target.value) } })} />
+                </Field>
+              </div>
+              <DataDisksEditor disks={s.default_layout.disks} onChange={(disks) => set({ default_layout: { ...s.default_layout, disks } })} defaultStorage={s.default_storage} />
+            </div>
             <Field label="SSH user" hint="Default login user created on new machines.">
               <input value={s.ssh_user} onChange={(e) => set({ ssh_user: e.target.value })} />
             </Field>

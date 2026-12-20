@@ -98,6 +98,125 @@ class Disk(BaseModel):
         return _match(STORAGE_RE, "storage id", v) if v else None
 
 
+MAX_DATA_DISKS = 8
+MAX_PARTITIONS = 8
+# Proxmox slot of the first data disk. scsi0 is the boot disk and scsi1 (or ide2) the cloud-init drive; the
+# data disks Proxer manages start well above, so a disk somebody attached by hand is never taken for one.
+DATA_DISK_SLOT = 10
+MOUNT_RE = re.compile(r"^(/[A-Za-z0-9._+-]+)+$")
+MOUNT_OPT_RE = re.compile(r"^[A-Za-z0-9_.=:+-]+(,[A-Za-z0-9_.=:+-]+)*$")
+FS_LABEL_RE = re.compile(r"^[A-Za-z0-9_.-]{1,12}$")
+# Where a data disk must not be mounted: the image's own file system holds these, and the machine needs
+# them before any further disk is there.
+SYSTEM_MOUNTS = ("/boot", "/dev", "/proc", "/sys", "/run", "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/root")
+
+
+class Partition(BaseModel):
+    """One partition of a data disk with its file system and mount point (or swap)."""
+    model_config = ConfigDict(extra="forbid")
+    mount: str | None = None  # absolute path, e.g. /var/lib/docker; none for swap
+    fs: Literal["ext4", "xfs", "swap"] = "ext4"
+    size_gb: int | None = Field(None, ge=1, le=65536)  # None = the rest of the disk (the last partition only)
+    options: str = "defaults"  # mount options (fstab)
+    label: str | None = None  # file system label
+
+    @field_validator("mount")
+    @classmethod
+    def _mount(cls, v: str | None) -> str | None:
+        v = (v or "").strip()
+        if not v:
+            return None
+        v = v.rstrip("/") or "/"
+        if v == "/":
+            raise ValueError("/ is the boot disk (its size is disk.size_gb); a data disk needs another mount point")
+        if not MOUNT_RE.match(v) or len(v) > 255 or any(p in (".", "..") for p in v.split("/")):
+            raise ValueError("an absolute path of letters, digits and . _ + -, e.g. /var/lib/docker")
+        if any(v == m or v.startswith(m + "/") for m in SYSTEM_MOUNTS):
+            raise ValueError(f"{v} belongs to the system (it is needed before a data disk is there); use a place "
+                             f"like /var, /var/lib/docker, /home, /srv or /data")
+        return v
+
+    @field_validator("options")
+    @classmethod
+    def _options(cls, v: str) -> str:
+        v = (v or "").strip() or "defaults"
+        if not MOUNT_OPT_RE.match(v) or len(v) > 200:
+            raise ValueError("mount options as in fstab, e.g. defaults,noatime")
+        return v
+
+    @field_validator("label")
+    @classmethod
+    def _label(cls, v: str | None) -> str | None:
+        v = (v or "").strip()
+        if v and not FS_LABEL_RE.match(v):
+            raise ValueError("up to 12 letters, digits and . _ -")
+        return v or None
+
+    @model_validator(mode="after")
+    def _kind(self) -> Partition:
+        if self.fs == "swap":
+            if self.mount:
+                raise ValueError("swap has no mount point")
+            self.options = "sw" if self.options == "defaults" else self.options
+        elif not self.mount:
+            raise ValueError("a mount point is needed (or fs: swap)")
+        return self
+
+
+class DataDisk(BaseModel):
+    """A further disk of a VM (after the boot disk) and how it is partitioned. It only grows, and Proxer
+    never formats a partition that holds a file system already."""
+    model_config = ConfigDict(extra="forbid")
+    size_gb: int = Field(ge=1, le=65536)
+    storage: str | None = None  # where a new disk is created; falls back to settings.default_storage
+    partitions: list[Partition] = Field(default_factory=list, max_length=MAX_PARTITIONS)
+
+    @field_validator("storage")
+    @classmethod
+    def _storage(cls, v: str | None) -> str | None:
+        return _match(STORAGE_RE, "storage id", v) if v else None
+
+    @model_validator(mode="after")
+    def _sizes(self) -> DataDisk:
+        parts = self.partitions
+        for n, p in enumerate(parts, 1):
+            if p.size_gb is None and n != len(parts):
+                raise ValueError(f"partition {n}: only the last partition can take the rest of the disk (give "
+                                 f"it a size)")
+        fixed = sum(p.size_gb or 0 for p in parts)
+        rest = bool(parts) and parts[-1].size_gb is None
+        if fixed > self.size_gb or (rest and fixed >= self.size_gb):
+            raise ValueError(f"the partitions need {fixed} GB{' plus the rest' if rest else ''}, the disk has "
+                             f"{self.size_gb} GB")
+        return self
+
+
+def check_layout(disks: list[DataDisk]) -> list[DataDisk]:
+    """What one disk cannot see: a mount point used twice, more than one swap is fine."""
+    seen: dict[str, int] = {}
+    for n, d in enumerate(disks, 1):
+        for p in d.partitions:
+            if p.mount and p.mount in seen:
+                raise ValueError(f"{p.mount} is mounted twice (disk {seen[p.mount]} and disk {n})"
+                                 if seen[p.mount] != n else f"{p.mount} is mounted twice on disk {n}")
+            if p.mount:
+                seen[p.mount] = n
+    return disks
+
+
+class DiskLayout(BaseModel):
+    """The layout a new machine starts with (settings.default_layout): the size of the boot disk and the
+    data disks with their partitions. A machine that names its own keeps its own."""
+    model_config = ConfigDict(extra="forbid")
+    root_gb: int = Field(32, ge=1, le=65536)
+    disks: list[DataDisk] = Field(default_factory=list, max_length=MAX_DATA_DISKS)
+
+    @field_validator("disks")
+    @classmethod
+    def _disks(cls, v: list[DataDisk]) -> list[DataDisk]:
+        return check_layout(v)
+
+
 class Network(BaseModel):
     """One network card: net<i> and ipconfig<i> on Proxmox (cloud-init configures the address)."""
     bridge: str | None = None  # falls back to settings.default_bridge
@@ -167,7 +286,13 @@ class VM(BaseModel):
                                                    "image from the settings (default_image).")
     cores: int = Field(2, ge=1, le=512)
     memory_mb: int = Field(2048, ge=128)
+    # The boot disk: the image's own partitions, its root file system grows with the disk. Left out in a
+    # file or an API request = settings.default_layout.root_gb.
     disk: Disk = Field(default_factory=Disk)
+    # Further disks with their partitions, file systems and mount points (the module `disks` sets them up
+    # on the guest). Left out (null) = settings.default_layout.disks, filled in by the store and the API;
+    # an empty list = none. Disks only grow, and a disk taken out of the list stays on Proxmox.
+    disks: list[DataDisk] | None = Field(None, max_length=MAX_DATA_DISKS)
     # net0, net1, ...: the first card carries the default gateway and is the one Proxer reaches the VM on.
     networks: list[Network] = Field(default_factory=lambda: [Network()], min_length=1, max_length=MAX_NICS)
     user: str = "proxer"
@@ -202,6 +327,25 @@ class VM(BaseModel):
                 rest = list(data.get("networks") or [])[1:]
                 data["networks"] = [legacy if legacy is not None else {}, *rest]
         return data
+
+    @field_validator("disks")
+    @classmethod
+    def _disks(cls, v: list[DataDisk] | None) -> list[DataDisk] | None:
+        return check_layout(v) if v is not None else None
+
+    @property
+    def uses_default_layout(self) -> tuple[bool, bool]:
+        """(boot disk size, data disks): True where the file or request this VM was read from named none."""
+        return "disk" not in self.model_fields_set, self.disks is None
+
+    def with_layout(self, layout: DiskLayout) -> VM:
+        """This VM with the default layout filled in where it names none (in place; returns self)."""
+        root, data = self.uses_default_layout
+        if root and not self.imported:
+            self.disk = Disk(size_gb=layout.root_gb)
+        if data:
+            self.disks = [] if self.imported else [d.model_copy(deep=True) for d in layout.disks]
+        return self
 
     @property
     def uses_default_image(self) -> bool:
@@ -310,7 +454,7 @@ Machine = VM | Host  # everything modules, updates and job scopes work on
 
 
 # The base setup of a machine, one module per concern (up to 0.11 the single module `base`).
-BASELINE_MODULES = ("qemu-guest-agent", "timezone", "apt", "unattended-upgrades", "ssh-hardening", "journald")
+BASELINE_MODULES = ("disks", "qemu-guest-agent", "timezone", "apt", "unattended-upgrades", "ssh-hardening", "journald")
 
 
 class Baseline(BaseModel):
@@ -1134,6 +1278,10 @@ class Settings(BaseModel):
     # The image of a machine that names none: preselected for a new machine in the UI and used for a
     # vms/*.yaml file or an API request without `image`. An image id or a static template key; empty = none.
     default_image: str = DEFAULT_IMAGE
+    # The disk layout of a machine that names none: preselected for a new machine in the UI and used for a
+    # vms/*.yaml file or an API request without `disk` / `disks`. Changing it never changes a machine that
+    # exists: its file holds its own layout.
+    default_layout: DiskLayout = Field(default_factory=DiskLayout)
     # How people reach this Proxer (e.g. https://proxer.lab:8443). Used for links in notifications.
     public_url: str | None = None
     # How much the service logs: debug, info, warning or error. Unset = PROXER_LOG_LEVEL (default info).

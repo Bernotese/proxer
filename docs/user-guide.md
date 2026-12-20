@@ -313,6 +313,7 @@ missing, the connection status in the top line shows a warning.
 | Storage | The disk storage for new VMs (`default_storage`, e.g. `local-lvm`) |
 | Bridge | The network bridge for new VMs (`default_bridge`, e.g. `vmbr0`) |
 | Default image | The image a new machine starts with in the editor, and the image of a `vms/*.yaml` file or an API request that names none (`default_image`). One of your images or static templates; "none" leaves the choice to each machine. |
+| Default disk layout | What a new machine starts with (`default_layout`): the size of its boot disk (`root_gb`) and its data disks with partitions, file systems and mount points. See [Disks and partitions](#disks-and-partitions). |
 | SSH user | The login user that cloud-init creates and that Proxer uses over SSH |
 | Default SSH public keys | One per line. Used for machines that have no keys of their own. |
 
@@ -492,7 +493,9 @@ An existing machine shows the same four areas as tabs, in any order.
 | Check the modules on the guest during drift checks (step Modules) | `guest_drift`, see [section 8](#8-drift-adopt-revert-fix) |
 
 **Size:** Small (2 vCPU, 2 GB, 32 GB disk), Medium (4 vCPU, 4 GB, 64 GB) or Large (8 vCPU, 16 GB,
-128 GB), or **Custom** for your own CPU cores, memory (MiB) and disk size (GB). Disks can only **grow**.
+128 GB), or **Custom** for your own CPU cores, memory (MiB) and disk size (GB). This is the boot disk; a new
+machine starts with the size of the default layout. Further disks with their partitions are under
+**Data disks** ([Disks and partitions](#disks-and-partitions)). Disks can only **grow**.
 Shrinking shows an error in the plan. The storage is used when the VM is created; changing it
 later does not move the disk of an existing VM.
 
@@ -510,6 +513,68 @@ default keys from Settings. Proxer's own key is always added.
 **Save & commit** writes `vms/<name>.yaml` and commits it. Nothing changes on Proxmox yet.
 The editor asks before you leave it with unsaved changes (so do the job editor, the module
 editor and Settings); the save button shows a dot while there are any.
+
+### Disks and partitions
+
+Every VM has its **boot disk** (`disk`): it comes from the image, keeps the image's partitions, and
+its root file system grows to the size you set. Next to it a machine can have up to eight **data
+disks** (`disks`, Basics → Data disks), each with its own partitions:
+
+| Field | Meaning |
+|---|---|
+| Size (GB) | Size of the disk. It only grows. |
+| Storage | Where the disk is created. Empty = the default storage. An existing disk is never moved. |
+| Mount point | Where the partition is mounted, e.g. `/var/lib/docker`, `/var/log`, `/home`, `/srv`, `/data`. Not `/` and nothing the system needs before a data disk is there (`/boot`, `/etc`, `/usr`, `/bin`, `/sbin`, `/lib`, `/root`, …). |
+| File system | `ext4`, `xfs` or `swap` (swap has no mount point) |
+| Size (GB) of a partition | Empty on the last partition = the rest of the disk; that partition then grows with the disk. |
+| Mount options, Label | As in `/etc/fstab` (default `defaults`); an optional file system label |
+
+```yaml
+disk: {size_gb: 32}
+disks:
+  - size_gb: 100
+    partitions:
+      - {mount: /var/log, size_gb: 20}
+      - {fs: swap, size_gb: 4}
+      - {mount: /var/lib/docker, fs: xfs, options: "defaults,noatime"}   # the rest
+  - size_gb: 500
+    storage: tank
+    partitions: [{mount: /srv/backup}]
+```
+
+The editor and the API refuse a layout that cannot work: partitions that need more than the disk
+has, a mount point used twice (on one disk or across disks), a mount point that belongs to the
+system, a partition "rest of the disk" that is not the last one.
+
+Two things make a layout real. **Apply** adds the disks on Proxmox (slots `scsi10`, `scsi11`, … in
+the order of the list, so a disk you attached by hand is never taken for one) and grows them. The
+module **`disks`** ("Disks and file systems", in the baseline by default) sets them up on the guest:
+GPT partition table, partitions, file systems, an `/etc/fstab` entry by UUID, mount. It has no
+inputs: the layout of the machine is its input. A machine with partitions but without that module
+shows a warning.
+
+Proxer only ever **adds** here:
+
+- A disk is partitioned only while it is empty, and a partition that holds a file system is never
+  formatted again. A partition with another file system than the layout names is an error of the
+  run, not a reason to format.
+- A disk grows, never shrinks (a smaller size is an error in the plan). The last partition and its
+  file system grow with it. New partitions can be added at the end while there is room.
+- A disk or partition you take out of the layout **stays** on Proxmox and on the guest, with its
+  data. Remove it yourself when you mean it.
+- A mount point that already has content on the boot disk (e.g. `/var/log`) is moved: the content
+  is copied to the new file system first. Programs with open files there keep the old place until
+  they restart, so the machine then asks for a reboot.
+- Replacing a VM (another image, storage or node, with "Allow replacing") destroys it **with its
+  data disks**.
+
+**The default layout** (Settings → Defaults → Default disk layout, `default_layout` in
+`proxer.yaml`) is what a new machine starts with: the editor fills it in, and a `vms/*.yaml` file or
+an API request that names no `disk` or no `disks` gets it. Every machine can deviate from it, and
+once saved its layout is its own: changing the default later changes no machine that exists. (On
+the first start of 0.12 Proxer writes the layout they had, 32 GB unless the file said otherwise and
+no data disks, into the machine files that named none, in one commit.) Imported VMs and physical
+hosts get no data disks from the default.
 
 ### Network cards
 
@@ -838,7 +903,7 @@ before a run, so a typo in a port or a database name is caught before it reaches
 
 The baseline (`baseline.yaml` in the workspace) is a list of modules, with values, that every
 machine gets **before its own modules**. By default it holds the base setup of a machine, one
-module per concern: **QEMU guest agent**, **Timezone**, **APT packages**, **Unattended upgrades**,
+module per concern: **Disks and file systems**, **QEMU guest agent**, **Timezone**, **APT packages**, **Unattended upgrades**,
 **SSH hardening** and **Journal (journald)**. Edit it with **Edit baseline** on the Modules page:
 tick modules, set their values, switch the baseline off, or exclude machines. A machine can also
 opt out in its editor (Modules tab, *This machine gets the baseline*). When a machine lists a
@@ -851,7 +916,7 @@ machine gets is the baseline's list plus its own.
 Up to 0.11 the base setup was the single module `base`, and one `router` module did everything a
 router does. Both are split up. A workspace from an older version is changed over when Proxer
 starts: every list that names `base` (baseline, machines, hosts, the module lists of jobs, the
-module defaults of images) gets the six modules in its place with the old values under their new
+module defaults of images) gets the modules of the base setup in its place with the old values under their new
 names, and a `router` entry becomes `router` plus the modules for what was switched on (DHCP, DNS,
 firewall, port forwards). The guests end up configured as before; the change is one commit in the
 workspace (History). A module `base` or `router` of your own in `modules/` is left as it is.
@@ -860,6 +925,7 @@ workspace (History). A module `base` or `router` of your own in `modules/` is le
 
 | Module | What it does | Inputs |
 |---|---|---|
+| `disks` | Sets up the data disks of the machine as its layout says: partition table, partitions, ext4/xfs/swap, fstab entry, mount. Only adds, never formats again. Does nothing without data disks. In the baseline by default. See [Disks and partitions](#disks-and-partitions). | none (the layout of the machine) |
 | `qemu-guest-agent` | The guest agent Proxmox reads addresses through; on dracut guests (Ubuntu 26.04+) no networking in the initramfs. Does nothing on a physical host. In the baseline by default. | none |
 | `timezone` | The machine's timezone. In the baseline by default. | `timezone` |
 | `apt` | Packages to install and to remove, an APT proxy, extra package sources, recommended packages on or off, optional package upgrade on every run (`upgrade`, off by default: updates are rolled out from the Updates page or an `upgrade` job). In the baseline by default. | `packages`, `absent`, `upgrade`, `proxy`, `install_recommends`, `sources` |
@@ -1909,6 +1975,8 @@ written. The log of a single run (what a job did on which machine) is on the run
 | Plan error: "no template for image … yet" | Build the image under Images first, or add a static template. |
 | Plan error: "VM … exists but is not managed by Proxer" | The VM ID in the spec belongs to a VM without the `proxer` tag. Pick another ID, or add the tag in Proxmox. |
 | Plan error: "disks can only grow" | Set the disk size back, or recreate the VM. |
+| Module `disks`: "disk … not found on the machine" | The disk is in the layout but not attached yet: run **apply** first (a full rollout does both in order). |
+| Module `disks`: "… already holds a … file system" | The partition has another file system than the layout names. Proxer never formats it: set the layout to what is there, or empty the partition yourself. |
 | Image build: "cannot write the cloud-init snippet" | `/mnt/proxer-storage/snippets` is missing or not writable. Check `pct config <CTID>` for the `mp0` line and the owner ([first-deploy.md](first-deploy.md), step 1). |
 | Image build: `download-url` 400, "wrong content type" | Storage `proxer` lacks `import` (`pvesm set proxer --content snippets,import`) or PVE is older than 8.4. |
 | Image build: "did not power off" | The build VM could not reach the package mirrors (bridge, VLAN, DHCP). Open its console in Proxmox. It is kept for debugging. |

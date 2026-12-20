@@ -1,6 +1,6 @@
 [project]
 name = "proxer"
-version = "0.11.2"
+version = "0.12.0"
 description = "Proxmox homelab brain: VMs, images and modules from one web UI, API and git repo"
 requires-python = ">=3.11"
 license = "Apache-2.0"
