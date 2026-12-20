@@ -11,6 +11,7 @@ import { Led, Modal } from './components/ui'
 import CommandPalette, { type PaletteItem } from './components/CommandPalette'
 import Login from './pages/Login'
 import SessionExpired from './components/SessionExpired'
+import Dashboard from './pages/Dashboard'
 import VmList from './pages/VmList'
 import VmEditor from './pages/VmEditor'
 import Hosts from './pages/Hosts'
@@ -35,13 +36,15 @@ import Certificates from './pages/Certificates'
 
 /** One entry of the navigation: [path, label, icon]. */
 type NavItem = [string, string, string]
+/** The start page: the first entry of the island and where the logo leads. Its key is D. */
+const HOME: NavItem = ['', 'Dashboard', 'dashboard']
 /**
- * The navigation island: ten areas in three groups. The digit keys 1-9 and 0 jump to them in this order.
- * Add an area by adding a line to its group (an eleventh has no digit key).
+ * The navigation island: the dashboard, then ten areas in three groups. The digit keys 1-9 and 0 jump to
+ * the areas in this order. Add an area by adding a line to its group (an eleventh has no digit key).
  */
 const NAV: { group: string; items: NavItem[] }[] = [
   { group: 'Build', items: [
-    ['', 'Machines', 'machines'],
+    ['machines', 'Machines', 'machines'],
     ['images', 'Images', 'image'],
     ['modules', 'Modules', 'modules'],
     ['variables', 'Variables', 'variables'],
@@ -71,15 +74,15 @@ const SETTINGS: NavItem = ['settings', 'Settings', 'settings']
 const ADMIN_PAGES = new Set(['users', 'logs'])
 const AREAS = NAV.flatMap((g) => g.items)
 const DIGITS = '1234567890'
-const LABELS = Object.fromEntries([...AREAS, ...MORE, SETTINGS].map(([path, label]) => [path, label]))
+const LABELS = Object.fromEntries([HOME, ...AREAS, ...MORE, SETTINGS].map(([path, label]) => [path, label]))
 const SUB_LABELS: Record<string, string> = { new: 'New', edit: 'Edit' }
 
 /** The path shown beside the logo: the area, then what is open inside it. */
 function crumbs(route: string[]): { label: string; href?: string }[] {
   const [head, ...rest] = route
-  if (head === 'vms') return [{ label: 'Machines', href: '#/' }, { label: rest[0] === 'new' ? 'New machine' : rest[0] ?? '' }]
-  if (head === 'import') return [{ label: 'Machines', href: '#/' }, { label: 'Import from Proxmox' }]
-  const area = { label: LABELS[head ?? ''] ?? head ?? 'Machines', href: `#/${head ?? ''}` }
+  if (head === 'vms') return [{ label: 'Machines', href: '#/machines' }, { label: rest[0] === 'new' ? 'New machine' : rest[0] ?? '' }]
+  if (head === 'import') return [{ label: 'Machines', href: '#/machines' }, { label: 'Import from Proxmox' }]
+  const area = { label: LABELS[head ?? ''] ?? head ?? HOME[1], href: `#/${head ?? ''}` }
   if (!rest.length) return [{ label: area.label }]
   return [area, ...rest.map((seg, i) => ({
     label: SUB_LABELS[seg] ?? seg,
@@ -143,6 +146,7 @@ export default function App() {
 
 const SHORTCUTS: [string[], string][] = [
   [['Ctrl K', '/'], 'Search and jump to a page, machine, host, image or module'],
+  [['D'], 'Open the dashboard'],
   [['1', '…', '9', '0'], 'Open an area of the navigation, in its order'],
   [[','], 'Open the settings'],
   [['T'], 'Switch between light and dark'],
@@ -175,7 +179,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
   useEffect(() => { api.me().then(setMe).catch(() => setMe(null)) }, [])
   useEffect(() => { api.settings().then((s) => setNode(s.default_node ?? '')).catch(() => {}) }, [])
   const moreItems = useMemo(() => MORE.filter(([p]) => !ADMIN_PAGES.has(p) || me?.admin), [me])
-  // keyboard: Ctrl/Cmd+K and "/" search, digits jump to the areas, "," settings, T theme, ? the overview
+  // keyboard: Ctrl/Cmd+K and "/" search, D the dashboard, digits jump to the areas, "," settings, T theme, ? the overview
   const keys = useRef({ toggleTheme })
   useEffect(() => { keys.current = { toggleTheme } })
   useEffect(() => {
@@ -189,6 +193,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
       if (isTyping(e) || e.metaKey || e.ctrlKey || e.altKey || dialogOpen()) return
       const digit = e.key.length === 1 ? DIGITS.indexOf(e.key) : -1
       if (digit >= 0 && AREAS[digit]) { e.preventDefault(); go(`/${AREAS[digit][0]}`) }
+      else if (e.key === 'd' || e.key === 'D') { e.preventDefault(); go('/') }
       else if (e.key === ',') { e.preventDefault(); go('/settings') }
       else if (e.key === 't' || e.key === 'T') { e.preventDefault(); keys.current.toggleTheme() }
       else if (e.key === '?') { e.preventDefault(); setHelp(true) }
@@ -205,8 +210,9 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     document.addEventListener('keydown', onKey)
     return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey) }
   }, [more])
-  const section = route[0] === 'vms' || route[0] === 'import' ? '' : route[0] ?? ''
+  const section = route[0] === 'vms' || route[0] === 'import' ? 'machines' : route[0] ?? ''
   const pages = useMemo<PaletteItem[]>(() => [
+    { label: HOME[1], hint: 'Start page', icon: HOME[2], path: '/' },
     ...NAV.flatMap((g) => g.items.map(([path, label, icon]) => ({ label, hint: g.group, icon, path: `/${path}` }))),
     ...[...moreItems, SETTINGS].map(([path, label, icon]) => ({ label, hint: 'More', icon, path: `/${path}` })),
   ], [moreItems])
@@ -247,7 +253,8 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     case 'logs': page = <Logs />; break
     case 'users': page = <Users />; break
     case 'settings': page = <SettingsPage authEnabled={authEnabled} minPassword={minPassword} />; break
-    default: page = <VmList />
+    case 'machines': page = <VmList />; break
+    default: page = <Dashboard />
   }
 
   return (
@@ -255,7 +262,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     <div className="shell" inert={expired}>
       <a className="skip-link" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus() }}>Skip to content</a>
       <header className="topbar">
-        <a href="#/" className="brand" aria-label="Proxer, to the machines"><span className="orb" aria-hidden="true" />PROXER</a>
+        <a href="#/" className="brand" aria-label="Proxer, to the dashboard"><span className="orb" aria-hidden="true" />PROXER</a>
         <nav className="crumbs" aria-label="Breadcrumb">
           <ol>
             {trail.map((c, i) => (
@@ -293,6 +300,14 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
       <div className="island-wrap">
         <nav className="island" aria-label="Main">
           <div className="island-scroll">
+            <ul aria-label="Start">
+              <li>
+                <a href="#/" className={section === '' ? 'island-home active' : 'island-home'} aria-label={HOME[1]} aria-current={section === '' ? 'page' : undefined}
+                  title={`${HOME[1]} (D)`} aria-keyshortcuts="D">
+                  <Icon name={HOME[2]} size={17} /><span>{HOME[1]}</span>
+                </a>
+              </li>
+            </ul>
             {NAV.map((g, gi) => (
               <Fragment key={g.group}>
                 {gi > 0 && <span className="island-sep" aria-hidden="true" />}

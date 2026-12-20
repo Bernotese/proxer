@@ -52,7 +52,7 @@ export default function ImportVms() {
     <>
       <header className="page-head">
         <div>
-          <a className="muted small" href="#/">← Machines</a>
+          <a className="muted small" href="#/machines">← Machines</a>
           <h1>Import from Proxmox</h1>
           <p className="muted">Take VMs that already exist on Proxmox into the spec. The import writes one file per VM and links it by VM ID; it changes nothing on Proxmox, and the VM keeps running as it is.</p>
         </div>

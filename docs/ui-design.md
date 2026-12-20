@@ -86,7 +86,7 @@ inputs are 38px high (`--control`). Focus is a 2px accent ring with a 2px gap, o
 
 ```
  ● PROXER  Machines / db-01            [Search and jump  Ctrl K] ● pve  ☾ ⚙ v0.11.0
-        ( Machines Images Modules Variables Secrets | Jobs Schedules Updates | Code History | More )
+      ( ▦ Machines Images Modules Variables Secrets | Jobs Schedules Updates | Code History | More )
 
  Machines   4 machines · 3 running · 1 with drift        [Import] [New machine] [Review & roll out]
  +-------------------------------------------------------------------------------------------+
@@ -98,11 +98,12 @@ inputs are 38px high (`--control`). Focus is a 2px accent ring with a 2px gap, o
 - No sidebar. The top line holds the logo, the path of the open page (clickable on sub-pages), the
   search pill, the Proxmox connection (lamp + node), a counter of going runs, the light/dark switch,
   the settings and the version (which opens the shortcut overview).
-- Below it floats the **island**: ten areas in three groups (Build, Run, Trace) and **More** (hosts,
+- Below it floats the **island**: the dashboard (the start page, `#/`; icon only below 1420px), then
+  ten areas in three groups (Build, Run, Trace) and **More** (hosts,
   rollout, integrations, certificates, users, system log). It stays in view while scrolling
   (`--sticky-top` is where sticky page parts stop below it). Add an area by adding one line to `NAV`
   in `App.tsx`. Below 1180px the island shows icons only.
-- Keys: `Ctrl/Cmd+K` or `/` search, `1`-`9` and `0` the ten areas, `,` settings, `T` light/dark,
+- Keys: `Ctrl/Cmd+K` or `/` search, `D` the dashboard, `1`-`9` and `0` the ten areas, `,` settings, `T` light/dark,
   `?` the overview. They do nothing while typing in a field or while a dialog is open.
 - A flow in steps (new machine) is a row of `.steps` pills: the number in an accent circle on the open
   step, a green tick on the ones done. `Ctrl/Cmd+Enter` goes on and saves on the last step. The same

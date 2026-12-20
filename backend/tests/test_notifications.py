@@ -371,7 +371,7 @@ def test_drift_message_only_when_new(env):  # noqa: F811
     got = ntfy_sink(c)
     assert c.put("/api/vms/web01", json=WEB).status_code == 200
     assert run(c, "deploy")["status"] == "succeeded"
-    save(c, {**NTFY, "events": ["drift"]})
+    save(c, {**NTFY, "events": ["drift"]}, public_url="https://proxer.lab")
 
     def check():
         j = run(c, "drift", guests=False)
@@ -385,6 +385,7 @@ def test_drift_message_only_when_new(env):  # noqa: F811
     assert check() == 1
     assert got[0][2]["title"] == "New drift on 1 machine" and "web01: cores" in got[0][2]["message"]
     assert "7" not in got[0][2]["message"]  # names and counts, no values
+    assert got[0][2]["click"] == "https://proxer.lab/#/machines"  # the Machines page holds the drift card
     assert check() == 1
     c.pve.vms[vmid]["config"]["cores"] = 2
     assert check() == 1
@@ -463,4 +464,4 @@ def test_drift_links():
     def path(*vms):
         return drift_message([guest(v, "x") for v in vms], 1, ["pi", "nas"]).path
 
-    assert path("pi") == "hosts/pi" and path("pi", "nas") == "hosts" and path("pi", "web") == "" == path("web")
+    assert path("pi") == "hosts/pi" and path("pi", "nas") == "hosts" and path("pi", "web") == "machines" == path("web")
