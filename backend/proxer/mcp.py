@@ -237,8 +237,11 @@ TOOLS: list[Tool] = [
                       "certificate (issue or renew a Let's Encrypt certificate: target = certificate id, "
                       "or none for every enabled one that is due; options.force). "
                       "apply/deploy take options allow_destroy, allow_replace (replace = a VM whose image, "
-                      "disk storage or node changed is destroyed and built again: its disk is lost; ask the user "
-                      "first). Only here: the steps of a job definition refuse both. Returns the job; follow it "
+                      "disk storage or node changed is destroyed and built again: its disks are lost; ask the "
+                      "user first). allow_replace needs replace_vms = [{vmid, changes}] with the replace changes "
+                      "of the plan tool the user confirmed (field, current, desired, loses), or one target machine: "
+                      "the run stops before it changes anything when its own plan replaces something else. "
+                      "Only here: the steps of a job definition refuse both. Returns the job; follow it "
                       "with get_job.",
          "POST", lambda a: "/api/jobs",
          {"action": {"type": "string", "enum": ["plan", "apply", "configure", "check", "deploy", "destroy", "drift",

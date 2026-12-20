@@ -1,4 +1,6 @@
 """0.8: image/storage change = replace, adopt with the expected value, first import of Proxmox VMs."""
+import time
+
 import pytest
 import yaml
 from fakepve import FakePVE
@@ -6,7 +8,7 @@ from test_api import env, git, run  # noqa: F401 - the fixture is used by name
 from test_mcp import call, token
 
 from proxer.engine import NullReporter
-from proxer.engine.vms import ApplyOptions, VMApplier, adopt, plan
+from proxer.engine.vms import ApplyOptions, VMApplier, adopt, confirmed_values, plan
 from proxer.models import VM, Disk, Network, Settings
 from proxer.proxmox import ProxmoxClient
 
@@ -29,12 +31,33 @@ def client(pve):
     c.close()
 
 
+def seen(p):
+    """The replacements of a plan as a person confirms them on the Rollout page."""
+    by_vm: dict = {}
+    for c in p.changes:
+        if c.kind == "replace":
+            by_vm.setdefault(c.vmid, []).append(c.to_dict())
+    return {vmid: confirmed_values(changes) for vmid, changes in by_vm.items()}
+
+
 def apply(client, vms, s=None, **opts):
     r, ids = NullReporter(), {}
     s = s or Settings()
+    p = plan(client, s, vms, KEY)
+    if opts.get("allow_replace"):
+        opts.setdefault("replace", seen(p))
     ok = VMApplier(client, s, KEY, r, lambda n, i: ids.__setitem__(n, i), lambda *a: None,
-                   ApplyOptions(ip_timeout=1, **opts)).run(plan(client, s, vms, KEY))
+                   ApplyOptions(ip_timeout=1, **opts)).run(p)
     return ok, r, ids
+
+
+def seen_replaces(c):
+    """options.replace_vms for the plan the API shows now."""
+    by_vm: dict = {}
+    for ch in c.get("/api/plan").json()["changes"]:
+        if ch["kind"] == "replace":
+            by_vm.setdefault(ch["vmid"], []).append({k: ch[k] for k in ("field", "current", "desired", "loses")})
+    return [{"vmid": vmid, "changes": changes} for vmid, changes in by_vm.items()]
 
 
 def kinds(p):
@@ -145,7 +168,7 @@ def test_replace_from_the_api_forgets_the_host_key_and_runs_the_modules_again(en
     assert j["status"] == "failed" and kh.exists() and c.guests["web01"] is first_guest
     assert any("not replaced (needs 'allow replace')" in line for line in j["log"])
 
-    j = run(c, "deploy", allow_replace=True)
+    j = run(c, "deploy", allow_replace=True, replace_vms=seen_replaces(c))
     assert j["status"] == "succeeded", "\n".join(j["log"])
     assert not kh.exists()  # the rebuilt guest's new host key is accepted
     assert c.guests["web01"] is not first_guest and c.guests["web01"].scripts  # modules ran on the new guest
@@ -375,7 +398,8 @@ def test_a_job_never_replaces_a_vm(env):  # noqa: F811
     r = c.post("/api/job-defs/nightly/run", json={})
     assert r.status_code == 422 and "a job never replaces VMs" in r.json()["detail"]
 
-    assert run(c, "apply", allow_replace=True)["status"] == "succeeded"  # the Rollout page still can
+    j = run(c, "apply", allow_replace=True, replace_vms=seen_replaces(c))  # the Rollout page still can
+    assert j["status"] == "succeeded", j["log"]
     assert c.get("/api/plan").json()["summary"] == {}
 
 
@@ -405,3 +429,256 @@ def test_allow_replace_is_removed_from_existing_jobs(tmp_path, caplog):
     assert "allow_replace removed from the job(s) nightly" in caplog.text
     assert not st._git("status", "--porcelain").strip() and list(st.broken_jobdefs()) == ["jobs/broken.yaml"]
     assert st.migrate_job_replace() == []  # once
+
+
+# --- a replace is bound to what was confirmed ----------------------------------------------------
+def two_built(client, pve):
+    """web01 (VM 100) and db01 (VM 101, with a data disk), both built from ubuntu-24.04."""
+    ok, r, ids = apply(client, [VM(name="web01"), VM(name="db01", disks=[{"size_gb": 50}])])
+    assert ok and ids == {"web01": 100, "db01": 101}, r.lines
+    pve.calls.clear()
+    return VM(name="web01", vmid=100), VM(name="db01", vmid=101, disks=[{"size_gb": 50}])
+
+
+WRITES = ("POST", "PUT", "DELETE")
+
+
+def test_replace_change_names_every_disk_that_is_lost(pve, client):
+    web, db = two_built(client, pve)
+    p = plan(client, Settings(), [web, db.model_copy(update={"image": "debian-13"})], KEY)
+    ch, = [c for c in p.changes if c.kind == "replace"]
+    assert ch.vmid == 101 and len(ch.loses) == 2 and ch.loses[0].startswith("scsi0: ")
+    assert ch.loses[1] == "scsi10: 50 GB on local-lvm" and ch.to_dict()["loses"] == ch.loses
+
+
+def test_another_vm_in_the_replace_stops_the_run_before_any_write(pve, client):
+    web, db = two_built(client, pve)
+    new_web = web.model_copy(update={"image": "debian-13"})
+    confirmed = seen(plan(client, Settings(), [new_web, db], KEY))  # the person saw: web01 only
+    assert list(confirmed) == [100]
+    new_db = db.model_copy(update={"image": "debian-13"})  # the spec moved on before the run started
+    ok, r, _ = apply(client, [new_web, new_db], allow_replace=True, replace=confirmed)
+    assert not ok and not any(pve.paths(m) for m in WRITES)
+    assert any("db01 (VM 101) would be replaced, but it was not confirmed" in line for line in r.lines)
+    assert any(e["type"] == "replace-changed" for e in r.events)
+    # the identical plan runs, and only what was confirmed is replaced
+    ok, r, _ = apply(client, [new_web, db], allow_replace=True, replace=confirmed)
+    assert ok and len(pve.data_for("DELETE", r"/qemu/100$")) == 1 and not pve.data_for("DELETE", r"/qemu/101$")
+
+
+def test_another_reason_or_another_disk_stops_the_run(pve, client):
+    web, db = two_built(client, pve)
+    new_db = db.model_copy(update={"image": "debian-13"})
+    confirmed = seen(plan(client, Settings(), [web, new_db], KEY))
+    # Proxmox changes between the preview and the run: one more disk on the VM
+    pve.vms[101]["config"]["scsi11"] = "local-lvm:vm-101-disk-2,size=200G"
+    ok, r, _ = apply(client, [web, new_db], allow_replace=True, replace=confirmed)
+    assert not ok and not any(pve.paths(m) for m in WRITES)
+    assert any("scsi11: 200 GB on local-lvm" in line and "not what was confirmed" in line for line in r.lines)
+    del pve.vms[101]["config"]["scsi11"]
+    # another reason for the same VM: it was confirmed for the image, now the storage differs too
+    moved = new_db.model_copy(update={"disk": Disk(size_gb=new_db.disk.size_gb, storage="fast")})
+    ok, r, _ = apply(client, [web, moved], allow_replace=True, replace=confirmed)
+    assert not ok and not any(pve.paths(m) for m in WRITES)
+    assert any("storage local-lvm → fast" in line for line in r.lines)
+    # and the image it was built from is another one than the person saw
+    pve.vms[101]["config"]["tags"] = "proxer;proxer-from-debian-12"
+    ok, r, _ = apply(client, [web, new_db], allow_replace=True, replace=confirmed)
+    assert not ok and not any(pve.paths(m) for m in WRITES)
+
+
+def test_replace_without_confirmed_vms_needs_one_named_machine(pve, client):
+    web, db = two_built(client, pve)
+    new = [web.model_copy(update={"image": "debian-13"}), db.model_copy(update={"image": "debian-13"})]
+    ok, r, _ = apply(client, new, allow_replace=True, replace=None)
+    assert not ok and not any(pve.paths(m) for m in WRITES)
+    assert sum("names no VM" in line for line in r.lines) == 2
+    ok, r, _ = apply(client, new, allow_replace=True, replace=None, only={"web01"})  # one machine, by name
+    assert ok and pve.data_for("DELETE", r"/qemu/100$") and not pve.data_for("DELETE", r"/qemu/101$")
+    # the VM ID alone (the CLI): bound to the VM, not to the values
+    ok, r, _ = apply(client, new, allow_replace=True, replace={101: None})
+    assert ok and pve.data_for("DELETE", r"/qemu/101$"), r.lines
+
+
+def test_confirmed_replace_over_the_api_and_again(env):  # noqa: F811
+    c = env
+    c.pve.add_image_template(9001, image="debian-13", name="debian-13")
+    for n in ("web01", "db01"):
+        assert c.put(f"/api/vms/{n}", json={"name": n}).status_code == 200
+    assert run(c, "apply")["status"] == "succeeded"
+    web = {**c.get("/api/vms/web01").json()["vm"], "image": "debian-13"}
+    assert c.put("/api/vms/web01", json=web).status_code == 200
+    confirmed = seen_replaces(c)
+    assert [x["vmid"] for x in confirmed] == [101] and confirmed[0]["changes"][0]["loses"]
+    # options are strict: a misspelt key or a string for the ID is refused, nothing starts
+    for bad in ([{"vmid": "101"}], [{"vmid": 101, "why": "x"}], [{"vmid": 101, "changes": [{"current": "a"}]}], "101"):
+        r = c.post("/api/jobs", json={"action": "apply", "options": {"allow_replace": True, "replace_vms": bad}})
+        assert r.status_code == 422, r.text
+    # no list and no target: refused by the run, before anything changes
+    c.pve.calls.clear()
+    j = run(c, "apply", allow_replace=True)
+    assert j["status"] == "failed" and any("names no VM" in line for line in j["log"])
+    # the spec changes after the confirmation: a second VM would be replaced
+    db = {**c.get("/api/vms/db01").json()["vm"], "image": "debian-13"}
+    assert c.put("/api/vms/db01", json=db).status_code == 200
+    j = run(c, "deploy", allow_replace=True, replace_vms=confirmed)
+    assert j["status"] == "failed", j["log"]
+    assert any("db01 (VM 100) would be replaced, but it was not confirmed" in line for line in j["log"])
+    assert any("nothing was changed" in line for line in j["log"])
+    assert not any(c.pve.paths(m) for m in WRITES)
+    # confirmed again with the plan as it is now: both are replaced
+    j = run(c, "apply", allow_replace=True, replace_vms=seen_replaces(c))
+    assert j["status"] == "succeeded", j["log"]
+    assert len(c.pve.paths("DELETE")) == 2 and c.get("/api/plan").json()["summary"] == {}
+    # the same run again: the confirmation is still in its options, and nothing is left to replace
+    c.pve.calls.clear()
+    r = c.post(f"/api/jobs/{j['id']}/rerun")
+    assert r.status_code == 200, r.text
+    for _ in range(400):
+        again = c.get(f"/api/jobs/{r.json()['id']}").json()
+        if again["status"] in ("succeeded", "failed"):
+            break
+        time.sleep(0.05)
+    assert again["status"] == "succeeded" and not c.pve.paths("DELETE"), again["log"]
+    # a target machine without a list is one named VM
+    web = {**c.get("/api/vms/web01").json()["vm"], "image": "ubuntu-24.04"}
+    assert c.put("/api/vms/web01", json=web).status_code == 200
+    j = run(c, "apply", "web01", allow_replace=True)
+    assert j["status"] == "succeeded" and c.pve.data_for("DELETE", r"/qemu/101$"), j["log"]
+
+
+def test_cli_replace_needs_the_vm_ids_or_a_name(env, monkeypatch, capsys):  # noqa: F811
+    c = env
+    c.pve.add_image_template(9001, image="debian-13", name="debian-13")
+    for n in ("web01", "db01"):
+        assert c.put(f"/api/vms/{n}", json={"name": n}).status_code == 200
+    assert run(c, "apply")["status"] == "succeeded"  # db01 = VM 100, web01 = VM 101
+    for n in ("web01", "db01"):
+        vm = {**c.get(f"/api/vms/{n}").json()["vm"], "image": "debian-13"}
+        assert c.put(f"/api/vms/{n}", json=vm).status_code == 200
+    from proxer import cli
+
+    class Same:  # the CLI closes its client; the test keeps using this one
+        def __enter__(self):
+            return c
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(cli, "_cli_token", lambda: "t")
+    monkeypatch.setattr(cli, "_http_client", lambda url, token: Same())
+    c.pve.calls.clear()
+    assert cli.main(["apply", "--allow-replace"]) == 1
+    assert "names no VM" in capsys.readouterr().out and not c.pve.paths("DELETE")
+    assert cli.main(["apply", "--allow-replace", "--replace-vmid", "100"]) == 1  # web01 was not named
+    assert "web01 (VM 101) would be replaced, but it was not confirmed" in capsys.readouterr().out
+    assert not c.pve.paths("DELETE")
+    assert cli.main(["apply", "--allow-replace", "--replace-vmid", "100", "--replace-vmid", "101"]) == 0
+    assert len(c.pve.paths("DELETE")) == 2
+    vm = {**c.get("/api/vms/web01").json()["vm"], "image": "ubuntu-24.04"}
+    assert c.put("/api/vms/web01", json=vm).status_code == 200
+    assert cli.main(["apply", "web01", "--allow-replace"]) == 0 and len(c.pve.paths("DELETE")) == 3
+
+
+# --- the last backup before a replace ---------------------------------------------------------
+HOUR = 3600
+
+
+def replace_plan(client, pve, s):
+    """web01 = VM 100 with a data disk, and a spec that replaces it."""
+    ok, r, ids = apply(client, [VM(name="web01", disks=[{"size_gb": 50}])], s)
+    assert ok and ids == {"web01": 100}, r.lines
+    pve.calls.clear()
+    return VM(name="web01", vmid=100, image="debian-13", disks=[{"size_gb": 50}])
+
+
+def backup_of_plan(client, s, new):
+    ch, = [c for c in plan(client, s, [new], KEY).changes if c.kind == "replace"]
+    return ch.backup
+
+
+def test_plan_names_time_and_place_of_the_last_backup(pve, client):
+    s = Settings()
+    new = replace_plan(client, pve, s)
+    assert backup_of_plan(client, s, new)["state"] == "unknown"  # no backup storage is visible at all
+    now = time.time()
+    pve.add_backup(100, now - 30 * HOUR, "nas")
+    pve.add_backup(100, now - 2 * HOUR, "pbs")
+    pve.add_backup(100, now - 1 * HOUR, "pbs", verification={"state": "failed"})  # no proof
+    pve.add_backup(101, now, "pbs")  # another VM
+    b = backup_of_plan(client, s, new)
+    assert b["state"] == "current" and b["storage"] == "pbs" and abs(b["time"] - (now - 2 * HOUR)) < 2
+    assert b["volid"].startswith("pbs:backup/vm/100/") and "on pbs (2 h old)" in b["text"]
+    # stale: older than the configured age
+    b = backup_of_plan(client, s.model_copy(update={"replace_backup_max_age_hours": 1}), new)
+    assert b["state"] == "stale" and "older than 1 h" in b["text"]
+    # missing: the storages are readable and hold nothing for this VM
+    pve.storage_content["pbs"] = pve.storage_content["nas"] = []
+    b = backup_of_plan(client, s, new)
+    assert b["state"] == "missing" and b["text"] == "none found on nas, pbs" and b["time"] is None
+    # not readable: unknown, never "missing"
+    pve.forbidden_storages.add("pbs")
+    b = backup_of_plan(client, s, new)
+    assert b["state"] == "unknown" and "pbs" in b["text"]
+    # switched off: nothing is asked
+    pve.calls.clear()
+    assert backup_of_plan(client, s.model_copy(update={"replace_backup": "off"}), new) is None
+    assert not [p for p in pve.paths("GET") if "/storage" in p]
+    assert not any(pve.paths(m) for m in WRITES)  # the check itself only reads
+
+
+@pytest.mark.parametrize("case", ["stale", "missing", "unreadable"])
+def test_block_rule_keeps_the_vm_before_it_is_stopped(pve, client, case):
+    s = Settings(replace_backup="block")
+    new = replace_plan(client, pve, s)
+    pve.add_backup(100, time.time() - 30 * HOUR, "pbs")
+    if case == "missing":
+        pve.storage_content["pbs"] = []
+    elif case == "unreadable":
+        pve.forbidden_storages.add("pbs")
+    ok, r, _ = apply(client, [new], s, allow_replace=True)
+    assert not ok and any("not replacing: no current backup of VM 100" in line for line in r.lines), r.lines
+    assert not any(pve.paths(m) for m in WRITES) and pve.vms[100]["status"] == "running"
+    assert "scsi10" in pve.vms[100]["config"]
+
+
+def test_block_rule_lets_a_current_backup_through_and_warn_only_says_it(pve, client):
+    s = Settings(replace_backup="block")
+    new = replace_plan(client, pve, s)
+    pve.add_backup(100, time.time() - 3 * HOUR, "pbs")
+    ok, r, _ = apply(client, [new], s, allow_replace=True)
+    assert ok and pve.data_for("DELETE", r"/qemu/100$"), r.lines
+    said = next(i for i, line in enumerate(r.lines) if "last backup of VM 100" in line and "on pbs (3 h old)" in line)
+    assert said < next(i for i, line in enumerate(r.lines) if "stopping VM 100" in line)
+    # warn (the default): a missing backup is said, the confirmed replace still happens
+    s = Settings()
+    pve.storage_content["pbs"] = []
+    back = VM(name="web01", vmid=100, disks=[{"size_gb": 50}])
+    ok, r, _ = apply(client, [back], s, allow_replace=True)
+    assert ok and any(line.startswith("! web01: last backup of VM 100: none found on pbs") for line in r.lines)
+
+
+def test_backup_rule_is_a_validated_setting(env):  # noqa: F811
+    c = env
+    st = c.get("/api/settings").json()
+    st = st.get("settings", st)
+    assert st["replace_backup"] == "warn" and st["replace_backup_max_age_hours"] == 24
+    assert c.put("/api/settings", json={**st, "replace_backup": "sometimes"}).status_code == 422
+    assert c.put("/api/settings", json={**st, "replace_backup_max_age_hours": 0}).status_code == 422
+    assert c.put("/api/settings", json={**st, "replace_backup": "block"}).status_code == 200
+    # over the API: the plan carries the proof, the blocked run changes nothing
+    c.pve.add_image_template(9001, image="debian-13", name="debian-13")
+    assert c.put("/api/vms/web01", json={"name": "web01"}).status_code == 200
+    assert run(c, "apply")["status"] == "succeeded"
+    vm = {**c.get("/api/vms/web01").json()["vm"], "image": "debian-13"}
+    assert c.put("/api/vms/web01", json=vm).status_code == 200
+    c.pve.add_backup(100, time.time() - 100 * HOUR, "pbs")
+    ch, = [x for x in c.get("/api/plan").json()["changes"] if x["kind"] == "replace"]
+    assert ch["backup"]["state"] == "stale" and ch["backup"]["storage"] == "pbs"
+    c.pve.calls.clear()
+    j = run(c, "apply", allow_replace=True, replace_vms=seen_replaces(c))
+    assert j["status"] == "failed" and any("no current backup of VM 100" in line for line in j["log"])
+    assert not any(c.pve.paths(m) for m in WRITES)
+    c.pve.add_backup(100, time.time() - HOUR, "pbs")
+    j = run(c, "apply", allow_replace=True, replace_vms=seen_replaces(c))
+    assert j["status"] == "succeeded", j["log"]

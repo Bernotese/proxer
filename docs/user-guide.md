@@ -365,6 +365,8 @@ Proxer can configure the guest. Add your own key here too, so that you can log i
 | Proxmox pool | `proxer` (set by the installer) | The pool new VMs and templates are put in (`proxmox_pool`); Proxer's role is granted on it |
 | Template VM IDs from / to | 9000–9999 | Range for image build VMs and templates |
 | Drift check every (min) | 15 | `0` turns the automatic drift check off |
+| Backup before a VM is replaced | Show the last backup and warn | What Proxer does about backups before it replaces a VM (`replace_backup`: `warn`, `block`, `off`), see [the last backup before a replace](#the-last-backup-before-a-replace) |
+| Current means at most (hours) | 24 | How old the newest backup may be to count (`replace_backup_max_age_hours`) |
 | Public URL | empty | How people reach Proxer (e.g. `https://proxer.lab:8443`); links in notifications |
 | Log level | default (info) | How much Proxer writes to its own log: `debug`, `info`, `warning` or `error`. Applies when you save. See [Troubleshooting](#16-troubleshooting) |
 
@@ -595,7 +597,8 @@ Proxer only ever **adds** here:
   is copied to the new file system first. Programs with open files there keep the old place until
   they restart, so the machine then asks for a reboot.
 - Replacing a VM (another image, storage or node, with "Allow replacing") destroys it **with its
-  data disks**.
+  data disks**. The plan and the confirmation list every disk that goes, and the newest backup of
+  the VM ([the last backup before a replace](#the-last-backup-before-a-replace)).
 
 **The default layout** (Settings → Defaults → Default disk layout, `default_layout` in
 `proxer.yaml`) is what a new machine starts with: the editor fills it in, and a `vms/*.yaml` file or
@@ -659,7 +662,7 @@ Destructive changes need an explicit tick on the rollout page:
 | Plan line | Cause | Needed |
 |---|---|---|
 | `destroy` | A VM that is tagged `proxer` on Proxmox but is no longer in the spec | **Allow destroying `<names>`**: the tick names the VMs (with their VM IDs) it covers. This only works with an apply for *all* VMs, not for one. |
-| `replace` | The spec names another **image**, another **storage** for the disk, or another **node** than the VM has. An existing VM cannot change these in place: it is destroyed and built again. **All data on its disks is lost.** | **Allow replacing `<names>`**, then a second confirmation that lists each VM and the reason |
+| `replace` | The spec names another **image**, another **storage** for the disk, or another **node** than the VM has. An existing VM cannot change these in place: it is destroyed and built again. **All data on its disks is lost.** | **Allow replacing `<names>`**, then a second confirmation that lists each VM, the reason and every disk that is deleted with it. The run is bound to exactly that: when the plan it makes at its start replaces anything else, it fails before it changes anything |
 | `error` | E.g. the disk would shrink, there is no template for the image, or the VM ID belongs to a VM without the `proxer` tag | Fix the spec |
 | `unmanaged` | An [imported](#import-vms-that-already-exist-on-proxmox) VM that does not carry the `proxer` tag yet. Not an error: runs skip it. | Nothing, or hand it over on its machine page |
 
@@ -1630,8 +1633,18 @@ opted in), `updates` (target: VM or none; option `vulns`, default true: also sca
 vulnerabilities), `upgrade` (target: VM, or `options.all: true`; options `apt`, `packages` (only
 these apt packages), `docker`, `stacks` (list of names, or `null` for all), `prune`, `reboot`),
 and `destroy` (needs a target, or `options.all: true` for every VM in the spec). Options for
-`apply` and `deploy` are `allow_destroy`, `destroy_vmids` and `allow_replace`. These are the
-options of ad-hoc runs; in the steps of a job definition all three are refused.
+`apply` and `deploy` are `allow_destroy`, `destroy_vmids`, `allow_replace` and `replace_vms`. These
+are the options of ad-hoc runs; in the steps of a job definition they are refused.
+
+With `allow_replace`, pass the replacements you checked in the plan as `replace_vms` (the UI does):
+one entry per VM, `{"vmid": 120, "changes": [{"field", "current", "desired", "loses"}]}`, with the
+`replace` changes of `GET /api/plan` as they are. A run plans again when it starts. When that plan
+would replace a VM that is not in the list, or one of them for another reason or with other disks
+(`loses` names every disk of the VM), the run fails before it changes anything and its log says what
+differs: look at the plan again and confirm what it shows now. An entry without `changes` holds for
+the VM ID alone. Without `replace_vms` a replace needs a target machine (`"target": "web01"`): a run
+over everything with only `allow_replace` replaces nothing and fails. Starting the same run again
+keeps its list, so it can only replace what was confirmed for it.
 
 With `allow_destroy`, pass the VM IDs you checked in the plan as `destroy_vmids` (the UI does).
 Nothing is destroyed while a file under `vms/` does not load: fix the file first (the plan lists it
@@ -1667,8 +1680,8 @@ proxer …`. The commands run as the `proxer` user.
 |---|---|
 | `proxer doctor` | Readiness checks |
 | `proxer plan` | Show the plan |
-| `proxer apply [VM] [--allow-destroy] [--allow-replace]` | Apply |
-| `proxer deploy [VM] [--allow-destroy] [--allow-replace]` | Apply and configure |
+| `proxer apply [VM] [--allow-destroy] [--allow-replace [--replace-vmid ID]...]` | Apply. `--allow-replace` needs the VM by name (`proxer apply web01 --allow-replace`) or the VM IDs from `proxer plan` (`--replace-vmid 120 --replace-vmid 121`); alone it replaces nothing and the run fails (up to 0.12 it replaced whatever the plan held when the run started) |
+| `proxer deploy [VM] [--allow-destroy] [--allow-replace [--replace-vmid ID]...]` | Apply and configure, with the same rule |
 | `proxer configure [VM] [--check]` | Run the modules (or check them) |
 | `proxer drift` | Drift check |
 | `proxer image build ID` | Build an image |
@@ -1705,6 +1718,39 @@ Because the key is inside, an archive is as sensitive as all your secrets.
 The backup does not contain your VMs. Back those up with Proxmox (vzdump or PBS). It also leaves
 out Certbot's working folder `/var/lib/proxer/acme`: the certificates themselves are in the secret
 store, and the folder is re-created by the next renewal ([Certificates](#certificates)).
+
+### The last backup before a replace
+
+A replace deletes the VM with all its disks before the new one is cloned, and neither `proxer backup`
+nor a rollback point of the Proxer container holds guest data. So Proxer looks for the newest
+finished backup of the VM on the backup storages of its Proxmox node (vzdump on a directory, NFS or
+Proxmox Backup Server storage) and says what it found: in the plan next to the `replace` change, in
+the confirmation on the Rollout page, and in the log of the run right before the VM is stopped.
+
+| Found | Meaning |
+|---|---|
+| `current` | A backup that is at most "Current means at most (hours)" old, with time and storage |
+| `stale` | The newest backup is older than that |
+| `missing` | The backup storages were read and hold no backup of this VM |
+| `unknown` | A backup storage, or the list of storages, could not be read. That is no proof either way |
+
+A backup whose verification failed (Proxmox Backup Server) does not count. Proxer only reads: it
+creates no backup and restores nothing, and it does not test whether a backup can be restored. Do
+that in Proxmox (restore to a new VM ID) for the machines that matter.
+
+The rule is a setting (Settings, or `proxer set replace_backup block`):
+
+- `warn` (default): the replace you confirmed happens; the log line starts with `!` unless the backup
+  is current.
+- `block`: without a `current` backup the VM is not replaced. The run asks again right before it
+  would stop the VM and fails for this machine with "not replacing: no current backup"; the old VM
+  is kept as it is. `unknown` blocks too.
+- `off`: no check.
+
+Proxer's API token needs read access for this: `Datastore.Audit` on the backup storage
+(`/storage/<id>`), and Proxmox shows the backups of a VM only to a token that may back up that VM
+(`VM.Backup`) or manage the storage. The role the installer creates is limited to Proxer's pool and
+does not include a backup storage, so the answer is `unknown` until you grant that.
 
 ### Encrypted backups
 

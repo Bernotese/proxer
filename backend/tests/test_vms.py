@@ -260,7 +260,7 @@ def test_replace_keeps_the_old_vm_when_the_new_one_cannot_be_built(pve, client):
     pve.add_vm(120, "a", tags="proxer", status="running", node="pve")
     # target node does not exist on the cluster
     ok, r, *_ = apply(client, Settings(), [VM(name="a", vmid=120, node="pve2")],
-                      ApplyOptions(allow_replace=True, ip_timeout=1))
+                      ApplyOptions(allow_replace=True, replace={120: None}, ip_timeout=1))
     assert not ok and 120 in pve.vms and any("old VM is kept" in line for line in r.lines)
     assert not pve.data_for("DELETE", r"/qemu/120$")
     # no template for the image
@@ -268,7 +268,7 @@ def test_replace_keeps_the_old_vm_when_the_new_one_cannot_be_built(pve, client):
     pve.nodes_extra = ["pve3"]
     del pve.vms[9000]
     ok, r, *_ = apply(client, Settings(), [VM(name="b", vmid=121, node="pve3")],
-                      ApplyOptions(allow_replace=True, ip_timeout=1))
+                      ApplyOptions(allow_replace=True, replace={121: None}, ip_timeout=1))
     assert not ok and 121 in pve.vms and any("old VM is kept" in line for line in r.lines)
 
 
@@ -483,12 +483,14 @@ def test_a_conflict_blocks_destroy_and_replace_but_not_other_machines(pve, clien
              VM(name="web", vmid=120), VM(name="twin", vmid=120)]
     files = [f"vms/{n}.yaml" for n in ("keep", "moved", "web", "twin")]
     ok, r, p = conflict_apply(client, s, specs, files,
-                              ApplyOptions(allow_destroy=True, allow_replace=True, destroy_vmids={130}, ip_timeout=1))
+                              ApplyOptions(allow_destroy=True, allow_replace=True, destroy_vmids={130},
+                                           replace={101: None}, ip_timeout=1))
     assert not ok and not pve.paths("DELETE")
     assert {100, 101, 120, 130} <= set(pve.vms) and pve.vms[100]["config"]["cores"] == "4"
     assert r.lines.index(next(x for x in r.lines if "vms/twin.yaml" in x)) < \
         r.lines.index(next(x for x in r.lines if "keep" in x and "vms/" not in x))
     # without the second file the same plan runs
     ok, r, p = conflict_apply(client, s, specs[:3], files[:3],
-                              ApplyOptions(allow_destroy=True, allow_replace=True, destroy_vmids={130}, ip_timeout=1))
+                              ApplyOptions(allow_destroy=True, allow_replace=True, destroy_vmids={130},
+                                           replace={101: None}, ip_timeout=1))
     assert ok and not p.conflicts and 130 not in pve.vms, r.lines
