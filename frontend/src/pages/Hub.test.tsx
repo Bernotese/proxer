@@ -1,0 +1,347 @@
+import { act, type ReactNode } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import Setup, { SETUP_SEEN } from '../components/Setup'
+import { cmpVersion, diffLineClass, sourceLabel } from '../hub'
+import { MeContext } from '../me'
+import type { Me } from '../types'
+import { HubModuleDialog, HubView, RemoveModuleDialog, UploadDialog } from './Hub'
+import { catalog, composePreview, dockerPreview, emptyCatalog, INDEX_URL, nginxPreview, workspaceModule } from './hubFixtures'
+
+const calls = vi.hoisted(() => ({
+  hub: vi.fn(), hubRefresh: vi.fn(), hubModule: vi.fn(), hubInstall: vi.fn(), hubUpdate: vi.fn(), hubRemove: vi.fn(),
+  hubInstallSet: vi.fn(), hubAddImage: vi.fn(), hubUpload: vi.fn(), deleteModule: vi.fn(), modules: vi.fn(), images: vi.fn(),
+}))
+vi.mock('../api', () => {
+  class ApiError extends Error {
+    status: number
+    usedBy?: string[]
+    constructor(message: string, status: number) { super(message); this.status = status }
+  }
+  return { api: calls, ApiError }
+})
+const { ApiError } = await import('../api')
+
+let root: Root
+let host: HTMLElement
+const operator: Me = { kind: 'user', name: 'ops', role: 'operator', scope: 'write', admin: false }
+const viewer: Me = { kind: 'user', name: 'eve', role: 'viewer', scope: 'read', admin: false }
+const show = (ui: ReactNode, me: Me = operator) => act(async () => root.render(<MeContext.Provider value={me}>{ui}</MeContext.Provider>))
+const text = () => document.body.textContent ?? ''
+const button = (label: string | RegExp) => Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
+  .find((b) => (typeof label === 'string' ? b.textContent?.trim() === label : label.test(b.textContent ?? '')))
+const click = (el: Element | undefined | null) => { if (!el) throw new Error('nothing to click'); return act(async () => { (el as HTMLElement).click() }) }
+const cards = () => Array.from(document.querySelectorAll('.hub-card strong')).map((x) => x.textContent)
+const type = (el: HTMLInputElement, value: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, value)
+  el.dispatchEvent(new Event('input', { bubbles: true }))
+})
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  Object.values(calls).forEach((c) => c.mockReset())
+  calls.hub.mockResolvedValue(catalog)
+  localStorage.clear()
+  const overlays = document.createElement('div')
+  overlays.id = 'overlays'
+  host = document.createElement('div')
+  document.body.append(host, overlays)
+  root = createRoot(host)
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+  document.body.innerHTML = ''
+})
+
+describe('hub helpers', () => {
+  it('compares versions by their numbers, a whole number counting as n.0.0', () => {
+    expect(cmpVersion('1.10.0', '1.9.3')).toBeGreaterThan(0)
+    expect(cmpVersion('1.0.0', '1.0.0')).toBe(0)
+    expect(cmpVersion(2, '2.0.0')).toBe(0)
+    expect(cmpVersion('0.9.9', 1)).toBeLessThan(0)
+  })
+  it('names a source: the hub by its name, the snapshot, an upload', () => {
+    expect(sourceLabel(INDEX_URL, catalog.sources)).toBe('Proxer Hub')
+    expect(sourceLabel(INDEX_URL)).toBe('raw.githubusercontent.com')
+    expect(sourceLabel('bundled')).toBe('the snapshot inside Proxer')
+    expect(sourceLabel('upload')).toBe('an uploaded archive')
+    expect(sourceLabel(null)).toBe('this workspace')
+  })
+  it('classes the lines of a unified diff', () => {
+    expect(['--- a', '+++ b', '@@ -1 +1 @@', '+new', '-old', ' same'].map(diffLineClass))
+      .toEqual(['diff-file', 'diff-file', 'diff-hunk', 'diff-add', 'diff-del', undefined])
+  })
+})
+
+describe('hub view', () => {
+  it('lists the hub by category with the state of what is in the workspace', async () => {
+    await show(<HubView onChanged={() => {}} />)
+    expect(cards()).toHaveLength(catalog.modules.length)
+    const docker = Array.from(document.querySelectorAll('.hub-card')).find((c) => c.textContent?.includes('Docker Engine'))!
+    expect(docker.textContent).toContain('hub')
+    expect(docker.textContent).toContain('update 1.1.0')
+    expect(docker.querySelector('button')?.textContent).toBe('Update to 1.1.0')
+    const nginx = Array.from(document.querySelectorAll('.hub-card')).find((c) => c.textContent?.includes('reverse proxy'))!
+    expect(nginx.textContent).toContain('modified')
+    const motd = Array.from(document.querySelectorAll('.hub-card')).find((c) => c.textContent?.includes('greeting'))!
+    expect(motd.textContent).toContain('own module')
+    // a module this Proxer cannot run says why and offers nothing
+    const wg = Array.from(document.querySelectorAll('.hub-card')).find((c) => c.textContent?.includes('WireGuard'))!
+    expect(wg.textContent).toContain('needs Proxer 0.20.0')
+    expect(wg.querySelector('button')).toBeNull()
+    expect(text()).toContain('Proxer Hub')
+  })
+
+  it('searches and filters by category and by state', async () => {
+    await show(<HubView onChanged={() => {}} />)
+    await type(document.querySelector<HTMLInputElement>('input.search')!, 'compose')
+    expect(cards()).toEqual(['Docker', 'Compose app'].sort((a, b) => a.localeCompare(b)))
+    await type(document.querySelector<HTMLInputElement>('input.search')!, '')
+    await click(button(/^\s*Web/))
+    expect(cards()).toEqual(['Caddy', 'Nginx'])
+    await click(button(/^Update available/))
+    expect(cards()).toEqual(['Nginx'])
+    await click(button(/^Every category/))
+    expect(cards()).toEqual(['Docker', 'Nginx'])
+    await type(document.querySelector<HTMLInputElement>('input.search')!, 'nothing-like-this')
+    expect(text()).toContain('No module in the hub matches')
+  })
+
+  it('says when the snapshot stands in for a hub that cannot be reached', async () => {
+    calls.hub.mockResolvedValue({ ...catalog, sources: [{ ...catalog.sources[0], ok: false, error: 'timed out', bundled: true, fetched_at: null }] })
+    await show(<HubView onChanged={() => {}} />)
+    expect(text()).toContain('could not be reached: timed out')
+    expect(text()).toContain('snapshot inside Proxer stands in')
+  })
+
+  it('reads the hub again on Refresh', async () => {
+    calls.hubRefresh.mockResolvedValue({ ...catalog, modules: catalog.modules.slice(0, 2) })
+    await show(<HubView onChanged={() => {}} />)
+    await click(button(/Refresh/))
+    expect(calls.hubRefresh).toHaveBeenCalledTimes(1)
+    expect(cards()).toHaveLength(2)
+  })
+
+  it('shows steps and commands before an install and installs the previewed version', async () => {
+    const changed = vi.fn()
+    calls.hubModule.mockResolvedValue(composePreview)
+    calls.hubInstall.mockResolvedValue({ installed: [{ id: 'docker', version: '1.1.0' }, { id: 'compose-app', version: '1.0.0' }], commit: 'abc' })
+    await show(<HubView onChanged={changed} />)
+    await click(button('Preview & install'))
+    expect(calls.hubModule).toHaveBeenCalledWith('compose-app', undefined)
+    expect(text()).toContain('Start the stack')
+    expect(text()).toContain('Needs docker, not in the workspace yet')
+    await click(button(/^Commands on guests/))
+    expect(document.querySelector('.modal pre.code')?.textContent).toContain('docker compose up -d')
+    await click(button('Install 1.0.0'))
+    expect(calls.hubInstall).toHaveBeenCalledWith('compose-app', '1.0.0')
+    expect(document.querySelector('.modal')).toBeNull()
+    expect(text()).toContain('Installed Compose app 1.0.0, and what it needs: docker.')
+    expect(changed).toHaveBeenCalledTimes(1)
+    expect(calls.hub).toHaveBeenCalledTimes(2)
+  })
+
+  it('installs a set and lists what is missing first', async () => {
+    calls.hubInstallSet.mockResolvedValue({ installed: [{ id: 'disks', version: '1.0.0' }, { id: 'ssh-hardening', version: '1.0.0' }], images: [], commit: 'abc' })
+    await show(<HubView onChanged={() => {}} />)
+    await click(button('Install 2 parts…'))
+    const rows = Array.from(document.querySelectorAll('.hub-set-list li')).map((li) => li.textContent)
+    expect(rows.find((r) => r?.includes('Timezone'))).toContain('in the workspace (1.0.0)')
+    expect(rows.find((r) => r?.includes('Data disks'))).toContain('installs 1.0.0')
+    await click(button('Install 2 parts'))
+    expect(calls.hubInstallSet).toHaveBeenCalledWith('base', false)
+    expect(text()).toContain('Set Base setup: installed 2 modules (disks, ssh-hardening).')
+  })
+
+  it('gives a viewer the preview but no button that writes', async () => {
+    calls.hubModule.mockResolvedValue(composePreview)
+    await show(<HubView onChanged={() => {}} />, viewer)
+    expect(button(/Upload archive/)).toBeUndefined()
+    await click(button('Preview & install'))
+    expect(text()).toContain('Read-only')
+    expect(button('Install 1.0.0')).toBeUndefined()
+  })
+})
+
+describe('update of a hub module', () => {
+  it('opens on the diff and updates an unchanged module without a question', async () => {
+    const done = vi.fn()
+    calls.hubModule.mockResolvedValue(dockerPreview)
+    calls.hubUpdate.mockResolvedValue({ id: 'docker', version: '1.1.0', state: 'hub', commit: 'abc' })
+    await show(<HubModuleDialog id="docker" version="1.1.0" onClose={() => {}} onDone={done} />)
+    expect(calls.hubModule).toHaveBeenCalledWith('docker', '1.1.0')
+    expect(document.querySelectorAll('.diff-add').length).toBeGreaterThan(0)
+    expect(document.querySelectorAll('.diff-del').length).toBe(1)
+    expect(text()).toContain('1 file unchanged: README.md')
+    expect(document.querySelector('.hub-choice')).toBeNull()
+    await click(button('Update to 1.1.0'))
+    expect(calls.hubUpdate).toHaveBeenCalledWith('docker', { version: '1.1.0' })
+    expect(done).toHaveBeenCalledWith('Docker is now version 1.1.0.')
+  })
+
+  it('asks a modified module which version to keep before it does anything', async () => {
+    const done = vi.fn()
+    calls.hubModule.mockResolvedValue(nginxPreview)
+    calls.hubUpdate.mockResolvedValue({ id: 'nginx', version: '1.2.0', state: 'modified', commit: 'abc' })
+    await show(<HubModuleDialog id="nginx" onClose={() => {}} onDone={done} />)
+    expect(text()).toContain('You changed this module')
+    expect(button('Update to 1.2.0')?.disabled).toBe(true)
+    const [replace, keep] = Array.from(document.querySelectorAll<HTMLInputElement>('.hub-choice input'))
+    await click(replace)
+    expect(button('Update to 1.2.0')?.disabled).toBe(false)
+    await click(keep)
+    await click(button('Keep mine, mark as 1.2.0'))
+    expect(calls.hubUpdate).toHaveBeenCalledWith('nginx', { version: '1.2.0', mode: 'keep' })
+    expect(done).toHaveBeenCalledWith('Kept your Nginx; it now counts as version 1.2.0.')
+  })
+
+  it('keeps the dialog open and shows why when the update is refused', async () => {
+    calls.hubModule.mockResolvedValue(dockerPreview)
+    calls.hubUpdate.mockRejectedValue(new ApiError('another job is still running', 409))
+    await show(<HubModuleDialog id="docker" onClose={() => {}} onDone={() => { throw new Error('not done') }} />)
+    await click(button('Update to 1.1.0'))
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('another job is still running')
+    expect(button('Update to 1.1.0')?.disabled).toBe(false)
+  })
+
+  it('offers nothing for a module of your own with the same id', async () => {
+    calls.hubModule.mockResolvedValue({ ...composePreview, installed: { version: '3.0.0', state: 'own' } })
+    await show(<HubModuleDialog id="compose-app" onClose={() => {}} onDone={() => {}} />)
+    expect(text()).toContain('A module of your own with the id compose-app')
+    expect(document.querySelector('.modal button.primary')).toBeNull()
+  })
+})
+
+describe('remove', () => {
+  const hubState = { state: 'hub' as const, version: '1.0.0', source: INDEX_URL, update: null }
+  it('removes an unused hub module through the hub', async () => {
+    const removed = vi.fn()
+    calls.hubRemove.mockResolvedValue({ removed: 'docker', commit: 'abc' })
+    await show(<RemoveModuleDialog m={workspaceModule('docker', 'Docker', hubState)} onClose={() => {}} onRemoved={removed} />)
+    expect(text()).toContain('It stays in the hub and can be installed again.')
+    await click(button(/Remove & commit/))
+    expect(calls.hubRemove).toHaveBeenCalledWith('docker')
+    expect(calls.deleteModule).not.toHaveBeenCalled()
+    expect(removed).toHaveBeenCalled()
+  })
+
+  it('shows where a module is used instead of a remove button', async () => {
+    await show(<RemoveModuleDialog m={workspaceModule('docker', 'Docker', hubState, { used_by: ['web-01'], in_baseline: true })} onClose={() => {}} onRemoved={() => {}} />)
+    expect(Array.from(document.querySelectorAll('.hub-used li')).map((li) => li.textContent)).toEqual(['web-01', 'the baseline'])
+    expect(button(/Remove & commit/)).toBeUndefined()
+    expect(calls.hubRemove).not.toHaveBeenCalled()
+  })
+
+  it('lists what the API names when it refuses (a job, an image)', async () => {
+    const err = new ApiError('module docker is still in use', 409)
+    err.usedBy = ['job nightly', 'image ubuntu-24.04']
+    calls.hubRemove.mockRejectedValue(err)
+    const removed = vi.fn()
+    await show(<RemoveModuleDialog m={workspaceModule('docker', 'Docker', hubState)} onClose={() => {}} onRemoved={removed} />)
+    await click(button(/Remove & commit/))
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('still in use')
+    expect(Array.from(document.querySelectorAll('.hub-used li')).map((li) => li.textContent)).toEqual(['job nightly', 'image ubuntu-24.04'])
+    expect(removed).not.toHaveBeenCalled()
+    expect(button(/Remove & commit/)).toBeUndefined()
+  })
+
+  it('deletes a module of your own through the modules route', async () => {
+    calls.deleteModule.mockResolvedValue({ ok: true, note: '' })
+    await show(<RemoveModuleDialog m={workspaceModule('motd', 'MOTD', { state: 'own', version: null, source: null, update: null })} onClose={() => {}} onRemoved={() => {}} />)
+    await click(button(/Remove & commit/))
+    expect(calls.deleteModule).toHaveBeenCalledWith('motd')
+    expect(calls.hubRemove).not.toHaveBeenCalled()
+  })
+})
+
+describe('upload', () => {
+  const pick = (file: File) => act(async () => {
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]')!
+    Object.defineProperty(input, 'files', { value: [file], configurable: true })
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  it('uploads the archive, and replaces an existing module only after a tick', async () => {
+    const done = vi.fn()
+    const file = new File(['x'], 'motd-1.0.0.tar.gz', { type: 'application/gzip' })
+    calls.hubUpload.mockRejectedValueOnce(new ApiError('module motd exists', 409))
+      .mockResolvedValueOnce({ installed: [{ id: 'motd', version: '1.0.0' }], commit: 'abc' })
+    await show(<UploadDialog onClose={() => {}} onDone={done} />)
+    expect(button('Upload & install')?.disabled).toBe(true)
+    await pick(file)
+    await click(button('Upload & install'))
+    expect(calls.hubUpload).toHaveBeenLastCalledWith(file, false)
+    expect(text()).toContain('module motd exists')
+    expect(button('Replace & commit')?.disabled).toBe(true)
+    await click(document.querySelector('.modal input[type="checkbox"]'))
+    await click(button('Replace & commit'))
+    expect(calls.hubUpload).toHaveBeenLastCalledWith(file, true)
+    expect(done).toHaveBeenCalledWith('Installed from the archive: motd 1.0.0.')
+  })
+
+  it('shows what is wrong with an archive the API refuses', async () => {
+    calls.hubUpload.mockRejectedValue(new ApiError('archive has a link: motd/evil', 400))
+    await show(<UploadDialog onClose={() => {}} onDone={() => { throw new Error('not done') }} />)
+    await pick(new File(['x'], 'bad.tar.gz'))
+    await click(button('Upload & install'))
+    expect(text()).toContain('archive has a link: motd/evil')
+    expect(document.querySelector('.modal input[type="checkbox"]')).toBeNull()
+  })
+})
+
+describe('setup step', () => {
+  const empty = () => { calls.modules.mockResolvedValue([]); calls.images.mockResolvedValue({ images: [], error: null }); calls.hub.mockResolvedValue(emptyCatalog) }
+
+  it('offers the set "base" and an image in an empty workspace and does both with one click', async () => {
+    empty()
+    calls.hubInstallSet.mockResolvedValue({ installed: emptyCatalog.sets[0].modules.map((id) => ({ id, version: '1.0.0' })), images: [], commit: 'abc' })
+    calls.hubAddImage.mockResolvedValue({ id: 'ubuntu-24.04', version: '1.1.0', commit: 'def' })
+    await show(<Setup />)
+    expect(text()).toContain('Set up this workspace')
+    expect(text()).toContain('Base setup')
+    expect(document.querySelector<HTMLInputElement>('.setup-image.active input')?.checked).toBe(true)
+    expect(document.querySelector('.setup-image.active')?.textContent).toContain('Ubuntu 24.04')
+    await click(button('Install the set and add the image'))
+    expect(calls.hubInstallSet).toHaveBeenCalledWith('base')
+    expect(calls.hubAddImage).toHaveBeenCalledWith('ubuntu-24.04')
+    expect(text()).toContain('Installed 4 modules from the hub.')
+    expect(localStorage.getItem(SETUP_SEEN)).toBe('1')
+    await click(button('Open Images'))
+    expect(window.location.hash).toBe('#/images')
+    expect(document.querySelector('.modal')).toBeNull()
+  })
+
+  it('says what was done when the image fails after the set', async () => {
+    empty()
+    calls.hubInstallSet.mockResolvedValue({ installed: [{ id: 'disks', version: '1.0.0' }], images: [], commit: 'abc' })
+    calls.hubAddImage.mockRejectedValue(new ApiError('no route to the hub', 502))
+    await show(<Setup />)
+    await click(button('Install the set and add the image'))
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('The set is installed (1 module), but the image was not added: no route to the hub')
+  })
+
+  it('is put off with "Not now" and does not come back', async () => {
+    empty()
+    await show(<Setup />)
+    await click(button('Not now'))
+    expect(document.querySelector('.modal')).toBeNull()
+    expect(localStorage.getItem(SETUP_SEEN)).toBe('1')
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    await show(<Setup />)
+    expect(document.querySelector('.modal')).toBeNull()
+  })
+
+  it('stays away from a workspace that has modules or images, and from a viewer', async () => {
+    empty()
+    calls.modules.mockResolvedValue([workspaceModule('motd', 'MOTD', undefined)])
+    await show(<Setup />)
+    expect(document.querySelector('.modal')).toBeNull()
+    empty()
+    calls.hub.mockClear()
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    await show(<Setup />, viewer)
+    expect(document.querySelector('.modal')).toBeNull()
+    expect(calls.hub).not.toHaveBeenCalled()
+  })
+})
