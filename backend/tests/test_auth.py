@@ -269,3 +269,111 @@ def test_a_failing_check_gives_its_slot_back(client, mod, monkeypatch):
         for _ in range(4):
             assert c.post("/api/auth/login", json={"password": PW}).status_code == 500
     assert mod.limiter._pending == {} and mod.limiter._fails == {}
+
+
+# --- a session belongs to one account for its whole life ------------------------------------------
+def test_session_is_bound_to_the_account_not_to_the_name(tmp_path):
+    import json
+
+    from proxer.auth import Auth
+    a = Auth(tmp_path / "admin.hash", tmp_path / "session.key")
+    a.set_password("owner password")
+    a.create_user("gina", "first password", "operator")
+    old = a.issue("gina")
+    assert a.session_user(old) == "gina"
+    first_id = json.loads(a.users_file.read_text())["gina"]["id"]
+
+    a.delete_user("gina")
+    assert a.session_user(old) is None
+    a.create_user("gina", "second password", "admin")  # the same name, a new account
+    assert json.loads(a.users_file.read_text())["gina"]["id"] != first_id
+    assert a.session_user(old) is None
+    new = a.issue("gina")
+    assert a.session_user(new) == "gina" and a.session_user(old) is None
+
+    # the new account's sessions still end with a new password, a new role, disabling and logout
+    a.set_password("third password", "gina")
+    assert a.session_user(new) is None
+    new = a.issue("gina")
+    a.update_user("gina", display_name="Gina")  # nothing that ends a session
+    assert a.session_user(new) == "gina"
+    a.update_user("gina", role="viewer")
+    assert a.session_user(new) is None
+    new = a.issue("gina")
+    a.update_user("gina", disabled=True)
+    assert a.session_user(new) is None
+    a.update_user("gina", disabled=False)
+    assert a.session_user(new) is None
+    new, second = a.issue("gina"), a.issue("gina")
+    a.revoke(new)
+    assert a.session_user(new) is None and a.session_user(second) == "gina"
+    assert a.session_user(old) is None
+    assert json.loads(a.users_file.read_text())["gina"]["id"] == a._account_id("gina")  # the id never changes
+
+    # a cookie that names another account's id, or none, is not this account's
+    a.create_user("hugo", "hugo password")
+    exp = second.split(".")[1]
+    for sid in (f"gina-{a._account_id('hugo')}-{a._epoch('gina')}-0123456789abcdef", "gina-0-0123456789abcdef",
+                f"admin-{a._account_id('gina')}-0-0123456789abcdef", "admin-1-0123456789abcdef"):
+        assert a.session_user(f"{sid}.{exp}.{a._sign(f'{sid}.{exp}')}") is None, sid
+
+
+def test_accounts_and_cookies_from_before_account_ids(tmp_path):
+    import json
+    import time
+
+    from proxer.auth import Auth, hash_password
+    a = Auth(tmp_path / "admin.hash", tmp_path / "session.key")
+    a.set_password("owner password")
+    # users.json as an older version wrote it: no id
+    a.users_file.write_text(json.dumps({
+        "ivan": {"hash": hash_password("ivan password"), "role": "operator", "display_name": "", "disabled": False,
+                 "created": 1.0, "epoch": 3},
+        "judy": {"hash": hash_password("judy password"), "role": "viewer", "disabled": False, "epoch": 0}}))
+    exp = int(time.time()) + 600
+
+    def cookie(sid):
+        return f"{sid}.{exp}.{a._sign(f'{sid}.{exp}')}"
+
+    # the owner's cookies keep working (both older forms), a further user's old cookie does not
+    assert a.session_user(cookie("admin-0-0123456789abcdef")) == "admin"
+    assert a.session_user(cookie("admin-0123456789abcdef")) == "admin"
+    assert a.session_user(cookie("ivan-3-0123456789abcdef")) is None
+    assert a.session_user(cookie("judy-0-0123456789abcdef")) is None
+    assert "id" not in json.loads(a.users_file.read_text())["ivan"]  # reading a cookie changes nothing
+
+    # the account gets its id at the next login and keeps everything else
+    assert a.check_password("ivan password", "ivan")
+    data = json.loads(a.users_file.read_text())
+    assert len(data["ivan"]["id"]) == 16 and data["ivan"]["epoch"] == 3 and data["ivan"]["role"] == "operator"
+    assert "id" not in data["judy"]
+    tok = a.issue("ivan")
+    assert a.session_user(tok) == "ivan" and a.session_user(cookie("ivan-3-0123456789abcdef")) is None
+    # also without a login in between (a cookie issued right after a password change)
+    judy = a.issue("judy")
+    assert a.session_user(judy) == "judy" and json.loads(a.users_file.read_text())["judy"]["id"] in judy
+    assert a.session_user(tok) == "ivan"
+    assert a.session_user(a.issue()) == "admin"
+
+
+def test_deleted_and_recreated_user_over_the_api(client, mod):
+    client.post("/api/auth/login", json={"password": PW})
+    assert client.post("/api/users", json={"name": "kim", "password": "kim password 1", "role": "admin"}
+                       ).status_code == 200
+    with TestClient(mod.app) as old:
+        assert old.post("/api/auth/login", json={"username": "kim", "password": "kim password 1"}).status_code == 200
+        assert old.get("/api/users").status_code == 200
+        assert client.delete("/api/users/kim").status_code == 200
+        assert old.get("/api/vms").status_code == 401
+        assert client.post("/api/users", json={"name": "kim", "password": "kim password 2", "role": "viewer"}
+                           ).status_code == 200
+        assert old.get("/api/vms").status_code == 401 and old.get("/api/users").status_code == 401
+        assert not old.get("/api/auth/status").json()["logged_in"]
+        with TestClient(mod.app) as new:
+            assert new.post("/api/auth/login", json={"username": "kim", "password": "kim password 2"}
+                            ).status_code == 200
+            assert new.get("/api/auth/me").json()["role"] == "viewer"
+            assert old.get("/api/vms").status_code == 401
+            assert new.post("/api/auth/logout").status_code == 200
+            assert new.get("/api/vms").status_code == 401
+    assert "id" not in client.get("/api/users").json()[1]
