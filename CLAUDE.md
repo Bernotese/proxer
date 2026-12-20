@@ -46,13 +46,16 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/integrations/   Connections to external applications: registry + Provider/DnsProvider/TxtProvider
                          (__init__.py, dns.py), ProxyProvider (proxy.py), the shared HTTP client (http.py),
                          one file per provider (pihole, adguard, technitium, unifi, cloudflare, npm)
+  proxer/hub.py          Hub client (docs/hub.md): indexes and their cache, archive rules, hub.lock.yaml, states,
+                         install / update / remove, images, sets, upload; hub_api.py: the /api/hub routes
+  proxer/hub_snapshot/   Copy of the official hub inside the package (index.json + archives); `make hub-snapshot`
   proxer/proxy_api.py    Routes of the proxy hosts of a connection (/api/integrations/{id}/proxy...: last check,
                          editor options, take over, import with preview)
   proxer/mcp.py          MCP server (POST /api/mcp): each tool is one in-process REST call
   proxer/auth.py         Users and roles (scrypt), signed session cookie, API tokens with scopes, lockout
   proxer/cli.py          `proxer serve|passwd|user|token|doctor|trust|set|plan|apply|deploy|configure|
                          drift|dns check|dns apply|proxy check|proxy apply|image build|cert issue|renew|list|
-                         backup|restore|version` (+ `acme-hook`, called by Certbot)
+                         hub list|install|update|remove|refresh|backup|restore|version` (+ `acme-hook`, called by Certbot)
   proxer/logs.py         Logging setup: levels, redaction of secrets, in-memory buffer for /api/logs
   proxer/doctor.py, backup.py, config.py
   proxer/AGENTS.workspace.md  Copied to the workspace as AGENTS.md on every start
@@ -77,7 +80,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
     cron.py              Cron parser; service.py: the Engine object used by API, jobs and scheduler
   proxer/modules/<id>/   Built-in modules: module.yaml (+ templates/*.j2, files/)
   tests/                 pytest; fakepve.py = in-memory Proxmox VE 9 API via httpx.MockTransport;
-                         fakedns.py = fakes of the DNS products' APIs, fakenpm.py = Nginx Proxy Manager
+                         fakedns.py = fakes of the DNS products' APIs, fakenpm.py = Nginx Proxy Manager;
+                         fakehub.py = a hub published from tests/hub/
 frontend/                React 19 + TypeScript + Vite; builds into backend/proxer/static/
   src/api.ts             Typed fetch wrapper for every endpoint (holds GETs while the session is expired);
                          src/types.ts mirrors the Pydantic models
@@ -113,6 +117,7 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 # dependency lockfile (repo root; needs uv: backend/.venv/bin/pip install uv)
 make lock                              # after changing dependencies in backend/pyproject.toml; commit requirements.lock
 make lock-upgrade                      # move all locked versions to the newest
+make hub-snapshot                      # refresh backend/proxer/hub_snapshot/ from the official hub (network); commit it
 
 # module lint (what CI's modules:lint runs, from backend/)
 .venv/bin/python -c "from proxer.engine.modules import load_modules; print({k: v.errors for k, v in load_modules().items() if v.errors})"

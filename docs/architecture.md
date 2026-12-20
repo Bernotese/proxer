@@ -340,7 +340,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/notifications/status` | Last delivery per notification channel since the start: `{name: {at, ok, error}}` (admin) |
 | POST | `/api/notifications/test` `{channel}` | Send a test message to a channel, saved or not (admin); 502 with a general reason, never the other side's answer |
 | GET | `/api/settings/connection` | Endpoint the Proxmox token is bound to, TLS mode (`ca`, `system`, `off`) |
-| GET | `/api/modules`, `/api/modules/{id}` | Modules with inputs, steps as data, usage (`used_by`, `in_baseline`, `drift_on`); one module with its YAML, spec and templates |
+| GET | `/api/modules`, `/api/modules/{id}` | Modules with inputs, steps as data, usage (`used_by`, `in_baseline`, `drift_on`) and where they came from (`hub`: state, version, source, update); one module with its YAML, spec and templates |
 | PUT, DELETE | `/api/modules/{id}` | Create or replace a workspace module (`spec` or raw `yaml`, plus `templates`/`files`; files the editor cannot edit are kept, `GET` lists them as `kept_files`; `?create=true` answers 409 when the id exists); delete it (an override falls back to the built-in) |
 | POST | `/api/modules/validate` | Lint a draft without saving: errors, warnings, normalized YAML (needs write access: not usable with the read scope or the viewer role) |
 | GET | `/api/step-types` | Step types with their parameters (drives the module editor) |
@@ -383,7 +383,12 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET, POST | `/api/users` | Logins and roles (admin) |
 | PUT, DELETE | `/api/users/{name}` | Role, display name, disabled, new password; delete (admin) |
 | GET | `/api/auth/me` | Who the request is: user and role, or token and scope |
-| GET | `/api/images/catalog` | Built-in images to add or start from |
+| GET | `/api/images/catalog` | The hub's images to add or start from (each a full image definition plus `version`, `source`, `added`) |
+| GET | `/api/hub`, `/api/hub/updates` | The hub ([hub.md](hub.md)): modules, images and sets of the configured sources, what is installed and in which state (`hub`, `modified`, `own`), available updates. Reads the cached indexes (`.proxer/hub/`) or the bundled snapshot; no network |
+| POST | `/api/hub/refresh` | Fetch every source's index now |
+| GET | `/api/hub/modules/{id}[?version=]`, `/api/hub/images/{id}` | Preview before installing: the module's inputs, steps and shell lines, and the diff of every file against the workspace |
+| POST | `/api/hub/modules/{id}/install`, `.../update`, `/api/hub/sets/{id}/install`, `/api/hub/images/{id}/add`, `.../update`, `/api/hub/upload` | Install (with requirements), update (`mode: replace` or `keep` for a module changed here), a whole set, an image, an uploaded archive. Checksum and archive rules apply; each action is one commit and updates `hub.lock.yaml` |
+| DELETE | `/api/hub/modules/{id}` | Remove a hub module; 409 with `used_by` while a machine, host, the baseline, a job definition or an image's defaults names it |
 | POST | `/api/images/preview` | The cloud-init vendor data a build of the posted image would use |
 | GET | `/api/docs`, `/api/openapi.json` | Swagger UI and the OpenAPI schema (login required) |
 | GET | `/api/files`, `/api/files/content?path=`, `/api/history` | Workspace files and git log |

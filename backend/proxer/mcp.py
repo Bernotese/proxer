@@ -178,6 +178,31 @@ TOOLS: list[Tool] = [
          "GET", lambda a: "/api/modules", sample="/api/modules"),
     Tool("get_module", "One module: inputs, steps, templates.", "GET", lambda a: f"/api/modules/{_q(a['id'])}",
          {"id": S}, ["id"], sample="/api/modules/x"),
+    # --- hub ---------------------------------------------------------------------------------
+    Tool("hub_list", "The hub: modules, images and sets that can be installed, what is installed here (state hub, "
+                     "modified or own) and which updates are available.",
+         "GET", lambda a: "/api/hub", sample="/api/hub"),
+    Tool("hub_preview", "A module version of the hub before installing it: inputs, steps, every shell line it runs, "
+                        "the diff of each file against the installed module, and missing requirements.",
+         "GET", lambda a: f"/api/hub/modules/{_q(a['id'])}", {"id": S, "version": S}, ["id"],
+         query=lambda a: {"version": a["version"]} if a.get("version") else {}, sample="/api/hub/modules/x"),
+    Tool("hub_install", "Install a module from the hub into the workspace (modules/<id>/, one commit). Modules it "
+                        "requires are installed with it unless with_requires is false.",
+         "POST", lambda a: f"/api/hub/modules/{_q(a['id'])}/install",
+         {"id": S, "version": S, "with_requires": {"type": "boolean"}}, ["id"],
+         body=lambda a: {k: a[k] for k in ("version", "with_requires") if a.get(k) is not None},
+         sample="/api/hub/modules/x/install", read_only=False),
+    Tool("hub_update", "Update an installed hub module (default: to the newest version this Proxer can run). A module "
+                       "that was changed here needs mode: replace (take the new version, drop the local changes) or "
+                       "keep (leave the files, only record the new version).",
+         "POST", lambda a: f"/api/hub/modules/{_q(a['id'])}/update",
+         {"id": S, "version": S, "mode": {"type": "string", "enum": ["replace", "keep"]}}, ["id"],
+         body=lambda a: {k: a[k] for k in ("version", "mode") if a.get(k) is not None},
+         sample="/api/hub/modules/x/update", read_only=False, destructive=True),
+    Tool("hub_remove", "Remove a module from the workspace. Refused while a machine, a physical host, the baseline, a "
+                       "job definition or an image's defaults uses it (the answer lists them).",
+         "DELETE", lambda a: f"/api/hub/modules/{_q(a['id'])}", {"id": S}, ["id"],
+         sample="/api/hub/modules/x", read_only=False, destructive=True),
     # --- certificates ------------------------------------------------------------------------
     Tool("list_certificates", "Let's Encrypt certificates Proxer issues and renews (DNS-01): domains, DNS connection, "
                               "target secret and status (state valid/expiring/expired/failed/never, expiry, last "

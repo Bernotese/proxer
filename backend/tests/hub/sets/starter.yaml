@@ -1,0 +1,5 @@
+id: starter
+name: Starter
+description: The two greeting modules and the tiny image.
+modules: [hello-web, hello]
+images: [tiny]

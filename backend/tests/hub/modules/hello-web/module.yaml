@@ -1,0 +1,10 @@
+id: hello-web
+name: Hello web
+description: Needs the module hello.
+category: Test
+version: 1.0.0
+min_proxer: 0.13.0
+requires: [hello]
+steps:
+  - name: Web greeting
+    command: {cmd: "cp /etc/hello.txt /var/www/hello.txt", unless: "test -f /var/www/hello.txt"}

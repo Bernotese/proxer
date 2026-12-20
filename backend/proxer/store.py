@@ -548,14 +548,21 @@ class Store:
     def get_image(self, image_id: str) -> Image | None:
         return next((i for i in self.list_images() if i.id == image_id), None)
 
-    def save_image(self, img: Image) -> None:
-        """The basic keys always, the build and customisation options only when they differ from the
-        defaults (so a plain image stays a short file)."""
+    def image_data(self, img: Image) -> dict:
+        """What goes into images/<id>.yaml: the basic keys always, the build and customisation options only
+        when they differ from the defaults (so a plain image stays a short file)."""
         data = img.model_dump(mode="json", exclude_none=True)
         lean = img.model_dump(mode="json", exclude_none=True, exclude_defaults=True)
         always = {"id", "name", "url", "checksum_url", "checksum", "os", "packages", "upgrade", "keep",
                   "build_disk_gb", "schedule", "node", "storage"}
-        _write_yaml(self.images_dir / f"{img.id}.yaml", {k: v for k, v in data.items() if k in always or k in lean})
+        return {k: v for k, v in data.items() if k in always or k in lean}
+
+    def image_text(self, img: Image) -> str:
+        """The text save_image() writes (the hub's preview diffs against it)."""
+        return _yaml_text(self.image_data(img))
+
+    def save_image(self, img: Image) -> None:
+        _write_yaml(self.images_dir / f"{img.id}.yaml", self.image_data(img))
 
     def delete_image(self, image_id: str) -> bool:
         p = self.images_dir / f"{image_id}.yaml"
@@ -1354,6 +1361,10 @@ def _write_yaml(path: Path, data: dict) -> None:
     """Atomic: a crash or a parallel reader never sees half a file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{threading.get_ident()}.tmp")
-    tmp.write_text("# Managed by Proxer. Safe to edit by hand; the UI reads this file.\n"
-                   + yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
+    tmp.write_text(_yaml_text(data))
     tmp.replace(path)
+
+
+def _yaml_text(data: dict) -> str:
+    return ("# Managed by Proxer. Safe to edit by hand; the UI reads this file.\n"
+            + yaml.safe_dump(data, sort_keys=False, allow_unicode=True))

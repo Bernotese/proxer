@@ -66,6 +66,8 @@ from .engine.service import Engine
 from .engine.steps import STEP_SCHEMA
 from .engine.vms import adopt, desired_state, spec_field
 from .hosts_api import register as register_hosts
+from .hub import Hub
+from .hub_api import register as register_hub
 from .import_api import register as register_import
 from .integrations import IntegrationError
 from .jobs import DONE, Action, Job, JobBusy, JobRunner
@@ -207,6 +209,7 @@ engine.on_new_findings = on_new_findings
 DISCORD_TRANSPORT = None  # tests put an httpx.MockTransport here
 runner = JobRunner(WORKSPACE, engine, after=after_job, notify=notify_job)
 scheduler = Scheduler(store, runner)
+hub = Hub(store)
 notifier = Notifier(store, vault, runs=runner.all, discord_transport=lambda: DISCORD_TRANSPORT)
 engine.on_drift = notifier.drift_checked
 
@@ -220,6 +223,7 @@ def _certificate_deploys() -> None:
 
 runner.idle = _certificate_deploys
 scheduler.idle_hooks.append(_certificate_deploys)
+scheduler.idle_hooks.append(lambda: hub.refresh_if_due())  # the hub indexes, every hub.refresh_hours
 
 
 def _pin_endpoint() -> None:
@@ -286,7 +290,7 @@ PUBLIC_API = {"/api/auth/login", "/api/auth/status", "/api/health"}
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 # POSTs that change nothing: a read-only token may use them.
 READ_ONLY_POSTS = {"/api/preview", "/api/plan/preview", "/api/secrets/generate", "/api/job-defs/preview-hosts",
-                   "/api/cron/preview", "/api/images/preview"}
+                   "/api/cron/preview", "/api/images/preview", "/api/hub/refresh"}
 # Authenticated by the job's own trigger token, not a session (see hook_job).
 HOOKS = "/api/hooks/"
 # The UI's own security headers. Swagger UI (/api/docs) loads its JS and CSS from a CDN, so it gets none.
@@ -706,15 +710,23 @@ def _usage() -> tuple[dict[str, list[str]], set[str], dict[str, list[str]]]:
     return used, ids, drift
 
 
-def _module_out(m: Module, used: dict, base_ids: set, drift: dict) -> dict:
+NOT_FROM_HUB = {"state": "own", "version": None, "source": None, "update": None}
+
+
+def _module_out(m: Module, used: dict, base_ids: set, drift: dict, from_hub: dict[str, dict] | None = None) -> dict:
+    if from_hub is None:
+        from_hub = hub.modules_info()
     return {**m.public(), "used_by": used.get(m.id, []), "in_baseline": m.id in base_ids,
-            "drift_on": drift.get(m.id, []), "overrides": m.source == "workspace" and (BUILTIN_DIR / m.id).is_dir()}
+            "drift_on": drift.get(m.id, []), "overrides": m.source == "workspace" and (BUILTIN_DIR / m.id).is_dir(),
+            # where the module came from (docs/hub.md); one that ships inside Proxer is not from a hub
+            "hub": (from_hub.get(m.id) if m.source == "workspace" else None) or NOT_FROM_HUB}
 
 
 @app.get("/api/modules")
 def list_modules() -> list[dict]:
     used, base_ids, drift = _usage()
-    return [_module_out(m, used, base_ids, drift) for m in store.modules().values()]
+    from_hub = hub.modules_info()
+    return [_module_out(m, used, base_ids, drift, from_hub) for m in store.modules().values()]
 
 
 def _read_folder(folder, sub: str) -> dict[str, str]:
@@ -863,6 +875,7 @@ def delete_module(module_id: str, request: Request) -> dict:
         raise HTTPException(409, f"still used by {', '.join(used[module_id])}; remove it there first")
     with _commit(request, f"proxer: remove module {module_id}"):
         store.delete_module(module_id)
+        hub.drop_lock_entries()  # hub.lock.yaml no longer names it
     return {"ok": True, "note": "The built-in module is used again." if builtin else ""}
 
 
@@ -930,6 +943,8 @@ def settings_connection() -> dict:
 @app.put("/api/settings")
 def put_settings(s: Settings, request: Request) -> Settings:
     cur = store.load_settings()
+    if "hub" not in s.model_fields_set:  # a client from before the hub: its settings form does not know the key
+        s.hub = cur.hub
     if s.storage_mount != cur.storage_mount:
         raise HTTPException(422, "storage_mount is set by the installer (the container's bind mount); change it in "
                                  "proxer.yaml from the shell")
@@ -1287,17 +1302,17 @@ def list_images() -> dict:
         versions = engine.image_versions()
     except (ProxmoxError, EngineError) as e:
         error = str(e)
-    return {"error": error, "images": [{**i.model_dump(), "versions": versions.get(i.id, [])}
+    from_hub = hub.images_info()  # where each image came from (docs/hub.md), like the modules' hub field
+    return {"error": error, "images": [{**i.model_dump(), "versions": versions.get(i.id, []),
+                                        "hub": from_hub.get(i.id) or NOT_FROM_HUB}
                                        for i in store.list_images()]}
 
 
 @app.get("/api/images/catalog")
 def image_catalog() -> list[dict]:
-    """Images Proxer knows out of the box, to add with one click (and to start your own from)."""
-    from .engine.images import BUILTIN_IMAGES
-
-    have = {i.id for i in store.list_images()}
-    return [{**i.model_dump(), "added": i.id in have} for i in BUILTIN_IMAGES]
+    """The images of the hub, to add with one click (and to start your own from): each one a full image
+    definition plus ``version``, ``source`` and ``added``."""
+    return hub.image_catalog()
 
 
 @app.post("/api/images/preview")
@@ -1332,6 +1347,7 @@ def delete_image(image_id: str, request: Request) -> dict:
     with _commit(request, f"proxer: remove image {image_id}"):
         if not store.delete_image(image_id):
             raise HTTPException(404, "image not found")
+        hub.drop_lock_entries()  # hub.lock.yaml no longer names it
     return {"ok": True, "note": "Templates already built stay on Proxmox."}
 
 
@@ -2445,6 +2461,14 @@ def test_webhook(body: NotifyTestIn, request: Request) -> dict:
 
 
 register_notifications(app, notifier=notifier, need=_need)
+
+
+def _commit_author(request: Request) -> str | None:
+    actor = getattr(request.state, "actor", None)
+    return actor.replace(":", "-") if actor else None
+
+
+register_hub(app, hub=hub, author=_commit_author)
 
 
 # --- before an update of Proxer itself (proxer/updatecheck.py) ----------------------------------

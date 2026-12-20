@@ -1,4 +1,4 @@
-.PHONY: dev-backend dev-frontend build test passwd lock lock-upgrade
+.PHONY: dev-backend dev-frontend build test passwd lock lock-upgrade hub-snapshot
 
 dev-backend:  ## API on :8080 with a local ./workspace
 	cd backend && PROXER_WORKSPACE=../workspace PROXER_CONFIG_DIR=../dev-config PROXER_SECRETS=../secrets.env .venv/bin/uvicorn proxer.main:app --reload --port 8080
@@ -26,3 +26,8 @@ lock:         ## Bring the lockfile in line with pyproject.toml (versions alread
 
 lock-upgrade: ## Move every locked dependency to its newest version
 	$(LOCK) --upgrade
+
+# backend/proxer/hub_snapshot/: the copy of the official hub every build carries (docs/hub.md, section 6).
+# Downloads the published index and the latest archive of every module and verifies every checksum.
+hub-snapshot: ## Refresh the bundled hub snapshot from the official hub (needs network)
+	cd backend && .venv/bin/python -m proxer.hub
