@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { Icon } from '../components/icons'
+import SoftwareButtons from '../components/SoftwareButtons'
 import { Badge, Card, Empty, ErrorBox, Led } from '../components/ui'
 import { useRole } from '../me'
 import { go, takeFlash } from '../router'
@@ -84,10 +85,7 @@ export default function Hosts() {
         <td>
           <div className="vm-actions">
             {canWrite && (c.connected && st.tone === 'ok'
-              ? modules_effective.length > 0 && <>
-                  <button title="Check: report what the modules would change, without changing anything" onClick={() => run('check', host.name)}><Icon name="eye" />Check</button>
-                  <button title="Configure: run the modules on this host" onClick={() => run('configure', host.name)}><Icon name="wrench" />Configure</button>
-                </>
+              ? modules_effective.length > 0 && <SoftwareButtons target={host.name} onRun={(action) => run(action, host.name)} />
               : <button disabled={checking !== null} title="Log in once and read the system’s facts; changes nothing on the host" onClick={() => check(host.name)}><Icon name="plug" />{checking === host.name ? 'Checking…' : 'Check connection'}</button>)}
             <button className="icon-btn" title={canWrite ? 'Edit' : 'Open'} aria-label={`${canWrite ? 'Edit' : 'Open'} ${host.name}`} onClick={() => go(`/hosts/${host.name}`)}><Icon name={canWrite ? 'edit' : 'eye'} /></button>
           </div>

@@ -88,10 +88,10 @@ inputs are 38px high (`--control`). Focus is a 2px accent ring with a 2px gap, o
  ● PROXER  Machines / db-01            [Search and jump  Ctrl K] ● pve  ☾ ⚙ v0.11.0
       ( ▦ Machines Images Modules Variables Secrets | Jobs Schedules Updates | Code History | More )
 
- Machines   4 machines · 3 running · 1 with drift        [Import] [New machine] [Review & roll out]
+ Machines   4 machines · 3 running · 1 with drift        [Import] [New machine] [Review rollout]
  +-------------------------------------------------------------------------------------------+
- | ● gateway  running      2 vCPU 2 GB     10.0.0.101     CPU ▬▬  RAM ▬▬▬      ⏻ ↻ Configure   |
- | ● db-01    running      4 vCPU 8 GB     10.0.0.105     CPU ▬   RAM ▬▬▬▬     ⏻ ↻ Configure   |
+ | ● gateway  running      2 vCPU 2 GB     10.0.0.101     CPU ▬▬  RAM ▬▬▬   ⏻ ↻ Check Apply |
+ | ● db-01    running      4 vCPU 8 GB     10.0.0.105     CPU ▬   RAM ▬▬▬▬  ⏻ ↻ Check Apply |
  +-------------------------------------------------------------------------------------------+
 ```
 
@@ -111,8 +111,11 @@ inputs are 38px high (`--control`). Focus is a 2px accent ring with a 2px gap, o
   `.wizard-foot` for Back/Next. Code previews stay closed until asked for (`B`, "Show blueprint").
 - Content is centred, at most 1400px wide. Page header = title, a short line of facts beside it
   (`.title-row` + `.page-facts`), the actions on the right with the primary one outermost.
-- Plan, apply, configure and deploy have no buttons of their own in page headers: "Review & roll
-  out" opens the Rollout page, which shows the plan and starts the run.
+- Plan, apply, configure and deploy have no buttons of their own in page headers: "Review rollout"
+  opens the Rollout page, which shows the plan and starts the run.
+- Three labels keep reading and changing apart: "Check software" (run `check`, changes nothing) and
+  "Apply software" (run `configure`) on a machine or host, from `SoftwareButtons`, and "Review rollout"
+  (a page, starts nothing). Tooltip and accessible name carry the target and the effect.
 
 ## Roles, read-only and unsaved changes
 

@@ -138,7 +138,7 @@ on the image (e.g. `0 4 * * 0`, Sundays 04:00) to rebuild it weekly.
 1. **Machines > New machine.** Image `ubuntu-24.04`, DHCP, a module such as `docker` (the base setup comes from the baseline).
 2. Save. The spec lands in `vms/<name>.yaml` and is committed (History page). The preview shows
    the Proxmox settings and the module steps.
-3. **Review & roll out** opens the Rollout page. Stage 2 is the plan: it lists the changes
+3. **Review rollout** opens the Rollout page. Stage 2 is the plan: it lists the changes
    (`create web01`). Nothing is changed yet.
 4. **Full rollout** (the `deploy` action; button **Deploy web01**) clones the template, sets CPU/RAM/network/cloud-init, grows the disk, starts the
    VM, waits for the guest agent to report an address, writes the VM ID back into the spec,

@@ -37,7 +37,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/Bernotese/proxer/main/in
    **Install**. At the end the installer prints the URL, the admin password and the backup
    passphrase. Store the passphrase somewhere else.
 2. Open the URL, log in as `admin` and build the `ubuntu-24.04` image under **Images**.
-3. Create your first machine under **Machines** with **New machine**, then **Review & roll out**.
+3. Create your first machine under **Machines** with **New machine**, then **Review rollout**.
 
 To update, run the same command again. The walk-through with every step and what to do when
 something fails is in [docs/first-deploy.md](docs/first-deploy.md).

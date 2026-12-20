@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { api } from '../api'
 import { CopyCode } from '../components/CopyCode'
 import { Icon } from '../components/icons'
+import SoftwareButtons from '../components/SoftwareButtons'
 import { Badge, Card, ErrorBox, Led } from '../components/ui'
 import { useRole } from '../me'
 import { go } from '../router'
@@ -68,8 +69,8 @@ export default function HostConnectionPanel({ out, dirty, support, onChange }: {
           {canWrite && (
             <div className="row gap wrap center">
               {checkButton(c?.ok === false)}
-              <button disabled={dirty || busy !== null || !out!.modules_effective.length} title={unsaved ?? (out!.modules_effective.length ? 'Report what the modules would change, without changing anything' : 'No modules selected yet')} onClick={() => run('check')}><Icon name="eye" />Check modules</button>
-              <button disabled={dirty || busy !== null || !out!.modules_effective.length} title={unsaved ?? (out!.modules_effective.length ? 'Run the modules on this host' : 'No modules selected yet')} onClick={() => run('configure')}><Icon name="wrench" />Configure</button>
+              <SoftwareButtons target={host!.name} onRun={run}
+                blocked={unsaved ?? (!out!.modules_effective.length ? 'No modules selected yet' : busy !== null ? 'Another action is in progress' : null)} />
               <button disabled={dirty || busy !== null} title={unsaved ?? 'Read pending updates and known vulnerabilities; changes nothing on the host'} onClick={() => run('updates')}><Icon name="updates" />Check for updates</button>
               {dirty && <span className="muted small">Save your changes to use these.</span>}
             </div>
