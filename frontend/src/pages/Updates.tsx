@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from 'react'
 import { api } from '../api'
 import { Badge, Card, ErrorBox, Modal } from '../components/ui'
+import { followJob } from '../followJob'
 import { useRole } from '../me'
 import { machineHref } from '../machines'
 import { go } from '../router'
@@ -43,6 +44,7 @@ export default function Updates() {
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [error, setError] = useState<string | null>(null)
   const [checking, setChecking] = useState<{ job: string; target: string | null } | null>(null)
+  const [lost, setLost] = useState(false)
   const [dialog, setDialog] = useState<string | null>(null)
   const { canWrite } = useRole()
 
@@ -50,19 +52,18 @@ export default function Updates() {
     .then(([v, u, x]) => { setVms(v); setReports(u.vms); setVulns(x.vms) }).catch((e) => setError(e.message))
   useEffect(() => { load() }, [])
 
+  // Follows the update check until it ends. A failed question keeps the run and its link (see followJob).
   useEffect(() => {
     if (!checking) return
-    const t = window.setInterval(async () => {
-      try {
-        const j = await api.job(checking.job)
-        // every end counts (succeeded, failed, cancelled): only queued and running keep the poll going
-        if (j.status !== 'queued' && j.status !== 'running') {
-          setChecking(null); load()
-          if (j.status !== 'succeeded') setError(`The update check ${j.status === 'cancelled' ? 'was cancelled' : 'failed'}. [run ${j.id}]`)
-        }
-      } catch { setChecking(null) }
-    }, 2000)
-    return () => window.clearInterval(t)
+    const { job } = checking
+    return followJob(job, {
+      onLost: setLost,
+      onEnd: (j) => {
+        setChecking(null); setLost(false); load()
+        if (j.status !== 'succeeded') setError(`The update check ${j.status === 'cancelled' ? 'was cancelled' : 'failed'}. [run ${j.id}]`)
+      },
+      onGone: () => { setChecking(null); setLost(false); load(); setError(`The update check is no longer in the list of runs, its result is unknown. [run ${job}]`) },
+    })
   }, [checking])
 
   const check = async (target: string | null) => {
@@ -88,7 +89,8 @@ export default function Updates() {
           <p className="muted">Pending apt packages, newer container images and known vulnerabilities on each running machine, read over SSH. Nothing is pulled or installed until you update.</p>
         </div>
         <div className="row gap center">
-          {checking && <span className="muted small">Checking{checking.target ? ` ${checking.target}` : ''}… <a href={`#/jobs/${checking.job}`}>log</a></span>}
+          {checking && <span className="muted small">Checking{checking.target ? ` ${checking.target}` : ''}… <a href={`#/jobs/${checking.job}`}>log</a>
+            {lost && <> <Badge tone="bad" title="The run goes on in Proxer. This page asks again with a growing pause and reloads the results when the run has ended.">connection lost, retrying…</Badge></>}</span>}
           {canWrite && <button className="primary" disabled={!!checking} title="Read pending updates from every running machine (changes nothing on them)" onClick={() => check(null)}>Check all for updates</button>}
         </div>
       </header>
