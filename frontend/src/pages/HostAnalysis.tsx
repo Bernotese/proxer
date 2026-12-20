@@ -28,6 +28,9 @@ export default function HostAnalysis({ name, connected, saved, dirty, onImported
   const [confirm, setConfirm] = useState(false)
   const [done, setDone] = useState<HostImport | null>(null)
   const { canWrite } = useRole()
+  // stacks are imported as modules that run through compose-app: without it in the workspace the import is locked
+  const [composeApp, setComposeApp] = useState<boolean | null>(null)
+  useEffect(() => { api.modules().then((m) => setComposeApp(m.some((x) => x.id === 'compose-app'))).catch(() => { /* unknown: the API decides */ }) }, [])
 
   const stored = () => api.hostAnalysis(name).then((a) => setData(a.analyzed === null ? null : a))
   useEffect(() => {
@@ -51,6 +54,7 @@ export default function HostAnalysis({ name, connected, saved, dirty, onImported
     try { const j = await api.startJob(action, name); go(`/jobs/${j.id}`) } catch (e) { setError((e as Error).message) }
   }
   const count = mods.size + stacks.size
+  const needsCompose = stacks.size > 0 && composeApp === false
   // The stored result says what was in the spec back then; the saved host says what is now.
   const data = result && { ...result, modules: result.modules.map((m) => ({ ...m, in_spec: saved.includes(m.id) })), stacks: result.stacks.map((s) => ({ ...s, in_spec: saved.includes(s.module) })) }
   const pickable = !!data && (data.modules.some((m) => !m.in_spec) || data.stacks.some((s) => s.importable && !s.in_spec))
@@ -92,7 +96,7 @@ export default function HostAnalysis({ name, connected, saved, dirty, onImported
           </ul>
         )}
         <h4>Docker Compose stacks</h4>
-        {data.stacks.length > 0 && <NeedsModule id="compose-app">An imported stack runs through the module compose-app.</NeedsModule>}
+        {data.stacks.length > 0 && <NeedsModule id="compose-app" onInstalled={() => setComposeApp(true)}>An imported stack runs through the module compose-app.</NeedsModule>}
         {data.stacks.length === 0 ? <p className="muted small">None found.</p> : (
           <ul className="host-found">
             {data.stacks.map((s) => <StackRow key={s.name} s={s} canWrite={canWrite} picked={stacks.has(s.name)} onToggle={() => setStacks((x) => toggled(x, s.name))} />)}
@@ -100,8 +104,11 @@ export default function HostAnalysis({ name, connected, saved, dirty, onImported
         )}
         {canWrite && pickable && (
           <div className="host-import">
-            <span className="muted small">An import only writes the spec. Nothing changes on the host until you configure it.</span>
-            <button className="primary" disabled={!count || dirty} title={dirty ? 'Save your changes first: the import adds to the saved host' : undefined} onClick={() => setConfirm(true)}>
+            {needsCompose
+              ? <span className="warn-text small" id="import-locked">Stacks cannot be imported yet: the module <code>compose-app</code> is not in the workspace. Install it above, or untick the stacks.</span>
+              : <span className="muted small">An import only writes the spec. Nothing changes on the host until you configure it.</span>}
+            <button className="primary" disabled={!count || dirty || needsCompose} aria-describedby={needsCompose ? 'import-locked' : undefined}
+              title={needsCompose ? 'Install the module compose-app first: imported stacks run through it' : dirty ? 'Save your changes first: the import adds to the saved host' : undefined} onClick={() => setConfirm(true)}>
               {count ? `Import ${[mods.size && plural(mods.size, 'module'), stacks.size && plural(stacks.size, 'stack')].filter(Boolean).join(' and ')}…` : 'Import…'}</button>
           </div>
         )}

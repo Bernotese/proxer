@@ -1025,7 +1025,8 @@ with that id exists, the dialog asks before it replaces it.
 (`compose-app`). When that module is not in the workspace, the place where you use the feature
 says so and offers **Install from the hub…**, with the same preview as on the Hub tab. The hint
 is on the certificate's page under *Use it on machines*, in the machine editor under *Data disks*
-and in a host's application analysis above the stacks.
+and in a host's application analysis above the stacks. There the import of stacks stays locked, with
+the reason beside the button, until `compose-app` is installed.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/needs-module-dark.png">
