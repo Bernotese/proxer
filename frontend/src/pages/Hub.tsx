@@ -6,7 +6,7 @@ import { cmpVersion, plural, sourceLabel, useHub, when } from '../hub'
 import { Icon, categoryLook } from '../components/icons'
 import { machineHref } from '../machines'
 import { useRole } from '../me'
-import type { HubCatalog, HubFile, HubModule, HubPreview, HubSet, Module, StepInfo } from '../types'
+import type { HubCatalog, HubFile, HubModule, HubPreview, HubSet, HubSource, Module, StepInfo } from '../types'
 import { ModIcon, StepTimeline } from './Modules'
 
 /** Which sources the catalog comes from, and whether they could be reached. */
@@ -135,7 +135,7 @@ export function HubView({ onChanged }: { onChanged: () => void }) {
         )
       })}
 
-      {open && <HubModuleDialog id={open.id} versions={open.versions} onClose={() => setOpen(null)} onDone={done} />}
+      {open && <HubModuleDialog id={open.id} versions={open.versions} sources={hub.sources} onClose={() => setOpen(null)} onDone={done} />}
       {openSet && <SetDialog set={openSet} hub={hub} onClose={() => setOpenSet(null)} onDone={done} />}
       {upload && <UploadDialog onClose={() => setUpload(false)} onDone={done} />}
     </>
@@ -180,8 +180,8 @@ const FILE_TONE: Record<HubFile['status'], 'ok' | 'drift' | 'bad' | 'neutral'> =
  * What a version of a hub module would do, before it is installed: its steps, every shell line it runs on a
  * guest and its files (as a diff against the module in the workspace). The one button installs or updates.
  */
-export function HubModuleDialog({ id, version, versions = [], onClose, onDone }: {
-  id: string; version?: string; versions?: string[]; onClose: () => void; onDone: (message: string) => void
+export function HubModuleDialog({ id, version, versions = [], sources, onClose, onDone }: {
+  id: string; version?: string; versions?: string[]; sources?: HubSource[]; onClose: () => void; onDone: (message: string) => void
 }) {
   const { canWrite, role } = useRole()
   const [ver, setVer] = useState(version ?? '')
@@ -235,7 +235,7 @@ export function HubModuleDialog({ id, version, versions = [], onClose, onDone }:
           <ModIcon m={p.module} size={18} />
           <div className="grow">
             <div>{p.module.description}</div>
-            <div className="muted small">From {sourceLabel(p.source)}{p.module.os?.length ? ` · for ${p.module.os.join(', ')}` : ''}
+            <div className="muted small">From {sourceLabel(p.source, sources)}{p.module.os?.length ? ` · for ${p.module.os.join(', ')}` : ''}
               {inputs.length > 0 && <> · {plural(inputs.length, 'input')}: {inputs.join(', ')}</>}</div>
           </div>
           {inst && <span className="row gap center"><HubStateBadge state={inst.state} /><span className="muted small">{inst.version} in the workspace</span></span>}

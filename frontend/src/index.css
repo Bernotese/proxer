@@ -1239,7 +1239,8 @@ input[aria-invalid='true'] { border-color: var(--led-crit); }
 }
 
 /* --- hub: catalog, preview of a version, diff, sets, the setup step ---------------------------- */
-.tabs a.tab { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; }
+.tabs a.tab { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; min-height: var(--control); border-radius: var(--r-pill); font-weight: 500; }
+.tabs a.tab.active { font-weight: 600; }
 .hub-bar { margin: 0 0 14px; }
 .hub-bar .status-line, .hub-sources .status-line { margin: 0; }
 .hub-sources { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
@@ -1247,7 +1248,7 @@ input[aria-invalid='true'] { border-color: var(--led-crit); }
 .hub-card .hub-card-action { align-self: flex-start; }
 .hub-set .mod-meta button { margin-left: auto; }
 .hub-preview-head { margin-bottom: 14px; }
-.hub-preview-body { min-height: 180px; }
+.hub-preview-body { min-height: 180px; max-height: max(220px, calc(90vh - 400px)); overflow: auto; padding-right: 4px; }
 .hub-file { border: 1px solid var(--rule); border-radius: var(--r-2); background: var(--panel-2); padding: 8px 12px; }
 .hub-file > summary { cursor: pointer; display: flex; align-items: center; gap: 10px; font-size: var(--fs-sm); }
 .hub-file > summary code { background: none; border: none; padding: 0; }

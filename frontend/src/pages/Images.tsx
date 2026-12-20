@@ -203,8 +203,8 @@ function Catalog({ onClose, onAdded, onUpdate, onCopy }: {
                 {c.update && <HubUpdateBadge version={c.update} />}
                 {!c.compatible && <Badge tone="warn">needs Proxer {c.min_proxer}</Badge>}
               </div>
-              <div className="row gap" style={{ marginTop: 'auto' }}>
-                {c.update ? <button className="primary" onClick={() => onUpdate(c.id)}>Update to {c.update}…</button>
+              <div className="row gap wrap" style={{ marginTop: 'auto' }}>
+                {c.update ? <button onClick={() => onUpdate(c.id)}>Update to {c.update}…</button>
                   : <button className="primary" disabled={!!c.installed || !c.compatible || busy !== null} onClick={() => add(c)}>{c.installed ? 'Added' : busy === c.id ? 'Adding…' : 'Add'}</button>}
                 <button onClick={() => onCopy({ ...c.image, id: c.image.id || c.id })}>Customise a copy</button>
               </div>
