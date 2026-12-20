@@ -219,6 +219,8 @@ export type Change = {
 export type RolloutStage = 'spec' | 'proxmox' | 'guests' | 'verify'
 export type RunRef = { id: string; action: string; target: string | null; finished: number; actor: string | null }
 export type Commit = { hash: string; author: string; date: string; subject: string }
+/** A change that is saved in the workspace but that git could not commit yet (GET /api/history/pending). */
+export type PendingCommit = { message: string; author: string | null; paths: string[] }
 export type RolloutGuest = {
   vm: string; vmid: number | null; kind?: 'vm' | 'host'; exists: boolean; new: boolean; started: boolean; runs: boolean; reason: string
   modules: { id: string; name: string; source: string; steps: number; error: string | null }[]

@@ -1,4 +1,5 @@
-import type { ChannelStatus, NotifyChannel, UpdateStatus,
+import { noteSave } from './saveState'
+import type { ChannelStatus, NotifyChannel, PendingCommit, UpdateStatus,
   ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job, LogLevel, Logs,
   ImportCandidate, ImportEntry, PlanPreview, JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
   ModuleDetail, ModuleSpec, NodesInfo, Rollout, VulnReport, ScheduleRow, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMOut,
@@ -93,6 +94,7 @@ async function req<T>(method: string, url: string, body?: unknown, blob = false)
     err.job = job
     throw err
   }
+  noteSave(res.headers)
   return blob ? res.blob() as Promise<T> : res.json()
 }
 
@@ -168,6 +170,7 @@ export const api = {
   files: () => req<string[]>('GET', '/api/files'),
   file: (path: string) => req<{ path: string; content: string }>('GET', `/api/files/content?path=${encodeURIComponent(path)}`),
   history: () => req<Commit[]>('GET', '/api/history'),
+  historyPending: () => req<PendingCommit[]>('GET', '/api/history/pending'),
   logs: (level: LogLevel, after = 0, q = '') =>
     req<Logs>('GET', `/api/logs?level=${level}&after=${after}&limit=2000${q ? `&q=${encodeURIComponent(q)}` : ''}`),
   jobs: () => req<Job[]>('GET', '/api/jobs'),

@@ -358,6 +358,9 @@ async def require_login(request: Request, call_next):
             response.headers.setdefault(k, v)
     if request.url.scheme == "https":
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+    change: Change | None = getattr(request.state, "change", None)
+    if change is not None and response.status_code < 400:
+        response.headers[COMMIT_HEADER] = "pending" if change.pending else change.commit or "unchanged"
     return response
 
 
@@ -635,6 +638,11 @@ def _actor(request: Request | None) -> str:
     return (getattr(request.state, "actor", None) if request else None) or f"user:{OWNER}"
 
 
+# On the answer of every route that saves to the workspace: the short hash of the commit that holds the
+# change, "unchanged" (nothing differed) or "pending" (saved, but git could not commit it yet).
+COMMIT_HEADER = "X-Proxer-Commit"
+
+
 @contextmanager
 def _commit(request: Request | None, message: str) -> Iterator[Change]:
     """Write and commit what a request saves: ``with _commit(request, "proxer: ..."): store.save_...``.
@@ -644,6 +652,8 @@ def _commit(request: Request | None, message: str) -> Iterator[Change]:
     committed, still under that name, before the next commit."""
     actor = getattr(request.state, "actor", None) if request else None
     with store.change(message, author=actor.replace(":", "-") if actor else None) as change:
+        if request is not None:
+            request.state.change = change  # the answer says what became of the commit: COMMIT_HEADER
         yield change
 
 
@@ -1816,6 +1826,13 @@ def file_content(path: str) -> dict:
 @app.get("/api/history")
 def history() -> list[dict]:
     return store.history()
+
+
+@app.get("/api/history/pending")
+def history_pending() -> list[dict]:
+    """Changes that are saved in the workspace but that git could not commit yet: message, author, paths
+    (oldest first). They are committed, each under its author, before the next commit."""
+    return store.pending_commits()
 
 
 # --- jobs ----------------------------------------------------------------------
