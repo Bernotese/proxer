@@ -111,8 +111,11 @@ inputs are 38px high (`--control`). Focus is a 2px accent ring with a 2px gap, o
   `.wizard-foot` for Back/Next. Code previews stay closed until asked for (`B`, "Show blueprint").
 - Content is centred, at most 1400px wide. Page header = title, a short line of facts beside it
   (`.title-row` + `.page-facts`), the actions on the right with the primary one outermost.
-- Plan, apply, configure and deploy have no buttons of their own in page headers: "Review & roll
-  out" opens the Rollout page, which shows the plan and starts the run.
+- Plan, apply, configure and deploy have no buttons of their own in page headers: "Review rollout"
+  opens the Rollout page, which shows the plan and starts the run.
+- Three labels keep reading and changing apart: "Check software" (run `check`, changes nothing) and
+  "Apply software" (run `configure`) on a machine or host, from `SoftwareButtons`, and "Review rollout"
+  (a page, starts nothing). Tooltip and accessible name carry the target and the effect.
 
 ## Roles, read-only and unsaved changes
 
