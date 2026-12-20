@@ -2,18 +2,22 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { go } from '../router'
 import { Icon } from './icons'
+import { useDialogFocus } from './ui'
 
 export type PaletteItem = { label: string; hint: string; icon: string; path: string }
 
-/** Ctrl/Cmd+K quick jump: pages, machines, hosts, images and modules. Mount it only while open; it loads its lists then. */
+/**
+ * Ctrl/Cmd+K quick jump: pages, machines, hosts, images and modules. Mount it only while open; it loads its lists then.
+ * A dialog like <Modal>: Tab stays in the search field, Escape closes it and the focus goes back to where it was.
+ */
 export default function CommandPalette({ pages, onClose }: { pages: PaletteItem[]; onClose: () => void }) {
   const [q, setQ] = useState('')
   const [sel, setSel] = useState(0)
   const [extra, setExtra] = useState<PaletteItem[]>([])
-  const input = useRef<HTMLInputElement>(null)
+  const box = useRef<HTMLDivElement>(null)
+  useDialogFocus(box, onClose)
 
   useEffect(() => {
-    input.current?.focus()
     Promise.allSettled([api.vms(), api.hosts(), api.images(), api.modules()]).then(([v, h, i, m]) => {
       const items: PaletteItem[] = []
       if (v.status === 'fulfilled') v.value.forEach(({ vm }) => items.push({ label: vm.name, hint: 'Machine', icon: 'server', path: `/vms/${vm.name}` }))
@@ -36,15 +40,14 @@ export default function CommandPalette({ pages, onClose }: { pages: PaletteItem[
     if (e.key === 'ArrowDown') { e.preventDefault(); setSel((n) => Math.min(results.length - 1, n + 1)) }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setSel((n) => Math.max(0, n - 1)) }
     else if (e.key === 'Enter') { e.preventDefault(); pick(results[sel]) }
-    else if (e.key === 'Escape') { e.preventDefault(); onClose() }
   }
 
   return (
     <div className="modal-backdrop palette-backdrop" onClick={onClose}>
-      <div className="cmdk" role="dialog" aria-modal="true" aria-label="Go to" onClick={(e) => e.stopPropagation()}>
+      <div ref={box} className="cmdk" role="dialog" aria-modal="true" aria-label="Go to" onClick={(e) => e.stopPropagation()}>
         <div className="cmdk-input">
           <Icon name="search" />
-          <input ref={input} value={q} placeholder="Go to a page, machine, host, image or module" aria-label="Search"
+          <input value={q} placeholder="Go to a page, machine, host, image or module" aria-label="Search"
             role="combobox" aria-expanded="true" aria-controls="cmdk-list" aria-activedescendant={results[sel] ? `cmdk-${sel}` : undefined}
             onChange={(e) => { setQ(e.target.value); setSel(0) }} onKeyDown={onKey} />
           <kbd>Esc</kbd>
