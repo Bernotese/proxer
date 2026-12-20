@@ -686,3 +686,96 @@ def test_schema_describes_the_layout(env):
     c = env
     vm = c.get("/api/schema/vm").json()
     assert "DataDisk" in str(vm) and "Partition" in str(vm)
+
+
+def run_any(c, act, target=None, **options):
+    """Like run(), for a run that may also end as cancelled."""
+    r = c.post("/api/jobs", json={"action": act, "target": target, "options": options})
+    assert r.status_code == 200, r.text
+    for _ in range(400):
+        j = c.get(f"/api/jobs/{r.json()['id']}").json()
+        if j["status"] in ("succeeded", "failed", "cancelled"):
+            return j
+        time.sleep(0.05)
+    raise AssertionError("job did not finish")
+
+
+def cancel_running(c):
+    for j in c.main.runner.all():
+        if j.status == "running":
+            c.main.runner.cancel(j.id)
+
+
+@pytest.fixture
+def cancel_after_destroy(env, monkeypatch):
+    """The cancel request arrives while the first VM is being destroyed."""
+    from proxer.engine.vms import VMApplier
+    real = VMApplier.destroy
+
+    def destroy(self, vmid, node, name):
+        real(self, vmid, node, name)
+        cancel_running(env)
+
+    monkeypatch.setattr(VMApplier, "destroy", destroy)
+
+
+def two_vms(c):
+    for n in ("a01", "b01"):
+        assert c.put(f"/api/vms/{n}", json={"name": n}).status_code == 200
+    assert run(c, "apply")["status"] == "succeeded"
+    assert {100, 101} <= set(c.pve.vms) and {"a01", "b01"} <= set(c.main.store.load_outputs())
+
+
+def test_cancel_stops_destroy_before_the_next_vm(env, cancel_after_destroy):
+    c = env
+    two_vms(c)
+    j = run_any(c, "destroy", None, all=True)
+    assert j["status"] == "cancelled", j["log"]
+    # a01 was already being destroyed and is finished, address data included; b01 is untouched
+    assert 100 not in c.pve.vms and c.pve.vms[101]["status"] == "running"
+    assert not c.pve.data_for("DELETE", r"/qemu/101$")
+    out = c.main.store.load_outputs()
+    assert "a01" not in out and out["b01"]["vm_id"] == 101
+
+
+def test_cancel_stops_apply_before_the_next_orphan(env, cancel_after_destroy):
+    c = env
+    two_vms(c)
+    assert c.put("/api/vms/keep", json={"name": "keep"}).status_code == 200
+    assert run(c, "apply")["status"] == "succeeded"
+    for n in ("a01", "b01"):
+        assert c.delete(f"/api/vms/{n}").status_code == 200
+    j = run_any(c, "apply", allow_destroy=True, destroy_vmids=[100, 101])
+    assert j["status"] == "cancelled", j["log"]
+    assert 100 not in c.pve.vms and c.pve.vms[101]["status"] == "running"
+    assert not c.pve.data_for("DELETE", r"/qemu/101$")
+    out = c.main.store.load_outputs()
+    assert "a01" not in out and out["b01"]["vm_id"] == 101
+
+
+def test_cancel_before_the_first_destroy_deletes_nothing(env):
+    c = env
+    two_vms(c)
+    real = c.main.engine.plan
+
+    def plan_and_cancel(*a, **kw):  # the cancel arrives before any VM is touched
+        cancel_running(c)
+        return real(*a, **kw)
+
+    c.main.engine.plan = plan_and_cancel
+    try:
+        j = run_any(c, "destroy", None, all=True)
+    finally:
+        c.main.engine.__dict__.pop("plan", None)
+    assert j["status"] == "cancelled", j["log"]
+    assert {100, 101} <= set(c.pve.vms) and not c.pve.paths("DELETE")
+    assert {"a01", "b01"} <= set(c.main.store.load_outputs())
+
+
+def test_destroy_that_finished_keeps_its_real_status(env, cancel_after_destroy):
+    c = env
+    assert c.put("/api/vms/a01", json={"name": "a01"}).status_code == 200
+    assert run(c, "apply")["status"] == "succeeded"
+    j = run_any(c, "destroy", "a01")  # one target: nothing is left to skip when the cancel arrives
+    assert j["status"] == "succeeded" and j["cancel_requested"], j["log"]
+    assert 100 not in c.pve.vms
