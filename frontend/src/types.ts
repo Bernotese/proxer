@@ -267,7 +267,8 @@ export type Image = {
   timezone?: string | null; locale?: string | null; remove_packages?: string[]; files?: ImageFile[]; commands?: string[]
   cloud_config?: Record<string, unknown>; tags?: string[]; vm_defaults?: ImageVMDefaults
 }
-export type ImageOut = Image & { versions: ImageVersion[] }
+/** `hub`: where the image comes from and whether the hub has a newer definition, as for modules. */
+export type ImageOut = Image & { versions: ImageVersion[]; hub?: ModuleHub }
 export type CatalogImage = Image & { added: boolean }
 
 // The hub (docs/hub.md): the catalog of modules, images and sets, and what of it is in the workspace

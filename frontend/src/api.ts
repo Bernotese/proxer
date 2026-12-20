@@ -58,7 +58,7 @@ export const SESSION_EXPIRED = 'Your session has expired, so this was not done. 
 export class ApiError extends Error {
   status: number
   job?: { id: string; action: string; target: string | null }
-  /** What still names a module the hub refused to remove (409 of DELETE /api/hub/modules/{id}). */
+  /** What still names a module the hub refused to remove (409 of DELETE /api/hub/modules/{id}): vm:<name>, host:<name>, baseline, job:<id>, image:<id>. */
   usedBy?: string[]
   constructor(message: string, status: number) { super(message); this.status = status }
 }
@@ -137,10 +137,13 @@ export const api = {
     req<HubUpdateResult>('POST', `/api/hub/modules/${encodeURIComponent(id)}/update`, body),
   /** 409 while something still names the module: the error carries `usedBy`. */
   hubRemove: (id: string) => req<{ removed: string; commit: string }>('DELETE', `/api/hub/modules/${encodeURIComponent(id)}`),
-  hubInstallSet: (id: string, images = false) =>
-    req<HubInstallResult>('POST', `/api/hub/sets/${encodeURIComponent(id)}/install`, { images }),
+  /** `images`: add the set's images too. `baseline`: put its modules into the baseline. */
+  hubInstallSet: (id: string, opts: { images?: boolean; baseline?: boolean } = {}) =>
+    req<HubInstallResult>('POST', `/api/hub/sets/${encodeURIComponent(id)}/install`, { images: !!opts.images, baseline: !!opts.baseline }),
   hubImage: (id: string) => req<HubImageDetail>('GET', `/api/hub/images/${encodeURIComponent(id)}`),
-  hubAddImage: (id: string) => req<{ id: string; version: string; commit: string }>('POST', `/api/hub/images/${encodeURIComponent(id)}/add`, {}),
+  /** `asDefault`: make it the default image when none is set. */
+  hubAddImage: (id: string, asDefault = false) =>
+    req<{ id: string; version: string; commit: string }>('POST', `/api/hub/images/${encodeURIComponent(id)}/add`, asDefault ? { default: true } : {}),
   hubUpdateImage: (id: string, mode?: 'replace' | 'keep') =>
     req<HubUpdateResult>('POST', `/api/hub/images/${encodeURIComponent(id)}/update`, mode ? { mode } : {}),
   /** A module archive (.tar.gz) from this computer; `replace` overwrites a module with the same id. */

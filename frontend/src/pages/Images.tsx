@@ -59,7 +59,7 @@ export default function Images({ focus }: { focus?: string }) {
   const load = () => {
     api.images().then((r) => { setImages(r.images); setPveError(r.error) }).catch((e) => setError(e.message))
     api.vms().then(setVms).catch(() => {})
-    // the hub says where an image came from and whether it has a newer definition; the page works without it
+    // only for the name of a hub in "from …": the label and the update hint come with each image (`hub`)
     api.hub().then(setHub).catch(() => setHub(null))
   }
   useEffect(() => { load() }, [])
@@ -120,9 +120,9 @@ export default function Images({ focus }: { focus?: string }) {
         </Card>
       )}
       <div className="stack">
-        {images?.map((img) => { const h = hub?.images.find((x) => x.id === img.id); return (
+        {images?.map((img) => { const h = img.hub; return (
           <Card key={img.id} id={cardId(img.id)} tabIndex={img.id === focus ? -1 : undefined} className={img.id === focus ? 'img-card img-target' : 'img-card'} title={<><Led tone={img.versions.length ? 'ok' : 'none'} label={img.versions.length ? 'built' : pveError ? 'unknown, Proxmox unavailable' : 'not built yet'} />{img.name || img.id}
-            {hub && <HubStateBadge state={h?.installed?.state ?? 'own'} what="image" />}{h?.update && <HubUpdateBadge version={h.update} />}</>} actions={canWrite &&
+            {h && <HubStateBadge state={h.state} what="image" />}{h?.update && <HubUpdateBadge version={h.update} />}</>} actions={canWrite &&
             <>
               {h?.update && <button onClick={() => setUpdating(img.id)} title="Shows what changes in the definition before anything is written"><Icon name="download" />Update to {h.update}…</button>}
               <button title="Download the cloud image and build the template from it. An existing template is replaced once the new one is ready; machines made from it are not touched" onClick={() => build(img.id)}><Icon name="play" />Build now</button>
@@ -134,7 +134,7 @@ export default function Images({ focus }: { focus?: string }) {
             {img.description && <p className="muted small img-desc">{img.description}</p>}
             <dl className="img-facts">
               <div><dt>ID</dt><dd>{img.id}</dd></div>
-              {h?.installed && h.installed.state !== 'own' && <div><dt>Hub version</dt><dd>{h.installed.version} <span className="muted">from {sourceLabel(h.source, hub?.sources)}</span></dd></div>}
+              {h && h.state !== 'own' && h.version && <div><dt>Hub version</dt><dd>{h.version} <span className="muted">from {sourceLabel(h.source, hub?.sources)}</span></dd></div>}
               <div><dt>OS</dt><dd>{img.os}</dd></div>
               <div><dt>Rebuild</dt><dd>{img.schedule || 'manual only'}</dd></div>
               <div><dt>Packages baked in</dt><dd>{img.packages.join(', ') || 'none'}</dd></div>

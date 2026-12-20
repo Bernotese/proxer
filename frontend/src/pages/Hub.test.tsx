@@ -2,7 +2,7 @@ import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Setup, { SETUP_SEEN } from '../components/Setup'
-import { cmpVersion, diffLineClass, sourceLabel } from '../hub'
+import { cmpVersion, diffLineClass, moduleUse, sourceLabel } from '../hub'
 import { MeContext } from '../me'
 import type { Me } from '../types'
 import { HubModuleDialog, HubView, RemoveModuleDialog, UploadDialog } from './Hub'
@@ -10,7 +10,7 @@ import { catalog, composePreview, dockerPreview, emptyCatalog, INDEX_URL, nginxP
 
 const calls = vi.hoisted(() => ({
   hub: vi.fn(), hubRefresh: vi.fn(), hubModule: vi.fn(), hubInstall: vi.fn(), hubUpdate: vi.fn(), hubRemove: vi.fn(),
-  hubInstallSet: vi.fn(), hubAddImage: vi.fn(), hubUpload: vi.fn(), deleteModule: vi.fn(), modules: vi.fn(), images: vi.fn(),
+  hubInstallSet: vi.fn(), hubAddImage: vi.fn(), hubUpload: vi.fn(), deleteModule: vi.fn(), modules: vi.fn(), images: vi.fn(), machines: vi.fn(),
 }))
 vi.mock('../api', () => {
   class ApiError extends Error {
@@ -41,6 +41,7 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   Object.values(calls).forEach((c) => c.mockReset())
   calls.hub.mockResolvedValue(catalog)
+  calls.machines.mockResolvedValue([])
   localStorage.clear()
   const overlays = document.createElement('div')
   overlays.id = 'overlays'
@@ -66,6 +67,15 @@ describe('hub helpers', () => {
     expect(sourceLabel('bundled')).toBe('the snapshot inside Proxer')
     expect(sourceLabel('upload')).toBe('an uploaded archive')
     expect(sourceLabel(null)).toBe('this workspace')
+  })
+  it('reads a used_by entry as kind, name and where to go', () => {
+    expect(moduleUse('vm:web-01')).toEqual({ kind: 'Machine', name: 'web-01', href: '#/vms/web-01', icon: 'server' })
+    expect(moduleUse('host:nas')).toMatchObject({ kind: 'Host', name: 'nas', href: '#/hosts/nas' })
+    expect(moduleUse('job:nightly')).toMatchObject({ kind: 'Job', name: 'nightly', href: '#/jobs/def/nightly' })
+    expect(moduleUse('image:ubuntu-24.04')).toMatchObject({ kind: 'Image', name: 'ubuntu-24.04', href: '#/images' })
+    expect(moduleUse('baseline')).toMatchObject({ kind: 'Baseline', href: '#/modules/~baseline' })
+    // a form this UI does not know is shown as it came
+    expect(moduleUse('pool:x')).toEqual({ kind: '', name: 'pool:x', icon: 'link' })
   })
   it('classes the lines of a unified diff', () => {
     expect(['--- a', '+++ b', '@@ -1 +1 @@', '+new', '-old', ' same'].map(diffLineClass))
@@ -149,8 +159,20 @@ describe('hub view', () => {
     expect(rows.find((r) => r?.includes('Timezone'))).toContain('in the workspace (1.0.0)')
     expect(rows.find((r) => r?.includes('Data disks'))).toContain('installs 1.0.0')
     await click(button('Install 2 parts'))
-    expect(calls.hubInstallSet).toHaveBeenCalledWith('base', false)
+    // the baseline is an offer, off unless ticked
+    expect(calls.hubInstallSet).toHaveBeenCalledWith('base', { images: false, baseline: false })
     expect(text()).toContain('Set Base setup: installed 2 modules (disks, ssh-hardening).')
+    expect(text()).not.toContain('in the baseline now')
+  })
+
+  it('puts the modules of a set into the baseline when asked to', async () => {
+    calls.hubInstallSet.mockResolvedValue({ installed: [{ id: 'disks', version: '1.0.0' }], images: [], commit: 'abc' })
+    await show(<HubView onChanged={() => {}} />)
+    await click(button('Install 2 parts…'))
+    await click(Array.from(document.querySelectorAll('.modal label.check')).find((l) => l.textContent?.includes('baseline'))?.querySelector('input'))
+    await click(button('Install 2 parts'))
+    expect(calls.hubInstallSet).toHaveBeenCalledWith('base', { images: false, baseline: true })
+    expect(text()).toContain('Its modules are in the baseline now.')
   })
 
   it('gives a viewer the preview but no button that writes', async () => {
@@ -226,21 +248,26 @@ describe('remove', () => {
   })
 
   it('shows where a module is used instead of a remove button', async () => {
-    await show(<RemoveModuleDialog m={workspaceModule('docker', 'Docker', hubState, { used_by: ['web-01'], in_baseline: true })} onClose={() => {}} onRemoved={() => {}} />)
-    expect(Array.from(document.querySelectorAll('.hub-used li')).map((li) => li.textContent)).toEqual(['web-01', 'the baseline'])
+    calls.machines.mockResolvedValue([{ kind: 'vm', name: 'web-01', tags: [], address: null }, { kind: 'host', name: 'nas', tags: [], address: '10.0.0.9' }])
+    await show(<RemoveModuleDialog m={workspaceModule('docker', 'Docker', hubState, { used_by: ['web-01', 'nas'], in_baseline: true })} onClose={() => {}} onRemoved={() => {}} />)
+    expect(Array.from(document.querySelectorAll('.hub-used li')).map((li) => li.textContent)).toEqual(['Baselineevery machine that takes it', 'Machineweb-01', 'Hostnas'])
+    expect(Array.from(document.querySelectorAll('.hub-used a')).map((a) => a.getAttribute('href'))).toEqual(['#/modules/~baseline', '#/vms/web-01', '#/hosts/nas'])
     expect(button(/Remove & commit/)).toBeUndefined()
     expect(calls.hubRemove).not.toHaveBeenCalled()
   })
 
   it('lists what the API names when it refuses (a job, an image)', async () => {
     const err = new ApiError('module docker is still in use', 409)
-    err.usedBy = ['job nightly', 'image ubuntu-24.04']
+    err.usedBy = ['vm:web-01', 'host:nas', 'baseline', 'job:nightly', 'image:ubuntu-24.04']
     calls.hubRemove.mockRejectedValue(err)
     const removed = vi.fn()
     await show(<RemoveModuleDialog m={workspaceModule('docker', 'Docker', hubState)} onClose={() => {}} onRemoved={removed} />)
     await click(button(/Remove & commit/))
     expect(document.querySelector('[role="alert"]')?.textContent).toContain('still in use')
-    expect(Array.from(document.querySelectorAll('.hub-used li')).map((li) => li.textContent)).toEqual(['job nightly', 'image ubuntu-24.04'])
+    expect(Array.from(document.querySelectorAll('.hub-used li')).map((li) => li.textContent))
+      .toEqual(['Machineweb-01', 'Hostnas', 'Baselineevery machine that takes it', 'Jobnightly', 'Imageubuntu-24.04'])
+    expect(Array.from(document.querySelectorAll('.hub-used a')).map((a) => a.getAttribute('href')))
+      .toEqual(['#/vms/web-01', '#/hosts/nas', '#/modules/~baseline', '#/jobs/def/nightly', '#/images'])
     expect(removed).not.toHaveBeenCalled()
     expect(button(/Remove & commit/)).toBeUndefined()
   })
@@ -301,9 +328,9 @@ describe('setup step', () => {
     expect(document.querySelector<HTMLInputElement>('.setup-image.active input')?.checked).toBe(true)
     expect(document.querySelector('.setup-image.active')?.textContent).toContain('Ubuntu 24.04')
     await click(button('Install the set and add the image'))
-    expect(calls.hubInstallSet).toHaveBeenCalledWith('base')
-    expect(calls.hubAddImage).toHaveBeenCalledWith('ubuntu-24.04')
-    expect(text()).toContain('Installed 4 modules from the hub.')
+    expect(calls.hubInstallSet).toHaveBeenCalledWith('base', { baseline: true })
+    expect(calls.hubAddImage).toHaveBeenCalledWith('ubuntu-24.04', true)
+    expect(text()).toContain('Installed 4 modules from the hub and put the set into the baseline.')
     expect(localStorage.getItem(SETUP_SEEN)).toBe('1')
     await click(button('Open Images'))
     expect(window.location.hash).toBe('#/images')

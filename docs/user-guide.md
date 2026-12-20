@@ -224,8 +224,9 @@ restart Proxer. The installer shows the password once and does not keep it; set 
 
 **A new workspace** has no modules and no images. The first login of an admin or operator therefore
 opens *Set up this workspace*: it offers the hub's set **Base setup** (the modules every machine
-should have) and one image. **Install the set and add the image** does both, each as one commit;
-**Not now** closes it for this browser. Everything it offers stays available under Modules → Hub
+should have) and one image. **Install the set and add the image** does both, each as one commit:
+the set's modules also go into the baseline, and the image becomes the default image when none is
+set, so a first machine can be created right away. **Not now** closes it for this browser. Everything it offers stays available under Modules → Hub
 and Images → From the hub. It never shows in a workspace that already has a module or an image.
 
 <picture>
@@ -957,7 +958,8 @@ The hub is the public catalog Proxer installs modules, images and sets from
 - The line at the top names each hub and when it was last read. When a hub cannot be reached,
   Proxer shows what it read last, or the snapshot it carries, and says so. **Refresh** reads it now.
 - **Sets** are named bundles (for example *Base setup*). A set's card shows which of its parts
-  are in the workspace; **Install … parts…** lists what would be installed and installs the rest.
+  are in the workspace; **Install … parts…** lists what would be installed and installs the rest. Tick *Put the set's
+  modules into the baseline* there to give them to every machine; it is off unless you tick it.
 - Search, the chips *Not installed*, *In the workspace*, *Update available* and one chip per
   category narrow the list. A card shows the newest version, the version in the workspace with
   its label, and what the module needs. A module that needs a newer Proxer says so and cannot be
@@ -1005,11 +1007,12 @@ hint goes away). An own module has no updates.
 
 **Remove** (on the module's page) deletes the module from the workspace. While a machine, a
 physical host, the baseline, a job or an image's *New machines* defaults still names it, the
-dialog lists where it is used instead of removing it. What a module set up on a machine stays.
+dialog lists where it is used instead of removing it, by kind and name (machine, host, baseline,
+job, image), each with a link. What a module set up on a machine stays.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/hub-remove-dark.png">
-  <img src="screenshots/hub-remove-light.png" alt="Remove refused: the machines that still use the module">
+  <img src="screenshots/hub-remove-light.png" alt="Remove refused: the machine, host, baseline, job and image that still use the module">
 </picture>
 
 **Upload archive** (Hub tab) installs a module from a `.tar.gz` on your computer, in the form the
