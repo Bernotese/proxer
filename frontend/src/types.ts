@@ -219,6 +219,18 @@ export type Change = {
 export type RolloutStage = 'spec' | 'proxmox' | 'guests' | 'verify'
 export type RunRef = { id: string; action: string; target: string | null; finished: number; actor: string | null }
 export type Commit = { hash: string; author: string; date: string; subject: string }
+/** One file of a commit. `diff` is null for a binary file and when the limits of the answer are used up
+ *  (`truncated`); credentials in it are masked by the server. */
+export type CommitFile = {
+  path: string; status: 'added' | 'modified' | 'deleted'; binary: boolean; added: number; deleted: number
+  diff: string | null; truncated: boolean
+}
+/** GET /api/history/<hash>: `id` is the full hash, `hidden` counts files on protected paths (not shown),
+ *  `runs` are the runs that started from this commit. */
+export type CommitDetail = Commit & {
+  id: string; files: CommitFile[]; hidden: number
+  runs: { id: string; action: string; target: string | null; job_def: string | null; status: JobStatus; created: number }[]
+}
 /** A change that is saved in the workspace but that git could not commit yet (GET /api/history/pending). */
 export type PendingCommit = { message: string; author: string | null; paths: string[] }
 export type RolloutGuest = {
@@ -333,6 +345,8 @@ export type Job = {
   status: JobStatus; created: number; finished: number | null; lines: number
   job_def: string | null; actor: string | null; params: Record<string, unknown>; rerun_of: string | null
   started: number | null; cancel_requested: boolean; stages: { name: string; status: string }[]
+  /** The workspace commit (full hash) the run started from; runs of older versions have none. */
+  commit?: string | null
 }
 export type JobEvent = { type: string; kind?: string; t: number; [k: string]: unknown }
 export type PipelineStepState = {

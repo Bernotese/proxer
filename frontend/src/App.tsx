@@ -250,7 +250,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     case 'variables': page = <Variables key={route[1] ?? ''} view={route[1]} />; break
     case 'updates': page = <Updates />; break
     case 'secrets': page = <Secrets selected={route.slice(1).join('/') || undefined} />; break
-    case 'history': page = <History />; break
+    case 'history': page = <History open={route[1]} />; break
     case 'logs': page = <Logs />; break
     case 'users': page = <Users />; break
     case 'settings': page = <SettingsPage authEnabled={authEnabled} minPassword={minPassword} />; break

@@ -20,7 +20,7 @@ import re
 import shutil
 import subprocess
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -62,6 +62,9 @@ BASELINE_SECRETS = "_baseline"  # scope of the baseline's secret inputs (VM name
 INPUTS_PREFIX = "inputs/"  # vault entries of secret module inputs: inputs/<vm or _baseline>/<module id>/<key>
 VAULT_REF = "vault:"  # a secret input with the value vault:<name> uses that vault entry
 JOB_SECRETS = "_job."  # + job id: scope of the secret inputs of a job's own module lists
+COMMIT_RE = re.compile(r"^[0-9a-f]{4,40}$")  # a commit hash, short or full: the only way to name a commit
+# Limits of Store.commit_detail(): files that get a diff, lines per file, characters of all diffs together.
+DIFF_MAX_FILES, DIFF_MAX_LINES, DIFF_MAX_BYTES = 50, 400, 256 * 1024
 PENDING_COMMITS = "pending-commits.json"  # in .proxer/: changes that are saved but not committed yet
 log = logging.getLogger(__name__)
 FILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
@@ -1133,7 +1136,67 @@ class Store:
             rows.append({"hash": h, "author": author, "date": date, "subject": subject})
         return rows
 
-    def _git(self, *args: str) -> str:
+    def head(self) -> str | None:
+        """The full hash of the last commit (None: no commit yet, or git does not answer)."""
+        try:
+            return self._git("rev-parse", "--verify", "--quiet", "HEAD", warn=False).strip() or None
+        except (subprocess.CalledProcessError, OSError):
+            return None
+
+    def commit_detail(self, ref: str, scrub: Callable[[str], str] = lambda text: text) -> dict | None:
+        """One commit with its files and their diff against the first parent (the first commit: against
+        nothing). None when ``ref`` is not a commit hash of this workspace. Read-only and bounded:
+
+        - paths the file browser does not show either (``.proxer/``, ``secrets.yml``) are only counted
+          (``hidden``), never named or shown;
+        - a binary file is listed without content; the diff of a file stops after DIFF_MAX_LINES lines and
+          all diffs together after DIFF_MAX_BYTES; only the first DIFF_MAX_FILES files get one at all
+          (``truncated`` says so per file);
+        - every diff passes ``scrub`` (the caller masks credentials) before it leaves the store."""
+        if not COMMIT_RE.match(ref):
+            return None
+        try:
+            meta = self._git("show", "-s", "--format=%H%x1f%h%x1f%an%x1f%aI%x1f%s%x1f%P", f"{ref}^{{commit}}",
+                             warn=False).rstrip("\n").split("\x1f")
+        except (subprocess.CalledProcessError, OSError):
+            return None
+        full, short, author, date, subject, parents = meta
+        base = parents.split()[0] if parents.split() else self._git("hash-object", "-t", "tree", os.devnull).strip()
+        diff = ("diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color")
+        status = self._git(*diff, "--name-status", "-z", base, full).split("\0")
+        kinds = dict(zip(status[1::2], status[0::2], strict=False))
+        files: list[dict] = []
+        hidden, budget = 0, DIFF_MAX_BYTES
+        for entry in self._git(*diff, "--numstat", "-z", base, full).split("\0"):
+            if entry.count("\t") < 2:
+                continue
+            added, deleted, path = entry.split("\t", 2)
+            if not visible_path(path):
+                hidden += 1
+                continue
+            binary = added == "-"
+            f = {"path": path, "status": {"A": "added", "D": "deleted"}.get(kinds.get(path, "M"), "modified"),
+                 "binary": binary, "added": 0 if binary else int(added), "deleted": 0 if binary else int(deleted),
+                 "diff": None, "truncated": False}
+            files.append(f)
+            if binary:
+                continue
+            if len(files) > DIFF_MAX_FILES or budget <= 0:
+                f["truncated"] = True
+                continue
+            patch = self._git(*diff, "-U3", base, full, "--", f":(literal){path}")
+            lines = patch[patch.find("\n@@") + 1:].splitlines() if "\n@@" in patch else []
+            if len(lines) > DIFF_MAX_LINES:
+                lines, f["truncated"] = lines[:DIFF_MAX_LINES], True
+            text = scrub("\n".join(lines))
+            if len(text) > budget:
+                text, f["truncated"], budget = text[:budget].rsplit("\n", 1)[0], True, 0  # the last one shown
+            budget -= len(text)
+            f["diff"] = text
+        return {"id": full, "hash": short, "author": author, "date": date, "subject": subject, "files": files,
+                "hidden": hidden}
+
+    def _git(self, *args: str, warn: bool = True) -> str:
         env = {
             **os.environ,
             "GIT_AUTHOR_NAME": os.environ.get("PROXER_GIT_NAME", "Proxer"),
@@ -1144,6 +1207,8 @@ class Store:
         try:
             res = subprocess.run(["git", *args], cwd=self.root, env=env, capture_output=True, text=True, check=True)
         except subprocess.CalledProcessError as e:
+            if not warn:  # the caller expects that this can fail (a hash somebody typed)
+                raise
             # Only the subcommand and git's own message: never the arguments (commit messages, authors).
             log.warning("git %s failed in %s (exit %s): %s", args[0] if args else "", self.root, e.returncode,
                         " ".join((e.stderr or "").split())[:300])
@@ -1246,6 +1311,13 @@ def _drop_unknown_inputs(selections: list, mods: dict[str, Module]) -> None:
         if mod and not mod.errors:
             for key in [k for k in sel.inputs if k not in mod.inputs]:
                 sel.inputs.pop(key)
+
+
+def visible_path(rel: str) -> bool:
+    """May the UI and the API show this workspace path (file browser, history)? Not git's own files, not
+    the runtime data in .proxer/ and no secrets.yml of an old workspace."""
+    parts = Path(rel).parts
+    return bool(parts) and ".git" not in parts and ".proxer" not in parts and parts[-1] != "secrets.yml"
 
 
 def editable_file(f: Path) -> str | None:

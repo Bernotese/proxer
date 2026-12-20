@@ -49,6 +49,7 @@ class Job:
     params: dict[str, Any] = field(default_factory=dict)
     rerun_of: str | None = None
     started: float | None = None
+    commit: str | None = None  # the workspace commit (full hash) the run started from
     cancel_requested: bool = False
     stopped_early: bool = False  # the engine saw the cancel request and skipped work because of it
     pipeline: dict | None = None  # stages -> steps -> status (+ per-host status) of a pipeline run
@@ -114,7 +115,7 @@ class Job:
                   options=data.get("options") or {}, source=data.get("source", "ui"), status=data["status"],
                   created=data["created"], finished=data.get("finished"), job_def=data.get("job_def"),
                   actor=data.get("actor"), params=data.get("params") or {}, rerun_of=data.get("rerun_of"),
-                  started=data.get("started"), pipeline=data.get("pipeline"))
+                  started=data.get("started"), pipeline=data.get("pipeline"), commit=data.get("commit"))
         job.lines = list(data.get("log") or [])
         job.events = list(data.get("events") or [])
         return job
@@ -125,6 +126,7 @@ class Job:
                 "source": self.source, "status": self.status, "created": self.created,
                 "finished": self.finished, "lines": len(self.lines), "job_def": self.job_def,
                 "actor": self.actor, "params": self.params, "rerun_of": self.rerun_of, "started": self.started,
+                "commit": self.commit,
                 "cancel_requested": self.cancel_requested, "stages": stages}
 
 
@@ -287,6 +289,10 @@ class JobRunner:
         job.started = time.time()
         final: Status = "failed"
         e = self.engine
+        try:
+            job.commit = e.store.head()  # the history page links a run to the state it worked from
+        except Exception as err:  # noqa: BLE001 - only a link; never a reason not to run
+            log.debug("job %s: the workspace commit is unknown: %s", job.id, type(err).__name__)
         o = job.options
         names = [job.target] if job.target else None
         physical = bool(job.target) and job.action != "pipeline" and e.store.try_host(job.target) is not None

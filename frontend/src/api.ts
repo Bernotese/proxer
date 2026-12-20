@@ -1,5 +1,5 @@
 import { noteSave } from './saveState'
-import type { ChannelStatus, NotifyChannel, PendingCommit, UpdateStatus,
+import type { ChannelStatus, CommitDetail, NotifyChannel, PendingCommit, UpdateStatus,
   ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job, LogLevel, Logs,
   ImportCandidate, ImportEntry, PlanPreview, JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
   ModuleDetail, ModuleSpec, NodesInfo, Rollout, VulnReport, ScheduleRow, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMOut,
@@ -170,6 +170,7 @@ export const api = {
   files: () => req<string[]>('GET', '/api/files'),
   file: (path: string) => req<{ path: string; content: string }>('GET', `/api/files/content?path=${encodeURIComponent(path)}`),
   history: () => req<Commit[]>('GET', '/api/history'),
+  commit: (hash: string) => req<CommitDetail>('GET', `/api/history/${encodeURIComponent(hash)}`),
   historyPending: () => req<PendingCommit[]>('GET', '/api/history/pending'),
   logs: (level: LogLevel, after = 0, q = '') =>
     req<Logs>('GET', `/api/logs?level=${level}&after=${after}&limit=2000${q ? `&q=${encodeURIComponent(q)}` : ''}`),

@@ -353,6 +353,7 @@ function RunView({ id }: { id: string }) {
           {job && (
             <p className="muted small">
               {job.source}{job.actor ? ` · ${job.actor}` : ''} · started {when(job.started ?? job.created)} · {duration(job.started ?? job.created, running ? null : job.finished)}
+              {job.commit && <> · from commit <a href={`#/history/${job.commit}`} title="The workspace commit this run started from"><code>{job.commit.slice(0, 7)}</code></a></>}
               {job.rerun_of && <> · rerun of <a href={`#/jobs/${job.rerun_of}`}><code>{job.rerun_of}</code></a></>}
               {Object.keys(job.params ?? {}).length > 0 && <> · params <code>{JSON.stringify(job.params)}</code></>}
             </p>

@@ -1,18 +1,72 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
-import { Card, Empty, ErrorBox } from '../components/ui'
-import type { Commit, PendingCommit } from '../types'
+import { Badge, Card, Empty, ErrorBox } from '../components/ui'
+import type { Commit, CommitDetail, CommitFile, PendingCommit } from '../types'
 
 const day = (d: Date) => d.toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
+const STATUS_TONE = { added: 'ok', modified: 'neutral', deleted: 'bad' } as const
 
-export default function History() {
+function FileDiff({ file }: { file: CommitFile }) {
+  const lines = file.diff?.split('\n') ?? []
+  const why = file.binary ? 'A binary file: its content is not shown.'
+    : file.diff === null ? 'Not shown: this commit is too large to show every file. `git show` in the workspace has all of it.'
+      : file.truncated ? 'A large change: only the first part is shown. `git show` in the workspace has all of it.' : null
+  return (
+    <details className="commit-file" open={lines.length > 0 && lines.length <= 40}>
+      <summary>
+        <code>{file.path}</code>
+        <Badge tone={STATUS_TONE[file.status]}>{file.status}</Badge>
+        {!file.binary && <span className="muted small">+{file.added} −{file.deleted}</span>}
+      </summary>
+      {lines.length > 0 && (
+        <pre className="diff">
+          {lines.map((l, i) => <span key={i} className={l.startsWith('@@') ? 'hunk' : l.startsWith('+') ? 'add' : l.startsWith('-') ? 'del' : undefined}>{l || ' '}</span>)}
+        </pre>
+      )}
+      {why && <p className="muted small">{why}</p>}
+    </details>
+  )
+}
+
+/** The files of one commit with their diff, and the runs that started from it. Read-only. */
+function Detail({ hash }: { hash: string }) {
+  const [detail, setDetail] = useState<CommitDetail | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => { api.commit(hash).then(setDetail).catch((e) => setError(e.message)) }, [hash])
+  if (error) return <div className="commit-detail"><ErrorBox error={error} /></div>
+  if (!detail) return <div className="commit-detail muted small">Loading…</div>
+  return (
+    <div className="commit-detail">
+      {detail.runs.length > 0 && (
+        <p className="small">
+          {detail.runs.length === 1 ? 'Run' : 'Runs'} that started from this state:{' '}
+          {detail.runs.map((r, i) => (
+            <span key={r.id}>{i > 0 && ', '}<a href={`#/jobs/${r.id}`}>{r.job_def ?? r.action}{r.target ? ` ${r.target}` : ''}</a> <span className="muted">({r.status})</span></span>
+          ))}
+        </p>
+      )}
+      {detail.files.length === 0 && <p className="muted small">No file to show for this commit.</p>}
+      {detail.files.map((f) => <FileDiff key={f.path} file={f} />)}
+      {detail.hidden > 0 && <p className="muted small">{detail.hidden} more {detail.hidden === 1 ? 'file is' : 'files are'} on a protected path and not shown.</p>}
+      <p className="muted small">Values that look like credentials are masked.</p>
+    </div>
+  )
+}
+
+/** `open`: the hash (short or full) of a commit to show opened, from `#/history/<hash>`. */
+export default function History({ open }: { open?: string }) {
   const [commits, setCommits] = useState<Commit[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState<PendingCommit[]>([])
+  const [opened, setOpened] = useState<Set<string>>(new Set())
   useEffect(() => {
     api.history().then(setCommits).catch((e) => setError(e.message))
     api.historyPending().then(setPending).catch(() => {})  // the log below still stands without it
   }, [])
+  const linked = (c: Commit) => !!open && open.startsWith(c.hash)
+  const toggle = (hash: string) => setOpened((s) => { const n = new Set(s); if (n.has(hash)) n.delete(hash); else n.add(hash); return n })
+  // a linked commit that is older than the list below is shown on its own
+  const older = !!open && !!commits && !commits.some(linked)
 
   const days: [string, Commit[]][] = []
   for (const c of commits ?? []) {
@@ -26,7 +80,7 @@ export default function History() {
       <header className="page-head">
         <div>
           <h1>History</h1>
-          <p>Every change made in the UI, through the API or by hand becomes a git commit in the workspace.</p>
+          <p>Every change made in the UI, through the API or by hand becomes a git commit in the workspace. Open a commit to see its files and what changed in them.</p>
         </div>
       </header>
       <ErrorBox error={error} />
@@ -40,20 +94,26 @@ export default function History() {
           </ul>
         </div>
       )}
+      {older && open && <Card title={`Commit ${open.slice(0, 7)}`}><Detail hash={open} /></Card>}
       <Card>
         {commits && commits.length === 0 && <Empty title="No commits yet">The first change you save becomes the first commit.</Empty>}
         {days.map(([d, list]) => (
           <section key={d}>
             <h4 className="day-head">{d}</h4>
             <ol className="commit-log">
-              {list.map((c) => (
-                <li key={c.hash}>
-                  <span className="commit-dot" aria-hidden="true" />
-                  <code className="commit-hash">{c.hash}</code>
-                  <span className="commit-subject">{c.subject}</span>
-                  <span className="commit-meta">{c.author}, {new Date(c.date).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
-                </li>
-              ))}
+              {list.map((c) => {
+                // the linked commit starts open; a click turns either state around
+                const isOpen = linked(c) !== opened.has(c.hash)
+                return (
+                  <li key={c.hash}>
+                    <span className="commit-dot" aria-hidden="true" />
+                    <button className="commit-hash" aria-expanded={isOpen} title={isOpen ? 'Hide the changes' : 'Show the files and changes of this commit'} onClick={() => toggle(c.hash)}>{c.hash}</button>
+                    <span className="commit-subject">{c.subject}</span>
+                    <span className="commit-meta">{c.author}, {new Date(c.date).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
+                    {isOpen && <Detail hash={c.hash} />}
+                  </li>
+                )
+              })}
             </ol>
           </section>
         ))}

@@ -104,7 +104,16 @@ from .proxy_api import register as register_proxy
 from .proxy_api import store_certificates
 from .rollout import rollout_preview
 from .scheduler import Scheduler, next_runs
-from .store import BASELINE_SECRETS, FILE_NAME_RE, INPUTS_PREFIX, JOB_SECRETS, Change, Store, editable_file
+from .store import (
+    BASELINE_SECRETS,
+    FILE_NAME_RE,
+    INPUTS_PREFIX,
+    JOB_SECRETS,
+    Change,
+    Store,
+    editable_file,
+    visible_path,
+)
 from .updatecheck import Paths as UpdatePaths
 from .updatecheck import UpdateCheck
 from .variables import collect as collect_variables
@@ -1805,11 +1814,10 @@ def delete_env(env_id: str, request: Request) -> dict:
 # --- workspace files & history -------------------------------------------------------
 @app.get("/api/files")
 def list_files() -> list[str]:
-    skip = {".git", ".proxer"}
     out = []
     for p in sorted(WORKSPACE.rglob("*")):
         rel = p.relative_to(WORKSPACE)
-        if p.is_file() and not (set(rel.parts) & skip) and p.name != "secrets.yml":
+        if p.is_file() and visible_path(rel.as_posix()):
             out.append(rel.as_posix())
     return out
 
@@ -1833,6 +1841,30 @@ def history_pending() -> list[dict]:
     """Changes that are saved in the workspace but that git could not commit yet: message, author, paths
     (oldest first). They are committed, each under its author, before the next commit."""
     return store.pending_commits()
+
+
+def _scrub_diff(text: str) -> str:
+    """A diff as the history may show it: without anything that looks like a credential (the rules of the
+    log) and without any value that is in the secret store today, should one ever have been typed into
+    a file."""
+    for value in vault.values().values():
+        for part in {value, *value.splitlines()}:
+            if len(part.strip()) >= 8:
+                text = text.replace(part.strip(), "***")
+    return logs.redact(text)
+
+
+@app.get("/api/history/{commit}")
+def history_commit(commit: str) -> dict:
+    """One commit: its files with a bounded diff each (credentials masked, protected paths left out) and
+    the runs that started from this state. Read-only: nothing is put back from here."""
+    detail = store.commit_detail(commit, scrub=_scrub_diff)
+    if detail is None:
+        raise HTTPException(404, "no such commit in the workspace")
+    runs = sorted((j for j in runner.all() if j.commit == detail["id"]), key=lambda j: j.created)
+    detail["runs"] = [{"id": j.id, "action": j.action, "target": j.target, "job_def": j.job_def,
+                       "status": j.status, "created": j.created} for j in runs]
+    return detail
 
 
 # --- jobs ----------------------------------------------------------------------
