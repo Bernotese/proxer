@@ -42,6 +42,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/notifications.py  Global channels (Discord, ntfy, SMTP) and their events, sent by one worker thread;
                          notifications_api.py: status, test message, checks of the channels' secrets
   proxer/variables.py    Every input value per machine and its source (GET /api/variables)
+  proxer/updatecheck.py  Read-only check before an update of Proxer itself (GET /api/update); it starts nothing
   proxer/integrations/   Connections to external applications: registry + Provider/DnsProvider/TxtProvider
                          (__init__.py, dns.py), ProxyProvider (proxy.py), the shared HTTP client (http.py),
                          one file per provider (pihole, adguard, technitium, unifi, cloudflare, npm)

@@ -4,7 +4,14 @@ import { go } from '../router'
 import { Icon } from './icons'
 import { useDialogFocus } from './ui'
 
-export type PaletteItem = { label: string; hint: string; icon: string; path: string }
+/** An entry of the search. `also` is further text it is found by (an ID that the label does not show). */
+export type PaletteItem = { label: string; hint: string; icon: string; path: string; also?: string }
+
+/** The search entry of an image: it opens that image on the Images page and is found by name and by ID. */
+const imageItem = (img: { id: string; name?: string | null }): PaletteItem => ({
+  label: img.name || img.id, hint: img.name && img.name !== img.id ? `Image · ${img.id}` : 'Image', icon: 'image',
+  path: `/images/${encodeURIComponent(img.id)}`, also: img.id,
+})
 
 /**
  * Ctrl/Cmd+K quick jump: pages, machines, hosts, images and modules. Mount it only while open; it loads its lists then.
@@ -22,7 +29,7 @@ export default function CommandPalette({ pages, onClose }: { pages: PaletteItem[
       const items: PaletteItem[] = []
       if (v.status === 'fulfilled') v.value.forEach(({ vm }) => items.push({ label: vm.name, hint: 'Machine', icon: 'server', path: `/vms/${vm.name}` }))
       if (h.status === 'fulfilled') h.value.hosts.forEach(({ host }) => items.push({ label: host.name, hint: 'Host', icon: 'host', path: `/hosts/${host.name}` }))
-      if (i.status === 'fulfilled') i.value.images.forEach((img) => items.push({ label: img.name || img.id, hint: 'Image', icon: 'image', path: '/images' }))
+      if (i.status === 'fulfilled') i.value.images.forEach((img) => items.push(imageItem(img)))
       if (m.status === 'fulfilled') m.value.forEach((mod) => items.push({ label: mod.name, hint: 'Module', icon: 'modules', path: `/modules/${mod.id}` }))
       setExtra(items)
     })
@@ -32,7 +39,7 @@ export default function CommandPalette({ pages, onClose }: { pages: PaletteItem[
     const all = [...pages, ...extra]
     const s = q.trim().toLowerCase()
     if (!s) return all.slice(0, 40)
-    return all.filter((it) => `${it.label} ${it.hint}`.toLowerCase().includes(s)).slice(0, 40)
+    return all.filter((it) => `${it.label} ${it.hint} ${it.also ?? ''}`.toLowerCase().includes(s)).slice(0, 40)
   }, [q, pages, extra])
 
   const pick = (it?: PaletteItem) => { if (it) { go(it.path); onClose() } }

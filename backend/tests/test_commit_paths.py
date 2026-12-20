@@ -209,3 +209,56 @@ def test_api_save_commits_only_its_file_as_the_user(env):  # noqa: F811
     assert commits(st, 1) == [("user-admin", "proxer: remove vm web01", ["vms/web01.yaml"])]
     assert c.delete("/api/vms/web01").status_code == 404
     assert status(st) == [" M baseline.yaml", "?? notes.txt"]
+
+
+def test_the_answer_of_a_save_says_what_became_of_the_commit(env):  # noqa: F811
+    c = env
+    st = c.main.store
+    r = c.post("/api/vms", json=static("web01", 5))
+    assert r.status_code == 201
+    assert r.headers["X-Proxer-Commit"] == git(st, "rev-parse", "--short", "HEAD").strip()
+    assert c.put("/api/vms/web01", json=static("web01", 5)).headers["X-Proxer-Commit"] == "unchanged"
+    assert "X-Proxer-Commit" not in c.get("/api/vms/web01").headers
+    assert "X-Proxer-Commit" not in c.delete("/api/vms/none").headers  # 404: nothing was saved
+    assert c.get("/api/history/pending").json() == []
+
+
+def test_git_failure_is_saved_locally_commit_pending_and_a_retry_creates_nothing_twice(env):  # noqa: F811
+    c = env
+    st = c.main.store
+    real, broken = st._git, {"on": True}
+
+    def flaky(*args):
+        if broken["on"] and args[0] == "commit":
+            raise subprocess.CalledProcessError(128, ["git", "commit"], stderr="fatal: Unable to create index.lock")
+        return real(*args)
+
+    st._git = flaky
+    try:
+        head = git(st, "rev-parse", "HEAD")
+        r = c.post("/api/vms", json=static("web01", 5))
+        assert r.status_code == 201, r.text  # saved in the workspace: git's failure is not the request's
+        assert r.headers["X-Proxer-Commit"] == "pending"
+        assert (c.ws / "vms" / "web01.yaml").exists()
+        assert c.get("/api/history/pending").json() == [
+            {"message": "proxer: add vm web01", "author": "user-admin", "paths": ["vms/web01.yaml"]}]
+        assert git(st, "rev-parse", "HEAD") == head
+        assert all("add vm web01" not in row["subject"] for row in c.get("/api/history").json())
+
+        # the retry while git is still down: the machine exists, so creating it again is refused and saving
+        # it again changes nothing; the answer still says that a commit is pending
+        assert c.post("/api/vms", json=static("web01", 5)).status_code == 409
+        r = c.put("/api/vms/web01", json=static("web01", 5))
+        assert (r.status_code, r.headers["X-Proxer-Commit"]) == (200, "pending")
+        assert len(c.get("/api/history/pending").json()) == 1
+
+        broken["on"] = False
+        r = c.put("/api/vms/web01", json=static("web01", 5))  # the retry once git works again
+        assert r.status_code == 200
+    finally:
+        st.__dict__.pop("_git", None)
+    assert r.headers["X-Proxer-Commit"] == git(st, "rev-parse", "--short", "HEAD").strip()
+    assert commits(st, 1) == [("user-admin", "proxer: add vm web01", ["vms/web01.yaml"])]
+    assert c.get("/api/history/pending").json() == []
+    assert [row["subject"] for row in c.get("/api/history").json()].count("proxer: add vm web01") == 1
+    assert [v["vm"]["name"] if "vm" in v else v["name"] for v in c.get("/api/vms").json()] == ["web01"]

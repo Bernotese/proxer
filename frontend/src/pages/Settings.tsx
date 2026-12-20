@@ -3,14 +3,16 @@ import { api } from '../api'
 import { Card, ErrorBox, Field, FormArea, ListInput, ReadOnlyNote } from '../components/ui'
 import { DataDisksEditor } from '../components/DiskLayout'
 import { NotificationsCard } from '../components/NotificationsCard'
+import { UpdateCard } from '../components/UpdateCard'
 import { useDirtyGuard } from '../router'
+import { useLastSave } from '../saveState'
 import { Icon } from '../components/icons'
 import type { ApiToken, Check, Connection, ImageOut, Info, Settings, TokenScope } from '../types'
 import { useMe, useRole } from '../me'
 
 const SECTIONS = [
   ['ready', 'Ready to deploy?'], ['proxmox', 'Proxmox connection'], ['defaults', 'Defaults'], ['engine', 'Engine'], ['alerts', 'Checks and alerts'], ['notifications', 'Notifications'],
-  ['tokens', 'API tokens'], ['password', 'Your password'], ['templates', 'Static templates'],
+  ['tokens', 'API tokens'], ['password', 'Your password'], ['templates', 'Static templates'], ['update', 'Proxer update'],
 ] as const
 
 export default function SettingsPage({ authEnabled, minPassword = 8 }: { authEnabled: boolean; minPassword?: number }) {
@@ -18,6 +20,7 @@ export default function SettingsPage({ authEnabled, minPassword = 8 }: { authEna
   const [info, setInfo] = useState<Info | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
+  const lastSave = useLastSave()
   const [newKey, setNewKey] = useState('')
   const [check, setCheck] = useState<string | null>(null)
   const [conn, setConn] = useState<Connection | null>(null)
@@ -58,7 +61,7 @@ export default function SettingsPage({ authEnabled, minPassword = 8 }: { authEna
       <header className="page-head">
         <div><h1>Settings</h1><p>Stored in <code>proxer.yaml</code> in the workspace. Saving makes a commit.</p></div>
         {admin
-          ? <button className="primary" onClick={save}>{saved ? <><Icon name="check" />Saved</> : dirty ? 'Save & commit •' : 'Save & commit'}</button>
+          ? <button className="primary" onClick={save}>{saved && lastSave?.pending ? 'Saved locally' : saved ? <><Icon name="check" />Saved</> : dirty ? 'Save & commit •' : 'Save & commit'}</button>
           : <ReadOnlyNote role={role} what="only admins change settings" />}
       </header>
       <ErrorBox error={error} />
@@ -218,6 +221,7 @@ export default function SettingsPage({ authEnabled, minPassword = 8 }: { authEna
           </div>
           </FormArea>
         </Card>
+        <UpdateCard />
       </div>
       </div>
     </>

@@ -484,6 +484,9 @@ The Images page shows the built template (VM ID and name) for every image.
 (**Customise a copy**). **Duplicate** does the same for an image you already have. The **cloud-init**
 tab shows the vendor data a build would use.
 
+The search (`Ctrl+K`) finds an image by its name and by its ID and opens the page at that image
+(`#/images/<id>`); the address can be kept as a link to one image.
+
 **Remove** only deletes the image definition. Templates that were already built stay on
 Proxmox. An image that a machine still uses cannot be removed (the API answers 409 and names the
 machines): move those machines to another image first. The same goes for the **default image**
@@ -1461,6 +1464,14 @@ written after a create, and a commit after each run. The author is `user-<name>`
 made by a logged-in user, `token-<name>` for one made with an API token, and `Proxer` for what
 Proxer does itself (start, schedules).
 
+After a save the editor shows the commit next to the button; it links to this page. If git cannot
+commit (a lock file left behind, a full disk), the save still counts: the files are written and in
+use, and the editor says **Saved locally, commit pending** instead of naming a commit. History
+lists what is waiting above the commits. Proxer commits it, under the same author, with the next
+save, run or start, so saving the same thing again is safe and creates nothing twice. Scripts see
+the same in the `X-Proxer-Commit` header of a save's answer (the short hash, `unchanged` or
+`pending`) and in `GET /api/history/pending`.
+
 ---
 
 ## 10. Schedules
@@ -1580,7 +1591,7 @@ claude mcp add --transport http proxer https://192.168.1.20:8443/api/mcp \
   --header "Authorization: Bearer pxr_…"
 ```
 
-The tools: `whoami`, `proxer_info`, `get_schema`, `history`, `list_vms`, `get_vm`, `status`,
+The tools: `whoami`, `proxer_info`, `proxer_update_check`, `get_schema`, `history`, `list_vms`, `get_vm`, `status`,
 `save_vm`, `delete_vm`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `import_candidates`,
 `import_preview`, `import_vms`, `manage_imported_vm`, `list_images`, `list_modules`,
 `get_module`, `hub_list`, `hub_preview`, `hub_install`, `hub_update`, `hub_remove`, `get_updates`, `start_job`, `list_jobs`, `get_job`, `cancel_job`, `list_job_defs`,
@@ -1625,6 +1636,7 @@ name as author. The usual flow for an agent: `get_schema('vm')`, `save_vm`, `rol
 | `GET /api/status`, `GET /api/nodes` | Live state from Proxmox |
 | `GET /api/doctor`, `GET /api/proxmox/check` | Readiness checks, connection test |
 | `GET /api/history`, `GET /api/files`, `GET /api/files/content?path=…` | Git history and workspace files |
+| `GET /api/history/pending` | Changes that are saved but not committed yet |
 
 Job actions: `plan`, `apply`, `deploy`, `configure`, `check`, `drift`, `image-build` (target:
 image id), `power` (target: VM, `options.action`: `start`, `stop`, `shutdown`, `reboot` or
@@ -1854,6 +1866,39 @@ Proxer is installed as a **release**: a tag `vX.Y.Z` of the repository. An insta
 takes exactly that source and exactly the dependency versions recorded in it: the Python packages
 from `backend/requirements.lock` (every file is checked against its SHA-256 hash, wheels only) and
 the UI's packages from `frontend/package-lock.json` (`npm ci`).
+
+### Check before you update
+
+**Settings → Proxer update** shows what an update would do, before the maintenance window. It only
+reads: the page cannot start an update, and the web service has no rights to do so (an update is
+run by root, with the commands below, which the page lists too).
+
+| Line | What it shows | Where it comes from |
+|---|---|---|
+| Installed | version, commit and the repository (or "a local source checkout") | the running program and `/opt/proxer/src` |
+| An update installs | the version `proxer-update` would install: the newest release, the pinned release, or the branch | what the install follows is read from `/usr/local/bin/proxer-update` (the file is read, never run); the newest release from the repository |
+| Free disk space | free and total space of the container's file system, red when it is less than about 1 GiB plus the size of the last rollback point (a rule of thumb) | the file system |
+| Last rollback point | version, date and size | `/opt/proxer/rollback-points`, a list the installer writes with every rollback point from this release on (the points themselves are readable by root only) |
+| Container snapshot and host storage | always "not available" | they belong to the Proxmox host; `proxer.sh` reports them when it runs |
+| Changes | the releases after the installed one up to the one an update installs, with their notes | release notes from the public API of github.com, for a repository there |
+
+Opening the page reads only local facts. **Check for updates** asks the repository for its
+releases (one `git ls-remote`, and the release notes for a repository on github.com); the answer
+is kept for ten minutes. What the page cannot read is marked "not available" with the reason,
+never guessed:
+
+- **Up to date** and **update available**: the installed and the newest (or pinned) release are compared.
+- **Offline**, or a private repository whose access token only root has: the releases could not
+  be read; the local lines stay.
+- **A local source checkout** (`proxer.sh --source`): there is no repository to ask; an update
+  installs the checkout you pass.
+- **Rollback point not available**: the install was last updated by an installer before this
+  release. `proxer-rollback --list` (as root in the container) shows the points.
+
+The same answer is `GET /api/update` (`?lookup=true` asks the repository) and the MCP tool
+`proxer_update_check`.
+
+### Run the update
 
 The simplest way is to **run the installer again** on the Proxmox host, exactly as for the first
 install:
