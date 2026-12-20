@@ -201,6 +201,8 @@ export interface Logs { level: LogLevel; levels: LogLevel[]; size: number; lines
 export type Change = {
   vm: string; kind: string; field: string | null; spec_field: string | null; current: unknown; desired: unknown
   note: string; destructive: boolean; vmid: number | null; status?: string
+  /** replace only: every disk of the VM as it is now; all of them go with it */
+  loses?: string[] | null
 }
 // GET /api/rollout (proxer/rollout.py): a deploy stage by stage
 export type RolloutStage = 'spec' | 'proxmox' | 'guests' | 'verify'

@@ -75,7 +75,11 @@ def main(argv: list[str] | None = None) -> int:
         p = sub.add_parser(name, help=text)
         p.add_argument("vm", nargs="?", help="only this VM")
         p.add_argument("--allow-destroy", action="store_true", help="destroy VMs removed from the spec")
-        p.add_argument("--allow-replace", action="store_true", help="recreate VMs that must move")
+        p.add_argument("--allow-replace", action="store_true",
+                       help="recreate VMs whose image, storage or node changed (their disks are lost); "
+                            "name the VM, or pass --replace-vmid for each one")
+        p.add_argument("--replace-vmid", type=int, action="append", metavar="ID",
+                       help="with --allow-replace: a VM ID from the plan that may be replaced (repeatable)")
     cf = sub.add_parser("configure", help="run the modules on the guests")
     cf.add_argument("vm", nargs="?")
     cf.add_argument("--check", action="store_true", help="only check, change nothing")
@@ -393,6 +397,8 @@ def _job(args: argparse.Namespace) -> int:
     body: dict = {"action": cmd, "target": getattr(args, "vm", None), "options": {}}
     if cmd in ("apply", "deploy"):
         body["options"] = {"allow_destroy": args.allow_destroy, "allow_replace": args.allow_replace}
+        if args.replace_vmid:  # bound to the VM IDs; the web UI also binds the plan's values
+            body["options"]["replace_vms"] = [{"vmid": i} for i in args.replace_vmid]
     elif cmd == "configure" and args.check:
         body["action"] = "check"
     elif cmd == "image":

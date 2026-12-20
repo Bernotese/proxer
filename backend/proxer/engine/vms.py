@@ -62,6 +62,8 @@ class Change:
     note: str = ""
     destructive: bool = False
     vmid: int | None = None
+    # replace only: the disks of the VM as it is now, all of which go with it (lost_disks())
+    loses: list[str] | None = None
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -244,6 +246,23 @@ def boot_disk(config: dict) -> str | None:
         if key and DISK_KEYS.match(key) and v and "media=cdrom" not in v and "cloudinit" not in v:
             return key
     return None
+
+
+def lost_disks(config: dict) -> list[str]:
+    """Every disk a replace takes with it, readable and in a fixed order: the boot disk, data disks and
+    detached ones ('scsi10: 50 GB on local-lvm'). What a person confirms before a replace, and what the
+    run compares again before it starts."""
+    out = []
+    for key in sorted(config):
+        v = str(config[key] or "")
+        if not v or "media=cdrom" in v or "cloudinit" in v:
+            continue
+        volume = v.split(",")[0]
+        if DISK_KEYS.match(key):
+            out.append(f"{key}: {size_gb(v)} GB on {volume.split(':', 1)[0]}")
+        elif re.match(r"^unused\d+$", key):
+            out.append(f"{key}: {volume}")
+    return out
 
 
 def disk_storage(config: dict) -> str | None:
@@ -473,13 +492,16 @@ def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | No
                                     note="an imported VM cannot be recreated on another node (there is no image to "
                                          "build it from); migrate it in Proxmox or adopt the node"))
             continue
+        p.config = client.get(f"/nodes/{p.node}/qemu/{vmid}/config") or {}
         if p.node != node:
             p.changes.append(Change(vm.name, "replace", "node", p.node, node, vmid=vmid, destructive=True,
-                                    note="moving to another node recreates the VM; data on its disk is lost"))
+                                    note="moving to another node recreates the VM; data on its disk is lost",
+                                    loses=lost_disks(p.config)))
             continue
-        p.config = client.get(f"/nodes/{p.node}/qemu/{vmid}/config") or {}
         p.actual = actual_state(p.config, p.status)
         replace = replace_changes(vm, vmid, p.config)
+        for ch in replace:
+            ch.loses = lost_disks(p.config)
         if replace:
             src = resolve_source(vm, s, qemu)
             if isinstance(src, str):
@@ -642,9 +664,52 @@ class ApplyOptions:
     # at most MAX_ORPHAN_DESTROY orphans go, and none when the spec is empty (a wrong or empty workspace
     # must not wipe the cluster; security review #9).
     destroy_vmids: set[int] | None = None
+    # With allow_replace: the replacements a person confirmed, VM ID -> the plan values they saw
+    # (confirmed_values(); None = the ID alone, as the CLI passes it). The run plans again when it starts,
+    # and a replacement that was not confirmed like this stops it before anything is written. Without
+    # the dict a replace needs ``only``: one named machine, never "whatever needs it by now".
+    replace: dict[int, set[tuple] | None] | None = None
 
 
 MAX_ORPHAN_DESTROY = 3
+
+
+def confirmed_values(changes: list[dict]) -> set[tuple]:
+    """The values of replace changes that bind a confirmation: why (field, from, to) and what is lost."""
+    return {(str(c.get("field") or ""), str(c.get("current") or ""), str(c.get("desired") or ""),
+             tuple(str(x) for x in c.get("loses") or [])) for c in changes}
+
+
+def unconfirmed_replaces(p: Plan, opts: ApplyOptions) -> list[str]:
+    """Replacements in the plan the run is about to apply that nobody confirmed as they are now, one
+    line each. Empty: go on. The plan was made again after the confirmation, so it can hold another VM,
+    another reason or more disks than the person saw."""
+    if not opts.allow_replace:
+        return []
+    out = []
+    for vp in p.vms:
+        replace = [c for c in vp.changes if c.kind == "replace"]
+        if not replace or (opts.only is not None and vp.vm.name not in opts.only):
+            continue
+        who = f"{vp.vm.name} (VM {vp.vmid})"
+        if opts.replace is None:
+            if opts.only is None:
+                out.append(f"{who} would be replaced, but the run names no VM: pass the confirmed "
+                           f"replacements (options.replace_vms) or name one machine as the target")
+            continue
+        if vp.vmid not in opts.replace:
+            out.append(f"{who} would be replaced, but it was not confirmed")
+            continue
+        seen = opts.replace[vp.vmid]
+        if seen is None:
+            continue
+        for c in replace:
+            now = confirmed_values([c.to_dict()])
+            if not now <= seen:
+                (fld, cur, new, loses), = now
+                out.append(f"{who}: the plan now says {fld} {cur} → {new}, losing "
+                           f"{', '.join(loses) or 'no disk'}; that is not what was confirmed")
+    return out
 
 
 class VMApplier:
@@ -661,6 +726,16 @@ class VMApplier:
         # Spec files that claim the same VM are reported before anything is written, and the run then
         # neither destroys nor replaces: the files disagree about what is in the spec.
         self.blocked = bool(p.conflicts)
+        changed = unconfirmed_replaces(p, self.opts)
+        if changed:
+            # Before the first write, for the whole run: what was confirmed is not what would happen.
+            for line in changed:
+                self.r.log(f"✘ {line}")
+            self.r.log("✘ the plan is not the one that was confirmed: nothing was changed. Look at the plan "
+                       "again and confirm the replacements it shows now")
+            self.r.event("replace-changed", reasons=changed)
+            self.failed.append("replace")
+            return False
         reported = {id(c) for c in p.conflicts}
         for c in p.conflicts:
             self.r.log(f"✘ {c.vm}: {c.note}")

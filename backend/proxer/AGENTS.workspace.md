@@ -291,7 +291,11 @@ module `ssl` with the inputs `certificate: ${secret:certs/web}`,
   Disks cannot shrink.
 - **Changing `image`, `disk.storage` or `node` of an existing VM means replace**: the VM is
   destroyed and built again (same VM ID and name), all data on its disk is lost. The plan shows
-  `replace`; it only happens in an ad-hoc run with `options.allow_replace: true`, never in a job. Ask the user before you set it.
+  `replace`; it only happens in an ad-hoc run with `options.allow_replace: true`, never in a job. Ask the user before you set it,
+  and pass what they confirmed as `options.replace_vms` (`[{vmid, changes: [{field, current, desired, loses}]}]`,
+  the plan's `replace` changes as they are): the run stops before it changes anything when its own plan
+  replaces another VM, or one of these for another reason or with other disks. Without the list a
+  replace needs one target machine.
   `POST /api/plan/preview` with a VM body tells you before saving (`replace: [...]`). To keep the
   VM, set the value back or adopt it. The image a VM was built from is the tag
   `proxer-from-<image id>` on Proxmox; do not remove or edit it.

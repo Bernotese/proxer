@@ -19,7 +19,7 @@ from typing import Any, Literal
 
 from .engine import EngineError
 from .engine.service import Engine
-from .engine.vms import ApplyOptions
+from .engine.vms import ApplyOptions, confirmed_values
 from .models import JobDef, check_options
 from .proxmox import ProxmoxError
 
@@ -138,6 +138,21 @@ class JobBusy(RuntimeError):
     def __init__(self, job: Job | None = None):
         super().__init__("another job is still running")
         self.job = job
+
+
+def confirmed_replaces(items: list[dict]) -> dict[int, set[tuple] | None]:
+    """options.replace_vms as ApplyOptions.replace. A VM listed twice keeps the stricter entry merged:
+    every value set that was confirmed for it."""
+    out: dict[int, set[tuple] | None] = {}
+    for it in items:
+        vmid, changes = int(it["vmid"]), it.get("changes")
+        values = confirmed_values(changes) if changes is not None else None
+        if vmid in out and out[vmid] is not None and values is not None:
+            values |= out[vmid] or set()
+        elif vmid in out and values is None:
+            values = out[vmid]
+        out[vmid] = values
+    return out
 
 
 def skipped_replacements(r: Any, events: list[dict], in_job: bool = False) -> list[str]:
@@ -293,11 +308,13 @@ class JobRunner:
                 ok = not p.errors
             elif job.action in ("apply", "deploy"):
                 ids = o.get("destroy_vmids")
+                seen = o.get("replace_vms")
                 mark = len(job.events)
                 ok = e.apply(job, ApplyOptions(allow_destroy=bool(o.get("allow_destroy")),
                                                allow_replace=bool(o.get("allow_replace")),
                                                only=set(names) if names else None,
-                                               destroy_vmids={int(x) for x in ids} if isinstance(ids, list) else None))
+                                               destroy_vmids={int(x) for x in ids} if isinstance(ids, list) else None,
+                                               replace=confirmed_replaces(seen) if isinstance(seen, list) else None))
                 ok = ok and not skipped_replacements(job, job.events[mark:])
                 if job.action == "deploy" and ok:
                     ok = not any(r.failed for r in e.configure(job, names))

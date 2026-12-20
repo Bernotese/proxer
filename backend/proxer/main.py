@@ -1835,7 +1835,8 @@ def start_job(body: JobIn, request: Request) -> dict:
     certificates of a proxy connection, the same way; proxy-apply option delete = false keeps hosts and
     certificate uploads that are no longer wanted), certificate (issue or renew; target = certificate id,
     or none for every enabled one that is due; options.force renews before it is due).
-    apply options: allow_destroy, allow_replace."""
+    apply options: allow_destroy (+ destroy_vmids), allow_replace (+ replace_vms: the replacements of the
+    reviewed plan; without the list a replace needs a target machine)."""
     source = "api" if getattr(request.state, "token", None) else "ui"
     if body.action == "destroy" and not body.target and not body.options.get("all"):
         raise HTTPException(422, "destroy needs a target VM (or options.all = true to destroy every VM in the spec)")
