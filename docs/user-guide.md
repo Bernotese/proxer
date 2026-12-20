@@ -786,7 +786,10 @@ Machines page show the same data as a small badge (`↑ 12 updates`, red when se
 among them, and `reboot`).
 
 **Check all for updates** (or **Check for updates** on one row) starts an `updates` run. If that
-run fails or is cancelled, the page says so and links to it. Only VMs that are in the
+run fails or is cancelled, the page says so and links to it. If the page cannot reach Proxer while
+the run is in progress, it keeps the run and its link, shows **connection lost, retrying…**, asks
+again with a growing pause (2 seconds up to 30) and reloads the results once the run has ended; the
+run itself is not affected and no second one is started. Only VMs that are in the
 spec, created, started and running on Proxmox, and have an address are checked; the others are
 listed as skipped with the reason. The result is kept in `.proxer/updates.json` (not in git).
 
