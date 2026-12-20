@@ -410,11 +410,11 @@ def test_commit_failure_is_not_an_error_of_the_request_or_the_apply(env, caplog)
         # in the job thread: on_vmid fails to commit, the apply still finishes the VM
         real_commit = c.main.store.commit
 
-        def commit(message, author=None):
+        def commit(message, author=None, paths=None):
             if "is VM" in message:
                 raise subprocess.CalledProcessError(128, ["git", "commit"], stderr="index.lock")
             fail["on"] = False
-            return real_commit(message, author)
+            return real_commit(message, author, paths)
 
         c.main.store.commit = commit
         j = run(c, "apply")
