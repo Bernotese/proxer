@@ -1,0 +1,315 @@
+# The hub
+
+Modules and images are not part of Proxer. They are installed from a **hub**: a public repository
+whose published index Proxer reads, in the way Ansible Galaxy or the Terraform registry work. The
+official hub is [github.com/Bernotese/proxer-hub](https://github.com/Bernotese/proxer-hub).
+
+This page is the contract between the hub repository, the backend, the UI and the migration of
+existing workspaces. Status: the hub is being built; what is written here is what the parts are
+built against.
+
+## 1. The hub repository
+
+```
+modules/<id>/module.yaml      the module, as in docs/modules.md
+modules/<id>/templates/       Jinja templates (optional)
+modules/<id>/files/           static files (optional)
+modules/<id>/README.md        what the module does, its inputs
+images/<id>.yaml              an image definition
+sets/<id>.yaml                a named bundle of modules (and images)
+tools/hub.py                  validate, version check, build of index and archives
+tests/                        tests of the modules (pytest, with Proxer installed from main)
+```
+
+Nothing else belongs in a module folder. Ids are lowercase letters, digits and dashes; the folder
+or file name is the id.
+
+`images/<id>.yaml` holds the fields of the `Image` model plus `version` (required) and `min_proxer`
+(optional). `node`, `storage` and `schedule` are not allowed there (they belong to an installation).
+
+`sets/<id>.yaml`:
+
+```yaml
+id: base
+name: Base setup
+description: What every machine should have.
+modules: [disks, qemu-guest-agent, timezone, apt, unattended-upgrades, ssh-hardening, journald]
+images: []            # optional
+```
+
+The official hub has at least the sets `base` (the seven modules above) and `router`
+(`router`, `router-firewall`, `port-forward`, `dhcp-server`, `dns-forwarder`).
+
+## 2. Additions to module.yaml
+
+```yaml
+version: 1.0.0        # MAJOR.MINOR.PATCH; required in the hub. A whole number (modules up to 0.12) is still read
+min_proxer: 0.13.0    # oldest Proxer version the module works with; required in the hub, optional elsewhere
+```
+
+Both are in the `Module` model since PR #13 (`version: int | str`, `min_proxer: str`), with
+`version_tuple()` and `version_text()` in `engine/modules.py` to compare them. A whole number `n`
+counts as `n.0.0`. The hub's CI refuses a module that changed without a higher version.
+
+## 3. What the hub publishes
+
+The branch `gh-pages` of the hub repository, written by its CI on every merge to `main`:
+
+```
+index.json
+modules/<id>/<id>-<version>.tar.gz     one per published version, never changed or removed
+modules/<id>/<version>.json            the hub's own record of that version (not read by Proxer)
+```
+
+Stable URLs (no token needed):
+
+- Index: `https://raw.githubusercontent.com/Bernotese/proxer-hub/gh-pages/index.json`
+- Archive: the `archive` of a version, **relative to the index URL**, for example
+  `https://raw.githubusercontent.com/Bernotese/proxer-hub/gh-pages/modules/docker/docker-1.0.0.tar.gz`.
+  An `archive` that starts with `https://` is used as it is.
+
+`index.json` (keys sorted, no timestamps, so an unchanged hub gives the same file):
+
+```json
+{
+  "format": 1,
+  "name": "Proxer Hub",
+  "homepage": "https://github.com/Bernotese/proxer-hub",
+  "modules": {
+    "docker": {
+      "latest": "1.1.0",
+      "versions": [
+        {
+          "version": "1.1.0",
+          "name": "Docker",
+          "description": "Docker Engine and the compose plugin from the official Docker repository, with log rotation.",
+          "category": "Containers",
+          "icon": "box",
+          "homepage": "https://docs.docker.com/engine/install/",
+          "os": ["ubuntu", "debian"],
+          "requires": [],
+          "conflicts": [],
+          "min_proxer": "0.13.0",
+          "archive": "modules/docker/docker-1.1.0.tar.gz",
+          "sha256": "<sha256 of the archive file, hex>",
+          "size": 1234
+        },
+        {"version": "1.0.0", "...": "the same keys"}
+      ]
+    }
+  },
+  "images": {
+    "ubuntu-24.04": {
+      "version": "1.0.0",
+      "min_proxer": "0.13.0",
+      "name": "Ubuntu 24.04 LTS (Noble)",
+      "description": "The official Ubuntu Server cloud image, amd64.",
+      "os": "ubuntu",
+      "image": {"id": "ubuntu-24.04", "name": "Ubuntu 24.04 LTS (Noble)", "description": "...", "os": "ubuntu",
+                "url": "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img",
+                "checksum_url": "https://cloud-images.ubuntu.com/noble/current/SHA256SUMS"}
+    }
+  },
+  "sets": {
+    "base": {"name": "Base setup", "description": "...", "modules": ["disks", "..."], "images": []}
+  }
+}
+```
+
+- `versions` is sorted newest first; `latest` is `versions[0].version`.
+- `image` is what goes into `images/<id>.yaml` (fields of the `Image` model only). Images have one
+  version in the index, the current one.
+- Proxer refuses an index whose `format` is higher than it knows (1).
+
+**Archive:** a gzip-compressed tar with one top folder `<id>/` holding the module's files. Proxer
+refuses an archive (from the hub or uploaded) with: an absolute path or `..`, anything but regular
+files and folders (no links, devices), a top folder other than one `<id>/`, entries other than
+`module.yaml`, `README.md`, `templates/`, `files/`, a file above 1 MiB or more than 5 MiB in all,
+or a `module.yaml` whose `id` is not `<id>`. After unpacking, the module must load without errors
+(`load_module`).
+
+## 4. hub.lock.yaml
+
+In the workspace root, committed with every hub action. It records what came from a hub:
+
+```yaml
+modules:
+  docker:
+    source: https://raw.githubusercontent.com/Bernotese/proxer-hub/gh-pages/index.json
+    version: 1.0.0
+    sha256: <tree hash of the module as the hub delivered that version>
+images:
+  ubuntu-24.04:
+    source: bundled
+    version: 1.0.0
+    sha256: <definition hash of the image as the hub delivered that version>
+```
+
+`source` is the index URL, `bundled` (the snapshot inside Proxer, section 6) or `upload` (an
+archive uploaded in the UI).
+
+**Tree hash** of a module folder: SHA-256 over, for every file below the folder in the order of
+its POSIX relative path (files and folders starting with `.` and `__pycache__` left out), the bytes
+`<relative path>\0` followed by the 32 raw bytes of the SHA-256 of the file's contents. File modes
+and times do not count.
+
+**Definition hash** of an image: SHA-256 of
+`json.dumps(Image(**definition).model_dump(mode="json"), sort_keys=True, separators=(",", ":"))`.
+
+**State** of a module `modules/<id>/` or image `images/<id>.yaml` in the workspace:
+
+| State | Meaning | Derived from |
+|---|---|---|
+| `hub` | from the hub, unchanged | a lock entry, and the current hash equals its `sha256` |
+| `modified` | from the hub, changed here | a lock entry, and the current hash differs |
+| `own` | written here | no lock entry |
+
+A lock entry whose module or image is gone from the workspace is dropped with the next hub action.
+An **update is available** when the index of a source has a version higher than the lock's
+`version` (for images: the index version) that this Proxer can run (`min_proxer`).
+
+## 5. Settings and API
+
+`proxer.yaml`:
+
+```yaml
+hub:
+  sources:                       # index URLs, searched in this order; the first one that has an id wins
+    - https://raw.githubusercontent.com/Bernotese/proxer-hub/gh-pages/index.json
+  refresh_hours: 24              # how often the scheduler fetches the indexes again; 0 = never
+```
+
+The fetched indexes are cached outside git. A source that cannot be reached keeps its last cached
+index; without a cache the bundled snapshot stands in for the official hub.
+
+All routes need a login; the ones that change the workspace need write access. Every change is one
+commit.
+
+| Method | Route | Body | Answer |
+|---|---|---|---|
+| GET | `/api/hub` | | the catalog, see below |
+| POST | `/api/hub/refresh` | | fetches every index now, then the catalog |
+| GET | `/api/hub/updates` | | `{checked_at, modules: [{id, name, installed, latest, state}], images: [{id, name, installed, latest, state}]}` |
+| GET | `/api/hub/modules/{id}?version=` | | preview of a version (default: latest), see below |
+| POST | `/api/hub/modules/{id}/install` | `{version?, with_requires?: true}` | `{installed: [{id, version}], commit}`; 409 when the module exists |
+| POST | `/api/hub/modules/{id}/update` | `{version?, mode?: "replace" \| "keep"}` | `{id, version, state, commit}` |
+| DELETE | `/api/hub/modules/{id}` | | `{removed: id, commit}`; 409 `{detail, used_by: [..]}` while in use |
+| POST | `/api/hub/sets/{id}/install` | `{images?: false}` | `{installed: [{id, version}], images: [id], commit}`; what is there already is skipped |
+| GET | `/api/hub/images/{id}` | | `{id, version, image, installed, update, diff}` (`diff`: unified diff of the YAML, `""` when not installed) |
+| POST | `/api/hub/images/{id}/add` | | `{id, version, commit}`; 409 when the image exists |
+| POST | `/api/hub/images/{id}/update` | `{mode?: "replace" \| "keep"}` | `{id, version, state, commit}` |
+| POST | `/api/hub/upload` | multipart `file` (a module archive), `?replace=true` | `{installed: [{id, version}], commit}`; lock source `upload` |
+| GET | `/api/images/catalog` | | as before, from the hub: `[{...image, version, source, added}]` |
+
+**Catalog** (`GET /api/hub`):
+
+```json
+{
+  "sources": [{"url": "https://…/index.json", "name": "Proxer Hub", "ok": true, "error": "",
+               "fetched_at": 1766230000, "bundled": false}],
+  "modules": [{"id": "docker", "name": "Docker", "description": "…", "category": "Containers", "icon": "box",
+               "homepage": "…", "os": ["ubuntu", "debian"], "requires": [], "conflicts": [],
+               "latest": "1.1.0", "versions": ["1.1.0", "1.0.0"], "min_proxer": "0.13.0", "compatible": true,
+               "source": "https://…/index.json",
+               "installed": {"version": "1.0.0", "state": "hub"}, "update": "1.1.0"}],
+  "images": [{"id": "ubuntu-24.04", "name": "…", "description": "…", "os": "ubuntu", "version": "1.0.0",
+              "min_proxer": "0.13.0", "compatible": true, "source": "bundled", "image": {},
+              "installed": null, "update": null}],
+  "sets": [{"id": "base", "name": "Base setup", "description": "…", "modules": ["disks"], "images": [],
+            "missing": ["disks"]}],
+  "updates": 1
+}
+```
+
+- `sources[].bundled` is true when the snapshot stands in; `fetched_at` is Unix seconds or null.
+- `installed` is null or `{version, state}` with the state of section 4; a module of the workspace
+  with the same id but no lock entry gives `{version: <its own>, state: "own"}`, and no `update`.
+- `latest`, `min_proxer` and `compatible` describe the newest version this Proxer can run;
+  `compatible: false` means there is none, and install answers 409.
+- `update` is the version an update would install, or null. `updates` counts modules and images
+  with one. `sets[].missing` lists the modules and images of the set that are not in the workspace.
+
+**Preview** (`GET /api/hub/modules/{id}`): downloads the archive (checksum and archive rules
+apply) and answers
+
+```json
+{"id": "docker", "version": "1.1.0", "source": "https://…/index.json",
+ "module": {"…": "Module.public(): inputs, steps, step_info, handlers, ports, …"},
+ "commands": ["every shell line of the module's command steps, as written"],
+ "files": [{"path": "module.yaml", "status": "changed", "diff": "unified diff"},
+           {"path": "templates/site.conf.j2", "status": "added", "diff": "…"}],
+ "requires_missing": ["docker"],
+ "installed": {"version": "1.0.0", "state": "hub"}}
+```
+
+`files[].status` is `added`, `changed`, `removed` or `same` against the module in the workspace
+(all `added` when it is not installed); the diff is from the workspace's file to the new one.
+
+**Install** verifies the checksum, unpacks, validates, installs missing `requires` first (with
+`with_requires`, the default; without it 409 names them), writes `modules/<id>/` and the lock.
+
+**Update:** state `hub`: replaces the folder. State `modified`: `mode` is required (409 without
+it): `replace` takes the new version and drops the local changes, `keep` leaves the files alone and
+only moves the lock to the new version (the module stays `modified`, the update hint goes away).
+State `own`: 409.
+
+**Remove** is refused while a machine, a physical host, the baseline, a job definition or an
+image's `vm_defaults` names the module. `DELETE /api/modules/{id}` keeps working and drops the lock
+entry too.
+
+**Other routes:** every item of `GET /api/modules` and `GET /api/modules/{id}` gains
+`"hub": {"state": "hub" | "modified" | "own", "version": "1.0.0" | null, "source": "…" | null, "update": "1.1.0" | null}`.
+The badge on the Modules page is the number of items with `hub.update` (the same number as
+`modules.length` of `/api/hub/updates`); the Updates page lists `/api/hub/updates`.
+
+CLI: `proxer hub list [--installed|--updates]`, `proxer hub install <id>[@version] ...`,
+`proxer hub install --set <id>`, `proxer hub update [<id> ...] [--keep|--replace]`,
+`proxer hub remove <id>`, `proxer hub refresh`. MCP tools: `hub_list`, `hub_preview`, `hub_install`,
+`hub_update`, `hub_remove`, each one REST call.
+
+## 6. The bundled snapshot
+
+Every Proxer build carries a copy of the official hub for installs without network:
+
+```
+backend/proxer/hub_snapshot/index.json
+backend/proxer/hub_snapshot/modules/<id>/<id>-<version>.tar.gz     the latest version of every module
+```
+
+It is the published layout of section 3, cut down to the latest versions, with relative `archive`
+paths, so the same code reads it and a fetched index. It is committed to the repository (an install
+builds from the git tag), listed in `package-data`, and refreshed with `make hub-snapshot`, which
+downloads the official index and archives and verifies every checksum. Its source name is
+`bundled`. Proxer never installs from it by itself, apart from the migration of section 7: it is
+what the catalog shows when a source cannot be reached and has no cached index.
+
+## 7. Existing workspaces
+
+Up to 0.12 the modules shipped inside Proxer (`backend/proxer/modules/`) and five images were
+seeded into the workspace. With the hub they are gone from the package: `load_modules()` reads the
+workspace only, a new workspace starts with no modules, no images, an empty baseline and no default
+image, and the first login offers the set `base` and an image.
+
+A workspace from 0.12 or older is migrated once on start, after all older migrations, without
+network, from the bundled snapshot, in one commit:
+
+1. **Used modules are copied.** Every module id named by a machine (`vms/*.yaml`), a physical host
+   (`hosts/*.yaml`), the baseline, a job definition or an image's `vm_defaults`, that is in the
+   snapshot and has no folder `modules/<id>/` in the workspace, is unpacked into `modules/<id>/`
+   unchanged and recorded in the lock (`source: bundled`, the snapshot's version and tree hash).
+   Modules nobody uses are not copied; they are in the hub.
+2. **Overrides stay.** A folder `modules/<id>/` that exists is not touched. When its id is in the
+   snapshot it is recorded in the lock with the snapshot's version and tree hash, so it shows as
+   `modified` (or `hub` when it happens to be identical). Other ids stay `own`.
+3. **Images stay.** Every `images/<id>.yaml` is kept as it is; one whose id is in the snapshot is
+   recorded in the lock with the snapshot's version and definition hash.
+4. **Baseline and default image stay.** A workspace without `baseline.yaml` gets the file written
+   with the seven modules it had by default until now (they are copied by rule 1); `default_image`
+   in `proxer.yaml` is written out the same way when it was left to the old default.
+5. The migration runs once: it is skipped when `hub.lock.yaml` exists.
+
+What an existing installation does must not change by the upgrade.
+
+Features that need a certain module say so and offer its install in place instead of assuming it:
+data disks (`disks`), certificates on a machine (`ssl`), the application import of a physical host
+(`compose-app` and the modules of its package map).
