@@ -118,3 +118,7 @@ flowchart LR
 - [Modules](docs/modules.md): the module format and how to write your own
 - [Architecture](docs/architecture.md) and [plan and roadmap](docs/engine-plan.md)
 - [Development](docs/development.md), [CI](docs/ci.md) and [UI design](docs/ui-design.md)
+
+## License
+
+Proxer is licensed under the [Apache License 2.0](LICENSE).
