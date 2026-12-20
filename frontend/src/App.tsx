@@ -11,6 +11,7 @@ import { Led, Modal } from './components/ui'
 import CommandPalette, { type PaletteItem } from './components/CommandPalette'
 import Login from './pages/Login'
 import SessionExpired from './components/SessionExpired'
+import { PendingCommitBar } from './components/SaveNote'
 import Dashboard from './pages/Dashboard'
 import VmList from './pages/VmList'
 import VmEditor from './pages/VmEditor'
@@ -348,6 +349,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
       </div>
       <main className="content" id="main" tabIndex={-1}>
         {logoutError && <div className="error" role="alert"><Icon name="alert" /><span className="grow">{logoutError}</span><button onClick={logout}>Try again</button></div>}
+        <PendingCommitBar />
         {page}
       </main>
       <div id="overlays" />

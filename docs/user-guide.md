@@ -1464,6 +1464,14 @@ written after a create, and a commit after each run. The author is `user-<name>`
 made by a logged-in user, `token-<name>` for one made with an API token, and `Proxer` for what
 Proxer does itself (start, schedules).
 
+After a save the editor shows the commit next to the button; it links to this page. If git cannot
+commit (a lock file left behind, a full disk), the save still counts: the files are written and in
+use, and the editor says **Saved locally, commit pending** instead of naming a commit. History
+lists what is waiting above the commits. Proxer commits it, under the same author, with the next
+save, run or start, so saving the same thing again is safe and creates nothing twice. Scripts see
+the same in the `X-Proxer-Commit` header of a save's answer (the short hash, `unchanged` or
+`pending`) and in `GET /api/history/pending`.
+
 ---
 
 ## 10. Schedules
@@ -1628,6 +1636,7 @@ name as author. The usual flow for an agent: `get_schema('vm')`, `save_vm`, `rol
 | `GET /api/status`, `GET /api/nodes` | Live state from Proxmox |
 | `GET /api/doctor`, `GET /api/proxmox/check` | Readiness checks, connection test |
 | `GET /api/history`, `GET /api/files`, `GET /api/files/content?path=…` | Git history and workspace files |
+| `GET /api/history/pending` | Changes that are saved but not committed yet |
 
 Job actions: `plan`, `apply`, `deploy`, `configure`, `check`, `drift`, `image-build` (target:
 image id), `power` (target: VM, `options.action`: `start`, `stop`, `shutdown`, `reboot` or

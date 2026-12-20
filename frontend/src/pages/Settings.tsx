@@ -5,6 +5,7 @@ import { DataDisksEditor } from '../components/DiskLayout'
 import { NotificationsCard } from '../components/NotificationsCard'
 import { UpdateCard } from '../components/UpdateCard'
 import { useDirtyGuard } from '../router'
+import { useLastSave } from '../saveState'
 import { Icon } from '../components/icons'
 import type { ApiToken, Check, Connection, ImageOut, Info, Settings, TokenScope } from '../types'
 import { useMe, useRole } from '../me'
@@ -19,6 +20,7 @@ export default function SettingsPage({ authEnabled, minPassword = 8 }: { authEna
   const [info, setInfo] = useState<Info | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
+  const lastSave = useLastSave()
   const [newKey, setNewKey] = useState('')
   const [check, setCheck] = useState<string | null>(null)
   const [conn, setConn] = useState<Connection | null>(null)
@@ -59,7 +61,7 @@ export default function SettingsPage({ authEnabled, minPassword = 8 }: { authEna
       <header className="page-head">
         <div><h1>Settings</h1><p>Stored in <code>proxer.yaml</code> in the workspace. Saving makes a commit.</p></div>
         {admin
-          ? <button className="primary" onClick={save}>{saved ? <><Icon name="check" />Saved</> : dirty ? 'Save & commit •' : 'Save & commit'}</button>
+          ? <button className="primary" onClick={save}>{saved && lastSave?.pending ? 'Saved locally' : saved ? <><Icon name="check" />Saved</> : dirty ? 'Save & commit •' : 'Save & commit'}</button>
           : <ReadOnlyNote role={role} what="only admins change settings" />}
       </header>
       <ErrorBox error={error} />

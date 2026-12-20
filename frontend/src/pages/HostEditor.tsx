@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import { Card, CodeBlock, ErrorBox, Field, FormArea, ListInput, ReadOnlyNote } from '../components/ui'
 import { useRole } from '../me'
+import { savedLabel, useLastSave } from '../saveState'
+import { SaveNote } from '../components/SaveNote'
 import { go, setFlash, useDirtyGuard } from '../router'
 import { emptyHost, type Baseline, type Host, type HostOut, type HostSupport, type Module } from '../types'
 import HostAnalysis from './HostAnalysis'
@@ -25,6 +27,7 @@ export default function HostEditor({ name }: { name?: string }) {
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
+  const lastSave = useLastSave()
   const { canWrite, role } = useRole()
   const dirty = !!host && JSON.stringify(host) !== clean
   const leave = useDirtyGuard(dirty && canWrite)
@@ -82,8 +85,9 @@ export default function HostEditor({ name }: { name?: string }) {
         <div className="row gap wrap">
           {canWrite && !isNew && <button className="danger" title="Remove the host from the inventory. The machine itself is not touched." onClick={remove}>Remove</button>}
           {canWrite
-            ? <button className={isNew || dirty ? 'primary' : undefined} disabled={saving || !host.name || !host.address} onClick={save}>{saving ? 'Saving…' : dirty ? 'Save & commit •' : saved ? 'Saved ✓' : 'Save & commit'}</button>
+            ? <button className={isNew || dirty ? 'primary' : undefined} disabled={saving || !host.name || !host.address} onClick={save}>{saving ? 'Saving…' : dirty ? 'Save & commit •' : saved ? savedLabel(lastSave?.pending) : 'Save & commit'}</button>
             : <ReadOnlyNote role={role} />}
+          {saved && !dirty && !saving && <SaveNote />}
         </div>
       </header>
       <ErrorBox error={error} />

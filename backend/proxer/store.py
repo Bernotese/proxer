@@ -1040,7 +1040,7 @@ class Store:
         .proxer/pending-commits.json and committed, under its own author, before the next commit."""
         with self.lock:
             ch = Change(message=message, author=author)
-            self._commit_pending()
+            earlier = self._commit_pending()
             try:
                 before: dict[str, str | None] | None = self._dirty()
             except (subprocess.CalledProcessError, OSError):
@@ -1054,6 +1054,10 @@ class Store:
                 ch.paths = sorted(p for p, digest in self._dirty().items() if before.get(p, "") != digest)
                 if ch.paths:
                     ch.commit = self._commit_paths(ch.paths, ch.message, ch.author)
+                if ch.commit is None and self._pending():
+                    ch.pending = True  # nothing new, but what was saved before is still not committed
+                elif ch.commit is None and earlier:
+                    ch.commit = earlier[-1]  # the same save again: the pending one is the commit that holds it
             except (subprocess.CalledProcessError, OSError) as e:
                 ch.pending = True
                 log.warning("%r is saved but not committed yet (%s); it is committed before the next commit",
@@ -1071,23 +1075,25 @@ class Store:
         data = self._json(PENDING_COMMITS, [])
         return [e for e in data if isinstance(e, dict) and e.get("paths")] if isinstance(data, list) else []
 
-    def _commit_pending(self) -> None:
+    def _commit_pending(self) -> list[str]:
         """Commit what an earlier change() could not, each under its own author. Stops at the first one
-        git refuses (the rest stay remembered)."""
+        git refuses (the rest stay remembered). Returns the short hashes of the commits made."""
         todo = self._pending()
         if not todo:
-            return
-        left = list(todo)
+            return []
+        left, made = list(todo), []
         for entry in todo:
             try:
-                self._commit_paths([str(p) for p in entry["paths"]], str(entry.get("message") or "proxer: update"),
-                                   entry.get("author") or None)
+                made.append(self._commit_paths([str(p) for p in entry["paths"]],
+                                               str(entry.get("message") or "proxer: update"),
+                                               entry.get("author") or None))
             except (subprocess.CalledProcessError, OSError) as e:
                 log.warning("a saved change is still not committed (%s)", type(e).__name__)
                 break
             left.remove(entry)
         if len(left) != len(todo):
             self._save_json(PENDING_COMMITS, left)
+        return [h for h in made if h]
 
     def _dirty(self) -> dict[str, str | None]:
         """Every path that differs from the last commit (untracked ones too, ignored ones not), with a
@@ -1255,8 +1261,9 @@ def editable_file(f: Path) -> str | None:
 
 @dataclass
 class Change:
-    """What Store.change() did: ``commit`` is the short hash (None: nothing differed, or git failed),
-    ``pending`` says the files are written but not committed yet, ``paths`` are the files of the change."""
+    """What Store.change() did: ``commit`` is the short hash of the commit that holds the change (None:
+    nothing differed, or git failed), ``pending`` says files are written but not committed yet (this
+    change, or an earlier one git still refuses), ``paths`` are the files of the change."""
     message: str
     author: str | None = None
     commit: str | None = None

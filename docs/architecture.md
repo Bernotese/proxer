@@ -387,6 +387,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | POST | `/api/images/preview` | The cloud-init vendor data a build of the posted image would use |
 | GET | `/api/docs`, `/api/openapi.json` | Swagger UI and the OpenAPI schema (login required) |
 | GET | `/api/files`, `/api/files/content?path=`, `/api/history` | Workspace files and git log |
+| GET | `/api/history/pending` | Changes that are saved but that git could not commit yet (`message`, `author`, `paths`). Every route that saves to the workspace answers with the header `X-Proxer-Commit`: the short hash of the commit, `unchanged`, or `pending` |
 | GET | `/api/logs[?level=&after=&limit=&q=]` | The service log (admins): last 2000 lines in memory, redacted (`proxer/logs.py`); level from `log_level` in `proxer.yaml` or `PROXER_LOG_LEVEL` |
 | GET | `/api/rollout[?vm=]` | Rollout preview by stage: spec commits since the last rollout, Proxmox plan, modules per guest, last drift check, and which stages each action runs |
 | GET | `/api/vulns[?severity=&fixable=]` | Last vulnerability scan per VM (`engine/vulns.py`: dpkg/apk inventory over SSH, host and container images, matched against OSV.dev, fix state from the apt candidates and registry digests) |

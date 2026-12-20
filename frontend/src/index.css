@@ -332,6 +332,8 @@ select.narrow { width: 100px; flex: none; }
   background: color-mix(in srgb, var(--led-warn) 12%, var(--panel)); border: 1px solid color-mix(in srgb, var(--led-warn) 40%, transparent);
   padding: 10px 16px; border-radius: var(--r-2);
 }
+.pending-commit { margin-bottom: 16px; }
+.pending-commit ul { margin: 8px 0 0; padding-left: 20px; }
 
 /* --- status language: lamps, status pills, chips -------------------------------------------- */
 .led {

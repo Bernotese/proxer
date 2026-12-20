@@ -8,6 +8,8 @@ import ModuleSelector from './ModuleSelector'
 import { go, setFlash, useDirtyGuard } from '../router'
 import { dialogOpen } from '../shortcuts'
 import { useRole } from '../me'
+import { savedLabel, useLastSave } from '../saveState'
+import { SaveNote } from '../components/SaveNote'
 import { LivePanel, useLiveStatus } from '../components/LiveStatus'
 import { DataDisksEditor } from '../components/DiskLayout'
 import { describeDisk } from '../diskLayout'
@@ -34,6 +36,7 @@ export default function VmEditor({ name }: { name?: string }) {
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
+  const lastSave = useLastSave()
   const [dirty, setDirty] = useState(false)
   // Counts the edits. The fields stay usable while a save is on its way: its answer only becomes the draft
   // (and only then are the changes "saved") when nothing was edited since the request left.
@@ -193,7 +196,8 @@ export default function VmEditor({ name }: { name?: string }) {
           {canWrite && !isNew && <button className="danger" title="Remove the machine from the spec. The VM stays on Proxmox until it is destroyed from the rollout page." onClick={remove}>Remove</button>}
           {isNew && <button onClick={() => go('/machines')}>Cancel</button>}
           {!canWrite ? <ReadOnlyNote role={role} />
-            : !isNew && <button className="primary" disabled={saving} title="Ctrl+Enter" onClick={() => save()}>{saving ? 'Saving…' : saved ? 'Saved ✓' : dirty ? 'Save & commit •' : 'Save & commit'}</button>}
+            : !isNew && <button className="primary" disabled={saving} title="Ctrl+Enter" onClick={() => save()}>{saving ? 'Saving…' : saved ? savedLabel(lastSave?.pending) : dirty ? 'Save & commit •' : 'Save & commit'}</button>}
+          {saved && !saving && <SaveNote />}
         </div>
       </header>
       <EditorKeys onForward={forward} onBlueprint={review ? undefined : () => setBlueprint((b) => !b)} />

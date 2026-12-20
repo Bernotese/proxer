@@ -146,3 +146,32 @@ describe('API errors', () => {
     expect(err.message).toContain('[run abc123]')
   })
 })
+
+describe('the commit of a save', () => {
+  const answer = (commit?: string) => new Response('{}', { status: 200, headers: commit ? { 'X-Proxer-Commit': commit } : undefined })
+
+  it('is taken from the X-Proxer-Commit header of the answer', async () => {
+    const { lastSave } = await import('./saveState')  // the copy the fresh API module uses
+    expect(lastSave()).toBeNull()
+    for (const [header, want] of [
+      ['abc1234', { commit: 'abc1234', pending: false }],
+      ['pending', { commit: null, pending: true }],
+      ['unchanged', { commit: null, pending: false }],
+    ] as const) {
+      fetchMock.mockResolvedValueOnce(answer(header))
+      await mod.api.saveVm({ name: 'web01' } as never)
+      expect(lastSave()).toEqual(want)
+    }
+  })
+
+  it('stays as it is after an answer without the header, and after a save that failed', async () => {
+    const { lastSave } = await import('./saveState')
+    fetchMock.mockResolvedValueOnce(answer('pending'))
+    await mod.api.saveVm({ name: 'web01' } as never)
+    fetchMock.mockResolvedValueOnce(answer())
+    await mod.api.vms()
+    fetchMock.mockResolvedValueOnce(json({ detail: 'no' }, 422))
+    await failure(mod.api.saveVm({ name: 'web01' } as never))
+    expect(lastSave()).toEqual({ commit: null, pending: true })
+  })
+})
