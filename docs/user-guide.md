@@ -222,7 +222,7 @@ to use your own, replace `/etc/proxer/tls/proxer.crt` and `proxer.key` in the co
 restart Proxer. The installer shows the password once and does not keep it; set a new one with
 `pct exec <CTID> -- proxer passwd`.
 
-- **Change the password:** Settings > Your password (at least 8 characters). Changing it logs out
+- **Change the password:** Settings > Your password (8 to 1024 characters; the same limits hold for every account, in the UI, the API and the CLI). Changing it logs out
   every other session. In the container, `proxer passwd` does the same. Use
   `echo "$PW" | proxer passwd --stdin` from a script.
 - **Forgot the password:** run `pct exec <CTID> -- proxer passwd` on the host.

@@ -48,6 +48,17 @@ def hash_password(password: str) -> str:
 
 
 MAX_PASSWORD = 1024
+
+
+def validate_password(password: str) -> None:
+    """The one length rule for every new password (account creation, password change, CLI and API).
+    Raises ValueError, before anything is hashed or written."""
+    if len(password) < MIN_PASSWORD:
+        raise ValueError(f"password must be at least {MIN_PASSWORD} characters")
+    if len(password) > MAX_PASSWORD:
+        raise ValueError(f"password must be at most {MAX_PASSWORD} characters")
+
+
 _VERIFY_LOCK = threading.Lock()
 _dummy: list[str] = []
 
@@ -112,8 +123,7 @@ class Auth:
     # --- the owner (admin.hash) -----------------------------------------------------------------
     def set_password(self, password: str, user: str = OWNER) -> None:
         """Set a user's password. For the owner this rotates the session key (everyone is logged out)."""
-        if len(password) < MIN_PASSWORD:
-            raise ValueError(f"password must be at least {MIN_PASSWORD} characters")
+        validate_password(password)
         if user != OWNER:
             self._set_user(user, hash=hash_password(password), bump=True)
             return
@@ -122,7 +132,8 @@ class Auth:
 
     def check_password(self, password: str, user: str = OWNER) -> bool:
         """One scrypt at a time: each takes 128 MiB, so parallel logins from anyone on the network could
-        otherwise exhaust the container's memory. Passwords longer than any real one are refused first."""
+        otherwise exhaust the container's memory. Passwords longer than any that can be set (see
+        validate_password) are refused first."""
         if len(password) > MAX_PASSWORD:
             return False
         with _VERIFY_LOCK:
@@ -203,8 +214,7 @@ class Auth:
             raise ValueError("user name: 2 to 32 lowercase letters, digits and _, starting with a letter")
         if role not in ROLES:
             raise ValueError(f"role: one of {', '.join(ROLES)}")
-        if len(password) < MIN_PASSWORD:
-            raise ValueError(f"password must be at least {MIN_PASSWORD} characters")
+        validate_password(password)
         with self._lock:
             data = self._users()
             if name == OWNER or name in data:
