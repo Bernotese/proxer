@@ -659,7 +659,7 @@ Destructive changes need an explicit tick on the rollout page:
 | Plan line | Cause | Needed |
 |---|---|---|
 | `destroy` | A VM that is tagged `proxer` on Proxmox but is no longer in the spec | **Allow destroying `<names>`**: the tick names the VMs (with their VM IDs) it covers. This only works with an apply for *all* VMs, not for one. |
-| `replace` | The spec names another **image**, another **storage** for the disk, or another **node** than the VM has. An existing VM cannot change these in place: it is destroyed and built again. **All data on its disks is lost.** | **Allow replacing `<names>`**, then a second confirmation that lists each VM and the reason |
+| `replace` | The spec names another **image**, another **storage** for the disk, or another **node** than the VM has. An existing VM cannot change these in place: it is destroyed and built again. **All data on its disks is lost.** | **Allow replacing `<names>`**, then a second confirmation that lists each VM, the reason and every disk that is deleted with it. The run is bound to exactly that: when the plan it makes at its start replaces anything else, it fails before it changes anything |
 | `error` | E.g. the disk would shrink, there is no template for the image, or the VM ID belongs to a VM without the `proxer` tag | Fix the spec |
 | `unmanaged` | An [imported](#import-vms-that-already-exist-on-proxmox) VM that does not carry the `proxer` tag yet. Not an error: runs skip it. | Nothing, or hand it over on its machine page |
 
@@ -1627,8 +1627,18 @@ opted in), `updates` (target: VM or none; option `vulns`, default true: also sca
 vulnerabilities), `upgrade` (target: VM, or `options.all: true`; options `apt`, `packages` (only
 these apt packages), `docker`, `stacks` (list of names, or `null` for all), `prune`, `reboot`),
 and `destroy` (needs a target, or `options.all: true` for every VM in the spec). Options for
-`apply` and `deploy` are `allow_destroy`, `destroy_vmids` and `allow_replace`. These are the
-options of ad-hoc runs; in the steps of a job definition all three are refused.
+`apply` and `deploy` are `allow_destroy`, `destroy_vmids`, `allow_replace` and `replace_vms`. These
+are the options of ad-hoc runs; in the steps of a job definition they are refused.
+
+With `allow_replace`, pass the replacements you checked in the plan as `replace_vms` (the UI does):
+one entry per VM, `{"vmid": 120, "changes": [{"field", "current", "desired", "loses"}]}`, with the
+`replace` changes of `GET /api/plan` as they are. A run plans again when it starts. When that plan
+would replace a VM that is not in the list, or one of them for another reason or with other disks
+(`loses` names every disk of the VM), the run fails before it changes anything and its log says what
+differs: look at the plan again and confirm what it shows now. An entry without `changes` holds for
+the VM ID alone. Without `replace_vms` a replace needs a target machine (`"target": "web01"`): a run
+over everything with only `allow_replace` replaces nothing and fails. Starting the same run again
+keeps its list, so it can only replace what was confirmed for it.
 
 With `allow_destroy`, pass the VM IDs you checked in the plan as `destroy_vmids` (the UI does).
 Nothing is destroyed while a file under `vms/` does not load: fix the file first (the plan lists it
@@ -1664,8 +1674,8 @@ proxer …`. The commands run as the `proxer` user.
 |---|---|
 | `proxer doctor` | Readiness checks |
 | `proxer plan` | Show the plan |
-| `proxer apply [VM] [--allow-destroy] [--allow-replace]` | Apply |
-| `proxer deploy [VM] [--allow-destroy] [--allow-replace]` | Apply and configure |
+| `proxer apply [VM] [--allow-destroy] [--allow-replace [--replace-vmid ID]...]` | Apply. `--allow-replace` needs the VM by name (`proxer apply web01 --allow-replace`) or the VM IDs from `proxer plan` (`--replace-vmid 120 --replace-vmid 121`); alone it replaces nothing and the run fails (up to 0.12 it replaced whatever the plan held when the run started) |
+| `proxer deploy [VM] [--allow-destroy] [--allow-replace [--replace-vmid ID]...]` | Apply and configure, with the same rule |
 | `proxer configure [VM] [--check]` | Run the modules (or check them) |
 | `proxer drift` | Drift check |
 | `proxer image build ID` | Build an image |

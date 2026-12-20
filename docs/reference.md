@@ -161,7 +161,7 @@ default the CLI keeps its own in `$PROXER_CONFIG_DIR/cli.token`).
 | `proxer doctor` | readiness checks |
 | `proxer trust [--endpoint URL] [--ca FILE] [-y]` | bind the Proxmox token to an endpoint and pin its certificate |
 | `proxer set KEY VALUE` | change one setting in `proxer.yaml` (validated and committed) |
-| `proxer plan`, `proxer apply [VM]`, `proxer deploy [VM]` (`--allow-destroy`, `--allow-replace`), `proxer configure [VM] [--check]`, `proxer drift`, `proxer image build ID` | start a run through the local API and follow its log |
+| `proxer plan`, `proxer apply [VM]`, `proxer deploy [VM]` (`--allow-destroy`, `--allow-replace` with a VM name or `--replace-vmid ID`), `proxer configure [VM] [--check]`, `proxer drift`, `proxer image build ID` | start a run through the local API and follow its log |
 | `proxer backup [--dest DIR] [--keep N]`, `proxer restore FILE [--force] [--passphrase-file FILE] [--backup-token]` | archive and restore workspace and `/etc/proxer` (encrypted when a passphrase file exists) |
 | `proxer backup --set-passphrase [--stdin] [--force]` | create the passphrase file that makes backups encrypted (prints a generated passphrase once) |
 | `proxer version` | print the version |

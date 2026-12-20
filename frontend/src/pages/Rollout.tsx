@@ -8,6 +8,7 @@ import { go, takeFlash } from '../router'
 import { useRole } from '../me'
 import type { Change, Job, JobAction, JobEvent, Rollout, RolloutStage } from '../types'
 import { ago, when } from './jobUtils'
+import { replaceConfirms, replaceLines } from './replaceConfirm'
 
 /** What each action does, in the words the page uses. Stages come from the API (`actions`). */
 const MODES: { action: JobAction; title: string; verb: string; text: string }[] = [
@@ -156,12 +157,14 @@ export default function RolloutPage({ vm }: { vm?: string }) {
     const options: Record<string, unknown> = mode === 'drift' ? { guests: true } : {}
     if (touchesPve && allowReplace && hasReplace) {
       // the tick alone is easy to set in passing: say once more what is lost, machine by machine
-      const lines = changes.filter((c) => c.kind === 'replace').map((c) => `• ${c.vm}${c.vmid ? ` (#${c.vmid})` : ''}: ${c.spec_field ?? c.field} ${show(c.current)} → ${show(c.desired)}`)
+      const lines = replaceLines(changes)
       if (!window.confirm(`Destroy and rebuild ${replaces.length === 1 ? 'this VM' : `these ${replaces.length} VMs`}?\n\n${lines.join('\n')}\n\nThe VM is deleted with its disks and created again from the image. All data on its disks is lost. This cannot be undone.`)) { setStarting(false); return }
     }
     if (touchesPve) {
       Object.assign(options, { allow_destroy: allowDestroy, allow_replace: allowReplace,
         destroy_vmids: changes.filter((c) => c.kind === 'destroy' && c.vmid).map((c) => c.vmid) })
+      // exactly the replacements on screen: the run plans again and stops when its plan replaces anything else
+      if (allowReplace && hasReplace) options.replace_vms = replaceConfirms(changes)
     }
     try {
       const job = await api.startJob(mode, mode === 'drift' ? null : vm ?? null, options)
@@ -290,6 +293,7 @@ function ProxmoxStage({ r, on }: { r: Rollout; on: boolean }) {
                       {c.field ? <><span className="ro-field">{c.spec_field ?? c.field}</span> <span className="ro-diff"><span className="muted">{show(c.current)}</span> → <strong>{show(c.desired)}</strong></span></>
                         : <span>{kk.word}</span>}
                       {c.note && <span className="muted small"> {c.note}</span>}
+                      {c.kind === 'replace' && !!c.loses?.length && <span className="muted small"> Deleted with it: <span className="mono">{c.loses.join(', ')}</span></span>}
                     </li>
                   )
                 })}

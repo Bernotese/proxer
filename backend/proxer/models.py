@@ -646,10 +646,29 @@ class _Opts(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class ReplaceValues(_Opts):
+    """One replace change of the reviewed plan: why the VM is rebuilt and which disks go with it."""
+    field: str = Field(max_length=40)
+    current: str | None = Field(None, max_length=200)
+    desired: str | None = Field(None, max_length=200)
+    loses: list[Annotated[str, Field(max_length=200)]] = Field(default_factory=list, max_length=64)
+
+
+class ReplaceConfirm(_Opts):
+    """A replacement a person confirmed. ``changes``: the plan's replace changes for this VM as they were
+    shown; without them the confirmation holds for the VM ID alone."""
+    vmid: StrictInt
+    changes: list[ReplaceValues] | None = Field(None, max_length=8)
+
+
 class ApplyOpts(_Opts):
     allow_destroy: StrictBool = False
     allow_replace: StrictBool = False
     destroy_vmids: list[StrictInt] | None = None  # the VM IDs from the reviewed plan
+    # With allow_replace: the replacements from the reviewed plan. The run stops before it changes
+    # anything when the plan it makes at the start replaces another VM, or one of these for another
+    # reason or with other disks. Without the list a replace needs a target machine.
+    replace_vms: list[ReplaceConfirm] | None = Field(None, max_length=500)
 
 
 class DestroyOpts(_Opts):
