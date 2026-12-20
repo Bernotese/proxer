@@ -61,6 +61,9 @@ Modules, images and sets come from the hub ([hub.md](hub.md)). The word in the U
 - After a hub action the page says what happened in a `.status-line` with a green lamp.
 - Helpers without JSX (`hubOf`, `cmpVersion`, `sourceLabel`, `useHub`) live in `src/hub.ts`; example
   answers of the hub routes for tests are in `pages/hubFixtures.ts`.
+- A feature that works through a module puts `<NeedsModule id=…>` (`components/NeedsModule.tsx`) where it is
+  used: a `.needs-module` box with an amber lamp, one sentence and **Install from the hub…**, shown only while
+  the module is missing. Never assume a module is there.
 - The setup step of a new workspace is `<Setup>` (`components/Setup.tsx`), a dialog the shell renders
   once per browser while the workspace has no modules and no images.
 

@@ -161,7 +161,7 @@ export const api = {
   module: (id: string) => req<ModuleDetail>('GET', `/api/modules/${encodeURIComponent(id)}`),
   stepTypes: () => req<StepTypes>('GET', '/api/step-types'),
   validateModule: (body: ModuleBody) => req<ModuleCheck>('POST', '/api/modules/validate', body),
-  /** ``create``: a new module (or a duplicate); the API answers 409 when the id is taken, built-in or not. */
+  /** ``create``: a new module (or a duplicate); the API answers 409 when the id is taken. */
   saveModule: (id: string, body: ModuleBody, create = false) =>
     req<ModuleDetail>('PUT', `/api/modules/${encodeURIComponent(id)}${create ? '?create=true' : ''}`, body),
   deleteModule: (id: string) => req<{ ok: boolean; note: string }>('DELETE', `/api/modules/${encodeURIComponent(id)}`),
