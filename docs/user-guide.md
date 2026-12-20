@@ -1477,8 +1477,9 @@ AGENTS.md          guide for people and AI agents (rewritten on every start)
 The **Code** page shows every file except `.proxer/` and `secrets.yml`. It is read-only.
 
 You can edit the files by hand, because the UI reads them on every request. Afterwards, commit
-the change yourself, or wait: Proxer commits everything (`git add -A`) on the next save, after
-every job, and on start.
+the change yourself, or wait: Proxer commits everything (`git add -A`) after every run and on
+start, as "Proxer". A save in the UI or through the API is a commit of its own: it holds only the
+files that save wrote, under the name of who saved, and leaves your edits (staged or not) alone.
 
 ```bash
 pct enter <CTID>

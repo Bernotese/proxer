@@ -126,7 +126,7 @@ class Engine:
                 self.store.set_vmid(name, vmid)
                 created.append(name)
                 try:
-                    self.store.commit(f"proxer: {name} is VM {vmid}")
+                    self.store.commit(f"proxer: {name} is VM {vmid}", paths=[f"vms/{name}.yaml"])
                 except (subprocess.CalledProcessError, OSError) as e:
                     # The VM ID is in the file; the commit at the end of the job picks it up. A git
                     # problem (a parallel commit, a lock file) must not abort the apply after a clone.

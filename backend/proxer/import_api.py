@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
@@ -13,7 +14,7 @@ from .engine.service import Engine
 from .engine.vms import plan as plan_vms
 from .models import VM
 from .proxmox import ProxmoxError
-from .store import Store
+from .store import Change, Store
 
 log = logging.getLogger(__name__)
 
@@ -35,7 +36,7 @@ class ManageIn(BaseModel):
 
 
 def register(app: FastAPI, *, store: Store, engine: Engine, proxer_key: Callable[[], str | None],
-             commit: Callable[[Request, str], None], actor: Callable[[Request], str],
+             commit: Callable[[Request, str], AbstractContextManager[Change]], actor: Callable[[Request], str],
              clear_status: Callable[[], None]) -> None:
     def _taken() -> set[str]:
         return {p.stem for d in (store.vms_dir, store.hosts_dir) for p in d.glob("*.yaml")}
@@ -78,19 +79,19 @@ def register(app: FastAPI, *, store: Store, engine: Engine, proxer_key: Callable
         if not body.confirm:
             raise HTTPException(400, "confirm: true is needed (review POST /api/import/vms/preview first)")
         try:
-            with store.lock:
+            with commit(request, "proxer: import from Proxmox") as change:
                 entries = _preview(body)
                 bad = [e for e in entries if e["conflicts"]]
                 if bad:
                     return _conflict(f"{len(bad)} VM(s) cannot be imported; nothing was written", entries)
                 vms = [VM(**e["vm"]) for e in entries]
+                names = ", ".join(vm.name for vm in vms)
+                change.message = f"proxer: import {names} from Proxmox"
                 for vm in vms:
                     store.save_vm(vm, actor=actor(request))
                     store.record_address(vm.name, vm.vmid or 0, [])
         except ProxmoxError as e:
             raise HTTPException(502, str(e)) from e
-        names = ", ".join(vm.name for vm in vms)
-        commit(request, f"proxer: import {names} from Proxmox")
         clear_status()
         log.info("import: %s wrote %d machine(s) from Proxmox: %s", actor(request), len(vms), names)
         return {"imported": [vm.name for vm in vms], "vms": entries}

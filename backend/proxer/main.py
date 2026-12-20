@@ -6,9 +6,9 @@ import json
 import logging
 import os
 import re
-import subprocess
 import time
-from contextlib import asynccontextmanager
+from collections.abc import Iterator
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime
 from typing import Any
 
@@ -104,7 +104,7 @@ from .proxy_api import register as register_proxy
 from .proxy_api import store_certificates
 from .rollout import rollout_preview
 from .scheduler import Scheduler, next_runs
-from .store import BASELINE_SECRETS, FILE_NAME_RE, INPUTS_PREFIX, JOB_SECRETS, Store, editable_file
+from .store import BASELINE_SECRETS, FILE_NAME_RE, INPUTS_PREFIX, JOB_SECRETS, Change, Store, editable_file
 from .variables import collect as collect_variables
 from .variables import module_texts, yaml_strings
 from .variables import vault_refs as module_vault_refs
@@ -633,16 +633,16 @@ def _actor(request: Request | None) -> str:
     return (getattr(request.state, "actor", None) if request else None) or f"user:{OWNER}"
 
 
-def _commit(request: Request | None, message: str) -> None:
-    """Commit what a request saved. The files are already written when this runs, so a git failure
-    (logged with git's message by the store) is not an error of the request: the change is committed
-    with the next commit (at the latest by the next job)."""
+@contextmanager
+def _commit(request: Request | None, message: str) -> Iterator[Change]:
+    """Write and commit what a request saves: ``with _commit(request, "proxer: ..."): store.save_...``.
+    The store's lock is held from the write to the commit and the commit holds only the files written
+    in the block, under the name of who sent the request (Store.change). A git failure (logged with
+    git's message by the store) is not an error of the request: the files are written and the change is
+    committed, still under that name, before the next commit."""
     actor = getattr(request.state, "actor", None) if request else None
-    try:
-        store.commit(message, author=actor.replace(":", "-") if actor else None)
-    except (subprocess.CalledProcessError, OSError) as e:
-        log.warning("%r is saved but not committed yet (%s); the next commit includes it", message,
-                    type(e).__name__)
+    with store.change(message, author=actor.replace(":", "-") if actor else None) as change:
+        yield change
 
 
 # --- meta ----------------------------------------------------------------------
@@ -824,10 +824,10 @@ def put_module(module_id: str, body: ModuleIn, request: Request, create: bool = 
                                  "admin may save that; give the name as text, secret('name')")
     _check_secret_rights(request, now, before)
     try:
-        store.save_module(module_id, text, body.templates, body.files)
+        with _commit(request, f"proxer: {'update' if existed else 'add'} module {module_id}"):
+            store.save_module(module_id, text, body.templates, body.files)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
-    _commit(request, f"proxer: {'update' if existed else 'add'} module {module_id}")
     return get_module(module_id)
 
 
@@ -840,8 +840,8 @@ def delete_module(module_id: str, request: Request) -> dict:
     used, _, _ = _usage()
     if used.get(module_id) and not builtin:
         raise HTTPException(409, f"still used by {', '.join(used[module_id])}; remove it there first")
-    store.delete_module(module_id)
-    _commit(request, f"proxer: remove module {module_id}")
+    with _commit(request, f"proxer: remove module {module_id}"):
+        store.delete_module(module_id)
     return {"ok": True, "note": "The built-in module is used again." if builtin else ""}
 
 
@@ -878,8 +878,8 @@ def put_baseline(b: Baseline, request: Request) -> BaselineOut:
     _validate_selections(b.modules, set(store.secret_keys(BASELINE_SECRETS)))
     _check_secret_rights(request, _secret_names([m.inputs for m in b.modules]),
                          _secret_names([m.inputs for m in store.load_baseline().modules]))
-    store.save_baseline(b, actor=_actor(request))
-    _commit(request, "proxer: update baseline")
+    with _commit(request, "proxer: update baseline"):
+        store.save_baseline(b, actor=_actor(request))
     return get_baseline()
 
 
@@ -925,9 +925,9 @@ def put_settings(s: Settings, request: Request) -> Settings:
     if s.default_image and s.default_image not in s.templates and not store.get_image(s.default_image):
         raise HTTPException(422, f"default_image: unknown image '{s.default_image}' (pick an image from Images or "
                                  "a static template, or leave it empty)")
-    store.save_settings(s, commit=False)
+    with _commit(request, "proxer: update settings"):
+        store.save_settings(s, commit=False)
     status.clear()
-    _commit(request, "proxer: update settings")
     if s.log_level != cur.log_level:
         log.info("log level set to %s by %s", logs.set_level(s.log_level), _actor(request))
     return s
@@ -1045,8 +1045,8 @@ def create_vm(vm: VM, request: Request) -> VMOut:
         raise HTTPException(409, f"a machine named {vm.name} already exists")
     _validate_vm(vm.name, vm)
     _check_secret_rights(request, _secret_names([m.inputs for m in vm.modules]))
-    store.save_vm(vm, actor=_actor(request))
-    _commit(request, f"proxer: add vm {vm.name}")
+    with _commit(request, f"proxer: add vm {vm.name}"):
+        store.save_vm(vm, actor=_actor(request))
     return _vm_out(store.try_vm(vm.name))  # type: ignore[arg-type]
 
 
@@ -1058,8 +1058,8 @@ def put_vm(name: str, vm: VM, request: Request) -> VMOut:
                          _secret_names([m.inputs for m in old.modules]) if old else None)
     if old and old.vmid and not vm.vmid:
         vm = vm.model_copy(update={"vmid": old.vmid})  # keep the ID Proxmox gave it
-    store.save_vm(vm, actor=_actor(request))
-    _commit(request, f"proxer: {'update' if old else 'add'} vm {name}")
+    with _commit(request, f"proxer: {'update' if old else 'add'} vm {name}"):
+        store.save_vm(vm, actor=_actor(request))
     return _vm_out(store.try_vm(name))  # type: ignore[arg-type]
 
 
@@ -1073,9 +1073,9 @@ def delete_vm(name: str, request: Request) -> dict:
             known = st.vmid if st and st.found else None
         except Exception:  # noqa: BLE001 - only a hint
             known = vm.vmid
-    if not store.delete_vm(name, actor=_actor(request)):
-        raise HTTPException(404, "VM not found")
-    _commit(request, f"proxer: remove vm {name}")
+    with _commit(request, f"proxer: remove vm {name}"):
+        if not store.delete_vm(name, actor=_actor(request)):
+            raise HTTPException(404, "VM not found")
     note = f"VM {known} still exists on Proxmox until an apply with 'allow destroy'." if known else ""
     return {"ok": True, "note": note}
 
@@ -1192,12 +1192,12 @@ def adopt_drift(body: AdoptIn, request: Request) -> Any:
         new = adopt(vm, item)
     except EngineError as e:
         raise HTTPException(422, str(e)) from e
-    store.save_vm(new, actor=_actor(request))
+    with _commit(request, f"proxer: adopt {item.get('spec_field')} of {body.vm} from Proxmox"):
+        store.save_vm(new, actor=_actor(request))
     d = store.load_drift()
     d["items"] = [i for i in d.get("items", []) if i is not item and not (i.get("vm") == body.vm
                                                                             and i.get("field") == body.field)]
     store.save_drift(d)
-    _commit(request, f"proxer: adopt {item.get('spec_field')} of {body.vm} from Proxmox")
     return _vm_out(new)
 
 
@@ -1294,8 +1294,8 @@ def put_image(image_id: str, img: Image, request: Request) -> Image:
     if img.schedule and (err := validate_cron(img.schedule)):
         raise HTTPException(422, f"schedule: {err}")
     existed = store.get_image(image_id) is not None
-    store.save_image(img)
-    _commit(request, f"proxer: {'update' if existed else 'add'} image {image_id}")
+    with _commit(request, f"proxer: {'update' if existed else 'add'} image {image_id}"):
+        store.save_image(img)
     return img
 
 
@@ -1308,9 +1308,9 @@ def delete_image(image_id: str, request: Request) -> dict:
     if store.default_image() == image_id and store.get_image(image_id):
         raise HTTPException(409, f"image {image_id} is the default image for new machines; "
                                  "pick another default image under Settings first")
-    if not store.delete_image(image_id):
-        raise HTTPException(404, "image not found")
-    _commit(request, f"proxer: remove image {image_id}")
+    with _commit(request, f"proxer: remove image {image_id}"):
+        if not store.delete_image(image_id):
+            raise HTTPException(404, "image not found")
     return {"ok": True, "note": "Templates already built stay on Proxmox."}
 
 
@@ -2017,17 +2017,17 @@ def put_jobdef(job_id: str, jd: JobDef, request: Request) -> dict:
         return out
 
     _check_secret_rights(request, names(jd), names(was) if was else None)
-    store.save_jobdef(jd, actor=_actor(request))
-    _commit(request, f"proxer: {'add' if new else 'update'} job {job_id}")
+    with _commit(request, f"proxer: {'add' if new else 'update'} job {job_id}"):
+        store.save_jobdef(jd, actor=_actor(request))
     return get_jobdef(job_id)
 
 
 @app.delete("/api/job-defs/{job_id}")
 def delete_jobdef(job_id: str, request: Request) -> dict:
-    if not store.delete_jobdef(job_id, actor=_actor(request)):
-        raise HTTPException(404, "job definition not found")
+    with _commit(request, f"proxer: remove job {job_id}"):
+        if not store.delete_jobdef(job_id, actor=_actor(request)):
+            raise HTTPException(404, "job definition not found")
     trigger_tokens.revoke(job_id)
-    _commit(request, f"proxer: remove job {job_id}")
     return {"ok": True, "note": "Its past runs stay in the run history."}
 
 
@@ -2254,8 +2254,8 @@ def put_integration(integration_id: str, integ: Integration, request: Request, c
         raise HTTPException(422, str(e)) from None
     _integration_secret_rights(request, integ, was)
     _proxy_certificate_rights(request, integ, was)
-    store.save_integration(integ)
-    _commit(request, f"proxer: {'update' if was else 'add'} connection {integration_id}")
+    with _commit(request, f"proxer: {'update' if was else 'add'} connection {integration_id}"):
+        store.save_integration(integ)
     return get_integration(integration_id)
 
 
@@ -2266,9 +2266,9 @@ def delete_integration(integration_id: str, request: Request) -> dict:
     if users:
         raise HTTPException(409, f"connection {integration_id} is used by the job(s) {', '.join(users)}; change "
                                  "those first")
-    if not store.delete_integration(integration_id):
-        raise HTTPException(404, "connection not found")
-    _commit(request, f"proxer: remove connection {integration_id}")
+    with _commit(request, f"proxer: remove connection {integration_id}"):
+        if not store.delete_integration(integration_id):
+            raise HTTPException(404, "connection not found")
     return {"ok": True, "note": "Nothing was changed on the application: records Proxer created stay there."}
 
 

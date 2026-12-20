@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -19,7 +20,7 @@ from .engine.service import Engine
 from .integrations import IntegrationError, parse_config, provider_class
 from .integrations.proxy import ProxyConfig, ProxyProvider
 from .models import Integration
-from .store import Store
+from .store import Change, Store
 
 log = logging.getLogger(__name__)
 
@@ -55,7 +56,7 @@ def store_certificates(integ: Integration) -> list[str]:
 
 
 def register(app: FastAPI, *, store: Store, engine: Engine, get_integration: Callable[[str], Integration],
-             commit: Callable[[Request, str], None], actor: Callable[[Request], str],
+             commit: Callable[[Request, str], AbstractContextManager[Change]], actor: Callable[[Request], str],
              error: Callable[[IntegrationError], HTTPException],
              check_rights: Callable[[Request, Integration, Integration | None], None]) -> None:
     def _proxy(integration_id: str) -> tuple[Integration, ProxyConfig]:
@@ -154,7 +155,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, get_integration: Cal
         was, _ = _proxy(integration_id)
         imp = ProxyImport(store, engine.address, actor(request))
         try:
-            with store.lock:
+            with commit(request, f"proxer: import proxy host(s) into connection {integration_id}") as change:
                 integ, cfg, entries = imp.preview(integration_id, body.host_ids)
                 bad = [e for e in entries if e["conflicts"]]
                 if bad:
@@ -162,11 +163,11 @@ def register(app: FastAPI, *, store: Store, engine: Engine, get_integration: Cal
                                                    "written", "hosts": entries}, status_code=409)
                 new = imp.merge(integ, cfg, entries)
                 check_rights(request, new, was)  # a certificate reference is a use of that secret
+                change.message = f"proxer: import {len(entries)} proxy host(s) into connection {integration_id}"
                 imp.save(new, entries)
         except IntegrationError as e:
             raise error(e) from None
         names = ", ".join(e["key"] for e in entries)
-        commit(request, f"proxer: import {len(entries)} proxy host(s) into connection {integration_id}")
         log.info("proxy import: %s wrote %d proxy host(s) into connection %s: %s", actor(request), len(entries),
                  integration_id, names)
         return {"imported": [e["key"] for e in entries], "hosts": entries}

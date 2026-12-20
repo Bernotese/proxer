@@ -7,19 +7,21 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 
 from fastapi import FastAPI, HTTPException, Request
 
 from . import integrations
 from .engine import certs
 from .models import Certificate
-from .store import Store
+from .store import Change, Store
 from .vault import Principal, Vault, VaultError, access_level, allows
 
 log = logging.getLogger(__name__)
 
 
-def register(app: FastAPI, *, store: Store, vault: Vault, commit: Callable[[Request, str], None],
+def register(app: FastAPI, *, store: Store, vault: Vault,
+             commit: Callable[[Request, str], AbstractContextManager[Change]],
              principal: Callable[[Request], Principal]) -> None:
     def _out(cert: Certificate, state: dict) -> dict:
         return {**cert.model_dump(mode="json"), "secret_name": cert.secret_name,
@@ -100,8 +102,8 @@ def register(app: FastAPI, *, store: Store, vault: Vault, commit: Callable[[Requ
         if cert.deploy and store.get_jobdef(cert.deploy) is None:
             raise HTTPException(422, f"deploy: no job '{cert.deploy}'")
         _check_target(request, cert, old)
-        store.save_certificate(cert)
-        commit(request, f"proxer: {'update' if old else 'add'} certificate {cert_id}")
+        with commit(request, f"proxer: {'update' if old else 'add'} certificate {cert_id}"):
+            store.save_certificate(cert)
         return get_certificate(cert_id)
 
     @app.delete("/api/certificates/{cert_id}")
@@ -111,12 +113,11 @@ def register(app: FastAPI, *, store: Store, vault: Vault, commit: Callable[[Requ
             cert = store.get_certificate(cert_id)
         except Exception:  # noqa: BLE001 - a broken file can still be removed
             cert = None
-        if not store.delete_certificate(cert_id):
-            raise HTTPException(404, "certificate not found")
-        with store.lock:
+        with commit(request, f"proxer: remove certificate {cert_id}"):
+            if not store.delete_certificate(cert_id):
+                raise HTTPException(404, "certificate not found")
             state = store.load_certificate_state()
             if state.pop(cert_id, None) is not None:
                 store.save_certificate_state(state)
-        commit(request, f"proxer: remove certificate {cert_id}")
         name = cert.secret_name if cert else f"certs/{cert_id}"
         return {"ok": True, "note": f"The secret '{name}' stays in the secret store and is no longer renewed."}

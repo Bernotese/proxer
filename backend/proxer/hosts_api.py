@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from typing import Any
 
 import yaml
@@ -17,7 +18,7 @@ from .engine import hosts as engine_hosts
 from .engine.modules import dump_module
 from .engine.service import Engine
 from .models import Host, ModuleSelection
-from .store import Store
+from .store import Change, Store
 from .vault import DEFAULT_ENV, Principal, Vault, VaultError, access_level, allows
 
 log = logging.getLogger(__name__)
@@ -37,7 +38,7 @@ class ImportIn(BaseModel):
 
 def register(app: FastAPI, *, store: Store, engine: Engine, vault: Vault, principal: Callable[[Request], Principal],
              proxer_key: Callable[[], str | None],
-             commit: Callable[[Request, str], None], actor: Callable[[Request], str],
+             commit: Callable[[Request, str], AbstractContextManager[Change]], actor: Callable[[Request], str],
              describe: Callable[[Host], dict[str, Any]], preview: Callable[[Host], dict[str, str]],
              validate: Callable[[Request, Host, Host | None], None]) -> None:
     """``describe``: secrets, effective modules, warnings and drift of a machine (shared with the VMs);
@@ -108,8 +109,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, vault: Vault, princi
 
     def _save(host: Host, request: Request, old: Host | None) -> dict:
         _check(request, host, old)
-        store.save_host(host, actor=actor(request))
-        commit(request, f"proxer: {'update' if old else 'add'} host {host.name}")
+        with commit(request, f"proxer: {'update' if old else 'add'} host {host.name}"):
+            store.save_host(host, actor=actor(request))
         return _out(_get(host.name))
 
     @app.delete("/api/hosts/{name}")
@@ -123,9 +124,9 @@ def register(app: FastAPI, *, store: Store, engine: Engine, vault: Vault, princi
                [k for s in stacks if vault.exists(k := f"hosts/{name}/{s['name']}-env")]
         if host:
             engine.forget_host_key(name, None)
-        if not store.delete_host(name, actor=actor(request)):
-            raise HTTPException(404, "host not found")
-        commit(request, f"proxer: remove host {name}")
+        with commit(request, f"proxer: remove host {name}"):
+            if not store.delete_host(name, actor=actor(request)):
+                raise HTTPException(404, "host not found")
         note = ("Nothing was changed on the machine. Proxer's login stays there until you run "
                 "`sudo bash bootstrap.sh --remove` on it.")
         if kept:
@@ -268,7 +269,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, vault: Vault, princi
             _may_store(request)
         new = host.model_copy(deep=True)
         new.modules += [ModuleSelection(id=m) for m in [*want_mods, *files]]
-        with store.lock:
+        with commit(request, f"proxer: import {', '.join([*want_mods, *want_stacks])} from host {name}"):
             try:
                 for mid, text in files.items():
                     store.save_module(mid, text, None, None)
@@ -292,7 +293,6 @@ def register(app: FastAPI, *, store: Store, engine: Engine, vault: Vault, princi
                 if s["module"] in files:
                     s.update(in_spec=True, importable=False)
             store.save_analysis(name, rep)
-        commit(request, f"proxer: import {', '.join([*want_mods, *want_stacks])} from host {name}")
         return {**_out(_get(name)), "imported": {"modules": want_mods, "stacks": want_stacks,
                                                  "secrets": sorted(secrets)}}
 
