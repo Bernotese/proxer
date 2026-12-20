@@ -14,7 +14,7 @@ tools at `POST /api/mcp` (with an API token); `rollout_preview` shows what a dep
 | `hosts/<name>.yaml` | One physical host each (fields below) | yes |
 | `images/<id>.yaml` | OS images: `id`, `name`, `url`, `checksum_url` or `checksum`, `os`, `packages`, `upgrade`, `schedule` (cron), `node`, `storage`; build VM: `build_disk_gb`, `cores`, `memory_mb`, `cpu`, `machine`, `bios`; customisation: `timezone`, `locale`, `remove_packages`, `files` (`[{path, content, mode, owner}]`), `commands`, `cloud_config`, `tags`; `vm_defaults` (`{cores, memory_mb, disk_gb, modules}` a new machine starts with); `description`. Full list: `/api/schema/image` | yes (or `PUT /api/images/<id>`) |
 | `modules/<id>/module.yaml` | Your own modules; same id as a built-in replaces it. Format: `GET /api/modules/<id>` for an example, `/api/schema/module`, step types: `GET /api/step-types` | yes (or `PUT /api/modules/<id>`) |
-| `baseline.yaml` | `enabled`, `modules: [{id, inputs}]`, `exclude: [vm names]`: modules every VM gets before its own | yes (or `PUT /api/baseline`) |
+| `baseline.yaml` | `enabled`, `modules: [{id, inputs}]`, `exclude: [vm names]`: modules every VM gets before its own. By default the base setup, one module per concern: `qemu-guest-agent`, `timezone`, `apt`, `unattended-upgrades`, `ssh-hardening`, `journald` (there is no module `base` any more; a router is `router` plus `dhcp-server`, `dns-forwarder`, `router-firewall`, `port-forward` as needed) | yes (or `PUT /api/baseline`) |
 | `jobs/<id>.yaml` | Job definitions (pipelines), see below; `/api/schema/job` | yes (or `PUT /api/job-defs/<id>`) |
 | `integrations/<id>.yaml` | Connections to external applications (DNS servers, Nginx Proxy Manager), see below; `/api/schema/integration`, provider configs: `GET /api/integrations/types` | yes (or `PUT /api/integrations/<id>`) |
 | `certificates/<id>.yaml` | Let's Encrypt certificates (Certbot, DNS-01), see below; `/api/schema/certificate` | yes (or `PUT /api/certificates/<id>`) |
@@ -79,8 +79,7 @@ imported: false             # true: taken over from Proxmox (POST /api/import/vm
 dns_names: []               # further DNS names next to the one a DNS connection builds ({name}.{zone}):
                             #   "git" = git.<zone> on every DNS connection that covers this VM,
                             #   "git.lab.example" = only on the connection whose zone it lies in
-modules:
-  - id: base
+modules:                    # the baseline's modules run first; list one here only to give it other values
   - id: nginx
     inputs: {server_name: web01.lab, proxy_pass: "http://127.0.0.1:3000"}
 ```

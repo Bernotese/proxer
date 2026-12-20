@@ -11,8 +11,11 @@ roles, the API, the environment variables and the CLI. Step by step for a first 
 - **Images.** Ubuntu 26.04/24.04/22.04 and Debian 13/12 cloud images become templates, one per image,
   with the guest agent baked in, customised (packages, files, commands) and rebuilt on a schedule
   if you like.
-- **Modules.** `base`, `ssh`, `firewall`, `motd`, `zsh`, `docker`, `compose-app`, `container`,
-  `nginx`, `apache`, `postgresql`, `mariadb`, `nfs`, `router`, `node-exporter`, and your own in a
+- **Modules.** The base setup (`qemu-guest-agent`, `timezone`, `apt`, `unattended-upgrades`,
+  `ssh-hardening`, `journald`), `logrotate`, `sudo`, `users`, `ssh`, `firewall`, `motd`, `zsh`, `docker`,
+  `compose-app`, `container`, `portainer`, `nginx`, `apache`, `postgresql`, `mariadb`, `nfs`, the router
+  modules (`router`, `dhcp-server`, `dns-forwarder`, `router-firewall`, `port-forward`), `node-exporter`,
+  `prometheus`, `grafana`, and your own in a
   few lines of YAML ([modules.md](modules.md)).
 - **Rollout page.** One place that shows what a change does, stage by stage (spec, Proxmox,
   guests, drift check), before you run it.
@@ -117,7 +120,7 @@ curl -s -H "Authorization: Bearer $TOKEN" $PROXER/api/plan
 curl -s -H "Authorization: Bearer $TOKEN" -X PUT $PROXER/api/vms/web01 \
   -H 'Content-Type: application/json' \
   -d '{"name": "web01", "image": "ubuntu-24.04", "cores": 2, "memory_mb": 2048,
-       "modules": [{"id": "base"}, {"id": "docker"}]}'
+       "modules": [{"id": "docker"}]}'
 curl -s -H "Authorization: Bearer $TOKEN" -X POST $PROXER/api/jobs \
   -H 'Content-Type: application/json' -d '{"action": "deploy", "target": "web01"}'
 ```

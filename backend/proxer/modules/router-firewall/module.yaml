@@ -1,0 +1,66 @@
+id: router-firewall
+name: Router firewall
+description: Firewall of a router. Forwarding is dropped except LAN to WAN and replies, and the router's own ports are limited.
+notes: |
+  For a machine with the Router module. Forwarded traffic is dropped except from the LAN to the WAN,
+  replies, port forwards (Port forwards module) and the networks under "Allowed from the WAN". The
+  router's own ports are limited to SSH (the machine's SSH port, so Proxer keeps access), ping, DHCP
+  and DNS from the LAN, and the ports you list. With "Allow everything from the LAN" the LAN reaches
+  every port of the router.
+
+  The rules live in their own nftables table `inet proxer_router_fw` in /etc/proxer/router-firewall.nft,
+  loaded by proxer-router-firewall.service. Only that table is replaced; ufw and other rules stay.
+  Use either this module or the Firewall (ufw) module for the router's own ports, not both.
+
+  Proxer configures the LAN machines through the router: list Proxer's address (e.g.
+  192.168.1.20/32) under "Allowed from the WAN", or it cannot reach them any more.
+category: Network
+icon: shield
+order: 22
+requires: [router]
+inputs:
+  wan: {type: string, default: "0", label: WAN interface, help: "Card number (0 = net0) or interface name",
+        pattern: "[0-7]|[A-Za-z][A-Za-z0-9_.-]{0,14}"}
+  lan: {type: string, default: "1", label: LAN interface, help: "Card number (1 = net1) or interface name",
+        pattern: "[0-7]|[A-Za-z][A-Za-z0-9_.-]{0,14}"}
+  trust_lan: {type: bool, default: true, label: Allow everything from the LAN to the router}
+  input_allow: {type: list, default: [], label: Open ports on the router, help: "e.g. 80/tcp, 51820/udp; SSH is always open",
+                pattern: "[0-9]{1,5}(/(tcp|udp))?"}
+  allow_from_wan: {type: list, default: [], label: Allowed from the WAN to the LAN,
+                   help: "Networks or hosts (CIDR), e.g. Proxer's address 192.168.1.20/32 so it can configure LAN machines",
+                   pattern: "[0-9]{1,3}(\\.[0-9]{1,3}){3}/[0-9]{1,2}"}
+steps:
+  - name: Install nftables
+    package: {name: nftables}
+  - name: Firewall rules
+    template: {src: router-firewall.nft.j2, dest: /etc/proxer/router-firewall.nft}
+    notify: nft
+  - name: Rules service
+    file:
+      dest: /etc/systemd/system/proxer-router-firewall.service
+      content: |
+        # Managed by Proxer (module router-firewall)
+        [Unit]
+        Description=Proxer router firewall (nftables table inet proxer_router_fw)
+        Wants=network-pre.target
+        Before=network-pre.target shutdown.target
+        Conflicts=shutdown.target
+        DefaultDependencies=no
+
+        [Service]
+        Type=oneshot
+        RemainAfterExit=yes
+        ExecStart=/usr/sbin/nft -f /etc/proxer/router-firewall.nft
+        ExecReload=/usr/sbin/nft -f /etc/proxer/router-firewall.nft
+        ExecStop=-/usr/sbin/nft delete table inet proxer_router_fw
+
+        [Install]
+        WantedBy=sysinit.target
+    notify: units
+  - name: Rules loaded
+    service: {name: proxer-router-firewall, state: started, enabled: true, daemon_reload: true}
+handlers:
+  units:
+    command: {cmd: systemctl daemon-reload}
+  nft:
+    command: {cmd: nft -c -f /etc/proxer/router-firewall.nft && systemctl daemon-reload && systemctl reload-or-restart proxer-router-firewall}

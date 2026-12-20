@@ -279,7 +279,9 @@ class Engine:
                     sels = [(m.id, dict(m.inputs)) for m in modules]
                     run_secrets = {m.id: dict((secrets or {}).get(m.id) or {}) for m in modules}
                 try:
-                    res = run_modules(conn, vm_context(vm, host, self._pve_config(c, vm)), sels, mods,
+                    assigned = [i for i, _, _ in self.store.selections(vm, baseline)]
+                    ctx = vm_context(vm, host, self._pve_config(c, vm), assigned=assigned)
+                    res = run_modules(conn, ctx, sels, mods,
                                       run_secrets, r, check_only=check_only, vault=self.store.vault,
                                       actor=_actor(r))
                 except Exception as e:  # noqa: BLE001 - one machine must not end the run for the others

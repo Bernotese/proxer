@@ -837,29 +837,54 @@ before a run, so a typo in a port or a database name is caught before it reaches
 ### Baseline: what every machine gets
 
 The baseline (`baseline.yaml` in the workspace) is a list of modules, with values, that every
-machine gets **before its own modules**. By default it holds **Base system**. Edit it with
-**Edit baseline** on the Modules page: tick modules, set their values, switch the baseline off,
-or exclude machines. A machine can also opt out in its editor (Modules tab, *This machine gets the
-baseline*). When a machine lists a baseline module itself, the machine's values win.
+machine gets **before its own modules**. By default it holds the base setup of a machine, one
+module per concern: **QEMU guest agent**, **Timezone**, **APT packages**, **Unattended upgrades**,
+**SSH hardening** and **Journal (journald)**. Edit it with **Edit baseline** on the Modules page:
+tick modules, set their values, switch the baseline off, or exclude machines. A machine can also
+opt out in its editor (Modules tab, *This machine gets the baseline*). When a machine lists a
+baseline module itself, the machine's values win, for that module only.
 
 Configure, check and guest drift all include the baseline, so a machine without any modules of
-its own still gets its base configuration.
+its own still gets its base configuration. Nothing configures a guest outside of modules: what a
+machine gets is the baseline's list plus its own.
+
+Up to 0.11 the base setup was the single module `base`, and one `router` module did everything a
+router does. Both are split up. A workspace from an older version is changed over when Proxer
+starts: every list that names `base` (baseline, machines, hosts, the module lists of jobs, the
+module defaults of images) gets the six modules in its place with the old values under their new
+names, and a `router` entry becomes `router` plus the modules for what was switched on (DHCP, DNS,
+firewall, port forwards). The guests end up configured as before; the change is one commit in the
+workspace (History). A module `base` or `router` of your own in `modules/` is left as it is.
 
 ### Built-in modules
 
 | Module | What it does | Inputs |
 |---|---|---|
-| `base` | Guest agent, timezone, tools, optional package upgrade on every run (`upgrade`, off by default since 0.7: updates are rolled out from the Updates page or an `upgrade` job), unattended security upgrades (with optional automatic reboot), SSH hardening (keys only), journal size limit. In the baseline by default. | `timezone`, `extra_packages`, `upgrade`, `unattended_upgrades`, `auto_reboot`, `reboot_time`, `ssh_hardening`, `journal_max` |
+| `qemu-guest-agent` | The guest agent Proxmox reads addresses through; on dracut guests (Ubuntu 26.04+) no networking in the initramfs. Does nothing on a physical host. In the baseline by default. | none |
+| `timezone` | The machine's timezone. In the baseline by default. | `timezone` |
+| `apt` | Packages to install and to remove, an APT proxy, extra package sources, recommended packages on or off, optional package upgrade on every run (`upgrade`, off by default: updates are rolled out from the Updates page or an `upgrade` job). In the baseline by default. | `packages`, `absent`, `upgrade`, `proxy`, `install_recommends`, `sources` |
+| `unattended-upgrades` | Daily automatic security updates, optionally all updates, with optional automatic reboot, held-back packages and a mail report. In the baseline by default. | `enabled`, `all_updates`, `auto_reboot`, `reboot_time`, `remove_unused_kernels`, `remove_unused_dependencies`, `blacklist`, `mail`, `mail_only_on_error` |
+| `ssh-hardening` | SSH logins with keys only, no root password login (`/etc/ssh/sshd_config.d/10-proxer.conf`). In the baseline by default; for everything else about sshd see `ssh`. | `enabled` |
+| `journald` | Limits of the systemd journal: size, free space, retention time, storage, compression, forwarding to syslog. Only what is set is written. In the baseline by default. | `max_use`, `keep_free`, `max_file_size`, `retention`, `storage`, `compress`, `forward_to_syslog` |
+| `logrotate` | Global logrotate defaults (how often, how many old files, compression) and rotation of your own log files; checked with `logrotate -d` | `frequency`, `rotate`, `compress`, `dateext`, `paths`, `paths_frequency`, `paths_rotate`, `paths_max_size`, `copytruncate` |
+| `sudo` | Who may use sudo with or without a password, own sudoers rules and sudo's defaults in `/etc/sudoers.d/60-proxer-sudo`, checked with `visudo` before it is put in place; Proxer's own login always keeps its access | `admins`, `nopasswd_admins`, `rules`, `timestamp_timeout`, `log_commands`, `use_pty`, `passwd_tries` |
 | `firewall` | ufw: deny incoming except SSH and the listed ports, optionally only from one network | `allow` (e.g. 80/tcp), `allow_from` (CIDR) |
 | `docker` | Docker Engine and the compose plugin from the official repository, with log rotation | `users` (empty = the machine's user), `log_rotation`, `log_max_size`, `log_max_files` |
 | `compose-app` | One Docker Compose stack in `/opt/stacks/<name>`; checks that all services run. Needs `docker`. | `name`, `compose` (compose.yaml), `env` (.env file, in git), `env_secret` (vault entry of kind text holding the .env with passwords) |
 | `container` | One container with `docker run`, no compose file; recreated when an input changes, started when it is not running. Needs `docker`. | `name`, `image`, `ports`, `volumes`, `env`, `restart` |
+| `portainer` | Portainer as a Compose stack in `/opt/portainer`: the web UI (HTTPS on 9443), or only the agent (9001) for a machine another Portainer manages. Needs `docker`. | `mode` (server, agent), `edition`, `version`, `https_port`, `http_port`, `edge_port`, `agent_port`, `listen_address` |
 | `nginx` | Nginx with a static site or a reverse proxy (with WebSocket support). Conflicts with `apache`. | `server_name`, `proxy_pass`, `max_body_size` |
 | `apache` | Apache with a static site or a reverse proxy. Conflicts with `nginx`. | `server_name`, `proxy_pass` |
 | `postgresql` | PostgreSQL with one database and its owner | `db_name`, `db_user`, `db_password` (secret), `listen_all`, `allow_from` |
 | `mariadb` | MariaDB with one database and user | `db_name`, `db_user`, `db_password` (secret, required), `listen_all` |
-| `node-exporter` | Prometheus node exporter on port 9100 | none |
-| `router` | IPv4 forwarding and NAT between two network cards (WAN = net0, LAN = net1), optional DHCP server, DNS forwarder (dnsmasq) and firewall with port forwards (nftables table `inet proxer_router`). See [Router](#a-router-between-an-internal-bridge-and-your-network). | `wan`, `lan`, `nat`, `dhcp`, `dhcp_start`/`dhcp_end`, `static_leases`, `dns_forwarder`, `upstream_dns`, `local_domain`, `firewall`, `input_allow`, `allow_from_wan`, `port_forwards` |
+| `node-exporter` | Prometheus node exporter for host metrics, port 9100 | `port`, `listen_address`, `collectors`, `disabled_collectors`, `extra_args` |
+| `prometheus` | Prometheus server from the distribution: scrape targets, retention, alertmanagers, rule files; the configuration is checked with `promtool` before Prometheus restarts | `port`, `listen_address`, `external_url`, `retention`, `retention_size`, `scrape_interval`, `scrape_self`, `node_targets`, `jobs`, `alertmanagers`, `rule_files`, `extra_scrape_configs` |
+| `grafana` | Grafana from the official Grafana repository, with an optional Prometheus data source and plugins | `edition`, `port`, `listen_address`, `domain`, `root_url`, `admin_user`, `admin_password` (secret, first start only), `allow_sign_up`, `anonymous`, `prometheus_url`, `plugins` |
+| `router` | IPv4 forwarding and NAT between two network cards (WAN = net0, LAN = net1), nftables table `inet proxer_router`. See [Router](#a-router-between-an-internal-bridge-and-your-network). | `wan`, `lan`, `nat` |
+| `dhcp-server` | DHCP server on one network of the machine (dnsmasq), e.g. the LAN of a router: range, lease time, gateway, DNS servers, static leases | `interface`, `start`, `end`, `lease`, `gateway`, `dns`, `static_leases` |
+| `dns-forwarder` | Caching DNS forwarder on one network of the machine (dnsmasq), with a local domain for the names of DHCP clients | `interface`, `upstream`, `local_domain`, `cache_size` |
+| `router-firewall` | Firewall of a router (nftables table `inet proxer_router_fw`): forwarding dropped except LAN to WAN, replies, port forwards and allowed networks; the router's own ports limited. Needs `router`. | `wan`, `lan`, `trust_lan`, `input_allow`, `allow_from_wan` |
+| `port-forward` | Port forwards from the WAN to machines in the LAN (nftables table `inet proxer_portfwd`). Needs `router`. | `wan`, `lan`, `forwards` (`8080/tcp=10.10.0.10:80`) |
 | `nfs` | Mounts NFS shares through /etc/fstab (optionally as systemd automounts); `remove` unmounts and deletes entries | `mounts` (one `server:/export /mnt/point [options]` per line), `options`, `version`, `automount`, `idle_timeout`, `remove` |
 | `ssl` | A TLS certificate from the secret store (certificate, chain, private key 0600) at paths you choose; reloads or restarts the services that use it when a file changed. See [Certificates](#certificates). | `certificate`, `private_key`, `chain` (secret references), `fullchain_path`, `key_path`, `cert_path`, `chain_path`, `owner`, `group`, `key_mode`, `cert_mode`, `reload`, `restart`, `command` |
 | `ssh` | OpenSSH server settings in a drop-in that wins over the others, checked with `sshd -t` before it is used; never locks Proxer out | `port` (+ `confirm_port`), `password_auth`, `pubkey_only`, `permit_root_login`, `allow_users`, `allow_groups`, forwarding toggles, `modern_crypto`, `banner`, `authorized_keys` |
@@ -867,15 +892,44 @@ its own still gets its base configuration.
 | `users` | Login users with SSH keys, groups and optional sudo; deletes the accounts you list as removed (their home directories stay) | `users`, `ssh_keys`, `sudo`, `groups`, `shell`, `absent` |
 | `zsh` | zsh with autosuggestions, syntax highlighting, fzf and a fast git-aware prompt for every user; good for the baseline | `users`, `prompt`, `fzf`, `starship`, `history_size`, `aliases`, `extra_aliases`, `extra` |
 
-Modules run in this order: `requires` first, then `order` (base 0, firewall 5, docker 10, the
-rest 50), then the order on the VM. If a module needs another one that is not ticked, the machine
-editor shows "Needs the … module too" with a button to add it; conflicting modules are flagged.
+Modules run in this order: `requires` first, then `order` (the base setup 0 to 2, ssh 3, firewall 5,
+docker 10, the router modules 20 to 24, the rest 50), then the order on the VM. If a module needs
+another one that is not ticked, the machine editor shows "Needs the … module too" with a button to
+add it; conflicting modules are flagged.
+
+Taking a module off a machine stops Proxer from managing that part; it does not undo what the
+module set up. Where a module has an *Enabled* switch (`unattended-upgrades`, `ssh-hardening`),
+switch it off and run Configure once to have its files removed, then take the module off.
+
+### Monitoring: node exporter, Prometheus, Grafana
+
+1. Add **Node exporter** to the baseline (or to the machines you want to watch). Every machine then
+   serves its metrics on port 9100.
+2. One machine gets **Prometheus**. List the watched machines under *Node exporter targets*
+   (`web01.lab`, `192.168.1.20`; port 9100 is added when left out). Other exporters go under
+   *Further scrape jobs*, one per line: `docker=10.0.0.5:9323,10.0.0.6:9323`.
+3. The same or another machine gets **Grafana** with *Prometheus URL* `http://127.0.0.1:9090` (or
+   the Prometheus machine's address). Open `http://<machine>:3000`, log in, and import a dashboard
+   (for the node exporter: dashboard ID 1860 from grafana.com).
+
+Prometheus has no login: keep port 9090 inside your network (firewall module, or its *Listen
+address*). With the `firewall` module on a watched machine, allow `9100/tcp` there.
 
 ### A router between an internal bridge and your network
 
-The `router` module turns a small Debian or Ubuntu machine into the gateway of an internal Proxmox
-network. Example: your home network is 192.168.1.0/24 on `vmbr0`, the internal network is
-10.10.0.0/24 on `vmbr1`.
+The router modules turn a small Debian or Ubuntu machine into the gateway of an internal Proxmox
+network. Each part is its own module, so you add only what the router should do:
+
+| Module | Part |
+|---|---|
+| `router` | Forwarding and NAT (always needed) |
+| `dhcp-server` | Hands out addresses, gateway and DNS servers in the LAN |
+| `dns-forwarder` | Answers DNS queries from the LAN |
+| `router-firewall` | Drops forwarding except LAN to WAN, limits the router's own ports |
+| `port-forward` | Forwards ports from the WAN to LAN machines |
+
+Example: your home network is 192.168.1.0/24 on `vmbr0`, the internal network is 10.10.0.0/24 on
+`vmbr1`.
 
 1. **Proxmox:** create the internal bridge once (node → System → Network → Create → Linux Bridge
    `vmbr1`, no bridge ports, no IP; or an SDN Simple zone with a VNet). Proxer does not create
@@ -883,34 +937,41 @@ network. Example: your home network is 192.168.1.0/24 on `vmbr0`, the internal n
 2. **Router machine:** new machine `router01`, 1 core, 512–1024 MB. Network tab:
    - `net0`: bridge `vmbr0`, DHCP (or static 192.168.1.2/24 with gateway 192.168.1.1),
    - Add network card → `net1`: bridge `vmbr1`, static `10.10.0.1/24`, **no gateway**.
-   Modules tab: tick **Router**. Defaults: WAN = card 0, LAN = card 1, NAT on, nothing else. Tick
-   DHCP server and/or DNS forwarder if the LAN machines should get addresses and names from the
-   router. Save, then Deploy.
+   Modules tab: tick **Router (forwarding and NAT)**. Defaults: WAN = card 0, LAN = card 1, NAT on.
+   Tick **DHCP server** and/or **DNS forwarder** if the LAN machines should get addresses and names
+   from the router (both use card 1 by default). Save, then Deploy.
 3. **LAN machines:** `net0` on `vmbr1`, static `10.10.0.20/24` with gateway `10.10.0.1`, or DHCP
-   when the router's DHCP server is on (the router hands out itself as gateway, and as DNS server
-   with the forwarder on).
+   with the DHCP server module on the router (the router hands out itself as gateway, and as DNS
+   server when it has the DNS forwarder module too).
 4. **Let Proxer reach the LAN:** Proxer runs on your home network and connects to every machine
    over SSH. Add a route for 10.10.0.0/24 via the router's WAN address, on your home router (best,
    then every device can reach the LAN) or in the Proxer container
    (`ip route add 10.10.0.0/24 via 192.168.1.2`, made persistent in the container's network
-   config). With the router firewall on, also list Proxer's address under "Allowed from the WAN"
+   config). With the Router firewall module, also list Proxer's address under "Allowed from the WAN"
    (e.g. `192.168.1.20/32`). Without the route, Proxer can create the LAN machines but not
    configure them.
 
-What it sets up: `net.ipv4.ip_forward = 1` (/etc/sysctl.d/90-proxer-router.conf), the nftables
-table `inet proxer_router` in /etc/proxer/router.nft loaded by `proxer-router.service` (only this
-table is replaced, so ufw and other rules stay), and with DHCP or DNS on `/etc/dnsmasq.d/proxer-router.conf`
-(dnsmasq listens on the LAN interface only and does not touch systemd-resolved's 127.0.0.53).
-Turning DHCP and DNS off again removes the dnsmasq file and stops dnsmasq.
+What each module sets up:
 
-The firewall option drops forwarded traffic except LAN → WAN, replies, port forwards and the
-"Allowed from the WAN" networks, and limits the router's own ports to SSH (the machine's SSH port,
-always), DHCP/DNS from the LAN (or everything from the LAN with "allow everything from the LAN")
-and the ports you list. Port forwards are written `8080/tcp=10.10.0.10:80`. With the `firewall`
-(ufw) module on the router as well, ufw also filters forwarded traffic; the router module then adds
-the `ufw route allow` rules for LAN → WAN and the port forwards and the ufw rules for DHCP and DNS.
+- `router`: `net.ipv4.ip_forward = 1` (/etc/sysctl.d/90-proxer-router.conf) and the nftables table
+  `inet proxer_router` in /etc/proxer/router.nft, loaded by `proxer-router.service`.
+- `dhcp-server`: /etc/dnsmasq.d/proxer-dhcp.conf. `dns-forwarder`: /etc/dnsmasq.d/proxer-dns.conf.
+  dnsmasq listens on the LAN interface only and does not touch systemd-resolved's 127.0.0.53.
+  Without the DNS forwarder module the DHCP server keeps dnsmasq's DNS part off.
+- `router-firewall`: table `inet proxer_router_fw` in /etc/proxer/router-firewall.nft
+  (`proxer-router-firewall.service`). It drops forwarded traffic except LAN → WAN, replies, port
+  forwards and the "Allowed from the WAN" networks, and limits the router's own ports to SSH (the
+  machine's SSH port, always), DHCP and DNS from the LAN (or everything from the LAN with "Allow
+  everything from the LAN") and the ports you list.
+- `port-forward`: table `inet proxer_portfwd` in /etc/proxer/port-forward.nft
+  (`proxer-port-forward.service`). Forwards are written `8080/tcp=10.10.0.10:80`.
 
-Check on the router: `nft list table inet proxer_router`, `sysctl net.ipv4.ip_forward`,
+Every module replaces only its own nftables table or dnsmasq file, so ufw, other rules and the
+other router modules stay as they are. With the `firewall` (ufw) module on the router as well, ufw
+also filters forwarded traffic; the router modules then add the `ufw route allow` rules for
+LAN → WAN and the port forwards and the ufw rules for DHCP and DNS.
+
+Check on the router: `nft list ruleset | grep -A8 proxer_`, `sysctl net.ipv4.ip_forward`,
 `systemctl status proxer-router dnsmasq`, and from a LAN machine `ping 1.1.1.1`, `getent hosts
 example.org`.
 
@@ -1488,7 +1549,7 @@ Example: create a VM with Docker and deploy it.
 curl -s -H "Authorization: Bearer $TOKEN" -X PUT $PROXER/api/vms/web01 \
   -H 'Content-Type: application/json' \
   -d '{"name": "web01", "image": "ubuntu-24.04", "cores": 2, "memory_mb": 2048,
-       "modules": [{"id": "base"}, {"id": "docker"}]}'
+       "modules": [{"id": "docker"}]}'
 curl -s -H "Authorization: Bearer $TOKEN" -X POST $PROXER/api/jobs \
   -H 'Content-Type: application/json' -d '{"action": "deploy", "target": "web01"}'
 ```

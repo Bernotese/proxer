@@ -125,7 +125,7 @@ on the image (e.g. `0 4 * * 0`, Sundays 04:00) to rebuild it weekly.
 
 ## 5. First VM
 
-1. **Machines > New machine.** Image `ubuntu-24.04`, DHCP, modules `base` (and e.g. `docker`).
+1. **Machines > New machine.** Image `ubuntu-24.04`, DHCP, a module such as `docker` (the base setup comes from the baseline).
 2. Save. The spec lands in `vms/<name>.yaml` and is committed (History page). The preview shows
    the Proxmox settings and the module steps.
 3. **Review & roll out** opens the Rollout page. Stage 2 is the plan: it lists the changes

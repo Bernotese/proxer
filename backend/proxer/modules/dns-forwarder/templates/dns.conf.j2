@@ -1,0 +1,24 @@
+# Managed by Proxer (module dns-forwarder)
+{%- set lan = nic(inputs.interface) %}
+{%- set lan_addr = nic_address(inputs.interface) %}
+# Only this interface (and lo), bound per address: no clash with systemd-resolved on 127.0.0.53.
+interface={{ lan }}
+bind-dynamic
+domain-needed
+bogus-priv
+cache-size={{ inputs.cache_size }}
+# The machine's own name is its address on this interface. Its /etc/hosts maps it to 127.0.1.1, which
+# is useless to a client, so that file is not served.
+no-hosts
+host-record={{ facts.hostname }}{% if inputs.local_domain %},{{ facts.hostname }}.{{ inputs.local_domain }}{% endif %},{{ lan_addr | ip_address }}
+{%- if inputs.upstream %}
+no-resolv
+{%- for s in inputs.upstream %}
+server={{ s }}
+{%- endfor %}
+{%- endif %}
+{%- if inputs.local_domain %}
+local=/{{ inputs.local_domain }}/
+domain={{ inputs.local_domain }}
+expand-hosts
+{%- endif %}

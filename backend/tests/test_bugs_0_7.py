@@ -37,7 +37,7 @@ VMCTX = {"name": "t1"}
 
 
 def static(name, n, **extra):
-    return {"name": name, "modules": [{"id": "base"}], "network": {"mode": "static", "address": f"10.0.0.{n}/24"},
+    return {"name": name, "modules": [{"id": "timezone"}], "network": {"mode": "static", "address": f"10.0.0.{n}/24"},
             **extra}
 
 

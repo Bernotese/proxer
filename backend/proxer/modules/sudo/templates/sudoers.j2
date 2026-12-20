@@ -1,0 +1,28 @@
+# Managed by Proxer (module sudo). Checked with visudo before it is put in place.
+Defaults timestamp_timeout={{ inputs.timestamp_timeout }}
+Defaults passwd_tries={{ inputs.passwd_tries }}
+{%- if inputs.use_pty %}
+Defaults use_pty
+{%- else %}
+Defaults !use_pty
+{%- endif %}
+{%- if inputs.log_commands %}
+Defaults logfile="/var/log/sudo.log"
+{%- endif %}
+{%- for u in inputs.admins %}
+{%- if u not in inputs.nopasswd_admins and u != vm.user %}
+{{ u }} ALL=(ALL:ALL) ALL
+{%- endif %}
+{%- endfor %}
+{%- for u in inputs.nopasswd_admins %}
+{%- if u != vm.user %}
+{{ u }} ALL=(ALL:ALL) NOPASSWD: ALL
+{%- endif %}
+{%- endfor %}
+{%- for line in inputs.rules | lines %}
+{{ line }}
+{%- endfor %}
+{%- if vm.user != 'root' %}
+# Proxer's own login: always last, so no rule above takes its access away.
+{{ vm.user }} ALL=(ALL:ALL) NOPASSWD: ALL
+{%- endif %}

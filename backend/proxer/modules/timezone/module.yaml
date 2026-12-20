@@ -1,0 +1,19 @@
+id: timezone
+name: Timezone
+description: Sets the machine's timezone.
+notes: |
+  Sets the timezone with timedatectl. Logs, cron jobs and the reboot time of unattended upgrades use
+  the machine's local time.
+
+  It is in the baseline by default (Modules → Baseline), so every machine gets it before its own modules.
+category: System
+icon: server
+order: 0
+inputs:
+  timezone: {type: string, default: Europe/Berlin, label: Timezone, help: "IANA name, e.g. Europe/Berlin or UTC",
+             pattern: "[A-Za-z0-9_+/-]+"}
+steps:
+  - name: Timezone
+    command:
+      cmd: timedatectl set-timezone {{ inputs.timezone | quote }}
+      unless: '[ "$(timedatectl show -p Timezone --value)" = {{ inputs.timezone | quote }} ]'

@@ -309,13 +309,18 @@ class Host(BaseModel):
 Machine = VM | Host  # everything modules, updates and job scopes work on
 
 
+# The base setup of a machine, one module per concern (up to 0.11 the single module `base`).
+BASELINE_MODULES = ("qemu-guest-agent", "timezone", "apt", "unattended-upgrades", "ssh-hardening", "journald")
+
+
 class Baseline(BaseModel):
     """Modules every machine gets, before its own (baseline.yaml). A VM opts out with ``baseline: false``.
 
     When a VM lists one of these modules itself, the VM's entry (and its inputs) wins.
     """
     enabled: bool = True
-    modules: list[ModuleSelection] = Field(default_factory=lambda: [ModuleSelection(id="base")])
+    modules: list[ModuleSelection] = Field(
+        default_factory=lambda: [ModuleSelection(id=i) for i in BASELINE_MODULES])
     exclude: list[str] = Field(default_factory=list)  # VM names that do not get the baseline
 
 

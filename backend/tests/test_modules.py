@@ -68,7 +68,8 @@ def write_module(root: Path, mid: str, body: str, templates: dict | None = None)
 
 def test_builtin_modules_load_cleanly():
     mods = load_modules()
-    assert {"base", "docker", "nginx", "postgresql", "node-exporter", "apache", "mariadb", "compose-app"} <= set(mods)
+    assert {"timezone", "apt", "docker", "nginx", "postgresql", "node-exporter", "apache", "mariadb",
+            "compose-app"} <= set(mods)
     for m in mods.values():
         assert m.errors == [], (m.id, m.errors)
         assert m.source == "builtin"
@@ -109,8 +110,8 @@ def test_workspace_module_overrides_builtin(tmp_path):
 
 def test_order_modules():
     mods = load_modules()
-    order, warn = order_modules(["compose-app", "nginx", "docker", "base"], mods)
-    assert order == ["base", "docker", "compose-app", "nginx"] and warn == []
+    order, warn = order_modules(["compose-app", "nginx", "docker", "apt", "timezone"], mods)
+    assert order == ["timezone", "apt", "docker", "compose-app", "nginx"] and warn == []
     order, warn = order_modules(["compose-app", "nope"], mods)
     assert order == ["compose-app"]
     assert any("expects 'docker'" in w for w in warn) and any("'nope' does not exist" in w for w in warn)
@@ -225,7 +226,7 @@ def test_unreachable_host():
             return Result(255, "", "ssh: connect to host 10.9.9.9 port 22: No route to host")
 
     r = NullReporter()
-    res = run_modules(Down(), {"name": "a"}, [("base", {})], load_modules(), {}, r)
+    res = run_modules(Down(), {"name": "a"}, [("timezone", {})], load_modules(), {}, r)
     assert res.failed and "No route to host" in res.error
 
 

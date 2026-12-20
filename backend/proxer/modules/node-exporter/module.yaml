@@ -1,15 +1,46 @@
 id: node-exporter
 name: Node exporter
-description: Prometheus node exporter for host metrics on port 9100.
+description: Prometheus node exporter for host metrics (CPU, memory, disks, network) on port 9100.
 notes: |
-  Installs prometheus-node-exporter from the distribution. Point Prometheus at http://<machine>:9100/metrics.
+  Installs prometheus-node-exporter from the distribution. Point Prometheus at
+  http://<machine>:9100/metrics, or list the machine under "Node exporter targets" of the Prometheus
+  module.
+
+  "Listen address" limits the exporter to one address of the machine (for example the one in your
+  management network); empty listens on all of them. With the firewall module (ufw) on the machine,
+  allow the port there. Extra collectors are switched on by name (systemd, processes, ...), the ones
+  under "Collectors switched off" are disabled (e.g. wifi, nfs).
+
+  The textfile collector reads *.prom files from /var/lib/prometheus/node-exporter, which is where
+  cron jobs and scripts can drop their own metrics. The settings are written to
+  /etc/default/prometheus-node-exporter; the service restarts when they change.
 category: Monitoring
 icon: activity
 homepage: https://github.com/prometheus/node_exporter
 ports:
   - {port: 9100, label: Metrics}
+inputs:
+  port: {type: int, default: 9100, min: 1, max: 65535, label: Port}
+  listen_address: {type: string, default: "", label: Listen address, help: "Empty = every address of the machine",
+                   pattern: "([0-9]{1,3}(\\.[0-9]{1,3}){3})?"}
+  collectors: {type: list, default: [], label: Extra collectors, help: "e.g. systemd, processes",
+               pattern: "[a-z][a-z0-9_]*"}
+  disabled_collectors: {type: list, default: [], label: Collectors switched off, help: "e.g. wifi, nfs",
+                        pattern: "[a-z][a-z0-9_]*"}
+  extra_args: {type: string, default: "", label: Further arguments, help: "Passed to node_exporter as they are",
+               pattern: "[A-Za-z0-9 _.,:=/^$|()\\[\\]*+?\\\\-]*"}
 steps:
   - name: Install node exporter
     package: {name: prometheus-node-exporter}
+  - name: Settings
+    file:
+      dest: /etc/default/prometheus-node-exporter
+      content: |
+        # Managed by Proxer (module node-exporter)
+        ARGS="--web.listen-address={{ inputs.listen_address }}:{{ inputs.port }}{% for c in inputs.collectors %} --collector.{{ c }}{% endfor %}{% for c in inputs.disabled_collectors %} --no-collector.{{ c }}{% endfor %}{% if inputs.extra_args %} {{ inputs.extra_args }}{% endif %}"
+    notify: restart
   - name: Node exporter running
     service: {name: prometheus-node-exporter, state: started, enabled: true}
+handlers:
+  restart:
+    service: {name: prometheus-node-exporter, state: restarted}

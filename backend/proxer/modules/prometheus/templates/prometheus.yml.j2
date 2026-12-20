@@ -1,0 +1,45 @@
+# Managed by Proxer (module prometheus). Checked with promtool before it is put in place.
+global:
+  scrape_interval: {{ inputs.scrape_interval }}
+  evaluation_interval: {{ inputs.scrape_interval }}
+{%- if inputs.alertmanagers %}
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: {{ inputs.alertmanagers | to_json }}
+{%- endif %}
+{%- if inputs.rule_files %}
+
+rule_files: {{ inputs.rule_files | to_json }}
+{%- endif %}
+
+scrape_configs:
+{%- if inputs.scrape_self %}
+  - job_name: prometheus
+    static_configs:
+      - targets: [{{ ('localhost:' ~ inputs.port) | to_json }}]
+{%- endif %}
+{%- if inputs.node_targets %}
+  - job_name: node
+    static_configs:
+      - targets:
+{%- for t in inputs.node_targets %}
+          - {{ (t if ':' in t else t ~ ':9100') | to_json }}
+{%- endfor %}
+{%- endif %}
+{%- for line in inputs.jobs | lines %}
+{%- set parts = line.split('=') %}
+  - job_name: {{ parts[0] | to_json }}
+{%- if parts | length > 2 %}
+    metrics_path: {{ parts[1] | to_json }}
+{%- endif %}
+    static_configs:
+      - targets: {{ parts[-1].split(',') | to_json }}
+{%- endfor %}
+{%- if inputs.extra_scrape_configs | trim %}
+{{ inputs.extra_scrape_configs | trim | indent(2, first=true) }}
+{%- endif %}
+{%- if not (inputs.scrape_self or inputs.node_targets or inputs.jobs | lines or inputs.extra_scrape_configs | trim) %}
+  []
+{%- endif %}

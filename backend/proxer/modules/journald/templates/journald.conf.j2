@@ -1,0 +1,23 @@
+# Managed by Proxer (module journald)
+[Journal]
+{%- if inputs.max_use %}
+SystemMaxUse={{ inputs.max_use }}
+{%- endif %}
+{%- if inputs.keep_free %}
+SystemKeepFree={{ inputs.keep_free }}
+{%- endif %}
+{%- if inputs.max_file_size %}
+SystemMaxFileSize={{ inputs.max_file_size }}
+{%- endif %}
+{%- if inputs.retention %}
+MaxRetentionSec={{ inputs.retention }}
+{%- endif %}
+{%- if inputs.storage != 'default' %}
+Storage={{ inputs.storage }}
+{%- endif %}
+{%- if not inputs.compress %}
+Compress=no
+{%- endif %}
+{%- if inputs.forward_to_syslog %}
+ForwardToSyslog=yes
+{%- endif %}

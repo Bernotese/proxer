@@ -126,7 +126,7 @@ def test_vm_from_before_0_8_gets_its_image_recorded_not_replaced(pve, client):
 def test_replace_from_the_api_forgets_the_host_key_and_runs_the_modules_again(env):  # noqa: F811
     c = env
     c.pve.add_image_template(9001, image="debian-13", name="debian-13-20261201-0400")
-    web = {"name": "web01", "modules": [{"id": "base"}]}
+    web = {"name": "web01", "modules": [{"id": "timezone"}]}
     assert c.put("/api/vms/web01", json=web).status_code == 200
     assert run(c, "deploy")["status"] == "succeeded"
     kh = c.main.store.state_dir / "ssh" / "known_hosts" / "web01-100"
@@ -255,7 +255,7 @@ def test_import_list_preview_commit_and_manage(env):  # noqa: F811
     assert j["status"] == "succeeded", "\n".join(j["log"])
     assert run(c, "drift")["status"] == "succeeded" and c.get("/api/drift").json()["items"] == []
     assert run(c, "power", "nas", action="stop")["status"] == "failed" and c.pve.vms[200]["status"] == "running"
-    c.put("/api/vms/nas", json={**c.get("/api/vms/nas").json()["vm"], "modules": [{"id": "base"}]})
+    c.put("/api/vms/nas", json={**c.get("/api/vms/nas").json()["vm"], "modules": [{"id": "timezone"}]})
     j = run(c, "configure", "nas")
     assert "nas" not in c.guests and any("imported and not managed yet" in line for line in j["log"])
     assert run(c, "destroy", "nas")["status"] == "failed" and 200 in c.pve.vms
@@ -340,7 +340,7 @@ def test_a_job_never_replaces_a_vm(env):  # noqa: F811
 
     c = env
     c.pve.add_image_template(9001, image="debian-13", name="debian-13-20261201-0400")
-    assert c.put("/api/vms/web01", json={"name": "web01", "modules": [{"id": "base"}]}).status_code == 200
+    assert c.put("/api/vms/web01", json={"name": "web01", "modules": [{"id": "timezone"}]}).status_code == 200
     assert run(c, "deploy")["status"] == "succeeded"
     body = {**c.get("/api/vms/web01").json()["vm"], "image": "debian-13"}
     assert c.put("/api/vms/web01", json=body).status_code == 200

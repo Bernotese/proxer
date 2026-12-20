@@ -554,7 +554,7 @@ def _wait_idle(c):
 def test_deploy_job_starts_after_a_change_and_only_then(cenv):
     c = cenv
     net = {"mode": "static", "address": "10.0.0.10/24"}
-    assert c.put("/api/vms/web01", json={"name": "web01", "tags": ["web"], "modules": [{"id": "base"}],
+    assert c.put("/api/vms/web01", json={"name": "web01", "tags": ["web"], "modules": [{"id": "timezone"}],
                                          "network": net}).status_code == 200
     jd = {"id": "rollout", "name": "Roll out certificates", "stages": [{"name": "configure", "steps": [
         {"name": "web", "action": "check", "hosts": {"tags": ["web"]}}]}]}

@@ -38,7 +38,7 @@ notes: |
   │ updates  12 pending (3 security)
   │ docker   5 of 6 containers running
   │ login    alice from 192.168.1.10 · Sat Dec 13 10:02
-  └─ proxer  base, router, ssh, motd, zsh
+  └─ proxer  apt, journald, router, ssh, motd, zsh
 category: System
 icon: terminal
 order: 90

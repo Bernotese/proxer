@@ -202,7 +202,7 @@ def test_failed_runs(env):  # noqa: F811
     assert not got
 
     # ad-hoc run; the message has names and a status, nothing from the log
-    c.put("/api/vms/ghost", json={"name": "ghost", "modules": [{"id": "base"}]})
+    c.put("/api/vms/ghost", json={"name": "ghost", "modules": [{"id": "timezone"}]})
     j = run(c, "configure", "ghost")
     assert j["status"] == "failed" and "… notifying phone" in j["log"]
     assert c.main.notifier.flush()
@@ -232,7 +232,7 @@ def test_sending_does_not_hold_up_the_run(env):  # noqa: F811
 
     c.main.notifier.ntfy_transport = httpx.MockTransport(slow)
     save(c, NTFY)
-    c.put("/api/vms/ghost", json={"name": "ghost", "modules": [{"id": "base"}]})
+    c.put("/api/vms/ghost", json={"name": "ghost", "modules": [{"id": "timezone"}]})
     run(c, "configure", "ghost")
     assert c.main.notifier._queue.unfinished_tasks == 1 and not c.main.runner.busy()
     assert c.main.notifier.flush()
@@ -250,7 +250,7 @@ def test_not_twice_to_the_jobs_own_webhook(env):  # noqa: F811
     for name in ("discord/ops", "discord/same"):
         c.post("/api/discord/webhooks", json={"name": name, "url": HOOK})
     c.post("/api/discord/webhooks", json={"name": "discord/other", "url": HOOK + "2"})
-    c.put("/api/vms/ghost", json={"name": "ghost", "modules": [{"id": "base"}]})
+    c.put("/api/vms/ghost", json={"name": "ghost", "modules": [{"id": "timezone"}]})
     save(c, {"type": "discord", "name": "same", "secret": "discord/same"},
          {"type": "discord", "name": "other", "secret": "discord/other"})
 
@@ -294,7 +294,7 @@ def test_failed_image_build(env):  # noqa: F811
     got = ntfy_sink(c)
     save(c, {**NTFY, "events": ["image_failed"]})
     assert run(c, "image-build", "nope")["status"] == "failed"
-    c.put("/api/vms/ghost", json={"name": "ghost", "modules": [{"id": "base"}]})
+    c.put("/api/vms/ghost", json={"name": "ghost", "modules": [{"id": "timezone"}]})
     run(c, "configure", "ghost")  # a failed run, but not one this channel wants
     c.main.notifier.flush()
     assert [b["title"] for _, _, b in got] == ["Image build failed: nope"] and "click" not in got[0][2]

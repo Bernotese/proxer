@@ -1,0 +1,29 @@
+; Managed by Proxer (module grafana). Everything not listed keeps Grafana's default.
+[server]
+http_port = {{ inputs.port }}
+{%- if inputs.listen_address %}
+http_addr = {{ inputs.listen_address }}
+{%- endif %}
+{%- if inputs.domain %}
+domain = {{ inputs.domain }}
+{%- endif %}
+{%- if inputs.root_url %}
+root_url = {{ inputs.root_url }}
+{%- endif %}
+
+[security]
+admin_user = {{ inputs.admin_user }}
+{%- if inputs.admin_password %}
+admin_password = """{{ inputs.admin_password }}"""
+{%- endif %}
+
+[users]
+allow_sign_up = {{ 'true' if inputs.allow_sign_up else 'false' }}
+
+[auth.anonymous]
+enabled = {{ 'true' if inputs.anonymous else 'false' }}
+org_role = Viewer
+
+[analytics]
+reporting_enabled = false
+check_for_updates = false

@@ -1,0 +1,20 @@
+# Managed by Proxer (module logrotate)
+{{ inputs.paths | join(' ') }} {
+	{{ inputs.paths_frequency }}
+	rotate {{ inputs.paths_rotate }}
+{%- if inputs.paths_max_size %}
+	maxsize {{ inputs.paths_max_size }}
+{%- endif %}
+	missingok
+	notifempty
+{%- if inputs.compress %}
+	compress
+	delaycompress
+{%- endif %}
+{%- if inputs.dateext %}
+	dateext
+{%- endif %}
+{%- if inputs.copytruncate %}
+	copytruncate
+{%- endif %}
+}

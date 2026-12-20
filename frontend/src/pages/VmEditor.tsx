@@ -501,7 +501,7 @@ function NetworkCards({ nets, bridges, defaultBridge, onChange }: { nets: Networ
       ))}
       <div className="row gap center">
         <button disabled={nets.length >= MAX_NICS} onClick={() => onChange([...nets, { bridge: bridges.find((b) => b !== defaultBridge) ?? null, mode: 'static' }])}>Add network card</button>
-        <span className="muted small">{nets.length} of {MAX_NICS}. A router needs two: net0 to your network, net1 to an internal bridge (module router).</span>
+        <span className="muted small">{nets.length} of {MAX_NICS}. A router needs two: net0 to your network, net1 to an internal bridge (module Router).</span>
       </div>
       {nets[0]?.mode === 'dhcp' && <p className="muted small">With DHCP on net0 the address is read from the QEMU guest agent after deploy, so the template needs the agent installed.</p>}
     </div>

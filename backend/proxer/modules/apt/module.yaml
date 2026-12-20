@@ -1,0 +1,78 @@
+id: apt
+name: APT packages
+description: Packages every machine should have, package sources, an APT proxy and optional upgrades on every run.
+notes: |
+  Installs the listed packages and removes the ones under "Removed packages". Optional: an APT proxy
+  (for example apt-cacher-ng), extra package sources and whether recommended packages are installed
+  along.
+
+  Extra sources: one-line entries as in sources.list, written to /etc/apt/sources.list.d/proxer.list.
+  The signing key of a third-party source must already be on the machine (`signed-by=` in the line);
+  a module that needs its own repository uses an `apt_repo` step instead.
+
+  "Upgrade all packages on every run" is off by default: updates are yours to roll out (Updates page,
+  or a job with an upgrade step). With it on, every configure run upgrades everything and pending
+  updates count as drift.
+
+  It is in the baseline by default (Modules → Baseline), so every machine gets it before its own modules.
+category: System
+icon: box
+order: 1
+inputs:
+  packages: {type: list, default: [curl, htop, vim], label: Packages, pattern: "[a-z0-9][a-z0-9+.:-]*"}
+  absent: {type: list, default: [], label: Removed packages, pattern: "[a-z0-9][a-z0-9+.:-]*"}
+  upgrade: {type: bool, default: false, label: Upgrade all packages on every run,
+            help: "Off: updates are yours to roll out (Updates page, an upgrade job). On: every configure upgrades everything, and pending updates count as drift."}
+  proxy: {type: string, default: "", label: APT proxy, placeholder: "http://apt-cache.lab:3142",
+          help: "Empty = direct", pattern: "(https?://[A-Za-z0-9._~:/\\[\\]@-]+)?"}
+  install_recommends: {type: bool, default: true, label: Install recommended packages along}
+  sources:
+    type: text
+    default: ""
+    label: Extra package sources
+    placeholder: "deb [signed-by=/etc/apt/keyrings/example.asc] https://apt.example.org stable main"
+    help: One sources.list line each
+    pattern: "deb(-src)?( \\[[^\\]\"';]+\\])? https?://[A-Za-z0-9._~:/@-]+ [A-Za-z0-9._/-]+( [A-Za-z0-9._-]+)*"
+steps:
+  - name: APT proxy
+    file:
+      dest: /etc/apt/apt.conf.d/02proxer-proxy
+      state: "{{ 'present' if inputs.proxy else 'absent' }}"
+      content: |
+        // Managed by Proxer (module apt)
+        Acquire::http::Proxy "{{ inputs.proxy }}";
+        Acquire::https::Proxy "{{ inputs.proxy }}";
+  - name: Recommended packages
+    file:
+      dest: /etc/apt/apt.conf.d/03proxer-recommends
+      state: "{{ 'absent' if inputs.install_recommends else 'present' }}"
+      content: |
+        // Managed by Proxer (module apt)
+        APT::Install-Recommends "false";
+  - name: Extra package sources
+    file:
+      dest: /etc/apt/sources.list.d/proxer.list
+      state: "{{ 'present' if inputs.sources | lines else 'absent' }}"
+      content: |
+        # Managed by Proxer (module apt)
+        {{ inputs.sources | lines | join('\n') }}
+    register: sources
+  - name: Package lists after a change of the sources
+    when: registered.sources is defined
+    command:
+      cmd: apt-get -q -o DPkg::Lock::Timeout=600 update
+      onlyif: "true"
+  - name: Packages
+    when: inputs.packages | length > 0
+    package: {name: "{{ inputs.packages }}"}
+  - name: Removed packages
+    when: inputs.absent | length > 0
+    package: {name: "{{ inputs.absent }}", state: absent}
+  - name: Upgrade packages
+    when: inputs.upgrade
+    command:
+      cmd: |
+        export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
+        apt-get -q -o DPkg::Lock::Timeout=600 update
+        apt-get -y -q -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold upgrade
+      unless: test -z "$(apt list --upgradable 2>/dev/null | tail -n +2)"

@@ -1,0 +1,52 @@
+id: sudo
+name: sudo
+description: Who may use sudo, with or without a password, plus your own sudoers rules and sudo's defaults.
+notes: |
+  Installs sudo and writes /etc/sudoers.d/60-proxer-sudo. The file is checked with `visudo -c`
+  before it is put in place: when visudo rejects it, the old file stays and the step fails with
+  visudo's message, so a typo can never break sudo on the machine.
+
+  Proxer keeps access: the machine's user (Access tab) always keeps sudo without a password, which
+  Proxer needs to run modules.
+
+  "Administrators" get full sudo and are asked for their own password, "Administrators without a
+  password" are not asked. A name starting with % is a group (%admin). The users themselves are
+  created elsewhere (Users module, cloud-init). "Own rules" are sudoers lines as you would write
+  them with visudo, e.g. `deploy ALL=(root) NOPASSWD: /usr/bin/systemctl restart myapp`.
+
+  Defaults: how long a password is remembered, a log of every command in /var/log/sudo.log, and
+  whether commands run in their own pseudo terminal (use_pty, the default of current sudo versions).
+category: Security
+icon: shield
+homepage: https://www.sudo.ws
+order: 3
+inputs:
+  admins: {type: list, default: [], label: Administrators (password asked), help: "Users, or groups as %name",
+           pattern: "%?[a-z_][a-z0-9_-]{0,31}"}
+  nopasswd_admins: {type: list, default: [], label: Administrators without a password, help: "Users, or groups as %name",
+                    pattern: "%?[a-z_][a-z0-9_-]{0,31}"}
+  rules: {type: text, default: "", label: Own rules, help: "One sudoers line each",
+          placeholder: "deploy ALL=(root) NOPASSWD: /usr/bin/systemctl restart myapp"}
+  timestamp_timeout: {type: int, default: 15, min: -1, max: 1440, label: Minutes a password is remembered,
+                      help: "0 = ask every time, -1 = until logout"}
+  log_commands: {type: bool, default: false, label: Log every command to /var/log/sudo.log}
+  use_pty: {type: bool, default: true, label: Run commands in their own pseudo terminal}
+  passwd_tries: {type: int, default: 3, min: 1, max: 10, label: Password attempts}
+steps:
+  - name: Install sudo
+    package: {name: sudo}
+  - name: Folder for the new rules
+    directory: {path: /etc/proxer, mode: "0755"}
+  - name: New sudo rules
+    template: {src: sudoers.j2, dest: /etc/proxer/60-proxer-sudo.new, mode: "0440"}
+  - name: sudo rules checked and in place
+    command:
+      cmd: |
+        new=/etc/proxer/60-proxer-sudo.new
+        if ! out=$(visudo -cf "$new" 2>&1); then
+          echo "visudo rejected the new rules, the old ones stay: $out" >&2
+          exit 1
+        fi
+        install -m 0440 -o root -g root "$new" /etc/sudoers.d/.60-proxer-sudo.tmp
+        mv -f /etc/sudoers.d/.60-proxer-sudo.tmp /etc/sudoers.d/60-proxer-sudo
+      unless: cmp -s /etc/proxer/60-proxer-sudo.new /etc/sudoers.d/60-proxer-sudo

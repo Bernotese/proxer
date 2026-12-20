@@ -1,0 +1,75 @@
+id: dhcp-server
+name: DHCP server
+description: Hands out addresses, gateway and DNS servers on one network of the machine (dnsmasq), e.g. the LAN of a router.
+notes: |
+  Runs dnsmasq as DHCP server on one interface, by default card 1 (the LAN side of a machine with
+  the Router module). The interface needs a static address (Network tab of the machine); the range,
+  netmask and gateway handed out follow from it unless you set them.
+
+  Without a range the server hands out .100 to .200 of the network (the upper half of a network
+  smaller than /24). The gateway handed out is the machine's own address on that interface, which is
+  right on a router. DNS servers handed out: with the DNS forwarder module on the same machine the
+  machine itself, else 9.9.9.9 and 1.1.1.1, unless you list your own.
+
+  Static leases give a machine always the same address: `MAC=IP` or `MAC=IP=hostname`, e.g.
+  `bc:24:11:aa:bb:cc=10.10.0.20=db01`.
+
+  The configuration is /etc/dnsmasq.d/proxer-dhcp.conf. dnsmasq listens on that interface only, so it
+  does not clash with systemd-resolved on 127.0.0.53; without the DNS forwarder module its DNS part is
+  off. With the firewall module (ufw) on the machine, DHCP is allowed on the interface.
+category: Network
+icon: network
+order: 24
+ports:
+  - {port: 67, proto: udp, label: DHCP}
+inputs:
+  interface: {type: string, default: "1", label: Interface, help: "Card number (1 = net1) or interface name",
+              pattern: "[0-7]|[A-Za-z][A-Za-z0-9_.-]{0,14}"}
+  start: {type: string, default: "", label: Range start, placeholder: 10.10.0.100,
+          help: "Empty = .100 of the network", pattern: "([0-9]{1,3}(\\.[0-9]{1,3}){3})?"}
+  end: {type: string, default: "", label: Range end, placeholder: 10.10.0.200,
+        help: "Empty = .200 of the network", pattern: "([0-9]{1,3}(\\.[0-9]{1,3}){3})?"}
+  lease: {type: string, default: 12h, label: Lease time, help: "e.g. 12h, 1d, 30m or infinite",
+          pattern: "[0-9]+[smhdw]?|infinite"}
+  gateway: {type: string, default: "", label: Gateway handed out, help: "Empty = the machine's address on the interface",
+            pattern: "([0-9]{1,3}(\\.[0-9]{1,3}){3})?"}
+  dns: {type: list, default: [], label: DNS servers handed out,
+        help: "Empty = the machine itself with the DNS forwarder module, else 9.9.9.9 and 1.1.1.1",
+        pattern: "[0-9]{1,3}(\\.[0-9]{1,3}){3}"}
+  static_leases: {type: list, default: [], label: Static leases, help: "MAC=IP or MAC=IP=hostname, e.g. bc:24:11:aa:bb:cc=10.10.0.20=db01",
+                  pattern: "[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}=[0-9]{1,3}(\\.[0-9]{1,3}){3}(=[A-Za-z0-9][A-Za-z0-9-]{0,62})?"}
+steps:
+  - name: Interface has an IPv4 address
+    command:
+      cmd: |
+        echo "Interface {{ nic(inputs.interface) }} has no IPv4 address. Give the card a static address in the machine's networks (e.g. 10.10.0.1/24), apply and reboot the machine." >&2
+        exit 1
+      unless: ip -4 -o addr show dev {{ nic(inputs.interface) | quote }} | grep -q inet
+  - name: Configuration of the former router module removed
+    file: {dest: /etc/dnsmasq.d/proxer-router.conf, state: absent}
+    notify: dnsmasq
+  - name: DHCP configuration
+    template: {src: dhcp.conf.j2, dest: /etc/dnsmasq.d/proxer-dhcp.conf}
+    notify: dnsmasq
+  - name: Install dnsmasq
+    package: {name: dnsmasq}
+  - name: dnsmasq uses the system resolver as upstream
+    # Debian/Ubuntu's dnsmasq helper otherwise reads /run/dnsmasq/resolv.conf from resolvconf, which
+    # systemd-resolved never writes: without upstream servers every query is REFUSED.
+    line:
+      path: /etc/default/dnsmasq
+      regexp: "^#?\\s*IGNORE_RESOLVCONF="
+      line: IGNORE_RESOLVCONF=yes
+    notify: dnsmasq
+  - name: dnsmasq running
+    service: {name: dnsmasq, state: started, enabled: true}
+  - name: ufw allows DHCP (only when ufw is installed)
+    command:
+      cmd: ufw allow in on {{ nic(inputs.interface) | quote }} to any port 67 proto udp
+      unless: "! command -v ufw >/dev/null 2>&1 || ufw show added | grep -qxF {{ ('ufw allow in on ' ~ nic(inputs.interface) ~ ' to any port 67 proto udp') | quote }}"
+handlers:
+  dnsmasq:
+    command:
+      cmd: |
+        dnsmasq --test --conf-file=/etc/dnsmasq.conf --conf-dir=/etc/dnsmasq.d,.dpkg-dist,.dpkg-old,.dpkg-new
+        systemctl restart dnsmasq

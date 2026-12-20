@@ -1,0 +1,41 @@
+id: journald
+name: Journal (journald)
+description: Limits how much disk space and time the systemd journal keeps.
+notes: |
+  Writes /etc/systemd/journald.conf.d/10-proxer.conf and restarts systemd-journald when it changed.
+  Only the settings you fill in are written; an empty field keeps the distribution's default. With
+  every field empty the file is removed.
+
+  Sizes are numbers with K, M or G (500M, 2G). "Keep entries for" takes systemd time spans such as
+  2week, 1month or 90d. Storage: persistent keeps the journal on disk (/var/log/journal), volatile
+  only in memory until the next reboot, auto on disk when /var/log/journal exists.
+
+  It is in the baseline by default (Modules → Baseline), so every machine gets it before its own modules.
+category: System
+icon: activity
+homepage: https://www.freedesktop.org/software/systemd/man/latest/journald.conf.html
+order: 2
+inputs:
+  max_use: {type: string, default: 500M, label: Journal size limit,
+            help: "e.g. 500M or 2G; empty = distribution default", pattern: "([0-9]+[KMG]?)?"}
+  keep_free: {type: string, default: "", label: Disk space to keep free, help: "e.g. 1G; empty = distribution default",
+              pattern: "([0-9]+[KMG]?)?"}
+  max_file_size: {type: string, default: "", label: Size of one journal file, help: "e.g. 50M; empty = distribution default",
+                  pattern: "([0-9]+[KMG]?)?"}
+  retention: {type: string, default: "", label: Keep entries for, help: "e.g. 2week, 1month, 90d; empty = no time limit",
+              pattern: "([0-9]+(s|min|h|d|day|week|month|year)?)?"}
+  storage: {type: choice, options: [default, persistent, volatile, auto, none], default: default, label: Storage}
+  compress: {type: bool, default: true, label: Compress large entries}
+  forward_to_syslog: {type: bool, default: false, label: Forward to syslog (rsyslog)}
+steps:
+  - name: Journal settings
+    when: inputs.max_use or inputs.keep_free or inputs.max_file_size or inputs.retention or inputs.storage != 'default' or not inputs.compress or inputs.forward_to_syslog
+    template: {src: journald.conf.j2, dest: /etc/systemd/journald.conf.d/10-proxer.conf}
+    notify: journald
+  - name: Journal settings removed (every field empty)
+    when: not (inputs.max_use or inputs.keep_free or inputs.max_file_size or inputs.retention or inputs.storage != 'default' or not inputs.compress or inputs.forward_to_syslog)
+    file: {dest: /etc/systemd/journald.conf.d/10-proxer.conf, state: absent}
+    notify: journald
+handlers:
+  journald:
+    service: {name: systemd-journald, state: restarted}

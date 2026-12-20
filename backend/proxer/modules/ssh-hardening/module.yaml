@@ -1,0 +1,31 @@
+id: ssh-hardening
+name: SSH hardening
+description: "SSH logins with keys only and no root password login."
+notes: |
+  Writes /etc/ssh/sshd_config.d/10-proxer.conf: no password and no keyboard-interactive logins, root
+  only with a key. Proxer itself connects with its key, so it keeps access. The file is checked with
+  `sshd -t` before sshd is reloaded.
+
+  For everything else about sshd (port, allowed users, forwarding, crypto, banner) use the SSH server
+  module; its settings win over this file. Switching "Enabled" off removes the file again.
+
+  It is in the baseline by default (Modules → Baseline), so every machine gets it before its own modules.
+category: Security
+icon: terminal
+order: 2
+inputs:
+  enabled: {type: bool, default: true, label: "Keys only, no root password login", help: "Off removes the settings again"}
+steps:
+  - name: SSH hardening
+    file:
+      dest: /etc/ssh/sshd_config.d/10-proxer.conf
+      state: "{{ 'present' if inputs.enabled else 'absent' }}"
+      content: |
+        # Managed by Proxer (module ssh-hardening)
+        PasswordAuthentication no
+        KbdInteractiveAuthentication no
+        PermitRootLogin prohibit-password
+    notify: ssh
+handlers:
+  ssh:
+    command: {cmd: sshd -t && systemctl try-reload-or-restart ssh}
