@@ -699,6 +699,13 @@ down, it then shows "should be running", counts as drift, and the next deploy or
 it again. The dialog therefore offers **Also set `started: false` in the spec** (one commit);
 starting a machine whose spec says stopped offers the reverse.
 
+With that box ticked the dialog does two things, the commit and then the run, and reports them
+apart. If the spec cannot be saved, no power run starts. If the spec is saved but the run cannot
+start (another run is in progress), the dialog stays open and says so: "Spec saved: it now says
+`started: false`" and "Run not started", with a link to the run that is in the way. The list
+already shows the new desired state. **Shut down again** then starts only the run; the spec is
+not saved a second time.
+
 When a run cannot start because another one is in progress, the message names that run and
 links to it ("Another job is still running: drift. Open that run").
 
