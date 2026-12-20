@@ -560,6 +560,10 @@ button.commit-hash:hover { text-decoration: underline; }
 .settings-toc a:hover { color: var(--text); background: var(--panel); }
 .settings-grid .card { scroll-margin-top: var(--sticky-top); }
 @media (max-width: 1000px) { .settings-grid { grid-template-columns: minmax(0, 1fr); } .settings-toc { display: none; } }
+.git-remote-status { display: grid; gap: 6px; }
+.git-remote-status > div { display: grid; grid-template-columns: 130px 1fr; gap: 12px; align-items: baseline; }
+.git-remote-hostkey { display: block; }
+@media (max-width: 640px) { .git-remote-status > div { grid-template-columns: 1fr; gap: 2px; } }
 .token-secret { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
 
 /* --- Updates page and update badges (pages/Updates.tsx) ------------------------------------ */

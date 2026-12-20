@@ -1117,6 +1117,61 @@ class Integration(BaseModel):
         return v
 
 
+# A private git repository over SSH: ssh://[user@]host[:port]/path or the scp form user@host:path. Strict on
+# purpose: the value ends up as an argument of git and ssh, so nothing that could be read as an option
+# (leading "-"), no whitespace, and no other transport (ext::, file://, https://, a local path).
+_GIT_HOST = r"(?:[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\[[0-9A-Fa-f:]{2,45}\])"
+_GIT_USER = r"[A-Za-z0-9_][A-Za-z0-9._-]{0,63}"
+_GIT_PATH = r"[A-Za-z0-9._~][A-Za-z0-9._~/-]{0,254}"
+GIT_SSH_URL_RE = re.compile(rf"^ssh://(?:(?P<user>{_GIT_USER})@)?(?P<host>{_GIT_HOST})(?::(?P<port>[0-9]{{1,5}}))?"
+                            rf"/(?P<path>{_GIT_PATH})$")
+GIT_SCP_URL_RE = re.compile(rf"^(?P<user>{_GIT_USER})@(?P<host>{_GIT_HOST}):(?P<path>/?{_GIT_PATH})$")
+GIT_BRANCH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$")
+
+
+def git_remote_host(url: str) -> str | None:
+    """The host of a remote address as OpenSSH writes it into known_hosts (``[host]:port`` for another
+    port than 22); None when the address is not one Proxer accepts."""
+    m = GIT_SSH_URL_RE.match(url) or GIT_SCP_URL_RE.match(url)
+    if not m:
+        return None
+    host = m["host"].strip("[]").lower()
+    port = m.groupdict().get("port")
+    return f"[{host}]:{int(port)}" if port and int(port) != 22 else host
+
+
+class GitRemote(BaseModel):
+    """proxer.yaml ``git_remote``: a private git repository that mirrors the workspace. Proxer pushes
+    every commit there over SSH with its own key (see gitsync.py); it never pulls and never forces."""
+    model_config = ConfigDict(extra="forbid")
+
+    url: str | None = None  # git@host:owner/repo.git or ssh://git@host:2222/owner/repo.git; unset = off
+    branch: str = "main"  # the branch on the remote that receives the workspace's history
+
+    @field_validator("url")
+    @classmethod
+    def _url(cls, v: str | None) -> str | None:
+        v = (v or "").strip()
+        if not v:
+            return None
+        m = GIT_SSH_URL_RE.match(v) or GIT_SCP_URL_RE.match(v)
+        if not m or ".." in m["path"] or "//" in m["path"]:
+            raise ValueError("must be an SSH address like git@github.com:owner/repo.git or "
+                             "ssh://git@git.example:2222/owner/repo.git (HTTPS and local paths are not supported)")
+        port = m.groupdict().get("port")
+        if port and not 0 < int(port) < 65536:
+            raise ValueError("the port must be between 1 and 65535")
+        return v
+
+    @field_validator("branch")
+    @classmethod
+    def _branch(cls, v: str) -> str:
+        v = (v or "").strip() or "main"
+        if not GIT_BRANCH_RE.match(v) or ".." in v or "//" in v or v.endswith(("/", ".", ".lock")) or "/." in v:
+            raise ValueError("not a valid branch name")
+        return v
+
+
 class Alerts(BaseModel):
     """Global notifications (proxer.yaml ``alerts``): a Discord message when an update check finds
     vulnerabilities that the last scan of that machine did not have."""
@@ -1338,6 +1393,8 @@ class Settings(BaseModel):
     log_level: Literal["debug", "info", "warning", "error"] | None = None
     # The hubs modules and images are installed from, and how often their indexes are fetched.
     hub: HubSettings = Field(default_factory=HubSettings)
+    # A private git repository that mirrors the workspace: every commit is pushed there over SSH.
+    git_remote: GitRemote = Field(default_factory=GitRemote)
     # Templates that already exist on Proxmox. A VM's `image` may name one of these.
     templates: dict[str, Template] = Field(default_factory=dict)
 

@@ -108,6 +108,26 @@ Rules:
   secret inputs (e.g. a database password), shared passwords, tokens, certificates and keys.
 - **Proxer's SSH key** (`/etc/proxer/ssh/id_ed25519.pub`) is added to every VM next to your keys.
 
+## Git remote (`backend/proxer/gitsync.py`)
+
+`proxer.yaml` `git_remote: {url, branch}` names a private repository that mirrors the workspace. The
+model accepts SSH addresses only (`ssh://[user@]host[:port]/path` or `user@host:path`, no leading `-`,
+no whitespace, no other transport).
+
+- `Store._git` calls `store.on_commit` after every `git commit`; that only sets an event. One
+  background thread (`git-sync`) waits for 2 quiet seconds and then runs
+  `git push --porcelain -- <url> <head>:refs/heads/<branch>`, one push at a time, with a timeout.
+  Never `--force`; nothing is fetched or pulled.
+- git runs with `GIT_SSH_COMMAND` (`ssh -F /dev/null -i <key> -o IdentitiesOnly=yes -o BatchMode=yes
+  -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=<own file> -o GlobalKnownHostsFile=/dev/null`
+  …), `GIT_ALLOW_PROTOCOL=ssh`, `GIT_TERMINAL_PROMPT=0` and without the repository's hooks.
+- Key pair (ed25519, created on first use, `0600`) and `known_hosts` are in `/etc/proxer/git-sync/`,
+  outside the workspace. The state (`last_sync`, `last_error`) is in `.proxer/git-sync.json`.
+- A failure is classified (`rejected` = non-fast-forward, `remote_rejected`, `host_key`, `read_only`,
+  `auth`, `network`, `timeout`, `error`) and shown with a fixed sentence plus git's own line, cleaned
+  (no control characters, no local paths, 300 characters). `network` and `timeout` are tried again
+  after 15 minutes; everything else waits for the next commit or *Sync now*.
+
 ## Secret store (`backend/proxer/vault.py`)
 
 One file, `.proxer/vault.enc`, holds every entry, encrypted as a whole with AES-256-GCM (fresh
@@ -340,6 +360,11 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/notifications/status` | Last delivery per notification channel since the start: `{name: {at, ok, error}}` (admin) |
 | POST | `/api/notifications/test` `{channel}` | Send a test message to a channel, saved or not (admin); 502 with a general reason, never the other side's answer |
 | GET | `/api/settings/connection` | Endpoint the Proxmox token is bound to, TLS mode (`ca`, `system`, `off`) |
+| GET | `/api/git-remote` | The workspace's git remote: saved address and branch, Proxer's public key for it, stored host keys (fingerprints), last push (`at`, `commit`), `pending` commits, `syncing`, last error (`kind`, `message`). Never the private key |
+| POST | `/api/git-remote/test` | A push that sends nothing (`git push --dry-run`): `{ok, kind, message, status}` (admin) |
+| POST | `/api/git-remote/sync` | Push now and wait; 502 with the reason when it fails, 422 without a remote (admin) |
+| POST | `/api/git-remote/key` | Replace the key pair (admin) |
+| DELETE | `/api/git-remote/host-keys` | Forget the stored host keys (admin) |
 | GET | `/api/modules`, `/api/modules/{id}` | Modules with inputs, steps as data, usage (`used_by`, `in_baseline`, `drift_on`) and where they came from (`hub`: state, version, source, update); one module with its YAML, spec and templates |
 | PUT, DELETE | `/api/modules/{id}` | Create or replace a workspace module (`spec` or raw `yaml`, plus `templates`/`files`; files the editor cannot edit are kept, `GET` lists them as `kept_files`; `?create=true` answers 409 when the id exists); delete it (an override falls back to the built-in) |
 | POST | `/api/modules/validate` | Lint a draft without saving: errors, warnings, normalized YAML (needs write access: not usable with the read scope or the viewer role) |

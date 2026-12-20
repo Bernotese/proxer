@@ -94,6 +94,9 @@ class Store:
         # Read-modify-write of secrets.yml, outputs.json, updates.json and VM files: API requests run in
         # parallel threads (security review #18).
         self.lock = threading.RLock()
+        # Called after every commit, whichever way it was made (see _git): the git remote pushes then.
+        # Must not block or raise.
+        self.on_commit: Callable[[], None] | None = None
         if vault is None:
             from . import config
 
@@ -1220,6 +1223,8 @@ class Store:
             log.warning("git %s failed in %s (exit %s): %s", args[0] if args else "", self.root, e.returncode,
                         " ".join((e.stderr or "").split())[:300])
             raise
+        if args and args[0] == "commit" and self.on_commit:
+            self.on_commit()
         return res.stdout
 
 

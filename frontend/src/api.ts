@@ -9,6 +9,7 @@ import type { ChannelStatus, CommitDetail, NotifyChannel, PendingCommit, UpdateS
   Host, HostAnalysis, HostImport, HostList, HostOut, MachineRef,
   ProxyDetail, ProxyImportEntry, ProxyNotImported, ProxyOptions,
 } from './types'
+import type { GitRemoteStatus, GitRemoteTest } from './types'
 
 export type ModuleBody = { spec?: ModuleSpec; yaml?: string; templates?: Record<string, string>; files?: Record<string, string> }
 
@@ -241,6 +242,11 @@ export const api = {
   notificationStatus: () => req<Record<string, ChannelStatus>>('GET', '/api/notifications/status'),
   testNotification: (channel: NotifyChannel) => req<{ ok: boolean }>('POST', '/api/notifications/test', { channel }),
   connection: () => req<Connection>('GET', '/api/settings/connection'),
+  gitRemote: () => req<GitRemoteStatus>('GET', '/api/git-remote'),
+  testGitRemote: () => req<GitRemoteTest>('POST', '/api/git-remote/test'),
+  syncGitRemote: () => req<GitRemoteStatus>('POST', '/api/git-remote/sync'),
+  newGitRemoteKey: () => req<GitRemoteStatus>('POST', '/api/git-remote/key'),
+  forgetGitRemoteHostKeys: () => req<GitRemoteStatus>('DELETE', '/api/git-remote/host-keys'),
   revokeToken: (name: string) => req<{ ok: boolean }>('DELETE', `/api/tokens/${encodeURIComponent(name)}`),
   nodes: () => req<NodesInfo>('GET', '/api/nodes'),
   updates: () => req<{ vms: Record<string, UpdateReport> }>('GET', '/api/updates'),
