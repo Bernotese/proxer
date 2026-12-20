@@ -534,6 +534,14 @@ a.mrow-label:hover { color: var(--accent-ink); text-decoration: underline; text-
 .commit-log li:first-child .commit-dot { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .commit-hash { font-family: var(--mono); font-size: var(--fs-sm); color: var(--accent-ink); background: none; border: none; padding: 0; }
 .commit-subject { min-width: 0; }
+button.commit-hash { min-height: 0; cursor: pointer; text-align: left; border-radius: var(--r-1); }
+button.commit-hash:hover { text-decoration: underline; }
+.commit-detail { grid-column: 2 / -1; min-width: 0; display: grid; gap: 12px; padding: 4px 0 8px; }
+.commit-file > summary { cursor: pointer; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.commit-file > summary code { overflow-wrap: anywhere; }
+.diff { margin: 8px 0 0; padding: 10px 12px; background: var(--panel-2); border-radius: var(--r-2); font-family: var(--mono); font-size: var(--fs-sm); overflow-x: auto; white-space: pre; }
+.diff span { display: block; }
+.diff .add { color: var(--ok-ink); } .diff .del { color: var(--crit-ink); } .diff .hunk { color: var(--muted); }
 .commit-meta { font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; text-align: right; }
 .day-head { font-family: var(--display); font-weight: 600; font-size: var(--fs-md); color: var(--muted); padding: 14px 0 4px 34px; }
 .day-head:first-child { padding-top: 0; }

@@ -1471,6 +1471,18 @@ written after a create, and a commit after each run. The author is `user-<name>`
 made by a logged-in user, `token-<name>` for one made with an API token, and `Proxer` for what
 Proxer does itself (start, schedules).
 
+Click a commit's hash to see its files (added, modified, deleted) and what changed in each. When
+something breaks after a run, this is where you see which fields changed before it: every run
+remembers the commit it started from, its page links to that commit ("from commit …"), and the
+commit names the runs that started from it. The view is read-only; to put an old value back, save
+it again or use git in the workspace. What it shows is bounded and cleaned:
+
+- values that look like credentials (passwords, tokens, private keys) and every value that is in
+  the secret store are masked as `***`;
+- files under `.proxer/` and a `secrets.yml` of an old workspace are only counted, never shown;
+- a binary file is listed without content, and a large change is cut (400 lines per file, 50 files
+  with a diff per commit); `git show <hash>` in the workspace has all of it.
+
 After a save the editor shows the commit next to the button; it links to this page. If git cannot
 commit (a lock file left behind, a full disk), the save still counts: the files are written and in
 use, and the editor says **Saved locally, commit pending** instead of naming a commit. History
@@ -1643,6 +1655,7 @@ name as author. The usual flow for an agent: `get_schema('vm')`, `save_vm`, `rol
 | `GET /api/status`, `GET /api/nodes` | Live state from Proxmox |
 | `GET /api/doctor`, `GET /api/proxmox/check` | Readiness checks, connection test |
 | `GET /api/history`, `GET /api/files`, `GET /api/files/content?path=…` | Git history and workspace files |
+| `GET /api/history/<hash>` | One commit: files, diff, runs that started from it |
 | `GET /api/history/pending` | Changes that are saved but not committed yet |
 
 Job actions: `plan`, `apply`, `deploy`, `configure`, `check`, `drift`, `image-build` (target:
