@@ -35,6 +35,10 @@ export default function VmEditor({ name }: { name?: string }) {
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [dirty, setDirty] = useState(false)
+  // Counts the edits. The fields stay usable while a save is on its way: its answer only becomes the draft
+  // (and only then are the changes "saved") when nothing was edited since the request left.
+  const edits = useRef(0)
+  const busy = useRef(false)
   // What Proxmox would do with the machine as edited: is the change a replace, is an imported VM managed yet?
   const [impact, setImpact] = useState<PlanPreview | null>(null)
   const [impactTick, setImpactTick] = useState(0)
@@ -87,7 +91,7 @@ export default function VmEditor({ name }: { name?: string }) {
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- every other field cannot mean a replace
   }, [planNow, image, storage, node, vmid, imported, impactTick])
 
-  const set = (patch: Partial<VM>) => { setSaved(false); setDirty(true); setVm((v) => (v ? { ...v, ...patch } : v)) }
+  const set = (patch: Partial<VM>) => { edits.current += 1; setSaved(false); setDirty(true); setVm((v) => (v ? { ...v, ...patch } : v)) }
 
   if (!vm || !settings) return <><ErrorBox error={error} /><p className="muted">Loading…</p></>
 
@@ -96,7 +100,10 @@ export default function VmEditor({ name }: { name?: string }) {
 
   const replaceText = (cs: PlanPreview['replace']) => cs.map((c) => `${c.spec_field ?? c.field} ${show(c.current)} → ${show(c.desired)}`).join(', ')
   const save = async (then?: 'rollout') => {
+    if (busy.current) return  // a second Ctrl+Enter while the first save is still running
+    busy.current = true
     setSaving(true); setError(null)
+    const sent = edits.current  // `vm` of this render is what is checked and saved, whatever is typed from here on
     try {
       if (!isNew) {
         // Ask Proxmox with exactly what is saved: a change of image, storage or node replaces an existing VM.
@@ -105,9 +112,12 @@ export default function VmEditor({ name }: { name?: string }) {
         if (now?.replace.length && !window.confirm(`Saving this means ${vm.name} is replaced: ${replaceText(now.replace)}.\n\nThe save itself changes nothing on Proxmox. The next apply or deploy with “Allow replacing” destroys VM ${now.vmid ?? ''} and builds it again from the image: all data on its disks is lost. Without that tick, apply and deploy fail for this machine.\n\nSave anyway?`)) return
       }
       const r = isNew ? await api.createVm(vm) : await api.saveVm(vm)
-      setVm(r.vm); setSavedDisks((r.vm.disks ?? []).map((d) => d.size_gb)); setSecretsSet(r.secrets_set); setSaved(true); setDirty(false); setImpactTick((n) => n + 1)
+      setSavedDisks((r.vm.disks ?? []).map((d) => d.size_gb)); setSecretsSet(r.secrets_set); setImpactTick((n) => n + 1)
+      // Edited while the request was on its way: the draft is newer than what was saved. It stays as typed and
+      // stays unsaved, so the button and the question before leaving the page still stand for it.
+      if (edits.current === sent) { setVm(r.vm); setSaved(true); setDirty(false) }
       if (isNew) { leave(); go(then === 'rollout' ? `/rollout/${encodeURIComponent(r.vm.name)}` : `/vms/${r.vm.name}`) }
-    } catch (e) { setError((e as Error).message) } finally { setSaving(false) }
+    } catch (e) { setError((e as Error).message) } finally { busy.current = false; setSaving(false) }
   }
   const remove = async () => {
     if (!name || !confirm(`Remove ${name} from the spec? The VM stays on Proxmox until an apply with "allow destroy".`)) return
@@ -221,7 +231,8 @@ export default function VmEditor({ name }: { name?: string }) {
 
       <div className={blueprint && !review ? 'wizard with-blueprint' : 'wizard'}>
         <Card>
-          <FormArea readOnly={!canWrite}>
+          {/* creating a machine ends on another page, so nothing may be typed into this one meanwhile */}
+          <FormArea readOnly={!canWrite || (isNew && saving)}>
           {step === 'basics' && (
             <div className="form">
               <Field label="Name" hint={isNew ? nameError && vm.name ? nameError : 'Hostname and file name. Cannot be changed later.' : 'Renaming is not supported yet.'}>
