@@ -45,7 +45,9 @@ static IP, ports, version, repository and access token): select a line to change
 1. creates the directory storage `proxer` (`/var/lib/proxer-storage`, content `snippets` and
    `import`) for cloud-init snippets and image downloads,
 2. creates an unprivileged Debian LXC (`nesting=1`, starts on boot, tag `proxer`) with that
-   storage bind-mounted at `/mnt/proxer-storage`,
+   storage bind-mounted at `/mnt/proxer-storage` (an `lxc.mount.entry` line in the container's
+   config, not a mount point `mpN`: Proxmox takes no snapshot of a container that has a bind
+   mount as mount point),
 3. creates the Proxmox user `proxer@pve`, a role `Proxer` with only the privileges the engine
    needs, the pool `proxer` (every VM and template Proxer creates goes there) and a privilege
    separated API token. The role is granted on that pool, the VM storages, the node and the

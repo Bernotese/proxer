@@ -90,7 +90,8 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
                          SecretRef, CommandPalette, SessionExpired)
 install/                 Bash installers in the style of the Proxmox community scripts
   proxer.sh              Runs on the PVE host: storage, LXC, PVE user/role/token, then calls the next one.
-                         Run again, it updates the existing container (snapshot, then `proxer-update`)
+                         Run again, it updates the existing container (snapshot, then `proxer-update`).
+                         The storage is mounted by an `lxc.mount.entry` line: a bind mount as `mpN` blocks snapshots
   proxer-install.sh      Runs inside the container: build UI, venv, proxer.service, SSH key, backup timer;
                          on an update it saves a rollback point first and puts it back when a step fails
   proxer-rollback.sh     Installed as `proxer-rollback`: puts a rollback point back
@@ -127,6 +128,7 @@ make dev-backend                       # API on :8080, workspace in ./workspace
 make dev-frontend                      # Vite on :5173, proxies /api to :8080
 
 shellcheck install/*.sh backend/proxer/engine/bootstrap.sh .github/scripts/*.sh   # installers
+.github/scripts/host-test.sh           # install/proxer.sh: storage mount and update snapshot, pct/pvesh stand-ins
 .github/scripts/install-test.sh        # a complete fresh install in a Debian 13 container (docker, ~5 min)
 ```
 
@@ -135,7 +137,7 @@ shellcheck install/*.sh backend/proxer/engine/bootstrap.sh .github/scripts/*.sh 
 `backend:lint` (ruff) · `backend:lock` (`backend/requirements.lock` matches `pyproject.toml`) ·
 `frontend:lint` (oxlint + tsc) · `backend:test` (pytest, JUnit report) ·
 `frontend:test` (Vitest, JUnit report) ·
-`install:lint` (shellcheck) · `install:test` (a fresh install in a Debian 13 container with systemd,
+`install:lint` (shellcheck, `host-test.sh`) · `install:test` (a fresh install in a Debian 13 container with systemd,
 HTTPS on port 443) · `modules:lint` (every built-in module loads without errors) · `package`
 (UI build, then the wheel incl. UI and modules) · `release:upload` on tags `vX.Y.Z` (GitHub release).
 The workflow runs for pull requests, for pushes to `main`, and for tags. Run the local equivalents

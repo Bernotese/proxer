@@ -8,7 +8,7 @@ The checks are a GitHub Actions workflow, `.github/workflows/ci.yml`, on GitHub'
 | lint | `backend:lint` | `ruff check` on the backend |
 | lint | `frontend:lint` | `oxlint` and the TypeScript compiler |
 | lint | `backend:lock` | `backend/requirements.lock` is what `make lock` writes for `pyproject.toml` |
-| lint | `install:lint` | `shellcheck` on the installers in `install/` and the host bootstrap script |
+| lint | `install:lint` | `shellcheck` on the installers in `install/` and the host bootstrap script; then `.github/scripts/host-test.sh`: the storage mount and the update snapshot of `install/proxer.sh` against stand-ins for `pct` and `pvesh` |
 | test | `backend:test` | `pytest` against a mocked Proxmox API and a local SSH stand-in (JUnit report as artifact `backend-test-report`) |
 | test | `frontend:test` | `vitest` on the UI's logic: session expiry and retry in `api.ts`, router, run and job helpers, formatting (JUnit report as artifact `frontend-test-report`) |
 | test | `install:test` | A complete fresh install from the checkout in a Debian 13 container with systemd (`.github/scripts/install-test.sh`): HTTPS on port 443, the redirect on port 80, the service runs as its own user and answers |
@@ -74,5 +74,5 @@ cd backend && ruff check . && pytest -q
 make -C .. lock && git diff --exit-code requirements.lock     # the lockfile is up to date
 python -c "from proxer.engine.modules import load_modules; print({k: v.errors for k, v in load_modules().items()})"
 cd ../frontend && npm run lint && npx tsc -b && npm test && npm run build
-shellcheck install/*.sh backend/proxer/engine/bootstrap.sh
+shellcheck install/*.sh backend/proxer/engine/bootstrap.sh && .github/scripts/host-test.sh
 ```

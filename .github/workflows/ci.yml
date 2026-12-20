@@ -78,6 +78,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: shellcheck --version && shellcheck install/*.sh backend/proxer/engine/bootstrap.sh .github/scripts/*.sh
+      # The host installer's storage mount and update snapshot, with stand-ins for pct and pvesh.
+      - run: .github/scripts/host-test.sh
 
   # --- test -----------------------------------------------------------------------
   # A real install: systemd starts the service as its own user, on the ports 443 and 80.

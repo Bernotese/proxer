@@ -121,7 +121,8 @@ def run_checks(settings: Settings, status: StatusService, ssh_key: Path, passwor
     add(Check(id="mount", label=f"Shared storage mounted at {mount}", ok=writable,
               detail="" if writable else (f"{snippets} is not writable" if snippets.is_dir()
                                           else ("snippets/ is missing" if mount.is_dir() else "missing")),
-              hint="Re-run the host installer (it adds the bind mount), or see docs/first-deploy.md.",
+              hint="Re-run the host installer (it adds the bind mount; then restart the container), "
+                   "or see docs/first-deploy.md.",
               warn_only=True))
 
     import yaml
