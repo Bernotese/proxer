@@ -33,6 +33,11 @@
 # PROXER_VERSION           release to install: latest (default, the newest tag vX.Y.Z) or e.g. 0.10.0
 # PROXER_REF               development only: a branch instead of a release
 # PROXER_BACKUP_ENCRYPT    yes (default): backups are encrypted, the passphrase is shown once at the end
+# PROXER_VERIFY            how what is downloaded is checked against the manifest (SHA256SUMS) of its
+#                          release before it runs: auto (default; what has no manifest entry passes
+#                          with a warning), require (nothing without one) or no (skip the check)
+# PROXER_RELEASE_URL       where the release files are: <this>/vX.Y.Z/SHA256SUMS (default: the
+#                          release downloads of a repository on github.com)
 set -Eeuo pipefail
 
 APP="Proxer"
@@ -42,6 +47,8 @@ PROXER_REPO_TOKEN="${PROXER_REPO_TOKEN:-}"
 PROXER_VERSION="${PROXER_VERSION:-}"
 PROXER_REF="${PROXER_REF:-}"
 PROXER_BACKUP_ENCRYPT="${PROXER_BACKUP_ENCRYPT:-yes}"
+PROXER_VERIFY="${PROXER_VERIFY:-auto}"
+PROXER_RELEASE_URL="${PROXER_RELEASE_URL:-}"
 # Where the in-container installer is downloaded from when this script does not run from a
 # checkout; set_raw fills in the default once the version is known.
 PROXER_RAW="${PROXER_RAW:-}"
@@ -149,6 +156,7 @@ in the web UI) PROXER_STORAGE_ID PROXER_STORAGE_PATH PROXER_REPO (git URL; defau
 checkout this script runs from) PROXER_REPO_TOKEN (access token for a private repository) PROXER_RAW
 PROXER_VERSION (latest (default) or a release such as 0.10.0) PROXER_REF (development: a
 branch instead of a release) PROXER_BACKUP_ENCRYPT (yes/no: encrypted backups, default yes)
+PROXER_VERIFY (auto/require/no: the check of what is downloaded against the manifest of its release)
 PROXER_SNAPSHOT (yes/no: snapshot of the container before an update, default yes). For an update,
 PROXER_CTID names the container and PROXER_VERSION the release (default: the latest).
 EOF
@@ -361,6 +369,83 @@ fetch_repo_file() { # fetch_repo_file install/x.sh DEST
   fi
   [[ -n "$REPO_CRED" ]] || return 1
   curl_repo token -o "$2" "$PROXER_RAW/$1" 2>/dev/null && [[ "$(head -c 2 "$2")" == '#!' ]]
+}
+
+# --- release verification -------------------------------------------------------------
+# A release is published with a manifest, SHA256SUMS, that names the sha256 of the installers.
+# The in-container installer is compared with it before it is pushed into the container; that
+# one then checks the whole source of the release the same way (see proxer-install.sh).
+
+# For "latest" the in-container installer is the one of the newest release, not the one on main:
+# only a release has a manifest. When the tags cannot be read it stays with main.
+use_release_raw() {
+  [[ -z "$RAW_GIVEN" && "$RAW_REF" == main ]] || return 0
+  local newest
+  newest="$(release_tags 2>/dev/null | head -n 1 || true)"
+  [[ -n "$newest" ]] || return 0
+  RAW_REF="v$newest"
+  PROXER_RAW="$(raw_base)/$RAW_REF"
+}
+
+# Where the files of the releases are downloaded from; fails when that is not known.
+release_base() {
+  if [[ -n "$PROXER_RELEASE_URL" ]]; then
+    echo "${PROXER_RELEASE_URL%/}"
+    return
+  fi
+  # A repository that needs credentials does not serve its release files to a plain download.
+  [[ -z "$REPO_CRED" ]] || return 1
+  local base="${REPO_URL%/}"
+  base="${base%.git}"
+  [[ "$base" =~ ^https://(www\.)?github\.com/[^/]+/[^/]+$ ]] || return 1
+  echo "$base/releases/download"
+}
+
+# The one place that decides whether a manifest is authentic. Until releases are signed
+# (issue #42) there is nothing to check it against, so the manifest only protects against a
+# download that is damaged or does not belong to the release. The signature check goes here:
+# return non-zero and nothing that was downloaded runs.
+verify_manifest_signature() { # verify_manifest_signature MANIFEST BASE-URL
+  return 0
+}
+
+# Something the check has nothing for: a warning, or the end with PROXER_VERIFY=require.
+verify_unavailable() {
+  [[ "$PROXER_VERIFY" != require ]] || die "$1 (PROXER_VERIFY=require)"
+  msg_warn "$1: running it unverified"
+}
+
+verify_installer() { # verify_installer FILE: the downloaded install/proxer-install.sh of RAW_REF
+  local file="$1" base want got
+  case "$PROXER_VERIFY" in
+    auto | require) ;;
+    no)
+      msg_warn "Not checking the downloaded installer against its release manifest (PROXER_VERIFY=no)"
+      return 0
+      ;;
+    *) die "PROXER_VERIFY must be auto, require or no (got '$PROXER_VERIFY')" ;;
+  esac
+  if [[ -n "$RAW_GIVEN" || ! "$RAW_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    verify_unavailable "The in-container installer comes from ${RAW_GIVEN:-the branch $RAW_REF}, not from a release"
+    return 0
+  fi
+  if ! base="$(release_base)"; then
+    verify_unavailable "No release files are known for $REPO_URL (PROXER_RELEASE_URL names them)"
+    return 0
+  fi
+  curl -fsSL --proto '=https,file' --max-time 60 -o "$TMP/SHA256SUMS" "$base/$RAW_REF/SHA256SUMS" 2>/dev/null ||
+    die "Could not download the manifest $base/$RAW_REF/SHA256SUMS (a release is published a few minutes after its tag; PROXER_VERIFY=no skips the check)"
+  verify_manifest_signature "$TMP/SHA256SUMS" "$base/$RAW_REF" ||
+    die "The signature of the manifest of $RAW_REF is not valid. Nothing was run."
+  want="$(sed -nE 's/^([0-9a-f]{64})  proxer-install\.sh$/\1/p' "$TMP/SHA256SUMS" | head -n 1)"
+  if [[ -z "$want" ]]; then
+    verify_unavailable "The manifest of $RAW_REF does not list the installer (a release from before this check)"
+    return 0
+  fi
+  got="$(sha256sum "$file" | cut -d ' ' -f 1)"
+  [[ "$got" == "$want" ]] ||
+    die "The downloaded installer of $RAW_REF differs from its release manifest (sha256 $got, expected $want). Nothing was run."
+  msg_ok "The installer of $RAW_REF is the one its release manifest names (the manifest is not signed yet)"
 }
 
 # --- settings form ------------------------------------------------------------------
@@ -1082,7 +1167,7 @@ snapshot_container() {
 # latest release unless another one is named. (Inside the container, a plain `proxer-update` stays
 # on a pinned release instead.)
 update_target() {
-  envs=()
+  envs=("PROXER_VERIFY=$PROXER_VERIFY" "PROXER_RELEASE_URL=$PROXER_RELEASE_URL")
   if [[ -n "$PROXER_SOURCE" ]]; then
     target="the local source $PROXER_SOURCE"
   elif [[ -n "$PROXER_VERSION" && "$PROXER_VERSION" != latest ]]; then
@@ -1185,8 +1270,10 @@ prepare_installer() {
   elif [[ -n "$SCRIPT_DIR" && -f "$SCRIPT_DIR/proxer-install.sh" ]]; then
     cp "$SCRIPT_DIR/proxer-install.sh" "$INSTALL_SCRIPT" # the container still clones PROXER_REPO
   else
+    use_release_raw
     fetch_repo_file install/proxer-install.sh "$INSTALL_SCRIPT" ||
       die "Could not download $PROXER_RAW/install/proxer-install.sh (a private repository needs an access token: PROXER_REPO_TOKEN or the settings form)"
+    verify_installer "$INSTALL_SCRIPT"
   fi
 }
 
@@ -1205,6 +1292,7 @@ install_proxer() {
   envs+=(
     "PROXER_REPO=$PROXER_REPO" "PROXER_VERSION=$PROXER_VERSION" "PROXER_REF=$PROXER_REF" "PROXER_PORT=$PORT"
     "PROXER_BACKUP_ENCRYPT=$PROXER_BACKUP_ENCRYPT" "PROXER_HOST_INSTALL=yes"
+    "PROXER_VERIFY=$PROXER_VERIFY" "PROXER_RELEASE_URL=$PROXER_RELEASE_URL"
     "PROXER_HTTPS_PORT=$HTTPS_PORT" "PROXER_TLS=$TLS" "PROXER_SEED_POOL=$POOL"
     "PROXER_SEED_ENDPOINT=https://$(host_ip "$BRIDGE"):8006/" "PROXER_SEED_NODE=$NODE"
     "PROXER_SEED_STORAGE=${VM_STORAGE:-local-lvm}" "PROXER_SEED_BRIDGE=$BRIDGE"

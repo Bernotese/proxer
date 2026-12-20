@@ -1,4 +1,6 @@
 # Proxer CI: lint and test on every pull request and on main; build and publish a release on tags.
+# Once a week it runs on main as well, for the dependency audits: a vulnerability becomes known
+# without a commit.
 # Tool versions are pinned to majors so updates stay predictable.
 name: CI
 
@@ -7,6 +9,8 @@ on:
   push:
     branches: [main]
     tags: ["v*.*.*"]
+  schedule:
+    - cron: "17 5 * * 1"
 
 permissions:
   contents: read
@@ -19,6 +23,7 @@ env:
   PYTHON_VERSION: "3.12"
   NODE_VERSION: "22"
   UV_VERSION: "0.13.15" # writes backend/requirements.lock (make lock)
+  PIP_AUDIT_VERSION: "2.10.1"
 
 jobs:
   # --- lint -----------------------------------------------------------------------
@@ -80,6 +85,33 @@ jobs:
       - run: shellcheck --version && shellcheck install/*.sh backend/proxer/engine/bootstrap.sh .github/scripts/*.sh
       # The host installer's storage mount and update snapshot, with stand-ins for pct and pvesh.
       - run: .github/scripts/host-test.sh
+      # The release manifest and its check in both installers, with a small repository as the release.
+      - run: .github/scripts/release-test.sh
+
+  # --- dependency audits ------------------------------------------------------------
+  # Known vulnerabilities in the locked dependencies. Two jobs of their own, which nothing else
+  # waits for: a new advisory or a scanner that is down shows up here and nowhere else.
+  # Exit code 1 = vulnerable dependencies, 2 = the scanner failed (docs/ci.md, "Dependency audits").
+  deps-python:
+    name: deps:python
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: pip install -q "pip-audit==$PIP_AUDIT_VERSION"
+      - run: .github/scripts/deps-audit.sh python
+
+  deps-npm:
+    name: deps:npm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: .github/scripts/deps-audit.sh npm
 
   # --- test -----------------------------------------------------------------------
   # A real install: systemd starts the service as its own user, on the ports 443 and 80.
@@ -181,9 +213,9 @@ jobs:
       - run: python -m build --wheel --outdir "$GITHUB_WORKSPACE/dist"
         working-directory: backend
       - run: python -m zipfile -l dist/*.whl | grep -q 'proxer/static/index.html'
-      # the dependency versions of this build, and checksums of everything a release publishes
-      - run: cp backend/requirements.lock dist/requirements.lock
-      - run: sha256sum -- *.whl requirements.lock > SHA256SUMS && cat SHA256SUMS && ls -l
+      # everything a release publishes next to the wheel, and the manifest (SHA256SUMS) over it
+      - run: .github/scripts/release-manifest.sh dist
+      - run: sha256sum -c --strict SHA256SUMS && ls -l
         working-directory: dist
       - uses: actions/upload-artifact@v4
         with:
@@ -207,11 +239,15 @@ jobs:
       - name: The tag matches the version of the wheel
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          ls dist/proxer-"${VERSION}"-*.whl ||
+          ls dist/proxer-"${VERSION}"-*.whl dist/proxer-"${VERSION}"-source.sha256 ||
             { echo "Tag $GITHUB_REF_NAME does not match the version in backend/proxer/__init__.py"; exit 1; }
+      - name: The files are the ones of the manifest
+        run: sha256sum -c --strict SHA256SUMS
+        working-directory: dist
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/*.whl dist/requirements.lock dist/SHA256SUMS \
+          gh release create "$GITHUB_REF_NAME" dist/*.whl dist/*-source.sha256 dist/proxer.sh \
+            dist/proxer-install.sh dist/requirements.lock dist/SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --title "Proxer ${GITHUB_REF_NAME#v}" --generate-notes --verify-tag

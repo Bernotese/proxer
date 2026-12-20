@@ -78,6 +78,33 @@ snapshot, saves a rollback point and installs the new version; a failed update i
 automatically and `proxer-rollback` goes back by hand. Inside the container: `proxer-update` updates to the latest
 release, `PROXER_VERSION=X.Y.Z proxer-update` pins one (workspace and secrets stay), `proxer passwd` changes the admin password, logs are in `journalctl -u proxer`.
 
+### Verified installation
+
+Every release is published with a manifest, `SHA256SUMS`, and the installers compare what they
+download with it before they use it: the host script the in-container installer, the in-container
+installer every file of the release tag ([which files](ci.md#release-files)). A release that
+differs is refused and nothing changes; on an update the installed version keeps running.
+
+| Setting | Meaning |
+|---|---|
+| `PROXER_VERIFY=auto` | Default. A release from before the manifest listed these files (up to 0.12.0), a branch, and a repository whose release files are not known pass with a warning |
+| `PROXER_VERIFY=require` | Nothing runs that could not be checked |
+| `PROXER_VERIFY=no` | No check |
+| `PROXER_RELEASE_URL` | Where the release files are, for a repository that is not on github.com: `<this>/vX.Y.Z/SHA256SUMS` |
+
+The quick start pipes `install/proxer.sh` from `main` into a shell, and that first script cannot
+check itself. To check it before it runs, take it from a release instead (from the release after 0.12.0 on):
+
+```bash
+base=https://github.com/Bernotese/proxer/releases/latest/download
+curl -fsSLO "$base/SHA256SUMS" -O "$base/proxer.sh"
+sha256sum -c --ignore-missing SHA256SUMS      # proxer.sh: OK
+PROXER_VERIFY=require bash proxer.sh
+```
+
+The manifest is not signed yet, so this shows that the script is the one of the release, not
+who made the release.
+
 ## Paths
 
 | Path | What |
