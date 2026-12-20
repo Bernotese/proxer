@@ -37,6 +37,33 @@ Components: `<Led tone=… />` and `<Badge tone=…>` (the status pill) in `comp
 job-result words use `.status-<word>` classes. Load bars (`<Meter>`) are 6px, round, filled in the
 accent and amber above 80%.
 
+## The hub
+
+Modules, images and sets come from the hub ([hub.md](hub.md)). The word in the UI is always **hub**
+(not catalog, store, registry or built-in), in lower case inside a sentence.
+
+| What | How it looks | Component |
+|------|--------------|-----------|
+| from the hub, unchanged | grey pill **hub** | `<HubStateBadge state="hub" />` |
+| from the hub, changed here | violet pill **modified** | `<HubStateBadge state="modified" />` |
+| written here | hollow-ring pill **own module** / **own image** | `<HubStateBadge state="own" what=… />` |
+| a newer version in the hub | amber pill **update x.y.z** | `<HubUpdateBadge version=… />` |
+| a unified diff | console block, added lines green, removed lines red | `<DiffView diff=… />` |
+
+- Nothing from the hub is written without a preview: `<HubModuleDialog>` (`pages/Hub.tsx`) shows the
+  steps, the commands on guests and the files or the diff, and holds the one primary button
+  (Install, Update). An update of a modified module asks *Take the new version* or *Keep mine* in a
+  `.hub-choice` fieldset; the button stays disabled until one is picked.
+- A removal that is refused shows where the module is used (`<RemoveModuleDialog>`), with links,
+  instead of an error alone.
+- A page with two views of the same things (Modules: *In the workspace* / *Hub*) uses `.tabs` of
+  links, so each view has its own address (`#/modules/~hub`); the update count sits in the Hub tab.
+- After a hub action the page says what happened in a `.status-line` with a green lamp.
+- Helpers without JSX (`hubOf`, `cmpVersion`, `sourceLabel`, `useHub`) live in `src/hub.ts`; example
+  answers of the hub routes for tests are in `pages/hubFixtures.ts`.
+- The setup step of a new workspace is `<Setup>` (`components/Setup.tsx`), a dialog the shell renders
+  once per browser while the workspace has no modules and no images.
+
 ## Tokens
 
 Every colour is written once as `light-dark(light, dark)`. Colour (light / dark):
