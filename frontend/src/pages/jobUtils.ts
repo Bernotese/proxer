@@ -141,3 +141,47 @@ export function curlFor(id: string, token = '<token>', params?: Record<string, u
   return `curl -X POST -H 'X-Proxer-Token: ${token}' ${base}/api/hooks/jobs/${id}${body}`
 }
 
+
+// --- staged update ---------------------------------------------------------------------------------
+export type StagedHost = {
+  vm: string; role: 'pilot' | 'group'
+  /** pending: its turn has not come; untouched: the run stopped before it */
+  status: 'pending' | 'running' | 'healthy' | 'failed' | 'untouched'
+  problems: string[]; rebootDue: boolean
+}
+export type StagedState = {
+  status: 'running' | 'succeeded' | 'paused' | 'failed' | 'cancelled'
+  pilot: string; hosts: StagedHost[]; failed?: string; untouched: string[]; reason?: string; timeout?: number
+}
+const names = (v: unknown) => (Array.isArray(v) ? v.map(String) : [])
+
+/** The staged updates of a run (`rollout` and `rollout_host` events), one per upgrade with a pilot, in order. */
+export function stagedUpdates(events: JobEvent[]): StagedState[] {
+  const out: StagedState[] = []
+  let open = false
+  for (const e of events) {
+    if (e.type === 'rollout') {
+      const status = String(e.status) as StagedState['status']
+      if (!open) {
+        const pilot = String(e.pilot ?? '')
+        // a run that never started (no pilot) lists the machines it left alone as its group
+        const all = status === 'running' ? [pilot, ...names(e.group)] : names(e.group)
+        out.push({ status, pilot, untouched: [], timeout: typeof e.health_timeout === 'number' ? e.health_timeout : undefined,
+          hosts: all.map((vm) => ({ vm, role: vm === pilot ? 'pilot' : 'group', status: 'pending', problems: [], rebootDue: false })) })
+      }
+      const cur = out[out.length - 1]
+      cur.status = status
+      cur.untouched = names(e.untouched)
+      if (typeof e.failed === 'string') cur.failed = e.failed
+      if (typeof e.reason === 'string') cur.reason = e.reason
+      open = status === 'running'
+    } else if (e.type === 'rollout_host' && out.length) {
+      const h = out[out.length - 1].hosts.find((x) => x.vm === e.vm)
+      if (!h) continue
+      h.status = String(e.status) as StagedHost['status']
+      h.problems = names(e.problems)
+      h.rebootDue = e.reboot_due === true
+    }
+  }
+  return out
+}

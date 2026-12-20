@@ -220,10 +220,28 @@ function StepEditor({ step, index, count, vms, mods, images, connections, secret
         </div>
       )}
       {step.action === 'upgrade' && (
-        <div className="row gap wrap">
-          {(['apt', 'docker', 'prune', 'reboot'] as const).map((k) => (
-            <label key={k} className="check"><input type="checkbox" checked={o[k] === undefined ? k === 'apt' || k === 'docker' : !!o[k]} onChange={(e) => opt(k, e.target.checked)} /> {k === 'reboot' ? 'reboot if required' : k === 'prune' ? 'prune old images' : k}</label>
-          ))}
+        <div className="stack tight">
+          <div className="row gap wrap">
+            {(['apt', 'docker', 'prune', 'reboot'] as const).map((k) => (
+              <label key={k} className="check"><input type="checkbox" checked={o[k] === undefined ? k === 'apt' || k === 'docker' : !!o[k]} onChange={(e) => opt(k, e.target.checked)} /> {k === 'reboot' ? 'reboot if required' : k === 'prune' ? 'prune old images' : k}</label>
+            ))}
+          </div>
+          <div className="row gap wrap">
+            <Field label="Pilot machine" hint="Staged update: this machine first, the others one by one once it is healthy. The first machine that fails stops the step. Empty = no staging, no health check.">
+              <input className="mono" value={typeof o.pilot === 'string' ? o.pilot : ''} placeholder="none" onChange={(e) => {
+                const rest = { ...o }
+                delete rest.pilot
+                delete rest.health_timeout
+                const v = e.target.value.trim()
+                set({ options: v ? { ...o, pilot: v } : rest })
+              }} />
+            </Field>
+            {!!o.pilot && (
+              <Field label="Health check (seconds)" hint="How long a machine may take until its services are up again (10 to 1800)">
+                <input type="number" min={10} max={1800} value={typeof o.health_timeout === 'number' ? o.health_timeout : 120} onChange={(e) => opt('health_timeout', Number(e.target.value) || 120)} />
+              </Field>
+            )}
+          </div>
         </div>
       )}
       {(step.action === 'apply' || step.action === 'deploy') && (

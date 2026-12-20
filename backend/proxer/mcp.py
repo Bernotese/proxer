@@ -233,7 +233,9 @@ TOOLS: list[Tool] = [
          query=lambda a: {k: a[k] for k in ("severity", "fixable") if k in a}, sample="/api/vulns"),
     # --- jobs --------------------------------------------------------------------------------
     Tool("start_job", "Start a run. Actions: plan, apply (Proxmox), configure (modules on guests), check (modules, "
-                      "read-only), deploy (apply + configure), drift, updates (check), upgrade (install updates), "
+                      "read-only), deploy (apply + configure), drift, updates (check), upgrade (install updates; "
+                      "options.pilot = a machine name stages it: that machine first, a health check of at most "
+                      "options.health_timeout seconds, then the others one by one, stopping at the first failure), "
                       "image-build (target = image id), power (options.action = start|stop|shutdown|reboot|reset), "
                       "destroy, dns-check (DNS records of the connections: what is missing, different or in "
                       "conflict; read-only) and dns-apply (create and update them; target = connection id), "

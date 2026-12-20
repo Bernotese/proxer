@@ -830,6 +830,39 @@ schedule, create a job with an `upgrade` step and a cron schedule (see
 [section 9](#9-jobs-pipelines-runs-and-history)); the Schedules page only lists schedules. There
 is no built-in automatic update check: schedule a job with an `updates` step for that.
 
+#### Staged updates
+
+**Update all…** updates every running machine in one run, but not all at once: a package that
+breaks something should hit one machine, not all of them. You pick a **pilot machine** (one whose
+failure hurts least; only machines the last check reached are offered) and a time limit for the
+health check.
+
+1. The pilot is updated and checked again.
+2. Proxer asks the pilot every 5 seconds whether its services are up, until two answers in a row
+   are clean or the time limit (default 120 seconds) is over. Clean means: the system has finished
+   starting, no systemd unit failed or keeps restarting that was fine before the update, and every
+   container that ran before runs again and is not `unhealthy`. Units that had failed before the
+   update do not count.
+3. Only when the pilot is healthy do the other machines follow, in the order of the spec, one at
+   a time and each with the same check. Each machine is updated at most once per run.
+4. The first machine whose update or health check fails stops the run. The run ends as failed, the
+   machines after it are not touched, and the run page names them.
+
+The run page shows a **Staged update** card with one line per machine: *healthy*, *failed* with
+what was wrong, *not updated*, or *waiting*. **Cancel** stops the run before the next machine; a
+health check in progress stops asking. After a stopped run, fix or roll back the machine that failed
+and start **Update all…** again: machines that are already up to date have nothing left to install.
+
+With **Reboot if required** the machine reboots before its health check, and the check waits for it
+to come back. Without it, a new kernel or library is installed but not running yet, so the check
+only sees what was running before; the card says *a reboot is still due* for such a machine. If the
+pilot is not running or cannot be reached when the run starts, no machine is updated.
+
+In a job, an `upgrade` step becomes staged when you fill in **Pilot machine** in the step editor
+(options `pilot` and `health_timeout`). The host scope of the step picks the machines, and the pilot
+has to be one of them. The pipeline shows the pilot as failed and the machines that were left alone
+as skipped. `pilot` can be a `${param}` of the job.
+
 ### Known vulnerabilities
 
 The same `updates` run also scans every checked machine for **known vulnerabilities** (turn it
@@ -1671,7 +1704,9 @@ image id), `power` (target: VM, `options.action`: `start`, `stop`, `shutdown`, `
 `reset`), `drift` (option `guests`, default true: also check the modules on the guests that
 opted in), `updates` (target: VM or none; option `vulns`, default true: also scan for known
 vulnerabilities), `upgrade` (target: VM, or `options.all: true`; options `apt`, `packages` (only
-these apt packages), `docker`, `stacks` (list of names, or `null` for all), `prune`, `reboot`),
+these apt packages), `docker`, `stacks` (list of names, or `null` for all), `prune`, `reboot`,
+and for a [staged update](#staged-updates) `pilot` (a machine name) and `health_timeout` (seconds, 10 to
+1800, default 120)),
 and `destroy` (needs a target, or `options.all: true` for every VM in the spec). Options for
 `apply` and `deploy` are `allow_destroy`, `destroy_vmids`, `allow_replace` and `replace_vms`. These
 are the options of ad-hoc runs; in the steps of a job definition they are refused.

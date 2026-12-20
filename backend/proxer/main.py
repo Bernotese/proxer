@@ -1896,7 +1896,9 @@ def start_job(body: JobIn, request: Request) -> dict:
     check mode), destroy, drift, image-build (target = image id), power (target = VM,
     options.action = start|stop|shutdown|reboot|reset), updates (check pending apt/docker updates;
     target = VM or all), upgrade (target = VM, or options.all = true; options: apt, docker,
-    stacks = [names] or null for all, prune, reboot), dns-check and dns-apply (DNS records of a
+    stacks = [names] or null for all, prune, reboot; pilot = machine name stages the run: that machine
+    first, then a health check of at most health_timeout seconds, then the others one by one, and the
+    first failure stops it), dns-check and dns-apply (DNS records of a
     connection; target = connection id or empty for every enabled DNS connection; dns-apply option
     delete = false keeps records that are no longer wanted), proxy-check and proxy-apply (proxy hosts and
     certificates of a proxy connection, the same way; proxy-apply option delete = false keeps hosts and

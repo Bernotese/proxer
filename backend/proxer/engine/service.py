@@ -7,6 +7,7 @@ import subprocess
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from ..models import Host, Machine, ModuleSelection
 from ..proxmox import ProxmoxClient, ProxmoxError, StatusService
@@ -16,7 +17,7 @@ from .images import ImageBuilder
 from .modules import RunResult, run_modules, vm_context
 from .ssh import Connection, SSHConnection
 from .steps import StepError
-from .updates import UpdateReport, UpgradeOptions, collect, upgrade
+from .updates import UpdateReport, UpgradeOptions, collect, health, upgrade, wait_healthy
 from .vms import MANAGED_TAG, ApplyOptions, Plan, VMApplier, VMPlan, is_cloudinit, nic_mac, plan, tags_of
 from .vulns import Osv, finding_key, new_findings
 from .vulns import scan as vuln_scan
@@ -36,6 +37,7 @@ class Engine:
         # called after a drift check: (reporter, the report before, the new one, guests checked, cut short)
         self.on_drift: Callable[[Reporter, dict, dict, bool, bool], None] | None = None
         self.certbot = None  # tests put a fake runner here (engine/certs.py: Runner)
+        self.health_sleep: Callable[[float], None] = time.sleep  # the pause of a staged update's health check
 
     # --- plumbing -------------------------------------------------------------
     def client(self, timeout: float = 60) -> ProxmoxClient:
@@ -489,8 +491,16 @@ class Engine:
                 r.log(f"! alert on new findings failed: {type(e).__name__}")
         return out
 
-    def update(self, r: Reporter, names: list[str] | None, options: dict) -> bool:
-        """Apply updates (apt, compose stacks, optional reboot), then check again."""
+    def update(self, r: Reporter, names: list[str] | None, options: dict,
+               on_host: Callable[[str, str, str], None] | None = None) -> bool:
+        """Apply updates (apt, compose stacks, optional reboot), then check again.
+
+        With ``pilot`` in the options the update is staged: the pilot machine first, then its health
+        check (``health_timeout`` seconds at most), and only then the other machines, one by one, each
+        with the same check. The first machine whose update or health check fails stops the run: the
+        machines after it are not touched and are named in the log and in the ``rollout`` event.
+        ``on_host(name, status, note)`` is told about every machine (running, succeeded, failed,
+        skipped, cancelled), so a job step can draw one box per machine."""
         opts = UpgradeOptions.from_dict(options)
         c = self._client_or_none()
         try:
@@ -498,6 +508,8 @@ class Engine:
         finally:
             if c:
                 c.close()
+        if opts.pilot:
+            return self._staged_update(r, names, targets, opts, on_host or (lambda *_: None))
         if not targets:
             r.log("No running machine to update")
             return names is None
@@ -506,16 +518,102 @@ class Engine:
             if cancelled(r):
                 r.log("! cancelled: the remaining machines are skipped")
                 return False
-            conn = self.connect(vm, host)
-            what = ", ".join(k for k, v in (("apt", opts.apt), ("docker", opts.docker), ("reboot", opts.reboot)) if v)
-            r.log(f"… {vm.name}: updating ({what or 'nothing selected'}) on {host}")
-            ok = upgrade(conn, vm.name, r, opts) and ok
-            r.log(f"… {vm.name}: checking again")
-            data = self._record(r, collect(conn, vm.name))
-            ok = ok and not data.get("error")
-            if not data.get("error") and vm.name in self.store.load_vulns():
-                self._vulns(r, conn, vm, data)
+            ok = self._update_one(r, vm, host, opts)[0] and ok
         return ok
+
+    def _update_one(self, r: Reporter, vm: Machine, host: str, opts: UpgradeOptions,
+                    staged: bool = False) -> tuple[bool, list[str], bool]:
+        """Update one machine and check it again. Staged: also wait for its services.
+        Returns (ok, what is wrong, a reboot is still due)."""
+        conn = self.connect(vm, host)
+        before = health(conn) if staged else None
+        what = ", ".join(k for k, v in (("apt", opts.apt), ("docker", opts.docker), ("reboot", opts.reboot)) if v)
+        r.log(f"… {vm.name}: updating ({what or 'nothing selected'}) on {host}")
+        ok = upgrade(conn, vm.name, r, opts)
+        r.log(f"… {vm.name}: checking again")
+        data = self._record(r, collect(conn, vm.name))
+        problems = [] if ok else ["the update failed"]
+        if data.get("error"):
+            ok = False
+            problems.append(f"the check after the update failed: {data['error']}")
+        elif vm.name in self.store.load_vulns():
+            self._vulns(r, conn, vm, data)
+        reboot_due = bool(data.get("reboot_required"))
+        if staged and ok:
+            r.log(f"… {vm.name}: health check (at most {opts.health_timeout} s)")
+            problems = wait_healthy(conn, vm.name, r, before, opts.health_timeout, sleep=self.health_sleep)
+            ok = not problems
+            if ok:
+                r.log(f"✔ {vm.name}: healthy" + ("; a reboot is still due, so the check ran on what was "
+                                                  "running before the update" if reboot_due else ""))
+            else:
+                r.log(f"✘ {vm.name}: not healthy: {'; '.join(problems)}")
+        return ok, problems, reboot_due
+
+    def _staged_update(self, r: Reporter, names: list[str] | None, targets: list[tuple[Machine, str]],
+                       opts: UpgradeOptions, on_host: Callable[[str, str, str], None]) -> bool:
+        pilot = opts.pilot
+        ready = [vm.name for vm, _ in targets]
+        # Machines the step names that cannot be updated now (stopped, no address): as without staging
+        # they fail the run, but they do not stop the others.
+        left_out = [n for n in names or [] if n not in ready]
+        order = sorted(targets, key=lambda t: t[0].name != pilot)  # the pilot first, the rest in spec order
+        group = [vm.name for vm, _ in order[1:]]
+
+        def host_event(name: str, status: str, **data: Any) -> None:
+            r.event("rollout_host", vm=name, role="pilot" if name == pilot else "group", status=status, **data)
+
+        if pilot not in ready:
+            known = any(v.name == pilot for v in self.store.list_machines())
+            why = (f"the pilot {pilot} cannot be updated now (see above)" if known and (names is None or pilot in names)
+                   else f"the pilot {pilot} is not among the machines of this run")
+            r.log(f"✘ staged update not started: {why}. No machine was updated.")
+            r.event("rollout", status="failed", pilot=pilot, group=ready, reason=why, untouched=ready)
+            for n in ready:
+                host_event(n, "untouched")
+                on_host(n, "skipped", "not updated: the pilot was not available")
+            for n in left_out:
+                on_host(n, "failed", "cannot be updated now")
+            return False
+        r.log(f"▶ staged update: pilot {pilot}, then {len(group)} more machine(s)"
+              + (f" ({', '.join(group)})" if group else "") + f"; health check at most {opts.health_timeout} s each")
+        r.event("rollout", status="running", pilot=pilot, group=group, health_timeout=opts.health_timeout)
+        for n in left_out:
+            on_host(n, "failed", "cannot be updated now")
+        for i, (vm, host) in enumerate(order):
+            rest = [v.name for v, _ in order[i:]]
+            if cancelled(r):
+                r.log(f"! cancelled: not updated: {', '.join(rest)}")
+                r.event("rollout", status="cancelled", pilot=pilot, group=group, untouched=rest)
+                for n in rest:
+                    host_event(n, "untouched")
+                    on_host(n, "cancelled", "")
+                return False
+            on_host(vm.name, "running", "")
+            host_event(vm.name, "running")
+            try:
+                ok, problems, reboot_due = self._update_one(r, vm, host, opts, staged=True)
+            except (EngineError, ProxmoxError) as e:
+                r.log(f"✘ {vm.name}: {e}")
+                ok, problems, reboot_due = False, [str(e)], False
+            host_event(vm.name, "healthy" if ok else "failed", problems=problems, reboot_due=reboot_due)
+            on_host(vm.name, "succeeded" if ok else "failed", "; ".join(problems))
+            if ok:
+                if i == 0 and group:
+                    r.log(f"✔ pilot {pilot} is healthy: continuing with {', '.join(group)}")
+                continue
+            rest = rest[1:]
+            who = f"pilot {pilot}" if i == 0 else vm.name
+            r.log(f"■ staged update paused: {who} failed ({'; '.join(problems)}). "
+                  + (f"Not updated: {', '.join(rest)}." if rest else "No machine was left to update."))
+            r.event("rollout", status="paused", pilot=pilot, group=group, failed=vm.name, problems=problems,
+                    untouched=rest)
+            for n in rest:
+                host_event(n, "untouched")
+                on_host(n, "skipped", f"not updated: {vm.name} failed")
+            return False
+        r.event("rollout", status="succeeded", pilot=pilot, group=group, untouched=[])
+        return not left_out
 
     # --- drift ---------------------------------------------------------------------
     def drift(self, r: Reporter, guests: bool = True) -> dict:

@@ -325,6 +325,8 @@ def _apply(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list[st
 
 def _per_host(rep: StepReporter, engine: Engine, a: str, hosts: list[str], opts: dict,
               modules: list[ModuleSelection] | None, job_secrets: dict) -> bool:
+    if a == "upgrade" and opts.get("pilot"):
+        return _staged_upgrade(rep, engine, hosts, opts)
     ok = True
     for h in hosts:
         if cancelled(rep):
@@ -360,6 +362,28 @@ def _per_host(rep: StepReporter, engine: Engine, a: str, hosts: list[str], opts:
         rep.job.event("step_host", stage=rep.stage, step=rep.step, host=h, status=status)
         ok = ok and status != "failed"
     return ok
+
+
+def _staged_upgrade(rep: StepReporter, engine: Engine, hosts: list[str], opts: dict) -> bool:
+    """An upgrade step with ``pilot``: the engine picks the order (the pilot first) and stops at the first
+    machine that fails its update or health check; here each machine gets its box and its part of the log."""
+    job, done = rep.job, set()
+
+    def each(host: str, status: str, note: str) -> None:
+        if status == "running":
+            rep.at(host)
+        done.add(host)
+        job.event("step_host", stage=rep.stage, step=rep.step, host=host, status=status,
+                  **({"note": note} if note else {}))
+
+    try:
+        return engine.update(rep, hosts, opts, on_host=each)
+    except (EngineError, ProxmoxError) as e:
+        rep.log(f"✘ {e}")
+        for h in hosts:
+            if h not in done:
+                each(h, "skipped", "not updated")
+        return False
 
 
 def run_backup(workspace: Path) -> dict:

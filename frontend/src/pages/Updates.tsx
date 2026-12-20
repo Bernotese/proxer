@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from 'react'
 import { api } from '../api'
-import { Badge, Card, ErrorBox, Modal } from '../components/ui'
+import { Badge, Card, ErrorBox, Field, Modal } from '../components/ui'
 import { followJob } from '../followJob'
 import { useRole } from '../me'
 import { machineHref } from '../machines'
@@ -46,6 +46,7 @@ export default function Updates() {
   const [checking, setChecking] = useState<{ job: string; target: string | null } | null>(null)
   const [lost, setLost] = useState(false)
   const [dialog, setDialog] = useState<string | null>(null)
+  const [staged, setStaged] = useState(false)
   const { canWrite } = useRole()
 
   const load = () => Promise.all([api.machines(), api.updates(), api.vulns()])
@@ -72,6 +73,9 @@ export default function Updates() {
   }
 
   const all = Object.values(reports).filter((r) => r.summary && !r.error)
+  // A pilot has to be a machine the last check reached; the run then takes every other running machine.
+  const pilots = vms.filter((v) => reports[v.name]?.summary && !reports[v.name].error).map((v) => v.name)
+  const reachable = vms.filter((v) => !reports[v.name]?.skipped).map((v) => v.name)
   const sum = (f: (r: UpdateReport) => number) => all.reduce((n, r) => n + f(r), 0)
   const tiles: [string, number | string, string][] = [
     ['Machines checked', `${all.length} / ${vms.length}`, ''],
@@ -91,6 +95,7 @@ export default function Updates() {
         <div className="row gap center">
           {checking && <span className="muted small">Checking{checking.target ? ` ${checking.target}` : ''}… <a href={`#/jobs/${checking.job}`}>log</a>
             {lost && <> <Badge tone="bad" title="The run goes on in Proxer. This page asks again with a growing pause and reloads the results when the run has ended.">connection lost, retrying…</Badge></>}</span>}
+          {canWrite && <button disabled={!!checking || pilots.length === 0} title="Update one machine first, check that its services are up again, and only then the others" onClick={() => setStaged(true)}>Update all…</button>}
           {canWrite && <button className="primary" disabled={!!checking} title="Read pending updates from every running machine (changes nothing on them)" onClick={() => check(null)}>Check all for updates</button>}
         </div>
       </header>
@@ -149,6 +154,7 @@ export default function Updates() {
         )}
       </Card>
       <div className="stack vul-wrap"><Vulnerabilities reports={vulns} busy={!!checking} onStarted={load} /></div>
+      {staged && <StagedDialog pilots={pilots} machines={reachable} reports={reports} onClose={() => setStaged(false)} />}
       {dialog && reports[dialog] && <UpgradeDialog r={reports[dialog]} onClose={() => setDialog(null)} />}
     </>
   )
@@ -271,6 +277,55 @@ function UpgradeDialog({ r, onClose }: { r: UpdateReport; onClose: () => void })
             <button onClick={onClose}>Cancel</button>
             <button className="primary" disabled={!apt && picked.length === 0 && !reboot} onClick={start}>Update</button>
           </div>
+    </Modal>
+  )
+}
+
+/** Update every running machine, staged: the pilot first, its health check, then the others one by one. */
+function StagedDialog({ pilots, machines, reports, onClose }: { pilots: string[]; machines: string[]; reports: Record<string, UpdateReport>; onClose: () => void }) {
+  const [pilot, setPilot] = useState(pilots[0])
+  const [timeout, setTimeout_] = useState(120)
+  const [apt, setApt] = useState(true)
+  const [docker, setDocker] = useState(true)
+  const [reboot, setReboot] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const rest = machines.filter((m) => m !== pilot)
+  const valid = Number.isInteger(timeout) && timeout >= 10 && timeout <= 1800
+
+  const start = async () => {
+    setError(null); setBusy(true)
+    try {
+      const j = await api.startJob('upgrade', null, { all: true, pilot, health_timeout: timeout, apt, docker, reboot })
+      go(`/jobs/${j.id}`)
+    } catch (e) { setError((e as Error).message); setBusy(false) }
+  }
+
+  return (
+    <Modal className="upd-modal" title="Update all machines, staged" onClose={onClose}>
+      <ErrorBox error={error} />
+      <div className="stack">
+        <p className="muted small">The pilot is updated first. Proxer then asks it until its services are up again: the system has finished starting, no unit failed that was fine before, and every container that ran before runs again. Only then the other machines follow, one by one, each with the same check. The first machine that fails stops the run, and the machines after it are not touched.</p>
+        <Field label="Pilot machine" hint="A machine whose failure hurts least, for example a test machine">
+          <select value={pilot} onChange={(e) => setPilot(e.target.value)}>
+            {pilots.map((p) => <option key={p} value={p}>{p}{pending(reports[p]) ? ` (${pending(reports[p])} pending)` : ''}</option>)}
+          </select>
+        </Field>
+        <Field label="Health check (seconds)" hint="How long a machine may take until its services are up again (10 to 1800)">
+          <input type="number" min={10} max={1800} value={timeout} onChange={(e) => setTimeout_(Number(e.target.value))} />
+        </Field>
+        <div>
+          <div className="field-label">Then, one by one</div>
+          <p className="small upd-staged-rest">{rest.length ? rest.map((m) => <code key={m}>{m}</code>) : <span className="muted">No other machine: only the pilot is updated and checked.</span>}</p>
+        </div>
+        <label className="check"><input type="checkbox" checked={apt} onChange={(e) => setApt(e.target.checked)} /> <span>apt packages <span className="muted small">(<code>apt-get upgrade --with-new-pkgs</code>)</span></span></label>
+        <label className="check"><input type="checkbox" checked={docker} onChange={(e) => setDocker(e.target.checked)} /> <span>Docker compose stacks <span className="muted small">(every stack: <code>docker compose pull</code> + <code>up -d</code>)</span></span></label>
+        <label className="check"><input type="checkbox" checked={reboot} onChange={(e) => setReboot(e.target.checked)} /> <span>Reboot if required afterwards <span className="muted small">(without it a new kernel is not running yet, and the health check cannot see what it would break)</span></span></label>
+      </div>
+      <div className="row gap" style={{ marginTop: 16, justifyContent: 'flex-end' }}>
+        <button onClick={onClose}>Cancel</button>
+        <button className="primary" disabled={busy || !valid || (!apt && !docker && !reboot)} onClick={start}>Update {pilot} first</button>
+      </div>
     </Modal>
   )
 }

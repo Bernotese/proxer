@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HostScope, Job, JobEvent, PipelineState, PipelineStep } from '../types'
-import { ago, applyEvent, curlFor, describeCron, duration, graphFromState, runTitle, scopeText, stepDetail, tone } from './jobUtils'
+import { ago, applyEvent, curlFor, describeCron, duration, graphFromState, runTitle, scopeText, stagedUpdates, stepDetail, tone } from './jobUtils'
 
 const scope = (s: Partial<HostScope> = {}): HostScope => ({ all: false, names: [], tags: [], exclude: [], ...s })
 
@@ -143,5 +143,53 @@ describe('curlFor', () => {
     const params = { note: `it's "quoted" $HOME \`id\``, count: 2 }
     const args = argv(curlFor('nightly', 'tok', params))
     expect(JSON.parse(args[args.indexOf('-d') + 1])).toEqual({ params })
+  })
+})
+
+describe('stagedUpdates', () => {
+  const ev = (type: string, data: Record<string, unknown>) => ({ type, t: 1, ...data }) as JobEvent
+  const started = ev('rollout', { status: 'running', pilot: 'web01', group: ['app01', 'db02'], health_timeout: 60 })
+  const host = (vm: string, status: string, more: Record<string, unknown> = {}) => ev('rollout_host', { vm, status, role: vm === 'web01' ? 'pilot' : 'group', ...more })
+
+  it('is empty for a run without a staged update', () => {
+    expect(stagedUpdates([ev('upgrade', { vm: 'web01', part: 'apt', status: 'ok' })])).toEqual([])
+  })
+
+  it('lists the pilot first and the others as waiting while the pilot is updated', () => {
+    const [st] = stagedUpdates([started, host('web01', 'running')])
+    expect(st.status).toBe('running')
+    expect(st.timeout).toBe(60)
+    expect(st.hosts.map((h) => [h.vm, h.role, h.status])).toEqual([['web01', 'pilot', 'running'], ['app01', 'group', 'pending'], ['db02', 'group', 'pending']])
+  })
+
+  it('names the failed pilot, its problems and the machines that were not updated', () => {
+    const [st] = stagedUpdates([started, host('web01', 'running'), host('web01', 'failed', { problems: ['unit nginx.service failed'] }),
+      ev('rollout', { status: 'paused', pilot: 'web01', group: ['app01', 'db02'], failed: 'web01', problems: ['unit nginx.service failed'], untouched: ['app01', 'db02'] }),
+      host('app01', 'untouched'), host('db02', 'untouched')])
+    expect(st.status).toBe('paused')
+    expect(st.failed).toBe('web01')
+    expect(st.untouched).toEqual(['app01', 'db02'])
+    expect(st.hosts.map((h) => h.status)).toEqual(['failed', 'untouched', 'untouched'])
+    expect(st.hosts[0].problems).toEqual(['unit nginx.service failed'])
+  })
+
+  it('keeps every machine healthy after a run that went through, with the reboot that is still due', () => {
+    const [st] = stagedUpdates([started, host('web01', 'healthy', { reboot_due: true }), host('app01', 'healthy'), host('db02', 'healthy'),
+      ev('rollout', { status: 'succeeded', pilot: 'web01', group: ['app01', 'db02'], untouched: [] })])
+    expect(st.status).toBe('succeeded')
+    expect(st.hosts.map((h) => [h.status, h.rebootDue])).toEqual([['healthy', true], ['healthy', false], ['healthy', false]])
+  })
+
+  it('shows a run that never started because its pilot was missing', () => {
+    const [st] = stagedUpdates([ev('rollout', { status: 'failed', pilot: 'ghost', group: ['app01'], reason: 'the pilot ghost is not among the machines of this run', untouched: ['app01'] }), host('app01', 'untouched')])
+    expect(st.status).toBe('failed')
+    expect(st.reason).toContain('ghost')
+    expect(st.hosts.map((h) => [h.vm, h.status])).toEqual([['app01', 'untouched']])
+  })
+
+  it('keeps two staged steps of one job apart', () => {
+    const all = stagedUpdates([started, host('web01', 'healthy'), ev('rollout', { status: 'succeeded', pilot: 'web01', group: [], untouched: [] }),
+      ev('rollout', { status: 'running', pilot: 'app01', group: [] }), host('app01', 'running')])
+    expect(all.map((s) => [s.pilot, s.status])).toEqual([['web01', 'succeeded'], ['app01', 'running']])
   })
 })

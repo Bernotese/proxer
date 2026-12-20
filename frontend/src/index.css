@@ -583,6 +583,7 @@ button.commit-hash:hover { text-decoration: underline; }
 .upd-stack { border: 1px solid var(--rule); background: var(--panel); border-radius: var(--r-2); padding: 8px 10px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 6px; }
 .upd-indent { margin-left: 4px; padding: 3px 0; }
 .upd-modal { width: min(560px, 100%); }
+.upd-staged-rest { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 0; }
 .badge.upd-badge, .badge.upd-avail { --l: var(--led-warn); color: var(--warn-ink); border-color: color-mix(in srgb, var(--led-warn) 45%, var(--rule)); background: var(--panel); }
 .badge.upd-security { --l: var(--led-crit); color: var(--crit-ink); border-color: color-mix(in srgb, var(--led-crit) 45%, var(--rule)); background: var(--panel); }
 .badge.upd-reboot { --l: var(--led-warn); color: var(--warn-ink); border-color: color-mix(in srgb, var(--led-warn) 45%, var(--rule)); background: var(--panel); }

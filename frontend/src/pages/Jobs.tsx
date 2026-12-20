@@ -11,7 +11,8 @@ import JobEditor from './JobEditor'
 import { RunStages } from './Rollout'
 import { PipelineGraph, RunStrip, StatusPill } from './JobParts'
 import {
-  applyEvent, ago, curlFor, describeCron, duration, graphFromDef, graphFromState, runTitle, tone, when, type Sel,
+  applyEvent, ago, curlFor, describeCron, duration, graphFromDef, graphFromState, runTitle, stagedUpdates, tone, when, type Sel,
+  type StagedState,
 } from './jobUtils'
 
 /** #/jobs, #/jobs/new, #/jobs/def/<id>, #/jobs/def/<id>/edit, #/jobs/<run id> */
@@ -373,6 +374,7 @@ function RunView({ id }: { id: string }) {
         )}
         {!pipeline && job && <RunStages job={job} status={status} events={events} />}
         {!pipeline && job && <AdhocResults events={events} />}
+        {stagedUpdates(events).map((st, i) => <StagedUpdate key={i} state={st} />)}
         <Card title="Log" actions={<input className="log-filter" placeholder="filter lines…" value={filter} onChange={(e) => setFilter(e.target.value)} />}>
           <LogView lines={lines} sections={sections} pipeline={pipeline} sel={sel} filter={filter} follow={running} />
         </Card>
@@ -429,6 +431,35 @@ function LogView({ lines, sections, pipeline, sel, filter, follow }: {
         )
       })}
     </div>
+  )
+}
+
+const STAGED_WORD = { pending: 'waiting', running: 'updating', healthy: 'healthy', failed: 'failed', untouched: 'not updated' } as const
+const STAGED_CLASS = { pending: '', running: 'status-running', healthy: 'status-succeeded', failed: 'status-failed', untouched: 'status-skipped' } as const
+
+/** A staged update: the pilot, then the other machines, each with the result of its health check. */
+export function StagedUpdate({ state }: { state: StagedState }) {
+  const rest = state.untouched.join(', ')
+  return (
+    <Card title="Staged update">
+      <p className={state.status === 'paused' || state.status === 'failed' ? 'bad-text' : 'muted'} role={state.status === 'paused' || state.status === 'failed' ? 'alert' : undefined}>
+        {state.status === 'running' && <>The pilot <code>{state.pilot}</code> goes first. The other machines follow one by one once it is healthy{state.timeout ? ` (health check: at most ${state.timeout} s per machine)` : ''}.</>}
+        {state.status === 'succeeded' && <>Every machine was updated and is healthy.</>}
+        {state.status === 'paused' && <>Paused: <code>{state.failed}</code>{state.failed === state.pilot ? ' (the pilot)' : ''} failed its update or its health check. {rest ? `Not updated: ${rest}.` : 'No machine was left to update.'}</>}
+        {state.status === 'failed' && <>Not started: {state.reason}. No machine was updated.</>}
+        {state.status === 'cancelled' && <>Cancelled. {rest ? `Not updated: ${rest}.` : ''}</>}
+      </p>
+      {state.hosts.map((h) => (
+        <div key={h.vm} className="task-row">
+          <span className={STAGED_CLASS[h.status]}>{STAGED_WORD[h.status]}</span>
+          <span>
+            <code>{h.vm}</code> {h.role === 'pilot' && <Badge>pilot</Badge>}
+            {h.problems.length > 0 && <> <span className="bad-text">{h.problems.join('; ')}</span></>}
+            {h.status === 'healthy' && h.rebootDue && <> <span className="muted">a reboot is still due: the check ran on what was running before the update</span></>}
+          </span>
+        </div>
+      ))}
+    </Card>
   )
 }
 
