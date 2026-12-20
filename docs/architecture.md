@@ -79,6 +79,9 @@ Rules:
   they are never replaced, and without the `proxer` tag the plan lists them as `unmanaged` and
   every run skips them, guest included. The tag is added only by `POST /api/vms/{name}/manage`.
   While any `vms/*.yaml` does not load, nothing is destroyed (its VM would look like an orphan).
+  Two spec files that claim the same VM (the same VM ID, also a remembered one or one found by name,
+  or the same machine name) are an error for both: the plan names the files, those machines are left
+  alone and the run neither destroys nor replaces anything until one file is gone.
   A replace first checks that the new VM can be built (template, node) and keeps the old one
   otherwise. Templates are never destroyed by VM actions. Disks only grow.
 - **Module files stay in the module.** `file.src` and `template.src` must resolve inside the
@@ -147,7 +150,8 @@ field=None)` and `vault:<name>` input references read the vault; generated entri
 (`action: pipeline`); it ends as `succeeded`, `failed` or `cancelled`. Options are validated per
 action with strict models (`models.check_options`); a skipped replacement, plan errors, a failed
 drift check or a failed git commit afterwards fail the run. Cancel is cooperative (between
-machines and steps). Starting a run while another is queued or running answers 409 with
+machines and steps, and before every further VM a run would destroy; the destroy that already
+started is finished). Starting a run while another is queued or running answers 409 with
 `{"detail": "another job is still running", "job": {id, action, target}}`.
 
 `pipelines.py` runs a job definition. A job definition can never destroy or replace VMs: the
@@ -412,8 +416,14 @@ Users or with `proxer user add`. A role maps to a token scope (`admin` → admin
 write, `viewer` → read), so users and tokens pass the same check (`main._scope_allows`).
 
 A login sets an HttpOnly, SameSite=Strict cookie holding
-`<user>-<epoch>-<random hex>.<expiry>.<HMAC-SHA256>`, signed with `/etc/proxer/session.key`;
-sessions last 12 hours and survive restarts. Logging out puts the session on a revocation list
+`<user>-<account id>-<epoch>-<random hex>.<expiry>.<HMAC-SHA256>` (the owner's:
+`admin-0-<random hex>.…`), signed with `/etc/proxer/session.key`; sessions last 12 hours and
+survive restarts. The account id is a random value written to `users.json` when the account is
+created and never used again, so a session belongs to exactly one account: it ends when the
+account is deleted and stays ended when a new account gets the same name. Accounts created
+before account ids existed get theirs at the next login; session cookies of further users from
+before that update are not accepted, so those users log in once again (the owner's sessions keep
+working). Logging out puts the session on a revocation list
 (`sessions-revoked.json`) until it would expire. Changing the owner's password rotates the key,
 which ends every session; changing another user's password or role, or disabling them, bumps that
 user's epoch, which ends only their sessions. Old password hashes (scrypt N=2^14) are re-hashed

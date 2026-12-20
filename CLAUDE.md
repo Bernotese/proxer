@@ -87,8 +87,8 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/router.ts          Tiny hash router (no react-router), useDirtyGuard for unsaved changes
   src/login.ts           useLoginForm(): state of the login page and of the "session expired" dialog
   src/me.ts              Who is logged in; useRole() gives canWrite / admin for hiding write actions
-  src/pages/*.tsx        One page per area: VmList, VmEditor, Rollout, Images, Updates + Vulns, Jobs +
-                         JobEditor, ImportVms, Certificates, Schedules, Modules + ModuleEditor, Secrets,
+  src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), VmList (`#/machines`), VmEditor, Rollout,
+                         Images, Updates + Vulns, Jobs + JobEditor, ImportVms, Certificates, Schedules, Modules + ModuleEditor, Secrets,
                          Integrations + IntegrationEditor, Variables, CodeBrowser,
                          History, Logs, Users, Settings, Login
   src/components/        Shared UI (ui.tsx, icons.tsx, ModuleInputs, PlanTable, RunButtons, LiveStatus,

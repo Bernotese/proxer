@@ -23,7 +23,6 @@ import json
 import logging
 import os
 import shutil
-import subprocess
 import tarfile
 import tempfile
 import threading
@@ -804,18 +803,6 @@ class Hub:
         lock["images"] = {k: v for k, v in lock["images"].items() if self._has_image(k)}
         write_lock(self.store.root, lock)
 
-    def _commit(self, message: str, author: str | None) -> str:
-        """One commit for the whole action; its short hash ("" when git refused: the files are written and
-        go into the next commit, as with every other change)."""
-        try:
-            if not self.store.commit(message, author=author):
-                return ""
-            return self.store._git("rev-parse", "--short", "HEAD").strip()
-        except (subprocess.CalledProcessError, OSError) as e:
-            log.warning("%r is saved but not committed yet (%s); the next commit includes it", message,
-                        type(e).__name__)
-            return ""
-
     def drop_lock_entries(self) -> bool:
         """Bring the lock in line after a module or image was removed some other way (DELETE /api/modules).
         Does not commit."""
@@ -859,7 +846,7 @@ class Hub:
 
     def install(self, module_id: str, version: str | None = None, with_requires: bool = True,
                 author: str | None = None) -> dict:
-        with self.store.lock:
+        with self.store.change(f"proxer: install module {module_id} from the hub", author) as ch:
             if self._has_module(module_id):
                 raise HubError(f"module {module_id} is in the workspace already (update it instead)")
             planned: dict[str, tuple[Source, dict]] = {}
@@ -870,7 +857,8 @@ class Hub:
             self._save_lock(lock)
             what = ", ".join(f"{i['id']} {i['version']}" for i in installed)
             log.info("hub: installed %s", what)
-            return {"installed": installed, "commit": self._commit(f"proxer: install from the hub: {what}", author)}
+            ch.message = f"proxer: install from the hub: {what}"
+        return {"installed": installed, "commit": ch.commit or ""}
 
     def _have(self) -> set[str]:
         """Module ids a requirement is met by: everything that loads (workspace and, while they exist,
@@ -881,7 +869,7 @@ class Hub:
                author: str | None = None) -> dict:
         if mode not in (None, "replace", "keep"):
             raise HubError("mode must be replace or keep", 422)
-        with self.store.lock:
+        with self.store.change(f"proxer: update module {module_id} from the hub", author) as ch:
             lock = read_lock(self.store.root)
             st = self.module_state(module_id, lock)
             if st is None:
@@ -910,13 +898,13 @@ class Hub:
             self._save_lock(lock)
             state = self.module_state(module_id, lock)["state"]  # type: ignore[index]
             log.info("hub: module %s is now at %s (%s)", module_id, entry["version"], state)
-            commit = self._commit(f"proxer: update module {module_id} to {entry['version']} from the hub"
-                                  + (" (local changes kept)" if state == "modified" else ""), author)
-            return {"id": module_id, "version": entry["version"], "state": state, "installed": installed,
-                    "commit": commit}
+            ch.message = f"proxer: update module {module_id} to {entry['version']} from the hub" \
+                + (" (local changes kept)" if state == "modified" else "")
+        return {"id": module_id, "version": entry["version"], "state": state, "installed": installed,
+                "commit": ch.commit or ""}
 
     def remove(self, module_id: str, author: str | None = None) -> dict:
-        with self.store.lock:
+        with self.store.change(f"proxer: remove module {module_id}", author) as ch:
             st = self.module_state(module_id)
             if st is None:
                 raise HubError(f"module {module_id} is not in the workspace", 404)
@@ -931,11 +919,11 @@ class Hub:
             shutil.rmtree(self._module_folder(module_id))
             self._save_lock(read_lock(self.store.root))
             log.info("hub: removed module %s", module_id)
-            return {"removed": module_id, "commit": self._commit(f"proxer: remove module {module_id}", author)}
+        return {"removed": module_id, "commit": ch.commit or ""}
 
     def upload(self, data: bytes, replace: bool = False, author: str | None = None) -> dict:
         """Install a module from an uploaded archive (the same rules as for one from a hub)."""
-        with self.store.lock, self._tmp() as tmp:
+        with self.store.change("proxer: install a module from an upload", author) as ch, self._tmp() as tmp:
             mod = unpack_module(data, Path(tmp))
             if self._has_module(mod.id) and not replace:
                 raise HubError(f"module {mod.id} is in the workspace already (upload with replace to overwrite it)")
@@ -950,8 +938,8 @@ class Hub:
             lock["modules"][mod.id] = {"source": UPLOAD, "version": version, "sha256": sha}
             self._save_lock(lock)
             log.info("hub: installed module %s %s from an upload", mod.id, version)
-            return {"installed": [{"id": mod.id, "version": version}],
-                    "commit": self._commit(f"proxer: install module {mod.id} {version} from an upload", author)}
+            ch.message = f"proxer: install module {mod.id} {version} from an upload"
+        return {"installed": [{"id": mod.id, "version": version}], "commit": ch.commit or ""}
 
     def _image_rec(self, image_id: str) -> tuple[Source, dict]:
         hit = self._find("images", image_id)
@@ -971,7 +959,7 @@ class Hub:
     def add_image(self, image_id: str, author: str | None = None, default: bool = False) -> dict:
         """``default``: make it the default image of new machines when the settings name none (or one that
         does not exist), in the same commit."""
-        with self.store.lock:
+        with self.store.change(f"proxer: add image {image_id} from the hub", author) as ch:
             if self._has_image(image_id):
                 raise HubError(f"image {image_id} is in the workspace already")
             src, rec = self._image_rec(image_id)
@@ -987,13 +975,13 @@ class Hub:
                     self.store.save_settings(st, commit=False)
                 is_default = st.default_image == image_id
             log.info("hub: added image %s %s", image_id, rec["version"])
-            return {"id": image_id, "version": rec["version"], "default": is_default,
-                    "commit": self._commit(f"proxer: add image {image_id} {rec['version']} from the hub", author)}
+            ch.message = f"proxer: add image {image_id} {rec['version']} from the hub"
+        return {"id": image_id, "version": rec["version"], "default": is_default, "commit": ch.commit or ""}
 
     def update_image(self, image_id: str, mode: str | None = None, author: str | None = None) -> dict:
         if mode not in (None, "replace", "keep"):
             raise HubError("mode must be replace or keep", 422)
-        with self.store.lock:
+        with self.store.change(f"proxer: update image {image_id} from the hub", author) as ch:
             lock = read_lock(self.store.root)
             st = self.image_state(image_id, lock)
             if st is None:
@@ -1012,16 +1000,16 @@ class Hub:
             self._save_lock(lock)
             state = self.image_state(image_id, lock)["state"]  # type: ignore[index]
             log.info("hub: image %s is now at %s (%s)", image_id, rec["version"], state)
-            commit = self._commit(f"proxer: update image {image_id} to {rec['version']} from the hub"
-                                  + (" (local changes kept)" if state == "modified" else ""), author)
-            return {"id": image_id, "version": rec["version"], "state": state, "commit": commit}
+            ch.message = f"proxer: update image {image_id} to {rec['version']} from the hub" \
+                + (" (local changes kept)" if state == "modified" else "")
+        return {"id": image_id, "version": rec["version"], "state": state, "commit": ch.commit or ""}
 
     def install_set(self, set_id: str, images: bool = False, author: str | None = None,
                     baseline: bool = False) -> dict:
         """Install what is missing of a set; what is in the workspace already is skipped. ``baseline``: also
         put the set's modules into baseline.yaml (entries that are there stay as they are), in the same
         commit."""
-        with self.store.lock:
+        with self.store.change(f"proxer: install the set {set_id} from the hub", author) as ch:
             rec = next((s for s in self.catalog()["sets"] if s["id"] == set_id), None)
             if rec is None:
                 raise HubError(f"set {set_id} is not in the hub", 404)
@@ -1051,8 +1039,8 @@ class Hub:
                     base.modules += [ModuleSelection(id=m) for m in added]
                     self.store.save_baseline(base, actor=author or "user")
             log.info("hub: installed set %s (%d modules, %d images)", set_id, len(installed), len(wanted))
-            return {"installed": installed, "images": [w[0] for w in wanted], "baseline": added,
-                    "commit": self._commit(f"proxer: install the set {set_id} from the hub", author)}
+        return {"installed": installed, "images": [w[0] for w in wanted], "baseline": added,
+                "commit": ch.commit or ""}
 
 
 def _diff(old: bytes | None, new: bytes | None, path: str) -> str:

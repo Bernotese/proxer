@@ -1,0 +1,127 @@
+import { describe, expect, it } from 'vitest'
+import type { CertificateOut, Drift, HostOut, Job, ScheduleRow, StatusReport, UpdateReport, VMOut, VMStatus } from '../types'
+import { emptyHost, emptyVM } from '../types'
+import { attention, failedRuns, machineStats, nextSchedules, nodeUsage, pendingUpdates, recentRuns, until, type DashboardData } from './dashboardUtils'
+
+const NOW = 1_800_000_000
+const vm = (name: string, over: Partial<VMOut['vm']> = {}, drift = 0): VMOut =>
+  ({ vm: { ...emptyVM(), name, ...over }, secrets_set: [], address: null, drift, modules_effective: [], module_warnings: [] })
+const st = (status: string | null, over: Partial<VMStatus> = {}): VMStatus =>
+  ({ found: true, vmid: 100, node: 'pve', status, uptime: 60, cpu: 0.1, cpus: 2, mem: 1, maxmem: 2, maxdisk: 0, netin: 0, netout: 0, ipv4: [], lock: null, ...over })
+const live = (vms: Record<string, VMStatus>): StatusReport => ({ configured: true, ok: true, error: null, checked: NOW, vms })
+const job = (id: string, status: Job['status'], over: Partial<Job> = {}): Job => ({
+  id, action: 'configure', target: 'web', options: {}, source: 'ui', status, created: NOW - 600, finished: status === 'running' || status === 'queued' ? null : NOW - 500,
+  lines: 0, job_def: null, actor: 'admin', params: {}, rerun_of: null, started: NOW - 590, cancel_requested: false, stages: [], ...over,
+})
+const report = (name: string, summary: Partial<NonNullable<UpdateReport['summary']>>, over: Partial<UpdateReport> = {}): UpdateReport =>
+  ({ vm: name, checked: NOW, summary: { packages: 0, security: 0, reboot: false, images_outdated: 0, images_unknown: 0, ...summary }, ...over })
+const host = (name: string, ok: boolean | null, enabled = true): HostOut => ({
+  host: { ...emptyHost(), name, enabled },
+  connection: { connected: ok === true, checked: NOW, ok, error: ok === false ? 'timed out' : null, last_ok: null, facts: null, note: null, fingerprints: [] },
+  secrets_set: [], drift: 0, modules_effective: [], module_warnings: [],
+})
+const data = (over: Partial<DashboardData> = {}): DashboardData =>
+  ({ live: live({}), vms: [], hosts: [], jobs: [], updates: {}, drift: null, certificates: [], schedules: [], broken: {}, ...over })
+
+describe('machineStats', () => {
+  it('counts the machines by their live state', () => {
+    const vms = [vm('a'), vm('b', { started: false }), vm('c'), vm('d'), vm('e', { started: false }, 2), vm('f')]
+    const s = machineStats(vms, live({
+      a: st('running'), b: st('stopped'), c: st('stopped'), d: st('running', { lock: 'backup' }), e: st('io-error'), f: { ...st(null), found: false },
+    }), { a: report('a', { packages: 3 }), b: report('b', { reboot: true }), c: report('c', { packages: 9 }, { error: 'unreachable' }) })
+    expect(s).toEqual({ total: 6, running: 1, stopped: 1, busy: 1, offSpec: 1, unknown: 1, missing: 1, drifting: 1, withUpdates: 2 })
+  })
+  it('counts nothing as running or stopped without a live status', () => {
+    const s = machineStats([vm('a'), vm('b')], { configured: false, ok: false, error: 'no token', checked: NOW, vms: {} }, {})
+    expect(s).toMatchObject({ total: 2, running: 0, stopped: 0, missing: 2 })
+  })
+})
+
+describe('pendingUpdates', () => {
+  it('adds packages and container images, and is 0 for a failed or missing report', () => {
+    expect(pendingUpdates(report('a', { packages: 4, images_outdated: 2 }))).toBe(6)
+    expect(pendingUpdates(report('a', { packages: 4 }, { error: 'unreachable' }))).toBe(0)
+    expect(pendingUpdates(undefined)).toBe(0)
+  })
+})
+
+describe('runs', () => {
+  it('lists the going runs first, then the last finished ones', () => {
+    const jobs = [job('old', 'succeeded', { finished: NOW - 9000 }), job('new', 'failed', { finished: NOW - 100 }), job('run', 'running'), job('mid', 'succeeded', { finished: NOW - 500 })]
+    expect(recentRuns(jobs, 3).map((j) => j.id)).toEqual(['run', 'new', 'mid'])
+  })
+  it('never hides a going run behind the limit', () => {
+    const jobs = [job('a', 'running', { created: NOW - 30 }), job('b', 'queued', { created: NOW - 20 }), job('c', 'succeeded')]
+    expect(recentRuns(jobs, 1).map((j) => j.id)).toEqual(['a', 'b'])
+  })
+  it('keeps a failure only while no later run of the same job and target succeeded', () => {
+    const jobs = [
+      job('f1', 'failed', { finished: NOW - 4000 }), job('ok1', 'succeeded', { finished: NOW - 3000 }),
+      job('f2', 'failed', { target: 'db', finished: NOW - 2000 }),
+      job('f3', 'failed', { action: 'pipeline', job_def: 'nightly', target: null, finished: NOW - 1000 }),
+      job('c', 'cancelled', { action: 'pipeline', job_def: 'nightly', target: null, finished: NOW - 10 }),
+      job('old', 'failed', { target: 'cache', finished: NOW - 2 * 86400 }),
+    ]
+    expect(failedRuns(jobs, NOW).map((j) => j.id)).toEqual(['f3', 'f2'])
+  })
+})
+
+describe('attention', () => {
+  it('is empty when everything is as it should be', () => {
+    const d = data({ live: live({ a: st('running') }), vms: [vm('a')], jobs: [job('1', 'succeeded')], hosts: [host('nas', true)], updates: { a: report('a', {}) } })
+    expect(attention(d, NOW)).toEqual([])
+  })
+  it('says that the token is missing, and does not blame the machines for it', () => {
+    const d = data({ live: { configured: false, ok: false, error: 'no token', checked: NOW, vms: {} }, vms: [vm('a')] })
+    expect(attention(d, NOW)).toEqual([expect.objectContaining({ key: 'proxmox', tone: 'warn', href: '#/settings' })])
+  })
+  it('reports an unreachable Proxmox as a failure', () => {
+    const d = data({ live: { configured: true, ok: false, error: 'connection refused', checked: NOW, vms: {} } })
+    expect(attention(d, NOW)[0]).toMatchObject({ key: 'proxmox', tone: 'bad', detail: 'connection refused' })
+  })
+  it('collects what needs a person, worst first, each with the page that deals with it', () => {
+    const cert = (id: string, state: string, days: number | null) => ({ id, enabled: true, status: { state, days_left: days, error: state === 'failed' ? 'DNS timeout' : '' } }) as unknown as CertificateOut
+    const drift: Drift = { checked: NOW, ok: true, items: [{ level: 'infra', vm: 'a', kind: 'update' }, { level: 'guest', vm: 'a', kind: 'changed' }, { level: 'infra', vm: 'b', kind: 'update' }] }
+    const d = data({
+      live: live({ a: st('stopped'), b: st('running') }),
+      vms: [vm('a'), vm('b')],
+      jobs: [job('9', 'failed')],
+      hosts: [host('nas', false), host('old', false, false)],
+      updates: { a: report('a', { packages: 5, security: 2 }), b: report('b', { images_outdated: 1, reboot: true }) },
+      drift,
+      certificates: [cert('wild', 'failed', null), cert('web', 'expiring', 6), cert('fine', 'valid', 60)],
+      schedules: [{ id: 's1', name: 'nightly', enabled: true, error: 'bad cron' } as ScheduleRow],
+      broken: { hosts: { 'hosts/x.yml': 'not YAML' }, certificates: {} },
+    })
+    const items = attention(d, NOW)
+    expect(items.map((i) => [i.tone, i.key])).toEqual([
+      ['bad', 'broken-hosts'], ['bad', 'run-9'], ['bad', 'host-nas'], ['bad', 'cert-wild'], ['bad', 'security'],
+      ['warn', 'vm-a'], ['warn', 'cert-web'], ['warn', 'reboot'], ['warn', 'updates'], ['warn', 'schedule-s1'],
+      ['drift', 'drift'],
+    ])
+    const by = Object.fromEntries(items.map((i) => [i.key, i]))
+    expect(by['run-9']).toMatchObject({ text: 'Run failed: configure web', href: '#/jobs/9' })
+    expect(by['vm-a']).toMatchObject({ text: 'a is stopped', detail: 'should be running', href: '#/vms/a' })
+    expect(by['host-nas']).toMatchObject({ detail: 'timed out', href: '#/hosts/nas' })
+    expect(by.security).toMatchObject({ text: '2 security updates pending', detail: 'a', href: '#/updates' })
+    expect(by.updates).toMatchObject({ text: '1 update pending', detail: 'b' })
+    expect(by['cert-web'].text).toBe('Certificate web expires in 6 days')
+    expect(by.drift).toMatchObject({ text: '3 differences between spec and reality', detail: 'a, b', href: '#/machines' })
+  })
+})
+
+describe('schedules and nodes', () => {
+  it('gives the next enabled triggers, soonest first', () => {
+    const rows = [{ id: 'a', enabled: true, next: NOW + 900 }, { id: 'b', enabled: false, next: NOW + 10 }, { id: 'c', enabled: true, next: null }, { id: 'd', enabled: true, next: NOW + 60 }] as ScheduleRow[]
+    expect(nextSchedules(rows, 5).map((r) => r.id)).toEqual(['d', 'a'])
+  })
+  it('says when a trigger is due', () => {
+    expect([30, 300, 7300, 3 * 86400].map((s) => until(NOW + s, NOW))).toEqual(['in under a minute', 'in 5 min', 'in 2 h', 'in 3 d'])
+  })
+  it('reads the node rows of Proxmox and survives an offline node without figures', () => {
+    expect(nodeUsage([{ node: 'pve2', status: 'offline' }, { node: 'pve1', status: 'online', cpu: 0.25, maxcpu: 8, mem: 4, maxmem: 16, disk: 1, maxdisk: 10, uptime: 99 }])).toEqual([
+      { node: 'pve1', online: true, cpu: 0.25, cpus: 8, mem: 4, maxmem: 16, disk: 1, maxdisk: 10, uptime: 99 },
+      { node: 'pve2', online: false, cpu: 0, cpus: 0, mem: 0, maxmem: 0, disk: 0, maxdisk: 0, uptime: 0 },
+    ])
+  })
+})

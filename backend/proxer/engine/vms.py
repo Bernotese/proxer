@@ -124,6 +124,9 @@ class Plan:
     # vms/*.yaml files that do not load. While there are any, no orphan is destroyed: the VM of a
     # broken file would look like an orphan (security review: a typo must never delete a VM).
     broken: list[Change] = field(default_factory=list)
+    # Spec files that claim the same VM (ID or name). Their machines carry these as errors and nothing in
+    # this plan is destroyed or replaced while there are any: which file describes the VM is not known.
+    conflicts: list[Change] = field(default_factory=list)
     checked: float = field(default_factory=time.time)
 
     @property
@@ -337,6 +340,29 @@ def find_row(vm: VM, rows: list[dict], known_vmid: int | None = None) -> dict | 
     return named[0] if len(named) == 1 else None
 
 
+def mapping_conflicts(vms: list[VM], files: list[str], found: list[dict | None]) -> dict[int, str]:
+    """Spec files that claim the same VM, as index into ``vms`` -> what is wrong. ``found`` is the row
+    find_row() gave each of them. Two files meet on a VM ID (written in the file, remembered from an
+    earlier apply, or found by name) or on the machine name; either way one VM would be changed, or
+    built, from two descriptions."""
+    groups: dict[tuple[str, object], list[int]] = {}
+    for i, (vm, row) in enumerate(zip(vms, found, strict=True)):
+        vmid = int(row["vmid"]) if row is not None else vm.vmid
+        if vmid:
+            groups.setdefault(("id", vmid), []).append(i)
+        groups.setdefault(("name", vm.name), []).append(i)
+    out: dict[int, str] = {}
+    for (kind, key), members in groups.items():
+        if len(members) < 2:
+            continue
+        names = ", ".join(sorted(files[i] for i in members))
+        what = f"VM {key} is claimed by" if kind == "id" else f"the name '{key}' is used by"
+        for i in members:
+            out.setdefault(i, f"{what} more than one spec file ({names}); keep one of them. These machines "
+                              f"are left alone, and nothing is destroyed or replaced, until that is fixed")
+    return out
+
+
 def template_name(image_id: str) -> str:
     """The name of an image's template on Proxmox: the image ID as a DNS name (``ubuntu-24-04``)."""
     return image_id.replace(".", "-")
@@ -375,8 +401,12 @@ def resolve_source(vm: VM, s: Settings, rows: list[dict]) -> tuple[int, str] | s
 
 # --- planning -------------------------------------------------------------------------------
 def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | None,
-         known_vmids: dict[str, int] | None = None, broken: dict[str, str] | None = None) -> Plan:
+         known_vmids: dict[str, int] | None = None, broken: dict[str, str] | None = None,
+         files: list[str] | None = None) -> Plan:
+    """``files``: the spec file of each entry of ``vms`` (same order), for messages. A file's name and
+    the name inside it are not tied to each other, so two files can describe the same machine."""
     known_vmids = known_vmids or {}
+    files = files if files is not None else [f"vms/{vm.name}.yaml" for vm in vms]
     rows = [r for r in (client.get("/cluster/resources", type="vm") or []) if r.get("type") in ("qemu", "lxc")]
     qemu = [r for r in rows if r.get("type") == "qemu"]
     out = Plan()
@@ -384,9 +414,21 @@ def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | No
         out.broken.append(Change(path, "error", note=f"does not load ({reason}); fix it first, no VM is "
                                                      f"destroyed while a spec file is broken"))
     claimed: set[int] = set()
-    for vm in vms:
+    # Every spec is matched to its VM first: a VM that two files claim is found before any change is planned.
+    found = [find_row(vm, rows, known_vmids.get(vm.name)) for vm in vms]
+    conflicts = mapping_conflicts(vms, files, found)
+    for i, (vm, row) in enumerate(zip(vms, found, strict=True)):
         node = vm.node or s.default_node
-        row = find_row(vm, rows, known_vmids.get(vm.name))
+        if i in conflicts:
+            vmid = int(row["vmid"]) if row is not None else vm.vmid
+            if row is not None:
+                claimed.add(int(row["vmid"]))  # claimed twice is still claimed: never an orphan
+            p = VMPlan(vm=vm, vmid=vmid, node=str(row.get("node")) if row is not None else node,
+                       exists=row is not None, status=row.get("status") if row is not None else None)
+            p.changes.append(Change(vm.name, "error", vmid=vmid, note=conflicts[i]))
+            out.conflicts.extend(p.changes)
+            out.vms.append(p)
+            continue
         if row is None:
             p = VMPlan(vm=vm, vmid=vm.vmid, node=node, exists=False)
             src = resolve_source(vm, s, qemu)
@@ -612,11 +654,23 @@ class VMApplier:
         self.c, self.s, self.key, self.r = client, s, proxer_key, report
         self.on_vmid, self.on_address, self.opts = on_vmid, on_address, opts
         self.failed: list[str] = []
+        self.blocked = False  # set by run(): the plan has spec files that claim the same VM
         self.destroyed: list[tuple[str, int]] = []  # orphans (no longer in the spec) this run destroyed
 
     def run(self, p: Plan) -> bool:
+        # Spec files that claim the same VM are reported before anything is written, and the run then
+        # neither destroys nor replaces: the files disagree about what is in the spec.
+        self.blocked = bool(p.conflicts)
+        reported = {id(c) for c in p.conflicts}
+        for c in p.conflicts:
+            self.r.log(f"✘ {c.vm}: {c.note}")
+            self.r.event("change", **c.to_dict(), status="failed")
+            if (self.opts.only is None or c.vm in self.opts.only) and c.vm not in self.failed:
+                self.failed.append(c.vm)
         for vp in p.vms:
             if self.opts.only is not None and vp.vm.name not in self.opts.only:
+                continue
+            if any(id(c) in reported for c in vp.changes):
                 continue
             if cancelled(self.r):
                 self.r.log("! cancelled: the remaining machines are skipped")
@@ -647,6 +701,13 @@ class VMApplier:
             # A spec file that does not load was not applied: the run did not do what the spec says.
             if self.opts.only is None or Path(c.vm).stem in self.opts.only:
                 self.failed.append(c.vm)
+        if p.conflicts and orphans and self.opts.allow_destroy:
+            self.r.log(f"✘ refusing to destroy {len(orphans)} VM(s) that are not in the spec while spec files "
+                       f"claim the same VM")
+            for c in orphans:
+                self.r.event("change", **c.to_dict(), status="skipped")
+            self.failed.append("destroy")
+            return False
         if p.broken and orphans and self.opts.allow_destroy:
             self.r.log(f"✘ refusing to destroy {len(orphans)} VM(s) that are not in the spec while "
                        f"{len(p.broken)} spec file(s) do not load: their VM would look like an orphan")
@@ -661,6 +722,7 @@ class VMApplier:
                        f"{' (the spec has no VMs at all)' if not p.vms else ''} without an explicit list: pass "
                        f"options.destroy_vmids = [{', '.join(str(c.vmid) for c in orphans)}] after checking them")
             self.failed.append("destroy")
+        stopped = False
         for c in orphans:
             if bulk_refused:
                 self.r.event("change", **c.to_dict(), status="skipped")
@@ -673,6 +735,15 @@ class VMApplier:
             if not self.opts.allow_destroy:
                 self.r.log(f"! {c.vm} (VM {c.vmid}) is no longer in the spec; skipped. Destroy it with "
                            f"'allow destroy' or remove the 'proxer' tag in Proxmox to stop managing it.")
+                self.r.event("change", **c.to_dict(), status="skipped")
+                continue
+            # Asked only in front of a destroy that would really happen, and before every one of them: a
+            # cancel during the machines above, or during the previous destroy, keeps the rest.
+            if stopped or cancelled(self.r):
+                if not stopped:
+                    self.r.log("! cancelled: the remaining VMs that are not in the spec are kept")
+                    self.failed.append("cancelled")
+                    stopped = True
                 self.r.event("change", **c.to_dict(), status="skipped")
                 continue
             try:
@@ -698,6 +769,8 @@ class VMApplier:
                 return
             if vm.imported:  # the plan never proposes it; a second lock in front of the destroy
                 raise EngineError("an imported VM is never replaced")
+            if self.blocked:
+                raise EngineError("not replacing while spec files claim the same VM; the old VM is kept")
             # Check the replacement can be built before the old VM goes (security review: a missing
             # template must not leave the user with neither VM).
             rows = [r for r in (self.c.get("/cluster/resources", type="vm") or []) if r.get("type") == "qemu"]

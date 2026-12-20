@@ -3,6 +3,7 @@ ${secret:...} references in module inputs (generated when missing)."""
 import base64
 import json
 
+import pytest
 from fastapi.testclient import TestClient
 from test_api import PW, env, run  # noqa: F401  (fixture)
 
@@ -85,8 +86,11 @@ def test_owner_password_still_works_as_before(tmp_path):
     assert a.session_user(t2) == "carol" and a.role("carol") == "viewer"
     a.set_password("carol new pw", "carol")
     assert a.session_user(t2) is None and a.check_password("carol new pw", "carol")
+    t3 = a.issue("carol")
     a.delete_user("carol")
-    assert a.session_user(a.issue("carol")) is None
+    assert a.session_user(t3) is None
+    with pytest.raises(KeyError):  # no cookie for an account that does not exist
+        a.issue("carol")
 
 
 def test_secrets_scope_token_for_agents(env):  # noqa: F811

@@ -8,10 +8,17 @@ by an admin in the UI or with `proxer user`; each has a role:
     operator  changes the spec and runs jobs; secrets only in environments that grant it access
     viewer    reads the spec, the jobs and the logs; secrets only where an environment grants it
 
-Sessions are HMAC-signed cookies (``<user>-<epoch>-<random>.<expiry>.<sig>``), so they survive
-restarts and need no database. Changing the owner's password rotates the signing key, which logs
-out every session; changing another user's password, role or disabling them bumps their epoch,
-which logs out that user's sessions only.
+Sessions are HMAC-signed cookies, so they survive restarts and need no database. The owner's is
+``admin-0-<random>.<expiry>.<sig>``; a further user's is
+``<user>-<account id>-<epoch>-<random>.<expiry>.<sig>``. The account id is made once when the
+account is created and never reused, so a session belongs to one account for its whole life: it
+ends with the account, also when a new account gets the same name later. Changing the owner's
+password rotates the signing key, which logs out every session; changing another user's password,
+role or disabling them bumps their epoch, which logs out that user's sessions only.
+
+Accounts from before account ids get theirs at the next login. Cookies of further users from
+before (``<user>-<epoch>-<random>``) are not accepted any more: those users log in once again.
+The owner's cookies keep working.
 """
 from __future__ import annotations
 
@@ -19,12 +26,13 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import secrets
 import threading
 import time
-from collections import defaultdict, deque
+from collections import deque
 from pathlib import Path
 
 from .statefile import load_json, set_aside
@@ -48,6 +56,17 @@ def hash_password(password: str) -> str:
 
 
 MAX_PASSWORD = 1024
+
+
+def validate_password(password: str) -> None:
+    """The one length rule for every new password (account creation, password change, CLI and API).
+    Raises ValueError, before anything is hashed or written."""
+    if len(password) < MIN_PASSWORD:
+        raise ValueError(f"password must be at least {MIN_PASSWORD} characters")
+    if len(password) > MAX_PASSWORD:
+        raise ValueError(f"password must be at most {MAX_PASSWORD} characters")
+
+
 _VERIFY_LOCK = threading.Lock()
 _dummy: list[str] = []
 
@@ -88,6 +107,10 @@ def _write_private(path: Path, content: str) -> None:
     os.replace(tmp, path)
 
 
+def _new_account_id() -> str:
+    return secrets.token_hex(8)
+
+
 OWNER = "admin"
 ROLES = ("admin", "operator", "viewer")
 # What a role may do with the API, in token scopes (see main._scope_allows).
@@ -112,8 +135,7 @@ class Auth:
     # --- the owner (admin.hash) -----------------------------------------------------------------
     def set_password(self, password: str, user: str = OWNER) -> None:
         """Set a user's password. For the owner this rotates the session key (everyone is logged out)."""
-        if len(password) < MIN_PASSWORD:
-            raise ValueError(f"password must be at least {MIN_PASSWORD} characters")
+        validate_password(password)
         if user != OWNER:
             self._set_user(user, hash=hash_password(password), bump=True)
             return
@@ -122,7 +144,8 @@ class Auth:
 
     def check_password(self, password: str, user: str = OWNER) -> bool:
         """One scrypt at a time: each takes 128 MiB, so parallel logins from anyone on the network could
-        otherwise exhaust the container's memory. Passwords longer than any real one are refused first."""
+        otherwise exhaust the container's memory. Passwords longer than any that can be set (see
+        validate_password) are refused first."""
         if len(password) > MAX_PASSWORD:
             return False
         with _VERIFY_LOCK:
@@ -146,6 +169,20 @@ class Auth:
         return ok
 
     # --- further users (users.json) ---------------------------------------------------------------
+    def _account_id(self, name: str, create: bool = False) -> str:
+        """The id the account was created with ("" if there is no such account). An account from
+        before account ids gets one when `create` is set."""
+        u = self._users().get(name)
+        if u is None:
+            return ""
+        if not u.get("id") and create:
+            try:
+                self._set_user(name)
+            except KeyError:
+                return ""
+            u = self._users().get(name) or {}
+        return str(u.get("id") or "")
+
     def _users(self) -> dict[str, dict]:
         data = load_json(self.users_file, {})  # a corrupt file is moved aside, never overwritten
         return {k: v for k, v in data.items() if isinstance(v, dict) and k != OWNER}
@@ -159,6 +196,8 @@ class Auth:
             if name not in data:
                 raise KeyError(name)
             data[name].update(changes)
+            if not data[name].get("id"):  # an account from before account ids
+                data[name]["id"] = _new_account_id()
             if bump:
                 data[name]["epoch"] = int(data[name].get("epoch", 0)) + 1
             self._save_users(data)
@@ -203,14 +242,13 @@ class Auth:
             raise ValueError("user name: 2 to 32 lowercase letters, digits and _, starting with a letter")
         if role not in ROLES:
             raise ValueError(f"role: one of {', '.join(ROLES)}")
-        if len(password) < MIN_PASSWORD:
-            raise ValueError(f"password must be at least {MIN_PASSWORD} characters")
+        validate_password(password)
         with self._lock:
             data = self._users()
             if name == OWNER or name in data:
                 raise ValueError(f"a user named '{name}' exists already")
             data[name] = {"hash": hash_password(password), "role": role, "display_name": display_name[:64],
-                          "disabled": False, "created": time.time(), "epoch": 0}
+                          "disabled": False, "created": time.time(), "epoch": 0, "id": _new_account_id()}
             self._save_users(data)
 
     def update_user(self, name: str, *, role: str | None = None, disabled: bool | None = None,
@@ -255,7 +293,14 @@ class Auth:
         return 0 if name == OWNER else int(self._users().get(name, {}).get("epoch", 0))
 
     def issue(self, user: str = OWNER) -> str:
-        payload = f"{user}-{self._epoch(user)}-{secrets.token_hex(8)}.{int(time.time()) + SESSION_TTL}"
+        """A session cookie for the user. Raises KeyError when there is no such account."""
+        who = user
+        if user != OWNER:
+            account = self._account_id(user, create=True)
+            if not account:
+                raise KeyError(user)
+            who = f"{user}-{account}"
+        payload = f"{who}-{self._epoch(user)}-{secrets.token_hex(8)}.{int(time.time()) + SESSION_TTL}"
         return f"{payload}.{self._sign(payload)}"
 
     def _revoked(self) -> dict[str, float]:
@@ -267,8 +312,8 @@ class Auth:
             return {}
 
     def session_user(self, token: str | None) -> str | None:
-        """The user a valid session cookie belongs to (None: invalid, expired, logged out, user gone
-        or disabled, or their password/role changed since)."""
+        """The user a valid session cookie belongs to (None: invalid, expired, logged out, the account
+        it was issued for is gone or disabled, or its password/role changed since)."""
         if not token or token.count(".") != 2:
             return None
         sid, exp, sig = token.split(".")
@@ -281,9 +326,16 @@ class Auth:
         parts = sid.split("-")
         if len(parts) == 2 and parts[0] == OWNER:  # sessions from before 0.5
             return OWNER
-        if len(parts) != 3 or not parts[1].isdigit():
+        if len(parts) == 3 and parts[0] == OWNER:
+            return OWNER if parts[1] == "0" else None
+        # A further user's session names the account it was issued for. The three-part form from
+        # before account ids names none and is refused.
+        if len(parts) != 4 or parts[0] == OWNER or not parts[2].isdigit():
             return None
-        user, epoch = parts[0], int(parts[1])
+        user, account, epoch = parts[0], parts[1], int(parts[2])
+        stored = self._account_id(user)
+        if not stored or not hmac.compare_digest(account.encode(), stored.encode()):
+            return None
         if self.role(user) is None or epoch != self._epoch(user):
             return None
         return user
@@ -303,33 +355,92 @@ class Auth:
             _write_private(self.revoked_file, json.dumps(data))
 
 
-class LoginLimiter:
-    """Locks out a client after too many failed logins in a time window."""
+class LoginRefused(Exception):
+    """No password check for this client now. wait: seconds until it is worth trying again."""
 
-    def __init__(self, max_failures: int = 5, window: float = 15 * 60):
+    def __init__(self, wait: int, locked: bool):
+        super().__init__(f"login refused for {wait} s")
+        self.wait = wait
+        self.locked = locked  # too many failed logins (else: too many checks at the same time)
+
+
+class LoginLimiter:
+    """Locks out a client after too many failed logins in a time window, and bounds the password
+    checks that run at the same time.
+
+    A login first reserves a slot (`reserve`) and gives it back with its result (`release`); both are
+    atomic. A reserved slot counts like a failure until its result is known, so requests sent in
+    parallel get no more tries than requests sent one after another. A client holds at most
+    `max_pending_client` slots and all clients together `max_pending`, which keeps the number of
+    threads waiting for the one scrypt at a time (see Auth.check_password) small.
+    """
+
+    def __init__(self, max_failures: int = 5, window: float = 15 * 60, max_pending: int = 8,
+                 max_pending_client: int = 2, pending_ttl: float = 60):
         self.max_failures = max_failures
         self.window = window
-        self._fails: dict[str, deque[float]] = defaultdict(deque)
+        self.max_pending = max_pending
+        self.max_pending_client = max_pending_client
+        # A slot that was never given back (its request died before the check started) ends after this.
+        self.pending_ttl = pending_ttl
+        self._lock = threading.Lock()
+        self._fails: dict[str, deque[float]] = {}
+        self._pending: dict[int, tuple[str, float]] = {}  # slot -> (client, reserved at)
+        self._next = 0
 
-    def _recent(self, client: str) -> deque[float]:
-        q = self._fails[client]
-        cutoff = time.monotonic() - self.window
-        while q and q[0] < cutoff:
-            q.popleft()
-        return q
+    def _clean(self, now: float) -> None:
+        """Drop what has run out: old failures, clients without any, slots nobody gave back."""
+        for client in list(self._fails):
+            q = self._fails[client]
+            while q and q[0] <= now - self.window:
+                q.popleft()
+            if not q:
+                del self._fails[client]
+        for slot in [s for s, (_, at) in self._pending.items() if at <= now - self.pending_ttl]:
+            del self._pending[slot]
+
+    def _lock_left(self, client: str, now: float) -> int:
+        q = self._fails.get(client)
+        if not q or len(q) < self.max_failures:
+            return 0
+        return max(1, math.ceil(q[0] + self.window - now))
 
     def retry_after(self, client: str) -> int:
         """Seconds until the client may try again, 0 if not locked out."""
-        q = self._recent(client)
-        if len(q) < self.max_failures:
-            return 0
-        return max(1, int(q[0] + self.window - time.monotonic()))
+        with self._lock:
+            now = time.monotonic()
+            self._clean(now)
+            return self._lock_left(client, now)
 
-    def failed(self, client: str) -> None:
-        self._recent(client).append(time.monotonic())
+    def reserve(self, client: str) -> int:
+        """A slot for one password check; it must go back with `release`. Raises LoginRefused when the
+        client is locked out or too many checks are running."""
+        with self._lock:
+            now = time.monotonic()
+            self._clean(now)
+            wait = self._lock_left(client, now)
+            if wait:
+                raise LoginRefused(wait, locked=True)
+            mine = sum(1 for c, _ in self._pending.values() if c == client)
+            fails = len(self._fails.get(client, ()))
+            if (mine >= self.max_pending_client or fails + mine >= self.max_failures
+                    or len(self._pending) >= self.max_pending):
+                raise LoginRefused(1, locked=False)  # a running check takes about a second
+            self._next += 1
+            self._pending[self._next] = (client, now)
+            return self._next
 
-    def succeeded(self, client: str) -> None:
-        self._fails.pop(client, None)
+    def release(self, slot: int, ok: bool | None) -> None:
+        """Give a slot back. ok: the password was right (forget the failures), wrong (count one), or
+        None when the check did not finish (nothing is counted)."""
+        with self._lock:
+            client, _ = self._pending.pop(slot, (None, 0.0))
+            if client is None:
+                return  # given back already, or run out
+            if ok:
+                self._fails.pop(client, None)
+            elif ok is False:
+                self._fails.setdefault(client, deque()).append(time.monotonic())
 
 
 class TokenStore:

@@ -174,7 +174,7 @@ export default function RolloutPage({ vm }: { vm?: string }) {
     <>
       <header className="page-head">
         <div>
-          {vm && <div className="muted small">{physical ? <a href="#/hosts">Hosts</a> : <a href="#/">Machines</a>} / <a href={machineHref(vm, physical ? 'host' : 'vm')}>{vm}</a> / rollout</div>}
+          {vm && <div className="muted small">{physical ? <a href="#/hosts">Hosts</a> : <a href="#/machines">Machines</a>} / <a href={machineHref(vm, physical ? 'host' : 'vm')}>{vm}</a> / rollout</div>}
           <h1>Rollout{vm ? `: ${vm}` : ''}</h1>
           <p className="muted">How a change gets from the spec in git onto Proxmox and into the guests. Pick what to run; the lit stages are the ones it touches.</p>
         </div>
@@ -345,7 +345,7 @@ function GuestStage({ r, on, check }: { r: Rollout; on: boolean; check: boolean 
 function VerifyStage({ r, on }: { r: Rollout; on: boolean }) {
   const v = r.verify
   return (
-    <StageCard id="verify" n={4} title="Verify: does reality match the spec?" on={on} actions={<a href="#/" className="small">drift on the machines page</a>}>
+    <StageCard id="verify" n={4} title="Verify: does reality match the spec?" on={on} actions={<a href="#/machines" className="small">drift on the machines page</a>}>
       <p className="muted small">A drift check reads Proxmox and runs every module in check mode. It changes nothing; differences show up on the machines page, where you can revert or adopt them.</p>
       {v.checked == null ? <p className="muted">Never checked yet.</p> : (
         <p><Led tone={v.error ? 'bad' : v.ok ? 'ok' : 'drift'} /> {v.error ? v.error : v.ok ? 'Everything matched the spec' : `${v.infra} Proxmox and ${v.guest} guest difference(s)`} <span className="muted small">({when(v.checked)})</span></p>

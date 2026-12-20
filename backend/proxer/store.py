@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -19,6 +20,9 @@ import re
 import shutil
 import subprocess
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
@@ -58,6 +62,7 @@ BASELINE_SECRETS = "_baseline"  # scope of the baseline's secret inputs (VM name
 INPUTS_PREFIX = "inputs/"  # vault entries of secret module inputs: inputs/<vm or _baseline>/<module id>/<key>
 VAULT_REF = "vault:"  # a secret input with the value vault:<name> uses that vault entry
 JOB_SECRETS = "_job."  # + job id: scope of the secret inputs of a job's own module lists
+PENDING_COMMITS = "pending-commits.json"  # in .proxer/: changes that are saved but not committed yet
 log = logging.getLogger(__name__)
 FILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 
@@ -288,10 +293,15 @@ class Store:
     # --- vms ---------------------------------------------------------------
     def list_vms(self) -> list[VM]:
         """Every VM spec that loads. A broken file (hand edit) is skipped, not fatal: see broken_vms()."""
+        return [vm for _, vm in self.vm_files()]
+
+    def vm_files(self) -> list[tuple[str, VM]]:
+        """Every VM spec that loads, with its file (``vms/<file>.yaml``). The file's name and the name
+        inside are not tied to each other after a hand edit: the plan needs both to name a conflict."""
         out = []
         for p in sorted(self.vms_dir.glob("*.yaml")):
             try:
-                out.append(self._read_vm(p))
+                out.append((f"vms/{p.name}", self._read_vm(p)))
             except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError):
                 continue
         return out
@@ -1008,18 +1018,113 @@ class Store:
         self._save_json("schedules.json", data)
 
     # --- git -------------------------------------------------------------
-    def commit(self, message: str, author: str | None = None) -> bool:
+    def commit(self, message: str, author: str | None = None, paths: list[str] | None = None) -> bool:
+        """Commit the workspace. Without ``paths`` everything that differs is committed (``git add -A``):
+        that is for Proxer's own commits (start, migrations, the end of a run). With ``paths`` only those
+        are committed; other local changes, staged or not, stay as they are. What a person saves through
+        the API goes through change() instead, which finds the paths itself."""
         # One commit at a time: API threads and the job thread would otherwise meet at git's index.lock.
         with self.lock:
+            self._commit_pending()
+            if paths is not None:
+                return self._commit_paths(paths, message, author) is not None
             self._git("add", "-A")
             # Only what is staged counts: another thread may write a file after the add (its own commit follows).
             if not self._git("diff", "--cached", "--name-only").strip():
                 return False
-            args = ["commit", "-q", "-m", message]
-            if author:
-                args += ["--author", f"{author} <{author}@proxer>"]
-            self._git(*args)
+            self._git(*self._commit_args(message, author))
             return True
+
+    @contextmanager
+    def change(self, message: str, author: str | None = None) -> Iterator[Change]:
+        """Write and commit as one step: ``with store.change(...): store.save_vm(...)``. The lock is held
+        from before the first write until after the commit, and the commit holds exactly the files the
+        block changed, so two people saving at the same time get one commit each, with their own files
+        and their own name. Changes somebody made by hand in the workspace are not part of it (staged
+        ones stay staged). ``message`` can still be set on the yielded Change inside the block.
+
+        A git failure is not an error of the block: the files are written, the change is remembered in
+        .proxer/pending-commits.json and committed, under its own author, before the next commit."""
+        with self.lock:
+            ch = Change(message=message, author=author)
+            self._commit_pending()
+            try:
+                before: dict[str, str | None] | None = self._dirty()
+            except (subprocess.CalledProcessError, OSError):
+                before = None  # git does not answer: write anyway, the next full commit takes the files
+            yield ch
+            if before is None:
+                ch.pending = True
+                log.warning("%r is saved but not committed yet; the next full commit includes it", ch.message)
+                return
+            try:
+                ch.paths = sorted(p for p, digest in self._dirty().items() if before.get(p, "") != digest)
+                if ch.paths:
+                    ch.commit = self._commit_paths(ch.paths, ch.message, ch.author)
+            except (subprocess.CalledProcessError, OSError) as e:
+                ch.pending = True
+                log.warning("%r is saved but not committed yet (%s); it is committed before the next commit",
+                            ch.message, type(e).__name__)
+                if ch.paths:
+                    self._save_json(PENDING_COMMITS, [*self._pending(), {
+                        "message": ch.message, "author": ch.author, "paths": ch.paths}])
+
+    def pending_commits(self) -> list[dict]:
+        """Changes that are saved but could not be committed yet: [{message, author, paths}], oldest first."""
+        with self.lock:
+            return self._pending()
+
+    def _pending(self) -> list[dict]:
+        data = self._json(PENDING_COMMITS, [])
+        return [e for e in data if isinstance(e, dict) and e.get("paths")] if isinstance(data, list) else []
+
+    def _commit_pending(self) -> None:
+        """Commit what an earlier change() could not, each under its own author. Stops at the first one
+        git refuses (the rest stay remembered)."""
+        todo = self._pending()
+        if not todo:
+            return
+        left = list(todo)
+        for entry in todo:
+            try:
+                self._commit_paths([str(p) for p in entry["paths"]], str(entry.get("message") or "proxer: update"),
+                                   entry.get("author") or None)
+            except (subprocess.CalledProcessError, OSError) as e:
+                log.warning("a saved change is still not committed (%s)", type(e).__name__)
+                break
+            left.remove(entry)
+        if len(left) != len(todo):
+            self._save_json(PENDING_COMMITS, left)
+
+    def _dirty(self) -> dict[str, str | None]:
+        """Every path that differs from the last commit (untracked ones too, ignored ones not), with a
+        digest of the file as it is now (None: the file is gone)."""
+        out = self._git("status", "--porcelain", "-z", "-uall", "--no-renames")
+        return {e[3:]: _digest(self.root / e[3:]) for e in out.split("\0") if len(e) > 3}
+
+    def _commit_paths(self, paths: list[str], message: str, author: str | None) -> str | None:
+        """Commit these paths (files or folders; a deleted one counts) and nothing else. Returns the short
+        hash, or None when none of them differs from the last commit."""
+        changed = [p for p in self._git("status", "--porcelain", "-z", "-uall", "--no-renames", "--", *paths)
+                   .split("\0") if len(p) > 3]
+        if not changed:
+            return None
+        files = [p[3:] for p in changed]
+        self._git("add", "-A", "--", *files)
+        staged = [p for p in self._git("diff", "--cached", "--name-only", "--no-renames", "-z", "--", *files)
+                  .split("\0") if p]
+        if not staged:
+            return None
+        # --only: what somebody staged by hand next to it stays staged and is not part of this commit.
+        self._git(*self._commit_args(message, author), "--only", "--", *staged)
+        return self._git("rev-parse", "--short", "HEAD").strip()
+
+    @staticmethod
+    def _commit_args(message: str, author: str | None) -> list[str]:
+        args = ["commit", "-q", "-m", message]
+        if author:
+            args += ["--author", f"{author} <{author}@proxer>"]
+        return args
 
     def history(self, limit: int = 30) -> list[dict]:
         out = self._git("log", f"-{limit}", "--pretty=format:%h%x1f%an%x1f%aI%x1f%s")
@@ -1153,6 +1258,24 @@ def editable_file(f: Path) -> str | None:
         return f.read_text()
     except (UnicodeDecodeError, OSError):
         return None
+
+
+@dataclass
+class Change:
+    """What Store.change() did: ``commit`` is the short hash (None: nothing differed, or git failed),
+    ``pending`` says the files are written but not committed yet, ``paths`` are the files of the change."""
+    message: str
+    author: str | None = None
+    commit: str | None = None
+    pending: bool = False
+    paths: list[str] = field(default_factory=list)
+
+
+def _digest(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None  # gone (or a folder, a broken link): only "is it the same as before" matters
 
 
 def _write_yaml(path: Path, data: dict) -> None:

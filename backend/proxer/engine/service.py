@@ -106,8 +106,9 @@ class Engine:
         own = client is None
         c = client or self.client()
         try:
-            return plan(c, self.store.load_settings(), self.store.list_vms(), self.proxer_key(),
-                        self.known_vmids(), broken=self.store.broken_vms())
+            specs = self.store.vm_files()
+            return plan(c, self.store.load_settings(), [vm for _, vm in specs], self.proxer_key(),
+                        self.known_vmids(), broken=self.store.broken_vms(), files=[f for f, _ in specs])
         finally:
             if own:
                 c.close()
@@ -126,7 +127,7 @@ class Engine:
                 self.store.set_vmid(name, vmid)
                 created.append(name)
                 try:
-                    self.store.commit(f"proxer: {name} is VM {vmid}")
+                    self.store.commit(f"proxer: {name} is VM {vmid}", paths=[f"vms/{name}.yaml"])
                 except (subprocess.CalledProcessError, OSError) as e:
                     # The VM ID is in the file; the commit at the end of the job picks it up. A git
                     # problem (a parallel commit, a lock file) must not abort the apply after a clone.
@@ -181,6 +182,11 @@ class Engine:
                     r.log(f"✘ {ch.vm}: {ch.note}")
                 r.log("✘ refusing to destroy every VM while spec files do not load")
                 return False
+            if names is None and p.conflicts:
+                for ch in p.conflicts:
+                    r.log(f"✘ {ch.vm}: {ch.note}")
+                r.log("✘ refusing to destroy every VM while spec files claim the same VM")
+                return False
             ok = True
             def has_error(vp: VMPlan) -> bool:
                 return any(ch.kind == "error" for ch in vp.changes)
@@ -197,6 +203,12 @@ class Engine:
             applier = VMApplier(c, self.store.load_settings(), self.proxer_key(), r,
                                 lambda *_: None, lambda *_: None, ApplyOptions())
             for vp in targets:
+                # Before every target, not only the first: a cancel stops the run in front of the next
+                # destroy. The one that already started is finished, with its address data cleaned up.
+                if cancelled(r):
+                    r.log("! cancelled: the remaining machines are not destroyed")
+                    ok = False
+                    break
                 try:
                     applier.destroy(vp.vmid or 0, vp.node, vp.vm.name)
                     self.forget_host_key(vp.vm.name, vp.vmid)

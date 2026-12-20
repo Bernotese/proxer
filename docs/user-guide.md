@@ -222,11 +222,13 @@ to use your own, replace `/etc/proxer/tls/proxer.crt` and `proxer.key` in the co
 restart Proxer. The installer shows the password once and does not keep it; set a new one with
 `pct exec <CTID> -- proxer passwd`.
 
-- **Change the password:** Settings > Your password (at least 8 characters). Changing it logs out
+- **Change the password:** Settings > Your password (8 to 1024 characters; the same limits hold for every account, in the UI, the API and the CLI). Changing it logs out
   every other session. In the container, `proxer passwd` does the same. Use
   `echo "$PW" | proxer passwd --stdin` from a script.
 - **Forgot the password:** run `pct exec <CTID> -- proxer passwd` on the host.
 - **Lockout:** After 5 wrong passwords from one address, that address is locked for 15 minutes.
+  Logins sent at the same time count too: an address gets two password checks at once, all
+  addresses together eight; one more is answered with "try again in a moment" (HTTP 429).
   Restarting the service (`systemctl restart proxer`) also lifts the lockout.
 - **Session:** A login is valid for 12 hours. "Log out" is at the right end of the top line.
   When the session ends while you work (after 12 hours, a password change, a logout in another
@@ -243,6 +245,33 @@ restart Proxer. The installer shows the password once and does not keep it; set 
   reached any other way.
 
 If no password is set yet, the login page tells you to run `proxer passwd` in the container.
+
+### The dashboard
+
+After the login Proxer opens the **Dashboard** (`#/`, the first entry of the navigation, the logo,
+or the key `D`). It answers "is everything all right?" at one glance and changes nothing itself:
+every part opens the page behind it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/dashboard-dark.png">
+  <img src="screenshots/dashboard-light.png" alt="The dashboard: key figures, what needs attention, machines, runs, Proxmox nodes, updates, hosts and schedules">
+</picture>
+
+- **Key figures:** machines in total, running, stopped, with drift, pending updates and the failed
+  runs of the last 24 hours. A failed run no longer counts once a later run of the same job on the
+  same target has succeeded.
+- **Needs attention:** Proxmox unreachable or without a token, machines that are not as specified,
+  failed runs, hosts whose last connection check failed, security updates, pending reboots,
+  certificates that failed or expire, schedules that cannot run, drift, and workspace files that do
+  not load. The worst comes first; the list is empty when nothing needs you.
+- **Machines** (what needs a look first, with state, address and load) and **Runs** (the going ones,
+  then the last ones with result and duration).
+- **Proxmox nodes** with CPU, memory and disk load, **Updates** per machine, **Physical hosts** with
+  their connection, and the **next schedules** that are due.
+
+Each part loads on its own, so the page also works without a Proxmox token or while one source
+fails; it then says what is missing. The live state is read every 5 seconds, the rest every 30. The
+list of all machines is the **Machines** page (`#/machines`).
 
 ### Users and roles
 
@@ -757,7 +786,10 @@ Machines page show the same data as a small badge (`↑ 12 updates`, red when se
 among them, and `reboot`).
 
 **Check all for updates** (or **Check for updates** on one row) starts an `updates` run. If that
-run fails or is cancelled, the page says so and links to it. Only VMs that are in the
+run fails or is cancelled, the page says so and links to it. If the page cannot reach Proxer while
+the run is in progress, it keeps the run and its link, shows **connection lost, retrying…**, asks
+again with a growing pause (2 seconds up to 30) and reloads the results once the run has ended; the
+run itself is not affected and no second one is started. Only VMs that are in the
 spec, created, started and running on Proxmox, and have an address are checked; the others are
 listed as skipped with the reason. The result is kept in `.proxer/updates.json` (not in git).
 
@@ -1475,8 +1507,9 @@ AGENTS.md          guide for people and AI agents (rewritten on every start)
 The **Code** page shows every file except `.proxer/` and `secrets.yml`. It is read-only.
 
 You can edit the files by hand, because the UI reads them on every request. Afterwards, commit
-the change yourself, or wait: Proxer commits everything (`git add -A`) on the next save, after
-every job, and on start.
+the change yourself, or wait: Proxer commits everything (`git add -A`) after every run and on
+start, as "Proxer". A save in the UI or through the API is a commit of its own: it holds only the
+files that save wrote, under the name of who saved, and leaves your edits (staged or not) alone.
 
 ```bash
 pct enter <CTID>
@@ -1603,6 +1636,9 @@ options of ad-hoc runs; in the steps of a job definition all three are refused.
 With `allow_destroy`, pass the VM IDs you checked in the plan as `destroy_vmids` (the UI does).
 Nothing is destroyed while a file under `vms/` does not load: fix the file first (the plan lists it
 as an error).
+The same holds while two files under `vms/` describe the same VM (the same `vmid` or the same
+`name`, which a hand edit in git can produce): the plan shows an error with both file names, these
+machines are left alone, and nothing is destroyed or replaced until one of the files is removed.
 Without the list Proxer destroys at most 3 VMs that left the spec, and none when the spec has no
 VMs at all, so a wrong or empty workspace cannot wipe the cluster.
 

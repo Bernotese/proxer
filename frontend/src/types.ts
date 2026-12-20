@@ -358,7 +358,7 @@ export type Info = {
 }
 export type Check = { id: string; label: string; ok: boolean; detail: string; hint: string; warn_only: boolean }
 
-export type AuthStatus = { auth_enabled: boolean; configured: boolean; logged_in: boolean; min_password: number }
+export type AuthStatus = { auth_enabled: boolean; configured: boolean; logged_in: boolean; min_password: number; max_password: number }
 export type UserRole = 'admin' | 'operator' | 'viewer'
 /** GET /api/auth/me: a logged-in user or an API token */
 export type Me = {

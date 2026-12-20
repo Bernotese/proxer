@@ -240,7 +240,7 @@ def drift_message(fresh: list[dict], total: int, hosts: Iterable[str] = ()) -> M
     lines = [f"{vm}: {_names(dict.fromkeys(w), 6)}" for vm, w in sorted(by_vm.items())]
     lines = lines[:20] + ([f"+{len(lines) - 20} more machines"] if len(lines) > 20 else [])
     n = len(by_vm)
-    path = "" if by_vm.keys() - set(hosts) else f"hosts/{next(iter(by_vm))}" if n == 1 else "hosts"
+    path = "machines" if by_vm.keys() - set(hosts) else f"hosts/{next(iter(by_vm))}" if n == 1 else "hosts"
     return Message(f"New drift on {n} machine{'' if n == 1 else 's'}",
                    [*lines, f"{len(fresh)} new, {total} in all"], path, "warn")
 

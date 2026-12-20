@@ -1,0 +1,281 @@
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { hasUnsavedChanges, setLeaveGuard } from '../router'
+import { emptyVM, type PlanPreview, type Settings, type VM, type VMOut } from '../types'
+import VmEditor from './VmEditor'
+
+// Every call of the editor and of the components inside it. One that a test did not set never answers.
+const calls = vi.hoisted(() => ({}) as Record<string, (...args: unknown[]) => Promise<unknown>>)
+vi.mock('../api', () => ({
+  api: new Proxy({}, { get: (_, method: string) => (...args: unknown[]) => (calls[method] ? calls[method](...args) : new Promise(() => {})) }),
+}))
+
+const SETTINGS = {
+  default_node: 'pve', default_storage: 'local-lvm', default_bridge: 'vmbr0', ssh_user: 'proxer', default_ssh_keys: [],
+  default_image: 'debian-13', templates: {},
+} as unknown as Settings
+const web01 = (): VM => ({ ...emptyVM(), name: 'web01', image: 'debian-13', description: 'first' })
+const out = (vm: VM) => ({ vm, secrets_set: [] }) as unknown as VMOut
+const NO_CHANGE: PlanPreview = { exists: true, vmid: 100, changes: [], replace: [], unmanaged: false }
+
+/** A call whose answer the test gives later. */
+function deferred<T>() {
+  let resolve!: (v: T) => void
+  let reject!: (e: Error) => void
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
+
+let root: Root
+let box: HTMLElement
+const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+const render = async (name?: string) => { await act(async () => root.render(<VmEditor name={name} />)); await flush() }
+const field = (label: string) => {
+  const span = [...box.querySelectorAll('.field-label')].find((s) => s.textContent === label)
+  return span!.closest('.field')!.querySelector('input')!
+}
+const button = (text: string) => [...box.querySelectorAll('button')].find((b) => b.textContent!.startsWith(text))!
+/** Type into a field the way React sees it. */
+const type = (input: HTMLInputElement, value: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+})
+const click = (b: HTMLElement) => act(async () => { b.click() })
+/** Lets the debounced questions (preview 300 ms, plan 400 ms) go out. */
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 450)) })
+const REPLACE = { vm: 'web01', kind: 'replace', field: 'node', spec_field: 'node', current: 'pve', desired: 'pve2', note: '', destructive: true, vmid: 100 }
+const tab = (label: string) => [...box.querySelectorAll<HTMLElement>('[role="tab"]')].find((b) => b.textContent!.startsWith(label))!
+const ctrlEnter = () => act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true })) })
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('scrollTo', () => {})
+  window.history.replaceState(null, '', '#/vms/web01')
+  for (const k of Object.keys(calls)) delete calls[k]
+  Object.assign(calls, {
+    settings: async () => SETTINGS, modules: async () => [], images: async () => ({ images: [] }),
+    vm: async () => out(web01()), preview: async () => ({}), planPreview: async () => NO_CHANGE,
+  })
+  box = document.createElement('div')
+  document.body.appendChild(box)
+  root = createRoot(box)
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+  box.remove()
+  setLeaveGuard(null)
+  vi.unstubAllGlobals()
+})
+
+describe('saving an existing machine', () => {
+  it('keeps what is typed while the save is on its way, and keeps it unsaved', async () => {
+    const answer = deferred<VMOut>()
+    const saveVm = vi.fn((_vm: VM) => answer.promise)
+    calls.saveVm = saveVm as never
+    await render('web01')
+    await type(field('Description'), 'second')
+    await click(button('Save & commit'))
+    await flush()
+    expect(saveVm).toHaveBeenCalledTimes(1)
+    expect(saveVm.mock.calls[0][0].description).toBe('second')
+    expect(field('Description').disabled).toBe(false)
+
+    await type(field('Description'), 'third')
+    await act(async () => answer.resolve(out({ ...web01(), description: 'second' })))
+    await flush()
+    expect(field('Description').value).toBe('third')
+    expect(button('Save').textContent).toBe('Save & commit •')
+    expect(hasUnsavedChanges()).toBe(true)
+
+    // the next save sends the newer draft and, with nothing typed since, settles it
+    calls.saveVm = vi.fn(async (vm: VM) => out(vm)) as never
+    await click(button('Save & commit'))
+    await flush()
+    expect(calls.saveVm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ description: 'third' }))
+    expect(button('Save').textContent).toBe('Saved ✓')
+    expect(hasUnsavedChanges()).toBe(false)
+  })
+
+  it('takes the answer as the draft when nothing was typed meanwhile', async () => {
+    calls.saveVm = async () => out({ ...web01(), description: 'as the server stored it' })
+    await render('web01')
+    await type(field('Description'), 'second')
+    expect(hasUnsavedChanges()).toBe(true)
+    await click(button('Save & commit'))
+    await flush()
+    expect(field('Description').value).toBe('as the server stored it')
+    expect(button('Save').textContent).toBe('Saved ✓')
+    expect(hasUnsavedChanges()).toBe(false)
+  })
+
+  it('keeps the input and the unsaved mark when the save fails', async () => {
+    const answer = deferred<VMOut>()
+    calls.saveVm = () => answer.promise
+    await render('web01')
+    await type(field('Description'), 'second')
+    await click(button('Save & commit'))
+    await flush()
+    await type(field('Description'), 'third')
+    await act(async () => answer.reject(new Error('422: no such bridge')))
+    await flush()
+    expect(field('Description').value).toBe('third')
+    expect(box.textContent).toContain('422: no such bridge')
+    expect(button('Save').textContent).toBe('Save & commit •')
+    expect(hasUnsavedChanges()).toBe(true)
+  })
+
+  it('saves once when Ctrl+Enter is pressed again before the answer', async () => {
+    const answer = deferred<VMOut>()
+    const saveVm = vi.fn(() => answer.promise)
+    calls.saveVm = saveVm
+    await render('web01')
+    await type(field('Description'), 'second')
+    await ctrlEnter()
+    await ctrlEnter()
+    await flush()
+    await ctrlEnter()
+    await flush()
+    expect(saveVm).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('creating a machine', () => {
+  it('locks the fields until the machine is created, then leaves the page', async () => {
+    const answer = deferred<VMOut>()
+    const createVm = vi.fn((_vm: VM) => answer.promise)
+    calls.createVm = createVm as never
+    window.history.replaceState(null, '', '#/vms/new')
+    await render()
+    await type(field('Name'), 'web02')
+    for (let i = 0; i < 3; i++) await ctrlEnter()  // basics → network → modules → review
+    await ctrlEnter()
+    await flush()
+    expect(createVm).toHaveBeenCalledTimes(1)
+    expect(createVm.mock.calls[0][0].name).toBe('web02')
+
+    await click([...box.querySelectorAll<HTMLElement>('button.step')].find((b) => b.textContent!.endsWith('Basics'))!)
+    expect(box.querySelector<HTMLFieldSetElement>('fieldset.form-area')!.disabled).toBe(true)
+    await ctrlEnter()
+    expect(createVm).toHaveBeenCalledTimes(1)
+
+    await act(async () => answer.resolve(out({ ...emptyVM(), name: 'web02' })))
+    await flush()
+    expect(window.location.hash).toBe('#/vms/web02')
+    expect(hasUnsavedChanges()).toBe(false)
+  })
+})
+
+describe('the plan of the machine as edited', () => {
+  it('shows only the answer to the latest question, whatever order the answers come in', async () => {
+    await render('web01')
+    await settle()
+    const asked: { vm: VM; answer: ReturnType<typeof deferred<PlanPreview>> }[] = []
+    calls.planPreview = ((vm: VM) => { const answer = deferred<PlanPreview>(); asked.push({ vm, answer }); return answer.promise }) as never
+
+    await type(field('Node'), 'pve2')
+    await settle()
+    await type(field('Node'), '')
+    await settle()
+    expect(asked.map((a) => a.vm.node)).toEqual(['pve2', null])
+
+    // the answer for the node that is back to the default comes first, the older one (a replace) after it
+    await act(async () => asked[1].answer.resolve(NO_CHANGE))
+    await act(async () => asked[0].answer.resolve({ ...NO_CHANGE, replace: [REPLACE], changes: [REPLACE] }))
+    await flush()
+    expect(box.textContent).not.toContain('is replaced')
+
+    // and the other way round: the latest answer is the replace, a late "no change" does not take the warning away
+    await type(field('Node'), 'pve2')
+    await settle()
+    await type(field('Node'), 'pve3')
+    await settle()
+    await act(async () => asked[3].answer.resolve({ ...NO_CHANGE, replace: [REPLACE], changes: [REPLACE] }))
+    await act(async () => asked[2].answer.resolve(NO_CHANGE))
+    await flush()
+    expect(box.textContent).toContain('Saving this change means the VM is replaced')
+  })
+
+  it('says the effect is unknown when Proxmox cannot be asked, and asks again on request', async () => {
+    const planPreview = vi.fn(async (): Promise<PlanPreview> => { throw new Error('502: Proxmox is not reachable') })
+    calls.planPreview = planPreview
+    await render('web01')
+    await settle()
+    expect(box.textContent).toContain('Effect unknown')
+    await click(tab('Review'))
+    await settle()
+    expect(box.textContent).toContain('The plan could not be read from Proxmox')
+    expect(box.textContent).not.toContain('Proxmox already matches this spec.')
+
+    planPreview.mockImplementation(async () => NO_CHANGE)
+    await click(button('Check again'))
+    await settle()
+    expect(box.textContent).not.toContain('Effect unknown')
+    expect(box.textContent).toContain('Proxmox already matches this spec.')
+  })
+
+  it('saves without the check only when the user chooses to', async () => {
+    calls.planPreview = async () => { throw new Error('502') }
+    const saveVm = vi.fn(async (vm: VM) => out(vm))
+    calls.saveVm = saveVm as never
+    const confirm = vi.fn(() => false)
+    vi.stubGlobal('confirm', confirm)
+    await render('web01')
+    await type(field('Description'), 'second')
+
+    await click(button('Save & commit'))
+    await flush()
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(confirm.mock.calls[0]).toEqual([expect.stringContaining('unknown')])
+    expect(saveVm).not.toHaveBeenCalled()
+    expect(field('Description').value).toBe('second')
+    expect(box.textContent).toContain('Effect unknown')
+
+    confirm.mockReturnValue(true)
+    await click(button('Save & commit'))
+    await flush()
+    expect(saveVm).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks again for a data disk, and for every edit once the review step shows the plan', async () => {
+    const planPreview = vi.fn(async (_vm: VM) => NO_CHANGE)
+    calls.planPreview = planPreview as never
+    await render('web01')
+    await settle()
+    expect(planPreview).toHaveBeenCalledTimes(1)
+
+    await type(field('Description'), 'cannot change Proxmox')
+    await settle()
+    expect(planPreview).toHaveBeenCalledTimes(1)
+
+    await click(button('Add data disk'))
+    await settle()
+    expect(planPreview).toHaveBeenCalledTimes(2)
+    expect(planPreview.mock.calls[1][0].disks).toHaveLength(1)
+
+    await click(button('Large'))  // more cores and memory: a change on Proxmox the review step has to show
+    await settle()
+    expect(planPreview).toHaveBeenCalledTimes(2)
+    await click(tab('Review'))
+    await settle()
+    expect(planPreview).toHaveBeenCalledTimes(3)
+    expect(planPreview.mock.calls[2][0].cores).toBeGreaterThan(2)
+  })
+})
+
+describe('the blueprint', () => {
+  it('shows the files of the latest draft when an older answer comes late', async () => {
+    const asked: { vm: VM; answer: ReturnType<typeof deferred<Record<string, string>>> }[] = []
+    calls.preview = ((vm: VM) => { const answer = deferred<Record<string, string>>(); asked.push({ vm, answer }); return answer.promise }) as never
+    await render('web01')
+    await click(button('Show blueprint'))
+    await settle()
+    await type(field('Description'), 'second')
+    await settle()
+    expect(asked.map((a) => a.vm.description)).toEqual(['first', 'second'])
+    await act(async () => asked[1].answer.resolve({ 'vms/web01.yaml': 'description: second' }))
+    await act(async () => asked[0].answer.resolve({ 'vms/web01.yaml': 'description: first' }))
+    await flush()
+    expect(box.querySelector('pre')!.textContent).toContain('description: second')
+  })
+})
