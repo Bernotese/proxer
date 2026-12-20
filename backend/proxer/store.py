@@ -293,10 +293,15 @@ class Store:
     # --- vms ---------------------------------------------------------------
     def list_vms(self) -> list[VM]:
         """Every VM spec that loads. A broken file (hand edit) is skipped, not fatal: see broken_vms()."""
+        return [vm for _, vm in self.vm_files()]
+
+    def vm_files(self) -> list[tuple[str, VM]]:
+        """Every VM spec that loads, with its file (``vms/<file>.yaml``). The file's name and the name
+        inside are not tied to each other after a hand edit: the plan needs both to name a conflict."""
         out = []
         for p in sorted(self.vms_dir.glob("*.yaml")):
             try:
-                out.append(self._read_vm(p))
+                out.append((f"vms/{p.name}", self._read_vm(p)))
             except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError):
                 continue
         return out

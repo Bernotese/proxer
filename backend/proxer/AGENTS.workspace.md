@@ -282,7 +282,8 @@ module `ssl` with the inputs `certificate: ${secret:certs/web}`,
   admin for a grant; do not try another token.
 - **Ownership is the `proxer` tag.** Proxer only changes, powers or destroys VMs tagged `proxer`.
   A `vms/*.yaml` that does not load blocks every destroy until it is fixed: validate YAML before
-  committing.
+  committing. Two files with the same `vmid` or the same `name` are an error for both and block every
+  destroy and replace: one file per machine, and the file is named `vms/<name>.yaml`.
   Templates it built are tagged `proxer-image` and `img-<image id>`.
 - **Removing a VM file does not delete the VM.** It shows up as `destroy` in the plan and is
   only destroyed by an apply with `options.allow_destroy: true` plus

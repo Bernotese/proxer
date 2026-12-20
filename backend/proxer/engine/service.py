@@ -106,8 +106,9 @@ class Engine:
         own = client is None
         c = client or self.client()
         try:
-            return plan(c, self.store.load_settings(), self.store.list_vms(), self.proxer_key(),
-                        self.known_vmids(), broken=self.store.broken_vms())
+            specs = self.store.vm_files()
+            return plan(c, self.store.load_settings(), [vm for _, vm in specs], self.proxer_key(),
+                        self.known_vmids(), broken=self.store.broken_vms(), files=[f for f, _ in specs])
         finally:
             if own:
                 c.close()
@@ -180,6 +181,11 @@ class Engine:
                 for ch in p.broken:
                     r.log(f"✘ {ch.vm}: {ch.note}")
                 r.log("✘ refusing to destroy every VM while spec files do not load")
+                return False
+            if names is None and p.conflicts:
+                for ch in p.conflicts:
+                    r.log(f"✘ {ch.vm}: {ch.note}")
+                r.log("✘ refusing to destroy every VM while spec files claim the same VM")
                 return False
             ok = True
             def has_error(vp: VMPlan) -> bool:
