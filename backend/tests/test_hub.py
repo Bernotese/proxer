@@ -794,7 +794,8 @@ def test_api_catalog_install_update_remove(api):
     assert c.post("/api/hub/modules/hello/update", json={"mode": "nonsense"}).status_code == 422
     r = c.post("/api/hub/modules/hello/update", json={"mode": "replace"})
     assert r.status_code == 200 and (r.json()["version"], r.json()["state"]) == ("1.1.0", "hub")
-    assert c.post("/api/hub/modules/docker/update").status_code == 404  # not in the workspace
+    assert c.post("/api/hub/modules/no-such/update").status_code == 404  # not in the workspace
+    assert c.post("/api/hub/modules/docker/update").status_code == 409  # written here, not from a hub
 
     # remove: refused while used, then one commit; DELETE /api/modules drops the lock entry too
     assert c.put("/api/vms/web01", json={"name": "web01", "modules": [{"id": "hello"}]}).status_code == 200

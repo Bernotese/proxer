@@ -58,7 +58,6 @@ from .doctor import run_checks
 from .engine import EngineError
 from .engine.cron import validate as validate_cron
 from .engine.modules import (
-    BUILTIN_DIR,
     Module,
     check_inputs,
     dump_module,
@@ -864,9 +863,9 @@ def _module_out(m: Module, used: dict, base_ids: set, drift: dict, from_hub: dic
     if from_hub is None:
         from_hub = hub.modules_info()
     return {**m.public(), "used_by": used.get(m.id, []), "in_baseline": m.id in base_ids,
-            "drift_on": drift.get(m.id, []), "overrides": m.source == "workspace" and (BUILTIN_DIR / m.id).is_dir(),
-            # where the module came from (docs/hub.md); one that ships inside Proxer is not from a hub
-            "hub": (from_hub.get(m.id) if m.source == "workspace" else None) or NOT_FROM_HUB}
+            "drift_on": drift.get(m.id, []),
+            "overrides": False,  # up to 0.12: a workspace copy of a module that shipped inside Proxer
+            "hub": from_hub.get(m.id) or NOT_FROM_HUB}  # where the module came from (docs/hub.md)
 
 
 @app.get("/api/modules")
@@ -987,11 +986,10 @@ def validate_module(body: ModuleIn) -> dict:
 
 @app.put("/api/modules/{module_id}")
 def put_module(module_id: str, body: ModuleIn, request: Request, create: bool = False) -> dict:
-    """Create or replace a workspace module (modules/<id>/). Same id as a built-in = override.
-    ``?create=true`` (new module, duplicate): 409 when a module with this id exists, built-in or yours."""
+    """Create or replace a workspace module (modules/<id>/).
+    ``?create=true`` (new module, duplicate): 409 when a module with this id exists."""
     if create and module_id in store.modules():
-        raise HTTPException(409, f"a module with the id '{module_id}' already exists; pick another id "
-                                 "(to change a built-in module, open it and use Customize)")
+        raise HTTPException(409, f"a module with the id '{module_id}' already exists; pick another id")
     mod, text, _ = _check_module(body, module_id)
     if mod.errors:
         raise HTTPException(422, "; ".join(mod.errors))
@@ -1016,17 +1014,16 @@ def put_module(module_id: str, body: ModuleIn, request: Request, create: bool = 
 
 @app.delete("/api/modules/{module_id}")
 def delete_module(module_id: str, request: Request) -> dict:
-    """Remove a workspace module. An override of a built-in falls back to the built-in."""
+    """Remove a module from the workspace. Refused while a machine uses it."""
     if not (store.modules_dir / module_id / "module.yaml").exists():
-        raise HTTPException(404, "no module with this id in the workspace (built-in modules cannot be deleted)")
-    builtin = (BUILTIN_DIR / module_id).is_dir()
+        raise HTTPException(404, "no module with this id in the workspace")
     used, _, _ = _usage(lambda _: True)
-    if used.get(module_id) and not builtin:
+    if used.get(module_id):
         raise HTTPException(409, f"still used by {', '.join(used[module_id])}; remove it there first")
     with _commit(request, f"proxer: remove module {module_id}"), _approvals(request):
         store.delete_module(module_id)
         hub.drop_lock_entries()  # hub.lock.yaml no longer names it
-    return {"ok": True, "note": "The built-in module is used again." if builtin else ""}
+    return {"ok": True, "note": ""}
 
 
 # --- baseline ------------------------------------------------------------------
@@ -1161,8 +1158,11 @@ def _machine_out(vm: Machine, baseline: Baseline | None = None, mods: dict[str, 
     eff = [EffectiveModule(id=m, source=src[m]) for m in order] + \
         [EffectiveModule(id=m, source=s) for m, _, s in sels if m not in order]
     if any(d.partitions for d in getattr(vm, "disks", None) or []) and "disks" not in src:
+        have = "disks" in (mods if mods is not None else store.modules())
         warnings = [*warnings, "the disk layout has partitions, but the module 'disks' that sets them up on the "
-                               "guest is not assigned (add it to the machine or to the baseline)"]
+                               "guest is not assigned (add it to the machine or to the baseline)" if have else
+                    "the disk layout has partitions, but the module 'disks' that sets them up on the guest is "
+                    "not installed (install it from the hub, then add it to the machine or to the baseline)"]
     return {"secrets_set": store.secret_keys(vm.name), "drift": drift, "modules_effective": eff,
             "module_warnings": warnings}
 

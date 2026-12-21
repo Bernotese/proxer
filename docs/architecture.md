@@ -40,7 +40,7 @@ Every run is a job with a live log and structured events (`plan`, `change`, `tas
 proxer.yaml           settings: endpoint, node/storage/bridge/image defaults, shared storage, drift interval
 vms/<name>.yaml       one VM: hardware, network, image, modules and their inputs
 images/<id>.yaml      one OS image: source URL, checksum URL, baked packages, schedule
-modules/<id>/         your own modules; a folder with a built-in id replaces the built-in one
+modules/<id>/         modules: installed from the hub (docs/hub.md) or your own
 baseline.yaml         modules every machine gets before its own
 jobs/<id>.yaml        job definitions: stages of steps (action + host scope + modules), triggers, Discord
 integrations/<id>.yaml  connections to external applications: endpoint, secret reference, TLS, provider config
@@ -413,7 +413,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | POST | `/api/git-remote/key` | Replace the key pair (admin) |
 | DELETE | `/api/git-remote/host-keys` | Forget the stored host keys (admin) |
 | GET | `/api/modules`, `/api/modules/{id}` | Modules with inputs, steps as data, usage (`used_by`, `in_baseline`, `drift_on`) and where they came from (`hub`: state, version, source, update); one module with its YAML, spec and templates |
-| PUT, DELETE | `/api/modules/{id}` | Create or replace a workspace module (`spec` or raw `yaml`, plus `templates`/`files`; files the editor cannot edit are kept, `GET` lists them as `kept_files`; `?create=true` answers 409 when the id exists); delete it (an override falls back to the built-in) |
+| PUT, DELETE | `/api/modules/{id}` | Create or replace a workspace module (`spec` or raw `yaml`, plus `templates`/`files`; files the editor cannot edit are kept, `GET` lists them as `kept_files`; `?create=true` answers 409 when the id exists); delete it (409 while a machine uses it) |
 | POST | `/api/modules/validate` | Lint a draft without saving: errors, warnings, normalized YAML (needs write access: not usable with the read scope or the viewer role) |
 | GET | `/api/step-types` | Step types with their parameters (drives the module editor) |
 | GET, PUT | `/api/baseline` | Modules every machine gets (`baseline.yaml`) |

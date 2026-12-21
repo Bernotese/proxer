@@ -14,8 +14,8 @@ The checks are a GitHub Actions workflow, `.github/workflows/ci.yml`, on GitHub'
 | test | `backend:test` | `pytest` against a mocked Proxmox API and a local SSH stand-in (JUnit report as artifact `backend-test-report`) |
 | test | `frontend:test` | `vitest` on the UI's logic: session expiry and retry in `api.ts`, router, run and job helpers, formatting (JUnit report as artifact `frontend-test-report`) |
 | test | `install:test` | A complete fresh install from the checkout in a Debian 13 container with systemd (`.github/scripts/install-test.sh`): HTTPS on port 443, the redirect on port 80, the service runs as its own user and answers |
-| test | `modules:lint` | Loads every built-in module and fails on any error (unknown step type, missing parameter, missing template, unknown handler) |
-| build | `package` | Builds the UI into `backend/proxer/static` (step `frontend:build`), then the Python wheel with the UI and the built-in modules inside it, and adds the other release files and the manifest `SHA256SUMS` with `.github/scripts/release-manifest.sh` (artifact `dist`) |
+| test | `modules:lint` | Loads every module of the test fixtures (`backend/tests/hub012/`) and fails on any error (unknown step type, missing parameter, missing template, unknown handler) |
+| build | `package` | Builds the UI into `backend/proxer/static` (step `frontend:build`), then the Python wheel with the UI and the hub snapshot inside it, and adds the other release files and the manifest `SHA256SUMS` with `.github/scripts/release-manifest.sh` (artifact `dist`) |
 | release | `release:upload` | On tags `vX.Y.Z`: checks the files against the manifest, signs the manifest with the release key (`SHA256SUMS.sig`), checks the signature against `install/release-signers`, and creates the GitHub release of the tag with all of it. Without the key it fails: there is no unsigned release |
 
 The workflow runs for pull requests, for pushes to `main`, for tags `vX.Y.Z`, and once a week on

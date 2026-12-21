@@ -334,8 +334,10 @@ seeded into the workspace. With the hub they are gone from the package: `load_mo
 workspace only, a new workspace starts with no modules, no images, an empty baseline and no default
 image, and the first login offers the set `base` and an image.
 
-A workspace from 0.12 or older is migrated once on start, after all older migrations, without
-network, from the bundled snapshot, in one commit:
+A workspace from 0.12 or older is migrated once on start (`Store.migrate_hub()`), without network,
+from the bundled snapshot, in one commit. It runs after the older migrations that change which modules
+the workspace names (the split of `base` and `router`) and before the one that reads the modules (the
+names of secret inputs):
 
 1. **Used modules are copied.** Every module id named by a machine (`vms/*.yaml`), a physical host
    (`hosts/*.yaml`), the baseline, a job definition or an image's `vm_defaults`, that is in the
@@ -347,10 +349,21 @@ network, from the bundled snapshot, in one commit:
    `modified` (or `hub` when it happens to be identical). Other ids stay `own`.
 3. **Images stay.** Every `images/<id>.yaml` is kept as it is; one whose id is in the snapshot is
    recorded in the lock with the snapshot's version and definition hash.
-4. **Baseline and default image stay.** A workspace without `baseline.yaml` gets the file written
-   with the seven modules it had by default until now (they are copied by rule 1); `default_image`
-   in `proxer.yaml` is written out the same way when it was left to the old default.
-5. The migration runs once: it is skipped when `hub.lock.yaml` exists.
+4. **Baseline and default image stay.** A workspace without `baseline.yaml`, or with one that has no
+   `modules` key, gets the seven modules it had by default until now written out (they are copied by
+   rule 1); `default_image` in `proxer.yaml` is written out the same way when it was left to the old
+   default.
+5. **Once.** The marker `.proxer/hub-migrated` says that the migration ran; a new workspace gets the
+   marker when it is created. `hub.lock.yaml` is not the sign: a Proxer that already had the hub but
+   still carried the modules may have written it before the migration. Lock entries that exist are
+   kept, the migration only adds the missing ones.
+6. **A module that cannot be copied** (a damaged snapshot) is logged, the rest is done, and the next
+   start tries again; the marker is written when nothing failed.
+
+The marker is runtime state, not part of git. A workspace that arrives without `.proxer/` (a clone of
+its git remote on a new installation) is migrated again, which changes nothing but two things: a
+module it names and does not have is copied from the snapshot, and a module with an id of the
+snapshot and no lock entry is recorded as coming from it.
 
 What an existing installation does must not change by the upgrade.
 

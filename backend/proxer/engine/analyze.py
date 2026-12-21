@@ -14,24 +14,28 @@ import base64
 import json
 import re
 import shlex
+from pathlib import Path
 from typing import Any
 
 import yaml
 
 from ..models import Host
-from .modules import BUILTIN_DIR, Module
+from .modules import Module
 from .ssh import Connection
 from .updates import sections
 
 MAX_FILE = 256 * 1024
 MAX_ITEMS = 200
-# Package that shows a built-in module's software is there (the first one found counts).
+# Package that shows the software of a module of the hub is there (the first one found counts). A module
+# counts when it is installed in the workspace; one that is not is reported with ``installed: false``.
 MODULE_PACKAGES: dict[str, tuple[str, ...]] = {
     "docker": ("docker-ce", "docker.io"), "nginx": ("nginx",), "apache": ("apache2",),
     "mariadb": ("mariadb-server",), "postgresql": ("postgresql",),
     "node-exporter": ("prometheus-node-exporter",), "firewall": ("ufw",), "zsh": ("zsh",),
     "prometheus": ("prometheus",), "grafana": ("grafana", "grafana-enterprise"),
 }
+# The module an imported Docker Compose stack is made from. It is not part of Proxer: it comes from the hub.
+STACK_MODULE = "compose-app"
 STACK_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
 SECRET_WORD_RE = re.compile(r"pass|secret|token|api_?key|private_?key|credential", re.I)
 # Enabled services every Debian or Ubuntu has: not worth listing.
@@ -64,8 +68,7 @@ true
 
 def analyze(conn: Connection, host: Host, modules: dict[str, Module]) -> dict[str, Any]:
     """{error, modules, stacks, containers, ports, services}: see the module text."""
-    wanted = {m: p for m, p in MODULE_PACKAGES.items() if m in modules}
-    r = conn.run(SCRIPT % " ".join(sorted(p for ps in wanted.values() for p in ps)), timeout=90)
+    r = conn.run(SCRIPT % " ".join(sorted(p for ps in MODULE_PACKAGES.values() for p in ps)), timeout=90)
     empty: dict[str, Any] = {"error": None, "modules": [], "stacks": [], "containers": [], "ports": [], "services": []}
     if not r.ok:
         return {**empty, "error": (r.err.strip().splitlines() or ["the host did not answer"])[-1][:200]}
@@ -73,10 +76,11 @@ def analyze(conn: Connection, host: Host, modules: dict[str, Module]) -> dict[st
     installed = set(sec.get("packages", []))
     have = {m.id for m in host.modules}
     found = []
-    for mid, names in wanted.items():
+    for mid, names in MODULE_PACKAGES.items():
         hit = [p for p in names if p in installed]
-        if hit:
-            found.append({"id": mid, "name": modules[mid].name, "packages": hit, "in_spec": mid in have})
+        if hit:  # ``installed``: the module is in the workspace; without it, it has to come from the hub first
+            found.append({"id": mid, "name": modules[mid].name if mid in modules else mid, "packages": hit,
+                          "in_spec": mid in have, "installed": mid in modules})
     stacks, single = _containers(sec.get("containers", []))
     out_stacks = [_stack(conn, host, name, s, modules) for name, s in sorted(stacks.items())[:MAX_ITEMS]]
     services = [s.removesuffix(".service") for s in sec.get("services", []) if not SYSTEM_SERVICES.match(s)]
@@ -155,6 +159,8 @@ def _stack(conn: Connection, host: Host, name: str, s: dict, modules: dict[str, 
     in_spec = mid in {m.id for m in host.modules}
     if mid in modules and not in_spec:
         conflicts.append(f"there is already a module '{mid}'")
+    if stack_module_missing(modules) and not in_spec:
+        conflicts.append(stack_module_missing(modules))
     return {"name": name, **s, "env_file": env is not None, "module": mid, "in_spec": in_spec,
             "importable": not conflicts and not in_spec, "conflicts": conflicts}
 
@@ -222,9 +228,25 @@ def compose_conflicts(text: str, name: str, in_place: bool = False) -> list[str]
     return out
 
 
-def stack_module(mid: str, host: str, name: str, compose: str, env_secret: str | None) -> dict:
-    """The workspace module of an imported stack: the built-in compose-app with this stack as defaults."""
-    spec = yaml.safe_load((BUILTIN_DIR / "compose-app" / "module.yaml").read_text())
+def needs_module(module_id: str, what: str) -> str:
+    """The sentence for a feature that needs a module the workspace does not have."""
+    return f"{what} needs the module '{module_id}', which is not installed: install it from the hub first"
+
+
+def stack_module_missing(modules: dict[str, Module]) -> str:
+    """Why no stack can be imported ("" when one can): the module the import builds on has to be installed."""
+    mod = modules.get(STACK_MODULE)
+    if mod is None:
+        return needs_module(STACK_MODULE, "the import of a Docker Compose stack")
+    if mod.errors:
+        return f"the module '{STACK_MODULE}' has errors: fix them or install it from the hub again"
+    return ""
+
+
+def stack_module(base: Module, mid: str, host: str, name: str, compose: str, env_secret: str | None) -> dict:
+    """The workspace module of an imported stack: the workspace's compose-app (``base``, installed from the
+    hub) with this stack as defaults."""
+    spec = yaml.safe_load((Path(base.path) / "module.yaml").read_text())
     spec.update(id=mid, name=f"{name} (from {host})",
                 description=f"Docker Compose stack {name}, imported from {host}.")
     spec.pop("requires", None)  # Docker is there already, maybe the distribution's: not ours to replace

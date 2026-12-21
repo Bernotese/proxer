@@ -3,16 +3,18 @@ workspaces that still name the old ones, and the monitoring, sudo, apt and log m
 import base64
 import configparser
 import re
+import shutil
 from pathlib import Path
 
+import hub012
 import pytest
 import yaml
+from hub012 import hub_modules
 
 from proxer.engine import NullReporter
 from proxer.engine.modules import (
     build_step,
     check_inputs,
-    load_modules,
     make_env,
     order_modules,
     plan_lines,
@@ -21,10 +23,10 @@ from proxer.engine.modules import (
     vm_context,
 )
 from proxer.engine.ssh import Result
-from proxer.models import BASELINE_MODULES, VM, Baseline, Host
+from proxer.models import LEGACY_BASELINE_MODULES, VM, Baseline, Host
 from proxer.store import Store, split_selections
 
-BASE = list(BASELINE_MODULES)
+BASE = list(LEGACY_BASELINE_MODULES)  # the base setup: what `base` was split into, the hub's set `base`
 ADDED = ["apt", "unattended-upgrades", "sudo", "journald", "logrotate", "timezone", "qemu-guest-agent",
          "ssh-hardening", "node-exporter", "prometheus", "grafana", "portainer"]
 FACTS = {"os_id": "debian", "os_version": "13", "codename": "trixie", "arch": "amd64", "hostname": "web01",
@@ -32,7 +34,7 @@ FACTS = {"os_id": "debian", "os_version": "13", "codename": "trixie", "arch": "a
 
 
 def ctx(mid, given=None, vm=None, secrets=None):
-    mod = load_modules()[mid]
+    mod = hub_modules()[mid]
     return mod, {"inputs": resolve_inputs(mod, given or {}, secrets or {}),
                  "vm": vm_context(vm or VM(name="web01"), "10.0.0.5", {}, [mid]), "facts": FACTS,
                  "registered": {}, "item": None}
@@ -72,8 +74,8 @@ class Guest:
 # --- the catalog ------------------------------------------------------------------------------------
 @pytest.mark.parametrize("mid", ADDED)
 def test_modules_lint_and_preview(mid):
-    mod = load_modules()[mid]
-    assert mod.errors == [] and mod.source == "builtin"
+    mod = hub_modules()[mid]
+    assert mod.errors == [] and mod.source == "workspace"
     assert mod.notes and mod.category and mod.icon
     for key, spec in mod.inputs.items():
         assert spec.label, f"{mid}.{key} has no label"
@@ -83,9 +85,9 @@ def test_modules_lint_and_preview(mid):
 
 
 def test_base_and_the_all_in_one_router_are_gone():
-    mods = load_modules()
+    mods = hub_modules()
     assert "base" not in mods
-    assert Baseline().modules and [m.id for m in Baseline().modules] == BASE
+    assert Baseline().modules == [] and hub012.set_modules("base") == BASE  # a new baseline is empty
     assert all(i in mods for i in BASE)
     # the base setup still runs first, before a firewall, Docker or an application
     order, warn = order_modules(["nginx", "docker", "firewall", *reversed(BASE)], mods)
@@ -99,7 +101,7 @@ def test_base_and_the_all_in_one_router_are_gone():
                                   ["docker", "portainer"]])
 def test_modules_run_end_to_end_on_a_fake_guest(mids):
     conn = Guest()
-    res = run_modules(conn, vm_context(VM(name="web01"), "10.0.0.5"), [(m, {}) for m in mids], load_modules(), {},
+    res = run_modules(conn, vm_context(VM(name="web01"), "10.0.0.5"), [(m, {}) for m in mids], hub_modules(), {},
                       NullReporter())
     assert not res.failed, [r.to_dict() for r in res.results if r.status == "failed"]
     assert {r.module for r in res.results} == set(mids) - {"disks"}  # no data disks: nothing to do there
@@ -109,7 +111,7 @@ def test_modules_run_end_to_end_on_a_fake_guest(mids):
 def test_base_setup_writes_what_the_base_module_wrote():
     """Same files, same settings as the single `base` module had with its defaults."""
     conn = Guest()
-    res = run_modules(conn, vm_context(VM(name="web01"), "10.0.0.5"), [(m, {}) for m in BASE], load_modules(), {},
+    res = run_modules(conn, vm_context(VM(name="web01"), "10.0.0.5"), [(m, {}) for m in BASE], hub_modules(), {},
                       NullReporter())
     assert not res.failed
     joined, files = "\n".join(conn.scripts), conn.files()
@@ -139,8 +141,8 @@ def test_switches_of_the_base_setup():
     assert 'Origins-Pattern:: "origin=*";' in out and 'Package-Blacklist:: "linux-";' in out
     assert 'Mail "ops@example.org";' in out and 'MailReport "only-on-error";' in out
     assert 'Remove-Unused-Dependencies "true";' in out
-    assert check_inputs(load_modules()["unattended-upgrades"], {"reboot_time": "25:00"})
-    assert check_inputs(load_modules()["timezone"], {"timezone": "a b"})
+    assert check_inputs(hub_modules()["unattended-upgrades"], {"reboot_time": "25:00"})
+    assert check_inputs(hub_modules()["timezone"], {"timezone": "a b"})
     # a physical host keeps its initramfs and gets no guest agent
     mod, c = ctx("qemu-guest-agent", vm=Host(name="pi", address="10.0.0.9"))
     assert all("skipped: when" in x for x in plan_lines(mod, c["inputs"], c["vm"]))
@@ -171,7 +173,7 @@ def test_apt_proxy_sources_and_removed_packages():
     assert s.p("state") == "present" and s.p("content").splitlines()[1:] == [line]
     assert step("apt", "Extra package sources").p("state") == "absent"
     assert step("apt", "Removed packages", {"absent": ["nano"]}).p("state") == "absent"
-    mod = load_modules()["apt"]
+    mod = hub_modules()["apt"]
     assert check_inputs(mod, {"sources": line}) == []
     for bad in ("deb https://x.org stable main; rm -rf /", "rpm https://x.org stable", "deb file:///tmp x"):
         assert check_inputs(mod, {"sources": bad}), bad
@@ -188,7 +190,7 @@ def test_logrotate_rules():
     assert "compress" not in render("logrotate", "proxer.j2", {"paths": ["/x.log"], "compress": False})
     assert step("logrotate", "Compression", {"compress": False}).p("line") == "#compress"
     assert step("logrotate", "How often", {"frequency": "monthly"}).p("line") == "monthly"
-    assert check_inputs(load_modules()["logrotate"], {"paths": ["/var/log/x.log { }"]})
+    assert check_inputs(hub_modules()["logrotate"], {"paths": ["/var/log/x.log { }"]})
 
 
 # --- sudo -----------------------------------------------------------------------------------------------
@@ -206,9 +208,9 @@ def test_sudo_rules_keep_proxer_in():
     root = render("sudo", "sudoers.j2", vm=VM(name="web01", user="root"))
     assert "NOPASSWD" not in root and "Defaults use_pty" in root
     assert "Defaults !use_pty" in render("sudo", "sudoers.j2", {"use_pty": False})
-    assert check_inputs(load_modules()["sudo"], {"admins": ["Alice Smith"]})
+    assert check_inputs(hub_modules()["sudo"], {"admins": ["Alice Smith"]})
     # never written straight into /etc/sudoers.d: staged, checked by visudo, then moved
-    mod = load_modules()["sudo"]
+    mod = hub_modules()["sudo"]
     assert step("sudo", "New sudo rules").p("dest") == "/etc/proxer/60-proxer-sudo.new"
     cmd = step("sudo", "sudo rules checked and in place").p("cmd")
     assert cmd.index("visudo -cf") < cmd.index("/etc/sudoers.d/60-proxer-sudo") and "exit 1" in cmd
@@ -221,7 +223,7 @@ def test_node_exporter_arguments():
     args = step("node-exporter", "Settings", {"port": 9200, "listen_address": "10.0.0.5", "collectors": ["systemd"],
                                               "disabled_collectors": ["wifi"]}).p("content")
     assert 'ARGS="--web.listen-address=10.0.0.5:9200 --collector.systemd --no-collector.wifi"' in args
-    mod = load_modules()["node-exporter"]
+    mod = hub_modules()["node-exporter"]
     assert check_inputs(mod, {"collectors": ["x --web.config.file=/etc/shadow"]})
     assert check_inputs(mod, {"extra_args": 'a" ; id "'})  # read by systemd (EnvironmentFile), never by a shell
     assert check_inputs(mod, {"extra_args": "--collector.filesystem.mount-points-exclude=^/(dev|proc)($|/)"}) == []
@@ -246,7 +248,7 @@ def test_prometheus_config_is_valid_yaml():
                                                 "external_url": "https://prom.lab"}).p("content")
     assert "--web.listen-address=:9091 --storage.tsdb.retention.time=30d --storage.tsdb.retention.size=10GB" in args
     assert "--web.external-url=https://prom.lab" in args
-    mod = load_modules()["prometheus"]
+    mod = hub_modules()["prometheus"]
     assert check_inputs(mod, {"jobs": "bad job=10.0.0.1:1"}) and check_inputs(mod, {"node_targets": ["a b"]})
     assert check_inputs(mod, {"retention": "forever"}) and check_inputs(mod, {"external_url": 'x" --y'})
     # promtool checks the new file before it replaces the running one
@@ -264,7 +266,7 @@ def test_grafana_settings_and_data_source():
     assert ini["security"]["admin_user"] == "admin" and "s3cret-pw" in ini["security"]["admin_password"]
     assert ini["auth.anonymous"]["enabled"] == "true" and ini["users"]["allow_sign_up"] == "false"
     assert "admin_password" not in render("grafana", "grafana.ini.j2")  # empty: Grafana's own first login
-    mod = load_modules()["grafana"]
+    mod = hub_modules()["grafana"]
     assert mod.inputs["admin_password"].type == "secret"
     settings = next(s for s in mod.steps if s.get("name") == "Settings")["template"]
     assert settings["sensitive"] is True and settings["mode"] == "0640"  # the password never shows in a diff
@@ -288,8 +290,8 @@ def test_portainer_server_and_agent():
     assert agent["services"]["agent"]["ports"] == ["9001:9001"]
     ee = yaml.safe_load(render("portainer", "compose.yaml.j2", {"edition": "ee"}))
     assert ee["services"]["portainer"]["image"] == "portainer/portainer-ee:lts"
-    assert check_inputs(load_modules()["portainer"], {"version": "lts; id"})
-    _, warn = order_modules(["portainer"], load_modules())
+    assert check_inputs(hub_modules()["portainer"], {"version": "lts; id"})
+    _, warn = order_modules(["portainer"], hub_modules())
     assert warn == ["'portainer' expects 'docker' on the same VM"]
 
 
@@ -316,7 +318,7 @@ def test_split_selections_base():
     assert [s["id"] for s in mixed].count("timezone") == 1
     assert {"id": "timezone", "inputs": {"timezone": "UTC"}} in mixed
     # every input the base module had is carried over, and only to inputs that exist
-    mods = load_modules()
+    mods = hub_modules()
     for sel in split_selections(old):
         assert set(sel.get("inputs", {})) <= set(mods[sel["id"]].inputs), sel
 
@@ -336,7 +338,7 @@ def test_split_selections_router():
     assert out["router-firewall"] == {"wan": "0", "lan": "2", "trust_lan": False, "input_allow": ["80/tcp"],
                                       "allow_from_wan": ["192.168.1.20/32"]}
     assert out["port-forward"] == {"wan": "0", "lan": "2", "forwards": ["8080/tcp=10.10.0.10:80"]}
-    mods = load_modules()
+    mods = hub_modules()
     for mid, inputs in out.items():
         assert set(inputs) <= set(mods[mid].inputs) and check_inputs(mods[mid], inputs) == [], mid
 
@@ -355,6 +357,9 @@ def test_split_selections_router():
 def _old_workspace(root: Path) -> Store:
     st = Store(root)
     st.init()
+    for d in (root / "modules").iterdir():  # up to 0.12 the modules were part of Proxer, not of the workspace
+        if d.is_dir():
+            shutil.rmtree(d)
     w = lambda rel, data: (root / rel).write_text(yaml.safe_dump(data, sort_keys=False))  # noqa: E731
     w("baseline.yaml", {"enabled": True, "modules": [{"id": "base", "inputs": {"timezone": "UTC"}},
                                                     {"id": "node-exporter"}], "exclude": []})
@@ -402,6 +407,7 @@ def test_old_workspace_is_migrated_on_start(tmp_path):
     assert "id: base" in (tmp_path / "ws/vms/broken.yaml").read_text()  # a file that does not load stays
 
     # what runs on the machines: every module exists, and a machine with its own entries still overrides
+    hub012.install_modules(tmp_path / "ws")
     mods = st.modules()
     for vm in st.list_machines():
         ids = [i for i, _, _ in st.selections(vm)]
@@ -423,10 +429,10 @@ def test_a_workspace_with_its_own_base_module_keeps_it(tmp_path):
     assert st.modules()["base"].source == "workspace"
 
 
-def test_a_new_workspace_starts_with_the_split_baseline(tmp_path):
+def test_the_set_base_is_the_split_baseline(tmp_path):
     st = Store(tmp_path / "ws")
     st.init()
     data = yaml.safe_load((tmp_path / "ws/baseline.yaml").read_text())
     assert [m["id"] for m in data["modules"]] == BASE
-    assert [i for i, _, _ in st.selections(VM(name="web01"))] == BASE
+    assert [i for i, _, _ in st.selections(VM(name="web01", image="debian-13"))] == BASE
     assert st.selections(Host(name="pi", address="10.0.0.9")) == []  # a host: baseline off by default

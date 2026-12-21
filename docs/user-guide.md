@@ -545,7 +545,7 @@ The Images page shows the built template (VM ID and name) for every image.
 | Extra cloud-config | Further cloud-init keys as JSON (e.g. `{"ntp": {"enabled": true}}`). `runcmd`, `packages` and `write_files` there are added to Proxer's own. |
 | New machines | vCPUs, memory, disk and modules a new machine starts with in the editor when it picks this image |
 
-**From catalog** adds one of the official images Proxer knows, or starts your own image from one
+**From catalog** adds one of the images of the hub ([hub.md](hub.md)), or starts your own image from one
 (**Customise a copy**). **Duplicate** does the same for an image you already have. The **cloud-init**
 tab shows the vendor data a build would use.
 
@@ -1021,7 +1021,7 @@ Modules configure the inside of a guest. The **Modules** page gives an overview 
   *Yours*, *Needs attention*, and one chip per category.
 - Three views:
   - **Catalog**: compact cards grouped by category. Each card shows the icon, name and id, a
-    one-line description, how many machines use it, built-in / yours / your override, baseline,
+    one-line description, how many machines use it, where it comes from (the hub or yours), baseline,
     invalid or drift badges, the number of steps and inputs, its ports, and what it needs or
     conflicts with.
   - **Machines × modules**: a row per machine, a column per module in use. **B** = the module
@@ -1049,8 +1049,7 @@ Click a module for its page. A bar at the top jumps to its sections:
 
 ### Create and edit modules in the UI
 
-**New module** opens the editor; **Edit** (your modules), **Customize** (built-in ones) and
-**Duplicate** open it for an existing one. Tabs:
+**New module** opens the editor; **Edit** and **Duplicate** open it for an existing one. Tabs:
 
 | Tab | What you set |
 |---|---|
@@ -1064,12 +1063,12 @@ Click a module for its page. A bar at the top jumps to its sections:
 The right side shows a live preview, the checks (the same lint as `modules:lint`: unknown step
 types and parameters, missing templates, unknown handlers, bad patterns) and the run order.
 **Save & commit** is only enabled when the module is valid; it writes `modules/<id>/` in the
-workspace and commits it. Customizing a built-in module saves your copy under the same id, which
-replaces the built-in one; deleting your copy brings the built-in one back. A module that
-machines still use cannot be deleted.
+workspace and commits it. A module installed from the hub is edited the same way: it is a folder
+in your workspace like any other, and the hub then shows it as changed here (see [hub.md](hub.md)).
+A module that machines still use cannot be deleted.
 
-A new module or a duplicate cannot take the id of an existing one (built-in or yours); to change
-a built-in module, open it and use **Customize**. While you edit the YAML by hand, the other tabs
+A new module or a duplicate cannot take the id of an existing one. While you edit the YAML by
+hand, the other tabs
 are locked until you apply or discard it, and the checks and Save use exactly that YAML. Save
 stays disabled while the checks run and when an input or handler name is used twice. Files the
 editor cannot show (binary, larger than 256 KiB, in a subfolder) are listed under *Templates &
@@ -1100,17 +1099,22 @@ names, and a `router` entry becomes `router` plus the modules for what was switc
 firewall, port forwards). The guests end up configured as before; the change is one commit in the
 workspace (History). A module `base` or `router` of your own in `modules/` is left as it is.
 
-### Built-in modules
+### Modules of the hub
+
+Proxer ships no modules itself. They are installed from the hub ([hub.md](hub.md)) into `modules/` of
+your workspace, one by one or as a set (`base` is the base setup below, `router` the router modules).
+A workspace that was created with Proxer 0.12 or older keeps the modules it uses: the upgrade copies
+them into `modules/` once, unchanged. These are the modules of the official hub:
 
 | Module | What it does | Inputs |
 |---|---|---|
-| `disks` | Sets up the data disks of the machine as its layout says: partition table, partitions, ext4/xfs/swap, fstab entry, mount. Only adds, never formats again. Does nothing without data disks. In the baseline by default. See [Disks and partitions](#disks-and-partitions). | none (the layout of the machine) |
-| `qemu-guest-agent` | The guest agent Proxmox reads addresses through; on dracut guests (Ubuntu 26.04+) no networking in the initramfs. Does nothing on a physical host. In the baseline by default. | none |
-| `timezone` | The machine's timezone. In the baseline by default. | `timezone` |
-| `apt` | Packages to install and to remove, an APT proxy, extra package sources, recommended packages on or off, optional package upgrade on every run (`upgrade`, off by default: updates are rolled out from the Updates page or an `upgrade` job). In the baseline by default. | `packages`, `absent`, `upgrade`, `proxy`, `install_recommends`, `sources` |
-| `unattended-upgrades` | Daily automatic security updates, optionally all updates, with optional automatic reboot, held-back packages and a mail report. In the baseline by default. | `enabled`, `all_updates`, `auto_reboot`, `reboot_time`, `remove_unused_kernels`, `remove_unused_dependencies`, `blacklist`, `mail`, `mail_only_on_error` |
-| `ssh-hardening` | SSH logins with keys only, no root password login (`/etc/ssh/sshd_config.d/10-proxer.conf`). In the baseline by default; for everything else about sshd see `ssh`. | `enabled` |
-| `journald` | Limits of the systemd journal: size, free space, retention time, storage, compression, forwarding to syslog. Only what is set is written. In the baseline by default. | `max_use`, `keep_free`, `max_file_size`, `retention`, `storage`, `compress`, `forward_to_syslog` |
+| `disks` | Sets up the data disks of the machine as its layout says: partition table, partitions, ext4/xfs/swap, fstab entry, mount. Only adds, never formats again. Does nothing without data disks. Part of the set `base`. See [Disks and partitions](#disks-and-partitions). | none (the layout of the machine) |
+| `qemu-guest-agent` | The guest agent Proxmox reads addresses through; on dracut guests (Ubuntu 26.04+) no networking in the initramfs. Does nothing on a physical host. Part of the set `base`. | none |
+| `timezone` | The machine's timezone. Part of the set `base`. | `timezone` |
+| `apt` | Packages to install and to remove, an APT proxy, extra package sources, recommended packages on or off, optional package upgrade on every run (`upgrade`, off by default: updates are rolled out from the Updates page or an `upgrade` job). Part of the set `base`. | `packages`, `absent`, `upgrade`, `proxy`, `install_recommends`, `sources` |
+| `unattended-upgrades` | Daily automatic security updates, optionally all updates, with optional automatic reboot, held-back packages and a mail report. Part of the set `base`. | `enabled`, `all_updates`, `auto_reboot`, `reboot_time`, `remove_unused_kernels`, `remove_unused_dependencies`, `blacklist`, `mail`, `mail_only_on_error` |
+| `ssh-hardening` | SSH logins with keys only, no root password login (`/etc/ssh/sshd_config.d/10-proxer.conf`). Part of the set `base`; for everything else about sshd see `ssh`. | `enabled` |
+| `journald` | Limits of the systemd journal: size, free space, retention time, storage, compression, forwarding to syslog. Only what is set is written. Part of the set `base`. | `max_use`, `keep_free`, `max_file_size`, `retention`, `storage`, `compress`, `forward_to_syslog` |
 | `logrotate` | Global logrotate defaults (how often, how many old files, compression) and rotation of your own log files; checked with `logrotate -d` | `frequency`, `rotate`, `compress`, `dateext`, `paths`, `paths_frequency`, `paths_rotate`, `paths_max_size`, `copytruncate` |
 | `sudo` | Who may use sudo with or without a password, own sudoers rules and sudo's defaults in `/etc/sudoers.d/60-proxer-sudo`, checked with `visudo` before it is put in place; Proxer's own login always keeps its access | `admins`, `nopasswd_admins`, `rules`, `timestamp_timeout`, `log_commands`, `use_pty`, `passwd_tries` |
 | `firewall` | ufw: deny incoming except SSH and the listed ports, optionally only from one network | `allow` (e.g. 80/tcp), `allow_from` (CIDR) |
@@ -1442,7 +1446,7 @@ Modules whose `os` list does not include the guest's OS are skipped.
 ### Your own modules
 
 Use the editor above, or put a folder `modules/<id>/` with a `module.yaml` into the workspace
-with git. A folder with the id of a built-in module replaces it. The format, all ten step types
+with git. The format, all ten step types
 and a complete example are in [modules.md](modules.md). Errors in a module appear on the Modules
 page; a VM with an invalid module reports that module as failed.
 
@@ -2702,12 +2706,12 @@ stays until you run `bootstrap.sh --remove` there.
 
 ### Users on a host
 
-The built-in module `users` creates login users with SSH keys, groups and sudo, and removes the ones you
+The module `users` (from the hub) creates login users with SSH keys, groups and sudo, and removes the ones you
 list. It works on VMs too.
 
 ### Find and import applications
 
-**Analyse applications** looks at what runs on a connected host: software a built-in module covers, Docker
+**Analyse applications** looks at what runs on a connected host: software a module of the hub covers, Docker
 Compose stacks, other containers, open ports and enabled services. It only reads, and it only runs when you
 press the button: adding a host, the bootstrap, connection checks, updates and schedules never start it.
 

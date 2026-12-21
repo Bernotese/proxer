@@ -37,7 +37,7 @@ import yaml
 from pydantic import ValidationError
 
 from . import __version__
-from .engine.modules import BUILTIN_DIR, SEMVER_RE, Module, load_module, version_text, version_tuple
+from .engine.modules import SEMVER_RE, Module, load_module, version_text, version_tuple
 from .models import HUB_INDEX, ID_RE, Image
 from .store import Store
 
@@ -911,8 +911,7 @@ class Hub:
             if st["state"] == "own":
                 raise HubError(f"module {module_id} was written here, it did not come from a hub: delete it on "
                                "the Modules page (DELETE /api/modules/<id>)")
-            # While modules still ship inside Proxer, removing an override falls back to that one.
-            users = [] if (BUILTIN_DIR / module_id).is_dir() else module_users(self.store, module_id)
+            users = module_users(self.store, module_id)
             if users:
                 raise HubError(f"module {module_id} is still used by {', '.join(users)}; remove it there first",
                                used_by=users)

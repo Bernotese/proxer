@@ -1,0 +1,9 @@
+[timezone] Timezone
+  - Timezone
+[firewall] Firewall (ufw)
+  - Install ufw
+  - Default policies
+  - Allow SSH
+  - Allowed ports
+  - Allowed ports from the network  (skipped: when)
+  - Firewall on

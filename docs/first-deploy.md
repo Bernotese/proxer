@@ -120,6 +120,10 @@ deploy?**. The same checks run on the CLI with `pct exec <CTID> -- proxer doctor
 
 ## 4. Build the Ubuntu 24.04 image
 
+A new Proxer has no modules and no images: both come from the hub ([hub.md](hub.md)). Install the set
+`base` (the base setup, which becomes your baseline) and add the image `ubuntu-24.04` from the hub first.
+Pick it as the default image under Settings, so a new machine starts with it.
+
 **Images > Ubuntu 24.04 > Build now** (or `POST /api/jobs {"action": "image-build", "target":
 "ubuntu-24.04"}`). The run:
 
@@ -135,7 +139,7 @@ on the image (e.g. `0 4 * * 0`, Sundays 04:00) to rebuild it weekly.
 
 ## 5. First VM
 
-1. **Machines > New machine.** Image `ubuntu-24.04`, DHCP, a module such as `docker` (the base setup comes from the baseline).
+1. **Machines > New machine.** Image `ubuntu-24.04`, DHCP, a module such as `docker` (install it from the hub first; the base setup comes from the baseline).
 2. Save. The spec lands in `vms/<name>.yaml` and is committed (History page). The preview shows
    the Proxmox settings and the module steps.
 3. **Review rollout** opens the Rollout page. Stage 2 is the plan: it lists the changes

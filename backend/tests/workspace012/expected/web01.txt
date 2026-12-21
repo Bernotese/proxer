@@ -1,0 +1,70 @@
+[disks] Disks and file systems
+  - Tools  (skipped: when)
+  - Helper script  (skipped: when)
+  - Partition table
+  - Partition
+  - Last partition grows with the disk
+  - File system
+  - Mounted
+  - File system fills its partition
+[qemu-guest-agent] QEMU guest agent
+  - Guest agent
+  - Guest agent running
+  - No networking in the initramfs (dracut, Ubuntu 26.04+)
+[timezone] Timezone
+  - Timezone
+[apt] APT packages
+  - APT proxy
+  - Recommended packages
+  - Extra package sources
+  - Package lists after a change of the sources  (skipped: when)
+  - Packages
+  - Removed packages  (skipped: when)
+  - Upgrade packages  (skipped: when)
+[unattended-upgrades] Unattended upgrades
+  - Unattended upgrades
+  - Daily update schedule
+  - Upgrade settings
+  - Upgrade settings removed  (skipped: when)
+[ssh-hardening] SSH hardening
+  - SSH hardening
+[journald] Journal (journald)
+  - Journal settings
+  - Journal settings removed (every field empty)  (skipped: when)
+[logrotate] Log rotation (logrotate)
+  - Install logrotate
+  - How often
+  - Old files kept
+  - Compression
+  - Date in the file name
+  - Own log files  (skipped: when)
+  - Own log files removed
+  - Daily run
+[docker] Docker
+  - Prerequisites
+  - Docker repository
+  - Docker Engine
+  - Log rotation
+  - Docker running
+  - Users in the docker group
+[node-exporter] Node exporter
+  - Install node exporter
+  - Settings
+  - Node exporter running
+[nginx] Nginx
+  - Install nginx
+  - Default site
+  - Default site enabled
+  - Nginx running
+[greeter] Greeter
+  - Greeting
+[motd] My Login message (MOTD)
+  - Ubuntu motd-news off
+  - Ubuntu motd-news timer off
+  - Vendor login scripts off
+  - Static /etc/motd emptied
+  - figlet  (skipped: when)
+  - Update counter
+  - Update counter after apt runs
+  - First update count
+  - Login message
