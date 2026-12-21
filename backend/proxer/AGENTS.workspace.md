@@ -3,7 +3,8 @@
 This git repository is the desired state of a Proxmox homelab managed by Proxer. Proxer
 rewrites this file on every start; do not edit it. Edit the YAML files below, or (better)
 use the API, which validates input and commits for you. An MCP client can use the same API as
-tools at `POST /api/mcp` (with an API token); `rollout_preview` shows what a deploy would do.
+tools at `POST /api/mcp` (with an API token): the tool `guide` explains the workflows step by step,
+`rollout_preview` shows what a deploy would do.
 
 ## Layout
 

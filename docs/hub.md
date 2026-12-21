@@ -308,7 +308,8 @@ CLI: `proxer hub list [--installed|--updates]`, `proxer hub install <id>[@versio
 `proxer hub install --set <id> [--images]`, `proxer hub remove <id>`, `proxer hub refresh`. The CLI
 talks to the running service (like `proxer plan`), so each action is the same commit as from the UI;
 `proxer hub update` without ids updates every module and image that has an update. MCP tools:
-`hub_list`, `hub_preview`, `hub_install`, `hub_update`, `hub_remove`, each one REST call.
+`hub_list`, `hub_refresh`, `hub_updates`, `hub_preview`, `hub_install`, `hub_update`, `hub_remove`,
+`hub_install_set`, `hub_image_preview`, `hub_add_image`, `hub_update_image`, each one REST call.
 
 ## 6. The bundled snapshot
 
