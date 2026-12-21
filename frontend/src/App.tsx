@@ -76,8 +76,15 @@ const ADMIN_PAGES = new Set(['users', 'logs'])
 /** Pages about every machine at once: closed to somebody who is limited to some (access.py). */
 const WHOLE_PAGES = new Set(['variables', 'schedules', 'code', 'history', 'integrations', 'certificates'])
 const AREAS = NAV.flatMap((g) => g.items)
+/**
+ * The destinations that stay in the island on a narrow screen, each with its label. The others move into
+ * the menu at its end, which lists them by group (see "Narrow screens" in docs/ui-design.md).
+ */
+const PRIMARY = new Set(['', 'machines', 'jobs', 'updates'])
 const DIGITS = '1234567890'
 const LABELS = Object.fromEntries([HOME, ...AREAS, ...MORE, SETTINGS].map(([path, label]) => [path, label]))
+/** The areas a narrow screen shows in the menu instead of the island, by group. */
+const menuAreas = NAV.map((g) => ({ group: g.group, items: g.items.filter(([p]) => !PRIMARY.has(p)) })).filter((g) => g.items.length > 0)
 const SUB_LABELS: Record<string, string> = { new: 'New', edit: 'Edit' }
 
 /** The path shown beside the logo: the area, then what is open inside it. */
@@ -306,7 +313,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
         <nav className="island" aria-label="Main">
           <div className="island-scroll">
             <ul aria-label="Start">
-              <li>
+              <li className="nav-primary">
                 <a href="#/" className={section === '' ? 'island-home active' : 'island-home'} aria-label={HOME[1]} aria-current={section === '' ? 'page' : undefined}
                   title={`${HOME[1]} (D)`} aria-keyshortcuts="D">
                   <Icon name={HOME[2]} size={17} /><span>{HOME[1]}</span>
@@ -320,7 +327,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
                   {g.items.map(([path, label, icon]) => {
                     const key = DIGITS[AREAS.findIndex(([p]) => p === path)]
                     return (
-                      <li key={path}>
+                      <li key={path} className={PRIMARY.has(path) ? 'nav-primary' : undefined}>
                         <a href={`#/${path}`} className={section === path ? 'active' : ''} aria-current={section === path ? 'page' : undefined}
                           title={`${label} (${key})`} aria-keyshortcuts={key}>
                           <Icon name={icon} size={17} /><span>{label}</span>
@@ -334,12 +341,27 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
           </div>
           <span className="island-sep" aria-hidden="true" />
           <div ref={moreBox}>
-            <button className={moreItems.some(([p]) => p === section) ? 'island-more active' : 'island-more'} aria-haspopup="true" aria-expanded={more}
-              title="More pages" onClick={() => setMore((m) => !m)}>
-              <Icon name="more" size={17} /><span>More</span>
+            <button className={`island-more${moreItems.some(([p]) => p === section) ? ' active' : ''}${menuAreas.some((g) => g.items.some(([p]) => p === section)) ? ' active-narrow' : ''}`}
+              aria-haspopup="true" aria-expanded={more} title="More pages" onClick={() => setMore((m) => !m)}>
+              <Icon name="more" size={17} /><span className="more-wide">More</span><span className="more-narrow">Menu</span>
             </button>
             {more && (
               <div className="menu">
+                {/* shown on a narrow screen only: the areas that have no room in the island there */}
+                <div className="menu-narrow">
+                  {menuAreas.map((g) => (
+                    <Fragment key={g.group}>
+                      <div className="menu-group">{g.group}</div>
+                      {g.items.map(([path, label, icon]) => (
+                        <a key={path} href={`#/${path}`} className={section === path ? 'active' : ''} aria-current={section === path ? 'page' : undefined}
+                          onClick={() => setMore(false)}>
+                          <Icon name={icon} size={17} /><span>{label}</span>
+                        </a>
+                      ))}
+                    </Fragment>
+                  ))}
+                  <div className="menu-group">More</div>
+                </div>
                 {moreItems.map(([path, label, icon]) => (
                   <a key={path} href={`#/${path}`} className={section === path ? 'active' : ''} aria-current={section === path ? 'page' : undefined}
                     onClick={() => setMore(false)}>

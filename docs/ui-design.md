@@ -103,7 +103,8 @@ inputs are 38px high (`--control`). Focus is a 2px accent ring with a 2px gap, o
   ten areas in three groups (Build, Run, Trace) and **More** (hosts,
   rollout, integrations, certificates, users, system log). It stays in view while scrolling
   (`--sticky-top` is where sticky page parts stop below it). Add an area by adding one line to `NAV`
-  in `App.tsx`. Below 1180px the island shows icons only.
+  in `App.tsx`. Below 1180px only the main areas (`PRIMARY` in `App.tsx`: machines, jobs, updates) and
+  **More** keep their label, the others show their icon. See [Narrow screens](#narrow-screens) for 900px and below.
 - Keys: `Ctrl/Cmd+K` or `/` search, `D` the dashboard, `1`-`9` and `0` the ten areas, `,` settings, `T` light/dark,
   `?` the overview. They do nothing while typing in a field or while a dialog is open.
 - A flow in steps (new machine) is a row of `.steps` pills: the number in an accent circle on the open
@@ -118,6 +119,39 @@ inputs are 38px high (`--control`). Focus is a 2px accent ring with a 2px gap, o
 - Three labels keep reading and changing apart: "Check software" (run `check`, changes nothing) and
   "Apply software" (run `configure`) on a machine or host, from `SoftwareButtons`, and "Review rollout"
   (a page, starts nothing). Tooltip and accessible name carry the target and the effect.
+
+## Narrow screens
+
+The UI is checked at three widths: 390px (phone), 768px (tablet) and 1280px (desktop). The page itself
+never scrolls sideways; a wide table scrolls inside its `.table-wrap`.
+
+- **900px and below:** the island holds the dashboard and the main areas only (`PRIMARY`), each with
+  its label, and the button at its end is called **Menu**. The menu lists every other page by group
+  (Build, Run, Trace, More), so each page has a labelled entry at every width. At 520px and below the
+  label sits under the icon.
+- **A table whose columns do not fit gets a compact list** for these widths instead of a minimum
+  width. The hosts page is the pattern: `.host-list` shows name, state and the actions of each host,
+  and a "Details" button (`aria-expanded`, `aria-controls`) opens the other columns. Table and list
+  are built from the same cells (`parts()` in `Hosts.tsx`), CSS shows one of them (`.host-wide` is the
+  table), so the desktop table stays as it is.
+- Controls stay links and buttons in reading order, so the keyboard reaches them without extra work.
+
+Manual check after a change to the shell, the island or a list page, in light and dark:
+
+1. At 390px open Hosts and Machines with a long name (40+ characters) in the list. Nothing is cut
+   off, `document.documentElement.scrollWidth` equals `window.innerWidth`.
+2. Tab through the hosts list: name, "Details", the actions, in that order for each host. Enter on
+   "Details" opens and closes the details.
+3. Open **Menu**: all pages that are not in the island are there with their label, the open page is
+   marked, Escape closes it.
+4. At 768px the same, with the labels beside the icons. At 1280px the hosts page shows the table and
+   the island shows **More**.
+
+`frontend/src/pages/Hosts.test.tsx` covers the compact list (what it shows closed, the details,
+the actions).
+
+![Hosts and machines at 390, 768 and 1280px, light](screenshots/narrow-light.jpg)
+![The same in dark](screenshots/narrow-dark.jpg)
 
 ## Roles, read-only and unsaved changes
 
