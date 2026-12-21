@@ -8,15 +8,18 @@ The checks are a GitHub Actions workflow, `.github/workflows/ci.yml`, on GitHub'
 | lint | `backend:lint` | `ruff check` on the backend |
 | lint | `frontend:lint` | `oxlint` and the TypeScript compiler |
 | lint | `backend:lock` | `backend/requirements.lock` is what `make lock` writes for `pyproject.toml` |
-| lint | `install:lint` | `shellcheck` on the installers in `install/` and the host bootstrap script; then `.github/scripts/host-test.sh`: the storage mount and the update snapshot of `install/proxer.sh` against stand-ins for `pct` and `pvesh` |
+| lint | `install:lint` | `shellcheck` on the installers in `install/` and the host bootstrap script; then `.github/scripts/host-test.sh`: the storage mount and the update snapshot of `install/proxer.sh` against stand-ins for `pct` and `pvesh`; and `.github/scripts/release-test.sh`: the release manifest, its signature and their check in both installers, with a key made for the run (a matching release, changed and added files, a changed manifest, another key, another namespace, a missing signature) |
+| audit | `deps:python` | `pip-audit` on `backend/requirements.lock`: known vulnerabilities in the locked Python dependencies |
+| audit | `deps:npm` | `npm audit` on `frontend/package-lock.json`: known high or critical vulnerabilities in the locked npm dependencies |
 | test | `backend:test` | `pytest` against a mocked Proxmox API and a local SSH stand-in (JUnit report as artifact `backend-test-report`) |
 | test | `frontend:test` | `vitest` on the UI's logic: session expiry and retry in `api.ts`, router, run and job helpers, formatting (JUnit report as artifact `frontend-test-report`) |
 | test | `install:test` | A complete fresh install from the checkout in a Debian 13 container with systemd (`.github/scripts/install-test.sh`): HTTPS on port 443, the redirect on port 80, the service runs as its own user and answers |
 | test | `modules:lint` | Loads every built-in module and fails on any error (unknown step type, missing parameter, missing template, unknown handler) |
-| build | `package` | Builds the UI into `backend/proxer/static` (step `frontend:build`), then the Python wheel with the UI and the built-in modules inside it, and adds `requirements.lock` and `SHA256SUMS` (artifact `dist`) |
-| release | `release:upload` | On tags `vX.Y.Z`: creates the GitHub release of the tag with the wheel, `requirements.lock` and `SHA256SUMS` |
+| build | `package` | Builds the UI into `backend/proxer/static` (step `frontend:build`), then the Python wheel with the UI and the built-in modules inside it, and adds the other release files and the manifest `SHA256SUMS` with `.github/scripts/release-manifest.sh` (artifact `dist`) |
+| release | `release:upload` | On tags `vX.Y.Z`: checks the files against the manifest, signs the manifest with the release key (`SHA256SUMS.sig`), checks the signature against `install/release-signers`, and creates the GitHub release of the tag with all of it. Without the key it fails: there is no unsigned release |
 
-The workflow runs for pull requests, for pushes to `main`, and for tags `vX.Y.Z`.
+The workflow runs for pull requests, for pushes to `main`, for tags `vX.Y.Z`, and once a week on
+`main` (for the dependency audits).
 
 ## Workflow
 
@@ -54,12 +57,112 @@ pip install --no-deps --no-build-isolation --no-index backend/
 The UI is pinned by `frontend/package-lock.json` (`npm ci`); update it with `npm install` in
 `frontend/`.
 
+## Dependency audits
+
+`deps:python` and `deps:npm` look the locked dependencies up in the public advisory databases
+(`.github/scripts/deps-audit.sh python|npm`). They only read the lock files. Nothing else waits
+for them, and they are not a condition of `release:upload`: an advisory published overnight
+shows as one red job, with the package, the advisory and the fixed version in its log, while
+lint, tests and build keep their own result.
+
+| Exit code | Meaning | What to do |
+|---|---|---|
+| 0 | Nothing known (npm: nothing `high` or `critical`; lower ones are listed as a notice) | |
+| 1 | Vulnerable dependencies, listed in the log | Python: raise the package in `backend/pyproject.toml`, `make lock`. npm: `npm audit fix` in `frontend/`. Commit the lock file |
+| 2 | The scanner did not finish: no answer from PyPI or the npm registry, a broken lock file, a package it could not look up | Run the job again |
+
+A failed scanner is never read as "no findings". When an advisory service stays down, the last
+finished run of the job (the weekly one on `main` at the latest) is the state that is known; a
+pull request may be merged with a red `deps:*` job when its log shows exit code 2 and the
+change does not touch a lock file. Before a release, both jobs must have finished with 0 on the
+commit that gets the tag. A finding without a fixed version stays red until there is one; say so
+in the pull request that is merged anyway.
+
 ## Release files
 
-`release:upload` publishes three files per version as assets of the GitHub release
-`vX.Y.Z` (`https://github.com/Bernotese/proxer/releases`): the wheel (UI and modules
-inside), the `requirements.lock` it was built with, and `SHA256SUMS` over both. The installer
-does not download them (it builds from the git tag); to install the wheel by hand, check it first:
+`release:upload` publishes these files per version as assets of the GitHub release `vX.Y.Z`
+(`https://github.com/Bernotese/proxer/releases`):
+
+| File | What it is |
+|---|---|
+| `SHA256SUMS` | The manifest: the SHA-256 of every other file here |
+| `SHA256SUMS.sig` | The signature of the manifest by the release key (`ssh-keygen -Y sign`, namespace `proxer-release`) |
+| `proxer-X.Y.Z-source.sha256` | The SHA-256 of every file of the tag, which is what the installer fetches and builds from |
+| `proxer.sh`, `proxer-install.sh` | The two installers as they are in the tag |
+| `proxer-X.Y.Z-py3-none-any.whl` | The wheel, with UI and modules inside |
+| `requirements.lock` | The dependency versions it was built with |
+
+`.github/scripts/release-manifest.sh` writes them from the commit (not from the working tree).
+The version is part of the names of the wheel and of the source list, so the manifest of one
+release does not pass for another.
+
+The installers check what they download against the manifest, and the manifest against its
+signature (from the release after 0.12.0 on; `PROXER_VERIFY` in the
+[reference](reference.md#verified-installation)):
+
+- `install/proxer.sh` on the host takes the in-container installer from the release tag (for
+  `latest`: from the newest tag) and compares it with its line in `SHA256SUMS` before it is
+  pushed into the container.
+- `install/proxer-install.sh` in the container fetches the tag, then compares every file of it
+  with `proxer-X.Y.Z-source.sha256` (and that list with `SHA256SUMS`), and refuses a tag that
+  holds a file the list does not name. This happens before the installed source is replaced and
+  before the installer of the new release takes over; a release that fails changes nothing.
+- Both first check `SHA256SUMS.sig` with `ssh-keygen -Y verify` in the one function
+  `verify_manifest_signature`. The keys that count are the ones the installer itself carries,
+  never anything from the download. A signature that is wrong, by another key or for another
+  namespace is a refusal in every mode but `PROXER_VERIFY=no`; so is a missing signature from the
+  first signed version on, so that leaving the signature away does not pass for an old release.
+
+## Signing key
+
+`install/release-signers` lists the public keys that sign releases, in the `allowed_signers`
+format of OpenSSH, and names the first signed version (`# signed-since: X.Y.Z`). Both installers
+carry a copy of the file between two marker lines; `.github/scripts/release-signers.sh sync`
+writes the copies, and `install:lint` fails when one differs. The private key exists in one place
+that CI reads, the Actions secret `RELEASE_SIGNING_KEY`, and `.github/scripts/release-sign.sh`
+writes it to a file only for the one `ssh-keygen` call.
+
+Setting up the first key (once; until then a tag fails in `release:upload` and normal CI is green):
+
+```bash
+ssh-keygen -t ed25519 -N '' -C proxer-release -f proxer-release-key   # on a machine you trust
+ssh-keygen -lf proxer-release-key.pub                                 # the fingerprint to publish
+```
+
+1. Store the content of `proxer-release-key` as the repository's Actions secret
+   `RELEASE_SIGNING_KEY` (Settings, Secrets and variables, Actions), keep a copy offline, and
+   delete the file. It has no passphrase, because CI cannot type one.
+2. In `install/release-signers` add the line
+   `release@proxer namespaces="proxer-release" ssh-ed25519 AAAA...` (the first two fields of
+   `proxer-release-key.pub`) and set `# signed-since:` to the version of the next release.
+3. Run `.github/scripts/release-signers.sh sync`, put the same line and the fingerprint into
+   [the reference](reference.md#verified-installation) and the README, and merge that before the tag.
+
+Changing the key (planned):
+
+1. Create the new key, add its line **below** the old one in `install/release-signers`, `sync`,
+   and release once with the old key still in the secret. Installs now learn the new key from a
+   release the old key vouches for.
+2. Replace the secret with the new private key. Releases are signed with it from now on, and
+   both keys are accepted.
+3. Remove the old line a few releases later, and update the published fingerprint. An install that skipped
+   every release from step 1 to here only knows the old key and refuses the update: it updates to
+   a release from in between first (`PROXER_VERSION=X.Y.Z proxer-update`), or the host installer
+   of the current release is checked by hand (reference) and run again.
+
+A key that leaked or may have:
+
+1. Delete the secret, and create a new key as above. Do not sign anything with the old one again.
+2. Remove the old line from `install/release-signers` at once (not "a few releases later"), add
+   the new one, `sync`, and release, signed with the new key. Every release the old key could
+   have signed after the leak is not to be trusted: compare the files of the affected GitHub
+   releases with their tags, delete what does not fit, and say in the release notes which
+   versions and which fingerprint are affected.
+3. Existing installs only know the old key and refuse the new release. That is the wanted
+   result: the way on is the manual check of the host installer against the **new** fingerprint
+   from the README (reference), then running it again, which brings the new keys into the container.
+
+To install the wheel by hand, check it first:
 
 ```bash
 sha256sum -c SHA256SUMS
@@ -74,5 +177,6 @@ cd backend && ruff check . && pytest -q
 make -C .. lock && git diff --exit-code requirements.lock     # the lockfile is up to date
 python -c "from proxer.engine.modules import load_modules; print({k: v.errors for k, v in load_modules().items()})"
 cd ../frontend && npm run lint && npx tsc -b && npm test && npm run build
-shellcheck install/*.sh backend/proxer/engine/bootstrap.sh && .github/scripts/host-test.sh
+shellcheck install/*.sh backend/proxer/engine/bootstrap.sh && .github/scripts/host-test.sh && .github/scripts/release-test.sh
+pip install pip-audit && .github/scripts/deps-audit.sh python && .github/scripts/deps-audit.sh npm
 ```

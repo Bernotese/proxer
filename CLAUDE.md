@@ -101,6 +101,7 @@ install/                 Bash installers in the style of the Proxmox community s
   proxer-install.sh      Runs inside the container: build UI, venv, proxer.service, SSH key, backup timer;
                          on an update it saves a rollback point first and puts it back when a step fails
   proxer-rollback.sh     Installed as `proxer-rollback`: puts a rollback point back
+  release-signers        Public keys that sign releases; both installers carry a copy (release-signers.sh sync)
   proxer-template.sh
 docs/                    English user and design docs
 ```
@@ -136,6 +137,9 @@ make dev-frontend                      # Vite on :5173, proxies /api to :8080
 
 shellcheck install/*.sh backend/proxer/engine/bootstrap.sh .github/scripts/*.sh   # installers
 .github/scripts/host-test.sh           # install/proxer.sh: storage mount and update snapshot, pct/pvesh stand-ins
+.github/scripts/release-test.sh        # release manifest, its signature and their check in both installers
+.github/scripts/release-signers.sh sync   # after changing install/release-signers: copies into the installers
+.github/scripts/deps-audit.sh python   # known vulnerabilities in the lock files (needs pip-audit); also: npm
 .github/scripts/install-test.sh        # a complete fresh install in a Debian 13 container (docker, ~5 min)
 ```
 
@@ -144,10 +148,12 @@ shellcheck install/*.sh backend/proxer/engine/bootstrap.sh .github/scripts/*.sh 
 `backend:lint` (ruff) · `backend:lock` (`backend/requirements.lock` matches `pyproject.toml`) ·
 `frontend:lint` (oxlint + tsc) · `backend:test` (pytest, JUnit report) ·
 `frontend:test` (Vitest, JUnit report) ·
-`install:lint` (shellcheck, `host-test.sh`) · `install:test` (a fresh install in a Debian 13 container with systemd,
+`install:lint` (shellcheck, `host-test.sh`, `release-test.sh`) · `deps:python` and `deps:npm` (known
+vulnerabilities in the lock files; nothing waits for them) · `install:test` (a fresh install in a Debian 13 container with systemd,
 HTTPS on port 443) · `modules:lint` (every built-in module loads without errors) · `package`
-(UI build, then the wheel incl. UI and modules) · `release:upload` on tags `vX.Y.Z` (GitHub release).
-The workflow runs for pull requests, for pushes to `main`, and for tags. Run the local equivalents
+(UI build, then the wheel incl. UI and modules, and the release manifest `SHA256SUMS`) · `release:upload` on
+tags `vX.Y.Z` (signs the manifest with the secret `RELEASE_SIGNING_KEY`, GitHub release; fails without a key).
+The workflow runs for pull requests, for pushes to `main`, for tags, and weekly on `main`. Run the local equivalents
 above before pushing.
 
 Release: bump `__version__` in `backend/proxer/__init__.py` **and** `version` in
