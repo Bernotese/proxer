@@ -14,6 +14,11 @@ Two sources:
 ``upgrade`` runs ``apt-get upgrade --with-new-pkgs`` (installs new dependencies, e.g. a new
 kernel, but never removes packages the way ``dist-upgrade`` can), then ``docker compose pull``
 and ``up -d`` per compose stack, an optional ``docker image prune`` and an optional reboot.
+
+A staged update (``pilot`` in the options, see ``Engine.update``) asks every machine after its update
+whether its services are up (``wait_healthy``): the system has finished starting, no unit failed that
+was fine before, and every container that ran before runs again. It asks until that holds, at most
+``health_timeout`` seconds.
 """
 from __future__ import annotations
 
@@ -371,6 +376,8 @@ class UpgradeOptions:
     stacks: list[str] | None = None  # None = every compose stack
     prune: bool = True  # docker image prune -f after the stacks
     reboot: bool = False  # reboot when /var/run/reboot-required exists afterwards
+    pilot: str | None = None  # staged: this machine first, the rest only after its health check
+    health_timeout: int = 120  # staged: how long a machine may take to report its services as up
 
     @classmethod
     def from_dict(cls, o: dict[str, Any]) -> UpgradeOptions:
@@ -382,7 +389,8 @@ class UpgradeOptions:
         # stack: with ``packages`` the docker part runs only when ``docker`` or ``stacks`` asks for it.
         targeted = bool(v.get("packages")) and "docker" not in v and not v.get("stacks")
         return cls(apt=v.get("apt", True), packages=v.get("packages"), docker=v.get("docker", not targeted),
-                   stacks=v.get("stacks"), prune=v.get("prune", True), reboot=v.get("reboot", False))
+                   stacks=v.get("stacks"), prune=v.get("prune", True), reboot=v.get("reboot", False),
+                   pilot=v.get("pilot") or None, health_timeout=v.get("health_timeout", 120))
 
 
 APT_UPGRADE = APT_ENV + """\
@@ -492,3 +500,97 @@ def wait_back(conn: Connection, sleep: Callable[[float], None] = time.sleep, lim
         sleep(10)
         waited += 10
     return False
+
+
+# --- health check (staged updates) ---------------------------------------------------------------
+HEALTH_SCRIPT = """\
+set -u
+export LC_ALL=C
+echo "@@state"
+systemctl is-system-running 2>/dev/null || true
+echo "@@failed"
+systemctl list-units --state=failed,auto-restart --no-legend --plain 2>/dev/null | awk '{print $1}'
+echo "@@docker"
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  docker ps -a --format '{{.Names}}|{{.State}}|{{.Status}}'
+fi
+"""
+HEALTH_INTERVAL = 5.0
+# systemd states that mean "not there yet" or "not usable"; running and degraded are judged by the units
+NOT_READY = {"initializing": "the system is still starting", "starting": "the system is still starting",
+             "stopping": "the system is shutting down", "maintenance": "the system is in rescue or emergency mode",
+             "offline": "the system manager is not running"}
+
+
+@dataclass
+class Health:
+    """What a guest says about its services at one moment."""
+    reachable: bool = True
+    error: str = ""
+    state: str = ""  # systemctl is-system-running; "" without systemd
+    failed: set[str] = field(default_factory=set)  # units that failed or keep restarting
+    containers: dict[str, str] = field(default_factory=dict)  # name -> running | exited | unhealthy | ...
+
+
+def health(conn: Connection) -> Health:
+    """Read the service state of one guest. Changes nothing."""
+    res = conn.run(HEALTH_SCRIPT, timeout=30)
+    if res.rc == UNREACHABLE_RC or "@@state" not in res.out:
+        return Health(reachable=False, error=_fail(res))
+    sec = sections(res.out)
+    h = Health(state=next((x.strip() for x in sec.get("state", []) if x.strip()), ""),
+               failed={x.strip() for x in sec.get("failed", []) if x.strip()})
+    for line in sec.get("docker", []):
+        name, _, rest = line.partition("|")
+        state, _, status = rest.partition("|")
+        if not name.strip():
+            continue
+        if "(unhealthy)" in status:
+            state = "unhealthy"
+        elif "(health: starting)" in status:
+            state = "starting"
+        h.containers[name.strip()] = state.strip()
+    return h
+
+
+def health_problems(before: Health | None, now: Health) -> list[str]:
+    """Why a guest does not count as healthy after its update; empty = healthy. Only what got worse
+    counts: a unit that had failed before the update, or a container that was stopped, is not held
+    against the update."""
+    if not now.reachable:
+        return [f"not reachable over SSH ({now.error})" if now.error else "not reachable over SSH"]
+    out = []
+    if now.state in NOT_READY:
+        out.append(NOT_READY[now.state])
+    known = before.failed if before and before.reachable else set()
+    out += [f"unit {u} failed" for u in sorted(now.failed - known)]
+    ran = {n for n, st in before.containers.items() if st == "running"} if before and before.reachable else set()
+    out += [f"container {n} is {now.containers[n]}" for n in sorted(ran)
+            if n in now.containers and now.containers[n] != "running"]
+    return out
+
+
+def wait_healthy(conn: Connection, vm: str, r: Reporter, before: Health | None, timeout: float,
+                 sleep: Callable[[float], None] = time.sleep) -> list[str]:
+    """Ask the guest until its services are up, at most ``timeout`` seconds. Two answers in a row have
+    to be clean, so a service that starts and dies again is seen. Returns [] when healthy, otherwise
+    what was still wrong when the time ran out. A cancelled run stops asking."""
+    from . import cancelled
+
+    start = time.monotonic()
+    slept = 0.0
+    clean = 0
+    while True:
+        problems = health_problems(before, health(conn))
+        clean = 0 if problems else clean + 1
+        if clean >= 2:
+            return []
+        waited = max(slept, time.monotonic() - start)
+        if waited >= timeout:
+            return problems or ["no second clean answer before the time ran out"]
+        if cancelled(r):
+            return ["cancelled during the health check"]
+        if problems and slept == 0:
+            r.log(f"… {vm}: not healthy yet ({'; '.join(problems)}), asking again for up to {int(timeout)} s")
+        sleep(HEALTH_INTERVAL)
+        slept += HEALTH_INTERVAL

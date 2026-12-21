@@ -698,6 +698,23 @@ class UpgradeOpts(_Opts):
     stacks: list[StrictStr] | None = None  # None = every compose stack
     prune: StrictBool = True
     reboot: StrictBool = False
+    # Staged update: this machine first, then its health check, and only then the other machines one by
+    # one. The first machine that fails its update or its health check stops the run.
+    pilot: StrictStr | None = None
+    health_timeout: StrictInt = Field(default=120, ge=10, le=1800)  # seconds, per machine
+
+    @field_validator("pilot")
+    @classmethod
+    def _pilot(cls, v: str | None) -> str | None:
+        if v is not None and not NAME_RE.match(v):
+            raise ValueError(f"not a machine name: {v!r}")
+        return v
+
+    @model_validator(mode="after")
+    def _staged(self) -> UpgradeOpts:
+        if "health_timeout" in self.model_fields_set and not self.pilot:
+            raise ValueError("health_timeout: only with pilot (the health check belongs to a staged update)")
+        return self
 
     @field_validator("packages")
     @classmethod
@@ -813,6 +830,8 @@ class PipelineStep(BaseModel):
     def _options(self) -> PipelineStep:
         # Values with a ${param} are checked again at run time, once the param is filled in.
         fixed = {k: v for k, v in self.options.items() if not (isinstance(v, str) and "${" in v)}
+        if self.action == "upgrade" and "pilot" in self.options and "pilot" not in fixed:
+            fixed["pilot"] = "param"  # the pilot comes from a ${param}: the other staged options still count
         check_options(self.action, fixed)
         if "allow_destroy" in self.options or "destroy_vmids" in self.options:
             raise ValueError("options: a job never destroys VMs (allow_destroy, destroy_vmids); destroy from "

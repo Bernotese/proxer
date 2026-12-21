@@ -135,7 +135,9 @@ stages:                     # run in order; the steps of a stage one after the o
                               #   [{id: nginx, inputs: {server_name: "${domain}"}}]  (secret inputs via the API only)
         target: null          # image-build: the image id (null = every image); certificate: the certificate
                               #   id (null = every enabled certificate that is due)
-        options: {}           # strict per action: upgrade {apt, packages, docker, stacks, prune, reboot},
+        options: {}           # strict per action: upgrade {apt, packages, docker, stacks, prune, reboot,
+                              #   pilot, health_timeout} (pilot: that machine first, the others only after
+                              #   its health check; the first machine that fails stops the step),
                               #   updates {vulns}, drift {guests}, power {action},
                               #   certificate {force};
                               #   booleans are true/false. allow_destroy, destroy_vmids and allow_replace
@@ -380,7 +382,7 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET /api/integrations/{id}/proxy`, `GET .../proxy/options`, `POST .../proxy/adopt`, `GET .../proxy/import`, `POST .../proxy/import/preview`, `POST .../proxy/import` | proxy connection: last check (`report.items`, `report.certificates`), wanted hosts and what Proxer owns; NPM's certificates and access lists for references; take over a conflicting host; import existing hosts (candidates, preview, confirm) |
 | `GET /api/status`, `GET /api/vms/{name}/status`, `GET /api/nodes` | live status |
 | `GET /api/doctor` | readiness checks |
-| `POST /api/jobs {action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `image-build`, `power` (`options.action`: start, stop, shutdown, reboot, reset), `updates` (option `vulns`), `upgrade` (target VM or `options.all`; options `apt`, `packages`, `docker`, `stacks`, `prune`, `reboot`), `dns-check`, `dns-apply` (target connection id or empty; option `delete`), `proxy-check`, `proxy-apply` (the same for proxy connections); `apply`/`deploy` options: `allow_destroy` + `destroy_vmids`, `allow_replace` |
+| `POST /api/jobs {action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `image-build`, `power` (`options.action`: start, stop, shutdown, reboot, reset), `updates` (option `vulns`), `upgrade` (target VM or `options.all`; options `apt`, `packages`, `docker`, `stacks`, `prune`, `reboot`, and `pilot` + `health_timeout` for a staged update), `dns-check`, `dns-apply` (target connection id or empty; option `delete`), `proxy-check`, `proxy-apply` (the same for proxy connections); `apply`/`deploy` options: `allow_destroy` + `destroy_vmids`, `allow_replace` |
 | `GET /api/jobs`, `GET /api/jobs/{id}`, `GET /api/jobs/{id}/stream`, `POST /api/jobs/{id}/cancel\|rerun` | runs (SSE stream; `pipeline` = stage/step/host status) |
 | `GET /api/files`, `GET /api/history` | workspace files, git log |
 | `GET /api/history/{hash}` | one commit: its files with a bounded diff (credentials masked) and the runs that started from it |

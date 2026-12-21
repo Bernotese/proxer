@@ -147,3 +147,65 @@ describe('update check on the Updates page', () => {
     root = createRoot(box)
   })
 })
+
+describe('staged update of all machines', () => {
+  const report = (vm: string, packages: number) => ({ vm, checked: 1, apt_supported: true, summary: { packages, security: 0, reboot: false, images_outdated: 0, images_unknown: 0 } })
+  let sent: unknown[][]
+  const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')
+  const inDialog = (text: string) => [...dialog()!.querySelectorAll('button')].find((b) => b.textContent!.startsWith(text))!
+
+  const open = async (reports: Record<string, unknown>) => {
+    sent = []
+    Object.assign(calls, {
+      machines: async () => [{ name: 'app01', kind: 'vm' }, { name: 'db02', kind: 'vm' }, { name: 'web01', kind: 'vm' }, { name: 'off01', kind: 'vm' }],
+      updates: async () => ({ vms: reports }),
+      startJob: async (...args: unknown[]) => { sent.push(args); return run('queued') },
+    })
+    act(() => root.unmount())
+    root = createRoot(box)
+    await act(async () => root.render(<Updates />))
+    await wait(0)
+  }
+
+  beforeEach(() => { window.location.hash = '' })
+
+  it('cannot start before a machine was checked', async () => {
+    await open({})
+    expect(button('Update all…').disabled).toBe(true)
+  })
+
+  it('starts one run with the chosen pilot, the time limit and every other machine behind it', async () => {
+    await open({ app01: report('app01', 2), web01: report('web01', 5), db02: { vm: 'db02', error: 'unreachable' }, off01: { vm: 'off01', skipped: 'not started in the spec' } })
+    await act(async () => { button('Update all…').click() })
+    const pilot = dialog()!.querySelector('select')!
+    // only machines the last check reached can be the pilot
+    expect([...pilot.options].map((o) => o.value)).toEqual(['app01', 'web01'])
+    await act(async () => { pilot.value = 'web01'; pilot.dispatchEvent(new Event('change', { bubbles: true })) })
+    // the machines that follow: every one that is not skipped, without the pilot
+    expect([...dialog()!.querySelectorAll('.upd-staged-rest code')].map((c) => c.textContent)).toEqual(['app01', 'db02'])
+    await act(async () => { inDialog('Update web01 first').click() })
+    await wait(0)
+    expect(sent).toEqual([['upgrade', null, { all: true, pilot: 'web01', health_timeout: 120, apt: true, docker: true, reboot: false }]])
+    expect(window.location.hash).toBe('#/jobs/0a1b2c3d4e5f')
+  })
+
+  it('refuses a time limit outside 10 to 1800 seconds and shows why a run did not start', async () => {
+    await open({ app01: report('app01', 2) })
+    await act(async () => { button('Update all…').click() })
+    const seconds = dialog()!.querySelector<HTMLInputElement>('input[type="number"]')!
+    const type = (v: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(seconds, v)
+      seconds.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await type('5')
+    expect(inDialog('Update app01 first').disabled).toBe(true)
+    await type('300')
+    expect(inDialog('Update app01 first').disabled).toBe(false)
+    calls.startJob = async () => { throw new ApiError('another run is in progress', 409) }
+    await act(async () => { inDialog('Update app01 first').click() })
+    await wait(0)
+    expect(dialog()!.querySelector('[role="alert"]')!.textContent).toContain('another run is in progress')
+    expect(inDialog('Update app01 first').disabled).toBe(false)
+    expect(window.location.hash).toBe('')
+  })
+})

@@ -5,6 +5,7 @@ import shlex
 import subprocess
 import time
 
+import pytest
 import yaml
 from test_api import env, run  # noqa: F401 - pytest fixture
 
@@ -12,9 +13,13 @@ from proxer.engine import NullReporter
 from proxer.engine.ssh import Result
 from proxer.engine.updates import (
     CHECK_SCRIPT,
+    HEALTH_SCRIPT,
+    Health,
     Stack,
     UpgradeOptions,
     collect,
+    health,
+    health_problems,
     normalize_ref,
     parse_apt_sim,
     parse_docker,
@@ -23,7 +28,9 @@ from proxer.engine.updates import (
     sections,
     stack_script,
     upgrade,
+    wait_healthy,
 )
+from proxer.models import check_options
 
 D_OLD = "sha256:" + "a" * 64
 D_NEW = "sha256:" + "b" * 64
@@ -355,3 +362,251 @@ def test_upgrade_schedule_runs_for_all(env):  # noqa: F811
     assert job.action == "pipeline" and job.job_def == "weekly-upgrade" and job.source == "schedule"
     step = c.main.store.get_jobdef("weekly-upgrade").stages[0].steps[0]
     assert step.action == "upgrade" and step.hosts.all and step.options == {"reboot": True}
+
+
+# --- staged updates: pilot, health check, the rest ------------------------------------------------
+def health_out(state="running", failed=(), containers=("app-whoami-1|running|Up 2 minutes",)):
+    return "\n".join(["@@state", state, "@@failed", *failed, "@@docker", *containers]) + "\n"
+
+
+class Scripted:
+    """A guest that answers only the health script, with the given answers in order (the last repeats)."""
+    host = "10.0.0.5"
+
+    def __init__(self, *answers):
+        self.answers, self.asked = list(answers), 0
+
+    def run(self, script, timeout=900):
+        assert script == HEALTH_SCRIPT
+        out = self.answers[min(self.asked, len(self.answers) - 1)]
+        self.asked += 1
+        return out if isinstance(out, Result) else Result(0, out, "")
+
+
+def test_health_reads_units_and_containers():
+    h = health(Scripted(health_out("degraded", ["nginx.service", "app.service"], [
+        "web|running|Up 3 hours (healthy)", "db|running|Up 5 seconds (unhealthy)",
+        "cache|running|Up 2 seconds (health: starting)", "job|exited|Exited (1) 4 seconds ago"])))
+    assert h.reachable and h.state == "degraded" and h.failed == {"nginx.service", "app.service"}
+    assert h.containers == {"web": "running", "db": "unhealthy", "cache": "starting", "job": "exited"}
+    down = health(Scripted(Result(255, "", "ssh: connect to host 10.0.0.5 port 22: Connection refused")))
+    assert not down.reachable and "Connection refused" in down.error
+
+
+def test_health_problems_count_only_what_got_worse():
+    before = Health(state="degraded", failed={"old.service"}, containers={"web": "running", "job": "exited"})
+    same = Health(state="degraded", failed={"old.service"}, containers={"web": "running", "job": "exited"})
+    assert health_problems(before, same) == []
+    worse = Health(state="degraded", failed={"old.service", "nginx.service"}, containers={"web": "restarting"})
+    assert health_problems(before, worse) == ["unit nginx.service failed", "container web is restarting"]
+    assert health_problems(before, Health(state="starting")) == ["the system is still starting"]
+    assert health_problems(before, Health(reachable=False, error="timeout"))[0].startswith("not reachable")
+    # without a reading from before (the guest did not answer then) every failed unit counts
+    assert health_problems(None, same) == ["unit old.service failed"]
+
+
+def test_wait_healthy_asks_until_clean_twice_or_time_is_up():
+    sleeps: list[float] = []
+    # still starting, then clean twice: healthy after two pauses
+    g = Scripted(health_out("starting"), health_out(), health_out())
+    r = NullReporter()
+    assert wait_healthy(g, "web01", r, Health(), 60, sleep=sleeps.append) == []
+    assert g.asked == 3 and sleeps == [5.0, 5.0] and any("not healthy yet" in x for x in r.lines)
+    # one clean answer between two bad ones is not enough
+    g = Scripted(health_out(), health_out(failed=["nginx.service"]))
+    sleeps.clear()
+    assert wait_healthy(g, "web01", NullReporter(), Health(), 20, sleep=sleeps.append) == ["unit nginx.service failed"]
+    assert sum(sleeps) == 20  # the time limit holds
+    # never reachable again (a reboot that does not come back)
+    g = Scripted(Result(255, "", "No route to host"))
+    assert "not reachable" in wait_healthy(g, "web01", NullReporter(), Health(), 10, sleep=lambda s: None)[0]
+
+
+def test_staged_options_are_strict():
+    assert check_options("upgrade", {"pilot": "web01", "health_timeout": 60}) == {"pilot": "web01",
+                                                                                 "health_timeout": 60}
+    for bad, word in (({"health_timeout": 60}, "only with pilot"), ({"pilot": "Web 01"}, "not a machine name"),
+                      ({"pilot": "web01", "health_timeout": 5}, "health_timeout"),
+                      ({"pilot": "web01", "health_timeout": "60"}, "health_timeout")):
+        with pytest.raises(ValueError, match=word):
+            check_options("upgrade", bad)
+    o = UpgradeOptions.from_dict({"pilot": "web01"})
+    assert o.pilot == "web01" and o.health_timeout == 120
+
+
+class StagedGuest(Guest):
+    """Guest that also answers the health script: healthy before the update, ``after`` once apt ran."""
+
+    def __init__(self, after=None, **kw):
+        super().__init__(**kw)
+        self.after = after or health_out()
+
+    def run(self, script, timeout=900):
+        if script == HEALTH_SCRIPT:
+            self.scripts.append(script)
+            return Result(0, self.after if self.updates else health_out(), "")
+        return super().run(script, timeout)
+
+    @property
+    def updates(self):
+        return sum("upgrade --with-new-pkgs" in s and "APT_OPTS" in s for s in self.scripts)
+
+
+def _three(c, **guests):
+    """app01, db02 and web01 (in spec order), deployed, each with a fake guest. ``guests``: name -> guest."""
+    made = {n: guests.get(n) or StagedGuest() for n in ("app01", "db02", "web01")}
+    order: list[str] = []
+
+    def connect(vm, host):
+        if not order or order[-1] != vm.name:
+            order.append(vm.name)
+        return made[vm.name]
+
+    c.main.engine.connect = connect
+    c.main.engine.health_sleep = lambda s: None
+    for i, n in enumerate(made):
+        r = c.put(f"/api/vms/{n}", json={"name": n, "modules": [{"id": "timezone"}],
+                                         "network": {"mode": "static", "address": f"10.0.0.{5 + i}/24"}})
+        assert r.status_code == 200, r.text
+    assert run(c, "deploy")["status"] == "succeeded"
+    order.clear()
+    for g in made.values():
+        g.scripts.clear()
+    return made, order
+
+
+def _hosts(j):
+    return {e["vm"]: e["status"] for e in j["events"] if e["type"] == "rollout_host"}
+
+
+def test_staged_update_pilot_first_then_the_rest_once(env):  # noqa: F811
+    c = env
+    made, order = _three(c)
+    j = run(c, "upgrade", all=True, pilot="web01", health_timeout=30, docker=False)
+    assert j["status"] == "succeeded", j["log"]
+    assert order == ["web01", "app01", "db02"]  # the pilot first although it is last in the spec
+    assert [g.updates for g in made.values()] == [1, 1, 1]  # the following group starts exactly once
+    assert _hosts(j) == {"web01": "healthy", "app01": "healthy", "db02": "healthy"}
+    roll = [e for e in j["events"] if e["type"] == "rollout"]
+    assert roll[0]["status"] == "running" and roll[0]["group"] == ["app01", "db02"]
+    assert roll[-1]["status"] == "succeeded" and roll[-1]["untouched"] == []
+    pilot = next(e for e in j["events"] if e["type"] == "rollout_host" and e["status"] == "healthy")
+    assert pilot["role"] == "pilot" and pilot["reboot_due"] is True  # the fake guest still asks for a reboot
+    assert any("pilot web01 is healthy: continuing with app01, db02" in x for x in j["log"])
+    assert any("a reboot is still due" in x for x in j["log"])
+
+
+def test_staged_update_stops_when_the_pilot_is_not_healthy(env):  # noqa: F811
+    c = env
+    sick = StagedGuest(after=health_out("degraded", ["nginx.service"], ["app-whoami-1|exited|Exited (1)"]))
+    made, order = _three(c, web01=sick)
+    slept: list[float] = []
+    c.main.engine.health_sleep = slept.append
+    j = run(c, "upgrade", all=True, pilot="web01", health_timeout=30, docker=False)
+    assert j["status"] == "failed"
+    assert sum(slept) == 30  # the check gave up after its time limit
+    assert order == ["web01"] and made["app01"].scripts == [] and made["db02"].scripts == []  # untouched
+    assert _hosts(j) == {"web01": "failed", "app01": "untouched", "db02": "untouched"}
+    paused = [e for e in j["events"] if e["type"] == "rollout"][-1]
+    assert paused["status"] == "paused" and paused["failed"] == "web01" and paused["untouched"] == ["app01", "db02"]
+    assert paused["problems"] == ["unit nginx.service failed", "container app-whoami-1 is exited"]
+    line = next(x for x in j["log"] if "staged update paused" in x)
+    assert "pilot web01 failed" in line and "Not updated: app01, db02." in line
+
+
+def test_staged_update_stops_when_the_pilot_update_fails(env):  # noqa: F811
+    c = env
+    made, order = _three(c, web01=StagedGuest(fail=("upgrade --with-new-pkgs",)))
+    j = run(c, "upgrade", all=True, pilot="web01", docker=False)
+    assert j["status"] == "failed" and order == ["web01"]
+    assert HEALTH_SCRIPT not in made["web01"].scripts[1:]  # asked once before the update, no check after a failure
+    assert [e for e in j["events"] if e["type"] == "rollout"][-1]["problems"][0] == "the update failed"
+
+
+def test_staged_update_stops_in_the_following_group(env):  # noqa: F811
+    c = env
+    made, order = _three(c, app01=StagedGuest(after=health_out("starting")))
+    j = run(c, "upgrade", all=True, pilot="web01", health_timeout=10, docker=False)
+    assert j["status"] == "failed" and order == ["web01", "app01"]
+    assert made["db02"].scripts == []
+    assert _hosts(j) == {"web01": "healthy", "app01": "failed", "db02": "untouched"}
+    line = next(x for x in j["log"] if "staged update paused" in x)
+    assert "app01 failed (the system is still starting). Not updated: db02." in line
+
+
+def test_staged_update_needs_its_pilot(env):  # noqa: F811
+    c = env
+    made, order = _three(c)
+    for pilot, word in (("ghost", "is not among the machines of this run"), ("off01", "cannot be updated now")):
+        assert c.put("/api/vms/off01", json={"name": "off01", "started": False}).status_code == 200
+        j = run(c, "upgrade", all=True, pilot=pilot)
+        assert j["status"] == "failed" and order == [], j["log"]
+        line = next(x for x in j["log"] if "staged update not started" in x)
+        assert word in line and "No machine was updated." in line
+        assert set(_hosts(j).values()) == {"untouched"}
+
+
+def test_staged_update_cancel_leaves_the_rest_alone(env):  # noqa: F811
+    c = env
+    made, order = _three(c)
+
+    class Rep(NullReporter):
+        stopped = False
+
+        def cancelled(self):
+            return bool(made["web01"].updates)  # cancel arrives while the pilot is updated
+
+        def mark_stopped(self):
+            self.stopped = True
+
+    r = Rep()
+    assert c.main.engine.update(r, None, {"pilot": "web01", "docker": False}) is False
+    # the pilot's health check stops asking; the others are never touched
+    assert r.stopped and order == ["web01"] and made["app01"].scripts == []
+    last = [e for e in r.events if e["type"] == "rollout"][-1]
+    assert last["status"] == "paused" and last["problems"] == ["cancelled during the health check"]
+    assert last["untouched"] == ["app01", "db02"]
+
+
+def test_staged_upgrade_step_in_a_job(env):  # noqa: F811
+    c = env
+    made, order = _three(c)
+
+    def job(**options):
+        step = {"name": "upgrade", "action": "upgrade", "hosts": {"all": True},
+                "options": {"docker": False, **options}}
+        body = {"id": "staged", "name": "Staged", "stages": [{"name": "update", "steps": [step]}]}
+        return c.put("/api/job-defs/staged", json=body)
+
+    assert job(health_timeout=30).status_code == 422  # a health check without a pilot
+    assert job(pilot="web01", health_timeout=30).status_code == 200
+    jid = c.post("/api/job-defs/staged/run", json={}).json()["id"]
+    j = _wait(c, jid)
+    assert j["status"] == "succeeded", j["log"]
+    assert order == ["web01", "app01", "db02"]
+    assert j["pipeline"]["stages"][0]["steps"][0]["host_status"] == {
+        "app01": "succeeded", "db02": "succeeded", "web01": "succeeded"}
+
+    made["web01"].after = health_out(failed=["nginx.service"])
+    order.clear()
+    for g in made.values():
+        g.scripts.clear()
+    j = _wait(c, c.post("/api/job-defs/staged/run", json={}).json()["id"])
+    assert j["status"] == "failed" and order == ["web01"]
+    step = j["pipeline"]["stages"][0]["steps"][0]
+    assert step["status"] == "failed"
+    assert step["host_status"] == {"app01": "skipped", "db02": "skipped", "web01": "failed"}
+    notes = {e["host"]: e.get("note") for e in j["events"] if e["type"] == "step_host" and e["status"] != "running"}
+    assert notes == {"web01": "unit nginx.service failed", "app01": "not updated: web01 failed",
+                     "db02": "not updated: web01 failed"}
+    # the pilot may come from a param of the job
+    assert job(pilot="${pilot}", health_timeout=30).status_code == 200
+
+
+def _wait(c, jid):
+    for _ in range(400):
+        j = c.get(f"/api/jobs/{jid}").json()
+        if j["status"] in ("succeeded", "failed", "cancelled"):
+            return j
+        time.sleep(0.05)
+    raise AssertionError("job did not finish")

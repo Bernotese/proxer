@@ -319,6 +319,20 @@ that image `unknown`. The job `upgrade` runs `apt-get upgrade --with-new-pkgs` (
 `docker compose pull` + `up -d --remove-orphans` per selected stack, `docker image prune -f`, an
 optional reboot when required, and checks again. Results per VM: `.proxer/updates.json`.
 
+With the option `pilot` the upgrade is staged (`Engine.update` → `_staged_update`): the pilot
+machine first, then the other machines in spec order, one at a time. After each update
+`wait_healthy` asks the guest every 5 seconds, at most `health_timeout` seconds (default 120),
+until two answers in a row are clean: `systemctl is-system-running` is past `starting`, no unit is
+`failed` or in `auto-restart` that was not before the update, and every container that ran before
+runs again and is not `unhealthy`. The reading from before the update is the baseline, so old
+problems are not held against the update. The first machine whose update or check fails ends the
+run as failed; the machines after it are not connected to at all. A pilot that is not among the
+machines of the run, or cannot be updated now, fails the run before any machine is touched. Events:
+`rollout` (status `running`, `succeeded`, `paused`, `failed`, `cancelled`; `pilot`, `group`,
+`failed`, `problems`, `untouched`) and `rollout_host` per machine (`running`, `healthy`, `failed`,
+`untouched`; `problems`, `reboot_due`). In a job step the machines also get their `step_host` status
+(`skipped` with a note for the ones left alone).
+
 ### Images
 
 The host installer creates the directory storage `proxer` (`/var/lib/proxer-storage`, content
