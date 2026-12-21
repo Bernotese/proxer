@@ -808,6 +808,17 @@ SSH key on it. Importing the same VM again is refused: it is already in the spec
 imported machine from the spec leaves the VM on Proxmox; if it carries the `proxer` tag by then,
 the plan lists it as `destroy` like any other VM that left the spec.
 
+### What depends on a machine, module or job
+
+The pages of a machine, a module and a job have a card **References** with two linked lists. **Used by**:
+which jobs reach a machine (by name, by tag or because they run on every machine), which DNS and proxy
+connections point to it, who uses a module, which certificate starts a job. **Uses**: the modules, image,
+machines, connections and secrets it needs itself. A reference that leads nowhere, for example a
+job that names a removed machine, is red and says "not found". Secrets appear by name, never with a value.
+
+The lists are read from the workspace each time, so they follow every change. Things your
+account may not see are left out. When you remove a machine or a module, the question shows what still uses it.
+
 ### Delete a machine
 
 1. In the editor, click **Remove**. This only removes the file from the spec, and the VM keeps

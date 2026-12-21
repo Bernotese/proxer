@@ -4,6 +4,8 @@ import { Card, CodeBlock, ErrorBox, Field, FormArea, ListInput, ReadOnlyNote } f
 import { useRole } from '../me'
 import { savedLabel, useLastSave } from '../saveState'
 import { SaveNote } from '../components/SaveNote'
+import UsageCard from '../components/UsageCard'
+import { usageQuestion } from '../usage'
 import { go, setFlash, useDirtyGuard } from '../router'
 import { emptyHost, type Baseline, type Host, type HostOut, type HostSupport, type Module } from '../types'
 import HostAnalysis from './HostAnalysis'
@@ -64,7 +66,7 @@ export default function HostEditor({ name }: { name?: string }) {
     } catch (e) { setError((e as Error).message) } finally { setSaving(false) }
   }
   const remove = async () => {
-    if (!name || !window.confirm(`Remove ${name} from the inventory?\n\nIts spec file, stored module secrets and check results are deleted. The machine itself is not touched: software stays installed, and Proxer’s login stays there until you run “sudo bash bootstrap.sh --remove” on it. Download the bootstrap package first if you no longer have it.`)) return
+    if (!name || !window.confirm(`Remove ${name} from the inventory?\n\nIts spec file, stored module secrets and check results are deleted. The machine itself is not touched: software stays installed, and Proxer’s login stays there until you run “sudo bash bootstrap.sh --remove” on it. Download the bootstrap package first if you no longer have it.${await usageQuestion('machine', name)}`)) return
     try {
       const r = await api.deleteHost(name)
       setFlash(`${name} was removed. ${r.note ?? ''}`)
@@ -147,6 +149,7 @@ export default function HostEditor({ name }: { name?: string }) {
           </Card>
         </div>
         {isNew && connection}
+        {!isNew && out && <UsageCard kind="machine" id={out.host.name} refresh={out} />}
         {!isNew && out && <HostAnalysis name={out.host.name} connected={out.connection.connected} saved={out.host.modules.map((m) => m.id)} dirty={dirty}
           // an imported stack is a new module of the workspace: the module list needs it too
           onImported={(o) => { take(o); api.modules().then(setCatalog).catch(() => {}) }} />}

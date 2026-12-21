@@ -317,6 +317,7 @@ def test_every_route_is_open_filtered_or_closed_on_purpose(env):  # noqa: F811
         GET jobs/{job_id}/stream|POST jobs|POST jobs/{job_id}/cancel|POST jobs/{job_id}/rerun|GET job-defs
         GET job-defs/{job_id}|POST job-defs/{job_id}/run|GET secret-envs|GET secret-approvals
         POST secret-approvals/approve|POST secret-approvals/revoke|GET secrets|POST secrets|GET secrets/audit
+        GET usage/{kind}/{ident}
         POST secrets/generate|GET secrets/usage|GET secrets/{name:path}|PUT secrets/{name:path}
         DELETE secrets/{name:path}|POST secrets/{name:path}/reveal|POST mcp|GET mcp
         """.strip().replace("\n        ", "|").strip().split("|"))

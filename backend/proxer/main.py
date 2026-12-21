@@ -126,6 +126,7 @@ from .store import (
 )
 from .updatecheck import Paths as UpdatePaths
 from .updatecheck import UpdateCheck
+from .usage import SUBJECTS, Node, Usage
 from .variables import collect as collect_variables
 from .variables import module_texts, yaml_strings
 from .variables import vault_refs as module_vault_refs
@@ -1892,6 +1893,31 @@ def _shown_usage(request: Request) -> dict[str, list[dict]]:
             else u["kind"] in ("module", "baseline")
 
     return {k: [u for u in v if shown(u)] for k, v in usage.items()}
+
+
+@app.get("/api/usage/{kind}/{ident}")
+def get_usage(kind: str, ident: str, request: Request) -> dict[str, list[dict]]:
+    """What refers to a machine, module or job (``used_by``) and what it refers to (``uses``), each
+    ``{kind, id, how, missing}``: kind is vm, host, baseline, module, job, image, certificate, integration or
+    secret (by name, never a value); ``how`` says more ("tag web", "from the baseline"); ``missing`` marks a
+    reference that leads nowhere, for a secret also one you may not see. What you may not see is left out."""
+    if kind not in SUBJECTS:
+        raise HTTPException(404, f"unknown kind; one of {', '.join(SUBJECTS)}")
+    levels, seen, sees = _env_levels(request), _sees_secret(request), _sees(request)
+    stored = {m["name"] for m in _vault_call(vault.list)
+              if seen(m["name"]) and allows(levels.get(m["env"], "none"), "list")}
+    limited = _machines(request) is not None
+    jobs = {jd.id for jd in store.list_jobdefs() if _shows_def(request, jd)} if limited else set()
+
+    def shown(node: Node) -> bool:
+        k, name = node
+        return not limited or (sees(name) if k in ("vm", "host") else name in jobs if k == "job"
+                               else k not in ("certificate", "integration"))
+
+    found = Usage(store, secret_usage(), stored).of(kind, ident, shown)
+    if found is None:
+        raise HTTPException(404, f"{kind} not found")
+    return found
 
 
 def _all_strings(value: Any) -> list[str]:

@@ -464,6 +464,12 @@ export type EnvSubjects = {
   tokens: { name: string; scope: TokenScope }[]
 }
 export type SecretUse = { kind: 'vm' | 'host' | 'baseline' | 'job' | 'module' | 'integration' | 'settings'; id: string; generate: boolean }
+export type UsageKind = 'machine' | 'module' | 'job'
+export type UsageRef = {
+  kind: 'vm' | 'host' | 'baseline' | 'module' | 'job' | 'image' | 'certificate' | 'integration' | 'secret'
+  id: string; how: string[]; missing: boolean
+}
+export type Usage = { used_by: UsageRef[]; uses: UsageRef[] }
 export type SecretMeta = {
   name: string; kind: SecretKind; description: string; tags: string[]; fields: string[]; env: string
   created: number; updated: number; created_by: string; updated_by: string; version: number; info: SecretInfo
