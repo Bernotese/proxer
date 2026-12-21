@@ -232,8 +232,8 @@ def test_mcp_modules_and_hosts(env):  # noqa: F811
 
 def test_mcp_admin_tools_need_an_admin_token(env):  # noqa: F811
     c = env
-    admin_only = {"save_settings", "get_logs", "list_notification_events", "test_git_remote", "sync_git_remote", "new_git_remote_key",
-                  "forget_git_remote_host_keys", "manage_imported_vm"}
+    admin_only = {"save_settings", "get_logs", "list_notification_events", "test_git_remote", "sync_git_remote",
+                  "new_git_remote_key", "forget_git_remote_host_keys", "manage_imported_vm"}
     w = token(c, "writer", "write")
     seen = {t["name"] for t in rpc(c, w, "tools/list")["result"]["tools"]}
     assert not admin_only & seen and "get_settings" in seen and "get_git_remote" in seen
