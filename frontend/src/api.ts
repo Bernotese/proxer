@@ -1,3 +1,4 @@
+import type { SecretApproval } from './types'
 import { noteSave } from './saveState'
 import type { ChannelStatus, CommitDetail, NotifyChannel, PendingCommit, UpdateStatus,
   ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job, LogLevel, Logs,
@@ -252,6 +253,9 @@ export const api = {
   updates: () => req<{ vms: Record<string, UpdateReport> }>('GET', '/api/updates'),
   vulns: () => req<{ vms: Record<string, VulnReport> }>('GET', '/api/vulns'),
   secrets: () => req<SecretMeta[]>('GET', '/api/secrets'),
+  secretApprovals: () => req<SecretApproval[]>('GET', '/api/secret-approvals'),
+  decideSecretUse: (what: 'approve' | 'revoke', { place, module, secret, version }: SecretApproval) =>
+    req<SecretApproval>('POST', `/api/secret-approvals/${what}`, { place, module, secret, version }),
   createSecret: (body: SecretIn) => req<SecretMeta>('POST', '/api/secrets', body),
   saveSecret: (name: string, body: SecretIn) => req<SecretMeta>('PUT', `/api/secrets/${secretPath(name)}`, body),
   deleteSecret: (name: string) => req<{ ok: boolean }>('DELETE', `/api/secrets/${secretPath(name)}`),

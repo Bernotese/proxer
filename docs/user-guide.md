@@ -1189,8 +1189,25 @@ password and stores it in the vault (created by the job), every later run uses i
 holds only the reference. Inside a module's own templates use `{{ secret('app/db', generate=True) }}`
 (see [modules.md](modules.md)). Values a job reads are masked in its log.
 
+**Approvals.** A run gives a module a secret only while that use is approved. An approval is for one
+place (a machine, the baseline or a job), one secret and one version of the module, and it counts for
+every run, also scheduled ones. Usually you notice nothing:
+
+- Saving a machine, the baseline or a job approves the secrets you add, if you may read them yourself.
+- Changing a module approves the new version for the secrets you may read. For all others the module
+  has to be looked at again by somebody who may.
+- Updating a module from the hub keeps its approvals.
+- After the update to the first version with approvals, everything that is set up is approved.
+
+What is left shows as a number on the tab **Approvals** of the Secrets page: *not approved* (added by
+somebody without access to the secret, or by editing the workspace files by hand), *module changed*
+or *withdrawn*. Runs fail at that module until somebody with read access to the secret presses
+**Approve**. Look at the module first: it receives the value. **Withdraw** takes an approval back
+from the next run step on, and only **Approve** brings it back. A module that computes the name of a
+secret can read every secret jobs may use; only admins can allow that.
+
 **AI agents and scripts.** Create an API token with scope **secrets** (Settings > API tokens); it
-reaches only the secret store (`/api/secrets`, `/api/secret-envs`). Grant it access in one or more
+reaches only the secret store (`/api/secrets`, `/api/secret-envs`, `/api/secret-approvals`). Grant it access in one or more
 environments. It can then list, read (`POST /api/secrets/<name>/reveal`) or write secrets there and
 nothing else. Other tokens are limited the same way: only admin tokens see every environment.
 

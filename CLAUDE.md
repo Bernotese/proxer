@@ -31,6 +31,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/gitsync.py      Mirror of the workspace in a private git repository: own SSH key, push after every commit
                          (background thread), status; gitsync_api.py: its routes (/api/git-remote)
   proxer/vault.py        Secret store: .proxer/vault.enc (AES-256-GCM), environments, access levels, audit
+  proxer/grants.py       Approvals: which module (in which version) may use which secret where; asked by every run
   proxer/proxmox.py      httpx client for the Proxmox REST API
   proxer/jobs.py         JobRunner: one run at a time, log + structured events, last 200 kept, SSE
   proxer/pipelines.py    Runs a job definition (stages, steps, host scopes, params), trigger tokens, hook limiter

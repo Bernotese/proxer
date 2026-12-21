@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from email.parser import BytesParser
 from email.policy import HTTP
 from typing import Literal
@@ -55,7 +56,10 @@ def _upload_file(content_type: str, body: bytes) -> bytes:
     raise HubError("the upload needs a form field named file with the module archive", 422)
 
 
-def register(app: FastAPI, *, hub: Hub, author: Callable[[Request], str | None]) -> None:
+def register(app: FastAPI, *, hub: Hub, author: Callable[[Request], str | None],
+             approvals: Callable[..., AbstractContextManager[None]]) -> None:
+    """``approvals(request, trusted=)``: carries the approved uses of secrets over to the new version of a
+    module (grants.py). A hub is a source an admin chose; an uploaded archive is somebody's own module."""
     @app.exception_handler(HubError)
     async def _hub_error(_: Request, e: HubError) -> JSONResponse:
         return JSONResponse({"detail": str(e), **e.extra}, status_code=e.status)
@@ -86,12 +90,14 @@ def register(app: FastAPI, *, hub: Hub, author: Callable[[Request], str | None])
     @app.post("/api/hub/modules/{module_id}/install")
     def hub_install(module_id: str, request: Request, body: InstallIn | None = None) -> dict:
         body = body or InstallIn()
-        return hub.install(module_id, body.version, body.with_requires, author=author(request))
+        with approvals(request, trusted=True):
+            return hub.install(module_id, body.version, body.with_requires, author=author(request))
 
     @app.post("/api/hub/modules/{module_id}/update")
     def hub_update(module_id: str, request: Request, body: UpdateIn | None = None) -> dict:
         body = body or UpdateIn()
-        return hub.update(module_id, body.version, body.mode, author=author(request))
+        with approvals(request, trusted=True):
+            return hub.update(module_id, body.version, body.mode, author=author(request))
 
     @app.delete("/api/hub/modules/{module_id}")
     def hub_remove(module_id: str, request: Request) -> dict:
@@ -103,7 +109,8 @@ def register(app: FastAPI, *, hub: Hub, author: Callable[[Request], str | None])
     @app.post("/api/hub/sets/{set_id}/install")
     def hub_install_set(set_id: str, request: Request, body: SetIn | None = None) -> dict:
         body = body or SetIn()
-        return hub.install_set(set_id, body.images, author=author(request), baseline=body.baseline)
+        with approvals(request, trusted=True):
+            return hub.install_set(set_id, body.images, author=author(request), baseline=body.baseline)
 
     @app.get("/api/hub/images/{image_id}")
     def hub_image_preview(image_id: str) -> dict:
@@ -125,4 +132,9 @@ def register(app: FastAPI, *, hub: Hub, author: Callable[[Request], str | None])
         if len(raw) > MAX_ARCHIVE + 64 * 1024:
             raise HubError("the upload is too large", 413)
         data = _upload_file(request.headers.get("content-type", ""), raw)
-        return await run_in_threadpool(hub.upload, data, replace, author(request))
+
+        def upload() -> dict:
+            with approvals(request):
+                return hub.upload(data, replace, author(request))
+
+        return await run_in_threadpool(upload)

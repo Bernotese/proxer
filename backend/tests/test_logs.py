@@ -36,10 +36,10 @@ def test_levels_filter_and_one_line_per_record():
     logs.setup(level="warning", fmt="text")
     lg = logging.getLogger("proxer.test")
     assert logs.current_level() == "warning"
-    before = len(logs.buffer.tail(limit=2000))
+    before = max((r["seq"] for r in logs.buffer.tail(limit=1)), default=0)  # the buffer may be full already
     lg.info("not kept")
     lg.warning("first line\nFAKE     proxer.auth: login: user admin token=abc123456789")
-    rows = logs.buffer.tail(limit=2000)[before:]
+    rows = logs.buffer.tail(limit=2000, after=before)
     assert len(rows) == 1 and rows[0]["level"] == "warning"
     assert "\n" not in rows[0]["msg"] and "abc123456789" not in rows[0]["msg"]  # no forged line, no secret
     assert logs.set_level("debug") == "debug" and logs.current_level() == "debug"

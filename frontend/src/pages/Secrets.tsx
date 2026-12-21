@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { go } from '../router'
 import { Badge, Card, ErrorBox, Field, Modal } from '../components/ui'
+import { SecretApprovals } from '../components/SecretApprovals'
 import { CopyCode } from '../components/CopyCode'
 import { Icon } from '../components/icons'
 import { machineHref } from '../machines'
@@ -65,7 +66,8 @@ export default function Secrets({ selected }: { selected?: string }) {
   const [envs, setEnvs] = useState<SecretEnv[]>([])
   const [envError, setEnvError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [tab, setTab] = useState<'entries' | 'audit'>('entries')
+  const [tab, setTab] = useState<'entries' | 'approvals' | 'audit'>('entries')
+  const [open, setOpen] = useState(0)
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState<SecretKind | 'all'>('all')
   const [creator, setCreator] = useState<Creator>('all')
@@ -75,6 +77,7 @@ export default function Secrets({ selected }: { selected?: string }) {
 
   const load = () => {
     api.secrets().then((x) => { setItems(x); setError(null) }).catch((e) => setError(e.message))
+    api.secretApprovals().then((x) => setOpen(x.filter((a) => a.state !== 'approved').length)).catch(() => {})  // the tab itself says why
     api.secretEnvs().then((x) => { setEnvs(x); setEnvError(null) }).catch((e) => setEnvError(e.message))
   }
   useEffect(() => { load() }, [])
@@ -139,9 +142,10 @@ export default function Secrets({ selected }: { selected?: string }) {
       </div>
       <div className="tabs">
         <button className={tab === 'entries' ? 'tab active' : 'tab'} onClick={() => setTab('entries')}>Entries{items ? ` (${shown.length})` : ''}</button>
+        <button className={tab === 'approvals' ? 'tab active' : 'tab'} onClick={() => setTab('approvals')}>Approvals{open > 0 && <> <Badge tone="bad" title="Uses of secrets that need a decision">{open}</Badge></>}</button>
         <button className={tab === 'audit' ? 'tab active' : 'tab'} onClick={() => setTab('audit')}>Audit log</button>
       </div>
-      {tab === 'audit' ? <AuditLog /> : (
+      {tab === 'audit' ? <AuditLog /> : tab === 'approvals' ? <SecretApprovals onOpen={setOpen} /> : (
         <>
           <div className="toolbar">
             <input className="search" placeholder="Filter by name, description, tag" value={query} onChange={(e) => setQuery(e.target.value)} />

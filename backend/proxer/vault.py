@@ -257,7 +257,8 @@ class Vault:
         for n, e in entries.items():
             if e.get("env") not in envs:
                 e["env"] = env_for_name(n) if e.get("env") is None else DEFAULT_ENV
-        return {"entries": entries, "envs": envs}
+        grants = state.get("grants")
+        return {"entries": entries, "envs": envs, **({"grants": grants} if isinstance(grants, dict) else {})}
 
     def _read_state(self) -> dict:
         if not self.path.exists():
@@ -279,7 +280,9 @@ class Vault:
     def _save(self, state: dict[str, dict]) -> None:
         key = self._key(create=True)
         nonce = os.urandom(12)
-        plain = json.dumps({"entries": state["entries"], "envs": state["envs"]}, separators=(",", ":")).encode()
+        # "grants" is missing until the first list of approvals is made (grants.py)
+        plain = json.dumps({k: state[k] for k in ("entries", "envs", "grants") if k in state},
+                           separators=(",", ":")).encode()
         data = AESGCM(key).encrypt(nonce, plain, _AAD)
         _write_private(self.path, json.dumps({
             "format": _FORMAT, "version": 1, "cipher": "AES-256-GCM",
@@ -296,6 +299,20 @@ class Vault:
             state = self._load_state()
             yield state
             self._save(state)
+
+    # --- approvals (grants.py owns what is in them) -----------------------------------------------
+    def grants(self) -> dict[str, Any] | None:
+        """Which module may use which secret where; None when this vault has no such list yet."""
+        with self._lock:
+            return self._load_state().get("grants")
+
+    @contextlib.contextmanager
+    def edit_grants(self) -> Iterator[dict[str, Any]]:
+        """Change the approvals. Without a list yet, the block gets ``{"": {}}`` and must remove that key."""
+        with self._edit_state() as state:
+            table = state.setdefault("grants", {"": {}})
+            yield table
+            table.pop("", None)
 
     def check(self) -> str:
         """'' if the vault opens, else the reason (for `proxer doctor`)."""

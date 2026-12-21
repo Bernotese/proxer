@@ -19,6 +19,7 @@ Built-in modules ship in ``proxer/modules``; a folder with the same id in the wo
 """
 from __future__ import annotations
 
+import copy
 import ipaddress
 import json
 import logging
@@ -645,15 +646,33 @@ class SecretAccess:
     """What a run may read from the vault: ``secret()`` in templates and ``vault:<name>`` inputs.
     Every value read is added to the run's masker; generated entries are recorded as created by the job."""
 
-    def __init__(self, vault: Any, actor: str, masker: MaskingReporter):
+    def __init__(self, vault: Any, actor: str, masker: MaskingReporter,
+                 check: Callable[[str, str], str | None] | None = None):
         self.vault, self.actor, self.masker = vault, actor, masker
         self._cache: dict[str, dict] = {}
+        self._check, self.module = check, ""
+
+    def for_module(self, module_id: str) -> SecretAccess:
+        """The same access (one cache, one masker) on behalf of this module: ``check`` is asked for it."""
+        mine = copy.copy(self)
+        mine.module = module_id
+        return mine
+
+    def allow(self, name: str) -> None:
+        """Raise unless the module this access is for has an approval for the secret (grants.py). Comes
+        before anything else, so a refusal does not tell whether the entry exists."""
+        why = self._check(self.module, name) if self._check else None
+        if why:
+            if self.vault is not None and hasattr(self.vault, "audit"):
+                self.vault.audit("refused", name, self.actor, module=self.module)
+            raise SecretLookupError(why)
 
     def _jobs_may_use(self, env_id: str | None) -> bool:
         env = self.vault.env(env_id) if env_id and hasattr(self.vault, "env") else None
         return env is None or bool(env.get("jobs"))
 
     def _entry(self, name: str) -> dict:
+        self.allow(name)
         if name not in self._cache:
             env_id = self.vault.env_of(name) if self.vault is not None and hasattr(self.vault, "env_of") else None
             if env_id and not self._jobs_may_use(env_id):
@@ -683,6 +702,7 @@ class SecretAccess:
                description: str = "") -> str:
         name = str(name)
         try:
+            self.allow(name)
             if generate and name not in self._cache and self.vault is not None and not self.vault.exists(name):
                 if env and not self._jobs_may_use(env):
                     raise SecretLookupError(f"cannot generate '{name}': jobs may not use the environment '{env}'")
@@ -957,10 +977,13 @@ class MaskingReporter:
 
 def run_modules(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mods: dict[str, Module],
                 secrets: dict[str, dict[str, Any]], report: Reporter, check_only: bool = False, vault: Any = None,
-                actor: str = "job") -> RunResult:
+                actor: str = "job", check: Callable[[str, str], str | None] | None = None,
+                stored: dict[str, list[str]] | None = None) -> RunResult:
     """Apply (or with ``check_only`` just check) the modules on one guest. ``secrets``: stored secret
     inputs per module ({module id: {key: value}}, see Store.run_secrets). ``vault`` serves ``secret()``
     and ``vault:<name>`` inputs; ``actor`` (job:<id>) is recorded for what the run reads or generates.
+    ``check(module, secret)``: why a module may not use a secret, None when it may (Grants.checker);
+    ``stored``: the vault names behind ``secrets``, asked about before a module gets them.
     The result (errors, step labels, details) is masked like the log, so drift.json and the job keep
     no secret either."""
     values = [str(v) for mine in secrets.values() if isinstance(mine, dict) for v in mine.values()
@@ -971,10 +994,10 @@ def run_modules(conn: Connection, vm: dict, selections: list[tuple[str, dict]], 
             if spec.type == "secret" and inp.get(k) and not str(inp[k]).startswith(VAULT_REF):
                 values.append(str(inp[k]))
     masker = MaskingReporter(report, values)
-    access = SecretAccess(vault, actor, masker)
+    access = SecretAccess(vault, actor, masker, check)
     res = RunResult(vm=vm.get("name", conn.host))
     try:
-        _run_all(conn, vm, selections, mods, secrets, masker, check_only, access, res)
+        _run_all(conn, vm, selections, mods, secrets, masker, check_only, access, res, stored or {})
     except Exception as e:  # noqa: BLE001 - anything unexpected: never let a secret out in the message
         raise StepError(masker.mask(f"{type(e).__name__}: {e}")) from None
     finally:
@@ -986,7 +1009,7 @@ def run_modules(conn: Connection, vm: dict, selections: list[tuple[str, dict]], 
 
 def _run_all(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mods: dict[str, Module],
              secrets: dict[str, dict[str, Any]], report: MaskingReporter, check_only: bool, access: SecretAccess,
-             res: RunResult) -> None:
+             res: RunResult, stored: dict[str, list[str]]) -> None:
     name = res.vm
     given = dict(selections)
     order, warnings = order_modules([s[0] for s in selections], mods)
@@ -1014,8 +1037,11 @@ def _run_all(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mod
             res.results.append(StepResult(mid, "module", "skipped", f"not for {f['os_id']}"))
             report.log(f"! {name} · {mid}: skipped, supports {', '.join(mod.os)} only")
             continue
+        mine = access.for_module(mid)
         try:
-            inputs = resolve_inputs(mod, given.get(mid, {}), secrets.get(mid) or {}, access.lookup, access.ref)
+            for name in stored.get(mid, []):
+                mine.allow(name)
+            inputs = resolve_inputs(mod, given.get(mid, {}), secrets.get(mid) or {}, mine.lookup, mine.ref)
         except SecretLookupError as e:
             res.results.append(StepResult(mid, "module", "failed", str(e)))
             report.log(f"✘ {name} · {mid}: {e}")
@@ -1029,7 +1055,7 @@ def _run_all(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mod
             res.results.append(StepResult(mid, "module", "failed", "; ".join(bad)))
             report.log(f"✘ {name} · {mid}: {'; '.join(bad)}")
             continue
-        _run_module(conn, vm, mod, inputs, f, res, report, check_only, access.secret)
+        _run_module(conn, vm, mod, inputs, f, res, report, check_only, mine.secret)
 
 
 def _run_module(conn: Connection, vm: dict, mod: Module, inputs: dict, facts: dict, res: RunResult,

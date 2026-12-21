@@ -7,8 +7,8 @@ import logging
 import os
 import re
 import time
-from collections.abc import Iterator
-from contextlib import asynccontextmanager, contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, asynccontextmanager, contextmanager
 from datetime import datetime
 from typing import Any
 
@@ -68,6 +68,7 @@ from .engine.steps import STEP_SCHEMA
 from .engine.vms import adopt, desired_state, spec_field
 from .gitsync import GitSync
 from .gitsync_api import register as register_gitsync
+from .grants import ANY, names_in_inputs, secret_calls
 from .hosts_api import register as register_hosts
 from .hub import Hub
 from .hub_api import register as register_hub
@@ -117,6 +118,7 @@ from .store import (
     Change,
     Store,
     editable_file,
+    input_secret_name,
     visible_path,
 )
 from .updatecheck import Paths as UpdatePaths
@@ -324,7 +326,7 @@ def _admin_only(method: str, path: str) -> bool:
 
 
 # The secret store decides itself, per environment, who may list, read or write (see vault.access_level).
-SECRET_PATHS = ("/api/secrets", "/api/secret-envs")
+SECRET_PATHS = ("/api/secrets", "/api/secret-envs", "/api/secret-approvals")
 # A token with scope "secrets" (AI agents, CI) reaches only these.
 SECRETS_SCOPE_PATHS = (*SECRET_PATHS, "/api/auth/me")
 # The MCP server: every scope may talk to it; each tool call is checked again as the REST call it is.
@@ -860,14 +862,17 @@ def put_module(module_id: str, body: ModuleIn, request: Request, create: bool = 
         raise HTTPException(422, "; ".join(mod.errors))
     existed = (store.modules_dir / module_id / "module.yaml").exists()
     now, dynamic = _module_secret_names([*yaml_strings(text), *(body.templates or {}).values()])
+    dynamic = dynamic or _computes_secret_names(mod, body.templates)
     current = store.modules().get(module_id)
     before, was_dynamic = _module_secret_names(module_texts(current)) if current else ({}, False)
+    was_dynamic = was_dynamic or (current is not None and _computes_secret_names(current, None))
     if dynamic and not was_dynamic and not _principal(request).admin:
         raise HTTPException(403, "secret(...) with a computed name can read any secret jobs may use: only an "
                                  "admin may save that; give the name as text, secret('name')")
     _check_secret_rights(request, now, before)
     try:
-        with _commit(request, f"proxer: {'update' if existed else 'add'} module {module_id}"):
+        with _commit(request, f"proxer: {'update' if existed else 'add'} module {module_id}"), \
+                _approvals(request):
             store.save_module(module_id, text, body.templates, body.files)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
@@ -883,7 +888,7 @@ def delete_module(module_id: str, request: Request) -> dict:
     used, _, _ = _usage()
     if used.get(module_id) and not builtin:
         raise HTTPException(409, f"still used by {', '.join(used[module_id])}; remove it there first")
-    with _commit(request, f"proxer: remove module {module_id}"):
+    with _commit(request, f"proxer: remove module {module_id}"), _approvals(request):
         store.delete_module(module_id)
         hub.drop_lock_entries()  # hub.lock.yaml no longer names it
     return {"ok": True, "note": "The built-in module is used again." if builtin else ""}
@@ -920,9 +925,8 @@ def put_baseline(b: Baseline, request: Request) -> BaselineOut:
     if len(ids) != len(set(ids)):
         raise HTTPException(422, "a module can be in the baseline only once")
     _validate_selections(b.modules, set(store.secret_keys(BASELINE_SECRETS)))
-    _check_secret_rights(request, _secret_names([m.inputs for m in b.modules]),
-                         _secret_names([m.inputs for m in store.load_baseline().modules]))
-    with _commit(request, "proxer: update baseline"):
+    _check_secret_rights(request, _selection_secrets(b.modules), _selection_secrets(store.load_baseline().modules))
+    with _commit(request, "proxer: update baseline"), _approvals(request, BASELINE_SECRETS, b.modules):
         store.save_baseline(b, actor=_actor(request))
     return get_baseline()
 
@@ -1091,8 +1095,8 @@ def create_vm(vm: VM, request: Request) -> VMOut:
     if store.name_taken(vm.name):
         raise HTTPException(409, f"a machine named {vm.name} already exists")
     _validate_vm(vm.name, vm)
-    _check_secret_rights(request, _secret_names([m.inputs for m in vm.modules]))
-    with _commit(request, f"proxer: add vm {vm.name}"):
+    _check_secret_rights(request, _selection_secrets(vm.modules))
+    with _commit(request, f"proxer: add vm {vm.name}"), _approvals(request, vm.name, vm.modules):
         store.save_vm(vm, actor=_actor(request))
     return _vm_out(store.try_vm(vm.name))  # type: ignore[arg-type]
 
@@ -1101,11 +1105,10 @@ def create_vm(vm: VM, request: Request) -> VMOut:
 def put_vm(name: str, vm: VM, request: Request) -> VMOut:
     _validate_vm(name, vm)
     old = store.try_vm(name)  # a file that does not load is replaced by this save
-    _check_secret_rights(request, _secret_names([m.inputs for m in vm.modules]),
-                         _secret_names([m.inputs for m in old.modules]) if old else None)
+    _check_secret_rights(request, _selection_secrets(vm.modules), _selection_secrets(old.modules) if old else None)
     if old and old.vmid and not vm.vmid:
         vm = vm.model_copy(update={"vmid": old.vmid})  # keep the ID Proxmox gave it
-    with _commit(request, f"proxer: {'update' if old else 'add'} vm {name}"):
+    with _commit(request, f"proxer: {'update' if old else 'add'} vm {name}"), _approvals(request, name, vm.modules):
         store.save_vm(vm, actor=_actor(request))
     return _vm_out(store.try_vm(name))  # type: ignore[arg-type]
 
@@ -1120,7 +1123,7 @@ def delete_vm(name: str, request: Request) -> dict:
             known = st.vmid if st and st.found else None
         except Exception:  # noqa: BLE001 - only a hint
             known = vm.vmid
-    with _commit(request, f"proxer: remove vm {name}"):
+    with _commit(request, f"proxer: remove vm {name}"), _approvals(request, name):
         if not store.delete_vm(name, actor=_actor(request)):
             raise HTTPException(404, "VM not found")
     note = f"VM {known} still exists on Proxmox until an apply with 'allow destroy'." if known else ""
@@ -1254,12 +1257,11 @@ register_import(app, store=store, engine=engine, proxer_key=proxer_public_key, c
 
 def _validate_host(request: Request, host: Host, old: Host | None) -> None:
     _validate_selections(host.modules, set(store.secret_keys(host.name)))
-    _check_secret_rights(request, _secret_names([m.inputs for m in host.modules]),
-                         _secret_names([m.inputs for m in old.modules]) if old else None)
+    _check_secret_rights(request, _selection_secrets(host.modules), _selection_secrets(old.modules) if old else None)
 
 
 register_hosts(app, store=store, engine=engine, vault=vault, principal=_principal, proxer_key=proxer_public_key,
-                commit=_commit, actor=_actor,
+               commit=_commit, actor=_actor, approvals=lambda *a, **kw: _approvals(*a, **kw),
                describe=_machine_out, preview=_machine_preview, validate=_validate_host)
 
 
@@ -1539,6 +1541,60 @@ def _secret_names(value: Any) -> dict[str, dict]:
     return out
 
 
+def _reference_error(levels: dict[str, str], name: str, ref: dict) -> str | None:
+    """Why somebody with these environment levels may not refer to this secret; None when they may."""
+    m = _vault_call(vault.meta, name)
+    have = levels.get(m["env"], "none") if m else "none"
+    if m is not None and allows(have, "read"):
+        return None
+    if m is not None and allows(have, "list"):
+        return (f"'{name}' is in the environment '{m['env']}', where you may only {have} "
+                "(a reference needs read access)")
+    if m is None and ref.get("generate"):
+        env = ref.get("env") or DEFAULT_ENV
+        return None if allows(levels.get(env, "none"), "write") else \
+            f"'{name}' would be generated in the environment '{env}', where you may not write"
+    return f"no secret '{name}' that you may see (create it first, or let a job create it with |generate)"
+
+
+def _selection_secrets(sels: list[ModuleSelection]) -> dict[str, dict]:
+    """_secret_names of module selections, with the plain inputs a module hands to ``secret()``."""
+    mods = store.modules()
+    out = _secret_names([m.inputs for m in sels])
+    for m in sels:
+        if m.id in mods:
+            out = names_in_inputs(mods[m.id], m.inputs) | out
+    return out
+
+
+def _computes_secret_names(mod: Module, templates: dict[str, str] | None) -> bool:
+    """Whether ``secret()`` gets a name that is not written out, however the call is written. ``templates``:
+    the texts of a draft whose folder is gone; None reads the module's own."""
+    if templates is not None:
+        mod = mod.model_copy(update={"path": "", "steps": [*mod.steps, *({"template": t} for t in templates.values())]})
+    _, inputs, computed = secret_calls(mod)
+    return computed or bool(inputs)
+
+
+def _may_use(request: Request) -> Callable[[str, dict], bool]:
+    """Whether this request may approve the use of a secret by a module: who could read it (or create it)."""
+    admin = _principal(request).admin
+    levels = _env_levels(request)
+    return lambda name, ref: admin or (name != ANY and _reference_error(levels, name, ref) is None)
+
+
+def _approvals(request: Request, place: str | None = None, sels: list[ModuleSelection] | None = None, *,
+               provided: set[str] | None = None, trusted: bool = False) -> AbstractContextManager[None]:
+    """Around a save: approve the uses of secrets it adds, as far as its author may (grants.py). ``place``
+    None: every place, for a change of a module. ``sels``: the saved selections; secret inputs that came with
+    a value count as typed in by the author."""
+    mods = store.modules()
+    typed = {input_secret_name(place or "", m.id, k) for m in sels or [] if m.id in mods
+             for k, spec in mods[m.id].inputs.items() if spec.type == "secret" and m.inputs.get(k) not in (None, "")}
+    return store.grants.saving(_may_use(request), _actor(request), [place] if place else None,
+                               provided=typed | (provided or set()), trusted=trusted)
+
+
 def _check_secret_rights(request: Request, new: dict[str, dict], old: dict[str, dict] | None = None) -> None:
     """A run reads secrets with the job's rights, not the author's. So whoever saves a spec may only add
     references to entries they could read themselves (generate: where they could write). References the
@@ -1547,24 +1603,8 @@ def _check_secret_rights(request: Request, new: dict[str, dict], old: dict[str, 
     if who.admin:
         return
     levels = _env_levels(request)
-    errors: list[str] = []
-    for name, ref in new.items():
-        if old and name in old:
-            continue
-        m = _vault_call(vault.meta, name)
-        have = levels.get(m["env"], "none") if m else "none"
-        if m is not None and allows(have, "read"):
-            continue
-        if m is not None and allows(have, "list"):
-            errors.append(f"'{name}' is in the environment '{m['env']}', where you may only {have} "
-                          "(a reference needs read access)")
-        elif m is None and ref.get("generate"):
-            env = ref.get("env") or DEFAULT_ENV
-            if not allows(levels.get(env, "none"), "write"):
-                errors.append(f"'{name}' would be generated in the environment '{env}', where you may not write")
-        else:
-            errors.append(f"no secret '{name}' that you may see (create it first, or let a job create it "
-                          "with |generate)")
+    errors = [why for name, ref in new.items() if not (old and name in old)
+              and (why := _reference_error(levels, name, ref))]
     if errors:
         log.warning("%s: refused secret references: %s", who.actor, ", ".join(sorted(new.keys() - (old or {}).keys())))
         raise HTTPException(403, "secret references: " + "; ".join(errors))
@@ -1777,6 +1817,62 @@ def delete_secret(name: str, request: Request) -> dict:
     if not vault.delete(name, _actor(request)):
         raise HTTPException(404, "secret not found")
     return {"ok": True}
+
+
+# --- approvals: which module may use which secret, and where (grants.py) -------------------
+class ApprovalIn(BaseModel):
+    place: str  # a machine, _baseline or _job.<id>
+    module: str
+    secret: str
+    version: str = ""  # of the module, as the list showed it (to approve)
+
+
+@app.get("/api/secret-approvals")
+def list_approvals(request: Request) -> list[dict]:
+    """Every use of a secret by a module: ``place`` (machine, ``_baseline``, ``_job.<id>``; ``host``: a
+    physical one), ``module``, its ``version``, ``secret`` (``*``: any, the module computes the name) and
+    ``state``: approved, missing (never approved), changed (another version of the module was approved) or
+    revoked. A run gets a secret only while its use is approved. ``can_approve``: whether you may. Uses of
+    secrets you may not list are left out."""
+    may, levels = _may_use(request), _env_levels(request)
+    admin = _principal(request).admin
+    envs = {m["name"]: m["env"] for m in _vault_call(vault.list)}
+    hosts = {h.name for h in store.list_hosts()}
+    out = []
+    for r in store.grants.listing():
+        env = envs.get(r["secret"], r["env"] or DEFAULT_ENV)
+        if admin or (r["secret"] != ANY and allows(levels.get(env, "none"), "list")):
+            out.append({k: v for k, v in r.items() if k not in ("generate", "env")} |
+                       {"host": r["place"] in hosts, "can_approve": may(r["secret"], r)})
+    return out
+
+
+def _approval(body: ApprovalIn, request: Request) -> dict:
+    row = next((r for r in list_approvals(request)
+                if (r["place"], r["module"], r["secret"]) == (body.place, body.module, body.secret)), None)
+    if row is None:
+        raise HTTPException(404, "no such use of a secret")
+    if not row["can_approve"]:
+        raise HTTPException(403, "only somebody who may read the secret decides about its use")
+    return row
+
+
+@app.post("/api/secret-approvals/approve")
+def approve_use(body: ApprovalIn, request: Request) -> dict:
+    """Let a module use a secret in one place, for the ``version`` of the module you looked at (409 when it
+    changed since). Needs read access to the secret; a computed name (``*``) needs an admin."""
+    _approval(body, request)
+    if not store.grants.approve(body.place, body.module, body.secret, _actor(request), body.version):
+        raise HTTPException(409, "the module changed since the list was loaded; look at it again")
+    return _approval(body, request)
+
+
+@app.post("/api/secret-approvals/revoke")
+def revoke_use(body: ApprovalIn, request: Request) -> dict:
+    """Withdraw an approval: runs get no secret for it any more, until somebody approves it again."""
+    _approval(body, request)
+    store.grants.revoke(body.place, body.module, body.secret, _actor(request))
+    return _approval(body, request)
 
 
 # --- secret environments ---------------------------------------------------------------
@@ -2094,19 +2190,24 @@ def put_jobdef(job_id: str, jd: JobDef, request: Request) -> dict:
 
     def names(d: JobDef) -> dict[str, dict]:
         out = _secret_names(d.model_dump(mode="json"))
+        defaults = {k: p.default for k, p in d.params.items()}
+        out |= _selection_secrets([ModuleSelection(id=m.id, inputs=substitute(m.inputs, defaults))
+                                   for st in d.stages for step in st.steps for m in step.modules or []]) | out
         if d.notify.discord:
             out.setdefault(d.notify.discord.webhook_secret, {"generate": False, "env": None})
         return out
 
     _check_secret_rights(request, names(jd), names(was) if was else None)
-    with _commit(request, f"proxer: {'add' if new else 'update'} job {job_id}"):
+    sels = [m for st in jd.stages for step in st.steps for m in step.modules or []]
+    with _commit(request, f"proxer: {'add' if new else 'update'} job {job_id}"), \
+            _approvals(request, JOB_SECRETS + job_id, sels):
         store.save_jobdef(jd, actor=_actor(request))
     return get_jobdef(job_id)
 
 
 @app.delete("/api/job-defs/{job_id}")
 def delete_jobdef(job_id: str, request: Request) -> dict:
-    with _commit(request, f"proxer: remove job {job_id}"):
+    with _commit(request, f"proxer: remove job {job_id}"), _approvals(request, JOB_SECRETS + job_id):
         if not store.delete_jobdef(job_id, actor=_actor(request)):
             raise HTTPException(404, "job definition not found")
     trigger_tokens.revoke(job_id)
@@ -2482,7 +2583,7 @@ def _commit_author(request: Request) -> str | None:
     return actor.replace(":", "-") if actor else None
 
 
-register_hub(app, hub=hub, author=_commit_author)
+register_hub(app, hub=hub, author=_commit_author, approvals=_approvals)
 
 
 # --- before an update of Proxer itself (proxer/updatecheck.py) ----------------------------------

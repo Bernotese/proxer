@@ -278,6 +278,12 @@ module `ssl` with the inputs `certificate: ${secret:certs/web}`,
   only; values come only from `POST /api/secrets/<name>/reveal`.
   Saving a spec with a new reference needs read access to that secret (write access to the
   environment for `|generate`), otherwise the API answers 403; admins are not restricted.
+- **Approvals.** A run gives a module a secret only while that use is approved: per machine (or
+  baseline, or job), per secret, for one version of the module's files. Saving through the API approves
+  what you add, as far as you may read the secret; **a hand edit of these files approves nothing**, and a
+  changed module needs a new approval. A run then fails with "may not use the secret ...". See
+  `GET /api/secret-approvals` (`state`); approve with `POST /api/secret-approvals/approve` only when your
+  human asked for it, otherwise tell them (Secrets > Approvals).
 - **Secret environments.** Every entry is in an environment (`GET /api/secret-envs`): admins see
   all, other users and tokens only the environments that grant them `list`, `read` or `write`.
   Create entries with `env` in the body; jobs can only use environments with `jobs: true`. A token
@@ -370,6 +376,7 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET /api/images`, `PUT/DELETE /api/images/{id}` | images with built versions (DELETE: 409 while a VM uses the image or it is `default_image`) |
 | `GET /api/images/catalog`, `POST /api/images/preview` | built-in images to add; the cloud-init vendor data a build of the posted image would use |
 | `GET/POST /api/secrets`, `GET/PUT/DELETE /api/secrets/{name}`, `POST /api/secrets/{name}/reveal`, `POST /api/secrets/generate`, `GET /api/secrets/audit`, `GET /api/secrets/usage` | secret store: metadata, create/change/delete, value (needs read access to the entry's environment), random value, audit trail, where entries are used |
+| `GET /api/secret-approvals`, `POST /api/secret-approvals/{approve,revoke}` | which module may use which secret where: state of every use; decide about one (`{place, module, secret, version}`) |
 | `GET/POST /api/secret-envs`, `PUT/DELETE /api/secret-envs/{id}` | secret environments (writing: admin) |
 | `GET/POST /api/users`, `PUT/DELETE /api/users/{name}` | logins and roles (admin) |
 | `GET /api/auth/me` | who this token is and its scope |
