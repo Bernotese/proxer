@@ -5,7 +5,7 @@ import type { ChannelStatus, CommitDetail, NotifyChannel, PendingCommit, UpdateS
   ImportCandidate, ImportEntry, PlanPreview, JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
   ModuleDetail, ModuleSpec, NodesInfo, Rollout, VulnReport, ScheduleRow, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMOut,
   SecretAudit, SecretIn, SecretKind, SecretMeta, SecretValue,
-  CatalogImage, Certificate, CertificateOut, EnvIn, EnvSubjects, Me, SecretEnv, User, UserRole,
+  Certificate, CertificateOut, EnvIn, EnvSubjects, Me, SecretEnv, User, UserRole,
   Integration, IntegrationDetail, IntegrationOut, IntegrationTest, IntegrationType,
   Host, HostAnalysis, HostImport, HostList, HostOut, MachineRef,
   ProxyDetail, ProxyImportEntry, ProxyNotImported, ProxyOptions,
@@ -131,7 +131,6 @@ export const api = {
   createEnv: (body: EnvIn) => req<SecretEnv>('POST', '/api/secret-envs', body),
   saveEnv: (id: string, body: EnvIn) => req<SecretEnv>('PUT', `/api/secret-envs/${encodeURIComponent(id)}`, body),
   deleteEnv: (id: string) => req<{ ok: boolean }>('DELETE', `/api/secret-envs/${encodeURIComponent(id)}`),
-  imageCatalog: () => req<CatalogImage[]>('GET', '/api/images/catalog'),
   // the hub (docs/hub.md)
   hub: () => req<HubCatalog>('GET', '/api/hub'),
   /** Fetches every index now, then answers the catalog. */

@@ -447,13 +447,6 @@ class LoginLimiter:
             return 0
         return max(1, math.ceil(q[0] + self.window - now))
 
-    def retry_after(self, client: str) -> int:
-        """Seconds until the client may try again, 0 if not locked out."""
-        with self._lock:
-            now = time.monotonic()
-            self._clean(now)
-            return self._lock_left(client, now)
-
     def reserve(self, client: str) -> int:
         """A slot for one password check; it must go back with `release`. Raises LoginRefused when the
         client is locked out or too many checks are running."""
