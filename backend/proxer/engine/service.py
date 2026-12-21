@@ -4,14 +4,16 @@ from __future__ import annotations
 import logging
 import re
 import subprocess
+import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from ..grants import freeze
 from ..models import Host, Machine, ModuleSelection
 from ..proxmox import ProxmoxClient, ProxmoxError, StatusService
-from ..store import Store
+from ..store import BASELINE_SECRETS, Store, input_secret_name
 from . import EngineError, Reporter, cancelled
 from .images import ImageBuilder
 from .modules import RunResult, run_modules, vm_context
@@ -256,10 +258,13 @@ class Engine:
 
     # --- guests -----------------------------------------------------------------
     def configure(self, r: Reporter, names: list[str] | None = None, check_only: bool = False,
-                  modules: list[ModuleSelection] | None = None, secrets: dict | None = None) -> list[RunResult]:
+                  modules: list[ModuleSelection] | None = None, secrets: dict | None = None,
+                  place: str | None = None) -> list[RunResult]:
         """Run modules on guests. ``modules=None``: each VM's own modules (baseline first). A list: exactly
         these modules with these inputs on every VM in ``names`` (a job's own module list); ``secrets``
-        then holds the stored secret inputs of that list and wins over the VM's own."""
+        then holds the stored secret inputs of that list and wins over the VM's own;
+        ``place`` says whose list it is (``_job.<id>``). A module reads only secrets that are approved for it
+        there (grants.py), whoever or whatever started the run."""
         baseline = self.store.load_baseline()
         vms = [v for v in self.store.list_machines() if (names is None or v.name in names)
                and (modules is not None or self.store.selections(v, baseline))]
@@ -268,7 +273,11 @@ class Engine:
         if not vms or modules == []:
             r.log(f"{', '.join(names)}: no modules to configure" if names else "No machine with modules to configure")
             return []
-        mods = self.store.modules()
+        ids = {m.id for m in modules} if modules is not None else \
+            {i for v in vms for i, _, _ in self.store.selections(v, baseline)}
+        # the files the approvals are checked against are the ones that run
+        copies = tempfile.TemporaryDirectory(prefix="proxer-run-")
+        mods = freeze(self.store.modules(), ids, Path(copies.name))
         results = []
         c = self._client_or_none()
         try:
@@ -287,17 +296,23 @@ class Engine:
                     continue
                 conn = self.connect(vm, host)
                 if modules is None:
-                    sels = [(i, inp) for i, inp, _ in self.store.selections(vm, baseline)]
+                    chosen = self.store.selections(vm, baseline)
+                    sels = [(i, inp) for i, inp, _ in chosen]
+                    places = {i: BASELINE_SECRETS if origin == "baseline" else vm.name for i, _, origin in chosen}
                     run_secrets = self.store.run_secrets(vm, baseline)
                 else:  # a job's own list: only the job's stored secrets, per module
                     sels = [(m.id, dict(m.inputs)) for m in modules]
                     run_secrets = {m.id: dict((secrets or {}).get(m.id) or {}) for m in modules}
+                    places = {m.id: place or "" for m in modules}
+                stored = {i: [input_secret_name(places[i], i, k) for k in keys
+                              if i in mods and k in mods[i].inputs] for i, keys in run_secrets.items()}
                 try:
                     assigned = [i for i, _, _ in self.store.selections(vm, baseline)]
                     ctx = vm_context(vm, host, self._pve_config(c, vm), assigned=assigned)
                     res = run_modules(conn, ctx, sels, mods,
                                       run_secrets, r, check_only=check_only, vault=self.store.vault,
-                                      actor=_actor(r))
+                                      actor=_actor(r), check=self.store.grants.checker(places, mods),
+                                      stored=stored)
                 except Exception as e:  # noqa: BLE001 - one machine must not end the run for the others
                     # run_modules raises a masked StepError for anything unexpected; other types stay unnamed
                     msg = str(e) if isinstance(e, StepError) else f"unexpected {type(e).__name__}"
@@ -311,6 +326,7 @@ class Engine:
                     r.log(f"{'✘' if res.failed else '✔'} {vm.name}: {counts}")
                 results.append(res)
         finally:
+            copies.cleanup()
             if c:
                 c.close()
         return results

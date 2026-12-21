@@ -30,6 +30,7 @@ import yaml
 from pydantic import BaseModel, Field, ValidationError
 
 from .engine.modules import Module, load_modules
+from .grants import Grants
 from .models import (
     DEFAULT_IMAGE,
     ID_RE,
@@ -102,6 +103,7 @@ class Store:
 
             vault = Vault(self.state_dir / "vault.enc", config.VAULT_KEY_FILE)
         self.vault = vault
+        self.grants = Grants(self)
 
     # --- setup -----------------------------------------------------------
     def init(self) -> None:
@@ -135,6 +137,7 @@ class Store:
         self.migrate_split_modules()
         self.migrate_secrets()
         self.migrate_secret_names()
+        self.grants.load()  # the first start with approvals: what the workspace holds is approved
 
     def migrate_secrets(self) -> int:
         """Move .proxer/secrets.yml (Proxer up to 0.3) into the vault; the file is removed once every

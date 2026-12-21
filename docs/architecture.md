@@ -154,6 +154,36 @@ A run only gets the stored inputs of modules that run on the VM, each from its o
 field=None)` and `vault:<name>` input references read the vault; generated entries record
 `job:<id>`, and every value read is added to the run's masker.
 
+### Approvals (`backend/proxer/grants.py`)
+
+A run reads secrets with the rights of a job, not with those of whoever wrote the spec. So each use of
+a secret by a module needs an approval, and `SecretAccess` asks for it before it reads or generates
+anything (and before a module gets its stored secret inputs), for runs started by hand, by a
+schedule, a webhook or the CLI alike. An approval is bound to
+
+- the **place** the module is selected in: a machine, `_baseline` (every machine that gets it) or
+  `_job.<id>` (the own module list of a job);
+- the **secret** by name; `*` stands for a module that computes the name (`secret('a/' ~ x)`), which only
+  an admin can approve;
+- the **version** of the module, a hash of all its files. A run works on a copy of the module folder and
+  checks the hash of that copy, so a save in the middle of a run changes nothing. Built-in modules
+  change only with Proxer and have the fixed version `builtin`.
+
+```
+save (API) ──▶ Grants.saving: uses before / after ──▶ added + author may read it ─▶ approved
+                                                  └─▶ otherwise: open row on Secrets › Approvals
+module saved ─▶ approvals of the old version: carried over as far as the author may read the secret
+hub version  ─▶ carried over (source chosen by an admin, archive checked); new names as above
+run ──▶ Grants.checker(place, module, secret): approved | missing | changed | revoked ─▶ step refused, audited
+```
+
+What secrets a module uses is read from the parsed Jinja templates; the check at run time does not
+depend on that list being complete, a name that is not on it is refused. A withdrawn approval stays
+withdrawn until somebody approves it again; saving the machine does not bring it back. The list is
+part of the encrypted vault file, so an edit in the workspace's git repository cannot approve itself. A
+vault without the list (first start with this version, restored older backup) gets approvals for what
+the workspace holds at that moment, so existing jobs keep running.
+
 ## Engine (`backend/proxer/engine/`)
 
 | File | Job |
@@ -416,6 +446,8 @@ template of that image; static templates in Settings (`templates:`) still work.
 | POST | `/api/secrets/generate` | A random password or SSH key for the form; stores nothing |
 | GET | `/api/secrets/audit` | Who did what to which entry, newest first (`?name=`); non-admins see their environments only |
 | GET | `/api/secrets/usage` | Where each entry is referenced (machines, baseline, jobs, modules) |
+| GET | `/api/secret-approvals` | Every use of a secret by a module with its state (`approved`, `missing`, `changed`, `revoked`), the module version and `can_approve`; uses of secrets you may not list are left out |
+| POST | `/api/secret-approvals/approve`, `/revoke` `{place, module, secret, version}` | Decide about one use (read access to the secret; `*` needs an admin). Approve answers 409 when the module is another version than the one given |
 | GET, POST | `/api/secret-envs` | Environments you may list (with your level); create one (admin) |
 | PUT, DELETE | `/api/secret-envs/{id}` | Change name, colour, `jobs`, `access` grants; remove an empty one (admin) |
 | GET | `/api/secret-envs/subjects` | Users, roles and tokens an environment can grant access to |

@@ -1,0 +1,358 @@
+"""Approvals: which module may use which secret, and where.
+
+A run reads secrets with the rights of a job, not with those of the person who wrote the spec. So every
+secret a module uses needs an approval, bound to three things:
+
+* the **place** the module is selected in: a machine, the baseline (``_baseline``: every machine that
+  gets it) or the own module list of a job (``_job.<id>``),
+* the **secret** by name (``*``: any secret jobs may use, for a module that computes the name),
+* the **version** of the module: the hash of all its files (``builtin`` for a module of the package).
+
+``Grants.saving`` wraps every save: what the save adds is approved when whoever saves could read the
+secret themselves (or typed it in just now); what was approved before stays approved. When the files of a
+module change, its approvals hold for the old version only: the person who saves it carries over those
+they have the rights for, the others wait for somebody who has. A version from a hub (an admin chose the
+source, the hash is checked) carries all of them over.
+
+``Grants.checker`` is asked by a run before a secret is read or generated (engine/modules.py:
+SecretAccess), whoever or whatever started it. Schedules and webhooks need no identity of their own: the
+approval is the identity of the run. Withdrawing one takes effect with the next secret a run asks for,
+and a later save does not bring it back; only an explicit approval does.
+
+Stored in the vault file (``Vault.edit_grants``), encrypted and out of reach of the workspace's git
+repository: a hand edit in ``vms/`` or ``modules/`` cannot approve itself. A vault without the list (from
+before approvals, or restored from such a backup) gets one for everything the workspace holds, once.
+"""
+from __future__ import annotations
+
+import hashlib
+import logging
+import shutil
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from jinja2 import TemplateError, nodes
+
+from .engine.modules import VAULT_REF, Module, load_module, make_env, secret_refs
+
+if TYPE_CHECKING:
+    from .models import ModuleSelection
+    from .store import Store
+
+log = logging.getLogger(__name__)
+
+ANY = "*"  # a computed secret name: every secret jobs may use
+BUILTIN = "builtin"
+# place -> module id -> secret name -> {"version", "by", "at", "revoked"}
+Table = dict[str, dict[str, dict[str, dict[str, Any]]]]
+# module id -> secret name -> how it is referred to ({"generate", "env"})
+Needs = dict[str, dict[str, dict[str, Any]]]
+May = Callable[[str, dict[str, Any]], bool]
+
+
+# --- what a module reads ---------------------------------------------------------------------------
+def _sources(mod: Module) -> list[str]:
+    """Every template a run renders for this module. ``when`` is a bare expression, so it gets braces."""
+    out: list[str] = []
+
+    def walk(v: Any, bare: bool = False) -> None:
+        if isinstance(v, str):
+            out.append("{{ " + v + " }}" if bare else v)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x)
+        elif isinstance(v, dict):
+            for k, x in v.items():
+                walk(x, bare=k == "when")
+
+    walk(mod.steps)
+    walk(mod.handlers)
+    folder = Path(mod.path) / "templates" if mod.path else None
+    for p in sorted(folder.rglob("*")) if folder and folder.is_dir() else []:
+        try:
+            if p.is_file():
+                out.append(p.read_text())
+        except (OSError, UnicodeDecodeError):
+            continue  # cannot be rendered either
+    return out
+
+
+def secret_calls(mod: Module) -> tuple[set[str], set[str], bool]:
+    """What the module passes to ``secret()``: (names given as text, inputs that hold a name, whether any
+    name is computed in another way). Read from the parsed templates, so spacing, quoting or another
+    name for the function do not hide a call."""
+    literal: set[str] = set()
+    inputs: set[str] = set()
+    computed = False
+    env = make_env(None)
+    for text in _sources(mod):
+        if "secret" not in text:
+            continue
+        try:
+            tree = env.parse(text)
+        except TemplateError:
+            continue  # a run cannot render it either
+        uses = sum(1 for n in tree.find_all(nodes.Name) if n.name == "secret" and n.ctx == "load")
+        for call in tree.find_all(nodes.Call):
+            if not (isinstance(call.node, nodes.Name) and call.node.name == "secret"):
+                continue
+            arg = call.args[0] if call.args else next((k.value for k in call.kwargs if k.key == "name"), None)
+            if isinstance(arg, nodes.Const) and isinstance(arg.value, str):
+                literal.add(arg.value)
+            elif isinstance(arg, nodes.Getattr) and isinstance(arg.node, nodes.Name) and arg.node.name == "inputs":
+                inputs.add(arg.attr)
+            elif isinstance(arg, nodes.Getitem) and isinstance(arg.node, nodes.Name) and arg.node.name == "inputs" \
+                    and isinstance(arg.arg, nodes.Const):
+                inputs.add(str(arg.arg.value))
+            else:
+                computed = True
+            uses -= 1
+        computed = computed or uses > 0  # the function itself is passed on, e.g. {% set s = secret %}
+    return literal, inputs, computed
+
+
+def names_in_inputs(mod: Module, given: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The secrets a selection names in its inputs: ``${secret:...}``, ``vault:<name>`` and plain inputs
+    the module hands to ``secret()``."""
+    out: dict[str, dict[str, Any]] = {}
+    for ref in secret_refs(given):
+        if ref["name"] not in out or not ref["generate"]:
+            out[ref["name"]] = {"generate": ref["generate"], "env": ref["env"]}
+    for key, spec in mod.inputs.items():
+        v = given.get(key)
+        if spec.type == "secret" and isinstance(v, str) and v.startswith(VAULT_REF):
+            out[v[len(VAULT_REF):]] = {"generate": False, "env": None}
+    for key in secret_calls(mod)[1]:
+        v = given.get(key, mod.inputs[key].default if key in mod.inputs else None)
+        if isinstance(v, str) and v and "${" not in v:
+            out.setdefault(v, {"generate": False, "env": None})
+    return out
+
+
+def version_of(mod: Module) -> str:
+    """What an approval is bound to: the content of every file of the module. A module of the package
+    changes only with Proxer itself."""
+    if mod.source == "builtin":
+        return BUILTIN
+    folder, h = Path(mod.path), hashlib.sha256()
+    for p in sorted((p for p in folder.rglob("*") if p.is_file()), key=lambda p: p.relative_to(folder).as_posix()):
+        h.update(f"{p.relative_to(folder).as_posix()}\0".encode())
+        h.update(hashlib.sha256(p.read_bytes()).digest())
+    return h.hexdigest()
+
+
+def freeze(mods: dict[str, Module], ids: set[str], folder: Path) -> dict[str, Module]:
+    """``mods`` with the workspace modules in ``ids`` read from a copy below ``folder``: a run uses the
+    files whose version was checked, also when somebody saves the module meanwhile."""
+    out = dict(mods)
+    for mid in ids:
+        mod = mods.get(mid)
+        if mod is None or mod.source == "builtin":
+            continue
+        shutil.copytree(mod.path, folder / mid, symlinks=True)
+        out[mid] = load_module(folder / mid, mod.source)
+    return out
+
+
+# --- the approvals -----------------------------------------------------------------------------------
+class Grants:
+    def __init__(self, store: Store):
+        self.store = store
+
+    # what the workspace holds
+    def places(self) -> list[str]:
+        from .store import BASELINE_SECRETS, JOB_SECRETS
+
+        return [m.name for m in self.store.list_machines()] + [BASELINE_SECRETS] + \
+            [JOB_SECRETS + jd.id for jd in self.store.list_jobdefs()]
+
+    def _selections(self, place: str) -> list[tuple[str, dict[str, Any]]]:
+        from .pipelines import substitute
+        from .store import BASELINE_SECRETS, JOB_SECRETS
+
+        sels: list[ModuleSelection]
+        if place == BASELINE_SECRETS:
+            sels = self.store.load_baseline().modules
+        elif place.startswith(JOB_SECRETS):
+            jd = next((j for j in self.store.list_jobdefs() if j.id == place[len(JOB_SECRETS):]), None)
+            if jd is None:
+                return []
+            defaults = {k: p.default for k, p in jd.params.items()}
+            return [(m.id, substitute(m.inputs, defaults)) for st in jd.stages for step in st.steps
+                    for m in step.modules or []]
+        else:
+            vm = next((m for m in self.store.list_machines() if m.name == place), None)
+            sels = vm.modules if vm else []
+        return [(m.id, m.inputs) for m in sels]
+
+    def needs(self, place: str, mods: dict[str, Module]) -> Needs:
+        """Every secret the modules of a place use, by module."""
+        from .store import INPUTS_PREFIX
+
+        out: Needs = {}
+        for mid, given in self._selections(place):
+            mod = mods.get(mid)
+            if mod is None:
+                continue
+            mine = out.setdefault(mid, {})
+            literal, _, computed = secret_calls(mod)
+            mine.update({n: {"generate": True, "env": None} for n in literal})
+            mine.update(names_in_inputs(mod, given))
+            if computed:
+                mine[ANY] = {"generate": False, "env": None}
+            prefix = f"{INPUTS_PREFIX}{place}/{mid}/"
+            mine.update({e["name"]: {"generate": False, "env": None} for e in self.store.vault.list(prefix)
+                         if e["name"][len(prefix):] in mod.inputs})
+        return {mid: names for mid, names in out.items() if names}
+
+    def load(self) -> Table:
+        table = self.store.vault.grants()
+        return table if table is not None else self._first_list()
+
+    def _first_list(self) -> Table:
+        mods = self.store.modules()
+        now = time.time()
+        found: Table = {}
+        for place in self.places():
+            for mid, names in self.needs(place, mods).items():
+                version = version_of(mods[mid])
+                found.setdefault(place, {})[mid] = {
+                    n: {"version": version, "by": "migration", "at": now} for n in names}
+        with self.store.vault.edit_grants() as table:
+            if table.pop("", None) is not None:  # still without a list (another process may have been faster)
+                table.update(found)
+        count = sum(len(n) for m in found.values() for n in m.values())
+        if count:
+            log.info("secrets: %d use(s) of a secret by a module in this workspace are approved from now on", count)
+        return self.store.vault.grants() or {}
+
+    @staticmethod
+    def _state(entry: dict[str, Any] | None, version: str) -> str:
+        """approved, missing (never approved), changed (the module is another version) or revoked."""
+        if entry is None:
+            return "missing"
+        if entry.get("revoked"):
+            return "revoked"
+        return "approved" if entry.get("version") == version else "changed"
+
+    @contextmanager
+    def saving(self, may: May, actor: str, places: list[str] | None = None, *, provided: set[str] | None = None,
+               trusted: bool = False) -> Iterator[None]:
+        """Around the write of a spec or a module (see above). ``may(name, ref)``: could the author read this
+        secret (or create it)? ``places`` None = all, for a module. ``provided``: secrets whose value came with
+        this save. ``trusted``: the new files come from a hub. Nothing changes when the block raises."""
+        self.load()
+        mods = self.store.modules()
+        before: dict[tuple[str, str], tuple[set[str], str]] = {}
+        for place in places if places is not None else self.places():
+            for mid, names in self.needs(place, mods).items():
+                before[place, mid] = (set(names), version_of(mods[mid]))
+        yield
+        mods = self.store.modules()
+        exist = set(self.places())
+        with self.store.vault.edit_grants() as table:
+            for place in sorted({*(places if places is not None else exist), *(table.keys() - exist)}):
+                old = table.pop(place, {})
+                mine = {mid: self._renew(old.get(mid, {}), names, before.get((place, mid), (set(), "")),
+                                         version_of(mods[mid]), may, actor, provided or set(), trusted)
+                        for mid, names in self.needs(place, mods).items()} if place in exist else {}
+                # a withdrawn approval outlives the reference: removing and adding it again is no way around
+                for mid, names in old.items() if place in exist else []:
+                    for name, entry in names.items():
+                        if entry.get("revoked"):
+                            mine.setdefault(mid, {}).setdefault(name, entry)
+                if mine := {mid: names for mid, names in mine.items() if names}:
+                    table[place] = mine
+
+    def _renew(self, old: dict[str, dict[str, Any]], names: dict[str, dict[str, Any]], before: tuple[set[str], str],
+               version: str, may: May, actor: str, provided: set[str], trusted: bool) -> dict[str, dict[str, Any]]:
+        """The approvals of one module in one place after a save (see ``saving``)."""
+        known, was = before
+        out: dict[str, dict[str, Any]] = {}
+        for name, ref in names.items():
+            entry = old.get(name)
+            if entry and self._state(entry, version) in ("approved", "revoked"):
+                out[name] = entry
+                continue
+            held = bool(was) and self._state(entry, was) == "approved"
+            # a stored input whose value this person typed in themselves is theirs to pass on
+            own = bool(entry) and entry.get("by") == actor and name.startswith("inputs/")
+            if entry and held and (trusted or version == BUILTIN or own):
+                out[name] = {**entry, "version": version}
+            elif (held or name not in known or name in provided) and (name in provided or may(name, ref)):
+                out[name] = {"version": version, "by": actor, "at": time.time()}
+            elif entry:
+                out[name] = entry  # kept, so the list can say that the module changed
+        return out
+
+    def listing(self) -> list[dict[str, Any]]:
+        """Every use of a secret by a module, with the state of its approval."""
+        table, mods = self.load(), self.store.modules()
+        out = []
+        for place in self.places():
+            for mid, names in sorted(self.needs(place, mods).items()):
+                version = version_of(mods[mid])
+                for name, ref in sorted(names.items()):
+                    entry = table.get(place, {}).get(mid, {}).get(name)
+                    out.append({"place": place, "module": mid, "secret": name, "generate": ref["generate"],
+                                "env": ref["env"], "version": version, "state": self._state(entry, version),
+                                "by": (entry or {}).get("by"), "at": (entry or {}).get("at")})
+        return out
+
+    def find(self, place: str, module: str, secret: str) -> dict[str, Any] | None:
+        return next((r for r in self.listing() if (r["place"], r["module"], r["secret"]) == (place, module, secret)),
+                    None)
+
+    def approve(self, place: str, module: str, secret: str, actor: str, version: str) -> bool:
+        """Approve one use for ``version`` of the module. False when the module is another version by now."""
+        mods = self.store.modules()
+        if module not in mods or version_of(mods[module]) != version:
+            return False
+        self.load()
+        with self.store.vault.edit_grants() as table:
+            table.setdefault(place, {}).setdefault(module, {})[secret] = {
+                "version": version, "by": actor, "at": time.time()}
+        self.store.vault.audit("approve", secret, actor, module=module, place=place)
+        return True
+
+    def revoke(self, place: str, module: str, secret: str, actor: str) -> None:
+        self.load()
+        with self.store.vault.edit_grants() as table:
+            table.setdefault(place, {}).setdefault(module, {})[secret] = {
+                "version": "", "by": actor, "at": time.time(), "revoked": True}
+        self.store.vault.audit("revoke", secret, actor, module=module, place=place)
+
+    # what a run asks
+    def checker(self, places: dict[str, str], mods: dict[str, Module]) -> Callable[[str, str], str | None]:
+        """``check(module, secret)`` for one run: None, or why the module may not use the secret.
+        ``places``: the place each module was selected in."""
+        versions: dict[str, str] = {}
+
+        def check(module: str, secret: str) -> str | None:
+            place = places.get(module, "")
+            if module not in versions:
+                versions[module] = version_of(mods[module])
+            mine = self.load().get(place, {}).get(module, {})
+            entry = mine.get(secret)
+            state = self._state(entry, versions[module])
+            if state in ("missing", "changed") and self._state(mine.get(ANY), versions[module]) == "approved":
+                return None
+            if state == "approved":
+                return None
+            why = {"missing": "this use was never approved", "revoked": "the approval was withdrawn",
+                   "changed": "the module changed since the approval"}[state]
+            return (f"module '{module}' may not use the secret '{secret}' for {describe(place)}: {why} "
+                    "(Secrets > Approvals)")
+
+        return check
+
+
+def describe(place: str) -> str:
+    from .store import BASELINE_SECRETS, JOB_SECRETS
+
+    if place == BASELINE_SECRETS:
+        return "the baseline"
+    return f"the job {place[len(JOB_SECRETS):]}" if place.startswith(JOB_SECRETS) else place

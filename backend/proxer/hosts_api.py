@@ -39,10 +39,12 @@ class ImportIn(BaseModel):
 def register(app: FastAPI, *, store: Store, engine: Engine, vault: Vault, principal: Callable[[Request], Principal],
              proxer_key: Callable[[], str | None],
              commit: Callable[[Request, str], AbstractContextManager[Change]], actor: Callable[[Request], str],
+             approvals: Callable[..., AbstractContextManager[None]],
              describe: Callable[[Host], dict[str, Any]], preview: Callable[[Host], dict[str, str]],
              validate: Callable[[Request, Host, Host | None], None]) -> None:
     """``describe``: secrets, effective modules, warnings and drift of a machine (shared with the VMs);
-    ``validate``: modules, inputs and the author's rights on referenced secrets."""
+    ``approvals``: around a save, approves the uses of secrets it adds (grants.py); ``validate``: modules,
+    inputs and the author's rights on referenced secrets."""
 
     def _known_hosts(name: str):
         return store.state_dir / "ssh" / "known_hosts" / f"{name}-0"
@@ -109,7 +111,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, vault: Vault, princi
 
     def _save(host: Host, request: Request, old: Host | None) -> dict:
         _check(request, host, old)
-        with commit(request, f"proxer: {'update' if old else 'add'} host {host.name}"):
+        with commit(request, f"proxer: {'update' if old else 'add'} host {host.name}"), \
+                approvals(request, host.name, host.modules):
             store.save_host(host, actor=actor(request))
         return _out(_get(host.name))
 
@@ -124,7 +127,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, vault: Vault, princi
                [k for s in stacks if vault.exists(k := f"hosts/{name}/{s['name']}-env")]
         if host:
             engine.forget_host_key(name, None)
-        with commit(request, f"proxer: remove host {name}"):
+        with commit(request, f"proxer: remove host {name}"), approvals(request, name):
             if not store.delete_host(name, actor=actor(request)):
                 raise HTTPException(404, "host not found")
         note = ("Nothing was changed on the machine. Proxer's login stays there until you run "
@@ -269,7 +272,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, vault: Vault, princi
             _may_store(request)
         new = host.model_copy(deep=True)
         new.modules += [ModuleSelection(id=m) for m in [*want_mods, *files]]
-        with commit(request, f"proxer: import {', '.join([*want_mods, *want_stacks])} from host {name}"):
+        with commit(request, f"proxer: import {', '.join([*want_mods, *want_stacks])} from host {name}"), \
+                approvals(request, provided=set(secrets)):
             try:
                 for mid, text in files.items():
                     store.save_module(mid, text, None, None)

@@ -37,6 +37,7 @@ from .models import (
 )
 from .proxmox import ProxmoxError
 from .statefile import load_json
+from .store import JOB_SECRETS
 
 log = logging.getLogger(__name__)
 
@@ -340,7 +341,8 @@ def _per_host(rep: StepReporter, engine: Engine, a: str, hosts: list[str], opts:
         try:
             if a in ("configure", "check", "deploy"):
                 res = engine.configure(rep, [h], check_only=a == "check", modules=modules,
-                                       secrets=job_secrets if modules is not None else None)
+                                       secrets=job_secrets if modules is not None else None,
+                                       place=JOB_SECRETS + str(rep.job.job_def) if modules is not None else None)
                 if not res:
                     status = "skipped"
                 elif any(r.failed for r in res):

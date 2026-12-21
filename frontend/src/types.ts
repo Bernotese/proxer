@@ -466,6 +466,12 @@ export type SecretIn = {
   description?: string | null; tags?: string[] | null; generate?: boolean; length?: number; charset?: string
   env?: string | null
 }
+/** One use of a secret by a module (grants.py). place: a machine, _baseline or _job.<id>; secret '*': the module computes the name */
+export type SecretApproval = {
+  place: string; module: string; secret: string; version: string
+  state: 'approved' | 'missing' | 'changed' | 'revoked'
+  by: string | null; at: number | null; host: boolean; can_approve: boolean
+}
 export type SecretAudit = { t: number; action: string; name: string; actor: string; kind?: string; value?: string }
 
 // GET /api/variables (proxer/variables.py): every variable, read-only; secrets only as set/unset
