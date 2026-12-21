@@ -80,30 +80,50 @@ release, `PROXER_VERSION=X.Y.Z proxer-update` pins one (workspace and secrets st
 
 ### Verified installation
 
-Every release is published with a manifest, `SHA256SUMS`, and the installers compare what they
-download with it before they use it: the host script the in-container installer, the in-container
-installer every file of the release tag ([which files](ci.md#release-files)). A release that
-differs is refused and nothing changes; on an update the installed version keeps running.
+Every release is published with a manifest, `SHA256SUMS`, and its signature by the release key,
+`SHA256SUMS.sig`. The installers carry the public key and check before they use anything they
+downloaded: the signature of the manifest, then the host script the in-container installer and
+the in-container installer every file of the release tag ([which files](ci.md#release-files)).
+A release that does not pass is refused and nothing changes; on an update the installed version
+keeps running.
 
 | Setting | Meaning |
 |---|---|
-| `PROXER_VERIFY=auto` | Default. A release from before the manifest listed these files (up to 0.12.0), a branch, and a repository whose release files are not known pass with a warning |
-| `PROXER_VERIFY=require` | Nothing runs that could not be checked |
+| `PROXER_VERIFY=auto` | Default. A signed release must pass. A release from before releases were signed (up to 0.12.0), a branch, and a repository whose release files are not known pass with a warning. From the first signed version on, a release without a valid signature is refused |
+| `PROXER_VERIFY=require` | Only a signed release whose files all match |
 | `PROXER_VERIFY=no` | No check |
 | `PROXER_RELEASE_URL` | Where the release files are, for a repository that is not on github.com: `<this>/vX.Y.Z/SHA256SUMS` |
 
 The quick start pipes `install/proxer.sh` from `main` into a shell, and that first script cannot
-check itself. To check it before it runs, take it from a release instead (from the release after 0.12.0 on):
+check itself. To check it before it runs, take it from a release and verify it with tools the
+Proxmox host already has (`ssh-keygen`, `sha256sum`):
 
 ```bash
 base=https://github.com/Bernotese/proxer/releases/latest/download
-curl -fsSLO "$base/SHA256SUMS" -O "$base/proxer.sh"
-sha256sum -c --ignore-missing SHA256SUMS      # proxer.sh: OK
+curl -fsSL -O "$base/proxer.sh" -O "$base/SHA256SUMS" -O "$base/SHA256SUMS.sig"
+
+# the release key (compare it with the fingerprint below)
+echo 'release@proxer namespaces="proxer-release" ssh-ed25519 <RELEASE-KEY-NOT-PUBLISHED-YET>' > proxer-release-signers
+
+ssh-keygen -Y verify -f proxer-release-signers -I release@proxer -n proxer-release \
+  -s SHA256SUMS.sig < SHA256SUMS            # Good "proxer-release" signature for release@proxer ...
+sha256sum -c --ignore-missing SHA256SUMS    # proxer.sh: OK
 PROXER_VERIFY=require bash proxer.sh
 ```
 
-The manifest is not signed yet, so this shows that the script is the one of the release, not
-who made the release.
+Run the installer only when both checks say so. The `Good ... signature` line ends with the
+fingerprint of the key that signed, which must be this one:
+
+```
+SHA256:<FINGERPRINT-NOT-PUBLISHED-YET>
+```
+
+No release is signed yet: the key line and the fingerprint appear here and in the README with the
+first signed release, and until then the commands above have nothing to verify. The key is
+independent of the download when you take it from another place than the release itself: this
+page in a checkout or at an earlier tag, or the copy in an installer you already trust
+(`install/release-signers`). How the key is changed, and what happens when it leaks, is in
+[CI/CD](ci.md#signing-key).
 
 ## Paths
 

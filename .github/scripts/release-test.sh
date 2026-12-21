@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Tests of the release manifest and of its check in the installers, without a network: a small
-# git repository stands in for Proxer, .github/scripts/release-manifest.sh writes the release
-# files of its tag into a directory, and the installers read them from there (file://).
+# Tests of the release manifest, its signature and their check in the installers, without a
+# network: a small git repository stands in for Proxer, .github/scripts/release-manifest.sh
+# writes the release files of its tag into a directory, release-sign.sh signs them with a key
+# made for this run, and the installers (copies that carry that key) read them from there (file://).
 #
 #   .github/scripts/release-test.sh
 set -Eeuo pipefail
@@ -22,6 +23,71 @@ check() { # check "what" expected actual
 has() { # has "what" needle text
   if grep -qF -- "$2" <<<"$3"; then ok "$1"; else fail "$1: no '$2' in: $3"; fi
 }
+# run VAR=value... -- command: the command in a subshell (the installers exit when they refuse),
+# its output in OUT and its exit code in RC.
+run() {
+  local sets=()
+  while [[ "$1" != -- ]]; do
+    sets+=("$1")
+    shift
+  done
+  shift
+  RC=0
+  OUT="$(
+    for s in "${sets[@]}"; do declare -x "$s"; done
+    "$@" 2>&1
+  )" || RC=$?
+}
+
+# --- the signing key and installers that carry it ------------------------------------------
+# KEYED is a copy of the installers with a key of this run in install/release-signers.
+KEYED="$WORK/keyed"
+SIGNERS_SH="$ROOT/.github/scripts/release-signers.sh"
+mkdir -p "$KEYED/install"
+cp "$ROOT/install/proxer.sh" "$ROOT/install/proxer-install.sh" "$KEYED/install/"
+ssh-keygen -q -t ed25519 -N '' -C test-release -f "$WORK/key"
+ssh-keygen -q -t ed25519 -N '' -C someone-else -f "$WORK/other"
+signers() { # signers SINCE KEYFILE...: an install/release-signers
+  local since="$1" k
+  shift
+  echo "# test keys"
+  echo "# signed-since: $since"
+  for k in "$@"; do echo "release@proxer namespaces=\"proxer-release\" $(cut -d ' ' -f 1,2 "$k")"; done
+}
+
+echo "The signing keys of the installers"
+run -- "$SIGNERS_SH" check
+check "the installers carry install/release-signers" 0 "$RC"
+signers "" >"$KEYED/install/release-signers"
+run PROXER_ROOT="$KEYED" -- "$SIGNERS_SH" check
+check "a changed file is noticed" 1 "$RC"
+has "says what to run" "release-signers.sh sync" "$OUT"
+run PROXER_ROOT="$KEYED" -- "$SIGNERS_SH" sync
+check "sync writes the copies" 0 "$RC"
+run PROXER_ROOT="$KEYED" -- "$SIGNERS_SH" release 9.9.9
+check "without a key no release" 1 "$RC"
+has "says why" "holds no key" "$OUT"
+signers "" "$WORK/key.pub" >"$KEYED/install/release-signers"
+PROXER_ROOT="$KEYED" "$SIGNERS_SH" sync
+run PROXER_ROOT="$KEYED" -- "$SIGNERS_SH" release 9.9.9
+check "without the first signed version no release" 1 "$RC"
+has "says what to set" "# signed-since: 9.9.9" "$OUT"
+signers 10.0.0 "$WORK/key.pub" >"$KEYED/install/release-signers"
+PROXER_ROOT="$KEYED" "$SIGNERS_SH" sync
+run PROXER_ROOT="$KEYED" -- "$SIGNERS_SH" release 9.9.9
+check "no release older than the first signed one" 1 "$RC"
+{ signers 9.9.9 "$WORK/key.pub"; echo "someone namespaces=\"git\" $(cut -d ' ' -f 1,2 "$WORK/other.pub")"; } >"$KEYED/install/release-signers"
+run PROXER_ROOT="$KEYED" -- "$SIGNERS_SH" check
+check "a line for another principal or namespace is refused" 1 "$RC"
+{ signers 9.9.9; cat "$WORK/key"; } >"$KEYED/install/release-signers"
+run PROXER_ROOT="$KEYED" -- "$SIGNERS_SH" check
+check "a private key is refused" 1 "$RC"
+signers 9.9.9 "$WORK/key.pub" >"$KEYED/install/release-signers"
+PROXER_ROOT="$KEYED" "$SIGNERS_SH" sync
+run PROXER_ROOT="$KEYED" -- "$SIGNERS_SH" release 9.9.9
+check "with key and version the release goes on" 0 "$RC"
+check "the installers hold the key" 2 "$(grep -lF "$(cut -d ' ' -f 2 "$WORK/key.pub")" "$KEYED"/install/*.sh | wc -l)"
+if bash -n "$KEYED/install/proxer.sh" && bash -n "$KEYED/install/proxer-install.sh"; then ok "and are still scripts"; else fail "a synced installer has a syntax error"; fi
 
 # --- a repository with one release ------------------------------------------------------
 REPO="$WORK/repo"
@@ -38,6 +104,23 @@ g commit -qm release
 GOOD="$(g rev-parse HEAD)"
 echo wheel >"$REL/v9.9.9/proxer-9.9.9-py3-none-any.whl"
 (cd "$REPO" && "$ROOT/.github/scripts/release-manifest.sh" "$REL/v9.9.9" >/dev/null)
+SIGN_SH="$ROOT/.github/scripts/release-sign.sh"
+
+echo "Signing the manifest"
+run PROXER_ROOT="$KEYED" -- "$SIGN_SH" "$REL/v9.9.9"
+check "without the secret nothing is signed" 1 "$RC"
+has "says which secret" "RELEASE_SIGNING_KEY is not set" "$OUT"
+run PROXER_ROOT="$KEYED" RELEASE_SIGNING_KEY="$(cat "$WORK/other")" -- "$SIGN_SH" "$REL/v9.9.9"
+check "a key the installers do not know is refused" 1 "$RC"
+has "says why" "does not verify against install/release-signers" "$OUT"
+check "and leaves no signature" no "$([[ -e "$REL/v9.9.9/SHA256SUMS.sig" ]] && echo yes || echo no)"
+run PROXER_ROOT="$KEYED" RELEASE_SIGNING_KEY="not a key" -- "$SIGN_SH" "$REL/v9.9.9"
+check "something that is no key is refused" 1 "$RC"
+run PROXER_ROOT="$KEYED" RELEASE_SIGNING_KEY="$(cat "$WORK/key")" -- "$SIGN_SH" "$REL/v9.9.9"
+check "the release key signs" 0 "$RC"
+has "and the signature is checked" "SHA256SUMS.sig verifies against install/release-signers" "$OUT"
+if grep -qF -- "$(sed -n 2p "$WORK/key")" <<<"$OUT"; then fail "the private key is printed"; else ok "the private key is not printed"; fi
+check "the signature is an SSH signature" "-----BEGIN SSH SIGNATURE-----" "$(head -n 1 "$REL/v9.9.9/SHA256SUMS.sig")"
 
 echo "The manifest of a release"
 check "five files are listed" 5 "$(wc -l <"$REL/v9.9.9/SHA256SUMS")"
@@ -65,26 +148,28 @@ cp "$REL/v9.9.9/SHA256SUMS" "$REL/v9.9.7/SHA256SUMS"
 sed 's/9\.9\.9/9.9.7/' -i "$REL/v9.9.7/SHA256SUMS"
 sed '$d' "$REL/v9.9.9/proxer-9.9.9-source.sha256" >"$REL/v9.9.7/proxer-9.9.7-source.sha256"
 
-# run VAR=value... -- command: the command in a subshell (the installers exit when they refuse),
-# its output in OUT and its exit code in RC.
-run() {
-  local sets=()
-  while [[ "$1" != -- ]]; do
-    sets+=("$1")
-    shift
-  done
-  shift
-  RC=0
-  OUT="$(
-    for s in "${sets[@]}"; do declare "$s"; done
-    "$@" 2>&1
-  )" || RC=$?
+# The signed release again, each time with one thing wrong about its signature.
+variant() { # variant NAME: a copy of the release files of v9.9.9 under $WORK/NAME
+  mkdir -p "$WORK/$1"
+  cp -R "$REL/v9.9.9" "$WORK/$1/v9.9.9"
 }
+variant nosig
+rm "$WORK/nosig/v9.9.9/SHA256SUMS.sig"
+variant otherkey
+rm "$WORK/otherkey/v9.9.9/SHA256SUMS.sig"
+ssh-keygen -q -Y sign -f "$WORK/other" -n proxer-release "$WORK/otherkey/v9.9.9/SHA256SUMS" 2>/dev/null
+variant namespace
+rm "$WORK/namespace/v9.9.9/SHA256SUMS.sig"
+ssh-keygen -q -Y sign -f "$WORK/key" -n file "$WORK/namespace/v9.9.9/SHA256SUMS" 2>/dev/null
+# The manifest changed after it was signed: it now names the changed installer.
+variant manifest
+g show "$CHANGED:install/proxer-install.sh" >"$WORK/manifest/v9.9.9/proxer-install.sh"
+(cd "$WORK/manifest/v9.9.9" && sha256sum proxer-9.9.9-py3-none-any.whl proxer-9.9.9-source.sha256 proxer.sh proxer-install.sh requirements.lock >SHA256SUMS)
 
 # --- the installer inside the container --------------------------------------------------
 container_tests() {
   # shellcheck source=install/proxer-install.sh
-  PROXER_INSTALL_LIB=1 source "$ROOT/install/proxer-install.sh"
+  PROXER_INSTALL_LIB=1 source "$KEYED/install/proxer-install.sh"
   trap - ERR EXIT
   set +e
   SRC_DIR="$REPO"
@@ -94,7 +179,7 @@ container_tests() {
   echo "proxer-install.sh: a release that matches its manifest"
   run -- verify_release v9.9.9 "$GOOD"
   check "accepted" 0 "$RC"
-  has "says so" "v9.9.9 is the source its release manifest names (4 files" "$OUT"
+  has "says so" "v9.9.9 is the source its release manifest names (4 files; the manifest is signed by a release key)" "$OUT"
 
   echo "proxer-install.sh: a tag with other content than the manifest"
   run -- verify_release v9.9.9 "$CHANGED"
@@ -117,6 +202,7 @@ container_tests() {
   run -- verify_release v9.9.8 "$GOOD"
   check "a release from before the check passes" 0 "$RC"
   has "with a warning" "does not list the source (a release from before this check): installing it unverified" "$OUT"
+  has "and one for the signature" "is not signed (a release from before 9.9.9, the first signed one): installing it unverified" "$OUT"
   run PROXER_VERIFY=require -- verify_release v9.9.8 "$GOOD"
   check "but not with PROXER_VERIFY=require" 1 "$RC"
 
@@ -138,14 +224,44 @@ container_tests() {
   PROXER_REPO="https://github.com/example/proxer.git"
 
   echo "proxer-install.sh: the signature of the manifest"
+  run PROXER_RELEASE_URL="file://$WORK/manifest" -- verify_release v9.9.9 "$CHANGED"
+  check "a manifest changed after signing is refused, with a tag that fits it" 1 "$RC"
+  has "says why" "The signature of the manifest of v9.9.9 is not valid" "$OUT"
+  has "and that nothing was used" "Nothing of this release was used" "$OUT"
+  run PROXER_RELEASE_URL="file://$WORK/otherkey" -- verify_release v9.9.9 "$GOOD"
+  check "a signature by another key is refused" 1 "$RC"
+  has "says why" "not signed by a release key of this installer" "$OUT"
+  run PROXER_RELEASE_URL="file://$WORK/namespace" -- verify_release v9.9.9 "$GOOD"
+  check "a signature for another namespace is refused" 1 "$RC"
+  run PROXER_RELEASE_URL="file://$WORK/nosig" -- verify_release v9.9.9 "$GOOD"
+  check "a release without a signature is refused" 1 "$RC"
+  has "says why" "has no signature" "$OUT"
+  has "and since when releases are signed" "releases are signed from 9.9.9 on" "$OUT"
   # shellcheck disable=SC2329  # called through run
-  unsigned() {
-    verify_manifest_signature() { return 1; }
+  no_since() {
+    eval "release_signers() { printf '%s\n' $(printf '%q' "$(release_signers | grep -v '^# signed-since')"); }"
     "$@"
   }
-  run -- unsigned verify_release v9.9.9 "$GOOD"
-  check "a manifest whose signature fails is refused" 1 "$RC"
-  has "says why" "The signature of the manifest of v9.9.9 is not valid" "$OUT"
+  run PROXER_RELEASE_URL="file://$REL" -- no_since verify_release v9.9.8 "$GOOD"
+  check "without a first signed version every release needs a signature" 1 "$RC"
+  # shellcheck disable=SC2329  # called through run
+  no_key() {
+    release_signers() { echo "# no key yet"; }
+    "$@"
+  }
+  run PROXER_RELEASE_URL="file://$WORK/nosig" -- no_key verify_release v9.9.9 "$GOOD"
+  check "an installer without a key checks the checksums only" 0 "$RC"
+  has "and says so" "is not signed (this installer carries no release key yet): installing it unverified" "$OUT"
+  run PROXER_RELEASE_URL="file://$WORK/nosig" PROXER_VERIFY=require -- no_key verify_release v9.9.9 "$GOOD"
+  check "but not with PROXER_VERIFY=require" 1 "$RC"
+  # shellcheck disable=SC2329  # called through run
+  no_ssh_keygen() {
+    command() { [[ "$*" != "-v ssh-keygen" ]] && builtin command "$@"; }
+    "$@"
+  }
+  run -- no_ssh_keygen verify_release v9.9.9 "$GOOD"
+  check "without ssh-keygen nothing passes" 1 "$RC"
+  has "says what is missing" "ssh-keygen (package openssh-client) is needed" "$OUT"
 
   echo "proxer-install.sh: settings"
   run PROXER_VERIFY=no -- verify_release v9.9.9 "$CHANGED"
@@ -167,7 +283,7 @@ container_tests() {
 # --- the installer on the host -----------------------------------------------------------
 host_tests() {
   # shellcheck source=install/proxer.sh
-  PROXER_SH_LIB=1 source "$ROOT/install/proxer.sh"
+  PROXER_SH_LIB=1 source "$KEYED/install/proxer.sh"
   trap 'rm -rf "$TMP"' EXIT
   trap - ERR
   set +e
@@ -180,7 +296,7 @@ host_tests() {
   echo "proxer.sh: the downloaded in-container installer"
   run -- verify_installer "$good"
   check "the one of the manifest is accepted" 0 "$RC"
-  has "says so" "The installer of v9.9.9 is the one its release manifest names" "$OUT"
+  has "says so" "The installer of v9.9.9 is the one its release manifest names (the manifest is signed by a release key)" "$OUT"
   run -- verify_installer "$changed"
   check "a changed one is refused" 1 "$RC"
   has "says why" "differs from its release manifest" "$OUT"
@@ -196,13 +312,27 @@ host_tests() {
   has "with a warning" "comes from the branch main, not from a release: running it unverified" "$OUT"
   run RAW_REF=main PROXER_VERIFY=require -- verify_installer "$good"
   check "but not with PROXER_VERIFY=require" 1 "$RC"
+  run PROXER_RELEASE_URL="file://$WORK/manifest" -- verify_installer "$changed"
+  check "a manifest changed after signing is refused, with an installer that fits it" 1 "$RC"
+  has "says why" "The signature of the manifest of v9.9.9 is not valid" "$OUT"
+  has "and that nothing ran" "Nothing was run" "$OUT"
+  run PROXER_RELEASE_URL="file://$WORK/otherkey" -- verify_installer "$good"
+  check "a signature by another key is refused" 1 "$RC"
+  run PROXER_RELEASE_URL="file://$WORK/namespace" -- verify_installer "$good"
+  check "a signature for another namespace is refused" 1 "$RC"
+  run PROXER_RELEASE_URL="file://$WORK/nosig" -- verify_installer "$good"
+  check "a release without a signature is refused" 1 "$RC"
+  has "says why" "has no signature" "$OUT"
   # shellcheck disable=SC2329  # called through run
-  unsigned() {
-    verify_manifest_signature() { return 1; }
+  no_key() {
+    release_signers() { echo "# no key yet"; }
     "$@"
   }
-  run -- unsigned verify_installer "$good"
-  check "a manifest whose signature fails is refused" 1 "$RC"
+  run PROXER_RELEASE_URL="file://$WORK/nosig" -- no_key verify_installer "$good"
+  check "an installer without a key checks the checksum only" 0 "$RC"
+  has "and says so" "this installer carries no release key yet" "$OUT"
+  run PROXER_RELEASE_URL="file://$WORK/nosig" PROXER_VERIFY=require -- no_key verify_installer "$good"
+  check "but not with PROXER_VERIFY=require" 1 "$RC"
   run PROXER_VERIFY=no -- verify_installer "$changed"
   check "PROXER_VERIFY=no skips the check" 0 "$RC"
 
@@ -229,4 +359,4 @@ if [[ $FAILED -ne 0 ]]; then
   echo "release manifest: tests failed"
   exit 1
 fi
-echo "release manifest and its check in the installers: fine"
+echo "release manifest, its signature and their check in the installers: fine"

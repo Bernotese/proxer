@@ -15,10 +15,10 @@
 #                            version such as 0.10.0; `proxer-update` then stays on that version
 #   PROXER_REF               development only: a branch instead of a release (PROXER_VERSION wins)
 #   PROXER_SOURCE_TARBALL    install from this .tar.gz instead of cloning PROXER_REPO
-#   PROXER_VERIFY            how a release is checked against its manifest (SHA256SUMS of the GitHub
-#                            release) before it is used: auto (default; a release from before the
-#                            manifest listed the source passes with a warning), require (no
-#                            release without a complete manifest) or no (skip the check)
+#   PROXER_VERIFY            how a release is checked before it is used, against its manifest
+#                            (SHA256SUMS of the GitHub release) and the manifest's signature:
+#                            auto (default; a release from before releases were signed passes
+#                            with a warning), require (only a signed release) or no (no check)
 #   PROXER_RELEASE_URL       where the release files are: <this>/vX.Y.Z/SHA256SUMS (default: the
 #                            release downloads of a PROXER_REPO on github.com)
 #   PROXER_BACKUP_ENCRYPT    yes (default): a new install gets a backup passphrase
@@ -198,8 +198,9 @@ repo_label() { sed -E 's#^([a-z+]+://)[^/@]*@#\1#' <<<"$PROXER_REPO"; }
 
 # --- release verification ---------------------------------------------------------
 # A release is published with a manifest, SHA256SUMS, which names (among others) the list
-# proxer-X.Y.Z-source.sha256 with the sha256 of every file of the tag. The fetched tag is compared
-# with it before it replaces the installed source and before its installer runs.
+# proxer-X.Y.Z-source.sha256 with the sha256 of every file of the tag, and with SHA256SUMS.sig,
+# the signature of the manifest. The fetched tag is compared with it before it replaces the
+# installed source and before its installer runs.
 
 # Where the files of the releases are downloaded from; fails when that is not known.
 release_base() {
@@ -219,12 +220,65 @@ release_get() { # release_get URL DEST
   curl -fsSL --proto '=https,file' --max-time 60 -o "$2" "$1" 2>/dev/null
 }
 
-# The one place that decides whether a manifest is authentic. Until releases are signed
-# (issue #42) there is nothing to check it against, so the manifest only protects against a
-# download that is damaged or does not belong to the tag. The signature check goes here: return
-# non-zero and nothing of the release is used.
-verify_manifest_signature() { # verify_manifest_signature MANIFEST BASE-URL
-  return 0
+# >>> release-signers: a copy of install/release-signers, written by .github/scripts/release-signers.sh sync
+release_signers() {
+  cat <<'SIGNERS'
+# The keys that sign Proxer's releases (ssh-keygen allowed_signers format).
+#
+# A release's manifest, SHA256SUMS, is signed with `ssh-keygen -Y sign -n proxer-release`; the
+# signature is SHA256SUMS.sig. Both installers carry a copy of this file and accept a release
+# only when one of these keys signed its manifest. After a change here run
+#   .github/scripts/release-signers.sh sync
+# which writes the copies into install/proxer.sh and install/proxer-install.sh.
+#
+# One line per key, always with this principal and namespace:
+#   release@proxer namespaces="proxer-release" ssh-ed25519 AAAA...
+#
+# The first signed release. From this version on a release without a valid signature is refused;
+# older ones pass with a warning (PROXER_VERIFY=auto).
+# signed-since:
+#
+# No key yet: until one is entered below, a release tag does not build.
+SIGNERS
+}
+# <<< release-signers
+
+# The one place that decides whether a manifest is authentic: SHA256SUMS.sig must be a signature
+# of it by one of the keys this installer carries (release_signers above; nothing that was
+# downloaded says which keys count). Returns non-zero, with the reason in SIGNATURE_ERROR, when
+# nothing of the release may be used. Otherwise SIGNATURE_STATE is "signed", or "unsigned" with
+# the reason in SIGNATURE_NOTE: this installer has no key yet, or the release is from before
+# signing began. From the first signed version on, a missing signature is a refusal.
+SIGNATURE_STATE=""
+SIGNATURE_NOTE=""
+SIGNATURE_ERROR=""
+verify_manifest_signature() { # verify_manifest_signature MANIFEST BASE-URL TAG WORKDIR
+  local manifest="$1" url="$2" tag="$3" dir="$4" since
+  SIGNATURE_STATE=unsigned SIGNATURE_NOTE="" SIGNATURE_ERROR=""
+  release_signers | grep -vE '^[[:space:]]*(#|$)' >"$dir/signers" || true
+  if [[ ! -s "$dir/signers" ]]; then
+    SIGNATURE_NOTE="this installer carries no release key yet"
+    return 0
+  fi
+  since="$(release_signers | sed -nE 's/^# signed-since:[[:space:]]*([0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$/\1/p' | head -n 1)"
+  if ! curl -fsSL --proto '=https,file' --max-time 60 -o "$dir/SHA256SUMS.sig" "$url/SHA256SUMS.sig" 2>/dev/null; then
+    if [[ -n "$since" && "$(printf '%s\n%s\n' "$since" "${tag#v}" | sort -V | head -n 1)" != "$since" ]]; then
+      SIGNATURE_NOTE="a release from before $since, the first signed one"
+      return 0
+    fi
+    SIGNATURE_ERROR="The manifest of $tag has no signature ($url/SHA256SUMS.sig)${since:+; releases are signed from $since on}"
+    return 1
+  fi
+  if ! command -v ssh-keygen >/dev/null; then
+    SIGNATURE_ERROR="ssh-keygen (package openssh-client) is needed to check the signature of $tag"
+    return 1
+  fi
+  if ! ssh-keygen -Y verify -f "$dir/signers" -I release@proxer -n proxer-release \
+    -s "$dir/SHA256SUMS.sig" <"$manifest" >/dev/null 2>&1; then
+    SIGNATURE_ERROR="The signature of the manifest of $tag is not valid: it is not signed by a release key of this installer"
+    return 1
+  fi
+  SIGNATURE_STATE=signed
 }
 
 VERIFY_TMP=""
@@ -242,7 +296,7 @@ verify_unavailable() {
 }
 
 verify_release() { # verify_release TAG COMMIT: the commit as it was fetched into $SRC_DIR
-  local tag="$1" rev="$2" list="proxer-${1#v}-source.sha256" base tmp names count
+  local tag="$1" rev="$2" list="proxer-${1#v}-source.sha256" base tmp names count signed
   case "$PROXER_VERIFY" in
     auto | require) ;;
     no)
@@ -260,8 +314,13 @@ verify_release() { # verify_release TAG COMMIT: the commit as it was fetched int
   VERIFY_TMP="$tmp"
   release_get "$base/$tag/SHA256SUMS" "$tmp/SHA256SUMS" ||
     verify_refused "Could not download the manifest $base/$tag/SHA256SUMS (a release is published a few minutes after its tag)"
-  verify_manifest_signature "$tmp/SHA256SUMS" "$base/$tag" ||
-    verify_refused "The signature of the manifest of $tag is not valid"
+  verify_manifest_signature "$tmp/SHA256SUMS" "$base/$tag" "$tag" "$tmp" || verify_refused "$SIGNATURE_ERROR"
+  if [[ "$SIGNATURE_STATE" == signed ]]; then
+    signed="signed by a release key"
+  else
+    signed="not signed: $SIGNATURE_NOTE"
+    verify_unavailable "The manifest of $tag is not signed ($SIGNATURE_NOTE)"
+  fi
   if ! grep -qE "^[0-9a-f]{64}  $list\$" "$tmp/SHA256SUMS"; then
     verify_unavailable "The manifest of $tag does not list the source (a release from before this check)"
     rm -rf "$tmp"
@@ -290,7 +349,7 @@ verify_release() { # verify_release TAG COMMIT: the commit as it was fetched int
   count="$(wc -l <"$tmp/$list")"
   rm -rf "$tmp"
   VERIFY_TMP=""
-  msg_ok "$tag is the source its release manifest names ($count files; the manifest is not signed yet)"
+  msg_ok "$tag is the source its release manifest names ($count files; the manifest is $signed)"
 }
 
 fetch_source() {

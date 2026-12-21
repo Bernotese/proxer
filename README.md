@@ -42,6 +42,12 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/Bernotese/proxer/main/in
 To update, run the same command again. The walk-through with every step and what to do when
 something fails is in [docs/first-deploy.md](docs/first-deploy.md).
 
+The command above runs the installer straight from `main`. Releases get a signed manifest, and
+the installer checks everything it downloads against it. To check the installer itself before it
+runs as root, download it from the release and verify it first; the commands and the key are in
+[Verified installation](docs/reference.md#verified-installation) (available with the first signed
+release).
+
 ## A short tour
 
 <table>

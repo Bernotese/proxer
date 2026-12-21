@@ -232,6 +232,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: dist
@@ -244,10 +245,17 @@ jobs:
       - name: The files are the ones of the manifest
         run: sha256sum -c --strict SHA256SUMS
         working-directory: dist
+      # No unsigned release: without a key in install/release-signers, or without the secret, this fails.
+      - name: The installers know the signing key
+        run: .github/scripts/release-signers.sh release "${GITHUB_REF_NAME#v}"
+      - name: Sign the manifest
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: .github/scripts/release-sign.sh dist
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" dist/*.whl dist/*-source.sha256 dist/proxer.sh \
-            dist/proxer-install.sh dist/requirements.lock dist/SHA256SUMS \
+            dist/proxer-install.sh dist/requirements.lock dist/SHA256SUMS dist/SHA256SUMS.sig \
             --repo "$GITHUB_REPOSITORY" --title "Proxer ${GITHUB_REF_NAME#v}" --generate-notes --verify-tag

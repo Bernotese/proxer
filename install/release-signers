@@ -1,0 +1,16 @@
+# The keys that sign Proxer's releases (ssh-keygen allowed_signers format).
+#
+# A release's manifest, SHA256SUMS, is signed with `ssh-keygen -Y sign -n proxer-release`; the
+# signature is SHA256SUMS.sig. Both installers carry a copy of this file and accept a release
+# only when one of these keys signed its manifest. After a change here run
+#   .github/scripts/release-signers.sh sync
+# which writes the copies into install/proxer.sh and install/proxer-install.sh.
+#
+# One line per key, always with this principal and namespace:
+#   release@proxer namespaces="proxer-release" ssh-ed25519 AAAA...
+#
+# The first signed release. From this version on a release without a valid signature is refused;
+# older ones pass with a warning (PROXER_VERIFY=auto).
+# signed-since:
+#
+# No key yet: until one is entered below, a release tag does not build.
