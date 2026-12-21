@@ -110,6 +110,6 @@ def test_old_workspace_without_ubuntu_gets_no_default(tmp_path):
 
 
 def test_models():
-    assert Settings().default_image == "ubuntu-24.04" and Settings(default_image=None).default_image == ""
+    assert Settings().default_image == "" and Settings(default_image=None).default_image == ""
     assert VM(name="a").uses_default_image and VM(name="a", image="").uses_default_image
     assert not VM(name="a", image="debian-12").uses_default_image

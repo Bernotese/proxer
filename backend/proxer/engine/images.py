@@ -31,25 +31,6 @@ from .vms import IMAGE_TAG, MANAGED_TAG, image_tag, image_templates, tags_of, te
 
 log = logging.getLogger(__name__)
 
-BUILTIN_IMAGES: list[Image] = [
-    Image(id="ubuntu-26.04", name="Ubuntu 26.04 LTS (Resolute)", os="ubuntu",
-          url="https://cloud-images.ubuntu.com/resolute/current/resolute-server-cloudimg-amd64.img",
-          checksum_url="https://cloud-images.ubuntu.com/resolute/current/SHA256SUMS"),
-    Image(id="ubuntu-24.04", name="Ubuntu 24.04 LTS (Noble)", os="ubuntu",
-          url="https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img",
-          checksum_url="https://cloud-images.ubuntu.com/noble/current/SHA256SUMS"),
-    Image(id="ubuntu-22.04", name="Ubuntu 22.04 LTS (Jammy)", os="ubuntu",
-          url="https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img",
-          checksum_url="https://cloud-images.ubuntu.com/jammy/current/SHA256SUMS"),
-    Image(id="debian-13", name="Debian 13 (Trixie)", os="debian",
-          url="https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2",
-          checksum_url="https://cloud.debian.org/images/cloud/trixie/latest/SHA512SUMS"),
-    Image(id="debian-12", name="Debian 12 (Bookworm)", os="debian",
-          url="https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2",
-          checksum_url="https://cloud.debian.org/images/cloud/bookworm/latest/SHA512SUMS"),
-]
-
-
 def fetch_checksum(img: Image, http: httpx.Client | None = None) -> tuple[str, str]:
     """(algorithm, hex digest) for the image file."""
     if img.checksum:

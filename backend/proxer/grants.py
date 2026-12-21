@@ -6,7 +6,7 @@ secret a module uses needs an approval, bound to three things:
 * the **place** the module is selected in: a machine, the baseline (``_baseline``: every machine that
   gets it) or the own module list of a job (``_job.<id>``),
 * the **secret** by name (``*``: any secret jobs may use, for a module that computes the name),
-* the **version** of the module: the hash of all its files (``builtin`` for a module of the package).
+* the **version** of the module: the hash of all its files.
 
 ``Grants.saving`` wraps every save: what the save adds is approved when whoever saves could read the
 secret themselves (or typed it in just now); what was approved before stays approved. When the files of a
@@ -45,7 +45,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 ANY = "*"  # a computed secret name: every secret jobs may use
-BUILTIN = "builtin"
+BUILTIN = "builtin"  # version of an approval from when modules were part of Proxer; see adopt_builtin()
 # place -> module id -> secret name -> {"version", "by", "at", "revoked"}
 Table = dict[str, dict[str, dict[str, dict[str, Any]]]]
 # module id -> secret name -> how it is referred to ({"generate", "env"})
@@ -133,10 +133,7 @@ def names_in_inputs(mod: Module, given: dict[str, Any]) -> dict[str, dict[str, A
 
 
 def version_of(mod: Module) -> str:
-    """What an approval is bound to: the content of every file of the module. A module of the package
-    changes only with Proxer itself."""
-    if mod.source == "builtin":
-        return BUILTIN
+    """What an approval is bound to: the content of every file of the module."""
     folder, h = Path(mod.path), hashlib.sha256()
     for p in sorted((p for p in folder.rglob("*") if p.is_file()), key=lambda p: p.relative_to(folder).as_posix()):
         h.update(f"{p.relative_to(folder).as_posix()}\0".encode())
@@ -150,7 +147,7 @@ def freeze(mods: dict[str, Module], ids: set[str], folder: Path) -> dict[str, Mo
     out = dict(mods)
     for mid in ids:
         mod = mods.get(mid)
-        if mod is None or mod.source == "builtin":
+        if mod is None:
             continue
         shutil.copytree(mod.path, folder / mid, symlinks=True)
         out[mid] = load_module(folder / mid, mod.source)
@@ -229,6 +226,27 @@ class Grants:
             log.info("secrets: %d use(s) of a secret by a module in this workspace are approved from now on", count)
         return self.store.vault.grants() or {}
 
+    def adopt_builtin(self, ids: set[str]) -> int:
+        """Approvals for modules that were part of Proxer hold for the copies ``Store.migrate_hub`` made of them.
+        ``ids``: the modules whose files are the ones Proxer brings along (the caller checked that). Approvals
+        for another version, and withdrawn ones, stay as they are. Returns how many moved."""
+        if not (self.store.vault.path.exists() or self.store.vault.key_file.exists()):
+            return 0
+        table = self.store.vault.grants()
+        if table is None:  # no list yet: load() makes the first one from what the workspace holds
+            return 0
+
+        def old(t: Table) -> list[tuple[str, dict[str, Any]]]:
+            return [(mid, e) for mods in t.values() for mid, names in mods.items() if mid in ids
+                    for e in names.values() if e.get("version") == BUILTIN and not e.get("revoked")]
+
+        if not old(table):
+            return 0
+        mods = self.store.modules()
+        with self.store.vault.edit_grants() as table:
+            moved = [e.update(version=version_of(mods[mid])) for mid, e in old(table) if mid in mods]
+        return len(moved)
+
     @staticmethod
     def _state(entry: dict[str, Any] | None, version: str) -> str:
         """approved, missing (never approved), changed (the module is another version) or revoked."""
@@ -280,7 +298,7 @@ class Grants:
             held = bool(was) and self._state(entry, was) == "approved"
             # a stored input whose value this person typed in themselves is theirs to pass on
             own = bool(entry) and entry.get("by") == actor and name.startswith("inputs/")
-            if entry and held and (trusted or version == BUILTIN or own):
+            if entry and held and (trusted or own):
                 out[name] = {**entry, "version": version}
             elif (held or name not in known or name in provided) and (name in provided or may(name, ref)):
                 out[name] = {"version": version, "by": actor, "at": time.time()}

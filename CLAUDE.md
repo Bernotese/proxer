@@ -85,14 +85,17 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
     dnscheck.py          Minimal DNS client: is a TXT record on the zone's authoritative name servers
     ssh.py               OpenSSH client wrapper, one shared connection per guest (LocalConnection for tests)
     cron.py              Cron parser; service.py: the Engine object used by API, jobs and scheduler
-  proxer/modules/<id>/   Built-in modules: module.yaml (+ templates/*.j2, files/)
   tests/                 pytest; fakepve.py = in-memory Proxmox VE 9 API via httpx.MockTransport;
+                         hub012/ = the modules and images Proxer 0.12 carried, as fixtures: hub012.py installs
+                         from it, conftest.py fills every workspace a test creates (`@pytest.mark.empty_workspace`: not);
                          fakedns.py = fakes of the DNS products' APIs, fakenpm.py = Nginx Proxy Manager;
                          fakehub.py = a hub published from tests/hub/
 frontend/                React 19 + TypeScript + Vite; builds into backend/proxer/static/
   src/api.ts             Typed fetch wrapper for every endpoint (holds GETs while the session is expired);
                          src/types.ts mirrors the Pydantic models
   src/router.ts          Tiny hash router (no react-router), useDirtyGuard for unsaved changes
+  src/hub.ts             Hub helpers (state of a module, version compare, useHub); the hub UI is pages/Hub.tsx
+                         (catalog view, preview/update/remove/upload dialogs) and components/Setup.tsx (first login)
   src/login.ts           useLoginForm(): state of the login page and of the "session expired" dialog
   src/me.ts              Who is logged in; useRole() gives canWrite / admin / can(machine, right) for hiding
                          write actions
@@ -120,7 +123,7 @@ docs/                    English user and design docs
 # backend (from backend/)
 python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 .venv/bin/ruff check .                 # lint (line length 120, rules E F W I B UP)
-.venv/bin/pytest -q                    # tests; needs git user.name/email configured
+.venv/bin/pytest -q -n auto            # tests, one worker per CPU; needs git user.name/email configured
 .venv/bin/pytest -q tests/test_vms.py -k plan   # single file / test
 
 # dependency lockfile (repo root; needs uv: backend/.venv/bin/pip install uv)
@@ -128,8 +131,8 @@ make lock                              # after changing dependencies in backend/
 make lock-upgrade                      # move all locked versions to the newest
 make hub-snapshot                      # refresh backend/proxer/hub_snapshot/ from the official hub (network); commit it
 
-# module lint (what CI's modules:lint runs, from backend/)
-.venv/bin/python -c "from proxer.engine.modules import load_modules; print({k: v.errors for k, v in load_modules().items() if v.errors})"
+# module lint of the test fixtures (what CI's modules:lint runs, from backend/)
+.venv/bin/python -c "from pathlib import Path; from proxer.engine.modules import load_modules; print({k: v.errors for k, v in load_modules(Path('tests/hub012/modules')).items() if v.errors})"
 
 # frontend (from frontend/)
 npm ci
@@ -158,8 +161,8 @@ shellcheck install/*.sh backend/proxer/engine/bootstrap.sh .github/scripts/*.sh 
 `frontend:test` (Vitest, JUnit report) ·
 `install:lint` (shellcheck, `host-test.sh`, `release-test.sh`) · `deps:python` and `deps:npm` (known
 vulnerabilities in the lock files; nothing waits for them) · `install:test` (a fresh install in a Debian 13 container with systemd,
-HTTPS on port 443) · `modules:lint` (every built-in module loads without errors) · `package`
-(UI build, then the wheel incl. UI and modules, and the release manifest `SHA256SUMS`) · `release:upload` on
+HTTPS on port 443) · `modules:lint` (every module of the test fixtures loads without errors) · `package`
+(UI build, then the wheel incl. UI and the hub snapshot, and the release manifest `SHA256SUMS`) · `release:upload` on
 tags `vX.Y.Z` (signs the manifest with the secret `RELEASE_SIGNING_KEY`, GitHub release; fails without a key).
 The workflow runs for pull requests, for pushes to `main`, for tags, and weekly on `main`. Run the local equivalents
 above before pushing.
@@ -189,7 +192,8 @@ dependencies from `backend/requirements.lock` (hashes) and the UI's from `packag
   proxy hosts on a proxy connection (owned = created, imported or taken over); a certificate's private
   key goes to the provider and nowhere else (no log, report, event or state).
 - **Modules:** check-then-fix, idempotent. Every `command` step needs `creates`, `unless` or
-  `onlyif`; quote shell values with `| quote`. New built-in modules must pass `modules:lint`.
+  `onlyif`; quote shell values with `| quote`. Proxer ships no modules: they live in the hub repository
+  ([docs/hub.md](docs/hub.md)) and are installed into the workspace. `backend/tests/hub012/` holds fixtures only.
 - **Tests** use `tests/fakepve.py` for Proxmox and `LocalConnection` / fake results for SSH;
   never a real host. Add a test with every engine or API change.
 - **Logging:** `log = logging.getLogger(__name__)` per module (see `logs.py` for what each level

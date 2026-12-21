@@ -222,6 +222,18 @@ to use your own, replace `/etc/proxer/tls/proxer.crt` and `proxer.key` in the co
 restart Proxer. The installer shows the password once and does not keep it; set a new one with
 `pct exec <CTID> -- proxer passwd`.
 
+**A new workspace** has no modules and no images. The first login of an admin or operator therefore
+opens *Set up this workspace*: it offers the hub's set **Base setup** (the modules every machine
+should have) and one image (the newest Ubuntu is preselected). **Install the set and add the image** does both, each as one commit:
+the set's modules also go into the baseline, and the image becomes the default image when none is
+set, so a first machine can be created right away. **Not now** closes it for this browser. Everything it offers stays available under Modules → Hub
+and Images → From the hub. It never shows in a workspace that already has a module or an image.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/setup-dark.png">
+  <img src="screenshots/setup-light.png" alt="The setup step of a new workspace: the set Base setup and an image">
+</picture>
+
 - **Change the password:** Settings > Your password (8 to 1024 characters; the same limits hold for every account, in the UI, the API and the CLI). Changing it logs out
   every other session. In the container, `proxer passwd` does the same. Use
   `echo "$PW" | proxer passwd --stdin` from a script.
@@ -545,9 +557,21 @@ The Images page shows the built template (VM ID and name) for every image.
 | Extra cloud-config | Further cloud-init keys as JSON (e.g. `{"ntp": {"enabled": true}}`). `runcmd`, `packages` and `write_files` there are added to Proxer's own. |
 | New machines | vCPUs, memory, disk and modules a new machine starts with in the editor when it picks this image |
 
-**From catalog** adds one of the official images Proxer knows, or starts your own image from one
-(**Customise a copy**). **Duplicate** does the same for an image you already have. The **cloud-init**
-tab shows the vendor data a build would use.
+**From the hub** lists the images of the [hub](hub.md), each with the version of its definition.
+**Add** writes one to `images/` as it is; **Customise a copy** starts your own image from it
+(another ID, your packages and commands). **Duplicate** does the same for an image you already
+have. The **cloud-init** tab shows the vendor data a build would use.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/images-hub-dark.png">
+  <img src="screenshots/images-hub-light.png" alt="The images of the hub with their versions">
+</picture>
+
+Every image card carries a label: **hub** (from the hub, unchanged), **modified** (from the hub,
+changed here) or **own image**. When the hub has a newer definition, the card shows **update
+x.y.z** and the button **Update to x.y.z…**. It opens the diff of the YAML first; for a modified
+image you choose between *Take the new version* and *Keep mine*. An update changes the definition
+only: the template on Proxmox stays as it is until the next build.
 
 The search (`Ctrl+K`) finds an image by its name and by its ID and opens the page at that image
 (`#/images/<id>`); the address can be kept as a link to one image.
@@ -881,6 +905,11 @@ To keep the VM but stop managing it, remove the `proxer` tag in Proxmox before s
 The **Updates** page shows, per machine, what could be updated. Proxer reads it over the same
 SSH connection it uses for modules; nothing is installed on the guests for this.
 
+Above the machines, the **Hub** card lists the modules and images of the workspace that have a
+newer version in the hub: the version here, the version there and the state (hub or modified).
+**Review & update…** opens the same preview with the diff as on the Modules and Images pages;
+**Check the hub** reads the hub again now. See [The hub](#the-hub-install-update-remove).
+
 - **apt:** Proxer runs `apt-get update` and a *simulated* `apt-get upgrade --with-new-pkgs`, so
   the list is exactly what an update would install: package, installed version, candidate
   version and the pocket it comes from. Packages from a `-security` pocket get a red
@@ -1011,18 +1040,21 @@ result is kept in `.proxer/vulns.json`; the API is `GET /api/vulns[?severity=hig
 
 ## 7. Modules
 
-Modules configure the inside of a guest. The **Modules** page gives an overview first:
+Modules configure the inside of a guest. They are installed from the **hub** or written in the
+workspace. The **Modules** page has two tabs: **In the workspace** (what you have) and **Hub**
+(what you can install, see [below](#the-hub-install-update-remove)); the Hub tab carries a badge
+with the number of updates. *In the workspace* gives an overview first:
 
 - **Tiles** with the number of modules, how many are in use and on how many machines, the
   baseline, and modules that need attention (invalid, or with drift on a machine). A click on a
   tile filters the list (or opens the matrix).
 - The **Baseline** card: the modules every machine gets (see below).
 - A search (name, description, input keys) and **filter chips**: *In use*, *Unused*, *Baseline*,
-  *Yours*, *Needs attention*, and one chip per category.
+  *Own*, *Modified*, *Update available*, *Needs attention*, and one chip per category.
 - Three views:
   - **Catalog**: compact cards grouped by category. Each card shows the icon, name and id, a
-    one-line description, how many machines use it, built-in / yours / your override, baseline,
-    invalid or drift badges, the number of steps and inputs, its ports, and what it needs or
+    one-line description, how many machines use it, where it comes from (**hub**, **modified** or **own
+    module**), **update x.y.z** when the hub has a newer version, baseline, invalid or drift badges, the number of steps and inputs, its ports, and what it needs or
     conflicts with.
   - **Machines × modules**: a row per machine, a column per module in use. **B** = the module
     comes from the baseline, a dot = the machine lists it itself (blue when that replaces the
@@ -1047,10 +1079,102 @@ Click a module for its page. A bar at the top jumps to its sections:
 
 `#/modules/~baseline` opens the baseline editor directly (the Variables page links there).
 
+### The hub: install, update, remove
+
+The hub is the public catalog Proxer installs modules, images and sets from
+([hub.md](hub.md) has the details). **Modules → Hub** shows it:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/modules-hub-dark.png">
+  <img src="screenshots/modules-hub-light.png" alt="The Hub tab of the Modules page: sets, search, categories and the modules of the hub">
+</picture>
+
+- The line at the top names each hub and when it was last read. When a hub cannot be reached,
+  Proxer shows what it read last, or the snapshot it carries, and says so. **Refresh** reads it now.
+- **Sets** are named bundles (for example *Base setup*). A set's card shows which of its parts
+  are in the workspace; **Install … parts…** lists what would be installed and installs the rest. Tick *Put the set's
+  modules into the baseline* there to give them to every machine; it is off unless you tick it.
+  The message afterwards names the modules the baseline did not have yet. A set that is complete
+  keeps a **Show** button, so its modules can still be put into the baseline later.
+- Search, the chips *Not installed*, *In the workspace*, *Update available* and one chip per
+  category narrow the list. A card shows the newest version, the version in the workspace with
+  its label, and what the module needs. A module that needs a newer Proxer says so and cannot be
+  installed.
+
+**Preview & install** opens a version before anything is written:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/hub-install-dark.png">
+  <img src="screenshots/hub-install-light.png" alt="The preview of a hub module: its steps">
+</picture>
+
+- **Steps**: what the module does on a machine, in order, with its handlers.
+- **Commands on guests**: every shell line of its command steps, as written. They run as root
+  on the machines that use the module.
+- **Files**: the files it writes to `modules/<id>/`.
+- When the module needs others that are missing, the dialog names them; they are installed too.
+- With several versions in the hub, a select at the top switches between them.
+
+**Install** writes the module and commits it. Nothing happens on a machine until a machine (or
+the baseline) lists the module and you roll out.
+
+**Labels.** Every module in the workspace carries one:
+
+| Label | Meaning |
+|---|---|
+| **hub** | from the hub, unchanged |
+| **modified** | from the hub, changed here (you edited it) |
+| **own module** | written in this workspace |
+
+**Updates.** A module with a newer version in the hub shows **update x.y.z** on its card, the
+Modules page says how many there are, and the Updates page lists them. **Update to x.y.z…** (on
+the module's page, the hub card or the Updates page) opens the preview on the tab **Changes**:
+the diff of every file from your version to the new one.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/hub-update-dark.png">
+  <img src="screenshots/hub-update-light.png" alt="The update of a modified module: the diff and the choice between the new version and yours">
+</picture>
+
+For a module with the label *hub* the button updates it. For a *modified* module you choose first:
+**Take the new version** (the files become the hub's; your changes are dropped but stay in the
+git history) or **Keep mine** (no file changes; the module only counts as the new version, so the
+hint goes away). An own module has no updates.
+A *modified* module that is at the hub's version already can be put back: open it in the hub,
+look at *Changes*, and **Drop my changes** makes the files the hub's again.
+
+**Remove** (on the module's page) deletes the module from the workspace. While a machine, a
+physical host, the baseline, a job or an image's *New machines* defaults still names it, the
+dialog lists where it is used instead of removing it, by kind and name (machine, host, baseline,
+job, image), each with a link. What a module set up on a machine stays.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/hub-remove-dark.png">
+  <img src="screenshots/hub-remove-light.png" alt="Remove refused: the dialog lists the machines that still use the module">
+</picture>
+
+**Upload archive** (Hub tab) installs a module from a `.tar.gz` on your computer, in the form the
+hub publishes: one folder named like the module with `module.yaml` and, if needed, `README.md`,
+`templates/` and `files/`. Proxer checks the archive before it writes anything. When a module
+with that id exists, the dialog asks before it replaces it.
+
+**Features that need a module.** Some features work through a module: certificates on a machine
+(`ssl`), data disks (`disks`) and the import of Docker Compose stacks found on a physical host
+(`compose-app`). When that module is not in the workspace, the place where you use the feature
+says so and offers **Install from the hub…**, with the same preview as on the Hub tab. The hint
+is on the certificate's page under *Use it on machines*, in the machine editor under *Data disks*
+and in a host's application analysis above the stacks. There the import of stacks stays locked, with
+the reason beside the button, until `compose-app` is installed.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/needs-module-dark.png">
+  <img src="screenshots/needs-module-light.png" alt="A certificate's page says that the module ssl is missing and offers its install from the hub">
+</picture>
+
 ### Create and edit modules in the UI
 
-**New module** opens the editor; **Edit** (your modules), **Customize** (built-in ones) and
-**Duplicate** open it for an existing one. Tabs:
+**New module** opens the editor; **Edit** and **Duplicate** open it for an existing one. Editing
+a module from the hub changes your copy in the workspace: it becomes *modified*. Tabs:
 
 | Tab | What you set |
 |---|---|
@@ -1064,12 +1188,10 @@ Click a module for its page. A bar at the top jumps to its sections:
 The right side shows a live preview, the checks (the same lint as `modules:lint`: unknown step
 types and parameters, missing templates, unknown handlers, bad patterns) and the run order.
 **Save & commit** is only enabled when the module is valid; it writes `modules/<id>/` in the
-workspace and commits it. Customizing a built-in module saves your copy under the same id, which
-replaces the built-in one; deleting your copy brings the built-in one back. A module that
-machines still use cannot be deleted.
+workspace and commits it. A module that is still used cannot be removed.
 
-A new module or a duplicate cannot take the id of an existing one (built-in or yours); to change
-a built-in module, open it and use **Customize**. While you edit the YAML by hand, the other tabs
+A new module or a duplicate cannot take the id of an existing one; to change a module from the
+hub, open it and use **Edit**. While you edit the YAML by hand, the other tabs
 are locked until you apply or discard it, and the checks and Save use exactly that YAML. Save
 stays disabled while the checks run and when an input or handler name is used twice. Files the
 editor cannot show (binary, larger than 256 KiB, in a subfolder) are listed under *Templates &
@@ -1100,17 +1222,22 @@ names, and a `router` entry becomes `router` plus the modules for what was switc
 firewall, port forwards). The guests end up configured as before; the change is one commit in the
 workspace (History). A module `base` or `router` of your own in `modules/` is left as it is.
 
-### Built-in modules
+### Modules of the hub
+
+Proxer ships no modules itself. They are installed from the hub ([hub.md](hub.md)) into `modules/` of
+your workspace, one by one or as a set (`base` is the base setup below, `router` the router modules).
+A workspace that was created with Proxer 0.12 or older keeps the modules it uses: the upgrade copies
+them into `modules/` once, unchanged. These are the modules of the official hub:
 
 | Module | What it does | Inputs |
 |---|---|---|
-| `disks` | Sets up the data disks of the machine as its layout says: partition table, partitions, ext4/xfs/swap, fstab entry, mount. Only adds, never formats again. Does nothing without data disks. In the baseline by default. See [Disks and partitions](#disks-and-partitions). | none (the layout of the machine) |
-| `qemu-guest-agent` | The guest agent Proxmox reads addresses through; on dracut guests (Ubuntu 26.04+) no networking in the initramfs. Does nothing on a physical host. In the baseline by default. | none |
-| `timezone` | The machine's timezone. In the baseline by default. | `timezone` |
-| `apt` | Packages to install and to remove, an APT proxy, extra package sources, recommended packages on or off, optional package upgrade on every run (`upgrade`, off by default: updates are rolled out from the Updates page or an `upgrade` job). In the baseline by default. | `packages`, `absent`, `upgrade`, `proxy`, `install_recommends`, `sources` |
-| `unattended-upgrades` | Daily automatic security updates, optionally all updates, with optional automatic reboot, held-back packages and a mail report. In the baseline by default. | `enabled`, `all_updates`, `auto_reboot`, `reboot_time`, `remove_unused_kernels`, `remove_unused_dependencies`, `blacklist`, `mail`, `mail_only_on_error` |
-| `ssh-hardening` | SSH logins with keys only, no root password login (`/etc/ssh/sshd_config.d/10-proxer.conf`). In the baseline by default; for everything else about sshd see `ssh`. | `enabled` |
-| `journald` | Limits of the systemd journal: size, free space, retention time, storage, compression, forwarding to syslog. Only what is set is written. In the baseline by default. | `max_use`, `keep_free`, `max_file_size`, `retention`, `storage`, `compress`, `forward_to_syslog` |
+| `disks` | Sets up the data disks of the machine as its layout says: partition table, partitions, ext4/xfs/swap, fstab entry, mount. Only adds, never formats again. Does nothing without data disks. Part of the set `base`. See [Disks and partitions](#disks-and-partitions). | none (the layout of the machine) |
+| `qemu-guest-agent` | The guest agent Proxmox reads addresses through; on dracut guests (Ubuntu 26.04+) no networking in the initramfs. Does nothing on a physical host. Part of the set `base`. | none |
+| `timezone` | The machine's timezone. Part of the set `base`. | `timezone` |
+| `apt` | Packages to install and to remove, an APT proxy, extra package sources, recommended packages on or off, optional package upgrade on every run (`upgrade`, off by default: updates are rolled out from the Updates page or an `upgrade` job). Part of the set `base`. | `packages`, `absent`, `upgrade`, `proxy`, `install_recommends`, `sources` |
+| `unattended-upgrades` | Daily automatic security updates, optionally all updates, with optional automatic reboot, held-back packages and a mail report. Part of the set `base`. | `enabled`, `all_updates`, `auto_reboot`, `reboot_time`, `remove_unused_kernels`, `remove_unused_dependencies`, `blacklist`, `mail`, `mail_only_on_error` |
+| `ssh-hardening` | SSH logins with keys only, no root password login (`/etc/ssh/sshd_config.d/10-proxer.conf`). Part of the set `base`; for everything else about sshd see `ssh`. | `enabled` |
+| `journald` | Limits of the systemd journal: size, free space, retention time, storage, compression, forwarding to syslog. Only what is set is written. Part of the set `base`. | `max_use`, `keep_free`, `max_file_size`, `retention`, `storage`, `compress`, `forward_to_syslog` |
 | `logrotate` | Global logrotate defaults (how often, how many old files, compression) and rotation of your own log files; checked with `logrotate -d` | `frequency`, `rotate`, `compress`, `dateext`, `paths`, `paths_frequency`, `paths_rotate`, `paths_max_size`, `copytruncate` |
 | `sudo` | Who may use sudo with or without a password, own sudoers rules and sudo's defaults in `/etc/sudoers.d/60-proxer-sudo`, checked with `visudo` before it is put in place; Proxer's own login always keeps its access | `admins`, `nopasswd_admins`, `rules`, `timestamp_timeout`, `log_commands`, `use_pty`, `passwd_tries` |
 | `firewall` | ufw: deny incoming except SSH and the listed ports, optionally only from one network | `allow` (e.g. 80/tcp), `allow_from` (CIDR) |
@@ -1442,7 +1569,7 @@ Modules whose `os` list does not include the guest's OS are skipped.
 ### Your own modules
 
 Use the editor above, or put a folder `modules/<id>/` with a `module.yaml` into the workspace
-with git. A folder with the id of a built-in module replaces it. The format, all ten step types
+with git. The format, all ten step types
 and a complete example are in [modules.md](modules.md). Errors in a module appear on the Modules
 page; a VM with an invalid module reports that module as failed.
 
@@ -2702,12 +2829,12 @@ stays until you run `bootstrap.sh --remove` there.
 
 ### Users on a host
 
-The built-in module `users` creates login users with SSH keys, groups and sudo, and removes the ones you
+The module `users` (from the hub) creates login users with SSH keys, groups and sudo, and removes the ones you
 list. It works on VMs too.
 
 ### Find and import applications
 
-**Analyse applications** looks at what runs on a connected host: software a built-in module covers, Docker
+**Analyse applications** looks at what runs on a connected host: software a module of the hub covers, Docker
 Compose stacks, other containers, open ports and enabled services. It only reads, and it only runs when you
 press the button: adding a host, the bootstrap, connection checks, updates and schedules never start it.
 

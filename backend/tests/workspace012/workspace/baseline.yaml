@@ -1,0 +1,21 @@
+# Managed by Proxer. Safe to edit by hand; the UI reads this file.
+enabled: true
+modules:
+- id: disks
+  inputs: {}
+- id: qemu-guest-agent
+  inputs: {}
+- id: timezone
+  inputs: {}
+- id: apt
+  inputs: {}
+- id: unattended-upgrades
+  inputs: {}
+- id: ssh-hardening
+  inputs: {}
+- id: journald
+  inputs: {}
+- id: node-exporter
+  inputs:
+    port: 9101
+exclude: []

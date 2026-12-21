@@ -13,6 +13,7 @@ vi.mock('../api', () => ({
   api: {
     images: () => Promise.resolve({ images: data.images, error: null }),
     vms: () => Promise.resolve([]),
+    hub: () => Promise.resolve({ sources: [], modules: [], images: [], sets: [], updates: 0 }),
   },
 }))
 

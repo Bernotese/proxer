@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import NeedsModule from '../components/NeedsModule'
 import { api } from '../api'
 import { Badge, Card, Empty, ErrorBox, Field, FormArea, Led, ListInput, ReadOnlyNote, type Tone } from '../components/ui'
 import { Icon } from '../components/icons'
@@ -295,6 +296,7 @@ function Editor({ id }: { id?: string }) {
             </div>
           </Card>
           <Card title="Use it on machines">
+            <NeedsModule id="ssl">A certificate gets onto a machine through the module ssl.</NeedsModule>
             <p className="muted small">Add the module <a href="#/modules/ssl"><code>ssl</code></a> to a machine, the baseline or a step of the job above, with these inputs:</p>
             <pre className="code">{`certificate: \${secret:${target}}
 private_key: \${secret:${target}#private_key}

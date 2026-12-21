@@ -2,6 +2,7 @@
 from datetime import datetime
 
 import httpx
+import hub012
 import pytest
 import yaml
 from fakepve import FakePVE
@@ -9,7 +10,7 @@ from pydantic import ValidationError
 
 from proxer.engine import EngineError, NullReporter
 from proxer.engine.cron import Cron, CronError, validate
-from proxer.engine.images import BUILTIN_IMAGES, ImageBuilder, fetch_checksum, vendor_data
+from proxer.engine.images import ImageBuilder, fetch_checksum, vendor_data
 from proxer.engine.vms import image_templates
 from proxer.models import Image, ImageFile, Settings
 from proxer.proxmox import ProxmoxClient, ProxmoxError
@@ -32,7 +33,7 @@ def sums_client():
 
 
 def img(id_):
-    return next(i for i in BUILTIN_IMAGES if i.id == id_)
+    return next(i for i in hub012.images() if i.id == id_)
 
 
 def test_fetch_checksum():
@@ -381,7 +382,7 @@ def test_image_api_catalog_preview_and_lean_file(tmp_path, monkeypatch):
     importlib.reload(config)
     importlib.reload(main)
     with TestClient(main.app) as c:
-        cat = c.get("/api/images/catalog").json()
+        cat = c.get("/api/images/catalog").json()  # from the hub (here: the snapshot inside Proxer)
         assert {"ubuntu-24.04", "debian-13"} <= {i["id"] for i in cat}
         body = {**next(i for i in cat if i["id"] == "debian-13"), "id": "debian-13-docker", "commands": ["true"],
                 "vm_defaults": {"modules": ["docker"]}}

@@ -12,8 +12,8 @@ with everything kept as plain YAML in a git repository.
 
 - **Click a VM together.** Name, image, size, network and software in four steps. Proxer shows a plan
   of what will change on Proxmox before anything runs.
-- **Software as modules.** Docker, Nginx, PostgreSQL, a firewall and more are ticked per machine;
-  your own module is a few lines of YAML.
+- **Software as modules.** Docker, Nginx, PostgreSQL, a firewall and more are installed from the
+  [hub](docs/hub.md) and ticked per machine; your own module is a few lines of YAML.
 - **Clean infrastructure as code.** Every change in the UI is a commit in a git repository of
   readable YAML files. Edit them by hand, through the API or with an AI agent instead, it is the same.
 - **Jobs and schedules.** Run rollouts, checks and upgrades by hand, on a cron schedule or from a
@@ -36,7 +36,8 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/Bernotese/proxer/main/in
 1. Check the settings form in the terminal (container ID, storage, bridge, address) and choose
    **Install**. At the end the installer prints the URL, the admin password and the backup
    passphrase. Store the passphrase somewhere else.
-2. Open the URL, log in as `admin` and build the `ubuntu-24.04` image under **Images**.
+2. Open the URL, log in as `admin`, take the base setup and an image from the hub (Proxer ships no
+   modules and no images itself) and build the image under **Images**.
 3. Create your first machine under **Machines** with **New machine**, then **Review rollout**.
 
 To update, run the same command again. The walk-through with every step and what to do when
@@ -45,8 +46,8 @@ something fails is in [docs/first-deploy.md](docs/first-deploy.md).
 The command above runs the installer straight from `main`. Releases get a signed manifest, and
 the installer checks everything it downloads against it. To check the installer itself before it
 runs as root, download it from the release and verify it first; the commands and the key are in
-[Verified installation](docs/reference.md#verified-installation) (available with the first signed
-release).
+[Verified installation](docs/reference.md#verified-installation). Releases are signed from 0.13.0 on, by
+the key with the fingerprint `SHA256:SZahR/rTR5M2j36AI/OT0wnCl7is821kuNDbO4wqw0g`.
 
 ## A short tour
 
@@ -64,7 +65,7 @@ release).
         <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/modules-dark.png">
         <img src="docs/screenshots/modules-light.png" alt="The Modules page">
       </picture>
-      <b>Modules.</b> The software you can put on a machine, built in or your own.
+      <b>Modules.</b> The software you can put on a machine, from the hub or your own.
     </td>
   </tr>
   <tr>
@@ -123,6 +124,7 @@ flowchart LR
 - [Reference](docs/reference.md): what the installer does, paths, login and roles, API,
   environment variables, CLI
 - [Modules](docs/modules.md): the module format and how to write your own
+- [The hub](docs/hub.md): where modules and images are installed from, versions and updates
 - [Architecture](docs/architecture.md) and [plan and roadmap](docs/engine-plan.md)
 - [Development](docs/development.md), [CI](docs/ci.md) and [UI design](docs/ui-design.md)
 

@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { hubOf } from '../hub'
 import { InputField } from '../components/ModuleInputs'
 import { ModIcon } from './Modules'
 import type { Baseline, Module, ModuleSelection } from '../types'
@@ -57,7 +58,7 @@ export default function ModuleSelector({ name, modules, getsBaseline, baseline, 
                   <input type="checkbox" checked={!!sel} onChange={() => toggleModule(mod.id)} />
                   <ModIcon m={mod} size={14} />
                   <div className="grow">
-                    <strong>{mod.name}</strong>{mod.source === 'workspace' && <span className="chip tag"> yours</span>}
+                    <strong>{mod.name}</strong>{hubOf(mod).state !== 'hub' && <span className="chip tag"> {hubOf(mod).state === 'own' ? 'own' : 'modified'}</span>}
                     {mod.in_baseline && <span className="chip"> baseline</span>}
                     <div className="muted small">{mod.description}</div>
                     {sel && missing.map((r) => (

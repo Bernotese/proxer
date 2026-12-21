@@ -12,8 +12,8 @@ def test_create_refuses_existing_ids(env):  # noqa: F811
     c = env
     spec = {"id": "docker", "name": "My docker", "steps": []}
     r = c.put("/api/modules/docker", params={"create": "true"}, json={"spec": spec})
-    assert r.status_code == 409 and "Customize" in r.json()["detail"]
-    assert c.get("/api/modules/docker").json()["source"] == "builtin"
+    assert r.status_code == 409 and "already exists" in r.json()["detail"]
+    assert c.get("/api/modules/docker").json()["name"] == "Docker"
     ok = {"id": "mine", "name": "Mine", "steps": []}
     assert c.put("/api/modules/mine", params={"create": "true"}, json={"spec": ok}).status_code == 200
     assert c.put("/api/modules/mine", params={"create": "true"}, json={"spec": ok}).status_code == 409

@@ -105,7 +105,7 @@ base=https://github.com/Bernotese/proxer/releases/latest/download
 curl -fsSL -O "$base/proxer.sh" -O "$base/SHA256SUMS" -O "$base/SHA256SUMS.sig"
 
 # the release key (compare it with the fingerprint below)
-echo 'release@proxer namespaces="proxer-release" ssh-ed25519 <RELEASE-KEY-NOT-PUBLISHED-YET>' > proxer-release-signers
+echo 'release@proxer namespaces="proxer-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEYqL1EUdnfzHC5UXr8YeAGdt3vD1tZ4CK3F0u0iGEJ3' > proxer-release-signers
 
 ssh-keygen -Y verify -f proxer-release-signers -I release@proxer -n proxer-release \
   -s SHA256SUMS.sig < SHA256SUMS            # Good "proxer-release" signature for release@proxer ...
@@ -117,15 +117,14 @@ Run the installer only when both checks say so. The `Good ... signature` line en
 fingerprint of the key that signed, which must be this one:
 
 ```
-SHA256:<FINGERPRINT-NOT-PUBLISHED-YET>
+SHA256:SZahR/rTR5M2j36AI/OT0wnCl7is821kuNDbO4wqw0g
 ```
 
-No release is signed yet: the key line and the fingerprint appear here and in the README with the
-first signed release, and until then the commands above have nothing to verify. The key is
-independent of the download when you take it from another place than the release itself: this
-page in a checkout or at an earlier tag, or the copy in an installer you already trust
-(`install/release-signers`). How the key is changed, and what happens when it leaks, is in
-[CI/CD](ci.md#signing-key).
+The first signed release is 0.13.0; older ones have no signature, and the commands above have
+nothing to verify there. The fingerprint is in the README too. The key is independent of the
+download when you take it from another place than the release itself: this page in a checkout or
+at an earlier tag, or the copy in an installer you already trust (`install/release-signers`). How
+the key is changed, and what happens when it leaks, is in [CI/CD](ci.md#signing-key).
 
 ## Paths
 

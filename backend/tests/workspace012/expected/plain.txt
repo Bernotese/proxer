@@ -1,0 +1,37 @@
+[disks] Disks and file systems
+  - Tools  (skipped: when)
+  - Helper script  (skipped: when)
+  - Partition table
+  - Partition
+  - Last partition grows with the disk
+  - File system
+  - Mounted
+  - File system fills its partition
+[qemu-guest-agent] QEMU guest agent
+  - Guest agent
+  - Guest agent running
+  - No networking in the initramfs (dracut, Ubuntu 26.04+)
+[timezone] Timezone
+  - Timezone
+[apt] APT packages
+  - APT proxy
+  - Recommended packages
+  - Extra package sources
+  - Package lists after a change of the sources  (skipped: when)
+  - Packages
+  - Removed packages  (skipped: when)
+  - Upgrade packages  (skipped: when)
+[unattended-upgrades] Unattended upgrades
+  - Unattended upgrades
+  - Daily update schedule
+  - Upgrade settings
+  - Upgrade settings removed  (skipped: when)
+[ssh-hardening] SSH hardening
+  - SSH hardening
+[journald] Journal (journald)
+  - Journal settings
+  - Journal settings removed (every field empty)  (skipped: when)
+[node-exporter] Node exporter
+  - Install node exporter
+  - Settings
+  - Node exporter running

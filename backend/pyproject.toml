@@ -20,7 +20,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.6", "build>=1.2"]
+dev = ["pytest>=8", "pytest-xdist>=3.6", "ruff>=0.6", "build>=1.2"]
 
 [project.scripts]
 proxer = "proxer.cli:main"
@@ -33,7 +33,7 @@ build-backend = "setuptools.build_meta"
 include = ["proxer*"]
 
 [tool.setuptools.package-data]
-proxer = ["modules/**/*", "engine/bootstrap.sh", "AGENTS.workspace.md", "static/**/*", "hub_snapshot/**/*"]
+proxer = ["engine/bootstrap.sh", "AGENTS.workspace.md", "static/**/*", "hub_snapshot/**/*"]
 
 [tool.ruff]
 line-length = 120

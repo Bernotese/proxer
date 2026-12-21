@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
+from hub012 import hub_modules
 from pydantic import ValidationError
 from test_api import env  # noqa: F401  (the API fixture)
 
@@ -157,7 +158,7 @@ def test_one_line_inputs_reject_line_breaks():
 def test_builtin_db_modules_quote_identifiers():
     from proxer.engine.modules import load_modules, plan_lines  # noqa: F401
 
-    mods = load_modules()
+    mods = hub_modules()
     for mid in ("mariadb", "postgresql"):
         assert "sql_ident" in Path(mods[mid].path, "module.yaml").read_text()
 

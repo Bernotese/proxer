@@ -1,0 +1,378 @@
+# AGENTS.md: working in a Proxer workspace
+
+This git repository is the desired state of a Proxmox homelab managed by Proxer. Proxer
+rewrites this file on every start; do not edit it. Edit the YAML files below, or (better)
+use the API, which validates input and commits for you. An MCP client can use the same API as
+tools at `POST /api/mcp` (with an API token); `rollout_preview` shows what a deploy would do.
+
+## Layout
+
+| Path | What | Edit? |
+|---|---|---|
+| `proxer.yaml` | Settings: `proxmox_endpoint`, `proxmox_insecure` (skip TLS verification; only used while no CA is pinned), `proxmox_pool` (pool for new VMs and templates), `default_node`, `default_storage`, `default_bridge`, `default_image` (the image of a VM file or API request without `image`: an image id or a `templates` key, empty = none), `default_layout` (`{root_gb, disks: [...]}`: boot disk size and data disks, written like `disks` of a VM, for a VM file or API request that names no `disk` / no `disks`; machines that exist keep theirs), `ssh_user`, `default_ssh_keys`, `proxer_storage`, `storage_mount`, `template_vmid_min/max`, `drift_interval_min`, `updates_interval_hours` (update and vulnerability check every N hours, 0 = off), `alerts` (`{discord_webhook_secret, mention, min_severity}`: Discord message when a check finds vulnerabilities the last scan did not have), `notifications` (global notification channels, see below), `public_url` (link base for notifications), `acme_email` (ACME account contact for certificates that name none; optional), `log_level` (`debug`, `info`, `warning`, `error`; unset = `PROXER_LOG_LEVEL`, default info), `templates` (static templates: key -> `{label, vmid, node}`) | yes |
+| `vms/<name>.yaml` | One VM each (fields below) | yes |
+| `hosts/<name>.yaml` | One physical host each (fields below) | yes |
+| `images/<id>.yaml` | OS images: `id`, `name`, `url`, `checksum_url` or `checksum`, `os`, `packages`, `upgrade`, `schedule` (cron), `node`, `storage`; build VM: `build_disk_gb`, `cores`, `memory_mb`, `cpu`, `machine`, `bios`; customisation: `timezone`, `locale`, `remove_packages`, `files` (`[{path, content, mode, owner}]`), `commands`, `cloud_config`, `tags`; `vm_defaults` (`{cores, memory_mb, disk_gb, modules}` a new machine starts with); `description`. Full list: `/api/schema/image` | yes (or `PUT /api/images/<id>`) |
+| `modules/<id>/module.yaml` | Your own modules; same id as a built-in replaces it. Format: `GET /api/modules/<id>` for an example, `/api/schema/module`, step types: `GET /api/step-types` | yes (or `PUT /api/modules/<id>`) |
+| `baseline.yaml` | `enabled`, `modules: [{id, inputs}]`, `exclude: [vm names]`: modules every VM gets before its own. By default the base setup, one module per concern: `disks` (sets up the data disks of a VM's `disks`; does nothing without any), `qemu-guest-agent`, `timezone`, `apt`, `unattended-upgrades`, `ssh-hardening`, `journald` (there is no module `base` any more; a router is `router` plus `dhcp-server`, `dns-forwarder`, `router-firewall`, `port-forward` as needed) | yes (or `PUT /api/baseline`) |
+| `jobs/<id>.yaml` | Job definitions (pipelines), see below; `/api/schema/job` | yes (or `PUT /api/job-defs/<id>`) |
+| `integrations/<id>.yaml` | Connections to external applications (DNS servers, Nginx Proxy Manager), see below; `/api/schema/integration`, provider configs: `GET /api/integrations/types` | yes (or `PUT /api/integrations/<id>`) |
+| `certificates/<id>.yaml` | Let's Encrypt certificates (Certbot, DNS-01), see below; `/api/schema/certificate` | yes (or `PUT /api/certificates/<id>`) |
+| `.proxer/` | Runtime (git-ignored): `integrations.json` (DNS records and proxy hosts Proxer owns per connection, uploaded certificates, last checks), `certificates.json` (last attempt and expiry per certificate), runs (`jobs/`), drift report, update status (`updates.json`), vulnerability scan (`vulns.json`), addresses, the encrypted secret store (`vault.enc`) and its audit log, SSH known hosts | **no** |
+
+## Notification channels (`proxer.yaml`, `notifications`)
+
+```yaml
+notifications:              # empty = nothing is sent; only admins can change the settings through the API
+  - type: ntfy
+    name: phone             # unique
+    url: https://ntfy.lab.example   # the server's root URL, default https://ntfy.sh
+    topic: proxer           # or topic_secret: <vault entry that holds the topic>, never both
+    secret: ntfy/token      # vault entry with an access token; optional
+    events: [run_failed, image_failed, certificate_failed, backup_failed, drift, vulns]   # default: all
+  - type: smtp
+    name: mail
+    host: mail.lab.example
+    port: 587
+    security: starttls      # starttls | tls | none (none: no login)
+    username: proxer        # username and secret together, or neither
+    secret: mail/password
+    sender: proxer@lab.example
+    to: [me@lab.example]
+  - type: discord
+    name: ops
+    secret: discord/ops     # vault entry (kind url) with the webhook URL
+    mention: null
+```
+
+`secret` and `topic_secret` are names of secret-store entries, never the values. ntfy and smtp also take
+`tls: {verify: true, ca: null}`. `drift` reports only drift the last check did not have; `vulns` uses
+`alerts.min_severity`.
+
+## VM file (`vms/<name>.yaml`)
+
+```yaml
+name: web01                 # = file name; lowercase, digits, dashes; not "new" or "edit"
+description: ""
+image: ubuntu-24.04         # an images/<id>.yaml id, or a key of proxer.yaml `templates`; left out = settings.default_image
+vmid: 105                   # leave out for new VMs; Proxer writes it back after creating the VM
+node: null                  # default: settings.default_node (single node for now)
+cores: 2
+memory_mb: 2048
+disk: {size_gb: 32, storage: null}          # the boot disk; disks only grow; left out = settings.default_layout.root_gb
+disks:                      # 0-8 data disks (Proxmox scsi10, scsi11, ...); left out = settings.default_layout.disks
+  - size_gb: 50             # only grows; a disk taken out of the list stays on Proxmox with its data
+    storage: null           # where it is created (default: settings.default_storage); never moved
+    partitions:             # 0-8, set up on the guest by the module `disks` (in the baseline)
+      - {mount: /var/log, fs: ext4, size_gb: 10, options: defaults, label: null}
+      - {fs: swap, size_gb: 2}                 # swap has no mount
+      - {mount: /var/lib/docker, fs: xfs}      # no size_gb = the rest of the disk (last partition only)
+                            # refused: mount "/" or a system path (/boot /etc /usr /bin /sbin /lib /root ...),
+                            # a mount point used twice, partitions larger than the disk
+networks:                   # 1-8 cards: net0, net1, ... (old files with one `network:` still load)
+  - {bridge: null, vlan: null, mode: dhcp, address: null, gateway: null, mac: null, firewall: null}
+                            # static: mode: static, address: 192.168.1.50/24, gateway: 192.168.1.1
+                            # net0 is primary (default route, Proxer connects to it); gateway only there
+  # - {bridge: vmbr1, mode: static, address: 10.10.0.1/24}   # second card, e.g. the LAN of a router
+user: proxer                # cloud-init user, also used for SSH
+ssh_port: 22                # the port Proxer connects to (change after the ssh module listens there)
+ssh_keys: []                # Proxer's own key is always added
+tags: [web]                 # the tag `proxer` is always added
+started: true
+on_boot: true
+guest_drift: false          # also check modules on the guest during drift runs
+baseline: true              # also run the modules from baseline.yaml (first)
+imported: false             # true: taken over from Proxmox (POST /api/import/vms), not built by Proxer.
+                            #   `image` is unused, the VM is never replaced, and Proxer leaves it alone
+                            #   until it carries the `proxer` tag (POST /api/vms/<name>/manage)
+dns_names: []               # further DNS names next to the one a DNS connection builds ({name}.{zone}):
+                            #   "git" = git.<zone> on every DNS connection that covers this VM,
+                            #   "git.lab.example" = only on the connection whose zone it lies in
+modules:                    # the baseline's modules run first; list one here only to give it other values
+  - id: nginx
+    inputs: {server_name: web01.lab, proxy_pass: "http://127.0.0.1:3000"}
+```
+
+## Host file (`hosts/<name>.yaml`)
+
+A physical machine Proxmox does not know (Raspberry Pi, existing server), reached over SSH only. Names are
+shared with the VMs.
+
+```yaml
+name: pi                    # = file name
+description: ""
+address: 192.168.1.60       # IP address or DNS name
+ssh_port: 22
+user: proxer                # the login the bootstrap package sets up
+tags: [edge]
+enabled: true               # false: runs leave it out
+modules: []                 # like on a VM; in templates vm.kind is "host" (a VM: "vm")
+guest_drift: false
+baseline: false             # off by default, unlike a VM
+dns_names: []
+```
+
+A new host needs its bootstrap package (`GET /api/hosts/<name>/bootstrap`), run by a person on the machine, then
+`POST /api/hosts/<name>/check`. Until that has worked, runs skip the host. `apply`, `destroy` and `power` do not
+exist for it. `POST /api/hosts/<name>/analyze` and `.../import` (take over applications) only when the user asks
+for it: never start them on your own.
+
+## Job file (`jobs/<id>.yaml`)
+
+```yaml
+id: nightly                 # = file name
+name: Nightly config
+description: ""
+enabled: true
+stages:                     # run in order; the steps of a stage one after the other
+  - name: configure
+    steps:
+      - name: web servers
+        action: configure     # configure|check|deploy|apply|plan|drift|updates|upgrade|power|image-build|backup|certificate
+        hosts: {all: false, names: [], tags: [web], exclude: []}
+        modules: null         # null = each VM's own modules (+ baseline); a list = exactly these, on every host:
+                              #   [{id: nginx, inputs: {server_name: "${domain}"}}]  (secret inputs via the API only)
+        target: null          # image-build: the image id (null = every image); certificate: the certificate
+                              #   id (null = every enabled certificate that is due)
+        options: {}           # strict per action: upgrade {apt, packages, docker, stacks, prune, reboot},
+                              #   updates {vulns}, drift {guests}, power {action},
+                              #   certificate {force};
+                              #   booleans are true/false. allow_destroy, destroy_vmids and allow_replace
+                              #   are refused here (apply/deploy take no options)
+        continue_on_error: false
+triggers:
+  schedules: ["0 3 * * *"]   # cron, any number
+  api: false                 # allow POST /api/hooks/jobs/<id> with the job's trigger token
+notify:
+  discord: {webhook_secret: discord/alerts, on: [failure], mention: null}   # vault entry (kind url)
+params:                      # variables a run may set; used as ${name} in module inputs and options
+  domain: {description: "", default: web.lab}
+```
+
+## Connection file (`integrations/<id>.yaml`)
+
+A connection is one external application Proxer manages over its API. Types (`GET /api/integrations/types`
+lists them with their `config` schema, supported versions and the rights the credentials need):
+`pihole`, `adguard`, `technitium`, `unifi`, `cloudflare`: all DNS; `technitium` and `cloudflare` can
+also set TXT records (capability `txt`). `npm` = Nginx Proxy Manager (capability `proxy`), see below.
+
+```yaml
+id: lab-dns                 # = file name
+name: Lab DNS
+type: technitium            # the provider
+endpoint: http://dns.lab.example:5380       # http or https; redirects are never followed
+credentials:
+  secret: dns/technitium    # NAME of a secret-store entry (API token, API key or password); never the value
+  username: null            # only where the product logs in with a user name (adguard)
+tls: {verify: true, ca: null}               # ca: PEM of the CA that signed the endpoint's certificate
+enabled: true
+config:                     # checked by the provider; DNS providers share these keys
+  zone: lab.example         # records outside this zone are never read or touched
+  records:                  # explicit records; name relative to the zone ("nas"), full, or "@"
+    - {name: nas, type: A, value: 192.168.1.20, ttl: null}      # type: A, AAAA or CNAME
+  machines:                 # records from the VM files
+    enabled: true
+    hosts: {all: true, names: [], tags: [], exclude: []}        # a host scope, as in job steps
+    pattern: "{name}.{zone}"                # plus each VM's dns_names
+    ttl: null
+  # unifi: site: default, api: auto|official|legacy    cloudflare: zone_id, proxied
+```
+
+The address of a VM's records is the first card's static address, else the address Proxer last saw;
+a VM without a known address gets no record and the check says so. Runs: `dns-check` (what is missing,
+different or in conflict; changes nothing and only fails on errors) and `dns-apply` (creates and
+updates; removes records Proxer created that are no longer wanted, unless `options.delete: false`);
+`target` = connection id, empty = every enabled DNS connection. **Ownership:** Proxer only changes or
+deletes records it created or took over (`.proxer/integrations.json`, plus the marker `managed by
+Proxer` in the record's comment on Technitium and Cloudflare). A record with a wanted name that
+exists with another value and is not Proxer's is a **conflict**: shown with both values and left alone
+until someone takes it over (`POST /api/integrations/<id>/dns/adopt {name, type, expected}`; ask the
+user first). Never edit `.proxer/integrations.json` by hand.
+
+### Proxy connection (`type: npm`, Nginx Proxy Manager 2.9+)
+
+```yaml
+id: npm
+type: npm
+endpoint: http://npm.lab.example:81         # NPM's admin interface
+credentials:
+  username: proxer@lab.example              # e-mail address of an NPM user without 2FA
+  secret: npm/password                      # NAME of the secret-store entry with its password
+config:
+  proxy_hosts:                              # the proxy hosts Proxer wants; others are never changed
+    - domains: [git.example.com]            # the set of domains is the host's identity (unique per connection)
+      scheme: http                          # http | https, how NPM talks to the target
+      vm: web01                             # a machine of this workspace (its address is looked up per run) ...
+      # forward_host: 192.168.1.20          # ... or a literal host/address: exactly one of vm and forward_host
+      forward_port: 3000
+      certificate: certs/example            # NAME of a secret-store entry of kind certificate (value = PEM,
+                                            #   fields private_key and chain), or npm:<id or name> for a
+                                            #   certificate NPM holds itself, or left out
+      ssl_forced: false                     # needs a certificate; also: http2 (needs a certificate),
+      hsts: false                           #   hsts (needs ssl_forced), hsts_subdomains (needs hsts),
+      block_exploits: false                 #   websockets, caching
+      access_list: staff                    # an NPM access list by name (optional)
+      advanced_config: ""                   # extra nginx configuration (NPM: administrators only)
+      enabled: true
+```
+
+Runs: `proxy-check` (changes nothing) and `proxy-apply` (creates and updates hosts, uploads a store
+certificate as `proxer:<secret name>` and replaces it when the store holds another one, removes hosts
+Proxer owns that are no longer wanted and superseded uploads, unless `options.delete: false`);
+`target` = connection id, empty = every enabled proxy connection. Item states: `ok`, `create`,
+`update`, `conflict`, `error` (unknown machine/address, certificate or access list: the run fails,
+other hosts are still applied), `delete`, `foreign`. **Ownership:** Proxer only changes or deletes
+proxy hosts it created, imported or took over (`.proxer/integrations.json`, plus a marker in the
+host's `meta`). A host with wanted domains that is not Proxer's and differs is a **conflict**: left
+alone until `POST /api/integrations/<id>/proxy/adopt {host_id, domains}` (ask the user first).
+Existing hosts come in with `POST /api/integrations/<id>/proxy/import/preview {host_ids}` and
+`POST /api/integrations/<id>/proxy/import {host_ids, confirm: true}` (writes `proxy_hosts`, changes
+nothing in NPM; a host that is imported again replaces its entry). A job definition with a
+`proxy-apply` step is how a renewed certificate reaches NPM (start it from the certificate's rollout
+hook or a schedule). Never put a certificate or key into the connection file.
+
+## Certificate file (`certificates/<id>.yaml`)
+
+```yaml
+id: web                     # = file name; also Certbot's certificate name
+domains: [example.org, "*.example.org"]   # first = common name; a wildcard does not cover the bare domain
+dns: cloudflare             # id of a DNS connection (integrations/) whose provider can set TXT records
+staging: true               # Let's Encrypt staging: untrusted test certificates, generous limits. Try this
+                            #   first; production allows 5 certificates a week for the same names
+secret: certs/web           # vault entry (kind certificate) that receives the result; default certs/<id>.
+                            #   value = certificate, fields private_key and chain; updated at every renewal
+secret_env: default         # environment for a new entry (jobs must be allowed to use it)
+key_type: ecdsa             # ecdsa | rsa
+profile: null               # ACME profile: classic | tlsserver | shortlived; null = the CA's default
+renew_days_before: 30       # at most half the lifetime is used
+propagation_seconds: 10     # wait after the TXT record is set, before the name servers are asked
+propagation_check: true     # false: only wait (split-horizon DNS); an internal zone is detected by itself
+server: null                # directory URL (https) of another ACME CA (step-ca, ZeroSSL, Pebble); null = Let's Encrypt
+server_ca: null             # PEM of the CA that signed that server's TLS certificate (private CA); only with server
+email: null                 # ACME account contact; null = settings.acme_email
+enabled: true               # false: the nightly renewal (03:43) skips it
+deploy: null                # job definition to start after the certificate was issued or renewed
+```
+
+Saving issues nothing. Issue or renew with `POST /api/jobs {"action": "certificate", "target": "web"}`
+(`"options": {"force": true}` renews before it is due; no target = every enabled certificate that is
+due). `GET /api/certificates` shows state, expiry and the last error. To put it on machines use the
+module `ssl` with the inputs `certificate: ${secret:certs/web}`,
+`private_key: ${secret:certs/web#private_key}`, `chain: ${secret:certs/web#chain}` and
+`reload: [nginx]`. Never write a private key into a YAML file.
+
+## Rules
+
+- **Never put secrets in git.** Inputs of type `secret` (passwords, tokens) must be sent
+  through the API or UI (`PUT /api/vms/<name>`); Proxer stores them in its encrypted secret
+  store (vault entry `inputs/<vm>/<module id>/<key>`). Shared secrets, certificates and keys go into
+  the vault with `POST /api/secrets` (`{name, kind, value | generate: true, fields, description}`;
+  kinds: password, token, certificate, ssh-key, text, url). Reference one from a secret input as
+  `vault:<name>`, or read it in a module template with `{{ secret('name') }}` /
+  `{{ secret('name', generate=True, length=24) }}`. In **any** module input or job param use
+  `${secret:name}`, `${secret:name#field}` or `${secret:name|generate,length=24,env=apps}` (created on
+  the first run when missing); only the reference goes into git. `GET /api/secrets` lists metadata
+  only; values come only from `POST /api/secrets/<name>/reveal`.
+  Saving a spec with a new reference needs read access to that secret (write access to the
+  environment for `|generate`), otherwise the API answers 403; admins are not restricted.
+- **Secret environments.** Every entry is in an environment (`GET /api/secret-envs`): admins see
+  all, other users and tokens only the environments that grant them `list`, `read` or `write`.
+  Create entries with `env` in the body; jobs can only use environments with `jobs: true`. A token
+  with scope `secrets` reaches only the secret store. If you get 403/404 on a secret, ask a human
+  admin for a grant; do not try another token.
+- **Ownership is the `proxer` tag.** Proxer only changes, powers or destroys VMs tagged `proxer`.
+  A `vms/*.yaml` that does not load blocks every destroy until it is fixed: validate YAML before
+  committing.
+  Templates it built are tagged `proxer-image` and `img-<image id>`.
+- **Removing a VM file does not delete the VM.** It shows up as `destroy` in the plan and is
+  only destroyed by an apply with `options.allow_destroy: true` plus
+  `options.destroy_vmids: [<the VM IDs from the plan>]`. `destroy` jobs need a `target`.
+  Disks cannot shrink.
+- **Changing `image`, `disk.storage` or `node` of an existing VM means replace**: the VM is
+  destroyed and built again (same VM ID and name), all data on its disk is lost. The plan shows
+  `replace`; it only happens in an ad-hoc run with `options.allow_replace: true`, never in a job. Ask the user before you set it.
+  `POST /api/plan/preview` with a VM body tells you before saving (`replace: [...]`). To keep the
+  VM, set the value back or adopt it. The image a VM was built from is the tag
+  `proxer-from-<image id>` on Proxmox; do not remove or edit it.
+- **Existing Proxmox VMs are imported, not hand-written:** `GET /api/import/vms`, then
+  `POST /api/import/vms/preview {"vmids": [...]}` (read `unmapped` and `conflicts`), then
+  `POST /api/import/vms {"vmids": [...], "confirm": true}`. The import changes nothing on Proxmox,
+  and the VM stays read-only (plan: `unmanaged`) until `POST /api/vms/<name>/manage
+  {"vmid": N, "confirm": true}` adds the `proxer` tag. That step needs an admin token and is the user's decision.
+- **Tokens have scopes.** A `write` token (the usual one for agents) cannot manage users or
+  tokens, read the system log or change settings; a `read` token only reads (it cannot use
+  `POST /api/modules/validate` either: linting a draft needs `write`). Ask the user for more
+  instead of working around it.
+- **Words.** A *job* is a job definition (`jobs/<id>.yaml`, `/api/job-defs`); a *run* is one
+  execution (`/api/jobs`, which also lists ad-hoc runs of single actions). Run statuses: `queued`,
+  `running`, `succeeded`, `failed`, `cancelled`.
+- **A job (job definition) can never destroy or replace VMs.** The options `allow_destroy`,
+  `destroy_vmids` and `allow_replace` are refused in job steps, and there is no `destroy` step; only
+  an ad-hoc `apply`/`deploy`/`destroy` run (`POST /api/jobs`, the Rollout page) can. Options are strict: `"false"` as
+  a string is refused. A run fails when anything in it failed or was skipped for safety (e.g. a
+  replacement without `allow_replace`).
+- **Always plan first** (`GET /api/plan`) and read the changes before an apply.
+- Modules: every `command` step should have `creates`, `unless` or `onlyif`; quote shell values
+  with `| quote`. See docs/modules.md in the Proxer repository.
+- Hand edits to files are picked up immediately; commit them with a clear message.
+
+## API (Bearer token)
+
+```bash
+P=https://<proxer>:8443; H="Authorization: Bearer $PROXER_TOKEN"; J='Content-Type: application/json'  # curl -k: self-signed
+curl -s -H "$H" $P/api/vms                                   # VMs with address and drift count
+curl -s -H "$H" $P/api/plan                                  # what an apply would change
+curl -s -H "$H" -H "$J" -X POST $P/api/vms -d @web01.json       # create (409 if the name exists)
+curl -s -H "$H" -H "$J" -X PUT $P/api/vms/web01 -d @web01.json   # update (JSON of the VM file)
+curl -s -H "$H" -H "$J" -X POST $P/api/jobs -d '{"action":"deploy","target":"web01"}'
+curl -s -H "$H" $P/api/jobs/<id>                             # log + structured events
+curl -s -H "$H" $P/api/drift                                 # last drift report
+curl -s -H "$H" $P/api/variables                             # every input value per VM and where it comes from
+curl -s -H "$H" -H "$J" -X POST $P/api/drift/adopt -d '{"vm":"web01","field":"memory","expected":4096}'   # expected = the item's `current`; 409 if Proxmox changed
+curl -s -H "$H" -H "$J" -X POST $P/api/jobs -d '{"action":"image-build","target":"ubuntu-24.04"}'
+curl -s -H "$H" -H "$J" -X POST $P/api/jobs -d '{"action":"updates"}'            # check pending updates
+curl -s -H "$H" $P/api/updates                               # apt packages, reboot, docker images per VM
+curl -s -H "$H" -H "$J" -X POST $P/api/jobs -d '{"action":"upgrade","target":"web01","options":{"apt":true,"docker":true,"reboot":false}}'
+curl -s -H "$H" $P/api/job-defs                              # job definitions, last runs, next run
+curl -s -H "$H" -H "$J" -X PUT $P/api/job-defs/nightly -d @nightly.json   # create/update a job
+curl -s -H "$H" -H "$J" -X POST $P/api/job-defs/nightly/run -d '{"params":{}}'
+curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webhook (job's own token)
+```
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/schema/{vm,image,module,settings,baseline,job,integration,certificate}` | JSON Schema of each file type |
+| `GET/PUT /api/settings` | settings |
+| `GET /api/modules`, `GET /api/modules/{id}` | modules, inputs, lint errors, YAML, usage |
+| `PUT/DELETE /api/modules/{id}`, `POST /api/modules/validate`, `GET /api/step-types` | write and lint workspace modules |
+| `GET/PUT /api/baseline` | modules every VM gets |
+| `GET/POST /api/vms`, `GET/PUT/DELETE /api/vms/{name}`, `POST /api/preview` | VMs |
+| `GET/POST /api/hosts`, `GET/PUT/DELETE /api/hosts/{name}`, `GET .../bootstrap`, `POST .../check`, `POST .../forget-key` | physical hosts |
+| `POST /api/hosts/{name}/analyze`, `GET .../analysis`, `POST .../import {modules, stacks, confirm}` | what runs on a host, and taking it into the spec (manual only) |
+| `GET /api/plan`, `POST /api/plan/preview`, `GET /api/drift`, `POST /api/drift/adopt` | plan (all, or one unsaved VM) and drift |
+| `GET /api/import/vms`, `POST /api/import/vms/preview`, `POST /api/import/vms`, `POST /api/vms/<name>/manage` | import existing Proxmox VMs; hand one over (adds the `proxer` tag) |
+| `GET /api/rollout[?vm=]` | what a deploy would do, by stage: commits since the last rollout, Proxmox plan, modules per guest, last drift check |
+| `GET /api/vulns[?severity=&fixable=]` | known vulnerabilities from the last scan (part of the `updates` run) |
+| `GET /api/updates`, `GET /api/vms/{name}/updates` | last update check (apt, reboot, docker) |
+| `GET /api/images`, `PUT/DELETE /api/images/{id}` | images with built versions (DELETE: 409 while a VM uses the image or it is `default_image`) |
+| `GET /api/images/catalog`, `POST /api/images/preview` | built-in images to add; the cloud-init vendor data a build of the posted image would use |
+| `GET/POST /api/secrets`, `GET/PUT/DELETE /api/secrets/{name}`, `POST /api/secrets/{name}/reveal`, `POST /api/secrets/generate`, `GET /api/secrets/audit`, `GET /api/secrets/usage` | secret store: metadata, create/change/delete, value (needs read access to the entry's environment), random value, audit trail, where entries are used |
+| `GET/POST /api/secret-envs`, `PUT/DELETE /api/secret-envs/{id}` | secret environments (writing: admin) |
+| `GET/POST /api/users`, `PUT/DELETE /api/users/{name}` | logins and roles (admin) |
+| `GET /api/auth/me` | who this token is and its scope |
+| `GET /api/schedules` | every cron trigger (jobs, image rebuilds, drift) with next/last run; read-only, a schedule is a `triggers.schedules` entry of a job (there is no `schedules.yaml` any more: Proxer moves an old one into `jobs/` on start and removes it) |
+| `GET/PUT/DELETE /api/job-defs/{id}`, `POST /api/job-defs/{id}/run` | job definitions and runs (`{"params": {...}}`) |
+| `POST/DELETE /api/job-defs/{id}/token` | the job's trigger token (shown once) for `POST /api/hooks/jobs/{id}` |
+| `POST /api/job-defs/preview-hosts`, `POST /api/cron/preview` | which hosts a scope matches; next cron runs |
+| `GET/POST /api/discord/webhooks`, `POST /api/discord/test` | Discord webhook URLs in the vault (names only) |
+| `GET /api/integrations`, `GET /api/integrations/types`, `GET/PUT/DELETE /api/integrations/{id}` | connections to external applications (DNS); one connection comes with its last DNS check (`dns.items`: `ok`, `create`, `update`, `conflict`, `delete`, `foreign`), the records Proxer owns and the ones it wants |
+| `POST /api/integrations/{id}/test`, `POST /api/integrations/{id}/dns/adopt` | connection test (`{ok, message}`; body = an unsaved connection to test that instead); take over a conflicting DNS record |
+| `GET /api/integrations/{id}/proxy`, `GET .../proxy/options`, `POST .../proxy/adopt`, `GET .../proxy/import`, `POST .../proxy/import/preview`, `POST .../proxy/import` | proxy connection: last check (`report.items`, `report.certificates`), wanted hosts and what Proxer owns; NPM's certificates and access lists for references; take over a conflicting host; import existing hosts (candidates, preview, confirm) |
+| `GET /api/status`, `GET /api/vms/{name}/status`, `GET /api/nodes` | live status |
+| `GET /api/doctor` | readiness checks |
+| `POST /api/jobs {action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `image-build`, `power` (`options.action`: start, stop, shutdown, reboot, reset), `updates` (option `vulns`), `upgrade` (target VM or `options.all`; options `apt`, `packages`, `docker`, `stacks`, `prune`, `reboot`), `dns-check`, `dns-apply` (target connection id or empty; option `delete`), `proxy-check`, `proxy-apply` (the same for proxy connections); `apply`/`deploy` options: `allow_destroy` + `destroy_vmids`, `allow_replace` |
+| `GET /api/jobs`, `GET /api/jobs/{id}`, `GET /api/jobs/{id}/stream`, `POST /api/jobs/{id}/cancel\|rerun` | runs (SSE stream; `pipeline` = stage/step/host status) |
+| `GET /api/files`, `GET /api/history` | workspace files, git log |
+
+Only one run is in progress at a time; a second `POST /api/jobs` (or job run) answers 409 until the first
+finishes. The 409 body names the run in the way: `{"detail": "another job is still running", "job": {"id", "action", "target"}}`.

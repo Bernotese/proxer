@@ -1,0 +1,250 @@
+#!/bin/bash
+# Managed by Proxer (module motd): the login message, run by pam_motd at every login.
+# Try it: sudo /etc/update-motd.d/00-proxer   (NO_COLOR=1 for plain text, PROXER_MOTD_COMPACT=1 for short)
+{%- set palettes = {
+  'cyan':   {'c256': [87, 81, 75, 69, 63, 99], 'rgb': [[94, 234, 212], [129, 140, 248]], 'a256': 81, 'argb': [103, 232, 249]},
+  'green':  {'c256': [120, 84, 48, 42, 36, 30], 'rgb': [[163, 230, 53], [16, 185, 129]], 'a256': 84, 'argb': [74, 222, 128]},
+  'amber':  {'c256': [228, 221, 214, 208, 202, 196], 'rgb': [[253, 224, 71], [239, 68, 68]], 'a256': 214, 'argb': [251, 191, 36]},
+  'purple': {'c256': [219, 213, 177, 141, 105, 69], 'rgb': [[244, 114, 182], [99, 102, 241]], 'a256': 177, 'argb': [192, 132, 252]},
+  'red':    {'c256': [217, 210, 203, 197, 161, 125], 'rgb': [[252, 165, 165], [190, 18, 60]], 'a256': 203, 'argb': [248, 113, 113]},
+  'blue':   {'c256': [153, 117, 111, 75, 69, 33], 'rgb': [[186, 230, 253], [37, 99, 235]], 'a256': 75, 'argb': [96, 165, 250]},
+  'mono':   {'c256': [255, 252, 249, 246, 243, 240], 'rgb': [[245, 245, 245], [140, 140, 140]], 'a256': 252, 'argb': [229, 229, 229]},
+} %}
+{%- set pal = palettes[inputs.accent] %}
+{%- set font = {
+  'a': ['╔═╗', '╠═╣', '╩ ╩'], 'b': ['╔╗ ', '╠╩╗', '╚═╝'], 'c': ['╔═╗', '║  ', '╚═╝'], 'd': ['╔╦╗', ' ║║', '═╩╝'],
+  'e': ['╔═╗', '║╣ ', '╚═╝'], 'f': ['╔═╗', '╠╣ ', '╚  '], 'g': ['╔═╗', '║ ╦', '╚═╝'], 'h': ['╦ ╦', '╠═╣', '╩ ╩'],
+  'i': ['╦', '║', '╩'], 'j': [' ╦', ' ║', '╚╝'], 'k': ['╦╔═', '╠╩╗', '╩ ╩'], 'l': ['╦  ', '║  ', '╩═╝'],
+  'm': ['╔╦╗', '║║║', '╩ ╩'], 'n': ['╔╗╔', '║║║', '╝╚╝'], 'o': ['╔═╗', '║ ║', '╚═╝'], 'p': ['╔═╗', '╠═╝', '╩  '],
+  'q': ['╔═╗ ', '║═╬╗', '╚═╝╚'], 'r': ['╦═╗', '╠╦╝', '╩╚═'], 's': ['╔═╗', '╚═╗', '╚═╝'], 't': ['╔╦╗', ' ║ ', ' ╩ '],
+  'u': ['╦ ╦', '║ ║', '╚═╝'], 'v': ['╦  ╦', '╚╗╔╝', ' ╚╝ '], 'w': ['╦ ╦', '║║║', '╚╩╝'], 'x': ['═╗ ╦', '╔╩╦╝', '╩ ╚═'],
+  'y': ['╦ ╦', '╚╦╝', ' ╩ '], 'z': ['╔═╗', '╔═╝', '╚═╝'],
+  '0': ['╔═╗', '║ ║', '╚═╝'], '1': [' ╗', ' ║', ' ╩'], '2': ['╔═╗', '╔═╝', '╚═╝'], '3': ['╔═╗', ' ═╣', '╚═╝'],
+  '4': ['╦ ╦', '╚═╣', '  ╩'], '5': ['╔══', '╚═╗', '╚═╝'], '6': ['╔═╗', '╠═╗', '╚═╝'], '7': ['╔═╗', '  ║', '  ╩'],
+  '8': ['╔═╗', '╠═╣', '╚═╝'], '9': ['╔═╗', '╚═╣', '╚═╝'], '-': ['  ', '══', '  '], ' ': ['  ', '  ', '  '],
+} %}
+{%- set text = ((inputs.banner_text or vm.name) | lower)[:24] %}
+{%- set ns = namespace(glyphs=[]) %}
+{%- for ch in text %}{% set ns.glyphs = ns.glyphs + [font[ch] if ch in font else font[' ']] %}{% endfor %}
+{%- set glyphs = ns.glyphs %}
+{%- set n = text | length %}
+PROXER_VM={{ vm.name | quote }}
+PROXER_VMID={{ (vm.vmid or '') | string | quote }}
+PROXER_MODULES={{ (vm.all_modules | default([]) | join(', ')) | quote }}
+COLOR_MODE={{ inputs.colors | quote }}
+COMPACT={{ 1 if inputs.compact else 0 }}
+BANNER={{ inputs.banner | quote }}
+BANNER_TEXT={{ text | quote }}
+SHOW_DOCKER={{ 1 if inputs.show_docker else 0 }}
+MESSAGE={{ inputs.message.rstrip() | quote }}
+ACCENT_256={{ pal.a256 }}
+ACCENT_RGB={{ pal.argb | join(';') | quote }}
+banner_plain() {
+{%- for row in range(3) %}
+  printf '  %s\n' {{ (glyphs | map(attribute=row) | join('')) | quote }}
+{%- endfor %}
+}
+banner_color() {
+{%- for row in range(3) %}
+  printf '  %s\n' "
+{%- for g in glyphs -%}
+{%- set t = (loop.index0 / ((n - 1) if n > 1 else 1)) -%}
+{%- if inputs.colors == 'truecolor' -%}
+{%- set a, b = pal.rgb[0], pal.rgb[1] -%}
+$(c {{ (a[0] + (b[0] - a[0]) * t) | int }} {{ (a[1] + (b[1] - a[1]) * t) | int }} {{ (a[2] + (b[2] - a[2]) * t) | int }}){{ g[row] }}
+{%- else -%}
+$(c {{ pal.c256[(t * 5) | round | int] }}){{ g[row] }}
+{%- endif -%}
+{%- endfor -%}
+$R"
+{%- endfor %}
+}
+{% raw -%}
+
+[ -n "${NO_COLOR:-}" ] && COLOR_MODE=none
+[ -n "${PROXER_MOTD_COMPACT:-}" ] && COMPACT=1
+
+R='' BOLD='' DIM='' A='' OK='' WARN='' BAD='' MUTED=''
+c() { :; }
+if [ "$COLOR_MODE" = truecolor ]; then
+  c() { if [ $# -eq 3 ]; then printf '\033[38;2;%s;%s;%sm' "$1" "$2" "$3"; else printf '\033[38;5;%sm' "$1"; fi; }
+  A=$'\033[38;2;'"$ACCENT_RGB"'m' OK=$'\033[38;2;74;222;128m' WARN=$'\033[38;2;250;204;21m'
+  BAD=$'\033[38;2;248;113;113m' MUTED=$'\033[38;2;115;115;130m'
+elif [ "$COLOR_MODE" != none ]; then
+  c() { printf '\033[38;5;%sm' "$1"; }
+  A=$'\033[38;5;'"$ACCENT_256"'m' OK=$'\033[38;5;114m' WARN=$'\033[38;5;221m' BAD=$'\033[38;5;203m' MUTED=$'\033[38;5;243m'
+fi
+if [ "$COLOR_MODE" != none ]; then R=$'\033[0m' BOLD=$'\033[1m' DIM=$'\033[2m'; fi
+
+W=60  # width of the section rules
+
+rep() { local s='' i; for ((i = 0; i < $2; i++)); do s+=$1; done; printf '%s' "$s"; }
+
+# KiB -> 1.2G
+human() {
+  local v=$1 i=0 u=(K M G T P)
+  while ((v >= 10240 && i < 4)); do v=$((v / 1024)); i=$((i + 1)); done
+  if ((v >= 1024 && i < 4)); then printf '%d.%d%s' $((v / 1024)) $(((v % 1024) * 10 / 1024)) "${u[i + 1]}"
+  else printf '%d%s' "$v" "${u[i]}"; fi
+}
+
+# bar <percent> [width]: green below 70 %, yellow below 90 %, red above
+bar() {
+  local p=$1 w=${2:-20} f col
+  ((p > 100)) && p=100
+  ((p < 0)) && p=0
+  f=$(((p * w + 50) / 100))
+  if ((p >= 90)); then col=$BAD; elif ((p >= 70)); then col=$WARN; else col=$OK; fi
+  printf '%s%s%s%s%s' "$col" "$(rep '█' "$f")" "$MUTED" "$(rep '░' $((w - f)))" "$R"
+}
+
+pct_color() {
+  if (($1 >= 90)); then printf '%s' "$BAD"; elif (($1 >= 70)); then printf '%s' "$WARN"; else printf '%s' "$OK"; fi
+}
+
+section() {  # section <title> <corner>
+  local t=$1
+  printf '%s%s─ %s%s%s%s %s%s\n' "$MUTED" "$2" "$R" "$A$BOLD" "$t" "$R$MUTED" "$(rep '─' $((W - ${#t} - 4)))" "$R"
+}
+row() {  # row <label> <text...>
+  local l=$1
+  shift
+  printf '%s│%s %s%-8s%s %s\n' "$MUTED" "$R" "$DIM" "$l" "$R" "$*"
+}
+
+# --- facts (everything local and fast: /proc, df -l, ip; no network) ---------------------
+os="$(uname -s)"
+# shellcheck source=/dev/null
+if [ -r /etc/os-release ]; then . /etc/os-release; os=${PRETTY_NAME:-$os}; fi
+read -r kernel </proc/sys/kernel/osrelease
+read -r up _ </proc/uptime
+up=${up%.*}
+d=$((up / 86400)) h=$((up % 86400 / 3600)) m=$((up % 3600 / 60))
+if ((d > 0)); then uptime_s="${d}d ${h}h ${m}m"; elif ((h > 0)); then uptime_s="${h}h ${m}m"; else uptime_s="${m}m"; fi
+read -r l1 l5 l15 _ </proc/loadavg
+cpus=$(grep -c '^processor' /proc/cpuinfo 2>/dev/null)
+cpu_model=$(grep -m1 -E '^(model name|Model|Hardware)' /proc/cpuinfo 2>/dev/null | cut -d: -f2-)
+cpu_model=$(printf '%s' "${cpu_model:-unknown}" | tr -s ' ' | sed 's/^ //; s/(R)//g; s/(TM)//g; s/ CPU//; s/ Processor//; s/ @.*//')
+
+mt=0 ma=0 st=0 sf=0
+while read -r k v _; do
+  case $k in
+    MemTotal:) mt=$v ;; MemAvailable:) ma=$v ;; SwapTotal:) st=$v ;; SwapFree:) sf=$v ;;
+  esac
+done </proc/meminfo
+mu=$((mt - ma)) su=$((st - sf))
+mp=$((mt > 0 ? mu * 100 / mt : 0)) sp=$((st > 0 ? su * 100 / st : 0))
+
+disks=()
+while read -r _ size used _ pcent target; do
+  case $target in /boot/efi | /snap/* | /run/* | /dev/* | /sys/* | /proc/* | /var/lib/docker/*) continue ;; esac
+  disks+=("$target $size $used ${pcent%\%}")
+done < <(timeout 2 df -P -l -k -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs 2>/dev/null | tail -n +2 | head -n 8)
+
+ips=()
+while read -r _ ifc _ addr _; do
+  case $ifc in lo | docker* | br-* | veth* | virbr*) continue ;; esac
+  ips+=("$ifc $addr")
+done < <(ip -o -4 addr show scope global 2>/dev/null)
+
+updates='' security=0
+if [ -r /var/lib/proxer-motd/updates ]; then
+  read -r updates security </var/lib/proxer-motd/updates
+elif [ -r /var/lib/update-notifier/updates-available ]; then
+  updates=$(grep -m1 -oE '^[0-9]+ (update|package)' /var/lib/update-notifier/updates-available | grep -oE '^[0-9]+')
+  security=$(grep -m1 -oE '^[0-9]+ .*security' /var/lib/update-notifier/updates-available | grep -oE '^[0-9]+')
+  [ -n "$updates" ] || updates=0
+fi
+
+reboot=''
+if [ -f /var/run/reboot-required ]; then
+  reboot=$(sort -u /var/run/reboot-required.pkgs 2>/dev/null | head -n 3 | tr '\n' ' ')
+  reboot=${reboot:-required}
+fi
+
+docker_s=''
+if [ "$SHOW_DOCKER" = 1 ] && command -v docker >/dev/null 2>&1; then
+  if states=$(timeout 2 docker ps -a --format '{{.State}}' 2>/dev/null); then
+    total=0 running=0
+    while read -r s; do [ -n "$s" ] || continue; total=$((total + 1)); [ "$s" = running ] && running=$((running + 1)); done <<<"$states"
+    docker_s="$running/$total"
+  fi
+fi
+
+last_s=$(last -n 5 -w 2>/dev/null | awk '$1 != "reboot" && $1 != "wtmp" && $1 != "wtmpdb" && NF > 3 {
+  if ($3 ~ /[.:]/) printf "%s from %s · %s %s %s %s", $1, $3, $4, $5, $6, $7
+  else printf "%s on %s · %s %s %s %s", $1, $2, $3, $4, $5, $6
+  exit }')
+
+# --- output ------------------------------------------------------------------------------
+echo
+if [ "$COMPACT" = 1 ]; then
+  printf '  %s%s%s%s  %s%s · up %s · load %s%s\n' "$A" "$BOLD" "$PROXER_VM" "$R" "$DIM" "$os" "$uptime_s" "$l1" "$R"
+  line="mem $(pct_color "$mp")$mp%$R"
+  for x in "${disks[@]}"; do
+    read -r mnt _ _ p <<<"$x"
+    [ "$mnt" = / ] && line+=" · disk / $(pct_color "$p")$p%$R"
+  done
+  for x in "${ips[@]}"; do read -r ifc addr <<<"$x"; line+=" · $ifc ${addr%/*}"; done
+  [ -n "$updates" ] && [ "$updates" != 0 ] && line+=" · $WARN$updates updates$R"
+  [ -n "$reboot" ] && line+=" · ${BAD}reboot required$R"
+  [ -n "$docker_s" ] && line+=" · docker $docker_s"
+  printf '  %s\n' "$line"
+  if [ -n "$MESSAGE" ]; then
+    while IFS= read -r l; do printf '  %s%s%s\n' "$A" "$l" "$R"; done <<<"$MESSAGE"
+  fi
+  echo
+  exit 0
+fi
+
+case $BANNER in
+  builtin) if [ "$COLOR_MODE" = none ]; then banner_plain; else banner_color; fi ;;
+  figlet)
+    if command -v figlet >/dev/null 2>&1; then
+      figlet -w 120 -f small "$BANNER_TEXT" 2>/dev/null | sed "s/^/  $A/; s/\$/$R/"
+    else banner_plain; fi ;;
+esac
+tagline="${MUTED}▸$R $BOLD$PROXER_VM$R"
+[ -n "$PROXER_VMID" ] && tagline+=" ${MUTED}· vm $PROXER_VMID$R"
+tagline+=" ${MUTED}· managed by$R ${A}Proxer$R"
+printf '  %s\n' "$tagline"
+if [ -n "$MESSAGE" ]; then
+  echo
+  while IFS= read -r l; do printf '  %s%s%s\n' "$A" "$l" "$R"; done <<<"$MESSAGE"
+fi
+echo
+
+section system '┌'
+row os "$os ${MUTED}·$R kernel $kernel"
+row uptime "$uptime_s ${MUTED}·$R load $l1 $l5 $l15 ${MUTED}·$R ${cpus}× ${cpu_model}"
+row memory "$(bar "$mp") $(human "$mu") / $(human "$mt") $(pct_color "$mp")$mp%$R"
+if ((st > 0)); then row swap "$(bar "$sp") $(human "$su") / $(human "$st") $(pct_color "$sp")$sp%$R"; fi
+
+if ((${#disks[@]})); then
+  section storage '├'
+  for x in "${disks[@]}"; do
+    read -r mnt size used p <<<"$x"
+    ((${#mnt} > 8)) && mnt="…${mnt: -7}"
+    row "$mnt" "$(bar "$p") $(human "$used") / $(human "$size") $(pct_color "$p")$p%$R"
+  done
+fi
+
+if ((${#ips[@]})); then
+  section network '├'
+  for x in "${ips[@]}"; do read -r ifc addr <<<"$x"; row "$ifc" "$addr"; done
+fi
+
+section status '├'
+if [ -z "$updates" ]; then row updates "${MUTED}unknown$R"
+elif [ "$updates" = 0 ]; then row updates "${OK}up to date$R"
+else
+  s="$WARN$updates pending$R"
+  [ -n "$security" ] && [ "$security" != 0 ] && s+=" ${BAD}($security security)$R"
+  row updates "$s"
+fi
+if [ -n "$reboot" ]; then row reboot "${BAD}required$R ${MUTED}$reboot$R"; fi
+[ -n "$docker_s" ] && row docker "${docker_s%/*} of ${docker_s#*/} containers running"
+[ -n "$last_s" ] && row login "$last_s"
+printf '%s└─%s %sproxer%s  %s\n' "$MUTED" "$R" "$A" "$R" "${PROXER_MODULES:-no modules}"
+echo
+{%- endraw %}

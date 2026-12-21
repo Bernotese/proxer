@@ -9,6 +9,7 @@ import type { ChannelStatus, CommitDetail, NotifyChannel, PendingCommit, UpdateS
   Integration, IntegrationDetail, IntegrationOut, IntegrationTest, IntegrationType,
   Host, HostAnalysis, HostImport, HostList, HostOut, MachineRef,
   ProxyDetail, ProxyImportEntry, ProxyNotImported, ProxyOptions,
+  HubCatalog, HubImageAdded, HubImageDetail, HubInstallResult, HubPreview, HubUpdateResult, HubUpdates,
 } from './types'
 import type { GitRemoteStatus, GitRemoteTest } from './types'
 
@@ -59,6 +60,8 @@ export const SESSION_EXPIRED = 'Your session has expired, so this was not done. 
 export class ApiError extends Error {
   status: number
   job?: { id: string; action: string; target: string | null }
+  /** What still names a module the hub refused to remove (409 of DELETE /api/hub/modules/{id}): vm:<name>, host:<name>, baseline, job:<id>, image:<id>. */
+  usedBy?: string[]
   constructor(message: string, status: number) { super(message); this.status = status }
 }
 
@@ -66,10 +69,12 @@ export class ApiError extends Error {
 async function req<T>(method: string, url: string, body?: unknown, blob = false): Promise<T> {
   const session = !ownAuth(url)
   if (session && gate && method === 'GET') return afterLogin<T>(url, blob)
+  // a form (a file upload) goes out as multipart: the browser writes the Content-Type with its boundary
+  const form = body instanceof FormData
   const res = await fetch(url, {
     method,
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
+    headers: body && !form ? { 'Content-Type': 'application/json' } : undefined,
+    body: form ? body : body ? JSON.stringify(body) : undefined,
   })
   if (res.status === 401 && session) {
     closeGate()
@@ -79,12 +84,14 @@ async function req<T>(method: string, url: string, body?: unknown, blob = false)
   if (!res.ok) {
     let msg = `${res.status} ${res.statusText}`
     let job: ApiError['job']
+    let usedBy: string[] | undefined
     try {
       const data = await res.json()
       if (typeof data.detail === 'string') msg = data.detail
       else if (Array.isArray(data.detail))
         msg = data.detail.map((d: { loc: string[]; msg: string }) => `${d.loc.slice(1).join('.')}: ${d.msg}`).join('; ')
       if (res.status === 409 && data.job?.id) job = data.job
+      if (res.status === 409 && Array.isArray(data.used_by)) usedBy = data.used_by.map(String)
     } catch { /* not json */ }
     if (res.status === 403) {
       const role = /^your role '(\w+)'/.exec(msg)?.[1]
@@ -94,6 +101,7 @@ async function req<T>(method: string, url: string, body?: unknown, blob = false)
     if (job) msg = `Another job is still running: ${job.action}${job.target ? ` ${job.target}` : ''}. Wait for it or cancel it. [run ${job.id}]`
     const err = new ApiError(msg, res.status)
     err.job = job
+    err.usedBy = usedBy
     throw err
   }
   noteSave(res.headers)
@@ -124,6 +132,36 @@ export const api = {
   saveEnv: (id: string, body: EnvIn) => req<SecretEnv>('PUT', `/api/secret-envs/${encodeURIComponent(id)}`, body),
   deleteEnv: (id: string) => req<{ ok: boolean }>('DELETE', `/api/secret-envs/${encodeURIComponent(id)}`),
   imageCatalog: () => req<CatalogImage[]>('GET', '/api/images/catalog'),
+  // the hub (docs/hub.md)
+  hub: () => req<HubCatalog>('GET', '/api/hub'),
+  /** Fetches every index now, then answers the catalog. */
+  hubRefresh: () => req<HubCatalog>('POST', '/api/hub/refresh', {}),
+  hubUpdates: () => req<HubUpdates>('GET', '/api/hub/updates'),
+  /** One version (default: the latest) before it is installed: steps, commands on guests, files with their diff. */
+  hubModule: (id: string, version?: string) =>
+    req<HubPreview>('GET', `/api/hub/modules/${encodeURIComponent(id)}${version ? `?version=${encodeURIComponent(version)}` : ''}`),
+  hubInstall: (id: string, version?: string) =>
+    req<HubInstallResult>('POST', `/api/hub/modules/${encodeURIComponent(id)}/install`, version ? { version } : {}),
+  /** `mode` is required for a module changed here: `replace` drops the changes, `keep` leaves the files alone. */
+  hubUpdate: (id: string, body: { version?: string; mode?: 'replace' | 'keep' } = {}) =>
+    req<HubUpdateResult>('POST', `/api/hub/modules/${encodeURIComponent(id)}/update`, body),
+  /** 409 while something still names the module: the error carries `usedBy`. */
+  hubRemove: (id: string) => req<{ removed: string; commit: string }>('DELETE', `/api/hub/modules/${encodeURIComponent(id)}`),
+  /** `images`: add the set's images too. `baseline`: put its modules into the baseline. */
+  hubInstallSet: (id: string, opts: { images?: boolean; baseline?: boolean } = {}) =>
+    req<HubInstallResult>('POST', `/api/hub/sets/${encodeURIComponent(id)}/install`, { images: !!opts.images, baseline: !!opts.baseline }),
+  hubImage: (id: string) => req<HubImageDetail>('GET', `/api/hub/images/${encodeURIComponent(id)}`),
+  /** `asDefault`: make it the default image when none is set; `default` in the answer says whether it is now. */
+  hubAddImage: (id: string, asDefault = false) =>
+    req<HubImageAdded>('POST', `/api/hub/images/${encodeURIComponent(id)}/add`, asDefault ? { default: true } : {}),
+  hubUpdateImage: (id: string, mode?: 'replace' | 'keep') =>
+    req<HubUpdateResult>('POST', `/api/hub/images/${encodeURIComponent(id)}/update`, mode ? { mode } : {}),
+  /** A module archive (.tar.gz) from this computer; `replace` overwrites a module with the same id. */
+  hubUpload: (file: File, replace = false) => {
+    const form = new FormData()
+    form.append('file', file)
+    return req<HubInstallResult>('POST', `/api/hub/upload${replace ? '?replace=true' : ''}`, form)
+  },
   imagePreview: (img: Image) => req<{ vendor_data: string }>('POST', '/api/images/preview', img),
   logout: () => req<{ ok: boolean }>('POST', '/api/auth/logout', {}),
   changePassword: (current: string, next: string, revokeTokens = false) =>
@@ -133,7 +171,7 @@ export const api = {
   module: (id: string) => req<ModuleDetail>('GET', `/api/modules/${encodeURIComponent(id)}`),
   stepTypes: () => req<StepTypes>('GET', '/api/step-types'),
   validateModule: (body: ModuleBody) => req<ModuleCheck>('POST', '/api/modules/validate', body),
-  /** ``create``: a new module (or a duplicate); the API answers 409 when the id is taken, built-in or not. */
+  /** ``create``: a new module (or a duplicate); the API answers 409 when the id is taken. */
   saveModule: (id: string, body: ModuleBody, create = false) =>
     req<ModuleDetail>('PUT', `/api/modules/${encodeURIComponent(id)}${create ? '?create=true' : ''}`, body),
   deleteModule: (id: string) => req<{ ok: boolean; note: string }>('DELETE', `/api/modules/${encodeURIComponent(id)}`),

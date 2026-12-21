@@ -1,0 +1,33 @@
+# Managed by Proxer. Safe to edit by hand; the UI reads this file.
+name: web01
+description: ''
+image: debian-13
+cores: 2
+memory_mb: 2048
+disk:
+  size_gb: 32
+networks:
+- mode: dhcp
+user: proxer
+ssh_port: 22
+ssh_keys: []
+tags: []
+started: true
+on_boot: true
+modules:
+- id: docker
+  inputs: {}
+- id: nginx
+  inputs:
+    server_name: web01.lab.example
+- id: greeter
+  inputs:
+    text: hi
+- id: motd
+  inputs: {}
+- id: logrotate
+  inputs: {}
+guest_drift: false
+baseline: true
+imported: false
+dns_names: []

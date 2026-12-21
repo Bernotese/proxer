@@ -1,0 +1,8 @@
+id: greeter
+name: Greeter
+description: Writes a greeting.
+inputs:
+  text: {type: string, default: hello}
+steps:
+  - name: Greeting
+    file: {dest: /etc/greeting, content: "{{ inputs.text }}\n"}

@@ -262,8 +262,11 @@ class Network(BaseModel):
             raise ValueError(f"not an IPv4 address: {v}") from e
         return v.strip()
 
-# The image every machine without `image` had up to 0.7; still the default of settings.default_image.
-DEFAULT_IMAGE = "ubuntu-24.04"
+# The default of settings.default_image: none. Images are added from the hub (docs/hub.md).
+DEFAULT_IMAGE = ""
+# The image every machine without `image` had up to 0.7, and the default of settings.default_image up to 0.12.
+# Only the migrations of older workspaces use it.
+LEGACY_DEFAULT_IMAGE = "ubuntu-24.04"
 
 
 class ModuleSelection(BaseModel):
@@ -453,8 +456,13 @@ class Host(BaseModel):
 Machine = VM | Host  # everything modules, updates and job scopes work on
 
 
-# The base setup of a machine, one module per concern (up to 0.11 the single module `base`).
-BASELINE_MODULES = ("disks", "qemu-guest-agent", "timezone", "apt", "unattended-upgrades", "ssh-hardening", "journald")
+# The baseline of a new workspace: empty. Modules are installed from the hub (docs/hub.md); its set `base` is
+# the base setup of a machine.
+BASELINE_MODULES: tuple[str, ...] = ()
+# The baseline a workspace had by default up to 0.12, one module per concern (up to 0.11 the single module
+# `base`). Only the migrations of older workspaces use it.
+LEGACY_BASELINE_MODULES = ("disks", "qemu-guest-agent", "timezone", "apt", "unattended-upgrades", "ssh-hardening",
+                           "journald")
 
 
 class Baseline(BaseModel):
