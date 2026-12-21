@@ -7,6 +7,7 @@
     baseline.yaml      modules every machine gets
     jobs/<id>.yaml     job definitions: pipelines of stages and steps, with triggers and notifications
     integrations/<id>.yaml  connections to external applications (DNS servers, ...)
+    subnets/<id>.yaml  networks and the address ranges Proxer assigns from
     AGENTS.md          how the files fit together (for people and AIs); rewritten on start
     .proxer/           runtime data, git-ignored: jobs, drift, secrets, addresses, SSH state
 """
@@ -51,6 +52,7 @@ from .models import (
     PipelineStep,
     Settings,
     Stage,
+    Subnet,
     Triggers,
 )
 from .statefile import load_json
@@ -95,6 +97,7 @@ class Store:
         self.jobs_dir = root / "jobs"
         self.integrations_dir = root / "integrations"
         self.certificates_dir = root / "certificates"
+        self.subnets_dir = root / "subnets"
         self.state_dir = root / ".proxer"  # runtime data, not committed
         # Read-modify-write of secrets.yml, outputs.json, updates.json and VM files: API requests run in
         # parallel threads (security review #18).
@@ -641,6 +644,9 @@ class Store:
                 raise ValueError("no image: the file names none and no default image is set (Settings)")
         if any(vm.uses_default_layout):
             vm.with_layout(self.default_layout())
+        for i, n in enumerate(vm.networks):
+            if n.subnet and not n.address:  # silently DHCP would be worse
+                raise ValueError(f"network card {i}: `subnet` only works in API requests; a file holds the address")
         return vm
 
     def default_layout(self) -> DiskLayout:
@@ -710,6 +716,52 @@ class Store:
             return False
         p.unlink()
         return True
+
+    # --- subnets (subnets/<id>.yaml; the folder appears with the first one) -----------------
+    def list_subnets(self) -> list[Subnet]:
+        return [s for s in self._subnet_files() if isinstance(s, Subnet)]
+
+    def broken_subnets(self) -> dict[str, str]:
+        return dict(s for s in self._subnet_files() if not isinstance(s, Subnet))
+
+    def _subnet_files(self) -> Iterator[Subnet | tuple[str, str]]:
+        """Every subnet, or (file, reason) for one that does not load."""
+        for p in sorted(self.subnets_dir.glob("*.yaml")):
+            try:
+                yield self._read_subnet(p)
+            except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError) as e:
+                yield f"subnets/{p.name}", " ".join(str(e).split())[:300]
+
+    def get_subnet(self, subnet_id: str) -> Subnet | None:
+        """None when there is no such file. Raises for a file that does not load."""
+        p = self.subnets_dir / f"{subnet_id}.yaml"
+        return self._read_subnet(p) if ID_RE.match(subnet_id) and p.exists() else None
+
+    def _read_subnet(self, p: Path) -> Subnet:
+        return Subnet(**{**(yaml.safe_load(p.read_text()) or {}), "id": p.stem})
+
+    def save_subnet(self, subnet: Subnet) -> None:
+        data = subnet.model_dump(mode="json", exclude_none=True, exclude_defaults=True)
+        _write_yaml(self.subnets_dir / f"{subnet.id}.yaml", data)
+
+    def delete_subnet(self, subnet_id: str) -> bool:
+        p = self.subnets_dir / f"{subnet_id}.yaml"
+        if not ID_RE.match(subnet_id) or not p.exists():
+            return False
+        p.unlink()
+        return True
+
+    def load_subnet_scans(self) -> dict:
+        """Per subnet id: ``cidr``, ``at`` and ``found`` of its last scan (ipam.py)."""
+        return self._json("subnet-scans.json", {})  # type: ignore[return-value]
+
+    def save_subnet_scan(self, subnet_id: str, scan: dict | None) -> None:
+        with self.lock:
+            data = self.load_subnet_scans()
+            data.pop(subnet_id, None)
+            if scan:
+                data[subnet_id] = scan
+            self._save_json("subnet-scans.json", data)
 
     # --- certificates (certificates/<id>.yaml; the folder appears with the first one) -------
     def list_certificates(self) -> list[Certificate]:

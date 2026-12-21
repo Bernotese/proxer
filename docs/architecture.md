@@ -45,6 +45,7 @@ baseline.yaml         modules every machine gets before its own
 jobs/<id>.yaml        job definitions: stages of steps (action + host scope + modules), triggers, Discord
 integrations/<id>.yaml  connections to external applications: endpoint, secret reference, TLS, provider config
 certificates/<id>.yaml  Let's Encrypt certificates: domains, DNS connection, target secret, deploy job
+subnets/<id>.yaml     networks: ranges Proxer assigns from, DHCP ranges, reservations
 AGENTS.md             guide for people and AIs; rewritten on every start
 .proxer/              runtime, git-ignored: jobs/ (runs), drift.json, updates.json, vulns.json,
                       outputs.json (addresses), schedules.json (trigger state), job-tokens.json
@@ -52,7 +53,8 @@ AGENTS.md             guide for people and AIs; rewritten on every start
                       vault-audit.jsonl, integrations.json (DNS records, proxy hosts and NAS items Proxer owns,
                       certificate uploads, last checks),
                       osv/ (advisory cache), ssh/, certificates.json (per certificate: last
-                      attempt, result, error, expiry, pending deploy job)
+                      attempt, result, error, expiry, pending deploy job), subnet-scans.json
+                      (addresses that answered the last scan)
 ```
 
 Next to the workspace, `/var/lib/proxer/acme/{production,staging,server-<host>-<hash>}/{config,work,logs}`
@@ -497,6 +499,8 @@ template of that image; static templates in Settings (`templates:`) still work.
 | PUT, DELETE | `/api/machine-groups/{id}` | Save a group `{name, machines, access: [{subject, rights}]}`, or delete it (admin) |
 | POST | `/api/machine-groups/limit` | `{subject, limited}`: limit an account to its groups, or give it every machine again (admin) |
 | GET | `/api/images/catalog` | The hub's images to add or start from (each a full image definition plus `version`, `source`, `added`) |
+| GET, PUT, DELETE | `/api/subnets`, `/api/subnets/{id}` | Subnets (`ipam.py`): ranges, reservations, and every address in use, worked out from the machines, Proxmox and the last scan. There is no lease list. `subnet` on a network card of `POST/PUT /api/vms` becomes a concrete address under one lock; it is never stored. |
+| GET, POST, DELETE | `/api/subnets/{id}/next`, `.../reservations`, `.../scan` | Next free address (probed), reserve and release, look for unknown devices |
 | GET | `/api/hub`, `/api/hub/updates` | The hub ([hub.md](hub.md)): modules, images and sets of the configured sources, what is installed and in which state (`hub`, `modified`, `own`), available updates. Reads the cached indexes (`.proxer/hub/`) or the bundled snapshot; no network |
 | POST | `/api/hub/refresh` | Fetch every source's index now |
 | GET | `/api/hub/modules/{id}[?version=]`, `/api/hub/images/{id}` | Preview before installing: the module's inputs, steps and shell lines, and the diff of every file against the workspace |
@@ -593,5 +597,5 @@ login to a reverse proxy.
 
 See "Status as of 0.10" and "Current roadmap" in [engine-plan.md](engine-plan.md). Still open:
 snapshots before apply, a general audit log, git remote push, health checks per module, a caddy
-module, multi-node, IPAM, VM dependencies and outputs, vzdump/PBS policies, and further
+module, multi-node, VM dependencies and outputs, vzdump/PBS policies, and further
 integrations.

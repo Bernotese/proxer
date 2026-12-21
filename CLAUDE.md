@@ -25,7 +25,7 @@ The README is the short overview with screenshots; details belong in `docs/`.
 backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyproject.toml
   proxer/main.py         FastAPI app, all /api routes, serves the built UI from proxer/static/
   proxer/models.py       Pydantic models for every workspace file (VM, Host, Image, Baseline, JobDef, Integration,
-                         Certificate, Settings)
+                         Certificate, Subnet, Settings)
                          and the strict option models per action (check_options)
   proxer/store.py        Workspace git repo: read/write YAML, commit, migrations of old workspaces
   proxer/gitsync.py      Mirror of the workspace in a private git repository: own SSH key, push after every commit
@@ -46,6 +46,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          event = an entry in models.NOTIFY_EVENTS + `notifier.emit(...)`;
                          notifications_api.py: status, test message, checks of the channels' secrets
   proxer/variables.py    Every input value per machine and its source (GET /api/variables)
+  proxer/ipam.py         Subnets: who uses which address, the next free one (probed), `subnet` of a network card ->
+                         address; ipam_api.py: its routes (/api/subnets)
   proxer/usage.py        What uses what: direct references of machines, modules and jobs (GET /api/usage/{kind}/{id})
   proxer/updatecheck.py  Read-only check before an update of Proxer itself (GET /api/update); it starts nothing
   proxer/integrations/   Connections to external applications: registry + Provider/DnsProvider/TxtProvider
@@ -109,7 +111,7 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/me.ts              Who is logged in; useRole() gives canWrite / admin / can(machine, right) for hiding
                          write actions
   src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), VmList (`#/machines`), VmEditor, Rollout,
-                         Images, Updates + Vulns, Jobs + JobEditor, ImportVms, Certificates, Schedules, Modules + ModuleEditor, Secrets,
+                         Images, Updates + Vulns, Jobs + JobEditor, ImportVms, Certificates, Subnets, Schedules, Modules + ModuleEditor, Secrets,
                          Integrations + IntegrationEditor, Variables, CodeBrowser,
                          History, Logs, Users, Settings, Login
   src/components/        Shared UI (ui.tsx, icons.tsx, ModuleInputs, PlanTable, RunButtons, LiveStatus,

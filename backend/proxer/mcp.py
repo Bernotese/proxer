@@ -41,8 +41,8 @@ INSTRUCTIONS = (
     "hosts, OS images, "
     "software on the guests through modules, job definitions (pipelines), connections to DNS, proxy and NAS, "
     "certificates and a secret store. The workspace is the desired state, Proxmox is read live. "
-    "Call guide() first: it explains the concepts and has one topic per kind of work (machines, software, images, "
-    "runs, updates, import, connections, jobs, secrets, safety, files, limits). "
+    "Call guide() first: it explains the concepts and has one topic per kind of work (machines, addresses, software, "
+    "images, runs, updates, import, connections, jobs, secrets, safety, files, limits). "
     "Every change is the same cycle: read (list_*, get_*, get_schema), change the spec (save_*: one git commit, "
     "nothing happens on Proxmox yet), preview (rollout_preview, plan), run (start_job, then get_job with wait "
     "until it has ended; list_actions has every action and its options), verify (status, get_drift). "
@@ -219,7 +219,7 @@ TOOLS: list[Tool] = [
     Tool("get_schema", "JSON Schema of a workspace file type, to build valid input for save_vm and others.",
          "GET", lambda a: f"/api/schema/{_q(a['kind'])}",
          {"kind": {"type": "string", "enum": ["vm", "host", "image", "module", "settings", "baseline", "job",
-                                              "certificate", "integration"]}},
+                                              "certificate", "integration", "subnet"]}},
          ["kind"], sample="/api/schema/vm"),
     Tool("history", "The last commits of the workspace (every spec change is one).", "GET",
          lambda a: "/api/history", sample="/api/history"),
@@ -233,7 +233,8 @@ TOOLS: list[Tool] = [
          "GET", lambda a: "/api/status", sample="/api/status"),
     Tool("save_vm", "Create or replace the spec of a VM or container (vms/<name>.yaml, committed to git). Changes "
                     "nothing on Proxmox until a job runs. Get the format with get_schema('vm'); type: container "
-                    "makes an LXC container, whose image comes from list_container_templates.",
+                    "makes an LXC container, whose image comes from list_container_templates. A network card "
+                    "with {mode: static, subnet: <id>} and no address gets the next free address of that subnet.",
          "PUT", lambda a: "/api/vms" if a.get("create") else f"/api/vms/{_q(a['vm'].get('name', ''))}",
          {"vm": _obj("the whole VM spec, see get_schema('vm') and guide('files')"), "create": CREATE}, ["vm"],
          body=lambda a: a["vm"], sample="/api/vms/x", read_only=False, destructive=True,
@@ -333,6 +334,40 @@ TOOLS: list[Tool] = [
                        "job definition or an image's defaults uses it (the answer lists them).",
          "DELETE", lambda a: f"/api/hub/modules/{_q(a['id'])}", {"id": S}, ["id"],
          sample="/api/hub/modules/x", read_only=False, destructive=True),
+    # --- subnets ------------------------------------------------------------------------------
+    Tool("list_subnets", "The networks with their address ranges: every address in use and by whom (machines, hosts, "
+                         "gateway, reservations, guests Proxmox knows, devices the last scan found), conflicts "
+                         "(problem), how many addresses are free (usage), static addresses in no subnet (outside) "
+                         "and networks that could become one (suggestions).",
+         "GET", lambda a: "/api/subnets", sample="/api/subnets"),
+    Tool("get_subnet", "One subnet with every address in use.", "GET", lambda a: f"/api/subnets/{_q(a['id'])}",
+         {"id": S}, ["id"], sample="/api/subnets/x"),
+    Tool("save_subnet", "Create or replace a subnet (subnets/<id>.yaml, committed): cidr, gateway, bridge, vlan, "
+                        "ranges Proxer assigns from, dhcp ranges and reserved addresses it leaves alone. Changes no "
+                        "machine. See get_schema('subnet'); send the whole object, reservations included.",
+         "PUT", lambda a: f"/api/subnets/{_q(a['subnet'].get('id', ''))}",
+         {"subnet": _obj("the whole subnet, see get_schema('subnet')"), "create": CREATE}, ["subnet"],
+         body=lambda a: a["subnet"], query=_create, sample="/api/subnets/x", read_only=False, destructive=True),
+    Tool("delete_subnet", "Remove a subnet with its ranges and reservations. Machines keep their addresses.", "DELETE",
+         lambda a: f"/api/subnets/{_q(a['id'])}", {"id": S}, ["id"], sample="/api/subnets/x",
+         read_only=False, destructive=True),
+    Tool("next_free_address", "The next free addresses of a subnet (count, default 1), checked on the network. Only a "
+                              "look: nothing is kept. For a machine use save_vm with subnet on the card, for "
+                              "anything else reserve_address.",
+         "GET", lambda a: f"/api/subnets/{_q(a['id'])}/next", {"id": S, "count": INT}, ["id"], query=_pick("count"),
+         sample="/api/subnets/x/next"),
+    Tool("reserve_address", "Reserve an address for something that is not a machine in the spec (a printer, a switch, "
+                            "a virtual IP); note says what. Without address the next free one is taken and returned; "
+                            "a range like 192.168.1.10-192.168.1.19 works too.",
+         "POST", lambda a: f"/api/subnets/{_q(a['id'])}/reservations", {"id": S, "note": S, "address": S},
+         ["id", "note"], body=_pick("note", "address"), sample="/api/subnets/x/reservations", read_only=False),
+    Tool("release_address", "Remove a reservation, named by its address or range as list_subnets shows it.", "DELETE",
+         lambda a: f"/api/subnets/{_q(a['id'])}/reservations/{_q(a['address'])}", {"id": S, "address": S},
+         ["id", "address"], sample="/api/subnets/x/reservations/192.0.2.1", read_only=False, destructive=True),
+    Tool("scan_subnet", "Ask every address of a private subnet once (ping, ARP, TCP 22/80/443; a few seconds) and "
+                        "remember what answered. Unknown devices then show up in the subnet and are not assigned.",
+         "POST", lambda a: f"/api/subnets/{_q(a['id'])}/scan", {"id": S}, ["id"], sample="/api/subnets/x/scan",
+         read_only=False),
     # --- certificates ------------------------------------------------------------------------
     Tool("list_certificates", "Let's Encrypt certificates Proxer issues and renews (DNS-01): domains, DNS connection, "
                               "target secret and status (state valid/expiring/expired/failed/never, expiry, last "

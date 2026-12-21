@@ -78,6 +78,8 @@ from .hub import Hub
 from .hub_api import register as register_hub
 from .import_api import register as register_import
 from .integrations import IntegrationError
+from .ipam import Ipam, IpamError
+from .ipam_api import register as register_ipam
 from .jobs import DONE, Action, Job, JobBusy, JobRunner
 from .mcp import McpServer, asgi_call
 from .mcp import _error as mcp_error
@@ -98,6 +100,7 @@ from .models import (
     Machine,
     ModuleSelection,
     Settings,
+    Subnet,
 )
 from .nas_api import register as register_nas
 from .notifications import Notifier, channel_secrets
@@ -171,6 +174,7 @@ access = Access(MACHINE_GROUPS_FILE, _is_admin)
 oidc = Oidc(OIDC_FILE, auth._sign)
 auth.sso_issuer = oidc.issuer
 engine = Engine(store, status, SSH_KEY, proxer_public_key)
+ipam = Ipam(store, lambda: status.client(store.load_settings()), engine.known_vmids)
 # The workspace's mirror in a private git repository: pushed in the background after every commit.
 gitsync = GitSync(WORKSPACE, GIT_SYNC_DIR, WORKSPACE / ".proxer" / "git-sync.json",
                   lambda: store.load_settings().git_remote)
@@ -297,7 +301,7 @@ async def lifespan(_: FastAPI):
     for kind, broken in (("vms", store.broken_vms()), ("hosts", store.broken_hosts()),
                          ("images", store.broken_images()),
                          ("jobs", store.broken_jobdefs()), ("integrations", store.broken_integrations()),
-                         ("certificates", store.broken_certificates())):
+                         ("certificates", store.broken_certificates()), ("subnets", store.broken_subnets())):
         for name, why in broken.items():  # the name already carries its folder (vms/x.yaml)
             log.warning("%s: %s does not load and is ignored: %s", kind, name, str(why)[:300])
     scheduler.start()
@@ -400,6 +404,11 @@ async def _job_busy(request: Request, exc: JobBusy) -> JSONResponse:
     j = exc.job
     running = {"id": j.id, "action": j.action, "target": j.target} if j and _shows_run(request, j) else None
     return JSONResponse({"detail": str(exc), "job": running}, status_code=409)
+
+
+@app.exception_handler(IpamError)
+async def _ipam_error(request: Request, exc: IpamError) -> JSONResponse:
+    return JSONResponse({"detail": str(exc)}, status_code=exc.status)
 
 
 @app.exception_handler(AccessDenied)
@@ -831,12 +840,12 @@ def info() -> dict:
 
 SCHEMAS: dict[str, type[BaseModel]] = {"vm": VM, "image": Image, "module": Module, "settings": Settings,
                                        "baseline": Baseline, "job": JobDef, "integration": Integration,
-                                       "certificate": Certificate, "host": Host}
+                                       "certificate": Certificate, "host": Host, "subnet": Subnet}
 
 
 @app.get("/api/schema/{kind}")
 def schema(kind: str) -> dict:
-    """JSON Schema of a workspace file type: vm, host, image, module, settings, baseline, job, certificate,
+    """JSON Schema of a workspace file type: vm, host, image, module, settings, baseline, job, certificate, subnet,
     integration (the provider-specific ``config`` of a connection: GET /api/integrations/types)."""
     model = SCHEMAS.get(kind)
     if not model:
@@ -1223,6 +1232,7 @@ def _validate_vm(name: str, vm: VM) -> None:
     mine = statics(vm)
     if len(set(mine)) != len(mine):
         raise HTTPException(422, "two network cards have the same address")
+    ipam.check(vm, old)
     macs = [n.mac for n in vm.networks if n.mac]
     if len(set(macs)) != len(macs):
         raise HTTPException(422, "two network cards have the same MAC address")
@@ -1256,10 +1266,12 @@ def create_vm(vm: VM, request: Request) -> VMOut:
     """Create a new VM spec; 409 when one with this name exists (PUT would replace it)."""
     if store.name_taken(vm.name):
         raise HTTPException(409, f"a machine named {vm.name} already exists")
-    _validate_vm(vm.name, vm)
-    _check_secret_rights(request, _selection_secrets(vm.modules))
-    with _commit(request, f"proxer: add vm {vm.name}"), _approvals(request, vm.name, vm.modules):
-        store.save_vm(vm, actor=_actor(request))
+    with ipam.lock:  # from picking a free address until it is saved
+        ipam.fill(vm)
+        _validate_vm(vm.name, vm)
+        _check_secret_rights(request, _selection_secrets(vm.modules))
+        with _commit(request, f"proxer: add vm {vm.name}"), _approvals(request, vm.name, vm.modules):
+            store.save_vm(vm, actor=_actor(request))
     return _vm_out(store.try_vm(vm.name))  # type: ignore[arg-type]
 
 
@@ -1267,12 +1279,16 @@ def create_vm(vm: VM, request: Request) -> VMOut:
 def put_vm(name: str, vm: VM, request: Request) -> VMOut:
     old = store.try_vm(name)  # a file that does not load is replaced by this save
     _check_changes(request, old, vm)
-    _validate_vm(name, vm)
-    _check_secret_rights(request, _selection_secrets(vm.modules), _selection_secrets(old.modules) if old else None)
-    if old and old.vmid and not vm.vmid:
-        vm = vm.model_copy(update={"vmid": old.vmid})  # keep the ID Proxmox gave it
-    with _commit(request, f"proxer: {'update' if old else 'add'} vm {name}"), _approvals(request, name, vm.modules):
-        store.save_vm(vm, actor=_actor(request))
+    with ipam.lock:  # from picking a free address until it is saved
+        ipam.fill(vm, old)
+        _validate_vm(name, vm)
+        _check_secret_rights(request, _selection_secrets(vm.modules),
+                             _selection_secrets(old.modules) if old else None)
+        if old and old.vmid and not vm.vmid:
+            vm = vm.model_copy(update={"vmid": old.vmid})  # keep the ID Proxmox gave it
+        with _commit(request, f"proxer: {'update' if old else 'add'} vm {name}"), \
+                _approvals(request, name, vm.modules):
+            store.save_vm(vm, actor=_actor(request))
     return _vm_out(store.try_vm(name))  # type: ignore[arg-type]
 
 
@@ -1298,6 +1314,8 @@ def delete_vm(name: str, request: Request) -> dict:
 def preview(vm: VM, request: Request) -> dict[str, str]:
     """What saving this VM means: the spec file, the Proxmox settings and the module steps."""
     need(_machines(request), [vm.name], "read")
+    if _machines(request) is None:
+        ipam.fill(vm, store.try_vm(vm.name))
     s = store.load_settings()
     if vm.uses_default_image:
         vm.image = s.default_image
@@ -1429,10 +1447,13 @@ def adopt_drift(body: AdoptIn, request: Request) -> Any:
 
 
 def _may_preview(request: Request, vm: VM) -> None:
-    """The plan names what is on Proxmox: a limited account asks for its machines, and as they are there."""
+    """The plan names what is on Proxmox: a limited account asks for its machines, and as they are there.
+    Cards that name a subnet get their address, as the save would give it."""
+    old = store.try_vm(vm.name)
     if _machines(request) is not None:
         need(_machines(request), [vm.name], "read")
-        _check_changes(request, store.try_vm(vm.name), vm)
+        _check_changes(request, old, vm)
+    ipam.fill(vm, old)
 
 
 register_import(app, store=store, engine=engine, proxer_key=proxer_public_key, commit=_commit, actor=_actor,
@@ -1457,6 +1478,7 @@ register_access(app, access=access, actor=_actor, audit=lambda *a, **kw: vault.a
                 known=lambda s: s in {f"user:{u['name']}" for u in auth.users()} |
                 {f"token:{t['name']}" for t in tokens.list()})
 register_certificates(app, store=store, vault=vault, commit=_commit, principal=_principal)
+register_ipam(app, store=store, ipam=ipam, commit=_commit)
 register_gitsync(app, sync=gitsync, actor=_actor)
 
 

@@ -5,7 +5,7 @@ import type { ChannelStatus, CommitDetail, NotifyChannel, NotifyEventInfo, Pendi
   ImportCandidate, ImportEntry, PlanPreview, JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
   ModuleDetail, ModuleSpec, NodesInfo, Rollout, VulnReport, ScheduleRow, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMOut,
   SecretAudit, SecretIn, SecretKind, SecretMeta, SecretValue,
-  Certificate, CertificateOut, EnvIn, EnvSubjects, Me, SecretEnv, User, UserRole,
+  Certificate, CertificateOut, NextAddress, Subnet, SubnetList, SubnetOut, EnvIn, EnvSubjects, Me, SecretEnv, User, UserRole,
   Integration, IntegrationDetail, IntegrationOut, IntegrationTest, IntegrationType,
   Host, HostAnalysis, HostImport, HostList, HostOut, MachineRef,
   NasDetail, NasOverview, NasShareKind, ProxyDetail, ProxyImportEntry, ProxyNotImported, ProxyOptions,
@@ -278,6 +278,18 @@ export const api = {
     req<NasDetail>('POST', `/api/integrations/${encodeURIComponent(id)}/nas/adopt`, body),
   proxyImport: (id: string, host_ids: number[]) =>
     req<{ imported: string[]; hosts: ProxyImportEntry[] }>('POST', `/api/integrations/${encodeURIComponent(id)}/proxy/import`, { host_ids, confirm: true }),
+  subnets: () => req<SubnetList>('GET', '/api/subnets'),
+  subnet: (id: string) => req<SubnetOut>('GET', `/api/subnets/${encodeURIComponent(id)}`),
+  saveSubnet: (s: Subnet, create = false) => req<SubnetOut>('PUT', `/api/subnets/${encodeURIComponent(s.id)}${create ? '?create=true' : ''}`, s),
+  deleteSubnet: (id: string) => req<{ ok: boolean }>('DELETE', `/api/subnets/${encodeURIComponent(id)}`),
+  /** The next free address; `exclude`: addresses the form already holds. */
+  nextAddress: (id: string, exclude: string[] = []) =>
+    req<NextAddress>('GET', `/api/subnets/${encodeURIComponent(id)}/next${exclude.length ? `?exclude=${encodeURIComponent(exclude.join(','))}` : ''}`),
+  reserveAddress: (id: string, note: string, address?: string) =>
+    req<{ address: string }>('POST', `/api/subnets/${encodeURIComponent(id)}/reservations`, { note, address: address || null }),
+  releaseAddress: (id: string, address: string) =>
+    req<{ ok: boolean }>('DELETE', `/api/subnets/${encodeURIComponent(id)}/reservations/${encodeURIComponent(address)}`),
+  scanSubnet: (id: string) => req<SubnetOut>('POST', `/api/subnets/${encodeURIComponent(id)}/scan`),
   certificates: () => req<{ certificates: CertificateOut[]; broken: Record<string, string> }>('GET', '/api/certificates'),
   certificate: (id: string) => req<CertificateOut>('GET', `/api/certificates/${encodeURIComponent(id)}`),
   saveCertificate: (c: Certificate, create = false) =>
