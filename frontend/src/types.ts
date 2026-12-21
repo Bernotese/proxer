@@ -413,7 +413,9 @@ export type Info = {
 }
 export type Check = { id: string; label: string; ok: boolean; detail: string; hint: string; warn_only: boolean }
 
-export type AuthStatus = { auth_enabled: boolean; configured: boolean; logged_in: boolean; min_password: number; max_password: number }
+export type AuthStatus = { auth_enabled: boolean; configured: boolean; logged_in: boolean; min_password: number; max_password: number
+  /** the login provider's name, null without one; the user of this session */
+  sso?: string | null; user?: string | null }
 export type UserRole = 'admin' | 'operator' | 'viewer'
 /** GET /api/auth/me: a logged-in user or an API token */
 /** What a machine group allows on its machines: see them, change and run them, destroy them. */
@@ -425,11 +427,17 @@ export type Me = {
   /** The machines this account is limited to, with its rights; null: every machine. */
   machines?: Record<string, MachineRight[]> | null
   kind: 'user' | 'token'; name: string; role: UserRole | null; scope: string; admin: boolean
-  display_name?: string; owner?: boolean
+  display_name?: string; owner?: boolean; sso?: boolean
 }
+/** The login provider (GET /api/oidc); the client secret never comes back. */
+export type OidcConfig = {
+  enabled: boolean; name: string; issuer: string; client_id: string; public_url: string; scopes: string[]
+  groups_claim: string; roles: Partial<Record<UserRole, string[]>>; session_hours: number; ca: string | null
+}
+export type OidcStatus = { config: OidcConfig | null; secret_set: boolean; redirect_uri?: string }
 export type User = {
   name: string; role: UserRole; display_name: string; disabled: boolean; owner: boolean
-  created: number | null; last_login: number | null
+  created: number | null; last_login: number | null; sso?: boolean
 }
 
 export const emptyVM = (): VM => ({

@@ -1,7 +1,7 @@
-import { useEffect, useId, useRef } from 'react'
-import { sessionRestored } from '../api'
+import { useEffect, useId, useRef, useState } from 'react'
+import { api, sessionRestored } from '../api'
 import { hasUnsavedChanges, reloadApp } from '../router'
-import { useLoginForm } from '../login'
+import { PROVIDER_LOGIN, useLoginForm } from '../login'
 import { ErrorBox, Led } from './ui'
 
 /**
@@ -20,6 +20,15 @@ export default function SessionExpired({ user, onResumed }: { user: string | nul
     onResumed()
   }
   const { username, setUsername, password, setPassword, error, busy, locked, submit } = useLoginForm(done, user ?? undefined)
+  // The provider's page needs a tab of its own, this one keeps its unsaved input.
+  const [sso, setSso] = useState<string | null>(null)
+  const [notYet, setNotYet] = useState(false)
+  useEffect(() => { api.authStatus().then((s) => setSso(s.sso ?? null)).catch(() => {}) }, [])
+  const resume = async () => {
+    const s = await api.authStatus().catch(() => null)
+    if (s?.logged_in && s.user) done(s.user)
+    else setNotYet(true)
+  }
   const other = !!user && username.trim().toLowerCase() !== user
   const unsaved = hasUnsavedChanges()
 
@@ -27,7 +36,7 @@ export default function SessionExpired({ user, onResumed }: { user: string | nul
     const before = document.activeElement as HTMLElement | null
     const el = box.current
     if (!el) return
-    const focusable = () => Array.from(el.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)'))
+    const focusable = () => Array.from(el.querySelectorAll<HTMLElement>('a[href], button:not(:disabled), input:not(:disabled)'))
     const home = () => el.querySelector<HTMLElement>('input[type=password]')?.focus()
     home()
     // Every key press stays here (first listener, capture phase): Tab cycles inside the dialog and the
@@ -68,6 +77,11 @@ export default function SessionExpired({ user, onResumed }: { user: string | nul
             {' '}A save or another action that was just refused is not repeated: press the button again.
           </p>
           <ErrorBox error={error} />
+          {sso && <>
+            <a className="btn-link" href={PROVIDER_LOGIN} target="_blank" rel="noreferrer">Sign in with {sso} (new tab)</a>
+            <button type="button" onClick={resume}>I have signed in, continue</button>
+            {notYet && <p className="warn-text small" role="status">There is no new session yet. Finish the login in the other tab first.</p>}
+          </>}
           <label className="field">
             <span className="field-label">User name</span>
             <input autoComplete="username" value={username} spellCheck={false} onChange={(e) => setUsername(e.target.value)} />

@@ -1,8 +1,10 @@
-import { useLoginForm } from '../login'
+import { useState } from 'react'
+import { PROVIDER_LOGIN, providerError, useLoginForm } from '../login'
 import { ErrorBox, Led } from '../components/ui'
 
-export default function Login({ configured, onLogin }: { configured: boolean; onLogin: () => void }) {
+export default function Login({ configured, sso, onLogin }: { configured: boolean; sso?: string | null; onLogin: () => void }) {
   const { username, setUsername, password, setPassword, error, busy, locked, submit } = useLoginForm(onLogin)
+  const [refused] = useState(providerError)
 
   return (
     <div className="login-wrap">
@@ -16,7 +18,8 @@ export default function Login({ configured, onLogin }: { configured: boolean; on
             <>
               <h1>Sign in</h1>
               <p className="muted">Proxer manages the machines, images and modules of this homelab.</p>
-              <ErrorBox error={error} />
+              <ErrorBox error={error ?? refused} />
+              {sso && <a className="btn-link" href={PROVIDER_LOGIN}>Sign in with {sso}</a>}
               <label className="field">
                 <span className="field-label">User name</span>
                 <input autoComplete="username" value={username} spellCheck={false}

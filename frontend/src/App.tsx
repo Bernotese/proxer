@@ -131,7 +131,7 @@ export default function App() {
 
   if (!auth) return <div className="login-wrap">{error ? <div className="error">Cannot reach Proxer: {error}</div> : null}</div>
   // No session on arrival, or after "Log out": the login page. A 401 that came in meanwhile needs no dialog.
-  if (!auth.logged_in) return <Login configured={auth.configured} onLogin={() => { sessionRestored(); setExpired(false); check() }} />
+  if (!auth.logged_in) return <Login configured={auth.configured} sso={auth.sso} onLogin={() => { sessionRestored(); setExpired(false); check() }} />
   const logout = async () => {
     try {
       // 401: the session is already over, which is what a logout wants

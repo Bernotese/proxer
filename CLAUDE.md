@@ -58,6 +58,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/mcp.py          MCP server (POST /api/mcp): each tool is one in-process REST call
   proxer/access.py       Machine groups: which account or token reaches which machines (request gate, run gate);
                          a new route is closed to limited accounts until it is listed there; access_api.py: its routes
+  proxer/oidc.py         Login through an OpenID Connect provider (optional); oidc_api.py: its routes
   proxer/auth.py         Users and roles (scrypt), signed session cookie, API tokens with scopes, lockout
   proxer/cli.py          `proxer serve|passwd|user|token|doctor|trust|set|plan|apply|deploy|configure|
                          drift|dns check|dns apply|proxy check|proxy apply|image build|cert issue|renew|list|

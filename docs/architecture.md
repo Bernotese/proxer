@@ -397,7 +397,10 @@ template of that image; static templates in Settings (`templates:`) still work.
 |---|---|---|
 | GET | `/api/info`, `/api/health` | Version, SSH public key |
 | GET | `/api/update` `?lookup=true` | Before an update of Proxer itself, read-only: installed version and source, what the install follows, the version an update installs, the releases in between, free disk space, rollback points, the commands root runs. `lookup` asks the repository (cached ten minutes). What cannot be read (host data, root-only rollback points) is `available: false` with a `reason`. There is no call that starts an update |
-| GET | `/api/auth/status` | Is the login on, is a password set, is this request logged in, minimum password length (public) |
+| GET | `/api/auth/status` | Is the login on, is a password set, is this request logged in and as whom, the login provider's name (`sso`), minimum password length (public) |
+| GET | `/api/auth/oidc/login`, `/api/auth/oidc/callback` | Login through the provider: to it, and back from it (public, for the browser) |
+| GET, PUT, DELETE | `/api/oidc` | The login provider's configuration, without the client secret (admin) |
+| POST | `/api/oidc/test` | Read the provider's configuration and keys with these settings, save nothing (admin) |
 | POST | `/api/auth/login`, `/api/auth/logout`, `/api/auth/password` | Log in (`username`, `password`; sets the session cookie), log out, change your own password |
 | GET | `/api/schema/{vm,image,module,settings,baseline,job,integration,certificate}` | JSON Schema of each file type |
 | GET/PUT | `/api/settings` | `proxer.yaml` (PUT: admin role or admin token; the endpoint stays the bound one; `default_image` must be an image or a static template, or empty; secrets of new or changed `notifications` channels must exist and fit) |
@@ -499,6 +502,14 @@ runs) and `viewer` (reads). The owner account is `admin`: `proxer passwd` writes
 `/etc/proxer/admin.hash`. Further users live in `/etc/proxer/users.json` and are created under
 Users or with `proxer user add`. A role maps to a token scope (`admin` → admin, `operator` →
 write, `viewer` → read), so users and tokens pass the same check (`main._scope_allows`).
+
+**Login provider** (`oidc.py`, `oidc_api.py`, configuration in `/etc/proxer/oidc.json`): authorization code flow
+with PKCE, state and nonce; Authlib and joserfc check the ID token (asymmetric signatures only). State, nonce and
+verifier travel in a signed cookie that lives ten minutes. An account in `users.json` has `sso` (issuer and
+subject) instead of a password hash; `Auth.sso_login` finds it by these two only and sets the role from the mapped
+groups. A changed or withdrawn role bumps the account's epoch, and `Auth.role` returns nothing for accounts
+of an issuer that is not the configured one, so their sessions end. The configuration is outside the
+workspace on purpose: who may edit the workspace must not decide who becomes an admin.
 
 **Machine groups** (`access.py`, stored in `/etc/proxer/machine-groups.json`) limit a user or token to
 some machines, with the rights `read`, `run` and `delete`. They come on top of the role and never

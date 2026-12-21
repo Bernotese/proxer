@@ -133,7 +133,7 @@ page in a checkout or at an earlier tag, or the copy in an installer you already
 |---|---|
 | `/opt/proxer/{src,venv}` | source and Proxer venv |
 | `/opt/proxer/rollback-points` | names, versions, dates and sizes of the rollback points, written by the installer for the update check in Settings (the points are in `/var/lib/proxer-rollback`, root only) |
-| `/etc/proxer/` | `proxer.env`, `secrets.env` (Proxmox token), `ssh/`, `admin.hash`, `users.json`, `machine-groups.json` (who is limited to which machines), `api-tokens.json`, `vault.key` (key of the secret store), `backup.pass` (backup passphrase), `git-sync/` (key pair and known hosts of the workspace's git remote) |
+| `/etc/proxer/` | `proxer.env`, `secrets.env` (Proxmox token), `ssh/`, `admin.hash`, `users.json`, `machine-groups.json` (who is limited to which machines), `oidc.json` (login provider with its client secret), `api-tokens.json`, `vault.key` (key of the secret store), `backup.pass` (backup passphrase), `git-sync/` (key pair and known hosts of the workspace's git remote) |
 | `/var/lib/proxer/workspace` | the git repo: `vms/`, `images/`, `modules/`, `jobs/`, `baseline.yaml`, `proxer.yaml` |
 | `/mnt/proxer-storage` | the host's `proxer` storage (snippets, image imports) |
 
@@ -158,6 +158,9 @@ Everyone changes their own password under Settings. The scrypt hash of the owner
 (changing the owner's logs out everyone). Deleting a user ends their sessions for good: a new
 account with the same name is a different account, and an old session is not valid for it. After 5 wrong passwords from one address, login is
 locked for that address for 15 minutes.
+
+People can also sign in through an OpenID Connect provider
+([user guide](user-guide.md#login-provider)); the owner's password keeps working.
 
 If a reverse proxy with its own login (Authelia, Authentik, …) sits in front of Proxer, you can
 turn the built-in login off with `PROXER_AUTH=off`. Never do that on a port others can reach.

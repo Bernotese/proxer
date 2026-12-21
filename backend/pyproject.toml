@@ -12,6 +12,9 @@ dependencies = [
   "jinja2>=3.1",
   "httpx>=0.27",
   "cryptography>=42",
+  # Checks the ID token of a login through an OpenID Connect provider (oidc.py)
+  "authlib>=1.7",
+  "joserfc>=1.1",
   # Issues and renews Let's Encrypt certificates (engine/certs.py runs it as a subprocess, DNS-01 with hooks)
   "certbot>=5.11",
 ]
