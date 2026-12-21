@@ -19,6 +19,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
 from . import __version__, logs
+from .access import Access, AccessDenied, Machines, changed_fields, check_request, need, run_machines
+from .access_api import register as register_access
 from .auth import (
     COOKIE,
     MAX_PASSWORD,
@@ -39,6 +41,7 @@ from .config import (
     AUTH_DISABLED,
     BACKUP_PASSPHRASE_FILE,
     GIT_SYNC_DIR,
+    MACHINE_GROUPS_FILE,
     PASSWORD_FILE,
     SECRETS_ENV,
     SESSION_KEY_FILE,
@@ -149,6 +152,15 @@ status = StatusService(SECRETS_ENV)
 auth = Auth(PASSWORD_FILE, SESSION_KEY_FILE)
 tokens = TokenStore(TOKENS_FILE)
 limiter = LoginLimiter()
+
+
+def _is_admin(subject: str) -> bool:
+    kind, _, name = subject.partition(":")
+    return auth.role(name) == "admin" if kind == "user" else \
+        any(t["name"] == name and t["scope"] == "admin" for t in tokens.list())
+
+
+access = Access(MACHINE_GROUPS_FILE, _is_admin)
 engine = Engine(store, status, SSH_KEY, proxer_public_key)
 # The workspace's mirror in a private git repository: pushed in the background after every commit.
 gitsync = GitSync(WORKSPACE, GIT_SYNC_DIR, WORKSPACE / ".proxer" / "git-sync.json",
@@ -217,6 +229,7 @@ def on_new_findings(fresh: dict[str, list[dict]]) -> str | None:
 engine.on_new_findings = on_new_findings
 DISCORD_TRANSPORT = None  # tests put an httpx.MockTransport here
 runner = JobRunner(WORKSPACE, engine, after=after_job, notify=notify_job)
+runner.access = access.machines
 scheduler = Scheduler(store, runner)
 hub = Hub(store)
 notifier = Notifier(store, vault, runs=runner.all, discord_transport=lambda: DISCORD_TRANSPORT)
@@ -318,7 +331,7 @@ def _admin_only(method: str, path: str) -> bool:
     """Endpoints that can hand out or redirect credentials: admins (role or token scope) only."""
     # .../manage puts a VM that Proxer did not build under its control (the `proxer` tag): from then on
     # it can be changed, stopped and destroyed through Proxer.
-    return path.startswith(("/api/tokens", "/api/users", "/api/logs", "/api/notifications")) or \
+    return path.startswith(("/api/tokens", "/api/users", "/api/logs", "/api/notifications", "/api/machine-groups")) or \
         (path.startswith("/api/vms/") and path.endswith("/manage") and path.count("/") == 4) or \
         (path == "/api/settings" and method not in SAFE_METHODS) or \
         (path.startswith("/api/git-remote") and method not in SAFE_METHODS) or \
@@ -371,8 +384,37 @@ def _bearer(request: Request) -> str | None:
 async def _job_busy(request: Request, exc: JobBusy) -> JSONResponse:
     """409 like before, plus the job that is in the way, so a client can link to it."""
     j = exc.job
-    running = {"id": j.id, "action": j.action, "target": j.target} if j else None
+    running = {"id": j.id, "action": j.action, "target": j.target} if j and _shows_run(request, j) else None
     return JSONResponse({"detail": str(exc), "job": running}, status_code=409)
+
+
+@app.exception_handler(AccessDenied)
+async def _access_denied(request: Request, exc: AccessDenied) -> JSONResponse:
+    return JSONResponse({"detail": str(exc)}, status_code=403)
+
+
+def _machines(request: Request) -> Machines:
+    """The machines this request is limited to, with its rights on them; None: not limited (access.py)."""
+    return getattr(request.state, "machines", None)
+
+
+def _sees(request: Request) -> Callable[[str | None], bool]:
+    """Whether this request may see a machine: for every answer that lists or names machines."""
+    machines = _machines(request)
+    return lambda name: machines is None or name in machines
+
+
+def _shows_run(request: Request, job: Job) -> bool:
+    """A run is visible to whoever may see every machine it works on."""
+    machines = _machines(request)
+    return machines is None or (job.machines is not None and all(n in machines for n in job.machines))
+
+
+def _run(request: Request, job_id: str) -> Job:
+    job = runner.jobs.get(job_id)
+    if not job or not _shows_run(request, job):
+        raise HTTPException(404, "job not found")
+    return job
 
 
 @app.middleware("http")
@@ -432,6 +474,7 @@ async def _guard(request: Request, call_next):
     request.state.actor = None
     request.state.scope = "admin"
     request.state.user, request.state.role, request.state.token = OWNER, "admin", None
+    request.state.machines = None
     if path.startswith(HOOKS):
         return await call_next(request)  # the endpoint checks the job's trigger token itself
     if path.startswith("/api/"):
@@ -447,7 +490,8 @@ async def _guard(request: Request, call_next):
             request.state.actor = f"token:{name}"
             request.state.scope = scope
             request.state.user, request.state.role, request.state.token = None, None, name
-            return await call_next(request)  # no cookie involved, so no CSRF check needed
+            # no cookie involved, so no CSRF check needed
+            return _limit(request) or await call_next(request)
         if not _same_origin(request):
             return JSONResponse({"detail": "cross-origin request refused"}, status_code=403)
         if not AUTH_DISABLED and path not in PUBLIC_API:
@@ -462,7 +506,19 @@ async def _guard(request: Request, call_next):
             request.state.actor = f"user:{user}"
             request.state.scope = scope
             request.state.user, request.state.role = user, role
+            if (refused := _limit(request)) is not None:
+                return refused
     return await call_next(request)
+
+
+def _limit(request: Request) -> JSONResponse | None:
+    """The machine groups of whoever sent the request; the answer when they do not allow it."""
+    request.state.machines = access.machines(request.state.actor)
+    try:
+        check_request(request.state.machines, request.method, request.url.path)
+    except AccessDenied as e:
+        return JSONResponse({"detail": str(e)}, status_code=403)
+    return None
 
 
 def _set_session(response: Response, request: Request, user: str = OWNER) -> None:
@@ -504,14 +560,18 @@ def auth_status(request: Request) -> dict:
 
 @app.get("/api/auth/me")
 def auth_me(request: Request) -> dict:
-    """Who this request is: a user (name, role) or an API token (name, scope)."""
+    """Who this request is: a user (name, role) or an API token (name, scope). ``machines``: the machines it
+    is limited to with its rights on them (read, run, delete), null when it reaches every machine."""
     st = request.state
+    limited = _machines(request)
+    machines = None if limited is None else {k: sorted(v) for k, v in sorted(limited.items())}
     if getattr(st, "token", None):
-        return {"kind": "token", "name": st.token, "role": None, "scope": st.scope, "admin": st.scope == "admin"}
+        return {"kind": "token", "name": st.token, "role": None, "scope": st.scope, "admin": st.scope == "admin",
+                "machines": machines}
     u = auth.user(st.user or OWNER) or {}
     return {"kind": "user", "name": st.user or OWNER, "role": st.role or "admin", "scope": st.scope,
             "admin": (st.role or "admin") == "admin", "display_name": u.get("display_name", ""),
-            "owner": (st.user or OWNER) == OWNER}
+            "owner": (st.user or OWNER) == OWNER, "machines": machines}
 
 
 @app.post("/api/auth/login")
@@ -649,8 +709,9 @@ def delete_user(name: str, request: Request) -> dict:
 
 
 def _drop_grants(subject: str, actor: str) -> None:
-    """Remove a deleted user's or revoked token's access from every environment, so a new account or
-    token with the same name does not inherit it."""
+    """Remove a deleted user's or revoked token's access from every environment and machine group, so a new
+    account or token with the same name does not inherit it."""
+    access.forget(subject=subject)
     for env in vault.envs():
         if any(g["subject"] == subject for g in env.get("access", [])):
             vault.save_env(env["id"], name=env["name"], description=env.get("description", ""),
@@ -707,16 +768,19 @@ def schema(kind: str) -> dict:
 
 
 # --- modules -------------------------------------------------------------------
-def _usage() -> tuple[dict[str, list[str]], set[str], dict[str, list[str]]]:
+def _usage(sees: Callable[[str | None], bool]) -> tuple[dict[str, list[str]], set[str], dict[str, list[str]]]:
     """Which VMs run each module (baseline included), the baseline ids, and VMs with guest drift per module."""
     baseline = store.load_baseline()
     used: dict[str, list[str]] = {}
     for vm in store.list_machines():
+        if not sees(vm.name):
+            continue
         for mid, _, _ in store.selections(vm, baseline):
             used.setdefault(mid, []).append(vm.name)
     drift: dict[str, list[str]] = {}
     for it in store.load_drift().get("items", []):
-        if it.get("level") == "guest" and it.get("module") and it.get("vm") not in drift.get(it["module"], []):
+        if it.get("level") == "guest" and it.get("module") and sees(it.get("vm")) \
+                and it.get("vm") not in drift.get(it["module"], []):
             drift.setdefault(it["module"], []).append(it["vm"])
     ids = {m.id for m in baseline.modules} if baseline.enabled else set()
     return used, ids, drift
@@ -735,8 +799,8 @@ def _module_out(m: Module, used: dict, base_ids: set, drift: dict, from_hub: dic
 
 
 @app.get("/api/modules")
-def list_modules() -> list[dict]:
-    used, base_ids, drift = _usage()
+def list_modules(request: Request) -> list[dict]:
+    used, base_ids, drift = _usage(_sees(request))
     from_hub = hub.modules_info()
     return [_module_out(m, used, base_ids, drift, from_hub) for m in store.modules().values()]
 
@@ -754,7 +818,7 @@ def _read_folder(folder, sub: str) -> dict[str, str]:
 
 
 @app.get("/api/modules/{module_id}")
-def get_module(module_id: str) -> dict:
+def get_module(module_id: str, request: Request) -> dict:
     """A module with its file, its spec as data (what the editor edits) and its templates."""
     m = store.modules().get(module_id)
     if not m:
@@ -763,7 +827,7 @@ def get_module(module_id: str) -> dict:
 
     folder = Path(m.path)
     files = sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file())
-    used, base_ids, drift = _usage()
+    used, base_ids, drift = _usage(_sees(request))
     templates, static = _read_folder(folder, "templates"), _read_folder(folder, "files")
     editable = {f"templates/{k}" for k in templates} | {f"files/{k}" for k in static} | {"module.yaml"}
     return {**_module_out(m, used, base_ids, drift), "yaml": (folder / "module.yaml").read_text(), "files": files,
@@ -876,7 +940,7 @@ def put_module(module_id: str, body: ModuleIn, request: Request, create: bool = 
             store.save_module(module_id, text, body.templates, body.files)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
-    return get_module(module_id)
+    return get_module(module_id, request)
 
 
 @app.delete("/api/modules/{module_id}")
@@ -885,7 +949,7 @@ def delete_module(module_id: str, request: Request) -> dict:
     if not (store.modules_dir / module_id / "module.yaml").exists():
         raise HTTPException(404, "no module with this id in the workspace (built-in modules cannot be deleted)")
     builtin = (BUILTIN_DIR / module_id).is_dir()
-    used, _, _ = _usage()
+    used, _, _ = _usage(lambda _: True)
     if used.get(module_id) and not builtin:
         raise HTTPException(409, f"still used by {', '.join(used[module_id])}; remove it there first")
     with _commit(request, f"proxer: remove module {module_id}"), _approvals(request):
@@ -1033,9 +1097,9 @@ def _machine_out(vm: Machine, baseline: Baseline | None = None, mods: dict[str, 
 
 
 @app.get("/api/vms")
-def list_vms() -> list[VMOut]:
-    baseline, mods = store.load_baseline(), store.modules()
-    return [_vm_out(vm, baseline, mods) for vm in store.list_vms()]
+def list_vms(request: Request) -> list[VMOut]:
+    baseline, mods, sees = store.load_baseline(), store.modules(), _sees(request)
+    return [_vm_out(vm, baseline, mods) for vm in store.list_vms() if sees(vm.name)]
 
 
 @app.get("/api/vms/{name}")
@@ -1089,6 +1153,17 @@ def _validate_vm(name: str, vm: VM) -> None:
             raise HTTPException(422, f"MAC address {sorted(clash)[0]} is already used by {other.name}")
 
 
+def _check_changes(request: Request, old: Machine | None, new: Machine) -> None:
+    """A limited account changes machines that are there, and not what makes them that machine."""
+    if _machines(request) is None:
+        return
+    if old is None:
+        raise HTTPException(403, "your access is limited to some machines: somebody with access to every machine "
+                                 "adds new ones")
+    if fields := changed_fields(old, new):
+        raise HTTPException(403, f"{', '.join(fields)}: only somebody with access to every machine changes this")
+
+
 @app.post("/api/vms", status_code=201)
 def create_vm(vm: VM, request: Request) -> VMOut:
     """Create a new VM spec; 409 when one with this name exists (PUT would replace it)."""
@@ -1103,8 +1178,9 @@ def create_vm(vm: VM, request: Request) -> VMOut:
 
 @app.put("/api/vms/{name}")
 def put_vm(name: str, vm: VM, request: Request) -> VMOut:
-    _validate_vm(name, vm)
     old = store.try_vm(name)  # a file that does not load is replaced by this save
+    _check_changes(request, old, vm)
+    _validate_vm(name, vm)
     _check_secret_rights(request, _selection_secrets(vm.modules), _selection_secrets(old.modules) if old else None)
     if old and old.vmid and not vm.vmid:
         vm = vm.model_copy(update={"vmid": old.vmid})  # keep the ID Proxmox gave it
@@ -1126,13 +1202,15 @@ def delete_vm(name: str, request: Request) -> dict:
     with _commit(request, f"proxer: remove vm {name}"), _approvals(request, name):
         if not store.delete_vm(name, actor=_actor(request)):
             raise HTTPException(404, "VM not found")
+    access.forget(machine=name)
     note = f"VM {known} still exists on Proxmox until an apply with 'allow destroy'." if known else ""
     return {"ok": True, "note": note}
 
 
 @app.post("/api/preview")
-def preview(vm: VM) -> dict[str, str]:
+def preview(vm: VM, request: Request) -> dict[str, str]:
     """What saving this VM means: the spec file, the Proxmox settings and the module steps."""
+    need(_machines(request), [vm.name], "read")
     s = store.load_settings()
     if vm.uses_default_image:
         vm.image = s.default_image
@@ -1179,26 +1257,35 @@ def _machine_preview(vm: Machine) -> dict[str, str]:
 
 # --- plan & drift ------------------------------------------------------------------
 @app.get("/api/plan")
-def get_plan() -> dict:
+def get_plan(request: Request) -> dict:
     """What an apply would change right now (read-only, straight from Proxmox)."""
     try:
-        return engine.plan().to_dict()
+        return engine.plan().to_dict(_machines(request))
     except ProxmoxError as e:
         raise HTTPException(502, str(e)) from e
 
 
 @app.get("/api/rollout")
-def get_rollout(vm: str | None = None) -> dict:
+def get_rollout(request: Request, vm: str | None = None) -> dict:
     """The rollout preview, stage by stage: spec (git) → Proxmox (VMs) → guests (modules) → verify
     (drift). Read-only; ``actions`` says which stages apply, configure, check, deploy and drift run."""
-    if vm is not None and not store.try_machine(vm):
-        raise HTTPException(404, "VM not found")
-    return rollout_preview(engine, store, runner.all(), vm)
+    if vm is not None:
+        need(_machines(request), [vm], "read")
+        if not store.try_machine(vm):
+            raise HTTPException(404, "VM not found")
+    return rollout_preview(engine, store, [j for j in runner.all() if _shows_run(request, j)], vm,
+                           only=_machines(request))
 
 
 @app.get("/api/drift")
-def get_drift() -> dict:
-    return store.load_drift() or {"checked": None, "items": [], "ok": True}
+def get_drift(request: Request) -> dict:
+    d = store.load_drift() or {"checked": None, "items": [], "ok": True}
+    if _machines(request) is None:
+        return d
+    sees = _sees(request)
+    items = [i for i in d.get("items", []) if sees(i.get("vm"))]
+    return {"checked": d.get("checked"), "items": items, "ok": not items and not d.get("error"),
+            "error": d.get("error")}
 
 
 class AdoptIn(BaseModel):
@@ -1220,6 +1307,7 @@ def adopt_drift(body: AdoptIn, request: Request) -> Any:
     """Make the spec match Proxmox for one drifted field (instead of reverting Proxmox). Proxmox is read
     again: when the value there is no longer ``expected`` (or the field no longer differs), the answer is
     409 with ``current`` (the value now) and nothing is written."""
+    need(_machines(request), [body.vm], "run")
     vm = store.try_vm(body.vm)
     if not vm:
         raise HTTPException(404, "VM not found")
@@ -1242,6 +1330,7 @@ def adopt_drift(body: AdoptIn, request: Request) -> Any:
         new = adopt(vm, item)
     except EngineError as e:
         raise HTTPException(422, str(e)) from e
+    _check_changes(request, vm, new)
     with _commit(request, f"proxer: adopt {item.get('spec_field')} of {body.vm} from Proxmox"):
         store.save_vm(new, actor=_actor(request))
     d = store.load_drift()
@@ -1251,46 +1340,58 @@ def adopt_drift(body: AdoptIn, request: Request) -> Any:
     return _vm_out(new)
 
 
+def _may_preview(request: Request, vm: VM) -> None:
+    """The plan names what is on Proxmox: a limited account asks for its machines, and as they are there."""
+    if _machines(request) is not None:
+        need(_machines(request), [vm.name], "read")
+        _check_changes(request, store.try_vm(vm.name), vm)
+
+
 register_import(app, store=store, engine=engine, proxer_key=proxer_public_key, commit=_commit, actor=_actor,
-                clear_status=status.clear)
+                clear_status=status.clear, may_preview=_may_preview)
 
 
 def _validate_host(request: Request, host: Host, old: Host | None) -> None:
+    _check_changes(request, old, host)
     _validate_selections(host.modules, set(store.secret_keys(host.name)))
     _check_secret_rights(request, _selection_secrets(host.modules), _selection_secrets(old.modules) if old else None)
 
 
 register_hosts(app, store=store, engine=engine, vault=vault, principal=_principal, proxer_key=proxer_public_key,
                commit=_commit, actor=_actor, approvals=lambda *a, **kw: _approvals(*a, **kw),
-               describe=_machine_out, preview=_machine_preview, validate=_validate_host)
+               describe=_machine_out, preview=_machine_preview, validate=_validate_host, sees=_sees,
+               forget=lambda name: access.forget(machine=name))
 
 
+register_access(app, access=access, actor=_actor, audit=lambda *a, **kw: vault.audit(*a, **kw),
+                known=lambda s: s in {f"user:{u['name']}" for u in auth.users()} |
+                {f"token:{t['name']}" for t in tokens.list()})
 register_certificates(app, store=store, vault=vault, commit=_commit, principal=_principal)
 register_gitsync(app, sync=gitsync, actor=_actor)
 
 
 # --- updates (read-only; checking and applying are the jobs `updates` and `upgrade`) -----
 @app.get("/api/updates")
-def get_updates() -> dict:
+def get_updates(request: Request) -> dict:
     """Last update check per VM in the spec: apt packages, reboot, docker stacks and images."""
-    data = store.load_updates()
-    return {"vms": {vm.name: data[vm.name] for vm in store.list_machines() if vm.name in data}}
+    data, sees = store.load_updates(), _sees(request)
+    return {"vms": {vm.name: data[vm.name] for vm in store.list_machines() if vm.name in data and sees(vm.name)}}
 
 
 @app.get("/api/vulns")
-def get_vulns(severity: str | None = None, fixable: bool = False) -> dict:
+def get_vulns(request: Request, severity: str | None = None, fixable: bool = False) -> dict:
     """Last vulnerability scan per VM in the spec (it runs with the ``updates`` job): findings per
     advisory and package with severity, installed and fixed version and whether an update fixes it
     (``fix``: fixable, pending, none, image-update, rebuild). ``severity`` = minimum level,
     ``fixable`` = only what an update can fix now."""
     from .engine.vulns import SEVERITIES
 
-    data = store.load_vulns()
+    data, sees = store.load_vulns(), _sees(request)
     cut = SEVERITIES.index(severity) if severity in SEVERITIES else len(SEVERITIES)
     out = {}
     for vm in store.list_machines():
         rep = data.get(vm.name)
-        if not rep:
+        if not rep or not sees(vm.name):
             continue
         if severity or fixable:
             rep = {**rep, "findings": [f for f in rep.get("findings", [])
@@ -1375,9 +1476,10 @@ def get_schedules() -> list[dict]:
 
 # --- live status (read-only, from the Proxmox API) --------------------------------
 @app.get("/api/status")
-def vm_status() -> StatusReport:
+def vm_status(request: Request) -> StatusReport:
     """What is actually running on Proxmox for each VM in the spec."""
-    return status.report(store.load_settings(), store.list_vms(), store.load_outputs())
+    rep, sees = status.report(store.load_settings(), store.list_vms(), store.load_outputs()), _sees(request)
+    return rep.model_copy(update={"vms": {k: v for k, v in rep.vms.items() if sees(k)}})
 
 
 @app.get("/api/vms/{name}/status")
@@ -1505,14 +1607,24 @@ def _env_levels(request: Request) -> dict[str, str]:
     return {e["id"]: access_level(e, who) for e in _vault_call(vault.envs)}
 
 
+def _sees_secret(request: Request) -> Callable[[str], bool]:
+    """A stored module input belongs to its machine (or the baseline, a job): a limited account reaches only
+    those of its machines, whatever its environments grant."""
+    machines = _machines(request)
+    return lambda name: machines is None or not name.startswith(INPUTS_PREFIX) or \
+        name[len(INPUTS_PREFIX):].split("/")[0] in machines
+
+
 def _need(request: Request, name: str, level: str) -> dict:
     """The entry's metadata if the request may ``level`` it; 404 when it may not even list it."""
-    m = _vault_call(vault.meta, name)
+    m = _vault_call(vault.meta, name) if _sees_secret(request)(name) else None
     have = _env_levels(request).get(m["env"], "none") if m else "none"
     if m is None or not allows(have, "list"):
         raise HTTPException(404, "secret not found")
     if not allows(have, level):
         raise HTTPException(403, f"you may only {have} secrets in the environment '{m['env']}'")
+    if level == "write" and name.startswith(INPUTS_PREFIX):
+        need(_machines(request), [name[len(INPUTS_PREFIX):].split("/")[0]], "run")
     return m
 
 
@@ -1541,9 +1653,9 @@ def _secret_names(value: Any) -> dict[str, dict]:
     return out
 
 
-def _reference_error(levels: dict[str, str], name: str, ref: dict) -> str | None:
+def _reference_error(request: Request, levels: dict[str, str], name: str, ref: dict) -> str | None:
     """Why somebody with these environment levels may not refer to this secret; None when they may."""
-    m = _vault_call(vault.meta, name)
+    m = _vault_call(vault.meta, name) if _sees_secret(request)(name) else None
     have = levels.get(m["env"], "none") if m else "none"
     if m is not None and allows(have, "read"):
         return None
@@ -1580,7 +1692,7 @@ def _may_use(request: Request) -> Callable[[str, dict], bool]:
     """Whether this request may approve the use of a secret by a module: who could read it (or create it)."""
     admin = _principal(request).admin
     levels = _env_levels(request)
-    return lambda name, ref: admin or (name != ANY and _reference_error(levels, name, ref) is None)
+    return lambda name, ref: admin or (name != ANY and _reference_error(request, levels, name, ref) is None)
 
 
 def _approvals(request: Request, place: str | None = None, sels: list[ModuleSelection] | None = None, *,
@@ -1604,7 +1716,7 @@ def _check_secret_rights(request: Request, new: dict[str, dict], old: dict[str, 
         return
     levels = _env_levels(request)
     errors = [why for name, ref in new.items() if not (old and name in old)
-              and (why := _reference_error(levels, name, ref))]
+              and (why := _reference_error(request, levels, name, ref))]
     if errors:
         log.warning("%s: refused secret references: %s", who.actor, ", ".join(sorted(new.keys() - (old or {}).keys())))
         raise HTTPException(403, "secret references: " + "; ".join(errors))
@@ -1675,10 +1787,10 @@ def list_secrets(request: Request, prefix: str = "", kind: str | None = None, en
     """The metadata of every entry you may list (name, kind, environment, description, tags, who created
     and changed it, version, field names, certificate subject/expiry, where it is used). Never values."""
     levels = _env_levels(request)
-    usage = secret_usage()
+    usage, seen = _shown_usage(request), _sees_secret(request)
     return [{**m, "access": levels.get(m["env"], "none"), "used_by": usage.get(m["name"], [])}
             for m in _vault_call(vault.list, prefix, env)
-            if (kind is None or m["kind"] == kind) and allows(levels.get(m["env"], "none"), "list")]
+            if (kind is None or m["kind"] == kind) and seen(m["name"]) and allows(levels.get(m["env"], "none"), "list")]
 
 
 @app.post("/api/secrets")
@@ -1698,9 +1810,10 @@ def secrets_audit(request: Request, name: str | None = None, limit: int = 500) -
     who = _principal(request)
     if who.admin:
         return rows
-    levels = _env_levels(request)
+    levels, seen = _env_levels(request), _sees_secret(request)
     envs = {m["name"]: m["env"] for m in vault.list()}
-    return [r for r in rows if allows(levels.get(envs.get(r.get("name", ""), ""), "none"), "list")]
+    return [r for r in rows if seen(name := r.get("name", ""))
+            and allows(levels.get(envs.get(name, ""), "none"), "list")]
 
 
 @app.post("/api/secrets/generate")
@@ -1767,6 +1880,20 @@ def secret_usage() -> dict[str, list[dict]]:
     return out
 
 
+def _shown_usage(request: Request) -> dict[str, list[dict]]:
+    """secret_usage without the machines, jobs and connections the request may not see."""
+    usage = secret_usage()
+    if _machines(request) is None:
+        return usage
+    sees, runs = _sees(request), {jd.id for jd in store.list_jobdefs() if _shows_def(request, jd)}
+
+    def shown(u: dict) -> bool:
+        return sees(u["id"]) if u["kind"] in ("vm", "host") else u["id"] in runs if u["kind"] == "job" \
+            else u["kind"] in ("module", "baseline")
+
+    return {k: [u for u in v if shown(u)] for k, v in usage.items()}
+
+
 def _all_strings(value: Any) -> list[str]:
     if isinstance(value, str):
         return [value]
@@ -1780,16 +1907,16 @@ def _all_strings(value: Any) -> list[str]:
 @app.get("/api/secrets/usage")
 def secrets_usage(request: Request) -> dict[str, list[dict]]:
     """Where every entry you may list is used (see secret_usage)."""
-    levels = _env_levels(request)
+    levels, seen = _env_levels(request), _sees_secret(request)
     envs = {m["name"]: m["env"] for m in vault.list()}
-    return {k: v for k, v in secret_usage().items()
-            if k not in envs or allows(levels.get(envs[k], "none"), "list")}
+    return {k: v for k, v in _shown_usage(request).items()
+            if v and seen(k) and (k not in envs or allows(levels.get(envs[k], "none"), "list"))}
 
 
 @app.get("/api/secrets/{name:path}")
 def get_secret(name: str, request: Request) -> dict:
     m = _need(request, name, "list")
-    return {**m, "access": _env_levels(request).get(m["env"], "none"), "used_by": secret_usage().get(name, [])}
+    return {**m, "access": _env_levels(request).get(m["env"], "none"), "used_by": _shown_usage(request).get(name, [])}
 
 
 @app.post("/api/secrets/{name:path}/reveal")
@@ -1839,7 +1966,10 @@ def list_approvals(request: Request) -> list[dict]:
     envs = {m["name"]: m["env"] for m in _vault_call(vault.list)}
     hosts = {h.name for h in store.list_hosts()}
     out = []
+    sees, limited = _sees(request), _machines(request) is not None
     for r in store.grants.listing():
+        if limited and not sees(r["place"]):  # the baseline and jobs are not about their machines only
+            continue
         env = envs.get(r["secret"], r["env"] or DEFAULT_ENV)
         if admin or (r["secret"] != ANY and allows(levels.get(env, "none"), "list")):
             out.append({k: v for k, v in r.items() if k not in ("generate", "env")} |
@@ -1852,6 +1982,8 @@ def _approval(body: ApprovalIn, request: Request) -> dict:
                 if (r["place"], r["module"], r["secret"]) == (body.place, body.module, body.secret)), None)
     if row is None:
         raise HTTPException(404, "no such use of a secret")
+    if not row["place"].startswith("_"):
+        need(_machines(request), [row["place"]], "run")
     if not row["can_approve"]:
         raise HTTPException(403, "only somebody who may read the secret decides about its use")
     return row
@@ -2028,16 +2160,13 @@ def start_job(body: JobIn, request: Request) -> dict:
 
 
 @app.get("/api/jobs")
-def list_jobs() -> list[dict]:
-    return sorted((j.summary() for j in runner.all()), key=lambda j: -j["created"])
+def list_jobs(request: Request) -> list[dict]:
+    return sorted((j.summary() for j in runner.all() if _shows_run(request, j)), key=lambda j: -j["created"])
 
 
 @app.get("/api/jobs/{job_id}")
-def get_job(job_id: str) -> dict:
-    job = runner.jobs.get(job_id)
-    if not job:
-        raise HTTPException(404, "job not found")
-    return job.to_json()
+def get_job(job_id: str, request: Request) -> dict:
+    return _run(request, job_id).to_json()
 
 
 def _sse_data(line: str) -> str:
@@ -2048,11 +2177,9 @@ def _sse_data(line: str) -> str:
 
 
 @app.get("/api/jobs/{job_id}/stream")
-async def stream_job(job_id: str) -> StreamingResponse:
+async def stream_job(job_id: str, request: Request) -> StreamingResponse:
     """Server-Sent Events: `data:` log lines, `event: ev` structured events, `event: done` at the end."""
-    job = runner.jobs.get(job_id)
-    if not job:
-        raise HTTPException(404, "job not found")
+    job = _run(request, job_id)
 
     async def events():
         sent = evs = 0
@@ -2075,8 +2202,10 @@ async def stream_job(job_id: str) -> StreamingResponse:
     return StreamingResponse(events(), media_type="text/event-stream")
 
 @app.post("/api/jobs/{job_id}/cancel")
-def cancel_job(job_id: str) -> dict:
+def cancel_job(job_id: str, request: Request) -> dict:
     """Stop a running job at the next machine or step boundary (the current one finishes)."""
+    if job_id in runner.jobs:
+        need(_machines(request), _run(request, job_id).machines or [], "run")
     if not runner.cancel(job_id):
         raise HTTPException(409, "the job is not running")
     return {"ok": True}
@@ -2086,9 +2215,7 @@ def cancel_job(job_id: str) -> dict:
 def rerun_job(job_id: str, request: Request) -> dict:
     """Start the same run again: same action, target and options, or the job definition (as it is now)
     with the same params."""
-    old = runner.jobs.get(job_id)
-    if not old:
-        raise HTTPException(404, "job not found")
+    old = _run(request, job_id)
     try:
         if old.job_def:
             jd = store.get_jobdef(old.job_def)
@@ -2117,26 +2244,36 @@ def _jobdef_out(jd: JobDef) -> dict:
             "running": any(r.status in ("queued", "running") for r in runs)}
 
 
-def _get_jobdef(job_id: str) -> JobDef:
+def _shows_def(request: Request, jd: JobDef) -> bool:
+    """A job definition is visible to whoever may see every machine it works on right now."""
+    machines = _machines(request)
+    if machines is None:
+        return True
+    names = run_machines("pipeline", jd.id, jd, store.list_machines)
+    return bool(names) and all(n in machines for n in names)
+
+
+def _get_jobdef(job_id: str, request: Request | None = None) -> JobDef:
     try:
         jd = store.get_jobdef(job_id)
     except ValidationError as e:  # a hand-edited file that does not load: say why
         name = f"jobs/{job_id}.yaml"
         raise HTTPException(422, f"{name} does not load: {store.broken_jobdefs().get(name, 'invalid')}") from e
-    if not jd:
+    if not jd or (request is not None and not _shows_def(request, jd)):
         raise HTTPException(404, "job definition not found")
     return jd
 
 
 @app.get("/api/job-defs")
-def list_jobdefs() -> dict:
+def list_jobdefs(request: Request) -> dict:
     """Job definitions with their last 10 runs, next scheduled run and trigger token state."""
-    return {"jobs": [_jobdef_out(jd) for jd in store.list_jobdefs()], "broken": store.broken_jobdefs()}
+    return {"jobs": [_jobdef_out(jd) for jd in store.list_jobdefs() if _shows_def(request, jd)],
+            "broken": store.broken_jobdefs() if _machines(request) is None else {}}
 
 
 @app.get("/api/job-defs/{job_id}")
-def get_jobdef(job_id: str) -> dict:
-    jd = _get_jobdef(job_id)
+def get_jobdef(job_id: str, request: Request) -> dict:
+    jd = _get_jobdef(job_id, request)
     out = _jobdef_out(jd)
     out["runs"] = [r.summary() for r in runner.runs_of(jd.id)]
     out["schedules"] = [{"cron": c, "error": validate_cron(c), "next": next_runs(c, datetime.now(), 3)}
@@ -2202,7 +2339,7 @@ def put_jobdef(job_id: str, jd: JobDef, request: Request) -> dict:
     with _commit(request, f"proxer: {'add' if new else 'update'} job {job_id}"), \
             _approvals(request, JOB_SECRETS + job_id, sels):
         store.save_jobdef(jd, actor=_actor(request))
-    return get_jobdef(job_id)
+    return get_jobdef(job_id, request)
 
 
 @app.delete("/api/job-defs/{job_id}")
@@ -2254,7 +2391,7 @@ def _start_def(jd: JobDef, params: dict | None, source: str, actor: str) -> dict
 @app.post("/api/job-defs/{job_id}/run")
 def run_jobdef(job_id: str, request: Request, body: RunIn | None = None) -> dict:
     """Start a run of a job definition (session or a write token). Body: ``{"params": {...}}``."""
-    jd = _get_jobdef(job_id)
+    jd = _get_jobdef(job_id, request)
     source = "api" if getattr(request.state, "token", None) else "ui"
     return _start_def(jd, (body or RunIn()).params, source, _actor(request))
 

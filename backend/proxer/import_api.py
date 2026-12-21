@@ -37,7 +37,9 @@ class ManageIn(BaseModel):
 
 def register(app: FastAPI, *, store: Store, engine: Engine, proxer_key: Callable[[], str | None],
              commit: Callable[[Request, str], AbstractContextManager[Change]], actor: Callable[[Request], str],
-             clear_status: Callable[[], None]) -> None:
+             clear_status: Callable[[], None], may_preview: Callable[[Request, VM], None]) -> None:
+    """``may_preview``: refuses the plan of a machine the request may not see (access.py)."""
+
     def _taken() -> set[str]:
         return {p.stem for d in (store.vms_dir, store.hosts_dir) for p in d.glob("*.yaml")}
 
@@ -122,9 +124,10 @@ def register(app: FastAPI, *, store: Store, engine: Engine, proxer_key: Callable
         return {"ok": True, "vmid": body.vmid, "tags": tags}
 
     @app.post("/api/plan/preview")
-    def plan_preview(vm: VM) -> dict:
+    def plan_preview(vm: VM, request: Request) -> dict:
         """The Proxmox plan for one VM as given (unsaved): ``changes`` like GET /api/plan, ``replace`` = the
         ones that destroy and rebuild it, ``unmanaged`` = imported and not handed over. Read-only."""
+        may_preview(request, vm)
         try:
             c = engine.client()
             try:

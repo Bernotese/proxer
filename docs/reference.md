@@ -133,7 +133,7 @@ page in a checkout or at an earlier tag, or the copy in an installer you already
 |---|---|
 | `/opt/proxer/{src,venv}` | source and Proxer venv |
 | `/opt/proxer/rollback-points` | names, versions, dates and sizes of the rollback points, written by the installer for the update check in Settings (the points are in `/var/lib/proxer-rollback`, root only) |
-| `/etc/proxer/` | `proxer.env`, `secrets.env` (Proxmox token), `ssh/`, `admin.hash`, `api-tokens.json`, `vault.key` (key of the secret store), `backup.pass` (backup passphrase), `git-sync/` (key pair and known hosts of the workspace's git remote) |
+| `/etc/proxer/` | `proxer.env`, `secrets.env` (Proxmox token), `ssh/`, `admin.hash`, `users.json`, `machine-groups.json` (who is limited to which machines), `api-tokens.json`, `vault.key` (key of the secret store), `backup.pass` (backup passphrase), `git-sync/` (key pair and known hosts of the workspace's git remote) |
 | `/var/lib/proxer/workspace` | the git repo: `vms/`, `images/`, `modules/`, `jobs/`, `baseline.yaml`, `proxer.yaml` |
 | `/mnt/proxer-storage` | the host's `proxer` storage (snippets, image imports) |
 

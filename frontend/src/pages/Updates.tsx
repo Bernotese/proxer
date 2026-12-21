@@ -47,7 +47,7 @@ export default function Updates() {
   const [lost, setLost] = useState(false)
   const [dialog, setDialog] = useState<string | null>(null)
   const [staged, setStaged] = useState(false)
-  const { canWrite } = useRole()
+  const { canWrite, can } = useRole()
 
   const load = () => Promise.all([api.machines(), api.updates(), api.vulns()])
     .then(([v, u, x]) => { setVms(v); setReports(u.vms); setVulns(x.vms) }).catch((e) => setError(e.message))
@@ -139,7 +139,7 @@ export default function Updates() {
                             </>}
                       <td className="small muted">{when(r?.checked ?? r?.skipped_at)}</td>
                       <td onClick={(e) => e.stopPropagation()}>
-                        {canWrite && <div className="vm-actions">
+                        {can(vm.name) && <div className="vm-actions">
                           <button disabled={!!checking} title="Read pending updates from this machine (changes nothing on it)" onClick={() => check(vm.name)}>Check for updates</button>
                           <button disabled={!!checking || !s} onClick={() => setDialog(vm.name)}>Update…</button>
                         </div>}

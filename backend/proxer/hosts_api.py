@@ -6,6 +6,7 @@ import logging
 import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager
+from pathlib import PurePath
 from typing import Any
 
 import yaml
@@ -41,10 +42,12 @@ def register(app: FastAPI, *, store: Store, engine: Engine, vault: Vault, princi
              commit: Callable[[Request, str], AbstractContextManager[Change]], actor: Callable[[Request], str],
              approvals: Callable[..., AbstractContextManager[None]],
              describe: Callable[[Host], dict[str, Any]], preview: Callable[[Host], dict[str, str]],
-             validate: Callable[[Request, Host, Host | None], None]) -> None:
+             validate: Callable[[Request, Host, Host | None], None],
+             sees: Callable[[Request], Callable[[str], bool]], forget: Callable[[str], None]) -> None:
     """``describe``: secrets, effective modules, warnings and drift of a machine (shared with the VMs);
     ``approvals``: around a save, approves the uses of secrets it adds (grants.py); ``validate``: modules,
-    inputs and the author's rights on referenced secrets."""
+    inputs and the author's rights on referenced secrets; ``sees``: which machines a request may see;
+    ``forget``: takes a deleted host out of the machine groups."""
 
     def _known_hosts(name: str):
         return store.state_dir / "ssh" / "known_hosts" / f"{name}-0"
@@ -82,12 +85,13 @@ def register(app: FastAPI, *, store: Store, engine: Engine, vault: Vault, princi
         validate(request, host, old)
 
     @app.get("/api/hosts")
-    def list_hosts() -> dict:
+    def list_hosts(request: Request) -> dict:
         """Every physical host with its ``connection`` (result of the last check), effective modules and
         drift; ``support``: distributions and architectures the bootstrap and the modules are made for;
         ``broken``: files that do not load."""
-        states = store.load_host_states()
-        return {"hosts": [_out(h, states) for h in store.list_hosts()], "broken": store.broken_hosts(),
+        states, shown = store.load_host_states(), sees(request)
+        return {"hosts": [_out(h, states) for h in store.list_hosts() if shown(h.name)],
+                "broken": {k: v for k, v in store.broken_hosts().items() if shown(PurePath(k).stem)},
                 "support": engine_hosts.support()}
 
     @app.get("/api/hosts/{name}")
@@ -130,6 +134,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, vault: Vault, princi
         with commit(request, f"proxer: remove host {name}"), approvals(request, name):
             if not store.delete_host(name, actor=actor(request)):
                 raise HTTPException(404, "host not found")
+        forget(name)
         note = ("Nothing was changed on the machine. Proxer's login stays there until you run "
                 "`sudo bash bootstrap.sh --remove` on it.")
         if kept:

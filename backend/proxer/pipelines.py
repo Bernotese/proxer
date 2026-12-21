@@ -183,6 +183,9 @@ def run_pipeline(job: Any, engine: Engine, jd: JobDef, params: dict[str, Any]) -
     """Run every stage of a job definition. True if no step failed (allowed failures do not count)."""
     vms = engine.store.list_machines()
     struct = _structure(jd, vms)
+    limit = getattr(job, "limited_to", None)
+    if limit is not None and any({*st["hosts"], *st["skipped_hosts"]} - limit for s in struct for st in s["steps"]):
+        raise EngineError("the machines of this job changed while it was started; start it again")
     job.event("pipeline", job=jd.id, name=jd.name or jd.id, stages=struct, params=params)
     job.log(f"▶ {jd.name or jd.id}: {len(jd.stages)} stage(s)" +
             (f", params {json.dumps(params)}" if params else ""))

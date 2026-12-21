@@ -453,7 +453,10 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/secret-envs/subjects` | Users, roles and tokens an environment can grant access to |
 | GET, POST | `/api/users` | Logins and roles (admin) |
 | PUT, DELETE | `/api/users/{name}` | Role, display name, disabled, new password; delete (admin) |
-| GET | `/api/auth/me` | Who the request is: user and role, or token and scope |
+| GET | `/api/auth/me` | Who the request is: user and role, or token and scope, and the machines it is limited to (`machines`, null = every machine) |
+| GET | `/api/machine-groups` | Machine groups and the accounts and tokens they limit (admin) |
+| PUT, DELETE | `/api/machine-groups/{id}` | Save a group `{name, machines, access: [{subject, rights}]}`, or delete it (admin) |
+| POST | `/api/machine-groups/limit` | `{subject, limited}`: limit an account to its groups, or give it every machine again (admin) |
 | GET | `/api/images/catalog` | The hub's images to add or start from (each a full image definition plus `version`, `source`, `added`) |
 | GET | `/api/hub`, `/api/hub/updates` | The hub ([hub.md](hub.md)): modules, images and sets of the configured sources, what is installed and in which state (`hub`, `modified`, `own`), available updates. Reads the cached indexes (`.proxer/hub/`) or the bundled snapshot; no network |
 | POST | `/api/hub/refresh` | Fetch every source's index now |
@@ -495,6 +498,16 @@ runs) and `viewer` (reads). The owner account is `admin`: `proxer passwd` writes
 `/etc/proxer/admin.hash`. Further users live in `/etc/proxer/users.json` and are created under
 Users or with `proxer user add`. A role maps to a token scope (`admin` → admin, `operator` →
 write, `viewer` → read), so users and tokens pass the same check (`main._scope_allows`).
+
+**Machine groups** (`access.py`, stored in `/etc/proxer/machine-groups.json`) limit a user or token to
+some machines, with the rights `read`, `run` and `delete`. They come on top of the role and never
+apply to admins. There are three gates: `check_request` runs for every API request and refuses what is not on its
+list, so **a new route is closed to limited accounts until it is added there** (a route that is added must filter
+its answer by `main._machines`); `check_run` is called by `JobRunner.submit` for every
+start of a run and needs the rights on all of its machines; `changed_fields` names what a limited account
+may not change on a machine (what identifies it or decides which jobs reach it). `pipelines.py` checks the
+hosts again when a job runs, because the inventory may have changed since. A file that cannot be read
+limits everybody but admins to nothing.
 
 A login sets an HttpOnly, SameSite=Strict cookie holding
 `<user>-<account id>-<epoch>-<random hex>.<expiry>.<HMAC-SHA256>` (the owner's:

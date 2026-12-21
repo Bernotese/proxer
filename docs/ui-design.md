@@ -122,6 +122,8 @@ inputs are 38px high (`--control`). Focus is a 2px accent ring with a 2px gap, o
 
 - `useRole()` (`src/me.ts`) gives `canWrite` (operator or admin) and `admin`. Hide write actions
   (save, delete, run, power) when `canWrite` is false; the API refuses them anyway.
+- For an action on a machine ask `can(machine)` (right `run`; `can(machine, 'delete')`, `canOn(machines)`): an
+  account can be limited to some machines (`limited`). It includes the role.
 - A form a viewer can open is wrapped in `<FormArea readOnly>` (a disabled fieldset) and shows
   `<ReadOnlyNote>` ("Read-only: your role is viewer") where the save button would be.
 - An editor with a save button calls `useDirtyGuard(dirty)` (`src/router.ts`): it asks before

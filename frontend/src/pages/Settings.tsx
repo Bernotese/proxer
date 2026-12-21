@@ -16,7 +16,19 @@ const SECTIONS = [
   ['tokens', 'API tokens'], ['password', 'Your password'], ['templates', 'Static templates'], ['update', 'Proxer update'],
 ] as const
 
-export default function SettingsPage({ authEnabled, minPassword = 8 }: { authEnabled: boolean; minPassword?: number }) {
+/** The settings belong to every machine: a limited account (access.py) only finds its own password here. */
+export default function SettingsPage(props: { authEnabled: boolean; minPassword: number }) {
+  const { limited } = useRole()
+  if (!limited) return <AllSettings {...props} />
+  return (
+    <>
+      <header className="page-head"><div><h1>Settings</h1><p>Your account. The settings of Proxer are kept by somebody with access to every machine.</p></div></header>
+      <PasswordCard admin={false} minPassword={props.minPassword} onTokensRevoked={() => {}} />
+    </>
+  )
+}
+
+function AllSettings({ authEnabled, minPassword = 8 }: { authEnabled: boolean; minPassword?: number }) {
   const [s, setS] = useState<Settings | null>(null)
   const [info, setInfo] = useState<Info | null>(null)
   const [error, setError] = useState<string | null>(null)

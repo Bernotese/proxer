@@ -73,6 +73,8 @@ const MORE: NavItem[] = [
 const SETTINGS: NavItem = ['settings', 'Settings', 'settings']
 /** Pages only admins can use. */
 const ADMIN_PAGES = new Set(['users', 'logs'])
+/** Pages about every machine at once: closed to somebody who is limited to some (access.py). */
+const WHOLE_PAGES = new Set(['variables', 'schedules', 'code', 'history', 'integrations', 'certificates'])
 const AREAS = NAV.flatMap((g) => g.items)
 const DIGITS = '1234567890'
 const LABELS = Object.fromEntries([HOME, ...AREAS, ...MORE, SETTINGS].map(([path, label]) => [path, label]))
@@ -179,10 +181,12 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
   useEffect(() => { api.info().then(setInfo).catch(() => setInfo(null)) }, [])
   useEffect(() => { api.me().then(setMe).catch(() => setMe(null)) }, [])
   useEffect(() => { api.settings().then((s) => setNode(s.default_node ?? '')).catch(() => {}) }, [])
-  const moreItems = useMemo(() => MORE.filter(([p]) => !ADMIN_PAGES.has(p) || me?.admin), [me])
+  const limited = !!me?.machines
+  const moreItems = useMemo(() => MORE.filter(([p]) => (!ADMIN_PAGES.has(p) || me?.admin) && !(limited && WHOLE_PAGES.has(p))), [me, limited])
+  const nav = useMemo(() => NAV.map((g) => ({ ...g, items: g.items.filter(([p]) => !(limited && WHOLE_PAGES.has(p))) })).filter((g) => g.items.length > 0), [limited])
   // keyboard: Ctrl/Cmd+K and "/" search, D the dashboard, digits jump to the areas, "," settings, T theme, ? the overview
-  const keys = useRef({ toggleTheme })
-  useEffect(() => { keys.current = { toggleTheme } })
+  const keys = useRef({ toggleTheme, limited })
+  useEffect(() => { keys.current = { toggleTheme, limited } })
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // a dialog on top (the search itself included) keeps the keyboard: no search and no shortcut behind it
@@ -193,7 +197,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
       }
       if (isTyping(e) || e.metaKey || e.ctrlKey || e.altKey || dialogOpen()) return
       const digit = e.key.length === 1 ? DIGITS.indexOf(e.key) : -1
-      if (digit >= 0 && AREAS[digit]) { e.preventDefault(); go(`/${AREAS[digit][0]}`) }
+      if (digit >= 0 && AREAS[digit] && !(keys.current.limited && WHOLE_PAGES.has(AREAS[digit][0]))) { e.preventDefault(); go(`/${AREAS[digit][0]}`) }
       else if (e.key === 'd' || e.key === 'D') { e.preventDefault(); go('/') }
       else if (e.key === ',') { e.preventDefault(); go('/settings') }
       else if (e.key === 't' || e.key === 'T') { e.preventDefault(); keys.current.toggleTheme() }
@@ -214,9 +218,9 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
   const section = route[0] === 'vms' || route[0] === 'import' ? 'machines' : route[0] ?? ''
   const pages = useMemo<PaletteItem[]>(() => [
     { label: HOME[1], hint: 'Start page', icon: HOME[2], path: '/' },
-    ...NAV.flatMap((g) => g.items.map(([path, label, icon]) => ({ label, hint: g.group, icon, path: `/${path}` }))),
+    ...nav.flatMap((g) => g.items.map(([path, label, icon]) => ({ label, hint: g.group, icon, path: `/${path}` }))),
     ...[...moreItems, SETTINGS].map(([path, label, icon]) => ({ label, hint: 'More', icon, path: `/${path}` })),
-  ], [moreItems])
+  ], [moreItems, nav])
   const trail = crumbs(route)
   const tokenSet = info ? (info.token_present ?? info.secrets_present) : true
   const connTone = !tokenSet ? 'warn' : !conn ? 'none' : conn.ok ? 'ok' : conn.configured ? 'bad' : 'warn'
@@ -309,7 +313,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
                 </a>
               </li>
             </ul>
-            {NAV.map((g, gi) => (
+            {nav.map((g, gi) => (
               <Fragment key={g.group}>
                 {gi > 0 && <span className="island-sep" aria-hidden="true" />}
                 <ul aria-label={g.group}>

@@ -121,7 +121,7 @@ class Engine:
         c = self.client()
         try:
             p = self.plan(c)
-            self._report_plan(r, p)
+            self._report_plan(r, p, opts.only)
             created: list[str] = []
 
             def on_vmid(name: str, vmid: int) -> None:
@@ -165,14 +165,16 @@ class Engine:
         finally:
             c.close()
 
-    def _report_plan(self, r: Reporter, p: Plan) -> None:
-        r.event("plan", **p.to_dict())
-        if not p.changes:
+    def _report_plan(self, r: Reporter, p: Plan, only: set[str] | None = None) -> None:
+        plan = p.to_dict(only)
+        r.event("plan", **plan)
+        changes = [c for c in p.changes if only is None or c.vm in only]
+        if not changes:
             r.log("Plan: nothing to change")
             return
-        counts = ", ".join(f"{n} {k}" for k, n in sorted(p.summary().items()))
+        counts = ", ".join(f"{n} {k}" for k, n in sorted(plan["summary"].items()))
         r.log(f"Plan: {counts}")
-        for ch in p.changes:
+        for ch in changes:
             what = f" {ch.field}: {_short(ch.current)} → {_short(ch.desired)}" if ch.field else ""
             r.log(f"  {ch.kind:<8} {ch.vm}{what}" + (f"  ({ch.note})" if ch.note else ""))
 

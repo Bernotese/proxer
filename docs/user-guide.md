@@ -294,6 +294,34 @@ The login page asks for user name and password (`admin` is filled in). A new rol
 or disabling a user logs that user out at once. Everyone changes their own password under
 Settings > Your password. The owner `admin` cannot be deleted or demoted.
 
+### Machine groups
+
+A role says what somebody may do, a **machine group** says on which machines. Without groups every
+account and every API token reaches every machine, as before. Under **System > Users > Machine
+groups** an admin puts machines into a group and gives accounts or tokens rights on it:
+
+| Right | Allows, on the machines of the group |
+|---|---|
+| read | See the machine, its status, updates, findings and runs |
+| run | Change its spec and start runs on it; includes read |
+| delete | Take it out of the spec, destroy or replace the VM; includes read |
+
+- Whoever is named in a group is **limited** from then on: they see and change only the machines of
+  their groups, in the UI, over the API and through the MCP server. Removing them from a group, or
+  deleting the group, takes these machines away and gives no others. To lift the limit, use
+  **every machine…** next to the account.
+- A right never adds to the role: a viewer with `run` still starts nothing. Admins are never limited.
+- A run is checked as a whole before it starts. When one of its machines is outside the groups,
+  nothing runs.
+- These stay with accounts that reach every machine: adding machines; a machine's name, VM ID, node,
+  network, login and tags; modules, the baseline, images, job definitions, integrations, schedules,
+  the history and the files of the workspace. A limited account may run an existing job when all the
+  machines it works on are theirs.
+- To remove a VM completely, a limited account destroys it first and then removes it from the spec.
+- Schedules run as they were set up, whatever the limits of the people who can see them.
+- A deleted account, token or machine leaves its groups, so a new one with the same name starts without
+  its rights.
+
 ---
 
 ## 4. Settings and the Proxmox connection
@@ -2162,7 +2190,8 @@ Proxer is built for a trusted home network. Know these points:
 - **The service is sandboxed by systemd** (read-only system, no capabilities, private `/tmp`);
   it only writes `/var/lib/proxer`, `/etc/proxer` and the shared storage.
 - **API tokens have scopes, users have roles.** Only an admin (role or token scope) can manage
-  users and tokens, read the system log and change the settings. Nothing in the UI or the API can send the Proxmox token to another host.
+  users and tokens, read the system log and change the settings. [Machine groups](#machine-groups)
+  limit an account or a token to some machines. Nothing in the UI or the API can send the Proxmox token to another host.
 - **Notification channels can point into your network.** ntfy and mail servers may have private
   addresses, so only admins can add, change or test a channel. Redirects are not followed and the
   answer of the other side is never shown, only a general reason.

@@ -1,4 +1,4 @@
-import type { SecretApproval } from './types'
+import type { MachineAccess, MachineGroup, SecretApproval } from './types'
 import { noteSave } from './saveState'
 import type { ChannelStatus, CommitDetail, NotifyChannel, PendingCommit, UpdateStatus,
   ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job, LogLevel, Logs,
@@ -110,6 +110,10 @@ export const api = {
   updateUser: (name: string, body: { role?: UserRole; disabled?: boolean; display_name?: string; password?: string }) =>
     req<User>('PUT', `/api/users/${encodeURIComponent(name)}`, body),
   deleteUser: (name: string) => req<{ ok: boolean }>('DELETE', `/api/users/${encodeURIComponent(name)}`),
+  machineGroups: () => req<MachineAccess>('GET', '/api/machine-groups'),
+  saveMachineGroup: ({ id, ...body }: MachineGroup) => req<MachineAccess>('PUT', `/api/machine-groups/${encodeURIComponent(id)}`, body),
+  deleteMachineGroup: (id: string) => req<MachineAccess>('DELETE', `/api/machine-groups/${encodeURIComponent(id)}`),
+  limitMachines: (subject: string, limited: boolean) => req<MachineAccess>('POST', '/api/machine-groups/limit', { subject, limited }),
   secretEnvs: () => req<SecretEnv[]>('GET', '/api/secret-envs'),
   envSubjects: () => req<EnvSubjects>('GET', '/api/secret-envs/subjects'),
   createEnv: (body: EnvIn) => req<SecretEnv>('POST', '/api/secret-envs', body),

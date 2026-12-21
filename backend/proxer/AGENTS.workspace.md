@@ -289,6 +289,11 @@ module `ssl` with the inputs `certificate: ${secret:certs/web}`,
   Create entries with `env` in the body; jobs can only use environments with `jobs: true`. A token
   with scope `secrets` reaches only the secret store. If you get 403/404 on a secret, ask a human
   admin for a grant; do not try another token.
+- **Machine groups.** An account or token can be limited to some machines (`machines` in
+  `GET /api/auth/me`; null = every machine) with the rights `read`, `run` and `delete`. Other machines do not
+  appear in any list, and calls about them answer 403. Name, VM ID, network, login and tags of a machine,
+  new machines and everything shared (modules, baseline, images, job definitions) then need an account that
+  reaches every machine. If you get such a 403, tell your human; do not try another token.
 - **Ownership is the `proxer` tag.** Proxer only changes, powers or destroys VMs tagged `proxer`.
   A `vms/*.yaml` that does not load blocks every destroy until it is fixed: validate YAML before
   committing. Two files with the same `vmid` or the same `name` are an error for both and block every
