@@ -18,9 +18,15 @@ export type Module = {
   id: string; name: string; description: string; notes: string; category: string; icon: string; homepage: string
   version: number | string; min_proxer?: string; os: string[]; requires: string[]; conflicts: string[]; order: number; ports: Port[]
   inputs: Record<string, ModuleInput>; steps: string[]; step_info: StepInfo[]; handlers: Record<string, StepInfo>
+  /** always 'workspace' since the hub: no module ships inside Proxer; where it came from is `hub` */
   source: 'builtin' | 'workspace'; errors: string[]
   used_by: string[]; in_baseline: boolean; drift_on: string[]; overrides: boolean
+  /** Where the module comes from and whether the hub has a newer version (docs/hub.md). */
+  hub?: ModuleHub
 }
+/** `hub`: from the hub, unchanged. `modified`: from the hub, changed here. `own`: written here. */
+export type HubState = 'hub' | 'modified' | 'own'
+export type ModuleHub = { state: HubState; version: string | null; source: string | null; update: string | null }
 export type ModuleDetail = Module & {
   yaml: string; files: string[]; spec: ModuleSpec; templates: Record<string, string>; static_files: Record<string, string>
   /** Files the editor cannot edit (binary, larger than 256 KiB, nested); saving keeps them. */
@@ -29,7 +35,7 @@ export type ModuleDetail = Module & {
 export type ModuleCheck = {
   ok: boolean; parsed: boolean; errors: string[]; warnings: string[]; yaml: string
   spec: ModuleSpec  // an unparsable draft returns {} here: check `parsed` first
-  module: Omit<Module, 'used_by' | 'in_baseline' | 'drift_on' | 'overrides'>
+  module: Omit<Module, 'used_by' | 'in_baseline' | 'drift_on' | 'overrides' | 'hub'>
 }
 export type StepParam = { key: string; type: 'string' | 'text' | 'bool' | 'int' | 'list' | 'choice' | 'mode' | 'map'; help: string; required: boolean; default: unknown; options: string[] }
 export type StepTypes = Record<string, { label: string; help: string; params: StepParam[] }>
@@ -181,8 +187,12 @@ export type Settings = {
   log_level?: LogLevel | null
   /** a private git repository that mirrors the workspace; url null = off */
   git_remote: GitRemote
+  /** where modules and images are installed from; the settings form has no field for it and sends it back as it came */
+  hub?: HubSettings
   templates: Record<string, Template>
 }
+/** `sources`: index URLs, searched in this order. `refresh_hours`: how often the indexes are fetched again, 0 = never. */
+export type HubSettings = { sources: string[]; refresh_hours: number }
 
 /** proxer.yaml `git_remote`: SSH address (git@host:owner/repo.git or ssh://…) and the branch that receives the history */
 export type GitRemote = { url?: string | null; branch: string }
@@ -298,8 +308,48 @@ export type Image = {
   timezone?: string | null; locale?: string | null; remove_packages?: string[]; files?: ImageFile[]; commands?: string[]
   cloud_config?: Record<string, unknown>; tags?: string[]; vm_defaults?: ImageVMDefaults
 }
-export type ImageOut = Image & { versions: ImageVersion[] }
+/** `hub`: where the image comes from and whether the hub has a newer definition, as for modules. */
+export type ImageOut = Image & { versions: ImageVersion[]; hub?: ModuleHub }
 export type CatalogImage = Image & { added: boolean }
+
+// The hub (docs/hub.md): the catalog of modules, images and sets, and what of it is in the workspace
+export type HubInstalled = { version: string; state: HubState }
+/** One index: `bundled` = the snapshot inside Proxer stands in, `fetched_at` in Unix seconds. */
+export type HubSource = { url: string; name: string; ok: boolean; error: string; fetched_at: number | null; bundled: boolean }
+export type HubModule = {
+  id: string; name: string; description: string; category: string; icon: string; homepage: string
+  os: string[]; requires: string[]; conflicts: string[]
+  /** `latest`, `min_proxer`, `compatible`: the newest version this Proxer can run; false = there is none */
+  latest: string; versions: string[]; min_proxer: string; compatible: boolean; source: string
+  installed: HubInstalled | null
+  /** the version an update would install */
+  update: string | null
+}
+export type HubImage = {
+  id: string; name: string; description: string; os: string; version: string; min_proxer: string; compatible: boolean
+  source: string; image: Image; installed: HubInstalled | null; update: string | null
+}
+/** A named bundle; `missing` = its modules and images that are not in the workspace. */
+export type HubSet = { id: string; name: string; description: string; modules: string[]; images: string[]; missing: string[] }
+export type HubCatalog = { sources: HubSource[]; modules: HubModule[]; images: HubImage[]; sets: HubSet[]; updates: number }
+export type HubUpdate = { id: string; name: string; installed: string; latest: string; state: HubState }
+export type HubUpdates = { checked_at: number | null; modules: HubUpdate[]; images: HubUpdate[] }
+export type HubFile = { path: string; status: 'added' | 'changed' | 'removed' | 'same'; diff: string }
+/** GET /api/hub/modules/{id}: one version before it is installed, against the module in the workspace. */
+export type HubPreview = {
+  id: string; version: string; source: string
+  module: Omit<Module, 'used_by' | 'in_baseline' | 'drift_on' | 'overrides' | 'hub' | 'source' | 'errors'>
+  /** every shell line of the module's command steps, as written */
+  commands: string[]; files: HubFile[]; requires_missing: string[]; installed: HubInstalled | null
+}
+/** GET /api/hub/images/{id}: `diff` is a unified diff of the YAML, empty when the image is not in the workspace. */
+export type HubImageDetail = { id: string; version: string; image: Image; installed: HubInstalled | null; update: string | null; diff: string }
+/** `images` and `baseline` come with a set: the images it added and the modules it newly put into the baseline. */
+export type HubInstallResult = { installed: { id: string; version: string }[]; images?: string[]; baseline?: string[]; commit: string }
+/** `default`: whether the added image is the default image now. */
+export type HubImageAdded = { id: string; version: string; default: boolean; commit: string }
+/** `installed`: requirements the new version of a module brought. */
+export type HubUpdateResult = { id: string; version: string; state: HubState; installed?: { id: string; version: string }[]; commit: string }
 
 export type ScheduleAction = 'image-build' | 'drift' | 'configure' | 'apply' | 'backup' | 'updates' | 'upgrade' | 'certificate'
 /** A cron trigger (GET /api/schedules): of a job definition (action 'pipeline'), an image or the drift check. */

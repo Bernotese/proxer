@@ -94,6 +94,8 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/api.ts             Typed fetch wrapper for every endpoint (holds GETs while the session is expired);
                          src/types.ts mirrors the Pydantic models
   src/router.ts          Tiny hash router (no react-router), useDirtyGuard for unsaved changes
+  src/hub.ts             Hub helpers (state of a module, version compare, useHub); the hub UI is pages/Hub.tsx
+                         (catalog view, preview/update/remove/upload dialogs) and components/Setup.tsx (first login)
   src/login.ts           useLoginForm(): state of the login page and of the "session expired" dialog
   src/me.ts              Who is logged in; useRole() gives canWrite / admin / can(machine, right) for hiding
                          write actions

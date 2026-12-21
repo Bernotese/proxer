@@ -6,7 +6,11 @@ import { useRole } from '../me'
 import { machineHref } from '../machines'
 import { go } from '../router'
 import { Icon } from '../components/icons'
-import type { ContainerStatus, MachineRef, UpdateContainer, UpdateReport, VulnReport } from '../types'
+import { HubStateBadge } from '../components/HubBits'
+import { plural, when as hubWhen } from '../hub'
+import type { ContainerStatus, HubUpdates, MachineRef, UpdateContainer, UpdateReport, VulnReport } from '../types'
+import { HubModuleDialog } from './Hub'
+import { ImageUpdateDialog } from './Images'
 import Vulnerabilities from './Vulns'
 
 const when = (t?: number | null) => (t ? new Date(t * 1000).toLocaleString() : '—')
@@ -47,7 +51,7 @@ export default function Updates() {
   const [lost, setLost] = useState(false)
   const [dialog, setDialog] = useState<string | null>(null)
   const [staged, setStaged] = useState(false)
-  const { canWrite, can } = useRole()
+  const { canWrite, can, limited } = useRole()
 
   const load = () => Promise.all([api.machines(), api.updates(), api.vulns()])
     .then(([v, u, x]) => { setVms(v); setReports(u.vms); setVulns(x.vms) }).catch((e) => setError(e.message))
@@ -90,7 +94,7 @@ export default function Updates() {
       <header className="page-head">
         <div>
           <h1>Updates</h1>
-          <p className="muted">Pending apt packages, newer container images and known vulnerabilities on each running machine, read over SSH. Nothing is pulled or installed until you update.</p>
+          <p className="muted">Newer versions of your modules and images in the hub, and pending apt packages, newer container images and known vulnerabilities on each running machine, read over SSH. Nothing is pulled or installed until you update.</p>
         </div>
         <div className="row gap center">
           {checking && <span className="muted small">Checking{checking.target ? ` ${checking.target}` : ''}… <a href={`#/jobs/${checking.job}`}>log</a>
@@ -105,6 +109,7 @@ export default function Updates() {
           <div key={label} className={`upd-tile ${cls}`}><span className="upd-tile-value">{value}</span><span className="muted small">{label}</span></div>
         ))}
       </div>
+      {!limited && <HubUpdatesCard />}
       <Card>
         {vms.length === 0 ? <p className="muted">No machines yet.</p> : (
           <div className="table-wrap"><table className="table upd-table">
@@ -157,6 +162,61 @@ export default function Updates() {
       {staged && <StagedDialog pilots={pilots} machines={reachable} reports={reports} onClose={() => setStaged(false)} />}
       {dialog && reports[dialog] && <UpgradeDialog r={reports[dialog]} onClose={() => setDialog(null)} />}
     </>
+  )
+}
+
+/** Modules and images of the workspace that have a newer version in the hub. */
+function HubUpdatesCard() {
+  const { canWrite } = useRole()
+  const [u, setU] = useState<HubUpdates | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [open, setOpen] = useState<string | null>(null)
+  const [openImage, setOpenImage] = useState<string | null>(null)
+  const [note, setNote] = useState<string | null>(null)
+  const [refreshing, setRefreshing] = useState(false)
+  const load = () => api.hubUpdates().then((r) => { setU(r); setError(null) }).catch((e) => setError((e as Error).message))
+  useEffect(() => { load() }, [])
+  const refresh = async () => {
+    setRefreshing(true); setNote(null)
+    try { await api.hubRefresh(); await load() } catch (e) { setError((e as Error).message) } finally { setRefreshing(false) }
+  }
+  const n = u ? u.modules.length + u.images.length : 0
+  return (
+    <Card id="hub-updates" className="stack-gap" title={<>Hub {n > 0 && <span className="badge upd-avail">{plural(n, 'update')}</span>}</>}
+      actions={<><span className="muted small">{u ? `Hub read ${hubWhen(u.checked_at)}` : ''}</span>
+        <button onClick={refresh} disabled={refreshing} title="Read every hub index again now">{refreshing ? 'Reading…' : 'Check the hub'}</button></>}>
+      {error && <p className="bad-text small">The hub updates could not be read: {error}</p>}
+      {note && <p className="status-line ok-text" role="status">{note}</p>}
+      {u && n === 0 && <p className="muted small">Every module and image from the hub is at its newest version.</p>}
+      {u && n > 0 && (
+        <div className="table-wrap"><table className="table upd-table">
+          <thead><tr><th>From the hub</th><th>In the workspace</th><th>In the hub</th><th>State</th><th /></tr></thead>
+          <tbody>
+            {u.modules.map((m) => (
+              <tr key={`m-${m.id}`}>
+                <td><a href={`#/modules/${encodeURIComponent(m.id)}`}><strong>{m.name}</strong></a> <Badge>module</Badge></td>
+                <td className="mono small">{m.installed}</td>
+                <td className="mono small">{m.latest}</td>
+                <td><HubStateBadge state={m.state} /></td>
+                <td><div className="vm-actions"><button onClick={() => setOpen(m.id)}>{canWrite ? 'Review & update…' : 'Show changes'}</button></div></td>
+              </tr>
+            ))}
+            {u.images.map((i) => (
+              <tr key={`i-${i.id}`}>
+                <td><a href="#/images"><strong>{i.name}</strong></a> <Badge>image</Badge></td>
+                <td className="mono small">{i.installed}</td>
+                <td className="mono small">{i.latest}</td>
+                <td><HubStateBadge state={i.state} what="image" /></td>
+                <td><div className="vm-actions"><button onClick={() => setOpenImage(i.id)}>{canWrite ? 'Review & update…' : 'Show changes'}</button></div></td>
+              </tr>
+            ))}
+          </tbody>
+        </table></div>
+      )}
+      {open && <HubModuleDialog id={open} version={u?.modules.find((m) => m.id === open)?.latest} onClose={() => setOpen(null)}
+        onDone={(msg) => { setOpen(null); setNote(msg); load() }} />}
+      {openImage && <ImageUpdateDialog id={openImage} onClose={() => setOpenImage(null)} onDone={(msg) => { setOpenImage(null); setNote(msg); load() }} />}
+    </Card>
   )
 }
 

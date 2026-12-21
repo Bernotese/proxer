@@ -13,6 +13,7 @@ import Login from './pages/Login'
 import SessionExpired from './components/SessionExpired'
 import { PendingCommitBar } from './components/SaveNote'
 import Dashboard from './pages/Dashboard'
+import Setup from './components/Setup'
 import VmList from './pages/VmList'
 import VmEditor from './pages/VmEditor'
 import Hosts from './pages/Hosts'
@@ -85,7 +86,7 @@ const DIGITS = '1234567890'
 const LABELS = Object.fromEntries([HOME, ...AREAS, ...MORE, SETTINGS].map(([path, label]) => [path, label]))
 /** The areas a narrow screen shows in the menu instead of the island, by group. */
 const menuAreas = NAV.map((g) => ({ group: g.group, items: g.items.filter(([p]) => !PRIMARY.has(p)) })).filter((g) => g.items.length > 0)
-const SUB_LABELS: Record<string, string> = { new: 'New', edit: 'Edit' }
+const SUB_LABELS: Record<string, string> = { new: 'New', edit: 'Edit', '~hub': 'Hub', '~baseline': 'Baseline' }
 
 /** The path shown beside the logo: the area, then what is open inside it. */
 function crumbs(route: string[]): { label: string; href?: string }[] {
@@ -379,6 +380,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
         {page}
       </main>
       <div id="overlays" />
+      {me && <Setup />}
       {palette && <CommandPalette pages={pages} onClose={() => setPalette(false)} />}
       {help && (
         <Modal className="narrow" title="Proxer" onClose={() => setHelp(false)}>

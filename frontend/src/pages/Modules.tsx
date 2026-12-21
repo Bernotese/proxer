@@ -1,41 +1,45 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { api } from '../api'
-import { Badge, Card, CodeBlock, ErrorBox, Modal } from '../components/ui'
+import { Badge, Card, CodeBlock, Empty, ErrorBox, Led, Modal } from '../components/ui'
+import { HubStateBadge, HubUpdateBadge } from '../components/HubBits'
+import { hubOf, plural, sourceLabel, useHubSources } from '../hub'
 import { Icon, categoryLook, stepLook } from '../components/icons'
 import { InputField } from '../components/ModuleInputs'
 import UsageCard from '../components/UsageCard'
-import { usageQuestion } from '../usage'
 import { machineHref } from '../machines'
 import { go } from '../router'
 import { useRole } from '../me'
 import type { Baseline, Module, ModuleDetail, StepInfo, Variables } from '../types'
+import { HubModuleDialog, HubView, RemoveModuleDialog } from './Hub'
 import { CopyExpr, ModuleValuesTable, SourceTag, ValueView, fmtValue, moduleColumns, varMachineHref } from './Variables'
 
-/** Modules: overview (baseline, cards, dependency map) and one module's page. */
+/** Modules: the workspace's modules (baseline, cards, dependency map), the hub, and one module's page. */
 export default function Modules({ selected }: { selected?: string }) {
   const [mods, setMods] = useState<Module[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const load = () => api.modules().then(setMods).catch((e) => setError(e.message))
   useEffect(() => { load() }, [])
-  // #/modules/~baseline opens the baseline editor (module ids cannot start with ~)
-  if (selected && selected !== '~baseline') return <ModulePage key={selected} id={selected} all={mods ?? []} />
-  return <Overview mods={mods} error={error} reload={load} editBaseline={selected === '~baseline'} />
+  // #/modules/~baseline opens the baseline editor, #/modules/~hub the hub (module ids cannot start with ~)
+  if (selected && !selected.startsWith('~')) return <ModulePage key={selected} id={selected} all={mods ?? []} />
+  return <Overview mods={mods} error={error} reload={load} editBaseline={selected === '~baseline'} hub={selected === '~hub'} />
 }
 
 // --- overview -------------------------------------------------------------------------------
-type Filter = 'all' | 'used' | 'unused' | 'baseline' | 'yours' | 'issues'
+type Filter = 'all' | 'used' | 'unused' | 'baseline' | 'own' | 'modified' | 'updates' | 'issues'
 type View = 'catalog' | 'matrix' | 'map'
 const FILTERS: [Filter, string, (m: Module) => boolean][] = [
   ['all', 'All', () => true],
   ['used', 'In use', (m) => m.used_by.length > 0],
   ['unused', 'Unused', (m) => m.used_by.length === 0],
   ['baseline', 'Baseline', (m) => m.in_baseline],
-  ['yours', 'Yours', (m) => m.source === 'workspace'],
+  ['own', 'Own', (m) => hubOf(m).state === 'own'],
+  ['modified', 'Modified', (m) => hubOf(m).state === 'modified'],
+  ['updates', 'Update available', (m) => !!hubOf(m).update],
   ['issues', 'Needs attention', (m) => m.errors.length > 0 || m.drift_on.length > 0],
 ]
 
-function Overview({ mods, error, reload, editBaseline }: { mods: Module[] | null; error: string | null; reload: () => void; editBaseline?: boolean }) {
-  const { canWrite } = useRole()
+function Overview({ mods, error, reload, editBaseline, hub }: { mods: Module[] | null; error: string | null; reload: () => void; editBaseline?: boolean; hub?: boolean }) {
+  const { canWrite, limited } = useRole()  // the hub is about every machine: closed to a limited account (access.py)
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
@@ -46,7 +50,8 @@ function Overview({ mods, error, reload, editBaseline }: { mods: Module[] | null
   const shown = list.filter((m) => test(m) && (!category || m.category === category)
     && (!query || `${m.name} ${m.id} ${m.description} ${m.category} ${Object.keys(m.inputs).join(' ')}`.toLowerCase().includes(query.toLowerCase())))
   const machines = new Set(list.flatMap((m) => m.used_by))
-  const yours = list.filter((m) => m.source === 'workspace').length
+  const own = list.filter((m) => hubOf(m).state === 'own').length
+  const updates = list.filter((m) => hubOf(m).update).length
   const invalid = list.filter((m) => m.errors.length).length
   const drifting = list.filter((m) => m.drift_on.length).length
   const groups = [...new Set(shown.map((m) => m.category))].sort()
@@ -56,14 +61,31 @@ function Overview({ mods, error, reload, editBaseline }: { mods: Module[] | null
       <header className="page-head">
         <div>
           <h1>Modules</h1>
-          <p className="muted">Building blocks that configure software on your machines. Each step checks first and only changes what differs. Built-in modules ship with Proxer; yours live in <code>modules/</code>. All values in one place: <a className="accent" href="#/variables">Variables</a>.</p>
+          <p className="muted">Building blocks that configure software on your machines. Each step checks first and only changes what differs. Modules are installed from the hub into <code>modules/</code>, or written here. All values in one place: <a className="accent" href="#/variables">Variables</a>.</p>
         </div>
         {canWrite && <button className="primary" onClick={() => go('/modules/new')}><Icon name="plus" /> New module</button>}
       </header>
       <ErrorBox error={error} />
+      <div className="tabs" role="tablist">
+        <a role="tab" aria-selected={!hub} className={hub ? 'tab' : 'tab active'} href="#/modules">In the workspace <span className="tab-count">{list.length}</span></a>
+        {!limited && <a role="tab" aria-selected={!!hub} className={hub ? 'tab active' : 'tab'} href="#/modules/~hub"><Icon name="cloud" size={14} /> Hub
+          {updates > 0 && <span className="badge upd-avail" title={`${plural(updates, 'module')} in the workspace ${updates === 1 ? 'has' : 'have'} a newer version in the hub`}>{plural(updates, 'update')}</span>}</a>}
+      </div>
+      {hub && !limited ? <HubView onChanged={reload} /> : <>
+      {updates > 0 && (
+        <p className="status-line warn-text"><Led tone="warn" />{plural(updates, 'module')} {updates === 1 ? 'has' : 'have'} a newer version in the hub.{' '}
+          <button className="link" onClick={() => { setFilter('updates'); setView('catalog') }}>Show {updates === 1 ? 'it' : 'them'}</button> · <a href="#/updates">Review on the Updates page</a></p>
+      )}
+      {mods && !list.length && (
+        <Card>
+          <Empty title="No modules yet" action={!limited && <button onClick={() => go('/modules/~hub')}><Icon name="cloud" /> Browse the hub</button>}>
+            A new workspace starts without modules. Install them from the hub, for example the set "Base setup" with what every machine should have, or write your own.
+          </Empty>
+        </Card>
+      )}
 
       <div className="tiles">
-        <Tile label="Modules" value={list.length} sub={`${list.length - yours} built-in · ${yours} yours`} icon="puzzle" onClick={() => setFilter('all')} />
+        <Tile label="Modules" value={list.length} sub={`${list.length - own} from the hub · ${own} own`} icon="puzzle" onClick={() => setFilter('all')} />
         <Tile label="In use" value={list.filter((m) => m.used_by.length).length} sub={`on ${machines.size} machine${machines.size === 1 ? '' : 's'}`} icon="server" onClick={() => setView('matrix')} />
         <Tile label="Baseline" value={list.filter((m) => m.in_baseline).length} sub="modules every machine gets" icon="shield" onClick={() => setFilter('baseline')} />
         <Tile label="Attention" value={invalid + drifting} sub={`${invalid} invalid · ${drifting} with drift`} icon="alert" tone={invalid + drifting ? 'warn' : undefined} onClick={() => setFilter('issues')} />
@@ -97,7 +119,7 @@ function Overview({ mods, error, reload, editBaseline }: { mods: Module[] | null
       </div>
 
       {mods === null && <p className="muted">Loading…</p>}
-      {mods && !shown.length && <p className="muted">No module matches. <button className="link" onClick={() => { setQuery(''); setFilter('all'); setCategory('') }}>Reset the filters</button></p>}
+      {mods && list.length > 0 && !shown.length && <p className="muted">No module matches. <button className="link" onClick={() => { setQuery(''); setFilter('all'); setCategory('') }}>Reset the filters</button></p>}
       {view === 'catalog' && groups.map((g) => {
         const [icon, color] = categoryLook(g)
         const inGroup = shown.filter((m) => m.category === g).sort((x, y) => x.name.localeCompare(y.name))
@@ -110,6 +132,7 @@ function Overview({ mods, error, reload, editBaseline }: { mods: Module[] | null
       })}
       {view === 'matrix' && <ModuleMatrix mods={shown} />}
       {view === 'map' && shown.length > 0 && <Card><DependencyMap mods={shown} /></Card>}
+      </>}
     </>
   )
 }
@@ -135,7 +158,8 @@ export function ModIcon({ m, size = 20 }: { m: Pick<Module, 'category' | 'icon'>
 function SourceBadges({ m }: { m: Module }) {
   return (
     <>
-      {m.source === 'builtin' ? <Badge>built-in</Badge> : m.overrides ? <Badge tone="busy">your override</Badge> : <Badge tone="busy">yours</Badge>}
+      <HubStateBadge state={hubOf(m).state} />
+      {hubOf(m).update && <HubUpdateBadge version={hubOf(m).update!} />}
       {m.in_baseline && <Badge tone="ok">baseline</Badge>}
       {m.errors.length > 0 && <Badge tone="bad">invalid</Badge>}
       {m.drift_on.length > 0 && <span className="badge drift">drift on {m.drift_on.length}</span>}
@@ -439,13 +463,18 @@ function BaselineEditor({ initial, mods, secretsSet, onClose, onSaved }: {
 
 // --- one module ---------------------------------------------------------------------------------
 function ModulePage({ id, all }: { id: string; all: Module[] }) {
-  const { canWrite } = useRole()
+  const { canWrite, limited } = useRole()
+  const sources = useHubSources(limited)
   const [m, setM] = useState<ModuleDetail | null>(null)
   const [vars, setVars] = useState<Variables | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [file, setFile] = useState('module.yaml')
+  const [removing, setRemoving] = useState(false)
+  const [updating, setUpdating] = useState(false)
+  const [note, setNote] = useState<string | null>(null)
+  const load = () => api.module(id).then(setM).catch((e) => setError(e.message))
   useEffect(() => {
-    api.module(id).then(setM).catch((e) => setError(e.message))
+    load()
     api.variables().then(setVars).catch(() => {})
   }, [id])
   if (!m) return <><a className="muted small" href="#/modules">← Modules</a><ErrorBox error={error} />{!error && <p className="muted">Loading…</p>}</>
@@ -457,11 +486,7 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
   const vaultRefs = usage?.meta.vault_refs ?? []
   const files: Record<string, string> = { 'module.yaml': m.yaml, ...Object.fromEntries(Object.entries(m.templates).map(([k, v]) => [`templates/${k}`, v])),
     ...Object.fromEntries(Object.entries(m.static_files).map(([k, v]) => [`files/${k}`, v])) }
-  const remove = async () => {
-    const msg = m.overrides ? `Delete your override of ${m.id}? The built-in module is used again.` : `Delete module ${m.id} from the workspace?${await usageQuestion('module', m.id)}`
-    if (!confirm(msg)) return
-    try { await api.deleteModule(m.id); go('/modules') } catch (e) { setError((e as Error).message) }
-  }
+  const hub = hubOf(m)
   const sections: [string, string][] = [['about', 'About'], ['inputs', `Inputs (${inputs.length})`], ['values', `Values on machines (${m.used_by.length})`],
     ['steps', `Steps (${m.step_info.length})`], ['files', 'Files']]
   return (
@@ -480,14 +505,21 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
         <div className="row gap">
           {canWrite && <>
           <button onClick={() => go(`/modules/new/${encodeURIComponent(m.id)}`)} title="A new module that starts as a copy of this one"><Icon name="copy" size={14} /> Duplicate</button>
-          {m.source === 'workspace' && <button className="danger" onClick={remove}><Icon name="trash" size={14} /> Delete</button>}
+          <button className="danger" onClick={() => setRemoving(true)}><Icon name="trash" size={14} /> Remove</button>
+          {hub.update && <button onClick={() => setUpdating(true)} title="Shows what changes before anything is written"><Icon name="download" size={14} /> Update to {hub.update}…</button>}
           <button className="primary" onClick={() => go(`/modules/${encodeURIComponent(m.id)}/edit`)}>
-            <Icon name="edit" size={14} /> {m.source === 'builtin' ? 'Customize' : 'Edit'}
+            <Icon name="edit" size={14} /> Edit
           </button>
           </>}
         </div>
       </header>
       <ErrorBox error={error} />
+      {note && <p className="status-line ok-text" role="status"><Led tone="ok" />{note}</p>}
+      {hub.update && <p className="status-line warn-text"><Led tone="warn" />Version {hub.update} is in the hub; the workspace has {hub.version ?? m.version}.
+        {canWrite ? <> <button className="link" onClick={() => setUpdating(true)}>See what changes</button></> : null}</p>}
+      {removing && <RemoveModuleDialog m={m} onClose={() => setRemoving(false)} onRemoved={() => go('/modules')} />}
+      {updating && <HubModuleDialog id={m.id} version={hub.update ?? undefined} sources={sources} onClose={() => setUpdating(false)}
+        onDone={(msg) => { setUpdating(false); setNote(msg); load() }} />}
       {m.errors.length > 0 && <div className="error">{m.errors.map((e) => <div key={e}>{e}</div>)}</div>}
       <nav className="section-nav">
         {sections.map(([a, label]) => <a key={a} href={`#/modules/${encodeURIComponent(m.id)}`} onClick={(e) => { e.preventDefault(); document.getElementById(`mod-${a}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>{label}</a>)}
@@ -499,7 +531,9 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
             <p className="lead">{m.description}</p>
             {m.notes && m.notes.split(/\n\s*\n/).map((para, i) => <p key={i} className="muted">{para}</p>)}
             {m.homepage && <p className="small"><Icon name="link" size={13} /> <a className="accent" href={m.homepage} target="_blank" rel="noreferrer">{m.homepage}</a></p>}
-            {m.source === 'builtin' && <p className="muted small">Built-in module. <em>Customize</em> saves your copy under the same id in the workspace, which then replaces the built-in one.</p>}
+            <p className="muted small">{hub.state === 'hub' ? <>From the hub, unchanged. <em>Edit</em> changes your copy in the workspace; it then counts as modified, and an update asks which version to keep.</>
+              : hub.state === 'modified' ? <>From the hub, changed in this workspace. An update asks whether to take the new version or keep yours.</>
+                : <>A module of your own: it lives only in <code>modules/{m.id}/</code> of this workspace.</>}</p>
           </section>
 
           <section id="mod-inputs" className="card">
@@ -570,8 +604,8 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
               <dt>Category</dt><dd>{m.category}</dd>
               <dt>Systems</dt><dd>{m.os.length ? m.os.join(', ') : 'any'}</dd>
               <dt>Run order</dt><dd>{m.order} <span className="muted small">(lower runs first)</span></dd>
-              <dt>Version</dt><dd>{m.version}</dd>
-              <dt>Source</dt><dd>{m.source === 'builtin' ? 'built-in' : m.overrides ? 'workspace, replaces the built-in' : 'workspace'}</dd>
+              <dt>Version</dt><dd>{hub.version ?? m.version}{hub.update && <> <HubUpdateBadge version={hub.update} /></>}</dd>
+              <dt>Source</dt><dd>{sourceLabel(hub.source, sources)} <HubStateBadge state={hub.state} /></dd>
               <dt>Ports</dt><dd className="chips">{m.ports.length ? m.ports.map((p) => <span key={`${p.port}${p.proto}`} className="chip">{p.port}/{p.proto ?? 'tcp'}{p.label ? ` ${p.label}` : ''}</span>) : <span className="muted">none</span>}</dd>
             </dl>
           </Card>

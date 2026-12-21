@@ -175,3 +175,41 @@ describe('the commit of a save', () => {
     expect(lastSave()).toEqual({ commit: null, pending: true })
   })
 })
+
+describe('hub calls', () => {
+  it('carries what still uses a module when the hub refuses to remove it', async () => {
+    fetchMock.mockResolvedValueOnce(json({ detail: 'module docker is still in use', used_by: ['vm:web-01', 'baseline'] }, 409))
+    const err = await failure(mod.api.hubRemove('docker'))
+    expect(requests()).toEqual(['DELETE /api/hub/modules/docker'])
+    expect(err.message).toBe('module docker is still in use')
+    expect(err.usedBy).toEqual(['vm:web-01', 'baseline'])
+  })
+
+  it('sends an archive as a form, so the browser writes the multipart header', async () => {
+    fetchMock.mockResolvedValueOnce(json({ installed: [{ id: 'motd', version: '1.0.0' }], commit: 'abc' }))
+    const file = new File(['x'], 'motd-1.0.0.tar.gz')
+    await mod.api.hubUpload(file, true)
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('/api/hub/upload?replace=true')
+    expect(init?.headers).toBeUndefined()
+    expect(init?.body).toBeInstanceOf(FormData)
+    expect((init!.body as FormData).get('file')).toBeInstanceOf(File)
+  })
+
+  it('asks for the preview of a version and names version and mode in an update', async () => {
+    fetchMock.mockImplementation(async () => json({}))
+    await mod.api.hubModule('docker')
+    await mod.api.hubModule('docker', '1.0.0')
+    await mod.api.hubUpdate('nginx', { version: '1.2.0', mode: 'keep' })
+    await mod.api.hubInstallSet('base')
+    await mod.api.hubInstallSet('base', { baseline: true })
+    await mod.api.hubAddImage('debian-13')
+    await mod.api.hubAddImage('debian-13', true)
+    expect(requests()).toEqual(['GET /api/hub/modules/docker', 'GET /api/hub/modules/docker?version=1.0.0',
+      'POST /api/hub/modules/nginx/update', 'POST /api/hub/sets/base/install', 'POST /api/hub/sets/base/install',
+      'POST /api/hub/images/debian-13/add', 'POST /api/hub/images/debian-13/add'])
+    const bodies = fetchMock.mock.calls.map(([, init]) => init?.body)
+    expect(bodies.slice(2)).toEqual(['{"version":"1.2.0","mode":"keep"}', '{"images":false,"baseline":false}',
+      '{"images":false,"baseline":true}', '{}', '{"default":true}'])
+  })
+})
