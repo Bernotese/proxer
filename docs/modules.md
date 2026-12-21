@@ -36,6 +36,8 @@ user is not root).
    `ok`. If not, the step is **fixed** and reported as `changed`, with what differed.
 4. A failed step stops that module (`failed`); the other modules still run.
 5. Handlers that were notified by a changed step run once each at the end of the module.
+6. After the last module, the [service checks](#service-checks) of every module that was applied run: does the
+   service really answer? A check that does not succeed in time makes its module `failed`.
 
 In **check mode** (job `check`, and guest drift checks) nothing is fixed: a differing step is
 reported as `drift`. Steps without a real check are left out of drift reports: plain
@@ -67,6 +69,7 @@ ports:                    # informational, shown in the UI
 inputs: {}                # see below
 steps: []                 # see below
 handlers: {}              # name -> one step
+checks: []                # does it really answer? see "Service checks"
 ```
 
 ### Inputs
@@ -219,6 +222,47 @@ handlers:
 A handler is one step (same types and keys). It runs once at the end of the module, only when a
 step that notified it changed something.
 
+### Service checks
+
+A step says that something is set up; a check says that it **answers**. Checks run on the machine itself, so they
+also reach what listens only on `127.0.0.1` or sits behind a firewall, and they change nothing.
+
+```yaml
+checks:
+  - {name: Web page, http: "http://127.0.0.1:{{ inputs.port }}/login", expect: 200, contains: Sign in}
+  - {name: Database port, tcp: 5432}
+  - {name: Unit, service: nginx}
+  - {name: Accepts connections, command: pg_isready -q}
+```
+
+Each check has exactly one type:
+
+| Type | Good when | Options |
+|---|---|---|
+| `http: URL` | The status is below 400 (redirects are not followed) | `expect`: a status code (`200`), a class (`2xx`), a list of them or `any`; `contains`: text the answer must have; `verify: false`: do not check the TLS certificate; `address`: connect there instead of looking the host name up |
+| `tcp: PORT` | The port takes a connection | `host` (default `127.0.0.1`) |
+| `service: UNIT` | The systemd unit is active | |
+| `command: SHELL` | It ends with exit code 0; otherwise its last line is the reason | |
+
+And these keys, all optional:
+
+| Key | Meaning |
+|---|---|
+| `name` | What the UI and messages call it; name what a person would miss ("Web page", not "curl") |
+| `when`, `loop` | As in steps |
+| `timeout` | Seconds for one attempt, 1 to 60 (default 5) |
+| `wait` | Seconds a run keeps asking before it calls the service down, 0 to 900 (default 60); raise it for slow starters |
+
+- Values are templates with `inputs`, `vm` and `facts`, but **without secrets**: a check is stored and shown as it is.
+  For a page behind a login, expect the status it gives without one (`expect: [200, 401]`); for "anything but a server
+  error", as behind a reverse proxy, `expect: [2xx, 3xx, 4xx]`.
+- A `command` runs as root every few minutes: it must only look. Prefer the other types.
+- `http` uses curl. Without curl on the machine, plain HTTP still works, HTTPS cannot be asked.
+- After the run Proxer keeps the checks as they were rolled out and asks them again every few minutes
+  ([user guide](user-guide.md#service-checks-does-it-really-answer)). A change to a module or an input takes effect with
+  the next **Apply software**.
+- Check mode (job `check`) and the drift check do not run them.
+
 ## Complete example
 
 ```yaml
@@ -245,6 +289,8 @@ steps:
 handlers:
   up:
     command: {cmd: docker compose pull -q && docker compose up -d, chdir: /opt/uptime-kuma}
+checks:
+  - {name: Web page, http: "http://127.0.0.1:{{ inputs.port }}/", wait: 120}
 ```
 
 ```yaml
@@ -265,11 +311,12 @@ services:
 2. List the inputs the user should fill in, with defaults.
 3. Write steps from the table above: packages first, then repos/files/templates, then services.
    Notify a handler from config files instead of restarting every time.
-4. Check it: the editor shows problems live; `POST /api/modules/validate` does the same for a
+4. Say with `checks` what must answer afterwards (a page, a port), so a run that ends green means it works.
+5. Check it: the editor shows problems live; `POST /api/modules/validate` does the same for a
    draft, `GET /api/modules/<id>` lists errors of a saved module (unknown step type or parameter,
    missing parameter, missing template, unknown handler, bad pattern). `GET /api/schema/module`
    is the JSON Schema, `GET /api/step-types` lists every step type with its parameters.
-5. Add it to a VM and run **Check software** (job `check`, nothing is changed) to see what it would do,
+6. Add it to a VM and run **Check software** (job `check`, nothing is changed) to see what it would do,
    then **Apply software** (job `configure`).
 
 Tips: keep one module per service or concern (the hub's base setup and router are split that way), and give

@@ -1,6 +1,6 @@
 import { liveState } from '../components/LiveStatus'
 import { machineHref } from '../machines'
-import type { CertificateOut, Drift, HostOut, Job, ScheduleRow, StatusReport, UpdateReport, VMOut } from '../types'
+import type { CertificateOut, Drift, HostOut, Job, ScheduleRow, ServiceMachine, StatusReport, UpdateReport, VMOut } from '../types'
 import { runTitle } from './jobUtils'
 
 /** Pending package and container image updates of one machine. */
@@ -66,6 +66,7 @@ export type DashboardData = {
   jobs: Job[]
   updates: Record<string, UpdateReport>
   drift: Drift | null
+  services: ServiceMachine[]
   certificates: CertificateOut[]
   schedules: ScheduleRow[]
   /** workspace files Proxer cannot read: kind → file → error */
@@ -103,6 +104,12 @@ export function attention(d: DashboardData, now: number): AttentionItem[] {
     if (host.enabled && connection.ok === false) {
       items.push({ key: `host-${host.name}`, tone: 'bad', text: `Host ${host.name}: the last connection check failed`, detail: connection.error ?? undefined, href: machineHref(host.name, 'host') })
     }
+  }
+  for (const m of d.services) {
+    const kind = d.hosts.some((h) => h.host.name === m.name) ? 'host' : undefined
+    const down = m.checks.filter((c) => c.status === 'failed')
+    if (down.length) items.push({ key: `services-${m.name}`, tone: 'bad', text: `${m.name}: ${down.length === 1 ? `${down[0].name} does not answer` : `${down.length} services do not answer`}`, detail: down.length === 1 ? down[0].reason : names(down.map((c) => c.name)), href: machineHref(m.name, kind) })
+    else if (m.error) items.push({ key: `services-${m.name}`, tone: 'warn', text: `${m.name}: the services could not be checked`, detail: m.error, href: machineHref(m.name, kind) })
   }
   for (const c of d.certificates) {
     const s = c.status

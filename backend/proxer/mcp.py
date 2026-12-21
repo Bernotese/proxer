@@ -154,6 +154,8 @@ ACTIONS: dict[str, tuple[str, str]] = {  # action -> (what target names, what it
                   "Changes nothing."),
     "nas-apply": ("a connection id, or none for every NAS connection", "Create and update owned datasets, "
                   "volumes and shares; removes shares only."),
+    "service-check": ("a machine, or none for all", "Ask the service checks of the modules: do the services answer? "
+                      "Changes nothing. Result: get_service_checks."),
     "certificate": ("a certificate id, or none for every enabled one that is due", "Issue or renew a "
                     "Let's Encrypt certificate."),
 }
@@ -190,7 +192,7 @@ def _modules_brief(data: Any, args: dict) -> Any:
     """The module list without what only the editor needs: with it a workspace of 30 modules is too long."""
     if not isinstance(data, list):
         return data
-    drop = ("notes", "icon", "homepage", "steps", "step_info", "handlers", "order", "overrides")
+    drop = ("notes", "icon", "homepage", "steps", "step_info", "handlers", "checks", "order", "overrides")
     return [{k: v for k, v in m.items() if k not in drop} | {
         "inputs": {name: {k: i.get(k) for k in ("type", "default", "required", "label") if i.get(k) not in (None, "")}
                    for name, i in (m.get("inputs") or {}).items() if isinstance(i, dict)}}
@@ -387,6 +389,14 @@ TOOLS: list[Tool] = [
     Tool("get_updates", "Last update check per VM: pending apt packages (security ones marked), reboot needed, "
                         "Docker images and compose stacks with newer versions.",
          "GET", lambda a: "/api/updates", sample="/api/updates"),
+    Tool("get_service_checks", "Do the services answer? Per machine the last result of every service check its "
+                               "modules brought: name, module, type, target, status (ok, failed, unknown = could not "
+                               "be asked), reason, ms (answer time), checked, since. They are asked every few minutes; "
+                               "start_job('service-check', machine) asks now. waiting = modules with checks that no "
+                               "run has applied yet. history=true adds the last 24 hours in 15-minute steps "
+                               "[start, ok, failed, unknown, mean ms].",
+         "GET", lambda a: "/api/service-checks", {"history": {"type": "boolean"}},
+         query=lambda a: {"history": "true"} if a.get("history") else {}, sample="/api/service-checks"),
     Tool("get_vulnerabilities", "Known vulnerabilities per VM from the last scan (runs with start_job('updates')): "
                                 "advisory, CVE, severity, package, installed and fixed version, and fix: fixable (an "
                                 "apt update fixes it; install with start_job('upgrade', target, {packages: [...]}), "
@@ -407,6 +417,7 @@ TOOLS: list[Tool] = [
                       "proxy-check and proxy-apply (proxy hosts and certificates of a proxy connection, the same "
                       "way), "
                       "nas-check and nas-apply (datasets, volumes and shares of a NAS connection, the same way). "
+                      "service-check (do the services answer; target = machine or none for all), "
                       "certificate (issue or renew a Let's Encrypt certificate: target = certificate id, "
                       "or none for every enabled one that is due; options.force). "
                       "apply/deploy take options allow_destroy, allow_replace (replace = a VM whose image, "
@@ -421,7 +432,7 @@ TOOLS: list[Tool] = [
          {"action": {"type": "string", "enum": ["plan", "apply", "configure", "check", "deploy", "destroy", "drift",
                                                 "image-build", "power", "updates", "upgrade", "dns-check",
                                                 "dns-apply", "proxy-check", "proxy-apply", "nas-check",
-                                                "nas-apply", "certificate"]},
+                                                "nas-apply", "certificate", "service-check"]},
           "target": {"type": "string", "description": "VM name (image id; connection id for dns-*, proxy-* and "
                                                       "nas-*; "
                                                       "certificate id); omit for all"},

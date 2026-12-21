@@ -47,7 +47,7 @@ integrations/<id>.yaml  connections to external applications: endpoint, secret r
 certificates/<id>.yaml  Let's Encrypt certificates: domains, DNS connection, target secret, deploy job
 subnets/<id>.yaml     networks: ranges Proxer assigns from, DHCP ranges, reservations
 AGENTS.md             guide for people and AIs; rewritten on every start
-.proxer/              runtime, git-ignored: jobs/ (runs), drift.json, updates.json, vulns.json,
+.proxer/              runtime, git-ignored: jobs/ (runs), drift.json, updates.json, vulns.json, service-checks/,
                       outputs.json (addresses), schedules.json (trigger state), job-tokens.json
                       (hashes of the jobs' trigger tokens), vault.enc (secret store),
                       vault-audit.jsonl, integrations.json (DNS records, proxy hosts and NAS items Proxer owns,
@@ -379,6 +379,18 @@ certificate has another serial than the stored one, which is also what starts th
 `certs.start_pending_deploys` runs when a run ends (`JobRunner.idle`) and on every scheduler tick,
 so the job is queued behind the current run and survives a restart.
 
+### Service checks
+
+`checks` in module.yaml (`engine/servicechecks.py`): http, tcp, service and command, asked over SSH on the machine.
+`run_modules` asks them after the last module; a check that fails fails its module. What was asked is then stored,
+rendered, in `.proxer/service-checks/<machine>.json` together with the results and 24 hours of history in 15-minute
+steps. `ServiceMonitor` (`servicechecks.py`, its own thread, not a run) asks the **stored** checks again every
+`service_check_interval_min` minutes, four machines at a time. So a change in the workspace never runs anything on a
+machine before it is rolled out, and secrets, which checks cannot use, are never in the file. It skips a machine
+a changing run works on, and drops answers that a run started in between may have spoiled. Changes of a
+result go to the notification event `service`. The checks are kept per source: the machine's own modules, or
+`job:<id>` for the module list of a job. Deleting, destroying or replacing a machine forgets them.
+
 ### Drift
 
 - **Infrastructure:** a plan without applying. Each difference is an item with spec value and
@@ -513,6 +525,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/history/pending` | Changes that are saved but that git could not commit yet (`message`, `author`, `paths`). Every route that saves to the workspace answers with the header `X-Proxer-Commit`: the short hash of the commit, `unchanged`, or `pending` |
 | GET | `/api/logs[?level=&after=&limit=&q=]` | The service log (admins): last 2000 lines in memory, redacted (`proxer/logs.py`); level from `log_level` in `proxer.yaml` or `PROXER_LOG_LEVEL` |
 | GET | `/api/rollout[?vm=]` | Rollout preview by stage: spec commits since the last rollout, Proxmox plan, modules per guest, last drift check, and which stages each action runs |
+| GET | `/api/service-checks[?history=true]` | Service checks per machine: last result, reason, answer time, since when, modules whose checks start with the next configure run (`waiting`); with `history` the last 24 hours |
 | GET | `/api/vulns[?severity=&fixable=]` | Last vulnerability scan per VM (`engine/vulns.py`: dpkg/apk inventory over SSH, host and container images, matched against OSV.dev, fix state from the apt candidates and registry digests) |
 | GET | `/api/integrations`, `/api/integrations/types` | Connections with provider label, capabilities, last status and DNS counts (`{integrations, broken}`); the providers with supported products, credentials help and the JSON Schema of their `config` |
 | GET, PUT, DELETE | `/api/integrations/{id}` | One connection with its last DNS check (`dns`), the records Proxer owns (`owned`) and wants (`desired`); create or change it (`config` checked by the provider; the author needs read access to a new secret reference, also when the endpoint, the type or the TLS rules change; the secret's environment must allow jobs; `?create=true` answers 409 when the id exists); remove it (409 while a job step names it; nothing changes on the application) |
@@ -527,7 +540,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/integrations/{id}/nas` | NAS connection, without asking the NAS: the last check or apply (`report`: `items`, `counts`) and the wanted NFS shares with their machines resolved (`nfs`) |
 | GET | `/api/integrations/{id}/nas/overview` | Read from the NAS now (at most ten seconds old): `system`, `pools`, `disks`, `alerts`, `load`, `update`; null parts are explained in `notes` |
 | POST | `/api/integrations/{id}/nas/adopt` | Take over a dataset or share `{kind, key, id}`: a conflict becomes Proxer's, anything else is also written into the connection (one commit). 409 when it is gone, 422 when an entry cannot hold its settings. Changes nothing on the NAS |
-| POST | `/api/jobs` `{action, target, options}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `image-build`, `power`, `updates`, `upgrade`, `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply`, `nas-check`, `nas-apply` (target = connection id), `certificate` (target = certificate id or none = every enabled one, `options.force`). 409 with the running `job` when another run is in progress |
+| POST | `/api/jobs` `{action, target, options}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `service-check`, `image-build`, `power`, `updates`, `upgrade`, `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply`, `nas-check`, `nas-apply` (target = connection id), `certificate` (target = certificate id or none = every enabled one, `options.force`). 409 with the running `job` when another run is in progress |
 | GET | `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/stream` | Runs, one run with log, events and pipeline state, live SSE |
 | POST | `/api/jobs/{id}/cancel`, `/api/jobs/{id}/rerun` | Cooperative cancel; run again |
 | GET/PUT/DELETE | `/api/job-defs`, `/api/job-defs/{id}` | Job definitions with last runs, next run, token state |

@@ -159,6 +159,7 @@ function AllSettings({ authEnabled, minPassword = 8 }: { authEnabled: boolean; m
               <Field label="Template VM IDs from"><input type="number" value={s.template_vmid_min} onChange={(e) => set({ template_vmid_min: Number(e.target.value) })} /></Field>
               <Field label="to"><input type="number" value={s.template_vmid_max} onChange={(e) => set({ template_vmid_max: Number(e.target.value) })} /></Field>
               <Field label="Drift check every (min)" hint="0 = off"><input type="number" min={0} value={s.drift_interval_min} onChange={(e) => set({ drift_interval_min: Number(e.target.value) })} /></Field>
+              <Field label="Service checks every (min)" hint="Do the services answer? 0 = only in runs"><input type="number" min={0} max={1440} value={s.service_check_interval_min} onChange={(e) => set({ service_check_interval_min: Number(e.target.value) })} /></Field>
             </div>
             <div className="row gap">
               <Field label="Backup before a VM is replaced" hint="A replace deletes the VM with its disks. Proxer looks for its newest backup on Proxmox's backup storages; if they cannot be read, the answer is “unknown”.">

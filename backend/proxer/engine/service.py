@@ -13,11 +13,13 @@ from typing import Any
 from ..grants import freeze
 from ..models import VM, Host, Machine, ModuleSelection
 from ..proxmox import ProxmoxClient, ProxmoxError, StatusService
-from ..store import BASELINE_SECRETS, Store, input_secret_name
+from ..servicechecks import ServiceChecks
+from ..store import BASELINE_SECRETS, JOB_SECRETS, Store, input_secret_name
 from . import EngineError, Reporter, cancelled
 from .containers import ensure_login
 from .images import ImageBuilder
 from .modules import RunResult, run_modules, vm_context
+from .servicechecks import ask_all
 from .ssh import Connection, SSHConnection
 from .steps import StepError
 from .updates import UpdateReport, UpgradeOptions, collect, health, upgrade, wait_healthy
@@ -39,6 +41,7 @@ from .vulns import Osv, finding_key, new_findings
 from .vulns import scan as vuln_scan
 
 log = logging.getLogger(__name__)
+SERVICE_WAIT = 10  # seconds a service check is asked again before it counts as failed, outside of a rollout
 SSH_KEY = re.compile(r"^(ssh-|ecdsa-|sk-)\S+ AAAA\S+")
 
 
@@ -55,6 +58,10 @@ class Engine:
         # Called after an update check with the report of every checked machine; returns a log line.
         self.on_updates: Callable[[list[dict]], str | None] | None = None
         self.template_http = None  # tests put an httpx.Client here (download of a container template)
+        # The service checks of every machine and what they said last (proxer/servicechecks.py)
+        self.service_state = ServiceChecks(store.state_dir / "service-checks")
+        # Called with the service checks whose answer changed in a run: a service that is down or back.
+        self.on_services: Callable[[list[dict]], None] | None = None
         self.certbot = None  # tests put a fake runner here (engine/certs.py: Runner)
         self.health_sleep: Callable[[float], None] = time.sleep  # the pause of a staged update's health check
 
@@ -154,6 +161,7 @@ class Engine:
             def on_vmid(name: str, vmid: int) -> None:
                 # Also after a replace: the rebuilt guest has a new host key and maybe a new address.
                 self.forget_host_key(name, vmid)
+                self.service_state.forget(name)  # nothing of what was checked is installed there yet
                 self.store.record_address(name, vmid, [])
                 self.store.set_vmid(name, vmid)
                 created.append(name)
@@ -185,6 +193,7 @@ class Engine:
                     out = self.store.load_outputs()
                     for name, vmid in applier.destroyed:
                         self.forget_host_key(name, vmid)
+                        self.service_state.forget(name)
                         if (out.get(name) or {}).get("vm_id") in (vmid, str(vmid)):
                             out.pop(name, None)
                     self.store.save_outputs(out)
@@ -250,6 +259,7 @@ class Engine:
                 try:
                     applier.destroy(vp.vmid or 0, vp.node, vp.vm.name, container=vp.vm.is_container)
                     self.forget_host_key(vp.vm.name, vp.vmid)
+                    self.service_state.forget(vp.vm.name)
                     out = self.store.load_outputs()
                     out.pop(vp.vm.name, None)
                     self.store.save_outputs(out)
@@ -349,7 +359,7 @@ class Engine:
                     res = run_modules(conn, ctx, sels, mods,
                                       run_secrets, r, check_only=check_only, vault=self.store.vault,
                                       actor=_actor(r), check=self.store.grants.checker(places, mods),
-                                      stored=stored)
+                                      stored=stored, sleep=self.health_sleep)
                 except Exception as e:  # noqa: BLE001 - one machine must not end the run for the others
                     # run_modules raises a masked StepError for anything unexpected; other types stay unnamed
                     msg = str(e) if isinstance(e, StepError) else f"unexpected {type(e).__name__}"
@@ -358,6 +368,9 @@ class Engine:
                     r.event("host", vm=vm.name, status="failed", error=msg)
                     results.append(RunResult(vm=vm.name, error=msg))
                     continue
+                if not check_only and not res.error:
+                    source = "" if modules is None else "job:" + (place or "").removeprefix(JOB_SECRETS)
+                    self._services_applied(vm, source, res)
                 counts = ", ".join(f"{n} {k}" for k, n in sorted(res.counts().items())) or "nothing to do"
                 if not res.error:
                     r.log(f"{'✘' if res.failed else '✔'} {vm.name}: {counts}")
@@ -367,6 +380,105 @@ class Engine:
             if c:
                 c.close()
         return results
+
+    # --- service checks -------------------------------------------------------------
+    def _services_applied(self, vm: Machine, source: str, res: RunResult) -> None:
+        """Remember the service checks of the modules a run has applied, and their first answers."""
+        try:
+            changes = self.service_state.applied(
+                vm.name, source, res.service_checks,
+                keep=[r.module for r in res.results if r.module not in res.service_checks],
+                jobs={j.id: {m.id for st in j.stages for step in st.steps for m in step.modules or []}
+                      for j in self.store.list_jobdefs()})
+            self._services_changed(changes)
+        except (OSError, ValueError) as e:
+            log.warning("%s: service checks not saved: %s", vm.name, type(e).__name__)
+
+    def _services_changed(self, changes: list[dict]) -> None:
+        if changes and self.on_services:
+            try:
+                self.on_services(changes)
+            except Exception as e:  # noqa: BLE001 - a notification never fails a check
+                log.warning("notification about services failed: %s", type(e).__name__)
+
+    def ask_services(self, r: Reporter, name: str, wait: int = SERVICE_WAIT,
+                     keep: Callable[[], bool] = lambda: True) -> list[dict] | None:
+        """Ask a machine's service checks and save the answers; returns what changed (None: the machine is
+        left alone, or has none). ``keep``: asked at the end, False throws the answers away."""
+        checks = self.service_state.checks(name)
+        vm = self.store.try_machine(name)
+        if not vm or not checks:
+            r.log(f"– {name}: no service checks yet (they are set up when a run applies its modules)")
+            return None
+        c = self._client_or_none()
+        try:
+            left_alone, down = self._not_now(vm, c)
+            host = None if left_alone or down else self.address(vm, c)
+        finally:
+            if c:
+                c.close()
+        if left_alone:
+            r.log(f"– {name}: skipped, {left_alone}")
+            r.event("host", vm=name, status="skipped", note=left_alone)
+            return None
+        if not host:
+            down = down or "no address yet (static IP, or a running guest agent, is needed)"
+        results: dict[str, dict] = {}
+        if not down:
+            found = ask_all(self.connect(vm, str(host)), [ch for _, _, ch in checks], wait=wait,
+                            sleep=self.health_sleep, stop=lambda: cancelled(r))
+            results = {k: res for (k, _, _), res in zip(checks, found, strict=True)}
+            if all(x["status"] == "unknown" for x in found):
+                down = found[0]["reason"]
+        if not keep():
+            return None
+        for key, module, ch in checks:
+            res = results.get(key) or {"status": "unknown", "reason": down, "ms": None}
+            mark = {"ok": "✔", "failed": "✘", "unknown": "!"}[res["status"]]
+            took = f" ({res['ms']} ms)" if res["status"] == "ok" and res["ms"] is not None else ""
+            r.log(f"{mark} {name} · {module} · {ch['name']}: {res['reason'] or 'answers'}{took}")
+            r.event("task", vm=name, module=module, step=f"check: {ch['name']}", detail=res["reason"] or "",
+                    status="ok" if res["status"] == "ok" else "failed")
+        return self.service_state.record(name, results, down)
+
+    def services(self, r: Reporter, names: list[str] | None = None) -> bool:
+        """The run ``service-check``: ask the service checks now. False when one of them did not succeed."""
+        targets = names if names is not None else \
+            [m.name for m in self.store.list_machines() if self.service_state.load(m.name)["modules"]]
+        if not targets:
+            r.log("No machine has service checks yet: they are set up when a run applies modules that have some")
+        ok = True
+        for name in targets:
+            if cancelled(r):
+                r.log("! cancelled: the remaining machines are skipped")
+                break
+            changes = self.ask_services(r, name)
+            if changes is None:
+                continue
+            self._services_changed(changes)
+            view = self.service_state.view(name)
+            ok = ok and not view["error"] and all(x["status"] == "ok" for x in view["checks"])
+        return ok
+
+    def _not_now(self, vm: Machine, c: ProxmoxClient | None) -> tuple[str | None, str | None]:
+        """(why a machine is left alone on purpose, why it cannot be reached although it should run)."""
+        if isinstance(vm, Host):
+            return ("disabled in the spec" if not vm.enabled else self.hands_off(vm, c)), None
+        if not vm.vmid:
+            return "not created on Proxmox yet", None
+        if off := self.hands_off(vm, c):
+            return off, None
+        if not vm.started:
+            return "not started in the spec", None
+        if c is not None:
+            node = vm.node or self.store.load_settings().default_node
+            try:
+                st = c.get(f"/nodes/{node}/{api_of(vm)}/{vm.vmid}/status/current") or {}
+                if st.get("status") != "running":
+                    return None, f"not running on Proxmox ({st.get('status') or 'unknown'})"
+            except ProxmoxError as e:  # cannot tell; try SSH anyway
+                log.debug("%s: status of VM %s not readable: %s", vm.name, vm.vmid, e)
+        return None, None
 
     def hands_off(self, vm: Machine, c: ProxmoxClient | None) -> str | None:
         """Why runs leave this machine alone, or None. An imported VM: guest included, until it carries the
@@ -400,24 +512,9 @@ class Engine:
                 raise EngineError(f"no machine named {', '.join(unknown)} in the spec")
             vms = [v for v in vms if v.name in names]
         out = []
-        s = self.store.load_settings()
         for vm in vms:
-            note = None
-            if isinstance(vm, Host):
-                note = "disabled in the spec" if not vm.enabled else self.hands_off(vm, c)
-            elif not vm.vmid:
-                note = "not created on Proxmox yet"
-            elif off := self.hands_off(vm, c):
-                note = off
-            elif not vm.started:
-                note = "not started in the spec"
-            elif c is not None:
-                try:
-                    st = (c.get(f"/nodes/{vm.node or s.default_node}/{api_of(vm)}/{vm.vmid}/status/current") or {})
-                    if st.get("status") != "running":
-                        note = f"not running on Proxmox ({st.get('status') or 'unknown'})"
-                except ProxmoxError as e:  # cannot tell; try SSH anyway
-                    log.debug("%s: status of VM %s not readable: %s", vm.name, vm.vmid, e)
+            left_alone, down = self._not_now(vm, c)
+            note = left_alone or down
             host = None if note else self.address(vm, c)
             if not note and not host:
                 note = "no address yet (static IP, or a running guest agent, is needed)"
@@ -588,6 +685,11 @@ class Engine:
         Returns (ok, what is wrong, a reboot is still due)."""
         conn = self.guest(vm, host, r)
         before = health(conn) if staged else None
+        # The service checks that succeed before the update have to succeed after it.
+        checks = [ch for _, _, ch in self.service_state.checks(vm.name)] if staged else []
+        if checks:
+            checks = [ch for ch, res in zip(checks, ask_all(conn, checks, wait=0), strict=True)
+                      if res["status"] == "ok"]
         what = ", ".join(k for k, v in (("apt", opts.apt), ("docker", opts.docker), ("reboot", opts.reboot)) if v)
         r.log(f"… {vm.name}: updating ({what or 'nothing selected'}) on {host}")
         ok = upgrade(conn, vm.name, r, opts)
@@ -602,7 +704,8 @@ class Engine:
         reboot_due = bool(data.get("reboot_required"))
         if staged and ok:
             r.log(f"… {vm.name}: health check (at most {opts.health_timeout} s)")
-            problems = wait_healthy(conn, vm.name, r, before, opts.health_timeout, sleep=self.health_sleep)
+            problems = wait_healthy(conn, vm.name, r, before, opts.health_timeout, sleep=self.health_sleep,
+                                    checks=checks)
             ok = not problems
             if ok:
                 r.log(f"✔ {vm.name}: healthy" + ("; a reboot is still due, so the check ran on what was "

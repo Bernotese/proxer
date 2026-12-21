@@ -42,7 +42,7 @@ from .store import JOB_SECRETS
 log = logging.getLogger(__name__)
 
 # Actions that run per machine and so draw one box per host.
-PER_HOST = {"configure", "check", "updates", "upgrade", "power"}
+PER_HOST = {"configure", "check", "updates", "upgrade", "power", "service-check"}
 # Actions whose host scope matters at all (apply/deploy limit the plan to these machines).
 SCOPED = PER_HOST | {"apply", "deploy"}
 MAX_PARAM_LEN = 1000
@@ -358,6 +358,9 @@ def _per_host(rep: StepReporter, engine: Engine, a: str, hosts: list[str], opts:
                     status = "failed"
             elif a == "upgrade":
                 if not engine.update(rep, [h], opts):
+                    status = "failed"
+            elif a == "service-check":
+                if not engine.services(rep, [h]):
                     status = "failed"
             elif a == "power":
                 engine.power(rep, h, str(opts.get("action", "start")))

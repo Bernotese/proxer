@@ -24,6 +24,7 @@ import ipaddress
 import json
 import logging
 import re
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -35,7 +36,8 @@ from jinja2.sandbox import ImmutableSandboxedEnvironment, SecurityError
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from ..models import Host
-from . import Reporter
+from . import Reporter, cancelled
+from .servicechecks import CheckError, ask_all, check_label, lint_checks, normalize
 from .ssh import Connection
 from .steps import COMMON_KEYS, STEP_SCHEMA, STEP_TYPES, Step, StepError, q
 
@@ -139,6 +141,8 @@ class Module(BaseModel):
     inputs: dict[str, Input] = Field(default_factory=dict)
     steps: list[dict[str, Any]] = Field(default_factory=list)
     handlers: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    # What proves that the service answers (engine/servicechecks.py); asked after a run and then periodically
+    checks: list[dict[str, Any]] = Field(default_factory=list)
     source: str = "workspace"  # where it was loaded from; always the workspace (modules/<id>/) since the hub
     path: str = ""
     errors: list[str] = Field(default_factory=list)
@@ -184,7 +188,7 @@ class Module(BaseModel):
 
 
 SPEC_ORDER = ["id", "name", "description", "notes", "category", "icon", "homepage", "version", "min_proxer", "os",
-              "requires", "conflicts", "order", "ports", "inputs", "steps", "handlers"]
+              "requires", "conflicts", "order", "ports", "inputs", "steps", "handlers", "checks"]
 STEP_KEY_ORDER = ["name", "when", "loop"]
 
 
@@ -233,7 +237,7 @@ def clean_spec(spec: dict) -> dict:
             dflt = Input().model_dump()
             v = {k: {ik: iv for ik, iv in (i or {}).items() if ik == "type" or dflt.get(ik, object()) != iv}
                  for k, i in v.items()}
-        elif key in ("steps",) and isinstance(v, list):
+        elif key in ("steps", "checks") and isinstance(v, list):
             v = [_order_step(x) for x in v]
         elif key == "handlers" and isinstance(v, dict):
             v = {k: _order_step(x) for k, x in v.items()}
@@ -312,6 +316,7 @@ def lint(mod: Module, folder: Path) -> list[str]:
         for h in ([n] if isinstance(n, str) else n or []):
             if h not in mod.handlers:
                 errors.append(f"{label}: notifies unknown handler '{h}'")
+    errors.extend(lint_checks(mod.checks, {k for k, v in mod.inputs.items() if v.type == "secret"}))
     for key, spec in mod.inputs.items():
         if not re.match(r"^[a-z_][a-z0-9_]*$", key):
             errors.append(f"input '{key}': use lowercase letters, digits and _ (it is used as inputs.{key})")
@@ -928,6 +933,8 @@ class RunResult:
     vm: str
     facts: dict = field(default_factory=dict)
     results: list[StepResult] = field(default_factory=list)
+    # {module id: [check with its result]} of the modules that were applied without an error (not in check mode)
+    service_checks: dict[str, list[dict]] = field(default_factory=dict)
     error: str = ""
 
     @property
@@ -978,12 +985,14 @@ class MaskingReporter:
 def run_modules(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mods: dict[str, Module],
                 secrets: dict[str, dict[str, Any]], report: Reporter, check_only: bool = False, vault: Any = None,
                 actor: str = "job", check: Callable[[str, str], str | None] | None = None,
-                stored: dict[str, list[str]] | None = None) -> RunResult:
+                stored: dict[str, list[str]] | None = None,
+                sleep: Callable[[float], None] = time.sleep) -> RunResult:
     """Apply (or with ``check_only`` just check) the modules on one guest. ``secrets``: stored secret
     inputs per module ({module id: {key: value}}, see Store.run_secrets). ``vault`` serves ``secret()``
     and ``vault:<name>`` inputs; ``actor`` (job:<id>) is recorded for what the run reads or generates.
     ``check(module, secret)``: why a module may not use a secret, None when it may (Grants.checker);
     ``stored``: the vault names behind ``secrets``, asked about before a module gets them.
+    At the end the service checks of the applied modules run; one that does not succeed fails its module.
     The result (errors, step labels, details) is masked like the log, so drift.json and the job keep
     no secret either."""
     values = [str(v) for mine in secrets.values() if isinstance(mine, dict) for v in mine.values()
@@ -998,12 +1007,15 @@ def run_modules(conn: Connection, vm: dict, selections: list[tuple[str, dict]], 
     res = RunResult(vm=vm.get("name", conn.host))
     try:
         _run_all(conn, vm, selections, mods, secrets, masker, check_only, access, res, stored or {})
+        if not check_only and not res.error:
+            _service_checks(conn, vm, selections, mods, res, masker, sleep)
     except Exception as e:  # noqa: BLE001 - anything unexpected: never let a secret out in the message
         raise StepError(masker.mask(f"{type(e).__name__}: {e}")) from None
     finally:
         res.error = masker.mask(res.error)
         for r in res.results:
             r.step, r.detail = masker.mask(r.step), masker.mask(r.detail)
+        res.service_checks = masker.mask(res.service_checks)
     return res
 
 
@@ -1126,6 +1138,73 @@ def _run_module(conn: Connection, vm: dict, mod: Module, inputs: dict, facts: di
         one(mod.handlers[h], f"handler {h}")
 
 
+def render_checks(mod: Module, given: dict, vm: dict, facts: dict) -> tuple[list[dict], list[tuple[str, str]]]:
+    """(the module's service checks for this machine, [(name, why it cannot be asked)]). Secret inputs do not
+    exist here, and a value that refers to a secret is refused: checks are stored and shown as they are."""
+    env = make_env(None)
+    inputs = {k: v for k, v in resolve_inputs(mod, given, {}).items() if mod.inputs[k].type != "secret"}
+    ctx = {"inputs": inputs, "vm": vm, "facts": facts, "registered": {}, **NicResolver(vm, facts).helpers()}
+    out: list[dict] = []
+    bad: list[tuple[str, str]] = []
+    names: set[str] = set()
+    for raw in mod.checks:
+        label = check_label(raw)
+        try:
+            loop = raw.get("loop")
+            items = [None] if loop is None else \
+                list((render_value(env, loop, ctx) if isinstance(loop, str) else loop) or [])
+            for item in items:
+                local = {**ctx, "item": item}
+                cond = raw.get("when", True)
+                if not (cond if isinstance(cond, bool) else env.compile_expression(str(cond))(**local)):
+                    continue
+                spec = render_value(env, {k: v for k, v in raw.items() if k not in ("when", "loop")}, local)
+                if any(SECRET_REF in t or t.startswith(VAULT_REF) for t in _strings(spec)):
+                    raise CheckError("it uses an input whose value is a secret")
+                if loop is not None and spec.get("name") and spec["name"] == raw.get("name"):
+                    spec["name"] = f"{spec['name']} ({_item_label(item)})"
+                check = normalize(spec)
+                base, n = check["name"], 2
+                while check["name"] in names:  # the name is the check's identity
+                    check["name"], n = f"{base} #{n}", n + 1
+                names.add(check["name"])
+                out.append(check)
+        except (TemplateError, UndefinedError, SecurityError, KeyError, TypeError, ValueError) as e:
+            bad.append((label, str(e)))
+    return out, bad
+
+
+def _service_checks(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mods: dict[str, Module],
+                    res: RunResult, report: MaskingReporter, sleep: Callable[[float], None]) -> None:
+    """The checks of every module that was applied, after the last one: a later module may restart or shut out
+    an earlier one's service."""
+    broken = {r.module for r in res.results if r.status in ("failed", "skipped")}
+    order, _ = order_modules([s[0] for s in selections], mods)
+    given = dict(selections)
+    vm = {**vm, "all_modules": order}
+    vm.setdefault("machine_modules", order)
+    todo: list[tuple[str, dict]] = []
+    for mid in order:
+        if mid in broken:
+            continue
+        specs, bad = render_checks(mods[mid], given.get(mid, {}), vm, res.facts)
+        for label, why in bad:
+            _record(res, report, res.vm, mid, f"check: {label}", "failed", f"cannot be asked: {why}")
+        res.service_checks[mid] = []
+        todo += [(mid, c) for c in specs]
+    if not todo:
+        return
+    report.log(f"… {res.vm}: {len(todo)} service check(s)")
+    found = ask_all(conn, [c for _, c in todo], sleep=sleep, stop=lambda: cancelled(report.inner),
+                    waiting=lambda c, r: report.log(f"… {res.vm} · {c['name']}: {r['reason']}, asking again for "
+                                                    f"up to {c['wait']} s"))
+    for (mid, c), got in zip(todo, found, strict=True):
+        res.service_checks[mid].append({**c, **got})
+        ok = got["status"] == "ok"
+        _record(res, report, res.vm, mid, f"check: {c['name']}", "ok" if ok else "failed",
+                "" if ok else got["reason"] if c["type"] == "command" else f"{c['target']}: {got['reason']}")
+
+
 def _item_label(item: Any) -> str:
     """A loop item as a short label: lists as words, dicts by their first value."""
     if isinstance(item, list | tuple):
@@ -1146,11 +1225,14 @@ def _record(res: RunResult, report: Reporter, vm: str, module: str, step: str, s
     report.event("task", vm=vm, module=module, step=step, status=status, detail=detail)
 
 
+PREVIEW_FACTS: dict[str, Any] = {"os_id": "ubuntu", "os_version": "24.04", "codename": "noble", "arch": "amd64",
+                                 "cpus": 0, "memory_mb": 0, "interfaces": []}
+
+
 def plan_lines(mod: Module, inputs: dict, vm: dict) -> list[str]:
     """Steps as they would run, for the preview in the VM editor (no guest needed)."""
     env = make_env(Path(mod.path))
-    facts = {"os_id": "ubuntu", "os_version": "24.04", "codename": "noble", "arch": "amd64",
-             "hostname": vm.get("name", ""), "cpus": 0, "memory_mb": 0, "interfaces": []}
+    facts = {**PREVIEW_FACTS, "hostname": vm.get("name", "")}
     ctx = {"inputs": inputs, "vm": vm, "facts": facts, "registered": {}, "item": None,
            **NicResolver(vm, facts, preview=True).helpers()}
     out = []
@@ -1165,3 +1247,12 @@ def plan_lines(mod: Module, inputs: dict, vm: dict) -> list[str]:
             pass
         out.append(f"  - {label}")
     return out
+
+
+def check_lines(mod: Module, given: dict, vm: dict) -> list[str]:
+    """The service checks that follow the steps, for the same preview."""
+    if not mod.checks:
+        return []
+    facts = {**PREVIEW_FACTS, "hostname": vm.get("name", "")}
+    checks, _ = render_checks(mod, given, vm, facts)
+    return [f"  ? {c['name']}  ({c['type']} {c['target']})" for c in checks]

@@ -1388,3 +1388,12 @@ button.starting .icon { animation: led-pulse 1.4s ease-in-out infinite; }
 .nas-alerts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .nas-alerts li { display: flex; gap: 10px; align-items: baseline; overflow-wrap: anywhere; }
 .nas-machines { border: 1px solid var(--rule); border-radius: var(--r-2); margin: 0; padding: 8px 12px; display: flex; flex-wrap: wrap; gap: 4px 18px; max-height: 180px; overflow-y: auto; }
+
+/* --- service checks ------------------------------------------------------------------------------ */
+.svc-history { display: inline-flex; gap: 2px; height: 20px; align-items: stretch; }
+.svc-history i { width: 3px; border-radius: 2px; background: var(--rule); }
+.svc-history i.ok { background: var(--led-ok); }
+.svc-history i.bad { background: var(--led-crit); }
+.svc-history i.unknown { background: var(--led-off); }
+.svc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.svc-list code { overflow-wrap: anywhere; }

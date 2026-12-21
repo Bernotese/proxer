@@ -987,7 +987,7 @@ def check_options(action: str, options: dict[str, Any] | None) -> dict[str, Any]
 # --- job definitions (pipelines) -----------------------------------------------------------------
 JobDefAction = Literal["configure", "check", "apply", "deploy", "plan", "drift", "updates", "upgrade",
                        "image-build", "power", "backup", "dns-check", "dns-apply", "proxy-check", "proxy-apply",
-                       "nas-check", "nas-apply", "certificate"]
+                       "nas-check", "nas-apply", "certificate", "service-check"]
 # Actions whose `target` names a connection (integrations/<id>.yaml); empty = every enabled connection
 # with that capability (DNS for dns-*, proxy for proxy-*, nas for nas-*).
 INTEGRATION_ACTIONS = ("dns-check", "dns-apply", "proxy-check", "proxy-apply", "nas-check", "nas-apply")
@@ -1469,6 +1469,8 @@ NOTIFY_EVENTS: dict[str, EventInfo] = {
                                  "not start"),
     "git_failed": EventInfo("Git mirror failed", "The first push that fails, until one works again"),
     "login_locked": EventInfo("Login locked", "Too many failed logins from one address"),
+    "service": EventInfo("Service does not answer", "A service check of a module fails or its machine is not "
+                         "reachable, and when it answers again"),
     "drift": EventInfo("New drift", "Only what the last drift check did not have"),
     "vulns": EventInfo("New vulnerabilities", "From the severity set under Checks and alerts"),
     "updates": EventInfo("New updates", "Packages and container images the last update check did not have", False),
@@ -1677,6 +1679,8 @@ class Settings(BaseModel):
     template_vmid_min: int = Field(9000, ge=100)
     template_vmid_max: int = Field(9999, ge=100)
     drift_interval_min: int = Field(15, ge=0)  # 0 = off
+    # Ask the service checks of the modules on every machine again every N minutes. 0 = only in runs.
+    service_check_interval_min: int = Field(5, ge=0, le=1440)
     # Before a VM is replaced (destroyed and built again) Proxer looks for its newest backup on the backup
     # storages of Proxmox. "warn": plan and run say what was found; "block": without a backup that is at
     # most replace_backup_max_age_hours old the VM is not replaced (also when the storages cannot be

@@ -12,12 +12,14 @@ export type RawStep = Record<string, unknown>
 export type ModuleSpec = {
   id: string; name: string; description?: string; notes?: string; category?: string; icon?: string; homepage?: string
   version?: number | string; min_proxer?: string; os?: string[]; requires?: string[]; conflicts?: string[]; order?: number; ports?: Port[]
-  inputs?: Record<string, ModuleInput>; steps?: RawStep[]; handlers?: Record<string, RawStep>
+  inputs?: Record<string, ModuleInput>; steps?: RawStep[]; handlers?: Record<string, RawStep>; checks?: RawStep[]
 }
 export type Module = {
   id: string; name: string; description: string; notes: string; category: string; icon: string; homepage: string
   version: number | string; min_proxer?: string; os: string[]; requires: string[]; conflicts: string[]; order: number; ports: Port[]
   inputs: Record<string, ModuleInput>; steps: string[]; step_info: StepInfo[]; handlers: Record<string, StepInfo>
+  /** the service checks as written in module.yaml: http, tcp, service or command plus options */
+  checks?: RawStep[]
   /** always 'workspace' since the hub: no module ships inside Proxer; where it came from is `hub` */
   source: 'workspace'; errors: string[]
   used_by: string[]; in_baseline: boolean; drift_on: string[]; overrides: boolean
@@ -32,6 +34,15 @@ export type ModuleDetail = Module & {
   /** Files the editor cannot edit (binary, larger than 256 KiB, nested); saving keeps them. */
   kept_files: string[]
 }
+/** The last result of one service check on a machine. */
+export type ServiceCheck = {
+  module: string; source: string; name: string; type: 'http' | 'tcp' | 'service' | 'command'; target: string
+  status: 'ok' | 'failed' | 'unknown'; reason: string; ms: number | null; checked: number | null; since: number | null
+  /** the last 24 hours in 15-minute steps: [start, ok, failed, unknown, mean ms] */
+  history?: [number, number, number, number, number | null][]
+}
+export type ServiceMachine = { name: string; checked: number | null; error: string | null; checks: ServiceCheck[]; waiting: string[] }
+export type ServiceReport = { interval_min: number; machines: ServiceMachine[]; summary: Record<ServiceCheck['status'], number> }
 export type ModuleCheck = {
   ok: boolean; parsed: boolean; errors: string[]; warnings: string[]; yaml: string
   spec: ModuleSpec  // an unparsable draft returns {} here: check `parsed` first
@@ -199,6 +210,8 @@ export type Settings = {
   template_vmid_min: number
   template_vmid_max: number
   drift_interval_min: number
+  /** how often the service checks of the modules are asked; 0 = only in runs */
+  service_check_interval_min: number
   /** before a replace: look for the VM's newest backup. warn = say it, block = no replace without a current one */
   replace_backup: 'off' | 'warn' | 'block'
   replace_backup_max_age_hours: number
@@ -443,7 +456,7 @@ export type Connection = { pinned_endpoint: string | null; tls: 'ca' | 'system' 
 export type NodesInfo = { ok: boolean; error?: string; nodes?: Record<string, unknown>[]; storages?: { storage: string; content?: string }[]; bridges?: string[] }
 
 export type JobAction = 'plan' | 'apply' | 'configure' | 'check' | 'deploy' | 'destroy' | 'drift' | 'image-build' | 'power'
-  | 'updates' | 'upgrade' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply' | 'certificate'
+  | 'updates' | 'upgrade' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply' | 'certificate' | 'service-check'
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 export type Job = {
   id: string; action: JobAction | 'pipeline'; target: string | null; options: Record<string, unknown>; source: string
@@ -466,7 +479,7 @@ export type JobFull = Job & { log: string[]; events: JobEvent[]; pipeline: Pipel
 
 // Job definitions (jobs/<id>.yaml)
 export type JobDefAction = 'configure' | 'check' | 'apply' | 'deploy' | 'plan' | 'drift' | 'updates' | 'upgrade'
-  | 'image-build' | 'power' | 'backup' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply' | 'certificate'
+  | 'image-build' | 'power' | 'backup' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply' | 'certificate' | 'service-check'
 export type HostScope = { all: boolean; names: string[]; tags: string[]; exclude: string[] }
 export type PipelineStep = {
   name: string; action: JobDefAction; hosts: HostScope; modules: ModuleSelection[] | null

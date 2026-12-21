@@ -3,7 +3,7 @@ import { noteSave } from './saveState'
 import type { ChannelStatus, CommitDetail, NotifyChannel, NotifyEventInfo, PendingCommit, UpdateStatus,
   ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, ContainerTemplates, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job, LogLevel, Logs,
   ImportCandidate, ImportEntry, PlanPreview, JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
-  ModuleDetail, ModuleSpec, NodesInfo, Rollout, VulnReport, ScheduleRow, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMOut,
+  ModuleDetail, ModuleSpec, NodesInfo, Rollout, VulnReport, ScheduleRow, ServiceReport, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMOut,
   SecretAudit, SecretIn, SecretKind, SecretMeta, SecretValue,
   Certificate, CertificateOut, NextAddress, Subnet, SubnetList, SubnetOut, EnvIn, EnvSubjects, Me, SecretEnv, User, UserRole,
   Integration, IntegrationDetail, IntegrationOut, IntegrationTest, IntegrationType,
@@ -242,6 +242,7 @@ export const api = {
   testWebhook: (webhook_secret: string, mention?: string | null) =>
     req<{ ok: boolean }>('POST', '/api/discord/test', { webhook_secret, mention: mention || null }),
   rollout: (vm?: string) => req<Rollout>('GET', `/api/rollout${vm ? `?vm=${encodeURIComponent(vm)}` : ''}`),
+  serviceChecks: (history = false) => req<ServiceReport>('GET', `/api/service-checks${history ? '?history=true' : ''}`),
   drift: () => req<Drift>('GET', '/api/drift'),
   /** expected: the value on Proxmox the user saw (the item's `current`); 409 when Proxmox has another one by now */
   adopt: (vm: string, field: string, expected: unknown) => req<VMOut>('POST', '/api/drift/adopt', { vm, field, expected: expected ?? null }),

@@ -280,7 +280,7 @@ every part opens the page behind it.
 - **Needs attention:** Proxmox unreachable or without a token, machines that are not as specified,
   failed runs, hosts whose last connection check failed, security updates, pending reboots,
   certificates that failed or expire, schedules that cannot run, drift, and workspace files that do
-  not load. The worst comes first; the list is empty when nothing needs you.
+  not load, and services that do not answer. The worst comes first; the list is empty when nothing needs you.
 - **Machines** (what needs a look first, with state, address and load) and **Runs** (the going ones,
   then the last ones with result and duration).
 - **Proxmox nodes** with CPU, memory and disk load, **Updates** per machine, **Physical hosts** with
@@ -438,6 +438,7 @@ Proxer can configure the guest. Add your own key here too, so that you can log i
 | Proxmox pool | `proxer` (set by the installer) | The pool new VMs and templates are put in (`proxmox_pool`); Proxer's role is granted on it |
 | Template VM IDs from / to | 9000–9999 | Range for image build VMs and templates |
 | Drift check every (min) | 15 | `0` turns the automatic drift check off |
+| Service checks every (min) | 5 | How often the [service checks](#service-checks-does-it-really-answer) are asked (`service_check_interval_min`, at most 1440); `0`: only in runs |
 | Backup before a VM is replaced | Show the last backup and warn | What Proxer does about backups before it replaces a VM (`replace_backup`: `warn`, `block`, `off`), see [the last backup before a replace](#the-last-backup-before-a-replace) |
 | Current means at most (hours) | 24 | How old the newest backup may be to count (`replace_backup_max_age_hours`) |
 | Public URL | empty | How people reach Proxer (e.g. `https://proxer.lab:8443`); links in notifications |
@@ -476,6 +477,7 @@ only their names. For a self-signed certificate paste its CA under **TLS certifi
 | Schedule missed | A scheduled job waited more than 30 minutes for another run, or could not start. The same schedule is reported at most every 12 hours; a drift check that had to wait is not reported |
 | Git mirror failed | The first background push to the [git remote](#git-remote) that fails, until one works again |
 | Login locked | An address was locked out after five failed logins; at most one message in 15 minutes |
+| Service does not answer | A [service check](#service-checks-does-it-really-answer) that was good fails, or its machine cannot be reached any more; one more message when it answers again |
 | New drift | A drift check found something the check before did not have. The same drift is not repeated; drift that was gone and comes back is new. VMs and physical hosts count alike; a machine that cannot be reached is not drift |
 | New vulnerabilities | An update check found something new, from the severity set under *Checks and alerts* |
 | New updates * | An update check found packages or container images the check before did not have |
@@ -1062,7 +1064,8 @@ health check.
 2. Proxer asks the pilot every 5 seconds whether its services are up, until two answers in a row
    are clean or the time limit (default 120 seconds) is over. Clean means: the system has finished
    starting, no systemd unit failed or keeps restarting that was fine before the update, and every
-   container that ran before runs again and is not `unhealthy`. Units that had failed before the
+   container that ran before runs again and is not `unhealthy`, and every
+   [service check](#service-checks-does-it-really-answer) that was good before is good again. Units that had failed before the
    update do not count.
 3. Only when the pilot is healthy do the other machines follow, in the order of the spec, one at
    a time and each with the same check. Each machine is updated at most once per run.
@@ -1674,6 +1677,29 @@ issues a fresh certificate.
 
 Modules whose `os` list does not include the guest's OS are skipped.
 
+### Service checks: does it really answer?
+
+A run that installed everything without an error does not yet mean that the service works. Modules can therefore
+bring **service checks**: a web page that must answer, a port that must be open, a unit that must run, or a
+command that must succeed ([format](modules.md#service-checks)). The module's page lists its checks.
+
+- **At the end of every run** that applies modules, Proxer asks them on the machine. A service may take a while to
+  start, so a check is asked again for a minute (or as long as the module says). If there is still no answer, the
+  module and the run fail, with the reason in the log.
+- **Every 5 minutes** after that (*Settings › Engine › Service checks every (min)*). Machines a run is working on
+  are left out. These checks do not show up as runs.
+- **When you want:** **Check now** on the machine, `proxer services [MACHINE]`, or a **Service check** step in a job.
+  A run like this fails when a service does not answer.
+
+The page of a machine or a physical host has a **Services** card: what answers, how fast, since when, the reason if
+not, and the last 24 hours. A service that does not answer is also under *Needs attention* on the dashboard, and the
+event **Service does not answer** reports it to your [notification channels](#notifications).
+
+*Not known* means that Proxer could not ask, for example because the machine does not answer over SSH.
+
+Proxer asks what was **rolled out last**. On a machine that was set up before its modules had checks, they start with
+the next **Apply software**; the card names these modules.
+
 ### Your own modules
 
 Use the editor above, or put a folder `modules/<id>/` with a `module.yaml` into the workspace
@@ -1762,7 +1788,7 @@ lists all runs under `/api/jobs` and the definitions under `/api/job-defs`.
 
 - **Stages** run in order. The **steps** of a stage run one after the other.
 - Each step is one **action** on a **host scope**: `configure`, `check`, `deploy`, `apply`, `plan`,
-  `drift`, `updates`, `upgrade`, `power`, `image-build`, `backup`, `dns-check`, `dns-apply`,
+  `drift`, `service-check`, `updates`, `upgrade`, `power`, `image-build`, `backup`, `dns-check`, `dns-apply`,
   `proxy-check`, `proxy-apply`, `nas-check` or `nas-apply` (the last six work on a connection instead of
   machines, see [section 17](#17-integrations-dns-records-for-your-machines),
   [section 18](#18-integrations-nginx-proxy-manager) and [section 20](#20-integrations-truenas)) or `certificate` (issues or renews certificates,
@@ -2075,7 +2101,7 @@ route of the API that is not on the short list below.
 | Images | `list_images`, `image_catalog`, `preview_image`, `save_image`, `delete_image` |
 | Runs | `start_job`, `get_job`, `list_jobs`, `cancel_job`, `rerun_job` |
 | Job definitions and schedules | `list_job_defs`, `get_job_def`, `save_job_def`, `delete_job_def`, `run_job_def`, `preview_hosts`, `list_schedules`, `cron_preview` |
-| Updates | `get_updates`, `get_vm_updates`, `get_vulnerabilities` |
+| Updates and services | `get_updates`, `get_vm_updates`, `get_vulnerabilities`, `get_service_checks` |
 | Connections | `list_integrations`, `list_integration_types`, `get_integration`, `save_integration`, `delete_integration`, `test_integration`, `adopt_dns_record`, `get_proxy`, `get_proxy_options`, `adopt_proxy_host`, `list_proxy_import`, `preview_proxy_import`, `import_proxy_hosts`, `get_nas`, `get_nas_overview`, `adopt_nas_item` |
 | Certificates | `list_certificates`, `get_certificate`, `save_certificate`, `delete_certificate` |
 | Secret store | `list_secrets`, `get_secret`, `reveal_secret`, `put_secret`, `delete_secret`, `generate_secret`, `list_secret_envs`, `secrets_usage`, `secrets_audit`, `list_secret_approvals`, `approve_secret_use`, `revoke_secret_approval`, `list_discord_webhooks`, `test_discord_webhook` |
@@ -2208,6 +2234,7 @@ proxer …`. The commands run as the `proxer` user.
 | `proxer deploy [VM] [--allow-destroy] [--allow-replace [--replace-vmid ID]...]` | Apply and configure, with the same rule |
 | `proxer configure [VM] [--check]` | Run the modules (or check them) |
 | `proxer drift` | Drift check |
+| `proxer services [VM]` | Do the services answer? Asks the service checks of one machine or of all |
 | `proxer image build ID` | Build an image |
 | `proxer dns check [CONNECTION]`, `proxer dns apply [CONNECTION] [--keep]` | Check or apply the DNS records of one connection, or of every enabled DNS connection (`--keep`: do not remove records that are no longer wanted) |
 | `proxer proxy check [CONNECTION]`, `proxer proxy apply [CONNECTION] [--keep]` | Check or apply the proxy hosts and certificates of one proxy connection, or of every enabled one (`--keep`: do not remove hosts and certificate uploads that are no longer wanted) |

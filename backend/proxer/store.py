@@ -1196,6 +1196,7 @@ class Store:
                 data = self._json(f, {})
                 if data.pop(name, None) is not None:  # type: ignore[union-attr]
                     self._save_json(f, data)
+            (self.state_dir / "service-checks" / f"{name}.json").unlink(missing_ok=True)
 
     def load_vulns(self) -> dict:
         """Last vulnerability scan per VM: {name: report} (see engine/vulns.py)."""

@@ -29,6 +29,7 @@ function emptyApi() {
   vi.spyOn(api, 'jobs').mockResolvedValue([])
   vi.spyOn(api, 'updates').mockResolvedValue({ vms: {} })
   vi.spyOn(api, 'drift').mockResolvedValue({ checked: null, ok: true, items: [] })
+  vi.spyOn(api, 'serviceChecks').mockResolvedValue({ interval_min: 5, machines: [], summary: { ok: 0, failed: 0, unknown: 0 } })
   vi.spyOn(api, 'nodes').mockResolvedValue({ ok: true, nodes: [] })
   vi.spyOn(api, 'certificates').mockResolvedValue({ certificates: [], broken: {} })
   vi.spyOn(api, 'schedules').mockResolvedValue([])

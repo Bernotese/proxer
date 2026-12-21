@@ -31,6 +31,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from . import Reporter
+from .servicechecks import ask_all
 from .ssh import Connection, Result
 from .steps import APT_ENV
 
@@ -571,8 +572,9 @@ def health_problems(before: Health | None, now: Health) -> list[str]:
 
 
 def wait_healthy(conn: Connection, vm: str, r: Reporter, before: Health | None, timeout: float,
-                 sleep: Callable[[float], None] = time.sleep) -> list[str]:
-    """Ask the guest until its services are up, at most ``timeout`` seconds. Two answers in a row have
+                 sleep: Callable[[float], None] = time.sleep, checks: list[dict] | None = None) -> list[str]:
+    """Ask the guest until its services are up, at most ``timeout`` seconds. ``checks``: service checks
+    (engine/servicechecks.py) that have to succeed too. Two answers in a row have
     to be clean, so a service that starts and dies again is seen. Returns [] when healthy, otherwise
     what was still wrong when the time ran out. A cancelled run stops asking."""
     from . import cancelled
@@ -582,6 +584,9 @@ def wait_healthy(conn: Connection, vm: str, r: Reporter, before: Health | None, 
     clean = 0
     while True:
         problems = health_problems(before, health(conn))
+        if checks and not problems:
+            problems = [f"{ch['name']}: {res['reason']}" for ch, res in
+                        zip(checks, ask_all(conn, checks, wait=0), strict=True) if res["status"] != "ok"]
         clean = 0 if problems else clean + 1
         if clean >= 2:
             return []

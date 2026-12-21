@@ -4,6 +4,7 @@ import { Card, CodeBlock, ErrorBox, Field, FormArea, ListInput, ReadOnlyNote } f
 import { useRole } from '../me'
 import { savedLabel, useLastSave } from '../saveState'
 import { SaveNote } from '../components/SaveNote'
+import ServiceChecks from '../components/ServiceChecks'
 import UsageCard from '../components/UsageCard'
 import { usageQuestion } from '../usage'
 import { go, setFlash, useDirtyGuard } from '../router'
@@ -99,6 +100,7 @@ export default function HostEditor({ name }: { name?: string }) {
       {out?.module_warnings.map((w) => <div key={w} className="warn small">{w}</div>)}
       <div className="stack">
         {!isNew && connection}
+        {name && <ServiceChecks name={name} />}
         <div className="split">
           <Card>
             <div className="tabs">

@@ -21,7 +21,7 @@ const host = (name: string, ok: boolean | null, enabled = true): HostOut => ({
   secrets_set: [], drift: 0, modules_effective: [], module_warnings: [],
 })
 const data = (over: Partial<DashboardData> = {}): DashboardData =>
-  ({ live: live({}), vms: [], hosts: [], jobs: [], updates: {}, drift: null, certificates: [], schedules: [], broken: {}, ...over })
+  ({ live: live({}), vms: [], hosts: [], jobs: [], updates: {}, drift: null, services: [], certificates: [], schedules: [], broken: {}, ...over })
 
 describe('machineStats', () => {
   it('counts the machines by their live state', () => {

@@ -57,7 +57,7 @@ export function scopeText(h: HostScope): string {
   return h.exclude.length ? `${base} except ${h.exclude.join(', ')}` : base
 }
 
-const SCOPED = new Set(['configure', 'check', 'updates', 'upgrade', 'power', 'apply', 'deploy'])
+const SCOPED = new Set(['configure', 'check', 'updates', 'upgrade', 'power', 'apply', 'deploy', 'service-check'])
 export function stepDetail(s: PipelineStep): string {
   const bits: string[] = []
   if (SCOPED.has(s.action)) bits.push(scopeText(s.hosts))
