@@ -454,6 +454,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET, POST | `/api/users` | Logins and roles (admin) |
 | PUT, DELETE | `/api/users/{name}` | Role, display name, disabled, new password; delete (admin) |
 | GET | `/api/auth/me` | Who the request is: user and role, or token and scope, and the machines it is limited to (`machines`, null = every machine) |
+| GET | `/api/usage/{kind}/{id}` | What refers to a `machine`, `module` or `job` (`used_by`) and what it refers to (`uses`): `{kind, id, how, missing}`. Worked out on every call; hidden machines, jobs and connections are left out, secrets appear by name only |
 | GET | `/api/machine-groups` | Machine groups and the accounts and tokens they limit (admin) |
 | PUT, DELETE | `/api/machine-groups/{id}` | Save a group `{name, machines, access: [{subject, rights}]}`, or delete it (admin) |
 | POST | `/api/machine-groups/limit` | `{subject, limited}`: limit an account to its groups, or give it every machine again (admin) |

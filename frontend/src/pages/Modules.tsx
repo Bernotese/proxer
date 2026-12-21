@@ -3,6 +3,8 @@ import { api } from '../api'
 import { Badge, Card, CodeBlock, ErrorBox, Modal } from '../components/ui'
 import { Icon, categoryLook, stepLook } from '../components/icons'
 import { InputField } from '../components/ModuleInputs'
+import UsageCard from '../components/UsageCard'
+import { usageQuestion } from '../usage'
 import { machineHref } from '../machines'
 import { go } from '../router'
 import { useRole } from '../me'
@@ -456,7 +458,7 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
   const files: Record<string, string> = { 'module.yaml': m.yaml, ...Object.fromEntries(Object.entries(m.templates).map(([k, v]) => [`templates/${k}`, v])),
     ...Object.fromEntries(Object.entries(m.static_files).map(([k, v]) => [`files/${k}`, v])) }
   const remove = async () => {
-    const msg = m.overrides ? `Delete your override of ${m.id}? The built-in module is used again.` : `Delete module ${m.id} from the workspace?`
+    const msg = m.overrides ? `Delete your override of ${m.id}? The built-in module is used again.` : `Delete module ${m.id} from the workspace?${await usageQuestion('module', m.id)}`
     if (!confirm(msg)) return
     try { await api.deleteModule(m.id); go('/modules') } catch (e) { setError((e as Error).message) }
   }
@@ -603,6 +605,7 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
             </div>
             {m.in_baseline && <p className="muted small">In the baseline, so every machine that takes the baseline gets it (<a className="accent" href="#/modules/~baseline">edit baseline</a>).</p>}
           </Card>
+          <UsageCard kind="module" id={m.id} title="Other references" skip={['vm', 'host', 'module']} />
         </div>
       </div>
     </>

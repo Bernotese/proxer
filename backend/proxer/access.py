@@ -73,6 +73,7 @@ _OPEN_PATHS: list[tuple[str, re.Pattern[str]]] = [(m, re.compile(f"^/api/{p}$"))
     ("POST", f"job-defs/{_NAME}/run"),
     ("GET", "secret-(envs|approvals)"),
     ("POST", "secret-approvals/(approve|revoke)"),
+    ("GET", f"usage/{_NAME}/{_NAME}"),
     ("(GET|POST|PUT|DELETE)", "secrets(/.+)?"),
     ("(GET|POST)", "mcp"),
 )]

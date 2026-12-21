@@ -10,6 +10,8 @@ import { dialogOpen } from '../shortcuts'
 import { useRole } from '../me'
 import { savedLabel, useLastSave } from '../saveState'
 import { SaveNote } from '../components/SaveNote'
+import UsageCard from '../components/UsageCard'
+import { usageQuestion } from '../usage'
 import { LivePanel, useLiveStatus } from '../components/LiveStatus'
 import GlideTabs from '../components/GlideTabs'
 import { DataDisksEditor } from '../components/DiskLayout'
@@ -145,7 +147,7 @@ export default function VmEditor({ name }: { name?: string }) {
     } catch (e) { setError((e as Error).message) } finally { busy.current = false; setSaving(false) }
   }
   const remove = async () => {
-    if (!name || !confirm(`Remove ${name} from the spec? The VM stays on Proxmox until an apply with "allow destroy".`)) return
+    if (!name || !confirm(`Remove ${name} from the spec? The VM stays on Proxmox until an apply with "allow destroy".${await usageQuestion('machine', name)}`)) return
     try {
       const r = await api.deleteVm(name)
       // the VM is still on Proxmox: the rollout page shows it as "destroy" and is where it gets removed
@@ -453,6 +455,7 @@ export default function VmEditor({ name }: { name?: string }) {
               </button>
             )}
           </Card>
+          {name && <UsageCard kind="machine" id={name} refresh={impactTick} />}
           {blueprint && !review && blueprintCard}
         </aside>
       </div>

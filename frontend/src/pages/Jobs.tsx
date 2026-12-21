@@ -3,6 +3,7 @@ import { api } from '../api'
 import { Badge, Card, Empty, ErrorBox, Led, Modal } from '../components/ui'
 import { Icon } from '../components/icons'
 import RunButtons from '../components/RunButtons'
+import UsageCard from '../components/UsageCard'
 import PlanTable from '../components/PlanTable'
 import { go } from '../router'
 import { useRole } from '../me'
@@ -260,6 +261,7 @@ function JobDetail({ id }: { id: string }) {
             )}
           </Card>
         </div>
+        <UsageCard kind="job" id={id} />
         <Card title={`Runs (${out.runs.length})`}>
           {out.runs.length === 0 ? <p className="muted">No runs yet.</p> : (
             <div className="table-wrap"><table className="table">

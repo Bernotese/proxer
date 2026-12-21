@@ -1,4 +1,4 @@
-import type { MachineAccess, MachineGroup, SecretApproval } from './types'
+import type { MachineAccess, MachineGroup, SecretApproval, Usage, UsageKind } from './types'
 import { noteSave } from './saveState'
 import type { ChannelStatus, CommitDetail, NotifyChannel, PendingCommit, UpdateStatus,
   ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job, LogLevel, Logs,
@@ -187,6 +187,7 @@ export const api = {
   cancelJob: (id: string) => req<{ ok: boolean }>('POST', `/api/jobs/${id}/cancel`, {}),
   rerunJob: (id: string) => req<Job>('POST', `/api/jobs/${id}/rerun`, {}),
   jobDefs: () => req<{ jobs: JobDefOut[]; broken: Record<string, string> }>('GET', '/api/job-defs'),
+  usage: (kind: UsageKind, id: string) => req<Usage>('GET', `/api/usage/${kind}/${encodeURIComponent(id)}`),
   jobDef: (id: string) => req<JobDefOut>('GET', `/api/job-defs/${encodeURIComponent(id)}`),
   saveJobDef: (jd: JobDef) => req<JobDefOut>('PUT', `/api/job-defs/${encodeURIComponent(jd.id)}`, jd),
   deleteJobDef: (id: string) => req<{ ok: boolean }>('DELETE', `/api/job-defs/${encodeURIComponent(id)}`),
