@@ -1964,8 +1964,8 @@ Logging out ends the session on the server too: a copied session cookie stops wo
 
 ### MCP server for AI agents
 
-Proxer is also an **MCP server** (Model Context Protocol), so an AI agent such as Claude Code,
-Claude Desktop or any other MCP client can use it as a set of tools. Endpoint:
+Proxer is also an **MCP server** (Model Context Protocol), so an AI agent such as Claude Code, Codex,
+Hermes Agent, Claude Desktop or any other MCP client can drive it as a set of tools. Endpoint:
 `https://<proxer>:8443/api/mcp` (Streamable HTTP, JSON answers), authenticated with an API token.
 
 ```bash
@@ -1974,21 +1974,58 @@ claude mcp add --transport http proxer https://192.168.1.20:8443/api/mcp \
   --header "Authorization: Bearer pxr_…"
 ```
 
-The tools: `whoami`, `proxer_info`, `proxer_update_check`, `get_schema`, `history`, `list_vms`, `get_vm`, `status`,
-`save_vm`, `delete_vm`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `import_candidates`,
-`import_preview`, `import_vms`, `manage_imported_vm`, `list_images`, `list_modules`,
-`get_module`, `hub_list`, `hub_preview`, `hub_install`, `hub_update`, `hub_remove`, `get_updates`, `start_job`, `list_jobs`, `get_job`, `cancel_job`, `list_job_defs`,
-`run_job_def`, `get_vulnerabilities`, `list_integrations`, `list_integration_types`, `get_integration`,
-`save_integration`, `delete_integration`, `test_integration`, `adopt_dns_record`, `get_proxy`,
-`adopt_proxy_host`, `preview_proxy_import`, `import_proxy_hosts`, `get_nas`, `get_nas_overview`,
-`adopt_nas_item`, `list_secrets`,
-`get_secret`, `reveal_secret`, `put_secret`, `delete_secret`.
+Any other client takes the same two values: the URL, and the header `Authorization: Bearer pxr_…`.
 
-Each tool is one REST call made **with the agent's own token**, so nothing new is allowed: a
-`read` token only sees and can only use the reading tools, a `secrets` token only the secret-store
-tools (within the environments it was granted), and every change is a git commit with the token's
-name as author. The usual flow for an agent: `get_schema('vm')`, `save_vm`, `rollout_preview`,
-`start_job('deploy')`, `get_job`. Give each agent its own token so you can revoke it alone.
+**What an agent can do.** Everything the UI can, except managing accounts: the 126 tools cover every
+route of the API that is not on the short list below.
+
+| Area | Tools |
+|---|---|
+| Orientation | `guide`, `whoami`, `proxer_info`, `doctor`, `proxmox_check`, `get_proxmox_connection`, `proxer_update_check`, `get_schema`, `list_actions` |
+| Machines | `list_vms`, `get_vm`, `status`, `get_vm_status`, `save_vm`, `preview_vm`, `plan_vm`, `delete_vm`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `list_nodes` |
+| Physical hosts | `list_hosts`, `get_host`, `save_host`, `preview_host`, `delete_host`, `get_host_bootstrap`, `check_host`, `forget_host_key`, `get_host_analysis`, `analyze_host`, `import_host_apps` |
+| Import of Proxmox VMs | `import_candidates`, `import_preview`, `import_vms`, `manage_imported_vm` |
+| Modules and baseline | `list_modules`, `get_module`, `list_step_types`, `validate_module`, `save_module`, `delete_module`, `get_baseline`, `save_baseline`, `get_variables`, `get_usage` |
+| Hub | `hub_list`, `hub_refresh`, `hub_updates`, `hub_preview`, `hub_install`, `hub_update`, `hub_remove`, `hub_install_set`, `hub_image_preview`, `hub_add_image`, `hub_update_image` |
+| Images | `list_images`, `image_catalog`, `preview_image`, `save_image`, `delete_image` |
+| Runs | `start_job`, `get_job`, `list_jobs`, `cancel_job`, `rerun_job` |
+| Job definitions and schedules | `list_job_defs`, `get_job_def`, `save_job_def`, `delete_job_def`, `run_job_def`, `preview_hosts`, `list_schedules`, `cron_preview` |
+| Updates | `get_updates`, `get_vm_updates`, `get_vulnerabilities` |
+| Connections | `list_integrations`, `list_integration_types`, `get_integration`, `save_integration`, `delete_integration`, `test_integration`, `adopt_dns_record`, `get_proxy`, `get_proxy_options`, `adopt_proxy_host`, `list_proxy_import`, `preview_proxy_import`, `import_proxy_hosts`, `get_nas`, `get_nas_overview`, `adopt_nas_item` |
+| Certificates | `list_certificates`, `get_certificate`, `save_certificate`, `delete_certificate` |
+| Secret store | `list_secrets`, `get_secret`, `reveal_secret`, `put_secret`, `delete_secret`, `generate_secret`, `list_secret_envs`, `secrets_usage`, `secrets_audit`, `list_secret_approvals`, `approve_secret_use`, `revoke_secret_approval`, `list_discord_webhooks`, `test_discord_webhook` |
+| Workspace and history | `list_files`, `read_file`, `history`, `get_commit`, `pending_commits`, `get_git_remote`, `get_settings` |
+| Admin token only | `save_settings`, `get_logs`, `test_git_remote`, `sync_git_remote`, `new_git_remote_key`, `forget_git_remote_host_keys` |
+
+**How an agent learns to use it.** It needs no knowledge of Proxer in advance:
+
+- The server's `instructions` (sent at `initialize`) describe the cycle every change follows: read, change
+  the spec, preview, run, verify.
+- `guide` explains the concepts and has one topic per kind of work, each a step list that names the tools in
+  order: `start`, `machines`, `software`, `images`, `runs`, `updates`, `import`, `connections`, `jobs`,
+  `secrets`, `safety`, `files` (every workspace file format) and `limits`. The same texts are MCP
+  resources (`proxer://guide/<topic>`).
+- `get_schema` gives the JSON Schema of every workspace file, `list_actions` every action of a run with
+  what its target is and the schema of its options.
+- `get_job` with `wait` (seconds, at most 55) answers when the run has ended, so an agent follows a run
+  without a stream.
+- Every tool carries the MCP annotations `readOnlyHint` and `destructiveHint`, which clients use to ask
+  for confirmation. Tools that need a person's consent say so and take `confirm: true`.
+
+**What it may do.** Each tool is one REST call made **with the agent's own token**, so nothing new is
+allowed: a `read` token only sees and can only use the reading tools, a `write` token also the ones that
+change the spec and start runs, a `secrets` token only the secret-store tools (within the environments it
+was granted), and every change is a git commit with the token's name as author. Machine groups limit a
+token to some machines here as everywhere. The tools of the last row need an `admin` token. Give each
+agent its own token so you can revoke it alone.
+
+**What has no tool, on purpose** (`guide('limits')` gives an agent the same list):
+
+- Accounts and access: users, API tokens, machine groups, the OpenID Connect login, who may reach a
+  secret environment, and a job's trigger token. An agent with an admin token could otherwise give itself
+  more rights. These stay with a person, in the UI or the CLI.
+- Testing a notification channel (Settings), uploading a module archive (an agent writes a module with
+  `save_module`), logging in and out, and the update of Proxer itself (`proxer_update_check` only reads).
 
 ### Common API calls
 

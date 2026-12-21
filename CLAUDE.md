@@ -58,7 +58,9 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/proxy_api.py    Routes of the proxy hosts of a connection (/api/integrations/{id}/proxy...: last check,
                          editor options, take over, import with preview)
   proxer/nas_api.py      Routes of a NAS connection (/api/integrations/{id}/nas...: last check, live overview, take over)
-  proxer/mcp.py          MCP server (POST /api/mcp): each tool is one in-process REST call
+  proxer/mcp.py          MCP server (POST /api/mcp): each tool is one in-process REST call. A new route needs a
+                         tool there or an entry in NOT_TOOLS with the reason (a test checks it); mcp_guide.py:
+                         the workflow texts of the `guide` tool, update them with a new feature
   proxer/access.py       Machine groups: which account or token reaches which machines (request gate, run gate);
                          a new route is closed to limited accounts until it is listed there; access_api.py: its routes
   proxer/oidc.py         Login through an OpenID Connect provider (optional); oidc_api.py: its routes
