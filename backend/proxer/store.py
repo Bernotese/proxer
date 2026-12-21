@@ -137,7 +137,8 @@ class Store:
         self.migrate_split_modules()
         self.migrate_secrets()
         self.migrate_secret_names()
-        self.grants.load()  # the first start with approvals: what the workspace holds is approved
+        if self.vault.path.exists() or self.vault.key_file.exists():  # no secret store yet: the server makes it first
+            self.grants.load()  # the first start with approvals: what the workspace holds is approved
 
     def migrate_secrets(self) -> int:
         """Move .proxer/secrets.yml (Proxer up to 0.3) into the vault; the file is removed once every
