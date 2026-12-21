@@ -1,6 +1,6 @@
 import type { MachineAccess, MachineGroup, OidcConfig, OidcStatus, SecretApproval, Usage, UsageKind } from './types'
 import { noteSave } from './saveState'
-import type { ChannelStatus, CommitDetail, NotifyChannel, PendingCommit, UpdateStatus,
+import type { ChannelStatus, CommitDetail, NotifyChannel, NotifyEventInfo, PendingCommit, UpdateStatus,
   ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job, LogLevel, Logs,
   ImportCandidate, ImportEntry, PlanPreview, JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
   ModuleDetail, ModuleSpec, NodesInfo, Rollout, VulnReport, ScheduleRow, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMOut,
@@ -290,6 +290,7 @@ export const api = {
   tokens: () => req<ApiToken[]>('GET', '/api/tokens'),
   createToken: (name: string, scope: TokenScope = 'write', expires_days: number | null = null) =>
     req<{ name: string; token: string; scope: TokenScope }>('POST', '/api/tokens', { name, scope, expires_days }),
+  notificationEvents: () => req<NotifyEventInfo[]>('GET', '/api/notifications/events'),
   notificationStatus: () => req<Record<string, ChannelStatus>>('GET', '/api/notifications/status'),
   testNotification: (channel: NotifyChannel) => req<{ ok: boolean }>('POST', '/api/notifications/test', { channel }),
   connection: () => req<Connection>('GET', '/api/settings/connection'),

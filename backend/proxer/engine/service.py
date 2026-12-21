@@ -38,6 +38,8 @@ class Engine:
         self.on_new_findings: Callable[[dict[str, list[dict]]], str | None] | None = None
         # called after a drift check: (reporter, the report before, the new one, guests checked, cut short)
         self.on_drift: Callable[[Reporter, dict, dict, bool, bool], None] | None = None
+        # Called after an update check with the report of every checked machine; returns a log line.
+        self.on_updates: Callable[[list[dict]], str | None] | None = None
         self.certbot = None  # tests put a fake runner here (engine/certs.py: Runner)
         self.health_sleep: Callable[[float], None] = time.sleep  # the pause of a staged update's health check
 
@@ -507,6 +509,13 @@ class Engine:
             except Exception as e:  # noqa: BLE001 - a notification never fails the check
                 log.warning("alert on new findings failed: %s: %s", type(e).__name__, e)
                 r.log(f"! alert on new findings failed: {type(e).__name__}")
+        if self.on_updates:
+            try:
+                note = self.on_updates(out)
+                if note:
+                    r.log(note)
+            except Exception as e:  # noqa: BLE001 - a notification never fails the check
+                log.warning("notification about updates failed: %s", type(e).__name__)
         return out
 
     def update(self, r: Reporter, names: list[str] | None, options: dict,

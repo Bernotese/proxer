@@ -42,7 +42,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/rollout.py      Rollout preview by stage (spec, Proxmox, guests, verify) for GET /api/rollout
   proxer/scheduler.py    Starts due triggers (job schedules, image `schedule:`, drift interval, certificate renewal)
   proxer/notify.py       Discord message at the end of a run of a job definition
-  proxer/notifications.py  Global channels (Discord, ntfy, SMTP) and their events, sent by one worker thread;
+  proxer/notifications.py  Global channels (Discord, ntfy, SMTP, webhook) and their events, sent by one worker thread; a new
+                         event = an entry in models.NOTIFY_EVENTS + `notifier.emit(...)`;
                          notifications_api.py: status, test message, checks of the channels' secrets
   proxer/variables.py    Every input value per machine and its source (GET /api/variables)
   proxer/usage.py        What uses what: direct references of machines, modules and jobs (GET /api/usage/{kind}/{id})

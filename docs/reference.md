@@ -21,8 +21,9 @@ roles, the API, the environment variables and the CLI. Step by step for a first 
 - **Rollout page.** One place that shows what a change does, stage by stage (spec, Proxmox,
   guests, drift check), before you run it.
 - **Jobs (pipelines).** Job definitions in `jobs/*.yaml` with stages and steps, run by hand, on a
-  cron schedule or from a webhook, with Discord notifications;
-  failed runs, new drift and new vulnerabilities also reach you over Discord, ntfy or e-mail.
+  cron schedule or from a webhook, with messages of their own;
+  failed runs, missed schedules, new drift, new vulnerabilities and more reach you over Discord, ntfy,
+  e-mail or a webhook.
 - **Secret store.** An encrypted vault with environments and per-user access; specs only hold
   references.
 - **Updates and vulnerabilities.** Pending apt packages, newer container images and known
@@ -184,6 +185,43 @@ curl -s -H "Authorization: Bearer $TOKEN" -X POST $PROXER/api/jobs \
 JSON Schemas for every file type:
 `/api/schema/{vm,image,module,settings,baseline,job}`. The
 workspace's `AGENTS.md` explains the layout and rules for AI agents.
+
+## Notification webhook
+
+A channel of type *Webhook* ([user guide](user-guide.md#notifications)) gets one `POST` per message,
+with `Content-Type: application/json`:
+
+```json
+{
+  "version": 1,
+  "source": "proxer",
+  "event": "run_failed",
+  "level": "error",
+  "time": "2026-12-21T03:00:12Z",
+  "title": "Run failed: Nightly",
+  "message": "Run: Nightly\nStatus: failed\nTrigger: schedule (scheduler)\nDuration: 12s",
+  "text": "Run failed: Nightly\nRun: Nightly\n...\nhttps://proxer.lab/#/jobs/3f2a9c",
+  "link": "https://proxer.lab/#/jobs/3f2a9c",
+  "data": {
+    "events": ["run_failed"],
+    "run": {"id": "3f2a9c", "action": "pipeline", "target": "nightly", "job": "nightly", "name": "Nightly",
+            "status": "failed", "trigger": "schedule", "actor": "scheduler", "started": 1797822000.1,
+            "finished": 1797822012.4, "failed_steps": ["configure › web"], "failed_hosts": ["web01"]}
+  }
+}
+```
+
+- `event` is one of the ids of `GET /api/notifications/events`, `run_cancelled` (only for a job that
+  names the channel) or `test`. `level` is `error`, `warning` or `info`.
+- `text` is title, message and link in one, for receivers that show a single text.
+- `link` is `null` without a **Public URL** in Settings.
+- `data` depends on the event: `run` and `events` for everything a run ended with (plus `machines` or
+  `certificates` when it changed some), names and counts for the rest. Never output, values or secrets.
+  Fields are only added; `version` changes when one is removed or changes its meaning.
+
+Any 2xx status counts as delivered. Redirects are not followed, the timeout is 10 seconds and there is
+no second try. With a token, the request has `Authorization: Bearer <token>`, or the token alone in
+the header you name.
 
 ## Environment variables
 

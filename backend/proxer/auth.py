@@ -465,17 +465,19 @@ class LoginLimiter:
             self._pending[self._next] = (client, now)
             return self._next
 
-    def release(self, slot: int, ok: bool | None) -> None:
+    def release(self, slot: int, ok: bool | None) -> bool:
         """Give a slot back. ok: the password was right (forget the failures), wrong (count one), or
-        None when the check did not finish (nothing is counted)."""
+        None when the check did not finish (nothing is counted). True when this failure locks the client out."""
         with self._lock:
             client, _ = self._pending.pop(slot, (None, 0.0))
             if client is None:
-                return  # given back already, or run out
+                return False  # given back already, or run out
             if ok:
                 self._fails.pop(client, None)
             elif ok is False:
                 self._fails.setdefault(client, deque()).append(time.monotonic())
+                return len(self._fails[client]) == self.max_failures
+            return False
 
 
 class TokenStore:

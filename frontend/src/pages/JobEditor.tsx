@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useState } from 'react'
 import { api } from '../api'
 import { InputField } from '../components/ModuleInputs'
 import { Badge, Card, ErrorBox, Field, FormArea, ReadOnlyNote } from '../components/ui'
+import { WebhookPicker } from '../components/WebhookPicker'
 import { go, useDirtyGuard } from '../router'
 import { useRole } from '../me'
 import type { HostPreview, HostScope, ImageOut, IntegrationOut, JobDef, JobDefAction, MachineRef, Module, NotifyOn, PipelineStep, Stage } from '../types'
@@ -40,7 +41,7 @@ const newStep = (n = 1): PipelineStep => ({
 })
 const emptyJob = (): JobDef => ({
   id: '', name: '', description: '', enabled: true, stages: [{ name: 'configure', steps: [newStep()] }],
-  triggers: { schedules: [], api: false }, notify: { discord: null }, params: {},
+  triggers: { schedules: [], api: false }, notify: { discord: null, channels: [] }, params: {},
 })
 const roleKey = (mid: string, key: string) => `${mid.replace(/-/g, '_')}_${key}`
 
@@ -149,7 +150,7 @@ export default function JobEditor({ id }: { id?: string }) {
           <ApiCard jd={jd} set={set} saved={!!id} token={token} setToken={setToken} />
         </div>
         <div className="split">
-          <DiscordCard jd={jd} set={set} />
+          <NotifyCard jd={jd} set={set} />
           <ParamsCard jd={jd} set={set} />
         </div>
       </div>
@@ -451,58 +452,54 @@ function ApiCard({ jd, set, saved, token, setToken }: CardProps & { saved: boole
   )
 }
 
-function DiscordCard({ jd, set }: CardProps) {
+const ON: NotifyOn[] = ['failure', 'success', 'always']
+
+function NotifyOnChecks({ on, onChange }: { on: NotifyOn[]; onChange: (on: NotifyOn[]) => void }) {
+  return ON.map((k) => (
+    <label key={k} className="check"><input type="checkbox" checked={on.includes(k)} onChange={(e) => onChange(ON.filter((x) => (x === k ? e.target.checked : on.includes(x))))} /> {k}</label>
+  ))
+}
+
+function NotifyCard({ jd, set }: CardProps) {
   const d = jd.notify.discord
+  const picked = jd.notify.channels
   const [hooks, setHooks] = useState<{ name: string; description: string }[]>([])
-  const [adding, setAdding] = useState(false)
-  const [name, setName] = useState('discord/alerts')
-  const [url, setUrl] = useState('')
+  const [channels, setChannels] = useState<string[]>([])
   const [msg, setMsg] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const load = () => api.webhooks().then(setHooks).catch(() => {})
-  useEffect(() => { load() }, [])
+  useEffect(() => { load(); api.settings().then((s) => setChannels(s.notifications.map((c) => c.name))).catch(() => {}) }, [])
   const put = (patch: Partial<NonNullable<typeof d>> | null) =>
-    set({ notify: { discord: patch === null ? null : { webhook_secret: '', on: ['failure'], mention: null, ...(d ?? {}), ...patch } } })
-  const addHook = async () => {
-    setError(null)
-    try { await api.saveWebhook(name, url); await load(); put({ webhook_secret: name }); setAdding(false); setUrl('') } catch (e) { setError((e as Error).message) }
-  }
+    set({ notify: { ...jd.notify, discord: patch === null ? null : { webhook_secret: '', on: ['failure'], mention: null, ...(d ?? {}), ...patch } } })
+  const putChannel = (channel: string, on: NotifyOn[] | null) =>
+    set({ notify: { ...jd.notify, channels: on === null ? picked.filter((c) => c.channel !== channel) : picked.some((c) => c.channel === channel) ? picked.map((c) => (c.channel === channel ? { ...c, on } : c)) : [...picked, { channel, on }] } })
   const test = async () => {
     setError(null); setMsg(null)
     try { await api.testWebhook(d!.webhook_secret, d!.mention); setMsg('Test message sent ✓') } catch (e) { setError((e as Error).message) }
   }
-  const toggleOn = (k: NotifyOn, on: boolean) => {
-    const list = new Set(d?.on ?? [])
-    if (on) list.add(k); else list.delete(k)
-    put({ on: [...list] as NotifyOn[] })
-  }
+  const names = [...channels, ...picked.map((c) => c.channel).filter((n) => !channels.includes(n))]
   return (
-    <Card title="Discord">
+    <Card title="Notifications">
       <ErrorBox error={error} />
-      <label className="check"><input type="checkbox" checked={!!d} onChange={(e) => put(e.target.checked ? {} : null)} /> Post to a Discord channel when a run ends</label>
+      <p className="muted small">Where the end of a run of this job is told.</p>
+      {names.length === 0 && <p className="muted small">The channels from <a href="#/settings">Settings › Notifications</a> (Discord, ntfy, e-mail, webhook) appear here once there is one.</p>}
+      {names.map((n) => {
+        const c = picked.find((x) => x.channel === n)
+        return (
+          <div key={n} className="row gap center wrap">
+            <label className="check"><input type="checkbox" checked={!!c} onChange={(e) => putChannel(n, e.target.checked ? ['failure'] : null)} /> <strong>{n}</strong></label>
+            {c && <NotifyOnChecks on={c.on} onChange={(on) => putChannel(n, on)} />}
+            {channels.length > 0 && !channels.includes(n) && <span className="bad-text small">no longer in the settings</span>}
+          </div>
+        )
+      })}
+      <label className="check"><input type="checkbox" checked={!!d} onChange={(e) => put(e.target.checked ? {} : null)} /> A Discord webhook just for this job</label>
       {d && (
         <div className="stack tight" style={{ marginTop: 10 }}>
-          <Field label="Webhook (from the secret store)" hint="The URL is a credential: it stays in the secret store and never shows up in logs.">
-            <div className="row gap">
-              <select value={d.webhook_secret} onChange={(e) => put({ webhook_secret: e.target.value })}>
-                <option value="">– pick –</option>
-                {hooks.map((h) => <option key={h.name} value={h.name}>{h.name}</option>)}
-              </select>
-              <button className="small" onClick={() => setAdding(!adding)}>+ New webhook</button>
-            </div>
-          </Field>
-          {adding && (
-            <div className="row gap">
-              <Field label="Secret name"><input value={name} onChange={(e) => setName(e.target.value)} /></Field>
-              <Field label="Webhook URL" hint="Discord: channel settings → Integrations → Webhooks"><input type="password" value={url} placeholder="https://discord.com/api/webhooks/…" onChange={(e) => setUrl(e.target.value)} /></Field>
-              <button className="primary small" style={{ alignSelf: 'center' }} onClick={addHook}>Store</button>
-            </div>
-          )}
+          <WebhookPicker kind="discord" value={d.webhook_secret} hooks={hooks.map((h) => h.name)} suggest={jd.id || 'alerts'} onStored={load} onChange={(webhook_secret) => put({ webhook_secret })} />
           <div className="row gap center wrap">
             <span className="field-label">Notify on</span>
-            {(['failure', 'success', 'always'] as NotifyOn[]).map((k) => (
-              <label key={k} className="check"><input type="checkbox" checked={d.on.includes(k)} onChange={(e) => toggleOn(k, e.target.checked)} /> {k}</label>
-            ))}
+            <NotifyOnChecks on={d.on} onChange={(on) => put({ on })} />
           </div>
           <Field label="Mention (optional)" hint="@here, @everyone, <@user id> or <@&role id>"><input value={d.mention ?? ''} onChange={(e) => put({ mention: e.target.value || null })} /></Field>
           <div className="row gap center"><button className="small" disabled={!d.webhook_secret} onClick={test}>Send test notification</button>{msg && <span className="ok-text small">{msg}</span>}</div>

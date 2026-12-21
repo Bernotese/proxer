@@ -1,5 +1,8 @@
-"""Global notifications: the channels of proxer.yaml (``notifications``: Discord, ntfy, e-mail) and the
-events they subscribe to.
+"""Global notifications: the channels of proxer.yaml (``notifications``: Discord, ntfy, e-mail, webhook) and
+the events they subscribe to.
+
+A new event: an entry in models.NOTIFY_EVENTS and, where it happens, ``notifier.emit("<event>", Message(...))``.
+What a run ended with is found in ``run_events`` instead, so that a run sends one message, not several.
 
 - A message holds names, a status, counts and a link. Never log output, values or a secret.
 - Sending happens on one worker thread with short timeouts: a run only queues its message, so a slow or
@@ -7,8 +10,8 @@ events they subscribe to.
   log and the channel's last result (GET /api/notifications/status). There is no retry.
 - Credentials are read from the secret store when a message is sent. An error never contains them, nor
   anything the other side answered.
-- Discord stays limited to Discord's hosts (notify.check_webhook). ntfy and SMTP servers may be private
-  addresses: only admins can set a channel (main._admin_only). Redirects are not followed.
+- Discord stays limited to Discord's hosts (notify.check_webhook). ntfy and SMTP servers and webhooks may be
+  private addresses: only admins can set a channel (main._admin_only). Redirects are not followed.
 """
 from __future__ import annotations
 
@@ -24,10 +27,20 @@ from dataclasses import dataclass, field
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
-from .models import NTFY_TOPIC_RE, DiscordChannel, IntegrationTLS, JobDef, NotifyChannel, NtfyChannel, SmtpChannel
+from .models import (
+    NTFY_TOPIC_RE,
+    DiscordChannel,
+    IntegrationTLS,
+    JobDef,
+    NotifyChannel,
+    NtfyChannel,
+    SmtpChannel,
+    WebhookChannel,
+)
 from .notify import TIMEOUT, NotifyError, _duration, _message, findings_summary, send_discord, should_notify
 from .store import Store
 from .vault import Vault, VaultError
@@ -38,6 +51,11 @@ log = logging.getLogger(__name__)
 LEVELS = {"bad": (0xD1242F, 4, "rotating_light"), "warn": (0xBF8700, 3, "warning"), "info": (0x2EA043, 3, "bell")}
 # Built-in checks that run every few minutes or hours: a run that fails like the one before says nothing new.
 REPEATING = ("drift", "updates")
+# Runs by hand that only look: their success is no news (a job is always reported).
+LOOKING = ("plan", "check", "drift", "updates", "dns-check", "proxy-check", "nas-check")
+# The same schedule problem is told again after this long, the lock of another address after LOGIN_QUIET.
+SCHEDULE_QUIET = 12 * 3600
+LOGIN_QUIET = 15 * 60
 # Drift items that say "could not be compared" instead of naming a difference.
 NOT_COMPARED = ("unreachable", "error")
 MAX_BODY = 3500  # bytes; ntfy turns a message over 4096 bytes into an attachment
@@ -49,6 +67,8 @@ class Message:
     lines: list[str] = field(default_factory=list)
     path: str = ""  # UI route for the link, without "#/"
     level: str = "bad"
+    event: str = ""  # set by Notifier.emit
+    data: dict[str, Any] = field(default_factory=dict)  # details for a webhook: names, statuses and counts only
 
     def body(self) -> str:
         text = "\n".join(_line(x) for x in self.lines)
@@ -68,7 +88,7 @@ def _names(names: Iterable[str], limit: int = 15) -> str:
 
 def channel_secrets(ch: NotifyChannel) -> list[str]:
     """The secret-store entries a channel names."""
-    return [n for n in (ch.secret, getattr(ch, "topic_secret", None)) if n]
+    return [n for n in (ch.secret, getattr(ch, "topic_secret", None), getattr(ch, "token_secret", None)) if n]
 
 
 # --- senders -------------------------------------------------------------------------------------
@@ -113,6 +133,45 @@ def send_ntfy(ch: NtfyChannel, topic: str, token: str | None, msg: Message, link
         raise NotifyError(f"the ntfy server refused the access token or the topic (HTTP {status})")
     if not 200 <= status < 300:
         raise NotifyError(f"the ntfy server answered HTTP {status}")
+
+
+def webhook_payload(msg: Message, link: str | None) -> dict[str, Any]:
+    """What a webhook receives (documented in docs/reference.md). Fields are only ever added."""
+    title, body = _line(msg.title)[:250], msg.body()
+    return {"version": 1, "source": "proxer", "event": msg.event, "level": {"bad": "error", "warn": "warning"}.get(
+                msg.level, "info"),
+            "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "title": title, "message": body,
+            "text": "\n".join(x for x in (title, body, link) if x), "link": link, "data": msg.data}
+
+
+def send_webhook(ch: WebhookChannel, url: str, token: str | None, msg: Message, link: str | None,
+                 transport: httpx.BaseTransport | None = None) -> None:
+    """POST the message as JSON. The URL is a credential: no error names it."""
+    try:
+        u = urlsplit(url)
+        ok = u.scheme in ("http", "https") and u.hostname and not u.username and not u.password
+        _ = u.port
+    except ValueError:
+        ok = False
+    if not ok or any(c.isspace() for c in url):
+        raise NotifyError("the webhook in the secret store is not a valid http(s) URL without a login in it")
+    headers = {ch.token_header: f"Bearer {token}" if ch.token_header.lower() == "authorization" else token} \
+        if token else {}
+    kwargs: dict[str, Any] = {"transport": transport} if transport is not None else \
+        {"verify": _ssl_context(ch.tls)} if u.scheme == "https" else {}
+    try:
+        with httpx.Client(timeout=TIMEOUT, follow_redirects=False, trust_env=False, **kwargs) as c:
+            # streamed and never read: the status is all that counts
+            with c.stream("POST", url, json=webhook_payload(msg, link), headers=headers) as r:
+                status = r.status_code
+    except httpx.TimeoutException as e:
+        raise NotifyError(f"the webhook did not answer within {TIMEOUT:.0f} s") from e
+    except httpx.HTTPError as e:
+        raise NotifyError(f"cannot reach the webhook ({type(e).__name__})") from e
+    except (ValueError, httpx.InvalidURL) as e:
+        raise NotifyError("the webhook URL or the token has characters that cannot be sent") from e
+    if not 200 <= status < 300:
+        raise NotifyError(f"the webhook answered HTTP {status}")
 
 
 def send_smtp(ch: SmtpChannel, password: str | None, msg: Message, link: str | None) -> None:
@@ -161,8 +220,16 @@ def send_smtp(ch: SmtpChannel, password: str | None, msg: Message, link: str | N
 # --- what happened -------------------------------------------------------------------------------
 def run_events(job: Any, final: str) -> dict[str, list[str]]:
     """The events of a run that ended: {event: [names]}. A failed build, certificate or backup counts also
-    when the job allows that step to fail (the run itself then succeeds)."""
+    when the job allows that step to fail (the run itself then succeeds). Machines and certificates count
+    whatever the run ended with: they were changed."""
     out: dict[str, list[str]] = {}
+    if changed := machine_changes(job):
+        out["machine_changed"] = [f"{vm} ({what})" for vm, what in changed.items()]
+    if issued := [e["id"] for e in list(job.events)
+                  if e.get("type") == "certificate" and e.get("status") in ("issued", "renewed")]:
+        out["certificate_issued"] = list(dict.fromkeys(issued))
+    if final == "succeeded" and (job.action == "pipeline" or job.action not in LOOKING):
+        out["run_succeeded"] = []
     if final == "cancelled":
         return out
     if final == "failed":
@@ -179,27 +246,61 @@ def run_events(job: Any, final: str) -> dict[str, list[str]]:
     return {k: list(dict.fromkeys(v)) for k, v in out.items()}
 
 
+def machine_changes(job: Any) -> dict[str, str]:
+    """{machine: created | replaced | deleted} as the run did it on Proxmox."""
+    words = {"create": "created", "destroy": "deleted", "replace": "replaced"}
+    out: dict[str, str] = {}
+    for e in list(job.events):
+        if e.get("type") == "change" and e.get("status") == "applied" and e.get("kind") in words:
+            vm, what = str(e.get("vm")), words[e["kind"]]
+            # a replace reports destroy, create and then replace
+            out[vm] = "replaced" if what == "created" and out.get(vm) == "deleted" else what
+    return out
+
+
 EVENT_TITLES = {"image_failed": "Image build failed", "certificate_failed": "Certificate renewal failed",
                 "backup_failed": "Backup failed"}
+NEWS_TITLES = {"machine_changed": "Machines", "certificate_issued": "Certificate issued"}
 
 
 def run_message(job: Any, jd: JobDef | None, final: str, events: dict[str, list[str]]) -> Message:
+    """The one message about a run. ``events``: what it reports; the most important one names it."""
     from .pipelines import describe_run
 
     run = (jd.name or jd.id) if jd else job.job_def or (job.action + (f" {job.target}" if job.target else ""))
     special = [e for e in EVENT_TITLES if e in events]
     lines = [EVENT_TITLES[e] + (f": {_names(events[e])}" if events[e] else "") for e in special]
-    title = lines[0] if special else f"Run failed: {run}"
+    news = [f"{t}: {_names(events[e])}" for e, t in NEWS_TITLES.items() if e in events]
+    lines += news
+    if special:
+        event, title = special[0], lines[0]
+    elif final == "failed" or not news:
+        event, title = f"run_{final}", f"Run {final}: {run}"
+    else:
+        event, title = next(e for e in NEWS_TITLES if e in events), news[0]
     info = describe_run(job)
     lines += [f"Run: {run}",
-              f"Status: {final}" + (" (the job allows this step to fail)" if final == "succeeded" else ""),
+              f"Status: {final}" + (" (the job allows this step to fail)" if special and final == "succeeded"
+                                   else ""),
               f"Trigger: {job.source}" + (f" ({job.actor})" if job.actor else ""),
               f"Duration: {_duration((job.finished or time.time()) - (job.started or job.created))}"]
+    if special and final == "succeeded":
+        level = "warn"
+    else:
+        level = {"failed": "bad", "succeeded": "info"}.get(final, "warn")
     if info["failed_steps"]:
         lines.append(f"Failed steps: {_names(info['failed_steps'])}")
     if info["failed_hosts"]:
         lines.append(f"Failed hosts: {_names(info['failed_hosts'])}")
-    return Message(title, lines, f"jobs/{job.id}")
+    data = {"run": {"id": job.id, "action": job.action, "target": job.target, "job": job.job_def, "name": run,
+                    "status": final, "trigger": job.source, "actor": job.actor, "started": job.started,
+                    "finished": job.finished, **info},
+            "events": sorted(events)}
+    if "machine_changed" in events:
+        data["machines"] = [{"name": n, "change": what} for n, what in machine_changes(job).items()]
+    if "certificate_issued" in events:
+        data["certificates"] = events["certificate_issued"]
+    return Message(title, lines, f"jobs/{job.id}", level, event, data)
 
 
 def drift_key(it: dict) -> str:
@@ -242,7 +343,8 @@ def drift_message(fresh: list[dict], total: int, hosts: Iterable[str] = ()) -> M
     n = len(by_vm)
     path = "machines" if by_vm.keys() - set(hosts) else f"hosts/{next(iter(by_vm))}" if n == 1 else "hosts"
     return Message(f"New drift on {n} machine{'' if n == 1 else 's'}",
-                   [*lines, f"{len(fresh)} new, {total} in all"], path, "warn")
+                   [*lines, f"{len(fresh)} new, {total} in all"], path, "warn",
+                   data={"machines": sorted(by_vm), "new": len(fresh), "total": total})
 
 
 # --- the notifier ----------------------------------------------------------------------------------
@@ -252,10 +354,12 @@ class Notifier:
         self.store, self.vault, self.runs = store, vault, runs
         self.discord_transport = discord_transport
         self.ntfy_transport: httpx.BaseTransport | None = None  # tests put an httpx.MockTransport here
+        self.webhook_transport: httpx.BaseTransport | None = None  # here too
         self.last: dict[str, dict] = {}  # channel name -> {at, ok, error}: since the start of Proxer
         self._queue: queue.Queue[tuple[NotifyChannel, Message]] = queue.Queue(maxsize=200)
         self._worker: threading.Thread | None = None
         self._lock = threading.Lock()
+        self._told: dict[str, tuple[str, float]] = {}  # schedule or "login" -> (what was told, when)
 
     # --- sending ---
     def send(self, ch: NotifyChannel, msg: Message, actor: str = "notifications") -> None:
@@ -274,6 +378,9 @@ class Notifier:
             elif isinstance(ch, NtfyChannel):
                 topic = self._secret(ch.topic_secret, actor) if ch.topic_secret else ch.topic
                 send_ntfy(ch, topic or "", secret, msg, link, self.ntfy_transport)
+            elif isinstance(ch, WebhookChannel):
+                token = self._secret(ch.token_secret, actor) if ch.token_secret else None
+                send_webhook(ch, secret or "", token, msg, link, self.webhook_transport)
             else:
                 send_smtp(ch, secret, msg, link)
         except NotifyError:
@@ -325,20 +432,103 @@ class Notifier:
         return True
 
     # --- events ---
-    def run_ended(self, job: Any, jd: JobDef | None, final: str) -> None:
-        """Every run ends here (JobRunner.notify). One message per channel, whatever else went wrong in it."""
+    def emit(self, event: str, msg: Message) -> list[str]:
+        """Tell every channel that subscribed to ``event`` (a key of models.NOTIFY_EVENTS) and return their
+        names. Only queues; never raises, so it can stand anywhere. The message holds names, statuses and
+        counts, never output or a secret."""
+        told = []
         try:
-            events = run_events(job, final)
-            if not events or self._repeats(job):
-                return
+            msg.event = event
+            for ch in self.store.load_settings().notifications:
+                if event in ch.events:
+                    self._enqueue(ch, msg)
+                    told.append(ch.name)
+        except Exception as e:  # noqa: BLE001 - a notification never touches what it reports
+            log.warning("notification about %s not prepared: %s", event, type(e).__name__)
+        return told
+
+    def _quiet(self, key: str, what: str, seconds: float) -> bool:
+        """Whether the same was told less than ``seconds`` ago; if not, remember that it is told now."""
+        before, now = self._told.get(key), time.monotonic()
+        if before and before[0] == what and now - before[1] < seconds:
+            return True
+        self._told[key] = (what, now)
+        return False
+
+    def schedule_missed(self, schedule: str, name: str, action: str, status: str, reason: str) -> None:
+        """A due trigger did not become a run (scheduler.on_missed). A drift check that had to wait for a long
+        run is no news: the next one is due in minutes."""
+        if (action == "drift" and status == "missed") or self._quiet(schedule, status, SCHEDULE_QUIET):
+            return
+        title = f"Schedule {'missed' if status == 'missed' else 'failed to start'}: {name}"
+        self.emit("schedule_missed", Message(title, [reason], "schedules", "warn" if status == "missed" else "bad",
+                                             data={"schedule": schedule, "name": name, "status": status}))
+
+    def git_failed(self, kind: str) -> None:
+        """The first failed push of the workspace's mirror (GitSync.on_failure)."""
+        self.emit("git_failed", Message("Git mirror: push failed", [
+            f"Reason: {kind.replace('_', ' ')}", "The workspace is not mirrored until a push works again."],
+            "settings", "bad", data={"reason": kind}))
+
+    def login_locked(self, client: str, failures: int, seconds: float) -> None:
+        if self._quiet("login", "locked", LOGIN_QUIET):  # guesses from many addresses are one message
+            return
+        self.emit("login_locked", Message(f"Login locked for {client}", [
+            f"{failures} failed logins, locked for {seconds // 60:.0f} min",
+            "Further addresses in the next minutes are only in the system log."], "logs", "warn",
+            data={"address": client, "failures": failures}))
+
+    def updates_checked(self, reports: list[dict]) -> str | None:
+        """Pending updates an update check saw for the first time (Engine.on_updates)."""
+        state = self.store.load_notify_state()
+        machines = {m.name for m in self.store.list_machines()}
+        known = {k: v for k, v in (state.get("updates_known") or {}).items() if k in machines}
+        lines, data = [], []
+        for rep in reports:
+            if rep.get("error"):
+                continue
+            packages = {f"{p['name']} {p['candidate']}": p for p in rep.get("packages") or []}
+            images = {f"image {c['image']}" for c in rep.get("containers") or [] if c.get("status") == "outdated"}
+            before = set(known.get(rep["vm"]) or [])
+            fresh = [p for k, p in packages.items() if k not in before]
+            new_images = images - before
+            known[rep["vm"]] = sorted(packages.keys() | images)
+            if fresh or new_images:
+                security = sum(1 for p in fresh if p.get("security"))
+                parts = [f"{len(fresh)} package{'' if len(fresh) == 1 else 's'}"
+                         + (f" ({security} security)" if security else "")] if fresh else []
+                if new_images:
+                    parts.append(f"{len(new_images)} container image{'' if len(new_images) == 1 else 's'}")
+                lines.append(f"{rep['vm']}: {', '.join(parts)}")
+                data.append({"name": rep["vm"], "packages": len(fresh), "security": security,
+                             "images": len(new_images)})
+        if known != state.get("updates_known"):
+            self.store.save_notify_state({**state, "updates_known": known})
+        if not lines:
+            return None
+        more = [f"+{len(lines) - 20} more machines"] if len(lines) > 20 else []
+        told = self.emit("updates", Message(f"New updates on {len(lines)} machine{'' if len(lines) == 1 else 's'}",
+                                            lines[:20] + more, "updates", "info", data={"machines": data}))
+        return f"… new updates, notifying {', '.join(told)}" if told else None
+
+    def run_ended(self, job: Any, jd: JobDef | None, final: str) -> None:
+        """Every run ends here (JobRunner.notify). One message per channel, whatever else went wrong in it:
+        to the channels that subscribed to one of its events, and to those the job itself names."""
+        try:
+            events = {} if final == "failed" and self._repeats(job) else run_events(job, final)
+            failures = {e: v for e, v in events.items() if e.endswith("_failed")}
             s = self.store.load_settings()
             own = jd.notify.discord if jd and jd.notify.discord and should_notify(jd.notify.discord.on, final) else None
+            named = {c.channel for c in jd.notify.channels if should_notify(c.on, final)} if jd else set()
             told = []
             for ch in s.notifications:
-                if not set(ch.events) & events.keys() or (own and self._same_webhook(ch, own.webhook_secret)):
+                wanted = {e: v for e, v in events.items() if e in ch.events}
+                if not (wanted or ch.name in named) or (own and self._same_webhook(ch, own.webhook_secret)):
                     continue
-                self._enqueue(ch, run_message(job, jd, final, events))
+                self._enqueue(ch, run_message(job, jd, final, failures | wanted))
                 told.append(ch.name)
+            for name in sorted(named - {ch.name for ch in s.notifications}):
+                job.log(f"! no notification channel named '{name}' in the settings")
             if told:
                 job.log(f"… notifying {', '.join(told)}")
         except Exception as e:  # noqa: BLE001 - a notification never touches the run
@@ -370,12 +560,7 @@ class Notifier:
             return
         total = sum(1 for i in report["items"] if i.get("kind") not in NOT_COMPARED)
         msg = drift_message(fresh, total, [h.name for h in self.store.list_hosts()])
-        told = []
-        for ch in self.store.load_settings().notifications:
-            if "drift" in ch.events:
-                self._enqueue(ch, msg)
-                told.append(ch.name)
-        if told:
+        if told := self.emit("drift", msg):
             r.log(f"… {len(fresh)} new drift item(s), notifying {', '.join(told)}")
 
     def new_findings(self, fresh: dict[str, list[dict]]) -> str | None:
@@ -391,6 +576,7 @@ class Notifier:
             if "vulns" not in ch.events or (s.alerts.discord_webhook_secret
                                             and self._same_webhook(ch, s.alerts.discord_webhook_secret)):
                 continue
-            self._enqueue(ch, Message(title, lines, "updates", "bad" if worst in ("critical", "high") else "warn"))
+            self._enqueue(ch, Message(title, lines, "updates", "bad" if worst in ("critical", "high") else "warn",
+                                      "vulns", {"machines": [m["name"] for m in machines], "worst": worst}))
             told.append(ch.name)
         return f"… new findings, notifying {', '.join(told)}" if told else None

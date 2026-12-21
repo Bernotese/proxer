@@ -3,6 +3,7 @@ import { api } from '../api'
 import { Card, ErrorBox, Field, FormArea, ListInput, ReadOnlyNote } from '../components/ui'
 import { DataDisksEditor } from '../components/DiskLayout'
 import { NotificationsCard } from '../components/NotificationsCard'
+import { WebhookPicker } from '../components/WebhookPicker'
 import { UpdateCard } from '../components/UpdateCard'
 import { GitRemoteCard } from '../components/GitRemoteCard'
 import { useDirtyGuard } from '../router'
@@ -53,11 +54,12 @@ function AllSettings({ authEnabled, minPassword = 8 }: { authEnabled: boolean; m
     } catch (e) { setCheck(`Failed: ${(e as Error).message}`) }
   }
 
+  const loadHooks = () => api.webhooks().then(setHooks).catch(() => {})
   useEffect(() => {
     api.settings().then(setS).catch((e) => setError(e.message))
     api.info().then(setInfo).catch(() => {})
     api.connection().then(setConn).catch(() => {})
-    api.webhooks().then(setHooks).catch(() => {})
+    loadHooks()
     api.images().then((r) => setImages(r.images)).catch(() => setImages(null))
   }, [])
   if (!s) return <ErrorBox error={error} />
@@ -190,13 +192,9 @@ function AllSettings({ authEnabled, minPassword = 8 }: { authEnabled: boolean; m
                     <option key={h} value={h}>{h === 0 ? 'only by hand or in a job' : h === 24 ? 'every day' : h === 168 ? 'every week' : `every ${h} h`}</option>)}
                 </select>
               </Field>
-              <Field label="Discord webhook for new findings" hint="A webhook from the secret store (Jobs › a job › Notifications adds one)">
-                <select value={s.alerts.discord_webhook_secret ?? ''} onChange={(e) => set({ alerts: { ...s.alerts, discord_webhook_secret: e.target.value || null } })}>
-                  <option value="">no alerts</option>
-                  {[...new Set([...hooks.map((h) => h.name), ...(s.alerts.discord_webhook_secret ? [s.alerts.discord_webhook_secret] : [])])].map((n) => <option key={n} value={n}>{n}</option>)}
-                </select>
-              </Field>
             </div>
+            <WebhookPicker kind="discord" label="Discord webhook for new findings" empty="no alerts" hint="Only for this. A channel under Notifications can report new findings too." suggest="alerts"
+              value={s.alerts.discord_webhook_secret ?? ''} hooks={hooks.map((h) => h.name)} onStored={loadHooks} onChange={(name) => set({ alerts: { ...s.alerts, discord_webhook_secret: name || null } })} />
             <div className="row gap">
               <Field label="Alert from severity">
                 <select value={s.alerts.min_severity} onChange={(e) => set({ alerts: { ...s.alerts, min_severity: e.target.value as Settings['alerts']['min_severity'] } })}>
@@ -210,7 +208,7 @@ function AllSettings({ authEnabled, minPassword = 8 }: { authEnabled: boolean; m
             </div>
           </div></FormArea>
         </Card>
-        <NotificationsCard channels={s.notifications} hooks={hooks.map((h) => h.name)} publicUrl={s.public_url} admin={admin} onChange={(notifications) => set({ notifications })} />
+        <NotificationsCard channels={s.notifications} hooks={hooks.map((h) => h.name)} publicUrl={s.public_url} admin={admin} onHook={loadHooks} onChange={(notifications) => set({ notifications })} />
         <GitRemoteCard remote={s.git_remote} admin={admin} savedEpoch={savedEpoch} onChange={(git_remote) => set({ git_remote })} />
         {admin && <TokensCard key={tokensEpoch} />}
         {authEnabled && <PasswordCard admin={admin} minPassword={minPassword} onTokensRevoked={() => setTokensEpoch((n) => n + 1)} />}

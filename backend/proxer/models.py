@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from typing import Annotated, Any, ClassVar, Literal
+from typing import Annotated, Any, ClassVar, Literal, NamedTuple
 
 from pydantic import (
     BaseModel,
@@ -889,8 +889,22 @@ class DiscordNotify(BaseModel):
         return v or None
 
 
+class ChannelNotify(BaseModel):
+    """The end of a run on one of the global channels (Settings.notifications), whatever its type."""
+    channel: str = Field(min_length=1, max_length=40)  # its name
+    on: list[Literal["failure", "success", "always"]] = Field(default_factory=lambda: ["failure"])
+
+
 class Notify(BaseModel):
     discord: DiscordNotify | None = None
+    channels: list[ChannelNotify] = Field(default_factory=list, max_length=20)
+
+    @field_validator("channels")
+    @classmethod
+    def _channels(cls, v: list[ChannelNotify]) -> list[ChannelNotify]:
+        if len({c.channel for c in v}) != len(v):
+            raise ValueError("a channel can be in the list only once")
+        return v
 
 
 class JobParam(BaseModel):
@@ -1226,8 +1240,32 @@ class Alerts(BaseModel):
         return v or None
 
 
-# What a notification channel can subscribe to (proxer/notifications.py decides when each one happened).
-NotifyEvent = Literal["run_failed", "image_failed", "certificate_failed", "backup_failed", "drift", "vulns"]
+class EventInfo(NamedTuple):
+    label: str
+    hint: str
+    default: bool = True  # part of a new channel: problems are, news is not
+
+
+# What a notification channel can subscribe to. A new event is one entry here plus one call of
+# Notifier.emit (or a line in notifications.run_events); the UI reads this list from the API.
+NOTIFY_EVENTS: dict[str, EventInfo] = {
+    "run_failed": EventInfo("Any run failed", "Started by hand, by a schedule, by the API or as a job. A drift or "
+                            "update check that keeps failing on its schedule is reported once."),
+    "image_failed": EventInfo("Image build failed", "Also inside a job that allows the step to fail"),
+    "certificate_failed": EventInfo("Certificate renewal failed", "Also the first issue"),
+    "backup_failed": EventInfo("Backup failed", "Backup steps of jobs and Proxer's own nightly backup"),
+    "schedule_missed": EventInfo("Schedule missed", "A scheduled job that waited too long for another run, or could "
+                                 "not start"),
+    "git_failed": EventInfo("Git mirror failed", "The first push that fails, until one works again"),
+    "login_locked": EventInfo("Login locked", "Too many failed logins from one address"),
+    "drift": EventInfo("New drift", "Only what the last drift check did not have"),
+    "vulns": EventInfo("New vulnerabilities", "From the severity set under Checks and alerts"),
+    "updates": EventInfo("New updates", "Packages and container images the last update check did not have", False),
+    "machine_changed": EventInfo("Machine created, replaced or deleted", "On Proxmox, by a run", False),
+    "certificate_issued": EventInfo("Certificate issued or renewed", "Successful issues and renewals", False),
+    "run_succeeded": EventInfo("Run succeeded", "Every job, and runs by hand that change something", False),
+}
+NotifyEvent = Literal[tuple(NOTIFY_EVENTS)]  # type: ignore[valid-type]
 NTFY_TOPIC_RE = re.compile(r"^[-_A-Za-z0-9]{1,64}$")
 MAIL_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+$")
 MAIL_HOST_RE = re.compile(r"^[A-Za-z0-9._-]{1,253}$|^[0-9A-Fa-f:.]{2,45}$")
@@ -1242,8 +1280,7 @@ class ChannelBase(BaseModel):
     """What every notification channel has. A credential is always the NAME of a secret-store entry."""
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=40, pattern=r"^[A-Za-z0-9]([A-Za-z0-9 ._-]*[A-Za-z0-9])?$")
-    events: list[NotifyEvent] = Field(default_factory=lambda: [
-        "run_failed", "image_failed", "certificate_failed", "backup_failed", "drift", "vulns"])
+    events: list[NotifyEvent] = Field(default_factory=lambda: [k for k, e in NOTIFY_EVENTS.items() if e.default])
 
     @field_validator("events")
     @classmethod
@@ -1351,7 +1388,37 @@ class SmtpChannel(ChannelBase):
         return self
 
 
-NotifyChannel = Annotated[DiscordChannel | NtfyChannel | SmtpChannel, Field(discriminator="type")]
+# Headers a token must not replace: they belong to the request itself.
+OWN_HEADERS = {"host", "content-type", "content-length", "transfer-encoding", "connection"}
+
+
+class WebhookChannel(ChannelBase):
+    """Any HTTP endpoint: gets every message as JSON (format: docs/reference.md, notification webhook)."""
+    type: Literal["webhook"]
+    secret: str  # secret-store entry (kind url) with the URL: many of them carry a token
+    token_secret: str | None = None  # secret-store entry sent in ``token_header``
+    token_header: str = Field("Authorization", pattern=r"^[A-Za-z0-9-]{1,64}$")  # Authorization: as "Bearer <token>"
+    tls: IntegrationTLS = Field(default_factory=IntegrationTLS)
+
+    @field_validator("secret")
+    @classmethod
+    def _secret(cls, v: str) -> str:
+        return _match(VAULT_NAME_RE, "secret name", v) or v
+
+    @field_validator("token_secret")
+    @classmethod
+    def _token(cls, v: str | None) -> str | None:
+        return _entry_name(v)
+
+    @field_validator("token_header")
+    @classmethod
+    def _header(cls, v: str) -> str:
+        if v.lower() in OWN_HEADERS:
+            raise ValueError(f"{v} cannot carry a token")
+        return v
+
+
+NotifyChannel = Annotated[DiscordChannel | NtfyChannel | SmtpChannel | WebhookChannel, Field(discriminator="type")]
 
 
 # The official hub's published index (docs/hub.md). A source that cannot be reached and has no cached index is

@@ -450,15 +450,19 @@ pushed in the background. The details are in
 
 ### Notifications
 
-*Settings › Notifications* (admins) holds the channels Proxer reports problems to by itself. Nothing
-is sent until you add one. **+ Discord**, **+ ntfy** or **+ E-mail** adds a channel, **Send test**
-tries it with the values on the page, **Save & commit** switches it on.
+*Settings › Notifications* (admins) holds the channels Proxer reports problems and news to by itself.
+Nothing is sent until you add one. **+ Discord**, **+ ntfy**, **+ E-mail** or **+ Webhook** adds a
+channel, **Send test** tries it with the values on the page, **Save & commit** switches it on.
+
+For Discord: copy the webhook URL (channel settings → Integrations → Webhooks → *New webhook*), press
+**+ Discord**, paste it, **Store and use**, **Send test**, **Save & commit**.
 
 | Channel | What it needs |
 |---|---|
-| Discord | A webhook from the secret store (kind *URL*), optionally a mention. Only Discord's own addresses are accepted |
+| Discord | A webhook URL, pasted here or picked from the secret store (kind *URL*), optionally a mention. Only Discord's own addresses are accepted |
 | ntfy | The server (`https://ntfy.sh` or your own, also on a private address), a topic and, if the server has access control, the name of a secret with an access token. On a public server the topic is the only protection: tick **Keep the topic in the secret store** |
 | E-mail | Mail server, security (STARTTLS, TLS or none), sender and recipients; for a login the user name and the name of the secret with the password. Without encryption there is no login |
+| Webhook | Any address that takes a JSON POST: n8n, Home Assistant, your own script. Optionally the name of a secret with a token and the header it is sent in. The format is in the [reference](reference.md#notification-webhook) |
 
 Credentials are always entries of the [secret store](#secrets-the-secret-store); the settings hold
 only their names. For a self-signed certificate paste its CA under **TLS certificate**.
@@ -466,9 +470,19 @@ only their names. For a self-signed certificate paste its CA under **TLS certifi
 | Event | When |
 |---|---|
 | Any run failed | Every failed run: started by hand, by a schedule, over the API, as a job, or cut short by a restart of Proxer. Cancelled runs are not reported. A drift or update check that keeps failing on its schedule is reported once, until it worked again |
-| Image build failed, Certificate renewal failed, Backup step failed | The same for this kind of work only, also when a job lets the step fail and goes on. The nightly backup timer runs outside the app and is not covered |
+| Image build failed, Certificate renewal failed, Backup failed | The same for this kind of work only, also when a job lets the step fail and goes on. *Backup failed* covers Proxer's own nightly backup too |
+| Schedule missed | A scheduled job waited more than 30 minutes for another run, or could not start. The same schedule is reported at most every 12 hours; a drift check that had to wait is not reported |
+| Git mirror failed | The first background push to the [git remote](#git-remote) that fails, until one works again |
+| Login locked | An address was locked out after five failed logins; at most one message in 15 minutes |
 | New drift | A drift check found something the check before did not have. The same drift is not repeated; drift that was gone and comes back is new. VMs and physical hosts count alike; a machine that cannot be reached is not drift |
 | New vulnerabilities | An update check found something new, from the severity set under *Checks and alerts* |
+| New updates * | An update check found packages or container images the check before did not have |
+| Machine created, replaced or deleted * | A run did that on Proxmox, whatever the run ended with |
+| Certificate issued or renewed * | It worked |
+| Run succeeded * | Every job, and runs by hand that change something. Checks started by hand or by Proxer's own schedules are left out |
+
+Events with * are news, not problems, and are off in a new channel. A channel without any event gets
+only the runs of [jobs that name it](#notifications-of-a-job).
 
 One run sends at most one such message per channel, and none to a Discord channel that already gets
 the job's own message or the alert of *Checks and alerts*. A message has names, status, counts and (with
@@ -1737,14 +1751,19 @@ curl -X POST "https://proxer.lab:8443/api/hooks/jobs/nightly?token=pxj_…"
 With a login or an API token (scope `write`) the normal endpoint works too:
 `POST /api/job-defs/<id>/run` with `{"params": {...}}`.
 
-### Discord notifications
+### Notifications of a job
 
-This is the message of one job. To hear about every failed run, use the channels under
-[Notifications](#notifications) in Settings.
+To hear about every failed run, use the channels under [Notifications](#notifications) in Settings.
+The *Notifications* card of a job adds messages about this job alone:
 
-In the editor, tick *Post to a Discord channel when a run ends*, pick a webhook from the secret
-store or add one (**+ New webhook**: a name like `discord/alerts` and the URL from Discord's
-channel settings → Integrations → Webhooks), choose when (`failure`, `success`, `always`) and an
+- Tick one of the channels from Settings (Discord, ntfy, e-mail or webhook) and choose when:
+  `failure` (also a cancelled run), `success` or `always`. A channel that is told about the run
+  anyway gets one message, not two. A channel that a job names cannot be removed or renamed in
+  Settings until the job lets go of it.
+- Or tick *A Discord webhook just for this job*, for a Discord channel nothing else uses.
+
+For the second, pick a webhook from the secret store or add one (**+ New webhook**: the URL from
+Discord's channel settings → Integrations → Webhooks), choose when (`failure`, `success`, `always`) and an
 optional mention (`@here`, `<@&role id>`). **Send test notification** posts a test message.
 
 The message has the job name, status, duration, trigger, the failed steps and machines and, if
@@ -2389,8 +2408,8 @@ Proxer is built for a trusted home network. Know these points:
 - **API tokens have scopes, users have roles.** Only an admin (role or token scope) can manage
   users and tokens, read the system log and change the settings. [Machine groups](#machine-groups)
   limit an account or a token to some machines. Nothing in the UI or the API can send the Proxmox token to another host.
-- **Notification channels can point into your network.** ntfy and mail servers may have private
-  addresses, so only admins can add, change or test a channel. Redirects are not followed and the
+- **Notification channels can point into your network.** ntfy and mail servers and webhooks may have
+  private addresses, so only admins can add, change or test a channel. Redirects are not followed and the
   answer of the other side is never shown, only a general reason.
 - **Logs hide secrets.** Values of `secret` inputs are masked as `••••`, and files with a private
   mode (`0600`, for example `.env` of a compose stack) never show a diff.

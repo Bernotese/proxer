@@ -51,6 +51,7 @@ function TriggerIcons({ out }: { out: JobDefOut }) {
       {j.triggers.schedules.length > 0 && <span className="chip" title={j.triggers.schedules.map(describeCron).join('\n')}><Icon name="clock" /> {j.triggers.schedules.length === 1 ? describeCron(j.triggers.schedules[0]) : `${j.triggers.schedules.length} schedules`}</span>}
       {j.triggers.api && <span className="chip" title={out.token ? 'API trigger with token' : 'API trigger on, but no token yet'}><Icon name="link" /> API{out.token ? '' : ' (no token)'}</span>}
       {j.notify.discord && <span className="chip" title={`Discord on ${j.notify.discord.on.join(', ')}`}><Icon name="bell" /> Discord</span>}
+      {j.notify.channels.map((c) => <span key={c.channel} className="chip" title={`Channel ${c.channel} on ${c.on.join(', ')}`}><Icon name="bell" /> {c.channel}</span>)}
     </span>
   )
 }
@@ -246,9 +247,10 @@ function JobDetail({ id }: { id: string }) {
               </div>
               <div>
                 <h4 className="muted">Notifications</h4>
+                {j.notify.channels.map((c) => <p key={c.channel} className="small"><Icon name="bell" /> Channel <strong>{c.channel}</strong> on {c.on.join(', ')}</p>)}
                 {j.notify.discord
                   ? <p className="small"><Icon name="bell" /> Discord (<code>{j.notify.discord.webhook_secret}</code>) on {j.notify.discord.on.join(', ')}{j.notify.discord.mention ? `, mentions ${j.notify.discord.mention}` : ''}</p>
-                  : <p className="muted small">None.</p>}
+                  : j.notify.channels.length === 0 && <p className="muted small">None of its own; failures go to the channels in Settings that ask for them.</p>}
               </div>
             </div>
           </Card>

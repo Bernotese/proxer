@@ -223,7 +223,7 @@ host}`. It also holds the host-scope resolution, the per-job trigger tokens
 only, 10 s timeout, no redirects, URL never logged).
 
 `notifications.py` holds the global channels (`notifications` in `proxer.yaml`: Discord, ntfy over
-its JSON API, SMTP) and decides who hears about what. `JobRunner` calls it at the end of every run
+its JSON API, SMTP, a webhook that takes JSON) and decides who hears about what. `JobRunner` calls it at the end of every run
 (also for runs a restart cut short), `Engine.drift` after every check, `updates_check` with new
 findings. One worker thread sends with 10 s timeouts, so a run only queues its message; there is no
 retry, the result goes to the system log and to `GET /api/notifications/status`. Messages are built
@@ -231,6 +231,15 @@ from names, statuses and counts, never from log lines. New drift is what is not 
 (`.proxer/notify.json`); items a check could not compare (Proxmox or a machine not reachable, a
 cancelled run) stay known. A Discord channel is skipped when the job's own notification, or
 `alerts`, already posts to the same webhook.
+
+The events are listed once, in `models.NOTIFY_EVENTS` (label, hint, on in a new channel or not); the
+model, the JSON Schema and the UI follow from it. To add one: an entry there, and
+`notifier.emit("<event>", Message(title, lines, path, level, data=...))` where it happens. `emit`
+only queues and never raises. The scheduler, the git mirror, the login limiter and the update check
+do it through a callback that `main.py` sets, so they do not know the notifier. What a run ended with
+is read from its events in `run_events` instead, so that one run stays one message. A job can name
+channels itself (`notify.channels`). The nightly `proxer backup` runs outside the service and sends
+its own failure.
 
 `scheduler.py` starts due triggers: job schedules, image `schedule:` fields, the nightly certificate renewal and the drift interval
 (`@every <n>m` when it does not fit a cron). Waiting triggers are kept in `.proxer/schedules.json`
@@ -425,6 +434,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | POST | `/api/auth/login`, `/api/auth/logout`, `/api/auth/password` | Log in (`username`, `password`; sets the session cookie), log out, change your own password |
 | GET | `/api/schema/{vm,image,module,settings,baseline,job,integration,certificate}` | JSON Schema of each file type |
 | GET/PUT | `/api/settings` | `proxer.yaml` (PUT: admin role or admin token; the endpoint stays the bound one; `default_image` must be an image or a static template, or empty; secrets of new or changed `notifications` channels must exist and fit) |
+| GET | `/api/notifications/events` | What a channel can subscribe to: `[{id, label, hint, default}]` (admin) |
 | GET | `/api/notifications/status` | Last delivery per notification channel since the start: `{name: {at, ok, error}}` (admin) |
 | POST | `/api/notifications/test` `{channel}` | Send a test message to a channel, saved or not (admin); 502 with a general reason, never the other side's answer |
 | GET | `/api/settings/connection` | Endpoint the Proxmox token is bound to, TLS mode (`ca`, `system`, `off`) |
@@ -579,5 +589,5 @@ login to a reverse proxy.
 
 See "Status as of 0.10" and "Current roadmap" in [engine-plan.md](engine-plan.md). Still open:
 snapshots before apply, a general audit log, git remote push, health checks per module, a caddy
-module, multi-node, IPAM, VM dependencies and outputs, vzdump/PBS policies, LXC guests, further
-integrations, and more events for the notification channels (missed schedules).
+module, multi-node, IPAM, VM dependencies and outputs, vzdump/PBS policies, LXC guests, and further
+integrations.

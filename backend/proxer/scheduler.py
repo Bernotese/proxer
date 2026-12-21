@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any
@@ -146,6 +147,8 @@ class Scheduler:
         self._thread: threading.Thread | None = None
         self.pending: dict[str, float] = {}  # trigger id -> when it became due
         self._loaded = False
+        # (schedule id, name, action, "missed" | "failed", reason): a due trigger did not become a run
+        self.on_missed: Callable[[str, str, str, str, str], None] = lambda *a: None
         self.idle_hooks: list = []  # () -> None, called on every tick (e.g. the deploy job of a renewed certificate)
 
     def start(self) -> None:
@@ -224,6 +227,8 @@ class Scheduler:
                 state[sid] = {"due": due, "status": "missed", "at": now.timestamp()}
                 log.warning("schedule %s missed: another job was running for more than %d min", sid,
                             LATE_LIMIT // 60)
+                self.on_missed(sid, sc.name, sc.action, "missed",
+                               f"Another run was busy for more than {LATE_LIMIT // 60} min")
                 self.pending.pop(sid)
                 continue
             if self.runner.busy():
@@ -246,6 +251,7 @@ class Scheduler:
             except ValueError as e:
                 state[sid] = {"due": due, "status": "failed", "at": now.timestamp(), "error": str(e)}
                 log.warning("schedule %s could not start: %s", sid, e)
+                self.on_missed(sid, sc.name, sc.action, "failed", "The run was refused; the reason is under Schedules")
                 self.pending.pop(sid)
                 continue
             state[sid] = {"due": due, "status": "started", "job": job.id, "at": now.timestamp()}
