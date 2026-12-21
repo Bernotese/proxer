@@ -958,3 +958,33 @@ def test_mcp_tools(api):
     names = {t["name"] for t in rpc(c, ro, "tools/list")["result"]["tools"]}
     assert {"hub_list", "hub_preview"} <= names and not {"hub_install", "hub_update", "hub_remove"} & names
     assert call(c, ro, "hub_install", id="hello-web")["isError"]
+
+
+def test_a_module_the_hub_dropped_stays_in_the_snapshot_for_the_migration_only(tmp_path):
+    fake, dest = FakeHub(tmp_path / "site"), tmp_path / "snapshot"
+    fake.publish("hello")
+    fake.publish("hello-web")
+    assert sorted(hubmod.build_snapshot(dest, URL, fake.fetch)["modules"]) == ["hello", "hello-web"]
+    entry = snapshot_module_entry("hello", snapshot=dest)
+    rec = fake.index["modules"].pop("hello")
+    fake.write()
+    for _ in range(2):  # it stays with every further refresh
+        hubmod.build_snapshot(dest, URL, fake.fetch)
+        index = snapshot_index(dest)
+        assert list(index["modules"]) == ["hello-web"] and list(index["retired"]) == ["hello"]
+        assert snapshot_module_entry("hello", snapshot=dest) == entry
+    assert copy_snapshot_module(tmp_path / "ws", "hello", snapshot=dest) == entry
+    fake.index["modules"]["hello"] = rec  # back in the hub
+    fake.write()
+    hubmod.build_snapshot(dest, URL, fake.fetch)
+    assert sorted(snapshot_index(dest)["modules"]) == ["hello", "hello-web"] and not snapshot_index(dest)["retired"]
+
+
+def test_a_retired_module_is_not_in_the_catalog(tmp_path, lab):
+    lab.fake.index["retired"] = {"hello": lab.fake.index["modules"].pop("hello")}
+    lab.fake.write()
+    lab.refresh()
+    assert "hello" not in [m["id"] for m in lab.catalog()["modules"]]
+    with pytest.raises(HubError) as e:
+        lab.install("hello")
+    assert e.value.status == 404

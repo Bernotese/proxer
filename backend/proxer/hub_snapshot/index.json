@@ -177,6 +177,29 @@
         }
       ]
     },
+    "database-dumps": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/database-dumps/database-dumps-1.0.0.tar.gz",
+          "category": "Backup",
+          "conflicts": [],
+          "description": "Dumps every PostgreSQL, MariaDB and MySQL database it finds once a day, on the machine and in Docker containers.",
+          "homepage": "",
+          "icon": "database",
+          "min_proxer": "0.13.0",
+          "name": "Database dumps",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "4c8fcf0d185324bf5001b0164fe5dd39d17f07a0149b8eb970e79e938e90f373",
+          "size": 5218,
+          "version": "1.0.0"
+        }
+      ]
+    },
     "dhcp-server": {
       "latest": "1.0.0",
       "versions": [
@@ -362,25 +385,27 @@
       ]
     },
     "mariadb": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/mariadb/mariadb-1.0.0.tar.gz",
+          "archive": "modules/mariadb/mariadb-1.1.0.tar.gz",
           "category": "Databases",
-          "conflicts": [],
+          "conflicts": [
+            "mysql"
+          ],
           "description": "MariaDB server from the distribution with one database and user.",
           "homepage": "",
           "icon": "database",
           "min_proxer": "0.13.0",
-          "name": "MariaDB (MySQL)",
+          "name": "MariaDB",
           "os": [
             "ubuntu",
             "debian"
           ],
           "requires": [],
-          "sha256": "c0a44a3d8d68eab1387d89603eaee3eb0ea6bb5a82de536c902227aa75e45232",
-          "size": 1290,
-          "version": "1.0.0"
+          "sha256": "1e477551ea0c3580ce2e9b578e6b9c57416a6b6a31baee6d99324fca52cc53bd",
+          "size": 1668,
+          "version": "1.1.0"
         }
       ]
     },
@@ -403,6 +428,31 @@
           "requires": [],
           "sha256": "e7bfbfebdc0661e2c7a3063821d6ad2ccd5bce70eda2d2b8987a91088d79ae43",
           "size": 7239,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "mysql": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/mysql/mysql-1.0.0.tar.gz",
+          "category": "Databases",
+          "conflicts": [
+            "mariadb"
+          ],
+          "description": "MySQL Community Server from the official MySQL repository with one database and user.",
+          "homepage": "https://dev.mysql.com/doc/",
+          "icon": "database",
+          "min_proxer": "0.13.0",
+          "name": "MySQL",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "49562408edc207b9cd482e0dc0d6fa075f104826a3eda661938be3542246fb10",
+          "size": 2235,
           "version": "1.0.0"
         }
       ]
@@ -503,31 +553,6 @@
         }
       ]
     },
-    "portainer": {
-      "latest": "1.0.0",
-      "versions": [
-        {
-          "archive": "modules/portainer/portainer-1.0.0.tar.gz",
-          "category": "Containers",
-          "conflicts": [],
-          "description": "Portainer web UI for Docker, or the Portainer agent for a machine that another Portainer manages. Needs the docker module.",
-          "homepage": "https://docs.portainer.io",
-          "icon": "box",
-          "min_proxer": "0.13.0",
-          "name": "Portainer",
-          "os": [
-            "ubuntu",
-            "debian"
-          ],
-          "requires": [
-            "docker"
-          ],
-          "sha256": "8285da464613aeb06464f99b1a34008d95ea478a99e120a236e63584836cb44c",
-          "size": 1954,
-          "version": "1.0.0"
-        }
-      ]
-    },
     "postgresql": {
       "latest": "1.0.0",
       "versions": [
@@ -593,6 +618,29 @@
           "requires": [],
           "sha256": "d7f5ce1612e3849320f3b0e3b7461beb6870d8a457e54ea9eeaf125637032d88",
           "size": 1097,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "restic-backup": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/restic-backup/restic-backup-1.0.0.tar.gz",
+          "category": "Backup",
+          "conflicts": [],
+          "description": "Encrypted daily backup of folders to a NAS, an S3 storage, an SFTP or a REST server with restic.",
+          "homepage": "https://restic.net",
+          "icon": "disc",
+          "min_proxer": "0.13.0",
+          "name": "restic backup",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "b0f86832c004bcafc4943919b3e14d16e818090ae75e143c2fb91a08f35dfd13",
+          "size": 4871,
           "version": "1.0.0"
         }
       ]
@@ -831,6 +879,33 @@
     }
   },
   "name": "Proxer Hub",
+  "retired": {
+    "portainer": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/portainer/portainer-1.0.0.tar.gz",
+          "category": "Containers",
+          "conflicts": [],
+          "description": "Portainer web UI for Docker, or the Portainer agent for a machine that another Portainer manages. Needs the docker module.",
+          "homepage": "https://docs.portainer.io",
+          "icon": "box",
+          "min_proxer": "0.13.0",
+          "name": "Portainer",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [
+            "docker"
+          ],
+          "sha256": "8285da464613aeb06464f99b1a34008d95ea478a99e120a236e63584836cb44c",
+          "size": 1954,
+          "version": "1.0.0"
+        }
+      ]
+    }
+  },
   "sets": {
     "base": {
       "description": "What every machine should have - disks, guest agent, time zone, package sources, security updates, SSH hardening and a bounded journal. A good baseline.",

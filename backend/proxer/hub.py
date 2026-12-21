@@ -143,15 +143,17 @@ def check_index(data: Any) -> dict:
     if data["format"] > FORMAT:
         raise HubError(f"the index has format {data['format']}, this Proxer reads up to {FORMAT}: update Proxer", 502)
     out: dict[str, Any] = {"format": data["format"], "name": str(data.get("name") or ""),
-                           "homepage": str(data.get("homepage") or ""), "modules": {}, "images": {}, "sets": {}}
-    mods = data.get("modules")
-    for mid, rec in (mods if isinstance(mods, dict) else {}).items():
+                           "homepage": str(data.get("homepage") or ""), "modules": {}, "retired": {}, "images": {},
+                           "sets": {}}
+    given = [(kind, mid, rec) for kind in ("modules", "retired")
+             for mid, rec in (data[kind] if isinstance(data.get(kind), dict) else {}).items()]
+    for kind, mid, rec in given:
         versions = [v for v in (rec.get("versions") if isinstance(rec, dict) else None) or [] if _version_ok(v)]
         if not isinstance(mid, str) or not ID_RE.match(mid) or not versions:
             log.debug("hub index: module entry %r is left out (not in the documented form)", str(mid)[:60])
             continue
         versions.sort(key=lambda v: version_tuple(v["version"]), reverse=True)
-        out["modules"][mid] = {"latest": versions[0]["version"], "versions": versions}
+        out[kind][mid] = {"latest": versions[0]["version"], "versions": versions}
     images = data.get("images")
     for iid, rec in (images if isinstance(images, dict) else {}).items():
         try:
@@ -328,8 +330,8 @@ def _verified(data: bytes, entry: dict, what: str) -> bytes:
 
 # --- the bundled snapshot (also used by the migration of older workspaces) ----------------------------
 def _snapshot_archive(module_id: str, snapshot: Path) -> tuple[dict, bytes] | None:
-    index = snapshot_index(snapshot)
-    rec = (index or {}).get("modules", {}).get(module_id)
+    index = snapshot_index(snapshot) or {"modules": {}, "retired": {}}
+    rec = index["modules"].get(module_id) or index["retired"].get(module_id)
     if not rec:
         return None
     entry = rec["versions"][0]
@@ -1058,8 +1060,14 @@ def _diff(old: bytes | None, new: bytes | None, path: str) -> str:
 def build_snapshot(dest: Path, url: str = HUB_INDEX, fetch: Fetch = http_fetch) -> dict:
     """Write the bundled snapshot from a published hub: the index cut down to the latest version of every
     module, with relative archive paths, and those archives, each one verified and unpacked once to prove
-    it installs. ``dest`` is replaced as a whole only when everything checked out."""
+    it installs. ``dest`` is replaced as a whole only when everything checked out.
+
+    A module of the old snapshot that the hub no longer has is kept under ``retired``: the catalog does
+    not offer it, but a workspace from 0.12 that uses it still gets its copy (docs/hub.md, section 7)."""
     index = check_index(json.loads(fetch(url, MAX_INDEX)))
+    before = snapshot_index(dest) if (dest / "index.json").is_file() else None
+    kept = {**before["retired"], **before["modules"]} if before else {}
+    index["retired"] = {mid: rec for mid, rec in kept.items() if mid not in index["modules"]}
     with tempfile.TemporaryDirectory(dir=dest.parent, prefix=".hub-snapshot-") as tmp:
         out = Path(tmp) / "snapshot"
         out.mkdir()
@@ -1077,6 +1085,11 @@ def build_snapshot(dest: Path, url: str = HUB_INDEX, fetch: Fetch = http_fetch) 
             (out / entry["archive"]).parent.mkdir(parents=True)
             (out / entry["archive"]).write_bytes(data)
             index["modules"][mid] = {"latest": entry["version"], "versions": [entry]}
+        for mid in index["retired"]:
+            hit = _snapshot_archive(mid, dest)
+            assert hit is not None  # it is from this index
+            (out / hit[0]["archive"]).parent.mkdir(parents=True)
+            (out / hit[0]["archive"]).write_bytes(hit[1])
         (out / "index.json").write_text(json.dumps(index, indent=2, sort_keys=True) + "\n")
         if dest.exists():
             shutil.rmtree(dest)

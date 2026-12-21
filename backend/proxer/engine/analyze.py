@@ -30,7 +30,7 @@ MAX_ITEMS = 200
 # counts when it is installed in the workspace; one that is not is reported with ``installed: false``.
 MODULE_PACKAGES: dict[str, tuple[str, ...]] = {
     "docker": ("docker-ce", "docker.io"), "nginx": ("nginx",), "apache": ("apache2",),
-    "mariadb": ("mariadb-server",), "postgresql": ("postgresql",),
+    "mariadb": ("mariadb-server",), "mysql": ("mysql-community-server",), "postgresql": ("postgresql",),
     "node-exporter": ("prometheus-node-exporter",), "firewall": ("ufw",), "zsh": ("zsh",),
     "prometheus": ("prometheus",), "grafana": ("grafana", "grafana-enterprise"),
 }
