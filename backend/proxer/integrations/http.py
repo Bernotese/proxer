@@ -11,7 +11,9 @@ Rules that hold for every provider:
 """
 from __future__ import annotations
 
+import base64
 import logging
+import re
 import ssl
 from collections.abc import Callable
 from typing import Any
@@ -44,6 +46,36 @@ def _verify(integration: Integration) -> Any:
             raise IntegrationError("the CA certificate of the connection is not a valid PEM certificate",
                                    kind="config") from e
     return bool(integration.tls.verify)
+
+
+_PEM_CERT = re.compile(r"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----", re.S)
+
+
+def tls_rules(integration: Integration) -> tuple:
+    """What decides which server certificate this connection accepts, in a form that compares equal exactly
+    when `_verify` would act the same: nothing for a plain http endpoint, the set of CA certificates (however
+    the PEM text is wrapped or ordered) when one is given, else whether certificates are verified at all."""
+    if not integration.endpoint.lower().startswith("https://"):
+        return ("plain",)
+    if integration.tls.ca:
+        try:
+            certs = frozenset(base64.b64decode("".join(block.split()), validate=True)
+                              for block in _PEM_CERT.findall(integration.tls.ca))
+        except ValueError:
+            certs = frozenset()
+        # text that is not readable PEM is compared as it is: it then counts as changed with every edit
+        return ("ca", certs or " ".join(integration.tls.ca.split()))
+    return ("verify", bool(integration.tls.verify))
+
+
+def same_target(integration: Integration, was: Integration | None) -> bool:
+    """Does ``integration`` send what it sends to the same, equally well identified server as ``was``: same
+    provider type, same endpoint, same TLS rules. Only then do the secret references a stored connection
+    already has stay allowed for someone who could not add them (a new name or other settings change
+    nothing about where a secret goes)."""
+    return was is not None and was.type == integration.type \
+        and was.endpoint.rstrip("/") == integration.endpoint.rstrip("/") \
+        and tls_rules(was) == tls_rules(integration)
 
 
 def _chain(e: BaseException) -> list[BaseException]:

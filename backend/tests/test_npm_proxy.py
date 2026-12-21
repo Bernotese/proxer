@@ -517,6 +517,18 @@ def test_certificate_rights(px):
         assert r.status_code == 403
         assert alice.put("/api/integrations/npm", json=npm(hosts=[host("a.example.com", forward_port=81)])
                          ).status_code == 200
+        # a certificate the connection already uses stays, as long as the TLS rules of the connection do
+        tls = {"endpoint": "https://npm.lab.example"}
+        hosts = [host("a.example.com", certificate="certs/web")]
+        assert c.put("/api/integrations/npm", json=npm(hosts=hosts, **tls)).status_code == 200
+        path = c.ws / "integrations" / "npm.yaml"
+        before = path.read_text()
+        other_ca, _ = make_cert("ca.example.com")
+        for change in ({"tls": {"verify": False}}, {"tls": {"ca": other_ca}}):
+            r = alice.put("/api/integrations/npm", json=npm(hosts=hosts, **tls, **change))
+            assert r.status_code == 403 and path.read_text() == before
+        assert alice.put("/api/integrations/npm", json=npm(hosts=hosts, **tls, name="Edge proxy")).status_code == 200
+        assert "Edge proxy" in path.read_text()
     # read-only accounts see the saved check, but cannot make Proxer log in at the proxy
     tok = c.main.tokens.create("ro", scope="read")
     h = {"Authorization": f"Bearer {tok}"}

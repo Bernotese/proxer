@@ -108,6 +108,80 @@ def test_connection_test_endpoint(dns):
     assert any(a["action"] == "read" for a in audit)
 
 
+def _pem(seed: bytes) -> str:
+    """Synthetic PEM text (not a real certificate; the rules only compare what the blocks hold)."""
+    import base64
+    import textwrap
+
+    body = base64.b64encode(seed * 40).decode()
+    return "-----BEGIN CERTIFICATE-----\n" + "\n".join(textwrap.wrap(body, 64)) + "\n-----END CERTIFICATE-----\n"
+
+
+def test_tls_rules_compare_what_is_trusted():
+    from proxer.integrations.http import same_target, tls_rules
+
+    def conn(**over):
+        return Integration(**{**tech(), "endpoint": "https://dns.lab.example", **over})
+
+    a, b = _pem(b"ca-one"), _pem(b"ca-two")
+    base = conn(tls={"ca": a})
+    rewrapped = "# lab CA\r\n" + a.replace("\n", "\r\n").replace("\r\n", "\r\n  ", 3) + "\r\n"
+    assert same_target(conn(tls={"ca": rewrapped}, name="Other name", enabled=False), base)
+    assert same_target(conn(tls={"ca": a, "verify": False}), base)  # with a CA, `verify` decides nothing
+    assert same_target(conn(tls={"ca": a + b}), conn(tls={"ca": b + a}))
+    assert same_target(conn(tls={"ca": a}, endpoint="https://dns.lab.example/"), base)
+    for other in (conn(tls={"ca": b}), conn(tls={"ca": a + b}), conn(), conn(tls={"verify": False}),
+                  conn(tls={"ca": a}, endpoint="https://dns2.lab.example"), conn(tls={"ca": a}, type="pihole")):
+        assert not same_target(other, base), other
+    assert not same_target(conn(), conn(tls={"verify": False})) and not same_target(base, None)
+    # without TLS the options decide nothing
+    assert same_target(Integration(**tech(), tls={"verify": False}), Integration(**tech()))
+    assert tls_rules(Integration(**tech(), tls={"ca": a})) == ("plain",)
+    # text that is no readable PEM never counts as the same after an edit
+    broken = "-----BEGIN CERTIFICATE-----\n!!\n-----END CERTIFICATE-----"
+    assert not same_target(conn(tls={"ca": broken}), conn(tls={"ca": broken.replace("!!", "??")}))
+
+
+def test_tls_changes_need_the_rights_to_the_secret(dns):
+    c = dns
+    a, b = _pem(b"ca-one"), _pem(b"ca-two")
+
+    def conn(**over):
+        return {**tech(), "endpoint": "https://dns.lab.example", **over}
+
+    path = c.ws / "integrations" / "lab-dns.yaml"
+    c.post("/api/users", json={"name": "alice", "password": "alice-password", "role": "operator"})
+    with TestClient(c.main.app) as alice:
+        assert alice.post("/api/auth/login", json={"username": "alice", "password": "alice-password"}
+                          ).status_code == 200
+        for stored in (conn(), conn(tls={"ca": a}), conn(tls={"verify": False})):
+            assert c.put("/api/integrations/lab-dns", json=stored).status_code == 200
+            before = path.read_text()
+            changes = [{"tls": {"verify": not stored.get("tls", {}).get("verify", True)}}, {"tls": {"ca": b}},
+                       {"tls": {"ca": a + b}}]
+            for change in changes:
+                if Integration(**conn(**change)).tls == Integration(**stored).tls:
+                    continue
+                # no read access to the secret: the TLS rules stay as they are, with or without a new name
+                for extra in ({}, {"name": "renamed"}):
+                    r = alice.put("/api/integrations/lab-dns", json=conn(**change, **extra))
+                    assert r.status_code == 403 and "secret references" in r.json()["detail"], (stored, change)
+                    assert path.read_text() == before
+            # a new display name alone, or the same CA written differently, stays allowed
+            assert alice.put("/api/integrations/lab-dns", json={**stored, "name": "renamed"}).status_code == 200
+            assert yaml.safe_load(path.read_text())["name"] == "renamed"
+            if "ca" in stored.get("tls", {}):
+                same = {**stored, "tls": {"ca": a.replace("\n", "\r\n")}}
+                assert alice.put("/api/integrations/lab-dns", json=same).status_code == 200
+        # with read access she may change them
+        c.put("/api/secret-envs/default", json={"name": "General", "access": [{"subject": "role:operator",
+                                                                               "level": "read"}]})
+        assert alice.put("/api/integrations/lab-dns", json=conn(tls={"ca": b})).status_code == 200
+        assert yaml.safe_load(path.read_text())["tls"]["ca"] == b
+    # an admin is never held up
+    assert c.put("/api/integrations/lab-dns", json=conn(tls={"verify": False})).status_code == 200
+
+
 def test_secret_rights_and_job_environment(dns):
     c = dns
     c.post("/api/users", json={"name": "alice", "password": "alice-password", "role": "operator"})

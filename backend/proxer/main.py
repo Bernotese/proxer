@@ -2550,15 +2550,17 @@ def get_integration(integration_id: str) -> dict:
 
 def _integration_secret_rights(request: Request, integ: Integration, was: Integration | None) -> None:
     """The author needs read access to the secret a connection sends to its endpoint. A stored reference
-    stays allowed only while endpoint and type stay the same: otherwise someone without access could
-    point the connection (and with it the secret) at a server of their own."""
+    stays allowed only while the target stays the same (type, endpoint and TLS rules, see same_target):
+    otherwise someone without access could point the connection (and with it the secret) at a server of
+    their own."""
+    from .integrations.http import same_target
+
     name = integ.credentials.secret
     if not name:
         return
-    same_target = was is not None and was.credentials.secret == name and was.endpoint == integ.endpoint \
-        and was.type == integ.type
+    kept = same_target(integ, was) and was is not None and was.credentials.secret == name
     ref = {name: {"generate": False, "env": None}}
-    _check_secret_rights(request, ref, ref if same_target else None)
+    _check_secret_rights(request, ref, ref if kept else None)
     meta = _vault_call(vault.meta, name)
     if meta is None:
         raise HTTPException(422, f"credentials: no secret named '{name}' in the secret store")
@@ -2572,11 +2574,12 @@ def _proxy_certificate_rights(request: Request, integ: Integration, was: Integra
     """The certificates a proxy connection's hosts take from the secret store are uploaded to its endpoint
     with their private keys: the author needs read access to each one they add (the same rule as for the
     credentials), and each must be a certificate that jobs may use."""
+    from .integrations.http import same_target
+
     names = store_certificates(integ)
     if not names:
         return
-    same_target = was is not None and was.endpoint == integ.endpoint and was.type == integ.type
-    old = store_certificates(was) if was is not None and same_target else []
+    old = store_certificates(was) if was is not None and same_target(integ, was) else []
     _check_secret_rights(request, {n: {"generate": False, "env": None} for n in names},
                          {n: {"generate": False, "env": None} for n in old})
     for name in names:

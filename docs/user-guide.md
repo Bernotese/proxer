@@ -2374,9 +2374,11 @@ creates and updates the DNS records of your machines on the DNS server you alrea
 5. Set the **zone** and the records (next section), then **Create connection**.
 
 Whoever saves a connection needs read access to the secret it names, and the secret's environment
-must allow jobs. Changing the endpoint of a connection counts as naming the secret anew, so nobody
-can point a connection, and with it the credentials, at another server without being allowed to
-read them. Proxer never follows a redirect from an endpoint and sends credentials only to the
+must allow jobs. Changing the endpoint, the type or the TLS rules of a connection (certificate check
+on or off, another CA) counts as naming the secret anew, so nobody can point a connection, and with
+it the credentials, at another server without being allowed to read them. The same holds for the
+certificates a proxy connection takes from the secret store. A new display name or other settings
+need no such access. Proxer never follows a redirect from an endpoint and sends credentials only to the
 address in the connection.
 
 ### Which records Proxer wants
