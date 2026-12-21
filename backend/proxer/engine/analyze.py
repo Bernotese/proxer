@@ -29,9 +29,10 @@ MAX_ITEMS = 200
 # Package that shows the software of a module of the hub is there (the first one found counts). A module
 # counts when it is installed in the workspace; one that is not is reported with ``installed: false``.
 MODULE_PACKAGES: dict[str, tuple[str, ...]] = {
-    "docker": ("docker-ce", "docker.io"), "nginx": ("nginx",), "apache": ("apache2",),
+    "docker": ("docker-ce", "docker.io"), "nginx": ("nginx",), "apache": ("apache2",), "caddy": ("caddy",),
     "mariadb": ("mariadb-server",), "mysql": ("mysql-community-server",), "postgresql": ("postgresql",),
     "node-exporter": ("prometheus-node-exporter",), "firewall": ("ufw",), "zsh": ("zsh",),
+    "postgres-exporter": ("prometheus-postgres-exporter",), "mysql-exporter": ("prometheus-mysqld-exporter",),
     "prometheus": ("prometheus",), "grafana": ("grafana", "grafana-enterprise"),
 }
 # The module an imported Docker Compose stack is made from. It is not part of Proxer: it comes from the hub.
