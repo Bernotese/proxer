@@ -1245,12 +1245,14 @@ them into `modules/` once, unchanged. These are the modules of the official hub:
 | `docker` | Docker Engine and the compose plugin from the official repository, with log rotation | `users` (empty = the machine's user), `log_rotation`, `log_max_size`, `log_max_files` |
 | `compose-app` | One Docker Compose stack in `/opt/stacks/<name>`; checks that all services run. Needs `docker`. | `name`, `compose` (compose.yaml), `env` (.env file, in git), `env_secret` (vault entry of kind text holding the .env with passwords) |
 | `container` | One container with `docker run`, no compose file; recreated when an input changes, started when it is not running. Needs `docker`. | `name`, `image`, `ports`, `volumes`, `env`, `restart` |
-| `portainer` | Portainer as a Compose stack in `/opt/portainer`: the web UI (HTTPS on 9443), or only the agent (9001) for a machine another Portainer manages. Needs `docker`. | `mode` (server, agent), `edition`, `version`, `https_port`, `http_port`, `edge_port`, `agent_port`, `listen_address` |
 | `nginx` | Nginx with a static site or a reverse proxy (with WebSocket support). Conflicts with `apache`. | `server_name`, `proxy_pass`, `max_body_size` |
 | `apache` | Apache with a static site or a reverse proxy. Conflicts with `nginx`. | `server_name`, `proxy_pass` |
 | `caddy` | Caddy as reverse proxy or static web server, one `name = target` per line, with automatic HTTPS (Let's Encrypt), its own authority for internal names, or a certificate of the `ssl` module; checked with `caddy validate` before it is used. Conflicts with `nginx` and `apache`. | `sites`, `https` (public, internal, files, off), `email`, `cert_path`, `key_path`, `insecure_targets`, `compress`, `extra` |
 | `postgresql` | PostgreSQL with one database and its owner | `db_name`, `db_user`, `db_password` (secret), `listen_all`, `allow_from` |
-| `mariadb` | MariaDB with one database and user | `db_name`, `db_user`, `db_password` (secret, required), `listen_all` |
+| `mariadb` | MariaDB with one database and user. Conflicts with `mysql`. | `db_name`, `db_user`, `db_password` (secret, required), `listen_all` |
+| `mysql` | MySQL (LTS) from the official MySQL repository with one database and user, amd64 only. Conflicts with `mariadb`. | `release`, `db_name`, `db_user`, `db_password` (secret, required), `listen_all` |
+| `database-dumps` | Finds every PostgreSQL, MariaDB and MySQL server of the machine and of its running Docker containers and dumps each database once a day into `/var/backups/databases` | `time`, `keep_days`, `directory`, `containers`, `exclude` |
+| `restic-backup` | Encrypted daily backup of folders (the dumps included) to a NAS folder, S3, SFTP or a REST server, with retention and a weekly check | `repository`, `password` (secret, required), `access_key`, `secret_key` (secret), `paths`, `exclude`, `time`, `keep_daily`, `keep_weekly`, `keep_monthly`, `check`, `allow_local` |
 | `node-exporter` | Prometheus node exporter for host metrics, port 9100 | `port`, `listen_address`, `collectors`, `disabled_collectors`, `extra_args` |
 | `postgres-exporter` | Prometheus metrics of the PostgreSQL on the same machine, port 9187. Needs `postgresql`. | `port`, `listen_address`, `extra_args` |
 | `mysql-exporter` | Prometheus metrics of the MariaDB or MySQL on the same machine, port 9104 | `port`, `listen_address`, `socket`, `table_sizes`, `extra_args` |
@@ -1270,7 +1272,8 @@ them into `modules/` once, unchanged. These are the modules of the official hub:
 | `zsh` | zsh with autosuggestions, syntax highlighting, fzf and a fast git-aware prompt for every user; good for the baseline | `users`, `prompt`, `fzf`, `starship`, `history_size`, `aliases`, `extra_aliases`, `extra` |
 
 Modules run in this order: `requires` first, then `order` (the base setup 0 to 2, ssh 3, firewall 5,
-docker 10, the router modules 20 to 24, most others 50, the exporters for databases and containers 60), then the order on the VM. If a module needs
+docker 10, the router modules 20 to 24, most others 50, the exporters for databases and containers 60,
+database dumps 80, restic 90), then the order on the VM. If a module needs
 another one that is not ticked, the machine editor shows "Needs the … module too" with a button to
 add it; conflicting modules are flagged.
 
@@ -1434,7 +1437,7 @@ and their rules are in the same encrypted file. The key is `/etc/proxer/vault.ke
 the secrets cannot be read: it is part of every backup (which is why backups are encrypted with
 their own passphrase, see [section 13](#13-backups-and-restore)).
 
-Note: the MariaDB and PostgreSQL modules create the user once. Changing the password afterwards
+Note: the MariaDB, MySQL and PostgreSQL modules create the user once. Changing the password afterwards
 does not change it in the database yet.
 
 ### Certificates

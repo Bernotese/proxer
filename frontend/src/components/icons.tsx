@@ -97,6 +97,7 @@ export function Icon({ name, size = 16, className }: { name: string; size?: numb
 const CATEGORY: Record<string, [string, string]> = {
   system: ['server', 'blue'], containers: ['box', 'teal'], web: ['globe', 'amber'], databases: ['database', 'purple'],
   monitoring: ['activity', 'green'], security: ['shield', 'red'], network: ['network', 'teal'],
+  backup: ['disc', 'green'],
 }
 export const categoryLook = (category: string, icon?: string): [string, string] => {
   const [i, c] = CATEGORY[category.toLowerCase()] ?? ['puzzle', 'gray']

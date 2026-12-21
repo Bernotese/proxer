@@ -127,6 +127,80 @@
         }
       ]
     },
+    "caddy": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/caddy/caddy-1.0.0.tar.gz",
+          "category": "Web",
+          "conflicts": [
+            "nginx",
+            "apache"
+          ],
+          "description": "Caddy web server and reverse proxy that gets its HTTPS certificates by itself.",
+          "homepage": "https://caddyserver.com",
+          "icon": "globe",
+          "min_proxer": "0.13.0",
+          "name": "Caddy",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "7c66a6249be6a2a0099ed5f346505387e26fcf419f540600b548dca282bcb685",
+          "size": 3830,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "cadvisor": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/cadvisor/cadvisor-1.0.0.tar.gz",
+          "category": "Monitoring",
+          "conflicts": [],
+          "description": "Prometheus metrics of every Docker container (CPU, memory, network, disk) on port 9338. Needs the docker module.",
+          "homepage": "https://github.com/google/cadvisor",
+          "icon": "activity",
+          "min_proxer": "0.13.0",
+          "name": "Container exporter (cAdvisor)",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [
+            "docker"
+          ],
+          "sha256": "0a0d9b1391eed966670dfdf472175331d61fbe112917a756134fffd419acaad8",
+          "size": 1792,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "chrony": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/chrony/chrony-1.0.0.tar.gz",
+          "category": "System",
+          "conflicts": [],
+          "description": "Keeps the machine's clock exact with chrony and serves the time to your network over NTP.",
+          "homepage": "https://chrony-project.org",
+          "icon": "server",
+          "min_proxer": "0.13.0",
+          "name": "Time server (chrony)",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "86c4cd3694599891e869beee429a2058da1e0f02709adbe31aee842166ef2ab0",
+          "size": 2141,
+          "version": "1.0.0"
+        }
+      ]
+    },
     "compose-app": {
       "latest": "1.0.0",
       "versions": [
@@ -173,6 +247,29 @@
           ],
           "sha256": "0aa3bfb314f521566c659fd4a61d07390a2e5330f161699350239c5e4c133c1d",
           "size": 1674,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "database-dumps": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/database-dumps/database-dumps-1.0.0.tar.gz",
+          "category": "Backup",
+          "conflicts": [],
+          "description": "Dumps every PostgreSQL, MariaDB and MySQL database it finds once a day, on the machine and in Docker containers.",
+          "homepage": "",
+          "icon": "database",
+          "min_proxer": "0.13.0",
+          "name": "Database dumps",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "4c8fcf0d185324bf5001b0164fe5dd39d17f07a0149b8eb970e79e938e90f373",
+          "size": 5218,
           "version": "1.0.0"
         }
       ]
@@ -362,25 +459,27 @@
       ]
     },
     "mariadb": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/mariadb/mariadb-1.0.0.tar.gz",
+          "archive": "modules/mariadb/mariadb-1.1.0.tar.gz",
           "category": "Databases",
-          "conflicts": [],
+          "conflicts": [
+            "mysql"
+          ],
           "description": "MariaDB server from the distribution with one database and user.",
           "homepage": "",
           "icon": "database",
           "min_proxer": "0.13.0",
-          "name": "MariaDB (MySQL)",
+          "name": "MariaDB",
           "os": [
             "ubuntu",
             "debian"
           ],
           "requires": [],
-          "sha256": "c0a44a3d8d68eab1387d89603eaee3eb0ea6bb5a82de536c902227aa75e45232",
-          "size": 1290,
-          "version": "1.0.0"
+          "sha256": "1e477551ea0c3580ce2e9b578e6b9c57416a6b6a31baee6d99324fca52cc53bd",
+          "size": 1668,
+          "version": "1.1.0"
         }
       ]
     },
@@ -403,6 +502,54 @@
           "requires": [],
           "sha256": "e7bfbfebdc0661e2c7a3063821d6ad2ccd5bce70eda2d2b8987a91088d79ae43",
           "size": 7239,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "mysql": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/mysql/mysql-1.0.0.tar.gz",
+          "category": "Databases",
+          "conflicts": [
+            "mariadb"
+          ],
+          "description": "MySQL Community Server from the official MySQL repository with one database and user.",
+          "homepage": "https://dev.mysql.com/doc/",
+          "icon": "database",
+          "min_proxer": "0.13.0",
+          "name": "MySQL",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "49562408edc207b9cd482e0dc0d6fa075f104826a3eda661938be3542246fb10",
+          "size": 2235,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "mysql-exporter": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/mysql-exporter/mysql-exporter-1.0.0.tar.gz",
+          "category": "Monitoring",
+          "conflicts": [],
+          "description": "Prometheus metrics of the MariaDB or MySQL server on the same machine, on port 9104.",
+          "homepage": "https://github.com/prometheus/mysqld_exporter",
+          "icon": "activity",
+          "min_proxer": "0.13.0",
+          "name": "MySQL and MariaDB exporter",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "595bba795b9dffe22d5596586731ed0a56aa16cefe001a2610b1797ddcbca2b2",
+          "size": 2567,
           "version": "1.0.0"
         }
       ]
@@ -503,27 +650,27 @@
         }
       ]
     },
-    "portainer": {
+    "postgres-exporter": {
       "latest": "1.0.0",
       "versions": [
         {
-          "archive": "modules/portainer/portainer-1.0.0.tar.gz",
-          "category": "Containers",
+          "archive": "modules/postgres-exporter/postgres-exporter-1.0.0.tar.gz",
+          "category": "Monitoring",
           "conflicts": [],
-          "description": "Portainer web UI for Docker, or the Portainer agent for a machine that another Portainer manages. Needs the docker module.",
-          "homepage": "https://docs.portainer.io",
-          "icon": "box",
+          "description": "Prometheus metrics of the PostgreSQL server on the same machine, on port 9187.",
+          "homepage": "https://github.com/prometheus-community/postgres_exporter",
+          "icon": "activity",
           "min_proxer": "0.13.0",
-          "name": "Portainer",
+          "name": "PostgreSQL exporter",
           "os": [
             "ubuntu",
             "debian"
           ],
           "requires": [
-            "docker"
+            "postgresql"
           ],
-          "sha256": "8285da464613aeb06464f99b1a34008d95ea478a99e120a236e63584836cb44c",
-          "size": 1954,
+          "sha256": "de4b6ea81c817d1ba5a0af688594000eae59e6b264f6fc557bef84892424c750",
+          "size": 1709,
           "version": "1.0.0"
         }
       ]
@@ -593,6 +740,51 @@
           "requires": [],
           "sha256": "d7f5ce1612e3849320f3b0e3b7461beb6870d8a457e54ea9eeaf125637032d88",
           "size": 1097,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "remove-snap": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/remove-snap/remove-snap-1.0.0.tar.gz",
+          "category": "System",
+          "conflicts": [],
+          "description": "Removes snapd from Ubuntu and keeps APT from installing it again.",
+          "homepage": "https://snapcraft.io/docs/installing-snap-on-ubuntu",
+          "icon": "package",
+          "min_proxer": "0.13.0",
+          "name": "Remove Snap",
+          "os": [
+            "ubuntu"
+          ],
+          "requires": [],
+          "sha256": "db58ac00cc2b516adc91f4070360c8fde254e8656ef41d45c405bb6e6663bda6",
+          "size": 2306,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "restic-backup": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/restic-backup/restic-backup-1.0.0.tar.gz",
+          "category": "Backup",
+          "conflicts": [],
+          "description": "Encrypted daily backup of folders to a NAS, an S3 storage, an SFTP or a REST server with restic.",
+          "homepage": "https://restic.net",
+          "icon": "disc",
+          "min_proxer": "0.13.0",
+          "name": "restic backup",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "b0f86832c004bcafc4943919b3e14d16e818090ae75e143c2fb91a08f35dfd13",
+          "size": 4871,
           "version": "1.0.0"
         }
       ]
@@ -692,10 +884,10 @@
       ]
     },
     "ssl": {
-      "latest": "1.0.0",
+      "latest": "1.0.1",
       "versions": [
         {
-          "archive": "modules/ssl/ssl-1.0.0.tar.gz",
+          "archive": "modules/ssl/ssl-1.0.1.tar.gz",
           "category": "Security",
           "conflicts": [],
           "description": "Puts a certificate from the secret store on the machine and reloads the services that use it.",
@@ -708,9 +900,9 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "edf38a057b5bf715745db714a301bf7681e2738b5991baf38b4e2c98accd2a57",
-          "size": 2202,
-          "version": "1.0.0"
+          "sha256": "444bf08e31bea8a3617be0e8219bc33bcd3e81a258e35e44c3b668c4fabbe8ef",
+          "size": 2342,
+          "version": "1.0.1"
         }
       ]
     },
@@ -831,6 +1023,33 @@
     }
   },
   "name": "Proxer Hub",
+  "retired": {
+    "portainer": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/portainer/portainer-1.0.0.tar.gz",
+          "category": "Containers",
+          "conflicts": [],
+          "description": "Portainer web UI for Docker, or the Portainer agent for a machine that another Portainer manages. Needs the docker module.",
+          "homepage": "https://docs.portainer.io",
+          "icon": "box",
+          "min_proxer": "0.13.0",
+          "name": "Portainer",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [
+            "docker"
+          ],
+          "sha256": "8285da464613aeb06464f99b1a34008d95ea478a99e120a236e63584836cb44c",
+          "size": 1954,
+          "version": "1.0.0"
+        }
+      ]
+    }
+  },
   "sets": {
     "base": {
       "description": "What every machine should have - disks, guest agent, time zone, package sources, security updates, SSH hardening and a bounded journal. A good baseline.",

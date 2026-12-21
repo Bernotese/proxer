@@ -13,9 +13,10 @@ roles, the API, the environment variables and the CLI. Step by step for a first 
   if you like.
 - **Modules.** The base setup (`disks`, `qemu-guest-agent`, `timezone`, `apt`, `unattended-upgrades`,
   `ssh-hardening`, `journald`), `logrotate`, `sudo`, `users`, `ssh`, `firewall`, `motd`, `zsh`, `docker`,
-  `compose-app`, `container`, `portainer`, `nginx`, `apache`, `postgresql`, `mariadb`, `nfs`, the router
-  modules (`router`, `dhcp-server`, `dns-forwarder`, `router-firewall`, `port-forward`), `caddy`, `chrony`,
-  `node-exporter`, `postgres-exporter`, `mysql-exporter`, `cadvisor`, `prometheus`, `grafana`, and your own in a
+  `compose-app`, `container`, `nginx`, `apache`, `caddy`, `chrony`, `postgresql`, `mariadb`, `mysql`,
+  `database-dumps`, `restic-backup`, `nfs`, the router modules (`router`, `dhcp-server`, `dns-forwarder`,
+  `router-firewall`, `port-forward`), `node-exporter`, `postgres-exporter`, `mysql-exporter`, `cadvisor`,
+  `prometheus`, `grafana`, and your own in a
   few lines of YAML ([modules.md](modules.md)).
 - **Rollout page.** One place that shows what a change does, stage by stage (spec, Proxmox,
   guests, drift check), before you run it.

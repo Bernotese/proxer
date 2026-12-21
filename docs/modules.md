@@ -14,8 +14,9 @@ modules/<id>/
 Proxer ships no modules itself. Every module is a folder `modules/<id>/` in the workspace: installed
 from the hub ([hub.md](hub.md)) or written by you. The official hub has the base setup (`disks`,
 `qemu-guest-agent`, `timezone`, `apt`, `unattended-upgrades`, `ssh-hardening`, `journald`), `logrotate`,
-`sudo`, `users`, `ssh`, `firewall`, `docker`, `compose-app`, `container`, `portainer`, `nginx`, `apache`,
-`caddy`, `chrony`, `postgresql`, `mariadb`, `node-exporter`, `postgres-exporter`, `mysql-exporter`, `cadvisor`, `prometheus`, `grafana`, the router modules (`router`,
+`sudo`, `users`, `ssh`, `firewall`, `docker`, `compose-app`, `container`, `nginx`, `apache`, `caddy`,
+`chrony`, `postgresql`, `mariadb`, `mysql`, `database-dumps`, `restic-backup`, `node-exporter`,
+`postgres-exporter`, `mysql-exporter`, `cadvisor`, `prometheus`, `grafana`, the router modules (`router`,
 `dhcp-server`, `dns-forwarder`, `router-firewall`, `port-forward`), `nfs`, `ssl`, `motd`, `zsh` (the user
 guide's "Modules of the hub" table says what each does). The easiest way to write or change one is the
 module editor in the UI (Modules → New module, or Edit); it writes the same files. A module from the
