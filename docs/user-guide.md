@@ -1234,6 +1234,7 @@ them into `modules/` once, unchanged. These are the modules of the official hub:
 | `disks` | Sets up the data disks of the machine as its layout says: partition table, partitions, ext4/xfs/swap, fstab entry, mount. Only adds, never formats again. Does nothing without data disks. Part of the set `base`. See [Disks and partitions](#disks-and-partitions). | none (the layout of the machine) |
 | `qemu-guest-agent` | The guest agent Proxmox reads addresses through; on dracut guests (Ubuntu 26.04+) no networking in the initramfs. Does nothing on a physical host. Part of the set `base`. | none |
 | `timezone` | The machine's timezone. Part of the set `base`. | `timezone` |
+| `chrony` | Keeps the clock exact and serves the time to your network (NTP, 123/udp); replaces systemd-timesyncd | `sources`, `nts`, `dhcp_sources`, `allow` (networks, empty = no server), `serve_offline` |
 | `apt` | Packages to install and to remove, an APT proxy, extra package sources, recommended packages on or off, optional package upgrade on every run (`upgrade`, off by default: updates are rolled out from the Updates page or an `upgrade` job). Part of the set `base`. | `packages`, `absent`, `upgrade`, `proxy`, `install_recommends`, `sources` |
 | `unattended-upgrades` | Daily automatic security updates, optionally all updates, with optional automatic reboot, held-back packages and a mail report. Part of the set `base`. | `enabled`, `all_updates`, `auto_reboot`, `reboot_time`, `remove_unused_kernels`, `remove_unused_dependencies`, `blacklist`, `mail`, `mail_only_on_error` |
 | `ssh-hardening` | SSH logins with keys only, no root password login (`/etc/ssh/sshd_config.d/10-proxer.conf`). Part of the set `base`; for everything else about sshd see `ssh`. | `enabled` |
@@ -1247,9 +1248,13 @@ them into `modules/` once, unchanged. These are the modules of the official hub:
 | `portainer` | Portainer as a Compose stack in `/opt/portainer`: the web UI (HTTPS on 9443), or only the agent (9001) for a machine another Portainer manages. Needs `docker`. | `mode` (server, agent), `edition`, `version`, `https_port`, `http_port`, `edge_port`, `agent_port`, `listen_address` |
 | `nginx` | Nginx with a static site or a reverse proxy (with WebSocket support). Conflicts with `apache`. | `server_name`, `proxy_pass`, `max_body_size` |
 | `apache` | Apache with a static site or a reverse proxy. Conflicts with `nginx`. | `server_name`, `proxy_pass` |
+| `caddy` | Caddy as reverse proxy or static web server, one `name = target` per line, with automatic HTTPS (Let's Encrypt), its own authority for internal names, or a certificate of the `ssl` module; checked with `caddy validate` before it is used. Conflicts with `nginx` and `apache`. | `sites`, `https` (public, internal, files, off), `email`, `cert_path`, `key_path`, `insecure_targets`, `compress`, `extra` |
 | `postgresql` | PostgreSQL with one database and its owner | `db_name`, `db_user`, `db_password` (secret), `listen_all`, `allow_from` |
 | `mariadb` | MariaDB with one database and user | `db_name`, `db_user`, `db_password` (secret, required), `listen_all` |
 | `node-exporter` | Prometheus node exporter for host metrics, port 9100 | `port`, `listen_address`, `collectors`, `disabled_collectors`, `extra_args` |
+| `postgres-exporter` | Prometheus metrics of the PostgreSQL on the same machine, port 9187. Needs `postgresql`. | `port`, `listen_address`, `extra_args` |
+| `mysql-exporter` | Prometheus metrics of the MariaDB or MySQL on the same machine, port 9104 | `port`, `listen_address`, `socket`, `table_sizes`, `extra_args` |
+| `cadvisor` | Prometheus metrics of every Docker container (cAdvisor), port 9338. Needs `docker`. | `port`, `listen_address`, `version`, `interval` |
 | `prometheus` | Prometheus server from the distribution: scrape targets, retention, alertmanagers, rule files; the configuration is checked with `promtool` before Prometheus restarts | `port`, `listen_address`, `external_url`, `retention`, `retention_size`, `scrape_interval`, `scrape_self`, `node_targets`, `jobs`, `alertmanagers`, `rule_files`, `extra_scrape_configs` |
 | `grafana` | Grafana from the official Grafana repository, with an optional Prometheus data source and plugins | `edition`, `port`, `listen_address`, `domain`, `root_url`, `admin_user`, `admin_password` (secret, first start only), `allow_sign_up`, `anonymous`, `prometheus_url`, `plugins` |
 | `router` | IPv4 forwarding and NAT between two network cards (WAN = net0, LAN = net1), nftables table `inet proxer_router`. See [Router](#a-router-between-an-internal-bridge-and-your-network). | `wan`, `lan`, `nat` |
@@ -1265,7 +1270,7 @@ them into `modules/` once, unchanged. These are the modules of the official hub:
 | `zsh` | zsh with autosuggestions, syntax highlighting, fzf and a fast git-aware prompt for every user; good for the baseline | `users`, `prompt`, `fzf`, `starship`, `history_size`, `aliases`, `extra_aliases`, `extra` |
 
 Modules run in this order: `requires` first, then `order` (the base setup 0 to 2, ssh 3, firewall 5,
-docker 10, the router modules 20 to 24, the rest 50), then the order on the VM. If a module needs
+docker 10, the router modules 20 to 24, most others 50, the exporters for databases and containers 60), then the order on the VM. If a module needs
 another one that is not ticked, the machine editor shows "Needs the … module too" with a button to
 add it; conflicting modules are flagged.
 
