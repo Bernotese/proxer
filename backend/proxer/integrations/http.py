@@ -41,10 +41,16 @@ def tls_verify(integration: Integration) -> Any:
         return True
     if integration.tls.ca:
         try:
-            return ssl.create_default_context(cadata=integration.tls.ca)
+            ctx = ssl.create_default_context(cadata=integration.tls.ca)
         except ssl.SSLError as e:
             raise IntegrationError("the CA certificate of the connection is not a valid PEM certificate",
                                    kind="config") from e
+        # No CA among them (CA:FALSE): this is the server's own certificate. Then only the server that has its key can
+        # answer with it, and the name in it, often just "localhost", does not matter.
+        if (n := ctx.cert_store_stats())["x509"] and not n["x509_ca"]:
+            ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+            ctx.check_hostname = False
+        return ctx
     return bool(integration.tls.verify)
 
 

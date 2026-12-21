@@ -1,0 +1,500 @@
+"""Backups of the machines: the settings of the backup server's datastore, the backup runs, and what is backed
+up when.
+
+Three parts, each of which can stand alone:
+
+- ``PbsRunner`` checks and applies what a backup connection (Proxmox Backup Server, integrations/pbs.py) wants on
+  its datastore: retention, garbage collection, verification. Of the server's jobs it changes only its own two
+  (``proxer-<datastore>``); a second retention job of somebody else is reported, because it thins out as well.
+- ``VmBackup`` starts vzdump for single machines through the Proxmox API and follows the task. It needs VM.Backup
+  on the machines (Proxer's pool) and the right to write to the storage, nothing on the whole host. The machine
+  the backup server itself runs on is left out: it would have to store its own frozen disk.
+- ``overview`` reads the backups Proxmox knows of and says per machine how old the newest one is.
+
+Nothing here removes a backup. The backup server thins them out by the retention numbers, and the account Proxmox
+logs in with cannot remove any.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import logging
+import re
+import shlex
+import ssl
+import time
+from collections.abc import Callable, Iterable
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
+
+from ..integrations import IntegrationError, open_provider, parse_config, provider_class
+from ..integrations.pbs import KEEP, PbsConfig, ProxmoxBackupServer, Settings
+from ..models import Host, Integration, JobDef, Machine
+from ..proxmox import ProxmoxClient, ProxmoxError
+from . import EngineError, Reporter, cancelled
+from .ssh import Connection
+from .vms import MANAGED_TAG, api_of, row_managed
+
+if TYPE_CHECKING:
+    from .service import Engine
+
+log = logging.getLogger(__name__)
+
+SERVER_CERT = "/etc/proxmox-backup/proxy.pem"
+TASK_TIMEOUT = 24 * 3600  # one machine; the first backup of a big disk takes hours
+PROGRESS_EVERY = 60  # seconds between two progress lines of a run
+WARN_HOURS = 48  # without a backup connection that says otherwise
+ROLE = "ProxerBackup"
+PROGRESS = re.compile(r"^INFO:\s+(\d+% \(.*)$")
+RESULT = re.compile(r"^INFO: (backup was done incrementally.*|transferred .*|Finished Backup of .*)$")
+
+
+# --- the backup connections ---------------------------------------------------------------------------
+def pbs_config(integ: Integration) -> PbsConfig | None:
+    """The settings of a backup connection, None for any other (or a broken) one."""
+    try:
+        cfg = parse_config(provider_class(integ), integ.config)
+    except IntegrationError:
+        return None
+    return cfg if isinstance(cfg, PbsConfig) else None
+
+
+def connections(store: Any) -> list[tuple[Integration, PbsConfig]]:
+    """Every enabled backup connection."""
+    return [(i, c) for i in store.list_integrations() if i.enabled and (c := pbs_config(i)) is not None]
+
+
+def fingerprint(pem: str | None) -> str | None:
+    """The SHA-256 fingerprint of the first certificate, as Proxmox writes it."""
+    m = re.search(r"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----", pem or "", re.S)
+    if not m:
+        return None
+    try:
+        digest = hashlib.sha256(base64.b64decode("".join(m[1].split()), validate=True)).hexdigest()
+    except ValueError:
+        return None
+    return ":".join(digest[i:i + 2] for i in range(0, 64, 2))
+
+
+def host_command(integ: Integration, cfg: PbsConfig, token: str | None, pool: str | None) -> str:
+    """The one step only root on the Proxmox host can do: add the backup server as a storage, and let Proxer's
+    token back up the machines of its pool and write to this storage. It asks for the password, so the command
+    itself can be copied and read by anyone."""
+    u = urlsplit(integ.endpoint)
+    user = (token or "proxer@pve!proxer").split("=", 1)[0]
+    # A privilege-separated token has what both its user and the token itself are granted.
+    who = [f"--users {shlex.quote(user.split('!')[0])}", f"--tokens {shlex.quote(user)}"]
+    machines = f"/pool/{pool}" if pool else "/vms"
+    st = shlex.quote(cfg.storage)
+    fp = fingerprint(integ.tls.ca)
+    add = ["pvesm", "add", "pbs", st, "--server", shlex.quote(u.hostname or ""),
+           *(["--port", str(u.port)] if u.port and u.port != 8007 else []),
+           "--datastore", shlex.quote(cfg.datastore), "--username", shlex.quote(cfg.storage_user),
+           *(["--fingerprint", fp] if fp else []), "--content", "backup", "--password"]
+    role = f"{ROLE} --privs VM.Backup,Datastore.AllocateSpace,Datastore.Audit"
+    grants = [f"pveum acl modify {shlex.quote(p)} {w} --roles {ROLE}"
+              for p in (machines, f"/storage/{cfg.storage}") for w in who]
+    return "\n".join([f"pveum role add {role} 2>/dev/null || pveum role modify {role}", *grants, " ".join(add)])
+
+
+# --- settings of the datastore --------------------------------------------------------------------------
+def _item(kind: str, key: str, changes: list[dict], *, exists: bool = True, note: str = "") -> dict:
+    status = "create" if not exists else "update" if changes else "ok"
+    return {"kind": kind, "key": key, "status": status, "changes": changes, "note": note}
+
+
+def _changes(pairs: Iterable[tuple[str, Any, Any]]) -> list[dict]:
+    return [{"field": f, "current": have, "desired": want} for f, have, want in pairs if have != want]
+
+
+def prune_values(cfg: PbsConfig) -> dict[str, Any]:
+    return {"schedule": cfg.prune_schedule, **{f"keep-{k}": getattr(cfg.keep, k) or None for k in KEEP}}
+
+
+def verify_values(cfg: PbsConfig) -> dict[str, Any]:
+    return {"schedule": cfg.verify_schedule, "ignore-verified": True, "outdated-after": cfg.verify_days}
+
+
+def settings_diff(cfg: PbsConfig, have: Settings, job_id: str) -> list[dict]:
+    """What the datastore has against what the connection wants, as report items."""
+    items = [_item("datastore", cfg.datastore, _changes((
+        ("gc-schedule", have.gc_schedule, cfg.gc_schedule), ("verify-new", have.verify_new, cfg.verify_new))),
+        note=f"in maintenance mode: {have.maintenance}" if have.maintenance else "")]
+    for kind, rows, want in (("prune", have.prune, prune_values(cfg)), ("verify", have.verify, verify_values(cfg))):
+        own = next((j for j in rows if j.get("id") == job_id), None)
+        cur = own or {}
+        # A default is not stored: "verify what was verified already" is off only when it says so.
+        diffs = _changes((k, cur.get(k, True if own and k == "ignore-verified" else None), v)
+                         for k, v in {**want, "disable": None}.items())
+        items.append(_item(kind, job_id, [] if own is None else diffs, exists=own is not None))
+        for other in rows:
+            if other is own or other.get("disable"):
+                continue
+            if kind == "prune":
+                items.append({"kind": kind, "key": str(other.get("id")), "status": "conflict", "changes": [],
+                              "note": "this retention job is not Proxer's and thins out the same backups: the "
+                                      "smaller numbers of the two win. Remove it on the backup server"})
+            else:
+                items.append({"kind": kind, "key": str(other.get("id")), "status": "foreign", "changes": [],
+                              "note": "not Proxer's"})
+    return items
+
+
+STATUSES = ("ok", "create", "update", "conflict", "foreign")
+WORDS = {"datastore": "datastore", "prune": "retention job", "verify": "verify job"}
+
+
+class PbsRunner:
+    """Check or apply the settings of backup connections. One broken connection does not stop the others."""
+
+    def __init__(self, engine: Engine, actor: str):
+        self.engine, self.store, self.actor = engine, engine.store, actor
+
+    def run(self, r: Reporter, ids: list[str] | None, apply: bool) -> bool:
+        targets = []
+        for i in ids or []:
+            integ = self.store.get_integration(i)
+            if integ is None or pbs_config(integ) is None:
+                r.log(f"✘ '{i}' is not a usable backup connection" if integ else f"✘ no connection '{i}'")
+                return False
+            targets.append(integ)
+        if not ids:
+            targets = [i for i, _ in connections(self.store)]
+        if not targets:
+            r.log("No enabled backup connection")
+        return all([self.one(r, integ, apply)["ok"] for integ in targets])
+
+    def open(self, integration_id: str) -> ProxmoxBackupServer:
+        p = open_provider(self.store, self.store.vault, integration_id, self.actor)
+        if not isinstance(p, ProxmoxBackupServer):
+            p.close()
+            raise IntegrationError(f"connection '{integration_id}' is not a backup connection", kind="config")
+        return p
+
+    def learn_certificate(self, r: Reporter, integ: Integration, cfg: PbsConfig) -> Integration:
+        """The server's certificate is self-signed. When the server is a machine of this workspace, it is read from
+        there over SSH, whose host key Proxer knows, and pinned in the connection."""
+        if not cfg.machine:
+            return integ
+        vm = self.store.try_machine(cfg.machine)
+        host = self.engine.address(vm, self.engine._client_or_none()) if vm else None
+        if vm is None or not host:
+            raise IntegrationError(f"the backup server's machine {cfg.machine} "
+                                   + ("has no address yet" if vm else "is not in the workspace"), kind="config")
+        conn: Connection = self.engine.connect(vm, host)
+        res = conn.run(f"cat {SERVER_CERT}", timeout=60)
+        if res.rc != 0 or not fingerprint(res.out):
+            raise IntegrationError(f"no certificate of a backup server on {cfg.machine}: was the module "
+                                   "proxmox-backup-server applied there?", kind="config")
+        try:
+            pem = ssl.DER_cert_to_PEM_cert(ssl.PEM_cert_to_DER_cert(res.out[res.out.index("-----BEGIN"):].strip()))
+        except ValueError:
+            raise IntegrationError(f"{SERVER_CERT} on {cfg.machine} is no certificate", kind="config") from None
+        if fingerprint(pem) == fingerprint(integ.tls.ca):
+            return integ
+        new = integ.model_copy(update={"tls": integ.tls.model_copy(update={"ca": pem, "verify": True})})
+        self.store.save_integration(new)
+        r.log(f"  + certificate of {cfg.machine} pinned in the connection ({fingerprint(pem)})")
+        return new
+
+    def one(self, r: Reporter, integ: Integration, apply: bool) -> dict:
+        """Check (and apply) one connection; the report is saved and returned."""
+        report: dict[str, Any] = {"checked": time.time(), "mode": "apply" if apply else "check", "ok": False,
+                                  "error": None, "items": [], "counts": dict.fromkeys(STATUSES, 0), "changed": 0}
+        r.log(f"── Backup server {integ.id}")
+        p: ProxmoxBackupServer | None = None
+        try:
+            cfg = pbs_config(integ)
+            assert cfg is not None  # checked by run()
+            if apply:
+                integ = self.learn_certificate(r, integ, cfg)
+            p = self.open(integ.id)
+            items = settings_diff(cfg, p.settings(), p.job_id)
+            if apply:
+                for it in items:
+                    if it["status"] in ("create", "update"):
+                        self._write(p, cfg, it)
+                        report["changed"] += 1
+                        r.log(f"  {'+' if it['status'] == 'create' else '~'} {WORDS[it['kind']]} {it['key']} "
+                              + ("created" if it["status"] == "create" else "changed"))
+                items = settings_diff(cfg, p.settings(), p.job_id)
+            for it in items:
+                report["counts"][it["status"]] += 1
+                if it["status"] not in ("ok", "foreign"):
+                    r.log(f"  {'!' if it['status'] == 'conflict' else '~'} {WORDS[it['kind']]} {it['key']}: "
+                          + (it["note"] or ("missing" if it["status"] == "create" else "differs ("
+                             + ", ".join(c["field"] for c in it["changes"]) + ")")))
+            c = report["counts"]
+            open_ = c["create"] + c["update"]
+            r.log(f"  = {c['ok']} as wanted" + (f", {open_} to change" if open_ else ""))
+            report.update(items=items, ok=not (apply and open_))
+        except (IntegrationError, ProxmoxError, EngineError) as e:
+            report["error"] = str(e)
+            r.log(f"  ✘ {e}")
+        finally:
+            if p is not None:
+                p.close()
+        msg = report["error"] or f"{report['counts']['ok']} as wanted"
+        self.store.update_integration_state(integ.id, pbs=report, status={
+            "ok": report["ok"], "checked": report["checked"], "message": msg})
+        r.event("pbs", integration=integ.id, mode=report["mode"], ok=report["ok"], error=report["error"],
+                counts=report["counts"])
+        return report
+
+    @staticmethod
+    def _write(p: ProxmoxBackupServer, cfg: PbsConfig, item: dict) -> None:
+        if item["kind"] == "datastore":
+            p.set_datastore(**{"gc-schedule": cfg.gc_schedule, "verify-new": cfg.verify_new})
+        else:
+            values = prune_values(cfg) if item["kind"] == "prune" else verify_values(cfg)
+            exists = item["status"] == "update"
+            if exists:
+                values["disable"] = None
+            p.save_job(item["kind"], values, exists)
+
+
+# --- backup runs --------------------------------------------------------------------------------------------
+class VmBackup:
+    def __init__(self, engine: Engine, actor: str):
+        self.engine, self.store = engine, engine.store
+        self.poll = 2.0
+
+    def storage(self, opts: dict[str, Any]) -> tuple[str, str | None]:
+        """(storage, the machine the backup server behind it runs on)."""
+        conns = connections(self.store)
+        name = opts.get("storage")
+        if name:
+            return name, next((c.machine for _, c in conns if c.storage == name), None)
+        names = sorted({c.storage for _, c in conns})
+        if len(names) == 1:
+            return names[0], conns[0][1].machine
+        raise EngineError("no backup storage: set up backups first (page Backups), or name one with the option storage"
+                          if not names else f"several backup storages ({', '.join(names)}): name one with the option "
+                                            "storage")
+
+    def run(self, r: Reporter, names: list[str] | None, opts: dict[str, Any], picked: bool = True) -> bool:
+        """``picked``: the names were given one by one; one that is not on Proxmox yet is then an error."""
+        storage, server = self.storage(opts)
+        machines = [m for m in self.store.list_machines() if (names is None and not isinstance(m, Host))
+                    or (names is not None and m.name in names)]
+        if not machines:
+            raise EngineError(f"no machine named {', '.join(names)} in the spec" if names else "no machine to back up")
+        c = self.engine.client()
+        ok = True
+        try:
+            rows = {str(x.get("vmid")): x for x in c.get("/cluster/resources", type="vm") or []}
+            for m in machines:
+                if cancelled(r):
+                    r.log("! cancelled: the remaining machines are not backed up")
+                    return False
+                try:
+                    if note := self.leave_out(m, server, explicit=picked and names is not None):
+                        r.log(f"– {m.name}: skipped, {note}")
+                        r.event("vm-backup", vm=m.name, status="skipped", note=note)
+                        continue
+                    self.one(r, c, m, rows.get(str(m.vmid)), storage, str(opts.get("mode") or "snapshot"))
+                except (EngineError, ProxmoxError) as e:
+                    ok = False
+                    r.log(f"✘ {m.name}: {e}")
+                    r.event("vm-backup", vm=m.name, status="failed", error=str(e))
+        finally:
+            c.close()
+        return ok
+
+    @staticmethod
+    def leave_out(m: Machine, server: str | None, explicit: bool) -> str | None:
+        if isinstance(m, Host):
+            raise EngineError("a physical host has no disk on Proxmox: use a module like restic-backup")
+        if m.name == server:
+            return "the backup server cannot store a backup of itself; its data is on the NAS, and Proxer can " \
+                   "rebuild it"
+        if not m.vmid:
+            if explicit:
+                raise EngineError("not on Proxmox yet")
+            return "not on Proxmox yet"
+        return None
+
+    def one(self, r: Reporter, c: ProxmoxClient, m: Machine, row: dict | None, storage: str, mode: str) -> None:
+        # Same ownership rule as power(): the VM ID in the spec alone could point at any VM on the cluster.
+        kind = "container" if m.is_container else "VM"
+        if row is None or row.get("type", "qemu") != api_of(m):
+            raise EngineError(f"{kind} {m.vmid} does not exist on Proxmox")
+        if row.get("template") or not row_managed(row):
+            raise EngineError(f"{kind} {m.vmid} '{row.get('name')}' is not managed by Proxer (no '{MANAGED_TAG}' tag)")
+        node = str(row.get("node"))
+        r.log(f"… {m.name}: backing up to {storage}")
+        r.event("vm-backup", vm=m.name, status="running")
+        started = time.time()
+        # remove=0: thinning out is the backup server's job, vzdump must not do it with other numbers
+        upid = c.post(f"/nodes/{node}/vzdump", vmid=m.vmid, storage=storage, mode=mode, remove=0,
+                      **{"notes-template": "{{guestname}}"})
+        tail = self.follow(r, c, node, str(upid), m.name)
+        for line in tail:
+            r.log(f"    {line}")
+        r.log(f"✔ {m.name}: backed up in {_duration(time.time() - started)}")
+        r.event("vm-backup", vm=m.name, status="succeeded", seconds=round(time.time() - started))
+
+    def follow(self, r: Reporter, c: ProxmoxClient, node: str, upid: str, name: str) -> list[str]:
+        """Wait for a vzdump task with a progress line now and then; returns its result lines. A cancelled run
+        stops the task: a half-made backup leaves nothing behind."""
+        path = f"/nodes/{node}/tasks/{upid}"
+        begin = shown = time.monotonic()
+        seen, last, misses = 0, "", 0
+        result: list[str] = []
+        errors: list[str] = []
+        while True:
+            try:
+                state = c.get(f"{path}/status") or {}
+                rows = c.get(f"{path}/log", start=seen, limit=500) or []
+                misses = 0
+            except ProxmoxError as e:
+                misses += 1  # hours long: one lost answer must not end it
+                if misses >= 30:
+                    raise EngineError(f"lost sight of the backup, it may still run on Proxmox: {e}") from None
+                time.sleep(self.poll)
+                continue
+            rows = [x for x in rows if int(x.get("n") or 0) > seen]
+            for x in rows:
+                seen = max(seen, int(x.get("n") or 0))
+                text = str(x.get("t") or "")
+                if m := PROGRESS.match(text):
+                    last = m[1]
+                elif m := RESULT.match(text):
+                    result.append(m[1])
+                elif "ERROR:" in text:
+                    errors.append(text.split("ERROR:", 1)[1].strip())
+            if state.get("status") == "stopped" and not rows:
+                break
+            if last and time.monotonic() - shown >= PROGRESS_EVERY:
+                r.log(f"    {last}")
+                last, shown = "", time.monotonic()
+            if state.get("status") != "stopped":
+                if cancelled(r) or time.monotonic() - begin > TASK_TIMEOUT:
+                    c.delete(path)
+                    raise EngineError("cancelled, the backup was stopped" if cancelled(r) else
+                                      f"stopped after {TASK_TIMEOUT // 3600} hours")
+                time.sleep(self.poll)
+        status = str(state.get("exitstatus") or "")
+        if status == "OK" or status.startswith("WARNINGS"):
+            if status != "OK":
+                r.log(f"! {name}: finished with {status.lower()}, see the task on Proxmox")
+            return result
+        raise EngineError(_explain(status, errors))
+
+
+def _explain(status: str, errors: list[str]) -> str:
+    text = "\n".join([status, *errors])
+    if "VM.Backup" in text:
+        return ("Proxer may not back up this machine: run the command of the setup on the Proxmox host (page Backups), "
+                "and check that the machine is in Proxer's pool")
+    if "Permission check failed" in text:
+        return f"Proxmox refused it ({status}): run the command of the setup on the Proxmox host (page Backups)"
+    if "is locked (backup)" in text:
+        return ("Proxmox holds the machine locked for a backup: another one is running, or one was cut off. In that "
+                "case remove the lock on the Proxmox host with qm unlock <VM ID> (a container: pct unlock <ID>)")
+    if status == "unexpected status":
+        return "the backup was cut off on Proxmox: its process ended without a result (out of memory, or a restart?)"
+    return "the backup failed: " + (errors[0] if errors else status or "unknown error")
+
+
+def _duration(s: float) -> str:
+    s = int(s)
+    return f"{s} s" if s < 90 else f"{s // 60} min" if s < 5400 else f"{s // 3600} h {s % 3600 // 60} min"
+
+
+# --- what is backed up when --------------------------------------------------------------------------------
+def backup_storages(c: ProxmoxClient) -> list[dict]:
+    """The storages Proxer sees that can hold backups, on every node: a shared one once."""
+    out: dict[str, dict] = {}
+    for n in c.get("/nodes") or []:
+        node = str(n.get("node"))
+        if n.get("status") not in (None, "online"):
+            continue
+        for s in c.get(f"/nodes/{node}/storage") or []:
+            if "backup" not in str(s.get("content") or "").split(","):
+                continue
+            key = str(s["storage"]) if s.get("shared") else f"{node}/{s['storage']}"
+            row = {"storage": str(s["storage"]), "node": node, "type": s.get("type"),
+                   "enabled": s.get("enabled", 1) not in (0, "0"), "active": s.get("active", 1) not in (0, "0"),
+                   "total": s.get("total") or None, "used": s.get("used"), "error": None}
+            if key not in out or (row["active"] and not out[key]["active"]):
+                out[key] = row
+    return list(out.values())
+
+
+def list_backups(c: ProxmoxClient, storages: list[dict]) -> list[dict]:
+    """The backups on these storages, newest first; a storage that cannot be read gets its ``error``."""
+    out = []
+    for s in storages:
+        if not s["enabled"]:
+            continue
+        try:
+            rows = c.get(f"/nodes/{s['node']}/storage/{s['storage']}/content", content="backup") or []
+        except ProxmoxError as e:
+            s["error"] = str(e)
+            continue
+        for b in rows:
+            if b.get("content") in (None, "backup") and b.get("ctime") and b.get("vmid"):
+                v = b.get("verification") or {}
+                out.append({"vmid": int(b["vmid"]), "time": float(b["ctime"]), "storage": s["storage"],
+                            "volid": str(b.get("volid") or ""), "size": b.get("size"), "verified": v.get("state"),
+                            "protected": bool(b.get("protected")), "notes": b.get("notes")})
+    return sorted(out, key=lambda b: -b["time"])
+
+
+def covering_jobs(jobs: Iterable[JobDef], machines: list[Machine]) -> dict[str, list[dict]]:
+    """{machine: the jobs that back it up on a schedule}."""
+    from ..pipelines import resolve_hosts
+
+    out: dict[str, list[dict]] = {}
+    for jd in jobs:
+        names = {h for stage in jd.stages for st in stage.steps if st.action == "vm-backup"
+                 for h in resolve_hosts(st.hosts, machines)}
+        if jd.enabled and jd.triggers.schedules:
+            for n in names:
+                out.setdefault(n, []).append({"id": jd.id, "name": jd.name or jd.id,
+                                              "schedules": jd.triggers.schedules})
+    return out
+
+
+def overview(engine: Engine, may_see: Callable[[str], bool], now: float | None = None) -> dict[str, Any]:
+    """Per machine: its newest backups and whether that is good enough. ``state``: ok, overdue, failed (the
+    newest one did not pass the verification), missing, unknown (a storage could not be read) or none (nothing
+    to back up: not on Proxmox yet, or the backup server itself)."""
+    now = time.time() if now is None else now
+    store = engine.store
+    conns = connections(store)
+    limit = min((c.warn_hours for _, c in conns), default=WARN_HOURS)
+    servers = {c.machine for _, c in conns if c.machine}
+    machines = store.list_machines()
+    jobs = covering_jobs(store.list_jobdefs(), machines)
+    error, storages, backups = None, [], []
+    try:
+        c = engine.client()
+        try:
+            storages = backup_storages(c)
+            backups = list_backups(c, storages)
+        finally:
+            c.close()
+    except ProxmoxError as e:
+        error = str(e)
+    unread = error is not None or not storages or any(s["error"] or not s["active"] for s in storages if s["enabled"])
+    rows = []
+    for m in machines:
+        if isinstance(m, Host) or not may_see(m.name):
+            continue
+        own = [b for b in backups if m.vmid and b["vmid"] == m.vmid]
+        last = own[0] if own else None
+        if not m.vmid or m.name in servers:
+            state = "none"
+        elif last is None:
+            state = "unknown" if unread else "missing"
+        elif last["verified"] == "failed":
+            state = "failed"
+        else:
+            state = "overdue" if now - last["time"] > limit * 3600 else "ok"
+        rows.append({"name": m.name, "vmid": m.vmid, "state": state, "server": m.name in servers, "last": last,
+                     "count": len(own), "backups": own[:50], "jobs": jobs.get(m.name, [])})
+    return {"checked": now, "error": error, "warn_hours": limit, "machines": rows, "storages": storages,
+            "connections": [{"id": i.id, "name": i.name or i.id, "storage": cfg.storage, "datastore": cfg.datastore,
+                             "machine": cfg.machine, "endpoint": i.endpoint} for i, cfg in conns]}

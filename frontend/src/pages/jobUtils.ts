@@ -57,10 +57,11 @@ export function scopeText(h: HostScope): string {
   return h.exclude.length ? `${base} except ${h.exclude.join(', ')}` : base
 }
 
-const SCOPED = new Set(['configure', 'check', 'updates', 'upgrade', 'power', 'apply', 'deploy', 'service-check'])
+const SCOPED = new Set(['configure', 'check', 'updates', 'upgrade', 'power', 'apply', 'deploy', 'service-check', 'vm-backup'])
 export function stepDetail(s: PipelineStep): string {
   const bits: string[] = []
   if (SCOPED.has(s.action)) bits.push(scopeText(s.hosts))
+  if (s.action === 'vm-backup' && s.options?.storage) bits.push(`to ${String(s.options.storage)}`)
   if (s.action === 'image-build') bits.push(s.target || 'every image')
   if (s.action === 'certificate') bits.push(s.target || 'every certificate that is due')
   if (s.modules) bits.push(s.modules.length ? `modules: ${s.modules.map((m) => m.id).join(', ')}` : 'no modules')

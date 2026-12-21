@@ -30,6 +30,7 @@ enough. The module format is described in [modules.md](modules.md), and the inte
 18. [Integrations: Nginx Proxy Manager](#18-integrations-nginx-proxy-manager)
 19. [Physical hosts](#19-physical-hosts)
 20. [Integrations: TrueNAS](#20-integrations-truenas)
+21. [Backups of the machines](#21-backups-of-the-machines)
 
 ---
 
@@ -1788,10 +1789,11 @@ lists all runs under `/api/jobs` and the definitions under `/api/job-defs`.
 
 - **Stages** run in order. The **steps** of a stage run one after the other.
 - Each step is one **action** on a **host scope**: `configure`, `check`, `deploy`, `apply`, `plan`,
-  `drift`, `service-check`, `updates`, `upgrade`, `power`, `image-build`, `backup`, `dns-check`, `dns-apply`,
-  `proxy-check`, `proxy-apply`, `nas-check` or `nas-apply` (the last six work on a connection instead of
-  machines, see [section 17](#17-integrations-dns-records-for-your-machines),
-  [section 18](#18-integrations-nginx-proxy-manager) and [section 20](#20-integrations-truenas)) or `certificate` (issues or renews certificates,
+  `drift`, `service-check`, `updates`, `upgrade`, `power`, `image-build`, `backup` (Proxer's own files), `vm-backup` (the machines),
+  `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply`, `nas-check`, `nas-apply`, `pbs-check` or `pbs-apply` (the last
+  eight work on a connection instead of machines, see [section 17](#17-integrations-dns-records-for-your-machines),
+  [section 18](#18-integrations-nginx-proxy-manager), [section 20](#20-integrations-truenas) and
+  [section 21](#21-backups-of-the-machines)) or `certificate` (issues or renews certificates,
   see [Certificates](#certificates)).
 - **Host scope:** *all machines*, or machines by name and/or tag, minus *except*. The editor shows
   which machines match right now. Machines that are not started in the spec are skipped, unless
@@ -2086,7 +2088,7 @@ claude mcp add --transport http proxer https://192.168.1.20:8443/api/mcp \
 
 Any other client takes the same two values: the URL, and the header `Authorization: Bearer pxr_…`.
 
-**What an agent can do.** Everything the UI can, except managing accounts: the 136 tools cover every
+**What an agent can do.** Everything the UI can, except managing accounts: the 141 tools cover every
 route of the API that is not on the short list below.
 
 | Area | Tools |
@@ -2103,6 +2105,7 @@ route of the API that is not on the short list below.
 | Job definitions and schedules | `list_job_defs`, `get_job_def`, `save_job_def`, `delete_job_def`, `run_job_def`, `preview_hosts`, `list_schedules`, `cron_preview` |
 | Updates and services | `get_updates`, `get_vm_updates`, `get_vulnerabilities`, `get_service_checks` |
 | Connections | `list_integrations`, `list_integration_types`, `get_integration`, `save_integration`, `delete_integration`, `test_integration`, `adopt_dns_record`, `get_proxy`, `get_proxy_options`, `adopt_proxy_host`, `list_proxy_import`, `preview_proxy_import`, `import_proxy_hosts`, `get_nas`, `get_nas_overview`, `adopt_nas_item` |
+| Backups | `list_backups`, `get_backup_server`, `get_backup_setup`, `create_backup_setup` |
 | Certificates | `list_certificates`, `get_certificate`, `save_certificate`, `delete_certificate` |
 | Secret store | `list_secrets`, `get_secret`, `reveal_secret`, `put_secret`, `delete_secret`, `generate_secret`, `list_secret_envs`, `secrets_usage`, `secrets_audit`, `list_secret_approvals`, `approve_secret_use`, `revoke_secret_approval`, `list_discord_webhooks`, `test_discord_webhook` |
 | Workspace and history | `list_files`, `read_file`, `history`, `get_commit`, `pending_commits`, `get_git_remote`, `get_settings` |
@@ -2239,6 +2242,8 @@ proxer …`. The commands run as the `proxer` user.
 | `proxer dns check [CONNECTION]`, `proxer dns apply [CONNECTION] [--keep]` | Check or apply the DNS records of one connection, or of every enabled DNS connection (`--keep`: do not remove records that are no longer wanted) |
 | `proxer proxy check [CONNECTION]`, `proxer proxy apply [CONNECTION] [--keep]` | Check or apply the proxy hosts and certificates of one proxy connection, or of every enabled one (`--keep`: do not remove hosts and certificate uploads that are no longer wanted) |
 | `proxer nas check [CONNECTION]`, `proxer nas apply [CONNECTION] [--keep]` | Check or apply the datasets, volumes and shares of one NAS connection, or of every enabled one (`--keep`: do not remove shares that are no longer wanted) |
+| `proxer vm-backup [MACHINE] [--storage NAME]` | Back up one machine, or every one, with Proxmox |
+| `proxer pbs check [CONNECTION]`, `proxer pbs apply [CONNECTION]` | Check or apply retention, garbage collection and verification of one backup connection, or of every enabled one |
 | `proxer cert issue ID [--force]`, `proxer cert renew [--force]`, `proxer cert list` | Issue or renew one certificate, renew every certificate that is due, list state and expiry |
 | `proxer token create NAME [--scope read\|write\|admin\|secrets] [--expires-days N]`, `proxer token list\|revoke NAME` | API tokens |
 | `proxer user add NAME [--role admin\|operator\|viewer] [--stdin]`, `proxer user list`, `proxer user remove NAME` | Further logins with a role |
@@ -2267,7 +2272,7 @@ API tokens and the **secret store's key**. Vault and key are always saved togeth
 opens the vault again (`proxer restore` warns if it does not, and `proxer doctor` checks the key).
 Because the key is inside, an archive is as sensitive as all your secrets.
 
-The backup does not contain your VMs. Back those up with Proxmox (vzdump or PBS). It also leaves
+The backup does not contain your VMs: [Backups of the machines](#21-backups-of-the-machines) covers those. It also leaves
 out Certbot's working folder `/var/lib/proxer/acme`: the certificates themselves are in the secret
 store, and the folder is re-created by the next renewal ([Certificates](#certificates)).
 
@@ -3160,3 +3165,93 @@ curl -s -H "$H" -X POST $P/api/integrations/nas/nas/adopt -d '{"kind": "dataset"
 ```
 
 NAS differences are not part of the drift check or the Rollout page; schedule a job with a **NAS check** step.
+
+---
+
+## 21. Backups of the machines
+
+The page **Backups** (under *More*) shows for every machine how old its newest backup is, and builds what is needed for
+it: a **Proxmox Backup Server** in a small VM, whose data is on your NAS.
+
+```
+ Proxmox VE ──backup──▶ Proxmox Backup Server (VM "pbs") ──NFS──▶ dataset on the NAS
+     ▲                       ▲   retention, garbage collection, verification
+     └──── Proxer: starts the backups, sets the rules, watches ────┘
+```
+
+The backup server cuts every disk into blocks and stores equal ones once, over all machines and all days. Leave the
+deduplication of ZFS on the NAS **off**: it finds nothing more in this data and costs memory.
+
+### Set it up
+
+You need a free fixed address for the backup server and a place for the data:
+
+- a **TrueNAS** connection ([section 20](#20-integrations-truenas)): Proxer creates the dataset and an NFS share that lets
+  only the backup server in, or
+- any **NFS share** that is there already. It has to be empty and allow root of the backup server (`no_root_squash`,
+  on TrueNAS "maproot user: root"): the server hands the folder to its own account.
+
+**Backups > Set up a backup server…** asks for these, for the time of the nightly backup and for how many backups to
+keep. It writes a machine with the hub module `proxmox-backup-server`, the share, a connection of the type *Proxmox
+Backup Server* and two jobs, then starts the first one, **backup-setup**. The page lists every step and checks it again
+every few seconds:
+
+1. **Dataset and share** on the NAS.
+2. **The machine**: created and installed. A new datastore starts with 65536 folders; on a NAS with hard disks this
+   can take from some minutes up to an hour, once. When the job ends before that, run it again: it goes on where it was.
+3. **Backup server**: Proxer reads its certificate over SSH, pins it in the connection and sets retention, garbage
+   collection and verification.
+4. **Storage in Proxmox**. This is the one step you do yourself, because only root on the Proxmox host may add a storage.
+   Copy the command from the page, run it in the host's shell and paste the password (also copied from the page) when
+   it asks. The command contains no secret. It creates the role `ProxerBackup` (`VM.Backup`,
+   `Datastore.AllocateSpace`, `Datastore.Audit`), gives it to Proxer's account and token for Proxer's pool and this one
+   storage only, and adds the backup server with its fingerprint.
+5. **Schedule**: the job **backup-machines** backs up all machines every night. Change it under Jobs like any other.
+6. **First backup**: start it with the button.
+
+**A backup server of your own.** Connect it under **Integrations > + New connection**, type *Proxmox Backup Server*:
+the address with port 8007, an account with its realm (`proxer@pbs`) with the role *DatastoreAdmin* on the datastore
+and *Audit* on `/system`, and its password as a secret (or an API token, user name `proxer@pbs!name`). Paste its
+certificate as the CA, or its name must match a real one. The page Backups then shows the remaining steps.
+
+### What a backup covers
+
+- VMs and containers Proxer manages (tag `proxer`, containers also `proxer-ct`) are backed up, one after the other, while
+  they run. Of a container's volumes only those with **Backup** switched on are part of it. A failed one does not stop
+  the others; the run is then failed and the event *Backup failed* goes to your notification channels.
+- **The backup server itself is left out.** It cannot store its own frozen disk. Its data is on the NAS; when the VM is
+  lost, let Proxer create it again and it takes over the datastore with all backups.
+- Physical hosts and folders on the NAS are not covered: use a module like `restic-backup` for the first, snapshots and
+  replication of the NAS for the second. One copy in the same house is not enough for data you cannot lose.
+
+| State | Meaning |
+|-------|---------|
+| backed up | the newest backup is younger than *warn hours* of the connection (48) |
+| overdue | it is older |
+| damaged | the newest backup did not pass the verification |
+| no backup | none on any storage Proxer can see |
+| unknown | a storage could not be read, or there is none |
+
+With a backup connection, machines without a recent backup also show up on the dashboard.
+
+### Retention, and who can delete backups
+
+The connection holds how many backups of each machine stay (default: 7 daily, 4 weekly, 3 monthly) and when the server
+thins out, frees space and verifies. **Check** compares this with the server, **Apply** sets it. Proxer changes only its
+own two jobs there (`proxer-<datastore>`); another retention job on the same datastore is reported, because the smaller
+numbers win.
+
+Proxer never removes a backup itself. The account Proxmox uses (`pve@pbs`) can write and read backups, but not remove
+them, so somebody who takes over the Proxmox host cannot delete them. Whoever controls Proxer can change the retention.
+
+**Restoring** is done in Proxmox: the storage > Backups > Restore.
+
+### API
+
+```bash
+curl -s -H "$H" $P/api/backups                            # machines, state, newest backups, jobs
+curl -s -H "$H" $P/api/backups/setup                      # the steps with their state
+curl -s -H "$H" $P/api/backups/servers/pbs                # space, deduplication, last and next runs
+curl -s -H "$H" -X POST $P/api/jobs -d '{"action": "vm-backup", "target": "web01"}'
+curl -s -H "$H" -X POST $P/api/jobs -d '{"action": "pbs-apply", "target": "pbs"}'
+```

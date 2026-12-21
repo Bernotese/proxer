@@ -1,9 +1,10 @@
 """`proxer` command: serve the app, manage the login and API tokens, and drive the engine.
 
 `plan`, `apply`, `deploy`, `configure`, `drift`, `dns check|apply`, `proxy check|apply`,
-`nas check|apply`, `image build` and `cert issue|renew` talk to the running service's API on this machine
-(https://127.0.0.1:$PROXER_PORT, or http without TLS), so they share its job queue and log. They authenticate
-with $PROXER_TOKEN, or with a token kept in CONFIG_DIR/cli.token that is created on first use.
+`nas check|apply`, `pbs check|apply`, `vm-backup`, `image build` and `cert issue|renew` talk to the running
+service's API on this machine (https://127.0.0.1:$PROXER_PORT, or http without TLS), so they share its job queue
+and log. They authenticate with $PROXER_TOKEN, or with a token kept in CONFIG_DIR/cli.token that is created on first
+use.
 """
 from __future__ import annotations
 
@@ -112,6 +113,14 @@ def main(argv: list[str] | None = None) -> int:
                                       "that are no longer wanted (their files stay)")
     np.add_argument("connection", nargs="?", help="only this connection (default: every enabled NAS connection)")
     np.add_argument("--keep", action="store_true", help="do not remove shares that are no longer wanted")
+    vb = sub.add_parser("vm-backup", help="back up machines with Proxmox (page Backups)")
+    vb.add_argument("vm", nargs="?", help="only this machine (default: every one)")
+    vb.add_argument("--storage", help="storage in Proxmox (default: the one of the backup connection)")
+    pb = sub.add_parser("pbs", help="retention and checks on the backup server (Integrations: Proxmox Backup Server)")
+    pbs = pb.add_subparsers(dest="pbs_cmd", required=True)
+    for verb, what in (("check", "show what differs; changes nothing"), ("apply", "set what the connection wants")):
+        pbs.add_parser(verb, help=what).add_argument("connection", nargs="?",
+                                                     help="only this connection (default: every enabled one)")
     ce = sub.add_parser("cert", help="Let's Encrypt certificates (certificates/<id>.yaml)")
     ces = ce.add_subparsers(dest="cert_cmd", required=True)
     ci = ces.add_parser("issue", help="issue or renew one certificate now")
@@ -158,7 +167,8 @@ def main(argv: list[str] | None = None) -> int:
         return _set(args.key, args.value)
     if args.cmd == "trust":
         return _trust(args.endpoint, args.ca, args.yes)
-    if args.cmd in ("plan", "apply", "deploy", "configure", "drift", "services", "image", "dns", "proxy", "nas",
+    if args.cmd in ("plan", "apply", "deploy", "configure", "drift", "services", "image", "dns", "proxy", "nas", "pbs",
+                    "vm-backup",
                     "cert"):
         return _job(args)
 
@@ -447,6 +457,10 @@ def _job(args: argparse.Namespace) -> int:
         body.update(action=f"nas-{args.nas_cmd}", target=args.connection)
         if args.nas_cmd == "apply" and args.keep:
             body["options"] = {"delete": False}
+    elif cmd == "pbs":
+        body.update(action=f"pbs-{args.pbs_cmd}", target=args.connection)
+    elif cmd == "vm-backup":
+        body.update(target=args.vm, options={"storage": args.storage} if args.storage else {})
     elif cmd == "cert":
         body.update(action="certificate", target=getattr(args, "id", None), options={"force": args.force})
     try:

@@ -8,6 +8,7 @@ import { useRole } from '../me'
 import type {
   DnsConfig, DnsItem, DnsRecordSpec, DnsStatus, HostScope, Integration, IntegrationDetail, IntegrationTest, IntegrationType, MachineRef,
 } from '../types'
+import { KeepFields } from './Backups'
 import { DnsSummary, connectionState } from './Integrations'
 import NasSection, { NasOverviewPanel } from './IntegrationNas'
 import ProxySection from './IntegrationProxy'
@@ -24,6 +25,7 @@ const blank = (): Integration => ({
 const DNS_KEYS = new Set(['zone', 'records', 'machines'])
 /** Edited on the tab Datasets and shares. */
 const NAS_KEYS = new Set(['datasets', 'nfs', 'smb'])
+const BACKUP_KEYS = new Set(['keep'])
 
 /** What the diff calls a record, in the words and lamps of the UI. */
 const STATUS: Record<DnsStatus, { tone: Tone; word: string; help: string }> = {
@@ -52,7 +54,7 @@ export default function IntegrationEditor({ id }: { id?: string }) {
   const leave = useDirtyGuard(dirty && canWrite)
 
   const take = (d: IntegrationDetail) => {
-    const { label: _l, capabilities: _c, status: _s, dns_counts: _n, dns_checked: _k, proxy_counts: _pn, proxy_checked: _pk, nas_counts: _nn, nas_checked: _nk, dns: _d, owned: _o, desired: _w, notes: _t, ...conn } = d
+    const { label: _l, capabilities: _c, status: _s, dns_counts: _n, dns_checked: _k, proxy_counts: _pn, proxy_checked: _pk, nas_counts: _nn, nas_checked: _nk, pbs_counts: _bn, pbs_checked: _bk, dns: _d, owned: _o, desired: _w, notes: _t, ...conn } = d
     setDetail(d); setDraft(conn); setClean(JSON.stringify(conn))
   }
   useEffect(() => {
@@ -66,6 +68,7 @@ export default function IntegrationEditor({ id }: { id?: string }) {
   const isDns = !!type?.capabilities.includes('dns')
   const isProxy = !!type?.capabilities.includes('proxy')
   const isNas = !!type?.capabilities.includes('nas')
+  const isBackup = !!type?.capabilities.includes('backup')
   const hasTabs = isDns || isProxy || isNas
   if (!draft) return <><header className="page-head"><h1>Connection</h1></header><ErrorBox error={error} /></>
 
@@ -89,14 +92,14 @@ export default function IntegrationEditor({ id }: { id?: string }) {
     } catch (e) { setError((e as Error).message) } finally { setSaving(false) }
   }
   const remove = async () => {
-    if (!id || !window.confirm(`Remove the connection ${id}? ${isProxy ? 'Proxy hosts and certificates on the proxy' : isNas ? 'Datasets and shares on the NAS' : 'Records Proxer created on the server'} stay there.`)) return
+    if (!id || !window.confirm(`Remove the connection ${id}? ${isProxy ? 'Proxy hosts and certificates on the proxy' : isNas ? 'Datasets and shares on the NAS' : isBackup ? 'The backups and the settings of the backup server' : 'Records Proxer created on the server'} stay there.`)) return
     try { const r = await api.deleteIntegration(id); leave(); setFlash(r.note ?? null); go('/integrations') } catch (e) { setError((e as Error).message) }
   }
   const runTest = async () => {
     setTest('running'); setError(null)
     try { setTest(await api.testIntegration(draft.id || 'draft', draft)) } catch (e) { setTest(null); setError((e as Error).message) }
   }
-  const run = async (action: 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply') => {
+  const run = async (action: 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply' | 'pbs-check' | 'pbs-apply') => {
     setError(null)
     try { const job = await api.startJob(action, id); go(`/jobs/${job.id}`) } catch (e) { setError((e as Error).message) }
   }
@@ -134,9 +137,14 @@ export default function IntegrationEditor({ id }: { id?: string }) {
             <button title="Compare the datasets and shares on the NAS with what Proxer wants. Changes nothing." onClick={() => run('nas-check')}>Check</button>
             <button className="primary" title="Create and update the datasets, volumes and shares; remove Proxer’s own shares that are no longer wanted (their files stay). Conflicts are left alone, data is never deleted." onClick={() => run('nas-apply')}>Apply</button>
           </>}
+          {canWrite && id && isBackup && !dirty && draft.enabled && <>
+            <button title="Compare retention, garbage collection and verification on the backup server with this connection. Changes nothing." onClick={() => run('pbs-check')}>Check</button>
+            <button className="primary" title="Set retention, garbage collection and verification on the backup server. Removes no backup itself." onClick={() => run('pbs-apply')}>Apply</button>
+          </>}
         </div>
       </header>
       <ErrorBox error={error} />
+      {id && isBackup && <p className="status-line"><a className="text-link" href="#/backups">Backups of the machines and the setup, step by step</a></p>}
       {id && hasTabs && (
         <div className="tabs" role="tablist">
           <button role="tab" aria-selected={tab === 'records'} className={tab === 'records' ? 'tab active' : 'tab'} onClick={() => setTab('records')}>{isProxy ? 'Proxy hosts' : isNas ? 'Overview' : 'DNS records'}</button>
@@ -181,7 +189,7 @@ export default function IntegrationEditor({ id }: { id?: string }) {
                   )}
                   <Field label="Secret" hint={type?.credentials_help || 'The name of the secret-store entry that holds the token, key or password. The value never leaves the secret store.'}>
                     <span className="row gap center">
-                      <input className="mono grow" value={draft.credentials.secret ?? ''} placeholder={isProxy ? 'npm/password' : isNas ? 'truenas/api-key' : 'dns/token'} onChange={(e) => set({ credentials: { ...draft.credentials, secret: e.target.value.trim() || null } })} />
+                      <input className="mono grow" value={draft.credentials.secret ?? ''} placeholder={isProxy ? 'npm/password' : isNas ? 'truenas/api-key' : isBackup ? 'pbs/proxer' : 'dns/token'} onChange={(e) => set({ credentials: { ...draft.credentials, secret: e.target.value.trim() || null } })} />
                       <SecretRefButton plain onInsert={(name) => set({ credentials: { ...draft.credentials, secret: name } })} />
                     </span>
                   </Field>
@@ -205,7 +213,9 @@ export default function IntegrationEditor({ id }: { id?: string }) {
                 </div>
               </Card>
               {type && !isDns && !isProxy && Object.keys(type.config_schema.properties ?? {}).length > 0 && (
-                <Card title="Settings"><Extras type={type} config={draft.config} onChange={setCfg} skip={NAS_KEYS} /></Card>
+                <Card title="Settings"><div className="form"><Extras type={type} config={draft.config} onChange={setCfg} skip={isBackup ? BACKUP_KEYS : NAS_KEYS} />
+                  {isBackup && <KeepFields value={{ last: 0, daily: 7, weekly: 4, monthly: 3, yearly: 0, ...(draft.config.keep as object) }} onChange={(keep) => setCfg({ keep })} />}
+                </div></Card>
               )}
             </div>
 

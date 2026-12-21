@@ -125,6 +125,8 @@ class Usage:
             for name in names if isinstance(names, list) else []:
                 if isinstance(name, str) and name:
                     self._machine(me, name, "NFS share")
+        if isinstance(config.get("machine"), str):
+            self._machine(me, config["machine"], "backup server")
         machines = config.get("machines")
         if isinstance(machines, dict) and machines.get("enabled"):
             try:

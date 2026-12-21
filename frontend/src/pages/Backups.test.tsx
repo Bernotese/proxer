@@ -1,0 +1,123 @@
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { MeContext } from '../me'
+import type { BackupMachine, BackupOverview, BackupSetup, BackupStep, Me } from '../types'
+import Backups from './Backups'
+import { attention } from './dashboardUtils'
+
+const calls = vi.hoisted(() => ({}) as Record<string, (...args: unknown[]) => Promise<unknown>>)
+vi.mock('../api', async (original) => ({
+  ...(await original<typeof import('../api')>()),
+  api: new Proxy({}, { get: (_, method: string) => (...args: unknown[]) => (calls[method] ? calls[method](...args) : new Promise(() => {})) }),
+}))
+const copied: string[] = []
+vi.mock('../copy', () => ({ copyText: async (t: string) => { copied.push(t) } }))
+
+const NOW = Date.now() / 1000
+const backup = (over = {}) => ({ vmid: 101, time: NOW - 7200, storage: 'pbs', volid: 'pbs:backup/vm/101/1', size: 2 ** 32, verified: 'ok' as const, protected: false, notes: 'web01', ...over })
+const machine = (over: Partial<BackupMachine>): BackupMachine => ({ name: 'web01', vmid: 101, state: 'ok', server: false, last: backup(), count: 1, backups: [backup()], jobs: [{ id: 'backup-machines', name: 'All', schedules: ['0 2 * * *'] }], ...over })
+const overview = (machines: BackupMachine[], over: Partial<BackupOverview> = {}): BackupOverview => ({
+  checked: NOW, error: null, warn_hours: 48, machines, storages: [{ storage: 'pbs', node: 'pve', type: 'pbs', enabled: true, active: true, total: 1, used: 0, error: null }],
+  connections: [{ id: 'pbs', name: 'Backup server', storage: 'pbs', datastore: 'backup', machine: 'pbs', endpoint: 'https://10.0.0.50:8007' }], ...over,
+})
+const step = (id: string, state: BackupStep['state'], action: BackupStep['action'] = null): BackupStep => ({ id, title: `Step ${id}`, state, note: '', action })
+const setup = (steps: BackupStep[]): BackupSetup => ({ nas: [], setups: [{ id: 'pbs', name: 'Backup server', job: 'backup-setup', steps, done: steps.every((s) => s.state === 'done') }] })
+
+let root: Root
+let box: HTMLElement
+const ran: unknown[][] = []
+const text = () => document.body.textContent ?? ''
+const button = (label: string) => [...document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent) === label)
+const click = (label: string) => act(async () => { button(label)!.click() })
+const field = (label: string) => [...document.querySelectorAll('label')].find((l) => l.textContent?.startsWith(label))!.querySelector('input')!
+const type = (label: string, value: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(label), value)
+  field(label).dispatchEvent(new Event('input', { bubbles: true }))
+})
+const show = (me: Partial<Me> | null = null) => act(async () => { root.render(<MeContext.Provider value={me as Me | null}><Backups /></MeContext.Provider>) })
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  for (const k of Object.keys(calls)) delete calls[k]
+  ran.length = 0; copied.length = 0
+  Object.assign(calls, {
+    backups: async () => overview([machine({})]),
+    backupSetup: async () => setup([step('server', 'done')]),
+    startJob: async (...a: unknown[]) => { ran.push(a); return { id: 'j1' } },
+    runJobDef: async (...a: unknown[]) => { ran.push(['job', ...a]); return { id: 'j2' } },
+  })
+  box = document.body.appendChild(document.createElement('div'))
+  root = createRoot(box)
+})
+afterEach(async () => { await act(async () => root.unmount()); box.remove(); vi.unstubAllGlobals() })
+
+describe('machines', () => {
+  it('says how good the backups are and starts one', async () => {
+    calls.backups = async () => overview([machine({}), machine({ name: 'db', vmid: 102, state: 'missing', last: null, count: 0, backups: [], jobs: [] }), machine({ name: 'pbs', state: 'none', server: true, last: null, count: 0, backups: [], jobs: [] })])
+    await show()
+    expect(text()).toContain('backed up')
+    expect(text()).toContain('2 h ago · verified')
+    expect(text()).toContain('1 without a good backup')
+    expect(text()).toContain('the backup server itself')
+    expect(button('Back up pbs now')).toBeUndefined()
+    await click('Back up db now')
+    expect(ran).toEqual([['vm-backup', 'db']])
+    await click('1 ▾')
+    expect(document.querySelectorAll('.backup-list li').length).toBe(1)
+  })
+
+  it('a limited account asks for its machines only', async () => {
+    const asked = vi.fn(async () => setup([]))
+    calls.backupSetup = asked
+    calls.backups = async () => overview([machine({})], { connections: [], storages: [] })
+    await show({ scope: 'write', admin: false, machines: { web01: ['read', 'run'] } } as Partial<Me>)
+    expect(asked).not.toHaveBeenCalled()
+    expect(button('Back up web01 now')).toBeTruthy()
+    expect(button('Back up all now')).toBeUndefined()
+  })
+})
+
+describe('setup', () => {
+  it('goes from the form to the first run', async () => {
+    const sent: unknown[] = []
+    calls.backups = async () => overview([], { connections: [], storages: [] })
+    calls.backupSetup = async () => ({ setups: [], nas: [{ id: 'nas', name: 'NAS', pools: ['tank'] }] })
+    calls.createBackupSetup = async (b) => { sent.push(b); return { id: 'pbs', machine: 'pbs', job: 'backup-setup', schedule_job: 'backup-machines' } }
+    await show()
+    await click('Set up a backup server…')
+    expect(button('Set up')!.disabled).toBe(true)
+    await type('Fixed address', '10.0.0.50/24')
+    await type('Days', '14')
+    expect(button('Set up')!.disabled).toBe(false)
+    await click('Set up')
+    expect(sent).toEqual([{ machine: { name: 'pbs', address: '10.0.0.50/24', gateway: null }, schedule: '0 2 * * *', keep: { last: 0, daily: 14, weekly: 4, monthly: 3, yearly: 0 }, nas: 'nas', dataset: 'tank/pbs', quota_gib: null }])
+    expect(ran).toEqual([['job', 'backup-setup']])
+  })
+
+  it('builds what Proxer can build in one run', async () => {
+    calls.backupSetup = async () => setup([step('machine', 'todo', { kind: 'run', action: 'deploy', target: 'pbs' }), step('proxmox', 'waiting')])
+    await show()
+    expect(button('Create the machine')).toBeUndefined()
+    await click('Build it')
+    expect(ran).toEqual([['job', 'backup-setup']])
+  })
+
+  it('shows the command for the host and copies the password without showing it', async () => {
+    calls.revealSecret = async (name) => ({ name, value: 'very-secret' })
+    calls.backupSetup = async () => setup([step('server', 'done'), step('proxmox', 'todo', { kind: 'command', command: 'pvesm add pbs pbs', secret: 'pbs/proxmox' })])
+    await show()
+    expect(text()).toContain('pvesm add pbs pbs')
+    await click('1. Copy the command')
+    await click('2. Copy the password')
+    expect(copied).toEqual(['pvesm add pbs pbs', 'very-secret'])
+    expect(text()).not.toContain('very-secret')
+  })
+})
+
+it('the dashboard speaks up only once there is a backup server', () => {
+  const base = { live: null, vms: [], hosts: [], jobs: [], updates: {}, drift: null, certificates: [], schedules: [], services: [], broken: {} }
+  const none = [machine({ name: 'db', state: 'missing' }), machine({ name: 'x', state: 'failed' })]
+  expect(attention({ ...base, backups: overview(none, { connections: [] }) }, NOW)).toEqual([])
+  expect(attention({ ...base, backups: overview(none) }, NOW).map((i) => [i.tone, i.key])).toEqual([['bad', 'backup-failed'], ['warn', 'backup-missing']])
+})

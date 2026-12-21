@@ -37,6 +37,7 @@ from .auth import (
     validate_password,
 )
 from .backup import lock_workspace
+from .backups_api import register as register_backups
 from .certificates_api import register as register_certificates
 from .config import (
     AUTH_DISABLED,
@@ -2332,7 +2333,9 @@ def start_job(body: JobIn, request: Request) -> dict:
     certificates of a proxy connection, the same way; proxy-apply option delete = false keeps hosts and
     certificate uploads that are no longer wanted), nas-check and nas-apply (datasets, volumes and shares of a
     NAS connection, the same way; nas-apply option delete = false keeps shares that are no longer wanted),
-    certificate (issue or renew; target = certificate id,
+    pbs-check and pbs-apply (retention, garbage collection and verification of a backup connection), vm-backup
+    (back up one machine, or every one without a target; options storage and mode), certificate (issue or
+    renew; target = certificate id,
     or none for every enabled one that is due; options.force renews before it is due), service-check (ask the
     service checks of the modules; target = machine or all; the answers are in GET /api/service-checks).
     apply options: allow_destroy (+ destroy_vmids), allow_replace (+ replace_vms: the replacements of the
@@ -2642,11 +2645,13 @@ def _integration_out(integ: Integration, state: dict | None = None) -> dict:
     dns = st.get("dns") or {}
     proxy = st.get("proxy") or {}
     nas = st.get("nas") or {}
+    pbs = st.get("pbs") or {}
     return {**integ.model_dump(mode="json"), "label": cls.label if cls else integ.type,
             "capabilities": sorted(cls.capabilities) if cls else [], "status": st.get("status"),
             "dns_counts": dns.get("counts"), "dns_checked": dns.get("checked"),
             "proxy_counts": proxy.get("counts"), "proxy_checked": proxy.get("checked"),
-            "nas_counts": nas.get("counts"), "nas_checked": nas.get("checked")}
+            "nas_counts": nas.get("counts"), "nas_checked": nas.get("checked"),
+            "pbs_counts": pbs.get("counts"), "pbs_checked": pbs.get("checked")}
 
 
 def _get_integration(integration_id: str) -> Integration:
@@ -2923,6 +2928,25 @@ def _commit_author(request: Request) -> str | None:
 
 
 register_hub(app, hub=hub, author=_commit_author, approvals=_approvals)
+
+
+def _install_for_setup(kind: str, name: str, request: Request) -> None:
+    if kind == "image":
+        hub.add_image(name, author=_commit_author(request))
+        return
+    with _approvals(request, trusted=True):
+        hub.install(name, author=_commit_author(request))
+
+
+def _setup_secret(request: Request, name: str, description: str) -> None:
+    """A generated password for something a guided setup writes; one that is there already is kept."""
+    if not vault.exists(name):
+        create_secret(SecretIn(name=name, kind="password", generate=True, description=description), request)
+
+
+register_backups(app, store=store, engine=engine, machines=_machines, actor=_actor, error=_integration_error,
+                 put_integration=put_integration, create_vm=create_vm, put_jobdef=put_jobdef,
+                 install=_install_for_setup, new_secret=_setup_secret, token=status.token)
 
 
 # --- before an update of Proxer itself (proxer/updatecheck.py) ----------------------------------

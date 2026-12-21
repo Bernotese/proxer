@@ -52,7 +52,8 @@ LEVELS = {"bad": (0xD1242F, 4, "rotating_light"), "warn": (0xBF8700, 3, "warning
 # Built-in checks that run every few minutes or hours: a run that fails like the one before says nothing new.
 REPEATING = ("drift", "updates")
 # Runs by hand that only look: their success is no news (a job is always reported).
-LOOKING = ("plan", "check", "drift", "updates", "dns-check", "proxy-check", "nas-check", "service-check")
+LOOKING = ("plan", "check", "drift", "updates", "dns-check", "proxy-check", "nas-check", "pbs-check",
+           "service-check")
 # The same schedule problem is told again after this long, the lock of another address after LOGIN_QUIET.
 SCHEDULE_QUIET = 12 * 3600
 LOGIN_QUIET = 15 * 60
@@ -234,7 +235,8 @@ def run_events(job: Any, final: str) -> dict[str, list[str]]:
         return out
     if final == "failed":
         out["run_failed"] = []
-    by_action = {"image-build": "image_failed", "certificate": "certificate_failed", "backup": "backup_failed"}
+    by_action = {"image-build": "image_failed", "certificate": "certificate_failed", "backup": "backup_failed",
+                 "vm-backup": "backup_failed"}
     for stage in (job.pipeline or {}).get("stages", []):
         for st in stage.get("steps", []):
             hosts = [h for h, s in (st.get("host_status") or {}).items() if s == "failed"]
@@ -242,6 +244,7 @@ def run_events(job: Any, final: str) -> dict[str, list[str]]:
                 out.setdefault(by_action[st["action"]], []).extend(hosts or [st["name"]])
     if job.action in by_action and final == "failed":
         certs = [e["id"] for e in list(job.events) if e.get("type") == "certificate" and e.get("status") == "failed"]
+        certs += [e["vm"] for e in list(job.events) if e.get("type") == "vm-backup" and e.get("status") == "failed"]
         out[by_action[job.action]] = certs or ([job.target] if job.target else [])
     return {k: list(dict.fromkeys(v)) for k, v in out.items()}
 

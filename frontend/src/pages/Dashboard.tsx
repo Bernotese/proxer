@@ -47,6 +47,7 @@ function useNow(ms = POLL_MS) {
   return now
 }
 
+const readBackups = () => api.backups()
 const pct = (part: number, whole: number) => (whole ? Math.min(100, Math.round((part / whole) * 100)) : 0)
 
 /** The start page: what there is, what is going on and what needs a person. It only reads; every part links on. */
@@ -61,6 +62,7 @@ export default function Dashboard() {
   const certs = usePolled(api.certificates)
   const services = usePolled(loadServices)
   const schedules = usePolled(api.schedules)
+  const backups = usePolled(readBackups, 5 * 60_000)
   const { canWrite, limited } = useRole()
 
   const now = useNow()
@@ -68,7 +70,7 @@ export default function Dashboard() {
   const data: DashboardData = {
     live, vms: vms.data ?? [], hosts: hosts.data?.hosts ?? [], jobs: jobs.data ?? [], updates: reports, drift: drift.data,
     services: services.data?.machines ?? [],
-    certificates: certs.data?.certificates ?? [], schedules: schedules.data ?? [],
+    certificates: certs.data?.certificates ?? [], schedules: schedules.data ?? [], backups: backups.data,
     broken: { hosts: hosts.data?.broken ?? {}, certificates: certs.data?.broken ?? {} },
   }
   const stats = machineStats(data.vms, live, reports)
