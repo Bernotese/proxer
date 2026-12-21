@@ -1377,3 +1377,9 @@ button.starting .icon { animation: led-pulse 1.4s ease-in-out infinite; }
 .setup-image.active { border-color: var(--accent); background: var(--accent-soft); }
 .setup-next { margin: 4px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
 .setup-done { margin: 0 0 12px; }
+@media (max-width: 520px) {
+  .hub-bar { flex-wrap: wrap; }
+  .hub-bar > :first-child { flex: 1 0 100%; }
+  #hub-updates .card-head { flex-wrap: wrap; }
+  #hub-updates .card-head h2, #hub-updates .card-head h3 { flex: 1 0 100%; }
+}
