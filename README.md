@@ -46,8 +46,8 @@ something fails is in [docs/first-deploy.md](docs/first-deploy.md).
 The command above runs the installer straight from `main`. Releases get a signed manifest, and
 the installer checks everything it downloads against it. To check the installer itself before it
 runs as root, download it from the release and verify it first; the commands and the key are in
-[Verified installation](docs/reference.md#verified-installation) (available with the first signed
-release).
+[Verified installation](docs/reference.md#verified-installation). Releases are signed from 0.13.0 on, by
+the key with the fingerprint `SHA256:SZahR/rTR5M2j36AI/OT0wnCl7is821kuNDbO4wqw0g`.
 
 ## A short tour
 

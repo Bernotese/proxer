@@ -122,7 +122,8 @@ writes the copies, and `install:lint` fails when one differs. The private key ex
 that CI reads, the Actions secret `RELEASE_SIGNING_KEY`, and `.github/scripts/release-sign.sh`
 writes it to a file only for the one `ssh-keygen` call.
 
-Setting up the first key (once; until then a tag fails in `release:upload` and normal CI is green):
+Setting up the first key (done once for this repository; a fork does the same, and until then its tags fail in
+`release:upload` while normal CI is green):
 
 ```bash
 ssh-keygen -t ed25519 -N '' -C proxer-release -f proxer-release-key   # on a machine you trust
