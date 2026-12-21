@@ -312,3 +312,93 @@ describe('the blueprint', () => {
     expect(box.querySelector('pre')!.textContent).toContain('description: second')
   })
 })
+
+describe('first load', () => {
+  const skeleton = () => box.querySelector('.editor-skeleton')
+
+  it('shows the title and still placeholders until both the machine and the settings are here', async () => {
+    const machine = deferred<VMOut>()
+    const settings = deferred<Settings>()
+    calls.vm = () => machine.promise
+    calls.settings = () => settings.promise
+    await render('web01')
+    expect(box.querySelector('h1')!.textContent).toBe('web01')
+    expect(box.querySelector('[role=status]')!.textContent).toBe('Loading…')
+    expect(skeleton()!.getAttribute('aria-hidden')).toBe('true')
+    expect(skeleton()!.querySelectorAll('button, input, [role=tab]')).toHaveLength(0)
+    await act(async () => machine.resolve(out(web01())))
+    expect(skeleton()).not.toBeNull()
+    await act(async () => settings.resolve(SETTINGS))
+    expect(skeleton()).toBeNull()
+    expect(box.textContent).not.toContain('Loading…')
+    expect(field('Description').value).toBe('first')
+  })
+
+  it.each(['vm', 'settings'])('shows the error instead of placeholders when "%s" cannot be read', async (call) => {
+    calls[call] = async () => { throw new Error('gateway timeout') }
+    await render('web01')
+    expect(box.querySelector('[role=alert]')!.textContent).toContain('gateway timeout')
+    expect(skeleton()).toBeNull()
+    expect(box.textContent).not.toContain('Loading…')
+    expect(box.querySelector('a[href="#/machines"]')).not.toBeNull()
+  })
+
+  it('keeps loading when only the module list fails, and says so', async () => {
+    const machine = deferred<VMOut>()
+    calls.vm = () => machine.promise
+    calls.modules = async () => { throw new Error('no modules') }
+    await render('web01')
+    expect(box.querySelector('[role=alert]')!.textContent).toContain('no modules')
+    expect(skeleton()).not.toBeNull()
+    await act(async () => machine.resolve(out(web01())))
+    expect(skeleton()).toBeNull()
+    expect(field('Description').value).toBe('first')
+  })
+
+  it('never covers the form again: not while saving, not while Proxmox is asked, not when that fails', async () => {
+    calls.saveVm = () => new Promise(() => {})
+    await render('web01')
+    const input = field('Description')
+    await type(input, 'second')
+    calls.planPreview = () => new Promise(() => {})
+    await settle()
+    expect(skeleton()).toBeNull()
+    calls.planPreview = async () => { throw new Error('offline') }
+    vi.stubGlobal('confirm', () => true)
+    await click(button('Save & commit'))
+    await flush()
+    expect(button('Saving…')).toBeDefined()
+    expect(skeleton()).toBeNull()
+    expect(field('Description')).toBe(input)  // the same element: focus and cursor stay
+  })
+})
+
+describe('tabs of an existing machine', () => {
+  it('switches the tab and its content at once and slides only the pill', async () => {
+    // happy-dom has no layout: every tab is 100 px wide and stands beside the one before
+    const index = (el: HTMLElement) => [...el.parentElement!.children].indexOf(el)
+    const left = vi.spyOn(HTMLElement.prototype, 'offsetLeft', 'get').mockImplementation(function (this: HTMLElement) { return index(this) * 100 })
+    const width = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(100)
+    const top = vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockReturnValue(4)
+    try {
+      await render('web01')
+      expect(box.querySelector('.gliding')).toBeNull()  // nothing moves on the first load
+      const modules = tab('Modules')
+      modules.focus()
+      await click(modules)
+      expect(modules.getAttribute('aria-selected')).toBe('true')
+      expect(tab('Basics').getAttribute('aria-selected')).toBe('false')
+      expect(box.textContent).toContain('Check the modules on the guest during drift checks')
+      expect(document.activeElement).toBe(modules)
+      expect(box.querySelectorAll('.gliding')).toHaveLength(1)
+      expect(modules.classList.contains('gliding')).toBe(true)
+      expect(modules.style.getPropertyValue('--glide-x')).toBe('-200px')
+
+      // tabs on two lines: the pill is simply there
+      top.mockImplementation(function (this: HTMLElement) { return index(this) > 1 ? 46 : 4 })
+      await click(tab('Basics'))
+      expect(tab('Basics').getAttribute('aria-selected')).toBe('true')
+      expect(box.querySelector('.gliding')).toBeNull()
+    } finally { left.mockRestore(); width.mockRestore(); top.mockRestore() }
+  })
+})

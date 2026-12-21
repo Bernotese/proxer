@@ -48,6 +48,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount())
   host.remove()
+  vi.unstubAllGlobals()
 })
 
 describe('approvals of a plan that is read again', () => {
@@ -181,5 +182,79 @@ describe('the reach of the drift check', () => {
     expect(vms).not.toHaveBeenCalled()
     await click(button('Check drift'))
     expect(startJob).toHaveBeenCalledExactlyOnceWith('drift', null, { guests: true })
+  })
+})
+
+describe('starting the run', () => {
+  /** The API call as the test ends it. */
+  const pending = () => {
+    let resolve!: (v: { id: string }) => void
+    let reject!: (e: Error) => void
+    startJob.mockReturnValueOnce(new Promise((res, rej) => { resolve = res; reject = rej }))
+    return { resolve, reject }
+  }
+
+  it('says "Starting…" at once and starts one run only, however often it is pressed', async () => {
+    rollout.mockResolvedValueOnce(plan([]))
+    await render()
+    const call = pending()
+    const b = button('Deploy')!
+    b.focus()
+    // twice in the same tick, before React rendered anything
+    await act(async () => { b.click(); b.click() })
+    expect(b.textContent!.trim()).toBe('Starting…')
+    // the other label keeps its place in the width of the button
+    expect(b.querySelector('.swap-label')!.getAttribute('data-other')).toBe('Deploy')
+    expect(b.getAttribute('aria-disabled')).toBe('true')
+    expect(host.querySelector('.sr-only[role=status]')!.textContent).toBe('Starting the run…')
+    expect(document.activeElement).toBe(b)
+    await click(b)
+    expect(startJob).toHaveBeenCalledTimes(1)
+    expect(window.location.hash).toBe('#/rollout')
+
+    await act(async () => call.resolve({ id: 'j1' }))
+    expect(window.location.hash).toBe('#/jobs/j1')
+    // still locked until the run's page is there
+    await click(b)
+    expect(startJob).toHaveBeenCalledTimes(1)
+  })
+
+  it('is usable again after a failed start, with the reason and the same approvals', async () => {
+    vi.stubGlobal('confirm', () => true)
+    rollout.mockResolvedValueOnce(plan([change('old01', 'destroy', 101), change('web01', 'replace', 102)]))
+    await render()
+    await click(ticks()[1])
+    const call = pending()
+    await click(button('Deploy'))
+    expect(ticks().map((t) => t.checked)).toEqual([false, true])
+    await act(async () => call.reject(new Error('Another job is still running: apply. [run abc123]')))
+    expect(host.querySelector('.ro-error [role=alert]')!.textContent).toContain('Another job is still running')
+    expect(host.querySelector('.ro-error a')!.getAttribute('href')).toBe('#/jobs/abc123')
+    expect(ticks().map((t) => t.checked)).toEqual([false, true])
+    expect(button('Starting')).toBeUndefined()
+    expect(button('Deploy')!.getAttribute('aria-disabled')).toBeNull()
+
+    await click(button('Deploy'))
+    expect(host.querySelector('.ro-error')).toBeNull()
+    expect(startJob).toHaveBeenCalledTimes(2)
+    expect(startJob.mock.calls[1]).toEqual(startJob.mock.calls[0])
+    expect(startJob.mock.calls[1][2]).toMatchObject({ allow_destroy: false, allow_replace: true })
+  })
+
+  it('shows "Starting…" only after the last question, and not when it is answered with no', async () => {
+    const seen: string[] = []
+    let answer = false
+    vi.stubGlobal('confirm', () => { seen.push(host.querySelector('.ro-go .primary')!.textContent!.trim()); return answer })
+    rollout.mockResolvedValueOnce(plan([change('web01', 'replace', 102)]))
+    await render()
+    await click(ticks()[0])
+    await click(button('Deploy'))
+    expect(startJob).not.toHaveBeenCalled()
+    expect(button('Deploy')!.getAttribute('aria-disabled')).toBeNull()
+    answer = true
+    pending()
+    await click(button('Deploy'))
+    expect(seen).toEqual(['Deploy', 'Deploy'])
+    expect(button('Starting')).toBeDefined()
   })
 })

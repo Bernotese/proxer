@@ -41,6 +41,8 @@ const KIND: Record<string, { sym: string; tone: Tone; word: string }> = {
 }
 const kindOf = (k: string) => KIND[k] ?? { sym: '·', tone: 'neutral' as Tone, word: k }
 
+const STARTING = 'Starting…'
+
 type StageView = { tone: Tone | 'none'; headline: string; detail: string }
 
 function stageViews(r: Rollout): Record<RolloutStage, StageView> {
@@ -123,6 +125,9 @@ export default function RolloutPage({ vm }: { vm?: string }) {
   const [allowDestroy, setAllowDestroy] = useState(false)
   const [allowReplace, setAllowReplace] = useState(false)
   const [starting, setStarting] = useState(false)
+  // Locks the start in the same tick: `starting` only reaches the button with the next render.
+  const launching = useRef(false)
+  const startError = useRef<HTMLDivElement>(null)
   const [flash] = useState(takeFlash)
   const { canWrite, role } = useRole()
 
@@ -152,6 +157,8 @@ export default function RolloutPage({ vm }: { vm?: string }) {
       .finally(() => { if (read === reads.current) setLoading(false) })
   }, [vm])
   useEffect(load, [load])
+  // The message is below the button: on a small screen it may be just out of sight.
+  useEffect(() => { if (error) startError.current?.scrollIntoView({ block: 'nearest' }) }, [error])
 
   // A physical host has no Proxmox part: only the modules and the drift check run for it.
   const physical = !!vm && data?.guests.vms.find((g) => g.vm === vm)?.kind === 'host'
@@ -179,17 +186,18 @@ export default function RolloutPage({ vm }: { vm?: string }) {
       : planErrors.length ? `The plan has ${planErrors.length === 1 ? 'an error' : 'errors'} for ${planErrors.join(', ')}. Fix ${planErrors.length === 1 ? 'it' : 'them'} first (see stage 2 below), or run “Software only”.`
         : null
   const m = MODES.find((x) => x.action === mode)!
+  const label = startLabel(mode, m.verb, vm, machines)
   const hints = skipHints(mode, destroys, replaces, { destroy: allowDestroy, replace: allowReplace })
 
   const start = async () => {
     // Never change Proxmox from a plan that is being read again or whose refresh failed.
-    if (touchesPve && !freshPlan.current) return
-    setStarting(true); setError(null)
+    if (launching.current || (touchesPve && !freshPlan.current)) return
+    setError(null)
     const options: Record<string, unknown> = mode === 'drift' ? { guests: true } : {}
     if (touchesPve && allowReplace && hasReplace) {
       // the tick alone is easy to set in passing: say once more what is lost, machine by machine
       const lines = replaceLines(changes)
-      if (!window.confirm(`Destroy and rebuild ${replaces.length === 1 ? 'this VM' : `these ${replaces.length} VMs`}?\n\n${lines.join('\n')}\n\nThe VM is deleted with its disks and created again from the image. All data on its disks is lost. This cannot be undone.`)) { setStarting(false); return }
+      if (!window.confirm(`Destroy and rebuild ${replaces.length === 1 ? 'this VM' : `these ${replaces.length} VMs`}?\n\n${lines.join('\n')}\n\nThe VM is deleted with its disks and created again from the image. All data on its disks is lost. This cannot be undone.`)) return
     }
     if (touchesPve) {
       Object.assign(options, { allow_destroy: allowDestroy, allow_replace: allowReplace,
@@ -197,10 +205,13 @@ export default function RolloutPage({ vm }: { vm?: string }) {
       // exactly the replacements on screen: the run plans again and stops when its plan replaces anything else
       if (allowReplace && hasReplace) options.replace_vms = replaceConfirms(changes)
     }
+    // every question is answered: from here to the answer of the API there is one start, and the button says so
+    launching.current = true
+    setStarting(true)
     try {
       const job = await api.startJob(mode, mode === 'drift' ? null : vm ?? null, options)
-      go(`/jobs/${job.id}`)
-    } catch (e) { setError((e as Error).message) } finally { setStarting(false) }
+      go(`/jobs/${job.id}`)  // the button stays locked until the run's page replaces this one
+    } catch (e) { setError((e as Error).message); launching.current = false; setStarting(false) }
   }
   const scroll = (s: RolloutStage) => document.getElementById(`ro-${s}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 
@@ -214,7 +225,6 @@ export default function RolloutPage({ vm }: { vm?: string }) {
         </div>
         <button onClick={load} disabled={loading}><Icon name="loop" /> {loading ? 'Reading…' : 'Refresh'}</button>
       </header>
-      <ErrorBox error={error} />
       {data && !fresh && (
         <p className="warn" role="status">
           <Icon name="alert" size={14} />
@@ -260,11 +270,14 @@ export default function RolloutPage({ vm }: { vm?: string }) {
                 {!blocked && hints.length === 0 && <span className="muted small">{m.text}</span>}
               </div>
               {canWrite
-                ? <button className="primary" disabled={starting || !!blocked} title={blocked ?? undefined} onClick={start}>
-                    <Icon name="play" /> {startLabel(mode, m.verb, vm, machines)}
+                // aria-disabled while starting, not disabled: a disabled button drops the keyboard focus
+                ? <button className={starting ? 'primary starting' : 'primary'} disabled={!starting && !!blocked} aria-disabled={starting || undefined} title={blocked ?? undefined} onClick={start}>
+                    <span className="swap-label" data-other={starting ? label : STARTING}><span><Icon name="play" /> {starting ? STARTING : label}</span></span>
                   </button>
                 : <ReadOnlyNote role={role} what="you can read the plan but not run it" />}
             </div>
+            <span className="sr-only" role="status">{starting ? 'Starting the run…' : ''}</span>
+            {error && <div ref={startError} className="ro-error"><ErrorBox error={error} /></div>}
           </Card>
 
           <SpecStage r={data} on />
@@ -425,7 +438,7 @@ export function RunStages({ job, status, events }: { job: Job; status: string; e
     const plan = [...events].reverse().find((e) => e.type === 'plan') as (JobEvent & { changes: Change[] }) | undefined
     const applied = pveEv.filter((e) => e.status === 'applied').length
     st.proxmox = pveFailed ? 'failed' : job.action === 'plan' ? (running ? 'running' : status)
-      : reachedGuests || !running ? (status === 'failed' && !reachedGuests ? 'failed' : status === 'cancelled' && !reachedGuests ? 'cancelled' : 'succeeded') : 'running'
+      : reachedGuests || !running ? (status === 'failed' && !reachedGuests ? 'failed' : status === 'cancelled' && !reachedGuests ? 'cancelled' : 'succeeded') : status
     views.proxmox = {
       tone: pveFailed ? 'bad' : st.proxmox === 'running' ? 'busy' : 'ok',
       headline: job.action === 'plan' ? `${plan?.changes.length ?? 0} change(s) planned` : `${applied} change(s) applied`,
@@ -445,7 +458,7 @@ export function RunStages({ job, status, events }: { job: Job; status: string; e
     }
   }
   if (active.includes('verify')) {
-    st.verify = running ? 'running' : status
+    st.verify = status
     const d = [...events].reverse().find((e) => e.type === 'drift') as (JobEvent & { items: unknown[] }) | undefined
     views.verify = { tone: !d ? 'none' : d.items.length ? 'drift' : 'ok', headline: d ? (d.items.length ? `${d.items.length} difference(s)` : 'matches the spec') : 'checking…', detail: '' }
   }

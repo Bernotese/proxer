@@ -11,6 +11,7 @@ import { useRole } from '../me'
 import { savedLabel, useLastSave } from '../saveState'
 import { SaveNote } from '../components/SaveNote'
 import { LivePanel, useLiveStatus } from '../components/LiveStatus'
+import GlideTabs from '../components/GlideTabs'
 import { DataDisksEditor } from '../components/DiskLayout'
 import { describeDisk } from '../diskLayout'
 import { emptyVM, MAX_NICS, type Baseline, type ImageOut, type Module, type Network, type NodesInfo, type PlanPreview, type Settings, type VM } from '../types'
@@ -34,6 +35,7 @@ export default function VmEditor({ name }: { name?: string }) {
   const [preview, setPreview] = useState<Record<string, string>>({})
   const [previewFile, setPreviewFile] = useState(0)
   const [error, setError] = useState<string | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)  // the machine or the settings: without them there is no form
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const lastSave = useLastSave()
@@ -50,6 +52,7 @@ export default function VmEditor({ name }: { name?: string }) {
   const leave = useDirtyGuard(dirty && canWrite)
 
   useEffect(() => {
+    const fail = (e: Error) => { setError(e.message); setLoadFailed(true) }
     const loaded = api.settings().then((st) => {
       setSettings(st)
       // a new machine starts with the SSH user, the default image and the default disk layout from Settings
@@ -57,7 +60,7 @@ export default function VmEditor({ name }: { name?: string }) {
         ...v, user: v.user === 'proxer' ? st.ssh_user || v.user : v.user, image: v.image || st.default_image,
         disk: { ...v.disk, size_gb: st.default_layout?.root_gb ?? v.disk.size_gb }, disks: structuredClone(st.default_layout?.disks ?? []),
       } : v))
-    }).catch((e) => setError(e.message))
+    }).catch(fail)
     api.modules().then(setCatalog).catch((e) => setError(e.message))
     api.images().then(async (r) => {
       setImages(r.images)
@@ -67,7 +70,7 @@ export default function VmEditor({ name }: { name?: string }) {
     }).catch(() => {})
     api.nodes().then(setNodes).catch(() => {})
     api.baseline().then((r) => setBaseline(r.baseline)).catch(() => {})
-    if (name) api.vm(name).then((r) => { setVm(r.vm); setSavedDisks((r.vm.disks ?? []).map((d) => d.size_gb)); setSecretsSet(r.secrets_set) }).catch((e) => setError(e.message))
+    if (name) api.vm(name).then((r) => { setVm(r.vm); setSavedDisks((r.vm.disks ?? []).map((d) => d.size_gb)); setSecretsSet(r.secrets_set) }).catch(fail)
   }, [name])
 
   // Live IaC preview, debounced. Every request gets a number and only the answer to the latest one is shown:
@@ -109,7 +112,8 @@ export default function VmEditor({ name }: { name?: string }) {
 
   const set = (patch: Partial<VM>) => { edits.current += 1; setSaved(false); setDirty(true); setVm((v) => (v ? { ...v, ...patch } : v)) }
 
-  if (!vm || !settings) return <><ErrorBox error={error} /><p className="muted">Loading…</p></>
+  // Only the first load gets here: later answers replace `vm` and `settings`, nothing empties them again.
+  if (!vm || !settings) return <EditorLoading name={name} error={error} failed={loadFailed} />
 
   const storages = (nodes?.storages ?? []).filter((x) => String(x.content ?? '').includes('images')).map((x) => x.storage)
   const bridges = nodes?.bridges ?? []
@@ -234,7 +238,7 @@ export default function VmEditor({ name }: { name?: string }) {
           )}
         </div>
       )}
-      {!isNew && <div className="stack-gap"><Card><LivePanel vm={vm} report={live} /></Card></div>}
+      {!isNew && <div className="stack-gap"><Card className={live ? undefined : 'live-wait'}><LivePanel vm={vm} report={live} /></Card></div>}
 
       {isNew ? (
         <ol className="steps" aria-label="Steps">
@@ -251,13 +255,9 @@ export default function VmEditor({ name }: { name?: string }) {
           })}
         </ol>
       ) : (
-        <div className="tabs" role="tablist">
-          {STEPS.map(([id, label]) => (
-            <button key={id} role="tab" aria-selected={step === id} className={step === id ? 'tab active' : 'tab'} onClick={() => setStep(id)}>
-              {label}{id === 'modules' && vm.modules.length ? <span className="tab-count">{vm.modules.length}</span> : null}
-            </button>
-          ))}
-        </div>
+        <GlideTabs active={step} onSelect={setStep} tabs={STEPS.map(([id, label]) => ({
+          id, label: <>{label}{id === 'modules' && vm.modules.length ? <span className="tab-count">{vm.modules.length}</span> : null}</>,
+        }))} />
       )}
 
       <div className={blueprint && !review ? 'wizard with-blueprint' : 'wizard'}>
@@ -454,6 +454,41 @@ export default function VmEditor({ name }: { name?: string }) {
           {blueprint && !review && blueprintCard}
         </aside>
       </div>
+    </>
+  )
+}
+
+/** The page before the machine is here: the real title and still placeholders the size of the form, or the error. */
+function EditorLoading({ name, error, failed }: { name?: string; error: string | null; failed: boolean }) {
+  return (
+    <>
+      <header className="page-head">
+        <div>
+          <a className="muted small" href="#/machines">← Machines</a>
+          <div className="title-row">
+            <h1>{name ?? 'New machine'}</h1>
+            {!failed && <span className="page-facts" role="status">Loading…</span>}
+          </div>
+        </div>
+        {!failed && <div className="row gap wrap" aria-hidden>{(name ? [150, 86, 138] : [80]).map((width) => <span key={width} className="skel skel-button" style={{ width }} />)}</div>}
+      </header>
+      <ErrorBox error={error} />
+      {!failed && (
+        <div className="editor-skeleton" aria-hidden>
+          {name && <div className="stack-gap"><Card className="live-wait"><span className="skel skel-label" /></Card></div>}
+          <div className="tabs">{STEPS.map(([id]) => <span key={id} className="skel skel-tab" />)}</div>
+          <div className="wizard">
+            <Card>
+              <div className="form">
+                {['', '', '', 'tall', '', 'tall', ''].map((size, i) => (
+                  <div key={i} className="field"><span className="skel skel-label" /><span className={`skel skel-input ${size}`} /><span className="skel skel-hint" /></div>
+                ))}
+              </div>
+            </Card>
+            <aside className="wizard-side"><Card><div className="skel skel-summary" /></Card></aside>
+          </div>
+        </div>
+      )}
     </>
   )
 }
