@@ -18,8 +18,9 @@ page; the tokens live at the top of `frontend/src/index.css`.
 5. **Light and dark are equal.** The mode follows the system; the button in the top line (or `T`)
    switches it and the choice is stored per browser. Switching back to what the system asks for
    forgets the choice.
-6. **Motion only when something happens.** The busy lamp pulses, dialogs and menus pop in briefly.
-   `prefers-reduced-motion` turns all of it off.
+6. **Motion only when something happens.** The busy lamp pulses, dialogs and menus pop in briefly, the
+   pill of `<GlideTabs>` slides to the tab that was chosen (160 ms). The state itself changes at once and
+   never waits for the motion. `prefers-reduced-motion` turns all of it off.
 
 ## Status language
 
@@ -131,6 +132,11 @@ inputs are 38px high (`--control`). Focus is a 2px accent ring with a 2px gap, o
   `inert`. The API client (`src/api.ts`) holds GET requests until the login and sends them again;
   any other call fails with "session expired" and the user repeats it. Pages need no code for this,
   but must keep showing API errors through `<ErrorBox>` so a refused save is visible afterwards.
+- A button that starts a run says "Starting…" from the last confirmation until the answer, in the same width
+  (`.swap-label` with the other label in `data-other`), takes no second press and keeps the keyboard focus
+  (`aria-disabled`, not `disabled`). A failed start is shown next to the button. No invented progress.
+- Still placeholders (`.skel`, `aria-hidden`) stand in for a form on its first load only, with a visible
+  "Loading…" beside the title. A failed load shows the error instead; a later reload never covers content.
 - Errors go through `<ErrorBox>` / `<ErrorText>`: a "[run <id>]" marker in the message (the API
   client adds it to "another job is still running") becomes a link to that run.
 - Words: a **job** is a job definition, a **run** is one execution; see the glossary in

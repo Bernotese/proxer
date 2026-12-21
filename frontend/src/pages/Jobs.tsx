@@ -292,7 +292,9 @@ function RunView({ id }: { id: string }) {
   const [lines, setLines] = useState<string[]>([])
   const [events, setEvents] = useState<JobEvent[]>([])
   const [pipeline, setPipeline] = useState<PipelineState | null>(null)
-  const [status, setStatus] = useState<string>('running')
+  // What the API said last; undefined until the first answer, so the page never claims a state it does not know.
+  const [status, setStatus] = useState<string>()
+  const [ended, setEnded] = useState(false)  // the whole log is here
   const [error, setError] = useState<string | null>(null)
   const [sel, setSel] = useState<Sel>(null)
   const [filter, setFilter] = useState('')
@@ -303,8 +305,16 @@ function RunView({ id }: { id: string }) {
   useEffect(() => {
     let stop = false
     let timer: number | undefined
-    const meta = () => api.job(id).then((j) => { if (!stop) setJob(j) }).catch((e) => { if (!stop) setError(e.message) })
-    const replace = (j: JobFull) => { setJob(j); setLines(j.log); setEvents(j.events); setPipeline(j.pipeline); setStatus(j.status) }
+    let done = false
+    // The stream has no message for "queued → running", so a queued run is asked again until it runs.
+    const meta = () => api.job(id).then((j) => {
+      if (stop) return
+      setJob(j)
+      if (done) return
+      setStatus(j.status)
+      if (j.status === 'queued') timer = window.setTimeout(meta, 1000)
+    }).catch((e) => { if (!stop) setError(e.message) })
+    const replace = (j: JobFull) => { setJob(j); setLines(j.log); setEvents(j.events); setPipeline(j.pipeline); setStatus(j.status); setEnded(j.status !== 'running' && j.status !== 'queued') }
     // After a stream hiccup: poll the whole run until it ends (each answer replaces the state, so
     // nothing is shown twice), with a growing pause; never just freeze (review B-16).
     const poll = (wait: number) => {
@@ -330,8 +340,8 @@ function RunView({ id }: { id: string }) {
         setPipeline((p) => applyEvent(p, ev))
       } catch { /* ignore */ }
     })
-    es.addEventListener('done', (e) => { setStatus((e as MessageEvent).data); es.close(); meta() })
-    es.onerror = () => { es.close(); if (!stop) poll(2000) }
+    es.addEventListener('done', (e) => { done = true; window.clearTimeout(timer); setStatus((e as MessageEvent).data); setEnded(true); es.close(); meta() })
+    es.onerror = () => { es.close(); done = true; window.clearTimeout(timer); if (!stop) poll(2000) }
     const t = window.setInterval(() => setNow((x) => x + 1), 1000)
     return () => { stop = true; es.close(); window.clearInterval(t); window.clearTimeout(timer) }
   }, [id])
@@ -349,7 +359,7 @@ function RunView({ id }: { id: string }) {
           <div className="muted small">
             <a href="#/jobs">Jobs</a> / {job?.job_def && <><a href={`#/jobs/def/${job.job_def}`}>{job.job_def}</a> / </>}run <code>{id}</code>
           </div>
-          <h1>{title} <StatusPill status={status} /> {conn !== 'live' && <Badge tone={conn === 'lost' ? 'bad' : 'busy'}>{conn === 'lost' ? 'connection lost, retrying…' : 'reconnected (polling)'}</Badge>}</h1>
+          <h1>{title} {status && <StatusPill status={status} />} {conn !== 'live' && <Badge tone={conn === 'lost' ? 'bad' : 'busy'}>{conn === 'lost' ? 'connection lost, retrying…' : 'reconnected (polling)'}</Badge>}</h1>
           {job && (
             <p className="muted small">
               {job.source}{job.actor ? ` · ${job.actor}` : ''} · started {when(job.started ?? job.created)} · {duration(job.started ?? job.created, running ? null : job.finished)}
@@ -359,7 +369,7 @@ function RunView({ id }: { id: string }) {
             </p>
           )}
         </div>
-        {canWrite && <div className="row gap">
+        {canWrite && status && <div className="row gap">
           {running && <button disabled={job?.cancel_requested} onClick={cancel}>■ Cancel</button>}
           {!running && <button title="Start a new run with the same action, target and options" onClick={rerun}>↻ Rerun</button>}
         </div>}
@@ -371,10 +381,10 @@ function RunView({ id }: { id: string }) {
             <PipelineGraph stages={graphFromState(pipeline)} sel={sel} onSelect={setSel} />
           </Card>
         )}
-        {!pipeline && job && <RunStages job={job} status={status} events={events} />}
+        {!pipeline && job && status && <RunStages job={job} status={status} events={events} />}
         {!pipeline && job && <AdhocResults events={events} />}
         <Card title="Log" actions={<input className="log-filter" placeholder="filter lines…" value={filter} onChange={(e) => setFilter(e.target.value)} />}>
-          <LogView lines={lines} sections={sections} pipeline={pipeline} sel={sel} filter={filter} follow={running} />
+          <LogView lines={lines} sections={sections} pipeline={pipeline} sel={sel} filter={filter} follow={!ended} />
         </Card>
       </div>
     </>
