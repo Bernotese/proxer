@@ -681,6 +681,8 @@ def _backup(dest: str | None, keep: int) -> int:
                             vault_key=VAULT_KEY_FILE, passphrase_file=BACKUP_PASSPHRASE_FILE)
     except (OSError, ValueError) as e:
         print(e, file=sys.stderr)
+        if not sys.stderr.isatty():  # the nightly timer: nobody is there to read it
+            _tell_backup_failed(e)
         return 1
     print(out)
     if out.name.endswith(ENC_SUFFIX):
@@ -690,6 +692,27 @@ def _backup(dest: str | None, keep: int) -> int:
         print("The archive is NOT encrypted and holds the secret store and its key: keep it as private as a "
               "password file, or run `proxer backup --set-passphrase` to encrypt backups.", file=sys.stderr)
     return 0
+
+
+def _tell_backup_failed(e: Exception) -> None:
+    """The channels that subscribed to ``backup_failed``. The service is not asked: it may be down too."""
+    from .config import VAULT_KEY_FILE, WORKSPACE
+    from .notifications import Message, Notifier
+    from .store import Store
+    from .vault import Vault
+
+    try:
+        notifier = Notifier(Store(WORKSPACE), Vault(WORKSPACE / ".proxer" / "vault.enc", VAULT_KEY_FILE))
+        reason = (e.strerror if isinstance(e, OSError) else None) or type(e).__name__
+        msg = Message("Backup failed: Proxer itself", [f"Reason: {reason}", "Details: journalctl -u proxer-backup"],
+                      "settings", data={"backup": "proxer", "reason": reason})
+        if told := notifier.emit("backup_failed", msg):
+            notifier.flush(60)
+            for name in told:
+                if error := (notifier.last.get(name) or {}).get("error"):
+                    print(f"notification to {name} failed: {error}", file=sys.stderr)
+    except Exception as err:  # noqa: BLE001 - the failed backup is what counts
+        print(f"no notification sent: {type(err).__name__}", file=sys.stderr)
 
 
 def _set_backup_passphrase(from_stdin: bool, force: bool) -> int:

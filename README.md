@@ -17,7 +17,7 @@ with everything kept as plain YAML in a git repository.
 - **Clean infrastructure as code.** Every change in the UI is a commit in a git repository of
   readable YAML files. Edit them by hand, through the API or with an AI agent instead, it is the same.
 - **Jobs and schedules.** Run rollouts, checks and upgrades by hand, on a cron schedule or from a
-  webhook, and get told on Discord, ntfy or by e-mail when something fails.
+  webhook, and get told on Discord, ntfy, by e-mail or over a webhook when something fails.
 - **Drift.** See what was changed by hand on Proxmox or on a guest, then take it over or put it back.
 - **Updates and vulnerabilities.** Pending packages, newer container images and known
   vulnerabilities per machine; upgrades run as jobs.

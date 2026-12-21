@@ -99,7 +99,7 @@ from .models import (
 )
 from .nas_api import register as register_nas
 from .notifications import Notifier, channel_secrets
-from .notifications_api import check_channels
+from .notifications_api import check_channels, check_removed
 from .notifications_api import register as register_notifications
 from .notify import (
     NotifyError,
@@ -241,6 +241,9 @@ scheduler = Scheduler(store, runner)
 hub = Hub(store)
 notifier = Notifier(store, vault, runs=runner.all, discord_transport=lambda: DISCORD_TRANSPORT)
 engine.on_drift = notifier.drift_checked
+engine.on_updates = notifier.updates_checked
+scheduler.on_missed = notifier.schedule_missed
+gitsync.on_failure = notifier.git_failed
 
 
 def _certificate_deploys() -> None:
@@ -670,7 +673,8 @@ async def login(body: LoginIn, request: Request, response: Response) -> dict:
             ok = auth.check_password(body.password, user)
             return ok
         finally:
-            limiter.release(slot, ok)
+            if limiter.release(slot, ok):
+                notifier.login_locked(client, limiter.max_failures, limiter.window)
 
     if not await asyncio.to_thread(check):
         log.warning("failed login for user %r from %s", user[:64], client)
@@ -1105,6 +1109,7 @@ def put_settings(s: Settings, request: Request) -> Settings:
         if m["kind"] != "url":
             raise HTTPException(422, f"alerts: the secret '{hook}' is not a webhook (kind url)")
     check_channels(s.notifications, cur.notifications, lambda name: _need(request, name, "read"))
+    check_removed(s.notifications, cur.notifications, store.list_jobdefs())
     if s.default_image and s.default_image not in s.templates and not store.get_image(s.default_image):
         raise HTTPException(422, f"default_image: unknown image '{s.default_image}' (pick an image from Images or "
                                  "a static template, or leave it empty)")
@@ -2414,6 +2419,10 @@ def _validate_jobdef(jd: JobDef) -> None:
     d = jd.notify.discord
     if d and not vault.exists(d.webhook_secret):
         errors.append(f"Discord: no secret named '{d.webhook_secret}' in the secret store")
+    if jd.notify.channels:
+        there = {c.name for c in store.load_settings().notifications}
+        errors.extend(f"notifications: no channel named '{c.channel}' in the settings"
+                      for c in jd.notify.channels if c.channel not in there)
     if errors:
         raise HTTPException(422, "; ".join(errors))
 

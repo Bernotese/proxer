@@ -254,7 +254,7 @@ The "State" column is the state as of 0.10; the version numbers the plan once ga
 | Secrets | DB passwords, tokens: kept out of git, injected at runtime | done: the secret store (v0.5) |
 | Snapshots before risky changes | one-click rollback when an apply or module run breaks a VM | open |
 | Backups of VMs (vzdump/PBS jobs) | the brain should also own backup policy | open |
-| Notifications (ntfy, email, webhook) | drift found, build failed, schedule missed | done: Discord per job definition; global channels (Discord, ntfy, e-mail) for failed runs, image builds, certificates and backup steps, new drift and new findings. Missed schedules and a generic webhook are open |
+| Notifications (ntfy, email, webhook) | drift found, build failed, schedule missed | done: Discord per job definition; global channels (Discord, ntfy, e-mail, webhook) for failed runs, image builds, certificates and backups, missed schedules, the git mirror, locked logins, new drift, findings and updates, changed machines and successful runs |
 | IP address management | avoid collisions, hand out static IPs from a range | open |
 | DNS records (Pi-hole/AdGuard/Technitium) | `web01.lab` resolves without manual edits | built in 0.9: connections under Integrations (Pi-hole, AdGuard Home, Technitium, UniFi, Cloudflare), `dns-check` / `dns-apply` |
 | LXC guests | many homelab services run better as containers | open |

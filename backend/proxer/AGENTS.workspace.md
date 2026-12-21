@@ -30,7 +30,9 @@ notifications:              # empty = nothing is sent; only admins can change th
     url: https://ntfy.lab.example   # the server's root URL, default https://ntfy.sh
     topic: proxer           # or topic_secret: <vault entry that holds the topic>, never both
     secret: ntfy/token      # vault entry with an access token; optional
-    events: [run_failed, image_failed, certificate_failed, backup_failed, drift, vulns]   # default: all
+    events: [run_failed, image_failed, certificate_failed, backup_failed, schedule_missed, git_failed,
+             login_locked, drift, vulns]   # = the default; also: updates, machine_changed,
+                                           #   certificate_issued, run_succeeded; [] = only jobs that name it
   - type: smtp
     name: mail
     host: mail.lab.example
@@ -44,9 +46,14 @@ notifications:              # empty = nothing is sent; only admins can change th
     name: ops
     secret: discord/ops     # vault entry (kind url) with the webhook URL
     mention: null
+  - type: webhook           # any address that takes a JSON POST (n8n, Home Assistant, a script)
+    name: automation
+    secret: webhook/n8n     # vault entry (kind url) with the URL
+    token_secret: null      # vault entry with a token; optional
+    token_header: Authorization   # Authorization: sent as "Bearer <token>"; any other header: the token alone
 ```
 
-`secret` and `topic_secret` are names of secret-store entries, never the values. ntfy and smtp also take
+`secret`, `topic_secret` and `token_secret` are names of secret-store entries, never the values. ntfy, smtp and webhook also take
 `tls: {verify: true, ca: null}`. `drift` reports only drift the last check did not have; `vulns` uses
 `alerts.min_severity`.
 
@@ -148,6 +155,7 @@ triggers:
   api: false                 # allow POST /api/hooks/jobs/<id> with the job's trigger token
 notify:
   discord: {webhook_secret: discord/alerts, on: [failure], mention: null}   # vault entry (kind url)
+  channels: [{channel: phone, on: [failure]}]   # notification channels of proxer.yaml by name; on: failure | success | always
 params:                      # variables a run may set; used as ${name} in module inputs and options
   domain: {description: "", default: web.lab}
 ```

@@ -106,6 +106,7 @@ class GitSync:
         self._thread: threading.Thread | None = None
         self._retry = False
         self._busy = False
+        self.on_failure: Callable[[str], None] = lambda kind: None  # the first failed push after one that worked
 
     # --- key and host keys ---------------------------------------------------
     def public_key(self) -> str:
@@ -263,8 +264,11 @@ class GitSync:
                 self._push(remote, f"{head}:refs/heads/{remote.branch}", self.push_timeout)
             except GitSyncError as e:
                 self._retry = e.kind in RETRY_KINDS
+                first = background and not self._state().get("last_error")  # by hand: whoever pushes sees it
                 self._save_state(last_error={"at": time.time(), "kind": e.kind, "message": e.message})
                 log.warning("git remote: push failed (%s)", e.kind)
+                if first:
+                    self.on_failure(e.kind)
                 raise
             finally:
                 self._busy = False

@@ -14,13 +14,17 @@ from test_api import WEB, env, run  # noqa: F401 - pytest fixture
 from test_pipelines import HOOK, jobdef, start
 
 from proxer.jobs import Job
-from proxer.models import Settings
+from proxer.models import NOTIFY_EVENTS, Settings
 from proxer.notifications import Message, Notifier, drift_key, drift_message, new_drift, run_events
 from proxer.notify import NotifyError
 
 TOKEN = "tk_verysecrettoken123"
 NTFY = {"type": "ntfy", "name": "phone", "url": "http://10.0.0.5:8090/", "topic": "proxer-lab", "secret": "ntfy/token"}
 MAIL = {"type": "smtp", "name": "mail", "host": "127.0.0.1", "sender": "proxer@lab.example", "to": ["me@lab.example"]}
+
+
+HOOKED = {"type": "webhook", "name": "n8n", "secret": "hooks/n8n"}
+HOOK_URL = "http://10.0.0.9:5678/webhook/very-secret-path"
 
 
 def channel(**kw):
@@ -54,13 +58,15 @@ def secret(c, name="ntfy/token", value=TOKEN, kind="token"):
 def test_channel_models():
     assert Settings().notifications == []
     ch = channel(**NTFY)
-    assert ch.url == "http://10.0.0.5:8090" and "run_failed" in ch.events and len(ch.events) == 6
+    assert ch.url == "http://10.0.0.5:8090" and "run_failed" in ch.events
+    assert set(ch.events) == {k for k, e in NOTIFY_EVENTS.items() if e.default}
     assert channel(**MAIL).port == 587 and channel(**MAIL).security == "starttls"
     assert channel(type="discord", name="ops", secret="discord/ops").mention is None
     for bad in (
             {**NTFY, "url": "ftp://x"}, {**NTFY, "url": "https://user:pw@ntfy.lab"}, {**NTFY, "topic": "a/b"},
             {**NTFY, "topic": None}, {**NTFY, "topic_secret": "ntfy/topic"}, {**NTFY, "token": TOKEN},
             {**NTFY, "events": ["nope"]}, {**NTFY, "name": "a\nb"}, {**NTFY, "type": "webhook"},
+            {**HOOKED, "token_header": "Host"}, {**HOOKED, "token_header": "X: y"}, {**HOOKED, "secret": ""},
             {**MAIL, "host": "mail lab"}, {**MAIL, "to": []}, {**MAIL, "to": ["a@b\nBcc: x@y"]},
             {**MAIL, "sender": "x"}, {**MAIL, "username": "me"}, {**MAIL, "password": "pw"},
             {**MAIL, "username": "me", "secret": "mail/pw", "security": "none"},
@@ -278,7 +284,8 @@ def test_run_events():
         job.event("step", stage=0, step=step, status="failed")
     want = {"image_failed": ["debian-13"], "certificate_failed": ["wildcard"], "backup_failed": ["save"]}
     assert run_events(job, "failed") == {"run_failed": [], **want}
-    assert run_events(job, "succeeded") == want  # continue_on_error: the failure is still reported
+    # continue_on_error: the failure is still reported
+    assert run_events(job, "succeeded") == {"run_succeeded": [], **want}
     assert run_events(Job(id="b", action="plan"), "succeeded") == {}
     assert run_events(Job(id="b", action="plan"), "cancelled") == {}
     assert run_events(Job(id="b", action="image-build", target="u"), "failed")["image_failed"] == ["u"]
@@ -465,3 +472,241 @@ def test_drift_links():
         return drift_message([guest(v, "x") for v in vms], 1, ["pi", "nas"]).path
 
     assert path("pi") == "hosts/pi" and path("pi", "nas") == "hosts" and path("pi", "web") == "machines" == path("web")
+
+
+# --- webhook ------------------------------------------------------------------------------------------
+def hook_sink(c, status=200):
+    got = []
+
+    def handler(req):
+        got.append((str(req.url), dict(req.headers), json.loads(req.content)))
+        return httpx.Response(status, text="the server's own words", headers={"location": "http://evil/"})
+
+    c.main.notifier.webhook_transport = httpx.MockTransport(handler)
+    return got
+
+
+def test_webhook_channel(env):  # noqa: F811
+    c = env
+    got = hook_sink(c)
+    s = c.get("/api/settings").json()
+    assert c.put("/api/settings", json={**s, "notifications": [HOOKED]}).status_code == 404
+    secret(c, "hooks/n8n", HOOK_URL, "url")
+    secret(c, "hooks/token", TOKEN)
+    # the URL must be a URL entry, the token must not be one
+    secret(c, "hooks/other", HOOK_URL, "url")
+    for bad in ({**HOOKED, "secret": "hooks/token"}, {**HOOKED, "token_secret": "hooks/other"}):
+        r = c.put("/api/settings", json={**s, "notifications": [bad]})
+        assert r.status_code == 422 and "is of kind" in r.text
+    save(c, {**HOOKED, "events": ["run_failed"], "token_secret": "hooks/token"}, public_url="https://proxer.lab")
+    assert "very-secret-path" not in (c.ws / "proxer.yaml").read_text()
+
+    c.put("/api/vms/ghost", json={"name": "ghost", "modules": [{"id": "timezone"}]})
+    c.put("/api/job-defs/nightly", json=jobdef(stages=FAILING))
+    j = start(c)
+    c.main.notifier.flush()
+    (url, headers, body), = got
+    assert url == HOOK_URL and headers["authorization"] == f"Bearer {TOKEN}"
+    assert body["version"] == 1 and body["event"] == "run_failed" and body["level"] == "error"
+    assert body["title"] == "Run failed: Nightly" and body["link"] == f"https://proxer.lab/#/jobs/{j['id']}"
+    assert body["text"].startswith("Run failed: Nightly\n") and body["text"].endswith(body["link"])
+    run_ = body["data"]["run"]
+    assert run_["id"] == j["id"] and run_["job"] == "nightly" and run_["status"] == "failed"
+    assert run_["failed_steps"] == ["one › g"] and run_["failed_hosts"] == ["ghost"]
+
+    # another header gets the bare token
+    r = c.post("/api/notifications/test", json={"channel": {**HOOKED, "token_secret": "hooks/token",
+                                                            "token_header": "X-Gotify-Key"}})
+    assert r.status_code == 200 and got[1][1]["x-gotify-key"] == TOKEN and got[1][2]["event"] == "test"
+    # no redirect, nothing of the answer, the URL or the token in the error
+    for code in (302, 500):
+        got = hook_sink(c, code)
+        r = c.post("/api/notifications/test", json={"channel": HOOKED})
+        assert r.status_code == 502 and str(code) in r.text and len(got) == 1
+        assert "own words" not in r.text and "very-secret" not in r.text
+    for n, url in enumerate(("ftp://x/y", "http://user:pw@10.0.0.9/", "no url", "http://x:port/")):
+        secret(c, f"hooks/bad{n}", url, "url")
+        r = c.post("/api/notifications/test", json={"channel": {**HOOKED, "secret": f"hooks/bad{n}"}})
+        assert r.status_code == 502 and "not a valid" in r.text and url not in r.text
+
+
+# --- jobs that name a channel ---------------------------------------------------------------------------
+def test_job_on_a_channel(env):  # noqa: F811
+    c = env
+    secret(c)
+    got = ntfy_sink(c)
+    job = jobdef(notify={"channels": [{"channel": "phone", "on": ["success"]}]})
+    assert "no channel named 'phone'" in c.put("/api/job-defs/nightly", json=job).text
+    save(c, {**NTFY, "events": []})
+    assert c.put("/api/job-defs/nightly", json=job).status_code == 200
+
+    def titles():
+        got.clear()
+        start(c)
+        c.main.notifier.flush()
+        return [b["title"] for _, _, b in got]
+
+    quiet = [{"name": "one", "steps": [{"name": "p", "action": "plan"}]}]
+    c.put("/api/vms/ghost", json={"name": "ghost", "modules": [{"id": "timezone"}]})
+    c.put("/api/job-defs/nightly", json={**job, "stages": quiet})
+    assert titles() == ["Run succeeded: Nightly"]
+    assert "Status: succeeded\n" in got[0][2]["message"]
+    c.put("/api/job-defs/nightly", json={**job, "stages": FAILING})
+    assert titles() == []
+    failing = {**job, "stages": FAILING, "notify": {"channels": [{"channel": "phone", "on": ["always"]}]}}
+    c.put("/api/job-defs/nightly", json=failing)
+    assert titles() == ["Run failed: Nightly"]
+    save(c, {**NTFY, "events": ["run_failed"]})
+    assert titles() == ["Run failed: Nightly"]  # subscribed and named: one message
+
+    # a channel in use is not taken away
+    s = c.get("/api/settings").json()
+    r = c.put("/api/settings", json={**s, "notifications": []})
+    assert r.status_code == 422 and "nightly" in r.text
+    two = {**job, "notify": {"channels": [{"channel": "phone"}, {"channel": "phone"}]}}
+    assert c.put("/api/job-defs/nightly", json=two).status_code == 422
+
+
+# --- the other events -------------------------------------------------------------------------------------
+def test_events_are_listed_for_the_ui(env):  # noqa: F811
+    rows = env.get("/api/notifications/events").json()
+    assert [r["id"] for r in rows] == list(NOTIFY_EVENTS) and all(r["label"] and r["hint"] for r in rows)
+
+
+def test_machine_changes_and_success(env):  # noqa: F811
+    c = env
+    secret(c)
+    got = ntfy_sink(c)
+    save(c, {**NTFY, "events": ["machine_changed"]}, {**NTFY, "name": "all-good", "events": ["run_succeeded"]})
+    c.put("/api/vms/web01", json=WEB)
+    assert run(c, "deploy")["status"] == "succeeded"
+    assert run(c, "plan")["status"] == "succeeded"  # only looks: no news
+    c.main.notifier.flush()
+    assert sorted(b["title"] for _, _, b in got) == ["Machines: web01 (created)", "Run succeeded: deploy"]
+    assert all(b["priority"] == 3 for _, _, b in got)
+
+    job = Job(id="r", action="apply")
+    for kind in ("destroy", "create", "replace"):
+        job.event("change", vm="web", kind=kind, status="applied")
+    job.event("change", vm="old", kind="destroy", status="applied")
+    job.event("change", vm="new", kind="create", status="failed")
+    # what was changed is told even when the run was cancelled afterwards
+    assert run_events(job, "cancelled") == {"machine_changed": ["web (replaced)", "old (deleted)"]}
+
+
+def test_missed_schedule(env):  # noqa: F811
+    from datetime import datetime, timedelta
+
+    from proxer.scheduler import LATE_LIMIT
+
+    c = env
+    secret(c)
+    got = ntfy_sink(c)
+    save(c, NTFY)
+    c.put("/api/job-defs/nightly", json=jobdef(triggers={"schedules": ["0 3 * * *"]}))
+    sched, busy = c.main.scheduler, c.main.runner.busy
+    c.main.runner.busy = lambda: True
+    try:
+        for day in (4, 5):  # the drift check is missed as well, every time: not told
+            due = datetime(2026, 5, day, 3, 0)
+            sched.run_due(due)
+            sched.run_due(due + timedelta(seconds=LATE_LIMIT + 60))
+    finally:
+        c.main.runner.busy = busy
+    c.main.notifier.flush()
+    assert [b["title"] for _, _, b in got] == ["Schedule missed: Nightly"]  # within SCHEDULE_QUIET: once
+    c.main.notifier._told.clear()
+    c.main.notifier.schedule_missed("job:nightly:0", "Nightly", "pipeline", "failed", "refused")
+    c.main.notifier.flush()
+    assert got[-1][2]["title"] == "Schedule failed to start: Nightly"
+
+
+def test_locked_login(env):  # noqa: F811
+    from proxer.auth import LoginLimiter
+
+    lim = LoginLimiter(max_failures=3)
+    assert [lim.release(lim.reserve("10.0.0.7"), False) for _ in range(3)] == [False, False, True]
+    c = env
+    secret(c)
+    got = ntfy_sink(c)
+    save(c, NTFY)
+    for ip in ("10.0.0.7", "10.0.0.8"):
+        c.main.notifier.login_locked(ip, 5, 900)
+    c.main.notifier.flush()
+    assert [b["title"] for _, _, b in got] == ["Login locked for 10.0.0.7"]
+
+
+def test_git_mirror_failure_is_told_once(env, monkeypatch):  # noqa: F811
+    from proxer.gitsync import GitSyncError
+
+    c = env
+    secret(c)
+    got = ntfy_sink(c)
+    save(c, NTFY)
+    sync = c.main.gitsync
+    monkeypatch.setattr(sync, "_remote", lambda: SimpleNamespace(url="git@git.lab:me/ws.git", branch="main"))
+    works = [False]
+
+    def push(*a, **kw):
+        if not works[0]:
+            raise GitSyncError("auth", "")
+
+    monkeypatch.setattr(sync, "_push", push)
+
+    def attempt():
+        c.main.store._git("commit", "-q", "--allow-empty", "-m", "x")
+        try:
+            sync.sync(background=True)
+        except GitSyncError:
+            pass
+        c.main.notifier.flush()
+        return len(got)
+
+    assert attempt() == 1 and got[0][2]["title"] == "Git mirror: push failed"
+    assert attempt() == 1
+    works[0] = True
+    assert attempt() == 1
+    works[0] = False
+    assert attempt() == 2
+
+
+def test_new_updates(env):  # noqa: F811
+    c = env
+    secret(c)
+    got = ntfy_sink(c)
+    save(c, {**NTFY, "events": ["updates"]})
+    c.put("/api/vms/web01", json=WEB)
+    n = c.main.notifier
+
+    def check(*packages, error=None, images=()):
+        got.clear()
+        n.updates_checked([{"vm": "web01", "error": error, "packages": [
+            {"name": p, "candidate": v, "security": p == "openssl"} for p, v in packages],
+            "containers": [{"image": i, "status": "outdated"} for i in images]}])
+        n.flush()
+        return [b["message"] for _, _, b in got]
+
+    assert check(("curl", "1"), ("openssl", "1")) == ["web01: 2 packages (1 security)"]
+    assert check(("curl", "1"), ("openssl", "1")) == []
+    assert check(error="no route") == [] and check(("curl", "1"), ("openssl", "1")) == []
+    assert check(("curl", "2"), images=["nginx:latest"]) == ["web01: 1 package, 1 container image"]
+    assert c.main.store.load_notify_state()["updates_known"] == {"web01": ["curl 2", "image nginx:latest"]}
+
+
+def test_failed_nightly_backup(env, monkeypatch, capsys):  # noqa: F811
+    from proxer import backup, cli, notifications
+
+    c = env
+    secret(c)
+    save(c, {**NTFY, "events": ["backup_failed"]})
+    sent = []
+    monkeypatch.setattr(notifications, "send_ntfy", lambda ch, topic, token, msg, *a: sent.append((token, msg)))
+
+    def full(*a, **kw):
+        raise OSError(28, "No space left on device", "/var/lib/proxer/x")
+
+    monkeypatch.setattr(backup, "create_backup", full)
+    assert cli._backup(None, 3) == 1
+    token, msg = sent[0]
+    assert token == TOKEN and msg.title == "Backup failed: Proxer itself"
+    assert msg.lines[0] == "Reason: No space left on device" and len(sent) == 1

@@ -219,13 +219,16 @@ export type GitRemoteTest = { ok: boolean; kind: GitRemoteErrorKind | null; mess
 /** Discord message when an update check finds vulnerabilities the last scan did not have */
 export type Alerts = { discord_webhook_secret?: string | null; mention?: string | null; min_severity: 'critical' | 'high' | 'medium' | 'low' }
 
-export type NotifyEvent = 'run_failed' | 'image_failed' | 'certificate_failed' | 'backup_failed' | 'drift' | 'vulns'
+/** id of an event a channel can subscribe to; the list comes from GET /api/notifications/events */
+export type NotifyEvent = string
+export type NotifyEventInfo = { id: NotifyEvent; label: string; hint: string; default: boolean }
 export type ChannelTLS = { verify: boolean; ca?: string | null }
-/** secret, topic_secret: names of secret-store entries, never values */
+/** secret, topic_secret, token_secret: names of secret-store entries, never values */
 export type NotifyChannel = { name: string; events: NotifyEvent[] } & (
   | { type: 'discord'; secret: string; mention?: string | null }
   | { type: 'ntfy'; url: string; topic: string | null; topic_secret: string | null; secret: string | null; tls: ChannelTLS }
   | { type: 'smtp'; host: string; port: number; security: 'starttls' | 'tls' | 'none'; username: string | null; secret: string | null; sender: string; to: string[]; tls: ChannelTLS }
+  | { type: 'webhook'; secret: string; token_secret: string | null; token_header: string; tls: ChannelTLS }
 )
 /** last delivery since Proxer started */
 export type ChannelStatus = { at: number; ok: boolean; error: string | null }
@@ -443,10 +446,12 @@ export type PipelineStep = {
 export type Stage = { name: string; steps: PipelineStep[] }
 export type NotifyOn = 'failure' | 'success' | 'always'
 export type DiscordNotify = { webhook_secret: string; on: NotifyOn[]; mention?: string | null }
+/** the end of a run on a global channel (Settings.notifications), by its name */
+export type ChannelNotify = { channel: string; on: NotifyOn[] }
 export type JobParam = { description: string; default: string | number | boolean | null }
 export type JobDef = {
   id: string; name: string; description: string; enabled: boolean; stages: Stage[]
-  triggers: { schedules: string[]; api: boolean }; notify: { discord: DiscordNotify | null }
+  triggers: { schedules: string[]; api: boolean }; notify: { discord: DiscordNotify | null; channels: ChannelNotify[] }
   params: Record<string, JobParam>
 }
 export type JobDefOut = {
