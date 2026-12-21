@@ -19,6 +19,9 @@ role or disabling them bumps their epoch, which logs out that user's sessions on
 Accounts from before account ids get theirs at the next login. Cookies of further users from
 before (``<user>-<epoch>-<random>``) are not accepted any more: those users log in once again.
 The owner's cookies keep working.
+
+An account of the login provider (oidc.py) has ``sso`` (issuer and subject) instead of a password hash. Its
+role is set at every login from the provider's groups, and it only works while that provider is configured.
 """
 from __future__ import annotations
 
@@ -33,6 +36,7 @@ import secrets
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from pathlib import Path
 
 from .statefile import load_json, set_aside
@@ -127,6 +131,7 @@ class Auth:
         self.revoked_file = revoked_file or key_file.with_name("sessions-revoked.json")
         self.users_file = users_file or password_file.with_name("users.json")
         self._lock = threading.RLock()
+        self.sso_issuer: Callable[[], str | None] = lambda: None  # the login provider in use (oidc.py)
 
     @property
     def configured(self) -> bool:
@@ -137,6 +142,9 @@ class Auth:
         """Set a user's password. For the owner this rotates the session key (everyone is logged out)."""
         validate_password(password)
         if user != OWNER:
+            if self._users().get(user, {}).get("sso"):
+                # a password of its own would still work after the provider withdrew the access
+                raise ValueError(f"{user} logs in through the login provider and has no password in Proxer")
             self._set_user(user, hash=hash_password(password), bump=True)
             return
         _write_private(self.password_file, hash_password(password) + "\n")
@@ -153,7 +161,7 @@ class Auth:
 
     def _check_password(self, password: str, user: str) -> bool:
         if user != OWNER:
-            if user not in self._users():
+            if not self._users().get(user, {}).get("hash"):  # unknown, or an account of the login provider
                 verify_password(password, _dummy_hash())  # same work as for a real user: no name oracle
                 return False
             return self._check_user(user, password)
@@ -220,11 +228,11 @@ class Auth:
     def users(self) -> list[dict]:
         """Every account (the owner first), without password hashes."""
         out = [{"name": OWNER, "role": "admin", "display_name": "Owner", "disabled": False, "owner": True,
-                "created": None, "last_login": None}]
+                "created": None, "last_login": None, "sso": False}]
         for name, u in sorted(self._users().items()):
             out.append({"name": name, "role": u.get("role", "viewer"), "display_name": u.get("display_name", ""),
                         "disabled": bool(u.get("disabled")), "owner": False, "created": u.get("created"),
-                        "last_login": u.get("last_login")})
+                        "last_login": u.get("last_login"), "sso": bool(u.get("sso"))})
         return out
 
     def user(self, name: str) -> dict | None:
@@ -235,7 +243,39 @@ class Auth:
         if name == OWNER:
             return "admin"
         u = self._users().get(name or "")
-        return None if not u or u.get("disabled") else u.get("role", "viewer")
+        if not u or u.get("disabled") or (u.get("sso") and u["sso"].get("issuer") != self.sso_issuer()):
+            return None
+        return u.get("role", "viewer")
+
+    def sso_login(self, issuer: str, subject: str, role: str | None, username: str = "",
+                  display_name: str = "") -> tuple[str, str]:
+        """The account of somebody the login provider vouches for: (name, "created" | "role" | ""), the second
+        says what changed. Found by issuer and subject only; a first login makes one with a name of its own.
+        PermissionError: no ``role`` (their sessions end), or disabled in Proxer."""
+        with self._lock:
+            data = self._users()
+            name = next((n for n, u in data.items()
+                         if u.get("sso") == {"issuer": issuer, "subject": subject}), None)
+            if role is None:
+                if name is not None:
+                    self._set_user(name, bump=True)
+                raise PermissionError("no_role")
+            if name is not None:
+                if data[name].get("disabled"):
+                    raise PermissionError("disabled")
+                changed = role != data[name].get("role")
+                self._set_user(name, bump=changed, role=role, display_name=display_name[:64], last_login=time.time())
+                return name, "role" if changed else ""
+            base = re.sub(r"[^a-z0-9_]+", "_", username.lower().split("@")[0]).strip("_")[:28]
+            base = base if USER_RE.match(base) else f"u_{base}".rstrip("_") if base else "user"
+            name = next(n for i in range(1, len(data) + 3)
+                        if (n := base if i == 1 else f"{base}_{i}") != OWNER and n not in data)
+            now = time.time()
+            data[name] = {"role": role, "display_name": display_name[:64], "disabled": False, "created": now,
+                          "last_login": now, "epoch": 0, "id": _new_account_id(),
+                          "sso": {"issuer": issuer, "subject": subject}}
+            self._save_users(data)
+            return name, "created"
 
     def create_user(self, name: str, password: str, role: str = "viewer", display_name: str = "") -> None:
         if not USER_RE.match(name):
@@ -268,6 +308,8 @@ class Auth:
         old = self._users().get(name)
         if old is None:
             raise KeyError(name)
+        if old.get("sso") and role not in (None, old.get("role")):
+            raise ValueError(f"the role of {name} comes from their groups at the login provider")
         bump = (role is not None and role != old.get("role")) or (disabled is True and not old.get("disabled"))
         self._set_user(name, bump=bump, **changes)
 
@@ -292,7 +334,7 @@ class Auth:
     def _epoch(self, name: str) -> int:
         return 0 if name == OWNER else int(self._users().get(name, {}).get("epoch", 0))
 
-    def issue(self, user: str = OWNER) -> str:
+    def issue(self, user: str = OWNER, ttl: int = SESSION_TTL) -> str:
         """A session cookie for the user. Raises KeyError when there is no such account."""
         who = user
         if user != OWNER:
@@ -300,7 +342,7 @@ class Auth:
             if not account:
                 raise KeyError(user)
             who = f"{user}-{account}"
-        payload = f"{who}-{self._epoch(user)}-{secrets.token_hex(8)}.{int(time.time()) + SESSION_TTL}"
+        payload = f"{who}-{self._epoch(user)}-{secrets.token_hex(8)}.{int(time.time()) + ttl}"
         return f"{payload}.{self._sign(payload)}"
 
     def _revoked(self) -> dict[str, float]:

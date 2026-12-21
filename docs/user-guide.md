@@ -238,6 +238,8 @@ restart Proxer. The installer shows the password once and does not keep it; set 
   press the button again. Signing in as a different user reloads Proxer (the page showed the
   previous user's view), and so does **Leave to the login page**; both discard unsaved input and
   the dialog says so. The lockout applies here too.
+- **Login provider:** People can also sign in through an OpenID Connect provider, see
+  [Login provider](#login-provider).
 - **External login:** If a reverse proxy with its own login (Authelia, Authentik) sits in front,
   you can turn off the built-in login with `PROXER_AUTH=off`. Set it in a systemd drop-in
   (`systemctl edit proxer`, then `[Service]` and `Environment=PROXER_AUTH=off`), because
@@ -293,6 +295,34 @@ call answers 403 "Your role (viewer) may not do this."
 The login page asks for user name and password (`admin` is filled in). A new role, a new password
 or disabling a user logs that user out at once. Everyone changes their own password under
 Settings > Your password. The owner `admin` cannot be deleted or demoted.
+
+### Login provider
+
+Optional. With an OpenID Connect provider (Authelia, Authentik, Keycloak, ...) people sign in with the
+account they have there, and its groups decide their role in Proxer. Without it, nothing changes.
+
+1. At the provider, create a client for Proxer: authorization code flow, PKCE with S256, and the redirect URI
+   `https://<address of Proxer>/api/auth/oidc/callback`. Let it send the groups of the user.
+2. In Proxer, open **System > Users > Login provider > Set up**. Enter the address of Proxer, the issuer, the
+   client ID and secret, and the groups for each role. **Test** reads the provider's configuration.
+3. Save. The login page now has a button for the provider.
+
+How accounts and sessions behave:
+
+- **Identity.** The first login creates an account. From then on it is found by the provider and the user's ID there
+  (issuer and subject). A new e-mail address or user name at the provider changes nothing, and a login never takes
+  over an account made in Proxer: if the name is taken, the new account gets a number (`olga_2`).
+- **Role.** It is set at every login from the groups; the highest one counts. Without a mapped group nobody gets in.
+  You cannot change the role or set a password for such a user in Proxer.
+- **Taking access away.** A group removed at the provider counts at the next login, at the latest when the
+  session runs out (**Session length**, 1 to 12 hours). To end access at once, disable the user in Proxer.
+- **Logout** ends the session in Proxer, not the one at the provider.
+- **The owner `admin`** and the other local accounts keep their passwords. If the provider is down or set up
+  wrongly, log in as `admin`; if you lost that password, run `proxer passwd` in the container.
+- Turning the provider off, removing it or entering another issuer signs its users out.
+- API tokens do not depend on the provider: revoke them yourself when somebody leaves.
+
+New accounts reach every machine within their role until you put them into a [machine group](#machine-groups).
 
 ### Machine groups
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { Badge, Card, ErrorBox, Field, Led, Modal } from '../components/ui'
 import { Icon } from '../components/icons'
+import { LoginProvider } from '../components/LoginProvider'
 import { MachineGroups } from '../components/MachineGroups'
 import { useMe } from '../me'
 import type { SecretEnv, User, UserRole } from '../types'
@@ -70,14 +71,14 @@ export default function Users() {
                       <div className="row gap center">
                         <Led tone={u.disabled ? 'off' : 'ok'} label={u.disabled ? 'disabled' : 'active'} />
                         <div>
-                          <div><strong className="mono">{u.name}</strong>{u.owner && <Badge>owner</Badge>}{self && <Badge tone="ok">you</Badge>}</div>
+                          <div><strong className="mono">{u.name}</strong>{u.owner && <Badge>owner</Badge>}{self && <Badge tone="ok">you</Badge>}{u.sso && <Badge title="Logs in through the login provider">provider</Badge>}</div>
                           {u.display_name && !u.owner && <div className="muted small">{u.display_name}</div>}
                         </div>
                       </div>
                     </td>
                     <td>
                       {u.owner ? <span className="role-chip role-admin">admin</span> : (
-                        <select value={u.role} disabled={self} onChange={(e) => update(u, { role: e.target.value as UserRole })} aria-label={`Role of ${u.name}`}>
+                        <select value={u.role} disabled={self || u.sso} title={u.sso ? 'Comes from the groups at the login provider' : undefined} onChange={(e) => update(u, { role: e.target.value as UserRole })} aria-label={`Role of ${u.name}`}>
                           <option value="admin">admin</option><option value="operator">operator</option><option value="viewer">viewer</option>
                         </select>
                       )}
@@ -90,7 +91,7 @@ export default function Users() {
                     <td className="small muted">{when(u.last_login)}</td>
                     <td>
                       <div className="row gap" style={{ justifyContent: 'flex-end' }}>
-                        {!u.owner && <button onClick={() => setResetFor(u)}>Set password</button>}
+                        {!u.owner && !u.sso && <button onClick={() => setResetFor(u)}>Set password</button>}
                         {!u.owner && !self && <button onClick={() => update(u, { disabled: !u.disabled })}>{u.disabled ? 'Enable' : 'Disable'}</button>}
                         {!u.owner && !self && <button className="danger" aria-label={`Delete ${u.name}`} onClick={() => remove(u)}><Icon name="trash" /></button>}
                       </div>
@@ -103,6 +104,7 @@ export default function Users() {
         )}
         <p className="muted small">The owner account <code>admin</code> is set with <code>proxer passwd</code> in the container. A new role, a new password or disabling logs that user out at once.</p>
       </Card>
+      <LoginProvider onChanged={load} />
       <MachineGroups key={users?.map((u) => `${u.name}:${u.role}`).join()} />
       </div>
       {adding && <AddUser onClose={() => setAdding(false)} onDone={() => { setAdding(false); load() }} />}

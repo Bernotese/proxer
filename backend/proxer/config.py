@@ -11,6 +11,7 @@ PASSWORD_FILE = Path(os.environ.get("PROXER_PASSWORD_FILE", CONFIG_DIR / "admin.
 SESSION_KEY_FILE = Path(os.environ.get("PROXER_SESSION_KEY_FILE", CONFIG_DIR / "session.key"))
 TOKENS_FILE = Path(os.environ.get("PROXER_TOKENS_FILE", CONFIG_DIR / "api-tokens.json"))
 MACHINE_GROUPS_FILE = CONFIG_DIR / "machine-groups.json"
+OIDC_FILE = CONFIG_DIR / "oidc.json"
 # Key of the secret store (<workspace>/.proxer/vault.enc). Without it the vault cannot be read.
 VAULT_KEY_FILE = Path(os.environ.get("PROXER_VAULT_KEY_FILE", CONFIG_DIR / "vault.key"))
 # When this file exists, `proxer backup` encrypts its archives with the passphrase in it. The file

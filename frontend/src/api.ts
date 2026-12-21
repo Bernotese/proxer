@@ -1,4 +1,4 @@
-import type { MachineAccess, MachineGroup, SecretApproval, Usage, UsageKind } from './types'
+import type { MachineAccess, MachineGroup, OidcConfig, OidcStatus, SecretApproval, Usage, UsageKind } from './types'
 import { noteSave } from './saveState'
 import type { ChannelStatus, CommitDetail, NotifyChannel, PendingCommit, UpdateStatus,
   ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job, LogLevel, Logs,
@@ -110,6 +110,10 @@ export const api = {
   updateUser: (name: string, body: { role?: UserRole; disabled?: boolean; display_name?: string; password?: string }) =>
     req<User>('PUT', `/api/users/${encodeURIComponent(name)}`, body),
   deleteUser: (name: string) => req<{ ok: boolean }>('DELETE', `/api/users/${encodeURIComponent(name)}`),
+  oidc: () => req<OidcStatus>('GET', '/api/oidc'),
+  saveOidc: (c: OidcConfig & { client_secret?: string }) => req<OidcStatus>('PUT', '/api/oidc', c),
+  testOidc: (c: OidcConfig & { client_secret?: string }) => req<{ ok: boolean; detail: string }>('POST', '/api/oidc/test', c),
+  deleteOidc: () => req<{ ok: boolean }>('DELETE', '/api/oidc'),
   machineGroups: () => req<MachineAccess>('GET', '/api/machine-groups'),
   saveMachineGroup: ({ id, ...body }: MachineGroup) => req<MachineAccess>('PUT', `/api/machine-groups/${encodeURIComponent(id)}`, body),
   deleteMachineGroup: (id: string) => req<MachineAccess>('DELETE', `/api/machine-groups/${encodeURIComponent(id)}`),

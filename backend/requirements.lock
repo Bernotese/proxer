@@ -20,6 +20,10 @@ anyio==4.16.0 \
     #   httpx
     #   starlette
     #   watchfiles
+authlib==1.9.12 \
+    --hash=sha256:a280b16ca395aedf037c8e0137349f2302369a8f0b07b66cf184c9b10f7108e0 \
+    --hash=sha256:b963a6dec9d0412ec1566432083d2772c7b06e6fc617192043381a031386b44e
+    # via proxer (pyproject.toml)
 certbot==5.11.0 \
     --hash=sha256:75740c60d13009386e36fa7696529b7374b9ee2a4d2ad54082bbb4b987765699 \
     --hash=sha256:c18e66171a8a0c2c7d8b4a48d25657c0c6e3df7d5924a3ecf2216ebe61408bd2
@@ -385,8 +389,10 @@ cryptography==51.0.1 \
     # via
     #   proxer (pyproject.toml)
     #   acme
+    #   authlib
     #   certbot
     #   josepy
+    #   joserfc
     #   pyopenssl
 distro==1.9.0 \
     --hash=sha256:2fa77c6fd8940f116ee1d6b94a2f90b13b5ea8d019b98bc8bafdcabcdd9bdbed \
@@ -547,6 +553,12 @@ josepy==2.3.0 \
     # via
     #   acme
     #   certbot
+joserfc==1.8.0 \
+    --hash=sha256:176b836ac7ed9a46a88629e24076314b475f33a75d0bad7f26146e572eed7c79 \
+    --hash=sha256:cbf03cb2c6db8cc5289f1ef8718842e53dba244b4c0de5fefa0c0eaee4bde8db
+    # via
+    #   proxer (pyproject.toml)
+    #   authlib
 markupsafe==3.0.4 \
     --hash=sha256:007e1ffd9bf65bb6ee96df7b258fc632a4868dd5566037986c64781f35a36e98 \
     --hash=sha256:02fa4acbc6a3fc5c693c34d4dd8c1130b7fe99cc915181b0ddd6f72aeb296002 \

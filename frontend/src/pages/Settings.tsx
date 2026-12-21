@@ -350,6 +350,7 @@ function PasswordCard({ admin, minPassword, onTokensRevoked }: { admin: boolean;
     } catch (err) { setError((err as Error).message) }
   }
 
+  if (me?.sso) return <Card id="s-password" title={`Your login (${me.name})`}><p className="muted small">You log in through the login provider: your password and your groups are kept there. Logging out here ends the session in Proxer, not the one at the provider.</p></Card>
   return (
     <Card id="s-password" title={`Your password${me ? ` (${me.name})` : ''}`}>
       <form className="form" onSubmit={save}>

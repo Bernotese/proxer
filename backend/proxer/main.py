@@ -42,6 +42,7 @@ from .config import (
     BACKUP_PASSPHRASE_FILE,
     GIT_SYNC_DIR,
     MACHINE_GROUPS_FILE,
+    OIDC_FILE,
     PASSWORD_FILE,
     SECRETS_ENV,
     SESSION_KEY_FILE,
@@ -107,6 +108,8 @@ from .notify import (
     send_discord,
     should_notify,
 )
+from .oidc import Oidc
+from .oidc_api import register as register_oidc
 from .pipelines import HookLimiter, TriggerTokens, resolve_params, scope_preview, substitute
 from .proxmox import ProxmoxError, StatusReport, StatusService
 from .proxy_api import register as register_proxy
@@ -162,6 +165,8 @@ def _is_admin(subject: str) -> bool:
 
 
 access = Access(MACHINE_GROUPS_FILE, _is_admin)
+oidc = Oidc(OIDC_FILE, auth._sign)
+auth.sso_issuer = oidc.issuer
 engine = Engine(store, status, SSH_KEY, proxer_public_key)
 # The workspace's mirror in a private git repository: pushed in the background after every commit.
 gitsync = GitSync(WORKSPACE, GIT_SYNC_DIR, WORKSPACE / ".proxer" / "git-sync.json",
@@ -311,7 +316,8 @@ app = FastAPI(title="Proxer", version=__version__, lifespan=lifespan,
                           "`Authorization: Bearer <token>` (create one with `proxer token create NAME`).")
 
 MAX_BODY = 8 * 2**20  # the largest real request is a module with its files
-PUBLIC_API = {"/api/auth/login", "/api/auth/status", "/api/health"}
+PUBLIC_API = {"/api/auth/login", "/api/auth/status", "/api/health", "/api/auth/oidc/login",
+              "/api/auth/oidc/callback"}
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 # POSTs that change nothing: a read-only token may use them.
 READ_ONLY_POSTS = {"/api/preview", "/api/plan/preview", "/api/secrets/generate", "/api/job-defs/preview-hosts",
@@ -332,7 +338,8 @@ def _admin_only(method: str, path: str) -> bool:
     """Endpoints that can hand out or redirect credentials: admins (role or token scope) only."""
     # .../manage puts a VM that Proxer did not build under its control (the `proxer` tag): from then on
     # it can be changed, stopped and destroyed through Proxer.
-    return path.startswith(("/api/tokens", "/api/users", "/api/logs", "/api/notifications", "/api/machine-groups")) or \
+    return path.startswith(("/api/tokens", "/api/users", "/api/logs", "/api/notifications", "/api/machine-groups",
+                            "/api/oidc")) or \
         (path.startswith("/api/vms/") and path.endswith("/manage") and path.count("/") == 4) or \
         (path == "/api/settings" and method not in SAFE_METHODS) or \
         (path.startswith("/api/git-remote") and method not in SAFE_METHODS) or \
@@ -522,8 +529,8 @@ def _limit(request: Request) -> JSONResponse | None:
     return None
 
 
-def _set_session(response: Response, request: Request, user: str = OWNER) -> None:
-    response.set_cookie(COOKIE, auth.issue(user), max_age=SESSION_TTL, httponly=True, samesite="strict",
+def _set_session(response: Response, request: Request, user: str = OWNER, ttl: int = SESSION_TTL) -> None:
+    response.set_cookie(COOKIE, auth.issue(user, ttl), max_age=ttl, httponly=True, samesite="strict",
                         secure=request.url.scheme == "https", path="/")
 
 
@@ -554,9 +561,12 @@ def health() -> dict:
 
 @app.get("/api/auth/status")
 def auth_status(request: Request) -> dict:
+    """What the login page needs. ``sso``: the name of the login provider, null when there is none."""
+    provider = None if AUTH_DISABLED else oidc.active()
+    user = auth.session_user(request.cookies.get(COOKIE))
     return {"auth_enabled": not AUTH_DISABLED, "configured": auth.configured,
-            "logged_in": AUTH_DISABLED or auth.valid(request.cookies.get(COOKIE)),
-            "min_password": MIN_PASSWORD, "max_password": MAX_PASSWORD}
+            "logged_in": AUTH_DISABLED or user is not None, "user": user,
+            "sso": provider.name if provider else None, "min_password": MIN_PASSWORD, "max_password": MAX_PASSWORD}
 
 
 @app.get("/api/auth/me")
@@ -572,7 +582,7 @@ def auth_me(request: Request) -> dict:
     u = auth.user(st.user or OWNER) or {}
     return {"kind": "user", "name": st.user or OWNER, "role": st.role or "admin", "scope": st.scope,
             "admin": (st.role or "admin") == "admin", "display_name": u.get("display_name", ""),
-            "owner": (st.user or OWNER) == OWNER, "machines": machines}
+            "owner": (st.user or OWNER) == OWNER, "sso": u.get("sso", False), "machines": machines}
 
 
 @app.post("/api/auth/login")
@@ -1364,6 +1374,8 @@ register_hosts(app, store=store, engine=engine, vault=vault, principal=_principa
                forget=lambda name: access.forget(machine=name))
 
 
+register_oidc(app, oidc=oidc, auth=auth, set_session=_set_session, actor=_actor, audit=vault.audit,
+              off=AUTH_DISABLED)
 register_access(app, access=access, actor=_actor, audit=lambda *a, **kw: vault.audit(*a, **kw),
                 known=lambda s: s in {f"user:{u['name']}" for u in auth.users()} |
                 {f"token:{t['name']}" for t in tokens.list()})
