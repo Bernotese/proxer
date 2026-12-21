@@ -17,6 +17,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
+from starlette.requests import ClientDisconnect
 
 from . import __version__, logs
 from .access import Access, AccessDenied, Machines, changed_fields, check_request, need, run_machines
@@ -446,12 +447,11 @@ async def log_requests(request: Request, call_next):
     polls a lot), changes are info, refusals and server errors are warnings or errors."""
     path = request.url.path
     t0 = time.monotonic()
-    length = request.headers.get("content-length", "")
-    if length.isdigit() and int(length) > MAX_BODY:
-        log.warning("%s %s refused: body of %s bytes (max %d)", request.method, path, length, MAX_BODY)
-        return JSONResponse({"detail": f"request body too large (max {MAX_BODY // 2**20} MiB)"}, status_code=413)
     try:
         response = await call_next(request)
+    except ClientDisconnect:  # gone (or cut off by BodyLimit) while an endpoint read the body itself
+        log.debug("%s %s: the request body ended early", request.method, path)
+        return Response(status_code=400)
     except Exception:  # noqa: BLE001 - nothing may leave without a trace and a clean answer
         log.exception("%s %s failed with an unhandled error (%s)", request.method, path,
                       getattr(request.state, "actor", None) or "-")
@@ -475,6 +475,66 @@ async def log_requests(request: Request, call_next):
         log.log(level, "%s %s -> %d in %.0f ms (%s, %s)", request.method, path, code,
                 (time.monotonic() - t0) * 1000, getattr(request.state, "actor", None) or "anonymous", client)
     return response
+
+
+class BodyLimit:
+    """At most MAX_BODY bytes of request body, whatever the transfer looks like (outermost, plain ASGI).
+
+    A declared length above the limit is refused before anything is read. Without one (or with a wrong one)
+    the bytes are counted as they arrive: past the limit the answer is 413, the rest is not read, and the
+    endpoint never runs, because the body it waits for ends like one of a client that went away. Nothing is
+    buffered here and responses pass through untouched, so streams (SSE) behave as before."""
+
+    def __init__(self, app, max_body: int | None = None) -> None:
+        self.app = app
+        self.max_body = max_body
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        limit = MAX_BODY if self.max_body is None else self.max_body
+        detail = f"request body too large (max {limit // 2**20} MiB)"
+        where = f"{scope.get('method', '-')} {scope.get('path', '-')}"
+
+        async def refuse() -> None:
+            await JSONResponse({"detail": detail}, status_code=413, headers=SECURITY_HEADERS)(scope, receive, send)
+
+        declared = next((v for k, v in scope.get("headers", []) if k == b"content-length"), b"")
+        if declared.isdigit() and int(declared) > limit:
+            log.warning("%s refused: body of %s bytes (max %d)", where, declared.decode(), limit)
+            await refuse()
+            return
+        received = 0
+        started = refused = False
+
+        async def counted_receive() -> dict:
+            nonlocal received, refused
+            if refused:
+                return {"type": "http.disconnect"}
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > limit:
+                    refused = True
+                    log.warning("%s refused: body of more than %d bytes", where, limit)
+                    if not started:
+                        await refuse()
+                    return {"type": "http.disconnect"}  # for the app the request ends here, like a lost client
+            return message
+
+        async def guarded_send(message: dict) -> None:
+            nonlocal started
+            if refused:
+                return  # the 413 is out; whatever the app still says about the aborted request is dropped
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
+
+        await self.app(scope, counted_receive, guarded_send)
+
+
+app.add_middleware(BodyLimit)  # added last = outermost: it also covers what the login guard refuses
 
 
 async def _guard(request: Request, call_next):
@@ -2550,15 +2610,17 @@ def get_integration(integration_id: str) -> dict:
 
 def _integration_secret_rights(request: Request, integ: Integration, was: Integration | None) -> None:
     """The author needs read access to the secret a connection sends to its endpoint. A stored reference
-    stays allowed only while endpoint and type stay the same: otherwise someone without access could
-    point the connection (and with it the secret) at a server of their own."""
+    stays allowed only while the target stays the same (type, endpoint and TLS rules, see same_target):
+    otherwise someone without access could point the connection (and with it the secret) at a server of
+    their own."""
+    from .integrations.http import same_target
+
     name = integ.credentials.secret
     if not name:
         return
-    same_target = was is not None and was.credentials.secret == name and was.endpoint == integ.endpoint \
-        and was.type == integ.type
+    kept = same_target(integ, was) and was is not None and was.credentials.secret == name
     ref = {name: {"generate": False, "env": None}}
-    _check_secret_rights(request, ref, ref if same_target else None)
+    _check_secret_rights(request, ref, ref if kept else None)
     meta = _vault_call(vault.meta, name)
     if meta is None:
         raise HTTPException(422, f"credentials: no secret named '{name}' in the secret store")
@@ -2572,11 +2634,12 @@ def _proxy_certificate_rights(request: Request, integ: Integration, was: Integra
     """The certificates a proxy connection's hosts take from the secret store are uploaded to its endpoint
     with their private keys: the author needs read access to each one they add (the same rule as for the
     credentials), and each must be a certificate that jobs may use."""
+    from .integrations.http import same_target
+
     names = store_certificates(integ)
     if not names:
         return
-    same_target = was is not None and was.endpoint == integ.endpoint and was.type == integ.type
-    old = store_certificates(was) if was is not None and same_target else []
+    old = store_certificates(was) if was is not None and same_target(integ, was) else []
     _check_secret_rights(request, {n: {"generate": False, "env": None} for n in names},
                          {n: {"generate": False, "env": None} for n in old})
     for name in names:

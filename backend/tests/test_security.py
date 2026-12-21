@@ -326,6 +326,83 @@ def test_patterns_that_can_hang_are_refused_and_viewers_cannot_validate(env):  #
         assert vera.post("/api/modules/validate", json={"id": "m", "spec": spec}).status_code == 403
 
 
+def _asgi_post(app, path, chunks, headers=()):
+    """POST ``chunks`` as separate body messages, straight into the ASGI app (no client in between that
+    would add a length). Returns (status, number of body messages the app took)."""
+    import asyncio
+
+    pending = [{"type": "http.request", "body": c, "more_body": i < len(chunks) - 1} for i, c in enumerate(chunks)]
+    taken = 0
+    sent: list[dict] = []
+
+    async def receive():
+        nonlocal taken
+        if taken < len(pending):
+            taken += 1
+            return pending[taken - 1]
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST", "scheme": "http",
+             "path": path, "raw_path": path.encode(), "query_string": b"", "root_path": "",
+             "client": ("127.0.0.1", 1), "server": ("testserver", 80),
+             "headers": [(b"host", b"testserver"), (b"content-type", b"application/json"), *headers]}
+    asyncio.run(app(scope, receive, send))
+    starts = [m for m in sent if m["type"] == "http.response.start"]
+    assert len(starts) == 1, sent  # exactly one answer, never a second one on top
+    return starts[0]["status"], taken
+
+
+def test_body_limit_counts_the_bytes_that_arrive(env, monkeypatch):  # noqa: F811
+    import json
+
+    c = env
+    limit = 64 * 1024
+    monkeypatch.setattr(c.main, "MAX_BODY", limit)
+    tok = c.post("/api/tokens", json={"name": "adm", "scope": "admin"}).json()["token"]
+    auth = [(b"authorization", f"Bearer {tok}".encode())]
+
+    def body(name, size):  # valid JSON of exactly ``size`` bytes (padded with spaces)
+        return json.dumps({"name": name, "password": "synthetic-password", "role": "viewer"}).encode().ljust(size)
+
+    def chunks(data, n=8):
+        step = len(data) // n + 1
+        return [data[i:i + step] for i in range(0, len(data), step)]
+
+    def users():
+        return {u["name"] for u in c.get("/api/users").json()}
+
+    # exactly the limit, in several messages and without a length: accepted
+    status, taken = _asgi_post(c.main.app, "/api/users", chunks(body("atlimit", limit)), auth)
+    assert status == 200 and taken == 8 and "atlimit" in users()
+    # one byte more: 413, and the endpoint never ran
+    status, _ = _asgi_post(c.main.app, "/api/users", chunks(body("over", limit + 1)), auth)
+    assert status == 413 and "over" not in users()
+    # far more: reading stops at the limit, the rest is never taken
+    big = chunks(body("huge", limit * 10), 40)
+    status, taken = _asgi_post(c.main.app, "/api/users", big, auth)
+    assert status == 413 and "huge" not in users()
+    assert taken <= 5 and sum(len(x) for x in big[:taken - 1]) <= limit
+    # a declared length that is too small does not help either
+    status, _ = _asgi_post(c.main.app, "/api/users", chunks(body("liar", limit + 1)),
+                           [*auth, (b"content-length", b"10")])
+    assert status == 413 and "liar" not in users()
+    # a declared length above the limit is refused before anything is read
+    status, taken = _asgi_post(c.main.app, "/api/users", chunks(body("early", limit + 1)),
+                               [*auth, (b"content-length", str(limit + 1).encode())])
+    assert status == 413 and taken == 0 and "early" not in users()
+    # the same for a body the endpoint reads itself; without a login the guard may answer first
+    status, _ = _asgi_post(c.main.app, "/api/mcp", chunks(b"[" + b" " * limit + b"]"), auth)
+    assert status == 413
+    status, _ = _asgi_post(c.main.app, "/api/users", chunks(body("anon", limit + 1)))
+    assert status in (401, 413) and "anon" not in users()
+    # the client still works afterwards, and a normal request is untouched
+    assert c.post("/api/users", json={"name": "normal", "password": "synthetic-password", "role": "viewer"}
+                  ).status_code == 200
+
+
 def test_request_limits_and_origin_check(env, monkeypatch):  # noqa: F811
     c = env
     assert c.post("/api/preview", content=b"x", headers={"Content-Length": str(9 * 2**20)}).status_code == 413

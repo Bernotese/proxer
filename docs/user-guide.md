@@ -564,6 +564,23 @@ machines): move those machines to another image first. The same goes for the **d
 The **Machines** page lists every VM in the spec. For each one it shows the live state from
 Proxmox (running or stopped, CPU, memory, address) and a drift badge.
 
+#### Find machines
+
+The counters beside the title (running, stopped, not as specified, with drift, with updates and
+so on) are switches: click one and the list shows only those machines, click it again to take the
+filter off. One state at a time; "with drift" and "with updates" add to it. The numbers always
+count all machines.
+
+The search field looks at the **name**, the **IP address**, the **VM ID** and the **tags**. Several
+words must all match; `#prod` looks at tags only. Search and counters combine, for example
+"with drift" plus `web`.
+
+While a filter is set, a line says how many machines are shown and **Reset filter** takes
+everything off. The filter stays for the browser tab: it is still set when you come back from a
+machine, a run or another page. It only narrows the list. **Check drift** and **Review rollout**
+at the top still cover all machines, and the line says so. "No machine matches the filter" means
+the filter is too narrow; an empty inventory shows "Create the first machine" instead.
+
 ### Create a machine
 
 **+ New machine** leads through four steps: **Basics** (name, image, size), **Network & access**,
@@ -2264,8 +2281,8 @@ Proxer is built for a trusted home network. Know these points:
   remote cannot change the workspace. Whoever can read the remote repository reads your whole spec:
   keep it private.
 - **Limits against overload.** One password check runs at a time (each needs 128 MiB), request
-  bodies over 8 MiB and guest output over 32 MiB are refused, and input patterns that could take
-  forever are matched with a 2 s limit.
+  bodies over 8 MiB (counted as they arrive, with or without a declared length) and guest output
+  over 32 MiB are refused, and input patterns that could take forever are matched with a 2 s limit.
 - **Only the owner changes the owner's password**: from the owner's own login, or with
   `proxer passwd` in the container. Another admin or an admin token cannot.
 - **Backups contain everything**: the secret store together with its key, the SSH key and the
@@ -2374,9 +2391,11 @@ creates and updates the DNS records of your machines on the DNS server you alrea
 5. Set the **zone** and the records (next section), then **Create connection**.
 
 Whoever saves a connection needs read access to the secret it names, and the secret's environment
-must allow jobs. Changing the endpoint of a connection counts as naming the secret anew, so nobody
-can point a connection, and with it the credentials, at another server without being allowed to
-read them. Proxer never follows a redirect from an endpoint and sends credentials only to the
+must allow jobs. Changing the endpoint, the type or the TLS rules of a connection (certificate check
+on or off, another CA) counts as naming the secret anew, so nobody can point a connection, and with
+it the credentials, at another server without being allowed to read them. The same holds for the
+certificates a proxy connection takes from the secret store. A new display name or other settings
+need no such access. Proxer never follows a redirect from an endpoint and sends credentials only to the
 address in the connection.
 
 ### Which records Proxer wants
