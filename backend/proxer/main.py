@@ -38,6 +38,7 @@ from .certificates_api import register as register_certificates
 from .config import (
     AUTH_DISABLED,
     BACKUP_PASSPHRASE_FILE,
+    GIT_SYNC_DIR,
     PASSWORD_FILE,
     SECRETS_ENV,
     SESSION_KEY_FILE,
@@ -65,6 +66,8 @@ from .engine.modules import (
 from .engine.service import Engine
 from .engine.steps import STEP_SCHEMA
 from .engine.vms import adopt, desired_state, spec_field
+from .gitsync import GitSync
+from .gitsync_api import register as register_gitsync
 from .hosts_api import register as register_hosts
 from .hub import Hub
 from .hub_api import register as register_hub
@@ -145,6 +148,10 @@ auth = Auth(PASSWORD_FILE, SESSION_KEY_FILE)
 tokens = TokenStore(TOKENS_FILE)
 limiter = LoginLimiter()
 engine = Engine(store, status, SSH_KEY, proxer_public_key)
+# The workspace's mirror in a private git repository: pushed in the background after every commit.
+gitsync = GitSync(WORKSPACE, GIT_SYNC_DIR, WORKSPACE / ".proxer" / "git-sync.json",
+                  lambda: store.load_settings().git_remote)
+store.on_commit = gitsync.notify
 trigger_tokens = TriggerTokens(WORKSPACE / ".proxer" / "job-tokens.json")
 hook_limiter = HookLimiter()
 
@@ -267,6 +274,7 @@ async def lifespan(_: FastAPI):
         for name, why in broken.items():  # the name already carries its folder (vms/x.yaml)
             log.warning("%s: %s does not load and is ignored: %s", kind, name, str(why)[:300])
     scheduler.start()
+    gitsync.start()
     for job in runner.interrupted:  # failed while nobody was there to say so
         notifier.run_ended(job, None, "failed")
     log.info("ready: %d VMs, %d hosts, %d images, %d job definitions, %d saved runs", len(store.list_vms()),
@@ -274,6 +282,7 @@ async def lifespan(_: FastAPI):
              len(store.list_images()), len(store.list_jobdefs()), len(runner.jobs))
     yield
     scheduler.stop()
+    gitsync.stop()
     notifier.flush(5)
     if in_use is not None:
         os.close(in_use)
@@ -310,6 +319,7 @@ def _admin_only(method: str, path: str) -> bool:
     return path.startswith(("/api/tokens", "/api/users", "/api/logs", "/api/notifications")) or \
         (path.startswith("/api/vms/") and path.endswith("/manage") and path.count("/") == 4) or \
         (path == "/api/settings" and method not in SAFE_METHODS) or \
+        (path.startswith("/api/git-remote") and method not in SAFE_METHODS) or \
         (path.startswith("/api/secret-envs") and (method not in SAFE_METHODS or path.endswith("/subjects")))
 
 
@@ -964,6 +974,7 @@ def put_settings(s: Settings, request: Request) -> Settings:
     with _commit(request, "proxer: update settings"):
         store.save_settings(s, commit=False)
     status.clear()
+    gitsync.notify()
     if s.log_level != cur.log_level:
         log.info("log level set to %s by %s", logs.set_level(s.log_level), _actor(request))
     return s
@@ -1253,6 +1264,7 @@ register_hosts(app, store=store, engine=engine, vault=vault, principal=_principa
 
 
 register_certificates(app, store=store, vault=vault, commit=_commit, principal=_principal)
+register_gitsync(app, sync=gitsync, actor=_actor)
 
 
 # --- updates (read-only; checking and applying are the jobs `updates` and `upgrade`) -----

@@ -28,6 +28,8 @@ roles, the API, the environment variables and the CLI. Step by step for a first 
   vulnerabilities (OSV.dev) per machine; upgrades run as jobs.
 - **Users and roles** (admin, operator, viewer), **API tokens** with scopes, and an **MCP server**
   for AI agents. Everything in the UI is also in the API.
+- **Git remote.** The workspace is mirrored in a private git repository: every commit is pushed there
+  over SSH with a key of its own, never with force.
 - **Drift, schedules, live status, system log.**
 
 ## What the installer does
@@ -131,7 +133,7 @@ page in a checkout or at an earlier tag, or the copy in an installer you already
 |---|---|
 | `/opt/proxer/{src,venv}` | source and Proxer venv |
 | `/opt/proxer/rollback-points` | names, versions, dates and sizes of the rollback points, written by the installer for the update check in Settings (the points are in `/var/lib/proxer-rollback`, root only) |
-| `/etc/proxer/` | `proxer.env`, `secrets.env` (Proxmox token), `ssh/`, `admin.hash`, `api-tokens.json`, `vault.key` (key of the secret store), `backup.pass` (backup passphrase) |
+| `/etc/proxer/` | `proxer.env`, `secrets.env` (Proxmox token), `ssh/`, `admin.hash`, `api-tokens.json`, `vault.key` (key of the secret store), `backup.pass` (backup passphrase), `git-sync/` (key pair and known hosts of the workspace's git remote) |
 | `/var/lib/proxer/workspace` | the git repo: `vms/`, `images/`, `modules/`, `jobs/`, `baseline.yaml`, `proxer.yaml` |
 | `/mnt/proxer-storage` | the host's `proxer` storage (snippets, image imports) |
 
@@ -193,7 +195,8 @@ Environment variables: `PROXER_WORKSPACE` (default `./workspace`), `PROXER_CONFI
 `127.0.0.1`), `PROXER_BACKUP_DIR` (default: `backups/` next to the workspace), `PROXER_BACKUP_PASSPHRASE_FILE`
 (default: `backup.pass` in `$PROXER_CONFIG_DIR`; backups are encrypted when it exists),
 `PROXER_VAULT_KEY_FILE`, `PROXER_PASSWORD_FILE`, `PROXER_SESSION_KEY_FILE` (default: `vault.key`,
-`admin.hash`, `session.key` in `$PROXER_CONFIG_DIR`), `PROXER_STATIC` (directory of the built
+`admin.hash`, `session.key` in `$PROXER_CONFIG_DIR`), `PROXER_GIT_SYNC_DIR` (default: `git-sync/` in
+`$PROXER_CONFIG_DIR`; key pair and known hosts of the workspace's git remote), `PROXER_STATIC` (directory of the built
 UI), `PROXER_GIT_NAME` and `PROXER_GIT_EMAIL` (author of the workspace commits). For the CLI's
 job commands: `PROXER_URL` (default: the local service) and `PROXER_TOKEN` (an API token; by
 default the CLI keeps its own in `$PROXER_CONFIG_DIR/cli.token`).

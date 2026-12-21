@@ -370,6 +370,13 @@ Proxer can configure the guest. Add your own key here too, so that you can log i
 | Public URL | empty | How people reach Proxer (e.g. `https://proxer.lab:8443`); links in notifications |
 | Log level | default (info) | How much Proxer writes to its own log: `debug`, `info`, `warning` or `error`. Applies when you save. See [Troubleshooting](#16-troubleshooting) |
 
+### Git remote
+
+*Settings › Git remote* mirrors the workspace in a private git repository: add Proxer's public key
+there as a deploy key with write access, enter the SSH address, save. From then on every commit is
+pushed in the background. The details are in
+[Mirror the workspace in a private git repository](#mirror-the-workspace-in-a-private-git-repository).
+
 ### Notifications
 
 *Settings › Notifications* (admins) holds the channels Proxer reports problems to by itself. Nothing
@@ -1600,6 +1607,63 @@ JSON Schemas for every file type are at `/api/schema/vm`, `/api/schema/image`,
 A broken YAML file in `vms/` makes most pages fail until you fix it. Use the API where you can,
 because it validates input first.
 
+### Mirror the workspace in a private git repository
+
+The workspace lives in the container. *Settings › Git remote* gives it a second home: a private
+repository on GitHub, GitLab, Gitea, Forgejo or any server you reach over SSH. Proxer pushes every
+commit there by itself, so the full history of your homelab is also outside the container.
+
+1. **Create an empty private repository** (no README, no licence file: Proxer never overwrites
+   what is already there).
+2. **Copy Proxer's public key** from the card and add it to that repository as a **deploy key
+   with write access** (GitHub: *Settings › Deploy keys › Add deploy key › Allow write access*;
+   GitLab: *Settings › Repository › Deploy keys*, *Grant write permissions*). Proxer created this key
+   pair for the git remote and uses it for nothing else.
+3. **Enter the SSH address**, e.g. `git@github.com:you/homelab.git` or
+   `ssh://git@git.example:2222/you/homelab.git`, and the branch (default `main`). **Save & commit**.
+4. **Test connection** reaches the remote, signs in and checks that the branch could take the
+   workspace's history. It sends nothing.
+
+From now on a push follows every commit: a save in the UI, the end of a run, a commit you made by
+hand in the shell is pushed with the next one. The request that made the commit does not wait for
+it; several commits in a row go out together. The card shows where things stand:
+
+| Line | Meaning |
+|---|---|
+| Last push | when the remote last took the history, and up to which commit |
+| Not pushed yet | commits the remote does not have yet |
+| Last error | why the last push failed |
+| Host key | the fingerprint of the remote's SSH host key that Proxer stored |
+
+**Sync now** pushes at once and waits for the result. **New key** replaces the key pair: add the
+new public key at the remote and remove the old one. Only admins change the address and use the
+buttons; everyone who can open the settings sees the status.
+
+What to know:
+
+- **Only SSH addresses.** HTTPS addresses, local paths and other transports are refused.
+- **Proxer only pushes, and never with force.** If the branch on the remote has commits that the
+  workspace does not have (somebody pushed there, or the repository was not empty), the push is
+  refused, *Last error* says so, and nothing on the remote changes. Use an empty repository or a
+  branch of its own, or bring the two histories together by hand in the container
+  (`git pull --rebase <address> <branch>` in the workspace, as the `proxer` user with Proxer's key).
+  Proxer never pulls: changes made on the remote do not come back by themselves.
+- **The host key is trusted at the first contact** and stored. Compare the fingerprint on the card
+  with the one your git server publishes (GitHub and GitLab list theirs in their documentation).
+  When the remote shows another host key later, Proxer stops pushing and tells you. **Forget host
+  key** removes the stored one, and the next contact stores the new one: do that only when you know
+  why it changed.
+- **A push that failed on the network is tried again** every 15 minutes and with the next commit.
+  Other failures (key not accepted, push refused) wait for the next commit or **Sync now**.
+- **No secrets are pushed.** `.proxer/` (the encrypted secret store, runs, state) is not part of the
+  repository; the files hold only references to secrets. Machine names, addresses and your modules
+  are in the repository, which is why it should be private.
+- The key pair and the stored host key are in `/etc/proxer/git-sync/` and part of `proxer backup`.
+  The private key never leaves the container: it is in no API answer and no log.
+
+The mirror is not a backup of Proxer: it has no secret store and no login data. Keep
+[backups](#13-backups-and-restore) as well.
+
 ---
 
 ## 12. API, tokens and CLI
@@ -2107,6 +2171,11 @@ Proxer is built for a trusted home network. Know these points:
   The first contact with a new machine is trusted (it was just created from your image). After Proxer
   changed the login user, SSH keys or address of a VM, cloud-init creates new host keys at the next
   boot: Proxer then accepts one new key.
+- **The git remote** (*Settings › Git remote*) is reached with a key pair of its own and only over
+  SSH; git and ssh get no other configuration than Proxer's. The remote's host key is stored at the
+  first contact and a changed one stops the push. Proxer pushes without force and never pulls, so the
+  remote cannot change the workspace. Whoever can read the remote repository reads your whole spec:
+  keep it private.
 - **Limits against overload.** One password check runs at a time (each needs 128 MiB), request
   bodies over 8 MiB and guest output over 32 MiB are refused, and input patterns that could take
   forever are matched with a 2 s limit.

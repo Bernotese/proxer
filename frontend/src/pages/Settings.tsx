@@ -4,6 +4,7 @@ import { Card, ErrorBox, Field, FormArea, ListInput, ReadOnlyNote } from '../com
 import { DataDisksEditor } from '../components/DiskLayout'
 import { NotificationsCard } from '../components/NotificationsCard'
 import { UpdateCard } from '../components/UpdateCard'
+import { GitRemoteCard } from '../components/GitRemoteCard'
 import { useDirtyGuard } from '../router'
 import { useLastSave } from '../saveState'
 import { Icon } from '../components/icons'
@@ -11,7 +12,7 @@ import type { ApiToken, Check, Connection, ImageOut, Info, Settings, TokenScope 
 import { useMe, useRole } from '../me'
 
 const SECTIONS = [
-  ['ready', 'Ready to deploy?'], ['proxmox', 'Proxmox connection'], ['defaults', 'Defaults'], ['engine', 'Engine'], ['alerts', 'Checks and alerts'], ['notifications', 'Notifications'],
+  ['ready', 'Ready to deploy?'], ['proxmox', 'Proxmox connection'], ['defaults', 'Defaults'], ['engine', 'Engine'], ['alerts', 'Checks and alerts'], ['notifications', 'Notifications'], ['git', 'Git remote'],
   ['tokens', 'API tokens'], ['password', 'Your password'], ['templates', 'Static templates'], ['update', 'Proxer update'],
 ] as const
 
@@ -26,6 +27,7 @@ export default function SettingsPage({ authEnabled, minPassword = 8 }: { authEna
   const [conn, setConn] = useState<Connection | null>(null)
   const [hooks, setHooks] = useState<{ name: string; description: string }[]>([])
   const [images, setImages] = useState<ImageOut[] | null>(null)  // null: not loaded (yet)
+  const [savedEpoch, setSavedEpoch] = useState(0)  // bumped by a save: the git remote card reads its status again
   const [tokensEpoch, setTokensEpoch] = useState(0)  // bumped when tokens change elsewhere: remounts the token list
   const { me, role } = useRole()
   const admin = !authEnabled || !!me?.admin
@@ -51,7 +53,7 @@ export default function SettingsPage({ authEnabled, minPassword = 8 }: { authEna
   const set = (patch: Partial<Settings>) => { setSaved(false); setDirty(true); setS({ ...s, ...patch }) }
   const save = async () => {
     setError(null)
-    try { setS(await api.saveSettings(s)); setSaved(true); setDirty(false) } catch (e) { setError((e as Error).message) }
+    try { setS(await api.saveSettings(s)); setSaved(true); setDirty(false); setSavedEpoch((n) => n + 1) } catch (e) { setError((e as Error).message) }
   }
   const setTpl = (key: string, patch: Partial<Settings['templates'][string]>) =>
     set({ templates: { ...s.templates, [key]: { ...s.templates[key], ...patch } } })
@@ -197,6 +199,7 @@ export default function SettingsPage({ authEnabled, minPassword = 8 }: { authEna
           </div></FormArea>
         </Card>
         <NotificationsCard channels={s.notifications} hooks={hooks.map((h) => h.name)} publicUrl={s.public_url} admin={admin} onChange={(notifications) => set({ notifications })} />
+        <GitRemoteCard remote={s.git_remote} admin={admin} savedEpoch={savedEpoch} onChange={(git_remote) => set({ git_remote })} />
         {admin && <TokensCard key={tokensEpoch} />}
         {authEnabled && <PasswordCard admin={admin} minPassword={minPassword} onTokensRevoked={() => setTokensEpoch((n) => n + 1)} />}
         <Card id="s-templates" title="Static templates" actions={<span className="muted small">existing cloud-init templates; usually you build images instead</span>}>

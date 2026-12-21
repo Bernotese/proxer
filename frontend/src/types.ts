@@ -179,8 +179,32 @@ export type Settings = {
   public_url?: string | null
   /** null = PROXER_LOG_LEVEL from the environment (default info) */
   log_level?: LogLevel | null
+  /** a private git repository that mirrors the workspace; url null = off */
+  git_remote: GitRemote
   templates: Record<string, Template>
 }
+
+/** proxer.yaml `git_remote`: SSH address (git@host:owner/repo.git or ssh://…) and the branch that receives the history */
+export type GitRemote = { url?: string | null; branch: string }
+export type GitRemoteErrorKind = 'rejected' | 'remote_rejected' | 'host_key' | 'read_only' | 'auth' | 'network' | 'timeout' | 'error'
+/** GET /api/git-remote: the saved address, Proxer's public key for it and how far the remote is */
+export type GitRemoteStatus = {
+  configured: boolean
+  url: string | null
+  branch: string
+  /** the host as it stands in known_hosts ([host]:port for another port than 22) */
+  host: string | null
+  public_key: string
+  /** host keys stored at the first contact */
+  host_keys: { host: string; type: string; fingerprint: string }[]
+  head: string | null
+  /** commits the remote does not have yet; null = no remote set */
+  pending: number | null
+  syncing: boolean
+  last_sync: { at: number; commit: string; url: string; branch: string } | null
+  last_error: { at: number; kind: GitRemoteErrorKind; message: string } | null
+}
+export type GitRemoteTest = { ok: boolean; kind: GitRemoteErrorKind | null; message: string; status: GitRemoteStatus }
 
 /** Discord message when an update check finds vulnerabilities the last scan did not have */
 export type Alerts = { discord_webhook_secret?: string | null; mention?: string | null; min_severity: 'critical' | 'high' | 'medium' | 'low' }
