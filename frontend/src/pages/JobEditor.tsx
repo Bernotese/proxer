@@ -23,11 +23,15 @@ const ACTIONS: { id: JobDefAction; label: string; help: string }[] = [
   { id: 'dns-apply', label: 'DNS apply', help: 'DNS connections: create and update the records, remove Proxer’s own that are no longer wanted' },
   { id: 'proxy-check', label: 'Proxy check', help: 'Proxy connections (Nginx Proxy Manager): which proxy hosts are missing, different or in conflict, which certificates are to renew (read-only)' },
   { id: 'proxy-apply', label: 'Proxy apply', help: 'Proxy connections: create and update the proxy hosts, upload renewed certificates from the secret store, remove Proxer’s own hosts that are no longer wanted' },
+  { id: 'nas-check', label: 'NAS check', help: 'NAS connections (TrueNAS): which datasets, volumes and shares are missing, different or in conflict (read-only)' },
+  { id: 'nas-apply', label: 'NAS apply', help: 'NAS connections: create and update datasets, volumes and shares, remove Proxer’s own shares that are no longer wanted. Data is never deleted' },
   { id: 'certificate', label: 'Certificate', help: 'Issue or renew a Let’s Encrypt certificate (Certificates page)' },
   { id: 'backup', label: 'Backup', help: 'Back up the workspace and Proxer config' },
 ]
-const DNS: JobDefAction[] = ['dns-check', 'dns-apply']
-const PROXY: JobDefAction[] = ['proxy-check', 'proxy-apply']
+/** Actions on connections: the capability a connection needs for them, and its word in the UI. */
+const CONNECTION: Partial<Record<JobDefAction, { capability: string; word: string }>> = Object.fromEntries(
+  ([['dns', 'DNS'], ['proxy', 'proxy'], ['nas', 'NAS']] as const).flatMap(([capability, word]) => ['check', 'apply'].map((a) => [`${capability}-${a}`, { capability, word }])),
+)
 const SCOPED: JobDefAction[] = ['configure', 'check', 'deploy', 'apply', 'updates', 'upgrade', 'power']
 const MODULES: JobDefAction[] = ['configure', 'check', 'deploy']
 
@@ -164,6 +168,7 @@ function StepEditor({ step, index, count, vms, mods, images, connections, secret
   const o = step.options
   const lockedId = useId()
   const help = ACTIONS.find((a) => a.id === step.action)?.help
+  const connection = CONNECTION[step.action]
   return (
     <div className="step-edit">
       <div className="row gap center between">
@@ -179,7 +184,7 @@ function StepEditor({ step, index, count, vms, mods, images, connections, secret
         <Field label="Action" hint={help}>
           <select value={step.action} onChange={(e) => {
             const a = e.target.value as JobDefAction
-            set({ action: a, modules: MODULES.includes(a) ? step.modules : null, target: a === step.action || (DNS.includes(a) && DNS.includes(step.action)) || (PROXY.includes(a) && PROXY.includes(step.action)) ? step.target : null, options: {} })
+            set({ action: a, modules: MODULES.includes(a) ? step.modules : null, target: a === step.action || (CONNECTION[a] && CONNECTION[a].capability === CONNECTION[step.action]?.capability) ? step.target : null, options: {} })
           }}>
             {ACTIONS.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
           </select>
@@ -197,16 +202,19 @@ function StepEditor({ step, index, count, vms, mods, images, connections, secret
           </select>
         </Field>
       )}
-      {(DNS.includes(step.action) || PROXY.includes(step.action)) && (
+      {connection && (
         <Field label="Connection" hint="Connections are set up under Integrations.">
           <select value={step.target ?? ''} onChange={(e) => set({ target: e.target.value || null })}>
-            <option value="">every enabled {PROXY.includes(step.action) ? 'proxy' : 'DNS'} connection</option>
-            {connections.filter((i) => i.capabilities.includes(PROXY.includes(step.action) ? 'proxy' : 'dns')).map((i) => <option key={i.id} value={i.id}>{i.name || i.id} ({i.label})</option>)}
+            <option value="">every enabled {connection.word} connection</option>
+            {connections.filter((i) => i.capabilities.includes(connection.capability)).map((i) => <option key={i.id} value={i.id}>{i.name || i.id} ({i.label})</option>)}
           </select>
         </Field>
       )}
       {step.action === 'proxy-apply' && (
         <label className="check"><input type="checkbox" checked={o.delete !== false} onChange={(e) => opt('delete', e.target.checked)} /> remove proxy hosts Proxer owns that are no longer wanted, and superseded certificate uploads</label>
+      )}
+      {step.action === 'nas-apply' && (
+        <label className="check"><input type="checkbox" checked={o.delete !== false} onChange={(e) => opt('delete', e.target.checked)} /> remove shares Proxer owns that are no longer wanted (their files stay)</label>
       )}
       {step.action === 'dns-apply' && (
         <label className="check"><input type="checkbox" checked={o.delete !== false} onChange={(e) => opt('delete', e.target.checked)} /> remove records Proxer created that are no longer wanted</label>

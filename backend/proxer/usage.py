@@ -114,11 +114,17 @@ class Usage:
                 self._add(me, (kind, step.target))
 
     def _integration(self, me: Node, config: dict[str, Any]) -> None:
-        """Its proxy hosts and DNS names. Read as plain data: a connection's settings are its provider's."""
-        hosts = config.get("hosts")
+        """Its proxy hosts, NFS shares and DNS names. Read as plain data: a connection's settings are its provider's."""
+        hosts = config.get("proxy_hosts")
         for h in hosts if isinstance(hosts, list) else []:
             if isinstance(h, dict) and isinstance(h.get("vm"), str) and h["vm"]:
                 self._machine(me, h["vm"], "proxy host")
+        shares = config.get("nfs")
+        for s in shares if isinstance(shares, list) else []:
+            names = s.get("machines") if isinstance(s, dict) else None
+            for name in names if isinstance(names, list) else []:
+                if isinstance(name, str) and name:
+                    self._machine(me, name, "NFS share")
         machines = config.get("machines")
         if isinstance(machines, dict) and machines.get("enabled"):
             try:

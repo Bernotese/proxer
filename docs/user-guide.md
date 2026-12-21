@@ -29,6 +29,7 @@ enough. The module format is described in [modules.md](modules.md), and the inte
 17. [Integrations: DNS records for your machines](#17-integrations-dns-records-for-your-machines)
 18. [Integrations: Nginx Proxy Manager](#18-integrations-nginx-proxy-manager)
 19. [Physical hosts](#19-physical-hosts)
+20. [Integrations: TrueNAS](#20-integrations-truenas)
 
 ---
 
@@ -79,7 +80,7 @@ The UI, the API and this guide use these words in one meaning each.
 | **Adopt** | Resolve infrastructure drift the other way: write Proxmox's value into the spec (a commit). |
 | **Fix** | Resolve guest drift: a configure run on that machine. |
 | **Connection** | One external application Proxer manages over its API (a DNS server, Nginx Proxy Manager), `integrations/<id>.yaml`. Listed under Integrations. |
-| **Take over** | Make a DNS record or a proxy host that exists already, and that Proxer did not create, one of Proxer's, so an apply may change it. |
+| **Take over** | Make a DNS record, a proxy host or a dataset or share on a NAS that exists already, and that Proxer did not create, one of Proxer's, so an apply may change it. |
 | **Proxy host** | One entry of Nginx Proxy Manager: a set of domain names forwarded to a target. Proxer identifies it by its domain names. |
 
 ---
@@ -1664,9 +1665,9 @@ lists all runs under `/api/jobs` and the definitions under `/api/job-defs`.
 - **Stages** run in order. The **steps** of a stage run one after the other.
 - Each step is one **action** on a **host scope**: `configure`, `check`, `deploy`, `apply`, `plan`,
   `drift`, `updates`, `upgrade`, `power`, `image-build`, `backup`, `dns-check`, `dns-apply`,
-  `proxy-check` or `proxy-apply` (the last four work on a connection instead of machines, see
-  [section 17](#17-integrations-dns-records-for-your-machines) and
-  [section 18](#18-integrations-nginx-proxy-manager)) or `certificate` (issues or renews certificates,
+  `proxy-check`, `proxy-apply`, `nas-check` or `nas-apply` (the last six work on a connection instead of
+  machines, see [section 17](#17-integrations-dns-records-for-your-machines),
+  [section 18](#18-integrations-nginx-proxy-manager) and [section 20](#20-integrations-truenas)) or `certificate` (issues or renews certificates,
   see [Certificates](#certificates)).
 - **Host scope:** *all machines*, or machines by name and/or tag, minus *except*. The editor shows
   which machines match right now. Machines that are not started in the spec are skipped, unless
@@ -1960,7 +1961,8 @@ The tools: `whoami`, `proxer_info`, `proxer_update_check`, `get_schema`, `histor
 `get_module`, `hub_list`, `hub_preview`, `hub_install`, `hub_update`, `hub_remove`, `get_updates`, `start_job`, `list_jobs`, `get_job`, `cancel_job`, `list_job_defs`,
 `run_job_def`, `get_vulnerabilities`, `list_integrations`, `list_integration_types`, `get_integration`,
 `save_integration`, `delete_integration`, `test_integration`, `adopt_dns_record`, `get_proxy`,
-`adopt_proxy_host`, `preview_proxy_import`, `import_proxy_hosts`, `list_secrets`,
+`adopt_proxy_host`, `preview_proxy_import`, `import_proxy_hosts`, `get_nas`, `get_nas_overview`,
+`adopt_nas_item`, `list_secrets`,
 `get_secret`, `reveal_secret`, `put_secret`, `delete_secret`.
 
 Each tool is one REST call made **with the agent's own token**, so nothing new is allowed: a
@@ -2065,6 +2067,7 @@ proxer …`. The commands run as the `proxer` user.
 | `proxer image build ID` | Build an image |
 | `proxer dns check [CONNECTION]`, `proxer dns apply [CONNECTION] [--keep]` | Check or apply the DNS records of one connection, or of every enabled DNS connection (`--keep`: do not remove records that are no longer wanted) |
 | `proxer proxy check [CONNECTION]`, `proxer proxy apply [CONNECTION] [--keep]` | Check or apply the proxy hosts and certificates of one proxy connection, or of every enabled one (`--keep`: do not remove hosts and certificate uploads that are no longer wanted) |
+| `proxer nas check [CONNECTION]`, `proxer nas apply [CONNECTION] [--keep]` | Check or apply the datasets, volumes and shares of one NAS connection, or of every enabled one (`--keep`: do not remove shares that are no longer wanted) |
 | `proxer cert issue ID [--force]`, `proxer cert renew [--force]`, `proxer cert list` | Issue or renew one certificate, renew every certificate that is due, list state and expiry |
 | `proxer token create NAME [--scope read\|write\|admin\|secrets] [--expires-days N]`, `proxer token list\|revoke NAME` | API tokens |
 | `proxer user add NAME [--role admin\|operator\|viewer] [--stdin]`, `proxer user list`, `proxer user remove NAME` | Further logins with a role |
@@ -2870,3 +2873,119 @@ press the button: adding a host, the bootstrap, connection checks, updates and s
 | `POST /api/hosts/{name}/import {"modules": [], "stacks": [], "confirm": true}` | Import into the spec |
 
 `configure`, `check`, `updates` and `upgrade` (`POST /api/jobs`) take a host as `target`.
+
+---
+
+## 20. Integrations: TrueNAS
+
+Proxer can show the state of a **TrueNAS** next to your Proxmox and manage the storage your machines use on it:
+datasets, volumes (zvols), NFS and SMB shares. What Proxer wants there is part of the connection
+(`integrations/<id>.yaml`, committed); the NAS is read live.
+
+Supported: **TrueNAS 25.10 or newer**. Proxer uses TrueNAS' WebSocket API; the REST API of older versions is not
+used.
+
+These stay in the TrueNAS web interface: creating pools, users and the permissions on files, snapshots, installing
+updates, and **deleting datasets and volumes**. Proxer has no function that deletes data on the NAS.
+
+### Connect
+
+1. In TrueNAS, create a user for Proxer (Credentials > Users > Add), allow **TrueNAS Access** and pick the role
+   **Sharing Admin**. It can create datasets and shares, but cannot delete datasets, install updates or restart the
+   NAS. For a connection that only shows the state, **Readonly Admin** is enough.
+2. Select the user in the list and add an **API key** for it (Access > Add API Key). TrueNAS shows the key once. Put
+   it into the secret store (**Secrets > + New**, kind token, e.g. `truenas/api-key`).
+3. **Integrations > + New connection**, type *TrueNAS*. Endpoint: the address of the web interface, with
+   **https**. User name: the user from step 1. Secret: the entry from step 2.
+4. **The certificate.** A new TrueNAS has a self-signed certificate for the name `localhost`, which no client can
+   verify under the address of the NAS. Best is a certificate of your own for its name (TrueNAS: Credentials >
+   Certificates, then System > General Settings > GUI); with a private CA, paste the CA into the connection. Until
+   then switch **Verify the TLS certificate** off, and know that Proxer then cannot tell the NAS from somebody who
+   poses as it.
+5. **Test connection** logs in and reads the version and the pools.
+
+Plain `http` is refused: TrueNAS revokes an API key it receives unencrypted.
+
+### Overview
+
+The first tab of the connection shows the NAS as it is now: pools with their state, capacity (what can be stored
+after parity, not the raw size) and last scrub, CPU and memory of the last minute, every disk with pool,
+temperature and throughput, open alerts, and whether TrueNAS has an update. It is read when you open the page and with
+**Refresh**; nothing is stored. A part the user may not read is named, the rest is shown.
+
+### Datasets, volumes and shares
+
+On the tab **Datasets and shares**, or in the file:
+
+```yaml
+config:
+  datasets:
+    - name: tank/media              # pool/name; everything above it has to exist or be listed too
+      comment: Films and music
+      compression: inherit          # inherit | off | lz4 | zstd
+      quota_gib: 500                # the most it may take; leave out for no limit
+      preset: multiprotocol         # generic | nfs | smb | multiprotocol: the permission model, only at creation
+    - name: tank/vm-disk
+      kind: volume                  # a block device
+      size_gib: 100                 # only ever grows
+      sparse: true                  # take space when it is written (only at creation)
+  nfs:
+    - path: /mnt/tank/media
+      machines: [web01]             # machines of this workspace: their current addresses are used
+      networks: [192.168.10.0/24]   # and/or networks, and/or clients: [192.168.1.50]
+      readonly: false
+      access: squash                # squash | root | all (with map_user, map_group)
+  smb:
+    - name: Media
+      path: /mnt/tank/media
+      purpose: multiprotocol        # default | multiprotocol | timemachine, only at creation
+  manage_services: true             # start the NFS or SMB service when a share needs it
+```
+
+- **An NFS share has to say who may mount it.** An empty list would open it to the whole network, so that takes an
+  explicit `everyone: true`. A machine without a known address is an error of that share; nothing is guessed. When a
+  machine gets another address, the next apply updates the share.
+- **`access`** decides what root on a client may do: `squash` (the default) turns it into nobody, `root` keeps it
+  root, which backups and containers often need, `all` lets everybody act as one user of the NAS.
+- **Who may open an SMB share** is decided by the users and permissions on the NAS.
+- **Deduplication** is not offered: ZFS needs a lot of memory for it and it cannot be undone for data that is
+  written. Set it on the NAS if you want it; Proxer leaves it as it is.
+
+**Check** and **Apply** are runs: buttons on the page, **NAS check** and **NAS apply** in job definitions,
+`proxer nas check|apply` in the CLI, `nas-check` / `nas-apply` in the API (target = the connection, empty = every
+enabled NAS connection). The check changes nothing.
+
+| State | Meaning | Apply |
+|---|---|---|
+| ok | On the NAS as wanted. | nothing |
+| missing | Not there. | creates it |
+| different | Proxer's, with other settings; or a service that a share needs does not run. | changes only these settings |
+| conflict | It exists with other settings and is **not** Proxer's. | leaves it alone |
+| error | Not possible: no such pool or parent, a volume that would shrink, a machine without address. | leaves it alone; the run fails |
+| to remove | A **share** Proxer owns that is no longer wanted. | removes the share, its files stay (not with `--keep` / `delete: false`) |
+| foreign | Everything else. | never touched |
+
+Applying twice changes nothing the second time. When something in a run fails, no share is removed in that run: its
+replacement may be what failed.
+
+**What is there already.** Click **Show … not managed by Proxer** and **Take over**: the dataset or share is written into
+the connection as it is (one commit) and is Proxer's from then on; nothing changes on the NAS. Settings Proxer does
+not know stay as they are and are listed. Something with settings an entry cannot hold (another compression, say)
+cannot be taken over.
+
+**Stop managing.** Removing a dataset or volume from the list leaves it on the NAS with all its data. The connection can
+be removed any time; everything on the NAS stays.
+
+What Proxer owns is kept in `.proxer/integrations.json` together with the ID of the NAS. When another TrueNAS answers
+under the same address, nothing on it counts as Proxer's.
+
+### API
+
+```bash
+curl -s -H "$H" $P/api/integrations/nas/nas/overview      # pools, disks, alerts, utilisation: read now
+curl -s -H "$H" -X POST $P/api/jobs -d '{"action": "nas-check", "target": "nas"}'
+curl -s -H "$H" $P/api/integrations/nas/nas               # last check: report.items
+curl -s -H "$H" -X POST $P/api/integrations/nas/nas/adopt -d '{"kind": "dataset", "key": "tank/media"}'
+```
+
+NAS differences are not part of the drift check or the Rollout page; schedule a job with a **NAS check** step.

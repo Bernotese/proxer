@@ -12,6 +12,8 @@ dependencies = [
   "jinja2>=3.1",
   "httpx>=0.27",
   "cryptography>=42",
+  # The API of TrueNAS is JSON-RPC over a WebSocket (integrations/truenas.py)
+  "websockets>=17.1",
   # Checks the ID token of a login through an OpenID Connect provider (oidc.py)
   "authlib>=1.7",
   "joserfc>=1.1",

@@ -870,7 +870,8 @@ class Store:
         created or took over: [{name, type, value}]), ``status`` (last connection test) and ``dns`` (last
         check or apply); for proxy connections ``proxy_hosts`` (the hosts Proxer owns: [{id, domains}]),
         ``proxy_certs`` (its certificate uploads: {secret: {id, fingerprint, not_after}}) and ``proxy``
-        (last check or apply). Never key material."""
+        (last check or apply); for NAS connections ``nas_owned`` (the datasets and shares Proxer owns, and
+        the id of the NAS they are on) and ``nas`` (last check or apply). Never key material."""
         return self._json("integrations.json", {})  # type: ignore[return-value]
 
     def integration_state(self, integration_id: str) -> dict:

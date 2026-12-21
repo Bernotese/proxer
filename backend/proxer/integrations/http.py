@@ -36,7 +36,7 @@ def origin(url: str) -> str:
     return f"{u.scheme}://{host}" + (f":{u.port}" if u.port else "")
 
 
-def _verify(integration: Integration) -> Any:
+def tls_verify(integration: Integration) -> Any:
     if not integration.endpoint.lower().startswith("https://"):
         return True
     if integration.tls.ca:
@@ -53,7 +53,7 @@ _PEM_CERT = re.compile(r"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE---
 
 def tls_rules(integration: Integration) -> tuple:
     """What decides which server certificate this connection accepts, in a form that compares equal exactly
-    when `_verify` would act the same: nothing for a plain http endpoint, the set of CA certificates (however
+    when `tls_verify` would act the same: nothing for a plain http endpoint, the set of CA certificates (however
     the PEM text is wrapped or ordered) when one is given, else whether certificates are verified at all."""
     if not integration.endpoint.lower().startswith("https://"):
         return ("plain",)
@@ -88,6 +88,28 @@ def _chain(e: BaseException) -> list[BaseException]:
     return out
 
 
+def connect_error(origin: str, e: BaseException) -> IntegrationError:
+    """The IntegrationError for a connection that could not be made (TLS, refused, unknown name)."""
+    chain = _chain(e)
+    text = " ".join(str(x) for x in chain)
+    cert = next((x for x in chain if isinstance(x, ssl.SSLCertVerificationError)), None)
+    if cert is not None or "CERTIFICATE_VERIFY_FAILED" in text:
+        if "Hostname mismatch" in text or "IP address mismatch" in text or "doesn't match" in text:
+            return IntegrationError(
+                f"the certificate of {origin} is for another name (hostname mismatch): use the name the "
+                "certificate was issued for as the endpoint, or switch verification off", kind="tls")
+        return IntegrationError(f"certificate of {origin} is not trusted: add its CA to the connection or "
+                                "switch verification off", kind="tls")
+    if any(isinstance(x, ssl.SSLError) for x in chain) or "SSL" in text or "TLS" in text.upper().split():
+        return IntegrationError(f"TLS handshake with {origin} failed: is the endpoint really https?",
+                                kind="tls")
+    if any(isinstance(x, ConnectionRefusedError) for x in chain) or "refused" in text.lower():
+        return IntegrationError(f"{origin} refused the connection: check address and port", kind="connect")
+    if "Name or service not known" in text or "getaddrinfo" in text or "resolution" in text.lower():
+        return IntegrationError(f"the host name of {origin} cannot be resolved", kind="connect")
+    return IntegrationError(f"cannot reach {origin} ({type(e).__name__})", kind="connect")
+
+
 class Http:
     """One connection's HTTP session. ``detail`` turns a product's error body into a short text."""
 
@@ -104,7 +126,7 @@ class Http:
         if transport is not None:
             kwargs["transport"] = transport
         else:
-            kwargs["verify"] = _verify(integration)
+            kwargs["verify"] = tls_verify(integration)
         self.client = httpx.Client(**kwargs)
 
     def close(self) -> None:
@@ -127,7 +149,7 @@ class Http:
         except httpx.TimeoutException as e:
             raise IntegrationError(f"{self.origin} did not answer in time (timeout)", kind="timeout") from e
         except httpx.TransportError as e:
-            raise self._transport_error(e) from e
+            raise connect_error(self.origin, e) from e
         if resp.status_code in allow or 200 <= resp.status_code < 300:
             return resp
         raise self.error(resp, what)
@@ -138,26 +160,6 @@ class Http:
         except ValueError as e:
             raise IntegrationError(f"{self.origin} answered{' ' + what if what else ''} with something that is "
                                    "not JSON: is the endpoint the product's API address?", kind="api") from e
-
-    def _transport_error(self, e: httpx.TransportError) -> IntegrationError:
-        chain = _chain(e)
-        text = " ".join(str(x) for x in chain)
-        cert = next((x for x in chain if isinstance(x, ssl.SSLCertVerificationError)), None)
-        if cert is not None or "CERTIFICATE_VERIFY_FAILED" in text:
-            if "Hostname mismatch" in text or "IP address mismatch" in text or "doesn't match" in text:
-                return IntegrationError(
-                    f"the certificate of {self.origin} is for another name (hostname mismatch): use the name the "
-                    "certificate was issued for as the endpoint, or switch verification off", kind="tls")
-            return IntegrationError(f"certificate of {self.origin} is not trusted: add its CA to the connection or "
-                                    "switch verification off", kind="tls")
-        if any(isinstance(x, ssl.SSLError) for x in chain) or "SSL" in text or "TLS" in text.upper().split():
-            return IntegrationError(f"TLS handshake with {self.origin} failed: is the endpoint really https?",
-                                    kind="tls")
-        if any(isinstance(x, ConnectionRefusedError) for x in chain) or "refused" in text.lower():
-            return IntegrationError(f"{self.origin} refused the connection: check address and port", kind="connect")
-        if "Name or service not known" in text or "getaddrinfo" in text or "resolution" in text.lower():
-            return IntegrationError(f"the host name of {self.origin} cannot be resolved", kind="connect")
-        return IntegrationError(f"cannot reach {self.origin} ({type(e).__name__})", kind="connect")
 
     def error(self, resp: httpx.Response, what: str = "") -> IntegrationError:
         """The IntegrationError for an answer with an error status."""

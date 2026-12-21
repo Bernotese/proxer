@@ -8,7 +8,7 @@ import type { ChannelStatus, CommitDetail, NotifyChannel, PendingCommit, UpdateS
   Certificate, CertificateOut, EnvIn, EnvSubjects, Me, SecretEnv, User, UserRole,
   Integration, IntegrationDetail, IntegrationOut, IntegrationTest, IntegrationType,
   Host, HostAnalysis, HostImport, HostList, HostOut, MachineRef,
-  ProxyDetail, ProxyImportEntry, ProxyNotImported, ProxyOptions,
+  NasDetail, NasOverview, NasShareKind, ProxyDetail, ProxyImportEntry, ProxyNotImported, ProxyOptions,
   HubCatalog, HubImageAdded, HubImageDetail, HubInstallResult, HubPreview, HubUpdateResult, HubUpdates,
 } from './types'
 import type { GitRemoteStatus, GitRemoteTest } from './types'
@@ -272,6 +272,10 @@ export const api = {
     req<{ hosts: ProxyImportEntry[]; not_imported: ProxyNotImported[] }>('GET', `/api/integrations/${encodeURIComponent(id)}/proxy/import`),
   proxyImportPreview: (id: string, host_ids: number[]) =>
     req<{ hosts: ProxyImportEntry[] }>('POST', `/api/integrations/${encodeURIComponent(id)}/proxy/import/preview`, { host_ids }),
+  nas: (id: string) => req<NasDetail>('GET', `/api/integrations/${encodeURIComponent(id)}/nas`),
+  nasOverview: (id: string) => req<NasOverview>('GET', `/api/integrations/${encodeURIComponent(id)}/nas/overview`),
+  adoptNasItem: (id: string, body: { kind: NasShareKind; key: string; id: number | null }) =>
+    req<NasDetail>('POST', `/api/integrations/${encodeURIComponent(id)}/nas/adopt`, body),
   proxyImport: (id: string, host_ids: number[]) =>
     req<{ imported: string[]; hosts: ProxyImportEntry[] }>('POST', `/api/integrations/${encodeURIComponent(id)}/proxy/import`, { host_ids, confirm: true }),
   certificates: () => req<{ certificates: CertificateOut[]; broken: Record<string, string> }>('GET', '/api/certificates'),

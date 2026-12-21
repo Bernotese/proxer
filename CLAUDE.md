@@ -48,20 +48,22 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/usage.py        What uses what: direct references of machines, modules and jobs (GET /api/usage/{kind}/{id})
   proxer/updatecheck.py  Read-only check before an update of Proxer itself (GET /api/update); it starts nothing
   proxer/integrations/   Connections to external applications: registry + Provider/DnsProvider/TxtProvider
-                         (__init__.py, dns.py), ProxyProvider (proxy.py), the shared HTTP client (http.py),
-                         one file per provider (pihole, adguard, technitium, unifi, cloudflare, npm)
+                         (__init__.py, dns.py), ProxyProvider (proxy.py), NasProvider (nas.py), the shared HTTP client
+                         (http.py), one file per provider (pihole, adguard, technitium, unifi, cloudflare, npm,
+                         truenas)
   proxer/hub.py          Hub client (docs/hub.md): indexes and their cache, archive rules, hub.lock.yaml, states,
                          install / update / remove, images, sets, upload; hub_api.py: the /api/hub routes
   proxer/hub_snapshot/   Copy of the official hub inside the package (index.json + archives); `make hub-snapshot`
   proxer/proxy_api.py    Routes of the proxy hosts of a connection (/api/integrations/{id}/proxy...: last check,
                          editor options, take over, import with preview)
+  proxer/nas_api.py      Routes of a NAS connection (/api/integrations/{id}/nas...: last check, live overview, take over)
   proxer/mcp.py          MCP server (POST /api/mcp): each tool is one in-process REST call
   proxer/access.py       Machine groups: which account or token reaches which machines (request gate, run gate);
                          a new route is closed to limited accounts until it is listed there; access_api.py: its routes
   proxer/oidc.py         Login through an OpenID Connect provider (optional); oidc_api.py: its routes
   proxer/auth.py         Users and roles (scrypt), signed session cookie, API tokens with scopes, lockout
   proxer/cli.py          `proxer serve|passwd|user|token|doctor|trust|set|plan|apply|deploy|configure|
-                         drift|dns check|dns apply|proxy check|proxy apply|image build|cert issue|renew|list|
+                         drift|dns check|dns apply|proxy check|proxy apply|nas check|nas apply|image build|cert issue|renew|list|
                          hub list|install|update|remove|refresh|backup|restore|version` (+ `acme-hook`, called by Certbot)
   proxer/logs.py         Logging setup: levels, redaction of secrets, in-memory buffer for /api/logs
   proxer/doctor.py, backup.py, config.py
@@ -79,6 +81,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
     dns.py               DNS records on connections: wanted records, diff with ownership, apply, take over
     proxy.py             Proxy hosts on Nginx Proxy Manager: diff with ownership, store certificates (upload,
                          renewal, cleanup), apply, take over, import of existing hosts
+    nas.py               Datasets, volumes, NFS and SMB shares on a NAS (TrueNAS): diff with ownership, apply, take over
     updates.py           Pending apt/docker updates over SSH, the upgrade run
     vulns.py             Vulnerability scan: package inventory matched against OSV.dev
     certs.py             Let's Encrypt: Certbot run (DNS-01 with hooks), renewal timing, vault entry, deploy job
@@ -88,7 +91,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   tests/                 pytest; fakepve.py = in-memory Proxmox VE 9 API via httpx.MockTransport;
                          hub012/ = the modules and images Proxer 0.12 carried, as fixtures: hub012.py installs
                          from it, conftest.py fills every workspace a test creates (`@pytest.mark.empty_workspace`: not);
-                         fakedns.py = fakes of the DNS products' APIs, fakenpm.py = Nginx Proxy Manager;
+                         fakedns.py = fakes of the DNS products' APIs, fakenpm.py = Nginx Proxy Manager,
+                         faketruenas.py = TrueNAS (a real WebSocket server);
                          fakehub.py = a hub published from tests/hub/
 frontend/                React 19 + TypeScript + Vite; builds into backend/proxer/static/
   src/api.ts             Typed fetch wrapper for every endpoint (holds GETs while the session is expired);
@@ -190,7 +194,8 @@ dependencies from `backend/requirements.lock` (hashes) and the UI's from `packag
   deletes only records it
   owns (created or taken over); a foreign record is a conflict, never overwritten. The same holds for
   proxy hosts on a proxy connection (owned = created, imported or taken over); a certificate's private
-  key goes to the provider and nowhere else (no log, report, event or state).
+  key goes to the provider and nowhere else (no log, report, event or state). On a NAS connection only owned datasets
+  and shares are changed, only shares are ever removed, a volume only grows: there is no code that deletes data there.
 - **Modules:** check-then-fix, idempotent. Every `command` step needs `creates`, `unless` or
   `onlyif`; quote shell values with `| quote`. Proxer ships no modules: they live in the hub repository
   ([docs/hub.md](docs/hub.md)) and are installed into the workspace. `backend/tests/hub012/` holds fixtures only.

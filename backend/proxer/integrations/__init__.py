@@ -9,6 +9,8 @@ A *provider* is a class in this package that speaks one product's API. What a pr
     txt     additionally set and remove TXT records (class TxtProvider; for ACME DNS-01)
     proxy   list, create, update and delete proxy hosts and custom certificates of a reverse proxy
             (class ProxyProvider, proxy.py; provider npm = Nginx Proxy Manager)
+    nas     read a NAS (pools, disks, alerts), create and change datasets, volumes, NFS and SMB shares
+            (class NasProvider, nas.py; provider truenas)
 
 The contract other parts of Proxer code against is in this file: ``Provider``, ``provider_types()``,
 ``open_provider()``, ``txt_provider()``, ``capabilities_of()`` and ``IntegrationError``. The HTTP rules
@@ -56,6 +58,7 @@ class Provider:
     permissions: ClassVar[str] = ""  # the rights the credentials need on the product
     needs_username: ClassVar[bool] = False
     default_endpoint: ClassVar[str] = ""  # an example or the fixed address of a cloud service
+    https_only: ClassVar[bool] = False  # a plain http endpoint is refused before anything is sent
 
     def __init__(self, integration: Integration, secret: str | None, username: str | None,
                  transport: httpx.BaseTransport | None = None):
@@ -112,10 +115,17 @@ def provider_class(integration: Integration) -> type[Provider]:
     return cls
 
 
+def _check_endpoint(cls: type[Provider], integration: Integration) -> None:
+    if cls.https_only and not integration.endpoint.lower().startswith("https://"):
+        raise IntegrationError(f"endpoint: {cls.label} needs an https:// address: over plain http the credentials "
+                               "would cross the network unencrypted", kind="config")
+
+
 def check_integration(integration: Integration) -> Integration:
     """Validate a connection against its provider and return it with the config normalized (defaults
     filled in). Raises IntegrationError."""
     cls = provider_class(integration)
+    _check_endpoint(cls, integration)
     cfg = parse_config(cls, integration.config)
     if cls.needs_username and integration.credentials.secret and not integration.credentials.username:
         raise IntegrationError(f"credentials.username: {cls.label} logs in with a user name and a password",
@@ -145,6 +155,7 @@ def instantiate(integration: Integration, secret: str | None, username: str | No
                 transport: httpx.BaseTransport | None = None) -> Provider:
     """A provider for a connection that need not be saved (the editor's test button)."""
     cls = provider_class(integration)
+    _check_endpoint(cls, integration)
     return cls(integration, secret, username if username is not None else integration.credentials.username,
                transport or TEST_TRANSPORT)
 
@@ -187,12 +198,12 @@ def describe_types() -> list[dict[str, Any]]:
     """What GET /api/integrations/types returns: every provider with its config schema."""
     return [{"type": c.type, "label": c.label, "capabilities": sorted(c.capabilities), "products": c.products,
              "credentials_help": c.credentials_help, "permissions": c.permissions,
-             "needs_username": c.needs_username, "default_endpoint": c.default_endpoint,
+             "needs_username": c.needs_username, "default_endpoint": c.default_endpoint, "https_only": c.https_only,
              "config_schema": c.Config.model_json_schema()}
             for c in sorted(_REGISTRY.values(), key=lambda c: c.label.lower())]
 
 
-from . import adguard, cloudflare, npm, pihole, technitium, unifi  # noqa: E402, F401
+from . import adguard, cloudflare, npm, pihole, technitium, truenas, unifi  # noqa: E402, F401
 from .dns import MARKER, DnsConfig, DnsProvider, Record, TxtProvider  # noqa: E402
 
 __all__ = ["MARKER", "DnsConfig", "DnsProvider", "IntegrationError", "Provider", "Record", "TxtProvider",

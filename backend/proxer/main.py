@@ -97,6 +97,7 @@ from .models import (
     ModuleSelection,
     Settings,
 )
+from .nas_api import register as register_nas
 from .notifications import Notifier, channel_secrets
 from .notifications_api import check_channels
 from .notifications_api import register as register_notifications
@@ -2240,7 +2241,9 @@ def start_job(body: JobIn, request: Request) -> dict:
     connection; target = connection id or empty for every enabled DNS connection; dns-apply option
     delete = false keeps records that are no longer wanted), proxy-check and proxy-apply (proxy hosts and
     certificates of a proxy connection, the same way; proxy-apply option delete = false keeps hosts and
-    certificate uploads that are no longer wanted), certificate (issue or renew; target = certificate id,
+    certificate uploads that are no longer wanted), nas-check and nas-apply (datasets, volumes and shares of a
+    NAS connection, the same way; nas-apply option delete = false keeps shares that are no longer wanted),
+    certificate (issue or renew; target = certificate id,
     or none for every enabled one that is due; options.force renews before it is due).
     apply options: allow_destroy (+ destroy_vmids), allow_replace (+ replace_vms: the replacements of the
     reviewed plan; without the list a replace needs a target machine)."""
@@ -2544,10 +2547,12 @@ def _integration_out(integ: Integration, state: dict | None = None) -> dict:
     st = state if state is not None else store.integration_state(integ.id)
     dns = st.get("dns") or {}
     proxy = st.get("proxy") or {}
+    nas = st.get("nas") or {}
     return {**integ.model_dump(mode="json"), "label": cls.label if cls else integ.type,
             "capabilities": sorted(cls.capabilities) if cls else [], "status": st.get("status"),
             "dns_counts": dns.get("counts"), "dns_checked": dns.get("checked"),
-            "proxy_counts": proxy.get("counts"), "proxy_checked": proxy.get("checked")}
+            "proxy_counts": proxy.get("counts"), "proxy_checked": proxy.get("checked"),
+            "nas_counts": nas.get("counts"), "nas_checked": nas.get("checked")}
 
 
 def _get_integration(integration_id: str) -> Integration:
@@ -2569,7 +2574,7 @@ def _integration_error(e: IntegrationError) -> HTTPException:
 @app.get("/api/integrations")
 def list_integrations() -> dict:
     """Connections to external applications, each with its provider's label and capabilities, the last
-    connection status and (DNS) the counts of the last check."""
+    connection status and the counts of the last check."""
     state = store.load_integration_state()
     return {"integrations": [_integration_out(i, state.get(i.id) or {}) for i in store.list_integrations()],
             "broken": store.broken_integrations()}
@@ -2690,7 +2695,7 @@ def delete_integration(integration_id: str, request: Request) -> dict:
     with _commit(request, f"proxer: remove connection {integration_id}"):
         if not store.delete_integration(integration_id):
             raise HTTPException(404, "connection not found")
-    return {"ok": True, "note": "Nothing was changed on the application: records Proxer created stay there."}
+    return {"ok": True, "note": "Nothing was changed on the application: what Proxer created stays there."}
 
 
 @app.post("/api/integrations/{integration_id}/test")
@@ -2749,6 +2754,8 @@ def adopt_dns_record(integration_id: str, body: DnsAdoptIn, request: Request) ->
 
 register_proxy(app, store=store, engine=engine, get_integration=_get_integration, commit=_commit, actor=_actor,
                error=_integration_error, check_rights=_proxy_certificate_rights)
+register_nas(app, store=store, engine=engine, get_integration=_get_integration, commit=_commit, actor=_actor,
+             error=_integration_error)
 
 
 # --- Discord -------------------------------------------------------------------------

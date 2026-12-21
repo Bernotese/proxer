@@ -321,6 +321,9 @@ Jobs can no longer replace a VM, and a restore into a fresh container keeps its 
 live with a VM as stand-in for a physical host and with the import of an untagged VM; ARM hardware and
 a real mail provider are not tested.
 
+Done after 0.13: TrueNAS as a connection (`nas-check` / `nas-apply`): state of pools and disks, datasets, volumes, NFS
+and SMB shares. Tested live against TrueNAS in a VM.
+
 Open, in no fixed order:
 
 - Snapshots before apply (and a rollback from the UI).

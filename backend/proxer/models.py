@@ -746,11 +746,16 @@ class ProxyApplyOpts(_Opts):
     delete: StrictBool = True
 
 
+class NasApplyOpts(_Opts):
+    delete: StrictBool = True  # also remove shares Proxer owns that are no longer wanted (their files stay)
+
+
 class CertificateOpts(_Opts):
     force: StrictBool = False  # renew although the certificate is not due yet
 
 
 OPTION_MODELS: dict[str, type[_Opts]] = {"dns-apply": DnsApplyOpts, "proxy-apply": ProxyApplyOpts,
+                                         "nas-apply": NasApplyOpts,
                                          "certificate": CertificateOpts,
                                          "apply": ApplyOpts, "deploy": ApplyOpts, "destroy": DestroyOpts,
                                          "drift": DriftOpts, "power": PowerOpts, "upgrade": UpgradeOpts,
@@ -771,10 +776,10 @@ def check_options(action: str, options: dict[str, Any] | None) -> dict[str, Any]
 # --- job definitions (pipelines) -----------------------------------------------------------------
 JobDefAction = Literal["configure", "check", "apply", "deploy", "plan", "drift", "updates", "upgrade",
                        "image-build", "power", "backup", "dns-check", "dns-apply", "proxy-check", "proxy-apply",
-                       "certificate"]
+                       "nas-check", "nas-apply", "certificate"]
 # Actions whose `target` names a connection (integrations/<id>.yaml); empty = every enabled connection
-# with that capability (DNS for dns-*, proxy for proxy-*).
-INTEGRATION_ACTIONS = ("dns-check", "dns-apply", "proxy-check", "proxy-apply")
+# with that capability (DNS for dns-*, proxy for proxy-*, nas for nas-*).
+INTEGRATION_ACTIONS = ("dns-check", "dns-apply", "proxy-check", "proxy-apply", "nas-check", "nas-apply")
 # Names in the secret store (proxer/vault.py)
 VAULT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,127}$")
 PARAM_RE = re.compile(r"^[a-z_][a-z0-9_]{0,39}$")
@@ -815,8 +820,8 @@ class PipelineStep(BaseModel):
     ``modules`` (configure/check/deploy): null runs each VM's own modules incl. the baseline; a list
     runs exactly these modules with these inputs on every host (like a playbook against the inventory).
     ``target``: the image id for image-build (empty = every image), the connection id for dns-check,
-    dns-apply, proxy-check and proxy-apply (empty = every enabled DNS or proxy connection), the certificate
-    id for certificate (empty = every enabled certificate that is due).
+    dns-apply, proxy-check, proxy-apply, nas-check and nas-apply (empty = every enabled DNS, proxy or NAS
+    connection), the certificate id for certificate (empty = every enabled certificate that is due).
     """
     name: str = Field(min_length=1, max_length=80)
     action: JobDefAction
