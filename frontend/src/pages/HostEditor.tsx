@@ -28,7 +28,8 @@ export default function HostEditor({ name }: { name?: string }) {
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const lastSave = useLastSave()
-  const { canWrite, role } = useRole()
+  const { can, limited, role } = useRole()
+  const canWrite = can(name)
   const dirty = !!host && JSON.stringify(host) !== clean
   const leave = useDirtyGuard(dirty && canWrite)
 
@@ -83,7 +84,7 @@ export default function HostEditor({ name }: { name?: string }) {
           <h1>{isNew ? 'New host' : name}</h1>
         </div>
         <div className="row gap wrap">
-          {canWrite && !isNew && <button className="danger" title="Remove the host from the inventory. The machine itself is not touched." onClick={remove}>Remove</button>}
+          {can(name, 'delete') && !isNew && <button className="danger" title="Remove the host from the inventory. The machine itself is not touched." onClick={remove}>Remove</button>}
           {canWrite
             ? <button className={isNew || dirty ? 'primary' : undefined} disabled={saving || !host.name || !host.address} onClick={save}>{saving ? 'Saving…' : dirty ? 'Save & commit •' : saved ? savedLabel(lastSave?.pending) : 'Save & commit'}</button>
             : <ReadOnlyNote role={role} />}
@@ -91,6 +92,7 @@ export default function HostEditor({ name }: { name?: string }) {
         </div>
       </header>
       <ErrorBox error={error} />
+      {limited && canWrite && <p className="muted small">You can change the description and the software. Address, login, DNS names and tags stay with somebody who has access to every machine.</p>}
       {moved && <div className="warn" role="status">Another address, port or user counts as another machine: after saving, runs leave {name} alone until a new connection check has worked.</div>}
       {out?.module_warnings.map((w) => <div key={w} className="warn small">{w}</div>)}
       <div className="stack">

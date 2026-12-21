@@ -26,7 +26,8 @@ export default function HostAnalysis({ name, connected, saved, dirty, onImported
   const [stacks, setStacks] = useState<Set<string>>(new Set())
   const [confirm, setConfirm] = useState(false)
   const [done, setDone] = useState<HostImport | null>(null)
-  const { canWrite } = useRole()
+  const { canWrite: everywhere, can } = useRole()
+  const canWrite = can(name)
 
   const stored = () => api.hostAnalysis(name).then((a) => setData(a.analyzed === null ? null : a))
   useEffect(() => {
@@ -81,7 +82,7 @@ export default function HostAnalysis({ name, connected, saved, dirty, onImported
             {data.modules.map((m) => (
               <li key={m.id}>
                 <label className="check">
-                  <input type="checkbox" disabled={!canWrite || m.in_spec} checked={m.in_spec || mods.has(m.id)} onChange={() => setMods((s) => toggled(s, m.id))} />
+                  <input type="checkbox" disabled={!everywhere || m.in_spec} checked={m.in_spec || mods.has(m.id)} onChange={() => setMods((s) => toggled(s, m.id))} />
                   <strong>{m.name}</strong>
                 </label>
                 <span className="muted small grow">found: <span className="mono">{m.packages.join(', ')}</span></span>
@@ -93,10 +94,10 @@ export default function HostAnalysis({ name, connected, saved, dirty, onImported
         <h4>Docker Compose stacks</h4>
         {data.stacks.length === 0 ? <p className="muted small">None found.</p> : (
           <ul className="host-found">
-            {data.stacks.map((s) => <StackRow key={s.name} s={s} canWrite={canWrite} picked={stacks.has(s.name)} onToggle={() => setStacks((x) => toggled(x, s.name))} />)}
+            {data.stacks.map((s) => <StackRow key={s.name} s={s} canWrite={everywhere} picked={stacks.has(s.name)} onToggle={() => setStacks((x) => toggled(x, s.name))} />)}
           </ul>
         )}
-        {canWrite && pickable && (
+        {everywhere && pickable && (
           <div className="host-import">
             <span className="muted small">An import only writes the spec. Nothing changes on the host until you configure it.</span>
             <button className="primary" disabled={!count || dirty} title={dirty ? 'Save your changes first: the import adds to the saved host' : undefined} onClick={() => setConfirm(true)}>

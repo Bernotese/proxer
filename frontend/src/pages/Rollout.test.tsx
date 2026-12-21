@@ -13,7 +13,7 @@ vi.mock('../api', () => ({
     vms: () => vms(), hosts: () => hosts(),
   },
 }))
-vi.mock('../me', () => ({ useRole: () => ({ me: null, canWrite: true, admin: true, role: 'admin' }) }))
+vi.mock('../me', () => ({ useRole: () => ({ me: null, canWrite: true, can: () => true, limited: false, admin: true, role: 'admin' }) }))
 
 const { default: RolloutPage } = await import('./Rollout')
 

@@ -20,7 +20,7 @@ export default function VmList() {
   const [updates, setUpdates] = useState<Record<string, UpdateReport>>({})
   const [power, setPower] = useState<{ vm: VM; action: PowerAction } | null>(null)
   const live = useLiveStatus()
-  const { canWrite } = useRole()
+  const { canWrite, can, limited } = useRole()
 
   const load = () => api.vms().then(setVms).catch((e) => setError(e.message))
   useEffect(() => {
@@ -65,7 +65,8 @@ export default function VmList() {
       </header>
       <ErrorBox error={error} />
       {live && !live.ok && <p className="status-line warn-text" role="status">Live status unavailable: {live.error}</p>}
-      {vms && vms.length === 0 && (
+      {vms && vms.length === 0 && limited && <p className="muted">No machine group gives you access to a machine yet. An admin sets this up under Users.</p>}
+      {vms && vms.length === 0 && !limited && (
         <section className="card" aria-label="No machines yet">
           <div className="empty">
             <h3>Create the first machine</h3>
@@ -128,14 +129,14 @@ export default function VmList() {
                     {running ? <MiniUsage st={st} /> : <span className="sub-line">{st?.found ? 'not running' : ''}</span>}
                   </div>
                   <div className="mrow-actions vm-actions">
-                    {canWrite && st?.found && (running
+                    {can(vm.name) && st?.found && (running
                       ? <>
                           <button className="icon-btn" title="Shut down…" aria-label={`Shut down ${vm.name}`} onClick={() => setPower({ vm, action: 'shutdown' })}><Icon name="power" /></button>
                           <button className="icon-btn" title="Reboot…" aria-label={`Reboot ${vm.name}`} onClick={() => setPower({ vm, action: 'reboot' })}><Icon name="reboot" /></button>
                         </>
                       : <button className="icon-btn" title="Start…" aria-label={`Start ${vm.name}`} onClick={() => (vm.started ? job('power', vm.name, { action: 'start' }) : setPower({ vm, action: 'start' }))}><Icon name="play" /></button>)}
-                    {canWrite && st?.found && hasModules && <SoftwareButtons target={vm.name} onRun={(action) => job(action, vm.name)} />}
-                    <button className="icon-btn" title={canWrite ? 'Edit' : 'Open'} aria-label={`${canWrite ? 'Edit' : 'Open'} ${vm.name}`} onClick={() => go(`/vms/${vm.name}`)}><Icon name={canWrite ? 'edit' : 'eye'} /></button>
+                    {can(vm.name) && st?.found && hasModules && <SoftwareButtons target={vm.name} onRun={(action) => job(action, vm.name)} />}
+                    <button className="icon-btn" title={can(vm.name) ? 'Edit' : 'Open'} aria-label={`${can(vm.name) ? 'Edit' : 'Open'} ${vm.name}`} onClick={() => go(`/vms/${vm.name}`)}><Icon name={can(vm.name) ? 'edit' : 'eye'} /></button>
                   </div>
                 </article>
               )
@@ -288,7 +289,7 @@ const ORPHAN = ['destroy', 'missing']
 export function DriftCard({ onChange, only }: { onChange: () => void; only?: string[] }) {
   const [report, setDrift] = useState<Drift | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const { canWrite } = useRole()
+  const { can } = useRole()
   const load = () => api.drift().then(setDrift).catch((e) => setError(e.message))
   // a drift check that ends elsewhere (schedule, another tab) shows up here without a reload
   useEffect(() => { load(); const t = window.setInterval(load, 30000); return () => window.clearInterval(t) }, [])
@@ -327,10 +328,10 @@ export function DriftCard({ onChange, only }: { onChange: () => void; only?: str
                     <td className="small mono">{it.field ? <>{show(it.desired)} → <strong>{show(it.current)}</strong></> : ''}</td>
                     <td>
                       <div className="vm-actions">
-                        {canWrite && it.level === 'infra' && it.field && <button title="Adopt: write what Proxmox has into the spec (one commit)" onClick={() => adopt(it.vm, it.field!, it.current)}>Adopt</button>}
+                        {can(it.vm) && it.level === 'infra' && it.field && <button title="Adopt: write what Proxmox has into the spec (one commit)" onClick={() => adopt(it.vm, it.field!, it.current)}>Adopt</button>}
                         {it.level === 'infra' && !ORPHAN.includes(it.kind) && <button title="Revert: open the rollout page for this machine, review the plan, then apply the spec to Proxmox" onClick={() => go(`/rollout/${encodeURIComponent(it.vm)}`)}>Revert…</button>}
                         {it.level === 'infra' && ORPHAN.includes(it.kind) && <button title={it.kind === 'destroy' ? 'This VM is on Proxmox but no longer in the spec: destroy it from the rollout page, or add it to the spec again' : 'This VM is in the spec but not on Proxmox: see the plan on the rollout page'} onClick={() => go('/rollout')}>Open rollout</button>}
-                        {canWrite && it.level === 'guest' && <button title={`Fix: apply software on ${it.vm} (runs all its modules, job configure)`} onClick={() => fix(it.vm)}>Fix</button>}
+                        {can(it.vm) && it.level === 'guest' && <button title={`Fix: apply software on ${it.vm} (runs all its modules, job configure)`} onClick={() => fix(it.vm)}>Fix</button>}
                       </div>
                     </td>
                   </tr>

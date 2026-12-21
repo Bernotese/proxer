@@ -48,7 +48,8 @@ export default function VmEditor({ name }: { name?: string }) {
   const [impact, setImpact] = useState<PlanPreview | null>(null)
   const [impactTick, setImpactTick] = useState(0)
   const live = useLiveStatus(name)
-  const { canWrite, admin, role } = useRole()
+  const { can, limited, admin, role } = useRole()
+  const canWrite = can(name)
   const leave = useDirtyGuard(dirty && canWrite)
 
   useEffect(() => {
@@ -197,7 +198,7 @@ export default function VmEditor({ name }: { name?: string }) {
         </div>
         <div className="row gap wrap">
           {!isNew && <RunButtons target={vm.name} quiet />}
-          {canWrite && !isNew && <button className="danger" title="Remove the machine from the spec. The VM stays on Proxmox until it is destroyed from the rollout page." onClick={remove}>Remove</button>}
+          {can(name, 'delete') && !isNew && <button className="danger" title="Remove the machine from the spec. The VM stays on Proxmox until it is destroyed from the rollout page." onClick={remove}>Remove</button>}
           {isNew && <button onClick={() => go('/machines')}>Cancel</button>}
           {!canWrite ? <ReadOnlyNote role={role} />
             : !isNew && <button className="primary" disabled={saving} title="Ctrl+Enter" onClick={() => save()}>{saving ? 'Saving…' : saved ? savedLabel(lastSave?.pending) : dirty ? 'Save & commit •' : 'Save & commit'}</button>}
@@ -206,6 +207,7 @@ export default function VmEditor({ name }: { name?: string }) {
       </header>
       <EditorKeys onForward={forward} onBlueprint={review ? undefined : () => setBlueprint((b) => !b)} />
       <ErrorBox error={error} />
+      {limited && canWrite && <p className="muted small">You can change the size, the disks, the image and the software. Name, VM ID, network, login and tags stay with somebody who has access to every machine.</p>}
       {planNow && impactState === 'unknown' && (
         <div className="warn stack-tight" role="alert" style={{ marginBottom: 14 }}>
           <span>

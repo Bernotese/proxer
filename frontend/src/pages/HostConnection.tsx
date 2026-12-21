@@ -20,8 +20,9 @@ export default function HostConnectionPanel({ out, dirty, support, onChange }: {
 }) {
   const [busy, setBusy] = useState<'check' | 'bootstrap' | 'forget' | 'run' | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const { canWrite } = useRole()
+  const { canWrite: everywhere, can } = useRole()
   const host = out?.host
+  const canWrite = host ? can(host.name) : everywhere
   const c = out?.connection
   const st = c ? connectionState(c) : { tone: 'none' as const, text: 'not saved yet' }
   const connected = !!c?.connected
@@ -51,7 +52,7 @@ export default function HostConnectionPanel({ out, dirty, support, onChange }: {
       <Icon name="plug" />{busy === 'check' ? 'Checking…' : 'Check connection'}
     </button>
   )
-  const bootstrap = host
+  const bootstrap = host && !everywhere ? null : host
     ? <Bootstrap host={host} busy={busy === 'bootstrap'} dirty={unsaved} onDownload={download} />
     : <p className="muted small">Available once the host is saved: a small archive with a script that sets up Proxer’s login on the machine.</p>
 
@@ -95,7 +96,7 @@ export default function HostConnectionPanel({ out, dirty, support, onChange }: {
           {c.fingerprints.map((f) => <code key={f} className="small">{f}</code>)}
           <p className="muted small">Compare it with the fingerprints the bootstrap script prints at the end. If they differ, another machine is answering. To print it on the host again:</p>
           <CopyCode text="ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub" />
-          {canWrite && <button className="danger" disabled={busy !== null} title="After the machine was reinstalled: trust its new key at the next login" onClick={forget}>Forget host key…</button>}
+          {everywhere && <button className="danger" disabled={busy !== null} title="After the machine was reinstalled: trust its new key at the next login" onClick={forget}>Forget host key…</button>}
         </div>
       )}
       {connected && host && (

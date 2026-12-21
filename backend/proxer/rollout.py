@@ -13,6 +13,7 @@ drift = 4. The UI draws this as one diagram so it is clear which button does wha
 """
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import datetime
 from typing import Any
 
@@ -67,26 +68,32 @@ def _run_ref(run: tuple[Any, float] | None) -> dict | None:
     return {"id": j.id, "action": j.action, "target": j.target, "finished": t, "actor": j.actor}
 
 
-def rollout_preview(engine: Any, store: Any, jobs: list[Any], target: str | None = None) -> dict:
-    """Everything the rollout page shows. ``target`` limits it to one VM."""
-    vms = [v for v in store.list_machines() if target is None or v.name == target]
+def rollout_preview(engine: Any, store: Any, jobs: list[Any], target: str | None = None,
+                    only: Collection[str] | None = None) -> dict:
+    """Everything the rollout page shows. ``target`` limits it to one VM; ``only``: the machines the caller
+    may see (access.py). Then the commits are left out: they say what happened to every machine."""
+    def shown(name: str | None) -> bool:
+        return (target is None or name == target) and (only is None or name in only)
+
+    vms = [v for v in store.list_machines() if shown(v.name)]
 
     # 1. spec: commits since the last successful apply/deploy/configure
     last = _last_run(jobs, ROLLOUT_ACTIONS, target)
-    history = store.history(50)
+    history = store.history(50) if only is None else []
     if last is not None:
         since = [c for c in history if datetime.fromisoformat(c["date"]).timestamp() > last[1]]
     else:
         since = history[:10]
     spec = {"head": history[0] if history else None, "since_last_rollout": since, "last_rollout": _run_ref(last),
-            "vms": len(vms), "broken": {**store.broken_vms(), **store.broken_hosts()} if target is None else {}}
+            "vms": len(vms),
+            "broken": {**store.broken_vms(), **store.broken_hosts()} if target is None and only is None else {}}
 
     # 2. proxmox: the live plan
     proxmox: dict[str, Any] = {"checked": None, "summary": {}, "changes": [], "error": None}
     vm_plans: dict[str, Any] = {}
     try:
         p = engine.plan()
-        changes = [c for c in p.changes if target is None or c.vm == target]
+        changes = [c for c in p.changes if shown(c.vm)]
         summary: dict[str, int] = {}
         for c in changes:
             summary[c.kind] = summary.get(c.kind, 0) + 1
@@ -142,7 +149,7 @@ def rollout_preview(engine: Any, store: Any, jobs: list[Any], target: str | None
                        "warnings": warnings, "drift": guest_drift.get(vm.name, 0)})
 
     # 4. verify: the last drift check
-    items = [i for i in drift.get("items", []) if target is None or i.get("vm") == target]
+    items = [i for i in drift.get("items", []) if shown(i.get("vm"))]
     # A check that could not reach Proxmox found no items, but it did not find a match either.
     verify = {"checked": drift.get("checked"),
               "ok": (not items and not drift.get("error")) if drift.get("checked") else None,

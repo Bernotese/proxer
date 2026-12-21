@@ -59,7 +59,7 @@ export default function Dashboard() {
   const nodes = usePolled(api.nodes)
   const certs = usePolled(api.certificates)
   const schedules = usePolled(api.schedules)
-  const { canWrite } = useRole()
+  const { canWrite, limited } = useRole()
 
   const now = useNow()
   const reports = updates.data?.vms ?? {}
@@ -72,7 +72,7 @@ export default function Dashboard() {
   const needs = attention(data, now)
   const failed = failedRuns(data.jobs, now)
   const going = data.jobs.filter((j) => j.status === 'running' || j.status === 'queued').length
-  const firstRun = vms.data?.length === 0 && hosts.data?.hosts.length === 0
+  const firstRun = !limited && vms.data?.length === 0 && hosts.data?.hosts.length === 0
   const drifting = new Set((drift.data?.items ?? []).map((i) => i.vm)).size
   const updateCount = Object.values(reports).reduce((n, r) => n + pendingUpdates(r), 0)
 
@@ -132,7 +132,7 @@ export default function Dashboard() {
           <NodesCard nodes={nodes} />
           <UpdatesCard updates={updates} kinds={Object.fromEntries(data.hosts.map((h) => [h.host.name, 'host' as const]))} />
           <HostsCard hosts={hosts} />
-          <SchedulesCard schedules={schedules} now={now} />
+          {!limited && <SchedulesCard schedules={schedules} now={now} />}
         </div>
       </div>
     </>

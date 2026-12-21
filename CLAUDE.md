@@ -55,6 +55,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/proxy_api.py    Routes of the proxy hosts of a connection (/api/integrations/{id}/proxy...: last check,
                          editor options, take over, import with preview)
   proxer/mcp.py          MCP server (POST /api/mcp): each tool is one in-process REST call
+  proxer/access.py       Machine groups: which account or token reaches which machines (request gate, run gate);
+                         a new route is closed to limited accounts until it is listed there; access_api.py: its routes
   proxer/auth.py         Users and roles (scrypt), signed session cookie, API tokens with scopes, lockout
   proxer/cli.py          `proxer serve|passwd|user|token|doctor|trust|set|plan|apply|deploy|configure|
                          drift|dns check|dns apply|proxy check|proxy apply|image build|cert issue|renew|list|
@@ -90,7 +92,8 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
                          src/types.ts mirrors the Pydantic models
   src/router.ts          Tiny hash router (no react-router), useDirtyGuard for unsaved changes
   src/login.ts           useLoginForm(): state of the login page and of the "session expired" dialog
-  src/me.ts              Who is logged in; useRole() gives canWrite / admin for hiding write actions
+  src/me.ts              Who is logged in; useRole() gives canWrite / admin / can(machine, right) for hiding
+                         write actions
   src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), VmList (`#/machines`), VmEditor, Rollout,
                          Images, Updates + Vulns, Jobs + JobEditor, ImportVms, Certificates, Schedules, Modules + ModuleEditor, Secrets,
                          Integrations + IntegrationEditor, Variables, CodeBrowser,

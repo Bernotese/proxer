@@ -371,6 +371,8 @@ export type Job = {
   started: number | null; cancel_requested: boolean; stages: { name: string; status: string }[]
   /** The workspace commit (full hash) the run started from; runs of older versions have none. */
   commit?: string | null
+  /** The machines it works on; null: not (only) about machines it names. */
+  machines?: string[] | null
 }
 export type JobEvent = { type: string; kind?: string; t: number; [k: string]: unknown }
 export type PipelineStepState = {
@@ -414,7 +416,14 @@ export type Check = { id: string; label: string; ok: boolean; detail: string; hi
 export type AuthStatus = { auth_enabled: boolean; configured: boolean; logged_in: boolean; min_password: number; max_password: number }
 export type UserRole = 'admin' | 'operator' | 'viewer'
 /** GET /api/auth/me: a logged-in user or an API token */
+/** What a machine group allows on its machines: see them, change and run them, destroy them. */
+export type MachineRight = 'read' | 'run' | 'delete'
+export type MachineGroup = { id: string; name: string; machines: string[]; access: { subject: string; rights: MachineRight[] }[] }
+/** GET /api/machine-groups: the groups, and who (user:x, token:x) reaches only the machines of their groups. */
+export type MachineAccess = { limited: string[]; groups: MachineGroup[] }
 export type Me = {
+  /** The machines this account is limited to, with its rights; null: every machine. */
+  machines?: Record<string, MachineRight[]> | null
   kind: 'user' | 'token'; name: string; role: UserRole | null; scope: string; admin: boolean
   display_name?: string; owner?: boolean
 }

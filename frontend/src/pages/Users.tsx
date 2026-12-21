@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { Badge, Card, ErrorBox, Field, Led, Modal } from '../components/ui'
 import { Icon } from '../components/icons'
+import { MachineGroups } from '../components/MachineGroups'
 import { useMe } from '../me'
 import type { SecretEnv, User, UserRole } from '../types'
 
@@ -54,6 +55,7 @@ export default function Users() {
           <div key={r} className="role-card"><span className={`role-chip role-${r}`}>{r}</span><span className="muted small">{ROLE_TEXT[r]}</span></div>
         ))}
       </div>
+      <div className="stack">
       <Card>
         {users === null ? <p className="muted">Loading…</p> : (
           <div className="table-wrap"><table className="table users-table">
@@ -101,6 +103,8 @@ export default function Users() {
         )}
         <p className="muted small">The owner account <code>admin</code> is set with <code>proxer passwd</code> in the container. A new role, a new password or disabling logs that user out at once.</p>
       </Card>
+      <MachineGroups key={users?.map((u) => `${u.name}:${u.role}`).join()} />
+      </div>
       {adding && <AddUser onClose={() => setAdding(false)} onDone={() => { setAdding(false); load() }} />}
       {resetFor && <ResetPassword user={resetFor} onClose={() => setResetFor(null)} />}
     </>

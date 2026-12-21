@@ -26,7 +26,7 @@ export default function Hosts() {
   const [checking, setChecking] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [flash] = useState(takeFlash)
-  const { canWrite } = useRole()
+  const { canWrite, can } = useRole()
 
   const load = () => { api.hosts().then(setData).catch((e) => setError(e.message)) }
   useEffect(() => {
@@ -84,10 +84,10 @@ export default function Hosts() {
         </td>
         <td>
           <div className="vm-actions">
-            {canWrite && (c.connected && st.tone === 'ok'
+            {can(host.name) && (c.connected && st.tone === 'ok'
               ? modules_effective.length > 0 && <SoftwareButtons target={host.name} onRun={(action) => run(action, host.name)} />
               : <button disabled={checking !== null} title="Log in once and read the system’s facts; changes nothing on the host" onClick={() => check(host.name)}><Icon name="plug" />{checking === host.name ? 'Checking…' : 'Check connection'}</button>)}
-            <button className="icon-btn" title={canWrite ? 'Edit' : 'Open'} aria-label={`${canWrite ? 'Edit' : 'Open'} ${host.name}`} onClick={() => go(`/hosts/${host.name}`)}><Icon name={canWrite ? 'edit' : 'eye'} /></button>
+            <button className="icon-btn" title={can(host.name) ? 'Edit' : 'Open'} aria-label={`${can(host.name) ? 'Edit' : 'Open'} ${host.name}`} onClick={() => go(`/hosts/${host.name}`)}><Icon name={can(host.name) ? 'edit' : 'eye'} /></button>
           </div>
         </td>
       </tr>

@@ -22,7 +22,7 @@ import ipaddress
 import logging
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Container
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -141,15 +141,17 @@ class Plan:
     def errors(self) -> list[Change]:
         return [c for c in self.changes if c.kind == "error"]
 
-    def summary(self) -> dict:
+    def summary(self, only: Container[str] | None = None) -> dict:
         counts: dict[str, int] = {}
         for c in self.changes:
-            counts[c.kind] = counts.get(c.kind, 0) + 1
+            if only is None or c.vm in only:
+                counts[c.kind] = counts.get(c.kind, 0) + 1
         return counts
 
-    def to_dict(self) -> dict:
-        return {"checked": self.checked, "summary": self.summary(),
-                "changes": [c.to_dict() for c in self.changes]}
+    def to_dict(self, only: Container[str] | None = None) -> dict:
+        """``only``: just the changes of these machines."""
+        return {"checked": self.checked, "summary": self.summary(only),
+                "changes": [c.to_dict() for c in self.changes if only is None or c.vm in only]}
 
 
 # --- desired / actual -----------------------------------------------------------------

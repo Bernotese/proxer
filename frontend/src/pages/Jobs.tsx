@@ -55,7 +55,7 @@ function TriggerIcons({ out }: { out: JobDefOut }) {
 }
 
 function JobsHome() {
-  const { canWrite } = useRole()
+  const { canWrite, writes } = useRole()
   const [defs, defsError, reloadDefs] = usePoll(() => api.jobDefs(), 3000)
   const [jobs] = usePoll(() => api.jobs(), 3000)
   const [error, setError] = useState<string | null>(null)
@@ -112,9 +112,10 @@ function JobsHome() {
                       {o.next && <> · next {when(o.next)}</>}
                     </div>
                   </div>
-                  {canWrite && <div className="row gap">
+                  {/* a limited account is only shown the jobs that stay on its machines */}
+                  {writes && <div className="row gap">
                     <button disabled={busy} title={busy ? 'Another run is in progress' : 'Start a run of this job now'} onClick={() => runNow(o.job.id, Object.keys(o.job.params).length > 0)}>▶ Run</button>
-                    <button onClick={() => go(`/jobs/def/${o.job.id}/edit`)}>Edit</button>
+                    {canWrite && <button onClick={() => go(`/jobs/def/${o.job.id}/edit`)}>Edit</button>}
                   </div>}
                 </div>
               )
@@ -177,7 +178,7 @@ function RunDialog({ out, onClose }: { out: JobDefOut; onClose: () => void }) {
 }
 
 function JobDetail({ id }: { id: string }) {
-  const { canWrite } = useRole()
+  const { canWrite, writes, canOn } = useRole()
   const [out, error, reload] = usePoll(() => api.jobDef(id), 3000, [id])
   const [err, setErr] = useState<string | null>(null)
   const [running, setRunning] = useState(false)
@@ -207,11 +208,11 @@ function JobDetail({ id }: { id: string }) {
           <h1>{j.name || j.id} {!j.enabled && <Badge>disabled</Badge>}</h1>
           <p className="muted">{j.description || <code>jobs/{j.id}.yaml</code>}</p>
         </div>
-        {canWrite && <div className="row gap">
-          {confirmDelete
+        {writes && <div className="row gap">
+          {canWrite && (confirmDelete
             ? <><span className="muted small">Delete this job? Its runs stay.</span><button onClick={() => setConfirmDelete(false)}>Keep</button><button className="danger" onClick={remove}>Delete</button></>
-            : <button onClick={() => setConfirmDelete(true)}>Delete</button>}
-          <button onClick={() => go(`/jobs/def/${id}/edit`)}>Edit</button>
+            : <button onClick={() => setConfirmDelete(true)}>Delete</button>)}
+          {canWrite && <button onClick={() => go(`/jobs/def/${id}/edit`)}>Edit</button>}
           <button className="primary" disabled={out.running} title={out.running ? 'A run of this job is in progress' : 'Start a run of this job now'} onClick={run}>▶ Run</button>
         </div>}
       </header>
@@ -272,7 +273,7 @@ function JobDetail({ id }: { id: string }) {
                     <td className="small">{r.source}{r.actor && r.actor !== 'user' && r.actor !== r.source ? ` · ${r.actor}` : ''}</td>
                     <td className="small">{when(r.started ?? r.created)}</td>
                     <td className="small">{duration(r.started ?? r.created, r.finished)}</td>
-                    <td>{canWrite && r.status !== 'running' && r.status !== 'queued' && <button className="small" onClick={(e) => { e.stopPropagation(); rerun(r.id) }}>↻ Rerun</button>}</td>
+                    <td>{canOn(r.machines) && r.status !== 'running' && r.status !== 'queued' && <button className="small" onClick={(e) => { e.stopPropagation(); rerun(r.id) }}>↻ Rerun</button>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -288,7 +289,7 @@ function JobDetail({ id }: { id: string }) {
 type Section = { stage: number | null; step: number | null; host: string | null; line: number }
 
 function RunView({ id }: { id: string }) {
-  const { canWrite } = useRole()
+  const { canOn } = useRole()
   const [job, setJob] = useState<JobFull | null>(null)
   const [lines, setLines] = useState<string[]>([])
   const [events, setEvents] = useState<JobEvent[]>([])
@@ -370,7 +371,7 @@ function RunView({ id }: { id: string }) {
             </p>
           )}
         </div>
-        {canWrite && status && <div className="row gap">
+        {job && canOn(job.machines) && status && <div className="row gap">
           {running && <button disabled={job?.cancel_requested} onClick={cancel}>■ Cancel</button>}
           {!running && <button title="Start a new run with the same action, target and options" onClick={rerun}>↻ Rerun</button>}
         </div>}

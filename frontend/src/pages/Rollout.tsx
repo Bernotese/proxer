@@ -129,7 +129,9 @@ export default function RolloutPage({ vm }: { vm?: string }) {
   const launching = useRef(false)
   const startError = useRef<HTMLDivElement>(null)
   const [flash] = useState(takeFlash)
-  const { canWrite, role } = useRole()
+  const { can, limited, role } = useRole()
+  const canWrite = can(vm)
+  const mayDelete = can(vm, 'delete')
 
   // What the start handler trusts: set and cleared in the same tick as the read, not one render later.
   const freshPlan = useRef(false)
@@ -162,7 +164,8 @@ export default function RolloutPage({ vm }: { vm?: string }) {
 
   // A physical host has no Proxmox part: only the modules and the drift check run for it.
   const physical = !!vm && data?.guests.vms.find((g) => g.vm === vm)?.kind === 'host'
-  const modes = physical ? MODES.filter((x) => !['deploy', 'apply'].includes(x.action)) : MODES
+  // A drift check is about every machine: not for somebody who is limited to some.
+  const modes = MODES.filter((x) => !(physical && ['deploy', 'apply'].includes(x.action)) && !(limited && x.action === 'drift'))
   const mode = modes.some((x) => x.action === picked) ? picked : 'configure'
   const views = useMemo(() => {
     if (!data) return {}
@@ -263,8 +266,8 @@ export default function RolloutPage({ vm }: { vm?: string }) {
             </div>
             <div className="ro-go">
               <div className="stack-tight">
-                {canWrite && hasDestroy && <label className="check"><input type="checkbox" checked={allowDestroy} disabled={!fresh} onChange={(e) => setAllowDestroy(e.target.checked)} /> <span>Allow destroying <strong className="mono">{destroys.join(', ')}</strong>: no longer in the spec, the VM and its disks are deleted</span></label>}
-                {canWrite && hasReplace && <label className="check"><input type="checkbox" checked={allowReplace} disabled={!fresh} onChange={(e) => setAllowReplace(e.target.checked)} /> <span>Allow replacing <strong className="mono">{replaces.join(', ')}</strong>: the image, storage or node changed, so the VM is destroyed and built again. All data on its disks is lost</span></label>}
+                {mayDelete && hasDestroy && <label className="check"><input type="checkbox" checked={allowDestroy} disabled={!fresh} onChange={(e) => setAllowDestroy(e.target.checked)} /> <span>Allow destroying <strong className="mono">{destroys.join(', ')}</strong>: no longer in the spec, the VM and its disks are deleted</span></label>}
+                {mayDelete && hasReplace && <label className="check"><input type="checkbox" checked={allowReplace} disabled={!fresh} onChange={(e) => setAllowReplace(e.target.checked)} /> <span>Allow replacing <strong className="mono">{replaces.join(', ')}</strong>: the image, storage or node changed, so the VM is destroyed and built again. All data on its disks is lost</span></label>}
                 {blocked && <span className="ro-why" role="alert">{blocked}</span>}
                 {!blocked && hints.map((h) => <span key={h} className="muted small ro-hint">{h}</span>)}
                 {!blocked && hints.length === 0 && <span className="muted small">{m.text}</span>}
@@ -274,13 +277,13 @@ export default function RolloutPage({ vm }: { vm?: string }) {
                 ? <button className={starting ? 'primary starting' : 'primary'} disabled={!starting && !!blocked} aria-disabled={starting || undefined} title={blocked ?? undefined} onClick={start}>
                     <span className="swap-label" data-other={starting ? label : STARTING}><span><Icon name="play" /> {starting ? STARTING : label}</span></span>
                   </button>
-                : <ReadOnlyNote role={role} what="you can read the plan but not run it" />}
+                : <ReadOnlyNote role={role} what={limited && !vm ? 'open the rollout of one of your machines to run it' : 'you can read the plan but not run it'} />}
             </div>
             <span className="sr-only" role="status">{starting ? 'Starting the run…' : ''}</span>
             {error && <div ref={startError} className="ro-error"><ErrorBox error={error} /></div>}
           </Card>
 
-          <SpecStage r={data} on />
+          {!limited && <SpecStage r={data} on />}
           {!physical && <ProxmoxStage r={data} on={active.includes('proxmox')} />}
           <GuestStage r={data} on={active.includes('guests')} check={mode === 'check'} />
           <VerifyStage r={data} on={active.includes('verify')} />

@@ -11,7 +11,7 @@ vi.mock('../api', async (original) => ({
   ...(await original<typeof import('../api')>()),
   api: new Proxy({}, { get: (_, method: string) => (...args: unknown[]) => (calls[method] ? calls[method](...args) : new Promise(() => {})) }),
 }))
-vi.mock('../me', () => ({ useRole: () => ({ canWrite: true, admin: true, role: 'admin' }) }))
+vi.mock('../me', () => ({ useRole: () => ({ canWrite: true, can: () => true, limited: false, admin: true, role: 'admin' }) }))
 
 const run = (status: string) => ({ id: '0a1b2c3d4e5f', action: 'updates', target: null, status }) as unknown as Job
 

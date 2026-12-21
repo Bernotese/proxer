@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
+from .access import Machines, check_run, run_machines
 from .engine import EngineError
 from .engine.service import Engine
 from .engine.vms import ApplyOptions, confirmed_values
@@ -52,6 +53,12 @@ class Job:
     commit: str | None = None  # the workspace commit (full hash) the run started from
     cancel_requested: bool = False
     stopped_early: bool = False  # the engine saw the cancel request and skipped work because of it
+    # The machines the run works on, fixed when it starts; None: not (only) about machines it names (see
+    # access.run_machines). Who may see only some machines sees a run when all of its machines are among them.
+    machines: list[str] | None = None
+    # Set for a run that a limited account started: a job definition resolves its hosts again when it runs,
+    # and must not reach any other machine then.
+    limited_to: set[str] | None = field(default=None, repr=False)
     pipeline: dict | None = None  # stages -> steps -> status (+ per-host status) of a pipeline run
     cond: threading.Condition = field(default_factory=threading.Condition, repr=False)
 
@@ -116,6 +123,8 @@ class Job:
                   created=data["created"], finished=data.get("finished"), job_def=data.get("job_def"),
                   actor=data.get("actor"), params=data.get("params") or {}, rerun_of=data.get("rerun_of"),
                   started=data.get("started"), pipeline=data.get("pipeline"), commit=data.get("commit"))
+        # saved before runs knew their machines: an ad-hoc run names its one, a pipeline counts as unknown
+        job.machines = data["machines"] if "machines" in data else run_machines(job.action, job.target)
         job.lines = list(data.get("log") or [])
         job.events = list(data.get("events") or [])
         return job
@@ -126,7 +135,7 @@ class Job:
                 "source": self.source, "status": self.status, "created": self.created,
                 "finished": self.finished, "lines": len(self.lines), "job_def": self.job_def,
                 "actor": self.actor, "params": self.params, "rerun_of": self.rerun_of, "started": self.started,
-                "commit": self.commit,
+                "commit": self.commit, "machines": self.machines,
                 "cancel_requested": self.cancel_requested, "stages": stages}
 
 
@@ -196,6 +205,8 @@ class JobRunner:
         self.engine = engine
         self.after = after or (lambda job: None)  # called after every job (commit, cache clear)
         self.notify = notify  # called at the end of every run with its final status
+        # The machines whoever starts a run is limited to (access.py); None: not limited.
+        self.access: Callable[[str | None], Machines] = lambda actor: None
         self.interrupted: list[Job] = []  # runs that load() marked failed
         self.jobs: dict[str, Job] = {}
         self._lock = threading.RLock()
@@ -254,11 +265,15 @@ class JobRunner:
                jobdef: JobDef | None = None, params: dict | None = None, rerun_of: str | None = None) -> Job:
         if action != "pipeline":
             options = check_options(action, options)  # ValueError for loose or unknown options
+        machines = run_machines(action, target, jobdef, self.engine.store.list_machines)
+        limit = self.access(actor)
+        check_run(limit, action, options or {}, machines)  # AccessDenied before anything is touched
         with self._lock:
             if self.busy():
                 raise JobBusy(next((j for j in self.jobs.values() if j.status in ("queued", "running")), None))
             job = Job(id=uuid.uuid4().hex[:12], action=action, target=target, options=options or {}, source=source,
-                      actor=actor, job_def=jobdef.id if jobdef else None, params=params or {}, rerun_of=rerun_of)
+                      actor=actor, job_def=jobdef.id if jobdef else None, params=params or {}, rerun_of=rerun_of,
+                      machines=machines, limited_to=None if limit is None else set(machines or []))
             self.jobs[job.id] = job
         self._save(job)
         log.info("job %s started: %s %s (source %s, by %s)", job.id, action, target or "-", source, actor or "-")
