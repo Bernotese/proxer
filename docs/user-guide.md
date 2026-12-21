@@ -1995,7 +1995,7 @@ route of the API that is not on the short list below.
 | Certificates | `list_certificates`, `get_certificate`, `save_certificate`, `delete_certificate` |
 | Secret store | `list_secrets`, `get_secret`, `reveal_secret`, `put_secret`, `delete_secret`, `generate_secret`, `list_secret_envs`, `secrets_usage`, `secrets_audit`, `list_secret_approvals`, `approve_secret_use`, `revoke_secret_approval`, `list_discord_webhooks`, `test_discord_webhook` |
 | Workspace and history | `list_files`, `read_file`, `history`, `get_commit`, `pending_commits`, `get_git_remote`, `get_settings` |
-| Admin token only | `save_settings`, `get_logs`, `test_git_remote`, `sync_git_remote`, `new_git_remote_key`, `forget_git_remote_host_keys` |
+| Admin token only | `save_settings`, `list_notification_events`, `get_logs`, `test_git_remote`, `sync_git_remote`, `new_git_remote_key`, `forget_git_remote_host_keys` |
 
 **How an agent learns to use it.** It needs no knowledge of Proxer in advance:
 

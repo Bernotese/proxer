@@ -533,6 +533,9 @@ TOOLS: list[Tool] = [
                           "get_settings, change it, send it back; see get_schema('settings'). Ask the user first.",
          "PUT", lambda a: "/api/settings", {"settings": _obj("the whole settings object")}, ["settings"],
          body=lambda a: a["settings"], sample="/api/settings", read_only=False, destructive=True),
+    Tool("list_notification_events", "The events a notification channel of the settings can subscribe to: id, label, "
+                                     "hint, and whether it is on by default. Admin token only.", "GET",
+         lambda a: "/api/notifications/events", sample="/api/notifications/events"),
     Tool("get_logs", "Proxer's own service log (admin token only): the newest lines at `level` or above, oldest "
                      "first. after = the seq of the last line you have, q filters by text. Lines never hold secrets.",
          "GET", lambda a: "/api/logs",
