@@ -9,6 +9,7 @@ import type {
   DnsConfig, DnsItem, DnsRecordSpec, DnsStatus, HostScope, Integration, IntegrationDetail, IntegrationTest, IntegrationType, MachineRef,
 } from '../types'
 import { DnsSummary, connectionState } from './Integrations'
+import NasSection, { NasOverviewPanel } from './IntegrationNas'
 import ProxySection from './IntegrationProxy'
 import { HostPicker } from './JobEditor'
 import { when } from './jobUtils'
@@ -21,6 +22,8 @@ const blank = (): Integration => ({
 })
 /** The keys every DNS connection has; anything else in a provider's schema is drawn as a plain field. */
 const DNS_KEYS = new Set(['zone', 'records', 'machines'])
+/** Edited on the tab Datasets and shares. */
+const NAS_KEYS = new Set(['datasets', 'nfs', 'smb'])
 
 /** What the diff calls a record, in the words and lamps of the UI. */
 const STATUS: Record<DnsStatus, { tone: Tone; word: string; help: string }> = {
@@ -44,12 +47,12 @@ export default function IntegrationEditor({ id }: { id?: string }) {
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [test, setTest] = useState<IntegrationTest | 'running' | null>(null)
-  const [tab, setTab] = useState<'records' | 'connection'>(id ? 'records' : 'connection')
+  const [tab, setTab] = useState<'records' | 'shares' | 'connection'>(id ? 'records' : 'connection')
   const dirty = !!draft && JSON.stringify(draft) !== clean
   const leave = useDirtyGuard(dirty && canWrite)
 
   const take = (d: IntegrationDetail) => {
-    const { label: _l, capabilities: _c, status: _s, dns_counts: _n, dns_checked: _k, proxy_counts: _pn, proxy_checked: _pk, dns: _d, owned: _o, desired: _w, notes: _t, ...conn } = d
+    const { label: _l, capabilities: _c, status: _s, dns_counts: _n, dns_checked: _k, proxy_counts: _pn, proxy_checked: _pk, nas_counts: _nn, nas_checked: _nk, dns: _d, owned: _o, desired: _w, notes: _t, ...conn } = d
     setDetail(d); setDraft(conn); setClean(JSON.stringify(conn))
   }
   useEffect(() => {
@@ -62,7 +65,8 @@ export default function IntegrationEditor({ id }: { id?: string }) {
   const saved = useMemo(() => JSON.parse(clean) as Integration | null, [clean])
   const isDns = !!type?.capabilities.includes('dns')
   const isProxy = !!type?.capabilities.includes('proxy')
-  const hasTabs = isDns || isProxy
+  const isNas = !!type?.capabilities.includes('nas')
+  const hasTabs = isDns || isProxy || isNas
   if (!draft) return <><header className="page-head"><h1>Connection</h1></header><ErrorBox error={error} /></>
 
   const set = (patch: Partial<Integration>) => { setDraft({ ...draft, ...patch }); setTest(null) }
@@ -85,14 +89,14 @@ export default function IntegrationEditor({ id }: { id?: string }) {
     } catch (e) { setError((e as Error).message) } finally { setSaving(false) }
   }
   const remove = async () => {
-    if (!id || !window.confirm(`Remove the connection ${id}? ${isProxy ? 'Proxy hosts and certificates on the proxy' : 'Records Proxer created on the server'} stay there.`)) return
+    if (!id || !window.confirm(`Remove the connection ${id}? ${isProxy ? 'Proxy hosts and certificates on the proxy' : isNas ? 'Datasets and shares on the NAS' : 'Records Proxer created on the server'} stay there.`)) return
     try { const r = await api.deleteIntegration(id); leave(); setFlash(r.note ?? null); go('/integrations') } catch (e) { setError((e as Error).message) }
   }
   const runTest = async () => {
     setTest('running'); setError(null)
     try { setTest(await api.testIntegration(draft.id || 'draft', draft)) } catch (e) { setTest(null); setError((e as Error).message) }
   }
-  const run = async (action: 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply') => {
+  const run = async (action: 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply') => {
     setError(null)
     try { const job = await api.startJob(action, id); go(`/jobs/${job.id}`) } catch (e) { setError((e as Error).message) }
   }
@@ -126,18 +130,25 @@ export default function IntegrationEditor({ id }: { id?: string }) {
             <button title="Compare the proxy hosts and certificates on the proxy with what Proxer wants. Changes nothing." onClick={() => run('proxy-check')}>Check</button>
             <button className="primary" title="Create and update the proxy hosts, upload renewed certificates, remove Proxer’s own hosts that are no longer wanted. Conflicts are left alone." onClick={() => run('proxy-apply')}>Apply</button>
           </>}
+          {canWrite && id && isNas && !dirty && draft.enabled && <>
+            <button title="Compare the datasets and shares on the NAS with what Proxer wants. Changes nothing." onClick={() => run('nas-check')}>Check</button>
+            <button className="primary" title="Create and update the datasets, volumes and shares; remove Proxer’s own shares that are no longer wanted (their files stay). Conflicts are left alone, data is never deleted." onClick={() => run('nas-apply')}>Apply</button>
+          </>}
         </div>
       </header>
       <ErrorBox error={error} />
       {id && hasTabs && (
         <div className="tabs" role="tablist">
-          <button role="tab" aria-selected={tab === 'records'} className={tab === 'records' ? 'tab active' : 'tab'} onClick={() => setTab('records')}>{isProxy ? 'Proxy hosts' : 'DNS records'}</button>
-          <button role="tab" aria-selected={tab === 'connection'} className={tab === 'connection' ? 'tab active' : 'tab'} onClick={() => setTab('connection')}>{isProxy ? 'Connection' : 'Connection and wanted records'}{dirty ? ' •' : ''}</button>
+          <button role="tab" aria-selected={tab === 'records'} className={tab === 'records' ? 'tab active' : 'tab'} onClick={() => setTab('records')}>{isProxy ? 'Proxy hosts' : isNas ? 'Overview' : 'DNS records'}</button>
+          {isNas && <button role="tab" aria-selected={tab === 'shares'} className={tab === 'shares' ? 'tab active' : 'tab'} onClick={() => setTab('shares')}>Datasets and shares</button>}
+          <button role="tab" aria-selected={tab === 'connection'} className={tab === 'connection' ? 'tab active' : 'tab'} onClick={() => setTab('connection')}>{isDns ? 'Connection and wanted records' : 'Connection'}{dirty ? ' •' : ''}</button>
         </div>
       )}
 
       {id && isDns && tab === 'records' && detail && <Records machines={vms} detail={detail} canWrite={canWrite} onAdopt={adopt} />}
       {id && isProxy && tab === 'records' && detail && saved && <ProxySection conn={saved} canWrite={canWrite} locked={dirty} onSaved={take} />}
+      {id && isNas && tab === 'records' && <NasOverviewPanel id={id} />}
+      {id && isNas && tab === 'shares' && saved && <NasSection conn={saved} canWrite={canWrite} locked={dirty} onSaved={take} />}
 
       {(tab === 'connection' || !id || !hasTabs) && (
         <FormArea readOnly={!canWrite}>
@@ -170,7 +181,7 @@ export default function IntegrationEditor({ id }: { id?: string }) {
                   )}
                   <Field label="Secret" hint={type?.credentials_help || 'The name of the secret-store entry that holds the token, key or password. The value never leaves the secret store.'}>
                     <span className="row gap center">
-                      <input className="mono grow" value={draft.credentials.secret ?? ''} placeholder={isProxy ? 'npm/password' : 'dns/token'} onChange={(e) => set({ credentials: { ...draft.credentials, secret: e.target.value.trim() || null } })} />
+                      <input className="mono grow" value={draft.credentials.secret ?? ''} placeholder={isProxy ? 'npm/password' : isNas ? 'truenas/api-key' : 'dns/token'} onChange={(e) => set({ credentials: { ...draft.credentials, secret: e.target.value.trim() || null } })} />
                       <SecretRefButton plain onInsert={(name) => set({ credentials: { ...draft.credentials, secret: name } })} />
                     </span>
                   </Field>
@@ -182,7 +193,9 @@ export default function IntegrationEditor({ id }: { id?: string }) {
                       <textarea className="mono" rows={3} spellCheck={false} value={draft.tls.ca ?? ''} placeholder="-----BEGIN CERTIFICATE-----" onChange={(e) => set({ tls: { ...draft.tls, ca: e.target.value || null } })} />
                     </Field>
                   </>}
-                  {draft.endpoint.toLowerCase().startsWith('http://') && <p className="warn-text small">Plain http: the credentials cross the network unencrypted.</p>}
+                  {draft.endpoint.toLowerCase().startsWith('http://') && (type?.https_only
+                    ? <p className="bad-text small">{type.label} needs an https:// address.</p>
+                    : <p className="warn-text small">Plain http: the credentials cross the network unencrypted.</p>)}
                   <div className="row gap center wrap">
                     <button type="button" disabled={!draft.type || !draft.endpoint || (isDns && !cfg.zone) || test === 'running'} onClick={runTest}>{test === 'running' ? 'Testing…' : 'Test connection'}</button>
                     {test && test !== 'running' && (
@@ -192,7 +205,7 @@ export default function IntegrationEditor({ id }: { id?: string }) {
                 </div>
               </Card>
               {type && !isDns && !isProxy && Object.keys(type.config_schema.properties ?? {}).length > 0 && (
-                <Card title="Settings"><Extras type={type} config={draft.config} onChange={setCfg} skip={new Set()} /></Card>
+                <Card title="Settings"><Extras type={type} config={draft.config} onChange={setCfg} skip={NAS_KEYS} /></Card>
               )}
             </div>
 

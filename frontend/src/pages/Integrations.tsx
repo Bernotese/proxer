@@ -4,6 +4,7 @@ import { Badge, Card, Empty, ErrorBox, Led, type Tone } from '../components/ui'
 import { go, takeFlash } from '../router'
 import { useRole } from '../me'
 import type { DnsCounts, IntegrationOut } from '../types'
+import { NasSummary } from './IntegrationNas'
 import { ProxySummary } from './IntegrationProxy'
 import { when } from './jobUtils'
 
@@ -38,11 +39,12 @@ export default function Integrations() {
   useEffect(() => {
     api.integrations().then((r) => { setRows(r.integrations); setBroken(r.broken) }).catch((e) => setError(e.message))
   }, [])
-  const run = async (action: 'dns-check' | 'dns-apply' | 'proxy-check') => {
+  const run = async (action: 'dns-check' | 'dns-apply' | 'proxy-check' | 'nas-check') => {
     setError(null)
     try { const job = await api.startJob(action); go(`/jobs/${job.id}`) } catch (e) { setError((e as Error).message) }
   }
   const dns = (rows ?? []).filter((i) => i.enabled && i.capabilities.includes('dns'))
+  const storage = (rows ?? []).filter((i) => i.enabled && i.capabilities.includes('nas'))
   const proxies = (rows ?? []).filter((i) => i.enabled && i.capabilities.includes('proxy'))
 
   return (
@@ -50,12 +52,13 @@ export default function Integrations() {
       <header className="page-head">
         <div>
           <h1>Integrations</h1>
-          <p className="muted">Applications Proxer manages over their API. A connection names the endpoint and a secret with the credentials; DNS connections keep the records of your machines up to date, a proxy connection (Nginx Proxy Manager) its proxy hosts and certificates.</p>
+          <p className="muted">Applications Proxer manages over their API. A connection names the endpoint and a secret with the credentials; DNS connections keep the records of your machines up to date, a proxy connection (Nginx Proxy Manager) its proxy hosts and certificates, a NAS connection (TrueNAS) datasets and shares.</p>
         </div>
         {canWrite && (
           <div className="row gap">
             {dns.length > 0 && <button title="Compare the records of every enabled DNS connection with what Proxer wants (changes nothing)" onClick={() => run('dns-check')}>Check DNS</button>}
             {proxies.length > 0 && <button title="Compare the proxy hosts of every enabled proxy connection with what Proxer wants (changes nothing)" onClick={() => run('proxy-check')}>Check proxies</button>}
+            {storage.length > 0 && <button title="Compare the datasets and shares of every enabled NAS connection with what Proxer wants (changes nothing)" onClick={() => run('nas-check')}>Check NAS</button>}
             <button className="primary" onClick={() => go('/integrations/new')}>+ New connection</button>
           </div>
         )}
@@ -65,7 +68,7 @@ export default function Integrations() {
       {Object.entries(broken).map(([file, why]) => <div key={file} className="error" role="alert"><code>{file}</code> does not load and is ignored: {why}</div>)}
       {rows && rows.length === 0 ? (
         <Empty title="No connection yet" action={canWrite ? <button className="primary" onClick={() => go('/integrations/new')}>+ New connection</button> : undefined}>
-          Connect a DNS server (Pi-hole, AdGuard Home, Technitium, UniFi or Cloudflare) and Proxer creates and updates the DNS records of your machines; connect Nginx Proxy Manager and Proxer manages its proxy hosts and their certificates.
+          Connect a DNS server (Pi-hole, AdGuard Home, Technitium, UniFi or Cloudflare) and Proxer creates and updates the DNS records of your machines; connect Nginx Proxy Manager and Proxer manages its proxy hosts and their certificates; connect TrueNAS to see its pools and disks and to manage datasets, volumes and shares.
         </Empty>
       ) : rows && (
         <Card>
@@ -83,7 +86,7 @@ export default function Integrations() {
                       </td>
                       <td>{i.label}</td>
                       <td className="mono small">{i.endpoint}</td>
-                      <td>{i.capabilities.includes('dns') ? <DnsSummary counts={i.dns_counts} /> : i.capabilities.includes('proxy') ? <ProxySummary counts={i.proxy_counts} /> : '—'}</td>
+                      <td>{i.capabilities.includes('dns') ? <DnsSummary counts={i.dns_counts} /> : i.capabilities.includes('proxy') ? <ProxySummary counts={i.proxy_counts} /> : i.capabilities.includes('nas') ? <NasSummary counts={i.nas_counts} /> : '—'}</td>
                       <td className="small">{when(i.status?.checked)}</td>
                     </tr>
                   )

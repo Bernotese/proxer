@@ -240,7 +240,8 @@ TOOLS: list[Tool] = [
                       "destroy, dns-check (DNS records of the connections: what is missing, different or in "
                       "conflict; read-only) and dns-apply (create and update them; target = connection id), "
                       "proxy-check and proxy-apply (proxy hosts and certificates of a proxy connection, the same "
-                      "way). "
+                      "way), "
+                      "nas-check and nas-apply (datasets, volumes and shares of a NAS connection, the same way). "
                       "certificate (issue or renew a Let's Encrypt certificate: target = certificate id, "
                       "or none for every enabled one that is due; options.force). "
                       "apply/deploy take options allow_destroy, allow_replace (replace = a VM whose image, "
@@ -253,8 +254,10 @@ TOOLS: list[Tool] = [
          "POST", lambda a: "/api/jobs",
          {"action": {"type": "string", "enum": ["plan", "apply", "configure", "check", "deploy", "destroy", "drift",
                                                 "image-build", "power", "updates", "upgrade", "dns-check",
-                                                "dns-apply", "proxy-check", "proxy-apply", "certificate"]},
-          "target": {"type": "string", "description": "VM name (image id; connection id for dns-* and proxy-*; "
+                                                "dns-apply", "proxy-check", "proxy-apply", "nas-check",
+                                                "nas-apply", "certificate"]},
+          "target": {"type": "string", "description": "VM name (image id; connection id for dns-*, proxy-* and "
+                                                      "nas-*; "
                                                       "certificate id); omit for all"},
           "options": OBJ}, ["action"],
          body=lambda a: {"action": a["action"], "target": a.get("target"), "options": a.get("options") or {}},
@@ -274,7 +277,8 @@ TOOLS: list[Tool] = [
          body=lambda a: {"params": a.get("params") or {}}, sample="/api/job-defs/x/run", read_only=False),
     # --- integrations ------------------------------------------------------------------------
     Tool("list_integrations", "Connections to external applications (DNS servers: Pi-hole, AdGuard Home, Technitium, "
-                              "UniFi, Cloudflare) with capabilities, last status and DNS counts.", "GET",
+                              "UniFi, Cloudflare; Nginx Proxy Manager; TrueNAS) with capabilities, last status "
+                              "and the counts of the last check.", "GET",
          lambda a: "/api/integrations", sample="/api/integrations"),
     Tool("list_integration_types", "The providers a connection can use: type, capabilities, supported products and "
                                    "versions, what the credentials must be and the JSON Schema of `config`.", "GET",
@@ -284,7 +288,8 @@ TOOLS: list[Tool] = [
          lambda a: f"/api/integrations/{_q(a['id'])}", {"id": S}, ["id"], sample="/api/integrations/x"),
     Tool("save_integration", "Create or replace a connection (integrations/<id>.yaml, committed). credentials.secret "
                              "names a secret-store entry you can read; the secret itself never goes into the file. "
-                             "Changes nothing on the application until a dns-apply job runs.", "PUT",
+                             "Changes nothing on the application until a dns-apply, proxy-apply or nas-apply job "
+                             "runs.", "PUT",
          lambda a: f"/api/integrations/{_q(a['integration'].get('id', ''))}", {"integration": OBJ}, ["integration"],
          body=lambda a: a["integration"], sample="/api/integrations/x", read_only=False),
     Tool("delete_integration", "Remove a connection from the workspace. Records on the application stay.", "DELETE",
@@ -327,6 +332,24 @@ TOOLS: list[Tool] = [
          {"id": S, "host_ids": {"type": "array", "items": {"type": "integer"}}}, ["id", "host_ids"],
          body=lambda a: {"host_ids": a["host_ids"], "confirm": True}, sample="/api/integrations/x/proxy/import",
          read_only=False),
+    Tool("get_nas", "The datasets, volumes, NFS and SMB shares of a NAS connection (TrueNAS): the last check (items: "
+                    "ok, create, update, conflict, error, delete, foreign). The wanted ones are config.datasets, "
+                    "config.nfs and config.smb of the connection (save_integration); start a nas-check job for "
+                    "fresh data.", "GET",
+         lambda a: f"/api/integrations/{_q(a['id'])}/nas", {"id": S}, ["id"], sample="/api/integrations/x/nas"),
+    Tool("get_nas_overview", "The state of a NAS, read now: pools with capacity and health, disks with temperatures, "
+                             "alerts, utilisation and whether an update is available.", "GET",
+         lambda a: f"/api/integrations/{_q(a['id'])}/nas/overview", {"id": S}, ["id"],
+         sample="/api/integrations/x/nas/overview"),
+    Tool("adopt_nas_item", "Take over a dataset, volume or share on a NAS that is not Proxer's. A wanted one "
+                           "(conflict) may be changed by the next nas-apply; any other is written into the connection "
+                           "as it is. kind, key and share_id = what the check showed (kind, key, id). Changes "
+                           "nothing on the NAS; ask the user first.",
+         "POST", lambda a: f"/api/integrations/{_q(a['id'])}/nas/adopt",
+         {"id": S, "kind": {"type": "string", "enum": ["dataset", "nfs", "smb"]}, "key": S,
+          "share_id": {"type": "integer"}}, ["id", "kind", "key"],
+         body=lambda a: {"kind": a["kind"], "key": a["key"], "id": a.get("share_id")},
+         sample="/api/integrations/x/nas/adopt", read_only=False),
     # --- secret store ------------------------------------------------------------------------
     Tool("list_secrets", "Secret-store entries you may list: name, kind, environment, description, where used. "
                          "Never values.", "GET", lambda a: "/api/secrets",

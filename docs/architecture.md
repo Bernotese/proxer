@@ -49,7 +49,7 @@ AGENTS.md             guide for people and AIs; rewritten on every start
 .proxer/              runtime, git-ignored: jobs/ (runs), drift.json, updates.json, vulns.json,
                       outputs.json (addresses), schedules.json (trigger state), job-tokens.json
                       (hashes of the jobs' trigger tokens), vault.enc (secret store),
-                      vault-audit.jsonl, integrations.json (DNS records and proxy hosts Proxer owns,
+                      vault-audit.jsonl, integrations.json (DNS records, proxy hosts and NAS items Proxer owns,
                       certificate uploads, last checks),
                       osv/ (advisory cache), ssh/, certificates.json (per certificate: last
                       attempt, result, error, expiry, pending deploy job)
@@ -197,6 +197,7 @@ the workspace holds at that moment, so existing jobs keep running.
 | `vulns.py` | Vulnerability scan: package inventory of the guest and of running images, OSV.dev matching (querybatch + cached advisories), dpkg version compare, CVSS v3 score, fix state. |
 | `dns.py` | DNS records on connections: wanted records from the spec, diff with ownership, apply, take over (see Integrations). |
 | `proxy.py` | Proxy hosts on a proxy connection (Nginx Proxy Manager): wanted hosts, diff with ownership, certificates from the secret store, apply, take over, import (see Integrations). |
+| `nas.py` | Datasets, volumes, NFS and SMB shares on a NAS connection (TrueNAS): diff with ownership, apply, take over (see Integrations). |
 | `certs.py` | Let's Encrypt certificates: when one is due, the Certbot run, the DNS-01 hooks, the write to the secret store, the deploy job afterwards. |
 | `dnscheck.py` | A minimal DNS client: is a TXT record on every authoritative name server of its zone? |
 | `cron.py` | Five-field cron plus `@hourly/@daily/@weekly/@monthly`. |
@@ -307,6 +308,26 @@ pattern of `engine/importer.py`) maps hosts to `ProxyHostSpec`, lists what canno
 hosts whose import would later take something away (invisible certificate or access list, a domain
 already wanted elsewhere), writes the connection in one commit and records ownership without
 changing NPM.
+
+**NAS (`integrations/nas.py`, `integrations/truenas.py`, `engine/nas.py`, `nas_api.py`).**
+Capability `nas`, the same split again. `NasProvider` has no method that deletes a dataset or volume. The provider
+`truenas` speaks JSON-RPC 2.0 over a WebSocket (`wss://<host>/api/current`, TrueNAS 25.10+): one connection and login
+(`auth.login_ex`, user name and API key) per operation, https only, redirects refused. It uses the asyncio client
+of `websockets` on a private event loop; the library's threaded client can deadlock on TLS 1.3. `/api/current` and not a
+pinned version, because 25.10.9 fails on its own older versions. Faked in `tests/faketruenas.py` with a real TLS WebSocket.
+
+```
+ nas-check / nas-apply:
+   wanted  = config.datasets, config.nfs (machines → addresses), config.smb
+   actual  = pools, datasets, shares, services
+   owned   = nas_owned in .proxer/integrations.json (host id of the NAS; dataset names; share id + path or name)
+   diff    → ok | create | update | conflict | error | delete (shares only) | foreign
+   order   = datasets by depth, shares, services, then the removal of shares (skipped when anything failed)
+```
+
+Identities are the full dataset name, the path of an NFS share and the name of an SMB share. Ownership is saved after
+every step and is void when the NAS reports another host id. The overview is read live and cached for ten seconds; a part
+that fails is null and named in `notes`.
 
 ### Certificates
 
@@ -485,7 +506,10 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/integrations/{id}/proxy/import` | Every proxy host with what an import would do (`action`: add, update, same, conflict) and `not_imported` (redirection hosts, 404 hosts, streams). Read-only, write scope |
 | POST | `/api/integrations/{id}/proxy/import/preview`, `/api/integrations/{id}/proxy/import` | `{host_ids}`: per host the entry (`host`), the replaced one (`current`), `unmapped` and `conflicts`; with `confirm: true` the entries are written into `config.proxy_hosts` (one commit, same domains = replaced) and ownership is recorded; 409 and nothing written when any host has a conflict. Nothing changes on the proxy |
 | POST | `/api/mcp` | MCP server (Streamable HTTP, JSON-RPC: initialize, tools/list, tools/call). Each tool is one in-process REST call with the caller's token (`proxer/mcp.py`), so scopes and secret-store rules apply unchanged; `tools/list` shows only what the scope allows. `GET /api/mcp` answers 405 (no server-initiated stream) |
-| POST | `/api/jobs` `{action, target, options}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `image-build`, `power`, `updates`, `upgrade`, `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply` (target = connection id), `certificate` (target = certificate id or none = every enabled one, `options.force`). 409 with the running `job` when another run is in progress |
+| GET | `/api/integrations/{id}/nas` | NAS connection, without asking the NAS: the last check or apply (`report`: `items`, `counts`) and the wanted NFS shares with their machines resolved (`nfs`) |
+| GET | `/api/integrations/{id}/nas/overview` | Read from the NAS now (at most ten seconds old): `system`, `pools`, `disks`, `alerts`, `load`, `update`; null parts are explained in `notes` |
+| POST | `/api/integrations/{id}/nas/adopt` | Take over a dataset or share `{kind, key, id}`: a conflict becomes Proxer's, anything else is also written into the connection (one commit). 409 when it is gone, 422 when an entry cannot hold its settings. Changes nothing on the NAS |
+| POST | `/api/jobs` `{action, target, options}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `image-build`, `power`, `updates`, `upgrade`, `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply`, `nas-check`, `nas-apply` (target = connection id), `certificate` (target = certificate id or none = every enabled one, `options.force`). 409 with the running `job` when another run is in progress |
 | GET | `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/stream` | Runs, one run with log, events and pipeline state, live SSE |
 | POST | `/api/jobs/{id}/cancel`, `/api/jobs/{id}/rerun` | Cooperative cancel; run again |
 | GET/PUT/DELETE | `/api/job-defs`, `/api/job-defs/{id}` | Job definitions with last runs, next run, token state |

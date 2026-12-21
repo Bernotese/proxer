@@ -411,7 +411,7 @@ export type Connection = { pinned_endpoint: string | null; tls: 'ca' | 'system' 
 export type NodesInfo = { ok: boolean; error?: string; nodes?: Record<string, unknown>[]; storages?: { storage: string; content?: string }[]; bridges?: string[] }
 
 export type JobAction = 'plan' | 'apply' | 'configure' | 'check' | 'deploy' | 'destroy' | 'drift' | 'image-build' | 'power'
-  | 'updates' | 'upgrade' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'certificate'
+  | 'updates' | 'upgrade' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply' | 'certificate'
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 export type Job = {
   id: string; action: JobAction | 'pipeline'; target: string | null; options: Record<string, unknown>; source: string
@@ -434,7 +434,7 @@ export type JobFull = Job & { log: string[]; events: JobEvent[]; pipeline: Pipel
 
 // Job definitions (jobs/<id>.yaml)
 export type JobDefAction = 'configure' | 'check' | 'apply' | 'deploy' | 'plan' | 'drift' | 'updates' | 'upgrade'
-  | 'image-build' | 'power' | 'backup' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'certificate'
+  | 'image-build' | 'power' | 'backup' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply' | 'certificate'
 export type HostScope = { all: boolean; names: string[]; tags: string[]; exclude: string[] }
 export type PipelineStep = {
   name: string; action: JobDefAction; hosts: HostScope; modules: ModuleSelection[] | null
@@ -571,7 +571,7 @@ export type Variables = {
 }
 
 // --- integrations (connections to external applications) ---
-export type IntegrationCapability = 'dns' | 'txt' | 'proxy' | string
+export type IntegrationCapability = 'dns' | 'txt' | 'proxy' | 'nas' | string
 export type DnsRecordType = 'A' | 'AAAA' | 'CNAME'
 export type DnsRecordSpec = { name: string; type: DnsRecordType; value: string; ttl?: number | null }
 export type DnsMachines = { enabled: boolean; hosts: HostScope; pattern: string; ttl?: number | null }
@@ -601,6 +601,7 @@ export type IntegrationOut = Integration & {
   label: string; capabilities: IntegrationCapability[]; status: IntegrationStatus | null
   dns_counts: DnsCounts | null; dns_checked: number | null
   proxy_counts: ProxyCounts | null; proxy_checked: number | null
+  nas_counts: NasCounts | null; nas_checked: number | null
 }
 export type IntegrationDetail = IntegrationOut & {
   dns: DnsReport | null
@@ -610,7 +611,7 @@ export type IntegrationDetail = IntegrationOut & {
 }
 export type IntegrationType = {
   type: string; label: string; capabilities: IntegrationCapability[]; products: string
-  credentials_help: string; permissions: string; needs_username: boolean; default_endpoint: string
+  credentials_help: string; permissions: string; needs_username: boolean; default_endpoint: string; https_only: boolean
   config_schema: { properties?: Record<string, { type?: string; description?: string; default?: unknown; enum?: string[]; title?: string }> }
 }
 export type IntegrationTest = { ok: boolean; message: string; kind: string | null; checked: number }
@@ -657,6 +658,51 @@ export type ProxyImportEntry = {
   owned: boolean; target: string; enabled: boolean; certificate: string | null
 }
 export type ProxyNotImported = { kind: string; id: number; domains: string[] }
+
+// --- datasets and shares of a NAS connection (TrueNAS; integrations/nas.py, engine/nas.py) ---
+export type NasDatasetSpec = {
+  name: string; kind: 'filesystem' | 'volume'; comment: string; compression: 'inherit' | 'off' | 'lz4' | 'zstd'
+  quota_gib?: number | null; size_gib?: number | null; sparse: boolean; preset: 'generic' | 'nfs' | 'smb' | 'multiprotocol'
+}
+export type NasNfsSpec = {
+  path: string; comment: string; machines: string[]; clients: string[]; networks: string[]; everyone: boolean; readonly: boolean
+  access: 'squash' | 'root' | 'all'; map_user?: string | null; map_group?: string | null; enabled: boolean
+}
+export type NasSmbSpec = {
+  name: string; path: string; comment: string; readonly: boolean; browsable: boolean
+  purpose: 'default' | 'multiprotocol' | 'timemachine'; enabled: boolean
+}
+export type NasConfig = { datasets: NasDatasetSpec[]; nfs: NasNfsSpec[]; smb: NasSmbSpec[]; manage_services: boolean }
+export type NasShareKind = 'dataset' | 'nfs' | 'smb'
+export type NasStatus = ProxyStatus
+export type NasCounts = Record<NasStatus, number>
+export type NasItem = {
+  kind: NasShareKind | 'service'; key: string; status: NasStatus; id: number | null; owned: boolean
+  changes: ProxyChange[]; note: string; unmapped: string[]
+  path?: string | null; comment?: string; readonly?: boolean; enabled?: boolean; clients?: string[]; access?: string
+  type?: 'filesystem' | 'volume'; size?: number | null; quota?: number | null; used?: number; available?: number
+  encrypted?: boolean; locked?: boolean
+}
+export type NasReport = {
+  checked: number; mode: 'check' | 'apply'; ok: boolean; error: string | null
+  items: NasItem[]; counts: NasCounts; changed: number; failed: number
+}
+export type NasDetail = { id: string; report: NasReport | null; nfs: { path: string; hosts: string[]; error: string | null }[] }
+export type NasPool = {
+  name: string; status: string | null; healthy: boolean; warning: boolean; detail: string | null
+  used: number | null; available: number | null; raw_size: number | null; raw_allocated: number | null; fragmentation: number
+  scan: { kind: string; state: string; percentage: number | null; errors: number | null; ended: number | null } | null
+}
+/** GET /api/integrations/{id}/nas/overview: a part that could not be read is null and named in notes. */
+export type NasOverview = {
+  read: number; version: string; notes: string[]
+  system: { hostname: string; model: string | null; cpu: string | null; cores: number | null; memory: number | null; uptime: number | null; loadavg: number[] } | null
+  pools: NasPool[] | null
+  disks: { name: string; model: string; serial: string | null; size: number | null; type: string | null; pool: string | null; temperature: number | null }[] | null
+  alerts: { level: string; text: string; since: number | null }[] | null
+  load: { cpu: number | null; memory_available: number | null; disks: Record<string, { read: number; write: number }>; seconds: number } | null
+  update: { available: string | null; url: string | null; error: string | null } | null
+}
 
 // --- certificates (models.Certificate, engine/certs.py status) ---------------------------------
 export type Certificate = {

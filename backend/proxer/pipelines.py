@@ -289,7 +289,7 @@ def _run_step(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list
             rep.job.event("step_host", stage=rep.stage, step=rep.step, host=img, status=st)
         return ok
     if a in INTEGRATION_ACTIONS:
-        run = engine.proxy if a.startswith("proxy-") else engine.dns
+        run = {"dns": engine.dns, "proxy": engine.proxy, "nas": engine.nas}[a.split("-")[0]]
         return run(rep, [step.target] if step.target else None, apply=a.endswith("-apply"),
                    delete=opts.get("delete", True) is not False)
     if a == "certificate":

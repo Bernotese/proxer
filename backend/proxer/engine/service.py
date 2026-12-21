@@ -704,6 +704,15 @@ class Engine:
 
         return ProxyRunner(self.store, self.address, _actor(r)).run(r, ids, apply, delete)
 
+    # --- datasets and shares on connections (integrations) ----------------------------
+    def nas(self, r: Reporter, ids: list[str] | None = None, apply: bool = False, delete: bool = True) -> bool:
+        """Check (``apply`` false) or apply the datasets, volumes and shares of the named connections, or of
+        every enabled NAS connection. False when a connection or one of its items had an error; differences
+        and conflicts are not errors."""
+        from .nas import NasRunner
+
+        return NasRunner(self.store, self.address, _actor(r)).run(r, ids, apply, delete)
+
     # --- certificates ------------------------------------------------------------------
     def certificates(self, r: Reporter, target: str | None = None, force: bool = False,
                      on_each: Callable[[str, str], None] | None = None) -> bool:

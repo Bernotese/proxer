@@ -97,7 +97,8 @@ def test_connections_and_certificates(team):  # noqa: F811
     save(c, "job-defs/reload", job("reload", {"action": "check", "hosts": {"names": ["test01"]}}))
     st.save_certificate(Certificate(id="web", domains=["a.example.com"], dns="dns", deploy="reload"))
     st.save_integration(Integration(id="proxy", type="npm", endpoint="https://npm.example", config={
-        "hosts": [{"domains": ["a.example.com"], "vm": "test01", "forward_port": 80}, {"vm": "ghost"}, "broken"]}))
+        "proxy_hosts": [{"domains": ["a.example.com"], "vm": "test01", "forward_port": 80}, {"vm": "ghost"},
+                        "broken"]}))
     st.save_integration(Integration(id="dns", type="pihole", endpoint="https://dns.example", config={
         "zone": "example.com", "machines": {"enabled": True, "hosts": {"tags": ["web"]}}}))
     assert ("certificate", "web") in usage(c, "job", "reload")[0]

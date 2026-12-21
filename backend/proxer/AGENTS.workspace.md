@@ -19,7 +19,7 @@ tools at `POST /api/mcp` (with an API token); `rollout_preview` shows what a dep
 | `jobs/<id>.yaml` | Job definitions (pipelines), see below; `/api/schema/job` | yes (or `PUT /api/job-defs/<id>`) |
 | `integrations/<id>.yaml` | Connections to external applications (DNS servers, Nginx Proxy Manager), see below; `/api/schema/integration`, provider configs: `GET /api/integrations/types` | yes (or `PUT /api/integrations/<id>`) |
 | `certificates/<id>.yaml` | Let's Encrypt certificates (Certbot, DNS-01), see below; `/api/schema/certificate` | yes (or `PUT /api/certificates/<id>`) |
-| `.proxer/` | Runtime (git-ignored): `integrations.json` (DNS records and proxy hosts Proxer owns per connection, uploaded certificates, last checks), `certificates.json` (last attempt and expiry per certificate), runs (`jobs/`), drift report, update status (`updates.json`), vulnerability scan (`vulns.json`), addresses, the encrypted secret store (`vault.enc`) and its audit log, SSH known hosts | **no** |
+| `.proxer/` | Runtime (git-ignored): `integrations.json` (DNS records, proxy hosts and NAS items Proxer owns per connection, uploaded certificates, last checks), `certificates.json` (last attempt and expiry per certificate), runs (`jobs/`), drift report, update status (`updates.json`), vulnerability scan (`vulns.json`), addresses, the encrypted secret store (`vault.enc`) and its audit log, SSH known hosts | **no** |
 
 ## Notification channels (`proxer.yaml`, `notifications`)
 
@@ -157,7 +157,8 @@ params:                      # variables a run may set; used as ${name} in modul
 A connection is one external application Proxer manages over its API. Types (`GET /api/integrations/types`
 lists them with their `config` schema, supported versions and the rights the credentials need):
 `pihole`, `adguard`, `technitium`, `unifi`, `cloudflare`: all DNS; `technitium` and `cloudflare` can
-also set TXT records (capability `txt`). `npm` = Nginx Proxy Manager (capability `proxy`), see below.
+also set TXT records (capability `txt`). `npm` = Nginx Proxy Manager (capability `proxy`) and
+`truenas` = TrueNAS (capability `nas`), see below.
 
 ```yaml
 id: lab-dns                 # = file name
@@ -233,6 +234,41 @@ Existing hosts come in with `POST /api/integrations/<id>/proxy/import/preview {h
 nothing in NPM; a host that is imported again replaces its entry). A job definition with a
 `proxy-apply` step is how a renewed certificate reaches NPM (start it from the certificate's rollout
 hook or a schedule). Never put a certificate or key into the connection file.
+
+### NAS connection (`type: truenas`, TrueNAS 25.10+)
+
+```yaml
+id: nas
+type: truenas
+endpoint: https://truenas.lab.example       # https only
+credentials:
+  username: proxer                          # a TrueNAS user with the role Sharing Admin
+  secret: truenas/api-key                   # NAME of the secret-store entry with that user's API key
+config:
+  datasets:                                 # Proxer never deletes a dataset or volume
+    - {name: tank/media, comment: "", compression: inherit, quota_gib: 500, preset: nfs}
+                                            # compression: inherit|off|lz4|zstd; preset (only at creation):
+                                            #   generic|nfs|smb|multiprotocol; every parent must exist or be listed
+    - {name: tank/disk1, kind: volume, size_gib: 100, sparse: true}         # only grows
+  nfs:
+    - path: /mnt/tank/media                 # identity; at least one of machines, clients, networks,
+      machines: [web01]                     #   or everyone: true
+      clients: [192.168.1.50]
+      networks: [192.168.10.0/24]
+      readonly: false
+      access: squash                        # squash | root | all (needs map_user; optional map_group)
+  smb:
+    - {name: Media, path: /mnt/tank/media, purpose: default, readonly: false, browsable: true}
+                                            # purpose (only at creation): default|multiprotocol|timemachine
+  manage_services: true                     # start NFS/SMB when a share needs it; never stopped
+```
+
+Runs: `nas-check` (changes nothing) and `nas-apply` (creates and updates; removes **shares** Proxer owns that are no longer
+wanted, unless `options.delete: false`; their files stay); `target` = connection id, empty = every enabled NAS
+connection. Item states as for proxy hosts. A dataset or share that is not Proxer's and differs is a **conflict**, left
+alone until `POST /api/integrations/<id>/nas/adopt {kind: dataset|nfs|smb, key, id}` (ask the user first); the same call
+on a `foreign` item writes it into the connection as it is. `GET /api/integrations/<id>/nas/overview` reads pools,
+disks, alerts and utilisation. Pools, users, permissions, snapshots and deleting data: only in TrueNAS itself.
 
 ## Certificate file (`certificates/<id>.yaml`)
 
@@ -396,7 +432,8 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET /api/integrations/{id}/proxy`, `GET .../proxy/options`, `POST .../proxy/adopt`, `GET .../proxy/import`, `POST .../proxy/import/preview`, `POST .../proxy/import` | proxy connection: last check (`report.items`, `report.certificates`), wanted hosts and what Proxer owns; NPM's certificates and access lists for references; take over a conflicting host; import existing hosts (candidates, preview, confirm) |
 | `GET /api/status`, `GET /api/vms/{name}/status`, `GET /api/nodes` | live status |
 | `GET /api/doctor` | readiness checks |
-| `POST /api/jobs {action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `image-build`, `power` (`options.action`: start, stop, shutdown, reboot, reset), `updates` (option `vulns`), `upgrade` (target VM or `options.all`; options `apt`, `packages`, `docker`, `stacks`, `prune`, `reboot`, and `pilot` + `health_timeout` for a staged update), `dns-check`, `dns-apply` (target connection id or empty; option `delete`), `proxy-check`, `proxy-apply` (the same for proxy connections); `apply`/`deploy` options: `allow_destroy` + `destroy_vmids`, `allow_replace` |
+| `GET /api/integrations/{id}/nas`, `GET .../nas/overview`, `POST .../nas/adopt` | NAS connection: last check (`report.items`); live state (pools, disks, alerts, load); take over a dataset or share |
+| `POST /api/jobs {action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `image-build`, `power` (`options.action`: start, stop, shutdown, reboot, reset), `updates` (option `vulns`), `upgrade` (target VM or `options.all`; options `apt`, `packages`, `docker`, `stacks`, `prune`, `reboot`, and `pilot` + `health_timeout` for a staged update), `dns-check`, `dns-apply` (target connection id or empty; option `delete`), `proxy-check`, `proxy-apply` (the same for proxy connections), `nas-check`, `nas-apply` (the same for NAS connections); `apply`/`deploy` options: `allow_destroy` + `destroy_vmids`, `allow_replace` |
 | `GET /api/jobs`, `GET /api/jobs/{id}`, `GET /api/jobs/{id}/stream`, `POST /api/jobs/{id}/cancel\|rerun` | runs (SSE stream; `pipeline` = stage/step/host status) |
 | `GET /api/files`, `GET /api/history` | workspace files, git log |
 | `GET /api/history/{hash}` | one commit: its files with a bounded diff (credentials masked) and the runs that started from it |

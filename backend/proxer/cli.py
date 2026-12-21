@@ -1,10 +1,9 @@
 """`proxer` command: serve the app, manage the login and API tokens, and drive the engine.
 
-`plan`, `apply`, `deploy`, `configure`, `drift`, `dns check|apply`, `proxy check|apply`, `image build` and
-`cert issue|renew` talk to the running service's API on this machine (https://127.0.0.1:$PROXER_PORT, or http
-without TLS), so they share its job queue and log. They authenticate with $PROXER_TOKEN, or with a token kept
-in CONFIG_DIR/cli.token
-that is created on first use.
+`plan`, `apply`, `deploy`, `configure`, `drift`, `dns check|apply`, `proxy check|apply`,
+`nas check|apply`, `image build` and `cert issue|renew` talk to the running service's API on this machine
+(https://127.0.0.1:$PROXER_PORT, or http without TLS), so they share its job queue and log. They authenticate
+with $PROXER_TOKEN, or with a token kept in CONFIG_DIR/cli.token that is created on first use.
 """
 from __future__ import annotations
 
@@ -103,6 +102,14 @@ def main(argv: list[str] | None = None) -> int:
     pa.add_argument("connection", nargs="?", help="only this connection (default: every enabled proxy connection)")
     pa.add_argument("--keep", action="store_true", help="do not remove hosts and certificates that are no longer "
                                                         "wanted")
+    na = sub.add_parser("nas", help="datasets, volumes and shares on the NAS connections (Integrations: TrueNAS)")
+    nas = na.add_subparsers(dest="nas_cmd", required=True)
+    nc = nas.add_parser("check", help="show missing, different and conflicting datasets and shares; changes nothing")
+    nc.add_argument("connection", nargs="?", help="only this connection (default: every enabled NAS connection)")
+    np = nas.add_parser("apply", help="create and update datasets, volumes and shares, remove Proxer's own shares "
+                                      "that are no longer wanted (their files stay)")
+    np.add_argument("connection", nargs="?", help="only this connection (default: every enabled NAS connection)")
+    np.add_argument("--keep", action="store_true", help="do not remove shares that are no longer wanted")
     ce = sub.add_parser("cert", help="Let's Encrypt certificates (certificates/<id>.yaml)")
     ces = ce.add_subparsers(dest="cert_cmd", required=True)
     ci = ces.add_parser("issue", help="issue or renew one certificate now")
@@ -149,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
         return _set(args.key, args.value)
     if args.cmd == "trust":
         return _trust(args.endpoint, args.ca, args.yes)
-    if args.cmd in ("plan", "apply", "deploy", "configure", "drift", "image", "dns", "proxy", "cert"):
+    if args.cmd in ("plan", "apply", "deploy", "configure", "drift", "image", "dns", "proxy", "nas", "cert"):
         return _job(args)
 
     if args.cmd == "version":
@@ -430,6 +437,10 @@ def _job(args: argparse.Namespace) -> int:
     elif cmd == "proxy":
         body.update(action=f"proxy-{args.proxy_cmd}", target=args.connection)
         if args.proxy_cmd == "apply" and args.keep:
+            body["options"] = {"delete": False}
+    elif cmd == "nas":
+        body.update(action=f"nas-{args.nas_cmd}", target=args.connection)
+        if args.nas_cmd == "apply" and args.keep:
             body["options"] = {"delete": False}
     elif cmd == "cert":
         body.update(action="certificate", target=getattr(args, "id", None), options={"force": args.force})

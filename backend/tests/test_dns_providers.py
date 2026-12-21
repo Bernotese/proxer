@@ -161,12 +161,12 @@ def test_http_tls_timeout_and_refused():
 
 
 def test_tls_options_reach_the_client():
-    from proxer.integrations.http import _verify
+    from proxer.integrations.http import tls_verify
 
-    assert _verify(conn("pihole")) is True
-    assert _verify(Integration(id="x", type="pihole", endpoint="https://h", tls={"verify": False})) is False
+    assert tls_verify(conn("pihole")) is True
+    assert tls_verify(Integration(id="x", type="pihole", endpoint="https://h", tls={"verify": False})) is False
     with pytest.raises(IntegrationError, match="CA certificate"):
-        _verify(Integration(id="x", type="pihole", endpoint="https://h",
+        tls_verify(Integration(id="x", type="pihole", endpoint="https://h",
                             tls={"ca": "-----BEGIN CERTIFICATE-----\nnope\n-----END CERTIFICATE-----"}))
     with pytest.raises(ValueError):
         Integration(id="x", type="pihole", endpoint="https://h", tls={"ca": "-----BEGIN PRIVATE KEY-----"})
