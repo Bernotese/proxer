@@ -204,6 +204,15 @@ a.conn-pill:hover { background: var(--panel-solid); }
 .page-facts { color: var(--muted); font-size: var(--fs-md); display: inline-flex; align-items: center; gap: 4px 14px; flex-wrap: wrap; }
 .page-facts strong { color: var(--text); font-weight: 600; }
 .page-facts .fact { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+/* a counter that filters the list: looks like the fact it was, the pill appears on hover and stays while it is set */
+.page-facts .fact-switch {
+  font: inherit; color: inherit; background: none; box-shadow: none; border: 1px solid transparent; border-radius: var(--r-pill);
+  min-height: 28px; padding: 0 10px; margin: 0 -6px; cursor: pointer;
+}
+.page-facts .fact-switch:hover:not(:disabled) { background: var(--panel-2); border-color: var(--rule); color: var(--text); }
+.page-facts .fact-switch.active { background: var(--panel-solid); border-color: var(--line); color: var(--text); box-shadow: 0 4px 10px -6px var(--shadow); }
+.mfilter { margin: -4px 0 16px; }
+.mfilter .search { flex: 1 1 220px; }
 .row { display: flex; } .gap { gap: 8px; } .between { justify-content: space-between; } .center { align-items: center; }
 .row.gap > .field { flex: 1; }
 .stack { display: flex; flex-direction: column; gap: 16px; }

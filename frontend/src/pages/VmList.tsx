@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { api, type ApiError } from '../api'
 import { Badge, Card, ErrorBox, ErrorText, Led, Modal } from '../components/ui'
 import { Icon } from '../components/icons'
@@ -8,8 +8,9 @@ import { show } from '../components/PlanTable'
 import { MiniUsage, fmtUptime, liveState, useLiveStatus } from '../components/LiveStatus'
 import { go } from '../router'
 import { useRole } from '../me'
-import type { Check, Drift, Module, StatusReport, UpdateReport, VM, VMOut } from '../types'
+import type { Check, Drift, Module, UpdateReport, VM, VMOut } from '../types'
 import { UpdateBadges } from './Updates'
+import { NO_FILTER, hasUpdates, isFiltered, loadFilter, matches, saveFilter, type MachineFilter } from './machineFilter'
 
 const gb = (mb: number) => `${(mb / 1024).toFixed(mb % 1024 ? 1 : 0)} GB`
 
@@ -19,8 +20,10 @@ export default function VmList() {
   const [error, setError] = useState<string | null>(null)
   const [updates, setUpdates] = useState<Record<string, UpdateReport>>({})
   const [power, setPower] = useState<{ vm: VM; action: PowerAction } | null>(null)
+  const [filter, setFilterState] = useState<MachineFilter>(loadFilter)
   const live = useLiveStatus()
   const { canWrite, can, limited } = useRole()
+  const setFilter = (f: MachineFilter) => { setFilterState(f); saveFilter(f) }
 
   const load = () => api.vms().then(setVms).catch((e) => setError(e.message))
   useEffect(() => {
@@ -33,9 +36,22 @@ export default function VmList() {
     try { const j = await api.startJob(action, target, options); go(`/jobs/${j.id}`) } catch (e) { setError((e as Error).message) }
   }
 
+  // What the filter looks at, from the data the page has loaded anyway: live state, drift count, update report.
+  const facts = useMemo(() => (vms ?? []).map((v) => {
+    const st = live?.vms[v.vm.name]
+    const vmid = st?.vmid ?? v.vm.vmid ?? null
+    return {
+      v, name: v.vm.name, ips: [...(st?.ipv4 ?? []), ...(v.address ? [v.address] : [])], vmid, tags: v.vm.tags,
+      state: liveState(st, v.vm, live).tone as string, drift: v.drift, updates: hasUpdates(updates[v.vm.name]),
+    }
+  }), [vms, live, updates])
+  const filtered = isFiltered(filter)
+  const shown = filtered ? facts.filter((m) => matches(m, filter)).map((m) => m.v) : vms ?? []
+  const total = vms?.length ?? 0
+
   // one list per Proxmox node, in the order the machines come
   const groups: [string, VMOut[]][] = []
-  for (const v of vms ?? []) {
+  for (const v of shown) {
     const node = live?.vms[v.vm.name]?.node ?? v.vm.node ?? ''
     const r = groups.find(([n]) => n === node)
     if (r) r[1].push(v); else groups.push([node, [v]])
@@ -53,7 +69,7 @@ export default function VmList() {
         <div>
           <div className="title-row">
             <h1>Machines</h1>
-            {vms && vms.length > 0 && <MachineFacts vms={vms} live={live} updates={updates} />}
+            {vms && vms.length > 0 && <MachineCounters facts={facts} shown={shown.length} noStatus={live?.ok === false} filter={filter} onFilter={setFilter} />}
           </div>
           <p>Each machine is a file in <code>vms/</code>. Proxer creates it through the Proxmox API and configures the guest with modules.</p>
         </div>
@@ -65,6 +81,27 @@ export default function VmList() {
       </header>
       <ErrorBox error={error} />
       {live && !live.ok && <p className="status-line warn-text" role="status">Live status unavailable: {live.error}</p>}
+      {total > 0 && (
+        <div className="toolbar mfilter">
+          <input className="search" type="search" aria-label="Search machines" placeholder="Search name, IP, VM ID, #tag" value={filter.q}
+            onChange={(e) => setFilter({ ...filter, q: e.target.value })} />
+          {filtered && <>
+            <span className="muted small" role="status">
+              Showing {shown.length} of {total} {total === 1 ? 'machine' : 'machines'}.
+              {' '}{canWrite ? '“Check drift” and “Review rollout”' : '“Review rollout”'} still {canWrite ? 'cover' : 'covers'} all {total}.
+            </span>
+            <button className="small" onClick={() => setFilter(NO_FILTER)}><Icon name="x" />Reset filter</button>
+          </>}
+        </div>
+      )}
+      {total > 0 && shown.length === 0 && (
+        <section className="card stack-gap" aria-label="No machine matches">
+          <div className="empty">
+            <h3>No machine matches the filter</h3>
+            <p className="muted">None of the {total} {total === 1 ? 'machine' : 'machines'} fits {describe(filter)}. “Reset filter” above shows all again.</p>
+          </div>
+        </section>
+      )}
       {vms && vms.length === 0 && limited && <p className="muted">No machine group gives you access to a machine yet. An admin sets this up under Users.</p>}
       {vms && vms.length === 0 && !limited && (
         <section className="card" aria-label="No machines yet">
@@ -260,24 +297,41 @@ function Readiness() {
   )
 }
 
-/** The facts beside the page title: how many machines, what runs, what needs a look. */
-function MachineFacts({ vms, live, updates }: { vms: VMOut[]; live: StatusReport | null; updates: Record<string, UpdateReport> }) {
-  const states = vms.map(({ vm }) => liveState(live?.vms[vm.name], vm, live))
-  const n = (t: string) => states.filter((s) => s.tone === t).length
-  const drifting = vms.filter((v) => v.drift > 0).length
-  const pending = vms.filter(({ vm }) => { const s = updates[vm.name]?.summary; return s && (s.packages + s.images_outdated > 0 || s.reboot) }).length
-  const items: [string, number, string][] = [
-    ['ok', n('ok'), 'running'], ['off', n('off'), 'stopped'], ['busy', n('busy'), 'busy'], ['warn', n('warn'), 'not as specified'],
-    ['bad', n('bad'), 'in an unknown state'], ['none', n('none'), live?.ok === false ? 'without status' : 'not created'],
-  ]
+const STATE_WORD: Record<string, string> = { ok: 'running', off: 'stopped', busy: 'busy', warn: 'not as specified', bad: 'in an unknown state', none: 'not created' }
+
+/** The filter in words, for the note when nothing matches. */
+function describe(f: MachineFilter) {
+  const parts = [
+    f.q.trim() && `the search “${f.q.trim()}”`, f.state && `“${STATE_WORD[f.state] ?? f.state}”`, f.drift && '“with drift”', f.updates && '“with updates”',
+  ].filter(Boolean)
+  return parts.join(' and ')
+}
+
+/**
+ * The counters beside the page title: how many machines, what runs, what needs a look. Each one is a switch that
+ * filters the list to those machines. The numbers always count all machines, so a set filter does not hide what else there is.
+ */
+function MachineCounters({ facts, shown, noStatus, filter, onFilter }: {
+  facts: { state: string; drift: number; updates: boolean }[]; shown: number; noStatus: boolean; filter: MachineFilter; onFilter: (f: MachineFilter) => void
+}) {
+  const n = (t: string) => facts.filter((m) => m.state === t).length
+  const drifting = facts.filter((m) => m.drift > 0).length
+  const pending = facts.filter((m) => m.updates).length
+  const states = (['ok', 'off', 'busy', 'warn', 'bad', 'none'] as const)
+    .map((tone, i) => ({ tone, count: n(tone), label: tone === 'none' && noStatus ? 'without status' : STATE_WORD[tone], always: i === 0 }))
+    .filter((s) => s.count > 0 || s.always || filter.state === s.tone)
+  const counter = (key: string, tone: string, count: number, label: string, on: boolean, toggle: MachineFilter) => (
+    <button key={key} type="button" className={`fact fact-switch${on ? ' active' : ''}`} aria-pressed={on}
+      title={on ? `Showing only machines ${label}. Click to show all again.` : `Show only the machines ${label}`} onClick={() => onFilter(toggle)}>
+      <Led tone={tone as 'ok'} /><strong>{count}</strong> {label}
+    </button>
+  )
   return (
-    <span className="page-facts" role="status">
-      <span className="fact"><strong>{vms.length}</strong> {vms.length === 1 ? 'machine' : 'machines'}</span>
-      {items.filter(([, c], i) => c > 0 || i === 0).map(([tone, c, label]) => (
-        <span key={label} className="fact"><Led tone={tone as 'ok'} /><strong>{c}</strong> {label}</span>
-      ))}
-      {drifting > 0 && <span className="fact"><Led tone="drift" /><strong>{drifting}</strong> with drift</span>}
-      {pending > 0 && <a className="fact" href="#/updates"><Led tone="warn" /><strong>{pending}</strong> with updates</a>}
+    <span className="page-facts" role="group" aria-label="Filter machines by state">
+      <span className="fact" role="status"><strong>{isFiltered(filter) ? `${shown} of ${facts.length}` : facts.length}</strong> {facts.length === 1 ? 'machine' : 'machines'}</span>
+      {states.map((s) => counter(s.tone, s.tone, s.count, s.label, filter.state === s.tone, { ...filter, state: filter.state === s.tone ? null : s.tone }))}
+      {(drifting > 0 || filter.drift) && counter('drift', 'drift', drifting, 'with drift', filter.drift, { ...filter, drift: !filter.drift })}
+      {(pending > 0 || filter.updates) && counter('updates', 'warn', pending, 'with updates', filter.updates, { ...filter, updates: !filter.updates })}
     </span>
   )
 }

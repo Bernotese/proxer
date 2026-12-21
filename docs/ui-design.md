@@ -112,6 +112,7 @@ inputs are 38px high (`--control`). Focus is a 2px accent ring with a 2px gap, o
   `.wizard-foot` for Back/Next. Code previews stay closed until asked for (`B`, "Show blueprint").
 - Content is centred, at most 1400px wide. Page header = title, a short line of facts beside it
   (`.title-row` + `.page-facts`), the actions on the right with the primary one outermost.
+  A fact that filters the list below is a button `.fact.fact-switch` with `aria-pressed`; `.active` while it is set.
 - Plan, apply, configure and deploy have no buttons of their own in page headers: "Review rollout"
   opens the Rollout page, which shows the plan and starts the run.
 - Three labels keep reading and changing apart: "Check software" (run `check`, changes nothing) and

@@ -564,6 +564,23 @@ machines): move those machines to another image first. The same goes for the **d
 The **Machines** page lists every VM in the spec. For each one it shows the live state from
 Proxmox (running or stopped, CPU, memory, address) and a drift badge.
 
+#### Find machines
+
+The counters beside the title (running, stopped, not as specified, with drift, with updates and
+so on) are switches: click one and the list shows only those machines, click it again to take the
+filter off. One state at a time; "with drift" and "with updates" add to it. The numbers always
+count all machines.
+
+The search field looks at the **name**, the **IP address**, the **VM ID** and the **tags**. Several
+words must all match; `#prod` looks at tags only. Search and counters combine, for example
+"with drift" plus `web`.
+
+While a filter is set, a line says how many machines are shown and **Reset filter** takes
+everything off. The filter stays for the browser tab: it is still set when you come back from a
+machine, a run or another page. It only narrows the list. **Check drift** and **Review rollout**
+at the top still cover all machines, and the line says so. "No machine matches the filter" means
+the filter is too narrow; an empty inventory shows "Create the first machine" instead.
+
 ### Create a machine
 
 **+ New machine** leads through four steps: **Basics** (name, image, size), **Network & access**,
