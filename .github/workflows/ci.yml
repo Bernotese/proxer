@@ -139,7 +139,7 @@ jobs:
       - run: pip install -q --require-hashes -r requirements.lock
       - run: pip install -q -e '.[dev]'
       - run: git config --global user.email ci@proxer.local && git config --global user.name "Proxer CI"
-      - run: pytest -q --junitxml=report.xml
+      - run: pytest -q -n auto --junitxml=report.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:

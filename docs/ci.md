@@ -11,7 +11,7 @@ The checks are a GitHub Actions workflow, `.github/workflows/ci.yml`, on GitHub'
 | lint | `install:lint` | `shellcheck` on the installers in `install/` and the host bootstrap script; then `.github/scripts/host-test.sh`: the storage mount and the update snapshot of `install/proxer.sh` against stand-ins for `pct` and `pvesh`; and `.github/scripts/release-test.sh`: the release manifest, its signature and their check in both installers, with a key made for the run (a matching release, changed and added files, a changed manifest, another key, another namespace, a missing signature) |
 | audit | `deps:python` | `pip-audit` on `backend/requirements.lock`: known vulnerabilities in the locked Python dependencies |
 | audit | `deps:npm` | `npm audit` on `frontend/package-lock.json`: known high or critical vulnerabilities in the locked npm dependencies |
-| test | `backend:test` | `pytest` against a mocked Proxmox API and a local SSH stand-in (JUnit report as artifact `backend-test-report`) |
+| test | `backend:test` | `pytest` against a mocked Proxmox API and a local SSH stand-in, one worker per CPU (JUnit report as artifact `backend-test-report`) |
 | test | `frontend:test` | `vitest` on the UI's logic: session expiry and retry in `api.ts`, router, run and job helpers, formatting (JUnit report as artifact `frontend-test-report`) |
 | test | `install:test` | A complete fresh install from the checkout in a Debian 13 container with systemd (`.github/scripts/install-test.sh`): HTTPS on port 443, the redirect on port 80, the service runs as its own user and answers |
 | test | `modules:lint` | Loads every module of the test fixtures (`backend/tests/hub012/`) and fails on any error (unknown step type, missing parameter, missing template, unknown handler) |
@@ -174,7 +174,7 @@ pip install --no-deps proxer-<version>-py3-none-any.whl
 ## Running the checks locally
 
 ```bash
-cd backend && ruff check . && pytest -q
+cd backend && ruff check . && pytest -q -n auto
 make -C .. lock && git diff --exit-code requirements.lock     # the lockfile is up to date
 python -c "from proxer.engine.modules import load_modules; print({k: v.errors for k, v in load_modules().items()})"
 cd ../frontend && npm run lint && npx tsc -b && npm test && npm run build

@@ -123,7 +123,7 @@ docs/                    English user and design docs
 # backend (from backend/)
 python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 .venv/bin/ruff check .                 # lint (line length 120, rules E F W I B UP)
-.venv/bin/pytest -q                    # tests; needs git user.name/email configured
+.venv/bin/pytest -q -n auto            # tests, one worker per CPU; needs git user.name/email configured
 .venv/bin/pytest -q tests/test_vms.py -k plan   # single file / test
 
 # dependency lockfile (repo root; needs uv: backend/.venv/bin/pip install uv)
