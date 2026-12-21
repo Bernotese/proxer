@@ -308,7 +308,9 @@ def test_every_route_is_open_filtered_or_closed_on_purpose(env):  # noqa: F811
     assert open_ == set("""
         GET auth/me|GET auth/status|POST auth/login|POST auth/logout|POST auth/password|GET health|GET info|GET docs
         GET openapi.json|GET step-types|GET schema/{kind}|GET modules|GET modules/{module_id}|GET images
-        GET images/catalog|GET baseline|GET settings|GET settings/connection|GET nodes|GET proxmox/check|GET vms
+        GET images/catalog|GET baseline|GET settings|GET settings/connection|GET nodes|GET proxmox/check
+        GET container-templates
+        GET vms
         GET vms/{name}|PUT vms/{name}|DELETE vms/{name}|GET vms/{name}/status|GET vms/{name}/updates|GET hosts
         GET hosts/{name}|PUT hosts/{name}|DELETE hosts/{name}|GET hosts/{name}/analysis|POST hosts/{name}/preview
         POST hosts/{name}/check|POST hosts/{name}/analyze|GET status|GET plan|GET rollout|GET drift|GET updates

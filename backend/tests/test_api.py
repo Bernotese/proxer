@@ -722,8 +722,8 @@ def cancel_after_destroy(env, monkeypatch):
     from proxer.engine.vms import VMApplier
     real = VMApplier.destroy
 
-    def destroy(self, vmid, node, name):
-        real(self, vmid, node, name)
+    def destroy(self, vmid, node, name, **kw):
+        real(self, vmid, node, name, **kw)
         cancel_running(env)
 
     monkeypatch.setattr(VMApplier, "destroy", destroy)

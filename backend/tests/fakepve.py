@@ -2,7 +2,8 @@
 
 Covers what Proxer uses: cluster resources, nextid, clone, create (import-from), config
 (form-encoded, URL-encoded sshkeys, ``delete=``), resize, cloudinit, power, template, destroy,
-storage content and download-url, guest agent addresses, nodes, networks, tasks.
+storage content and download-url, guest agent addresses, nodes, networks, tasks. LXC containers: create,
+config (at once, by PUT), resize, power, interfaces, destroy, and the index of system templates (aplinfo).
 """
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ class FakePVE:
             {"storage": "local-lvm", "content": "images,rootdir", "type": "lvmthin"},
             {"storage": "proxer", "content": "snippets,import", "type": "dir"},
         ]
+        self.vztmpl_dir = None  # Path of template/cache on the Proxer storage, when a test uses it
         self.bridges = ["vmbr0", "vmbr1"]
         self.calls: list[tuple[str, str, dict]] = []
         self.agent_ips: dict[int, list[str]] = {}
@@ -40,6 +42,11 @@ class FakePVE:
         self._mac = itertools.count(0x10)
         self._task = itertools.count(1)
         self.tasks: dict[str, dict] = {}
+        self.aplinfo = [_template("debian-13-standard_13.1-2_amd64.tar.zst"),
+                        _template("ubuntu-24.04-standard_24.04-2_amd64.tar.zst"),
+                        _template("debian-13-standard_13.1-2_arm64.tar.zst"),
+                        _template("alpine-3.22-default_20250617_amd64.tar.xz"),
+                        _template("debian-12-turnkey-core_18.1-1_amd64.tar.gz", section="turnkeylinux")]
 
     # --- setup helpers -------------------------------------------------------
     def add_vm(self, vmid: int, name: str, template: bool = False, tags: str = "", status: str = "stopped",
@@ -56,6 +63,15 @@ class FakePVE:
             cfg["template"] = 1
         cfg.update(config)
         vm = {"vmid": vmid, "node": node or self.node, "status": status, "config": cfg, "polls": 0}
+        self.vms[vmid] = vm
+        return vm
+
+    def add_ct(self, vmid: int, name: str, tags: str = "", status: str = "stopped", **config) -> dict:
+        cfg = {"hostname": name, "cores": 1, "memory": 512, "swap": 512, "ostype": "debian", "arch": "amd64",
+               "rootfs": f"local-lvm:vm-{vmid}-disk-0,size=8G", "unprivileged": 1, "features": "nesting=1",
+               "net0": f"name=eth0,bridge=vmbr0,hwaddr=BC:24:11:CC:00:{next(self._mac):02X},ip=dhcp,type=veth"}
+        cfg.update({"tags": tags} if tags else {}, **config)
+        vm = {"vmid": vmid, "node": self.node, "status": status, "config": cfg, "polls": 0, "type": "lxc"}
         self.vms[vmid] = vm
         return vm
 
@@ -96,8 +112,9 @@ class FakePVE:
             self._lagging[vm["vmid"]] -= 1
             template = 0
         kind = vm.get("type", "qemu")  # "lxc" for a container
-        return {"id": f"{kind}/{vm['vmid']}", "type": kind, "vmid": vm["vmid"], "name": c.get("name"),
-                "node": vm["node"], "status": vm["status"], "template": template,
+        return {"id": f"{kind}/{vm['vmid']}", "type": kind, "vmid": vm["vmid"],
+                "name": c.get("name", c.get("hostname")), "node": vm["node"], "status": vm["status"],
+                "template": template,
                 "tags": c.get("tags", ""), "maxcpu": c.get("cores", 1), "maxmem": int(c.get("memory", 512)) << 20,
                 "cpu": 0.1 if vm["status"] == "running" else 0, "mem": 0, "uptime": 60 if vm["status"] == "running"
                 else 0}
@@ -175,7 +192,22 @@ class FakePVE:
             vm = {"vmid": vmid, "node": n, "status": "stopped", "config": cfg, "polls": 0}
             self.vms[vmid] = vm
             return self._upid("qmcreate", vmid)
+        if path == f"/nodes/{n}/aplinfo":
+            if method == "GET":
+                return self.aplinfo
+            self.storage_content.setdefault(data["storage"], []).append(
+                {"volid": f"{data['storage']}:vztmpl/{data['template']}", "content": "vztmpl"})
+            return self._upid("download", "")
+        if method == "POST" and path == f"/nodes/{n}/lxc":
+            return self._create_ct(data)
+        m = re.fullmatch(rf"/nodes/{n}/lxc/(\d+)(/.*)?", path)
+        if m:
+            if self.vms[int(m.group(1))].get("type") != "lxc":
+                raise KeyError(f"Configuration file 'nodes/{n}/lxc/{m.group(1)}.conf' does not exist")
+            return self._ct(method, int(m.group(1)), m.group(2) or "", data)
         m = re.fullmatch(rf"/nodes/{n}/qemu/(\d+)(/.*)?", path)
+        if m and self.vms.get(int(m.group(1)), {}).get("type") == "lxc":
+            raise KeyError(f"Configuration file 'nodes/{n}/qemu-server/{m.group(1)}.conf' does not exist")
         if m:
             vmid, rest = int(m.group(1)), m.group(2) or ""
             vm = self.vms[vmid]
@@ -257,6 +289,83 @@ class FakePVE:
                 del self.vms[vmid]
                 return self._upid("qmdestroy", vmid)
         return httpx.Response(501, json={"data": None, "message": f"fake has no {method} {path}"})
+
+    # --- containers ----------------------------------------------------------------------
+    def _create_ct(self, data: dict):
+        vmid = int(data.pop("vmid"))
+        if vmid in self.vms:
+            raise ValueError(f"CT {vmid} already exists on node '{self.node}'")
+        volid = data.pop("ostemplate")
+        st = volid.split(":")[0]
+        on_disk = self.vztmpl_dir and (self.vztmpl_dir / volid.rsplit("/", 1)[-1]).is_file()
+        if not on_disk and not any(x["volid"] == volid for x in self.storage_content.get(st, [])):
+            raise ValueError(f"volume '{volid}' does not exist")
+        if data.pop("unprivileged", "0") != "1":
+            return httpx.Response(403, json={"data": None, "message": "Permission check failed (/, Sys.Modify)"})
+        if set(re.findall(r"(\w+)=", data.get("features", ""))) - {"nesting"}:
+            return httpx.Response(403, json={"data": None, "message": "only allowed for root@pam"})
+        if "tags" in data:  # checked on /vms/<id>, not on the pool the container is about to join
+            return httpx.Response(403, json={"data": None, "message": f"Permission check failed (/vms/{vmid}, "
+                                                                      f"VM.Config.Options)"})
+        keep = {k: v for k, v in data.items() if k not in ("pool", "ssh-public-keys")}
+        self.vms[vmid] = {"vmid": vmid, "node": self.node, "status": "stopped", "polls": 0, "type": "lxc",
+                          "config": {"arch": "amd64", "ostype": "debian", "unprivileged": 1}}
+        self._ct_config(vmid, keep)
+        return self._upid("vzcreate", vmid)
+
+    def _ct_config(self, vmid: int, data: dict) -> None:
+        cfg = self.vms[vmid]["config"]
+        for k in [x for x in data.pop("delete", "").split(",") if x]:
+            cfg.pop(k, None)
+        for k, v in list(data.items()):
+            if re.fullmatch(r"net\d+", k):
+                if not v.startswith("name="):
+                    raise ValueError(f"invalid format - {k}: {v}")
+                if "hwaddr=" not in v:
+                    data[k] = v + f",hwaddr=BC:24:11:DD:00:{next(self._mac):02X}"
+            elif m := re.fullmatch(r"([\w-]+):(\d+)((?:,.*)?)", v) if re.fullmatch(r"rootfs|mp\d+", k) else None:
+                n = 0 if k == "rootfs" else int(k[2:]) + 1
+                data[k] = f"{m.group(1)}:vm-{vmid}-disk-{n}{m.group(3)},size={m.group(2)}G"
+            elif k not in ("hostname", "cores", "memory", "swap", "features", "onboot", "tags", "description"):
+                raise ValueError(f"{k}: property is not defined in schema")
+        cfg.update(data)
+
+    def _ct(self, method: str, vmid: int, rest: str, data: dict):
+        vm = self.vms[vmid]
+        cfg = vm["config"]
+        if method == "GET" and rest == "/config":
+            return dict(cfg)
+        if method == "GET" and rest == "/status/current":
+            return {"status": vm["status"], "vmid": vmid}
+        if method == "GET" and rest == "/interfaces":
+            if vm["status"] != "running":
+                return None
+            return [{"name": "lo", "hwaddr": "00:00:00:00:00:00", "inet": "127.0.0.1/8", "inet6": "::1/128"},
+                    {"name": "eth0", "hwaddr": re.search(r"hwaddr=([^,]+)", cfg["net0"])[1].lower(),
+                     **({"inet": f"10.0.0.{vmid % 250}/24"} if self.auto_ip else {})}]
+        if method == "PUT" and rest == "/config":
+            self._ct_config(vmid, data)
+            return None
+        if method == "PUT" and rest == "/resize":
+            cfg[data["disk"]] = re.sub(r"size=\d+G", f"size={data['size']}", cfg[data["disk"]])
+            return self._upid("resize", vmid)
+        if method == "POST" and rest.startswith("/status/"):
+            verb = rest.rsplit("/", 1)[-1]
+            if verb not in ("start", "stop", "shutdown", "reboot"):
+                return httpx.Response(501, json={"data": None})
+            vm["status"] = "running" if verb in ("start", "reboot") else "stopped"
+            return self._upid(f"vz{verb}", vmid)
+        if method == "DELETE" and rest == "":
+            if vm["status"] == "running":
+                raise ValueError(f"unable to destroy CT {vmid} - container is running")
+            del self.vms[vmid]
+            return self._upid("vzdestroy", vmid)
+        return httpx.Response(501, json={"data": None, "message": f"fake has no {method} lxc {rest}"})
+
+
+def _template(file: str, section: str = "system") -> dict:
+    return {"template": file, "section": section, "type": "lxc", "sha512sum": "0" * 128,
+            "location": f"http://download.proxmox.com/images/{section}/{file}"}
 
 
 def _allocate(cfg: dict, vmid: int) -> None:

@@ -157,6 +157,21 @@ out="$(snapshot_container 0.12.0 2>&1)"
 has "named" "mount point: mp1 (/srv/media). The rollback point inside the container is still saved" "$out"
 hasnt "the volume is not" "mp2" "$out"
 
+echo "The Proxer storage of an older install learns to hold container templates"
+STORAGE_PATH="$WORK/storage"
+storage_set=""
+pvesm() { [[ "$1" == set ]] && echo "$*" >>"$WORK/pvesm"; }
+share_storage() { :; }
+STORAGE_JSON="{\"type\":\"dir\",\"path\":\"$STORAGE_PATH\",\"content\":\"import,snippets\"}"
+template_storage >/dev/null 2>&1
+storage_set="$(cat "$WORK/pvesm" 2>/dev/null)"
+check "the content is added, nothing is taken away" "set proxer --content import,snippets,vztmpl" "$storage_set"
+check "the folder for the files is there" yes "$([[ -d "$STORAGE_PATH/template/cache" ]] && echo yes)"
+STORAGE_JSON="${STORAGE_JSON/snippets/snippets,vztmpl}"
+template_storage >/dev/null 2>&1
+check "a second run changes nothing" "$storage_set" "$(cat "$WORK/pvesm")"
+STORAGE_JSON=""
+
 echo "A storage without snapshots: the reason names the storage"
 conf
 sed -i 's/^rootfs: .*/rootfs: nosnap:200\/vm-200-disk-0.raw,size=8G/' "$CONF"

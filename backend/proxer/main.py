@@ -55,7 +55,7 @@ from .config import (
     proxer_public_key,
 )
 from .doctor import run_checks
-from .engine import EngineError
+from .engine import EngineError, containers
 from .engine.cron import validate as validate_cron
 from .engine.modules import (
     Module,
@@ -82,8 +82,10 @@ from .jobs import DONE, Action, Job, JobBusy, JobRunner
 from .mcp import McpServer, asgi_call
 from .mcp import _error as mcp_error
 from .models import (
+    DEFAULT_CONTAINER_TEMPLATE,
     ID_RE,
     INTEGRATION_ACTIONS,
+    NODE_RE,
     RESERVED_NAMES,
     VM,
     Baseline,
@@ -1202,7 +1204,15 @@ def _validate_vm(name: str, vm: VM) -> None:
             raise HTTPException(422, "image: the machine names no image and no default image is set (Settings)")
         vm.image = s.default_image
     vm.with_layout(s.default_layout)  # the default layout, written into the spec
-    if not vm.imported and not store.get_image(vm.image) and vm.image not in s.templates:
+    old = store.try_vm(name)
+    if old and old.vmid and old.type != vm.type:
+        raise HTTPException(422, f"type: {name} exists as a {old.type}; a machine cannot change between VM and "
+                                 f"container. Make a new one")
+    if vm.is_container:
+        if not vm.imported and not containers.TEMPLATE_ID_RE.match(vm.image):
+            raise HTTPException(422, f"image: '{vm.image}' is not a system template for containers (such as "
+                                     f"debian-13-standard, see GET /api/container-templates)")
+    elif not vm.imported and not store.get_image(vm.image) and vm.image not in s.templates:
         raise HTTPException(422, f"unknown image '{vm.image}' (add it under Images or as a static template)")
     def statics(v: VM) -> list[str]:
         return [n.address.split("/")[0] for n in v.networks if n.mode == "static" and n.address]
@@ -1294,7 +1304,8 @@ def preview(vm: VM, request: Request) -> dict[str, str]:
     vm.with_layout(s.default_layout)
     want = desired_state(vm, s, proxer_public_key())
     pve = dict(want)
-    pve["sshkeys"] = [k.split(" ")[-1] if len(k) > 40 else k for k in want["sshkeys"]]
+    if "sshkeys" in want:
+        pve["sshkeys"] = [k.split(" ")[-1] if len(k) > 40 else k for k in want["sshkeys"]]
     files = _machine_preview(vm)
     spec = next(iter(files))
     return {spec: files[spec],
@@ -1590,6 +1601,27 @@ def nodes() -> dict:
         return {"ok": False, "error": str(e)}
     finally:
         c.close()
+
+
+@app.get("/api/container-templates")
+def container_templates(node: str | None = None) -> dict:
+    """The system templates of Proxmox a container can be made from (its ``image``), read live: the newest
+    version of each. ``downloaded`` tells whether the file is on the node already; if not, the first container
+    made from it downloads it."""
+    s = store.load_settings()
+    if node and not NODE_RE.match(node):
+        raise HTTPException(422, "node: not a node name")
+    try:
+        c = status.client(s, timeout=15)
+        try:
+            found = containers.system_templates(c, node or s.default_node)
+        finally:
+            c.close()
+    except ProxmoxError as e:
+        return {"ok": False, "error": str(e), "default": DEFAULT_CONTAINER_TEMPLATE, "templates": []}
+    return {"ok": True, "default": DEFAULT_CONTAINER_TEMPLATE, "templates": [
+        {"id": t.id, "os": t.os, "os_version": t.os_version, "version": t.version, "file": t.file,
+         "downloaded": bool(t.volid)} for t in found]}
 
 
 @app.get("/api/proxmox/check")

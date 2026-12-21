@@ -1,4 +1,4 @@
-import type { DataDisk, Partition } from './types'
+import type { DataDisk, Partition, Volume } from './types'
 
 /** What the API accepts (models.py: MAX_DATA_DISKS, MAX_PARTITIONS, DATA_DISK_SLOT, SYSTEM_MOUNTS). */
 export const MAX_DATA_DISKS = 8
@@ -69,3 +69,22 @@ export const freeGb = (d: DataDisk) => d.size_gb - d.partitions.reduce((n, p) =>
 /** One line per disk for summaries: "50 GB: /var/lib/docker (ext4)". */
 export const describeDisk = (d: DataDisk) =>
   `${d.size_gb} GB${d.partitions.length ? `: ${d.partitions.map((p) => (p.fs === 'swap' ? 'swap' : `${clean(p.mount) || '?'} (${p.fs})`)).join(', ')}` : ', not partitioned'}`
+
+/** What the API accepts (models.py: MAX_VOLUMES). */
+export const MAX_VOLUMES = 16
+export const describeVolume = (v: Volume) => `${v.size_gb || '?'} GB at ${v.mount || '(no mount point yet)'}`
+
+/** Every reason the volumes of a container cannot be saved. Empty = fine. */
+export function volumeErrors(volumes: Volume[]): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  volumes.forEach((v, i) => {
+    const e = partitionError({ mount: v.mount, fs: 'ext4', size_gb: null, options: 'defaults', label: null })
+    if (e) out.push(`Volume ${i + 1}: ${e === '/ is the boot disk' ? '/ is the root disk' : e}`)
+    if (!Number.isInteger(v.size_gb) || v.size_gb < 1) out.push(`Volume ${i + 1}: the size is a whole number of GB`)
+    const mount = clean(v.mount)
+    if (mount && seen.has(mount)) out.push(`Volume ${i + 1}: ${mount} is used already`)
+    seen.add(mount)
+  })
+  return out
+}

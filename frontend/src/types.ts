@@ -63,8 +63,17 @@ export type Partition = {
 export type DataDisk = { size_gb: number; storage?: string | null; partitions: Partition[] }
 /** What a new machine starts with: the size of the boot disk and the data disks. */
 export type DiskLayout = { root_gb: number; disks: DataDisk[] }
+/** A further volume of a container (mp<n>), known by its mount point; it only grows. */
+export type Volume = { mount: string; size_gb: number; storage?: string | null; backup: boolean }
+/** What only a container has. */
+export type ContainerOptions = { swap_mb: number; nesting: boolean; volumes: Volume[] }
+/** GET /api/container-templates: the system templates of Proxmox; `id` is what a container names as its image */
+export type ContainerTemplate = { id: string; os: string; os_version: string; version: string; file: string; downloaded: boolean }
+export type ContainerTemplates = { ok: boolean; error?: string; default: string; templates: ContainerTemplate[] }
 export type VM = {
   name: string
+  /** container = an LXC container, `image` is a system template then; fixed once the machine exists */
+  type?: 'vm' | 'container'
   description: string
   node?: string | null
   vmid?: number | null
@@ -74,6 +83,8 @@ export type VM = {
   disk: { size_gb: number; storage?: string | null }
   /** data disks; the module `disks` sets their partitions up on the guest */
   disks?: DataDisk[] | null
+  /** only with type container */
+  container?: ContainerOptions | null
   /** net0, net1, …: the first card carries the default gateway and is the one Proxer connects to. */
   networks: Network[]
   user: string
@@ -245,7 +256,7 @@ export interface ReplaceBackup {
 
 // kind: create | update | resize | start | stop | replace | destroy | unmanaged | error (engine/vms.py)
 export type Change = {
-  vm: string; kind: string; field: string | null; spec_field: string | null; current: unknown; desired: unknown
+  vm: string; kind: string; machine?: 'vm' | 'container'; field: string | null; spec_field: string | null; current: unknown; desired: unknown
   note: string; destructive: boolean; vmid: number | null; status?: string
   /** replace only: every disk of the VM as it is now; all of them go with it */
   loses?: string[] | null
@@ -271,7 +282,7 @@ export type CommitDetail = Commit & {
 /** A change that is saved in the workspace but that git could not commit yet (GET /api/history/pending). */
 export type PendingCommit = { message: string; author: string | null; paths: string[] }
 export type RolloutGuest = {
-  vm: string; vmid: number | null; kind?: 'vm' | 'host'; exists: boolean; new: boolean; started: boolean; runs: boolean; reason: string
+  vm: string; vmid: number | null; kind?: 'vm' | 'container' | 'host'; exists: boolean; new: boolean; started: boolean; runs: boolean; reason: string
   modules: { id: string; name: string; source: string; steps: number; error: string | null }[]
   warnings: string[]; drift: number
 }

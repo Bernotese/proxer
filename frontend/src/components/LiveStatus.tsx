@@ -92,15 +92,15 @@ export function LivePanel({ vm, report }: { vm: VM; report: StatusReport | null 
       </div>
       {report && !report.ok && <p className="muted small">{report.error}</p>}
       {report?.ok && st && !st.found && (
-        <p className="muted small">No VM {vm.vmid ? `with ID ${vm.vmid}` : `named ${vm.name}`} on Proxmox yet. Run Deploy to create it.</p>
+        <p className="muted small">No {vm.type === 'container' ? 'container' : 'VM'} {vm.vmid ? `with ID ${vm.vmid}` : `named ${vm.name}`} on Proxmox yet. Run Deploy to create it.</p>
       )}
       {st?.found && (
         <>
           <div className="live-facts">
-            <span><span className="muted">VM ID</span> {st.vmid}</span>
+            <span><span className="muted">{vm.type === 'container' ? 'Container ID' : 'VM ID'}</span> {st.vmid}</span>
             <span><span className="muted">Node</span> {st.node}</span>
             <span><span className="muted">Uptime</span> {fmtUptime(st.uptime)}</span>
-            <span><span className="muted">IP</span> {st.ipv4.length ? st.ipv4.join(', ') : st.status === 'running' ? 'no guest agent' : '–'}</span>
+            <span><span className="muted">IP</span> {st.ipv4.length ? st.ipv4.join(', ') : st.status === 'running' ? (vm.type === 'container' ? 'no address yet' : 'no guest agent') : '–'}</span>
             <span><span className="muted">Net</span> ↓{fmtBytes(st.netin)} ↑{fmtBytes(st.netout)}</span>
           </div>
           {st.status === 'running' && (

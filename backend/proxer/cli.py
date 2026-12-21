@@ -69,11 +69,11 @@ def main(argv: list[str] | None = None) -> int:
     st.add_argument("key")
     st.add_argument("value", help="the new value (YAML: true, 15, a string)")
     sub.add_parser("plan", help="show what an apply would change")
-    for name, text in (("apply", "create and change VMs to match the spec"),
+    for name, text in (("apply", "create and change VMs and containers to match the spec"),
                        ("deploy", "apply, then configure the guests")):
         p = sub.add_parser(name, help=text)
         p.add_argument("vm", nargs="?", help="only this VM")
-        p.add_argument("--allow-destroy", action="store_true", help="destroy VMs removed from the spec")
+        p.add_argument("--allow-destroy", action="store_true", help="destroy VMs and containers removed from the spec")
         p.add_argument("--allow-replace", action="store_true",
                        help="recreate VMs whose image, storage or node changed (their disks are lost); "
                             "name the VM, or pass --replace-vmid for each one")

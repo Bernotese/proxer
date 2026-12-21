@@ -144,24 +144,25 @@ class ProxmoxClient:
         return self.get("/version") or {}
 
     def cluster_vms(self) -> list[dict]:
-        """All QEMU VMs in the cluster with live usage, in one call."""
+        """All VMs and containers in the cluster with live usage, in one call."""
         rows = self.get("/cluster/resources", type="vm") or []
-        return [r for r in rows if r.get("type") == "qemu" and not r.get("template")]
+        return [r for r in rows if r.get("type") in ("qemu", "lxc") and not r.get("template")]
 
-    def guest_ipv4(self, node: str, vmid: int, primary_mac: str | None = None) -> list[str]:
-        """IPv4 addresses reported by the QEMU guest agent. Empty if the agent is not running.
+    def guest_ipv4(self, node: str, vmid: int, primary_mac: str | None = None, api: str = "qemu") -> list[str]:
+        """IPv4 addresses of a guest: reported by the QEMU guest agent of a VM (empty if it is not
+        running), read by Proxmox itself for a container (``api="lxc"``).
 
         With ``primary_mac`` (net0's MAC) the addresses of that card come first, so a VM with
         several cards is reached on its primary one."""
         try:
-            data = (
-                self.get(f"/nodes/{node}/qemu/{vmid}/agent/network-get-interfaces")
-                or {}
-            )
+            if api == "lxc":
+                ifaces = _container_ifaces(self.get(f"/nodes/{node}/lxc/{vmid}/interfaces"))
+            else:
+                data = self.get(f"/nodes/{node}/qemu/{vmid}/agent/network-get-interfaces") or {}
+                ifaces = [i for i in data.get("result", []) if isinstance(i, dict)]
         except ProxmoxError:
             return []
         ips: list[str] = []
-        ifaces = [i for i in data.get("result", []) if isinstance(i, dict)]
         if primary_mac:
             mac = primary_mac.lower()
             ifaces.sort(key=lambda i: str(i.get("hardware-address", "")).lower() != mac)
@@ -179,6 +180,20 @@ class ProxmoxClient:
                 if not (addr.is_loopback or addr.is_link_local) and ip not in ips:
                     ips.append(ip)
         return ips
+
+
+def _container_ifaces(rows: Any) -> list[dict]:
+    """GET lxc/<id>/interfaces in the form the guest agent uses. Its fields ``hwaddr`` and ``inet``
+    ("10.0.0.5/24") are there on every version, the agent-like ones only since Proxmox VE 8.4."""
+    out = []
+    for r in rows if isinstance(rows, list) else []:
+        if isinstance(r, dict):
+            v4 = [a.split("/")[0] for a in str(r.get("inet") or "").split()]
+            v4 += [str(a.get("ip-address")) for a in r.get("ip-addresses") or []
+                   if isinstance(a, dict) and a.get("ip-address-type") in ("inet", "ipv4")]
+            out.append({"name": r.get("name"), "hardware-address": r.get("hwaddr") or r.get("hardware-address") or "",
+                        "ip-addresses": [{"ip-address": a, "ip-address-type": "ipv4"} for a in dict.fromkeys(v4)]})
+    return out
 
 
 def _form(data: dict) -> dict:
@@ -246,10 +261,15 @@ def _to_status(row: dict, ips: list[str]) -> VMStatus:
     )
 
 
+def _ip_key(row: dict) -> tuple[str, int, str]:
+    return row["node"], row["vmid"], str(row.get("type") or "qemu")
+
+
 def match_vm(
     vm: VM, known_vmid: int | None, rows: list[dict], default_node: str
 ) -> dict | None:
-    """Find the Proxmox VM for a spec entry: by VM ID if we know it, else by name."""
+    """Find the Proxmox VM or container for a spec entry: by VM ID if we know it, else by name."""
+    rows = [r for r in rows if (r.get("type") == "lxc") == vm.is_container]
     vmid = vm.vmid or known_vmid
     if vmid:
         for r in rows:
@@ -275,7 +295,7 @@ class StatusService:
         self.transport: httpx.BaseTransport | None = None  # tests inject a mock here
         self._lock = threading.Lock()
         self._rows: tuple[float, str, list[dict]] | None = None
-        self._ips: dict[tuple[str, int], tuple[float, list[str]]] = {}
+        self._ips: dict[tuple[str, int, str], tuple[float, list[str]]] = {}
 
     def token(self) -> str | None:
         from .jobs import load_env_file
@@ -390,11 +410,11 @@ class StatusService:
             running = [
                 (n, r) for n, r in matches.items() if r and r.get("status") == "running"
             ]
-            ips = self._guest_ips(c, [(r["node"], r["vmid"]) for _, r in running], now)
+            ips = self._guest_ips(c, [_ip_key(r) for _, r in running], now)
             out = {}
             for name, row in matches.items():
                 out[name] = (
-                    _to_status(row, ips.get((row["node"], row["vmid"]), []))
+                    _to_status(row, ips.get(_ip_key(row), []))
                     if row
                     else VMStatus(found=False)
                 )
@@ -418,9 +438,9 @@ class StatusService:
         return rows
 
     def _guest_ips(
-        self, c: ProxmoxClient, keys: list[tuple[str, int]], now: float
+        self, c: ProxmoxClient, keys: list[tuple[str, int, str]], now: float
     ) -> dict:
-        result: dict[tuple[str, int], list[str]] = {}
+        result: dict[tuple[str, int, str], list[str]] = {}
         todo = []
         with self._lock:
             for k in keys:
@@ -432,7 +452,7 @@ class StatusService:
         if todo:
             with ThreadPoolExecutor(max_workers=min(8, len(todo))) as pool:
                 for k, ips in zip(
-                    todo, pool.map(lambda k: c.guest_ipv4(*k), todo), strict=True
+                    todo, pool.map(lambda k: c.guest_ipv4(k[0], k[1], api=k[2]), todo), strict=True
                 ):
                     result[k] = ips
             with self._lock:

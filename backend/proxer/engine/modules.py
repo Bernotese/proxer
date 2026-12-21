@@ -726,7 +726,7 @@ IFNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,15}$")
 
 def vm_context(vm: Any, host: str | None, pve_config: dict | None = None,
                modules: list[str] | None = None, assigned: list[str] | None = None) -> dict[str, Any]:
-    """``vm`` as modules see it: the spec plus ``kind`` (vm | host), ``address``,
+    """``vm`` as modules see it: the spec plus ``kind`` (vm | container | host), ``address``,
     ``networks[i].index`` and ``.mac``
     (from Proxmox when the spec does not fix one), ``network`` (= networks[0]), ``all_modules`` (the
     modules of this run) and ``machine_modules`` (``assigned``: every module the machine has in its
@@ -734,7 +734,7 @@ def vm_context(vm: Any, host: str | None, pve_config: dict | None = None,
     from .vms import nic_mac  # late import: vms imports nothing from here, but keep the engine layering flat
 
     data = vm.model_dump(mode="json")
-    data["kind"] = "host" if isinstance(vm, Host) else "vm"
+    data["kind"] = "host" if isinstance(vm, Host) else vm.type
     cfg = pve_config or {}
     nets = []
     for i, n in enumerate(data.get("networks") or []):

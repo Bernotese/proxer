@@ -13,7 +13,6 @@
 """
 from __future__ import annotations
 
-import hashlib
 import logging
 import os
 import re
@@ -27,6 +26,7 @@ import yaml
 from ..models import Image, Settings
 from ..proxmox import ProxmoxClient, ProxmoxError
 from . import EngineError, Reporter, cancelled
+from .download import fetch
 from .vms import IMAGE_TAG, MANAGED_TAG, image_tag, image_templates, tags_of, template_name
 
 log = logging.getLogger(__name__)
@@ -332,38 +332,7 @@ class ImageBuilder:
 
     def download(self, img: Image, dest: Path, algo: str, digest: str) -> None:
         """Stream the image into the shared storage and check it before Proxmox ever sees it."""
-        self.r.log(f"… {img.id}: downloading {img.url}")
-        part = dest.with_name(f".{dest.name}.part")  # hidden, and not *.qcow2: Proxmox ignores it
-        h = hashlib.new(algo)
-        own = self.http is None
-        http = self.http or httpx.Client(timeout=httpx.Timeout(60, connect=20), follow_redirects=True)
-        size, next_note = 0, 256 * 2**20
-        try:
-            with http.stream("GET", img.url) as r:
-                r.raise_for_status()
-                if not str(r.url).startswith("https://"):
-                    raise EngineError(f"{img.url} redirected to a non-https URL ({r.url})")
-                with part.open("wb") as f:
-                    for chunk in r.iter_bytes(2**20):
-                        f.write(chunk)
-                        h.update(chunk)
-                        size += len(chunk)
-                        if size >= next_note:
-                            self.r.log(f"… {img.id}: {size // 2**20} MiB")
-                            next_note += 256 * 2**20
-        except (httpx.HTTPError, OSError) as e:
-            part.unlink(missing_ok=True)
-            raise EngineError(f"cannot download {img.url}: {e}") from e
-        finally:
-            if own:
-                http.close()
-        if h.hexdigest() != digest:
-            part.unlink(missing_ok=True)
-            raise EngineError(f"{img.id}: checksum mismatch for {img.url} ({algo} {h.hexdigest()[:16]}… instead of "
-                              f"{digest[:16]}…); the download was deleted")
-        part.chmod(0o644)
-        part.replace(dest)
-        self.r.log(f"✔ {img.id}: downloaded and verified ({size // 2**20} MiB, {algo})")
+        fetch(img.url, dest, algo, digest, img.id, self.r, self.http)
 
     def grow_disk(self, node: str, vmid: int, size_gb: int) -> None:
         """Give the first boot room for the upgrade; never shrinks a larger image."""

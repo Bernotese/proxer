@@ -11,16 +11,30 @@ from pathlib import Path
 from typing import Any
 
 from ..grants import freeze
-from ..models import Host, Machine, ModuleSelection
+from ..models import VM, Host, Machine, ModuleSelection
 from ..proxmox import ProxmoxClient, ProxmoxError, StatusService
 from ..store import BASELINE_SECRETS, Store, input_secret_name
 from . import EngineError, Reporter, cancelled
+from .containers import ensure_login
 from .images import ImageBuilder
 from .modules import RunResult, run_modules, vm_context
 from .ssh import Connection, SSHConnection
 from .steps import StepError
 from .updates import UpdateReport, UpgradeOptions, collect, health, upgrade, wait_healthy
-from .vms import MANAGED_TAG, ApplyOptions, Plan, VMApplier, VMPlan, is_cloudinit, nic_mac, plan, tags_of
+from .vms import (
+    ApplyOptions,
+    Plan,
+    VMApplier,
+    VMPlan,
+    api_of,
+    is_cloudinit,
+    is_managed,
+    needed_tags,
+    nic_mac,
+    plan,
+    row_managed,
+    ssh_keys_for,
+)
 from .vulns import Osv, finding_key, new_findings
 from .vulns import scan as vuln_scan
 
@@ -40,6 +54,7 @@ class Engine:
         self.on_drift: Callable[[Reporter, dict, dict, bool, bool], None] | None = None
         # Called after an update check with the report of every checked machine; returns a log line.
         self.on_updates: Callable[[list[dict]], str | None] | None = None
+        self.template_http = None  # tests put an httpx.Client here (download of a container template)
         self.certbot = None  # tests put a fake runner here (engine/certs.py: Runner)
         self.health_sleep: Callable[[float], None] = time.sleep  # the pause of a staged update's health check
 
@@ -54,6 +69,16 @@ class Engine:
                              control_dir=Path("/tmp") / f"proxer-ssh-{self.store.root.stat().st_ino}",
                              port=vm.ssh_port, alias=f"{vm.name}-{vm.vmid or 0}",
                              rekey=self._rekey(vm.name, vm.vmid))
+
+    def guest(self, vm: Machine, host: str, r: Reporter, wait: float = 0, change: bool = True) -> Connection:
+        """The connection to a machine for a run. A container gets its login here when it has none yet
+        (``change``: not in a run that only looks)."""
+        conn = self.connect(vm, host)
+        if change and not isinstance(vm, Host) and vm.is_container:
+            key = self.proxer_key()
+            ensure_login(conn, lambda: self.connect(vm.model_copy(update={"user": "root"}), host), vm, host, key,
+                         ssh_keys_for(vm, self.store.load_settings(), key), r, wait)
+        return conn
 
     def _rekey(self, name: str, vmid: int | None) -> Path:
         return self.store.state_dir / "ssh" / "rekey" / f"{name}-{vmid or 0}"
@@ -95,7 +120,7 @@ class Engine:
             s = self.store.load_settings()
             mac = vm.network.mac or nic_mac(self._pve_config(client, vm).get("net0", ""))
             try:
-                ips = client.guest_ipv4(vm.node or s.default_node, vm.vmid, mac)
+                ips = client.guest_ipv4(vm.node or s.default_node, vm.vmid, mac, api=api_of(vm))
             except ProxmoxError as e:
                 log.debug("%s: guest agent of VM %s gave no address: %s", vm.name, vm.vmid, e)
                 ips = []
@@ -144,10 +169,15 @@ class Engine:
             def on_address(name: str, vmid: int, ips: list[str]) -> None:
                 self.store.record_address(name, vmid, ips)
 
-            applier = VMApplier(c, self.store.load_settings(), self.proxer_key(), r, on_vmid, on_address, opts)
+            def on_login(vm: VM, host: str) -> None:
+                # The container exists whatever comes of this; the next run on it tries again.
+                self.guest(self.store.get_vm(vm.name) or vm, host, r, wait=90)
+
+            applier = VMApplier(c, self.store.load_settings(), self.proxer_key(), r, on_vmid, on_address, opts,
+                                on_login, self.template_http)
             ok = applier.run(p)
             for vp in p.vms:
-                if vp.exists and vp.vm.name not in applier.failed and any(
+                if vp.exists and not vp.vm.is_container and vp.vm.name not in applier.failed and any(
                         ch.kind == "update" and is_cloudinit(ch.field) for ch in vp.changes):
                     self.expect_new_host_key(vp.vm.name, vp.vmid)
             if applier.destroyed:  # VMs removed from the spec: forget their address and host key too
@@ -218,7 +248,7 @@ class Engine:
                     ok = False
                     break
                 try:
-                    applier.destroy(vp.vmid or 0, vp.node, vp.vm.name)
+                    applier.destroy(vp.vmid or 0, vp.node, vp.vm.name, container=vp.vm.is_container)
                     self.forget_host_key(vp.vm.name, vp.vmid)
                     out = self.store.load_outputs()
                     out.pop(vp.vm.name, None)
@@ -241,20 +271,23 @@ class Engine:
         verbs = {"start": "start", "stop": "stop", "shutdown": "shutdown", "reboot": "reboot", "reset": "reset"}
         if action not in verbs:
             raise EngineError(f"unknown action {action}")
+        if vm.is_container and action == "reset":
+            raise EngineError(f"{name} is a container, which has no reset: use reboot, or stop and start")
         c = self.client()
         try:
-            # Same ownership rule as apply: only a qemu VM (not a template) tagged 'proxer' is touched.
+            # Same ownership rule as apply: only a VM or container (no template) with Proxer's tags is touched.
             # The VM ID in the spec alone is not enough, it could point at any VM on the cluster.
             row = next((x for x in (c.get("/cluster/resources", type="vm") or [])
                         if str(x.get("vmid")) == str(vm.vmid)), None)
             if row is None:
                 raise EngineError(f"{name}: VM {vm.vmid} does not exist on Proxmox")
-            if row.get("type") != "qemu" or row.get("template") or MANAGED_TAG not in tags_of(row.get("tags")):
-                raise EngineError(f"{name}: VM {vm.vmid} '{row.get('name')}' is not a VM managed by Proxer "
-                                  f"(no '{MANAGED_TAG}' tag); refusing to {action} it")
+            if row.get("type") != api_of(vm) or row.get("template") or not row_managed(row):
+                raise EngineError(f"{name}: VM {vm.vmid} '{row.get('name')}' is not a "
+                                  f"{'container' if vm.is_container else 'VM'} managed by Proxer "
+                                  f"(no '{needed_tags(vm)}' tag); refusing to {action} it")
             node = str(row.get("node") or node)
             r.log(f"… {name}: {action}")
-            c.wait_task(node, c.post(f"/nodes/{node}/qemu/{vm.vmid}/status/{verbs[action]}"), timeout=300)
+            c.wait_task(node, c.post(f"/nodes/{node}/{api_of(vm)}/{vm.vmid}/status/{verbs[action]}"), timeout=300)
             r.log(f"✔ {name}: {action} done")
         finally:
             self.status.clear()
@@ -298,7 +331,7 @@ class Engine:
                     r.log(f"✘ {vm.name}: no address yet (static IP, or a running guest agent, is needed)")
                     results.append(RunResult(vm=vm.name, error="no address"))
                     continue
-                conn = self.connect(vm, host)
+                conn = self.guest(vm, host, r, change=not check_only)
                 if modules is None:
                     chosen = self.store.selections(vm, baseline)
                     sels = [(i, inp) for i, inp, _ in chosen]
@@ -343,14 +376,15 @@ class Engine:
             return None if self.store.host_connected(vm) else NOT_CONNECTED
         if not vm.imported:
             return None
-        return None if MANAGED_TAG in tags_of(self._pve_config(c, vm).get("tags")) else HANDS_OFF
+        return None if is_managed(self._pve_config(c, vm).get("tags"), vm.is_container) else HANDS_OFF
 
     def _pve_config(self, c: ProxmoxClient | None, vm: Machine) -> dict:
         """The VM's Proxmox config (for the MAC addresses of its cards); empty when unknown."""
         if c is None or not vm.vmid:
             return {}
+        node = vm.node or self.store.load_settings().default_node
         try:
-            return c.get(f"/nodes/{vm.node or self.store.load_settings().default_node}/qemu/{vm.vmid}/config") or {}
+            return c.get(f"/nodes/{node}/{api_of(vm)}/{vm.vmid}/config") or {}
         except ProxmoxError as e:
             log.debug("%s: config of VM %s not readable: %s", vm.name, vm.vmid, e)
             return {}
@@ -379,7 +413,7 @@ class Engine:
                 note = "not started in the spec"
             elif c is not None:
                 try:
-                    st = (c.get(f"/nodes/{vm.node or s.default_node}/qemu/{vm.vmid}/status/current") or {})
+                    st = (c.get(f"/nodes/{vm.node or s.default_node}/{api_of(vm)}/{vm.vmid}/status/current") or {})
                     if st.get("status") != "running":
                         note = f"not running on Proxmox ({st.get('status') or 'unknown'})"
                 except ProxmoxError as e:  # cannot tell; try SSH anyway
@@ -552,7 +586,7 @@ class Engine:
                     staged: bool = False) -> tuple[bool, list[str], bool]:
         """Update one machine and check it again. Staged: also wait for its services.
         Returns (ok, what is wrong, a reboot is still due)."""
-        conn = self.connect(vm, host)
+        conn = self.guest(vm, host, r)
         before = health(conn) if staged else None
         what = ", ".join(k for k, v in (("apt", opts.apt), ("docker", opts.docker), ("reboot", opts.reboot)) if v)
         r.log(f"… {vm.name}: updating ({what or 'nothing selected'}) on {host}")

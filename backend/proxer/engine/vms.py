@@ -15,10 +15,12 @@ Data disks (``disks``) are the slots ``scsi10`` and up (:func:`data_slot`). A mi
 smaller one grows; nothing else ever happens to them: a disk the spec no longer lists stays attached,
 and a disk on another storage than the spec names is not moved. A VM that was imported
 (``imported: true``) was never built by Proxer: it has no recorded image and is never replaced.
+
+LXC containers (``type: container``) go through the same plan and the same rules. What differs for them (their
+Proxmox config, system templates instead of images, volumes instead of data disks) is in :mod:`.containers`.
 """
 from __future__ import annotations
 
-import ipaddress
 import logging
 import re
 import time
@@ -31,6 +33,8 @@ from urllib.parse import quote, unquote
 from ..models import DATA_DISK_SLOT, MAX_DATA_DISKS, VM, DataDisk, Network, Settings
 from ..proxmox import ProxmoxClient, ProxmoxError
 from . import EngineError, Reporter, cancelled
+from . import containers as ct
+from .pveconf import NET_MODELS, nic_mac, normalize_ipconfig, parse_kv, size_gb, tags_of
 
 log = logging.getLogger(__name__)
 
@@ -43,7 +47,7 @@ _TAG_OK = re.compile(r"^[a-z0-9_][a-z0-9_+.-]*$")
 SPEC_FIELD = {
     "name": "name", "cores": "cores", "memory": "memory_mb", "disk_gb": "disk.size_gb",
     "ciuser": "user", "sshkeys": "ssh_keys", "tags": "tags", "description": "description",
-    "onboot": "on_boot", "started": "started",
+    "onboot": "on_boot", "started": "started", "swap": "container.swap_mb", "nesting": "container.nesting",
 }
 NIC_KEY = re.compile(r"^(net|ipconfig)(\d+)$")
 DATA_DISK_KEY = re.compile(r"^disk(\d+)_gb$")  # disk1_gb = disks[0], on Proxmox scsi10
@@ -66,6 +70,7 @@ class Change:
     loses: list[str] | None = None
     # replace only, unless settings.replace_backup is "off": the newest backup of the VM (last_backup())
     backup: dict | None = None
+    machine: str = "vm"  # vm | container
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -80,6 +85,8 @@ def spec_field(key: str | None) -> str | None:
     i = data_index(key)
     if i is not None:
         return f"disks[{i}].size_gb"
+    if (mount := ct.volume_mount(key)) is not None:
+        return f"container.volumes[{mount}].size_gb"
     return SPEC_FIELD.get(key or "", key)
 
 
@@ -116,6 +123,7 @@ class VMPlan:
     exists: bool
     changes: list[Change] = field(default_factory=list)
     source: tuple[int, str] | None = None  # template (vmid, node) for a create
+    template: ct.SystemTemplate | None = None  # the same for a container
     actual: dict = field(default_factory=dict)
     config: dict = field(default_factory=dict)  # raw Proxmox config of an existing VM
     status: str | None = None
@@ -193,13 +201,30 @@ def built_from(tags: list[str]) -> str | None:
 
 
 def user_tags(tags: Any) -> list[str]:
-    """Tags without the ones Proxer keeps for itself on a VM."""
-    return [t for t in (tags or []) if t != MANAGED_TAG and not t.startswith(SOURCE_TAG)]
+    """Tags without the ones Proxer keeps for itself on a VM or container."""
+    return [t for t in (tags or []) if t not in (MANAGED_TAG, ct.CONTAINER_TAG) and not t.startswith(SOURCE_TAG)]
 
 
 def own_tags(vm: VM) -> list[str]:
     src = None if vm.imported else source_tag(vm.image)
-    return [MANAGED_TAG, *([src] if src else [])]
+    return [MANAGED_TAG, *([ct.CONTAINER_TAG] if vm.is_container else []), *([src] if src else [])]
+
+
+def is_managed(tags: Any, container: bool) -> bool:
+    """Whether Proxer may touch a guest with these tags. A container needs a tag of its own next to
+    ``proxer``: the container Proxer itself runs in carries that one too, and must never look like a machine
+    Proxer manages (as an orphan it would be offered for destruction)."""
+    have = tags_of(tags)
+    return MANAGED_TAG in have and (not container or ct.CONTAINER_TAG in have)
+
+
+def row_managed(row: dict) -> bool:
+    return is_managed(row.get("tags"), row.get("type") == "lxc")
+
+
+def api_of(vm: VM) -> str:
+    """The part of the Proxmox API path (and the resource type) that stands for this kind of machine."""
+    return "lxc" if vm.is_container else "qemu"
 
 
 def desired_state(vm: VM, s: Settings, proxer_key: str | None) -> dict[str, Any]:
@@ -214,8 +239,9 @@ def desired_state(vm: VM, s: Settings, proxer_key: str | None) -> dict[str, Any]
         "disk_gb": vm.disk.size_gb,
         **{f"disk{i + 1}_gb": d.size_gb for i, d in enumerate(vm.disks or [])},
         **nics,
-        "ciuser": vm.user,
-        "sshkeys": ssh_keys_for(vm, s, proxer_key),
+        # A container has no cloud-init: its login is set up over SSH (containers.ensure_login).
+        **(ct.desired(vm) if vm.is_container else
+           {"ciuser": vm.user, "sshkeys": ssh_keys_for(vm, s, proxer_key)}),
         "tags": sorted({*own_tags(vm), *vm.tags}),
         "description": vm.description.strip(),
         "onboot": vm.on_boot,
@@ -223,27 +249,9 @@ def desired_state(vm: VM, s: Settings, proxer_key: str | None) -> dict[str, Any]
     }
 
 
-def parse_kv(value: str) -> dict[str, str]:
-    """'virtio=AA:BB,bridge=vmbr0,tag=5' -> {'virtio': 'AA:BB', 'bridge': 'vmbr0', 'tag': '5'}"""
-    out: dict[str, str] = {}
-    for i, part in enumerate(str(value or "").split(",")):
-        if "=" in part:
-            k, v = part.split("=", 1)
-            out[k.strip()] = v.strip()
-        elif part:
-            out[f"_{i}"] = part.strip()  # e.g. the volume in a disk string
-    return out
-
-
-def size_gb(disk: str) -> int:
-    m = re.search(r"(?:^|,)size=(\d+(?:\.\d+)?)([KMGT]?)", disk or "")
-    if not m:
-        return 0
-    n, unit = float(m.group(1)), m.group(2) or "G"
-    return int(round(n * {"K": 1 / 1024 ** 2, "M": 1 / 1024, "G": 1, "T": 1024}[unit]))
-
-
 def boot_disk(config: dict) -> str | None:
+    if config.get("rootfs"):
+        return "rootfs"  # a container
     order = parse_kv(config.get("boot", "")).get("order", "")
     for key in [*order.split(";"), "scsi0", "virtio0", "sata0", "ide0"]:
         v = config.get(key)
@@ -262,7 +270,7 @@ def lost_disks(config: dict) -> list[str]:
         if not v or "media=cdrom" in v or "cloudinit" in v:
             continue
         volume = v.split(",")[0]
-        if DISK_KEYS.match(key):
+        if DISK_KEYS.match(key) or key == "rootfs" or (ct.VOLUME_SLOT.match(key) and not volume.startswith("/")):
             out.append(f"{key}: {size_gb(v)} GB on {volume.split(':', 1)[0]}")
         elif re.match(r"^unused\d+$", key):
             out.append(f"{key}: {volume}")
@@ -323,30 +331,6 @@ def disk_storage(config: dict) -> str | None:
     return volume.split(":", 1)[0] if ":" in volume else None
 
 
-def tags_of(value: Any) -> list[str]:
-    return sorted({t for t in re.split(r"[;, ]+", str(value or "")) if t})
-
-
-def normalize_ipconfig(value: str) -> str:
-    kv = parse_kv(value or "ip=dhcp")
-    ip = kv.get("ip", "dhcp")
-    if ip not in ("dhcp", "manual"):
-        try:
-            ip = str(ipaddress.IPv4Interface(ip))
-        except ValueError:
-            pass
-    return f"ip={ip}" + (f",gw={kv['gw']}" if kv.get("gw") else "")
-
-
-NET_MODELS = ("virtio", "e1000", "e1000e", "rtl8139", "vmxnet3")
-
-
-def nic_mac(value: str) -> str | None:
-    kv = parse_kv(value)
-    mac = kv.get("macaddr") or next((kv[m] for m in NET_MODELS if kv.get(m)), None)
-    return mac.upper() if mac else None
-
-
 def actual_net(value: str) -> str:
     """net<i> from Proxmox in the same form as :func:`net_spec`, with firewall and MAC always shown."""
     kv = parse_kv(value)
@@ -373,30 +357,37 @@ def net_matches(want: str, have: str | None) -> bool:
     return not ("macaddr" in w and w["macaddr"].upper() != (h.get("macaddr") or "").upper())
 
 
-def actual_state(config: dict, status: str | None) -> dict[str, Any]:
+def actual_state(config: dict, status: str | None, container: bool = False) -> dict[str, Any]:
     disk_key = boot_disk(config)
     keys = unquote(config.get("sshkeys", "") or "")
     nics: dict[str, Any] = {}
     for i in sorted({int(m.group(2)) for k in config if (m := NIC_KEY.match(k))}):
         if config.get(f"net{i}"):
             nics[f"net{i}"] = actual_net(config[f"net{i}"])
-        if config.get(f"ipconfig{i}") or i == 0:
+        if container:
+            nics[f"ipconfig{i}"] = ct.net_address(config[f"net{i}"])
+        elif config.get(f"ipconfig{i}") or i == 0:
             # Proxmox treats a missing ipconfig0 as DHCP; further cards without one get no address.
             nics[f"ipconfig{i}"] = normalize_ipconfig(config.get(f"ipconfig{i}", ""))
-    return {
-        "name": config.get("name"),
-        "cores": int(config.get("cores") or 1) * int(config.get("sockets") or 1),
-        "memory": int(str(config.get("memory") or 512)),
+    common = {
         "disk_gb": size_gb(config.get(disk_key, "")) if disk_key else 0,
-        **{f"disk{i + 1}_gb": size_gb(config[data_slot(i)]) for i in range(MAX_DATA_DISKS)
-           if config.get(data_slot(i)) and data_slot(i) != disk_key},
         **nics,
-        "ciuser": config.get("ciuser"),
-        "sshkeys": [k.strip() for k in keys.splitlines() if k.strip()],
         "tags": tags_of(config.get("tags")),
         "description": str(config.get("description") or "").strip(),
         "onboot": bool(int(config.get("onboot") or 0)),
         "started": status == "running",
+    }
+    if container:
+        return {**ct.actual(config), **common}
+    return {
+        **common,
+        "name": config.get("name"),
+        "cores": int(config.get("cores") or 1) * int(config.get("sockets") or 1),
+        "memory": int(str(config.get("memory") or 512)),
+        **{f"disk{i + 1}_gb": size_gb(config[data_slot(i)]) for i in range(MAX_DATA_DISKS)
+           if config.get(data_slot(i)) and data_slot(i) != disk_key},
+        "ciuser": config.get("ciuser"),
+        "sshkeys": [k.strip() for k in keys.splitlines() if k.strip()],
     }
 
 
@@ -405,7 +396,7 @@ def find_row(vm: VM, rows: list[dict], known_vmid: int | None = None) -> dict | 
     vmid = vm.vmid or known_vmid
     if vmid:
         return next((r for r in rows if r.get("vmid") == vmid), None)
-    named = [r for r in rows if r.get("name") == vm.name and MANAGED_TAG in tags_of(r.get("tags"))
+    named = [r for r in rows if r.get("name") == vm.name and r.get("type") == api_of(vm) and row_managed(r)
              and not r.get("template")]
     return named[0] if len(named) == 1 else None
 
@@ -501,7 +492,7 @@ def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | No
             continue
         if row is None:
             p = VMPlan(vm=vm, vmid=vm.vmid, node=node, exists=False)
-            src = resolve_source(vm, s, qemu)
+            src = _source(client, vm, s, qemu, node)
             if vm.imported:
                 # Never built by Proxer and nothing to build it from: say so instead of cloning some image.
                 p.changes.append(Change(vm.name, "error", vmid=vm.vmid,
@@ -510,6 +501,11 @@ def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | No
                                              "Proxer build it"))
             elif isinstance(src, str):
                 p.changes.append(Change(vm.name, "error", note=src))
+            elif isinstance(src, ct.SystemTemplate):
+                p.template = src
+                p.changes.append(Change(vm.name, "create", vmid=vm.vmid,
+                                        note=f"container on {node} from {src.id} {src.version}"
+                                             f"{'' if src.volid else ' (downloaded first)'}"))
             else:
                 p.source = src
                 p.changes.append(Change(vm.name, "create", vmid=vm.vmid,
@@ -521,42 +517,45 @@ def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | No
         claimed.add(vmid)
         p = VMPlan(vm=vm, vmid=vmid, node=str(row.get("node")), exists=True, status=row.get("status"))
         out.vms.append(p)
-        if row.get("type") != "qemu" or row.get("template"):
+        if row.get("type") != api_of(vm) or row.get("template"):
+            found_type = "container" if row.get("type") == "lxc" else "VM"
             p.changes.append(Change(vm.name, "error", vmid=vmid,
-                                    note=f"ID {vmid} is a {'template' if row.get('template') else 'container'}"))
+                                    note=f"ID {vmid} is a template" if row.get("template") else
+                                    f"ID {vmid} is a {found_type}, the spec says 'type: {vm.type}'. A machine cannot "
+                                    f"change between VM and container; make a new one"))
             continue
-        if MANAGED_TAG not in tags_of(row.get("tags")):
+        if not row_managed(row):
             if vm.imported:
                 # Imported and not handed over yet: read-only on purpose, not an error.
                 p.changes.append(Change(vm.name, "unmanaged", vmid=vmid,
                                         note=f"not managed: tag missing. VM {vmid} was imported and Proxer does not "
-                                             f"touch it until it carries the '{MANAGED_TAG}' tag (machine page: "
-                                             f"'Let Proxer manage this VM')"))
+                                             f"touch it until it carries the '{needed_tags(vm)}' tag (machine page: "
+                                             f"'Let Proxer manage this {'container' if vm.is_container else 'VM'}')"))
             else:
                 p.changes.append(Change(vm.name, "error", vmid=vmid,
                                         note=f"VM {vmid} '{row.get('name')}' exists but is not managed by Proxer "
-                                             f"(no '{MANAGED_TAG}' tag). Import it (Machines → Import from Proxmox) "
-                                             f"or pick another VM ID."))
+                                             f"(no '{needed_tags(vm)}' tag). Import it (Machines → Import from "
+                                             f"Proxmox) or pick another VM ID."))
             continue
         if p.node != node and vm.imported:
             p.changes.append(Change(vm.name, "error", "node", p.node, node, vmid=vmid,
                                     note="an imported VM cannot be recreated on another node (there is no image to "
                                          "build it from); migrate it in Proxmox or adopt the node"))
             continue
-        p.config = client.get(f"/nodes/{p.node}/qemu/{vmid}/config") or {}
+        p.config = client.get(f"/nodes/{p.node}/{api_of(vm)}/{vmid}/config") or {}
         if p.node != node:
             p.changes.append(Change(vm.name, "replace", "node", p.node, node, vmid=vmid, destructive=True,
                                     note="moving to another node recreates the VM; data on its disk is lost",
                                     loses=lost_disks(p.config), backup=backup_of(client, s, p.node, vmid)))
             continue
-        p.actual = actual_state(p.config, p.status)
+        p.actual = actual_state(p.config, p.status, vm.is_container)
         replace = replace_changes(vm, vmid, p.config)
         proof = backup_of(client, s, p.node, vmid) if replace else None
         for ch in replace:
             ch.loses = lost_disks(p.config)
             ch.backup = proof
         if replace:
-            src = resolve_source(vm, s, qemu)
+            src = _source(client, vm, s, qemu, node)
             if isinstance(src, str):
                 p.changes.append(Change(vm.name, "error", vmid=vmid, note=f"cannot replace: {src}"))
             p.changes.extend(replace)
@@ -569,14 +568,26 @@ def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | No
             p.changes.append(Change(vm.name, "update", "image", None, vm.image, vmid=vmid,
                                     note=f"records the image on the VM (tag '{tag}'); nothing else changes"))
 
-    for r in qemu:
-        tags = tags_of(r.get("tags"))
-        if MANAGED_TAG in tags and IMAGE_TAG not in tags and not r.get("template") \
+    for p in out.vms:
+        for c in p.changes:
+            c.machine = p.vm.type
+    for r in rows:
+        if row_managed(r) and IMAGE_TAG not in tags_of(r.get("tags")) and not r.get("template") \
                 and int(r["vmid"]) not in claimed:
             out.orphans.append(Change(str(r.get("name")), "destroy", vmid=int(r["vmid"]), destructive=True,
-                                      current=r.get("node"),
+                                      current=r.get("node"), machine="container" if r.get("type") == "lxc" else "vm",
                                       note="tagged 'proxer' on Proxmox but no longer in the spec"))
     return out
+
+
+def _source(client: ProxmoxClient, vm: VM, s: Settings, qemu: list[dict],
+            node: str) -> tuple[int, str] | ct.SystemTemplate | str:
+    """What the machine is built from, or why it cannot be."""
+    return ct.resolve_template(client, vm.image, node) if vm.is_container else resolve_source(vm, s, qemu)
+
+
+def needed_tags(vm: VM) -> str:
+    return f"{MANAGED_TAG}' and '{ct.CONTAINER_TAG}" if vm.is_container else MANAGED_TAG
 
 
 def backup_of(client: ProxmoxClient, s: Settings, node: str, vmid: int) -> dict | None:
@@ -593,7 +604,7 @@ def replace_changes(vm: VM, vmid: int, config: dict) -> list[Change]:
     if vm.imported:
         return []
     out: list[Change] = []
-    lost = "the VM is destroyed and built again; data on its disk is lost"
+    lost = f"the {'container' if vm.is_container else 'VM'} is destroyed and built again; data on its disk is lost"
     recorded = built_from(tags_of(config.get("tags")))
     if recorded and source_tag(vm.image) and recorded != vm.image.strip().lower():
         out.append(Change(vm.name, "replace", "image", recorded, vm.image, vmid=vmid, destructive=True,
@@ -630,7 +641,11 @@ def diff(vm: VM, vmid: int, want: dict, have: dict) -> list[Change]:
             out.append(Change(vm.name, "update", key, None, desired, vmid=vmid,
                               note=f"adds a {desired} GB disk ({data_slot(data_index(key) or 0)})"))
             continue
-        if key == "disk_gb" or data_index(key) is not None:
+        if (mount := ct.volume_mount(key)) is not None and current is None:
+            out.append(Change(vm.name, "update", key, None, desired, vmid=vmid,
+                              note=f"adds a {desired} GB volume at {mount}"))
+            continue
+        if key == "disk_gb" or data_index(key) is not None or mount is not None:
             if desired < current:
                 out.append(Change(vm.name, "error", key, current, desired, vmid=vmid,
                                   note="disks can only grow; set the size back or recreate the VM"))
@@ -640,7 +655,8 @@ def diff(vm: VM, vmid: int, want: dict, have: dict) -> list[Change]:
         if key == "started":
             out.append(Change(vm.name, "start" if desired else "stop", key, current, desired, vmid=vmid))
             continue
-        reboot = key in REBOOT_FIELDS or key.startswith("ipconfig")
+        reboot = key in ct.REBOOT_FIELDS if vm.is_container else \
+            key in REBOOT_FIELDS or key.startswith("ipconfig")
         note = "takes effect after a reboot" if reboot and running else ""
         out.append(Change(vm.name, "update", key, current, desired, vmid=vmid, note=note))
     # Cards Proxmox has but the spec no longer lists: removed (a change, never a replace).
@@ -775,7 +791,10 @@ def unconfirmed_replaces(p: Plan, opts: ApplyOptions) -> list[str]:
 class VMApplier:
     def __init__(self, client: ProxmoxClient, s: Settings, proxer_key: str | None, report: Reporter,
                  on_vmid: Callable[[str, int], None], on_address: Callable[[str, int, list[str]], None],
-                 opts: ApplyOptions):
+                 opts: ApplyOptions, on_login: Callable[[VM, str], None] | None = None, http: Any = None):
+        """``on_login``: called with a new container and its address, to set up the login on it.
+        ``http``: the client a container template is downloaded with (tests)."""
+        self.on_login, self.http = on_login, http
         self.c, self.s, self.key, self.r = client, s, proxer_key, report
         self.on_vmid, self.on_address, self.opts = on_vmid, on_address, opts
         self.failed: list[str] = []
@@ -882,7 +901,7 @@ class VMApplier:
                 self.r.event("change", **c.to_dict(), status="skipped")
                 continue
             try:
-                self.destroy(c.vmid or 0, str(c.current), c.vm)
+                self.destroy(c.vmid or 0, str(c.current), c.vm, container=c.machine == "container")
                 self.destroyed.append((c.vm, c.vmid or 0))
             except ProxmoxError as e:
                 self.r.log(f"✘ destroy {c.vm}: {e}")
@@ -909,10 +928,10 @@ class VMApplier:
             # Check the replacement can be built before the old VM goes (security review: a missing
             # template must not leave the user with neither VM).
             rows = [r for r in (self.c.get("/cluster/resources", type="vm") or []) if r.get("type") == "qemu"]
-            src = resolve_source(vm, self.s, rows)
+            target = vm.node or self.s.default_node
+            src = _source(self.c, vm, self.s, rows, target)
             if isinstance(src, str):
                 raise EngineError(f"not replacing: {src}; the old VM is kept")
-            target = vm.node or self.s.default_node
             nodes = {str(n.get("node")) for n in (self.c.get("/nodes") or [])}
             if nodes and target not in nodes:
                 raise EngineError(f"not replacing: node {target} does not exist; the old VM is kept")
@@ -925,12 +944,18 @@ class VMApplier:
             if proof:
                 self.r.log(f"{'…' if proof['state'] == 'current' else '!'} {vm.name}: last backup of VM "
                            f"{vp.vmid}: {proof['text']}")
-            self.r.log(f"… {vm.name}: replacing VM {vp.vmid} ({why})")
-            self.destroy(vp.vmid or 0, vp.node, vm.name)
+            if isinstance(src, ct.SystemTemplate):  # a download that fails must not cost the old container
+                src = ct.fetch_template(self.c, self.s, target, src, self.r, self.http)
+            self.r.log(f"… {vm.name}: replacing {'container' if vm.is_container else 'VM'} {vp.vmid} ({why})")
+            self.destroy(vp.vmid or 0, vp.node, vm.name, container=vm.is_container)
             # Same VM ID, name and (where the spec fixes them) MAC addresses; its SSH host key is forgotten
             # by on_vmid, so the rebuilt guest is accepted.
-            self.create(VMPlan(vm=vm, vmid=vp.vmid, node=vm.node or self.s.default_node, exists=False,
-                               source=src))
+            fresh = VMPlan(vm=vm, vmid=vp.vmid, node=target, exists=False)
+            if isinstance(src, ct.SystemTemplate):
+                fresh.template = src
+            else:
+                fresh.source = src
+            self.create(fresh)
             for c in replace:
                 self.r.event("change", **c.to_dict(), status="applied")
             return
@@ -939,8 +964,9 @@ class VMApplier:
             self.r.event("vm", vm=vm.name, status="unchanged", vmid=vp.vmid)
             return
         want = desired_state(vm, self.s, self.key)
-        base = f"/nodes/{vp.node}/qemu/{vp.vmid}"
-        data = config_payload(vp.changes, vp.config, want)
+        base = f"/nodes/{vp.node}/{api_of(vm)}/{vp.vmid}"
+        data = ct.config_payload(vp.changes, vp.config, want, vm, self.s) if vm.is_container else \
+            config_payload(vp.changes, vp.config, want)
         for c in vp.changes:
             i = data_index(c.field)
             if c.kind == "update" and i is not None and i < len(vm.disks or []):
@@ -948,8 +974,10 @@ class VMApplier:
         regen_error = ""
         if data:
             self.r.log(f"… {vm.name}: updating {', '.join(sorted(data))}")
-            self.c.wait_task(vp.node, self.c.post(f"{base}/config", **data), timeout=self.opts.task_timeout)
-            if any(is_cloudinit(c.field) for c in vp.changes):
+            # Proxmox changes the config of a VM in a task (POST), that of a container at once (PUT only).
+            write = self.c.put if vm.is_container else self.c.post
+            self.c.wait_task(vp.node, write(f"{base}/config", **data), timeout=self.opts.task_timeout)
+            if not vm.is_container and any(is_cloudinit(c.field) for c in vp.changes):
                 try:
                     self.c.put(f"{base}/cloudinit")
                 except ProxmoxError as e:
@@ -958,12 +986,16 @@ class VMApplier:
         for c in vp.changes:
             if c.kind == "resize":
                 i = data_index(c.field)
-                disk = data_slot(i) if i is not None else boot_disk(vp.config) or "scsi0"
+                mount = ct.volume_mount(c.field)
+                disk = data_slot(i) if i is not None else \
+                    ct.volume_slot(vp.config, mount) if mount else boot_disk(vp.config)
+                if not disk:
+                    raise EngineError(f"no disk found on Proxmox for {spec_field(c.field)}")
                 self.r.log(f"… {vm.name}: growing {disk} to {c.desired} GB")
                 self.c.wait_task(vp.node, self.c.put(f"{base}/resize", disk=disk, size=f"{c.desired}G"))
         for c in vp.changes:
             if c.kind == "start":
-                self._start(vp.node, vp.vmid or 0, vm.name)
+                self._start(vp.node, vp.vmid or 0, vm)
             elif c.kind == "stop":
                 self.r.log(f"… {vm.name}: shutting down")
                 self.c.wait_task(vp.node, self.c.post(f"{base}/status/shutdown", timeout=120, forceStop=True),
@@ -979,10 +1011,36 @@ class VMApplier:
                          error=f"could not regenerate the cloud-init drive: {regen_error}")
             self.failed.append(vm.name)
         if vm.started and self.opts.wait_for_ip:
-            self._wait_ip(vp.node, vp.vmid or 0, vm.name, quick=True, mac=nic_mac(vp.config.get("net0", "")))
+            self._wait_ip(vp.node, vp.vmid or 0, vm, quick=True, mac=nic_mac(vp.config.get("net0", "")))
+
+    def create_container(self, vp: VMPlan) -> None:
+        vm, s, node = vp.vm, self.s, vp.node
+        assert vp.template
+        template = ct.fetch_template(self.c, s, node, vp.template, self.r, self.http)
+        vmid = vm.vmid or vp.vmid or int(self.c.get("/cluster/nextid"))
+        self.r.log(f"… {vm.name}: creating container {vmid} on {node} from {template.file}")
+        want = desired_state(vm, s, self.key)
+        self.c.wait_task(node, self.c.post(f"/nodes/{node}/lxc", **ct.create_payload(
+            vm, s, vmid, template, want, ssh_keys_for(vm, s, self.key))), timeout=self.opts.task_timeout)
+        self.on_vmid(vm.name, vmid)
+        # In a call of its own: Proxmox checks the right to set tags on the container itself, not on the pool,
+        # so the token gets it once the container is in the pool.
+        self.c.put(f"/nodes/{node}/lxc/{vmid}/config", tags=";".join(want["tags"]))
+        self.r.event("change", vm=vm.name, kind="create", vmid=vmid, status="applied", machine="container",
+                     note=f"container {vmid} on {node}")
+        if vm.started:
+            self._start(node, vmid, vm)
+            ips = self._wait_ip(node, vmid, vm, mac=vm.network.mac) if self.opts.wait_for_ip else []
+            address = vm.network.address.split("/")[0] if vm.network.address else ips[0] if ips else None
+            if address and self.on_login:
+                self.on_login(vm, address)
+        self.r.log(f"✔ {vm.name}: created as container {vmid}")
 
     def create(self, vp: VMPlan) -> None:
         vm, s = vp.vm, self.s
+        if vm.is_container:
+            self.create_container(vp)
+            return
         assert vp.source
         src_vmid, src_node = vp.source
         vmid = vm.vmid or vp.vmid or int(self.c.get("/cluster/nextid"))
@@ -1031,48 +1089,54 @@ class VMApplier:
             self.c.wait_task(node, self.c.put(f"{base}/resize", disk=disk, size=f"{want['disk_gb']}G"))
         self.r.event("change", vm=vm.name, kind="create", vmid=vmid, status="applied", note=f"VM {vmid} on {node}")
         if vm.started:
-            self._start(node, vmid, vm.name)
+            self._start(node, vmid, vm)
             if self.opts.wait_for_ip:
-                self._wait_ip(node, vmid, vm.name, mac=vm.network.mac or nic_mac(config.get("net0", "")))
+                self._wait_ip(node, vmid, vm, mac=vm.network.mac or nic_mac(config.get("net0", "")))
         self.r.log(f"✔ {vm.name}: created as VM {vmid}")
 
-    def _start(self, node: str, vmid: int, name: str) -> None:
-        self.r.log(f"… {name}: starting")
-        self.c.wait_task(node, self.c.post(f"/nodes/{node}/qemu/{vmid}/status/start"), timeout=300)
+    def _start(self, node: str, vmid: int, vm: VM) -> None:
+        self.r.log(f"… {vm.name}: starting")
+        self.c.wait_task(node, self.c.post(f"/nodes/{node}/{api_of(vm)}/{vmid}/status/start"), timeout=300)
 
-    def _wait_ip(self, node: str, vmid: int, name: str, quick: bool = False, mac: str | None = None) -> list[str]:
+    def _wait_ip(self, node: str, vmid: int, vm: VM, quick: bool = False, mac: str | None = None) -> list[str]:
+        name = vm.name
         deadline = time.monotonic() + (20 if quick else self.opts.ip_timeout)
         if not quick:
-            self.r.log(f"… {name}: waiting for the guest agent to report an address")
+            self.r.log(f"… {name}: waiting for "
+                       f"{'an address' if vm.is_container else 'the guest agent to report an address'}")
         while True:
-            ips = self.c.guest_ipv4(node, vmid, mac)
+            ips = self.c.guest_ipv4(node, vmid, mac, api=api_of(vm))
             if ips:
                 self.on_address(name, vmid, ips)
                 self.r.log(f"✔ {name}: address {ips[0]}")
                 return ips
             if time.monotonic() > deadline:
                 if not quick:
-                    self.r.log(f"! {name}: no address from the guest agent after {int(self.opts.ip_timeout)}s "
+                    self.r.log(f"! {name}: no address after {int(self.opts.ip_timeout)}s (is there a DHCP server on "
+                               f"its network?)" if vm.is_container else
+                               f"! {name}: no address from the guest agent after {int(self.opts.ip_timeout)}s "
                                "(is qemu-guest-agent in the image?)")
                 return []
             time.sleep(3)
 
-    def destroy(self, vmid: int, node: str, name: str) -> None:
-        base = f"/nodes/{node}/qemu/{vmid}"
+    def destroy(self, vmid: int, node: str, name: str, container: bool = False) -> None:
+        base = f"/nodes/{node}/{'lxc' if container else 'qemu'}/{vmid}"
+        what = f"{'container' if container else 'VM'} {vmid}"
         cfg = self.c.get(f"{base}/config") or {}
-        if MANAGED_TAG not in tags_of(cfg.get("tags")):
-            raise ProxmoxError(f"VM {vmid} is not tagged '{MANAGED_TAG}'; refusing to destroy it")
+        if not is_managed(cfg.get("tags"), container):
+            tag = ct.CONTAINER_TAG if container else MANAGED_TAG
+            raise ProxmoxError(f"{what} is not tagged '{tag}'; refusing to destroy it")
         if cfg.get("template"):
-            raise ProxmoxError(f"VM {vmid} is a template; refusing to destroy it here (Images removes templates)")
+            raise ProxmoxError(f"{what} is a template; refusing to destroy it here (Images removes templates)")
         st = (self.c.get(f"{base}/status/current") or {}).get("status")
         if st == "running":
-            self.r.log(f"… {name}: stopping VM {vmid}")
+            self.r.log(f"… {name}: stopping {what}")
             self.c.wait_task(node, self.c.post(f"{base}/status/stop"), timeout=300)
-        self.r.log(f"… {name}: destroying VM {vmid}")
+        self.r.log(f"… {name}: destroying {what}")
         self.c.wait_task(node, self.c.delete(base, purge=1, **{"destroy-unreferenced-disks": 1}),
                          timeout=self.opts.task_timeout)
         self.r.event("change", vm=name, kind="destroy", vmid=vmid, status="applied")
-        self.r.log(f"✔ {name}: VM {vmid} destroyed")
+        self.r.log(f"✔ {name}: {what} destroyed")
 
 
 # --- adopt ------------------------------------------------------------------------------------
@@ -1081,7 +1145,19 @@ def adopt(vm: VM, change: dict) -> VM:
     key, cur = change.get("field"), change.get("current")
     data = vm.model_dump()
     if key == "cores":
+        if not cur:
+            raise EngineError("the container has no core limit on Proxmox, and the spec needs a number; apply sets it")
         data["cores"] = int(cur)
+    elif key == "swap":
+        data["container"]["swap_mb"] = int(cur)
+    elif key == "nesting":
+        data["container"]["nesting"] = bool(cur)
+    elif (mount := ct.volume_mount(key)) is not None:
+        volume = next((v for v in (data.get("container") or {}).get("volumes") or [] if v["mount"] == mount), None)
+        if cur is None or volume is None:
+            raise EngineError(f"the volume at {mount} does not exist on Proxmox yet; apply adds it, or take it out "
+                              f"of the spec")
+        volume["size_gb"] = int(cur)
     elif key == "memory":
         data["memory_mb"] = int(cur)
     elif key == "disk_gb":
@@ -1143,5 +1219,7 @@ def _adopt_nic(nets: list[dict], key: str, cur: Any) -> None:
     kv = parse_kv(cur or "")
     if not cur or kv.get("ip", "dhcp") == "dhcp":
         n.update(mode="dhcp", address=None, gateway=None)
+    elif "/" not in kv["ip"]:
+        raise EngineError(f"{key}: '{kv['ip']}' cannot be written into the spec (DHCP or an address)")
     else:
         n.update(mode="static", address=kv.get("ip"), gateway=kv.get("gw"))

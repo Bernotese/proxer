@@ -402,3 +402,59 @@ describe('tabs of an existing machine', () => {
     } finally { left.mockRestore(); width.mockRestore(); top.mockRestore() }
   })
 })
+
+describe('a container', () => {
+  const TEMPLATES = {
+    ok: true, default: 'debian-13-standard',
+    templates: [{ id: 'debian-13-standard', os: 'debian', os_version: '13', version: '13.6-1', file: 'debian-13-standard_13.6-1_amd64.tar.zst', downloaded: true }],
+  }
+  const ct01 = (): VM => ({
+    ...emptyVM(), name: 'ct01', type: 'container', image: 'debian-13-standard', disk: { size_gb: 8 },
+    container: { swap_mb: 512, nesting: true, volumes: [{ mount: '/srv', size_gb: 10, storage: null, backup: true }] },
+  })
+
+  it('is chosen for a new machine and gets its own template, size and options', async () => {
+    calls.containerTemplates = async () => TEMPLATES
+    const createVm = vi.fn(async (vm: VM) => out(vm))
+    calls.createVm = createVm as never
+    await render()
+    await click(button('Container (LXC)'))
+    await flush()
+    await type(field('Name'), 'ct01')
+    expect(box.textContent).toContain('debian-13-standard (13.6-1, downloaded)')
+    expect(box.textContent).not.toContain('Data disks')
+    await click(button('Add volume'))
+    expect(box.textContent).toContain('Volume 1: needs a mount point')
+    await type(box.querySelector<HTMLInputElement>('[aria-label="Mount point of volume 1"]')!, '/srv')
+    expect(box.textContent).not.toContain('needs a mount point')
+    await click([...box.querySelectorAll<HTMLElement>('.step')].at(-1)!)
+    await click(button('Save & commit'))
+    await flush()
+    expect(createVm.mock.calls[0][0]).toMatchObject({
+      name: 'ct01', type: 'container', image: 'debian-13-standard', cores: 1, memory_mb: 512, disk: { size_gb: 8 }, disks: [],
+      container: { swap_mb: 512, nesting: true, volumes: [{ mount: '/srv', size_gb: 8 }] },
+    })
+  })
+
+  it('goes back to a VM without anything of the container left', async () => {
+    calls.containerTemplates = async () => TEMPLATES
+    const preview = vi.fn(async (_vm: VM) => ({}))
+    calls.preview = preview as never
+    await render()
+    await click(button('Container (LXC)'))
+    await click(button('Virtual machine'))
+    await settle()
+    expect(preview.mock.lastCall![0]).toMatchObject({ type: 'vm', container: null, image: 'debian-13', disk: { size_gb: 32 } })
+  })
+
+  it('has a fixed type once it exists and names it in the texts', async () => {
+    calls.containerTemplates = async () => TEMPLATES
+    calls.vm = async () => out(ct01())
+    calls.planPreview = async () => ({ ...NO_CHANGE, vmid: 101, replace: [{ ...REPLACE, vm: 'ct01' }] })
+    await render('ct01')
+    await settle()
+    expect(button('Virtual machine')).toBeUndefined()
+    expect(box.textContent).toContain('destroys container 101 and builds it again from the template')
+    expect(box.querySelector<HTMLInputElement>('[aria-label="Size of volume 1 in GB"]')!.value).toBe('10')
+  })
+})

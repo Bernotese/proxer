@@ -37,7 +37,8 @@ log = logging.getLogger(__name__)
 SERVER_INFO = {"name": "proxer", "title": "Proxer homelab control"}
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 INSTRUCTIONS = (
-    "Proxer manages a Proxmox homelab from a git repository (the workspace): VMs and physical hosts, OS images, "
+    "Proxer manages a Proxmox homelab from a git repository (the workspace): VMs, LXC containers and physical "
+    "hosts, OS images, "
     "software on the guests through modules, job definitions (pipelines), connections to DNS, proxy and NAS, "
     "certificates and a secret store. The workspace is the desired state, Proxmox is read live. "
     "Call guide() first: it explains the concepts and has one topic per kind of work (machines, software, images, "
@@ -223,21 +224,25 @@ TOOLS: list[Tool] = [
     Tool("history", "The last commits of the workspace (every spec change is one).", "GET",
          lambda a: "/api/history", sample="/api/history"),
     # --- machines ----------------------------------------------------------------------------
-    Tool("list_vms", "Every VM in the spec with its settings, modules, VM ID and last known address.",
+    Tool("list_vms", "Every VM and container (type) in the spec with its settings, modules, VM ID and "
+                     "last known address.",
          "GET", lambda a: "/api/vms", sample="/api/vms"),
-    Tool("get_vm", "One VM from the spec.", "GET", lambda a: f"/api/vms/{_q(a['name'])}",
+    Tool("get_vm", "One VM or container from the spec.", "GET", lambda a: f"/api/vms/{_q(a['name'])}",
          {"name": S}, ["name"], sample="/api/vms/x"),
     Tool("status", "Live state from Proxmox: power, CPU, memory, uptime, addresses and drift per VM.",
          "GET", lambda a: "/api/status", sample="/api/status"),
-    Tool("save_vm", "Create or replace a VM spec (vms/<name>.yaml, committed to git). Changes nothing on "
-                    "Proxmox until a job runs. Get the format with get_schema('vm').",
+    Tool("save_vm", "Create or replace the spec of a VM or container (vms/<name>.yaml, committed to git). Changes "
+                    "nothing on Proxmox until a job runs. Get the format with get_schema('vm'); type: container "
+                    "makes an LXC container, whose image comes from list_container_templates.",
          "PUT", lambda a: "/api/vms" if a.get("create") else f"/api/vms/{_q(a['vm'].get('name', ''))}",
          {"vm": _obj("the whole VM spec, see get_schema('vm') and guide('files')"), "create": CREATE}, ["vm"],
          body=lambda a: a["vm"], sample="/api/vms/x", read_only=False, destructive=True,
          method_for=lambda a: "POST" if a.get("create") else "PUT", also=[("POST", "/api/vms")]),
-    Tool("delete_vm", "Remove a VM from the spec. The VM keeps running on Proxmox until an apply with "
+    Tool("delete_vm", "Remove a VM or container from the spec. It keeps running on Proxmox until an apply with "
                       "allow_destroy removes it.", "DELETE", lambda a: f"/api/vms/{_q(a['name'])}",
          {"name": S}, ["name"], sample="/api/vms/x", read_only=False, destructive=True),
+    Tool("list_container_templates", "The system templates of Proxmox a container can be made from (its image).",
+         "GET", lambda a: "/api/container-templates", sample="/api/container-templates"),
     Tool("list_hosts", "Physical hosts (machines Proxmox does not know, reached over SSH) with their modules, the "
                        "result of the last connection check and the supported systems.", "GET",
          lambda a: "/api/hosts", sample="/api/hosts"),
@@ -271,7 +276,8 @@ TOOLS: list[Tool] = [
          body=lambda a: {"vm": a["vm"], "field": a["field"], "expected": a.get("expected")},
          sample="/api/drift/adopt", read_only=False),
     # --- import of existing Proxmox VMs --------------------------------------------------------
-    Tool("import_candidates", "VMs on Proxmox (templates left out): already in the spec (managed_by) or importable.",
+    Tool("import_candidates", "VMs and containers on Proxmox (templates left out): already in the spec "
+                              "(managed_by) or importable.",
          "GET", lambda a: "/api/import/vms", sample="/api/import/vms"),
     Tool("import_preview", "What importing these VM IDs would write: the spec per VM, what cannot be mapped or is "
                            "missing (unmapped) and conflicts (name or VM ID taken, invalid name). names maps a VM ID "

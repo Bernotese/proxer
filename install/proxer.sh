@@ -917,12 +917,12 @@ create_container() {
 
 ct_ip() { pct exec "$CTID" -- hostname -I 2>/dev/null | awk '{print $1}'; }
 
-# --- shared storage (snippets + import) ------------------------------------------------
+# --- shared storage (snippets, import, vztmpl) ------------------------------------------------
 # Proxmox cannot upload cloud-init snippets through the API, so the container writes them
 # into a directory storage that is bind-mounted from this host. Image builds download the
-# cloud images into the same storage (content "import").
+# cloud images into the same storage (content "import"), containers the system templates ("vztmpl").
 setup_storage() {
-  local cfg path content want=() c
+  local cfg path content want=() c had_import=yes
   if cfg="$(pvesh get "/storage/$STORAGE_ID" --output-format json 2>/dev/null)"; then
     [[ "$(jq -r .type <<<"$cfg")" == dir ]] || die "Storage '$STORAGE_ID' exists but is not a directory storage; set PROXER_STORAGE_ID."
     path="$(jq -r .path <<<"$cfg")"
@@ -932,27 +932,28 @@ setup_storage() {
       STORAGE_PATH="$path"
     fi
     IFS=, read -r -a want <<<"$content"
-    for c in snippets import; do
+    [[ ",$content," == *",import,"* ]] || had_import=no
+    for c in snippets import vztmpl; do
       [[ ",$content," == *",$c,"* ]] || want+=("$c")
     done
     local list
     list="$(IFS=,; echo "${want[*]}")"
     if [[ "$list" != "$content" ]]; then
       pvesm set "$STORAGE_ID" --content "$list" ||
-        die "Could not add snippets/import content to storage '$STORAGE_ID' (import needs Proxmox VE 8.4+)."
+        die "Could not add snippets/import/vztmpl content to storage '$STORAGE_ID'$([[ "$had_import" == yes ]] || echo ' (import needs Proxmox VE 8.4+)')."
     fi
-    msg_ok "Storage '$STORAGE_ID' ($STORAGE_PATH) has snippets and import content"
+    msg_ok "Storage '$STORAGE_ID' ($STORAGE_PATH) holds snippets, cloud images and container templates"
   else
     mkdir -p "$STORAGE_PATH"
-    if ! pvesm add dir "$STORAGE_ID" --path "$STORAGE_PATH" --content snippets,import \
+    if ! pvesm add dir "$STORAGE_ID" --path "$STORAGE_PATH" --content snippets,import,vztmpl \
       --nodes "$NODE" >/dev/null 2>&1; then
-      msg_warn "Proxmox VE $PVE_VERSION does not know the 'import' content; adding snippets only (no image builds)"
-      pvesm add dir "$STORAGE_ID" --path "$STORAGE_PATH" --content snippets --nodes "$NODE" >/dev/null
+      msg_warn "Proxmox VE $PVE_VERSION does not know the 'import' content; adding snippets and container templates only (no image builds)"
+      pvesm add dir "$STORAGE_ID" --path "$STORAGE_PATH" --content snippets,vztmpl --nodes "$NODE" >/dev/null
     fi
-    msg_ok "Created directory storage '$STORAGE_ID' at $STORAGE_PATH (snippets, import)"
+    msg_ok "Created directory storage '$STORAGE_ID' at $STORAGE_PATH (snippets, import, vztmpl)"
   fi
-  mkdir -p "$STORAGE_PATH/snippets" "$STORAGE_PATH/import"
-  chmod 0755 "$STORAGE_PATH" "$STORAGE_PATH/import"
+  mkdir -p "$STORAGE_PATH/snippets" "$STORAGE_PATH/import" "$STORAGE_PATH/template/cache"
+  chmod 0755 "$STORAGE_PATH" "$STORAGE_PATH/import" "$STORAGE_PATH/template" "$STORAGE_PATH/template/cache"
 }
 
 # The container is unprivileged: its uid N is uid 100000+N on this host (default idmap).
@@ -968,9 +969,14 @@ share_storage() {
     msg_warn "Container $CTID has a custom idmap; give its proxer user write access to $STORAGE_PATH/snippets yourself"
     return
   fi
-  # snippets: cloud-init vendor data; import: Proxer downloads and verifies the cloud images itself.
-  chown "$((100000 + uid)):$((100000 + gid))" "$STORAGE_PATH/snippets" "$STORAGE_PATH/import"
-  chmod 0775 "$STORAGE_PATH/snippets" "$STORAGE_PATH/import"
+  # snippets: cloud-init vendor data; import and template/cache: Proxer downloads and verifies the cloud
+  # images and the container templates itself.
+  local dir
+  for dir in snippets import template/cache; do
+    [[ -d "$STORAGE_PATH/$dir" ]] || continue
+    chown "$((100000 + uid)):$((100000 + gid))" "$STORAGE_PATH/$dir"
+    chmod 0775 "$STORAGE_PATH/$dir"
+  done
   if pct exec "$CTID" -- runuser -u proxer -- test -w "$STORAGE_MOUNT/snippets"; then
     msg_ok "The container can write cloud-init snippets to $STORAGE_MOUNT/snippets"
   else
@@ -980,11 +986,11 @@ share_storage() {
 
 # --- Proxmox user, role, pool and ACLs (least privilege) ---------------------------------
 # Paths the role is granted on. Everything Proxer creates lands in the pool; the storages are those
-# that can hold VM disks plus the Proxer storage; the node only for Sys.Audit (bridges, storage
+# that can hold VM disks or container volumes plus the Proxer storage; the node only for Sys.Audit (bridges, storage
 # list); the local SDN zone for SDN.Use on the bridges.
 acl_paths() {
   printf '%s\n' "/pool/$POOL" "/nodes/$NODE" "/sdn/zones/localnetwork" "/storage/$STORAGE_ID"
-  storages_for images | sed 's|^|/storage/|'
+  { storages_for images; storages_for rootdir; } | sed 's|^|/storage/|'
 }
 
 token_exists() {
@@ -1083,6 +1089,7 @@ fix_permissions() {
   pct status "$CTID" >/dev/null 2>&1 || die "Container $CTID does not exist."
   pct exec "$CTID" -- test -x /usr/local/bin/proxer || die "Container $CTID has no Proxer (no /usr/local/bin/proxer)."
   NODE="$(hostname)"
+  template_storage
   setup_access
   if token_exists; then
     pveum user token modify "$TOKEN_USER" "$TOKEN_NAME" --privsep 1
@@ -1242,6 +1249,17 @@ update_target() {
   fi
 }
 
+# Containers from before 0.14 have a Proxer storage that holds no container templates.
+template_storage() {
+  local cfg
+  cfg="$(pvesh get "/storage/$STORAGE_ID" --output-format json 2>/dev/null)" || return 0
+  [[ "$(jq -r .type <<<"$cfg")" == dir ]] || return 0
+  [[ ",$(jq -r '.content // ""' <<<"$cfg")," == *,vztmpl,* ]] && return 0
+  NODE="$(hostname)"
+  setup_storage
+  share_storage
+}
+
 update_existing() {
   CTID="$UPDATE_CTID"
   SNAPSHOT=""
@@ -1280,6 +1298,7 @@ update_existing() {
   fi
   migrate_storage_mount
   snapshot_container "$before"
+  template_storage
 
   echo
   msg_info "Updating Proxer inside the container (this takes a few minutes)"

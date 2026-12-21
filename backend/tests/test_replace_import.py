@@ -330,7 +330,7 @@ def test_import_and_adopt_over_mcp(env):  # noqa: F811
     foreign(c.pve)
     h = token(c, "agent", "write")
     rows = call(c, h, "import_candidates")["structuredContent"]["vms"]
-    assert {r["vmid"] for r in rows if r["importable"]} == {200, 201}
+    assert {r["vmid"] for r in rows if r["importable"]} == {200, 201, 202}
     assert call(c, h, "import_preview", vmids=[200])["structuredContent"]["vms"][0]["vm"]["name"] == "nas"
     assert call(c, h, "import_vms", vmids=[200], confirm=False)["isError"]
     assert not call(c, h, "import_vms", vmids=[200], confirm=True)["isError"]

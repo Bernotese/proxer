@@ -13,9 +13,9 @@ import { skipHints, startLabel } from './rolloutHints'
 
 /** What each action does, in the words the page uses. Stages come from the API (`actions`). */
 const MODES: { action: JobAction; title: string; verb: string; text: string }[] = [
-  { action: 'deploy', title: 'Full rollout', verb: 'Deploy', text: 'Deploy = apply, then configure: create and change the VMs on Proxmox, then install and configure the software on them.' },
-  { action: 'apply', title: 'Infrastructure only', verb: 'Apply', text: 'Apply the plan: create, change or remove VMs on Proxmox. Nothing runs inside the guests.' },
-  { action: 'configure', title: 'Software only', verb: 'Configure', text: 'Run the modules on the running guests and the connected hosts. The VMs on Proxmox stay as they are.' },
+  { action: 'deploy', title: 'Full rollout', verb: 'Deploy', text: 'Deploy = apply, then configure: create and change the VMs and containers on Proxmox, then install and configure the software on them.' },
+  { action: 'apply', title: 'Infrastructure only', verb: 'Apply', text: 'Apply the plan: create, change or remove VMs and containers on Proxmox. Nothing runs inside the guests.' },
+  { action: 'configure', title: 'Software only', verb: 'Configure', text: 'Run the modules on the running guests and the connected hosts. The machines on Proxmox stay as they are.' },
   { action: 'check', title: 'Dry run on guests', verb: 'Check', text: 'Log in to the guests and report what the modules would change. Changes nothing.' },
   { action: 'drift', title: 'Drift check', verb: 'Check drift', text: 'Compare Proxmox and every guest with the spec and list what differs. Changes nothing.' },
 ]
@@ -200,7 +200,7 @@ export default function RolloutPage({ vm }: { vm?: string }) {
     if (touchesPve && allowReplace && hasReplace) {
       // the tick alone is easy to set in passing: say once more what is lost, machine by machine
       const lines = replaceLines(changes)
-      if (!window.confirm(`Destroy and rebuild ${replaces.length === 1 ? 'this VM' : `these ${replaces.length} VMs`}?\n\n${lines.join('\n')}\n\nThe VM is deleted with its disks and created again from the image. All data on its disks is lost. This cannot be undone.`)) return
+      if (!window.confirm(`Destroy and rebuild ${replaces.length === 1 ? 'this machine' : `these ${replaces.length} machines`}?\n\n${lines.join('\n')}\n\nThe machine is deleted with its disks and created again from the image. All data on its disks is lost. This cannot be undone.`)) return
     }
     if (touchesPve) {
       Object.assign(options, { allow_destroy: allowDestroy, allow_replace: allowReplace,
@@ -266,8 +266,8 @@ export default function RolloutPage({ vm }: { vm?: string }) {
             </div>
             <div className="ro-go">
               <div className="stack-tight">
-                {mayDelete && hasDestroy && <label className="check"><input type="checkbox" checked={allowDestroy} disabled={!fresh} onChange={(e) => setAllowDestroy(e.target.checked)} /> <span>Allow destroying <strong className="mono">{destroys.join(', ')}</strong>: no longer in the spec, the VM and its disks are deleted</span></label>}
-                {mayDelete && hasReplace && <label className="check"><input type="checkbox" checked={allowReplace} disabled={!fresh} onChange={(e) => setAllowReplace(e.target.checked)} /> <span>Allow replacing <strong className="mono">{replaces.join(', ')}</strong>: the image, storage or node changed, so the VM is destroyed and built again. All data on its disks is lost</span></label>}
+                {mayDelete && hasDestroy && <label className="check"><input type="checkbox" checked={allowDestroy} disabled={!fresh} onChange={(e) => setAllowDestroy(e.target.checked)} /> <span>Allow destroying <strong className="mono">{destroys.join(', ')}</strong>: no longer in the spec, the machine and its disks are deleted</span></label>}
+                {mayDelete && hasReplace && <label className="check"><input type="checkbox" checked={allowReplace} disabled={!fresh} onChange={(e) => setAllowReplace(e.target.checked)} /> <span>Allow replacing <strong className="mono">{replaces.join(', ')}</strong>: the image, storage or node changed, so the machine is destroyed and built again. All data on its disks is lost</span></label>}
                 {blocked && <span className="ro-why" role="alert">{blocked}</span>}
                 {!blocked && hints.map((h) => <span key={h} className="muted small ro-hint">{h}</span>)}
                 {!blocked && hints.length === 0 && <span className="muted small">{m.text}</span>}
@@ -332,9 +332,9 @@ function ProxmoxStage({ r, on }: { r: Rollout; on: boolean }) {
   }, [p.changes])
   return (
     <StageCard id="proxmox" n={2} title="Proxmox: infrastructure" on={on}>
-      <p className="muted small">Read live from Proxmox right now{p.checked ? ` (${when(p.checked)})` : ''}. Only VMs tagged <code>proxer</code> are touched; disks only grow.</p>
+      <p className="muted small">Read live from Proxmox right now{p.checked ? ` (${when(p.checked)})` : ''}. Only VMs tagged <code>proxer</code> and containers tagged <code>proxer-ct</code> as well are touched; disks only grow.</p>
       {p.error && <div className="error small">{p.error}</div>}
-      {!p.error && groups.length === 0 && <p className="muted">Every VM on Proxmox already matches the spec.</p>}
+      {!p.error && groups.length === 0 && <p className="muted">Everything on Proxmox already matches the spec.</p>}
       <div className="ro-vms">
         {groups.map(([name, cs]) => {
           const main = cs.find((c) => ['create', 'destroy', 'replace', 'error', 'unmanaged'].includes(c.kind))
@@ -386,7 +386,7 @@ function GuestStage({ r, on, check }: { r: Rollout; on: boolean; check: boolean 
             <div className="ro-vm-head">
               <Led tone={!v.runs ? 'none' : v.drift ? 'drift' : v.new ? 'busy' : 'ok'} />
               <a className="mono" href={machineHref(v.vm, v.kind)}><strong>{v.vm}</strong></a>
-              {v.kind === 'host' && <Badge>host</Badge>}
+              {v.kind === 'host' && <Badge>host</Badge>}{v.kind === 'container' && <Badge>container</Badge>}
               {v.new && <Badge tone="busy">new</Badge>}
               {v.drift > 0 && <Badge tone="drift">{v.drift} drift</Badge>}
               {!v.runs && <span className="muted small">skipped: {v.reason}</span>}

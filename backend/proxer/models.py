@@ -1,6 +1,6 @@
 """Desired-state models: what the UI edits and what lives in the workspace as YAML.
 
-    vms/<name>.yaml      VM
+    vms/<name>.yaml      VM (a virtual machine or, with type: container, an LXC container)
     hosts/<name>.yaml    Host (a physical or otherwise existing Linux machine, reached over SSH only)
     images/<id>.yaml     Image
     baseline.yaml        Baseline
@@ -217,8 +217,53 @@ class DiskLayout(BaseModel):
         return check_layout(v)
 
 
+MAX_VOLUMES = 16
+
+
+class Volume(BaseModel):
+    """A further volume of a container, mounted at ``mount`` (mp<i> on Proxmox). It is known by its mount
+    point. Like a data disk it only grows, and one taken out of the list stays on Proxmox."""
+    model_config = ConfigDict(extra="forbid")
+    mount: str  # absolute path in the container, e.g. /var/lib/postgresql
+    size_gb: int = Field(ge=1, le=65536)
+    storage: str | None = None  # where a new volume is created; falls back to settings.default_storage
+    backup: bool = True  # part of the container's backups (Proxmox leaves volumes out unless told so)
+
+    @field_validator("mount")
+    @classmethod
+    def _mount(cls, v: str) -> str:
+        path = Partition._mount(v)
+        if not path:
+            raise ValueError("a mount point is needed, e.g. /srv/data")
+        return path
+
+    @field_validator("storage")
+    @classmethod
+    def _storage(cls, v: str | None) -> str | None:
+        return _match(STORAGE_RE, "storage id", v) if v else None
+
+
+class ContainerOptions(BaseModel):
+    """What only an LXC container has. Proxer creates unprivileged containers and no others."""
+    model_config = ConfigDict(extra="forbid")
+    swap_mb: int = Field(512, ge=0, le=1048576)
+    # systemd of Debian 13 and Ubuntu 24.04 needs it, and so does Docker. Proxmox lets an API token set no
+    # other feature (keyctl, fuse, ...).
+    nesting: bool = True
+    volumes: list[Volume] = Field(default_factory=list, max_length=MAX_VOLUMES)
+
+    @field_validator("volumes")
+    @classmethod
+    def _volumes(cls, v: list[Volume]) -> list[Volume]:
+        mounts = [x.mount for x in v]
+        if twice := sorted({m for m in mounts if mounts.count(m) > 1}):
+            raise ValueError(f"{twice[0]} is mounted twice")
+        return v
+
+
 class Network(BaseModel):
-    """One network card: net<i> and ipconfig<i> on Proxmox (cloud-init configures the address)."""
+    """One network card: net<i> and ipconfig<i> on Proxmox. Cloud-init configures the address of a VM,
+    Proxmox itself that of a container."""
     bridge: str | None = None  # falls back to settings.default_bridge
     vlan: int | None = Field(None, ge=1, le=4094)
     mode: Literal["dhcp", "static"] = "dhcp"
@@ -264,6 +309,9 @@ class Network(BaseModel):
 
 # The default of settings.default_image: none. Images are added from the hub (docs/hub.md).
 DEFAULT_IMAGE = ""
+# The system template of a container that names none, and the size of its root volume.
+DEFAULT_CONTAINER_TEMPLATE = "debian-13-standard"
+DEFAULT_CONTAINER_GB = 8
 # The image every machine without `image` had up to 0.7, and the default of settings.default_image up to 0.12.
 # Only the migrations of older workspaces use it.
 LEGACY_DEFAULT_IMAGE = "ubuntu-24.04"
@@ -279,14 +327,19 @@ class VM(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     name: str
+    # vm: a virtual machine, cloned from an image. container: an LXC container, made from a system template
+    # of Proxmox. Fixed once the machine exists.
+    type: Literal["vm", "container"] = "vm"
     description: str = ""
     node: str | None = None  # falls back to settings.default_node
     vmid: int | None = Field(None, ge=100, le=999999999)  # written back after the first apply
     # An image id (images/*.yaml) or a static template key. Left out (or empty) in a file or an API request
     # = settings.default_image: the store and the API fill it in (see uses_default_image). The default here
-    # only serves code that builds a VM itself.
+    # only serves code that builds a VM itself. A container names a system template of Proxmox instead
+    # (debian-13-standard, GET /api/container-templates); left out = DEFAULT_CONTAINER_TEMPLATE.
     image: str = Field(DEFAULT_IMAGE, description="Image id or static template key. Left out: the default "
-                                                   "image from the settings (default_image).")
+                                                   "image from the settings (default_image). Container: a system "
+                                                   "template such as debian-13-standard.")
     cores: int = Field(2, ge=1, le=512)
     memory_mb: int = Field(2048, ge=128)
     # The boot disk: the image's own partitions, its root file system grows with the disk. Left out in a
@@ -295,7 +348,10 @@ class VM(BaseModel):
     # Further disks with their partitions, file systems and mount points (the module `disks` sets them up
     # on the guest). Left out (null) = settings.default_layout.disks, filled in by the store and the API;
     # an empty list = none. Disks only grow, and a disk taken out of the list stays on Proxmox.
+    # Not for a container: that has container.volumes.
     disks: list[DataDisk] | None = Field(None, max_length=MAX_DATA_DISKS)
+    # Swap, nesting and volumes; only with type: container (filled with the defaults there).
+    container: ContainerOptions | None = None
     # net0, net1, ...: the first card carries the default gateway and is the one Proxer reaches the VM on.
     networks: list[Network] = Field(default_factory=lambda: [Network()], min_length=1, max_length=MAX_NICS)
     user: str = "proxer"
@@ -336,9 +392,32 @@ class VM(BaseModel):
     def _disks(cls, v: list[DataDisk] | None) -> list[DataDisk] | None:
         return check_layout(v) if v is not None else None
 
+    @model_validator(mode="after")
+    def _container_or_vm(self) -> VM:
+        # Assigned through __dict__: model_fields_set keeps telling what the file or request named.
+        if self.type == "container":
+            if self.disks:
+                raise ValueError("a container has no data disks; use container.volumes")
+            self.__dict__["disks"] = []
+            if self.container is None:
+                self.__dict__["container"] = ContainerOptions()
+            if "disk" not in self.model_fields_set and not self.imported:
+                self.__dict__["disk"] = Disk(size_gb=DEFAULT_CONTAINER_GB)
+            if not self.image:
+                self.__dict__["image"] = DEFAULT_CONTAINER_TEMPLATE
+        elif self.container is not None:
+            raise ValueError("container: only with type: container")
+        return self
+
+    @property
+    def is_container(self) -> bool:
+        return self.type == "container"
+
     @property
     def uses_default_layout(self) -> tuple[bool, bool]:
         """(boot disk size, data disks): True where the file or request this VM was read from named none."""
+        if self.is_container:
+            return False, False
         return "disk" not in self.model_fields_set, self.disks is None
 
     def with_layout(self, layout: DiskLayout) -> VM:
@@ -353,7 +432,7 @@ class VM(BaseModel):
     @property
     def uses_default_image(self) -> bool:
         """True when the file or request this VM was read from named no image."""
-        return not self.image or "image" not in self.model_fields_set
+        return not self.is_container and (not self.image or "image" not in self.model_fields_set)
 
     @property
     def network(self) -> Network:

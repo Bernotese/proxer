@@ -10,6 +10,7 @@ import { go } from '../router'
 import { useRole } from '../me'
 import type { Check, Drift, Module, UpdateReport, VM, VMOut } from '../types'
 import { UpdateBadges } from './Updates'
+import { isContainer, nounOf } from './machineSteps'
 import { NO_FILTER, hasUpdates, isFiltered, loadFilter, matches, saveFilter, type MachineFilter } from './machineFilter'
 
 const gb = (mb: number) => `${(mb / 1024).toFixed(mb % 1024 ? 1 : 0)} GB`
@@ -74,7 +75,7 @@ export default function VmList() {
           <p>Each machine is a file in <code>vms/</code>. Proxer creates it through the Proxmox API and configures the guest with modules.</p>
         </div>
         <div className="row gap wrap">
-          {canWrite && <button title="Take VMs that already exist on Proxmox into the spec. The import changes nothing on Proxmox." onClick={() => go('/import')}>Import from Proxmox</button>}
+          {canWrite && <button title="Take VMs and containers that already exist on Proxmox into the spec. The import changes nothing on Proxmox." onClick={() => go('/import')}>Import from Proxmox</button>}
           {canWrite && <button onClick={() => go('/vms/new')}><Icon name="plus" />New machine</button>}
           <RunButtons />
         </div>
@@ -156,11 +157,11 @@ export default function VmList() {
                     <div className="spec-line" title="vCPU, memory, disk">
                       <span><b>{vm.cores}</b> vCPU</span><span><b>{gb(vm.memory_mb)}</b></span><span><b>{vm.disk.size_gb}</b> GB</span>
                     </div>
-                    <div className="sub-line" title="Image">{vm.image}</div>
+                    <div className="sub-line" title={isContainer(vm) ? 'Container template' : 'Image'}>{vm.image}</div>
                   </div>
                   <div className="mrow-net">
                     {ip ? <span className="ip">{ip}</span> : <span className="sub-line">no address yet</span>}
-                    <span className="sub-line">{st?.vmid ?? vm.vmid ? `VM ${st?.vmid ?? vm.vmid}` : 'no VM ID'}</span>
+                    <span className="sub-line">{st?.vmid ?? vm.vmid ? `${isContainer(vm) ? 'CT' : 'VM'} ${st?.vmid ?? vm.vmid}` : isContainer(vm) ? 'container, no ID' : 'no VM ID'}</span>
                   </div>
                   <div className="mrow-load">
                     {running ? <MiniUsage st={st} /> : <span className="sub-line">{st?.found ? 'not running' : ''}</span>}
@@ -231,8 +232,8 @@ export function PowerDialog({ vm, action, onClose, onSpecChange }: { vm: VM; act
         )}
         <p>
           {act === 'reboot' ? 'The guest restarts now; services on it are interrupted.'
-            : act === 'start' ? 'The VM is started on Proxmox now.'
-              : act === 'stop' ? 'The VM is switched off at once, like pulling the plug.'
+            : act === 'start' ? `The ${nounOf(vm)} is started on Proxmox now.`
+              : act === 'stop' ? `The ${nounOf(vm)} is switched off at once, like pulling the plug.`
                 : 'The guest is asked to shut down cleanly.'}
           {!saved && ' This is a one-off action: the spec is not changed.'}
         </p>

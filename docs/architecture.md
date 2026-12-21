@@ -3,7 +3,7 @@
 ## Goal
 
 One LXC container on Proxmox that is the brain and base layer of the homelab: define, build,
-deploy, configure, observe and repair VMs from one web UI, one API and one git repository.
+deploy, configure, observe and repair VMs and LXC containers from one web UI, one API and one git repository.
 Since 0.2 Proxer has its own engine. It talks to the Proxmox API directly and configures
 guests over SSH with lightweight modules. Terraform and Ansible are gone. The plan and the
 reasons are in [engine-plan.md](engine-plan.md).
@@ -62,7 +62,8 @@ certificates in use are in the secret store and the folder is re-created by the 
 
 Rules:
 
-- **Ownership.** A VM is Proxer's when it carries the `proxer` tag. VMs without it are never
+- **Ownership.** A VM is Proxer's when it carries the `proxer` tag, a container when it carries `proxer` and
+  `proxer-ct` (`vms.is_managed`; Proxer's own container has only `proxer`, so it is never planned, imported or destroyed). VMs without it are never
   changed, powered on/off or destroyed (the tag is checked live on Proxmox, not taken from the spec). Templates Proxer built carry `proxer-image` and `img-<image id>`.
 - **Destructive changes need a flag.** A VM removed from the spec is shown as `destroy`, and a
   change of image, disk storage or node as `replace` (destroy, clone again with the same VM ID,
@@ -189,6 +190,8 @@ the workspace holds at that moment, so existing jobs keep running.
 | File | Job |
 |---|---|
 | `vms.py` | Desired vs. actual per VM, plan, apply (`VMApplier`), replace, destroy, adopt. |
+| `containers.py` | What differs for an LXC container (`type: container`): reads and writes its config in the fields of a VM, system templates (`aplinfo`, download with SHA-512), volumes by mount point, the first login (`ensure_login`: the user is set up as root with the hosts' `bootstrap.sh`). Always unprivileged; `nesting` is the only feature an API token may set. |
+| `pveconf.py`, `download.py` | Parsing of Proxmox config strings; the verified download images and templates share. |
 | `importer.py` | First import of existing Proxmox VMs: candidates, mapping to a spec with notes and conflicts, the hand-over (tag). |
 | `modules.py` | Loads and lints modules, orders them (`requires`, `order`), runs check/fix, handlers, facts. |
 | `steps.py` | Step types: `package`, `apt_repo`, `file`, `template`, `directory`, `line`, `download`, `service`, `user`, `command`. |
@@ -416,7 +419,7 @@ machines of the run, or cannot be updated now, fails the run before any machine 
 ### Images
 
 The host installer creates the directory storage `proxer` (`/var/lib/proxer-storage`, content
-`snippets,import`) and bind-mounts it at `/mnt/proxer-storage`. Proxmox cannot upload snippets
+`snippets,import,vztmpl`) and bind-mounts it at `/mnt/proxer-storage`. Proxmox cannot upload snippets
 through the API, so Proxer writes the cloud-init vendor data for build VMs there. Shipped
 images: Ubuntu 26.04, Ubuntu 24.04, Ubuntu 22.04, Debian 13, Debian 12. A VM's `image` clones the newest
 template of that image; static templates in Settings (`templates:`) still work.
@@ -472,6 +475,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | PUT, DELETE | `/api/certificates/{id}` | Create or change a definition (`?create=true`: 409 when it exists; the DNS connection must be able to set TXT records, the deploy job must exist, the author needs write access to the target secret's environment and jobs must be allowed there); remove it (the secret stays). Issuing is the job action `certificate` |
 | GET | `/api/schedules` | All cron triggers (jobs, images, drift) with next and last run (read-only: schedules are triggers of job definitions) |
 | GET | `/api/status`, `/api/vms/{name}/status`, `/api/nodes` | Live status, node usage, storages, bridges |
+| GET | `/api/container-templates` | System templates for containers, read live (`?node=`): `id` (a container's `image`), version, `downloaded` |
 | GET | `/api/doctor`, `/api/proxmox/check` | Readiness checks |
 | GET/POST/DELETE | `/api/tokens`, `/api/tokens/{name}` | API tokens with `scope` (read, write, admin, secrets) and `expires_days` (admin role or admin token) |
 | GET, POST | `/api/secrets` | Vault entries as metadata (`?prefix=`, `?kind=`); create one (`value`/`fields`, or `generate: true` with `length`, `charset`) |
@@ -589,5 +593,5 @@ login to a reverse proxy.
 
 See "Status as of 0.10" and "Current roadmap" in [engine-plan.md](engine-plan.md). Still open:
 snapshots before apply, a general audit log, git remote push, health checks per module, a caddy
-module, multi-node, IPAM, VM dependencies and outputs, vzdump/PBS policies, LXC guests, and further
+module, multi-node, IPAM, VM dependencies and outputs, vzdump/PBS policies, and further
 integrations.

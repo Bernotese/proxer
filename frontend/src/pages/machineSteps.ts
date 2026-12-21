@@ -1,4 +1,4 @@
-import type { VM } from '../types'
+import type { ContainerOptions, VM } from '../types'
 
 /** The four areas of a machine: the steps of a new one, free tabs of an existing one. */
 export type Step = 'basics' | 'network' | 'modules' | 'review'
@@ -14,7 +14,18 @@ export const SIZES: Size[] = [
   { id: 'medium', label: 'Medium', cores: 4, memory_mb: 4096, disk_gb: 64 },
   { id: 'large', label: 'Large', cores: 8, memory_mb: 16384, disk_gb: 128 },
 ]
+/** A container brings no kernel and no installed system of its own, so it starts smaller. */
+export const CONTAINER_SIZES: Size[] = [
+  { id: 'small', label: 'Small', cores: 1, memory_mb: 512, disk_gb: 8 },
+  { id: 'medium', label: 'Medium', cores: 2, memory_mb: 2048, disk_gb: 16 },
+  { id: 'large', label: 'Large', cores: 4, memory_mb: 4096, disk_gb: 32 },
+]
+export const isContainer = (vm: Pick<VM, 'type'>) => vm.type === 'container'
+export const sizesFor = (vm: Pick<VM, 'type'>) => (isContainer(vm) ? CONTAINER_SIZES : SIZES)
+/** What Proxmox calls the machine, for texts. */
+export const nounOf = (vm: Pick<VM, 'type'>) => (isContainer(vm) ? 'container' : 'VM')
+export const emptyContainer = (): ContainerOptions => ({ swap_mb: 512, nesting: true, volumes: [] })
 /** The preset a machine's hardware matches, if any. */
-export const sizeOf = (vm: Pick<VM, 'cores' | 'memory_mb' | 'disk'>) =>
-  SIZES.find((z) => z.cores === vm.cores && z.memory_mb === vm.memory_mb && z.disk_gb === vm.disk.size_gb)
+export const sizeOf = (vm: Pick<VM, 'type' | 'cores' | 'memory_mb' | 'disk'>) =>
+  sizesFor(vm).find((z) => z.cores === vm.cores && z.memory_mb === vm.memory_mb && z.disk_gb === vm.disk.size_gb)
 export const gb = (mb: number) => `${(mb / 1024).toFixed(mb % 1024 ? 1 : 0)} GB`
