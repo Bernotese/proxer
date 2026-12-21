@@ -11,7 +11,7 @@ tools at `POST /api/mcp` (with an API token): the tool `guide` explains the work
 | Path | What | Edit? |
 |---|---|---|
 | `proxer.yaml` | Settings: `proxmox_endpoint`, `proxmox_insecure` (skip TLS verification; only used while no CA is pinned), `proxmox_pool` (pool for new VMs and templates), `default_node`, `default_storage`, `default_bridge`, `default_image` (the image of a VM file or API request without `image`: an image id or a `templates` key, empty = none, which a new workspace starts with), `default_layout` (`{root_gb, disks: [...]}`: boot disk size and data disks, written like `disks` of a VM, for a VM file or API request that names no `disk` / no `disks`; machines that exist keep theirs), `ssh_user`, `default_ssh_keys`, `proxer_storage`, `storage_mount`, `template_vmid_min/max`, `drift_interval_min`, `replace_backup` (`warn`, `block` or `off`: what happens before a VM is replaced when its newest backup on Proxmox is older than `replace_backup_max_age_hours`, missing or not readable), `updates_interval_hours` (update and vulnerability check every N hours, 0 = off), `alerts` (`{discord_webhook_secret, mention, min_severity}`: Discord message when a check finds vulnerabilities the last scan did not have), `notifications` (global notification channels, see below), `public_url` (link base for notifications), `acme_email` (ACME account contact for certificates that name none; optional), `log_level` (`debug`, `info`, `warning`, `error`; unset = `PROXER_LOG_LEVEL`, default info), `hub` (`{sources: [index URLs, searched in this order], refresh_hours}`: where modules and images are installed from; 0 hours = never fetch), `git_remote` (`{url, branch}`: a private git repository that mirrors this workspace; an SSH address like `git@host:owner/repo.git` or `ssh://git@host:2222/owner/repo.git`, null = off; branch default `main`. Proxer pushes every commit there with its own key, never with force, and never pulls), `templates` (static templates: key -> `{label, vmid, node}`) | yes |
-| `vms/<name>.yaml` | One VM each (fields below) | yes |
+| `vms/<name>.yaml` | One VM or LXC container each (fields below) | yes |
 | `hosts/<name>.yaml` | One physical host each (fields below) | yes |
 | `images/<id>.yaml` | OS images: `id`, `name`, `url`, `checksum_url` or `checksum`, `os`, `packages`, `upgrade`, `schedule` (cron), `node`, `storage`; build VM: `build_disk_gb`, `cores`, `memory_mb`, `cpu`, `machine`, `bios`; customisation: `timezone`, `locale`, `remove_packages`, `files` (`[{path, content, mode, owner}]`), `commands`, `cloud_config`, `tags`; `vm_defaults` (`{cores, memory_mb, disk_gb, modules}` a new machine starts with); `description`. Full list: `/api/schema/image` | yes (or `PUT /api/images/<id>`) |
 | `modules/<id>/module.yaml` | Modules: installed from the hub or your own (Proxer ships none). Format: `GET /api/modules/<id>` for an example, `/api/schema/module`, step types: `GET /api/step-types` | yes (or `PUT /api/modules/<id>`) |
@@ -62,6 +62,7 @@ notifications:              # empty = nothing is sent; only admins can change th
 
 ```yaml
 name: web01                 # = file name; lowercase, digits, dashes; not "new" or "edit"
+type: vm                    # vm | container (LXC, see below); fixed once the machine exists
 description: ""
 image: ubuntu-24.04         # an images/<id>.yaml id, or a key of proxer.yaml `templates`; left out = settings.default_image
 vmid: 105                   # leave out for new VMs; Proxer writes it back after creating the VM
@@ -101,6 +102,20 @@ modules:                    # the baseline's modules run first; list one here on
   - id: nginx
     inputs: {server_name: web01.lab, proxy_pass: "http://127.0.0.1:3000"}
 ```
+
+A **container** (`type: container`) has the same fields except `disks`. Its `image` is a system template of Proxmox
+(`GET /api/container-templates`; left out = `debian-13-standard`), `disk` its root disk (left out = 8 GB), and it adds:
+
+```yaml
+container:
+  swap_mb: 512
+  nesting: true             # needed by Docker and by systemd of current Debian/Ubuntu
+  volumes:                  # 0-16, known by their mount point; only added and grown, never removed
+    - {mount: /srv, size_gb: 50, storage: null, backup: true}
+```
+
+Containers are always unprivileged. `user` and `ssh_keys` are set up once, when the container is new. Besides
+`proxer` they carry the tag `proxer-ct`; one without it is not touched. Modules see `vm.kind == 'container'`.
 
 ## Host file (`hosts/<name>.yaml`)
 

@@ -4,7 +4,7 @@ Guidance for Claude Code (and other AI agents) working in this repository.
 
 ## What Proxer is
 
-A single LXC container on a Proxmox VE host (8.4+ / 9) that manages a homelab: VMs, OS images
+A single LXC container on a Proxmox VE host (8.4+ / 9) that manages a homelab: VMs, LXC containers, OS images
 (cloud image → template) and software on the guests, from one web UI, one REST API and one git
 repository (the "workspace"). Since v0.2 it has its **own engine**: Proxmox is driven through its
 REST API, guests are configured over SSH with small YAML modules. There is no Terraform, no
@@ -74,6 +74,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/engine/
     vms.py               Desired vs actual per VM (incl. data disks on scsi10+), plan, VMApplier, replace, destroy,
                          adopt
+    containers.py        LXC containers (`type: container`): config, system templates, volumes, first login
+    pveconf.py, download.py  Proxmox config strings; the verified download
     importer.py          First import of existing Proxmox VMs (candidates, preview, hand-over)
     hosts.py             Physical hosts: bootstrap package (bootstrap.sh) and connection check
     analyze.py           What runs on a physical host, and its import (only when a person asks)
@@ -188,7 +190,8 @@ dependencies from `backend/requirements.lock` (hashes) and the UI's from `packag
 - **Every spec change is a git commit** in the workspace (`Store` does this). Secrets never go
   into git: Proxmox token in `/etc/proxer/secrets.env`, secret module inputs and every other
   secret in the encrypted secret store (`.proxer/vault.enc`, key in `/etc/proxer/vault.key`).
-- **Safety rules of the engine must hold:** only VMs tagged `proxer` are touched; `destroy` and
+- **Safety rules of the engine must hold:** only VMs tagged `proxer` are touched, and containers only with
+  `proxer-ct` as well (Proxer's own container has just `proxer`); `destroy` and
   `replace` need `allow_destroy` / `allow_replace`; imported VMs (`imported: true`) are never replaced
   and stay untouched until they carry the tag; a job definition can never destroy or replace
   VMs (`allow_destroy` / `destroy_vmids` / `allow_replace` are refused in job steps); disks only grow; templates are

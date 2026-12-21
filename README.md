@@ -1,6 +1,6 @@
 # Proxer
 
-Manage the VMs of your Proxmox homelab, their OS images and the software on them from one web UI,
+Manage the VMs and LXC containers of your Proxmox homelab, their OS images and the software on them from one web UI,
 with everything kept as plain YAML in a git repository.
 
 <picture>
@@ -10,7 +10,7 @@ with everything kept as plain YAML in a git repository.
 
 ## What it does
 
-- **Click a VM together.** Name, image, size, network and software in four steps. Proxer shows a plan
+- **Click a VM or container together.** Name, image, size, network and software in four steps. Proxer shows a plan
   of what will change on Proxmox before anything runs.
 - **Software as modules.** Docker, Nginx, PostgreSQL, a firewall and more are installed from the
   [hub](docs/hub.md) and ticked per machine; your own module is a few lines of YAML.

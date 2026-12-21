@@ -322,7 +322,8 @@ live with a VM as stand-in for a physical host and with the import of an untagge
 a real mail provider are not tested.
 
 Done after 0.13: TrueNAS as a connection (`nas-check` / `nas-apply`): state of pools and disks, datasets, volumes, NFS
-and SMB shares. Tested live against TrueNAS in a VM.
+and SMB shares. Tested live against TrueNAS in a VM. LXC containers as machines (`type: container`), with
+system templates, volumes and import.
 
 Open, in no fixed order:
 
@@ -336,5 +337,4 @@ Open, in no fixed order:
 - IPAM: static addresses from a range.
 - Dependencies between VMs, and outputs of one module as inputs of another.
 - vzdump/PBS backup policies for the VMs.
-- LXC guests.
 - Signed release tags.

@@ -36,7 +36,7 @@ enough. The module format is described in [modules.md](modules.md), and the inte
 ## 1. How Proxer works
 
 Proxer runs in one unprivileged LXC container on your Proxmox host. It keeps the **desired
-state** of your VMs as YAML files in a git repository, the *workspace*. Proxmox holds the
+state** of your VMs and LXC containers as YAML files in a git repository, the *workspace*. Proxmox holds the
 **actual state**. Proxer compares the two, and it changes Proxmox and the guests until they
 match.
 
@@ -54,8 +54,10 @@ match.
 
 The full list of terms is in the [glossary](#glossary) below.
 
-Proxer only touches VMs that carry the Proxmox tag `proxer`. It never changes or destroys a VM
-without that tag. To stop managing a VM without deleting it, remove the tag in Proxmox.
+Proxer only touches VMs that carry the Proxmox tag `proxer`, and containers that carry `proxer` **and**
+`proxer-ct` (Proxer's own container has only the first one, so Proxer never touches itself). It never
+changes or destroys a machine without them. In this guide "VM" also covers containers unless a
+text tells them apart; what is different is in [Containers (LXC)](#containers-lxc). To stop managing a VM without deleting it, remove the tag in Proxmox.
 
 There is no state file. Proxer finds each VM by the VM ID that it writes back into
 `vms/<name>.yaml` after creating the VM.
@@ -169,15 +171,15 @@ PROXER_CTID=150 PROXER_IP=192.168.1.20/24 PROXER_GW=192.168.1.1 bash proxer.sh -
 
 On the **host**:
 
-- A directory storage `proxer` at `/var/lib/proxer-storage` with the content types `snippets`
-  and `import`. Proxmox cannot upload cloud-init snippets through its API, so Proxer writes them
-  here. Cloud images are downloaded into the same storage.
+- A directory storage `proxer` at `/var/lib/proxer-storage` with the content types `snippets`,
+  `import` and `vztmpl`. Proxmox cannot upload cloud-init snippets through its API, so Proxer writes them
+  here. Cloud images and container templates are downloaded into the same storage.
 - An unprivileged Debian LXC (`nesting=1`, starts on boot, tag `proxer`). The storage above is
   bind-mounted into it at `/mnt/proxer-storage`.
 - A Proxmox user `proxer@pve`, a role `Proxer`, a pool `proxer` and a privilege separated API
   token `proxer@pve!proxer`. If a token with that name already exists, it is replaced, and an
   older Proxer that still uses it stops working.
-- The role is granted only on `/pool/proxer`, on every storage that can hold VM disks, on the
+- The role is granted only on `/pool/proxer`, on every storage that can hold VM disks or container volumes, on the
   Proxer storage, on `/nodes/<node>` and on `/sdn/zones/localnetwork` (the bridges). It holds
   `VM.Allocate`, `VM.Clone`, `VM.Config.*`, `VM.PowerMgmt`, `VM.Audit`, `VM.GuestAgent.Audit`
   (on PVE 8: `VM.Monitor`), `Datastore.AllocateSpace`, `Datastore.Audit`, `SDN.Use`,
@@ -636,6 +638,7 @@ An existing machine shows the same four areas as tabs, in any order.
 
 | Field | Note |
 |---|---|
+| Type | **Virtual machine** or **Container (LXC)**, see [Containers](#containers-lxc). Fixed once the machine is saved. |
 | Name | Lowercase letters, digits and dashes, must start with a letter, at most 63 characters. It becomes the file name and the VM name. It cannot be renamed later. |
 | Description | Shown as the VM's notes in Proxmox |
 | Image | An image id, or a static template key. A new machine starts with the first image that is built. Changing it on an existing VM **replaces the VM**: it is destroyed and built again and all data on its disks is lost. That only happens in a run with the "Allow replacing" tick (see [Change a machine](#change-a-machine)). |
@@ -731,6 +734,53 @@ once saved its layout is its own: changing the default later changes no machine 
 the first start of 0.12 Proxer writes the layout they had, 32 GB unless the file said otherwise and
 no data disks, into the machine files that named none, in one commit.) Imported VMs and physical
 hosts get no data disks from the default.
+
+### Containers (LXC)
+
+A container shares the kernel of the Proxmox host. It starts in seconds and needs far less memory and
+disk than a VM; a VM is separated better and can run its own kernel. Everything else works the same way: the file is
+`vms/<name>.yaml`, the plan, rollout, modules, updates, drift, DNS records and jobs treat both alike.
+
+```yaml
+name: dns01
+type: container             # left out = vm
+image: debian-13-standard   # a system template of Proxmox; left out = debian-13-standard
+cores: 1
+memory_mb: 512
+disk: {size_gb: 8}          # the root disk; left out = 8 GB
+container:
+  swap_mb: 512
+  nesting: true
+  volumes:
+    - {mount: /srv, size_gb: 50, storage: tank, backup: true}
+networks:
+  - {mode: static, address: 192.168.1.53/24, gateway: 192.168.1.1}
+```
+
+| Field | Note |
+|---|---|
+| Template (`image`) | One of the Debian and Ubuntu system templates Proxmox offers, not an image from the Images page. Proxer downloads the newest version when the first container needs it and checks it against the SHA-512 of Proxmox's own list. Changing it on an existing container is a **replace**, like the image of a VM. |
+| Volumes | Further disks, each mounted at one path. Proxmox formats and mounts them, so the module `disks` is not needed. A volume is known by its mount point: it can be added and grow, and one you take out of the list stays on the container with its data. **Backup** decides whether it is part of the container's backups. |
+| Swap | Host swap the container may use on top of its memory, 0 = none |
+| Nesting | Needed by Docker and by the systemd of current Debian and Ubuntu, so it is on by default |
+
+**Login.** A container has no cloud-init. Proxmox puts the SSH keys into root's account when it creates
+the container, and Proxer's first run then sets up the user of the spec with `sudo`. A later change
+of user or SSH keys in the spec does not reach a container that exists; use the module `users` for that.
+
+**Address.** With DHCP, Proxer reads the address from Proxmox. No guest agent is needed.
+
+**Limits.**
+
+- Containers made by Proxer are always **unprivileged**. Proxmox lets an API token set no feature
+  but nesting, so FUSE, NFS mounts inside the container, bind mounts of host folders and device passthrough are
+  not in the spec. If you set one by hand in Proxmox, Proxer leaves it as it is.
+- A container runs the kernel of the host: modules that change kernel settings or load kernel modules
+  can fail in it. Modules for a router or an NFS server belong into a VM.
+- There is no hard **reset**; use reboot or stop and start.
+- An installation from before containers needs its storage prepared once. Running the
+  [installer](#14-updating-proxer) again on the host does it as part of the update; `proxer.sh --fix-permissions <CTID>` does only that.
+  **Settings > Ready to deploy?** says when it is missing.
 
 ### Network cards
 
@@ -856,13 +906,13 @@ each:
 
 ### Import VMs that already exist on Proxmox
 
-**Machines > Import from Proxmox** (operator or admin) takes VMs that were made by hand, or by
+**Machines > Import from Proxmox** (operator or admin) takes VMs and containers that were made by hand, or by
 another tool, into the spec:
 
 1. **Pick.** The list shows every VM Proxmox shows to Proxer's API token (templates left out).
    An installed Proxer only sees the pool `proxer`: first add the VM there under
    Datacenter > Pools > proxer > Members, which changes nothing on the VM. VMs that are already in
-   the spec, matched by VM ID, are marked and cannot be picked; neither can containers.
+   the spec, matched by VM ID, are marked and cannot be picked; neither can Proxer's own container.
 2. **Review.** For each VM the preview shows what would be written: VM ID, name, node, cores,
    memory, boot disk (size and storage), every network card (bridge, VLAN, MAC, address), user,
    SSH keys, tags, running state. Below it, what a spec **cannot hold or what is missing**: extra
@@ -870,6 +920,7 @@ another tool, into the spec:
    tags the spec does not accept. And **conflicts**, which block the import: the name or VM ID is
    already used in the spec, the name is not a valid machine name (type another one; Proxer
    suggests one), a MAC or static address of another machine, no boot disk or network card.
+   For a container: volumes are taken over, bind mounts, devices and other features are only listed.
 3. **Confirm.** Proxer writes `vms/<name>.yaml` for each VM in one commit, with `imported: true`
    and the VM ID. All or nothing: with a conflict in any picked VM, nothing is written.
 
@@ -879,12 +930,13 @@ engine only touches VMs that carry the `proxer` tag. An imported VM without it s
 and destroy leave it alone and do not fail because of it. To hand it over, an **admin** opens the
 machine and chooses **Let Proxer manage this VM…** (operators can import, but not widen what
 Proxer may change or destroy). That adds the `proxer` tag on Proxmox (one more
-confirmation, nothing else changes). From then on the plan compares the VM with its spec and an
+confirmation, nothing else changes); a container gets `proxer-ct` as well. From then on the plan compares the VM with its spec and an
 apply changes it like any other machine: typically it adds Proxer's SSH key to the cloud-init
 keys and removes tags the spec does not list. Review the plan first. The key reaches the guest at
 its next boot, so **reboot the VM once** before you configure software on it; cloud-init also
 creates new SSH host keys then, which your own SSH client will notice. To take a VM back, remove
-the tag in Proxmox.
+the tag in Proxmox. An imported container needs an SSH server and Proxer's public key in
+`/root/.ssh/authorized_keys`; the first run then sets up the user.
 
 An imported machine stays marked `imported: true`. Proxer did not build it, so there is no
 image to build it from: **it is never replaced**, whatever Image, Storage or Node say (a node
@@ -1982,7 +2034,7 @@ route of the API that is not on the short list below.
 | Area | Tools |
 |---|---|
 | Orientation | `guide`, `whoami`, `proxer_info`, `doctor`, `proxmox_check`, `get_proxmox_connection`, `proxer_update_check`, `get_schema`, `list_actions` |
-| Machines | `list_vms`, `get_vm`, `status`, `get_vm_status`, `save_vm`, `preview_vm`, `plan_vm`, `delete_vm`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `list_nodes` |
+| Machines | `list_vms`, `get_vm`, `status`, `get_vm_status`, `save_vm`, `preview_vm`, `plan_vm`, `delete_vm`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `list_nodes`, `list_container_templates` |
 | Physical hosts | `list_hosts`, `get_host`, `save_host`, `preview_host`, `delete_host`, `get_host_bootstrap`, `check_host`, `forget_host_key`, `get_host_analysis`, `analyze_host`, `import_host_apps` |
 | Import of Proxmox VMs | `import_candidates`, `import_preview`, `import_vms`, `manage_imported_vm` |
 | Modules and baseline | `list_modules`, `get_module`, `list_step_types`, `validate_module`, `save_module`, `delete_module`, `get_baseline`, `save_baseline`, `get_variables`, `get_usage` |
@@ -2055,6 +2107,7 @@ agent its own token so you can revoke it alone.
 | `GET /api/variables` | Every variable: settings, baseline inputs, effective inputs per machine with their source (secrets only as set/unset), template context |
 | `GET/PUT /api/settings`, `GET /api/schedules` | Settings (PUT: admins); every cron trigger with next and last run |
 | `GET /api/status`, `GET /api/nodes` | Live state from Proxmox |
+| `GET /api/container-templates` | The system templates a container can be made from (its `image`) |
 | `GET /api/doctor`, `GET /api/proxmox/check` | Readiness checks, connection test |
 | `GET /api/history`, `GET /api/files`, `GET /api/files/content?path=…` | Git history and workspace files |
 | `GET /api/history/<hash>` | One commit: files, diff, runs that started from it |

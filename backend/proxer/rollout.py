@@ -142,8 +142,9 @@ def rollout_preview(engine: Any, store: Any, jobs: list[Any], target: str | None
         elif not vm.started:
             runs, reason = False, "not started in the spec"
         else:
-            runs, reason = True, ("first run on a new VM" if not physical and (created or not exists) else "")
-        guests.append({"vm": vm.name, "vmid": vm.vmid, "kind": "host" if physical else "vm",
+            new = not physical and (created or not exists)
+            runs, reason = True, (f"first run on a new {'container' if vm.is_container else 'VM'}" if new else "")
+        guests.append({"vm": vm.name, "vmid": vm.vmid, "kind": "host" if physical else vm.type,
                        "exists": exists or physical, "new": not physical and (created or not exists),
                        "started": vm.started, "runs": runs, "reason": reason, "modules": modules,
                        "warnings": warnings, "drift": guest_drift.get(vm.name, 0)})

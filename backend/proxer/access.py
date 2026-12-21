@@ -44,8 +44,8 @@ MACHINE_ACTIONS = {"apply", "deploy", "configure", "check", "updates", "upgrade"
 
 # What a limited account may change on a machine. Its name, VM ID, network, login and tags say which machine
 # this is and which jobs reach it: with them a spec could be pointed at somebody else's machine.
-FREE_FIELDS = {"description", "cores", "memory_mb", "disk", "disks", "image", "started", "on_boot", "enabled",
-               "modules", "guest_drift", "baseline"}
+FREE_FIELDS = {"description", "cores", "memory_mb", "disk", "disks", "container", "image", "started", "on_boot",
+               "enabled", "modules", "guest_drift", "baseline"}
 
 _NAME = r"[^/]+"
 # Requests that name a machine in their path: the right they need.
@@ -65,6 +65,7 @@ _OPEN_PATHS: list[tuple[str, re.Pattern[str]]] = [(m, re.compile(f"^/api/{p}$"))
     ("GET", r"(auth/(me|status)|health|info|docs|openapi\.json|step-types|schema/[^/]+)"),
     ("POST", "auth/(login|logout|password)"),
     ("GET", f"(modules(/{_NAME})?|images(/catalog)?|baseline|settings(/connection)?|nodes|proxmox/check)"),
+    ("GET", "container-templates"),
     ("GET", "(vms|hosts|status|plan|rollout|drift|updates|vulns)"),
     ("POST", "(preview|plan/preview|images/preview|cron/preview|drift/adopt)"),
     ("GET", f"jobs(/{_NAME}(/stream)?)?"),

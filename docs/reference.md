@@ -8,6 +8,8 @@ roles, the API, the environment variables and the CLI. Step by step for a first 
 
 - **Native engine.** No Terraform, no Ansible, no state file: Proxmox is read live, the spec in
   git is the desired state. Proxmox VE 8.4+ and 9, Ubuntu and Debian guests.
+- **VMs and LXC containers.** Both are machines with the same plan, modules, updates and drift;
+  containers come from Proxmox's system templates, unprivileged, with volumes.
 - **Images.** Ubuntu 26.04/24.04/22.04 and Debian 13/12 cloud images become templates, one per image,
   with the guest agent baked in, customised (packages, files, commands) and rebuilt on a schedule
   if you like.
@@ -46,8 +48,8 @@ It shows one settings form in the terminal (ID, hostname, CPU/RAM/disk, storages
 static IP, ports, version, repository and access token): select a line to change it, then
 **Install**. After that it:
 
-1. creates the directory storage `proxer` (`/var/lib/proxer-storage`, content `snippets` and
-   `import`) for cloud-init snippets and image downloads,
+1. creates the directory storage `proxer` (`/var/lib/proxer-storage`, content `snippets`,
+   `import` and `vztmpl`) for cloud-init snippets, image and container template downloads,
 2. creates an unprivileged Debian LXC (`nesting=1`, starts on boot, tag `proxer`) with that
    storage bind-mounted at `/mnt/proxer-storage` (an `lxc.mount.entry` line in the container's
    config, not a mount point `mpN`: Proxmox takes no snapshot of a container that has a bind
@@ -136,7 +138,7 @@ the key is changed, and what happens when it leaks, is in [CI/CD](ci.md#signing-
 | `/opt/proxer/rollback-points` | names, versions, dates and sizes of the rollback points, written by the installer for the update check in Settings (the points are in `/var/lib/proxer-rollback`, root only) |
 | `/etc/proxer/` | `proxer.env`, `secrets.env` (Proxmox token), `ssh/`, `admin.hash`, `users.json`, `machine-groups.json` (who is limited to which machines), `oidc.json` (login provider with its client secret), `api-tokens.json`, `vault.key` (key of the secret store), `backup.pass` (backup passphrase), `git-sync/` (key pair and known hosts of the workspace's git remote) |
 | `/var/lib/proxer/workspace` | the git repo: `vms/`, `images/`, `modules/`, `jobs/`, `baseline.yaml`, `proxer.yaml` |
-| `/mnt/proxer-storage` | the host's `proxer` storage (snippets, image imports) |
+| `/mnt/proxer-storage` | the host's `proxer` storage (snippets, image imports, container templates) |
 
 ## Login and roles
 

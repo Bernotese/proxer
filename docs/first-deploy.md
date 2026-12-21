@@ -57,8 +57,8 @@ with hashes, `frontend/package-lock.json`).
 
 After **Install** it:
 
-- creates the directory storage `proxer` at `/var/lib/proxer-storage` (content `snippets` and
-  `import`) and bind-mounts it into the LXC at `/mnt/proxer-storage` (with an `lxc.mount.entry`
+- creates the directory storage `proxer` at `/var/lib/proxer-storage` (content `snippets`,
+  `import` and `vztmpl`) and bind-mounts it into the LXC at `/mnt/proxer-storage` (with an `lxc.mount.entry`
   line in `/etc/pve/lxc/<CTID>.conf`, see below),
 - creates the LXC, the Proxmox user `proxer@pve` with the role `Proxer` on the pool `proxer` (plus
   the storages, the node and the bridges, not on `/`), a privilege separated API token bound to
@@ -76,12 +76,12 @@ If you already have a storage called `proxer`, the installer adds the missing co
 and mounts its path. To set it up by hand on an existing container:
 
 ```bash
-pvesm add dir proxer --path /var/lib/proxer-storage --content snippets,import
-mkdir -p /var/lib/proxer-storage/{snippets,import}
+pvesm add dir proxer --path /var/lib/proxer-storage --content snippets,import,vztmpl
+mkdir -p /var/lib/proxer-storage/{snippets,import,template/cache}
 echo 'lxc.mount.entry: /var/lib/proxer-storage mnt/proxer-storage none bind,create=dir 0 0' \
   >> /etc/pve/lxc/<CTID>.conf     # a container without snapshots; then: pct reboot <CTID>
 uid=$(pct exec <CTID> -- id -u proxer); gid=$(pct exec <CTID> -- id -g proxer)
-chown $((100000+uid)):$((100000+gid)) /var/lib/proxer-storage/snippets
+chown $((100000+uid)):$((100000+gid)) /var/lib/proxer-storage/{snippets,template/cache}
 ```
 
 The mount is a raw `lxc.mount.entry` line and not a mount point (`pct set <CTID> -mp0 ...`) on
@@ -193,7 +193,7 @@ every VM next to your keys, so Proxer can log in even when a machine has its own
 | Symptom | Cause / fix |
 |---|---|
 | Image build: `cannot write the cloud-init snippet` | `/mnt/proxer-storage/snippets` is missing or not writable. Check `pct config <CTID>` for the `lxc.mount.entry` line (`mp0` in older installs) and fix the owner (step 1). |
-| Image build: `download-url` 400 / "wrong content type" | Storage `proxer` lacks `import` content (`pvesm set proxer --content snippets,import`) or PVE is older than 8.4. |
+| Image build: `download-url` 400 / "wrong content type" | Storage `proxer` lacks `import` content (`pvesm set proxer --content snippets,import,vztmpl`) or PVE is older than 8.4. |
 | Image build: "did not power off" | The build VM could not reach the package mirrors (bridge/VLAN/DHCP). Open its console; it is kept for debugging. |
 | No address after deploy, configure says "no address yet" | No guest agent in the template (static templates), or DHCP failed. Use an image built by Proxer or give the VM a static IP. |
 | `Host key verification failed` after recreating a VM outside Proxer | Delete `workspace/.proxer/ssh/known_hosts/<name>-<vmid>` (inside the container). |

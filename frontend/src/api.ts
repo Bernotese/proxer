@@ -1,7 +1,7 @@
 import type { MachineAccess, MachineGroup, OidcConfig, OidcStatus, SecretApproval, Usage, UsageKind } from './types'
 import { noteSave } from './saveState'
 import type { ChannelStatus, CommitDetail, NotifyChannel, NotifyEventInfo, PendingCommit, UpdateStatus,
-  ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job, LogLevel, Logs,
+  ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, ContainerTemplates, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job, LogLevel, Logs,
   ImportCandidate, ImportEntry, PlanPreview, JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
   ModuleDetail, ModuleSpec, NodesInfo, Rollout, VulnReport, ScheduleRow, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMOut,
   SecretAudit, SecretIn, SecretKind, SecretMeta, SecretValue,
@@ -301,6 +301,7 @@ export const api = {
   forgetGitRemoteHostKeys: () => req<GitRemoteStatus>('DELETE', '/api/git-remote/host-keys'),
   revokeToken: (name: string) => req<{ ok: boolean }>('DELETE', `/api/tokens/${encodeURIComponent(name)}`),
   nodes: () => req<NodesInfo>('GET', '/api/nodes'),
+  containerTemplates: (node?: string | null) => req<ContainerTemplates>('GET', `/api/container-templates${node ? `?node=${encodeURIComponent(node)}` : ''}`),
   updates: () => req<{ vms: Record<string, UpdateReport> }>('GET', '/api/updates'),
   vulns: () => req<{ vms: Record<string, VulnReport> }>('GET', '/api/vulns'),
   secrets: () => req<SecretMeta[]>('GET', '/api/secrets'),

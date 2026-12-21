@@ -61,6 +61,11 @@ New VM
 6. status shows power state and address; get_vm_status(name) for one machine.
 An image that was never built has no template: start_job('image-build', image id) first.
 
+New LXC container: the same steps with `type: container` in the spec. `image` is an id from
+list_container_templates (not from list_images; nothing has to be built), further disks go into
+`container.volumes` (each with a mount point) instead of `disks`. Everything below holds for containers too,
+except the power action reset. The type of an existing machine cannot change.
+
 Change a VM
 1. get_vm(name), change the object, plan_vm(vm) before saving: `replace` in the answer means the change would
    destroy and rebuild the VM (image, disk storage or node changed) and lose its disks.
@@ -203,12 +208,13 @@ Proxmox host. The MCP server cannot start it. Hub modules and images: guide('sof
 IMPORT = """\
 # Taking over what already exists
 
-Existing Proxmox VMs
-1. import_candidates: VMs Proxmox shows that are not in the spec.
+Existing Proxmox VMs and containers
+1. import_candidates: VMs and containers Proxmox shows that are not in the spec.
 2. import_preview(vmids, names): the spec each would get, `unmapped` and `conflicts`. Read them.
 3. import_vms(vmids, confirm=true) writes the files. Nothing on Proxmox changes, and the VM stays read-only
    for Proxer (plan: unmanaged).
-4. manage_imported_vm(name, vmid, confirm=true) adds the `proxer` tag: from then on Proxer may change, stop and
+4. manage_imported_vm(name, vmid, confirm=true) adds the `proxer` tag (a container also gets
+   `proxer-ct`): from then on Proxer may change, stop and
    destroy the VM. This needs an admin token and is the user's decision: ask first.
 An imported VM is never replaced.
 

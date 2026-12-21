@@ -53,7 +53,7 @@ class Usage:
             me = (self._kind[m.name], m.name)
             for mid, _, origin in store.selections(m, baseline):
                 self._add(me, ("module", mid), "from the baseline" if origin == "baseline" else "")
-            if not isinstance(m, Host) and not m.imported:
+            if not isinstance(m, Host) and not m.imported and not m.is_container:
                 self._add(me, ("image", m.image))
         for sel in baseline.modules:
             self._add(("baseline", "baseline"), ("module", sel.id), "" if baseline.enabled else "baseline is off")

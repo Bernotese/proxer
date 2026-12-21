@@ -204,10 +204,16 @@ def _proxmox_checks(c: ProxmoxClient, s: Settings) -> list[Check]:
     ps = storages.get(s.proxer_storage)
     content = str((ps or {}).get("content", ""))
     ok = bool(ps) and "snippets" in content and "import" in content
+    if ok and "vztmpl" not in content:
+        out.append(Check(id="container_templates", label="Container templates", ok=False, warn_only=True,
+                         detail=f"the storage '{s.proxer_storage}' does not hold them",
+                         hint="Needed for new LXC containers only. Run the host installer (proxer.sh) again, or on "
+                              "the host: proxer.sh --fix-permissions <container ID of Proxer>"))
     out.append(Check(id="proxer_storage", label=f"Storage '{s.proxer_storage}' (snippets, import)", ok=ok,
                      detail="" if ok else (f"content is '{content}'" if ps else "not found on this node"),
                      hint="Image builds and cloud-init vendor data need it. The host installer creates it: "
-                          f"pvesm add dir {s.proxer_storage} --path /var/lib/proxer-storage --content snippets,import",
+                          f"pvesm add dir {s.proxer_storage} --path /var/lib/proxer-storage "
+                          f"--content snippets,import,vztmpl",
                      warn_only=True))
 
     try:
