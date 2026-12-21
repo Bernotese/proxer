@@ -12,7 +12,7 @@ roles, the API, the environment variables and the CLI. Step by step for a first 
   with the guest agent baked in, customised (packages, files, commands) and rebuilt on a schedule
   if you like.
 - **Modules.** The base setup (`disks`, `qemu-guest-agent`, `timezone`, `apt`, `unattended-upgrades`,
-  `ssh-hardening`, `journald`), `logrotate`, `sudo`, `users`, `ssh`, `firewall`, `motd`, `zsh`, `docker`,
+  `ssh-hardening`, `journald`), `logrotate`, `remove-snap`, `sudo`, `users`, `ssh`, `firewall`, `motd`, `zsh`, `docker`,
   `compose-app`, `container`, `nginx`, `apache`, `postgresql`, `mariadb`, `mysql`, `database-dumps`,
   `restic-backup`, `nfs`, the router modules (`router`, `dhcp-server`, `dns-forwarder`, `router-firewall`, `port-forward`), `node-exporter`,
   `prometheus`, `grafana`, and your own in a
