@@ -323,7 +323,9 @@ It is the published layout of section 3, cut down to the latest versions, with r
 paths, so the same code reads it and a fetched index. It is committed to the repository (an install
 builds from the git tag), listed in `package-data`, and refreshed with `make hub-snapshot`, which
 downloads the official index and archives, verifies every checksum and unpacks every archive under
-the rules of section 3 (`PROXER_HUB_INDEX` names another index). Its source name is `bundled`. Proxer never installs from it by itself, apart from the migration of section 7: it is
+the rules of section 3 (`PROXER_HUB_INDEX` names another index). A module that the hub has dropped since the last
+refresh stays in the snapshot, under `retired` in its index (the same form as `modules`): the catalog does not
+offer it, only the migration of section 7 uses it. Its source name is `bundled`. Proxer never installs from it by itself, apart from the migration of section 7: it is
 what the catalog shows when a source cannot be reached and has no cached index.
 
 ## 7. Existing workspaces

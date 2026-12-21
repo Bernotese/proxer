@@ -195,7 +195,7 @@ class Store:
         with self.lock:
             self._baseline_keeps_its_modules()
             lock = read_lock(self.root)
-            known = set(index.get("modules") or {})
+            known = {*index["modules"], *index["retired"]}
             for mid in sorted(self._named_modules() & known):
                 if (self.modules_dir / mid).exists():
                     continue

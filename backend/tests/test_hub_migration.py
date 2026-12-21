@@ -217,7 +217,7 @@ def test_a_module_that_cannot_be_copied_is_tried_again(tmp_path, monkeypatch):
 
 def test_the_snapshot_has_every_module_0_12_carried():
     index = snapshot_index()
-    assert index and sorted(index["modules"]) == sorted(d.name for d in MODULES_012.iterdir())
+    assert index and {d.name for d in MODULES_012.iterdir()} <= {*index["modules"], *index["retired"]}
 
 
 def test_approvals_for_the_modules_of_the_package_go_on(tmp_path):
