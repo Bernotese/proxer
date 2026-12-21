@@ -38,7 +38,8 @@ class ManageIn(BaseModel):
 def register(app: FastAPI, *, store: Store, engine: Engine, proxer_key: Callable[[], str | None],
              commit: Callable[[Request, str], AbstractContextManager[Change]], actor: Callable[[Request], str],
              clear_status: Callable[[], None], may_preview: Callable[[Request, VM], None]) -> None:
-    """``may_preview``: refuses the plan of a machine the request may not see (access.py)."""
+    """``may_preview``: refuses the plan of a machine the request may not see (access.py) and gives cards
+    that name a subnet their address (ipam.py)."""
 
     def _taken() -> set[str]:
         return {p.stem for d in (store.vms_dir, store.hosts_dir) for p in d.glob("*.yaml")}

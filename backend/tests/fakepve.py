@@ -28,6 +28,7 @@ class FakePVE:
         ]
         self.vztmpl_dir = None  # Path of template/cache on the Proxer storage, when a test uses it
         self.bridges = ["vmbr0", "vmbr1"]
+        self.bridge_config: dict[str, dict] = {}  # more fields of a bridge: cidr, gateway
         self.calls: list[tuple[str, str, dict]] = []
         self.agent_ips: dict[int, list[str]] = {}
         self.agent_ifaces: dict[int, list[dict]] = {}  # full network-get-interfaces answer per VM
@@ -147,7 +148,7 @@ class FakePVE:
         if method == "GET" and path == f"/nodes/{n}/storage":
             return self.storages
         if method == "GET" and path == f"/nodes/{n}/network":
-            return [{"iface": b, "type": "bridge"} for b in self.bridges]
+            return [{"iface": b, "type": "bridge", **self.bridge_config.get(b, {})} for b in self.bridges]
         if method == "GET" and path == "/cluster/resources":
             rows = [self._row(v) for v in self.vms.values()]
             if params.get("type") != "vm":

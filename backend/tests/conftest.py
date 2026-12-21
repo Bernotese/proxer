@@ -31,3 +31,13 @@ def seeded_workspace(request, monkeypatch):
             hub012.seed(self)
 
     monkeypatch.setattr(Store, "init", seeded_init)
+
+
+@pytest.fixture(autouse=True)
+def quiet_network(monkeypatch):
+    """No test asks the real network whether an address is in use; ``quiet_network`` is what answers."""
+    from proxer import ipam
+
+    alive: set = set()
+    monkeypatch.setattr(ipam, "answering", lambda addresses: {ip for ip in addresses if ip in alive})
+    return alive

@@ -35,6 +35,7 @@ import Variables from './pages/Variables'
 import RolloutPage from './pages/Rollout'
 import ImportVms from './pages/ImportVms'
 import Certificates from './pages/Certificates'
+import Subnets from './pages/Subnets'
 
 /** One entry of the navigation: [path, label, icon]. */
 type NavItem = [string, string, string]
@@ -66,6 +67,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
 const MORE: NavItem[] = [
   ['hosts', 'Hosts', 'host'],
   ['rollout', 'Rollout', 'play'],
+  ['subnets', 'Subnets', 'network'],
   ['integrations', 'Integrations', 'plug'],
   ['certificates', 'Certificates', 'shield'],
   ['users', 'Users', 'users'],
@@ -75,7 +77,7 @@ const SETTINGS: NavItem = ['settings', 'Settings', 'settings']
 /** Pages only admins can use. */
 const ADMIN_PAGES = new Set(['users', 'logs'])
 /** Pages about every machine at once: closed to somebody who is limited to some (access.py). */
-const WHOLE_PAGES = new Set(['variables', 'schedules', 'code', 'history', 'integrations', 'certificates'])
+const WHOLE_PAGES = new Set(['variables', 'schedules', 'code', 'history', 'integrations', 'certificates', 'subnets'])
 const AREAS = NAV.flatMap((g) => g.items)
 /**
  * The destinations that stay in the island on a narrow screen, each with its label. The others move into
@@ -259,6 +261,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
       break
     case 'schedules': page = <Schedules />; break
     case 'certificates': page = <Certificates key={route[1] ?? ''} route={route.slice(1)} />; break
+    case 'subnets': page = <Subnets key={route[1] ?? ''} route={route.slice(1)} />; break
     case 'variables': page = <Variables key={route[1] ?? ''} view={route[1]} />; break
     case 'updates': page = <Updates />; break
     case 'secrets': page = <Secrets selected={route.slice(1).join('/') || undefined} />; break

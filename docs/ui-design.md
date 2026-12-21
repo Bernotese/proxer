@@ -131,7 +131,7 @@ inputs are 38px high (`--control`). Focus is a 2px accent ring with a 2px gap, o
   the settings and the version (which opens the shortcut overview).
 - Below it floats the **island**: the dashboard (the start page, `#/`; icon only below 1420px), then
   ten areas in three groups (Build, Run, Trace) and **More** (hosts,
-  rollout, integrations, certificates, users, system log). It stays in view while scrolling
+  rollout, subnets, integrations, certificates, users, system log). It stays in view while scrolling
   (`--sticky-top` is where sticky page parts stop below it). Add an area by adding one line to `NAV`
   in `App.tsx`. Below 1180px only the main areas (`PRIMARY` in `App.tsx`: machines, jobs, updates) and
   **More** keep their label, the others show their icon. See [Narrow screens](#narrow-screens) for 900px and below.

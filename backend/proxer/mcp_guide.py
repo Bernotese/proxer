@@ -12,7 +12,7 @@ START = """\
 # Proxer in one page
 
 Proxer manages a homelab on one Proxmox VE host from a git repository, the *workspace*. The workspace is the
-desired state: one YAML file per VM, physical host, OS image, module, job definition, connection and
+desired state: one YAML file per VM, physical host, subnet, OS image, module, job definition, connection and
 certificate. Proxmox and the guests are read live as the actual state. Nothing else is stored: no database, no
 state file.
 
@@ -43,7 +43,7 @@ First calls in a new session: whoami (what your token may do), proxer_info, doct
 healthy), list_vms and status. With an admin token get_logs reads Proxer's own log when something fails
 outside a run.
 
-More: guide(topic) with machines, software, images, runs, updates, import, connections, jobs, secrets,
+More: guide(topic) with machines, addresses, software, images, runs, updates, import, connections, jobs, secrets,
 safety, files, limits.
 """
 
@@ -53,6 +53,8 @@ MACHINES = """\
 New VM
 1. get_schema('vm') for the fields; list_images (which images exist and are built), list_nodes (storages and
    bridges), get_settings (the defaults a left-out field takes).
+   Static address: list_subnets, then give the card {mode: static, subnet: <id>} without an address; the save
+   assigns the next free one (guide('addresses')).
 2. list_modules for the software it can get (guide('software')).
 3. preview_vm(vm) shows the file, the Proxmox settings and the module steps; nothing is saved.
 4. save_vm(vm, create=true). create=true refuses to overwrite an existing machine of that name.
@@ -90,6 +92,36 @@ Drift: start_job('drift') compares spec and reality; get_drift shows the result.
 the spec back, or adopt_drift(vm, field, expected) to take the value Proxmox has into the spec.
 
 Physical hosts: guide('import').
+"""
+
+ADDRESSES = """\
+# Addresses: subnets, free addresses, reservations
+
+A subnet (subnets/<id>.yaml) is a network with the ranges Proxer assigns static addresses from. The address of a
+machine stands in its own file only; what is free is worked out from the machines, hosts, reservations, Proxmox and
+the last scan.
+
+Give a machine an address
+1. list_subnets: usage.free and usage.next per subnet. None there yet: see below.
+2. save_vm with a card {mode: static, subnet: <id>} and no address. The answer has the card with address, gateway,
+   bridge and VLAN filled in. `subnet` is not stored. A card that already has an address in that subnet keeps it.
+   An address of your own choice: put `address` (CIDR) next to `subnet`.
+3. Changing the address of an existing VM takes effect after a reboot; ask the user before you do it.
+Do not pick an address with next_free_address and write it by hand: somebody else can get it in between.
+
+Everything else that needs an address (a virtual IP, a printer): reserve_address(id, note), without an address it
+takes the next free one. release_address when it is gone.
+
+Set up a subnet
+1. list_subnets: `suggestions` has the networks of the Proxmox bridges and of existing machines.
+2. Ask the user for the DHCP range of their router and which range Proxer may use. Do not guess either.
+3. get_schema('subnet'), save_subnet(subnet, create=true) with ranges and dhcp, e.g.
+   {id: lan, cidr: 192.168.1.0/24, gateway: 192.168.1.1, ranges: [192.168.1.50-192.168.1.99],
+    dhcp: [192.168.1.100-192.168.1.199]}
+4. scan_subnet(id): devices nobody wrote down show up as `answers`. Tell the user; reserve_address keeps them.
+
+`problem` on an address names a conflict (used twice, static inside the DHCP range). A device that is switched off
+and not reserved is invisible to Proxer.
 """
 
 SOFTWARE = """\
@@ -371,6 +403,7 @@ Every tool is one call of Proxer's REST API with your token. The calls below hav
 TOPICS: dict[str, tuple[str, str]] = {
     "start": ("Concepts, the change-preview-run cycle, first calls", START),
     "machines": ("Create, change, power, remove and replace VMs; drift", MACHINES),
+    "addresses": ("Subnets, free addresses for machines, reservations", ADDRESSES),
     "software": ("Modules, baseline, hub, writing a module", SOFTWARE),
     "images": ("OS images: add, build, update", IMAGES),
     "runs": ("Start a run, wait for it, read its result", RUNS),

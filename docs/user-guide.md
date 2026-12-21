@@ -658,8 +658,9 @@ Shrinking shows an error in the plan. The storage is used when the VM is created
 later does not move the disk of an existing VM.
 
 **Network:** bridge (with a list of existing bridges), VLAN tag, and **DHCP** or **Static**. Static
-needs an address in CIDR form (`192.168.1.50/24`) and usually a gateway. Proxer refuses two VMs
-with the same static address and two VMs with the same VM ID.
+needs an address in CIDR form (`192.168.1.50/24`) and usually a gateway. With a
+[subnet](#subnets-and-addresses) you pick the network and Proxer fills in a free address. Proxer refuses
+two VMs with the same static address and two VMs with the same VM ID.
 
 With DHCP, Proxer learns the address from the QEMU guest agent. Images built by Proxer contain it.
 
@@ -796,6 +797,37 @@ address, so the guest's interface names stay stable. Under Advanced you can pin 
 set the Proxmox firewall flag of a card. Address changes take effect after a reboot (cloud-init).
 Files from before 0.4 with a single `network:` are read as `networks: [ … ]` and written back in
 the new form on the next save.
+
+### Subnets and addresses
+
+**More → Subnets** holds your networks (`subnets/<id>.yaml`): which addresses Proxer may assign, and who uses
+which one.
+
+1. **New subnet**, or **Create this subnet** next to a network Proxer found on a bridge of the node. Enter the
+   network (`192.168.1.0/24`), its gateway, and the bridge and VLAN tag when they are not the default.
+2. **Proxer assigns from:** one or more ranges, e.g. `192.168.1.50-99`. Take addresses your router does not
+   hand out.
+3. **DHCP range of your router:** Proxer never assigns from there and warns about static addresses inside it.
+
+**A machine gets an address** in the editor: Network & access → **Static IP** → **Subnet**. The card is filled with
+the next free address, the gateway (first card only), bridge and VLAN. **Next free address** takes another one. This
+works the same for VMs and containers. Over the API a card `{"mode": "static", "subnet": "lan"}` without an address
+gets one when the machine is saved; two saves at the same time never get the same.
+
+The address stands in the machine's own file and nowhere else, so there is no list that can go stale. An address
+counts as **taken** when it belongs to a machine or physical host, is the gateway, is reserved, was last seen on a
+machine with DHCP, belongs to a Proxmox node, a connection or a guest that Proxer's token can see, or answered the
+last scan. Before Proxer
+assigns an address it also asks the network (ping, ARP, TCP 22, 80 and 443) and skips one that answers.
+
+- **Reserve address** keeps an address or a range for a printer, a switch or a virtual IP. A machine cannot take it
+  until you release it.
+- **Scan** asks every address of a private subnet (up to 1024) once. Devices nobody wrote down appear as *found by
+  the scan* and are not assigned; **Reserve** gives them a name.
+- **Conflicts** are marked in the list: an address used twice, or a static one inside the DHCP range.
+
+A device that is switched off and not reserved is invisible to Proxer, and Proxer does not configure your router:
+the DHCP range you enter is a note for Proxer. Changing or removing a subnet changes no machine. Only IPv4.
 
 ### Rollout: plan, apply, configure, deploy
 
@@ -2028,7 +2060,7 @@ claude mcp add --transport http proxer https://192.168.1.20:8443/api/mcp \
 
 Any other client takes the same two values: the URL, and the header `Authorization: Bearer pxr_…`.
 
-**What an agent can do.** Everything the UI can, except managing accounts: the 126 tools cover every
+**What an agent can do.** Everything the UI can, except managing accounts: the 136 tools cover every
 route of the API that is not on the short list below.
 
 | Area | Tools |
@@ -2036,6 +2068,7 @@ route of the API that is not on the short list below.
 | Orientation | `guide`, `whoami`, `proxer_info`, `doctor`, `proxmox_check`, `get_proxmox_connection`, `proxer_update_check`, `get_schema`, `list_actions` |
 | Machines | `list_vms`, `get_vm`, `status`, `get_vm_status`, `save_vm`, `preview_vm`, `plan_vm`, `delete_vm`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `list_nodes`, `list_container_templates` |
 | Physical hosts | `list_hosts`, `get_host`, `save_host`, `preview_host`, `delete_host`, `get_host_bootstrap`, `check_host`, `forget_host_key`, `get_host_analysis`, `analyze_host`, `import_host_apps` |
+| Subnets and addresses | `list_subnets`, `get_subnet`, `save_subnet`, `delete_subnet`, `next_free_address`, `reserve_address`, `release_address`, `scan_subnet` |
 | Import of Proxmox VMs | `import_candidates`, `import_preview`, `import_vms`, `manage_imported_vm` |
 | Modules and baseline | `list_modules`, `get_module`, `list_step_types`, `validate_module`, `save_module`, `delete_module`, `get_baseline`, `save_baseline`, `get_variables`, `get_usage` |
 | Hub | `hub_list`, `hub_refresh`, `hub_updates`, `hub_preview`, `hub_install`, `hub_update`, `hub_remove`, `hub_install_set`, `hub_image_preview`, `hub_add_image`, `hub_update_image` |
@@ -2054,7 +2087,7 @@ route of the API that is not on the short list below.
 - The server's `instructions` (sent at `initialize`) describe the cycle every change follows: read, change
   the spec, preview, run, verify.
 - `guide` explains the concepts and has one topic per kind of work, each a step list that names the tools in
-  order: `start`, `machines`, `software`, `images`, `runs`, `updates`, `import`, `connections`, `jobs`,
+  order: `start`, `machines`, `addresses`, `software`, `images`, `runs`, `updates`, `import`, `connections`, `jobs`,
   `secrets`, `safety`, `files` (every workspace file format) and `limits`. The same texts are MCP
   resources (`proxer://guide/<topic>`).
 - `get_schema` gives the JSON Schema of every workspace file, `list_actions` every action of a run with
@@ -2107,6 +2140,8 @@ agent its own token so you can revoke it alone.
 | `GET /api/variables` | Every variable: settings, baseline inputs, effective inputs per machine with their source (secrets only as set/unset), template context |
 | `GET/PUT /api/settings`, `GET /api/schedules` | Settings (PUT: admins); every cron trigger with next and last run |
 | `GET /api/status`, `GET /api/nodes` | Live state from Proxmox |
+| `GET /api/subnets`, `PUT /api/subnets/{id}`, `POST /api/subnets/{id}/scan` | Subnets with every address in use; create or change one; look for unknown devices |
+| `GET /api/subnets/{id}/next`, `POST /api/subnets/{id}/reservations` | The next free address (only a look); reserve one (`{"note": "Printer"}`, optionally `address`) |
 | `GET /api/container-templates` | The system templates a container can be made from (its `image`) |
 | `GET /api/doctor`, `GET /api/proxmox/check` | Readiness checks, connection test |
 | `GET /api/history`, `GET /api/files`, `GET /api/files/content?path=…` | Git history and workspace files |

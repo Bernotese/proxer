@@ -7,6 +7,7 @@
     jobs/<id>.yaml       JobDef (pipelines: stages, steps, triggers, notifications)
     integrations/<id>.yaml  Integration (a connection to an external application, e.g. a DNS server)
     certificates/<id>.yaml  Certificate (Let's Encrypt over DNS-01, stored in the secret store)
+    subnets/<id>.yaml    Subnet (a network and the address ranges Proxer assigns from)
     proxer.yaml          Settings
 """
 from __future__ import annotations
@@ -271,6 +272,15 @@ class Network(BaseModel):
     gateway: str | None = None  # usually only on the first card (the default route)
     mac: str | None = None  # fixed MAC address; empty = the one Proxmox generated (kept)
     firewall: bool | None = None  # Proxmox firewall flag on the card; None = leave it as it is
+    # Never in a file: the save turns it into address, gateway, bridge and vlan (ipam.py).
+    subnet: str | None = Field(None, description="Only in API requests: the id of a subnet (subnets/<id>.yaml). "
+                                                 "Without an address the card gets the next free one of its ranges; "
+                                                 "gateway, bridge and VLAN come from the subnet.")
+
+    @field_validator("subnet")
+    @classmethod
+    def _subnet(cls, v: str | None) -> str | None:
+        return _match(ID_RE, "subnet id", v) if v else None
 
     @field_validator("mac")
     @classmethod
@@ -306,6 +316,128 @@ class Network(BaseModel):
         except ValueError as e:
             raise ValueError(f"not an IPv4 address: {v}") from e
         return v.strip()
+
+
+class AddressRange(NamedTuple):
+    """First and last address of a range, written ``192.168.1.50-192.168.1.99``; one address is a range too."""
+    first: ipaddress.IPv4Address
+    last: ipaddress.IPv4Address
+
+    @classmethod
+    def parse(cls, text: str) -> AddressRange:
+        """Also reads the short form ``192.168.1.50-99``."""
+        a, dash, b = (x.strip() for x in str(text).partition("-"))
+        if dash and b.isdigit():
+            b = f"{a.rpartition('.')[0]}.{b}"
+        try:
+            r = cls(ipaddress.IPv4Address(a), ipaddress.IPv4Address(b if dash else a))
+        except ValueError:
+            raise ValueError(f"not an address range like 192.168.1.50-192.168.1.99: {text!r}") from None
+        if r.last < r.first:
+            raise ValueError(f"{text}: the range ends before it starts")
+        return r
+
+    def __str__(self) -> str:
+        return str(self.first) if self.first == self.last else f"{self.first}-{self.last}"
+
+    def __contains__(self, address: object) -> bool:
+        return isinstance(address, ipaddress.IPv4Address) and self.first <= address <= self.last
+
+    def overlaps(self, other: AddressRange) -> bool:
+        return self.first <= other.last and other.first <= self.last
+
+
+class Reservation(BaseModel):
+    """An address (or range) that is taken by something Proxer does not manage."""
+    model_config = ConfigDict(extra="forbid")
+    address: str
+    note: str = Field("", max_length=200)
+
+    @field_validator("address")
+    @classmethod
+    def _address(cls, v: str) -> str:
+        return str(AddressRange.parse(v))
+
+
+class Subnet(BaseModel):
+    """A network of the homelab (subnets/<id>.yaml) and the ranges Proxer assigns static addresses from.
+    Which address a machine has stands in its own file only; what is free is worked out from there."""
+    model_config = ConfigDict(extra="forbid")
+    id: str
+    name: str = Field("", max_length=80)
+    description: str = Field("", max_length=500)
+    cidr: str = Field(description="The network, e.g. 192.168.1.0/24.")
+    gateway: str | None = Field(None, description="Default gateway of a machine's first card.")
+    bridge: str | None = Field(None, description="Proxmox bridge of this network; empty = settings.default_bridge.")
+    vlan: int | None = Field(None, ge=1, le=4094)
+    ranges: list[str] = Field(default_factory=list, max_length=20, description=(
+        "Where Proxer takes free addresses from, in this order: 192.168.1.50-192.168.1.99 (or 192.168.1.50-99)."))
+    dhcp: list[str] = Field(default_factory=list, max_length=20, description=(
+        "What a DHCP server in this network hands out. Proxer never assigns from here."))
+    reserved: list[Reservation] = Field(default_factory=list, max_length=500, description=(
+        "Addresses of devices Proxer does not manage. Never assigned."))
+
+    @field_validator("id")
+    @classmethod
+    def _id(cls, v: str) -> str:
+        if v in RESERVED_NAMES:
+            raise ValueError(f"'{v}' is reserved, pick another id")
+        return _match(ID_RE, "subnet id", v) or v
+
+    @field_validator("cidr")
+    @classmethod
+    def _cidr(cls, v: str) -> str:
+        try:
+            net = ipaddress.IPv4Network(v.strip(), strict=False)
+        except ValueError:
+            raise ValueError(f"not an IPv4 network like 192.168.1.0/24: {v}") from None
+        if "/" not in v or not 8 <= net.prefixlen <= 30:
+            raise ValueError("needs a prefix length between /8 and /30, e.g. 192.168.1.0/24")
+        return str(net)
+
+    @field_validator("gateway")
+    @classmethod
+    def _gateway(cls, v: str | None) -> str | None:
+        return Network._gateway(v)
+
+    @field_validator("bridge")
+    @classmethod
+    def _bridge(cls, v: str | None) -> str | None:
+        return _match(BRIDGE_RE, "bridge name", v) if v else None
+
+    @field_validator("ranges", "dhcp")
+    @classmethod
+    def _ranges(cls, v: list[str]) -> list[str]:
+        return [str(AddressRange.parse(x)) for x in v if x.strip()]
+
+    @model_validator(mode="after")
+    def _inside(self) -> Subnet:
+        net = self.network
+        if self.gateway and not self.is_host(ipaddress.IPv4Address(self.gateway)):
+            raise ValueError(f"gateway: {self.gateway} is not an address of {net}")
+        for what, texts in (("ranges", self.ranges), ("dhcp", self.dhcp),
+                            ("reserved", [r.address for r in self.reserved])):
+            parsed = [AddressRange.parse(t) for t in texts]
+            for i, r in enumerate(parsed):
+                if r.first not in net or r.last not in net:
+                    raise ValueError(f"{what}: {r} is not inside {net}")
+                if clash := next((o for o in parsed[:i] if o.overlaps(r)), None):
+                    raise ValueError(f"{what}: {clash} and {r} overlap")
+        for r in map(AddressRange.parse, self.ranges):
+            if clash := next((d for d in map(AddressRange.parse, self.dhcp) if d.overlaps(r)), None):
+                raise ValueError(f"ranges: {r} overlaps the DHCP range {clash}: the DHCP server could give the same "
+                                 f"address to another device")
+        return self
+
+    @property
+    def network(self) -> ipaddress.IPv4Network:
+        return ipaddress.IPv4Network(self.cidr)
+
+    def is_host(self, address: ipaddress.IPv4Address) -> bool:
+        """An address a machine can have: inside, and neither the network's own nor the broadcast address."""
+        net = self.network
+        return address in net and address not in (net.network_address, net.broadcast_address)
+
 
 # The default of settings.default_image: none. Images are added from the hub (docs/hub.md).
 DEFAULT_IMAGE = ""

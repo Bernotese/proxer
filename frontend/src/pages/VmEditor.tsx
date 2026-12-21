@@ -16,6 +16,7 @@ import { usageQuestion } from '../usage'
 import { LivePanel, useLiveStatus } from '../components/LiveStatus'
 import GlideTabs from '../components/GlideTabs'
 import { DataDisksEditor } from '../components/DiskLayout'
+import SubnetPick from '../components/SubnetPick'
 import { VolumesEditor } from '../components/VolumesEditor'
 import { describeDisk, describeVolume } from '../diskLayout'
 import { emptyVM, MAX_NICS, type Baseline, type ContainerTemplates, type ImageOut, type Module, type Network, type NodesInfo, type PlanPreview, type Settings, type VM } from '../types'
@@ -661,6 +662,7 @@ function NetworkCards({ nets, bridges, defaultBridge, container, onChange }: { n
                 onClick={() => put(i, m === 'dhcp' ? { mode: m, address: null, gateway: null } : { mode: m })}>{m === 'dhcp' ? 'DHCP' : 'Static IP'}</button>
             ))}
           </div>
+          {n.mode === 'static' && <SubnetPick nets={nets} index={i} onPick={(patch) => put(i, patch)} />}
           {n.mode === 'static' && (
             <div className="row gap">
               <Field label="Address (CIDR)"><input className="mono" value={n.address ?? ''} placeholder={i === 0 ? '192.168.1.50/24' : '10.10.0.1/24'} onChange={(e) => put(i, { address: e.target.value || null })} /></Field>

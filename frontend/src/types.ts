@@ -49,6 +49,24 @@ export type Network = {
   firewall?: boolean | null
 }
 export const MAX_NICS = 8
+/** A network and the address ranges Proxer assigns from (subnets/<id>.yaml). */
+export type Subnet = {
+  id: string; name: string; description: string; cidr: string; gateway: string | null; bridge: string | null; vlan: number | null
+  ranges: string[]; dhcp: string[]; reserved: { address: string; note: string }[]
+}
+/** gateway, reserved, machine and host (in the spec), proxmox (a guest that is not), node, seen (DHCP), service, answers (unknown) */
+export type AddressUse = { kind: string; name: string; note: string }
+export type SubnetAddress = { address: string; uses: AddressUse[]; in_range: boolean; in_dhcp: boolean; problem: string | null }
+export type SubnetOut = Subnet & {
+  netmask: string; usage: { size: number; used: number; free: number; next: string | null }
+  scan: { at: number; found: string[] } | null; addresses: SubnetAddress[]
+}
+export type SubnetSuggestion = Pick<Subnet, 'cidr' | 'gateway' | 'bridge' | 'vlan'>
+export type SubnetList = {
+  subnets: SubnetOut[]; broken: Record<string, string>; outside: { machine: string; card: number; address: string }[]
+  suggestions: SubnetSuggestion[]; proxmox: { ok: boolean; error: string | null }
+}
+export type NextAddress = { addresses: string[]; gateway: string | null; bridge: string | null; vlan: number | null; answered: string[] }
 export type ModuleSelection = { id: string; inputs: Record<string, unknown> }
 /** One partition of a data disk: its file system and where it is mounted (swap has no mount point). */
 export type Partition = {

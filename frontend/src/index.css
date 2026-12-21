@@ -1119,7 +1119,7 @@ tr.muted-row td { color: var(--muted); }
 /* --- physical hosts ------------------------------------------------------------------------- */
 .host-table td { vertical-align: top; }
 .host-table .vm-actions { flex-wrap: nowrap; }
-.host-card > .card-head { flex-wrap: wrap; }
+.host-card > .card-head, .subnet-card > .card-head { flex-wrap: wrap; }
 .host-card > .card-head h3 { overflow: visible; white-space: normal; }
 .host-sub { margin-left: 17px; max-width: 360px; display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; }
 .host-state { align-items: flex-start; }

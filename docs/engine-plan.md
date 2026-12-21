@@ -334,7 +334,6 @@ Open, in no fixed order:
 - Health checks per module.
 - A caddy module.
 - Multi-node: node picker, migration instead of replace, shared-storage awareness.
-- IPAM: static addresses from a range.
 - Dependencies between VMs, and outputs of one module as inputs of another.
 - vzdump/PBS backup policies for the VMs.
 - Signed release tags.

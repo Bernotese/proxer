@@ -20,6 +20,7 @@ tools at `POST /api/mcp` (with an API token): the tool `guide` explains the work
 | `jobs/<id>.yaml` | Job definitions (pipelines), see below; `/api/schema/job` | yes (or `PUT /api/job-defs/<id>`) |
 | `integrations/<id>.yaml` | Connections to external applications (DNS servers, Nginx Proxy Manager), see below; `/api/schema/integration`, provider configs: `GET /api/integrations/types` | yes (or `PUT /api/integrations/<id>`) |
 | `certificates/<id>.yaml` | Let's Encrypt certificates (Certbot, DNS-01), see below; `/api/schema/certificate` | yes (or `PUT /api/certificates/<id>`) |
+| `subnets/<id>.yaml` | Networks and the address ranges Proxer assigns from, see below; `/api/schema/subnet` | yes (or `PUT /api/subnets/<id>`) |
 | `.proxer/` | Runtime (git-ignored): `integrations.json` (DNS records, proxy hosts and NAS items Proxer owns per connection, uploaded certificates, last checks), `certificates.json` (last attempt and expiry per certificate), runs (`jobs/`), drift report, update status (`updates.json`), vulnerability scan (`vulns.json`), addresses, the encrypted secret store (`vault.enc`) and its audit log, SSH known hosts | **no** |
 
 ## Notification channels (`proxer.yaml`, `notifications`)
@@ -82,6 +83,8 @@ disks:                      # 0-8 data disks (Proxmox scsi10, scsi11, ...); left
 networks:                   # 1-8 cards: net0, net1, ... (old files with one `network:` still load)
   - {bridge: null, vlan: null, mode: dhcp, address: null, gateway: null, mac: null, firewall: null}
                             # static: mode: static, address: 192.168.1.50/24, gateway: 192.168.1.1
+                            # API only: {mode: static, subnet: lan} without address gets the next free
+                            #   address of subnets/lan.yaml; in a file write the address itself
                             # net0 is primary (default route, Proxer connects to it); gateway only there
   # - {bridge: vmbr1, mode: static, address: 10.10.0.1/24}   # second card, e.g. the LAN of a router
 user: proxer                # cloud-init user, also used for SSH
@@ -293,6 +296,26 @@ connection. Item states as for proxy hosts. A dataset or share that is not Proxe
 alone until `POST /api/integrations/<id>/nas/adopt {kind: dataset|nfs|smb, key, id}` (ask the user first); the same call
 on a `foreign` item writes it into the connection as it is. `GET /api/integrations/<id>/nas/overview` reads pools,
 disks, alerts and utilisation. Pools, users, permissions, snapshots and deleting data: only in TrueNAS itself.
+
+## Subnet file (`subnets/<id>.yaml`)
+
+```yaml
+id: lan                     # = file name
+name: Home network
+cidr: 192.168.1.0/24        # IPv4, /8 to /30; subnets do not overlap
+gateway: 192.168.1.1        # goes to the first card of a machine
+bridge: null                # null = settings.default_bridge
+vlan: null
+ranges: [192.168.1.50-192.168.1.99]     # Proxer assigns from here, in this order; none = only shown
+dhcp: [192.168.1.100-192.168.1.199]     # what the router hands out: never assigned, a note for Proxer
+reserved:                   # devices Proxer does not manage; an address or a range
+  - {address: 192.168.1.5, note: Printer}
+```
+
+There is no list of leases: a machine's address stands in `vms/<name>.yaml` only. To give a machine one, save it
+through the API with `subnet` on the card; do not pick a free address by reading these files, since devices on
+the network and guests outside Proxer are only checked by the API. For anything that is not a machine:
+`POST /api/subnets/<id>/reservations {"note": "..."}`. `GET /api/subnets` shows every address in use and conflicts.
 
 ## Certificate file (`certificates/<id>.yaml`)
 
