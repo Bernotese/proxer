@@ -13,7 +13,7 @@ build:        ## Build the UI into backend/proxer/static
 	cd frontend && npm ci && npm run build
 
 test:
-	cd backend && .venv/bin/pytest -q
+	cd backend && .venv/bin/pytest -q -n auto
 
 # backend/requirements.lock: every runtime dependency (and setuptools, which builds the package)
 # with its exact version and hashes. The installer installs exactly these.
