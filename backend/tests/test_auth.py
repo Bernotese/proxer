@@ -181,7 +181,7 @@ def test_limiter_counts_running_checks_like_failures():
     assert len(lim._fails["a"]) == 5
     with pytest.raises(LoginRefused) as e:
         lim.reserve("a")
-    assert e.value.locked and 55 <= e.value.wait <= 60 and lim.retry_after("a") == e.value.wait
+    assert e.value.locked and 55 <= e.value.wait <= 60
     lim.release(lim.reserve("b"), False)  # another client is not touched
 
 
@@ -202,9 +202,10 @@ def test_limiter_success_cancel_and_end_of_the_lock(monkeypatch):
         lim.reserve("a")
     assert e.value.locked and e.value.wait == 60
     now[0] += 59.5
-    assert lim.retry_after("a") == 1  # never 0 while it is still locked
+    with pytest.raises(LoginRefused) as e:
+        lim.reserve("a")
+    assert e.value.locked and e.value.wait == 1  # never 0 while it is still locked
     now[0] += 0.5
-    assert lim.retry_after("a") == 0
     lim.release(lim.reserve("a"), True)
     # a slot nobody gave back runs out, and nothing is kept for clients without failures
     lim.reserve("lost")
@@ -215,7 +216,7 @@ def test_limiter_success_cancel_and_end_of_the_lock(monkeypatch):
     lim.release(lim.reserve("lost"), None)
     assert lim._pending == {} and lim._fails == {}
     for i in range(50):
-        assert lim.retry_after(f"client-{i}") == 0
+        lim.release(lim.reserve(f"client-{i}"), None)
     assert lim._fails == {}
 
 

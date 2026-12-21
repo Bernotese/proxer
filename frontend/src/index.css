@@ -959,7 +959,6 @@ tr.click { cursor: pointer; } tr.click:hover td { background: var(--panel-2); }
 .users-table td .badge { margin-left: 6px; }
 .users-table select { width: auto; }
 tr.muted-row td { color: var(--muted); }
-.foot-user { display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--muted); margin-bottom: 6px; min-width: 0; }
 .modal.wide { width: min(980px, 100%); }
 .with-ref { display: flex; gap: 6px; align-items: flex-start; }
 .with-ref > input, .with-ref > textarea { flex: 1; min-width: 0; }

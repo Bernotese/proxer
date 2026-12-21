@@ -647,7 +647,7 @@ class Hub:
         same = img is not None and _local_image_hash(img) == entry["sha256"]
         return {"version": entry["version"], "state": "hub" if same else "modified"}
 
-    def _module_update(self, module_id: str, installed: dict | None, rec: dict | None) -> str | None:
+    def _module_update(self, installed: dict | None, rec: dict | None) -> str | None:
         if not installed or installed["state"] == "own" or not rec:
             return None
         best = self._best(rec)
@@ -685,7 +685,7 @@ class Hub:
                 "requires": shown.get("requires") or [], "conflicts": shown.get("conflicts") or [],
                 "latest": shown["version"], "versions": [v["version"] for v in rec["versions"]],
                 "min_proxer": shown.get("min_proxer") or "", "compatible": best is not None, "source": src.name,
-                "installed": installed, "update": self._module_update(mid, installed, rec)})
+                "installed": installed, "update": self._module_update(installed, rec)})
         for iid, (src, rec) in sorted(seen_i.items()):
             installed = self.image_state(iid, lock)
             images.append({
@@ -724,7 +724,7 @@ class Hub:
             rec = known.get(d.name, (None, None))[1]
             out[d.name] = {"state": st["state"], "version": entry["version"] if entry else None,
                            "source": entry["source"] if entry else None,
-                           "update": self._module_update(d.name, st, rec)}
+                           "update": self._module_update(st, rec)}
         return out
 
     def images_info(self) -> dict[str, dict]:

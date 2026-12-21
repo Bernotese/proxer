@@ -78,7 +78,6 @@ const UI_PATHS: Record<string, string[]> = {
   wrench: ['M14.5 6.5a4 4 0 0 0 5 5L11 20a2.1 2.1 0 0 1-3-3l8.5-8.5a4 4 0 0 1-2-2z'],
   eye: ['M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z', 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z'],
   commit: ['M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z', 'M3 12h5', 'M16 12h5'],
-  external: ['M14 4h6v6', 'M20 4l-9 9', 'M18 14v6H4V6h6'],
 }
 
 /** Icons a module may choose in the module editor. */

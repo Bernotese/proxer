@@ -49,8 +49,6 @@ log = logging.getLogger(__name__)
 CERTBOT_TIMEOUT = 20 * 60  # one Certbot run, all domains
 PROPAGATION_TIMEOUT = 180  # how long a hook waits for the TXT record on the name servers
 ENV_CERT, ENV_ACTOR, ENV_HOOK_LOG = "PROXER_ACME_CERT", "PROXER_ACME_ACTOR", "PROXER_ACME_HOOK_LOG"
-# (argv, environment, line callback) -> exit code. Tests put a fake on Engine.certbot.
-Runner = Callable[[list[str], dict[str, str], Callable[[str], None]], int]
 
 
 # --- where things live --------------------------------------------------------------------------

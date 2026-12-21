@@ -1831,8 +1831,8 @@ git commit -am "web01: 4 GB RAM"
 ```
 
 JSON Schemas for every file type are at `/api/schema/vm`, `/api/schema/image`,
-`/api/schema/module`, `/api/schema/settings`, `/api/schema/baseline`, `/api/schema/job` and
-`/api/schema/schedules` (legacy).
+`/api/schema/module`, `/api/schema/settings`, `/api/schema/baseline`, `/api/schema/job`,
+`/api/schema/integration` and `/api/schema/certificate`.
 
 A broken YAML file in `vms/` makes most pages fail until you fix it. Use the API where you can,
 because it validates input first.

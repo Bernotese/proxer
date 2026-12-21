@@ -19,7 +19,7 @@ export type Module = {
   version: number | string; min_proxer?: string; os: string[]; requires: string[]; conflicts: string[]; order: number; ports: Port[]
   inputs: Record<string, ModuleInput>; steps: string[]; step_info: StepInfo[]; handlers: Record<string, StepInfo>
   /** always 'workspace' since the hub: no module ships inside Proxer; where it came from is `hub` */
-  source: 'builtin' | 'workspace'; errors: string[]
+  source: 'workspace'; errors: string[]
   used_by: string[]; in_baseline: boolean; drift_on: string[]; overrides: boolean
   /** Where the module comes from and whether the hub has a newer version (docs/hub.md). */
   hub?: ModuleHub
@@ -310,7 +310,6 @@ export type Image = {
 }
 /** `hub`: where the image comes from and whether the hub has a newer definition, as for modules. */
 export type ImageOut = Image & { versions: ImageVersion[]; hub?: ModuleHub }
-export type CatalogImage = Image & { added: boolean }
 
 // The hub (docs/hub.md): the catalog of modules, images and sets, and what of it is in the workspace
 export type HubInstalled = { version: string; state: HubState }
