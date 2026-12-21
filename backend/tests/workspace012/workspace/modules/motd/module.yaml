@@ -1,0 +1,88 @@
+id: motd
+name: My Login message (MOTD)
+description: Replaces the distribution's login message with a fast, colourful status screen for the machine.
+notes: |
+  Turns off the vendor message (Ubuntu's news, help, Landscape, ESM and upgrade notices in
+  /etc/update-motd.d and the motd-news timer; Debian's uname line and the license text in
+  /etc/motd) and installs /etc/update-motd.d/00-proxer, which pam_motd runs at every login on
+  Ubuntu and Debian. Vendor scripts are made non-executable, not deleted; a package update that
+  brings them back shows up as drift and is fixed on the next run.
+
+  The screen is plain bash with no network calls and no heavy tools (it reads /proc, `df -l`,
+  `ip`, `last` and, if installed, `docker ps`), so it takes well under 200 ms. Pending updates come
+  from a small counter that apt runs after every `apt-get update` and package change
+  (/etc/apt/apt.conf.d/99proxer-motd), so no apt work happens at login. Network file systems are
+  left out of the storage list (a hanging NFS server cannot block logins).
+
+  Colours: 256 colours work in every current terminal, truecolor gives smooth gradients; `none`
+  prints plain text. Run `sudo /etc/update-motd.d/00-proxer` to see it, with NO_COLOR=1 for plain
+  text or PROXER_MOTD_COMPACT=1 for the two-line version.
+
+  Sample (plain text):
+
+    ╦═╗╔═╗╦ ╦╔╦╗╔═╗╦═╗╔═╗ ╗
+    ╠╦╝║ ║║ ║ ║ ║╣ ╠╦╝║ ║ ║
+    ╩╚═╚═╝╚═╝ ╩ ╚═╝╩╚═╚═╝ ╩
+    ▸ router01 · vm 105 · managed by Proxer
+
+  ┌─ system ───────────────────────────────────────────────
+  │ os       Ubuntu 24.04.1 LTS · kernel 6.8.0-49-generic
+  │ uptime   3d 4h 12m · load 0.08 0.03 0.01 · 2× AMD EPYC 7302 16-Core
+  │ memory   ██████░░░░░░░░░░░░░░ 612M / 1.9G 31%
+  ├─ storage ──────────────────────────────────────────────
+  │ /        █████░░░░░░░░░░░░░░░ 7.1G / 31G 23%
+  ├─ network ──────────────────────────────────────────────
+  │ ens18    192.168.1.50/24
+  │ ens19    10.10.0.1/24
+  ├─ status ───────────────────────────────────────────────
+  │ updates  12 pending (3 security)
+  │ docker   5 of 6 containers running
+  │ login    alice from 192.168.1.10 · Sat Dec 13 10:02
+  └─ proxer  apt, journald, router, ssh, motd, zsh
+category: System
+icon: terminal
+order: 90
+inputs:
+  banner: {type: choice, options: [builtin, figlet, none], default: builtin, label: Banner,
+           help: "builtin = box-drawing letters (no package needed), figlet = installs figlet"}
+  banner_text: {type: string, default: "", label: Banner text, help: "Empty = the machine's name (letters, digits, -)",
+                pattern: "[A-Za-z0-9 -]{0,24}"}
+  colors: {type: choice, options: ["256", truecolor, none], default: "256", label: Colours}
+  accent: {type: choice, options: [cyan, green, amber, purple, red, blue, mono], default: cyan, label: Accent colour}
+  compact: {type: bool, default: false, label: Compact (two lines instead of the full screen)}
+  message: {type: text, default: "", label: Custom message, help: "Shown under the banner, e.g. who owns the machine"}
+  show_docker: {type: bool, default: true, label: Show Docker containers (when Docker is installed)}
+  disable_vendor: {type: bool, default: true, label: Turn off the distribution's login messages}
+steps:
+  - name: Ubuntu motd-news off
+    when: inputs.disable_vendor and facts.os_id == 'ubuntu'
+    line: {path: /etc/default/motd-news, line: ENABLED=0, regexp: "^ENABLED="}
+  - name: Ubuntu motd-news timer off
+    when: inputs.disable_vendor and facts.os_id == 'ubuntu'
+    service: {name: motd-news.timer, state: stopped, enabled: false}
+  - name: Vendor login scripts off
+    when: inputs.disable_vendor
+    command:
+      cmd: find /etc/update-motd.d -maxdepth 1 -type f -perm /111 ! -name 00-proxer -exec chmod a-x {} +
+      unless: test -z "$(find /etc/update-motd.d -maxdepth 1 -type f -perm /111 ! -name 00-proxer 2>/dev/null)"
+  - name: Static /etc/motd emptied
+    when: inputs.disable_vendor
+    file: {dest: /etc/motd, content: ""}
+  - name: figlet
+    when: inputs.banner == 'figlet'
+    package: {name: figlet}
+  - name: Update counter
+    file: {dest: /usr/local/lib/proxer-motd/update-count, src: update-count, mode: "0755"}
+  - name: Update counter after apt runs
+    file:
+      dest: /etc/apt/apt.conf.d/99proxer-motd
+      content: |
+        // Managed by Proxer (module motd): refresh the pending update count for the login message.
+        APT::Update::Post-Invoke-Success { "[ ! -x /usr/local/lib/proxer-motd/update-count ] || /usr/local/lib/proxer-motd/update-count >/dev/null 2>&1 || true"; };
+        DPkg::Post-Invoke { "[ ! -x /usr/local/lib/proxer-motd/update-count ] || /usr/local/lib/proxer-motd/update-count >/dev/null 2>&1 || true"; };
+  - name: First update count
+    command:
+      cmd: /usr/local/lib/proxer-motd/update-count
+      creates: /var/lib/proxer-motd/updates
+  - name: Login message
+    template: {src: motd.sh.j2, dest: /etc/update-motd.d/00-proxer, mode: "0755"}

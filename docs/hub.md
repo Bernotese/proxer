@@ -5,11 +5,10 @@ whose published index Proxer reads, in the way Ansible Galaxy or the Terraform r
 official hub is [github.com/Bernotese/proxer-hub](https://github.com/Bernotese/proxer-hub).
 
 This page is the contract between the hub repository, the backend, the UI and the migration of
-existing workspaces. Status: the hub repository and the backend (`backend/proxer/hub.py`, the routes,
-the CLI and the MCP tools of section 5, the snapshot of section 6) exist; the UI and the migration of
-section 7 are built against what is written here. Until the migration is in, the modules inside
-Proxer still load next to the workspace's: a requirement counts as met by any module that loads,
-and removing a workspace module that has a twin inside Proxer is not refused (it falls back to it).
+existing workspaces. Status: the hub repository, the backend (`backend/proxer/hub.py`, the
+routes, the CLI and the MCP tools of section 5, the snapshot of section 6) and the migration of
+section 7 exist; the UI is built against what is written here. A requirement counts as met only by a
+module of the workspace, and a module that is in use cannot be removed.
 
 ## 1. The hub repository
 
@@ -357,7 +356,10 @@ names of secret inputs):
    marker when it is created. `hub.lock.yaml` is not the sign: a Proxer that already had the hub but
    still carried the modules may have written it before the migration. Lock entries that exist are
    kept, the migration only adds the missing ones.
-6. **A module that cannot be copied** (a damaged snapshot) is logged, the rest is done, and the next
+6. **Approvals go on.** An approval to use a secret (Secrets > Approvals) that was given to a module
+   while it was part of Proxer holds for its copy, as long as the copy is the one of the snapshot.
+   Withdrawn approvals stay withdrawn.
+7. **A module that cannot be copied** (a damaged snapshot) is logged, the rest is done, and the next
    start tries again; the marker is written when nothing failed.
 
 The marker is runtime state, not part of git. A workspace that arrives without `.proxer/` (a clone of

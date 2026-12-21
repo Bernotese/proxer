@@ -6,6 +6,6 @@ __pycache__/
 backend/proxer/static/
 backend/build/
 backend/workspace/
-workspace/
+/workspace/
 dev-config/
 dist/

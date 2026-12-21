@@ -166,8 +166,8 @@ schedule, a webhook or the CLI alike. An approval is bound to
 - the **secret** by name; `*` stands for a module that computes the name (`secret('a/' ~ x)`), which only
   an admin can approve;
 - the **version** of the module, a hash of all its files. A run works on a copy of the module folder and
-  checks the hash of that copy, so a save in the middle of a run changes nothing. Built-in modules
-  change only with Proxer and have the fixed version `builtin`.
+  checks the hash of that copy, so a save in the middle of a run changes nothing. Approvals from when
+  modules were part of Proxer (version `builtin`) move to the copies the hub migration makes.
 
 ```
 save (API) ──▶ Grants.saving: uses before / after ──▶ added + author may read it ─▶ approved

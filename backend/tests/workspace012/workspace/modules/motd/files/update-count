@@ -1,0 +1,14 @@
+#!/bin/sh
+# Managed by Proxer (module motd): counts pending apt updates for the login message.
+# Runs after `apt-get update` and after every dpkg run (see /etc/apt/apt.conf.d/99proxer-motd).
+dir=/var/lib/proxer-motd
+mkdir -p "$dir" || exit 0
+list=$(LC_ALL=C apt-get -s -o Debug::NoLocking=1 dist-upgrade 2>/dev/null | grep '^Inst ')
+if [ -n "$list" ]; then
+  n=$(printf '%s\n' "$list" | grep -c '^Inst ')
+  s=$(printf '%s\n' "$list" | grep -c -- '-security')
+else
+  n=0 s=0
+fi
+printf '%s %s\n' "$n" "$s" >"$dir/updates.tmp" && mv -f "$dir/updates.tmp" "$dir/updates"
+exit 0

@@ -175,12 +175,14 @@ class Store:
             marker.write_text("new workspace\n")
             return None
         from .hub import (  # hub.py imports this module
+            BUNDLED,
             HubError,
             copy_snapshot_module,
             read_lock,
             snapshot_image_entry,
             snapshot_index,
             snapshot_module_entry,
+            tree_hash,
             write_lock,
         )
 
@@ -205,6 +207,10 @@ class Store:
                               str(e).splitlines()[0][:200])
                     done["failed"].append(mid)
             own = sorted(d.name for d in self.modules_dir.iterdir() if (d / "module.yaml").exists())
+            # approvals for the modules Proxer carried go on for their copies (also after a start that stopped
+            # half way: what counts is that the files are those of the snapshot)
+            self.grants.adopt_builtin({m for m in own if (e := lock["modules"].get(m)) and e["source"] == BUNDLED
+                                       and e["sha256"] == tree_hash(self.modules_dir / m)})
             for mid in own:
                 if mid in known and mid not in lock["modules"]:
                     try:

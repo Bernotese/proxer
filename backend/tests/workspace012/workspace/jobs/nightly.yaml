@@ -1,0 +1,12 @@
+id: nightly
+name: Nightly
+stages:
+- name: all
+  steps:
+  - name: packages
+    action: configure
+    modules:
+    - id: apt
+      inputs:
+        upgrade: true
+    - id: sudo

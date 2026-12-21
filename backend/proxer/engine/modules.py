@@ -14,8 +14,8 @@ A module is a folder with ``module.yaml`` and optional ``templates/`` and ``file
     handlers:
       reload: {service: {name: nginx, state: reloaded}}
 
-Built-in modules ship in ``proxer/modules``; a folder with the same id in the workspace's
-``modules/`` replaces it. See docs/modules.md for the full reference.
+Modules live in the workspace (``modules/<id>/``), installed from a hub or written there. See
+docs/modules.md for the full reference.
 """
 from __future__ import annotations
 

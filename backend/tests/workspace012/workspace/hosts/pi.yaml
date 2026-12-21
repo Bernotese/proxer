@@ -1,0 +1,14 @@
+# Managed by Proxer. Safe to edit by hand; the UI reads this file.
+name: pi
+description: ''
+address: 10.0.0.9
+ssh_port: 22
+user: proxer
+tags: []
+enabled: true
+modules:
+- id: users
+  inputs: {}
+guest_drift: false
+baseline: false
+dns_names: []

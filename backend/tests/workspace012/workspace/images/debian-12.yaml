@@ -1,0 +1,10 @@
+# Managed by Proxer. Safe to edit by hand; the UI reads this file.
+id: debian-12
+name: Debian 12 (Bookworm)
+url: https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2
+checksum_url: https://cloud.debian.org/images/cloud/bookworm/latest/SHA512SUMS
+os: debian
+packages:
+- qemu-guest-agent
+upgrade: true
+build_disk_gb: 6

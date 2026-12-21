@@ -1,0 +1,77 @@
+id: logrotate
+name: Log rotation (logrotate)
+description: How often log files are rotated, how many are kept, and rotation for your own log files.
+notes: |
+  Installs logrotate and sets the global defaults in /etc/logrotate.conf (how often, how many old
+  files, compression). Packages bring their own rules in /etc/logrotate.d; those keep their own
+  settings where they name them.
+
+  "Own log files" rotates further files with the settings below them, written to
+  /etc/logrotate.d/proxer. Paths may contain wildcards (/var/log/myapp/*.log). copytruncate is for
+  programs that keep their log file open and cannot be told to reopen it.
+
+  The rules are checked with `logrotate -d` after a change; the step fails with logrotate's message
+  when it rejects them. Container logs are not handled here: see the Docker module's log rotation.
+category: System
+icon: activity
+homepage: https://github.com/logrotate/logrotate
+order: 2
+inputs:
+  frequency: {type: choice, options: [daily, weekly, monthly], default: weekly, label: Rotate}
+  rotate: {type: int, default: 4, min: 0, max: 3650, label: Old files kept}
+  compress: {type: bool, default: true, label: Compress old files}
+  dateext: {type: bool, default: false, label: Date instead of a number in the file name}
+  paths: {type: list, default: [], label: Own log files, help: "e.g. /var/log/myapp/*.log",
+          pattern: "/[A-Za-z0-9_.*?/-]+"}
+  paths_frequency: {type: choice, options: [daily, weekly, monthly], default: weekly, label: "Own log files: rotate"}
+  paths_rotate: {type: int, default: 8, min: 0, max: 3650, label: "Own log files: old files kept"}
+  paths_max_size: {type: string, default: "", label: "Own log files: also rotate above this size",
+                   help: "e.g. 100M; empty = by time only", pattern: "([0-9]+[kMG]?)?"}
+  copytruncate: {type: bool, default: false, label: "Own log files: copy and truncate instead of moving"}
+steps:
+  - name: Install logrotate
+    package: {name: logrotate}
+  - name: How often
+    line:
+      path: /etc/logrotate.conf
+      regexp: "^\\s*#?\\s*(daily|weekly|monthly|yearly)\\s*$"
+      line: "{{ inputs.frequency }}"
+    notify: check
+  - name: Old files kept
+    line:
+      path: /etc/logrotate.conf
+      regexp: "^\\s*#?\\s*rotate\\s+[0-9]+\\s*$"
+      line: "rotate {{ inputs.rotate }}"
+    notify: check
+  - name: Compression
+    line:
+      path: /etc/logrotate.conf
+      regexp: "^\\s*#?\\s*compress\\s*$"
+      line: "{{ 'compress' if inputs.compress else '#compress' }}"
+    notify: check
+  - name: Date in the file name
+    line:
+      path: /etc/logrotate.conf
+      regexp: "^\\s*#?\\s*dateext\\s*$"
+      line: "{{ 'dateext' if inputs.dateext else '#dateext' }}"
+    notify: check
+  - name: Own log files
+    when: inputs.paths | length > 0
+    template: {src: proxer.j2, dest: /etc/logrotate.d/proxer}
+    notify: check
+  - name: Own log files removed
+    when: inputs.paths | length == 0
+    file: {dest: /etc/logrotate.d/proxer, state: absent}
+  - name: Daily run
+    command:
+      cmd: systemctl enable --now logrotate.timer
+      onlyif: systemctl cat logrotate.timer >/dev/null 2>&1 && ! systemctl is-enabled --quiet logrotate.timer
+handlers:
+  check:
+    command:
+      cmd: |
+        if ! out=$(logrotate -d /etc/logrotate.conf 2>&1) || printf '%s\n' "$out" | grep -q '^error:'; then
+          printf '%s\n' "$out" | grep -E '^error:' >&2 || printf '%s\n' "$out" | tail -n 5 >&2
+          echo "logrotate rejects its configuration (see above)" >&2
+          exit 1
+        fi

@@ -14,6 +14,7 @@ from hub012 import MODULES as MODULES_012
 
 from proxer import hub as hubmod
 from proxer.engine.modules import order_modules, plan_lines, resolve_inputs, vm_context
+from proxer.grants import version_of
 from proxer.hub import BUNDLED, Hub, read_lock, snapshot_index, tree_hash, write_lock
 from proxer.models import LEGACY_BASELINE_MODULES, Baseline, Settings
 from proxer.store import HUB_MIGRATED, Store
@@ -217,3 +218,41 @@ def test_a_module_that_cannot_be_copied_is_tried_again(tmp_path, monkeypatch):
 def test_the_snapshot_has_every_module_0_12_carried():
     index = snapshot_index()
     assert index and sorted(index["modules"]) == sorted(d.name for d in MODULES_012.iterdir())
+
+
+def test_approvals_for_the_modules_of_the_package_go_on(tmp_path):
+    """A Proxer with approvals that still carried the modules gave them the version ``builtin``."""
+    st = old_workspace(tmp_path)
+    st.vault.init()
+
+    def entry(**kw):
+        return {"version": "builtin", "by": "user:admin", "at": 1.0, **kw}
+
+    with st.vault.edit_grants() as table:
+        table.pop("", None)
+        table["web01"] = {
+            "docker": {"a": entry(), "b": entry(version="", revoked=True), "c": entry(version="ab" * 32)},
+            "nginx": {"a": entry()},
+            "logrotate": {"a": entry()}}  # there is a folder of this id, with other files than the snapshot's
+    st.init()
+    mine, mods = st.vault.grants()["web01"], st.modules()
+    assert mine["docker"]["a"] == entry(version=version_of(mods["docker"]))
+    assert mine["nginx"]["a"]["version"] == version_of(mods["nginx"])
+    assert mine["docker"]["b"]["revoked"] and mine["docker"]["c"]["version"] == "ab" * 32
+    assert mine["logrotate"]["a"]["version"] == "builtin"  # not what was approved
+    ask = st.grants.checker({"docker": "web01", "logrotate": "web01"}, mods)
+    assert ask("docker", "a") is None
+    assert "withdrawn" in ask("docker", "b") and "changed" in ask("docker", "c") and "changed" in ask("logrotate", "a")
+
+
+def test_a_workspace_without_approvals_gets_them_for_the_copies(tmp_path):
+    st = old_workspace(tmp_path)
+    st.vault.init()
+    vm = yaml.safe_load((st.root / "vms" / "web01.yaml").read_text())
+    vm["modules"][1]["inputs"]["server_name"] = "${secret:web/name}"
+    (st.root / "vms" / "web01.yaml").write_text(yaml.safe_dump(vm))
+    st.vault.put("web/name", "web01.lab.example", "password")
+    st.init()
+    mods = st.modules()
+    assert st.vault.grants()["web01"]["nginx"]["web/name"]["version"] == version_of(mods["nginx"])
+    assert st.grants.checker({"nginx": "web01"}, mods)("nginx", "web/name") is None

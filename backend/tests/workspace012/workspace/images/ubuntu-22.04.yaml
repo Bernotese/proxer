@@ -1,0 +1,10 @@
+# Managed by Proxer. Safe to edit by hand; the UI reads this file.
+id: ubuntu-22.04
+name: Ubuntu 22.04 LTS (Jammy)
+url: https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img
+checksum_url: https://cloud-images.ubuntu.com/jammy/current/SHA256SUMS
+os: ubuntu
+packages:
+- qemu-guest-agent
+upgrade: true
+build_disk_gb: 6
