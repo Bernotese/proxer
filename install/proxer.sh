@@ -419,9 +419,8 @@ release_signers() {
 #
 # The first signed release. From this version on a release without a valid signature is refused;
 # older ones pass with a warning (PROXER_VERIFY=auto).
-# signed-since:
-#
-# No key yet: until one is entered below, a release tag does not build.
+# signed-since: 0.13.0
+release@proxer namespaces="proxer-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEYqL1EUdnfzHC5UXr8YeAGdt3vD1tZ4CK3F0u0iGEJ3
 SIGNERS
 }
 # <<< release-signers
