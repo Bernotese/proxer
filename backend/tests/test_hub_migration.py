@@ -24,6 +24,8 @@ pytestmark = pytest.mark.empty_workspace  # no fixtures in the workspace: only w
 FIXTURE = Path(__file__).parent / "workspace012"
 USED = ["apt", "disks", "docker", "firewall", "journald", "nginx", "node-exporter", "qemu-guest-agent",
         "ssh-hardening", "sudo", "timezone", "unattended-upgrades", "users", "zsh"]
+# Steps the hub added since: (module, step). This one acts only where the Docker of the distribution is installed.
+ADDED = [("docker", "No packages of the distribution in the way")]
 
 
 def git(ws: Path, *args: str) -> str:
@@ -96,15 +98,19 @@ def test_a_workspace_of_0_12_keeps_working(tmp_path):
             if rel != "module.yaml":
                 assert new[rel] == old[rel], (mid, rel)
         spec = yaml.safe_load(new["module.yaml"])
-        for key in ("version", "min_proxer", "checks"):
+        old_spec = yaml.safe_load(old["module.yaml"])
+        for key in ("version", "min_proxer", "checks", "notes"):  # notes: text for people
             spec.pop(key, None)
-        assert spec == yaml.safe_load(old["module.yaml"]), mid
+            old_spec.pop(key, None)
+        spec["steps"] = [s for s in spec["steps"] if (mid, s.get("name")) not in ADDED]
+        assert spec == old_spec, mid
 
-    # and every machine gets exactly the steps it got from 0.12
+    # and every machine gets the steps it got from 0.12
     machines = st.list_machines()
     assert sorted(m.name for m in machines) == ["db01", "pi", "plain", "web01"]
     for m in machines:
-        assert steps_of(st, m) == (FIXTURE / "expected" / f"{m.name}.txt").read_text(), m.name
+        got = [line for line in steps_of(st, m).splitlines() if not any(name in line for _, name in ADDED)]
+        assert got == (FIXTURE / "expected" / f"{m.name}.txt").read_text().splitlines(), m.name
 
     # what the hub says about them
     lock = read_lock(ws)
