@@ -262,6 +262,12 @@ def test_host_command():
     assert cmd.splitlines()[-1] == ("pvesm add pbs pbs --server 10.0.0.50 --datastore backup --username pve@pbs "
                                     "--content backup --password")
     assert "/vms " in host_command(integ, PbsConfig(), None, None)
+    # with a pinned certificate: a storage that is there already gets the new one and asks for no password
+    pem, _ = certificate()
+    last = host_command(Integration(**conn(), tls={"ca": pem}), PbsConfig(), None, None).splitlines()[-1]
+    fp = fingerprint(pem)
+    assert last.startswith(f"if grep -qxF 'pbs: pbs' /etc/pve/storage.cfg; then pvesm set pbs --fingerprint {fp}; ")
+    assert last.endswith(f"--fingerprint {fp} --content backup --password; fi")
 
 
 # --- backup runs ------------------------------------------------------------------------------------------------

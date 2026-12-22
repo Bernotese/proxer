@@ -3407,7 +3407,8 @@ certificate as the CA, or its name must match a real one. The page Backups then 
   they run. Of a container's volumes only those with **Backup** switched on are part of it. A failed one does not stop
   the others; the run is then failed and the event *Backup failed* goes to your notification channels.
 - **The backup server itself is left out.** It cannot store its own frozen disk. Its data is on the NAS; when the VM is
-  lost, let Proxer create it again and it takes over the datastore with all backups.
+  lost, run the job **backup-setup** again: Proxer creates it anew and it takes over the datastore with all backups. It
+  has a new certificate then, so run the command for the Proxmox host from the page once more.
 - Physical hosts and folders on the NAS are not covered: use a module like `restic-backup` for the first, snapshots and
   replication of the NAS for the second. One copy in the same house is not enough for data you cannot lose.
 

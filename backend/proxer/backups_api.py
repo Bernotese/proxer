@@ -257,8 +257,9 @@ def register(app: FastAPI, *, store: Store, engine: Engine, machines: Callable[[
             return step("proxmox", title, "error", f"the storage is there, but Proxer may not back up machines (role "
                                                    f"{ROLE}): run the first lines of the command again", **act)
         if not hit["enabled"] or not hit["active"]:
-            return step("proxmox", title, "error", "Proxmox cannot reach the backup server right now" if hit["enabled"]
-                        else "the storage is disabled in Proxmox", **act)
+            return step("proxmox", title, "error", "Proxmox cannot use the backup server right now. If it was built "
+                        "again, it has a new certificate: run the command once more, it only changes that"
+                        if hit["enabled"] else "the storage is disabled in Proxmox", **act)
         return step("proxmox", title, "done", "reachable, and Proxer may write backups to it")
 
     def guide(integ: Integration, cfg: PbsConfig, who: str) -> dict:
