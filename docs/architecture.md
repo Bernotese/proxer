@@ -702,7 +702,7 @@ open) waits for the login and is then sent again, one per URL; any other method 
 as the same user resumes; a login as another user, or leaving the dialog, reloads the app.
 
 API tokens (`pxr_…`, stored as SHA-256) carry a scope and an optional expiry: `read` tokens GET
-(plus a few POSTs that change no workspace file and no machine: `/api/preview`, `/api/plan/preview`,
+(plus a few POSTs that change no file of the spec and no machine: `/api/preview`, `/api/plan/preview`,
 `/api/images/preview`, `/api/apps/preview`, `/api/app-sets/check`, `/api/job-defs/preview-hosts`,
 `/api/cron/preview`, `/api/secrets/generate`, `/api/hub/refresh`; not the Proxmox import and not the
 `GET`s below `/api/integrations/{id}/proxy/`), `write` tokens may

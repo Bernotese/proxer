@@ -252,7 +252,7 @@ The "State" column is brought up to date as of 0.16; the version numbers the pla
 | Topic | Why it matters | State |
 |---|---|---|
 | Secrets | DB passwords, tokens: kept out of git, injected at runtime | done: the secret store (v0.5) |
-| Snapshots before risky changes | one-click rollback when an apply or module run breaks a VM | decided against (2026-12): roll back through the configuration in git |
+| Snapshots before risky changes | one-click rollback when an apply or module run breaks a VM | decided against (2026-12): see the list in section 14 |
 | Backups of VMs (vzdump/PBS jobs) | the brain should also own backup policy | done after 0.13 |
 | Notifications (ntfy, email, webhook) | drift found, build failed, schedule missed | done: Discord per job definition; global channels (Discord, ntfy, e-mail, webhook) for failed runs, image builds, certificates and backups, missed schedules, the git mirror, locked logins, new drift, findings and updates, changed machines and successful runs |
 | IP address management | avoid collisions, hand out static IPs from a range | done: subnets (Network > Addresses) |
@@ -340,6 +340,7 @@ Open, in no fixed order:
 
 Decided against for now (2026-12):
 
-- Snapshots before apply: a change is rolled back through the configuration in git.
+- Snapshots before apply: settings are put back through the configuration in git. That does not undo what a module did on a
+  guest (remove the module, or restore a backup).
 - Dependencies between VMs: app sets declare what they need; for your own jobs, the order of the steps does.
 - Migration between nodes and failover of several nodes.
