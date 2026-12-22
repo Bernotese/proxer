@@ -143,12 +143,17 @@ everything.
 - On a phone the tabs scroll sideways when they do not fit, and the open one is brought into sight.
 - A state that other pages link to is part of the address: `#/runs/failed`, `#/drift/<machine>`.
 - A page an account cannot use has no tab, and an area without a page has no entry (`navFor`).
-- Keys: `Ctrl/Cmd+K` or `/` search, `D` the overview, `1`-`5` the areas, `,` settings, `T` light/dark,
+- Keys: `Ctrl/Cmd+K` or `/` search, `D` the overview, `1`-`6` the areas, `,` settings, `T` light/dark,
   `?` the list of keys. They do nothing while typing in a field or while a dialog is open.
 - A flow in steps (new machine) is a row of `.steps`: the number in an ink circle on the open
   step, a green tick on the ones done. `Ctrl/Cmd+Enter` goes on and saves on the last step. The same
   areas of an existing object are plain `.tabs`. Layout: `.wizard` (form card + `.wizard-side` summary),
   `.wizard-foot` for Back/Next. Code previews stay closed until asked for (`B`, "Show blueprint").
+- What a thing depends on, in order, is a `.chain` (`<Chain>`, the page of an app): one box per part with its lamp, and
+  the line before a broken part is cut. A part nobody looked at has a grey lamp, never a green one. On a phone it stands
+  upright.
+- A choice between things that exist is a `.choices` list: radio buttons, the suggestion first, what speaks against one
+  under it. More than five are shortened.
 - Content is centred, at most 1400px wide. Page header = title, a short line of facts beside it
   (`.title-row` + `.page-facts`), the actions on the right with the primary one outermost.
   A fact that filters the list below is a button `.fact.fact-switch` with `aria-pressed`; `.active` while it is set.

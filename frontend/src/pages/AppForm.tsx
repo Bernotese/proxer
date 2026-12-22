@@ -1,0 +1,322 @@
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { api } from '../api'
+import { appHref, freeId, mountPath, suggestAddress } from '../apps'
+import { AppIcon } from '../components/AppParts'
+import { Icon } from '../components/icons'
+import { InputField } from '../components/ModuleInputs'
+import { Badge, Card, CodeBlock, Empty, ErrorBox, Field, Led } from '../components/ui'
+import { useRole } from '../me'
+import { go, setFlash, useDirtyGuard } from '../router'
+import { emptyAddress, type AppAddress, type AppOffers, type AppOut, type AppPreview, type AppSetDetail, type AppSetOut, type AppSpec, type HubAppSet, type ModuleInput } from '../types'
+
+/** The first step of a new app: what it should be. Sets of the workspace first, then what the hub has besides. */
+export function PickSet() {
+  const { canWrite, writes } = useRole()
+  const [sets, setSets] = useState<AppSetOut[] | null>(null)
+  const [hub, setHub] = useState<HubAppSet[]>([])
+  const [query, setQuery] = useState('')
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [hubError, setHubError] = useState<string | null>(null)
+  useEffect(() => {
+    api.appSets().then((r) => setSets(r.sets)).catch((e) => { setSets([]); setError((e as Error).message) })
+    api.hub().then((r) => setHub(r.app_sets ?? [])).catch((e) => setHubError((e as Error).message))
+  }, [])
+  const newest = (sets ?? []).filter((s, i, all) => all.findIndex((x) => x.id === s.id) === i)
+  const q = query.trim().toLowerCase()
+  const match = (s: { name: string; id: string; description: string; category: string }) => !q || `${s.name} ${s.id} ${s.description} ${s.category}`.toLowerCase().includes(q)
+  const here = newest.filter(match), there = hub.filter((h) => !newest.some((s) => s.id === h.id) && match(h))
+  const fetchSet = async (s: HubAppSet) => {
+    setBusy(s.id); setError(null)
+    try { await api.hubInstallAppSet(s.id, s.latest); go(`/apps/new/${s.id}`) } catch (e) { setError((e as Error).message); setBusy('') }
+  }
+  const card = (s: AppSetOut | HubAppSet, note: ReactNode, action: ReactNode) => (
+    <li key={s.id} className="mod-card compact app-pick">
+      <div className="mod-card-head"><AppIcon set={s} size={18} /><div className="grow"><strong>{s.name || s.id}</strong>{s.category && <div className="muted small">{s.category}</div>}</div></div>
+      <p className="small">{s.description}</p>
+      <div className="row gap center wrap">{action}<span className="muted small">{note}</span></div>
+    </li>
+  )
+  return (
+    <>
+      <header className="page-head"><div><a className="muted small" href="#/apps">← Apps</a><h1>Add an app</h1><p>What should it be? Next you say where it runs and answer its questions.</p></div></header>
+      <ErrorBox error={error} />
+      {newest.length + hub.length > 6 && <div className="toolbar"><input className="search" type="search" aria-label="Search app sets" placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} /></div>}
+      {!sets && <p className="muted" role="status">Loading the app sets…</p>}
+      <ul className="mod-grid app-picks">
+        {here.map((s) => card(s, s.errors.length ? <span className="bad-text">{s.errors[0]}</span> : `version ${s.version}${s.used_by.length ? `, used by ${s.used_by.join(', ')}` : ''}`,
+          <button className="primary" disabled={!writes || s.errors.length > 0} onClick={() => go(`/apps/new/${s.id}`)}>Choose<span className="sr-only"> {s.name || s.id}</span></button>))}
+        {there.map((s) => card(s, s.compatible ? `version ${s.latest} from the hub` : `needs Proxer ${s.min_proxer}`,
+          <button disabled={!canWrite || !s.compatible || !!busy} onClick={() => void fetchSet(s)}>{busy === s.id ? 'Fetching…' : <>Get and choose<span className="sr-only"> {s.name}</span></>}</button>))}
+      </ul>
+      {hubError && canWrite && <p className="muted small" role="status">The hub could not be read: {hubError}</p>}
+      {sets && here.length + there.length === 0 && <Card><Empty title={q ? 'Nothing matches' : 'No app sets here'}>{q ? 'Try another word.' : <>App sets come from the <a href="#/modules/~hub">hub</a>, or you write one yourself.</>}</Empty></Card>}
+    </>
+  )
+}
+
+const CHOICES = 4
+/** A choice between things that are there: radio buttons with a line of notes under each. */
+function Choices<T>({ legend, options, picked, onPick, disabled }: { legend: string; disabled?: boolean; picked: (v: T) => boolean; onPick: (v: T) => void
+  options: { key: string; value: T; label: ReactNode; notes: string[]; ok: boolean }[] }) {
+  const name = useId()
+  const [all, setAll] = useState(false)
+  // the suggestions come first; a long list starts short, with what is picked always in it
+  const shown = all || options.length <= CHOICES + 1 ? options : options.filter((o, i) => i < CHOICES || picked(o.value))
+  return (
+    <fieldset className="choices" disabled={disabled}>
+      <legend>{legend}</legend>
+      {shown.map((o) => (
+        <label key={o.key} className={picked(o.value) ? 'choice picked' : 'choice'}>
+          <input type="radio" name={name} checked={picked(o.value)} disabled={!o.ok && !picked(o.value)} onChange={() => onPick(o.value)} />
+          <span><span>{o.label}</span>{o.notes.length > 0 && <span className={o.ok ? 'choice-note' : 'choice-note warn-text'}>{o.notes.join('. ')}</span>}</span>
+        </label>
+      ))}
+      {shown.length < options.length && <button type="button" className="link small" onClick={() => setAll(true)}>Show {options.length - shown.length} more</button>}
+    </fieldset>
+  )
+}
+
+/** Where a kind of data of the app lives: a folder that is offered, or one the person names. */
+function StorageField({ name, spec, value, app, offers, onChange }: { name: string; spec: Omit<ModuleInput, 'type'>; value: unknown; app: string; offers: AppOffers['storage'][string]; onChange: (v: string) => void }) {
+  const text = String(value ?? spec.default ?? '')
+  const known = offers.find((o) => o.value !== '' && (text === o.value || text.startsWith(`${o.value.replace(/\/$/, '')}/`)))
+  const [own, setOwn] = useState(false)
+  const at = own ? '~own' : known?.value ?? (text ? '~own' : '')
+  const picked = offers.find((o) => o.value === at)
+  return (
+    <div className="storage-field">
+      <Field label={(spec.label || name) + (spec.required ? ' *' : '')} hint={spec.help}>
+        <select value={at} onChange={(e) => { const v = e.target.value; setOwn(v === '~own'); if (v !== '~own') onChange(mountPath(v, app)) }}>
+          {!offers.some((o) => o.value === '') && <option value="">A folder of the app on the machine's disk</option>}
+          {offers.map((o) => <option key={o.value} value={o.value} disabled={!o.ok}>{o.label}</option>)}
+          <option value="~own">Another folder or share</option>
+        </select>
+      </Field>
+      {at !== '' && <input className="mono" aria-label={`${spec.label || name}: folder or share`} value={text} placeholder="/srv/data or nas:/share" onChange={(e) => onChange(e.target.value)} />}
+      {picked && picked.notes.length > 0 && <span className={picked.ok ? 'field-hint' : 'field-hint warn-text'}>{picked.notes.join('. ').replace('<app>', app).replace('<question>', name)}</span>}
+    </div>
+  )
+}
+
+const STATUS = { ok: 'is there', create: 'will be created', update: 'will be changed', conflict: 'is taken by something else', error: 'cannot be read' } as Record<string, string>
+
+/** Add an app of a set (`set`), or change one (`id`, with `version` to move it to another version of its set). */
+export default function AppForm({ set: setId, id, version }: { set?: string; id?: string; version?: string }) {
+  const { writes, canWrite, canOn, limited } = useRole()
+  const isNew = !id
+  const [spec, setSpec] = useState<AppSpec | null>(null)
+  const [old, setOld] = useState<AppOut | null>(null)
+  const [set, setSet] = useState<AppSetDetail | null>(null)
+  const [taken, setTaken] = useState<string[]>([])
+  const [offers, setOffers] = useState<AppOffers | null>(null)
+  const [preview, setPreview] = useState<AppPreview | null>(null)
+  const [checking, setChecking] = useState(false)
+  const [takeOver, setTakeOver] = useState(false)
+  const [looking, setLooking] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [dirty, setDirty] = useState(false)
+  const [round, setRound] = useState(0)  // counts the looks at the machines: each brings new offers
+  const touched = useRef({ id: false, address: false, machine: false, database: false })
+  const leave = useDirtyGuard(dirty)
+
+  useEffect(() => {
+    let gone = false
+    const start = async () => {
+      if (id) {
+        const a = await api.app(id)
+        const s = await api.appSet(a.app.set, version ?? a.app.version)
+        if (gone) return
+        setOld(a); setSet(s); setSpec({ ...a.app, version: s.version, address: { ...emptyAddress(), ...a.app.address } }); setDirty(s.version !== a.app.version)
+      } else {
+        const [s, all] = await Promise.all([api.appSet(setId!), api.apps()])
+        if (gone) return
+        const ids = ['new', ...all.apps.map((a) => a.app.id), ...Object.keys(all.broken)]
+        setTaken(ids); setSet(s)
+        setSpec({ id: freeId(s.id, ids), name: s.name || s.id, set: s.id, version: s.version, machine: '', values: {}, needs: {}, address: emptyAddress() })
+      }
+    }
+    start().catch((e) => { if (!gone) setError((e as Error).message) })
+    return () => { gone = true }
+  }, [id, setId, version])
+
+  const change = useCallback((patch: Partial<AppSpec>) => { setSpec((s) => (s ? { ...s, ...patch } : s)); setDirty(true) }, [])
+  const address = (patch: Partial<AppAddress>) => { touched.current.address = true; setSpec((s) => (s ? { ...s, address: { ...s.address, ...patch } } : s)); setDirty(true) }
+
+  // what is there that the app can use; the answer fills in what the person has not chosen
+  const ready = !!spec, machine = spec?.machine ?? '', name = spec?.address.name ?? '', setKey = spec?.set, setVersion = spec?.version
+  useEffect(() => {
+    if (!ready || !setKey) return
+    let gone = false
+    const t = window.setTimeout(() => {
+      api.appOffers({ set: setKey, version: setVersion, machine: machine || undefined, name: /\.[a-z]{2,}$/i.test(name) ? name : '' }).then((o) => {
+        if (gone) return
+        setOffers(o)
+        if (!isNew) return
+        setSpec((s) => {
+          if (!s) return s
+          const next = { ...s }, done = touched.current
+          if (!next.machine && !done.machine && o.machine) next.machine = o.machine
+          const db = o.needs.database
+          if (db && !done.database) next.needs = { database: (db.find((d) => d.ok) ?? db[0])?.choice ?? null }
+          if (next.address.name && !done.address && o.address) next.address = suggestAddress(next.address, o.address)
+          return JSON.stringify(next) === JSON.stringify(s) ? s : next
+        })
+      }).catch((e) => { if (!gone) setError((e as Error).message) })
+    }, 400)
+    return () => { gone = true; window.clearTimeout(t) }
+  }, [ready, setKey, setVersion, machine, name, isNew, round])
+
+  // what saving would mean, asked again a moment after the last change
+  const body = spec && spec.machine && spec.id ? JSON.stringify(spec) : ''
+  useEffect(() => {
+    if (!body) { setPreview(null); return }
+    let gone = false
+    setChecking(true)
+    const t = window.setTimeout(() => {
+      api.previewApp(JSON.parse(body)).then((p) => { if (!gone) { setPreview(p); setError(null) } })
+        .catch((e) => { if (!gone) { setPreview(null); setError((e as Error).message) } }).finally(() => { if (!gone) setChecking(false) })
+    }, 600)
+    return () => { gone = true; window.clearTimeout(t) }
+  }, [body])
+
+  const survey = async () => {
+    setLooking(true); setError(null)
+    try { await api.survey(null); setRound((r) => r + 1) } catch (e) { setError((e as Error).message) } finally { setLooking(false) }
+  }
+  const save = async (install: boolean) => {
+    if (!spec) return
+    setSaving(true); setError(null)
+    try {
+      const r = await api.saveApp(spec, isNew, takeOver)
+      leave(); setDirty(false)
+      if (r.warnings.length) setFlash(r.warnings.join('\n'))
+      // an update goes through the page of the app: it asks about the backup first
+      if (!install) { go(`/apps/${spec.id}`); return }
+      try { go(`/jobs/${(await api.startJob('app-install', spec.id, {})).id}`) } catch (e) { setFlash(`Saved, but the installation did not start: ${(e as Error).message}`); go(`/apps/${spec.id}`) }
+    } catch (e) { setError((e as Error).message); setSaving(false) }
+  }
+
+  const back = <a className="muted small" href={id ? appHref(id) : '#/apps/new'}>← {id ? old?.name ?? id : 'Other app'}</a>
+  if (!spec || !set) return <>{back}{error ? <ErrorBox error={error} /> : <p className="muted" role="status">Loading…</p>}</>
+
+  const update = !!old?.running && old.running !== spec.version
+  const mayInstall = writes && canOn([spec.machine])
+  const conflicts = preview?.address.conflicts ?? []
+  const good = !!preview?.ok && !checking && (!conflicts.length || takeOver)
+  const ask = Object.entries(set.set?.ask ?? {})
+  const db = offers?.needs.database, dbNow = spec.needs.database
+  const sameDb = (a: unknown) => JSON.stringify(Object.entries(a ?? {}).filter(([, v]) => v).sort()) === JSON.stringify(Object.entries(dbNow ?? {}).filter(([, v]) => v).sort())
+  const net = offers?.address, a = spec.address
+  const unseen = isNew && offers?.machines.some((m) => !m.asked && m.kind !== 'host')
+  const size = offers?.new_machine
+  const keep = (list: string[], v: string) => (v && !list.includes(v) ? [v, ...list] : list)
+  return (
+    <>
+      <header className="page-head">
+        <div className="app-title"><AppIcon set={set} size={22} /><div>{back}<h1>{isNew ? `Add ${set.name || set.id}` : update ? `Update ${old!.name} to ${spec.version}` : `Change ${old?.name ?? id}`}</h1><p>{set.description}</p></div></div>
+      </header>
+      <ErrorBox error={error} />
+      <div className="wizard">
+        <div className="stack">
+          <Card title="Name and place">
+            <div className="form">
+              <Field label="Name"><input value={spec.name} maxLength={80} onChange={(e) => {
+                const text = e.target.value, slug = text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+                change({ name: text, ...(isNew && !touched.current.id ? { id: freeId(slug || spec.set, taken) } : {}) })
+              }} /></Field>
+              {isNew && <Field label="ID" hint={taken.includes(spec.id) ? 'An app has this ID already.' : 'Names its folder and its passwords. Stays as it is after saving.'}>
+                <input className="mono" value={spec.id} maxLength={32} aria-invalid={taken.includes(spec.id)} onChange={(e) => { touched.current.id = true; change({ id: e.target.value.toLowerCase() }) }} /></Field>}
+              {!isNew ? <p className="muted small">Runs on <strong>{spec.machine}</strong>. The machine cannot be changed afterwards.</p> : <>
+                {offers && offers.machines.length > 0 && <Choices legend="Machine" picked={(m: string) => m === spec.machine}
+                  onPick={(m) => { touched.current.machine = true; if (!touched.current.database) change({ machine: m }); else { touched.current.database = false; change({ machine: m, needs: {} }) } }}
+                  options={offers.machines.map((m) => ({ key: m.machine, value: m.machine, ok: true,
+                    label: <><strong>{m.machine}</strong> {!m.fits && <Badge tone="warn">too small</Badge>}</>,
+                    notes: [m.fits && [m.docker && `Docker ${m.docker}`, m.free_gb != null && `${m.free_gb} GB free`, m.memory_free_mb != null && `${(m.memory_free_mb / 1024).toFixed(1)} GB of memory free`].filter(Boolean).join(', '), ...m.notes].filter((n): n is string => !!n) }))} />}
+                {offers?.machines.length === 0 && <p>There is no machine yet that could run it.</p>}
+                <div className="row gap center wrap">
+                  {unseen && writes && <button type="button" disabled={looking} onClick={() => void survey()}><Icon name="search" />{looking ? 'Looking…' : 'Look at the machines'}</button>}
+                  {canWrite && <a className="dash-more" href="#/vms/new">Create a new machine<Icon name="right" size={14} /></a>}
+                </div>
+                {unseen && <p className="field-hint">Reads over SSH what is there: room, Docker, databases and mounted disks. Nothing is changed.</p>}
+                {size && <p className="field-hint">A new machine for it should have {size.cores} cores, {size.memory_mb / 1024} GB of memory and a disk of {size.root_gb} GB.</p>}
+              </>}
+            </div>
+          </Card>
+
+          {ask.length > 0 && <Card title="Settings">
+            <div className="form">{ask.map(([key, q]) => {
+              const put = (v: unknown) => change({ values: { ...spec.values, [key]: v } })
+              return q.type === 'storage'
+                ? <StorageField key={key} name={key} spec={q} value={spec.values[key]} app={spec.id} offers={offers?.storage[key] ?? []} onChange={put} />
+                : <InputField key={key} name={key} spec={q as ModuleInput} value={spec.values[key]} isSet={!!old?.secrets_set.includes(key)} onChange={put} />
+            })}</div>
+          </Card>}
+
+          {set.set?.needs.database && <Card title="Database">
+            {!isNew ? <p className="muted small">{dbNow?.use === 'bundled' || !dbNow ? 'In a container of the app.' : `On ${dbNow.machine}.`} This cannot be changed afterwards.</p>
+              : db?.length ? <Choices legend="Where its data is kept" picked={sameDb} onPick={(c) => { touched.current.database = true; change({ needs: { database: c } }) }}
+                options={db.map((d) => ({ key: JSON.stringify(d.choice), value: d.choice, label: d.label, notes: d.notes, ok: d.ok }))} />
+                : <p className="muted small" role="status">Choose a machine first.</p>}
+          </Card>}
+
+          {net && <Card title="Address">
+            <div className="form">
+              <Field label="DNS name" hint={a.name ? undefined : 'Without one the app is reached at the address and port of its machine.'}>
+                <input className="mono" value={a.name} placeholder={net.dns[0] ? `${spec.id}.${net.dns[0].zone}` : 'docs.example.com'} onChange={(e) => {
+                  const n = e.target.value.trim().toLowerCase()
+                  change({ address: n ? { ...a, name: n } : emptyAddress() }); if (!n) touched.current.address = false
+                }} /></Field>
+              {a.name && <>
+                <div className="app-pair">
+                  <Field label="DNS record"><select value={a.dns} onChange={(e) => address({ dns: e.target.value })}>
+                    <option value="">None from Proxer</option>{keep(net.dns.map((d) => d.connection), a.dns).map((c) => <option key={c} value={c}>on {c}</option>)}</select></Field>
+                  <Field label="Reverse proxy"><select value={a.proxy} onChange={(e) => address({ proxy: e.target.value, ...(e.target.value ? {} : { certificate: '', access_list: null }) })}>
+                    <option value="">None</option>{keep(net.proxy.map((p) => p.connection), a.proxy).map((c) => <option key={c} value={c}>through {c}</option>)}</select></Field>
+                </div>
+                {a.proxy && <Field label="Certificate" hint={a.certificate ? undefined : 'Without a certificate the address is http.'}><select value={a.certificate} onChange={(e) => address({ certificate: e.target.value })}>
+                  <option value="">None</option>
+                  {net.certificates.filter((c) => !c.proxy || c.proxy === a.proxy).map((c) => <option key={c.certificate} value={c.certificate}>{c.name} ({c.domains.join(', ')})</option>)}
+                  {a.certificate && a.certificate !== 'new' && !net.certificates.some((c) => c.certificate === a.certificate) && <option value={a.certificate}>{a.certificate}</option>}
+                  {(net.new_certificate.length > 0 || a.certificate === 'new') && <option value="new">Have a new one issued (Let's Encrypt)</option>}
+                </select></Field>}
+                {[...net.dns, ...net.proxy].filter((x) => x.error).map((x) => <p key={x.connection} className="warn-text small">{x.connection} cannot be read: {x.error}</p>)}
+                <details className="more-fields"><summary>More</summary><div className="form">
+                  <Field label="Record points to" hint="Empty: to the proxy, or to the machine without one."><input className="mono" value={a.target} onChange={(e) => address({ target: e.target.value.trim() })} /></Field>
+                  {a.proxy && <Field label="Access list" hint="The name of an access list on the proxy. Empty: open to everyone who reaches it."><input value={a.access_list ?? ''} onChange={(e) => address({ access_list: e.target.value || null })} /></Field>}
+                </div></details>
+              </>}
+            </div>
+          </Card>}
+          {!net && limited && set.set?.publish && <p className="muted small">{a.name ? `Its address is ${a.name}. ` : ''}An address with a DNS name is given by an administrator.</p>}
+        </div>
+
+        <aside className="wizard-side" aria-label="What will happen">
+          <Card title="What will happen">
+            {!body ? <p className="muted small">Choose a machine to see what is set up on it.</p> : !preview ? <p className="muted small" role="status">{checking ? 'Checking…' : 'No preview.'}</p> : <div className={checking ? 'app-plan checking' : 'app-plan'}>
+              {preview.errors.length > 0 && <ul className="plan-notes" role="alert">{preview.errors.map((e) => <li key={e} className="bad-text"><Led tone="bad" />{e}</li>)}</ul>}
+              {preview.warnings.length > 0 && <ul className="plan-notes">{preview.warnings.map((e) => <li key={e} className="warn-text"><Led tone="warn" />{e}</li>)}</ul>}
+              <dl className="app-facts">
+                {preview.address.url && <><dt>Address</dt><dd className="break">{preview.address.url}</dd></>}
+                {preview.address.dns && <><dt>DNS</dt><dd>record {STATUS[preview.address.dns.status] ?? preview.address.dns.status}</dd></>}
+                {preview.address.proxy && <><dt>Proxy</dt><dd>host {STATUS[preview.address.proxy.status] ?? preview.address.proxy.status}</dd></>}
+                <dt>Set up</dt><dd><ul className="plain-list">{preview.modules.map((m) => <li key={`${m.machine}-${m.module}`}>{m.name} <span className="muted">on {m.machine}{m.state === 'present' ? ', is there' : m.from_hub ? ', from the hub' : ''}</span></li>)}</ul></dd>
+                {preview.services.length > 0 && <><dt>Containers</dt><dd><ul className="plain-list">{preview.services.map((s) => <li key={`${s.module}-${s.service}`} title={s.image}>{s.service}{s.ports.length > 0 && <span className="muted"> port {s.ports.join(', ')}</span>}{s.risks.map((r) => <span key={r} className="warn-text"> {r}</span>)}</li>)}</ul></dd></>}
+                {preview.secrets.length > 0 && <><dt>Passwords</dt><dd>{preview.secrets.filter((s) => s.generate && !s.exists).length || 'none'} generated, kept in the secret store</dd></>}
+              </dl>
+              <details><summary>The file apps/{spec.id}.yaml</summary><CodeBlock code={preview.file} /></details>
+            </div>}
+            {conflicts.length > 0 && <label className="check"><input type="checkbox" checked={takeOver} onChange={(e) => setTakeOver(e.target.checked)} /> Take over what has this address now</label>}
+            <div className="app-save">
+              {!update && mayInstall && <button className="primary" disabled={!good || saving} onClick={() => void save(true)}><Icon name="play" />{saving ? 'Saving…' : 'Save and install'}</button>}
+              <button className={update || !mayInstall ? 'primary' : undefined} disabled={!good || saving || !mayInstall || (!isNew && !dirty)} onClick={() => void save(false)}>{update ? `Save version ${spec.version}` : 'Save only'}</button>
+            </div>
+            <p className="field-hint">{update ? 'Nothing changes on the machine yet. The page of the app then installs the version, after a backup.' : 'Saving changes the workspace. The installation is a run you can watch.'}</p>
+          </Card>
+          {set.set?.notes && <Card title="Good to know"><p className="small set-notes">{set.set.notes.replace(/`/g, '').replace(/(\S)\n(?=[^\s*-])/g, '$1 ')}</p></Card>}
+        </aside>
+      </div>
+    </>
+  )
+}

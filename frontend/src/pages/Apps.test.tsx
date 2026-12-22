@@ -1,0 +1,224 @@
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { appState, chain, freeId, mountPath, suggestAddress, waitingVersion } from '../apps'
+import { MeContext } from '../me'
+import { emptyAddress, type AppOffers, type AppOut, type AppPreview, type AppSetDetail, type AppSpec, type BackupOverview, type Me, type ServiceCheck, type StatusReport } from '../types'
+import AppForm, { PickSet } from './AppForm'
+import Apps, { AppPage } from './Apps'
+import { attention, type DashboardData } from './dashboardUtils'
+
+const calls = vi.hoisted(() => ({}) as Record<string, (...args: unknown[]) => Promise<unknown>>)
+vi.mock('../api', async (original) => ({
+  ...(await original<typeof import('../api')>()),
+  api: new Proxy({}, { get: (_, method: string) => (...args: unknown[]) => (calls[method] ? calls[method](...args) : new Promise(() => {})) }),
+}))
+
+const NOW = Date.now() / 1000
+const spec = (over: Partial<AppSpec> = {}): AppSpec => ({
+  id: 'docs', name: 'Paperless', set: 'paperless', version: '1.0.0', machine: 'docker01', values: {}, needs: { database: { use: 'bundled' } },
+  address: { ...emptyAddress(), name: 'docs.example.com', dns: 'pi', proxy: 'npm' }, ...over,
+})
+const check = (name: string, status: ServiceCheck['status'] = 'ok'): AppOut['checks'][number] => ({
+  module: 'compose-app@docs', source: '', name, type: 'http', target: 'http://x', status, reason: status === 'ok' ? 'HTTP 200' : 'refused', ms: status === 'ok' ? 12 : null, checked: NOW, since: NOW - 60, machine: 'docker01',
+})
+const app = (over: Partial<AppOut> = {}): AppOut => ({
+  app: spec(), name: 'Paperless', running: '1.0.0', url: 'https://docs.example.com', problem: '', modules: ['compose-app@docs'], shared: ['docker'], update: null, secrets_set: [],
+  status: 'ok', checks: [check('Page'), check('Address')], last_run: null, ...over,
+})
+const run = (status: 'running' | 'failed' | 'succeeded', action: 'app-install' | 'app-remove' = 'app-install') => ({ id: 'r1', action, status, created: NOW })
+const live = { configured: true, ok: true, error: null, checked: NOW, vms: { docker01: { found: true, status: 'running', node: 'pve' } } } as unknown as StatusReport
+const backups = { checked: NOW, error: null, warn_hours: 48, storages: [], connections: [{}], machines: [{ name: 'docker01', state: 'ok', last: { time: NOW - 3600, storage: 'pbs' } }] } as unknown as BackupOverview
+const around = { live, nodes: { pve: true }, backups, look: { url: '', name: '', dns: { status: 'ok' }, proxy: { status: 'ok' } }, hosts: [] }
+const tones = (a: AppOut, x: Partial<Parameters<typeof chain>[1]> = {}) => chain(a, { ...around, ...x }).map((n) => `${n.kind} ${n.tone}`)
+
+describe('how an app is', () => {
+  it('says what happens now first, then what is wrong', () => {
+    expect(appState(app())).toMatchObject({ tone: 'ok', text: 'answers in 12 ms' })
+    expect(appState(app({ last_run: run('running') }))).toMatchObject({ tone: 'busy', text: 'being installed' })
+    expect(appState(app({ last_run: run('running', 'app-remove') })).text).toBe('being removed')
+    expect(appState(app({ problem: 'no set' }))).toMatchObject({ tone: 'bad', detail: 'no set' })
+    expect(appState(app({ running: null, status: 'none', checks: [] }))).toMatchObject({ tone: 'warn', text: 'not installed yet' })
+    expect(appState(app({ running: null, status: 'none', checks: [], last_run: run('failed') }))).toMatchObject({ tone: 'bad', text: 'installation failed' })
+    expect(appState(app({ status: 'failed', checks: [check('Page', 'failed')] }))).toMatchObject({ tone: 'bad', detail: 'Page: refused' })
+    expect(appState(app({ status: 'unknown', checks: [check('Page', 'unknown')] })).tone).toBe('none')
+    expect([waitingVersion(app()), waitingVersion(app({ app: spec({ version: '1.1.0' }) }))]).toEqual([null, '1.1.0'])
+  })
+
+  it('shows the chain from the address to the backup', () => {
+    expect(tones(app())).toEqual(['Address ok', 'Proxy ok', 'App ok', 'Machine ok', 'Node ok', 'Backup ok'])
+    const db = app({ app: spec({ needs: { database: { use: 'existing', machine: 'db-01' } } }) })
+    expect(tones(db)).toContain('Database none')
+  })
+
+  it('blames the proxy only when the app answers behind it', () => {
+    expect(tones(app({ status: 'failed', checks: [check('Page'), check('Address', 'failed')] })).slice(1, 3)).toEqual(['Proxy bad', 'App ok'])
+    expect(tones(app({ status: 'failed', checks: [check('Page', 'failed'), check('Address', 'failed')] })).slice(1, 3)).toEqual(['Proxy ok', 'App bad'])
+  })
+
+  it('does not call something fine that nobody looked at', () => {
+    expect(tones(app({ checks: [], status: 'none' }), { live: null, nodes: {}, backups: null, look: null })).toEqual(['Address none', 'Proxy none', 'App none', 'Machine none'])
+  })
+
+  it('is told once on the overview, not again as its machine or its run', () => {
+    const down = app({ status: 'failed', checks: [check('Page', 'failed')] })
+    const data = { live: null, vms: [], hosts: [], jobs: [], updates: {}, drift: null, certificates: [], schedules: [], broken: {}, apps: [down],
+      services: [{ name: 'docker01', checked: NOW, error: null, waiting: [], checks: down.checks }] } as DashboardData
+    expect(attention(data, NOW).map((i) => i.href)).toEqual(['#/apps/docs'])
+    const failed = app({ running: null, status: 'none', checks: [], last_run: run('failed') })
+    const job = { id: 'r1', action: 'app-install', target: 'docs', status: 'failed', created: NOW - 9, finished: NOW - 5 } as unknown as DashboardData['jobs'][number]
+    expect(attention({ ...data, apps: [failed], services: [], jobs: [job] }, NOW).map((i) => i.text)).toEqual(['Paperless: installation failed'])
+  })
+})
+
+it('suggests an id, a folder and an address', () => {
+  expect([freeId('docs', []), freeId('docs', ['docs', 'docs-2']), freeId('a'.repeat(40), ['a'.repeat(32)])]).toEqual(['docs', 'docs-3', `${'a'.repeat(30)}-2`])
+  expect([mountPath('/mnt/nas/', 'docs'), mountPath('', 'docs'), mountPath('nas:/tank', 'docs')]).toEqual(['/mnt/nas/docs', '', 'nas:/tank'])
+  const o = { dns: [{ connection: 'broken', error: 'x' }, { connection: 'pi', error: '' }], proxy: [{ connection: 'npm', error: '' }],
+    certificates: [{ certificate: 'npm:3', proxy: 'other' }, { certificate: 'certs/wild', proxy: null }], new_certificate: [] } as unknown as NonNullable<AppOffers['address']>
+  expect(suggestAddress({ ...emptyAddress(), name: 'a.b.c' }, o)).toMatchObject({ dns: 'pi', proxy: 'npm', certificate: 'certs/wild' })
+  expect(suggestAddress(emptyAddress(), { ...o, certificates: [], new_certificate: [{ dns: 'pi', zone: 'b.c' }] }).certificate).toBe('new')
+  expect(suggestAddress(emptyAddress(), { ...o, proxy: [] }).certificate).toBe('')
+})
+
+let root: Root
+let box: HTMLElement
+const said: unknown[][] = []
+const text = () => document.body.textContent ?? ''
+const button = (label: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === label)
+const click = (label: string) => act(async () => { button(label)!.click() })
+// in steps: a render in between starts the next timer
+const wait = async (ms: number) => { for (let t = 0; t < ms; t += 250) await act(async () => { await vi.advanceTimersByTimeAsync(250) }) }
+const limited: Me = { kind: 'user', name: 'x', role: 'operator', scope: 'write', admin: false, machines: { docker01: ['read', 'run'] } } as unknown as Me
+const viewer = { kind: 'user', name: 'x', role: 'viewer', scope: 'read', admin: false } as Me
+const show = (page: React.ReactNode, me: Me | null = null) => act(async () => { root.render(<MeContext.Provider value={me}>{page}</MeContext.Provider>) })
+const field = (label: string) => [...document.querySelectorAll('label')].find((l) => l.textContent?.startsWith(label))!.querySelector<HTMLInputElement>('input,select')!
+const type = (label: string, value: string) => act(async () => {
+  const el = field(label)
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')!.set!.call(el, value)
+  el.dispatchEvent(new Event('input', { bubbles: true }))
+})
+
+const aset = (over: Partial<AppSetDetail> = {}): AppSetDetail => ({
+  id: 'paperless', version: '1.0.0', errors: [], used_by: [], state: 'hub', name: 'Paperless', description: 'Documents', category: 'Documents', icon: 'file', homepage: '', min_proxer: '', versions: ['1.0.0'],
+  set: { notes: '', ask: { port: { type: 'int', label: 'Port', help: '', default: 8000, options: [], required: false } }, needs: { database: { engine: ['postgresql'], options: ['bundled', 'existing'] } }, publish: {}, secrets: {}, machine: null } as unknown as AppSetDetail['set'],
+  ...over,
+})
+const place = (machine: string, fits = true) => ({ machine, kind: 'vm' as const, docker: null, free_gb: 40, memory_free_mb: 4096, asked: NOW, fits, notes: [] })
+const offers = (over: Partial<AppOffers> = {}): AppOffers => ({
+  machine: 'docker01', machines: [place('docker01'), place('small', false)], new_machine: null, storage: {},
+  needs: { database: [{ choice: { use: 'bundled' }, label: 'In a container', ok: true, notes: [] }, { choice: { use: 'existing', machine: 'db-01' }, label: 'On db-01', ok: true, notes: [] }] },
+  address: { dns: [{ connection: 'pi', zone: 'example.com', have: [], error: '' }], proxy: [{ connection: 'npm', address: null, host: null, error: '' }], certificates: [], new_certificate: [] }, ...over,
+})
+const preview = (over: Partial<AppPreview> = {}): AppPreview => ({
+  app: spec(), set: { id: 'paperless', version: '1.0.0', name: 'Paperless' }, ok: true, errors: [], warnings: [], modules: [], address: { url: 'http://x', name: '' }, certificate: null, install_from_hub: [], services: [], secrets: [], file: 'id: docs', ...over,
+})
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  for (const k of Object.keys(calls)) delete calls[k]
+  said.length = 0
+  Object.assign(calls, {
+    apps: async () => ({ apps: [], broken: {} }), app: async () => app(), appSets: async () => ({ sets: [aset()] }), appSet: async (_: unknown, v: string) => aset(v ? { version: v } : {}), hub: async () => ({ app_sets: [] }),
+    appOffers: async () => offers(), previewApp: async () => preview(), saveApp: async (...a: unknown[]) => { said.push(['save', ...a]); return { ...app(), warnings: [] } },
+    startJob: async (...a: unknown[]) => { said.push(['run', ...a]); return { id: 'j9' } }, jobs: async () => [],
+  })
+  window.location.hash = '#/apps'
+  box = document.body.appendChild(document.createElement('div'))
+  root = createRoot(box)
+})
+afterEach(async () => { await act(async () => root.unmount()); box.remove(); vi.useRealTimers(); vi.unstubAllGlobals() })
+
+describe('the pages', () => {
+  it('lists the apps, what is wrong first, and names a file that cannot be read', async () => {
+    calls.apps = async () => ({ apps: [app({ name: 'Fine' }), app({ name: 'Down', app: spec({ id: 'down' }), status: 'failed', checks: [check('Page', 'failed')] })], broken: { odd: 'no machine' } })
+    await show(<Apps />)
+    expect([...document.querySelectorAll('.over-name')].map((a) => a.textContent)).toEqual(['Down', 'Fine'])
+    expect(text()).toContain('apps/odd.yaml cannot be read')
+    expect(button('Add app')).toBeTruthy()
+    await show(<Apps />, viewer)
+    expect(button('Add app')).toBeUndefined()
+  })
+
+  it('offers only what fits the state, and nothing to a viewer', async () => {
+    calls.app = async () => app({ running: null, status: 'none', checks: [] })
+    await show(<AppPage id="docs" />)
+    await click('Install')
+    expect(said).toEqual([['run', 'app-install', 'docs', {}]])
+    expect(window.location.hash).toBe('#/jobs/j9')
+    await show(<AppPage key="v" id="docs" />, viewer)
+    expect(text()).toContain('not installed yet')
+    expect([button('Install'), button('Change')]).toEqual([undefined, undefined])
+  })
+
+  it('backs up before an update unless told not to', async () => {
+    calls.app = async () => app({ app: spec({ version: '1.1.0' }) })
+    await show(<AppPage id="docs" />)
+    await click('Install 1.1.0')
+    const tick = document.querySelector<HTMLInputElement>('.modal input[type=checkbox]')!
+    expect(tick.checked).toBe(true)
+    await act(async () => tick.click())
+    await click('Update')
+    expect(said).toEqual([['run', 'app-install', 'docs', { backup: false }]])
+  })
+
+  it('fetches a set from the hub before the form', async () => {
+    calls.appSets = async () => ({ sets: [] })
+    calls.hub = async () => ({ app_sets: [{ ...aset(), latest: '1.0.0', compatible: true }] })
+    calls.hubInstallAppSet = async (...a) => { said.push(a); return {} }
+    await show(<PickSet />)
+    await act(async () => { document.querySelector<HTMLButtonElement>('.app-pick button')!.click() })
+    expect(said).toEqual([['paperless', '1.0.0']])
+    expect(window.location.hash).toBe('#/apps/new/paperless')
+  })
+})
+
+describe('the form', () => {
+  it('fills in what fits and saves and installs it', async () => {
+    await show(<AppForm set="paperless" />)
+    await wait(1500)
+    expect(document.querySelector<HTMLInputElement>('.choice.picked input')!.checked).toBe(true)
+    await type('Name', 'My papers')
+    await type('DNS name', 'docs.example.com')
+    await wait(1500)
+    await click('Save and install')
+    expect(said[0].slice(0, 4)).toEqual(['save', expect.objectContaining({
+      id: 'my-papers', machine: 'docker01', needs: { database: { use: 'bundled' } }, address: expect.objectContaining({ name: 'docs.example.com', dns: 'pi', proxy: 'npm' }),
+    }), true, false])
+    expect(said[1]).toEqual(['run', 'app-install', 'my-papers', {}])
+  })
+
+  it('does not save with an error, nor over something else without a yes', async () => {
+    calls.previewApp = async () => preview({ ok: false, errors: ['port 8000 is taken'] })
+    await show(<AppForm set="paperless" />)
+    await wait(1500)
+    expect(text()).toContain('port 8000 is taken')
+    expect(button('Save only')!.disabled).toBe(true)
+    calls.previewApp = async () => preview({ address: { url: '', name: 'x', conflicts: ['belongs to somebody'] } })
+    await type('Name', 'Other')
+    await wait(1500)
+    expect(button('Save only')!.disabled).toBe(true)
+    await act(async () => { [...document.querySelectorAll('label')].find((l) => l.textContent?.includes('Take over'))!.querySelector('input')!.click() })
+    await click('Save only')
+    expect(said).toHaveLength(1)
+    expect(said[0][3]).toBe(true)
+  })
+
+  it('saves an update without starting it', async () => {
+    await show(<AppForm id="docs" version="1.1.0" />)
+    await wait(1500)
+    expect(button('Save and install')).toBeUndefined()
+    await click('Save version 1.1.0')
+    expect(said).toEqual([['save', expect.objectContaining({ id: 'docs', version: '1.1.0' }), false, false]])
+    expect(window.location.hash).toBe('#/apps/docs')
+  })
+
+  it('has no address for an account that reaches only some machines', async () => {
+    calls.appOffers = async () => offers({ address: null, machines: [place('docker01')] })
+    await show(<AppForm set="paperless" />, limited)
+    await wait(1500)
+    expect(text()).toContain('given by an administrator')
+    expect(button('Save and install')!.disabled).toBe(false)
+  })
+})

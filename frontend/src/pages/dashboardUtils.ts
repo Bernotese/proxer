@@ -1,6 +1,7 @@
 import { liveState } from '../components/LiveStatus'
 import { machineHref } from '../machines'
-import type { BackupOverview, CertificateOut, Drift, HostOut, Job, ScheduleRow, ServiceMachine, StatusReport, UpdateReport, VMOut } from '../types'
+import { appHref, appState, waitingVersion } from '../apps'
+import type { AppOut, BackupOverview, CertificateOut, Drift, HostOut, Job, ScheduleRow, ServiceMachine, StatusReport, UpdateReport, VMOut } from '../types'
 import { runTitle } from './jobUtils'
 
 /** Pending package and container image updates of one machine. */
@@ -83,6 +84,7 @@ export type DashboardData = {
   certificates: CertificateOut[]
   schedules: ScheduleRow[]
   backups?: BackupOverview | null
+  apps?: AppOut[]
   /** workspace files Proxer cannot read: kind → file → error */
   broken: Record<string, Record<string, string>>
 }
@@ -105,6 +107,7 @@ export function attention(d: DashboardData, now: number): AttentionItem[] {
     if (list.length) items.push({ key: `broken-${kind}`, tone: 'bad', text: `${plural(list.length, 'file')} in ${kind}/ cannot be read`, detail: names(list), href: '#/code', action: 'Open the code' })
   }
   for (const j of failedRuns(d.jobs, now)) {
+    if (j.action.startsWith('app-') && d.apps?.some((a) => a.last_run?.id === j.id && appState(a).tone === 'bad')) continue  // told by the app
     items.push({ key: `run-${j.id}`, tone: 'bad', text: `Run failed: ${runTitle(j)}`, href: `#/jobs/${j.id}`, action: 'See the run' })
   }
   if (live?.ok) {
@@ -119,9 +122,17 @@ export function attention(d: DashboardData, now: number): AttentionItem[] {
       items.push({ key: `host-${host.name}`, tone: 'bad', text: `Host ${host.name}: the last connection check failed`, detail: connection.error ?? undefined, href: machineHref(host.name, 'host'), action: 'Open the machine' })
     }
   }
+  // an app that is down is told as the app; its checks are then not told again as those of its machine
+  const told = new Set<string>()
+  for (const a of d.apps ?? []) {
+    const s = appState(a)
+    if (s.tone === 'bad' || s.tone === 'warn') items.push({ key: `app-${a.app.id}`, tone: s.tone, text: `${a.name}${s.text.startsWith('does') ? '' : ':'} ${s.text}`, detail: s.detail ?? (a.running ? undefined : `on ${a.app.machine}`), href: appHref(a.app.id), action: 'Open the app' })
+    else if (waitingVersion(a)) items.push({ key: `app-${a.app.id}`, tone: 'warn', text: `${a.name}: version ${waitingVersion(a)} is not installed`, detail: `${a.running} runs`, href: appHref(a.app.id), action: 'Open the app' })
+    if (s.tone === 'bad') for (const c of a.checks) told.add(`${c.machine}|${c.module}`)
+  }
   for (const m of d.services) {
     const kind = d.hosts.some((h) => h.host.name === m.name) ? 'host' : undefined
-    const down = m.checks.filter((c) => c.status === 'failed')
+    const down = m.checks.filter((c) => c.status === 'failed' && (c.source || !told.has(`${m.name}|${c.module}`)))
     if (down.length) items.push({ key: `services-${m.name}`, tone: 'bad', text: `${m.name}: ${down.length === 1 ? `${down[0].name} does not answer` : `${down.length} services do not answer`}`, detail: down.length === 1 ? down[0].reason : names(down.map((c) => c.name)), href: machineHref(m.name, kind), action: 'Look into it' })
     else if (m.error) items.push({ key: `services-${m.name}`, tone: 'warn', text: `${m.name}: the services could not be checked`, detail: m.error, href: machineHref(m.name, kind), action: 'Look into it' })
   }

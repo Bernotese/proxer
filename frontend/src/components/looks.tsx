@@ -50,12 +50,12 @@ export function OsLogo({ image }: { image: string }) {
 export const KIND_LOOK: Record<'vm' | 'container' | 'host', Look> = { vm: ['server', 'blue'], container: ['box', 'teal'], host: ['host', 'coral'] }
 
 /** Area of the side bar -> hue. */
-export const AREA_HUE: Record<string, string> = { overview: 'blue', machines: 'teal', network: 'purple', storage: 'coral', activity: 'pink', blocks: 'blue', settings: 'gray' }
+export const AREA_HUE: Record<string, string> = { overview: 'blue', apps: 'pink', machines: 'teal', network: 'purple', storage: 'coral', activity: 'blue', blocks: 'blue', settings: 'gray' }
 
 const RUN: Record<string, Look> = {
   check: ['eye', 'purple'], drift: ['eye', 'purple'], 'service-check': ['activity', 'purple'], apply: ['server', 'blue'], deploy: ['play', 'blue'], configure: ['wrench', 'blue'],
-  pipeline: ['jobs', 'pink'], 'image-build': ['image', 'teal'], updates: ['updates', 'teal'], upgrade: ['updates', 'teal'], 'app-install': ['grid', 'blue'], certificate: ['shield', 'purple'],
   'vm-backup': ['disc', 'coral'], 'vm-restore': ['disc', 'coral'], 'restore-test': ['disc', 'coral'], power: ['power', 'gray'], destroy: ['trash', 'gray'], 'module-remove': ['modules', 'gray'], 'app-remove': ['grid', 'gray'],
+  pipeline: ['jobs', 'pink'], 'image-build': ['image', 'teal'], updates: ['updates', 'teal'], upgrade: ['updates', 'teal'], 'app-install': ['grid', 'pink'], certificate: ['shield', 'purple'],
 }
 const TARGET: Record<string, Look> = { dns: ['globe', 'purple'], proxy: ['router', 'purple'], nas: ['database', 'coral'], pbs: ['disc', 'coral'] }
 /** What a run did. */

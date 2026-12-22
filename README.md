@@ -109,7 +109,7 @@ flowchart LR
 |---|---|
 | `Ctrl K` or `/` | Search and jump to a page, machine, image or module |
 | `D` | Open the overview, the start page |
-| `1` to `5` | Open one of the areas of the side bar |
+| `1` to `6` | Open one of the areas of the side bar |
 | `,` | Settings |
 | `T` | Switch between light and dark |
 | `Ctrl Enter` | Machine editor: next step, or save |
