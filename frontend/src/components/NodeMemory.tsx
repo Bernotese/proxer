@@ -1,0 +1,26 @@
+import { memoryShares, type MachineItem } from '../pages/machineItems'
+import type { NodeUsage } from '../pages/dashboardUtils'
+import { fmtBytes } from './LiveStatus'
+
+/**
+ * How the memory of a node is given out: one part per machine, filled while it runs. Two numbers, as they say different
+ * things: what Proxer's machines may take at most, and what the node has free now (with everything else that runs on it).
+ */
+export function NodeMemory({ node, items }: { node?: NodeUsage; items: MachineItem[] }) {
+  if (!node?.online || !node.maxmem) return null
+  const shares = memoryShares(items, node.node)
+  const given = shares.reduce((n, s) => n + s.bytes, 0)
+  const whole = Math.max(given, node.maxmem)
+  const text = `${fmtBytes(given)} of ${fmtBytes(node.maxmem)} memory given to machines`
+  return (
+    <div className="mem">
+      <p className="mem-text"><span className={given > node.maxmem ? 'warn-text' : undefined}>{text}</span>, {fmtBytes(Math.max(0, node.maxmem - node.mem))} free right now</p>
+      <div className="mem-bar" role="img" aria-label={`${text}: ${shares.map((s) => `${s.name} ${fmtBytes(s.bytes)}`).join(', ')}`}>
+        {shares.map((s) => (
+          <span key={s.name} className={s.running ? 'mem-part' : 'mem-part off'} style={{ flexBasis: `${(s.bytes / whole) * 100}%` }}
+            title={`${s.name}: ${fmtBytes(s.bytes)}${s.running ? '' : ', not running'}`}>{s.bytes / whole > 0.1 ? s.name : ''}</span>
+        ))}
+      </div>
+    </div>
+  )
+}

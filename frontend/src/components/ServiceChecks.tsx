@@ -73,7 +73,7 @@ export default function ServiceChecks({ name }: { name: string }) {
 
 const STEP = 1800, STEPS = 48
 /** 24 hours in half-hour steps: red when a check failed in it, hollow when nothing was asked. */
-function History({ rows }: { rows: NonNullable<ServiceCheck['history']> }) {
+export function History({ rows }: { rows: NonNullable<ServiceCheck['history']> }) {
   const [end] = useState(() => Math.floor(Date.now() / 1000 / STEP) * STEP)
   const cells = Array.from({ length: STEPS }, (_, i) => {
     const from = end - (STEPS - 1 - i) * STEP

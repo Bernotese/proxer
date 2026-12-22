@@ -268,25 +268,25 @@ If no password is set yet, the login page tells you to run `proxer passwd` in th
 ### The overview
 
 After the login Proxer opens the **Overview** (`#/`, the first entry of the navigation, the logo,
-or the key `D`). It answers "is everything all right?" at one glance and changes nothing itself:
-every part opens the page behind it.
+or the key `D`). Its heading answers "is everything all right?": it names the one thing that is wrong, or says how
+many there are. The page changes nothing itself; every part opens the page behind it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/dashboard-dark.png">
-  <img src="screenshots/dashboard-light.png" alt="The dashboard: key figures, what needs attention, machines, runs, Proxmox nodes, updates, hosts and schedules">
+  <img src="screenshots/dashboard-light.png" alt="The overview: what needs you, the machines with their services and backups, where there is room, and the day">
 </picture>
 
-- **Key figures:** machines in total, running, stopped, with drift, pending updates and the failed
-  runs of the last 24 hours. A failed run no longer counts once a later run of the same job on the
-  same target has succeeded.
-- **Needs attention:** Proxmox unreachable or without a token, machines that are not as specified,
-  failed runs, hosts whose last connection check failed, security updates, pending reboots,
-  certificates that failed or expire, schedules that cannot run, drift, and workspace files that do
-  not load, and services that do not answer. The worst comes first; the list is empty when nothing needs you.
-- **Machines** (what needs a look first, with state, address and load) and **Runs** (the going ones,
-  then the last ones with result and duration).
-- **Proxmox nodes** with CPU, memory and disk load, **Updates** per machine, **Physical hosts** with
-  their connection, and the **next schedules** that are due.
+- **What needs you**, the worst first: Proxmox unreachable or without a token, machines that are not as specified,
+  failed runs of the last 24 hours, hardware whose last connection check failed, services that do not answer, security
+  updates, pending reboots, certificates that failed or expire, missing or damaged backups, schedules that cannot run,
+  drift, and workspace files that do not load. A failed run is gone from here once a later run of the same job on the
+  same target has succeeded. Without anything to show the list is not there.
+- **Machines:** VMs, containers and hardware with their state, the answers of their services in the last 24 hours, load,
+  last backup, drift and pending updates. What needs a look comes first.
+- **Where there is room:** the memory each Proxmox node has given to machines and has free, and the free space of the
+  storages that hold their disks.
+- **Today:** what is still scheduled, and what ran since midnight. The same check with the same result is one line with
+  its number.
 
 Each part loads on its own, so the page also works without a Proxmox token or while one source
 fails; it then says what is missing. The live state is read every 5 seconds, the rest every 30. The
@@ -294,7 +294,7 @@ list of all machines is the **Machines** page (`#/machines`).
 
 ### Users and roles
 
-The installer creates the owner account `admin`. Under **System > Users** an admin adds further
+The installer creates the owner account `admin`. Under **Settings > Users** an admin adds further
 logins (or in the container: `proxer user add NAME --role operator`, `proxer user list`,
 `proxer user remove NAME`, `proxer passwd --user NAME`). Each user has one role:
 
@@ -320,7 +320,7 @@ account they have there, and its groups decide their role in Proxer. Without it,
 
 1. At the provider, create a client for Proxer: authorization code flow, PKCE with S256, and the redirect URI
    `https://<address of Proxer>/api/auth/oidc/callback`. Let it send the groups of the user.
-2. In Proxer, open **System > Users > Login provider > Set up**. Enter the address of Proxer, the issuer, the
+2. In Proxer, open **Settings > Users > Login provider > Set up**. Enter the address of Proxer, the issuer, the
    client ID and secret, and the groups for each role. **Test** reads the provider's configuration.
 3. Save. The login page now has a button for the provider.
 
@@ -344,7 +344,7 @@ New accounts reach every machine within their role until you put them into a [ma
 ### Machine groups
 
 A role says what somebody may do, a **machine group** says on which machines. Without groups every
-account and every API token reaches every machine, as before. Under **System > Users > Machine
+account and every API token reaches every machine, as before. Under **Settings > Users > Machine
 groups** an admin puts machines into a group and gives accounts or tokens rights on it:
 
 | Right | Allows, on the machines of the group |
@@ -1785,7 +1785,7 @@ command that must succeed ([format](modules.md#service-checks)). The module's pa
   A run like this fails when a service does not answer.
 
 The page of a machine or a physical host has a **Services** card: what answers, how fast, since when, the reason if
-not, and the last 24 hours. A service that does not answer is also under *Needs attention* on the overview, and the
+not, and the last 24 hours. A service that does not answer is also at the top of the overview, and the
 event **Service does not answer** reports it to your [notification channels](#notifications).
 
 *Not known* means that Proxer could not ask, for example because the machine does not answer over SSH.

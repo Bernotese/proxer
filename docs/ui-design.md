@@ -173,6 +173,11 @@ everything.
 - The bar of a subnet (`.amap`) shows places on a line: tinted = Proxer assigns from here, hatched = DHCP, marks = used
   addresses. Everything in it is in the table below as well.
 
+- The **overview** (`Dashboard.tsx`) speaks first: its heading is a sentence made from what needs a person (`headline()`).
+  It claims nothing before the machines, the hardware and the runs have answered, and it never says that all is well
+  while a part could not be loaded. Every item says what its link does (`action`). No tiles with bare numbers.
+- A table column that would be empty in every row is left out.
+
 - An empty cell stays empty, without a dash: `.table.fold` leaves it out on a phone, where a dash without its column head
   says nothing. For the same reason a value there carries its own word ("3 backups", "at most 500 GiB").
 

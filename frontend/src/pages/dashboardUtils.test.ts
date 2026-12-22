@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { CertificateOut, Drift, HostOut, Job, ScheduleRow, StatusReport, UpdateReport, VMOut, VMStatus } from '../types'
+import type { CertificateOut, Drift, HostOut, Job, ScheduleRow, ServiceMachine, StatusReport, UpdateReport, VMOut, VMStatus } from '../types'
 import { emptyHost, emptyVM } from '../types'
-import { attention, failedRuns, machineStats, nextSchedules, nodeUsage, pendingUpdates, recentRuns, until, type DashboardData } from './dashboardUtils'
+import { attention, failedRuns, headline, mergedHistory, nextSchedules, nodeUsage, pendingUpdates, todaysRuns, until, type DashboardData } from './dashboardUtils'
 
 const NOW = 1_800_000_000
 const vm = (name: string, over: Partial<VMOut['vm']> = {}, drift = 0): VMOut =>
@@ -23,20 +23,6 @@ const host = (name: string, ok: boolean | null, enabled = true): HostOut => ({
 const data = (over: Partial<DashboardData> = {}): DashboardData =>
   ({ live: live({}), vms: [], hosts: [], jobs: [], updates: {}, drift: null, services: [], certificates: [], schedules: [], broken: {}, ...over })
 
-describe('machineStats', () => {
-  it('counts the machines by their live state', () => {
-    const vms = [vm('a'), vm('b', { started: false }), vm('c'), vm('d'), vm('e', { started: false }, 2), vm('f')]
-    const s = machineStats(vms, live({
-      a: st('running'), b: st('stopped'), c: st('stopped'), d: st('running', { lock: 'backup' }), e: st('io-error'), f: { ...st(null), found: false },
-    }), { a: report('a', { packages: 3 }), b: report('b', { reboot: true }), c: report('c', { packages: 9 }, { error: 'unreachable' }) })
-    expect(s).toEqual({ total: 6, running: 1, stopped: 1, busy: 1, offSpec: 1, unknown: 1, missing: 1, drifting: 1, withUpdates: 2 })
-  })
-  it('counts nothing as running or stopped without a live status', () => {
-    const s = machineStats([vm('a'), vm('b')], { configured: false, ok: false, error: 'no token', checked: NOW, vms: {} }, {})
-    expect(s).toMatchObject({ total: 2, running: 0, stopped: 0, missing: 2 })
-  })
-})
-
 describe('pendingUpdates', () => {
   it('adds packages and container images, and is 0 for a failed or missing report', () => {
     expect(pendingUpdates(report('a', { packages: 4, images_outdated: 2 }))).toBe(6)
@@ -46,13 +32,13 @@ describe('pendingUpdates', () => {
 })
 
 describe('runs', () => {
-  it('lists the going runs first, then the last finished ones', () => {
-    const jobs = [job('old', 'succeeded', { finished: NOW - 9000 }), job('new', 'failed', { finished: NOW - 100 }), job('run', 'running'), job('mid', 'succeeded', { finished: NOW - 500 })]
-    expect(recentRuns(jobs, 3).map((j) => j.id)).toEqual(['run', 'new', 'mid'])
-  })
-  it('never hides a going run behind the limit', () => {
-    const jobs = [job('a', 'running', { created: NOW - 30 }), job('b', 'queued', { created: NOW - 20 }), job('c', 'succeeded')]
-    expect(recentRuns(jobs, 1).map((j) => j.id)).toEqual(['a', 'b'])
+  it('lists the day: what is going, then each thing once with its number, a failure apart from the successes', () => {
+    const noon = new Date(2026, 5, 10, 12).getTime() / 1000
+    const at = (id: string, status: Job['status'], finished: number, over: Partial<Job> = {}) => job(id, status, { created: finished - 60, finished, ...over })
+    const drift = { action: 'drift', target: null } as Partial<Job>
+    const jobs = [at('d1', 'succeeded', noon - 3600, drift), at('d2', 'succeeded', noon - 1800, drift), at('d3', 'failed', noon - 5400, drift),
+      job('run', 'running', { created: noon - 30, target: 'db' }), at('yesterday', 'succeeded', noon - 13 * 3600), at('c', 'succeeded', noon - 60)]
+    expect(todaysRuns(jobs, noon).map((r) => [r.job.id, r.times])).toEqual([['run', 1], ['c', 1], ['d2', 2], ['d3', 1]])
   })
   it('keeps a failure only while no later run of the same job and target succeeded', () => {
     const jobs = [
@@ -123,5 +109,24 @@ describe('schedules and nodes', () => {
       { node: 'pve1', online: true, cpu: 0.25, cpus: 8, mem: 4, maxmem: 16, disk: 1, maxdisk: 10, uptime: 99 },
       { node: 'pve2', online: false, cpu: 0, cpus: 0, mem: 0, maxmem: 0, disk: 0, maxdisk: 0, uptime: 0 },
     ])
+  })
+})
+
+describe('headline', () => {
+  const item = (tone: 'bad' | 'warn' | 'drift', text: string) => ({ key: text, tone, text, href: '#/', action: 'Open' })
+  it('names the one thing that is wrong, else says how much there is', () => {
+    expect(headline([])).toBe('Everything is as it should be')
+    expect(headline([item('bad', 'Host nas is away'), item('warn', 'x')])).toBe('Host nas is away')
+    expect(headline([item('bad', 'a'), item('bad', 'b')])).toBe('2 things are wrong')
+    expect(headline([item('warn', 'a'), item('drift', 'b')])).toBe('Nothing is broken, 2 things to look at')
+    expect(headline([item('warn', '3 updates pending')])).toBe('3 updates pending')
+  })
+})
+
+describe('mergedHistory', () => {
+  it('adds up the checks of a machine per step', () => {
+    const check = (history: [number, number, number, number, number | null][]) => ({ history }) as ServiceMachine['checks'][number]
+    expect(mergedHistory({ name: 'a', checked: NOW, error: null, waiting: [], checks: [check([[900, 3, 0, 0, 5], [0, 3, 0, 0, 5]]), check([[900, 1, 2, 0, 9]])] }))
+      .toEqual([[0, 3, 0, 0, null], [900, 4, 2, 0, null]])
   })
 })
