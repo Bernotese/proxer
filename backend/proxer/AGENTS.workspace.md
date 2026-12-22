@@ -334,7 +334,7 @@ dataset | nfs, schedule, keep}` writes everything, then run the job `backup-setu
 root on the Proxmox host. `GET /api/backups` says which machine has no good backup. Proxer never removes a backup.
 
 `restore-test` restores the newest backup of a machine as a copy on a network that leads nowhere, checks it, writes a report
-(`GET /api/restore-tests`) and deletes the copy; the machine is not touched. Options: `backup`, `storage`, `memory_mb`,
+(`GET /api/restore-tests`) and deletes the copy; the machine is not touched. Options: `backup` (an older backup; only by hand), `storage`, `memory_mb`,
 `boot_min`, `hold_min` (keep the copy for a look; only by hand), `count` (in a job: only so many machines, longest untested first).
 
 ## Subnet file (`subnets/<id>.yaml`)

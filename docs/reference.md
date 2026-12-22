@@ -68,7 +68,8 @@ restore tests): select a line to change it, then **Install**. After that it:
    each: store the passphrase somewhere else) and a `proxer doctor` readiness report,
 6. prepares the network for restore tests (unless switched off, `PROXER_RESTORE_NET=no`): the bridge
    `vmbrtest` in `/etc/network/interfaces`, without a port and without an address, and a second network
-   card `restore0` on it for the container.
+   card `restore0` on it for the container. If network changes are waiting in Proxmox, this is skipped with a warning:
+   apply or revert them, then run the command the page Backups shows.
 
 An install from before 0.3 is brought to the same least-privilege setup with
 `bash proxer.sh --fix-permissions <CTID>` on the host.
