@@ -49,7 +49,11 @@ export function liveState(st: VMStatus | undefined, vm: VM, report: StatusReport
   const s = st.status ?? 'unknown'
   const tone: Tone = s === 'running' ? 'ok' : s === 'paused' ? 'warn' : s === 'stopped' ? 'off' : 'bad'
   const differs = vm.started !== (s === 'running')
-  return { tone: differs ? 'warn' : tone, text: s, hint: differs ? `should be ${vm.started ? 'running' : 'stopped'}` : undefined }
+  // A running VM keeps its old size until it restarts, and nothing else would say so once the change is rolled out.
+  const oldSize = s === 'running' && vm.type !== 'container' && !vm.imported && st.cpus > 0 && st.maxmem > 0
+    && (st.cpus !== vm.cores || Math.abs(st.maxmem - vm.memory_mb * 1024 ** 2) > 1024 ** 2)
+  return { tone: differs ? 'warn' : tone, text: s, hint: differs ? `should be ${vm.started ? 'running' : 'stopped'}`
+    : oldSize ? `still with ${st.cpus} CPU, ${fmtBytes(st.maxmem)}` : undefined }
 }
 
 /** Running / stopped / not created, plus a hint when it differs from the spec. */
@@ -58,22 +62,26 @@ export function StateBadge({ st, vm, report }: { st?: VMStatus; vm: VM; report: 
   return <Badge tone={tone === 'none' ? 'neutral' : tone}>{text}{hint ? ` · ${hint}` : ''}</Badge>
 }
 
-export function Meter({ label, value, text, title }: { label: string; value: number; text: string; title?: string }) {
+/** `calm`: a high value is nothing to worry about, so the bar keeps its colour. */
+export function Meter({ label, value, text, title, calm }: { label: string; value: number; text: string; title?: string; calm?: boolean }) {
   return (
     <div className="meter" title={title ?? `${label}: ${text}`}>
       <div className="meter-head"><span className="muted">{label}</span><span>{text}</span></div>
-      <div className="meter-track"><div className={`meter-fill${value > 80 ? ' hot' : ''}`} style={{ width: `${value}%` }} /></div>
+      <div className="meter-track"><div className={`meter-fill${value > 80 && !calm ? ' hot' : ''}`} style={{ width: `${value}%` }} /></div>
     </div>
   )
 }
 
+/** For a VM Proxmox counts the guest's file cache as used: nearly full is the normal state there. */
+const CACHE = ', with the file cache of the guest'
+
 /** Compact CPU / memory meters for a machine card. */
-export function MiniUsage({ st }: { st?: VMStatus }) {
+export function MiniUsage({ st, vm }: { st?: VMStatus; vm: boolean }) {
   if (!st?.found || st.status !== 'running') return null
   return (
     <div className="meters">
       <Meter label="CPU" value={Math.round(st.cpu * 100)} text={`${Math.round(st.cpu * 100)}%`} title={`CPU: ${Math.round(st.cpu * 100)}% of ${st.cpus} vCPU`} />
-      <Meter label="RAM" value={pct(st.mem, st.maxmem)} text={`${pct(st.mem, st.maxmem)}%`} title={`RAM: ${fmtBytes(st.mem)} / ${fmtBytes(st.maxmem)}`} />
+      <Meter label="RAM" value={pct(st.mem, st.maxmem)} text={`${pct(st.mem, st.maxmem)}%`} calm={vm} title={`RAM: ${fmtBytes(st.mem)} / ${fmtBytes(st.maxmem)}${vm ? CACHE : ''}`} />
     </div>
   )
 }
@@ -106,7 +114,8 @@ export function LivePanel({ vm, report }: { vm: VM; report: StatusReport | null 
           {st.status === 'running' && (
             <div className="meters">
               <Meter label="CPU" value={Math.round(st.cpu * 100)} text={`${Math.round(st.cpu * 100)}% of ${st.cpus} vCPU`} />
-              <Meter label="Memory" value={pct(st.mem, st.maxmem)} text={`${fmtBytes(st.mem)} / ${fmtBytes(st.maxmem)}`} />
+              <Meter label="Memory" value={pct(st.mem, st.maxmem)} text={`${fmtBytes(st.mem)} / ${fmtBytes(st.maxmem)}`}
+                calm={vm.type !== 'container'} title={vm.type === 'container' ? undefined : `Memory: ${fmtBytes(st.mem)} / ${fmtBytes(st.maxmem)}${CACHE}`} />
             </div>
           )}
         </>

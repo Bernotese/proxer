@@ -481,6 +481,7 @@ a.chip:hover { border-color: var(--accent); }
   font-size: var(--fs-xs); font-weight: 600; background: color-mix(in srgb, var(--accent) 14%, var(--panel)); color: var(--text);
 }
 .mem-part:empty { padding: 0; }
+.mem-part.other { background: repeating-linear-gradient(135deg, var(--rule) 0 2px, transparent 2px 7px); color: var(--muted); font-weight: 400; }
 .mem-part.off { background: var(--panel-2); color: var(--muted); font-weight: 400; }
 .mrow {
   display: grid; align-items: center; gap: 8px 20px; padding: 14px 16px; min-height: 68px; border-radius: var(--r-box); position: relative;
@@ -511,7 +512,7 @@ a.mrow-label:hover { color: var(--accent-ink); text-decoration: underline; text-
   .mrow { grid-template-columns: 18px minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.1fr) 36px; grid-template-areas: 'kind id state net act' '. load load hw .'; }
 }
 @media (max-width: 720px) {
-  .mrow { align-items: start; grid-template-columns: 18px minmax(0, 1fr) minmax(0, 1fr) 40px; grid-template-areas: 'kind id id act' '. state state state' '. net hw hw' '. load load load'; }
+  .mrow { align-items: start; grid-template-columns: 18px fit-content(55%) minmax(0, 1fr) 40px; grid-template-areas: 'kind id id act' '. state state state' '. net hw hw' '. load load load'; }
   .mlist-head, .mem { padding-left: 10px; padding-right: 10px; }
   .mrow { padding: 14px 10px; }
 }
@@ -927,7 +928,7 @@ tr.click { cursor: pointer; } tr.click:hover td { background: var(--panel-2); }
 .nic-list { gap: 12px; }
 .nic-card { border: 1px solid var(--rule); border-radius: var(--r-2); background: var(--panel-2); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 .part-table { display: flex; flex-direction: column; gap: 6px; }
-.part-row { display: grid; grid-template-columns: minmax(140px, 2fr) 92px 110px minmax(110px, 1.3fr) minmax(80px, 1fr) auto; gap: 8px; align-items: center; }
+.part-row { display: grid; grid-template-columns: minmax(0, 1.6fr) 80px 96px minmax(0, 1.2fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; }
 .part-row input, .part-row select { min-width: 0; width: 100%; }
 .part-head { font-size: var(--fs-xs); color: var(--muted); }
 .plain-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }

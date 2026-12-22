@@ -10,7 +10,7 @@ from test_modules import LocalWithFacts
 from proxer.engine import offers, survey
 from proxer.engine.appsets import AppSet, DatabaseNeed
 from proxer.engine.ssh import Result
-from proxer.models import App, DatabaseChoice
+from proxer.models import VM, App, DatabaseChoice
 
 SEEN = """\
 @@system
@@ -179,6 +179,19 @@ def c(env, tmp_path):  # noqa: F811
 
 def _put(c, app_id="one", **over):
     return c.post("/api/apps", json={"app": {"id": app_id, "set": "notes", "machine": "web", **over}})
+
+
+def test_a_machine_of_the_size_the_set_names_fits():
+    aset = AppSet(id="docs", name="Docs", version="1.0.0", modules=[{"id": "docker"}],
+                  machine={"cores": 2, "memory_mb": 4096, "root_gb": 32})
+
+    def place(free_gb, memory):
+        seen = {"asked": 1, "docker": {"version": "29", "official": True, "free_gb": free_gb},
+                "storage": [], "memory_free_mb": memory}
+        return offers.places(aset, [VM(name="web", image="x")], {"web": seen})[0]
+
+    assert place(27.4, 3500)["fits"]  # what a new VM of 32 GB and 4 GB of memory has left
+    assert not place(20, 3500)["fits"] and not place(27.4, 1000)["fits"]
 
 
 def test_survey_and_offers(c):

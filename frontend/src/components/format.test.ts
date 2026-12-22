@@ -17,6 +17,14 @@ describe('liveState', () => {
     expect(liveState(st({}), vm(false), report())).toMatchObject({ tone: 'warn', hint: 'should be stopped' })
   })
 
+  it('says which size a VM still runs with after a change that needs a restart', () => {
+    const live = st({ cpus: 4, maxmem: 6 * 1024 ** 3 })
+    const spec = (more: Partial<VM>) => ({ ...vm(true), type: 'vm', cores: 4, memory_mb: 6144, ...more }) as VM
+    expect(liveState(live, spec({}), report()).hint).toBeUndefined()
+    expect(liveState(live, spec({ cores: 2 }), report())).toEqual({ tone: 'ok', text: 'running', hint: 'still with 4 CPU, 6.0 GB' })
+    expect(liveState(live, spec({ cores: 2, type: 'container' }), report()).hint).toBeUndefined()
+  })
+
   it('does not call a machine "not created" when Proxmox could not be asked', () => {
     expect(liveState(undefined, vm(true), null).text).toBe('checking…')
     expect(liveState(undefined, vm(true), report({ ok: false })).text).toBe('status unavailable')

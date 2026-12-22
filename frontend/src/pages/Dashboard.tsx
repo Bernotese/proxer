@@ -175,12 +175,13 @@ function Machines({ items, live, services, backups }: { items: MachineItem[]; li
   const shown = [...items].sort((a, b) => rank(a) - rank(b)).slice(0, MACHINES_SHOWN)
   // a column that would stay empty is left out
   const checked = shown.some((m) => services.some((s) => s.name === m.name && s.checks.length))
+  const saved = shown.some((m) => backupText(backups?.machines.find((b) => b.name === m.name), backups).text)
   const todo = shown.some((m) => m.drift > 0 || pendingUpdates(m.report) > 0)
   return (
     <Card title="Machines" actions={<More href="#/machines">{items.length > shown.length ? `All ${items.length} machines` : 'All machines'}</More>}>
       {live && !live.ok && live.configured && <p className="dash-note warn-text" role="status">Live status unavailable: {live.error}</p>}
       <table className="table fold over-machines">
-        <thead><tr><th>Machine</th><th>Now</th>{checked && <th>Services, last 24 hours</th>}<th className="over-load">Load</th><th>Backup</th>{todo && <th>To do</th>}</tr></thead>
+        <thead><tr><th>Machine</th><th>Now</th>{checked && <th>Services, last 24 hours</th>}<th className="over-load">Load</th>{saved && <th>Backup</th>}{todo && <th>To do</th>}</tr></thead>
         <tbody>
           {shown.map((m) => {
             const checks = services.find((s) => s.name === m.name), says = answers(checks)
@@ -191,8 +192,8 @@ function Machines({ items, live, services, backups }: { items: MachineItem[]; li
                 <td className="fold-mid"><a className="over-name" href={m.href}>{m.name}</a><div className="sub-line">{m.address || (m.st?.found ? 'no address yet' : '')}</div></td>
                 <td className="fold-mid"><span className={`mrow-state ${m.tone}`}><Led tone={m.tone} /><span>{m.text}{m.st?.status === 'running' && m.st.uptime ? ` ${fmtUptime(m.st.uptime)}` : ''}{m.hint ? `, ${m.hint}` : ''}</span></span></td>
                 {checked && <td>{checks && says.text ? <><History rows={mergedHistory(checks)} /><div className={`small ${says.tone ? `${says.tone}-text` : 'muted'}`}>{says.text}</div></> : null}</td>}
-                <td className="over-load">{m.st?.status === 'running' ? <MiniUsage st={m.st} /> : null}</td>
-                <td className="small">{backup.text ? <a className={backup.tone ? `${backup.tone}-text` : 'muted'} href="#/backups"><span className="fold-word">backup </span>{backup.text.replace(/^backup /, '')}</a> : null}</td>
+                <td className="over-load">{m.st?.status === 'running' ? <MiniUsage st={m.st} vm={m.kind === 'vm'} /> : null}</td>
+                {saved && <td className="small">{backup.text ? <a className={backup.tone ? `${backup.tone}-text` : 'muted'} href="#/backups"><span className="fold-word">backup </span>{backup.text.replace(/^backup /, '')}</a> : null}</td>}
                 {todo && <td>{m.drift > 0 || pending > 0 ? <span className="chips">
                   {m.drift > 0 && <a className="badge drift" href={`#/drift/${encodeURIComponent(m.name)}`}>{m.drift} drift</a>}
                   {pending > 0 && <a className="badge warn" href="#/updates">{pending} {pending === 1 ? 'update' : 'updates'}</a>}
