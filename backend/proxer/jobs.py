@@ -381,8 +381,8 @@ class JobRunner:
             elif job.action in ("app-install", "app-remove"):
                 if not job.target:
                     raise JobFailed(f"{job.action} needs a target app")
-                ok = e.install_app(job, job.target) if job.action == "app-install" else \
-                    e.remove_app(job, job.target, job.actor)
+                ok = e.install_app(job, job.target, backup=o.get("backup") is not False) \
+                    if job.action == "app-install" else e.remove_app(job, job.target, job.actor)
             elif job.action == "service-check":
                 ok = e.services(job, names)
             elif job.action in ("pbs-check", "pbs-apply"):

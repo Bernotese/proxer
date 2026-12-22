@@ -233,7 +233,8 @@ def test_two_apps_change_and_new_version(c):
     assert _job(c, "app-install", "one")["status"] == "succeeded" and (c.dir / "one").read_text() == "ONE\n"
     r = c.put("/api/apps/one", json={"app": APP | {"version": "1.1.0", "values": {"title": "New"}}})
     assert r.status_code == 200 and r.json()["update"] is None
-    assert _job(c, "app-install", "one")["status"] == "succeeded" and (c.dir / "one").read_text() == "new\n"
+    assert _job(c, "app-install", "one", backup=False)["status"] == "succeeded"
+    assert (c.dir / "one").read_text() == "new\n"
     assert c.delete("/api/app-sets/notes?version=1.0.0").status_code == 409  # two uses it
     assert c.request("DELETE", "/api/modules/app").status_code == 409
     # taking it out of the workspace only: it keeps running
@@ -329,3 +330,105 @@ def test_checks_of_a_set(c, tmp_path, monkeypatch):  # noqa: F811
     assert _job(c, "app-install", "one")["status"] == "succeeded"
     assert asked == ["http://127.0.0.1:8000/one"]
     assert {(k["name"], k["status"]) for k in c.get("/api/apps/one").json()["checks"]} == {("Up", "ok"), ("Page", "ok")}
+
+
+# --- updates -------------------------------------------------------------------------------------------------
+def _with_images(version, db="postgres:17.6", app="notes:1.0"):
+    compose = f"services: {{app: {{image: '{app}'}}, database: {{image: '{db}'}}}}"
+    data = yaml.safe_load(SET) | {"version": version}
+    data["modules"][1]["inputs"] = {"text": "v" + version[0], "password": {"template": "compose.yaml"}}
+    return {"yaml": yaml.safe_dump(data), "files": {"compose.yaml": compose}}
+
+
+def test_update_backs_up_first_and_keeps_the_database_version(c, monkeypatch):  # noqa: F811
+    from proxer.engine import EngineError
+
+    e, backups, works = c.main.engine, [], [True]
+
+    def backup(r, names=None, opts=None, picked=True):
+        backups.append(list(names))
+        if works[0] is None:
+            raise EngineError("no backup storage")
+        return works[0]
+
+    monkeypatch.setattr(e, "vm_backup", backup)
+    for v, kw in (("4.0.0", {}), ("5.0.0", {"app": "notes:2.0"}), ("6.0.0", {"db": "ghcr.io/x/postgres:18-vector"})):
+        r = c.put("/api/app-sets/notes", json=_with_images(v, **kw))
+        assert r.status_code == 200, r.text
+
+    def save(version):
+        return c.put("/api/apps/one", json={"app": APP | {"version": version}})
+
+    assert c.post("/api/apps", json={"app": APP | {"version": "4.0.0"}}).status_code == 201
+    for _ in range(2):  # neither the first installation nor the same again is an update
+        assert _job(c, "app-install", "one")["status"] == "succeeded" and backups == []
+    assert c.get("/api/apps/one").json()["running"] == "4.0.0"
+
+    p = c.post("/api/apps/preview", json=APP | {"version": "5.0.0"}).json()
+    told = "from 4.0.0 (app: notes:1.0 -> notes:2.0) and backs up web first"
+    assert p["ok"] and any(told in w for w in p["warnings"])
+    assert save("5.0.0").status_code == 200
+    j = _job(c, "configure", "web")  # a run of the whole machine does not update it: it would make no backup
+    assert j["status"] == "succeeded" and "run app-install" in "\n".join(j["log"]) and backups == []
+    assert (c.dir / "one").read_text().strip() == "v4" and c.get("/api/apps/one").json()["running"] == "4.0.0"
+    for bad in (None, False):  # no storage, or the backup failed
+        works[0] = bad
+        j = _job(c, "app-install", "one")
+        assert j["status"] == "failed" and "no update without a backup" in "\n".join(j["log"])
+        assert (c.dir / "one").read_text().strip() == "v4" and c.get("/api/apps/one").json()["running"] == "4.0.0"
+
+    # an update that fails after its backup: the next try keeps that one
+    works[0], backups[:] = True, []
+    real = e._app_run
+    monkeypatch.setattr(e, "_app_run", lambda *a, **k: False)
+    j = _job(c, "app-install", "one")
+    assert j["status"] == "failed" and "save the app with version 4.0.0 again" in "\n".join(j["log"])
+    monkeypatch.setattr(e, "_app_run", real)
+    assert _job(c, "app-install", "one")["status"] == "succeeded" and backups == [["web"]]
+    assert (c.dir / "one").read_text().strip() == "v5" and c.get("/api/apps/one").json()["running"] == "5.0.0"
+
+    # another major version of the database is refused when it is saved, and by the run
+    r = save("6.0.0")
+    assert r.status_code == 422 and "PostgreSQL 17 -> 18" in r.text
+    app = c.main.store.get_app("one")
+    app.version = "6.0.0"
+    c.main.store.save_app(app)
+    j = _job(c, "app-install", "one", backup=False)
+    assert j["status"] == "failed" and "PostgreSQL 17 -> 18" in str(j) and backups == [["web"]]
+
+    # back without a backup, then removed: the data is still that of 17
+    app.version = "4.0.0"
+    c.main.store.save_app(app)
+    assert _job(c, "app-install", "one", backup=False)["status"] == "succeeded" and backups == [["web"]]
+    assert _job(c, "app-remove", "one")["status"] == "succeeded"
+    p = c.post("/api/apps/preview", json=APP | {"version": "6.0.0"}).json()
+    assert p["ok"] and any("may still be there" in w for w in p["warnings"])
+
+
+def test_the_first_run_is_remembered_whoever_does_it(c, monkeypatch):  # noqa: F811
+    e = c.main.engine
+    for v, db in (("4.0.0", "postgres:17"), ("6.0.0", "postgres:18")):
+        assert c.put("/api/app-sets/notes", json=_with_images(v, db=db)).status_code == 200
+    assert c.post("/api/apps", json={"app": APP | {"version": "4.0.0"}}).status_code == 201
+    # an installation that fails halfway may have left a database: it counts, but nothing runs yet
+    real = e._app_run
+    monkeypatch.setattr(e, "_app_run", lambda *a, **k: False)
+    assert _job(c, "app-install", "one")["status"] == "failed"
+    monkeypatch.setattr(e, "_app_run", real)
+    assert c.get("/api/apps/one").json()["running"] is None
+    p = c.post("/api/apps/preview", json=APP | {"version": "6.0.0"}).json()
+    assert not p["ok"] and "PostgreSQL 17 -> 18" in str(p["errors"])
+    # a run of the machine sets the app up too
+    assert _job(c, "configure", "web")["status"] == "succeeded"
+    assert c.get("/api/apps/one").json()["running"] == "4.0.0"
+
+
+@pytest.mark.parametrize("image, kind, major", [
+    ("postgres:17.6-alpine", "postgres", 17), ("ghcr.io/immich/postgres:14-vectorchord0.4@sha256:ab", "postgres", 14),
+    ("pgvector/pgvector:pg17", "postgres", 17), ("timescale/timescaledb:2.1-pg16", "postgres", 16),
+    ("mariadb:latest", "mariadb", None), ("localhost:5000/mysql:8", "mysql", 8),
+    ("prodrigestivill/postgres-backup-local:16", "", None), ("redis:8", "", 8), ("", "", None)])
+def test_database_version_of_an_image(image, kind, major):
+    from proxer.engine.appupdate import _database
+
+    assert _database(image) == (kind, major)

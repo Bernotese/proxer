@@ -922,6 +922,15 @@ class Store:
             data.pop(app_id, None)
             self._save_json("apps.json", data | ({app_id: places} if places else {}))
 
+    def app_running(self, app_id: str) -> dict[str, Any] | None:
+        """What the last app-install that worked has set up (engine/appupdate.py), or the update it is at."""
+        return self._json("apps-running.json", {}).get(app_id)  # type: ignore[attr-defined]
+
+    def save_app_running(self, app_id: str, data: dict[str, Any]) -> None:
+        with self.lock:
+            every: dict = self._json("apps-running.json", {})  # type: ignore[assignment]
+            self._save_json("apps-running.json", every | {app_id: data})
+
     def app_problems(self, machine: str) -> list[str]:
         """Why apps of a machine have no modules, or not all of them."""
         out = []

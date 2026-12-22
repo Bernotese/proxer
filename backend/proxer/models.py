@@ -1138,13 +1138,18 @@ class ModuleRemoveOpts(_Opts):
         return ModuleSelection(id=v).key
 
 
+class AppInstallOpts(_Opts):
+    # An update of an app that runs backs up its machines first. False: go without, e.g. on a physical host.
+    backup: StrictBool = True
+
+
 OPTION_MODELS: dict[str, type[_Opts]] = {"dns-apply": DnsApplyOpts, "proxy-apply": ProxyApplyOpts,
                                          "nas-apply": NasApplyOpts, "vm-backup": VmBackupOpts,
                                          "certificate": CertificateOpts,
                                          "apply": ApplyOpts, "deploy": ApplyOpts, "destroy": DestroyOpts,
                                          "drift": DriftOpts, "power": PowerOpts, "upgrade": UpgradeOpts,
                                          "updates": UpdatesOpts,
-                                         "module-remove": ModuleRemoveOpts}
+                                         "module-remove": ModuleRemoveOpts, "app-install": AppInstallOpts}
 
 
 def check_options(action: str, options: dict[str, Any] | None) -> dict[str, Any]:

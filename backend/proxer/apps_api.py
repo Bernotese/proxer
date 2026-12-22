@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from . import __version__, integrations
 from .access import Machines, need
 from .certificates_api import check_target
-from .engine import publish, setdraft, setshare
+from .engine import appupdate, publish, setdraft, setshare
 from .engine.appsets import (
     APP_SECRETS,
     FILE_NAME_RE,
@@ -28,6 +28,7 @@ from .engine.appsets import (
     SET_FILE,
     AppSet,
     AppSetError,
+    Derived,
     LoadedSet,
     Placed,
     address_of,
@@ -254,6 +255,22 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         db = spec.needs.database
         if db and db.machine and any(base_id(k) == "firewall" for k, _ in every[db.machine]):
             out.warnings.append(f"{db.machine} has a firewall: it has to let the app in on port {db.port}")
+        running = store.app_running(spec.id)
+        if change := appupdate.compare(running, spec, Derived(out.own, out.shared, out.checks)):
+            if change.jumps and (running or {}).get("removed"):
+                out.warnings.append(f"data of an earlier app '{spec.id}' may still be there: "
+                                    f"{'; '.join(change.jumps)}. The database does not start "
+                                    "with data of another major version")
+            elif change.jumps:
+                out.errors.append(appupdate.jump_error(change))
+            hosts = [n for n, vm in vms.items() if isinstance(vm, Host)]
+            out.warnings.append(f"app-install updates it from {change.before}" + (
+                f" ({change.text})" if change.text else "") + (
+                f". Proxmox cannot back up the physical host {', '.join(hosts)}: do it yourself and start the run "
+                "with backup=false" if hosts else f" and backs up {' and '.join(vms)} first"))
+            if nas := [found.spec.ask[k].label or k for k, v in spec.values.items()
+                       if k in found.spec.ask and str(v).startswith("nas:")]:
+                out.warnings.append(f"what is on the NAS is not in that backup: {', '.join(nas)}")
         if old and old.version != spec.version:
             try:
                 gone = [m.key for m in store.app_modules(old).modules if m.key not in {p.module.key for p in out.own}]
@@ -479,8 +496,10 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         newest = store.get_set(spec.set)
         update = newest.version if newest and newest.spec and not newest.errors and found and \
             version_tuple(newest.version) > version_tuple(found.version) else None
+        running = store.app_running(spec.id) or {}
         return {"app": spec.model_dump(mode="json"), "name": spec.name or (found.spec.name if found and found.spec
                                                                          else spec.id),
+                "running": running.get("version") if running.get("installed") else None,
                 "url": address_out(spec)["url"], "problem": problem, "modules": own, "shared": shared, "update": update,
                 "secrets_set": sorted(stored_keys(spec.id)),
                 "status": "failed" if "failed" in states else "unknown" if "unknown" in states else
