@@ -130,6 +130,17 @@ class ServiceChecks:
                 return []
             return self._record(name, data, results, None)
 
+    def add(self, name: str, module: str, check: dict) -> list[dict]:
+        """One more check of a module of the machine, with its first answer. Replaces one of the same name."""
+        spec = {k: v for k, v in check.items() if k not in ("status", "reason", "ms", "checked")}
+        with self._lock:
+            data, key = self.load(name), f"/{module}"
+            mod = data["modules"].setdefault(key, {"module": module, "source": "", "applied": time.time(),
+                                                   "checks": []})
+            mod["checks"] = [*(c for c in mod["checks"] if c["name"] != spec["name"]), spec]
+            return self._record(name, data, {f"{key}/{spec['name']}": {
+                k: check[k] for k in ("status", "reason", "ms", "checked")}}, None)
+
     def record(self, name: str, results: dict[str, dict], error: str | None = None) -> list[dict]:
         """New answers of a machine. ``error``: why the machine could not be asked at all. Returns what
         changed: [{vm, module, name, status, reason}] and, with module None, the machine itself."""

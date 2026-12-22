@@ -92,6 +92,26 @@ def _is_ip(v: str) -> bool:
     return True
 
 
+ADDRESS_CHECK = "Address"
+
+
+def check_of(store: Any, app: App, address: Address) -> dict[str, Any] | None:
+    """The service check of the app's address: asked on the app's machine, by the name and through the proxy, without
+    DNS. A home network often cannot reach its own public address, which says nothing about the application."""
+    a = app.address
+    if not a.name or not a.proxy:
+        return None  # without a proxy the checks of the modules ask the same
+    integ = store.get_integration(a.proxy)
+    host = (urlsplit(integ.endpoint).hostname or "") if integ else ""
+    if host == "localhost" or _is_ip(host) and ipaddress.ip_address(host).is_loopback:
+        host = _target(store, app, address)[0]
+    if not host:
+        return None
+    cert = certificate_of(store, app)
+    return {"name": ADDRESS_CHECK, "http": f"{'https' if a.certificate else 'http'}://{a.name}/", "address": host,
+            "expect": ["2xx", "3xx", "4xx"], "verify": bool(cert and not cert.staging)}
+
+
 def record_of(store: Any, app: App, address: Address) -> AppRecord:
     value, error = _target(store, app, address)
     if error:

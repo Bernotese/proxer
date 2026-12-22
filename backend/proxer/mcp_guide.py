@@ -484,6 +484,8 @@ publish {port, scheme, websockets, max_upload_mb, timeout_seconds} for its addre
   belongs to the app. Strings and {template: file} may use app.id, app.name, app.machine, values.<question>,
   secrets.<key>, needs.database.{use, engine, host, port, name, user, password}, address.{url, host, name};
   {file: name} takes a file as it is. `once: true` for a module that has no `instances`.
+checks: [{name, http | tcp | service, expect, contains, when}] prove that the application answers (no command, no
+secrets); app-install fails when one does.
 With `bundled` the compose file has to start the database itself, as a service named `database`:
 {% if needs.database.use == 'bundled' %}...{% endif %}.
 A set holds no commands and names no secret of the store. Use fixed image versions. check_app_set, then save_app_set.

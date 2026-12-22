@@ -1226,6 +1226,15 @@ def _run_module(conn: Connection, vm: dict, mod: Module, inputs: dict, facts: di
         one(mod.handlers[h], f"handler {h}")
 
 
+def with_checks(mods: dict[str, Module], more: dict[str, list[dict]]) -> dict[str, Module]:
+    """The modules with these checks added to their own (those an app set brings)."""
+    out = ModuleMap(mods)
+    for key, checks in more.items():
+        if checks and key in out:
+            out[key] = out[key].model_copy(update={"checks": [*out[key].checks, *checks]})
+    return out
+
+
 def render_checks(mod: Module, given: dict, vm: dict, facts: dict) -> tuple[list[dict], list[tuple[str, str]]]:
     """(the module's service checks for this machine, [(name, why it cannot be asked)]). Secret inputs do not
     exist here, and a value that refers to a secret is refused: checks are stored and shown as they are."""

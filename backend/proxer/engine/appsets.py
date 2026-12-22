@@ -38,6 +38,7 @@ from .modules import (
     render_value,
     resolve_inputs,
 )
+from .servicechecks import check_label, lint_checks, normalize
 
 SET_FILE = "set.yaml"
 APP_SECRETS = "_app."  # scope of an app's secrets, and the place of its approvals: inputs/_app.<id>/<key>
@@ -201,6 +202,8 @@ class AppSet(BaseModel):
     publish: SetPublish | None = None
     secrets: dict[str, SetSecret] = Field(default_factory=dict)
     modules: list[SetModule] = Field(min_length=1)
+    # What proves that the application answers, written like the service checks of a module; asked on the app's machine.
+    checks: list[dict[str, Any]] = Field(default_factory=list, max_length=20)
 
     @field_validator("id")
     @classmethod
@@ -341,6 +344,15 @@ def lint_set(aset: AppSet, folder: Path) -> list[str]:
         errors.append("modules: at least one has to belong to the app (not `shared`)")
     texts, bad = _texts(aset, folder)
     errors += bad
+    if any("loop" in c or "command" in c for c in aset.checks):
+        errors.append("checks: `loop` and `command` are for modules, a set asks with http, tcp or service")
+    errors += lint_checks(aset.checks, set())
+    if re.search(r"\bsecrets\b|needs\.database\.password", said := str(aset.checks)) or any(
+            q.type == "secret" and re.search(rf"\bvalues\.{k}\b", said) for k, q in aset.ask.items()):
+        errors.append("checks: a check is stored and shown, so it works without secrets")
+    for c in aset.checks:
+        texts += [(f"check '{check_label(c)}'", f"{{{{ {v} }}}}" if k == "when" else v)
+                  for k, v in c.items() if isinstance(v, str)]
     if aset.publish:
         texts.append(("publish.port", str(aset.publish.port)))
     env = make_env(None)
@@ -417,6 +429,7 @@ class Derived(NamedTuple):
     """The modules an app comes down to: its own, and the shared ones it needs on a machine."""
     own: list[Placed]
     shared: list[Placed]
+    checks: list[dict[str, Any]] = []  # the set's own ones; they belong to its last module (see ``last``)
 
     def on(self, machine: str) -> list[ModuleSelection]:
         return [p.module for p in self.own if p.machine == machine]
@@ -424,6 +437,11 @@ class Derived(NamedTuple):
     @property
     def modules(self) -> list[ModuleSelection]:
         return [p.module for p in self.own]
+
+    @property
+    def last(self) -> str:
+        """The module that has the application running when it is done: the set's own last one."""
+        return self.own[-1].module.key
 
 
 def _database(need: DatabaseNeed, app: App, site: Site | None) -> tuple[dict[str, Any], list[Placed], list[Placed]]:
@@ -557,7 +575,22 @@ def derive(aset: AppSet, folder: Path, app: App, stored: set[str] | None = None,
         else:
             own.append(Placed(app.machine, ModuleSelection(id=m.id, instance=None if m.once else app.id,
                                                            inputs=inputs)))
-    return Derived(own, shared)
+    return Derived(own, shared, _checks(aset, env, ctx))
+
+
+def _checks(aset: AppSet, env: Any, ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    out = []
+    for raw in aset.checks:
+        try:
+            cond = raw.get("when", True)
+            if not (cond if isinstance(cond, bool) else env.compile_expression(str(cond))(**ctx)):
+                continue
+            check = render_value(env, {k: v for k, v in raw.items() if k != "when"}, ctx)
+            normalize(check)
+        except (TemplateError, TypeError, ValueError, KeyError) as e:
+            raise AppSetError(f"check '{check_label(raw)}': {e}") from None
+        out.append(check)
+    return out
 
 
 class _Nowhere:

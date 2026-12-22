@@ -20,13 +20,13 @@ from ..openchanges import OpenChanges
 from ..proxmox import ProxmoxClient, ProxmoxError, StatusService
 from ..servicechecks import ServiceChecks
 from ..store import BASELINE_SECRETS, JOB_SECRETS, Store, input_secret_name
-from . import EngineError, Reporter, cancelled
+from . import EngineError, Reporter, cancelled, publish
 from .appsets import APP_SECRETS, AppSetError, Derived, with_requires
 from .containers import ensure_login
 from .images import ImageBuilder
-from .modules import RunResult, base_id, run_modules, vm_context
+from .modules import RunResult, base_id, run_modules, vm_context, with_checks
 from .publish import Publisher
-from .servicechecks import ask_all
+from .servicechecks import ask_all, normalize
 from .ssh import Connection, SSHConnection
 from .steps import StepError
 from .survey import survey
@@ -321,14 +321,15 @@ class Engine:
     def configure(self, r: Reporter, names: list[str] | None = None, check_only: bool = False,
                   modules: list[ModuleSelection] | None = None, secrets: dict | None = None,
                   place: str | None = None, remove: bool = False, only: set[str] | None = None,
-                  stop: bool = False) -> list[RunResult]:
+                  stop: bool = False, addresses: bool = True) -> list[RunResult]:
         """Run modules on guests. ``modules=None``: each VM's own modules (baseline first). A list: exactly
         these modules with these inputs on every VM in ``names`` (a job's own module list); ``secrets``
         then holds the stored secret inputs of that list and wins over the VM's own;
         ``place`` says whose list it is (``_job.<id>``). A module reads only secrets that are approved for it
         there (grants.py), whoever or whatever started the run. ``only``: of the machines' modules just these
         (keys); ``remove``: run their `remove` steps instead (see remove_module);
-        ``stop``: after a module that failed, the others of that machine do not run."""
+        ``stop``: after a module that failed, the others of that machine do not run; ``addresses``: ask the addresses
+        of the machine's apps too (app-install does it itself, after it has set them up)."""
         baseline = self.store.load_baseline()
         vms = [v for v in self.store.list_machines() if (names is None or v.name in names)
                and (modules is not None or self.store.selections(v, baseline))]
@@ -380,7 +381,8 @@ class Engine:
                     ctx = vm_context(vm, host, self._pve_config(c, vm), assigned=assigned)
                     was = self.open.guest_of(vm, mods, baseline) if modules is None and not remove else {}
                     was = {k: m for k, m in was.items() if only is None or k in only}
-                    res = run_modules(conn, ctx, sels, mods,
+                    asked = with_checks(mods, self._app_checks(vm, addresses)) if modules is None else mods
+                    res = run_modules(conn, ctx, sels, asked,
                                       run_secrets, r, check_only=check_only, vault=self.store.vault,
                                       actor=_actor(r), check=self.store.grants.checker(places, mods),
                                       stored=stored, sleep=self.health_sleep, remove=remove,
@@ -501,7 +503,7 @@ class Engine:
             runs[name] = with_requires([*(m.key for m in found.on(name)), *(i for i in have if base_id(i) in shared)],
                                        have, mods)
         ok = all(self._app_run(r, name, only) for name, only in runs.items())  # stops at the first that fails
-        ok = ok and Publisher(self, r, _actor(r)).up(app)
+        ok = ok and Publisher(self, r, _actor(r)).up(app) and self._ask_address(r, app, found.last)
         r.log(f"✔ app '{app_id}' runs on {app.machine}" if ok else
               f"! app '{app_id}' is not completely set up on {app.machine}; the run can be repeated")
         return ok
@@ -509,8 +511,45 @@ class Engine:
     def _app_run(self, r: Reporter, name: str, only: set[str], remove: bool = False) -> bool:
         if not only:
             return True
-        res = self.configure(r, [name], only=only, remove=remove, stop=True)
+        res = self.configure(r, [name], only=only, remove=remove, stop=True, addresses=False)
         return bool(res) and not any(x.failed for x in res) and not cancelled(r)
+
+    def _app_checks(self, vm: Machine, addresses: bool) -> dict[str, list[dict]]:
+        """The checks the sets of this machine's apps bring, by the module they are added to."""
+        out: dict[str, list[dict]] = {}
+        for app in self.store.list_apps(vm.name):
+            try:
+                found = self.store.app_modules(app)
+            except AppSetError:
+                continue  # it has no modules either
+            if app.machine != vm.name:
+                continue
+            out[found.last] = list(found.checks)
+            # only once it has been set up; before that nothing answers there
+            if addresses and any(p["kind"] == "proxy" and p["name"] == app.address.name
+                                 for p in self.store.app_places(app.id)) \
+                    and (check := publish.check_of(self.store, app, self.address)):
+                out[found.last].append(check)
+        return out
+
+    def _ask_address(self, r: Reporter, app: App, module: str) -> bool:
+        """Does the app answer under its name? The last thing app-install wants to know."""
+        raw = publish.check_of(self.store, app, self.address)
+        if raw is None:
+            return True
+        check, vm = normalize(raw), self.store.get_machine(app.machine)
+        assert vm is not None  # _app checked it
+        host = self.address(vm)
+        if not host:
+            return True
+        got = ask_all(self.connect(vm, host), [check], sleep=self.health_sleep, stop=lambda: cancelled(r))[0]
+        ok = got["status"] == "ok"
+        r.log(f"{'✔' if ok else '✘'} {check['target']}: {'answers' if ok else got['reason']}"
+              + ("" if ok else ". The application itself answers on its machine, so look at the proxy"))
+        r.event("task", vm=vm.name, module=module, step=f"check: {check['name']}", detail=got["reason"] or "",
+                status="ok" if ok else "failed")
+        self._services_changed(self.service_state.add(vm.name, module, {**check, **got}))
+        return ok
 
     def remove_app(self, r: Reporter, app_id: str, actor: str | None = None) -> bool:
         """Take an app off its machine: the `remove` steps of its own modules, then its file, the secrets that were
