@@ -61,6 +61,10 @@ class Usage:
         for app in store.list_apps():
             for name in app.machines:
                 self._machine(("app", app.id), name, "runs on it" if name == app.machine else "its database")
+            a = app.address
+            for conn, how in ((a.dns, "DNS record"), (a.proxy, "proxy host")):
+                if conn:
+                    self._add(("app", app.id), ("integration", conn), how)
         for sel in baseline.modules:
             self._add(("baseline", "baseline"), ("module", sel.id), "" if baseline.enabled else "baseline is off")
         for name in baseline.exclude:

@@ -903,6 +903,25 @@ class Store:
             if any(s.type == "secret" for s in found.spec.ask.values()) else set()
         return appsets.derive(found.spec, Path(found.path), app, stored, self)
 
+    def app_port(self, app: App) -> tuple[int, appsets.SetPublish]:
+        """The port the app answers on, and what its set says about it. Raises AppSetError."""
+        found = self.get_set(app.set, app.version)
+        if found is None or found.spec is None or found.errors:
+            raise AppSetError(f"the set {app.set} {app.version} does not load")
+        if found.spec.publish is None:
+            raise AppSetError("address: this set does not say what to publish")
+        return appsets.port_of(found.spec, appsets.answers(found.spec, app)), found.spec.publish
+
+    def app_places(self, app_id: str) -> list[dict]:
+        """Where the app's address has been set up (.proxer/apps.json): [{kind, connection, name}]."""
+        return self._json("apps.json", {}).get(app_id) or []  # type: ignore[attr-defined]
+
+    def save_app_places(self, app_id: str, places: list[dict]) -> None:
+        with self.lock:
+            data: dict = self._json("apps.json", {})  # type: ignore[assignment]
+            data.pop(app_id, None)
+            self._save_json("apps.json", data | ({app_id: places} if places else {}))
+
     def app_problems(self, machine: str) -> list[str]:
         """Why apps of a machine have no modules, or not all of them."""
         out = []

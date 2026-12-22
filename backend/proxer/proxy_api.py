@@ -15,6 +15,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
+from .engine import publish
 from .engine.proxy import ProxyImport, adopt, desired_hosts, owned_hosts
 from .engine.service import Engine
 from .integrations import IntegrationError, parse_config, provider_class
@@ -75,7 +76,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, get_integration: Cal
         integ, cfg = _proxy(integration_id)
         st = store.integration_state(integ.id)
         desired = [{**w.spec.model_dump(mode="json", exclude_none=True), "key": w.key, "address": w.forward_host,
-                    "error": w.error} for w in desired_hosts(cfg, store.list_machines(), engine.address)]
+                    "error": w.error, "app": w.app} for w in desired_hosts(
+                        cfg, store.list_machines(), engine.address, publish.hosts(store, integ.id))]
         return {"id": integ.id, "report": st.get("proxy"), "desired": desired,
                 "owned": [{"id": i, "domains": sorted(d)} for i, d in sorted(owned_hosts(st).items())],
                 "certificates": st.get("proxy_certs") or {}}

@@ -20,43 +20,43 @@ from .vault import Principal, Vault, VaultError, access_level, allows
 log = logging.getLogger(__name__)
 
 
+def check_target(store: Store, vault: Vault, who: Principal, cert: Certificate, old: Certificate | None) -> None:
+    """The run writes the entry with the job's rights, not the author's (like secret references in a
+    spec, main._check_secret_rights): whoever points a certificate at an entry needs write access to
+    its environment, and jobs must be allowed there."""
+    try:
+        meta = vault.meta(cert.secret_name)
+        env_id = (meta or {}).get("env") or cert.secret_env
+        env = vault.env(env_id)
+    except VaultError as e:
+        raise HTTPException(500, str(e)) from None
+    same = old is not None and old.secret_name == cert.secret_name and (meta or old.secret_env == cert.secret_env)
+    if not who.admin and not same and not allows(access_level(env, who), "write"):
+        log.warning("%s: refused the target secret of certificate %s", who.actor, cert.id)
+        raise HTTPException(403, f"target secret: you may not write secrets in the environment '{env_id}'"
+                            if meta is None else
+                            f"target secret: '{cert.secret_name}' is not an entry you may write")
+    if env is None:
+        raise HTTPException(422, f"secret_env: no secret environment '{env_id}'")
+    if meta and meta.get("kind") != "certificate":
+        raise HTTPException(422, f"secret: '{cert.secret_name}' exists and is a {meta.get('kind')}, not a "
+                                 "certificate")
+    if not env.get("jobs"):
+        raise HTTPException(422, f"secret_env: jobs may not use the environment '{env_id}', so a run could not "
+                                 "store the certificate there")
+    other = next((c.id for c in store.list_certificates()
+                  if c.id != cert.id and c.secret_name == cert.secret_name), None)
+    if other:
+        raise HTTPException(422, f"secret: '{cert.secret_name}' is already the target of the certificate "
+                                 f"'{other}'")
+
+
 def register(app: FastAPI, *, store: Store, vault: Vault,
              commit: Callable[[Request, str], AbstractContextManager[Change]],
              principal: Callable[[Request], Principal]) -> None:
     def _out(cert: Certificate, state: dict) -> dict:
         return {**cert.model_dump(mode="json"), "secret_name": cert.secret_name,
                 "status": certs.status(cert, state.get(cert.id) or {})}
-
-    def _check_target(request: Request, cert: Certificate, old: Certificate | None) -> None:
-        """The run writes the entry with the job's rights, not the author's (like secret references in a
-        spec, main._check_secret_rights): whoever points a certificate at an entry needs write access to
-        its environment, and jobs must be allowed there."""
-        try:
-            meta = vault.meta(cert.secret_name)
-            env_id = (meta or {}).get("env") or cert.secret_env
-            env = vault.env(env_id)
-        except VaultError as e:
-            raise HTTPException(500, str(e)) from None
-        who = principal(request)
-        same = old is not None and old.secret_name == cert.secret_name and (meta or old.secret_env == cert.secret_env)
-        if not who.admin and not same and not allows(access_level(env, who), "write"):
-            log.warning("%s: refused the target secret of certificate %s", who.actor, cert.id)
-            raise HTTPException(403, f"target secret: you may not write secrets in the environment '{env_id}'"
-                                if meta is None else
-                                f"target secret: '{cert.secret_name}' is not an entry you may write")
-        if env is None:
-            raise HTTPException(422, f"secret_env: no secret environment '{env_id}'")
-        if meta and meta.get("kind") != "certificate":
-            raise HTTPException(422, f"secret: '{cert.secret_name}' exists and is a {meta.get('kind')}, not a "
-                                     "certificate")
-        if not env.get("jobs"):
-            raise HTTPException(422, f"secret_env: jobs may not use the environment '{env_id}', so a run could not "
-                                     "store the certificate there")
-        other = next((c.id for c in store.list_certificates()
-                      if c.id != cert.id and c.secret_name == cert.secret_name), None)
-        if other:
-            raise HTTPException(422, f"secret: '{cert.secret_name}' is already the target of the certificate "
-                                     f"'{other}'")
 
     @app.get("/api/certificates")
     def list_certificates() -> dict:
@@ -101,7 +101,7 @@ def register(app: FastAPI, *, store: Store, vault: Vault,
             raise HTTPException(422, f"dns: {e}") from None
         if cert.deploy and store.get_jobdef(cert.deploy) is None:
             raise HTTPException(422, f"deploy: no job '{cert.deploy}'")
-        _check_target(request, cert, old)
+        check_target(store, vault, principal(request), cert, old)
         with commit(request, f"proxer: {'update' if old else 'add'} certificate {cert_id}"):
             store.save_certificate(cert)
         return get_certificate(cert_id)

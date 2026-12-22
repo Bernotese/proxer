@@ -90,6 +90,43 @@ has to be open to the machine already, and the user the app runs as needs write 
 **Docker** that comes from the distribution (`docker.io`) is replaced with Docker's own packages when an app brings the
 module `docker` to a machine. Images, volumes and containers stay; the preview says so.
 
+## The address of an app
+
+An app whose set says what it publishes can have a DNS name, with a record on a DNS connection, a host on a proxy
+connection and a certificate. All of it is optional; without it the app is at the address and port of its machine.
+
+```yaml
+# in apps/<id>.yaml
+address: {name: docs.example.com, dns: cloudflare, proxy: npm, certificate: certs/wildcard}
+```
+
+| Key | Meaning |
+|---|---|
+| `name` | The full DNS name |
+| `dns` | The DNS connection that gets the record. Empty: Proxer makes none, for example because a wildcard record covers the name |
+| `proxy` | The proxy connection that gets a host for the name. Empty: the name leads to the machine, and the port stays in the URL |
+| `certificate` | A certificate of the secret store, `npm:<id or name>` for one the proxy has, or `new`: Proxer writes a [certificate definition](user-guide.md) with the app's id and issues it over the DNS connection. Empty: plain HTTP. With one, the proxy sends HTTP on to HTTPS |
+| `target` | Where the record points instead of to the proxy (or the machine): an address or another name. Needed when the proxy is reached from outside through another address |
+| `access_list` | An access list of the proxy, by its name |
+
+`POST /api/apps/offers` with a `name` shows what there is for it: the zones it fits and their records, a proxy host that has
+it already, certificates that cover it (a wildcard covers one level) and the connections that can prove it for a new
+one. The preview asks the connections too and says for the record and the host whether they are missing, right,
+different or in the way.
+
+- `app-install` sets the address up last: certificate, proxy host, DNS record. It changes only what belongs to this app;
+  other differences on the connections wait for `dns-apply` and `proxy-apply`.
+- **What Proxer did not create stays as it is.** A record or proxy host with the same name is a conflict and the run
+  fails. Saving the app with `take_over: true` makes it Proxer's own, and the next run changes it. An access list it
+  has is kept. A proxy host that serves other names too is not taken over this way.
+- Another name, or none: the next `app-install` removes the old record and host, once the new ones work. `app-remove` removes both first. A
+  certificate definition stays and is renewed until you delete it.
+- A renewed certificate is brought to the proxy by the run that renews it.
+- The entries belong to the app, not to the lists of the connections. An app whose set does not load keeps its address.
+- After `DELETE /api/apps/<id>` nobody wants the record and the host any more: the next `dns-apply` and `proxy-apply`
+  remove them.
+- Accounts limited to some machines cannot give an app an address or change it.
+
 ## The set
 
 A folder `sets/<id>/<version>/` with `set.yaml` and the files it uses, side by side.
@@ -107,6 +144,7 @@ ask:
   documents: {type: storage, label: Where the documents live}
 needs:
   database: {engine: postgresql, options: [bundled, existing, new], default: bundled, min_version: "14"}
+publish: {port: "{{ values.port }}", max_upload_mb: 0}
 secrets:
   secret_key: {length: 64}
 
@@ -119,6 +157,7 @@ modules:
         DB_PASSWORD={{ needs.database.password }}
         SECRET_KEY={{ secrets.secret_key }}
         MAIL_PASSWORD={{ values.mail_password }}
+        PAPERLESS_URL={{ address.url }}
 ```
 
 | Key | Meaning |
@@ -127,6 +166,7 @@ modules:
 | `name`, `description`, `notes`, `category`, `icon`, `homepage`, `min_proxer` | As in a module |
 | `ask` | The questions, written like the inputs of a module ([modules.md](modules.md#inputs)): type, label, default, `required`, limits, `pattern`. Also `storage`: in templates it is the folder |
 | `needs.database` | `engine` (one or a list), `options` out of `bundled`, `existing`, `new`, `default`, `min_version`, `max_version` (`17` allows 17.x; with several engines `{postgresql: 14, mariadb: "10.5"}`), `extensions` of PostgreSQL. Without it the app has no database Proxer knows of |
+| `publish` | What people open: `port` on the machine (a number or a template with `values`), `scheme` (`http`), and for a proxy `websockets`, `max_upload_mb` (0 = no limit), `timeout_seconds`. Without it an app of the set has no address |
 | `secrets` | Generated once per app on the first run, never asked: `length` (32), `charset` (`alnum`) |
 | `machine` | A suggestion: `cores`, `memory_mb`, `root_gb` |
 | `modules` | `id`, `inputs`, `shared: true` for a module of the machine, `once: true` for an own module that cannot be there several times (it has no `instances`) |
@@ -134,6 +174,9 @@ modules:
 **Values.** A string in `inputs` is a template with `app.id`, `app.name`, `app.machine`, `values.<question>` and
 `secrets.<key>`, and the filters of modules. `{template: <file>}` is a file of the set filled in the same way,
 `{file: <file>}` one taken as it is. A secret appears as a reference, so it reaches neither git nor the preview.
+
+**The address in templates** is `address` with `url` (what people type, also without a DNS name), `host` and `name` (empty
+without one). It is there when the set has `publish`.
 
 **The database in templates** is `needs.database` with `use`, `engine`, `host`, `port`, `name`, `user` and `password`. With
 `bundled` the compose file starts it as a service named `database`, which is then the `host`:

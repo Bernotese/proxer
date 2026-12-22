@@ -2042,6 +2042,9 @@ def secret_usage() -> dict[str, list[dict]]:
             scan([m.inputs for m in store.app_modules(app_).modules], "app", app_.id)
         except AppSetError:
             scan(app_.values, "app", app_.id)
+        cert_ = app_.address.certificate
+        if cert_ and not cert_.startswith("npm:"):
+            add(cert_, "app", app_.id)
     for jd in store.list_jobdefs():
         scan(jd.model_dump(mode="json"), "job", jd.id)
     for integ in store.list_integrations():
@@ -2730,6 +2733,7 @@ def integration_types() -> list[dict]:
 def get_integration(integration_id: str) -> dict:
     """One connection with its last DNS check (``dns``), the records Proxer owns there (``owned``) and
     the records it wants right now (``desired``, worked out from the spec without asking the product)."""
+    from .engine import publish
     from .engine.dns import desired_records
     from .integrations import parse_config, provider_class
     from .integrations.dns import DnsConfig
@@ -2741,7 +2745,8 @@ def get_integration(integration_id: str) -> dict:
     try:
         cfg = parse_config(provider_class(integ), integ.config)
         if isinstance(cfg, DnsConfig):
-            wanted, notes = desired_records(cfg, store.list_machines(), engine.address)
+            wanted, notes = desired_records(cfg, store.list_machines(), engine.address,
+                                            publish.records(store, integ.id, engine.address))
             out["desired"] = [{"name": w.record.name, "type": w.record.type, "value": w.record.value,
                                "ttl": w.record.ttl, "source": w.source} for w in wanted]
             out["notes"] = notes
@@ -2778,10 +2783,13 @@ def _proxy_certificate_rights(request: Request, integ: Integration, was: Integra
     credentials), and each must be a certificate that jobs may use."""
     from .integrations.http import same_target
 
-    names = store_certificates(integ)
+    # the apps with a host here send theirs to the same endpoint
+    apps = [a.address.certificate for a in store.list_apps() if a.address.proxy == integ.id and a.address.certificate
+            and not a.address.certificate.startswith("npm:") and vault.exists(a.address.certificate)]
+    names = list(dict.fromkeys([*store_certificates(integ), *apps]))
     if not names:
         return
-    old = store_certificates(was) if was is not None and same_target(integ, was) else []
+    old = [*store_certificates(was), *apps] if was is not None and same_target(integ, was) else []
     _check_secret_rights(request, {n: {"generate": False, "env": None} for n in names},
                          {n: {"generate": False, "env": None} for n in old})
     for name in names:
@@ -2828,6 +2836,10 @@ def delete_integration(integration_id: str, request: Request) -> dict:
                     if st.action in INTEGRATION_ACTIONS and st.target == integration_id})
     if users:
         raise HTTPException(409, f"connection {integration_id} is used by the job(s) {', '.join(users)}; change "
+                                 "those first")
+    apps = sorted(a.id for a in store.list_apps() if integration_id in (a.address.dns, a.address.proxy))
+    if apps:
+        raise HTTPException(409, f"connection {integration_id} has the address of the app(s) {', '.join(apps)}; change "
                                  "those first")
     with _commit(request, f"proxer: remove connection {integration_id}"):
         if not store.delete_integration(integration_id):
@@ -2968,7 +2980,7 @@ def _commit_author(request: Request) -> str | None:
 register_hub(app, hub=hub, author=_commit_author, approvals=_approvals)
 register_apps(app, store=store, engine=engine, hub=hub, runs=runner.all, commit=_commit, actor=_actor,
               author=_commit_author, machines=_machines, approvals=_approvals, check_rights=_check_secret_rights,
-              secret_names=_selection_secrets)
+              secret_names=_selection_secrets, principal=_principal)
 
 
 def _install_for_setup(kind: str, name: str, request: Request) -> None:

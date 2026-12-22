@@ -15,7 +15,7 @@ import yaml
 from pydantic import ValidationError
 
 from ..grants import freeze
-from ..models import VM, App, Host, Machine, ModuleSelection
+from ..models import VM, App, Certificate, Host, Machine, ModuleSelection
 from ..openchanges import OpenChanges
 from ..proxmox import ProxmoxClient, ProxmoxError, StatusService
 from ..servicechecks import ServiceChecks
@@ -25,6 +25,7 @@ from .appsets import APP_SECRETS, AppSetError, Derived, with_requires
 from .containers import ensure_login
 from .images import ImageBuilder
 from .modules import RunResult, base_id, run_modules, vm_context
+from .publish import Publisher
 from .servicechecks import ask_all
 from .ssh import Connection, SSHConnection
 from .steps import StepError
@@ -484,7 +485,8 @@ class Engine:
 
     def install_app(self, r: Reporter, app_id: str) -> bool:
         """Set an app up, or bring it to its spec again: run its modules, and before them the modules of the machine
-        they need. The other modules of the machine do not run. A database on another machine comes first."""
+        they need, then its address. The other modules of the machine do not run. A database on another machine comes
+        first."""
         app, found = self._app(app_id)
         mods = self.store.modules()
         runs = {}
@@ -499,6 +501,7 @@ class Engine:
             runs[name] = with_requires([*(m.key for m in found.on(name)), *(i for i in have if base_id(i) in shared)],
                                        have, mods)
         ok = all(self._app_run(r, name, only) for name, only in runs.items())  # stops at the first that fails
+        ok = ok and Publisher(self, r, _actor(r)).up(app)
         r.log(f"✔ app '{app_id}' runs on {app.machine}" if ok else
               f"! app '{app_id}' is not completely set up on {app.machine}; the run can be repeated")
         return ok
@@ -521,7 +524,9 @@ class Engine:
             if not mod.remove:
                 raise EngineError(f"module '{own.key}' does not say how it is removed (no `remove` steps). Delete the "
                                   f"app from the workspace only; what it set up stays on {name}")
-        if not all(self._app_run(r, name, {m.key for m in found.on(name)}, remove=True) for name in app.machines):
+        # the address first: nobody is led to an application that is about to go
+        if not Publisher(self, r, _actor(r)).down(app) or \
+                not all(self._app_run(r, name, {m.key for m in found.on(name)}, remove=True) for name in app.machines):
             r.log(f"! the app '{app_id}' stays in the workspace, because its removal did not finish")
             return False
         who = actor or "proxer"
@@ -1066,6 +1071,11 @@ class Engine:
         from . import certs
 
         return certs.run(self, r, target, force, on_each)
+
+    def certificate_changed(self, r: Reporter, cert: Certificate) -> bool:
+        """Bring a new certificate to the proxies of the apps that use it."""
+        return all([Publisher(self, r, _actor(r)).renew(a) for a in self.store.list_apps()
+                    if a.address.proxy and a.address.certificate == cert.secret_name])
 
     # --- images ----------------------------------------------------------------------
     def build_image(self, r: Reporter, image_id: str) -> int:

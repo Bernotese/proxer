@@ -1737,6 +1737,9 @@ proxer app install notes        # in the container; `proxer app list` shows ever
 proxer app remove notes         # its data and generated passwords stay
 ```
 
+An app can have its own DNS name, proxy host and certificate, new ones or some that are there already
+([the address of an app](app-sets.md#the-address-of-an-app)).
+
 The machine's module list shows what an app brings. You change it in the app, not on the machine.
 
 ### Service checks: does it really answer?

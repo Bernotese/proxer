@@ -522,6 +522,57 @@ class AppNeeds(BaseModel):
     database: DatabaseChoice | None = None
 
 
+NEW_CERTIFICATE = "new"
+
+
+class AppAddress(BaseModel):
+    """Where people reach the app. Without a name: at the address and port of its machine."""
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field("", description="Full DNS name, e.g. docs.example.com.")
+    dns: str = Field("", description="DNS connection that gets the record for the name. Empty: Proxer makes none.")
+    proxy: str = Field("", description="Proxy connection that gets a host for the name. Empty: the name leads to the "
+                                       "machine itself.")
+    target: str = Field("", description="Where the DNS record points (an address or a name). Empty: to the proxy, or "
+                                        "to the machine when there is none.")
+    certificate: str = Field("", max_length=300, description="For HTTPS on the proxy: a certificate of the secret "
+                             "store, npm:<id or name> for one the proxy has, or `new` to have one issued. Empty: HTTP.")
+    access_list: str | None = Field(None, max_length=120, description="Access list of the proxy, by its name.")
+
+    @field_validator("name", "target")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        v = v.strip().lower().rstrip(".")
+        if v and (not DNS_NAME_RE.match(v) or len(v) > 253) and not re.match(r"^[0-9a-f:]*:[0-9a-f:.]*$", v):
+            raise ValueError("a DNS name like docs.example.com")
+        return v
+
+    @field_validator("dns", "proxy")
+    @classmethod
+    def _connection(cls, v: str) -> str:
+        return (_match(ID_RE, "connection id", v) or v) if v else ""
+
+    @field_validator("certificate")
+    @classmethod
+    def _certificate(cls, v: str) -> str:
+        v = v.strip()
+        if v and not v.startswith("npm:") and not VAULT_NAME_RE.match(v):
+            raise ValueError("a certificate of the secret store, npm:<id or name>, or new")
+        return v
+
+    @model_validator(mode="after")
+    def _check(self) -> AppAddress:
+        if self.name and ("." not in self.name or self.name.startswith("*") or ":" in self.name
+                          or re.match(r"^[\d.]+$", self.name)):
+            raise ValueError("name: a full DNS name like docs.example.com")
+        if not self.name and (self.dns or self.proxy):
+            raise ValueError("name: a DNS record and a proxy host need the name of the app")
+        if self.target and not self.dns:
+            raise ValueError("target: it is where the DNS record points, so it needs `dns`")
+        if (self.certificate or self.access_list) and not self.proxy:
+            raise ValueError("certificate and access_list belong to a proxy host: they need `proxy`")
+        return self
+
+
 class App(BaseModel):
     """One installation of an app set on a machine (apps/<id>.yaml). Its modules come from the set and the answers
     each time they are needed (engine/appsets.py); nothing of them is written into the machine's file."""
@@ -535,6 +586,8 @@ class App(BaseModel):
                                    "secret one goes to the secret store, or names an entry there (vault:<name>).")
     needs: AppNeeds = Field(default_factory=AppNeeds, description="What the app uses of what is there already, when "
                             "its set asks for it (`needs`). Left out: the set's default.")
+    address: AppAddress = Field(default_factory=AppAddress, description="The app's DNS name, proxy host and "
+                                "certificate. For a set that says what to publish (`publish`).")
 
     @property
     def machines(self) -> list[str]:

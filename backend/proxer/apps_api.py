@@ -13,7 +13,10 @@ import yaml
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from . import integrations
 from .access import Machines, need
+from .certificates_api import check_target
+from .engine import publish
 from .engine.appsets import (
     APP_SECRETS,
     FILE_NAME_RE,
@@ -24,6 +27,7 @@ from .engine.appsets import (
     AppSetError,
     LoadedSet,
     Placed,
+    address_of,
     check_answers,
     compose_services,
     derive,
@@ -57,8 +61,11 @@ from .engine.offers import (
 )
 from .engine.service import Engine
 from .hub import Hub
-from .models import NAME_RE, App, AppNeeds, Host, ModuleSelection
+from .integrations.dns import DnsConfig, in_zone
+from .integrations.proxy import ProxyConfig
+from .models import NAME_RE, NEW_CERTIFICATE, App, AppAddress, AppNeeds, Certificate, Host, ModuleSelection
 from .store import Change, Store
+from .vault import Principal
 
 
 class AppIn(BaseModel):
@@ -66,6 +73,8 @@ class AppIn(BaseModel):
     app: App
     install_modules: bool = Field(True, description="Install modules the set needs and the workspace does not have "
                                                     "from the hub. Without it they are an error.")
+    take_over: bool = Field(False, description="Make a DNS record or proxy host that is under the app's address "
+                                               "already Proxer's own: the run app-install then changes it.")
 
 
 class SetIn(BaseModel):
@@ -86,6 +95,8 @@ class OffersIn(BaseModel):
     set: str
     version: str = ""
     machine: str = Field("", description="Where the app would run; left out: the best one found.")
+    name: str = Field("", max_length=253, description="The DNS name the app should get: asks the DNS and proxy "
+                                                      "connections what they have for it.")
 
 
 class Plan(BaseModel):
@@ -96,6 +107,7 @@ class Plan(BaseModel):
     add: list[Placed] = Field(default_factory=list)  # shared modules their machine does not have yet
     shared: list[Placed] = Field(default_factory=list)
     install: list[str] = Field(default_factory=list)  # modules that come from the hub first
+    certificate: Certificate | None = None  # a definition that is written with the app
     errors: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
 
@@ -105,7 +117,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
              author: Callable[[Request], str | None], machines: Callable[[Request], Machines],
              approvals: Callable[..., AbstractContextManager[None]],
              check_rights: Callable[..., None],
-             secret_names: Callable[[list[ModuleSelection]], dict[str, dict]]) -> None:
+             secret_names: Callable[[list[ModuleSelection]], dict[str, dict]],
+             principal: Callable[[Request], Principal]) -> None:
 
     def the_app(app_id: str, request: Request, right: str = "read") -> App:
         try:
@@ -145,6 +158,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
                               "not move its data")
             return out
         spec = settle_database(out, spec, old)
+        spec = settle_address(out, spec, old)
         vms = {name: store.try_machine(name) for name in spec.machines}
         out.errors += [f"machine: there is no machine '{name}'" for name, vm in vms.items() if vm is None]
         if out.errors:
@@ -259,6 +273,89 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         out.app = spec
         return spec
 
+    def settle_address(out: Plan, spec: App, old: App | None) -> App:
+        """The connections of the address exist and fit, and a new certificate has a definition of its own."""
+        a = spec.address
+        if old and old.address.name and old.address != a:
+            gone = [c for c in (old.address.dns, old.address.proxy) if c]
+            if gone and (a.name != old.address.name or {*gone} - {a.dns, a.proxy}):
+                out.warnings.append(f"{old.address.name} goes away on {' and '.join(gone)} with the next app-install")
+        if not a.name:
+            return spec
+        assert out.found.spec is not None
+        if out.found.spec.publish is None:
+            out.errors.append("address: this set does not say what to publish")
+            return spec
+        for other in store.list_apps():
+            if other.id != spec.id and other.address.name == a.name:
+                out.errors.append(f"address.name: {a.name} is the address of the app '{other.id}'")
+        zones = {i.id: c.zone for i, c in publish.configs(store, DnsConfig)}
+        if a.dns and a.dns not in zones:
+            out.errors.append(f"address.dns: there is no enabled DNS connection '{a.dns}'")
+        elif a.dns and not in_zone(a.name, zones[a.dns]):
+            out.errors.append(f"address.name: {a.name} is not in the zone {zones[a.dns]} of the connection '{a.dns}'")
+        proxies = {i.id: c for i, c in publish.configs(store, ProxyConfig)}
+        if a.proxy and a.proxy not in proxies:
+            out.errors.append(f"address.proxy: there is no enabled proxy connection '{a.proxy}'")
+        elif a.proxy and any(a.name in h.domains for h in proxies[a.proxy].proxy_hosts):
+            out.errors.append(f"address.name: the connection '{a.proxy}' has a proxy host for {a.name} in its own list")
+        if a.certificate == NEW_CERTIFICATE:
+            txt = [c for c in ([a.dns] if a.dns else []) + sorted(zones, key=lambda c: -len(zones[c]))
+                   if c in zones and in_zone(a.name, zones[c]) and "txt" in integrations.capabilities_of(store, c)]
+            if not txt:
+                out.errors.append(f"address.certificate: no DNS connection can prove that {a.name} is yours (one with "
+                                  "TXT records for its zone, like Cloudflare)")
+                return spec
+            mark = f"Certificate of the app '{spec.id}'"
+            try:
+                was = store.get_certificate(spec.id)
+            except Exception:  # noqa: BLE001 - a hand-edited file
+                was = Certificate(id=spec.id, domains=[a.name], dns=txt[0])
+            if was and was.description != mark:
+                out.errors.append(f"address.certificate: there is a certificate '{spec.id}' that is not the app's own. "
+                                  f"Use its secret, or give the app another id")
+                return spec
+            cert = Certificate(id=spec.id, description=mark, domains=[a.name], dns=txt[0]) if was is None else \
+                was.model_copy(update={"domains": [a.name], "dns": txt[0]})
+            out.certificate = cert if cert != was else None
+            spec = spec.model_copy(update={"address": a.model_copy(update={"certificate": cert.secret_name})})
+            out.app = spec
+        elif a.certificate and not a.certificate.startswith("npm:"):
+            own = publish.certificate_of(store, spec)
+            meta = store.vault.meta(a.certificate)
+            if meta is None and own is None:
+                out.errors.append(f"address.certificate: there is no certificate '{a.certificate}' in the secret store")
+            elif meta and meta.get("kind") != "certificate":
+                out.errors.append(f"address.certificate: '{a.certificate}' is a {meta.get('kind')}, not a certificate")
+            elif meta and not (store.vault.env(meta.get("env") or "default") or {}).get("jobs"):
+                out.errors.append(f"address.certificate: '{a.certificate}' is in an environment that runs may not use")
+            else:
+                names = own.domains if own else ((meta or {}).get("info") or {}).get("dns_names") or []
+                if names and not publish.covers(names, a.name):
+                    out.errors.append(f"address.certificate: '{a.certificate}' is for {', '.join(names)}, not for "
+                                      f"{a.name}")
+        if a.dns and a.dns in zones and (why := publish.record_of(store, spec, engine.address).error):
+            out.errors.append(f"address: {why}")
+        return spec
+
+    def own_address(request: Request, spec: App, old: App | None) -> None:
+        if machines(request) is not None and spec.address != (old.address if old else AppAddress()):
+            raise HTTPException(403, "address: only somebody with access to every machine gives an app its address")
+
+    def certificate_refs(spec: App | None) -> dict[str, dict]:
+        """The certificate of the secret store that goes to the proxy with its private key."""
+        c = spec.address.certificate if spec else ""
+        return {c: {"generate": False, "env": None}} if c and not c.startswith("npm:") else {}
+
+    def check_address(request: Request, p: Plan, old: App | None) -> None:
+        """A certificate is a secret: the new one is written, an existing one goes to the proxy with its key."""
+        a, was = p.app.address, old.address if old else None
+        if p.certificate:
+            check_target(store, store.vault, principal(request), p.certificate, store.get_certificate(p.certificate.id))
+        else:
+            kept = old if was and was.proxy == a.proxy else None
+            check_rights(request, certificate_refs(p.app), certificate_refs(kept))
+
     def names_of(spec: App) -> set[str]:
         """The app's own secrets: whoever may save the app may have it use them."""
         found = store.get_set(spec.set, spec.version)
@@ -303,11 +400,22 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         return {"app": data, "set": {"id": p.app.set, "version": p.found.version,
                                      "name": p.found.spec.name if p.found.spec else p.app.set},
                 "ok": not p.errors, "errors": p.errors, "warnings": p.warnings, "modules": rows,
+                "address": address_out(p.app),
+                "certificate": p.certificate.model_dump(mode="json", exclude_defaults=True) if p.certificate else None,
                 "install_from_hub": p.install, "services": compose_services([m.module for m in p.own]),
                 "secrets": [{"name": n, "generate": r["generate"], "exists": store.vault.exists(n)
                              if n.startswith(f"inputs/{APP_SECRETS}{p.app.id}/") else None}
                             for n, r in sorted(refs.items())],
                 "file": yaml.safe_dump(data, sort_keys=False, allow_unicode=True)}
+
+    def address_out(spec: App) -> dict[str, Any]:
+        """``url`` = where people reach the app; empty when its set does not say what it publishes."""
+        found = store.get_set(spec.set, spec.version)
+        try:
+            url = address_of(found.spec, spec, store)["url"] if found and found.spec else ""
+        except AppSetError:
+            url = ""
+        return {"url": url, "name": spec.address.name}
 
     def describe(spec: App) -> dict[str, Any]:
         found = store.get_set(spec.set, spec.version)
@@ -333,7 +441,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
             version_tuple(newest.version) > version_tuple(found.version) else None
         return {"app": spec.model_dump(mode="json"), "name": spec.name or (found.spec.name if found and found.spec
                                                                          else spec.id),
-                "problem": problem, "modules": own, "shared": shared, "update": update,
+                "url": address_out(spec)["url"], "problem": problem, "modules": own, "shared": shared, "update": update,
                 "secrets_set": sorted(stored_keys(spec.id)),
                 "status": "failed" if "failed" in states else "unknown" if "unknown" in states else
                 "ok" if states else "none", "checks": checks,
@@ -364,10 +472,41 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         old = store.try_app(spec.id)
         if old:
             the_app(spec.id, request)
-        return shown(prepare(spec, old))
+        own_address(request, spec, old)
+        p = prepare(spec, old)
+        out, a = shown(p), p.app.address
+        if a.name and not p.errors and (a.dns or a.proxy) and machines(request) is None:
+            found = publish.look(store, p.app, engine.address, actor(request))
+            out["address"] |= {k: found[k] for k in ("dns", "proxy")}
+            out["address"]["conflicts"] = publish.conflicts(found)
+            out["warnings"] = [*out["warnings"], *found["problems"], *out["address"]["conflicts"]]
+        return out
+
+    def to_take_over(spec: App, request: Request) -> tuple[App, dict[str, Any] | None]:
+        """(the app, what is under its address). An access list of a proxy host that is taken over stays."""
+        a = spec.address
+        if not a.name or not (a.dns or a.proxy) or store.get_set(spec.set, spec.version) is None:
+            return spec, None
+        if machines(request) is not None:
+            raise HTTPException(403, "take_over: only somebody with access to every machine takes things over")
+        found = publish.look(store, spec, engine.address, actor(request))
+        if found["problems"]:
+            raise HTTPException(502, "take_over: " + "; ".join(found["problems"]))
+        host = found["proxy"]
+        if host and host["status"] == "conflict":
+            if host["others"]:
+                raise HTTPException(409, f"take_over: the proxy host serves {', '.join(host['others'])} too. Take it "
+                                         "over on the page of the connection, or use another name")
+            if host["access_list"] and a.access_list is None:
+                spec = spec.model_copy(update={"address": a.model_copy(update={"access_list": host["access_list"]})})
+        return spec, found
 
     def save(body: AppIn, old: App | None, request: Request) -> dict:
         need(machines(request), body.app.machines, "run")
+        own_address(request, body.app, old)
+        found = None
+        if body.take_over:
+            body.app, found = to_take_over(body.app, request)
         with store.lock:
             p = prepare(body.app, old)
             if p.errors:
@@ -380,6 +519,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
                     raise HTTPException(403, f"the set needs {', '.join(p.install)} from the hub: only somebody with "
                                              "access to every machine installs modules")
             need(machines(request), p.app.machines, "run")
+            check_address(request, p, old)
             check_rights(request, foreign([m.module for m in p.own + p.add], p.app),
                          foreign(modules_of(old), old) if old else None)
             from_hub = p.install
@@ -401,7 +541,14 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
                     with approvals(request, name, more):
                         vm.modules = [*vm.modules, *more]
                         (store.save_host if isinstance(vm, Host) else store.save_vm)(vm, actor(request))
+                if p.certificate:
+                    store.save_certificate(p.certificate)
                 store.save_app(p.app, actor(request))
+        if found:
+            try:
+                publish.take_over(store, p.app, engine.address, actor(request), found)
+            except integrations.IntegrationError as e:
+                p.warnings.append(f"nothing was taken over: {e}")
         return {**describe(store.get_app(p.app.id)), "warnings": p.warnings,  # type: ignore[arg-type]
                 "installed": from_hub, "added": [m.module.id for m in p.add]}
 
@@ -470,7 +617,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         machines (POST /api/survey): ``machines`` for it and ``new_machine`` (what a new one should have),
         ``needs.database`` and ``storage`` per question of that type. Each list starts with the suggestion;
         ``ok: false`` says in ``notes`` why not. ``choice`` goes into the app's ``needs.database``, ``value`` into
-        its answer."""
+        its answer. ``address``: DNS and proxy connections and certificates; with a ``name`` what they have for it."""
         found = the_set(body.set, body.version)
         if found.spec is None or found.errors:
             raise HTTPException(422, f"the set {body.set} {found.version}: {'; '.join(found.errors)}")
@@ -485,11 +632,15 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         # whole connections, not machines: only for accounts that see everything
         shares = nas_shares(store.load_integration_state()) if machines(request) is None else []
         db = found.spec.needs.database
+        name = body.name.strip().lower().rstrip(".")
+        addresses = publish.offers(store, name, engine.address, actor(request)) \
+            if found.spec.publish and machines(request) is None else None
         return {"set": {"id": found.id, "version": found.version}, "machine": where, "machines": ranked,
                 "new_machine": found.spec.machine.model_dump() if found.spec.machine else None,
                 "needs": {"database": databases(db, where, mine, survey, store.list_apps())} if db else {},
                 "storage": {k: storage(where, store.address_of(where) if where else None, survey, shares)
-                            for k, q in found.spec.ask.items() if q.type == "storage"}}
+                            for k, q in found.spec.ask.items() if q.type == "storage"},
+                "address": addresses}
 
     # --- app sets ----------------------------------------------------------------------------------
     def set_out(s: LoadedSet, full: bool = False) -> dict[str, Any]:

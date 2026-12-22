@@ -361,11 +361,13 @@ values: {port: 8000, files: "nas:truenas:/mnt/tank/notes"}   # answers to the qu
                             # vault:<name>; storage: a folder, nas:<connection>:<NFS path>, or empty = with the app
 needs:                      # only when the set asks for it; fixed after the first save
   database: {use: existing, machine: db01, engine: postgresql, port: 5432}   # or {use: bundled}, {use: new, machine: ...}
+address: {name: notes.example.com, dns: cf, proxy: npm, certificate: certs/wildcard}   # optional; dns, proxy = connection ids
 ```
 
 The app's modules come from the set on every run: do not add them to the machine. Shared modules of the set (docker)
 do belong into the machine's list; the API adds them, by hand you do. `POST /api/apps/preview` shows what an app sets up
-and what is wrong. Runs: `app-install` and `app-remove` (target = app id). Deleting the file only makes Proxer forget
+and what is wrong. `address` gives the app a DNS record and a proxy host with the next `app-install`: do not write them
+into the connections. Through the API `certificate: new` has one issued. Runs: `app-install` and `app-remove` (target = app id). Deleting the file only makes Proxer forget
 the app; what runs keeps running. A set:
 
 ```yaml
@@ -375,12 +377,13 @@ version: 1.0.0              # with the id the folder name
 ask: {port: {type: int, default: 8000, label: Port}}      # like module inputs
 secrets: {session_key: {length: 40}}                      # generated once per app
 needs: {database: {engine: postgresql, options: [bundled, existing, new], min_version: "14"}}
+publish: {port: "{{ values.port }}"}                      # what the address leads to; also scheme, websockets, max_upload_mb
 modules:
   - {id: docker, shared: true}
   - {id: compose-app, inputs: {compose: {template: compose.yaml}, env: "DB_PASSWORD={{ needs.database.password }}"}}
 ```
 
-Templates know `app.id`, `app.name`, `app.machine`, `values.<question>`, `secrets.<key>` and
+Templates know `app.id`, `app.name`, `app.machine`, `values.<question>`, `secrets.<key>`, `address.{url,host,name}` and
 `needs.database.{use,engine,host,port,name,user,password}` (`host` is `database` when it is bundled). No commands, no `secret()`, no names
 of other secrets; fixed image versions. Raise the version for a change that apps should not get by themselves.
 

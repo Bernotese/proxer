@@ -54,7 +54,7 @@ from ..integrations.proxy import (
     domain_key,
 )
 from ..models import Integration, Machine
-from . import NullReporter, Reporter
+from . import NullReporter, Reporter, publish
 
 log = logging.getLogger(__name__)
 MAX_FOREIGN = 500  # foreign hosts kept in a report
@@ -70,19 +70,33 @@ class Wanted:
     spec: ProxyHostSpec
     forward_host: str | None = None  # the target, resolved
     error: str | None = None
+    app: str | None = None  # the app it belongs to; None: an entry of the connection
 
     @property
     def key(self) -> str:
         return self.spec.key
 
 
-def desired_hosts(cfg: ProxyConfig, vms: list[Machine], address: Callable[[Machine], str | None]) -> list[Wanted]:
+def desired_hosts(cfg: ProxyConfig, vms: list[Machine], address: Callable[[Machine], str | None],
+                  apps: list[publish.AppHost] | None = None) -> list[Wanted]:
     """The wanted hosts with their targets resolved. A machine that is unknown or has no known address is
-    the host's ``error``."""
+    the host's ``error``. ``apps``: the hosts of the apps (publish.hosts); a domain the connection's own entries have
+    is theirs."""
     by_name = {v.name: v for v in vms}
-    out = []
-    for spec in cfg.proxy_hosts:
-        w = Wanted(spec, spec.forward_host)
+    out: list[Wanted] = []
+    taken = {d for spec in cfg.proxy_hosts for d in spec.domains}
+    todo = [Wanted(spec, spec.forward_host) for spec in cfg.proxy_hosts]
+    for a in apps or []:
+        if a.name in taken:
+            log.info("the proxy host of the app %s is left out: %s is spoken for", a.app, a.name)
+            continue
+        taken.add(a.name)
+        todo.append(Wanted(a.spec, error=a.error or None, app=a.app))
+    for w in todo:
+        spec = w.spec
+        if w.error:
+            out.append(w)
+            continue
         if spec.vm:
             vm = by_name.get(spec.vm)
             if vm is None:
@@ -357,7 +371,7 @@ def diff(wanted: list[Wanted], actual: list[ProxyHost], owned: dict[int, set[str
         items.append({"key": w.key, "domains": list(s.domains), "status": status,
                       "id": have.id if have else None, "owned": bool(have and is_mine(have, owned)),
                       "target": _target(s.scheme, w.forward_host, s.forward_port), "vm": s.vm,
-                      "certificate": s.certificate, "enabled": s.enabled, "changes": [], "note": "",
+                      "certificate": s.certificate, "enabled": s.enabled, "changes": [], "note": "", "app": w.app,
                       "unmapped": list(have.unmapped) if have else [], **extra})
 
     for w in wanted:
@@ -416,6 +430,10 @@ def diff(wanted: list[Wanted], actual: list[ProxyHost], owned: dict[int, set[str
             foreign_count += 1
             items.append({**base, "status": "foreign", "owned": False, "note": ""})
     return items, deletes + updates + creates
+
+
+def _domains(s: Step) -> set[str]:
+    return {*(s.write.domains if s.write else []), *(s.old.domains if s.old else [])}
 
 
 def _counts(items: list[dict]) -> dict[str, int]:
@@ -518,9 +536,11 @@ class ProxyRunner:
         plans = plan_certs(names, self.store.vault, self.actor, certs, cert_state(state))
         return hosts, Lookups(certs, plans, access)
 
-    def one(self, r: Reporter, integ: Integration, apply: bool, delete: bool = True) -> dict:
+    def one(self, r: Reporter, integ: Integration, apply: bool, delete: bool = True, only: set[str] | None = None,
+            without: str = "") -> dict:
         """Check (and apply) one connection; the report is saved and returned. Never raises for a
-        problem of the connection: that is the report's ``error``."""
+        problem of the connection: that is the report's ``error``. ``only``: change nothing but the hosts with one of
+        these domains; ``without``: as if this app had no address."""
         report: dict[str, Any] = {"checked": time.time(), "mode": "apply" if apply else "check", "ok": False,
                                   "error": None, "items": [], "certificates": [], "counts": _counts([]),
                                   "changed": 0, "failed": 0}
@@ -530,15 +550,21 @@ class ProxyRunner:
             r.log(f"── Proxy {integ.id} ({cls.label})")
             provider = self.open(integ)
             cfg: ProxyConfig = provider.config
-            wanted = desired_hosts(cfg, self.store.list_machines(), self.address)
+            wanted = desired_hosts(cfg, self.store.list_machines(), self.address,
+                                   publish.hosts(self.store, integ.id, without))
+            if broken := self.store.broken_apps():
+                r.log(f"  ! {', '.join(broken)} does not load: no proxy host is removed")
             state = self.store.integration_state(integ.id)
             owned = owned_hosts(state)
             hosts, look = self.read(provider, wanted, state)
             failed = changed = 0
             if apply:
-                failed += self._upload(r, provider, look)
+                failed += self._upload(r, provider, look, None if only is None else {
+                    w.spec.store_certificate for w in wanted if only & set(w.spec.domains)})
             items, steps = diff(wanted, hosts, owned, look)
             if apply:
+                steps = [s for s in steps if (only is None or only & _domains(s))
+                         and not (s.kind == "delete" and broken and only is None)]
                 done, bad = self._apply(r, provider, steps, owned, delete)
                 changed, failed = changed + done, failed + bad
                 first = look.cert_plans
@@ -553,7 +579,7 @@ class ProxyRunner:
                 owned = {i: present[i] for i in owned if i in present} | {
                     h.id: set(h.domains) for h in hosts if h.marked and set(h.domains) & wanted_domains}
                 self.store.update_integration_state(integ.id, proxy_hosts=_owned_list(owned))
-                if delete:
+                if delete and only is None and not broken:
                     gone = self._cleanup(r, provider, superseded(look.certs, look.cert_plans, wanted, hosts, look))
                     changed += len(gone)
                     look.certs = [c for c in look.certs if c.id not in gone]
@@ -591,14 +617,14 @@ class ProxyRunner:
                 items=[it for it in report["items"] if it["status"] not in ("ok", "foreign")])
         return report
 
-    def _upload(self, r: Reporter, p: ProxyProvider, look: Lookups) -> int:
+    def _upload(self, r: Reporter, p: ProxyProvider, look: Lookups, only: set[str | None] | None = None) -> int:
         """Upload the store certificates the proxy does not have in their current version. A plan that
         worked is ``ok`` with the new id afterwards; one that failed becomes an ``error`` (its hosts are
         then left alone). Returns the number of failures."""
         failed = 0
         for plan in look.cert_plans.values():
             sc = plan.store
-            if plan.status not in ("upload", "replace") or sc is None:
+            if plan.status not in ("upload", "replace") or sc is None or only is not None and plan.secret not in only:
                 continue
             was = plan.status
             try:
@@ -716,12 +742,12 @@ def adopt(store: Any, address: Callable[[Machine], str | None], integration_id: 
     integ = runner.targets([integration_id])[0]
     provider = runner.open(integ)
     try:
-        cfg: ProxyConfig = provider.config
+        wanted = [*provider.config.proxy_hosts, *(a.spec for a in publish.hosts(store, integ.id))]
         host = next((h for h in provider.list_hosts() if h.id == host_id), None)
         if host is None or host.key != domain_key(expected):
             raise IntegrationError(f"proxy host #{host_id} is now {host.key if host else 'gone'}, not "
                                    f"{domain_key(expected)}: check again", kind="conflict")
-        if not any(set(s.domains) & set(host.domains) for s in cfg.proxy_hosts):
+        if not any(set(s.domains) & set(host.domains) for s in wanted):
             raise IntegrationError(f"{host.key} is not a proxy host Proxer wants on this connection: nothing to "
                                    "take over", kind="config")
     finally:
@@ -822,10 +848,14 @@ class ProxyImport:
             provider.close()
         return integ, cfg, hosts, Lookups(certs, {}, access), other
 
-    def _entry(self, h: ProxyHost, cfg: ProxyConfig, look: Lookups, state: dict, vms: list[Machine]) -> dict:
+    def _entry(self, integration_id: str, h: ProxyHost, cfg: ProxyConfig, look: Lookups, state: dict,
+               vms: list[Machine]) -> dict:
         existing = next((s for s in cfg.proxy_hosts if s.key == h.key), None)
         spec, unmapped, conflicts = map_host(h, look, cert_state(state), self.store.vault, existing, vms,
                                              self.address)
+        for a in publish.hosts(self.store, integration_id):
+            if a.name in h.domains:
+                conflicts.append(f"{a.name} is the address of the app '{a.app}'")
         for s in cfg.proxy_hosts:
             both = sorted(set(s.domains) & set(h.domains))
             if both and s.key != h.key:
@@ -847,7 +877,7 @@ class ProxyImport:
         conflict), and what the proxy serves besides proxy hosts (``not_imported``). Read-only."""
         integ, cfg, hosts, look, other = self._read(integration_id, others=True)
         state, vms = self.store.integration_state(integ.id), self.store.list_machines()
-        return {"hosts": [self._entry(h, cfg, look, state, vms) for h in sorted(hosts, key=lambda h: h.key)],
+        return {"hosts": [self._entry(integ.id, h, cfg, look, state, vms) for h in sorted(hosts, key=lambda h: h.key)],
                 "not_imported": other}
 
     def preview(self, integration_id: str, host_ids: list[int]) -> tuple[Integration, ProxyConfig, list[dict]]:
@@ -862,7 +892,7 @@ class ProxyImport:
                                 "current": None, "unmapped": [], "owned": False, "target": "", "enabled": False,
                                 "certificate": None, "conflicts": [f"the proxy has no proxy host with the id {i}"]})
             else:
-                entries.append(self._entry(h, cfg, look, state, vms))
+                entries.append(self._entry(integ.id, h, cfg, look, state, vms))
         return integ, cfg, entries
 
     @staticmethod
