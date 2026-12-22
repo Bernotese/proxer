@@ -409,6 +409,29 @@ TOOLS: list[Tool] = [
          {"id": S, "yaml": S, "spec": OBJ, "files": OBJ, "create": CREATE}, ["id"],
          body=_pick("yaml", "spec", "files"), query=_create, sample="/api/app-sets/x", read_only=False,
          destructive=True),
+    Tool("list_running_apps", "What runs in Docker on a machine Proxer manages (compose projects, single containers), "
+                              "to make a set from it. Reads only.",
+         "POST", lambda a: "/api/app-sets/running", {"machine": S}, ["machine"], body=_pick("machine"),
+         sample="/api/app-sets/running", read_only=False),
+    Tool("draft_app_set", "Make a set from a compose file (compose, env), or from what runs on a machine (machine, "
+                          "app). Saves nothing. Answers with set.yaml, the files, what became of each variable and "
+                          "notes; passwords are left out. ask/keep: variables that become questions / stay fixed.",
+         "POST", lambda a: "/api/app-sets/draft",
+         {"id": S, "name": S, "compose": S, "env": S, "machine": S, "app": S, "ask": _names("variables"),
+          "keep": _names("variables")}, ["id"],
+         body=_pick("id", "name", "compose", "env", "machine", "app", "ask", "keep"),
+         sample="/api/app-sets/draft", read_only=False),
+    Tool("share_app_set", "What would become public if this set was given to others: the cleaned files, what was "
+                          "replaced (changes), what a person has to look at (check), what the hub refuses (problems).",
+         "GET", lambda a: f"/api/app-sets/{_q(a['id'])}/share", {"id": S, "version": S}, ["id"],
+         query=_pick("version"), sample="/api/app-sets/x/share"),
+    Tool("submit_app_set", "Open a public pull request with the set at the hub on GitHub. Only after the user has seen "
+                           "the files of share_app_set and said yes: it cannot be taken back. digest: from "
+                           "share_app_set. token_secret: the store entry with a GitHub token.",
+         "POST", lambda a: f"/api/app-sets/{_q(a['id'])}/submit",
+         {"id": S, "version": S, "digest": S, "token_secret": S, "repository": S, "text": S},
+         ["id", "digest", "token_secret"], body=_pick("version", "digest", "token_secret", "repository", "text"),
+         sample="/api/app-sets/x/submit", read_only=False, destructive=True),
     Tool("delete_app_set", "Remove one version of a set; refused while an app uses it.",
          "DELETE", lambda a: f"/api/app-sets/{_q(a['id'])}", {"id": S, "version": S}, ["id", "version"],
          query=_pick("version"), sample="/api/app-sets/x", read_only=False, destructive=True),
@@ -942,7 +965,8 @@ NOT_TOOLS: dict[str, str] = {
     "GET /api/health": "The liveness probe; proxer_info and doctor say more",
     "GET /api/jobs/{job_id}/stream": "A live stream; get_job with wait follows a run",
     "POST /api/hooks/jobs/{job_id}": "Called by other systems with a job's trigger token; run_job_def starts a job",
-    "POST /api/hub/upload": "Takes an archive file; save_module writes a module from text",
+    "POST /api/hub/upload": "Takes an archive file; save_module and save_app_set write from text",
+    "GET /api/app-sets/{set_id}/archive": "An archive file for a person; share_app_set has the same files as text",
     "POST /api/secrets": "put_secret creates entries too",
     "POST /api/discord/webhooks": "put_secret with kind url stores a webhook",
     "POST /api/mcp": "The MCP server itself",

@@ -68,7 +68,7 @@ export function HubView({ onChanged }: { onChanged: () => void }) {
       <div className="row gap center wrap hub-bar">
         <div className="grow"><HubSources hub={hub} /></div>
         <button onClick={refresh} disabled={refreshing} title="Read every hub index again now"><Icon name="loop" size={14} /> {refreshing ? 'Reading…' : 'Refresh'}</button>
-        {canWrite && <button onClick={() => setUpload(true)} title="Install a module from an archive (.tar.gz) on this computer"><Icon name="up" size={14} /> Upload archive</button>}
+        {canWrite && <button onClick={() => setUpload(true)} title="Add a module or an app set from an archive (.tar.gz) on this computer"><Icon name="up" size={14} /> Upload archive</button>}
       </div>
       {note && <p className="status-line ok-text" role="status"><Led tone="ok" />{note}</p>}
 
@@ -124,7 +124,7 @@ export function HubView({ onChanged }: { onChanged: () => void }) {
         })}
       </div>
 
-      {!list.length && <Card><Empty title="The hub is empty">No hub index has modules. Check the sources under Settings, or upload a module archive.</Empty></Card>}
+      {!list.length && <Card><Empty title="The hub is empty">No hub index has modules. Check the sources under Settings, or upload an archive.</Empty></Card>}
       {list.length > 0 && !shown.length && <p className="muted">No module in the hub matches. <button className="link" onClick={() => { setQuery(''); setFilter('all'); setCategory('') }}>Reset the filters</button></p>}
       {groups.map((g) => {
         const [icon, color] = categoryLook(g)
@@ -413,21 +413,21 @@ export function UploadDialog({ onClose, onDone }: { onClose: () => void; onDone:
       const r = await api.hubUpload(file, replace)
       onDone(`Installed from the archive: ${r.installed.map((x) => `${x.id} ${x.version}`).join(', ')}.`)
     } catch (e) {
-      // 409 = a module with this id is in the workspace: offer to replace it
+      // 409 = it is in the workspace: offer to replace it
       if (e instanceof ApiError && e.status === 409) setExists(true)
       setError((e as Error).message)
     } finally { setBusy(false) }
   }
   return (
-    <Modal title="Upload a module archive" onClose={onClose} className="narrow">
+    <Modal title="Upload an archive" onClose={onClose} className="narrow">
       <ErrorBox error={error} />
-      <p className="muted small">A <code>.tar.gz</code> with one folder named like the module, holding <code>module.yaml</code> and, if needed, <code>README.md</code>, <code>templates/</code> and <code>files/</code>: the form the hub publishes. Proxer checks the archive and the module before anything is written.</p>
+      <p className="muted small">A <code>.tar.gz</code> with a module (<code>module.yaml</code>) or an app set (<code>set.yaml</code>) in one folder named like it: the form the hub publishes. Proxer checks everything before it writes anything.</p>
       <label className="field">
         <span className="field-label">Archive</span>
         <input type="file" accept=".tar.gz,.tgz,application/gzip" onChange={(e) => { setFile(e.target.files?.[0] ?? null); setError(null); setExists(false); setReplace(false) }} />
         <span className="field-hint">{file ? `${file.name}, ${Math.max(1, Math.round(file.size / 1024))} KiB` : 'At most 5 MiB unpacked, 1 MiB per file.'}</span>
       </label>
-      {exists && <label className="check"><input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} /> Replace the module in the workspace with the one from the archive</label>}
+      {exists && <label className="check"><input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} /> Replace the one in the workspace with the one from the archive</label>}
       <div className="row gap modal-foot">
         <span className="grow" />
         <button onClick={onClose}>Cancel</button>

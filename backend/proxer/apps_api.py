@@ -3,20 +3,23 @@ An app is an app set on a machine (engine/appsets.py): saving one changes the wo
 ``app-install`` and ``app-remove`` work on the machine."""
 from __future__ import annotations
 
+import logging
 import tempfile
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
+import httpx
 import yaml
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from . import integrations
+from . import __version__, integrations
 from .access import Machines, need
 from .certificates_api import check_target
-from .engine import publish
+from .engine import publish, setdraft, setshare
 from .engine.appsets import (
     APP_SECRETS,
     FILE_NAME_RE,
@@ -59,13 +62,17 @@ from .engine.offers import (
     places,
     storage,
 )
-from .engine.service import Engine
+from .engine.service import Engine, EngineError
+from .engine.setdraft import DraftError
 from .hub import Hub
 from .integrations.dns import DnsConfig, in_zone
 from .integrations.proxy import ProxyConfig
 from .models import NAME_RE, NEW_CERTIFICATE, App, AppAddress, AppNeeds, Certificate, Host, ModuleSelection
 from .store import Change, Store
 from .vault import Principal
+
+log = logging.getLogger(__name__)
+github_transport: httpx.BaseTransport | None = None  # the tests put a fake GitHub here
 
 
 class AppIn(BaseModel):
@@ -88,6 +95,33 @@ class SurveyIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     machines: list[str] | None = Field(None, description="Left out: every running VM and container Proxer manages. A "
                                                          "physical host is only looked at when it is named here.")
+
+
+class DraftIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(description="The id of the new set")
+    name: str = Field("", max_length=80)
+    compose: str = Field("", description="A compose file. Or leave it out and name what runs already:")
+    env: str = Field("", description="The .env file that belongs to it. Its passwords do not get into the draft")
+    machine: str = Field("", description="A machine Proxer manages, and in `app` the name of a compose project or "
+                                         "container on it (POST /api/app-sets/running lists them)")
+    app: str = ""
+    ask: list[str] = Field(default_factory=list, max_length=100, description="Variables that become questions")
+    keep: list[str] = Field(default_factory=list, max_length=100, description="Variables that keep their value")
+
+
+class RunningIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    machine: str
+
+
+class SubmitIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: str = ""
+    digest: str = Field(description="`digest` of the preview (GET .../share): only what was shown is published")
+    token_secret: str = Field(description="The entry of the secret store with a GitHub token")
+    repository: str = Field("", pattern=r"^([\w.-]+/[\w.-]+)?$", description="Default: the repository of the hub")
+    text: str = Field("", max_length=5000, description="What to say in the pull request. It is public")
 
 
 class OffersIn(BaseModel):
@@ -704,6 +738,111 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         found, _ = checked(body)
         return {"ok": not found.errors, "id": found.id, "version": found.version, "errors": found.errors,
                 "set": found.spec.model_dump(mode="json") if found.spec else None}
+
+    # --- a set of your own ------------------------------------------------------------------------------
+    def ask_machine(name: str, request: Request, ask: Callable[[Any], Any]) -> Any:
+        need(machines(request), [name], "run")
+        vm = store.try_machine(name) if NAME_RE.match(name) else None
+        if vm is None:
+            raise HTTPException(404, f"no machine '{name[:80]}'")
+        try:
+            return engine.on_machine(vm, ask)
+        except (DraftError, EngineError) as e:
+            raise HTTPException(422, f"{name}: {e}") from None
+
+    @app.post("/api/app-sets/running")
+    def running_apps(body: RunningIn, request: Request) -> dict:
+        """What runs in Docker on a machine: compose projects and single containers. Reads only."""
+        found = ask_machine(body.machine, request, setdraft.running)
+        return {"machine": body.machine, "running": [{k: a[k] for k in ("name", "kind", "containers")} for a in found]}
+
+    @app.post("/api/app-sets/draft")
+    def draft_set(body: DraftIn, request: Request) -> dict:
+        """A set made from a compose file, or from what runs on a machine. Saves nothing: look through it, change
+        what does not fit, and PUT it. ``variables`` says what became of each variable of the compose file: ``fixed``,
+        ``question``, ``secret``, ``database`` or ``address``. Passwords are not in the answer."""
+        if bool(body.compose.strip()) == bool(body.app):
+            raise HTTPException(422, "give either `compose`, or `machine` and `app`")
+        compose, env = body.compose, body.env
+        if body.app:
+            compose, found_env = ask_machine(body.machine, request, lambda c: setdraft.read_running(c, body.app))
+            env = f"{found_env}\n{env}"
+        try:
+            made = setdraft.draft(compose, set_id=body.id, name=body.name or body.id, env=env, ask=body.ask,
+                                  keep=body.keep, min_proxer=__version__)
+        except DraftError as e:
+            raise HTTPException(422, str(e)) from None
+        except (TypeError, ValueError, AttributeError, KeyError, IndexError) as e:
+            log.warning("draft of an app set: %s", type(e).__name__)  # not the message: it may quote the file
+            raise HTTPException(422, "the compose file has a form Proxer does not understand. The output of "
+                                     "`docker compose config` is easier to read") from None
+        found, text = checked(SetIn(spec=made.spec, files=made.files))
+        notes = list(made.notes)
+        if body.app:
+            notes.append(f"An app of this set starts empty. The data of {body.app} on {body.machine} is not copied")
+        return {"id": found.id, "version": found.version, "yaml": text, "files": made.files, "spec": made.spec,
+                "variables": made.variables, "notes": notes, "errors": found.errors}
+
+    def shared(set_id: str, version: str, request: Request) -> tuple[LoadedSet, setshare.Shared]:
+        found = the_set(set_id, version)
+        folder = Path(found.path)
+        files = {SET_FILE: (folder / SET_FILE).read_text(), **set_files(folder)}
+        apps, vms = store.list_apps(), store.list_machines()
+        known = setshare.Known(
+            addresses={a for m in vms if (a := store.vm_address(m))},
+            names={a.address.name for a in apps if a.address} | {
+                d.removeprefix("*.") for c in store.list_certificates() for d in c.domains} | {
+                h for i in store.list_integrations()
+                if i.type != "cloudflare" and (h := urlsplit(i.endpoint).hostname)},
+            words={m.name for m in vms} - {set_id} - set(store.modules()),
+            secrets=set(store.vault.values().values()))
+        offered = {m["id"] for m in hub.catalog()["modules"]}
+        return found, setshare.share(files, known, offered, store.modules())
+
+    def share_out(found: LoadedSet, out: setshare.Shared) -> dict:
+        return {"id": found.id, "version": found.version, "files": out.files, "changes": out.changes,
+                "check": out.check, "problems": out.problems, "digest": out.digest,
+                "repository": setshare.repository(store.load_settings().hub.sources)}
+
+    @app.get("/api/app-sets/{set_id}/share")
+    def share_set(set_id: str, request: Request, version: str = "") -> dict:
+        """The set as others would get it. Addresses, DNS names and mail addresses of this homelab are replaced
+        (``changes``), ``check`` names what a person has to look at, ``problems`` what the hub would refuse."""
+        return share_out(*shared(set_id, version, request))
+
+    @app.get("/api/app-sets/{set_id}/archive")
+    def set_archive(set_id: str, request: Request, version: str = "") -> Response:
+        """The set as a .tar.gz another Proxer takes (POST /api/hub/upload), cleaned like for ``share``."""
+        found, out = shared(set_id, version, request)
+        if leaks := [p for p in out.problems if p.endswith(setshare.LEAK)]:
+            raise HTTPException(422, "; ".join(leaks))
+        return Response(setshare.archive(found.id, out.files), media_type="application/gzip", headers={
+            "Content-Disposition": f'attachment; filename="{found.id}-{found.version}.tar.gz"'})
+
+    @app.post("/api/app-sets/{set_id}/submit")
+    def submit_set(set_id: str, body: SubmitIn, request: Request) -> dict:
+        """Open a pull request with the set on GitHub, for the public hub. Everything ``share`` shows is public
+        then, with the GitHub account of the token as its author, and cannot be taken back. Admins only."""
+        found, out = shared(set_id, body.version, request)
+        if out.problems:
+            raise HTTPException(422, "; ".join(out.problems))
+        if out.digest != body.digest:
+            raise HTTPException(409, "the set is not what the preview showed: look at it again")
+        repo = body.repository or setshare.repository(store.load_settings().hub.sources)
+        if not repo:
+            raise HTTPException(422, "the hub is not on GitHub: name a `repository`")
+        token = store.vault.get(body.token_secret, actor(request))
+        if not token:
+            raise HTTPException(422, f"the secret store has no entry '{body.token_secret}'")
+        assert found.spec is not None  # it has no problems
+        try:
+            url = setshare.GitHub(token.strip(), github_transport).submit(
+                repo, found.id, found.version, out.files, f"App set {found.spec.name} {found.version}",
+                body.text.strip() or found.spec.description)
+        except setshare.SubmitError as e:
+            raise HTTPException(502, str(e)) from None
+        log.info("app set %s %s submitted to %s", found.id, found.version, repo)
+        return {"id": found.id, "version": found.version, "repository": repo, "url": url}
 
     @app.put("/api/app-sets/{set_id}")
     def put_set(set_id: str, body: SetIn, request: Request, create: bool = False) -> dict:

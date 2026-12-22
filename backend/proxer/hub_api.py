@@ -145,8 +145,8 @@ def register(app: FastAPI, *, hub: Hub, author: Callable[[Request], str | None],
 
     @app.post("/api/hub/upload")
     async def hub_upload(request: Request, replace: bool = False) -> dict:
-        """Install a module from an archive (multipart field ``file``): a .tar.gz with one folder <id>/, checked
-        like an archive from a hub. ``?replace=true`` overwrites a module that is there."""
+        """Install a module or an app set (``kind: app-set``) from an archive (multipart field ``file``): a .tar.gz
+        with one folder <id>/, checked like an archive from a hub. ``?replace=true`` overwrites what is there."""
         raw = await request.body()
         if len(raw) > MAX_ARCHIVE + 64 * 1024:
             raise HubError("the upload is too large", 413)

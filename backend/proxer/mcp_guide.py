@@ -487,6 +487,14 @@ publish {port, scheme, websockets, max_upload_mb, timeout_seconds} for its addre
 With `bundled` the compose file has to start the database itself, as a service named `database`:
 {% if needs.database.use == 'bundled' %}...{% endif %}.
 A set holds no commands and names no secret of the store. Use fixed image versions. check_app_set, then save_app_set.
+From a compose file or an app that runs: draft_app_set(id, compose, env), or list_running_apps(machine) and
+draft_app_set(id, machine, app). Tell the user what the `notes` say, go through `variables` (`fixed` ones may need to be
+a question: call it again with ask=[...]), write description, notes and category, then save_app_set.
+
+Give a set to others
+share_app_set(id) shows what would be public. Show the user every file, `changes` and `check`; `problems` have to be
+solved in the set first. Only when the user says yes: submit_app_set(id, digest, token_secret). It opens a public pull
+request under the user's GitHub name and needs an admin token.
 """
 
 TOPICS: dict[str, tuple[str, str]] = {

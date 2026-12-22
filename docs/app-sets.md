@@ -216,6 +216,50 @@ and is no proof that a container is harmless.
 one in the workspace. Changing a set without raising its version changes the apps on it with their next run. When a new
 version drops a module, what that module set up stays on the machine; the preview says so.
 
+## Make a set of your own
+
+**From a compose file.** `POST /api/app-sets/draft` `{id, name, compose, env}` turns one into a set. **From an app that
+runs already:** the same with `{id, machine, app}`; `POST /api/app-sets/running` `{machine}` lists what runs in Docker
+there, compose projects and single containers. Both read only and save nothing.
+
+| In the compose file | In the draft |
+|---|---|
+| Published port | A question; the web port also becomes `publish` |
+| Folder of the machine | A question of type `storage`. System paths such as `/etc/localtime` stay |
+| Password, key, token | A secret Proxer generates. One that another service issued (mail, API keys) is a question of type `secret` |
+| PostgreSQL, MariaDB, MySQL | `needs.database`, with everything that talks to it. The official images also get `existing` and `new` |
+| The app's own URL or name | `address` |
+| Time zone, user ID, mail address, addresses of your network | A question |
+| Container names, Traefik labels, external networks | Gone |
+
+`variables` in the answer says for each variable what became of it. Send the names back in `ask` to make more of them
+questions, or in `keep` to leave them as they are. `notes` lists what needs a look, for example an image without a fixed
+version. Passwords of the compose file are not in the draft.
+
+It is a draft: a compose file does not say everything. Read it, fill in description and category, save it with
+`PUT /api/app-sets/{id}` and try it with an app. An app of the set starts empty; the data of the one that runs is not
+copied. A compose file that builds its image, or is made of several files, cannot be used; the output of
+`docker compose config` can.
+
+**Give it to others.** `GET /api/app-sets/{id}/share` shows the set the way others would get it. Private addresses, DNS
+names Proxer knows from your apps, certificates and connections, and mail addresses are replaced with examples
+(`changes`). `check` names lines you should read, such as a machine's name or something that looks like a password. A value
+of the secret store in a file is a `problem`, and nothing is given out until it is gone. **Proxer cannot know everything that
+is private: read the files.**
+
+- **Another Proxer:** `GET /api/app-sets/{id}/archive` is a `.tar.gz` for *Upload archive* on the Hub view there.
+- **The public hub:** `POST /api/app-sets/{id}/submit` `{digest, token_secret}` opens a pull request on GitHub, where
+  the hub checks it. `digest` comes from `share`, so nothing goes out that was not shown. `token_secret` names an entry of
+  the secret store with a GitHub token; it has to be a
+  [classic one](https://github.com/settings/tokens/new?scopes=public_repo&description=Proxer) with the scope
+  `public_repo`, because the others cannot open pull requests in repositories of somebody else. Without write access
+  to the hub Proxer makes a fork in your account first. The pull request is public under your GitHub name. Only
+  admins can submit.
+
+What the hub expects of a set is in its [README](https://github.com/Bernotese/proxer-hub#contributing-an-app-set).
+
+## Routes
+
 | Method | Route | |
 |---|---|---|
 | GET | `/api/hub/app-sets/{id}[?version=]` | one version of the hub before it is installed |
@@ -224,5 +268,10 @@ version drops a module, what that module set up stays on the machine; the previe
 | POST | `/api/app-sets/check` `{yaml \| spec, files}` | is it written correctly; saves nothing |
 | PUT | `/api/app-sets/{id}[?create=true]` | the same body; writes the version named in it |
 | DELETE | `/api/app-sets/{id}?version=` | 409 while an app uses it |
+| POST | `/api/app-sets/running` `{machine}` | what runs in Docker on a machine |
+| POST | `/api/app-sets/draft` `{id, name, compose, env \| machine, app, ask, keep}` | a set made from it; saves nothing |
+| GET | `/api/app-sets/{id}/share[?version=]` | what others would get: `files`, `changes`, `check`, `problems`, `digest` |
+| GET | `/api/app-sets/{id}/archive[?version=]` | the same as a `.tar.gz`; `POST /api/hub/upload` takes it |
+| POST | `/api/app-sets/{id}/submit` `{version?, digest, token_secret, repository?, text?}` | pull request to the hub; admins |
 
 Schemas: `GET /api/schema/app`, `GET /api/schema/app-set`.
