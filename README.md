@@ -108,8 +108,8 @@ flowchart LR
 | Key | What |
 |---|---|
 | `Ctrl K` or `/` | Search and jump to a page, machine, image or module |
-| `D` | Open the dashboard, the start page |
-| `1` to `9`, `0` | Open one of the ten areas of the navigation |
+| `D` | Open the overview, the start page |
+| `1` to `5` | Open one of the areas of the side bar |
 | `,` | Settings |
 | `T` | Switch between light and dark |
 | `Ctrl Enter` | Machine editor: next step, or save |

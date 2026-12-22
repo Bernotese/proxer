@@ -1,0 +1,68 @@
+/**
+ * The navigation: areas in the side bar, and the pages of an area as tabs at the top of each of them.
+ * Every page has exactly one place here. Add a page by adding a line to its area.
+ */
+
+/** One page: its path (#/<path>), its label and its icon. */
+export type NavPage = { path: string; label: string; icon: string }
+export type NavArea = { id: string; label: string; icon: string; pages: NavPage[] }
+/** What decides which pages an account sees. `limited`: it reaches only some machines (access.py). */
+export type NavAccess = { admin: boolean; limited: boolean }
+
+const page = (path: string, label: string, icon: string): NavPage => ({ path, label, icon })
+
+const HOME: NavArea = { id: 'overview', label: 'Overview', icon: 'dashboard', pages: [page('', 'Overview', 'dashboard')] }
+/** The digit keys 1, 2, ... jump to these, in this order. */
+const AREAS: NavArea[] = [
+  { id: 'machines', label: 'Machines', icon: 'machines', pages: [
+    page('machines', 'Machines', 'machines'),
+    page('hosts', 'Hosts', 'host'),
+    page('updates', 'Updates', 'updates'),
+    page('images', 'Images', 'image'),
+  ] },
+  { id: 'network', label: 'Network', icon: 'network', pages: [
+    page('subnets', 'Subnets', 'network'),
+    page('certificates', 'Certificates', 'shield'),
+  ] },
+  { id: 'storage', label: 'Backups', icon: 'database', pages: [page('backups', 'Backups', 'disc')] },
+  { id: 'activity', label: 'Activity', icon: 'activity', pages: [
+    page('jobs', 'Jobs', 'jobs'),
+    page('schedules', 'Schedules', 'clock'),
+    page('rollout', 'Rollout', 'play'),
+    page('history', 'History', 'history'),
+  ] },
+  { id: 'blocks', label: 'Building blocks', icon: 'modules', pages: [
+    page('modules', 'Modules', 'modules'),
+    page('variables', 'Variables', 'variables'),
+    page('secrets', 'Secrets', 'key'),
+    page('code', 'Code', 'code'),
+  ] },
+]
+const SETTINGS: NavArea = { id: 'settings', label: 'Settings', icon: 'settings', pages: [
+  page('settings', 'Settings', 'settings'),
+  page('integrations', 'Integrations', 'plug'),
+  page('users', 'Users', 'users'),
+  page('logs', 'System log', 'log'),
+] }
+
+/** Pages only admins can use. */
+const ADMIN_PAGES = new Set(['users', 'logs'])
+/** Pages about every machine at once: closed to somebody who is limited to some (access.py). */
+const WHOLE_PAGES = new Set(['variables', 'schedules', 'code', 'history', 'integrations', 'certificates', 'subnets'])
+
+/** What this account sees: pages it cannot use are left out, and an area without a page as well. */
+export function navFor({ admin, limited }: NavAccess): { home: NavArea; areas: NavArea[]; settings: NavArea } {
+  const open = (a: NavArea): NavArea => ({ ...a, pages: a.pages.filter((p) => (admin || !ADMIN_PAGES.has(p.path)) && !(limited && WHOLE_PAGES.has(p.path))) })
+  return { home: HOME, areas: AREAS.map(open).filter((a) => a.pages.length > 0), settings: open(SETTINGS) }
+}
+
+/** Where an area's entry leads: its first page. */
+export const areaPath = (a: NavArea) => a.pages[0].path
+
+/** The page of the navigation a route belongs to: the machine editor and the import belong to Machines. */
+export const pageOf = (route: string[]) => (route[0] === 'vms' || route[0] === 'import' ? 'machines' : route[0] ?? '')
+
+/** Pages whose sub-pages stand alone, with their own way back: there the tabs of the area make room. */
+const WITH_DETAILS = new Set(['hosts', 'jobs', 'modules', 'integrations'])
+export const isDetail = (route: string[]) =>
+  route[0] === 'vms' || route[0] === 'import' || (WITH_DETAILS.has(route[0] ?? '') && route.length > 1 && !(route[0] === 'modules' && route[1].startsWith('~')))

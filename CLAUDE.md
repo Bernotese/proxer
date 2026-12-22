@@ -112,6 +112,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
 frontend/                React 19 + TypeScript + Vite; builds into backend/proxer/static/
   src/api.ts             Typed fetch wrapper for every endpoint (holds GETs while the session is expired);
                          src/types.ts mirrors the Pydantic models
+  src/nav.ts             The areas of the side bar and their pages (tabs); components/Navigation.tsx draws them. A new page
+                         = a line there
   src/router.ts          Tiny hash router (no react-router), useDirtyGuard for unsaved changes
   src/hub.ts             Hub helpers (state of a module, version compare, useHub); the hub UI is pages/Hub.tsx
                          (catalog view, preview/update/remove/upload dialogs) and components/Setup.tsx (first login)
