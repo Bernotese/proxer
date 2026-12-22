@@ -568,9 +568,20 @@ class BodyLimit:
         await self.app(scope, counted_receive, guarded_send)
 
 
+class Compress(GZipMiddleware):
+    """Starlette compresses for everybody who names gzip, also in ``gzip;q=0``, which means "not that"."""
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        wants = dict(scope.get("headers") or []).get(b"accept-encoding", b"").decode("latin-1").lower()
+        if re.search(r"\bgzip\s*;\s*q=0(\.0*)?\s*(,|$)", wants):
+            await self.app(scope, receive, send)
+        else:
+            await super().__call__(scope, receive, send)
+
+
 # The UI is 1 MB of text and most of it travels over a home network: a tenth of the time with gzip. Live logs (SSE)
 # are left alone by the middleware.
-app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)
+app.add_middleware(Compress, minimum_size=1000, compresslevel=5)
 app.add_middleware(BodyLimit)  # added last = outermost: it also covers what the login guard refuses
 
 

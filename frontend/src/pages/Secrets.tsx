@@ -65,6 +65,8 @@ export default function Secrets({ selected }: { selected?: string }) {
   const me = useMe()
   const [items, setItems] = useState(() => seen<SecretMeta[]>('/api/secrets'))
   const [envs, setEnvs] = useState(() => seen<SecretEnv[]>('/api/secret-envs') ?? [])
+  // an editor starts from what is stored now, never from the last answer
+  const [fresh, setFresh] = useState({ items: false, envs: false })
   const [envError, setEnvError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [tab, setTab] = useState<'entries' | 'approvals' | 'audit'>('entries')
@@ -77,9 +79,9 @@ export default function Secrets({ selected }: { selected?: string }) {
   const [envEditing, setEnvEditing] = useState<SecretEnv | 'new' | null>(null)
 
   const load = () => {
-    api.secrets().then((x) => { setItems(x); setError(null) }).catch((e) => setError(e.message))
+    api.secrets().then((x) => { setItems(x); setError(null); setFresh((f) => ({ ...f, items: true })) }).catch((e) => setError(e.message))
     api.secretApprovals().then((x) => setOpen(x.filter((a) => a.state !== 'approved').length)).catch(() => {})  // the tab itself says why
-    api.secretEnvs().then((x) => { setEnvs(x); setEnvError(null) }).catch((e) => setEnvError(e.message))
+    api.secretEnvs().then((x) => { setEnvs(x); setEnvError(null); setFresh((f) => ({ ...f, envs: true })) }).catch((e) => setEnvError(e.message))
   }
   useEffect(() => { load() }, [])
   const envById = useMemo(() => Object.fromEntries(envs.map((e) => [e.id, e])), [envs])
@@ -137,7 +139,7 @@ export default function Secrets({ selected }: { selected?: string }) {
               </span>
               <span className="env-card-meta">{e.jobs ? <><Icon name="jobs" size={12} />jobs may use</> : <><Icon name="lock" size={12} />not for jobs</>}</span>
             </button>
-            {me?.admin && <button className="icon-btn env-card-edit" aria-label={`Edit ${e.name}`} title="Access and settings" onClick={() => setEnvEditing(e)}><Icon name="edit" size={14} /></button>}
+            {me?.admin && <button className="icon-btn env-card-edit" aria-label={`Edit ${e.name}`} title="Access and settings" disabled={!fresh.envs} onClick={() => setEnvEditing(e)}><Icon name="edit" size={14} /></button>}
           </div>
         ))}
       </div>
@@ -177,7 +179,7 @@ export default function Secrets({ selected }: { selected?: string }) {
                   existing={new Set((items ?? []).map((m) => m.name))} onSaved={saved} onCancel={() => setEditing(null)} />
               ) : current ? (
                 <SecretDetail key={`${current.name}-${current.version}-${current.updated}-${current.env}`} meta={current} env={envById[current.env]}
-                  onEdit={() => setEditing(current)}
+                  onEdit={fresh.items && fresh.envs ? () => setEditing(current) : undefined}
                   onDeleted={() => { go('/secrets'); load() }} />
               ) : (
                 <Card><UsageHelp /></Card>
@@ -328,7 +330,7 @@ const USE_LINK: Record<SecretUse['kind'], (id: string) => string> = {
   integration: (id) => `#/integrations/${id}`, settings: () => '#/notifications', app: (id) => `#/apps/${id}`,
 }
 
-function SecretDetail({ meta, env, onEdit, onDeleted }: { meta: SecretMeta; env?: SecretEnv; onEdit: () => void; onDeleted: () => void }) {
+function SecretDetail({ meta, env, onEdit, onDeleted }: { meta: SecretMeta; env?: SecretEnv; onEdit?: () => void; onDeleted: () => void }) {
   const level = meta.access ?? 'write'
   const canRead = level === 'read' || level === 'write'
   const canWrite = level === 'write'
@@ -358,7 +360,7 @@ function SecretDetail({ meta, env, onEdit, onDeleted }: { meta: SecretMeta; env?
   const input = meta.name.match(/^inputs\/([^/]+)\/(.+)$/)
   const secretFields = meta.fields.filter((f) => f !== 'public_key')
   return (
-    <Card title={meta.name} actions={canWrite ? <div className="row gap"><button onClick={onEdit}>Edit</button><button className="danger" onClick={del}>Delete</button></div> : <span className="muted small">{LEVEL_TEXT[level]}</span>}>
+    <Card title={meta.name} actions={canWrite ? <div className="row gap"><button disabled={!onEdit} onClick={onEdit}>Edit</button><button className="danger" onClick={del}>Delete</button></div> : <span className="muted small">{LEVEL_TEXT[level]}</span>}>
       <ErrorBox error={error} />
       <div className="stack tight">
         <div className="chips">

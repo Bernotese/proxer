@@ -80,18 +80,20 @@ def pattern_matches(pattern: str, text: str) -> bool:
     key = (pattern, hashlib.sha256(text.encode("utf-8", "surrogatepass")).digest())
     if (known := _slow_matches.get(key)) is not None:
         return known
-    code = "import re,sys; p,t=sys.stdin.read().split('\\0',1); sys.exit(0 if re.fullmatch(p,t) else 1)"
+    script = "import re,sys; p,t=sys.stdin.read().split('\\0',1); sys.exit(0 if re.fullmatch(p,t) else 1)"
     try:
-        ok = subprocess.run([sys.executable, "-I", "-c", code], input=f"{pattern}\0{text}", text=True,
-                            capture_output=True, timeout=MATCH_TIMEOUT).returncode == 0
+        code = subprocess.run([sys.executable, "-I", "-c", script], input=f"{pattern}\0{text}", text=True,
+                            capture_output=True, timeout=MATCH_TIMEOUT).returncode
     except (subprocess.TimeoutExpired, OSError, ValueError):
         log.warning("pattern %r took longer than %.0f s on a value of %d characters: counted as no match",
                     pattern[:80], MATCH_TIMEOUT, len(text))
         return False
+    if code not in (0, 1):  # killed: no answer about the value, so the next call asks again
+        return False
     if len(_slow_matches) >= 2000:
         _slow_matches.clear()
-    _slow_matches[key] = ok
-    return ok
+    _slow_matches[key] = code == 0
+    return code == 0
 
 
 # ${secret:NAME}, ${secret:NAME#field}, ${secret:NAME|generate,length=24,charset=symbols,env=apps}: in any

@@ -47,6 +47,15 @@ describe('the last answers', () => {
     expect(seen('/api/vms')).toEqual([])
   })
 
+  it('stay over a calculation, but not over the save of a machine called preview', async () => {
+    fetchMock.mockImplementation(async () => json([]))
+    await api.vms()
+    await api.cronPreview('0 3 * * *')
+    expect(seen('/api/vms')).toEqual([])
+    await api.deleteVm('preview')
+    expect(seen('/api/vms')).toBeNull()
+  })
+
   it('never hold anything but the lists', async () => {
     fetchMock.mockImplementation(async () => json({ name: 'x', value: 'geheim' }))
     await api.settings()

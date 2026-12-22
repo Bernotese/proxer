@@ -67,13 +67,14 @@ export class ApiError extends Error {
   constructor(message: string, status: number) { super(message); this.status = status }
 }
 
-/** A POST that only calculates something. */
-const isDry = (url: string) => /\/(preview|offers)$/.test(url)
+/** A POST that only calculates something. The exact routes: a machine may be called `preview`. */
+const DRY = /^\/api\/(preview|(images|cron|plan|apps|import\/vms|hosts\/[^/]+|integrations\/[^/]+\/proxy\/import)\/preview|apps\/offers)$/
+const isDry = (method: string, url: string) => method === 'POST' && DRY.test(url)
 
 /** Several parts of a page asking for the same list at once share one request. */
 async function req<T>(method: string, url: string, body?: unknown, blob = false): Promise<T> {
   if (method !== 'GET') {
-    try { return await send<T>(method, url, body, blob) } finally { if (!isDry(url)) forget() }
+    try { return await send<T>(method, url, body, blob) } finally { if (!isDry(method, url)) forget() }
   }
   if (!kept(url)) return send<T>(method, url, body, blob)
   return shared(url, () => send<T>(method, url))

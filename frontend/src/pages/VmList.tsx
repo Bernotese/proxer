@@ -30,6 +30,7 @@ const byId = (list: Module[] | null) => Object.fromEntries((list ?? []).map((m) 
 /** Every machine in one list: VMs and containers by Proxmox node, then the physical hosts. `kind`: opened for one kind (#/hosts). */
 export default function VmList({ kind }: { kind?: MachineKind }) {
   const [vms, setVms] = useState(() => seen<VMOut[]>('/api/vms'))
+  const [fresh, setFresh] = useState(false)  // the power dialog can save the spec it was opened with: never one from the last answer
   const [hosts, setHosts] = useState(() => seen<HostList>('/api/hosts'))
   const [nodes, setNodes] = useState(() => seen<NodesInfo>('/api/nodes'))
   const [backups, setBackups] = useState(() => seen<BackupOverview>('/api/backups'))
@@ -46,7 +47,7 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
   const setFilter = (f: MachineFilter) => { setFilterState(f); saveFilter(f) }
 
   const load = () => {
-    api.vms().then(setVms).catch((e) => setError(e.message))
+    api.vms().then((v) => { setVms(v); setFresh(true) }).catch((e) => setError(e.message))
     api.hosts().then(setHosts).catch((e) => setError(e.message))
   }
   useEffect(() => {
@@ -103,9 +104,9 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
     const vm = m.vm?.vm
     if (vm && m.st?.found) {
       if (m.st.status === 'running') {
-        out.push({ label: 'Reboot…', icon: 'reboot', onPick: () => setPower({ vm, action: 'reboot' }) },
-          { label: 'Shut down…', icon: 'power', onPick: () => setPower({ vm, action: 'shutdown' }) })
-      } else out.push({ label: vm.started ? 'Start' : 'Start…', icon: 'power', onPick: () => (vm.started ? job('power', vm.name, { action: 'start' }) : setPower({ vm, action: 'start' })) })
+        out.push({ label: 'Reboot…', icon: 'reboot', disabled: !fresh, onPick: () => setPower({ vm, action: 'reboot' }) },
+          { label: 'Shut down…', icon: 'power', disabled: !fresh, onPick: () => setPower({ vm, action: 'shutdown' }) })
+      } else out.push({ label: vm.started ? 'Start' : 'Start…', icon: 'power', disabled: !fresh, onPick: () => (vm.started ? job('power', vm.name, { action: 'start' }) : setPower({ vm, action: 'start' })) })
     }
     return out
   }

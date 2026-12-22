@@ -49,13 +49,28 @@ def test_a_slow_pattern_is_asked_once_per_value(monkeypatch):
 def test_an_app_set_is_linted_again_when_a_file_changes(tmp_path, monkeypatch):
     seen = []
     monkeypatch.setattr(appsets, "lint_set", lambda aset, folder: seen.append(1) or [f"n{len(seen)}"])
+    lint = lambda: appsets._lint_once(None, tmp_path, appsets._content(tmp_path))  # noqa: E731
     (tmp_path / "compose.yaml").write_text("services: {}")
-    assert appsets._lint_once(None, tmp_path) == appsets._lint_once(None, tmp_path) == ["n1"]
+    assert lint() == lint() == ["n1"]
+    old = appsets._content(tmp_path)
     (tmp_path / "compose.yaml").write_text("services: {a: {}}")
-    assert appsets._lint_once(None, tmp_path) == ["n2"]
+    assert appsets._lint_once(None, tmp_path, b"saved in between") == ["n2"]
+    assert b"saved in between" not in appsets._linted
+    assert lint() == ["n3"] and old != appsets._content(tmp_path)
+    (tmp_path / "link").symlink_to(tmp_path / "gone")  # not plain files: linted every time, never an error
+    assert appsets._content(tmp_path) is None and lint() == ["n4"] and lint() == ["n5"]
+
+
+def test_a_killed_pattern_process_is_asked_again(monkeypatch):
+    real = subprocess.run
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, -15))
+    assert not modules.pattern_matches(r"([a-z]+\.)+killedtest", "a.killedtest")
+    monkeypatch.setattr(subprocess, "run", real)
+    assert modules.pattern_matches(r"([a-z]+\.)+killedtest", "a.killedtest")
 
 
 def test_long_answers_are_compressed(env):  # noqa: F811
     r = env.get("/api/schema/vm", headers={"Accept-Encoding": "gzip"})
     assert r.status_code == 200 and r.headers["content-encoding"] == "gzip" and r.json()["title"]
-    assert "content-encoding" not in env.get("/api/schema/vm", headers={"Accept-Encoding": "identity"}).headers
+    for no in ("identity", "gzip;q=0, identity"):
+        assert "content-encoding" not in env.get("/api/schema/vm", headers={"Accept-Encoding": no}).headers

@@ -47,7 +47,7 @@ function BackupSummary({ counts }: { counts: PbsCounts | null }) {
 export default function Integrations() {
   const { canWrite } = useRole()
   const [rows, setRows] = useState(() => seen<{ integrations: IntegrationOut[] }>('/api/integrations')?.integrations ?? null)
-  const [broken, setBroken] = useState<Record<string, string>>({})
+  const [broken, setBroken] = useState(() => seen<{ broken: Record<string, string> }>('/api/integrations')?.broken ?? {})
   const [error, setError] = useState<string | null>(null)
   const [flash] = useState(takeFlash)
   useEffect(() => {

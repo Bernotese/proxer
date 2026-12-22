@@ -253,6 +253,7 @@ def secret_name(app_id: str, key: str) -> str:
 def load_set(folder: Path) -> LoadedSet:
     """The set in ``sets/<id>/<version>/``. Never raises for what is written there."""
     out = LoadedSet(id=folder.parent.name, version=folder.name, path=str(folder))
+    before = _content(folder)
     try:
         data = yamlcache.load((folder / SET_FILE).read_text())
         out.spec = AppSet(**(data if isinstance(data, dict) else {}))
@@ -265,28 +266,37 @@ def load_set(folder: Path) -> LoadedSet:
         return out
     if (out.spec.id, out.spec.version) != (out.id, out.version):
         out.errors.append(f"{SET_FILE} says {out.spec.id} {out.spec.version}, but the folder is {out.id}/{out.version}")
-    out.errors += _lint_once(out.spec, folder)
+    out.errors += _lint_once(out.spec, folder, before)
     return out
 
 
 _linted: dict[bytes, list[str]] = {}
 
 
-def _lint_once(aset: AppSet, folder: Path) -> list[str]:
-    """``lint_set``, once per content of the folder: every page that shows machines or apps loads their sets."""
+def _content(folder: Path) -> bytes | None:
+    """A hash of all files of a set; None when it is not plain readable files, so nothing is kept for it."""
     h = hashlib.sha256(str(folder).encode())
-    for p in sorted(folder.iterdir()):
-        if p.is_symlink() or not p.is_file():
-            return lint_set(aset, folder)
-        data = p.read_bytes()
-        h.update(f"\0{p.name}\0{len(data)}\0".encode("utf-8", "surrogateescape") + data)
-    key = h.digest()
-    found = _linted.get(key)
-    if found is None:
-        found = lint_set(aset, folder)
+    try:
+        for p in sorted(folder.iterdir()):
+            if p.is_symlink() or not p.is_file():
+                return None
+            data = p.read_bytes()
+            h.update(f"\0{p.name}\0{len(data)}\0".encode("utf-8", "surrogateescape") + data)
+    except OSError:
+        return None
+    return h.digest()
+
+
+def _lint_once(aset: AppSet, folder: Path, before: bytes | None) -> list[str]:
+    """``lint_set``, once per content of the folder: every page that shows machines or apps loads their sets.
+    ``before``: the content before set.yaml was read. A save in between belongs to neither and is not kept."""
+    if before is not None and (known := _linted.get(before)) is not None:
+        return list(known)
+    found = lint_set(aset, folder)
+    if before is not None and _content(folder) == before:
         if len(_linted) >= 500:
             _linted.clear()
-        _linted[key] = found
+        _linted[before] = found
     return list(found)
 
 

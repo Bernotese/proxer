@@ -308,7 +308,7 @@ class Store:
         if not p.exists():
             return 0
         with self.lock:
-            old = yamlcache.load(p.read_text()) or {}
+            old = yamlcache.parse(p.read_text()) or {}  # secrets: nothing of them is kept
             items = {f"{INPUTS_PREFIX}{scope}/{key}": str(v) for scope, keys in old.items()
                      if isinstance(keys, dict) for key, v in keys.items() if v not in (None, "")}
             self.vault.put_many(items, kind="password", source="migration",

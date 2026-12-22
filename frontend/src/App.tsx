@@ -1,7 +1,7 @@
 import { Fragment, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError, sessionRestored, UNAUTHORIZED } from './api'
 import { areaPath, navFor } from './nav'
-import { go, useRoute } from './router'
+import { go, useRouting } from './router'
 import { dialogOpen, isTyping, searchKey } from './shortcuts'
 import { usePageFade } from './motion'
 import { useTheme } from './theme'
@@ -88,7 +88,7 @@ const SHORTCUTS: [string[], string][] = [
 function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
   authEnabled: boolean; minPassword: number; onLogout: () => Promise<void>; expired: boolean; onResumed: () => void
 }) {
-  const route = useRoute()
+  const { route, leaving } = useRouting()
   const [info, setInfo] = useState<Info | null>(null)
   const [me, setMe] = useState<Me | null>(null)
   const [node, setNode] = useState('')
@@ -221,7 +221,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
         <PendingCommitBar />
         <OpenChangesBar route={route} />
         <AreaTabs nav={nav} route={at} />
-        <div ref={pageBox}>
+        <div ref={pageBox} inert={leaving}>
           <Suspense fallback={<PageSkeleton />}>{page}</Suspense>
         </div>
       </main>

@@ -783,7 +783,8 @@ details.advanced[open] summary { margin-bottom: 10px; }
   details[open]::details-content { height: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after, ::details-content { animation: none !important; transition: none !important; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  ::details-content { transition: none !important; }  /* on its own: a browser that does not know it drops the whole rule */
   .led-busy, .badge.busy::before { box-shadow: 0 0 0 3px color-mix(in srgb, var(--led-busy) 35%, transparent); }
 }
 

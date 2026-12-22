@@ -34,7 +34,7 @@ export default function Certificates({ route }: { route: string[] }) {
 function List() {
   const { canWrite, role } = useRole()
   const [rows, setRows] = useState(() => seen<{ certificates: CertificateOut[] }>('/api/certificates')?.certificates ?? null)
-  const [broken, setBroken] = useState<Record<string, string>>({})
+  const [broken, setBroken] = useState(() => seen<{ broken: Record<string, string> }>('/api/certificates')?.broken ?? {})
   const [error, setError] = useState<string | null>(null)
   const load = () => api.certificates().then((r) => { setRows(r.certificates); setBroken(r.broken); setError(null) }).catch((e) => setError(e.message))
   useEffect(() => {

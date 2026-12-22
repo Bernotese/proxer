@@ -26,7 +26,7 @@ live at the top of `frontend/src/index.css`.
    and `opacity` only, never `width` or `top`. `prefers-reduced-motion` turns all of it off.
    **Nothing jumps and nothing waits twice.** A page starts with what it showed last (`useState(() => seen('/api/…'))`,
    `answers.ts`) and asks at the same time; without that it shows `<PageSkeleton>`, not parts that push each other
-   down. Never seed the fields of an editor with `seen()`: they start from a fresh answer.
+   down. Never seed the fields of an editor with `seen()`, and keep "Edit" disabled until the fresh answer is there.
 
 7. **A hue says what, a lamp says how.** Each area of the side bar, each kind of machine and each kind of run has
    a hue. It appears on the icon, on the small tile behind it (`<IconTile>`), on the line under the open tab and in the

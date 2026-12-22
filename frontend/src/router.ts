@@ -1,4 +1,4 @@
-import { startTransition, useEffect, useState } from 'react'
+import { useEffect, useRef, useState, useTransition } from 'react'
 
 const decode = (s: string) => { try { return decodeURIComponent(s) } catch { return s } }
 const parse = () => window.location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decode)
@@ -13,8 +13,24 @@ export const hasUnsavedChanges = () => leaveGuard !== null
 let reloading = false
 export const reloadApp = () => { reloading = true; leaveGuard = null; window.location.reload() }
 
-export function useRoute(): string[] {
-  const [route, setRoute] = useState(parse)
+const SLOW_MS = 80
+
+/**
+ * The route, and `leaving`: another page was chosen and its file is still on its way. The old page stays until then,
+ * so it must not take edits any more: they would be lost with it.
+ */
+export function useRouting(): { route: string[]; leaving: boolean } {
+  const [at, setAt] = useState(() => ({ hash: window.location.hash, route: parse() }))
+  const [pending, startMove] = useTransition()
+  const [slow, setSlow] = useState(false)
+  const shown = useRef(at.hash)
+  const confirmed = useRef<string | null>(null)  // the question that was answered with "leave", until the page is gone
+  useEffect(() => { shown.current = at.hash; confirmed.current = null }, [at])
+  useEffect(() => {
+    if (!pending) return
+    const t = window.setTimeout(() => setSlow(true), SLOW_MS)
+    return () => { window.clearTimeout(t); setSlow(false) }
+  }, [pending])
   useEffect(() => {
     let current = window.location.hash
     const on = () => {
@@ -24,16 +40,20 @@ export function useRoute(): string[] {
         window.history.replaceState(null, '', current || '#/')
         return
       }
-      leaveGuard = null
       current = window.location.hash
+      // back on the page that never left: its form is as unsaved as before
+      if (current === shown.current) leaveGuard ??= confirmed.current
+      else { confirmed.current = leaveGuard ?? confirmed.current; leaveGuard = null }
       // the old page stays until the new one is ready, and a click in between is not blocked
-      startTransition(() => setRoute(parse()))
+      startMove(() => setAt({ hash: current, route: parse() }))
     }
     window.addEventListener('hashchange', on)
     return () => window.removeEventListener('hashchange', on)
   }, [])
-  return route
+  return { route: at.route, leaving: pending && slow }
 }
+
+export const useRoute = () => useRouting().route
 
 export const go = (path: string) => { window.location.hash = path }
 

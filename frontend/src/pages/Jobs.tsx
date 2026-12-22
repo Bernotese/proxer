@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, useReducer } from 'react'
 import { api } from '../api'
 import { Badge, Card, Empty, ErrorBox, Led, Modal } from '../components/ui'
 import { Icon } from '../components/icons'
@@ -31,9 +31,10 @@ function usePoll<T>(load: () => Promise<T>, ms: number, deps: unknown[] = []): [
   const ref = useRef(load)
   useEffect(() => { ref.current = load })
   const [tick, setTick] = useState(0)
+  const [, beat] = useReducer((n: number) => n + 1, 0)  // durations go on while nothing else changes
   useEffect(() => {
     let stop = false
-    const run = () => { if (!document.hidden) ref.current().then((d) => { if (!stop) { setData(d); setError(null) } }).catch((e) => { if (!stop) setError(e.message) }) }
+    const run = () => { if (!document.hidden) ref.current().then((d) => { if (!stop) { setData(d); beat(); setError(null) } }).catch((e) => { if (!stop) setError(e.message) }) }
     run()
     const t = window.setInterval(run, ms)
     return () => { stop = true; window.clearInterval(t) }
