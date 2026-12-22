@@ -446,7 +446,7 @@ export default function VmEditor({ name }: { name?: string }) {
             <div className="form">
               <h3>Network</h3>
               <NetworkCards nets={vm.networks} bridges={bridges} defaultBridge={settings.default_bridge} container={ct} onChange={(networks) => set({ networks })} />
-              <Field label="Further DNS names" hint="Comma separated, next to the name a DNS connection builds (name.zone). “git” becomes git.<zone> on every DNS connection that covers this machine; a full name like git.lab.example is used by the connection with that zone. See Integrations.">
+              <Field label="Further DNS names" hint="Comma separated, next to the name a DNS connection builds (name.zone). “git” becomes git.<zone> on every DNS connection that covers this machine; a full name like git.lab.example is used by the connection with that zone. See Network > DNS.">
                 <ListInput className="mono" value={vm.dns_names ?? []} placeholder="git, shop.lab.example" onChange={(dns_names) => set({ dns_names })} />
               </Field>
               <h3 className="form-section">Access</h3>

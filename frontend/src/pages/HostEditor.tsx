@@ -128,7 +128,7 @@ export default function HostEditor({ name }: { name?: string }) {
                   <Field label="Tags" hint="Comma separated. Jobs can pick machines by tag.">
                     <ListInput value={host.tags} onChange={(tags) => set({ tags })} />
                   </Field>
-                  <Field label="Further DNS names" hint="Comma separated, next to the name a DNS connection builds (name.zone). Needs an IP address above. See Integrations.">
+                  <Field label="Further DNS names" hint="Comma separated, next to the name a DNS connection builds (name.zone). Needs an IP address above. See Network > DNS.">
                     <ListInput className="mono" value={host.dns_names} placeholder="dns, print.lab.example" onChange={(dns_names) => set({ dns_names })} />
                   </Field>
                   <label className="check"><input type="checkbox" checked={host.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> Enabled: runs on all machines include this host</label>

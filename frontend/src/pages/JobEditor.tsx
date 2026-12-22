@@ -208,7 +208,7 @@ function StepEditor({ step, index, count, vms, mods, images, connections, secret
         </Field>
       )}
       {connection && (
-        <Field label="Connection" hint="Connections are set up under Integrations.">
+        <Field label="Connection" hint="Set up under Settings > Connections.">
           <select value={step.target ?? ''} onChange={(e) => set({ target: e.target.value || null })}>
             <option value="">every enabled {connection.word} connection</option>
             {connections.filter((i) => i.capabilities.includes(connection.capability)).map((i) => <option key={i.id} value={i.id}>{i.name || i.id} ({i.label})</option>)}
