@@ -814,10 +814,11 @@ details[open] > .files-summary { margin-bottom: 12px; }
 .src-default { color: var(--muted); }
 .src-baseline { color: var(--ok-ink); border-color: color-mix(in srgb, var(--ok-ink) 40%, transparent); }
 .src-machine { color: var(--accent-ink); border-color: color-mix(in srgb, var(--accent-ink) 45%, transparent); background: color-mix(in srgb, var(--accent-ink) 8%, transparent); }
+.src-app { color: var(--cat-teal); border-color: color-mix(in srgb, var(--cat-teal) 40%, transparent); }
 .src-unset { color: var(--crit-ink); border-color: color-mix(in srgb, var(--crit-ink) 40%, transparent); }
 .src-setting { color: var(--cat-teal); border-color: color-mix(in srgb, var(--busy-ink) 40%, transparent); }
 .dot.src-dot-default { background: var(--muted); } .dot.src-dot-baseline { background: var(--ok-ink); }
-.dot.src-dot-machine { background: var(--accent-ink); } .dot.src-dot-unset { background: var(--crit-ink); }
+.dot.src-dot-app { background: var(--cat-teal); } .dot.src-dot-machine { background: var(--accent-ink); } .dot.src-dot-unset { background: var(--crit-ink); }
 .var-table td { vertical-align: top; font-size: var(--fs-sm); }
 .var-table th { white-space: nowrap; }
 .var-key { font-weight: 500; }

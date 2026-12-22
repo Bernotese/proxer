@@ -20,7 +20,8 @@ from .pipelines import SCOPED, resolve_hosts
 if TYPE_CHECKING:
     from .store import Store
 
-Node = tuple[str, str]  # (kind, id); kind: vm, host, baseline, module, job, image, certificate, integration, secret
+# (kind, id); kind: vm, host, baseline, module, job, image, certificate, integration, secret, app
+Node = tuple[str, str]
 SUBJECTS = {"machine": ("vm", "host"), "module": ("module",), "job": ("job",)}  # what GET /api/usage answers for
 
 
@@ -53,9 +54,12 @@ class Usage:
         for m in self._machines:
             me = (self._kind[m.name], m.name)
             for mid, _, origin in store.selections(m, baseline):
-                self._add(me, ("module", base_id(mid)), "from the baseline" if origin == "baseline" else "")
+                self._add(me, ("module", base_id(mid)), "from the baseline" if origin == "baseline" else
+                          f"app {origin[4:]}" if origin.startswith("app:") else "")
             if not isinstance(m, Host) and not m.imported and not m.is_container:
                 self._add(me, ("image", m.image))
+        for app in store.list_apps():
+            self._machine(("app", app.id), app.machine, "runs on it")
         for sel in baseline.modules:
             self._add(("baseline", "baseline"), ("module", sel.id), "" if baseline.enabled else "baseline is off")
         for name in baseline.exclude:

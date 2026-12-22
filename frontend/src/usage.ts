@@ -10,6 +10,7 @@ export function usageHref({ kind, id }: Pick<UsageRef, 'kind' | 'id'>): string {
     case 'baseline': return '#/modules/~baseline'
     case 'module': return `#/modules/${name}`
     case 'job': return `#/jobs/def/${name}`
+    case 'app': return '#/code'
     case 'image': return '#/images'
     case 'certificate': return '#/certificates'
     case 'integration': return `#/integrations/${name}`
@@ -18,7 +19,7 @@ export function usageHref({ kind, id }: Pick<UsageRef, 'kind' | 'id'>): string {
 }
 
 const LABEL: Record<UsageRef['kind'], string> = {
-  vm: 'machine', host: 'machine', baseline: '', module: 'module', job: 'job', image: 'image', certificate: 'certificate', integration: 'connection', secret: 'secret',
+  vm: 'machine', host: 'machine', baseline: '', module: 'module', job: 'job', app: 'app', image: 'image', certificate: 'certificate', integration: 'connection', secret: 'secret',
 }
 export const usageLabel = ({ kind, id }: Pick<UsageRef, 'kind' | 'id'>) => `${LABEL[kind]} ${id}`.trim()
 

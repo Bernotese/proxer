@@ -86,6 +86,12 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("drift", help="compare Proxmox and the guests with the spec")
     sc = sub.add_parser("services", help="ask the service checks of the modules now")
     sc.add_argument("vm", nargs="?", help="only this machine")
+    apx = sub.add_parser("app", help="apps: app sets on machines")
+    aps = apx.add_subparsers(dest="app_cmd", required=True)
+    aps.add_parser("list", help="every app, its machine and whether it answers")
+    aps.add_parser("install", help="set an app of the workspace up on its machine").add_argument("id")
+    aps.add_parser("remove", help="take an app off its machine and out of the workspace; its data stays"
+                   ).add_argument("id")
     im = sub.add_parser("image", help="OS images and templates")
     ims = im.add_subparsers(dest="image_cmd", required=True)
     ims.add_parser("build", help="build a template from an image").add_argument("id")
@@ -158,6 +164,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "cert" and args.cert_cmd == "list":
         return _cert_list()
 
+    if args.cmd == "app" and args.app_cmd == "list":
+        return _app_list()
+
     if args.cmd == "hub":
         return _hub(args)
     if args.cmd == "token":
@@ -168,8 +177,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "trust":
         return _trust(args.endpoint, args.ca, args.yes)
     if args.cmd in ("plan", "apply", "deploy", "configure", "drift", "services", "image", "dns", "proxy", "nas", "pbs",
-                    "vm-backup",
-                    "cert"):
+                    "vm-backup", "cert", "app"):
         return _job(args)
 
     if args.cmd == "version":
@@ -423,6 +431,35 @@ def _http_client(url: str, token: str):  # tests replace this
                         verify=verify)  # type: ignore[arg-type]
 
 
+def _app_list() -> int:
+    import httpx
+
+    url, token = os.environ.get("PROXER_URL", _local_url()), _cli_token()
+    if not token:
+        print("No API token: set PROXER_TOKEN or run as the proxer user.", file=sys.stderr)
+        return 1
+    try:
+        with _http_client(url, token) as c:
+            r = c.get("/api/apps")
+    except httpx.HTTPError as e:
+        print(f"Cannot reach Proxer at {url}: {e}", file=sys.stderr)
+        return 1
+    if r.status_code != 200:
+        print(f"{r.status_code}: {r.json().get('detail', r.text)}", file=sys.stderr)
+        return 1
+    data = r.json()
+    for a in data["apps"]:
+        spec = a["app"]
+        note = a["problem"] or (f"update to {a['update']}" if a["update"] else "")
+        print(f"{spec['id']:<20} {spec['set'] + ' ' + spec['version']:<28} {spec['machine']:<20} "
+              f"{a['status']:<8} {note}".rstrip())
+    for file, why in data["broken"].items():
+        print(f"! {file}: {why}")
+    if not data["apps"]:
+        print("No apps yet.")
+    return 0
+
+
 def _job(args: argparse.Namespace) -> int:
     import time
 
@@ -461,6 +498,8 @@ def _job(args: argparse.Namespace) -> int:
         body.update(action=f"pbs-{args.pbs_cmd}", target=args.connection)
     elif cmd == "vm-backup":
         body.update(target=args.vm, options={"storage": args.storage} if args.storage else {})
+    elif cmd == "app":
+        body.update(action=f"app-{args.app_cmd}", target=args.id)
     elif cmd == "cert":
         body.update(action="certificate", target=getattr(args, "id", None), options={"force": args.force})
     try:

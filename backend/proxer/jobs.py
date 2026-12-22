@@ -29,7 +29,7 @@ log = logging.getLogger(__name__)
 Action = Literal["plan", "apply", "configure", "check", "deploy", "destroy", "drift", "image-build", "power",
                  "updates", "upgrade", "dns-check", "dns-apply", "proxy-check", "proxy-apply", "nas-check", "nas-apply",
                  "pbs-check", "pbs-apply", "vm-backup", "certificate", "service-check",
-                 "module-remove"]
+                 "module-remove", "app-install", "app-remove"]
 Status = Literal["queued", "running", "succeeded", "failed", "cancelled"]
 DONE = ("succeeded", "failed", "cancelled")
 KEEP_JOBS = 200
@@ -267,7 +267,7 @@ class JobRunner:
                jobdef: JobDef | None = None, params: dict | None = None, rerun_of: str | None = None) -> Job:
         if action != "pipeline":
             options = check_options(action, options)  # ValueError for loose or unknown options
-        machines = run_machines(action, target, jobdef, self.engine.store.list_machines)
+        machines = run_machines(action, target, jobdef, self.engine.store.list_machines, self._app_machine)
         limit = self.access(actor)
         check_run(limit, action, options or {}, machines)  # AccessDenied before anything is touched
         with self._lock:
@@ -284,6 +284,10 @@ class JobRunner:
         if wait:
             t.join()
         return job
+
+    def _app_machine(self, app_id: str) -> str | None:
+        app = self.engine.store.try_app(app_id)
+        return app.machine if app else None
 
     def submit_pipeline(self, jd: JobDef, source: str = "ui", actor: str | None = None,
                         params: dict | None = None, wait: bool = False, rerun_of: str | None = None) -> Job:
@@ -374,6 +378,11 @@ class JobRunner:
                 if not job.target or not o.get("module"):
                     raise JobFailed("module-remove needs a target machine and options.module")
                 ok = e.remove_module(job, job.target, str(o["module"]), job.actor)
+            elif job.action in ("app-install", "app-remove"):
+                if not job.target:
+                    raise JobFailed(f"{job.action} needs a target app")
+                ok = e.install_app(job, job.target) if job.action == "app-install" else \
+                    e.remove_app(job, job.target, job.actor)
             elif job.action == "service-check":
                 ok = e.services(job, names)
             elif job.action in ("pbs-check", "pbs-apply"):

@@ -11,8 +11,8 @@ import type { VarInput, VarMachine, VarModule, VarSource, Variables as VarsData 
 
 type View = 'machine' | 'module' | 'all' | 'context'
 type Scope = 'machine' | 'baseline' | 'settings'
-const SOURCES: VarSource[] = ['default', 'baseline', 'machine', 'unset']
-const SOURCE_LABEL: Record<VarSource, string> = { default: 'module default', baseline: 'baseline', machine: 'machine', unset: 'unset' }
+const SOURCES: VarSource[] = ['default', 'baseline', 'machine', 'app', 'unset']
+const SOURCE_LABEL: Record<VarSource, string> = { default: 'module default', baseline: 'baseline', machine: 'machine', app: 'app', unset: 'unset' }
 
 /** A flat row of the "All values" table. */
 type Row = {
@@ -110,7 +110,7 @@ export default function Variables({ view: initial }: { view?: string }) {
     && (!secretsOnly || i.secret) && matches(query, i.key, i.label, i.secret ? '' : i.value, ...context)
 
   const counts = useMemo(() => {
-    const c: Record<string, number> = { default: 0, baseline: 0, machine: 0, unset: 0, secret: 0, missing: 0 }
+    const c: Record<string, number> = { default: 0, baseline: 0, machine: 0, app: 0, unset: 0, secret: 0, missing: 0 }
     rows.forEach((r) => { if (r.input) { c[r.input.source]++; if (r.input.secret) c.secret++; if (r.input.missing) c.missing++ } })
     return c
   }, [rows])

@@ -394,7 +394,7 @@ def snapshot_image_entry(image_id: str, *, snapshot: Path = SNAPSHOT_DIR) -> dic
 # --- who uses a module -------------------------------------------------------------------------------
 def module_users(store: Store, module_id: str) -> list[str]:
     """Everything in the workspace that names the module: ``vm:<name>``, ``host:<name>``, ``baseline``,
-    ``job:<id>``, ``image:<id>`` (its ``vm_defaults``)."""
+    ``job:<id>``, ``image:<id>`` (its ``vm_defaults``), ``app:<id>`` (its set)."""
     users = [f"vm:{vm.name}" for vm in store.list_vms() if any(s.id == module_id for s in vm.modules)]
     users += [f"host:{h.name}" for h in store.list_hosts() if any(s.id == module_id for s in h.modules)]
     if any(s.id == module_id for s in store.load_baseline().modules):
@@ -402,6 +402,10 @@ def module_users(store: Store, module_id: str) -> list[str]:
     users += [f"job:{jd.id}" for jd in store.list_jobdefs()
               if any(s.id == module_id for st in jd.stages for step in st.steps for s in step.modules or [])]
     users += [f"image:{img.id}" for img in store.list_images() if module_id in img.vm_defaults.modules]
+    for app in store.list_apps():
+        found = store.get_set(app.set, app.version)
+        if found and found.spec and any(m.id == module_id for m in found.spec.modules):
+            users.append(f"app:{app.id}")
     return users
 
 

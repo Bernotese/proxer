@@ -11,6 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from .engine.appsets import APP_SECRETS
 from .engine.modules import Module, check_inputs, order_modules
 from .models import Baseline, Host, Machine, ModuleSelection, Settings
 from .store import BASELINE_SECRETS, VAULT_REF, Store, input_secret_name
@@ -203,6 +204,8 @@ def collect(store: Store) -> dict[str, Any]:
             # Secrets too: a baseline module gets the baseline's stored secrets, the VM's own modules its own.
             if origin == "baseline":
                 entry = selection((mid, given, origin), BASELINE_SECRETS, base_keys, "baseline", vm=vm.name)
+            elif origin.startswith("app:"):  # its secrets are references in the inputs
+                entry = selection((mid, given, origin), APP_SECRETS + origin[4:], set(), "app", vm=vm.name)
             else:
                 entry = selection((mid, given, origin), vm.name, vm_keys, "machine", vm=vm.name)
             entry["origin"] = origin
