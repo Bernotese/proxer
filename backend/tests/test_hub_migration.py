@@ -84,7 +84,7 @@ def test_a_workspace_of_0_12_keeps_working(tmp_path):
     assert [m.id for m in st.load_baseline().modules] == [*LEGACY_BASELINE_MODULES, "node-exporter"]
     assert st.get_vm("plain").image == "ubuntu-24.04"  # a file without `image`: the default image, as before
 
-    # the copies are the modules 0.12 carried, plus the two lines the hub adds
+    # the copies are the modules 0.12 carried, plus what the hub adds: version, min_proxer and service checks
     mods = st.modules()
     assert sorted(mods) == sorted([*USED, "greeter", "logrotate", "motd"])
     assert not [m.id for m in mods.values() if m.errors]
@@ -95,8 +95,10 @@ def test_a_workspace_of_0_12_keeps_working(tmp_path):
         for rel in old:
             if rel != "module.yaml":
                 assert new[rel] == old[rel], (mid, rel)
-        text = [ln for ln in new["module.yaml"].decode().splitlines() if not ln.startswith(("version:", "min_proxer:"))]
-        assert text == old["module.yaml"].decode().splitlines(), mid
+        spec = yaml.safe_load(new["module.yaml"])
+        for key in ("version", "min_proxer", "checks"):
+            spec.pop(key, None)
+        assert spec == yaml.safe_load(old["module.yaml"]), mid
 
     # and every machine gets exactly the steps it got from 0.12
     machines = st.list_machines()
@@ -108,11 +110,13 @@ def test_a_workspace_of_0_12_keeps_working(tmp_path):
     lock = read_lock(ws)
     assert sorted(lock["modules"]) == sorted([*USED, "logrotate", "motd"])  # greeter was written here
     assert sorted(lock["images"]) == ["debian-12", "debian-13", "ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04"]
-    assert all(e["source"] == BUNDLED and e["version"] == "1.0.0" for kind in lock.values() for e in kind.values())
+    assert all(e["source"] == BUNDLED for kind in lock.values() for e in kind.values())
+    versions = {mid: yaml.safe_load((ws / "modules" / mid / "module.yaml").read_text())["version"] for mid in USED}
+    assert {mid: lock["modules"][mid]["version"] for mid in USED} == versions
     assert lock["modules"]["docker"]["sha256"] == tree_hash(ws / "modules" / "docker")
     hub = Hub(st)
     for mid in USED:
-        assert hub.module_state(mid) == {"version": "1.0.0", "state": "hub"}, mid
+        assert hub.module_state(mid) == {"version": versions[mid], "state": "hub"}, mid
     assert hub.module_state("motd")["state"] == "modified"  # the copy changed with "Customize" in 0.12
     assert hub.module_state("logrotate")["state"] == "modified"  # an unchanged copy lacks the hub's two lines
     assert hub.module_state("greeter")["state"] == "own"
