@@ -1,0 +1,6 @@
+services:
+  notes:
+    image: example/notes:1.0
+    ports: ["{{ values.port }}:80"]
+    environment: {TITLE: "{{ values.title }}"}
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]

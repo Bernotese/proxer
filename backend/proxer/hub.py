@@ -6,7 +6,10 @@ inside Proxer (``hub_snapshot/``) stands in. Nothing here fetches an index by it
 does (the scheduler and ``POST /api/hub/refresh`` call it). Archives are downloaded when a version is
 previewed or installed, verified against the index's SHA-256 and unpacked under strict rules.
 
-What came from a hub is recorded in ``hub.lock.yaml`` in the workspace; the state of a module or image
+App sets (docs/app-sets.md) come the same way, but every version is a folder of its own (``sets/<id>/<version>/``)
+and stays as long as an app uses it: a newer one is installed next to it.
+
+What came from a hub is recorded in ``hub.lock.yaml`` in the workspace; the state of a module, image or app set
 (``hub``, ``modified``, ``own``) is derived from that entry and the current files. Every action that
 changes the workspace is one commit.
 
@@ -37,9 +40,10 @@ import yaml
 from pydantic import ValidationError
 
 from . import __version__
-from .engine.appsets import AppSetError
+from .engine import appsets
+from .engine.appsets import AppSetError, LoadedSet, load_set
 from .engine.modules import SEMVER_RE, Module, load_module, version_text, version_tuple
-from .models import HUB_INDEX, ID_RE, Image
+from .models import HUB_INDEX, ID_RE, INSTANCE_RE, Image
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -55,6 +59,7 @@ MAX_ARCHIVE = 6 * 1024 * 1024  # the compressed archive
 MAX_INDEX = 16 * 1024 * 1024
 MAX_ENTRIES = 2000
 ALLOWED_TOP = {"module.yaml", "README.md", "templates", "files"}
+LOCK_KINDS = ("modules", "images", "app_sets")  # an app set is locked per version, as <id>/<version>
 LOCAL_IMAGE_FIELDS = ("node", "storage", "schedule")  # belong to an installation, never to the hub
 Fetch = Callable[[str, int], bytes]
 
@@ -100,10 +105,10 @@ def _local_image_hash(img: Image) -> str:
 
 # --- hub.lock.yaml -----------------------------------------------------------------------------------
 def read_lock(workspace: Path) -> dict[str, dict[str, dict[str, str]]]:
-    """``hub.lock.yaml`` of a workspace as ``{"modules": {id: {source, version, sha256}}, "images": {...}}``.
-    A missing file gives two empty maps; so does one that does not read (logged), and entries that are
-    not a mapping with the three keys are left out."""
-    out: dict[str, dict[str, dict[str, str]]] = {"modules": {}, "images": {}}
+    """``hub.lock.yaml`` of a workspace as ``{"modules": {id: {source, version, sha256}}, "images": {...},
+    "app_sets": {"<id>/<version>": {...}}}``. A missing file gives empty maps; so does one that does not read
+    (logged), and entries that are not a mapping with the three keys are left out."""
+    out: dict[str, dict[str, dict[str, str]]] = {kind: {} for kind in LOCK_KINDS}
     path = workspace / LOCK_FILE
     if not path.exists():
         return out
@@ -127,7 +132,7 @@ def write_lock(workspace: Path, lock: dict[str, dict[str, dict[str, str]]]) -> N
     commit and does not drop entries: the caller decides what the lock holds."""
     data = {kind: {key: {"source": e["source"], "version": version_text(e["version"]), "sha256": e["sha256"]}
                    for key, e in sorted((lock.get(kind) or {}).items())}
-            for kind in ("modules", "images")}
+            for kind in LOCK_KINDS if kind != "app_sets" or lock.get(kind)}
     path = workspace / LOCK_FILE
     tmp = path.with_name(f".{path.name}.{threading.get_ident()}.tmp")
     tmp.write_text("# Written by Proxer: what came from a hub, and in which version. Not for editing by hand.\n"
@@ -145,13 +150,13 @@ def check_index(data: Any) -> dict:
         raise HubError(f"the index has format {data['format']}, this Proxer reads up to {FORMAT}: update Proxer", 502)
     out: dict[str, Any] = {"format": data["format"], "name": str(data.get("name") or ""),
                            "homepage": str(data.get("homepage") or ""), "modules": {}, "retired": {}, "images": {},
-                           "sets": {}}
-    given = [(kind, mid, rec) for kind in ("modules", "retired")
+                           "sets": {}, "app_sets": {}}
+    given = [(kind, mid, rec) for kind in ("modules", "retired", "app_sets")
              for mid, rec in (data[kind] if isinstance(data.get(kind), dict) else {}).items()]
     for kind, mid, rec in given:
         versions = [v for v in (rec.get("versions") if isinstance(rec, dict) else None) or [] if _version_ok(v)]
-        if not isinstance(mid, str) or not ID_RE.match(mid) or not versions:
-            log.debug("hub index: module entry %r is left out (not in the documented form)", str(mid)[:60])
+        if not isinstance(mid, str) or not (INSTANCE_RE if kind == "app_sets" else ID_RE).match(mid) or not versions:
+            log.debug("hub index: entry %r is left out (not in the documented form)", str(mid)[:60])
             continue
         versions.sort(key=lambda v: version_tuple(v["version"]), reverse=True)
         out[kind][mid] = {"latest": versions[0]["version"], "versions": versions}
@@ -178,7 +183,7 @@ def check_index(data: Any) -> dict:
 def _version_ok(v: Any) -> bool:
     return isinstance(v, dict) and isinstance(v.get("version"), str) and bool(SEMVER_RE.match(v["version"])) \
         and isinstance(v.get("archive"), str) and isinstance(v.get("sha256"), str) and len(v["sha256"]) == 64 \
-        and isinstance(v.get("requires", []), list)
+        and all(isinstance(v.get(k, []), list) for k in ("requires", "modules", "images"))
 
 
 def snapshot_index(snapshot: Path = SNAPSHOT_DIR) -> dict | None:
@@ -249,7 +254,46 @@ def unpack_module(data: bytes, dest: Path, module_id: str | None = None) -> Modu
     return mod
 
 
-def _extract(data: bytes, dest: Path, module_id: str | None) -> str:
+def unpack_app_set(data: bytes, dest: Path, set_id: str | None = None) -> LoadedSet:
+    """Unpack the archive of an app set into ``dest/<id>/<version>/`` and load it. The rules are those of
+    a module archive, but the top folder holds ``set.yaml`` and the files of the set side by side."""
+    with tempfile.TemporaryDirectory(dir=dest, prefix=".set-") as tmp:
+        try:
+            top = _extract(data, Path(tmp), set_id, appsets.SET_FILE)
+        except (tarfile.TarError, EOFError, OSError, ValueError) as e:
+            raise HubError(f"not a readable app set archive ({type(e).__name__})", 422) from None
+        try:
+            head = yaml.safe_load((Path(tmp) / top / appsets.SET_FILE).read_text())
+            version = str(head.get("version"))
+        except (yaml.YAMLError, OSError, UnicodeDecodeError, AttributeError) as e:
+            raise HubError(f"app set {top}: {appsets.SET_FILE} does not read ({type(e).__name__})", 422) from None
+        if not INSTANCE_RE.match(top) or not SEMVER_RE.match(version):
+            raise HubError(f"app set {top[:60]!r}: not a usable id or version", 422)
+        folder = dest / top / version
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        if folder.exists():
+            shutil.rmtree(folder)
+        os.replace(Path(tmp) / top, folder)
+    found = load_set(folder)
+    if found.errors or found.spec is None:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise HubError(f"app set {top} does not load: {'; '.join(found.errors)[:600]}", 422)
+    return found
+
+
+def _allowed(rel: list[str], member: tarfile.TarInfo, meta: str) -> bool:
+    """Whether an entry belongs into the archive of a module or, with ``meta`` = set.yaml, of an app set."""
+    if meta == appsets.SET_FILE:
+        return len(rel) == 1 and member.isreg() and bool(appsets.FILE_NAME_RE.match(rel[0])) \
+            and member.size <= appsets.MAX_FILE
+    if rel[0] not in ALLOWED_TOP:
+        return False
+    if rel[0] in ("templates", "files"):
+        return len(rel) > 1 or member.isdir()
+    return len(rel) == 1 and member.isreg()
+
+
+def _extract(data: bytes, dest: Path, module_id: str | None, meta_file: str = "module.yaml") -> str:
     if len(data) > MAX_ARCHIVE:
         raise HubError("the archive is too large", 422)
     top: str | None = module_id
@@ -281,11 +325,11 @@ def _extract(data: bytes, dest: Path, module_id: str | None) -> str:
                 continue
             if any(p.startswith(".") or p == "__pycache__" for p in rel):
                 raise HubError(f"archive entry {name[:80]!r}: hidden files do not belong in a module", 422)
-            if rel[0] not in ALLOWED_TOP or (rel[0] in ("module.yaml", "README.md")
-                                             and (len(rel) > 1 or not member.isreg())) \
-                    or (rel[0] in ("templates", "files") and len(rel) == 1 and not member.isdir()):
-                raise HubError(f"archive entry {name[:80]!r}: only module.yaml, README.md, templates/ and files/ "
-                               "belong in a module", 422)
+            if not _allowed(rel, member, meta_file):
+                what = "only module.yaml, README.md, templates/ and files/ belong in a module" \
+                    if meta_file == "module.yaml" else \
+                    f"an app set has plain files of up to {appsets.MAX_FILE // 1024} KiB next to its set.yaml"
+                raise HubError(f"archive entry {name[:80]!r}: {what}", 422)
             if member.isdir():
                 continue
             if member.size > MAX_FILE:
@@ -310,9 +354,9 @@ def _extract(data: bytes, dest: Path, module_id: str | None) -> str:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(body)
             target.chmod(0o755 if executable else 0o644)
-        meta = yaml.safe_load((folder / "module.yaml").read_text()) if (folder / "module.yaml").is_file() else {}
+        meta = yaml.safe_load((folder / meta_file).read_text()) if (folder / meta_file).is_file() else {}
         if isinstance(meta, dict) and meta.get("id", top) != top:
-            raise HubError(f"module.yaml has the id {str(meta.get('id'))[:60]!r}, the archive's folder is {top!r}", 422)
+            raise HubError(f"{meta_file} has the id {str(meta.get('id'))[:60]!r}, the archive's folder is {top!r}", 422)
     except (HubError, OSError, yaml.YAMLError, UnicodeDecodeError) as e:
         shutil.rmtree(folder, ignore_errors=True)
         if isinstance(e, HubError):
@@ -556,27 +600,28 @@ class Hub:
         """The newest version this Proxer can run."""
         return next((v for v in rec["versions"] if self.compatible(v.get("min_proxer"))), None)
 
-    def _version(self, module_id: str, version: str | None) -> tuple[Source, dict]:
-        hit = self._find("modules", module_id)
+    def _version(self, module_id: str, version: str | None, kind: str = "modules") -> tuple[Source, dict]:
+        what = f"{'app set' if kind == 'app_sets' else 'module'} {module_id}"
+        hit = self._find(kind, module_id)
         if hit is None:
-            raise HubError(f"module {module_id} is not in the hub", 404)
+            raise HubError(f"{what} is not in the hub", 404)
         src, rec = hit
         if version:
             entry = next((v for v in rec["versions"] if v["version"] == version), None)
             if entry is None:
-                raise HubError(f"module {module_id} has no version {version} in the hub (it has "
+                raise HubError(f"{what} has no version {version} in the hub (it has "
                                f"{', '.join(v['version'] for v in rec['versions'])})", 404)
         else:
             entry = self._best(rec) or rec["versions"][0]
         if not self.compatible(entry.get("min_proxer")):
-            raise HubError(f"module {module_id} {entry['version']} needs Proxer {entry.get('min_proxer')} or newer "
+            raise HubError(f"{what} {entry['version']} needs Proxer {entry.get('min_proxer')} or newer "
                            f"(this is {self.version})")
         return src, entry
 
-    def _archive(self, src: Source, module_id: str, entry: dict) -> bytes:
+    def _archive(self, src: Source, module_id: str, entry: dict, kind: str = "module") -> bytes:
         """The archive of a version, verified. Downloads are kept in the cache (a preview is usually
         followed by the install)."""
-        what = f"module {module_id} {entry['version']}"
+        what = f"{kind} {module_id} {entry['version']}"
         archive = entry["archive"]
         if src.bundled:
             path = (self.snapshot / archive).resolve()
@@ -711,6 +756,7 @@ class Hub:
                 + [i for i in rec["images"] if not self._has_image(i)]
             sets.append({"id": sid, **rec, "missing": missing})
         return {"sources": [s.public() for s in sources], "modules": modules, "images": images, "sets": sets,
+                "app_sets": self._app_sets(lock),
                 "updates": sum(1 for x in [*modules, *images] if x["update"])}
 
     def updates(self) -> dict:
@@ -721,7 +767,10 @@ class Hub:
                             for m in cat["modules"] if m["update"]],
                 "images": [{"id": i["id"], "name": i["name"], "installed": i["installed"]["version"],
                             "latest": i["update"], "state": i["installed"]["state"]}
-                           for i in cat["images"] if i["update"]]}
+                           for i in cat["images"] if i["update"]],
+                "app_sets": [{"id": s["id"], "name": s["name"], "installed": s["installed"][0]["version"],
+                              "latest": s["update"], "state": s["installed"][0]["state"]}
+                             for s in cat["app_sets"] if s["update"]]}
 
     def modules_info(self) -> dict[str, dict]:
         """The ``hub`` field of every module in the workspace: ``{state, version, source, update}``."""
@@ -766,15 +815,7 @@ class Hub:
         with self._tmp() as tmp:
             mod, _ = self._stage(Path(tmp), src, module_id, entry)
             new = Path(tmp) / module_id
-            old = self._module_folder(module_id) if self._has_module(module_id) else None
-            new_files = {p.relative_to(new).as_posix(): p for p in module_files(new)}
-            old_files = {p.relative_to(old).as_posix(): p for p in module_files(old)} if old else {}
-            files = []
-            for rel in sorted(set(new_files) | set(old_files)):
-                a = old_files[rel].read_bytes() if rel in old_files else None
-                b = new_files[rel].read_bytes() if rel in new_files else None
-                status = "added" if a is None else "removed" if b is None else "same" if a == b else "changed"
-                files.append({"path": rel, "status": status, "diff": "" if status == "same" else _diff(a, b, rel)})
+            files = _compare(self._module_folder(module_id) if self._has_module(module_id) else None, new)
             commands = [str(body[k]) for raw in [*mod.steps, *mod.handlers.values(), *mod.remove]
                         if isinstance(raw, dict) and isinstance(body := raw.get("command"), dict)
                         for k in ("cmd", "unless", "onlyif") if body.get(k)]
@@ -809,23 +850,112 @@ class Hub:
             img = img.model_copy(update={k: getattr(current, k) for k in LOCAL_IMAGE_FIELDS})
         return img
 
+    # --- app sets -------------------------------------------------------------------------------
+    def _set_folder(self, set_id: str, version: str) -> Path:
+        return self.store.sets_dir / set_id / version
+
+    def app_set_state(self, set_id: str, version: str, lock: dict | None = None) -> dict | None:
+        """``{version, state}`` of one version in the workspace (None when it is not there)."""
+        if self.store.get_set(set_id, version) is None:
+            return None
+        entry = (lock or read_lock(self.store.root))["app_sets"].get(f"{set_id}/{version}")
+        same = entry is not None and tree_hash(self._set_folder(set_id, version)) == entry["sha256"]
+        return {"version": version, "state": "own" if entry is None else "hub" if same else "modified"}
+
+    def _app_sets(self, lock: dict) -> list[dict]:
+        here: dict[str, list[dict]] = {}
+        for s in self.store.list_sets():  # the newest version of each first
+            here.setdefault(s.id, []).append(self.app_set_state(s.id, s.version, lock))  # type: ignore[arg-type]
+        out = []
+        for sid, (src, rec) in sorted(self._all("app_sets").items()):
+            best, installed = self._best(rec), here.get(sid, [])
+            shown = best or rec["versions"][0]
+            newer = best and any(i["state"] != "own" for i in installed) \
+                and version_tuple(best["version"]) > version_tuple(installed[0]["version"])
+            out.append({"id": sid, "name": str(shown.get("name") or sid),
+                        **{k: str(shown.get(k) or "") for k in ("description", "icon", "homepage", "min_proxer")},
+                        "category": str(shown.get("category") or "Other"), "modules": shown.get("modules") or [],
+                        "images": shown.get("images") or [], "machine": shown.get("machine"),
+                        "database": shown.get("database"), "latest": shown["version"],
+                        "versions": [v["version"] for v in rec["versions"]], "compatible": best is not None,
+                        "source": src.name, "installed": installed,
+                        "update": best["version"] if best and newer else None})
+        return out
+
+    def _stage_set(self, tmp: Path, src: Source, set_id: str, entry: dict) -> LoadedSet:
+        found = unpack_app_set(self._archive(src, set_id, entry, "app set"), tmp, set_id)
+        if found.version != entry["version"]:
+            raise HubError(f"app set {set_id}: the archive holds version {found.version}, the index says "
+                           f"{entry['version']}", 422)
+        return found
+
+    def app_set_preview(self, set_id: str, version: str | None = None) -> dict:
+        """A version before it is installed: its questions, modules and files, what its compose file starts
+        with the default answers, and the diff against the workspace (this version, else the newest there)."""
+        src, entry = self._version(set_id, version, "app_sets")
+        lock, mods, offered = read_lock(self.store.root), self.store.modules(), self._all("modules")
+        with self._tmp() as tmp:
+            found = self._stage_set(Path(tmp), src, set_id, entry)
+            assert found.spec is not None  # it loads
+            there = self.store.get_set(set_id, found.version) or self.store.get_set(set_id)
+            old = Path(there.path) if there else None
+            files = _compare(old, Path(found.path))
+            derived = appsets.example(found.spec, Path(found.path))
+            return {"id": set_id, "version": found.version, "source": src.name,
+                    "set": found.spec.model_dump(mode="json"),
+                    "texts": {**appsets.set_files(Path(found.path)),
+                              appsets.SET_FILE: (Path(found.path) / appsets.SET_FILE).read_text()},
+                    "files": files, "compared_with": there.version if there else None,
+                    "services": appsets.compose_services(derived.modules),
+                    "modules": [{"id": m, "installed": m in mods, "in_hub": m in offered} for m in dict.fromkeys(
+                        p.module.id for p in [*derived.shared, *derived.own])],
+                    "installed": self.app_set_state(set_id, found.version, lock)}
+
+    def install_app_set(self, set_id: str, version: str | None = None, replace: bool = False,
+                        author: str | None = None) -> dict:
+        """Write one version into ``sets/<id>/<version>/``. Other versions stay, and so do the apps on them.
+        ``replace`` puts back what was changed here. Its modules come when an app is saved."""
+        with self.store.change(f"proxer: add app set {set_id} from the hub", author) as ch:
+            src, entry = self._version(set_id, version, "app_sets")
+            version = entry["version"]
+            lock = read_lock(self.store.root)
+            st = self.app_set_state(set_id, version, lock)
+            if st and (st["state"] == "hub" or not replace):
+                raise HubError(f"app set {set_id} {version} is in the workspace already" + (
+                    "" if st["state"] == "hub" else ", with changes made here; replace puts the hub's version there"),
+                    state=st["state"])
+            with self._tmp() as tmp:
+                found = self._stage_set(Path(tmp), src, set_id, entry)
+                target = self._set_folder(set_id, version)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if target.exists():
+                    shutil.rmtree(target)
+                os.replace(found.path, target)
+            lock["app_sets"][f"{set_id}/{version}"] = {"source": src.name, "version": version,
+                                                       "sha256": tree_hash(target)}
+            self._save_lock(lock)
+            log.info("hub: added app set %s %s", set_id, version)
+            ch.message = f"proxer: add app set {set_id} {version} from the hub"
+        return {"id": set_id, "version": version, "commit": ch.commit or ""}
+
     # --- changing the workspace -----------------------------------------------------------------
     def _save_lock(self, lock: dict) -> None:
-        """Entries whose module or image is gone from the workspace are dropped with every hub action."""
+        """Entries whose module, image or app set is gone from the workspace are dropped with every hub action."""
         lock["modules"] = {k: v for k, v in lock["modules"].items() if self._has_module(k)}
         lock["images"] = {k: v for k, v in lock["images"].items() if self._has_image(k)}
+        lock["app_sets"] = {k: v for k, v in lock["app_sets"].items() if self._set_folder(*_split(k)).is_dir()}
         write_lock(self.store.root, lock)
 
     def drop_lock_entries(self) -> bool:
-        """Bring the lock in line after a module or image was removed some other way (DELETE /api/modules).
+        """Bring the lock in line after something was removed some other way (DELETE /api/modules).
         Does not commit."""
         with self.store.lock:
             lock = read_lock(self.store.root)
-            before = (set(lock["modules"]), set(lock["images"]))
+            before = [set(lock[kind]) for kind in LOCK_KINDS]
             if not (self.store.root / LOCK_FILE).exists():
                 return False
             self._save_lock(lock)
-            return before != (set(lock["modules"]), set(lock["images"]))
+            return before != [set(lock[kind]) for kind in LOCK_KINDS]
 
     def _plan(self, module_id: str, version: str | None, with_requires: bool, have: set[str],
               planned: dict[str, tuple[Source, dict]]) -> None:
@@ -1055,6 +1185,25 @@ class Hub:
                 "commit": ch.commit or ""}
 
 
+def _split(key: str) -> tuple[str, str]:
+    """The id and version of an app set's lock entry; one that is no such key names a folder nobody has."""
+    sid, _, version = key.partition("/")
+    return (sid, version) if INSTANCE_RE.match(sid) and SEMVER_RE.match(version) else ("-", "-")
+
+
+def _compare(old: Path | None, new: Path) -> list[dict]:
+    """What changes from one folder to another, file by file."""
+    new_files = {p.relative_to(new).as_posix(): p for p in module_files(new)}
+    old_files = {p.relative_to(old).as_posix(): p for p in module_files(old)} if old else {}
+    files = []
+    for rel in sorted(set(new_files) | set(old_files)):
+        a = old_files[rel].read_bytes() if rel in old_files else None
+        b = new_files[rel].read_bytes() if rel in new_files else None
+        status = "added" if a is None else "removed" if b is None else "same" if a == b else "changed"
+        files.append({"path": rel, "status": status, "diff": "" if status == "same" else _diff(a, b, rel)})
+    return files
+
+
 def _diff(old: bytes | None, new: bytes | None, path: str) -> str:
     """Unified diff from the workspace's file to the new one; a file that is not text gives a note."""
     try:
@@ -1070,7 +1219,7 @@ def _diff(old: bytes | None, new: bytes | None, path: str) -> str:
 # --- writing a snapshot (make hub-snapshot) -----------------------------------------------------------
 def build_snapshot(dest: Path, url: str = HUB_INDEX, fetch: Fetch = http_fetch) -> dict:
     """Write the bundled snapshot from a published hub: the index cut down to the latest version of every
-    module, with relative archive paths, and those archives, each one verified and unpacked once to prove
+    module and app set, with relative archive paths, and those archives, each one verified and unpacked once to prove
     it installs. ``dest`` is replaced as a whole only when everything checked out.
 
     A module of the old snapshot that the hub no longer has is kept under ``retired``: the catalog does
@@ -1096,6 +1245,18 @@ def build_snapshot(dest: Path, url: str = HUB_INDEX, fetch: Fetch = http_fetch) 
             (out / entry["archive"]).parent.mkdir(parents=True)
             (out / entry["archive"]).write_bytes(data)
             index["modules"][mid] = {"latest": entry["version"], "versions": [entry]}
+        for sid, rec in sorted(index["app_sets"].items()):
+            entry = dict(rec["versions"][0])
+            archive = entry["archive"]
+            data = _verified(fetch(archive if archive.startswith("https://") else urljoin(url, archive),
+                                   MAX_ARCHIVE), entry, f"app set {sid}")
+            with tempfile.TemporaryDirectory(dir=tmp) as scratch:
+                if unpack_app_set(data, Path(scratch), sid).version != entry["version"]:
+                    raise HubError(f"app set {sid}: the archive does not hold {entry['version']}", 422)
+            entry["archive"] = f"app-sets/{sid}/{sid}-{entry['version']}.tar.gz"
+            (out / entry["archive"]).parent.mkdir(parents=True)
+            (out / entry["archive"]).write_bytes(data)
+            index["app_sets"][sid] = {"latest": entry["version"], "versions": [entry]}
         for mid in index["retired"]:
             hit = _snapshot_archive(mid, dest)
             assert hit is not None  # it is from this index
@@ -1116,8 +1277,8 @@ def _snapshot_main() -> int:
     except HubError as e:
         print(f"hub snapshot not written: {e}", file=sys.stderr)
         return 1
-    print(f"hub snapshot: {len(index['modules'])} modules, {len(index['images'])} images, {len(index['sets'])} sets "
-          f"in {SNAPSHOT_DIR}")
+    print(f"hub snapshot: {len(index['modules'])} modules, {len(index['images'])} images, {len(index['sets'])} sets, "
+          f"{len(index['app_sets'])} app sets in {SNAPSHOT_DIR}")
     return 0
 
 

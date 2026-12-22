@@ -449,7 +449,8 @@ it up and their files, usually a compose file. An app (apps/<id>.yaml) is one in
 modules come from the set and the answers on every run; do not add them to the machine yourself.
 
 Install
-1. list_app_sets, get_app_set(id): `set.ask` holds the questions with type, default and required.
+1. list_app_sets shows the sets here, hub_list (`app_sets`) those of the hub: hub_app_set_preview(id), then
+   hub_install_app_set(id). get_app_set(id): `set.ask` holds the questions with type, default and required.
 2. make_survey, then app_offers(set): machines, database servers and places for data that are there, the suggestion
    first. Offer the user the choice; `ok: false` has the reason in `notes`. No machine fits: create one first,
    `new_machine` says what it should have. A physical host is only looked at when the user agrees.

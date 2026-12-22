@@ -1,4 +1,4 @@
-"""Routes of the hub (/api/hub): the catalog of modules, images and sets, and installing from it.
+"""Routes of the hub (/api/hub): the catalog of modules, images, sets and app sets, and installing from it.
 Registered by main.py; the work is done by hub.py. The contract is docs/hub.md."""
 from __future__ import annotations
 
@@ -38,6 +38,11 @@ class SetIn(BaseModel):
     baseline: bool = False  # also put the set's modules into baseline.yaml
 
 
+class AppSetIn(BaseModel):
+    version: str | None = None
+    replace: bool = False  # this version is there and was changed here: put the hub's back
+
+
 class ImageAddIn(BaseModel):
     default: bool = False  # make it the default image when the settings name none
 
@@ -66,8 +71,8 @@ def register(app: FastAPI, *, hub: Hub, author: Callable[[Request], str | None],
 
     @app.get("/api/hub")
     def hub_catalog() -> dict:
-        """Everything the hub sources offer (modules, images, sets), with what is installed here, its state
-        (hub, modified, own) and the updates that are available. Reads the cached indexes: no network."""
+        """Everything the hub sources offer (modules, images, sets of modules, app sets), with what is installed
+        here, its state (hub, modified, own) and the available updates. Reads the cached indexes: no network."""
         return hub.catalog()
 
     @app.post("/api/hub/refresh")
@@ -78,7 +83,7 @@ def register(app: FastAPI, *, hub: Hub, author: Callable[[Request], str | None],
 
     @app.get("/api/hub/updates")
     def hub_updates() -> dict:
-        """Installed modules and images the hub has a newer version of."""
+        """Installed modules, images and app sets the hub has a newer version of."""
         return hub.updates()
 
     @app.get("/api/hub/modules/{module_id}")
@@ -111,6 +116,20 @@ def register(app: FastAPI, *, hub: Hub, author: Callable[[Request], str | None],
         body = body or SetIn()
         with approvals(request, trusted=True):
             return hub.install_set(set_id, body.images, author=author(request), baseline=body.baseline)
+
+    @app.get("/api/hub/app-sets/{set_id}")
+    def hub_app_set_preview(set_id: str, version: str | None = None) -> dict:
+        """A version of an app set before it is installed: questions, modules, files, the containers it starts with
+        their risks (with the default answers), and the diff against the workspace. Downloads the archive."""
+        return hub.app_set_preview(set_id, version)
+
+    @app.post("/api/hub/app-sets/{set_id}/install")
+    def hub_install_app_set(set_id: str, request: Request, body: AppSetIn | None = None) -> dict:
+        """Write a version of an app set into the workspace, next to the versions that are there. An app moves to
+        it when it is saved with that version. DELETE /api/app-sets/{id} removes one."""
+        body = body or AppSetIn()
+        with approvals(request, trusted=True):
+            return hub.install_app_set(set_id, body.version, body.replace, author=author(request))
 
     @app.get("/api/hub/images/{image_id}")
     def hub_image_preview(image_id: str) -> dict:

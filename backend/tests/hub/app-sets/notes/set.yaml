@@ -1,0 +1,16 @@
+id: notes
+name: Notes
+version: 1.0.0
+min_proxer: 0.13.0
+description: A small app set for the tests.
+category: Documents
+machine: {cores: 1, memory_mb: 1024, root_gb: 10}
+ask:
+  port: {type: int, default: 8000, label: Port}
+  title: {type: string, required: true, label: Title}
+publish: {port: "{{ values.port }}"}
+modules:
+  - id: hello
+    once: true
+    inputs:
+      greeting: {template: compose.yaml}
