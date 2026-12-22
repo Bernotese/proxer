@@ -174,7 +174,8 @@ class FakePVE:
         if method == "GET" and path == "/cluster/resources":
             rows = [self._row(v) for v in self.vms.values()]
             if params.get("type") != "vm":
-                rows += [{"type": "node", "node": n, "status": "online", "cpu": 0.1, "maxcpu": 8, "maxmem": 32 << 30, "mem": 14 << 30}]
+                rows += [{"type": "node", "node": n, "status": "online", "cpu": 0.1, "maxcpu": 8,
+                          "maxmem": 32 << 30, "mem": 14 << 30}]
                 rows += [{"type": "storage", "storage": s["storage"], "node": n} for s in self.storages]
             return rows
         if method == "GET" and path == "/cluster/nextid":
