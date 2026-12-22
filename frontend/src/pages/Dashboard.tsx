@@ -1,25 +1,27 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api } from '../api'
-import { Badge, Card, Led, type Tone } from '../components/ui'
 import { Icon } from '../components/icons'
+import { Meter, MiniUsage, fmtBytes, fmtUptime, useLiveStatus } from '../components/LiveStatus'
+import { NodeMemory } from '../components/NodeMemory'
 import RunButtons from '../components/RunButtons'
-import { Meter, MiniUsage, fmtBytes, fmtUptime, liveState, useLiveStatus } from '../components/LiveStatus'
-import { machineHref } from '../machines'
+import { History } from '../components/ServiceChecks'
+import { Badge, Card, Led } from '../components/ui'
 import { useRole } from '../me'
 import { go } from '../router'
-import type { HostOut, Job, NodesInfo, ScheduleRow, StatusReport, UpdateReport, VMOut } from '../types'
-import { connectionState, factsLine } from './hostUtils'
-import { ago, describeCron, duration, runTitle, tone as runTone } from './jobUtils'
+import type { BackupOverview, Job, NodesInfo, ScheduleRow, ServiceMachine, StatusReport } from '../types'
+import { ago, duration, runTitle, tone as runTone } from './jobUtils'
+import { backupText, hostItem, vmItem, type MachineItem } from './machineItems'
 import {
-  attention, failedRuns, machineStats, nextSchedules, nodeUsage, pendingUpdates, recentRuns, until,
+  attention, headline, mergedHistory, nextSchedules, nodeUsage, pendingUpdates, startOfDay, todaysRuns, until,
   type AttentionItem, type DashboardData,
 } from './dashboardUtils'
 
 const POLL_MS = 30000
-const MACHINES_SHOWN = 8
-const RUNS_SHOWN = 7
+const NEEDS_SHOWN = 6
+const MACHINES_SHOWN = 12
+const RUNS_SHOWN = 8
 
-const loadServices = () => api.serviceChecks()
+const loadServices = () => api.serviceChecks(true)
 type Polled<T> = { data: T | null; error: string | null }
 /** Loads once and then every `ms`, while the tab is visible. An error keeps the data of the last good answer. */
 function usePolled<T>(load: () => Promise<T>, ms = POLL_MS): Polled<T> {
@@ -48,9 +50,9 @@ function useNow(ms = POLL_MS) {
 }
 
 const readBackups = () => api.backups()
-const pct = (part: number, whole: number) => (whole ? Math.min(100, Math.round((part / whole) * 100)) : 0)
+const clock = (t: number) => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
-/** The start page: what there is, what is going on and what needs a person. It only reads; every part links on. */
+/** The start page: what needs a person, how the machines are, where there is room, and the day. It only reads; every part links on. */
 export default function Dashboard() {
   const live = useLiveStatus()
   const vms = usePolled(api.vms)
@@ -64,318 +66,225 @@ export default function Dashboard() {
   const schedules = usePolled(api.schedules)
   const backups = usePolled(readBackups, 5 * 60_000)
   const { canWrite, limited } = useRole()
-
   const now = useNow()
-  const reports = updates.data?.vms ?? {}
+
+  const reports = useMemo(() => updates.data?.vms ?? {}, [updates.data])
   const data: DashboardData = {
     live, vms: vms.data ?? [], hosts: hosts.data?.hosts ?? [], jobs: jobs.data ?? [], updates: reports, drift: drift.data,
     services: services.data?.machines ?? [],
     certificates: certs.data?.certificates ?? [], schedules: schedules.data ?? [], backups: backups.data,
     broken: { hosts: hosts.data?.broken ?? {}, certificates: certs.data?.broken ?? {} },
   }
-  const stats = machineStats(data.vms, live, reports)
+  const machines = useMemo(() => [
+    ...(vms.data ?? []).map((v) => vmItem(v, live, reports[v.vm.name])),
+    ...(hosts.data?.hosts ?? []).map((h) => hostItem(h, reports[h.host.name])),
+  ], [vms.data, hosts.data, live, reports])
   const needs = attention(data, now)
-  const failed = failedRuns(data.jobs, now)
-  const going = data.jobs.filter((j) => j.status === 'running' || j.status === 'queued').length
+  // the heading makes a claim: only once everything it rests on has answered
+  const loading = !live || !vms.data || !hosts.data || !jobs.data
+  const parts: [string, Polled<unknown>][] = [['the machines', vms], ['the hardware', hosts], ['the runs', jobs], ['the updates', updates], ['the drift', drift],
+    ['the certificates', certs], ['the service checks', services], ['the schedules', schedules], ['the backups', backups]]
+  // a limited account is refused what is about every machine: that is no fault, only its own machines and runs count
+  const failing = parts.filter(([, p], i) => p.error && (!limited || i < 3))
   const firstRun = !limited && vms.data?.length === 0 && hosts.data?.hosts.length === 0
-  const drifting = new Set((drift.data?.items ?? []).map((i) => i.vm)).size
-  const updateCount = Object.values(reports).reduce((n, r) => n + pendingUpdates(r), 0)
+  const virtual = machines.filter((m) => m.kind !== 'host')
+  const going = data.jobs.filter((j) => j.status === 'running' || j.status === 'queued').length
 
   return (
     <>
       <header className="page-head">
         <div>
-          <div className="title-row">
-            <h1>Overview</h1>
-            <span className="page-facts" role="status">
-              {going > 0 && <a className="fact" href="#/runs/going"><Led tone="busy" /><strong>{going}</strong> {going === 1 ? 'run' : 'runs'} going</a>}
-              {live?.ok && <span className="fact">live, updated {new Date(live.checked * 1000).toLocaleTimeString()}</span>}
-            </span>
+          <h1>{loading ? 'Overview' : firstRun && !needs.length ? 'Nothing here yet' : failing.length && !needs.length ? 'Not everything could be read' : headline(needs)}</h1>
+          <div className="page-facts over-facts" role="status">
+            {live?.ok && virtual.length > 0 && <a className="fact" href="#/machines"><strong>{virtual.filter((m) => m.st?.status === 'running').length}</strong> of {virtual.length} machines run</a>}
+            {going > 0 && <a className="fact" href="#/runs/going"><Led tone="busy" /><strong>{going}</strong> {going === 1 ? 'run' : 'runs'} going</a>}
+            {drift.data && machines.length > 0 && <a className="fact" href="#/drift">{drift.data.checked ? `drift checked ${ago(drift.data.checked)}` : 'drift not checked yet'}</a>}
+            {live?.ok && <span className="fact">live, {clock(live.checked)}</span>}
           </div>
-          <p>What Proxer manages, what is going on and what needs you. Every part opens the page behind it.</p>
         </div>
         <RunButtons />
       </header>
 
-      <section className="dash-tiles" aria-label="Key figures">
-        <Tile href="#/machines" value={vms.data ? stats.total : null} label={stats.total === 1 ? 'machine' : 'machines'} icon="machines"
-          note={stats.missing > 0 && live?.ok ? `${stats.missing} not created` : undefined} />
-        <Tile href="#/machines" value={vms.data && live ? stats.running : null} label="running" tone="ok"
-          note={stats.busy > 0 ? `${stats.busy} busy` : undefined} />
-        <Tile href="#/machines" value={vms.data && live ? stats.stopped : null} label="stopped" tone="off"
-          note={stats.offSpec + stats.unknown > 0 ? `${stats.offSpec + stats.unknown} not as specified` : undefined} />
-        <Tile href="#/drift" value={drift.data ? drifting : null} label="with drift"
-          tone={drifting > 0 ? 'drift' : drift.data?.checked ? 'ok' : 'off'}
-          note={drift.data ? (drift.data.checked ? `checked ${ago(drift.data.checked)}` : 'not checked yet') : undefined} />
-        <Tile href="#/updates" value={updates.data ? updateCount : null} label={updateCount === 1 ? 'update pending' : 'updates pending'}
-          tone={updateCount > 0 ? 'warn' : 'ok'} note={stats.withUpdates > 0 ? `on ${stats.withUpdates} ${stats.withUpdates === 1 ? 'machine' : 'machines'}` : undefined} />
-        <Tile href={failed.length === 1 ? `#/jobs/${failed[0].id}` : '#/runs/failed'} value={jobs.data ? failed.length : null}
-          label={failed.length === 1 ? 'failed run' : 'failed runs'} tone={failed.length > 0 ? 'bad' : 'ok'} note="last 24 hours" />
-      </section>
+      {failing.length > 0 && <div className="stack-gap">{failing.map(([what, p]) => <p key={what} className="dash-note warn-text" role="status"><Icon name="alert" size={14} />Cannot load {what}: {p.error}</p>)}</div>}
+      {needs.length > 0 && <Needs items={needs} />}
 
       {firstRun && (
         <section className="card stack-gap" aria-label="Getting started">
           <div className="empty">
-            <h3>Nothing here yet</h3>
+            <h3>Create the first machine</h3>
             <p className="muted">Build an OS image, then create the first machine. A server that already runs is added as hardware.</p>
             <div className="row gap wrap">
-              {canWrite && <button onClick={() => go('/vms/new')}><Icon name="plus" />Create a machine</button>}
+              {canWrite && <button className="primary" onClick={() => go('/vms/new')}><Icon name="plus" />Create a machine</button>}
               <button onClick={() => go('/images')}>Go to images</button>
-              <button onClick={() => go('/hosts')}>Go to hardware</button>
+              {canWrite && <button onClick={() => go('/hosts/new')}>Add hardware</button>}
             </div>
           </div>
         </section>
       )}
 
-      <div className="dash-cols">
-        <div className="dash-col">
-          <AttentionCard items={needs} loading={!live || !vms.data || !jobs.data} />
-          <MachinesCard vms={vms} live={live} updates={reports} />
-          <RunsCard jobs={jobs} />
-        </div>
-        <div className="dash-col">
-          <NodesCard nodes={nodes} />
-          <UpdatesCard updates={updates} kinds={Object.fromEntries(data.hosts.map((h) => [h.host.name, 'host' as const]))} />
-          <HostsCard hosts={hosts} />
-          {!limited && <SchedulesCard schedules={schedules} now={now} />}
+      <div className="stack">
+        {machines.length > 0 && <Machines items={machines} live={live} services={data.services} backups={backups.data} />}
+        <div className="over-two">
+          <Room nodes={nodes} items={machines} whole={!limited} />
+          <Today jobs={jobs.data} schedules={limited ? [] : data.schedules} now={now} />
         </div>
       </div>
     </>
   )
 }
 
-/** A key figure. `value` null: still loading. The lamp carries the state; the number stays in the text colour. */
-function Tile({ href, value, label, tone, icon, note }: { href: string; value: number | null; label: string; tone?: Tone; icon?: string; note?: string }) {
-  return (
-    <a className="dash-tile" href={href}>
-      <span className="dash-tile-value">{value ?? '–'}</span>
-      <span className="dash-tile-label">{icon ? <Icon name={icon} size={15} /> : <Led tone={value === null ? 'none' : tone ?? 'neutral'} />}{label}</span>
-      <span className="dash-tile-note">{note ?? ' '}</span>
-    </a>
-  )
-}
-
 /** The head link of a card: the page behind it. */
 const More = ({ href, children }: { href: string; children: ReactNode }) => <a className="dash-more" href={href}>{children}<Icon name="right" size={14} /></a>
 
-/** A card's own loading and error lines. */
-function CardState({ loading, error, what }: { loading: boolean; error: string | null; what: string }) {
-  if (error) return <p className="dash-note warn-text" role="status"><Icon name="alert" size={14} />Cannot load {what}: {error}</p>
-  return loading ? <p className="dash-note muted" role="status">Loading {what}…</p> : null
-}
-
-function AttentionCard({ items, loading }: { items: AttentionItem[]; loading: boolean }) {
-  const title = <span className="row gap center"><Led tone={items.some((i) => i.tone === 'bad') ? 'bad' : items.length ? 'warn' : loading ? 'none' : 'ok'} />Needs attention</span>
+/** What needs a person, worst first. A long list starts short; what is wrong is never behind the button. */
+function Needs({ items }: { items: AttentionItem[] }) {
+  const [all, setAll] = useState(false)
+  const first = Math.max(NEEDS_SHOWN, items.filter((i) => i.tone === 'bad').length)
+  const shown = all || items.length <= first + 1 ? items : items.slice(0, first)
   return (
-    <Card title={title} actions={items.length > 0 ? <span className="muted small">{items.length} {items.length === 1 ? 'item' : 'items'}</span> : undefined}>
-      {items.length === 0
-        ? <p className="dash-note muted">{loading ? 'Checking…' : 'Nothing needs attention. Machines, runs, hosts and updates are as they should be.'}</p>
-        : (
-          <ul className="dash-list">
-            {items.map((it) => (
-              <li key={it.key}>
-                <a className="dash-row" href={it.href}>
-                  <Led tone={it.tone} />
-                  <span className="dash-row-main"><span className="dash-row-title">{it.text}</span>{it.detail && <span className="dash-row-sub">{it.detail}</span>}</span>
-                  <Icon name="right" size={15} className="dash-row-go" />
-                </a>
-              </li>
-            ))}
-          </ul>
-        )}
-    </Card>
+    <section className="card stack-gap over-needs" aria-label="Needs attention">
+      <ul className="dash-list">
+        {shown.map((it) => (
+          <li key={it.key}>
+            <a className="dash-row" href={it.href}>
+              <Led tone={it.tone} />
+              <span className="dash-row-main"><span className="dash-row-title">{it.text}</span>{it.detail && <span className="dash-row-sub">{it.detail}</span>}</span>
+              <span className="over-act"><span>{it.action}</span><Icon name="right" size={14} /></span>
+            </a>
+          </li>
+        ))}
+      </ul>
+      {shown.length < items.length && <button className="link small over-all" onClick={() => setAll(true)}>Show {items.length - shown.length} more</button>}
+    </section>
   )
 }
 
-function MachinesCard({ vms, live, updates }: { vms: Polled<VMOut[]>; live: StatusReport | null; updates: Record<string, UpdateReport> }) {
-  const list = vms.data ?? []
-  // what needs a look comes first, then the order of the spec
-  const rank = (v: VMOut) => { const t = liveState(live?.vms[v.vm.name], v.vm, live).tone; return t === 'bad' ? 0 : t === 'warn' ? 1 : v.drift > 0 ? 2 : 3 }
-  const shown = [...list].sort((a, b) => rank(a) - rank(b)).slice(0, MACHINES_SHOWN)
+/** How the services of a machine are, in a few words. */
+function answers(s?: ServiceMachine): { text: string; tone: '' | 'bad' | 'warn' } {
+  if (!s?.checks.length) return { text: '', tone: '' }
+  const down = s.checks.filter((c) => c.status === 'failed'), good = s.checks.filter((c) => c.status === 'ok').length
+  if (down.length) return { text: down.length === 1 ? `${down[0].name} does not answer` : `${down.length} of ${s.checks.length} do not answer`, tone: 'bad' }
+  if (!good) return { text: 'could not be asked', tone: 'warn' }
+  return { text: good === 1 ? `${s.checks.find((c) => c.status === 'ok')!.name} answers` : `${good} services answer`, tone: '' }
+}
+
+function Machines({ items, live, services, backups }: { items: MachineItem[]; live: StatusReport | null; services: ServiceMachine[]; backups: BackupOverview | null }) {
+  const down = (m: MachineItem) => services.find((s) => s.name === m.name)?.checks.some((c) => c.status === 'failed')
+  // what needs a look comes first, then the order of the workspace
+  const rank = (m: MachineItem) => (m.tone === 'bad' || down(m) ? 0 : m.tone === 'warn' ? 1 : m.drift > 0 ? 2 : 3)
+  const shown = [...items].sort((a, b) => rank(a) - rank(b)).slice(0, MACHINES_SHOWN)
+  // a column that would stay empty is left out
+  const checked = shown.some((m) => services.some((s) => s.name === m.name && s.checks.length))
+  const todo = shown.some((m) => m.drift > 0 || pendingUpdates(m.report) > 0)
   return (
-    <Card title="Machines" actions={<More href="#/machines">{list.length > shown.length ? `All ${list.length} machines` : 'Machines'}</More>}>
-      <CardState loading={!vms.data} error={vms.error} what="the machines" />
+    <Card title="Machines" actions={<More href="#/machines">{items.length > shown.length ? `All ${items.length} machines` : 'All machines'}</More>}>
       {live && !live.ok && live.configured && <p className="dash-note warn-text" role="status">Live status unavailable: {live.error}</p>}
-      {vms.data && list.length === 0 && <p className="dash-note muted">No machines yet. <a href="#/machines">Create the first one</a> on the Machines page.</p>}
-      {shown.length > 0 && (
-        <ul className="dash-list">
-          {shown.map(({ vm, address, drift }) => {
-            const st = live?.vms[vm.name]
-            const state = liveState(st, vm, live)
-            const running = st?.status === 'running'
-            const ip = st?.ipv4[0] ?? address
-            const pending = pendingUpdates(updates[vm.name])
+      <table className="table fold over-machines">
+        <thead><tr><th>Machine</th><th>Now</th>{checked && <th>Services, last 24 hours</th>}<th className="over-load">Load</th><th>Backup</th>{todo && <th>To do</th>}</tr></thead>
+        <tbody>
+          {shown.map((m) => {
+            const checks = services.find((s) => s.name === m.name), says = answers(checks)
+            const backup = backupText(backups?.machines.find((b) => b.name === m.name), backups)
+            const pending = pendingUpdates(m.report)
             return (
-              <li key={vm.name}>
-                <a className="dash-row dash-machine" href={machineHref(vm.name)}>
-                  <Led tone={state.tone} label={state.text} />
-                  <span className="dash-row-main">
-                    <span className="dash-row-title">{vm.name}
-                      {drift > 0 && <Badge tone="drift">{drift} drift</Badge>}
-                      {pending > 0 && <Badge tone="warn">{pending} {pending === 1 ? 'update' : 'updates'}</Badge>}
-                    </span>
-                    <span className={`dash-row-sub dash-state-${state.tone}`}>
-                      {state.text}{running && st?.uptime ? ` ${fmtUptime(st.uptime)}` : ''}{state.hint ? `, ${state.hint}` : ''}
-                    </span>
-                  </span>
-                  <span className="dash-machine-net">{ip ? <span className="ip">{ip}</span> : <span className="sub-line">no address yet</span>}</span>
-                  <span className="dash-machine-load">{running && <MiniUsage st={st} />}</span>
-                </a>
-              </li>
+              <tr key={m.name}>
+                <td className="fold-mid"><a className="over-name" href={m.href}>{m.name}</a><div className="sub-line">{m.address || (m.st?.found ? 'no address yet' : '')}</div></td>
+                <td className="fold-mid"><span className={`mrow-state ${m.tone}`}><Led tone={m.tone} /><span>{m.text}{m.st?.status === 'running' && m.st.uptime ? ` ${fmtUptime(m.st.uptime)}` : ''}{m.hint ? `, ${m.hint}` : ''}</span></span></td>
+                {checked && <td>{checks && says.text ? <><History rows={mergedHistory(checks)} /><div className={`small ${says.tone ? `${says.tone}-text` : 'muted'}`}>{says.text}</div></> : null}</td>}
+                <td className="over-load">{m.st?.status === 'running' ? <MiniUsage st={m.st} /> : null}</td>
+                <td className="small">{backup.text ? <a className={backup.tone ? `${backup.tone}-text` : 'muted'} href="#/backups"><span className="fold-word">backup </span>{backup.text.replace(/^backup /, '')}</a> : null}</td>
+                {todo && <td>{m.drift > 0 || pending > 0 ? <span className="chips">
+                  {m.drift > 0 && <a className="badge drift" href={`#/drift/${encodeURIComponent(m.name)}`}>{m.drift} drift</a>}
+                  {pending > 0 && <a className="badge warn" href="#/updates">{pending} {pending === 1 ? 'update' : 'updates'}</a>}
+                </span> : null}</td>}
+              </tr>
             )
           })}
-        </ul>
-      )}
+        </tbody>
+      </table>
     </Card>
   )
 }
 
-function RunsCard({ jobs }: { jobs: Polled<Job[]> }) {
-  const runs = recentRuns(jobs.data ?? [], RUNS_SHOWN)
-  return (
-    <Card title="Runs" actions={<More href="#/runs">All runs</More>}>
-      <CardState loading={!jobs.data} error={jobs.error} what="the runs" />
-      {jobs.data && runs.length === 0 && <p className="dash-note muted">No runs yet. A run starts from the rollout page, a job or a schedule.</p>}
-      {runs.length > 0 && (
-        <ul className="dash-list">
-          {runs.map((j) => {
-            const going = j.status === 'running' || j.status === 'queued'
-            return (
-              <li key={j.id}>
-                <a className="dash-row" href={`#/jobs/${j.id}`}>
-                  <Led tone={runTone(j.status)} label={j.status} />
-                  <span className="dash-row-main">
-                    <span className="dash-row-title">{runTitle(j)}</span>
-                    <span className="dash-row-sub">{j.source}{j.actor ? ` · ${j.actor}` : ''}</span>
-                  </span>
-                  <span className={`dash-run-status status-${j.status}`}>{j.status}</span>
-                  <span className="dash-run-when">{going ? `for ${duration(j.started ?? j.created)}` : `${ago(j.finished ?? j.created)} · ${duration(j.started ?? j.created, j.finished)}`}</span>
-                </a>
-              </li>
-            )
-          })}
-        </ul>
-      )}
-    </Card>
-  )
-}
-
-function NodesCard({ nodes }: { nodes: Polled<NodesInfo> }) {
+/** Where another machine fits: the memory of each node, and the storages that hold disks. `whole`: the account sees every machine. */
+function Room({ nodes, items, whole }: { nodes: Polled<NodesInfo>; items: MachineItem[]; whole: boolean }) {
   const info = nodes.data
   const rows = nodeUsage(info?.nodes ?? [])
+  const disks = (info?.storages ?? []).filter((s) => s.maxdisk && /images|rootdir/.test(s.content ?? '')).sort((a, b) => a.storage.localeCompare(b.storage))
+  const problem = nodes.error ?? (info && !info.ok ? info.error ?? 'not connected' : null)
   return (
-    <Card title="Proxmox nodes" actions={<More href="#/settings/proxmox">Connection</More>}>
-      <CardState loading={!info} error={nodes.error} what="the nodes" />
-      {info && !info.ok && <p className="dash-note muted">No data from Proxmox: {info.error ?? 'not connected'}. Check the connection in the <a href="#/settings/proxmox">settings</a>.</p>}
-      {info?.ok && rows.length === 0 && <p className="dash-note muted">Proxmox reports no nodes.</p>}
-      {rows.map((n) => (
-        <div key={n.node} className="dash-node">
-          <div className="dash-node-head">
-            <Led tone={n.online ? 'ok' : 'bad'} label={n.online ? 'online' : 'offline'} />
-            <strong>{n.node}</strong>
-            <span className="muted small">{n.online ? `up ${fmtUptime(n.uptime)} · ${n.cpus} CPU` : 'offline'}</span>
-          </div>
-          {n.online && (
-            <div className="dash-node-meters">
-              <Meter label="CPU" value={Math.round(n.cpu * 100)} text={`${Math.round(n.cpu * 100)}%`} title={`CPU: ${Math.round(n.cpu * 100)}% of ${n.cpus} cores`} />
-              <Meter label="RAM" value={pct(n.mem, n.maxmem)} text={`${pct(n.mem, n.maxmem)}%`} title={`RAM: ${fmtBytes(n.mem)} / ${fmtBytes(n.maxmem)}`} />
-              <Meter label="Disk" value={pct(n.disk, n.maxdisk)} text={`${pct(n.disk, n.maxdisk)}%`} title={`Root disk: ${fmtBytes(n.disk)} / ${fmtBytes(n.maxdisk)}`} />
+    <Card title="Where there is room" actions={<More href="#/storage">Storage</More>}>
+      {problem ? <p className="dash-note muted">No data from Proxmox: {problem}. Check the connection in the <a href="#/settings/proxmox">settings</a>.</p>
+        : !info ? <p className="dash-note muted" role="status">Reading Proxmox…</p>
+          : rows.length === 0 ? <p className="dash-note muted">Proxmox reports no nodes.</p> : null}
+      {rows.map((n) => {
+        const full = n.maxdisk ? Math.round((n.disk / n.maxdisk) * 100) : 0
+        return (
+          <div key={n.node} className="dash-node">
+            <div className="dash-node-head">
+              <Led tone={n.online ? 'ok' : 'bad'} label={n.online ? 'online' : 'offline'} />
+              <strong>{n.node}</strong>
+              <span className="muted small">{n.online ? `up ${fmtUptime(n.uptime)}, ${n.cpus} CPU at ${Math.round(n.cpu * 100)}%` : 'offline'}
+                {n.online && full > 0 && <span className={full >= 85 ? 'warn-text' : undefined}>, system disk {full}% full</span>}</span>
             </div>
-          )}
-        </div>
-      ))}
+            {/* somebody who sees only some machines would read a wrong sum */}
+            {whole ? <NodeMemory node={n} items={items} /> : n.online && <p className="mem-text">{fmtBytes(Math.max(0, n.maxmem - n.mem))} memory free right now</p>}
+          </div>
+        )
+      })}
+      {disks.length > 0 && <ul className="store-list over-disks">{disks.map((s) => (
+        <li key={s.storage}>
+          <Icon name="disc" size={15} />
+          <span className="store-name"><strong>{s.storage}</strong></span>
+          <Meter label={`${fmtBytes(s.maxdisk! - (s.disk ?? 0))} free`} value={Math.round(((s.disk ?? 0) / s.maxdisk!) * 100)} text={`of ${fmtBytes(s.maxdisk!)}`} title={`${s.storage}: ${fmtBytes(s.disk ?? 0)} of ${fmtBytes(s.maxdisk!)} used`} />
+        </li>
+      ))}</ul>}
     </Card>
   )
 }
 
-function UpdatesCard({ updates, kinds }: { updates: Polled<{ vms: Record<string, UpdateReport> }>; kinds: Record<string, 'host'> }) {
-  const reports = Object.values(updates.data?.vms ?? {})
-  const open = reports.filter((r) => pendingUpdates(r) > 0 || (!r.error && r.summary?.reboot))
-    .sort((a, b) => (b.summary?.security ?? 0) - (a.summary?.security ?? 0) || pendingUpdates(b) - pendingUpdates(a))
+/** The day: what still comes, what runs, and what ran since midnight. */
+function Today({ jobs, schedules, now }: { jobs: Job[] | null; schedules: ScheduleRow[]; now: number }) {
+  const runs = todaysRuns(jobs ?? [], now)
+  const tomorrow = startOfDay(now, 1)
+  const due = nextSchedules(schedules, schedules.length)
+  const coming = due.filter((r) => r.next! < tomorrow).slice(0, 4)
+  const later = coming.length === 0 ? due[0] : undefined
+  const last = runs.length === 0 ? [...(jobs ?? [])].sort((a, b) => b.created - a.created)[0] : undefined
   return (
-    <Card title="Updates" actions={<More href="#/updates">Updates</More>}>
-      <CardState loading={!updates.data} error={updates.error} what="the updates" />
-      {updates.data && reports.length === 0 && <p className="dash-note muted">Not checked yet. The update check runs on the Updates page or by a schedule.</p>}
-      {reports.length > 0 && open.length === 0 && <p className="dash-note muted"><Led tone="ok" /> Every checked machine is up to date.</p>}
-      {open.length > 0 && (
+    <Card title="Today" actions={<More href="#/runs">All runs</More>}>
+      {!jobs && <p className="dash-note muted" role="status">Loading the runs…</p>}
+      {(coming.length > 0 || later) && <>
+        <h4 className="over-part">Still to come</h4>
         <ul className="dash-list">
-          {open.slice(0, 6).map((r) => {
-            const s = r.summary!
-            return (
-              <li key={r.vm}>
-                <a className="dash-row" href="#/updates" title={`Open the updates of ${r.vm}`}>
-                  <Led tone={s.security ? 'bad' : 'warn'} />
-                  <span className="dash-row-main">
-                    <span className="dash-row-title">{r.vm}{kinds[r.vm] && <Badge>host</Badge>}</span>
-                    <span className="dash-row-sub">
-                      {[s.packages ? `${s.packages} ${s.packages === 1 ? 'package' : 'packages'}` : '', s.images_outdated ? `${s.images_outdated} container ${s.images_outdated === 1 ? 'image' : 'images'}` : '']
-                        .filter(Boolean).join(' · ') || 'no updates'}
-                    </span>
-                  </span>
-                  {s.security > 0 && <Badge tone="bad">{s.security} security</Badge>}
-                  {s.reboot && <Badge tone="warn">reboot</Badge>}
-                </a>
-              </li>
-            )
-          })}
-        </ul>
-      )}
-      {open.length > 6 && <p className="dash-note muted">and {open.length - 6} more</p>}
-    </Card>
-  )
-}
-
-function HostsCard({ hosts }: { hosts: Polled<{ hosts: HostOut[] }> }) {
-  const list = hosts.data?.hosts ?? []
-  return (
-    <Card title="Physical hosts" actions={<More href="#/hosts">Hardware</More>}>
-      <CardState loading={!hosts.data} error={hosts.error} what="the hosts" />
-      {hosts.data && list.length === 0 && <p className="dash-note muted">None. A server that already runs is added under Machines and gets modules like a VM.</p>}
-      {list.length > 0 && (
-        <ul className="dash-list">
-          {list.map(({ host, connection }) => {
-            const c = connectionState(connection)
-            return (
-              <li key={host.name}>
-                <a className="dash-row" href={machineHref(host.name, 'host')}>
-                  <Led tone={host.enabled ? c.tone : 'off'} label={c.text} />
-                  <span className="dash-row-main">
-                    <span className="dash-row-title">{host.name}{!host.enabled && <Badge>off</Badge>}</span>
-                    <span className="dash-row-sub">{connection.facts ? [connection.facts.os_name, factsLine(connection.facts)].filter(Boolean).join(' · ') : host.address}</span>
-                  </span>
-                  <span className={`dash-run-status dash-state-${c.tone}`}>{c.text}</span>
-                </a>
-              </li>
-            )
-          })}
-        </ul>
-      )}
-    </Card>
-  )
-}
-
-function SchedulesCard({ schedules, now }: { schedules: Polled<ScheduleRow[]>; now: number }) {
-  const next = nextSchedules(schedules.data ?? [], 4)
-  return (
-    <Card title="Next schedules" actions={<More href="#/schedules">Schedules</More>}>
-      <CardState loading={!schedules.data} error={schedules.error} what="the schedules" />
-      {schedules.data && next.length === 0 && <p className="dash-note muted">Nothing is scheduled.</p>}
-      {next.length > 0 && (
-        <ul className="dash-list">
-          {next.map((r) => (
-            <li key={r.id}>
-              <a className="dash-row" href="#/schedules">
-                <Icon name="clock" size={15} className="dash-row-icon" />
-                <span className="dash-row-main">
-                  <span className="dash-row-title">{r.name || r.target || r.id}</span>
-                  <span className="dash-row-sub">{r.job_def ? 'job' : r.action} · {describeCron(r.cron)}</span>
-                </span>
-                <span className="dash-run-when" title={new Date((r.next ?? 0) * 1000).toLocaleString()}>{until(r.next ?? 0, now)}</span>
-              </a>
-            </li>
+          {coming.map((r) => (
+            <li key={r.id}><a className="dash-row over-line" href="#/schedules">
+              <Icon name="clock" size={15} className="dash-row-icon" />
+              <span className="dash-row-main">{r.name || r.target || r.id}</span>
+              <span className="over-when" title={new Date(r.next! * 1000).toLocaleString()}>{clock(r.next!)}, {until(r.next!, now)}</span>
+            </a></li>
           ))}
+          {later && <li><a className="dash-row over-line" href="#/schedules">
+            <Icon name="clock" size={15} className="dash-row-icon" /><span className="dash-row-main muted">Nothing more today. Next: {later.name || later.target || later.id}</span>
+            <span className="over-when" title={new Date(later.next! * 1000).toLocaleString()}>{until(later.next!, now)}</span>
+          </a></li>}
         </ul>
-      )}
+      </>}
+      {jobs && <h4 className="over-part">So far</h4>}
+      {jobs && runs.length === 0 && <p className="dash-note muted">{last ? <>Nothing ran today. The last run: <a href={`#/jobs/${last.id}`}>{runTitle(last)}</a>, {last.status} {ago(last.finished ?? last.created)}.</> : 'No runs yet. A run starts from the rollout page, a job or a schedule.'}</p>}
+      {runs.length > 0 && <ul className="dash-list">
+        {runs.slice(0, RUNS_SHOWN).map(({ job: j, times }) => {
+          const going = j.status === 'running' || j.status === 'queued'
+          return (
+            <li key={j.id}><a className="dash-row over-line" href={`#/jobs/${j.id}`}>
+              <Led tone={runTone(j.status)} label={j.status} />
+              <span className="dash-row-main"><span>{runTitle(j)}{times > 1 && <> <Badge title={`${times} runs today that ended like this; the link opens the last one`}>{times} times</Badge></>}</span></span>
+              <span className="over-when">{j.status !== 'succeeded' && <span className={`status-${j.status}`}>{j.status}</span>} {going ? `for ${duration(j.started ?? j.created)}` : clock(j.finished ?? j.created)}</span>
+            </a></li>
+          )
+        })}
+      </ul>}
+      {runs.length > RUNS_SHOWN && <p className="dash-note muted"><a href="#/runs">{runs.length - RUNS_SHOWN} more</a></p>}
     </Card>
   )
 }

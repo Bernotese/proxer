@@ -2,19 +2,20 @@ import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
 import { ErrorBox, ErrorText, Led, Modal } from '../components/ui'
 import { Icon } from '../components/icons'
+import { NodeMemory } from '../components/NodeMemory'
 import RowMenu, { type MenuEntry } from '../components/RowMenu'
-import { MiniUsage, fmtBytes, fmtUptime, useLiveStatus } from '../components/LiveStatus'
+import { MiniUsage, fmtUptime, useLiveStatus } from '../components/LiveStatus'
 import { moduleLabel } from '../modules'
 import { useOpenChanges } from '../openChanges'
 import { go, takeFlash } from '../router'
 import { useRole } from '../me'
 import type { BackupOverview, Check, HostList, Module, NodesInfo, UpdateReport, VM, VMOut } from '../types'
-import { nodeUsage, type NodeUsage } from './dashboardUtils'
+import { nodeUsage } from './dashboardUtils'
 import HostIntro from './HostIntro'
 import { UpdateBadges } from './Updates'
 import { nounOf } from './machineSteps'
 import { NO_FILTER, isFiltered, loadFilter, matches, saveFilter, type MachineFilter, type MachineKind } from './machineFilter'
-import { backupText, byNode, hostItem, memoryShares, vmItem, type MachineItem } from './machineItems'
+import { backupText, byNode, hostItem, vmItem, type MachineItem } from './machineItems'
 
 const KIND: Record<MachineKind, { label: string; one: string; icon: string }> = {
   vm: { label: 'Virtual machines', one: 'Virtual machine', icon: 'server' },
@@ -235,29 +236,6 @@ function KindSwitch({ items, value, onChange }: { items: MachineItem[]; value: M
     <div className="segmented" role="group" aria-label="Kind of machine">
       <button className={value ? '' : 'active'} aria-pressed={!value} onClick={() => onChange(null)}>All {items.length}</button>
       {kinds.map(({ k, n }) => <button key={k} className={value === k ? 'active' : ''} aria-pressed={value === k} onClick={() => onChange(k)}>{KIND[k].label} {n}</button>)}
-    </div>
-  )
-}
-
-/**
- * How the memory of a node is given out: one part per machine, filled while it runs. Two numbers, as they say different
- * things: what Proxer's machines may take at most, and what the node has free now (with everything else that runs on it).
- */
-function NodeMemory({ node, items }: { node?: NodeUsage; items: MachineItem[] }) {
-  if (!node?.online || !node.maxmem) return null
-  const shares = memoryShares(items, node.node)
-  const given = shares.reduce((n, s) => n + s.bytes, 0)
-  const whole = Math.max(given, node.maxmem)
-  const text = `${fmtBytes(given)} of ${fmtBytes(node.maxmem)} memory given to machines`
-  return (
-    <div className="mem">
-      <p className="mem-text"><span className={given > node.maxmem ? 'warn-text' : undefined}>{text}</span>, {fmtBytes(Math.max(0, node.maxmem - node.mem))} free right now</p>
-      <div className="mem-bar" role="img" aria-label={`${text}: ${shares.map((s) => `${s.name} ${fmtBytes(s.bytes)}`).join(', ')}`}>
-        {shares.map((s) => (
-          <span key={s.name} className={s.running ? 'mem-part' : 'mem-part off'} style={{ flexBasis: `${(s.bytes / whole) * 100}%` }}
-            title={`${s.name}: ${fmtBytes(s.bytes)}${s.running ? '' : ', not running'}`}>{s.bytes / whole > 0.1 ? s.name : ''}</span>
-        ))}
-      </div>
     </div>
   )
 }

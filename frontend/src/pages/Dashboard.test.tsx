@@ -19,7 +19,8 @@ let root: Root
 let box: HTMLDivElement
 const render = (me: Me) => act(async () => { root.render(<MeContext.Provider value={me}><Dashboard /></MeContext.Provider>) })
 const text = () => box.textContent ?? ''
-const tile = (label: string) => [...box.querySelectorAll<HTMLAnchorElement>('.dash-tile')].find((t) => t.textContent?.includes(label))
+const title = () => box.querySelector('h1')?.textContent
+const rows = () => [...box.querySelectorAll('.over-machines tbody tr')]
 
 /** Every endpoint the page reads, answering like an instance without anything on it. */
 function emptyApi() {
@@ -33,6 +34,7 @@ function emptyApi() {
   vi.spyOn(api, 'nodes').mockResolvedValue({ ok: true, nodes: [] })
   vi.spyOn(api, 'certificates').mockResolvedValue({ certificates: [], broken: {} })
   vi.spyOn(api, 'schedules').mockResolvedValue([])
+  vi.spyOn(api, 'backups').mockResolvedValue({ checked: NOW, error: null, warn_hours: 48, machines: [], storages: [], connections: [] })
 }
 
 beforeEach(() => {
@@ -46,8 +48,7 @@ afterEach(async () => { await act(async () => root.unmount()) })
 describe('Dashboard', () => {
   it('shows the first steps on an empty instance, the create button only to who may write', async () => {
     await render(viewer)
-    expect(text()).toContain('Nothing here yet')
-    expect(text()).toContain('Nothing needs attention')
+    expect(title()).toBe('Nothing here yet')
     expect(text()).not.toContain('Create a machine')
     expect(text()).not.toContain('Check drift')
     await act(async () => root.unmount())
@@ -57,27 +58,34 @@ describe('Dashboard', () => {
     expect(text()).toContain('Check drift')
   })
 
-  it('shows key figures, machines, runs and nodes, each linked to its page', async () => {
+  it('says in the heading what is wrong, then the machines, the room and the day', async () => {
     vi.spyOn(api, 'vms').mockResolvedValue([vm('web'), vm('db')])
     vi.spyOn(api, 'status').mockResolvedValue({ configured: true, ok: true, error: null, checked: NOW, vms: {
       web: { found: true, vmid: 101, node: 'pve', status: 'running', uptime: 7200, cpu: 0.2, cpus: 2, mem: 1, maxmem: 4, maxdisk: 0, netin: 0, netout: 0, ipv4: ['10.0.0.11'], lock: null },
       db: { found: true, vmid: 102, node: 'pve', status: 'stopped', uptime: 0, cpu: 0, cpus: 2, mem: 0, maxmem: 4, maxdisk: 0, netin: 0, netout: 0, ipv4: [], lock: null },
     } })
     vi.spyOn(api, 'jobs').mockResolvedValue([failed])
-    vi.spyOn(api, 'nodes').mockResolvedValue({ ok: true, nodes: [{ node: 'pve', status: 'online', cpu: 0.5, maxcpu: 8, mem: 8, maxmem: 16, disk: 1, maxdisk: 4, uptime: 3600 }] })
+    vi.spyOn(api, 'nodes').mockResolvedValue({ ok: true, nodes: [{ node: 'pve', status: 'online', cpu: 0.5, maxcpu: 8, mem: 8, maxmem: 16, disk: 1, maxdisk: 4, uptime: 3600 }], storages: [{ storage: 'local-lvm', content: 'images,rootdir', disk: 25, maxdisk: 100 }, { storage: 'iso', content: 'iso', disk: 1, maxdisk: 2 }] })
+    vi.spyOn(api, 'serviceChecks').mockResolvedValue({ interval_min: 5, summary: { ok: 1, failed: 0, unknown: 0 }, machines: [{ name: 'web', checked: NOW, error: null, waiting: [],
+      checks: [{ module: 'nginx', source: 'module', name: 'Website', type: 'http', target: ':80', status: 'ok', reason: '', ms: 4, checked: NOW, since: NOW, history: [[Math.floor(NOW / 900) * 900, 3, 0, 0, 4]] }] }] })
     await render(admin)
-    expect(tile('machines')?.textContent).toContain('2')
-    expect(tile('machines')?.getAttribute('href')).toBe('#/machines')
-    expect(tile('running')?.textContent).toContain('1')
-    expect(tile('failed run')?.getAttribute('href')).toBe('#/jobs/abc123')
+    // the failed run is the one thing that is broken; db is stopped although the spec says started
+    expect(title()).toBe('Run failed: configure web')
+    expect(text()).toContain('1 of 2 machines run')
     expect(text()).not.toContain('Nothing here yet')
-    // db is stopped although the spec says started: it leads the list and is named under "Needs attention"
-    expect([...box.querySelectorAll('.dash-machine')].map((a) => a.getAttribute('href'))).toEqual(['#/vms/db', '#/vms/web'])
+    expect([...box.querySelectorAll('.over-needs a')].map((a) => a.getAttribute('href'))).toEqual(['#/jobs/abc123', '#/vms/db'])
     expect(text()).toContain('db is stopped')
-    expect(text()).toContain('Run failed: configure web')
-    expect(text()).toContain('10.0.0.11')
-    expect(box.querySelector('.dash-node')?.textContent).toContain('pve')
-    expect(box.querySelector('.dash-node')?.textContent).toContain('50%')
+    expect(rows().map((r) => r.querySelector('a')?.getAttribute('href'))).toEqual(['#/vms/db', '#/vms/web'])
+    expect(rows()[1].textContent).toContain('10.0.0.11')
+    expect(rows()[1].textContent).toContain('Website answers')
+    expect(rows()[1].querySelector('.svc-history i.ok')).not.toBeNull()
+    expect(api.serviceChecks).toHaveBeenCalledWith(true)  // without it the API leaves the history out
+    const node = box.querySelector('.dash-node')?.textContent
+    expect(node).toContain('pve')
+    expect(node).toContain('CPU at 50%')
+    expect(node).toContain('memory given to machines')
+    // only what holds the disks of machines says whether another one fits
+    expect([...box.querySelectorAll('.over-disks strong')].map((s) => s.textContent)).toEqual(['local-lvm'])
   })
 
   it('works without a Proxmox token: says so, and every other part still shows', async () => {
@@ -87,7 +95,7 @@ describe('Dashboard', () => {
     await render(admin)
     expect(text()).toContain('No Proxmox token yet')
     expect(text()).toContain('No data from Proxmox: no Proxmox API token')
-    expect(box.querySelector('.dash-machine')?.textContent).toContain('no token')
+    expect(rows()[0].textContent).toContain('no token')
     expect(text()).toContain('No runs yet')
   })
 
@@ -96,6 +104,8 @@ describe('Dashboard', () => {
     vi.spyOn(api, 'vms').mockResolvedValue([vm('web')])
     await render(admin)
     expect(text()).toContain('Cannot load the updates: 500 Internal Server Error')
-    expect(box.querySelector('.dash-machine')).not.toBeNull()
+    expect(rows()).toHaveLength(1)
+    // and it does not claim that all is well
+    expect(title()).not.toContain('as it should be')
   })
 })
