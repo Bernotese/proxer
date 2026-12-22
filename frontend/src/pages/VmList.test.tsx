@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api'
 import { MeContext } from '../me'
-import { emptyVM, type Me, type StatusReport, type UpdateReport, type VMOut } from '../types'
+import { emptyVM, type BackupOverview, type HostOut, type Me, type StatusReport, type UpdateReport, type VMOut } from '../types'
 import VmList from './VmList'
 
 const NOW = Date.now() / 1000
@@ -44,6 +44,9 @@ beforeEach(() => {
   vi.spyOn(api, 'modules').mockResolvedValue([])
   vi.spyOn(api, 'updates').mockResolvedValue({ vms: { 'db-01': { summary: { packages: 4, security: 0, images_outdated: 0, reboot: false } } as UpdateReport } })
   vi.spyOn(api, 'drift').mockResolvedValue({ checked: null, ok: true, items: [] })
+  vi.spyOn(api, 'hosts').mockResolvedValue({ hosts: [], broken: {}, support: { os: [], arch: [] } })
+  vi.spyOn(api, 'nodes').mockResolvedValue({ ok: true, nodes: [] })
+  vi.spyOn(api, 'backups').mockRejectedValue(new Error('no backups'))
   vi.spyOn(api, 'doctor').mockResolvedValue([])
   box = document.createElement('div')
   document.body.appendChild(box)
@@ -131,14 +134,122 @@ describe('Machines: filter', () => {
     expect(search().value).toBe('web')
     expect(counter('with drift').getAttribute('aria-pressed')).toBe('true')
   })
+})
 
-  it('says that the fleet-wide actions still cover all machines', async () => {
+describe('Machines: one list for everything', () => {
+  const host = (name: string, connected: boolean, over: Partial<HostOut> = {}) => ({
+    host: { name, address: '192.0.2.10', ssh_port: 2222, enabled: true, description: 'In the rack', tags: ['lab'], modules: [{ id: 'docker' }] },
+    connection: { connected, ok: connected || null, checked: null, error: null, note: null, facts: connected ? { os_name: 'Debian 13', arch: 'arm64', cpus: 4, memory_mb: 7900 } : null },
+    drift: 0, modules_effective: [{ id: 'docker', source: 'host' }], ...over,
+  }) as unknown as HostOut
+  const withHosts = (...hosts: HostOut[]) => vi.spyOn(api, 'hosts').mockResolvedValue({ hosts, broken: {}, support: { os: [], arch: [] } })
+  const container = vm('dns', 110)
+  container.vm = { ...container.vm, type: 'container' }
+  const row = (name: string) => box.querySelector<HTMLElement>(`.mrow[aria-label="${name}"]`)!
+  const menu = async (name: string) => {
+    await click(row(name).querySelector<HTMLElement>('.row-menu > button')!)
+    return [...row(name).querySelectorAll<HTMLElement>('[role=menuitem]')]
+  }
+  const labels = (items: HTMLElement[]) => items.map((x) => x.querySelector('span > span')!.textContent)
+  const section = () => [...box.querySelectorAll('.mlist h2')].map((x) => x.textContent)
+
+  it('groups by node, with the hardware last, and filters by kind', async () => {
+    vi.spyOn(api, 'vms').mockResolvedValue([...FLEET, container])
+    withHosts(host('pi', true))
     await render()
-    await click(counter('stopped'))
-    expect(text()).toContain('Showing 1 of 4 machines. “Check drift” still covers all 4.')
+    expect(section()).toEqual(['pve', 'Hardware'])
+    expect(rows()).toEqual(['gateway', 'web-01', 'web-02', 'db-01', 'dns', 'pi'])
+    expect(row('pi').textContent).toContain('4 CPU, 7.7 GB')
+    expect(row('pi').textContent).toContain('port 2222')
+    const kinds = () => [...box.querySelectorAll<HTMLButtonElement>('.segmented button')]
+    expect(kinds().map((b) => b.textContent)).toEqual(['All 6', 'Virtual machines 4', 'Containers 1', 'Hardware 1'])
+    await click(kinds()[2])
+    expect(rows()).toEqual(['dns'])
+    expect(kinds()[2].getAttribute('aria-pressed')).toBe('true')
+    // "connected" is a state of its own: a host does not count as running
+    expect(counter('running').textContent).toBe('3 running')
+    expect(counter('connected').textContent).toBe('1 connected')
+  })
+
+  it('opens for hardware only, and explains it while there is none', async () => {
+    withHosts(host('pi', false))
+    await act(async () => { root.render(<MeContext.Provider value={admin}><VmList kind="host" /></MeContext.Provider>) }); await flush()
+    expect(rows()).toEqual(['pi'])
+    withHosts()
+    await act(async () => root.unmount()); root = createRoot(box)
+    await act(async () => { root.render(<MeContext.Provider value={admin}><VmList kind="host" /></MeContext.Provider>) }); await flush()
+    expect(text()).toContain('No hardware yet')
+    expect(text()).toContain('Run the bootstrap package')
+    expect(text()).not.toContain('No machine matches')
+  })
+
+  it('has the actions of a machine in its menu, by what it is and what the account may do', async () => {
+    vi.spyOn(api, 'vms').mockResolvedValue([{ ...FLEET[0], modules_effective: [{ id: 'nginx', source: 'baseline' }] } as VMOut, FLEET[2], vm('new', 0)])
+    withHosts(host('pi', true), host('nas', false))
+    await render()
+    expect(labels(await menu('gateway'))).toEqual(['Edit', 'Check software', 'Apply software', 'Reboot…', 'Shut down…'])
+    expect(labels(await menu('web-02'))).toEqual(['Edit', 'Start…'])
+    expect(labels(await menu('new'))).toEqual(['Edit'])
+    expect(labels(await menu('pi'))).toEqual(['Edit', 'Check software', 'Apply software'])
+    expect(labels(await menu('nas'))).toEqual(['Edit', 'Check connection'])
     await act(async () => root.unmount()); root = createRoot(box)
     await render(viewer)
-    expect(text()).toContain('Showing 1 of 4 machines.')
-    expect(text()).not.toContain('still cover')
+    expect(labels(await menu('gateway'))).toEqual(['Open'])
+  })
+
+  it('starts the run that the entry names, and checks a connection in place', async () => {
+    vi.spyOn(api, 'vms').mockResolvedValue([{ ...FLEET[0], modules_effective: [{ id: 'nginx', source: 'baseline' }] } as VMOut])
+    withHosts(host('nas', false))
+    const start = vi.spyOn(api, 'startJob').mockResolvedValue({ id: 'j1' } as never)
+    const check = vi.spyOn(api, 'checkHost').mockResolvedValue(host('nas', true))
+    await render()
+    await click((await menu('nas'))[1])
+    expect(check).toHaveBeenCalledWith('nas')
+    expect(row('nas').textContent).toContain('connected')
+    expect(row('nas').textContent).not.toContain('not connected')
+    await click((await menu('gateway'))[2])
+    expect(start).toHaveBeenCalledWith('configure', 'gateway', {})
+  })
+
+  it('moves in the menu with the arrow keys, and Escape gives the focus back', async () => {
+    await render()
+    const items = await menu('gateway')
+    const press = (key: string) => act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })) })
+    expect(document.activeElement).toBe(items[0])
+    await press('ArrowDown')
+    expect(document.activeElement).toBe(items[1])
+    await press('End')
+    expect(document.activeElement).toBe(items.at(-1))
+    await press('ArrowDown')
+    expect(document.activeElement).toBe(items[0])
+    await press('Escape')
+    expect(row('gateway').querySelector('[role=menu]')).toBeNull()
+    expect(document.activeElement).toBe(row('gateway').querySelector('.row-menu > button'))
+  })
+
+  it('shows how the memory of a node is given out, but not to somebody who sees only some machines', async () => {
+    const GB = 1024 ** 3
+    vi.spyOn(api, 'nodes').mockResolvedValue({ ok: true, nodes: [{ node: 'pve', status: 'online', maxmem: 32 * GB, mem: 12 * GB }] })
+    vi.spyOn(api, 'status').mockResolvedValue({ ...LIVE, vms: { gateway: { ...running(101), maxmem: 8 * GB }, 'web-02': { ...running(104, 'stopped'), maxmem: 4 * GB } } } as unknown as StatusReport)
+    await render()
+    expect(box.querySelector('.mem-text')!.textContent).toBe('12 GB of 32 GB memory given to machines, 20 GB free right now')
+    expect([...box.querySelectorAll('.mem-part')].map((x) => x.className)).toEqual(['mem-part', 'mem-part off'])
+    await act(async () => root.unmount()); root = createRoot(box)
+    await render({ ...viewer, machines: { gateway: ['read'] } })
+    expect(box.querySelector('.mem')).toBeNull()
+  })
+
+  it('marks an old backup only where there is a backup server', async () => {
+    const backups = (connections: unknown[]) => ({ checked: NOW, error: null, warn_hours: 48, storages: [], connections,
+      machines: [{ name: 'gateway', state: 'overdue', last: { time: NOW - 3 * 86400 } }, { name: 'web-01', state: 'missing', last: null }] }) as unknown as BackupOverview
+    vi.spyOn(api, 'backups').mockResolvedValue(backups([{}]))
+    await render()
+    const link = (name: string) => row(name).querySelector('a[href="#/backups"]')!
+    expect(link('gateway').textContent).toBe('backup 3 d ago')
+    expect(link('gateway').className).toContain('warn-text')
+    vi.spyOn(api, 'backups').mockResolvedValue(backups([]))
+    await remount()
+    expect(link('web-01').textContent).toBe('no backup')
+    expect(link('web-01').className).not.toContain('warn-text')
   })
 })

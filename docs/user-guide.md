@@ -606,10 +606,23 @@ machines): move those machines to another image first. The same goes for the **d
 
 ## 6. Machines
 
-The **Machines** page lists every VM in the spec. For each one it shows the live state from
-Proxmox (running or stopped, CPU, memory, address) and a drift badge.
+The **Machines** page lists everything Proxer looks after: virtual machines and containers, grouped by
+Proxmox node, and below them the [hardware](#19-physical-hosts) it reaches over SSH. Each row shows the state
+(running or stopped, for hardware whether Proxer can log in), the address, the size, CPU and memory in use, drift,
+pending updates and how old the last backup is.
+
+The bar at the top of a node shows how its memory is given out: one part per machine that Proxer manages, grey while
+it is stopped. The text beside it says how much the node has free right now, with everything else that runs on it. An
+account that sees only some machines does not get the bar.
+
+The **three dots** at the end of a row hold what you can do with it: edit, review the rollout (while it has open
+changes), check or apply its software, start, reboot or shut down, and for hardware check the connection. An entry with
+"…" asks first.
 
 #### Find machines
+
+**All**, **Virtual machines**, **Containers** and **Hardware** above the list show one kind only (while
+there is more than one).
 
 The counters beside the title (running, stopped, not as specified, with drift, with updates and
 so on) are switches: click one and the list shows only those machines, click it again to take the
@@ -622,8 +635,8 @@ words must all match; `#prod` looks at tags only. Search and counters combine, f
 
 While a filter is set, a line says how many machines are shown and **Reset filter** takes
 everything off. The filter stays for the browser tab: it is still set when you come back from a
-machine, a run or another page. It only narrows the list. **Check drift**
-at the top still covers all machines, and the line says so. "No machine matches the filter" means
+machine, a run or another page. It only narrows the list: **Check drift** in the Drift card below
+still covers all machines. "No machine matches the filter" means
 the filter is too narrow; an empty inventory shows "Create the first machine" instead.
 
 ### Create a machine
@@ -882,7 +895,7 @@ The page itself is the plan: it is read-only until you click the run button. Whi
 not reachable or the plan has an error, the run button of the actions that touch Proxmox
 (deploy, apply) is disabled and the page says why; **Software only** still works. The run's own
 page shows the same stage line and lights each stage as the run gets there. **Check drift** stays as a
-quick button on the Machines page. The API behind the page is `GET /api/rollout[?vm=NAME]`.
+quick button in the Drift card of the Machines page. The API behind the page is `GET /api/rollout[?vm=NAME]`.
 
 What an apply does for a **new** VM: it clones the newest template of the image (a full clone) to
 the target storage, sets CPU, memory, tags, `onboot`, the network, the cloud-init user and the SSH
@@ -922,18 +935,17 @@ the Storage field empty the disk stays where it is, whatever the default storage
 
 ### Power and modules from the list
 
-Each machine row has **Shut down**, **Reboot** or **Start**, and two buttons for its software:
+The menu of a machine's row (three dots) has **Shut down…** and **Reboot…**, or **Start**, and two entries for its software:
 
-| Button | Run | What it does |
+| Entry | Run | What it does |
 |---|---|---|
 | **Check software** | `check` | Reports what the modules would change on this machine. Changes nothing. |
 | **Apply software** | `configure` | Runs the modules on this machine and changes what differs. |
 
-Both start a run and open its log. The tooltip of each button names the machine and the effect.
-Viewers see neither. The preview of everything that is not rolled out yet is behind
+Both start a run and open its log. Viewers see neither. The preview of everything that is not rolled out yet is behind
 **Review and roll out** in the [bar with open changes](#changes-not-rolled-out).
 
-A power button is a one-off action: it does not change the spec. Shut down and Reboot ask first
+A power action is one-off: it does not change the spec. Shut down and Reboot ask first
 (the dialog also offers a hard **Stop**). If the spec says *Running* and you shut the machine
 down, it then shows "should be running", counts as drift, and the next deploy or apply starts
 it again. The dialog therefore offers **Also set `started: false` in the spec** (one commit);
@@ -1053,7 +1065,7 @@ newer version in the hub: the version here, the version there and the state (hub
   (the registry could not be asked, e.g. a Docker Hub rate limit or a private registry).
 
 The tiles at the top add up all machines: machines checked, packages pending, security updates,
-reboots needed and outdated container images. Click a row for the details. Machine cards on the
+reboots needed and outdated container images. Click a row for the details. The rows of the
 Machines page show the same data as a small badge (`↑ 12 updates`, red when security updates are
 among them, and `reboot`).
 
@@ -3053,7 +3065,7 @@ architectures amd64, arm64 and armhf. The bootstrap script stops on anything els
 
 ### Connect a host
 
-1. **Hosts → New host:** name, address, SSH port and the user Proxer logs in as (default `proxer`). This
+1. **Machines → Add hardware:** name, address, SSH port and the user Proxer logs in as (default `proxer`). This
    writes `hosts/<name>.yaml` and touches nothing. Hosts and VMs share one set of names.
 2. **Download the bootstrap package**, copy it to the host and run it there:
 

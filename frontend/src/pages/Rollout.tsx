@@ -222,7 +222,7 @@ export default function RolloutPage({ vm }: { vm?: string }) {
     <>
       <header className="page-head">
         <div>
-          {vm && <div className="muted small">{physical ? <a href="#/hosts">Hosts</a> : <a href="#/machines">Machines</a>} / <a href={machineHref(vm, physical ? 'host' : 'vm')}>{vm}</a> / rollout</div>}
+          {vm && <div className="muted small"><a href="#/machines">Machines</a> / <a href={machineHref(vm, physical ? 'host' : 'vm')}>{vm}</a> / rollout</div>}
           <h1>Rollout{vm ? `: ${vm}` : ''}</h1>
           <p className="muted">How a change gets from the spec in git onto Proxmox and into the guests. Pick what to run; the lit stages are the ones it touches.</p>
         </div>

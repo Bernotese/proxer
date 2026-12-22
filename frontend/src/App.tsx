@@ -20,7 +20,6 @@ import Dashboard from './pages/Dashboard'
 import Setup from './components/Setup'
 import VmList from './pages/VmList'
 import VmEditor from './pages/VmEditor'
-import Hosts from './pages/Hosts'
 import HostEditor from './pages/HostEditor'
 import CodeBrowser from './pages/CodeBrowser'
 import Jobs from './pages/Jobs'
@@ -166,7 +165,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
   switch (route[0]) {
     case 'vms': page = <VmEditor key={route[1]} name={route[1] === 'new' ? undefined : route[1]} />; break
     case 'hosts':
-      page = route[1] ? <HostEditor key={route[1]} name={route[1] === 'new' ? undefined : route[1]} /> : <Hosts />
+      page = route[1] ? <HostEditor key={route[1]} name={route[1] === 'new' ? undefined : route[1]} /> : <VmList key="hosts" kind="host" />
       break
     case 'code': page = <CodeBrowser initial={route.slice(1).join('/')} />; break
     case 'jobs': page = <Jobs route={route.slice(1)} />; break
@@ -192,7 +191,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     case 'logs': page = <Logs />; break
     case 'users': page = <Users />; break
     case 'settings': page = <SettingsPage authEnabled={authEnabled} minPassword={minPassword} />; break
-    case 'machines': page = <VmList />; break
+    case 'machines': page = <VmList key="machines" />; break
     default: page = <Dashboard />
   }
 

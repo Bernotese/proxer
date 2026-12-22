@@ -552,6 +552,15 @@ def _wait_idle(c):
     raise AssertionError("runner did not get idle")
 
 
+def _wait_deployed(c, cert="web"):
+    """Idle, and the follow-up of the last run is through: it starts a moment after that run counts as finished."""
+    for _ in range(400):
+        if not c.get(f"/api/certificates/{cert}").json()["status"]["deploy_pending"]:
+            return _wait_idle(c)
+        time.sleep(0.05)
+    raise AssertionError("the follow-up of the certificate run did not start")
+
+
 def test_deploy_job_starts_after_a_change_and_only_then(cenv):
     c = cenv
     net = {"mode": "static", "address": "10.0.0.10/24"}
@@ -563,7 +572,7 @@ def test_deploy_job_starts_after_a_change_and_only_then(cenv):
     save(c, deploy="rollout")
     j = run(c, "certificate", "web")
     assert j["status"] == "succeeded" and "the job 'rollout' starts after this run" in "\n".join(j["log"])
-    _wait_idle(c)
+    _wait_deployed(c)
     runs = [x for x in c.get("/api/jobs").json() if x["job_def"] == "rollout"]
     assert len(runs) == 1 and runs[0]["source"] == "certificate" and runs[0]["actor"] == "certificate:web"
     assert runs[0]["created"] >= j["finished"]  # queued behind the run, not inside it
@@ -574,23 +583,23 @@ def test_deploy_job_starts_after_a_change_and_only_then(cenv):
 
     # nothing changed: no run
     assert run(c, "certificate", "web")["status"] == "succeeded"
-    _wait_idle(c)
+    _wait_deployed(c)
     assert len([x for x in c.get("/api/jobs").json() if x["job_def"] == "rollout"]) == 1
     # a failed renewal: no run either
     c.certbot.fail = "boom"
     assert run(c, "certificate", "web", force=True)["status"] == "failed"
-    _wait_idle(c)
+    _wait_deployed(c)
     assert len([x for x in c.get("/api/jobs").json() if x["job_def"] == "rollout"]) == 1
     # renewed: one more
     c.certbot.fail = None
     assert run(c, "certificate", "web", force=True)["status"] == "succeeded"
-    _wait_idle(c)
+    _wait_deployed(c)
     assert len([x for x in c.get("/api/jobs").json() if x["job_def"] == "rollout"]) == 2
 
     # the job was removed meanwhile: recorded on the certificate, not retried for ever
     (c.ws / "jobs" / "rollout.yaml").unlink()
     assert run(c, "certificate", "web", force=True)["status"] == "succeeded"
-    _wait_idle(c)
+    _wait_deployed(c)
     st = c.get("/api/certificates/web").json()["status"]
     assert "does not exist" in st["deploy_error"] and not st["deploy_pending"]
 

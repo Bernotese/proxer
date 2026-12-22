@@ -16,7 +16,6 @@ const HOME: NavArea = { id: 'overview', label: 'Overview', icon: 'dashboard', pa
 const AREAS: NavArea[] = [
   { id: 'machines', label: 'Machines', icon: 'machines', pages: [
     page('machines', 'Machines', 'machines'),
-    page('hosts', 'Hosts', 'host'),
     page('updates', 'Updates', 'updates'),
     page('images', 'Images', 'image'),
   ] },
@@ -59,8 +58,8 @@ export function navFor({ admin, limited }: NavAccess): { home: NavArea; areas: N
 /** Where an area's entry leads: its first page. */
 export const areaPath = (a: NavArea) => a.pages[0].path
 
-/** The page of the navigation a route belongs to: the machine editor and the import belong to Machines. */
-export const pageOf = (route: string[]) => (route[0] === 'vms' || route[0] === 'import' ? 'machines' : route[0] ?? '')
+/** The page of the navigation a route belongs to: the machine editor, the hosts and the import belong to Machines. */
+export const pageOf = (route: string[]) => (['vms', 'hosts', 'import'].includes(route[0]) ? 'machines' : route[0] ?? '')
 
 /** Pages whose sub-pages stand alone, with their own way back: there the tabs of the area make room. */
 const WITH_DETAILS = new Set(['hosts', 'jobs', 'modules', 'integrations'])

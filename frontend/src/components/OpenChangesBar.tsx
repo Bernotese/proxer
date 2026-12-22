@@ -26,7 +26,7 @@ export default function OpenChangesBar({ route }: { route: string[] }) {
           {rest > 0 && <li>and {rest} more machines</li>}
         </ul>
       </div>
-      <button className="primary" title="Open the plan for Proxmox and the modules for the guests. Opening it changes nothing."
+      <button title="Open the plan for Proxmox and the modules for the guests. Opening it changes nothing."
         onClick={() => go(only ? `/rollout/${encodeURIComponent(only)}` : '/rollout')}>
         <Icon name="play" />{writes ? 'Review and roll out' : 'Review'}
       </button>

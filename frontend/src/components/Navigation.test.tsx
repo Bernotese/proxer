@@ -20,13 +20,13 @@ describe('navigation', () => {
   it('has one place for every page', () => {
     const { home, areas, settings } = navFor({ admin: true, limited: false })
     const paths = [home, ...areas, settings].flatMap((a) => a.pages.map((p) => p.path))
-    expect([...paths].sort()).toEqual(['', 'backups', 'certificates', 'code', 'history', 'hosts', 'images', 'integrations', 'jobs', 'logs', 'machines',
+    expect([...paths].sort()).toEqual(['', 'backups', 'certificates', 'code', 'history', 'images', 'integrations', 'jobs', 'logs', 'machines',
       'modules', 'rollout', 'schedules', 'secrets', 'settings', 'subnets', 'updates', 'users', 'variables'])
   })
 
   it('shows the pages of the open area as tabs and marks both', async () => {
     await show(['updates'])
-    expect(tabs()).toEqual(['Machines', 'Hosts', 'Updates', 'Images'])
+    expect(tabs()).toEqual(['Machines', 'Updates', 'Images'])
     expect(host.querySelector('.area-tabs [aria-current="page"]')?.textContent).toBe('Updates')
     expect(marked()?.textContent).toBe('Machines')
     expect(marked()?.getAttribute('aria-current')).toBe('true')
