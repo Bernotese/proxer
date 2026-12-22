@@ -64,7 +64,11 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/apps_api.py     Routes of the apps and of the workspace's app sets (/api/apps, /api/app-sets); docs/app-sets.md
   proxer/proxy_api.py    Routes of the proxy hosts of a connection (/api/integrations/{id}/proxy...: last check,
                          editor options, take over, import with preview)
-  proxer/nas_api.py      Routes of a NAS connection (/api/integrations/{id}/nas...: last check, live overview, take over)
+  proxer/nas_api.py      Routes of a NAS connection (/api/integrations/{id}/nas...: last check, live overview, take over),
+                         the NFS shares for machines (/api/nas-shares), updates of the NAS (/api/nas-updates)
+  proxer/nasbackup.py    Copies of Proxer's own backups on an NFS share (`own_backup` in proxer.yaml): copy, compare, thin
+                         out, fetch; nfs3.py: the small NFSv3 client (an unprivileged container cannot mount);
+                         own_backup_api.py: its routes (/api/own-backup)
   proxer/backups_api.py  Routes of the machine backups (/api/backups: overview, backup server, guided setup)
   proxer/restoretests.py  Reports of the restore tests, and the thread that deletes leftover copies; restore_api.py: its
                          routes (/api/restore-tests)
@@ -119,7 +123,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          hub012/ = the modules and images Proxer 0.12 carried, as fixtures: hub012.py installs
                          from it, conftest.py fills every workspace a test creates (`@pytest.mark.empty_workspace`: not);
                          fakedns.py = fakes of the DNS products' APIs, fakenpm.py = Nginx Proxy Manager,
-                         fakepbs.py = Proxmox Backup Server, faketruenas.py = TrueNAS (a real WebSocket server);
+                         fakepbs.py = Proxmox Backup Server, faketruenas.py = TrueNAS (a real WebSocket server), fakenfs.py = an NFSv3 server;
                          fakehub.py = a hub published from tests/hub/
 frontend/                React 19 + TypeScript + Vite; builds into backend/proxer/static/
   src/api.ts             Typed fetch wrapper for every endpoint (holds GETs while the session is expired);
@@ -134,7 +138,7 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/me.ts              Who is logged in; useRole() gives canWrite / admin / can(machine, right) for hiding
                          write actions
   src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), VmList (`#/machines`: VMs, containers and hosts), VmEditor, Rollout,
-                         Images, Updates + Vulns, Jobs + JobEditor, ImportVms, the network area (Subnets = Addresses, Dns, Proxy, Certificates; ConnectionPage), Storage (Proxmox storages, NAS) + Backups, Runs, Drift, Schedules, Modules + ModuleEditor, Secrets,
+                         Images, Updates + Vulns, Jobs + JobEditor, ImportVms, Apps (`#/apps`: list and the page of an app) + AppForm (add and change; the helpers and the chain are in src/apps.ts), the network area (Subnets = Addresses, Dns, Proxy, Certificates; ConnectionPage), Storage (Proxmox storages, NAS) + Backups, Runs, Drift, Schedules, Modules + ModuleEditor, Secrets,
                          Integrations (= Connections) + IntegrationEditor, Variables, CodeBrowser,
                          History, Logs, Users, Account, Settings + Notifications (one file, settingsDraft.ts), Login
   src/components/        Shared UI (ui.tsx, icons.tsx, ModuleInputs, PlanTable, RunButtons, LiveStatus,
@@ -226,7 +230,8 @@ dependencies from `backend/requirements.lock` (hashes) and the UI's from `packag
   owns (created or taken over); a foreign record is a conflict, never overwritten. The same holds for
   proxy hosts on a proxy connection (owned = created, imported or taken over); a certificate's private
   key goes to the provider and nowhere else (no log, report, event or state). On a NAS connection only owned datasets
-  and shares are changed, only shares are ever removed, a volume only grows: there is no code that deletes data there.
+  and shares are changed, only shares are ever removed, a volume only grows: there is no code that deletes data there, except for the oldest copies of
+  Proxer's own backups (`nasbackup.py`: files named exactly like its archives, in the folder set as `own_backup`).
   A backup is never removed by Proxer: thinning out is the backup server's own job. A restore test deletes only its own
   copy (VM ID 99000-99099, the test's id in the description, not in the spec) and never starts one whose network cards
   are not all on `vmbrtest`.

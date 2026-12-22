@@ -158,8 +158,9 @@ def register(app: FastAPI, *, store: Store, engine: Engine, get_integration: Cal
         (server:/path, as the module nfs wants it), ``state`` (shared, planned = wanted but not on the NAS yet,
         disabled), ``readonly``, ``managed`` (Proxer's connection wants it) and, with ``machine``, ``open``: yes,
         pending (after the next nas-apply), no, or unknown (it is not saved, or its address is not
-        known). ``nas``: the connections
-        with their pools; ``error`` when one did not answer, its shares are then those of the last check."""
+        known). ``nas``: the connections with their pools; ``error`` when one did not answer, its shares are then
+        those of the last check. The share with the backups of Proxer itself is left out: it is for Proxer only."""
+        own = store.load_settings().own_backup.nfs.rstrip("/")
         m = store.try_machine(machine) if machine else None
         address = engine.address(m) if m is not None else None
         nas, shares = [], []
@@ -190,9 +191,12 @@ def register(app: FastAPI, *, store: Store, engine: Engine, get_integration: Cal
                 will = w is not None and (w.spec.everyone or machine in w.spec.machines
                                           or may_mount(address, [*w.hosts, *w.spec.networks, "-"]))
                 now = s["clients"] is not None and s["enabled"] and may_mount(address, s["clients"])
+                source = f"{f'[{host}]' if ':' in host else host}:{path}"
+                if source == own:
+                    continue
                 shares.append({
                     "connection": integ.id, "nas": row["name"], "path": path,
-                    "source": f"{f'[{host}]' if ':' in host else host}:{path}", "readonly": s["readonly"],
+                    "source": source, "readonly": s["readonly"],
                     "state": "planned" if s["clients"] is None else "shared" if s["enabled"] else "disabled",
                     "managed": w is not None, "comment": w.spec.comment if w else "",
                     "open": None if not machine else "yes" if now else "pending" if will

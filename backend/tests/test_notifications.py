@@ -694,7 +694,7 @@ def test_new_updates(env):  # noqa: F811
 
 
 def test_failed_nightly_backup(env, monkeypatch, capsys):  # noqa: F811
-    from proxer import backup, cli, notifications
+    from proxer import cli, nasbackup, notifications
 
     c = env
     secret(c)
@@ -705,7 +705,7 @@ def test_failed_nightly_backup(env, monkeypatch, capsys):  # noqa: F811
     def full(*a, **kw):
         raise OSError(28, "No space left on device", "/var/lib/proxer/x")
 
-    monkeypatch.setattr(backup, "create_backup", full)
+    monkeypatch.setattr(nasbackup, "create_backup", full)
     assert cli._backup(None, 3) == 1
     token, msg = sent[0]
     assert token == TOKEN and msg.title == "Backup failed: Proxer itself"

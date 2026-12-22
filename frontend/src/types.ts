@@ -887,3 +887,59 @@ export type OpenChange =
   | { area: 'guest'; module: string; what: 'added' | 'inputs' | 'module' | 'secret' }
 export interface OpenMachine { name: string; kind: 'new' | 'changed' | 'removed'; type: 'vm' | 'container' | 'host'; changes: OpenChange[] }
 export interface OpenChanges { count: number; machines: OpenMachine[] }
+
+/** Where the database of an app is; fixed with the first save. */
+export type DatabaseChoice = { use: 'bundled' | 'existing' | 'new'; machine?: string; container?: string; engine?: string | null; port?: number | null }
+export type AppAddress = { name: string; dns: string; proxy: string; target: string; certificate: string; access_list: string | null }
+/** One installation of an app set on a machine: apps/<id>.yaml (docs/app-sets.md). */
+export type AppSpec = {
+  id: string; name: string; set: string; version: string; machine: string; values: Record<string, unknown>
+  needs: { database?: DatabaseChoice | null }; address: AppAddress
+}
+/** GET /api/apps. `running`: the version that is installed, null before the first app-install. `update`: a newer one in the workspace. */
+export type AppOut = {
+  app: AppSpec; name: string; running: string | null; url: string; problem: string; modules: string[]; shared: string[]; update: string | null
+  secrets_set: string[]; status: 'ok' | 'failed' | 'unknown' | 'none'; checks: (ServiceCheck & { machine: string })[]
+  last_run: { id: string; action: JobAction; status: JobStatus; created: number } | null
+}
+export type AppsReport = { apps: AppOut[]; broken: Record<string, string> }
+/** GET /api/app-sets: one version of a set in the workspace. */
+export type AppSetOut = {
+  id: string; version: string; errors: string[]; used_by: string[]; state: HubState | 'own'
+  name: string; description: string; category: string; icon: string; homepage: string; min_proxer: string
+}
+export type AppSetSpec = {
+  notes: string; ask: Record<string, Omit<ModuleInput, 'type'> & { type: InputType | 'storage' }>
+  needs: { database: { engine: string[]; options: string[] } | null }; publish: object | null; secrets: Record<string, unknown>
+  machine: MachineSize | null
+}
+export type MachineSize = { cores: number; memory_mb: number; root_gb: number }
+export type AppSetDetail = AppSetOut & { set: AppSetSpec | null; versions: string[] }
+/** Something at the app's address on a connection: ok, create, update, conflict or error. */
+export type AddressItem = { status: string; note?: string }
+/** POST /api/apps/preview: what saving and installing means. Nothing is changed. */
+export type AppPreview = {
+  app: AppSpec; set: { id: string; version: string; name: string }; ok: boolean; errors: string[]; warnings: string[]
+  modules: { module: string; machine: string; name: string; state: 'app' | 'add' | 'present'; from_hub: boolean; steps: string[] }[]
+  address: { url: string; name: string; dns?: AddressItem | null; proxy?: AddressItem | null; conflicts?: string[] }
+  certificate: object | null; install_from_hub: string[]
+  services: { module: string; service: string; image: string; ports: string[]; risks: string[] }[]
+  secrets: { name: string; generate: boolean; exists: boolean | null }[]; file: string
+}
+export type AppPlace = {
+  machine: string; kind: 'vm' | 'container' | 'host'; docker: string | null; free_gb: number | null; memory_free_mb: number | null
+  asked: number | null; fits: boolean; notes: string[]
+}
+/** POST /api/apps/offers: what is there already that an app of the set can use, the suggestion first. */
+export type AppOffers = {
+  machine: string; machines: AppPlace[]; new_machine: MachineSize | null
+  needs: { database?: { choice: DatabaseChoice; label: string; ok: boolean; notes: string[] }[] }
+  storage: Record<string, { value: string; label: string; ok: boolean; notes: string[] }[]>
+  address: {
+    dns: { connection: string; zone: string; have: { name: string; type: string; value: string }[]; error: string }[]
+    proxy: { connection: string; address: string | null; host: { id: number; domains: string[]; target: string } | null; error: string }[]
+    certificates: { certificate: string; name: string; proxy: string | null; domains: string[]; expires: unknown }[]
+    new_certificate: { dns: string; zone: string }[]
+  } | null
+}
+export const emptyAddress = (): AppAddress => ({ name: '', dns: '', proxy: '', target: '', certificate: '', access_list: null })

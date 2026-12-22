@@ -46,7 +46,7 @@ def main(argv: list[str] | None = None) -> int:
     bk.add_argument("--stdin", action="store_true", help="with --set-passphrase: read your own passphrase from stdin")
     bk.add_argument("--force", action="store_true", help="with --set-passphrase: replace an existing passphrase file")
     rs = sub.add_parser("restore", help="restore a `proxer backup` archive (stop the service first)")
-    rs.add_argument("archive")
+    rs.add_argument("archive", help="a file, or a copy on the NAS: server:/share (the newest) or server:/share/FILE")
     rs.add_argument("--force", action="store_true", help="overwrite a non-empty workspace")
     rs.add_argument("--passphrase-file", help="file with the passphrase of an encrypted archive (default: "
                     "$PROXER_BACKUP_PASSPHRASE_FILE or /etc/proxer/backup.pass if it exists, else you are asked)")

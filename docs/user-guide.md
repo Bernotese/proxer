@@ -282,6 +282,8 @@ many there are. The page changes nothing itself; every part opens the page behin
   updates, pending reboots, certificates that failed or expire, missing or damaged backups, schedules that cannot run,
   drift, and workspace files that do not load. A failed run is gone from here once a later run of the same job on the
   same target has succeeded. Without anything to show the list is not there.
+- **Apps:** every [app](#apps-finished-applications): whether it answers, its last 24 hours, its machine and the last
+  backup of that machine. Without an app this part is not there.
 - **Machines:** VMs, containers and hardware with their state, the answers of their services in the last 24 hours, load,
   last backup, drift and pending updates. What needs a look comes first.
 - **Where there is room:** the memory each Proxmox node has given to Proxer's machines, what everything else on it uses
@@ -1759,7 +1761,47 @@ on the machine needs, or one that comes from the baseline, cannot be removed thi
 ### Apps: finished applications
 
 An *app set* combines modules into an application, an *app* is one installation of it on a machine
-([app-sets.md](app-sets.md)). For now they are installed through the API, the CLI or an AI agent:
+([app-sets.md](app-sets.md)). The page **Apps** (`#/apps`) lists them: does the app answer, did it all day, where does
+it run, and how old is the last backup.
+
+**Add an app:** choose a set. One that is only in the hub is fetched first. Then the form asks for
+
+- the **machine**. The one that fits best is at the top, with what speaks against the others. **Look at the machines**
+  reads over SSH what is there: free space and memory, Docker, database servers, mounted disks and shares. It changes
+  nothing and only runs when you press it. If nothing fits, the form says which size a new machine should have.
+- the **settings** of the set, for example where the data lives: a folder next to the app, a mounted share, or a folder
+  you name.
+- the **database**, when the app needs one: in a container of the app, on a server that is there, or on a new one. The
+  machine, the ID and the database cannot be changed after the first save.
+- the **address**. Type the DNS name, and Proxer suggests the DNS connection, the proxy and a certificate that fit it.
+  Without a name the app is reached at the address and port of its machine.
+
+*What will happen* next to it follows every change: errors, what is set up where, the containers with their ports, and
+what the DNS and proxy connections have for the name already. If something else has the address, you decide whether
+Proxer may take it over. **Save and install** starts the run, **Save only** leaves the machine as it is.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/app-dark.png">
+  <img src="screenshots/app-light.png" alt="The page of an app that does not answer: the chain from its address to its backup, cut before the app">
+</picture>
+
+**The page of an app** starts with a chain: address, proxy, app, database server, machine, node, backup. Each part says
+how it is, and the line is cut before a part that is broken. So a proxy that does not get through looks different from
+an app that is down. Below it are the service checks, the last runs and what the app is made of.
+
+- **Change** opens the form again. What you save is on the machine only after the next install.
+- **Update to ...** appears when the workspace has a newer version of the set. Saving it changes nothing on the machine
+  yet; **Install ...** then backs up the machine and updates the app. Without a backup it stops, unless you take the tick
+  away.
+- **Set up again** checks every part and repairs what differs.
+- **Remove** takes the app off its machine with its DNS record and proxy host. Folders, volumes, the database and the
+  generated passwords stay.
+- **Forget** only takes the app out of Proxer. It keeps running.
+
+An account limited to some machines sees and changes the apps on them. Giving an app a DNS name, or fetching a set from
+the hub, needs an account that reaches everything.
+
+The same without the UI:
 
 ```bash
 curl -s -H "$H" $P/api/app-sets/notes                                   # its questions
@@ -2212,7 +2254,8 @@ route of the API that is not on the short list below.
 | Runs | `start_job`, `get_job`, `list_jobs`, `cancel_job`, `rerun_job` |
 | Job definitions and schedules | `list_job_defs`, `get_job_def`, `save_job_def`, `delete_job_def`, `run_job_def`, `preview_hosts`, `list_schedules`, `cron_preview` |
 | Updates and services | `get_updates`, `get_vm_updates`, `get_vulnerabilities`, `get_service_checks` |
-| Connections | `list_integrations`, `list_integration_types`, `get_integration`, `save_integration`, `delete_integration`, `test_integration`, `adopt_dns_record`, `get_proxy`, `get_proxy_options`, `adopt_proxy_host`, `list_proxy_import`, `preview_proxy_import`, `import_proxy_hosts`, `get_nas`, `get_nas_overview`, `adopt_nas_item` |
+| Connections | `list_integrations`, `list_integration_types`, `get_integration`, `save_integration`, `delete_integration`, `test_integration`, `adopt_dns_record`, `get_proxy`, `get_proxy_options`, `adopt_proxy_host`, `list_proxy_import`, `preview_proxy_import`, `import_proxy_hosts`, `get_nas`, `get_nas_overview`, `adopt_nas_item`, `list_nas_shares`, `share_nas_folder`, `list_nas_updates` |
+| Backups of Proxer itself | `get_own_backup`, `run_own_backup`, `set_own_backup_target` |
 | Backups | `list_backups`, `get_backup_server`, `get_backup_setup`, `create_backup_setup` |
 | Restore tests | `list_restore_tests`, `get_restore_test`, `look_at_restore_copy`, `add_restore_note`, `finish_restore_test` |
 | Certificates | `list_certificates`, `get_certificate`, `save_certificate`, `delete_certificate` |
@@ -2361,7 +2404,7 @@ proxer …`. The commands run as the `proxer` user.
 | `proxer set KEY VALUE` | Change one setting in `proxer.yaml` (validated and committed), e.g. `proxer set drift_interval_min 30` |
 | `proxer trust [--endpoint URL] [--ca FILE] [-y]` | Bind the Proxmox token to an endpoint and pin its certificate |
 | `proxer passwd [--stdin] [--user NAME]` | Set the password of `admin`, or of the user NAME |
-| `proxer backup [--dest DIR] [--keep N]`, `proxer backup --set-passphrase [--stdin] [--force]`, `proxer restore FILE [--force] [--passphrase-file FILE] [--backup-token]` | Backups |
+| `proxer backup [--dest DIR] [--keep N]`, `proxer backup --set-passphrase [--stdin] [--force]`, `proxer restore FILE [--force] [--passphrase-file FILE] [--backup-token]` | Backups ([section 13](#13-backups-and-restore)); FILE can also be a copy on the NAS: `server:/share` (the newest) or `server:/share/<archive>` |
 | `proxer version` | Version |
 | `proxer-update` | Update Proxer (saves a rollback point first) |
 | `proxer-rollback` | Go back to the state before the last update (`--list` shows the rollback points) |
@@ -2375,7 +2418,8 @@ token named `cli` that is created on first use and stored in `/etc/proxer/cli.to
 
 `proxer-backup.timer` runs `proxer backup` every day and keeps 14 archives in
 `/var/lib/proxer/backups/`. You can also create a job with a `backup` step and a cron schedule
-([section 9](#9-jobs-pipelines-runs-and-history)) or run `proxer backup` by hand.
+([section 9](#9-jobs-pipelines-runs-and-history)), run `proxer backup` by hand, or press **Back up now** on the page
+**Backups** (card *Proxer itself*).
 
 An archive contains the **whole workspace**, including git history, job logs and the encrypted
 secret store, and `/etc/proxer`, including the Proxmox token, the SSH private key, the login, the
@@ -2386,6 +2430,34 @@ Because the key is inside, an archive is as sensitive as all your secrets.
 The backup does not contain your VMs: [Backups of the machines](#21-backups-of-the-machines) covers those. It also leaves
 out Certbot's working folder `/var/lib/proxer/acme`: the certificates themselves are in the secret
 store, and the folder is re-created by the next renewal ([Certificates](#certificates)).
+
+### Copies on the NAS
+
+The archives are on the disk of the container: when it is lost, so are they. Proxer can put every backup on an **NFS share**
+as well. **Backups > Proxer itself > Copy to the NAS…** offers two ways:
+
+- **On a connected TrueNAS** ([section 20](#20-integrations-truenas)): name a dataset (`tank/proxer`). Proxer creates it and
+  a share that only Proxer's own address may mount, and makes the first copy.
+- **A share that is there already**, on any NAS: `nas.lab:/mnt/tank/proxer`. It has to let the address of the Proxer
+  container in and give it the rights of root (`no_root_squash`, on TrueNAS "maproot user: root").
+
+From then on every backup is copied: the nightly one, those of a job and those by hand (not with `--dest`). Proxer reads
+each copy back and compares it before it gets its name. Then it removes the oldest copies beyond **Copies to keep**
+(30; 0 = all). It only touches files that are named like its own archives. The setting is `own_backup` in `proxer.yaml`:
+
+```yaml
+own_backup:
+  nfs: nas.lab:/mnt/tank/proxer     # empty = no copies
+  keep: 30
+```
+
+- **Only encrypted archives are copied.** NFS is not encrypted, and an archive holds all secrets. Set a passphrase first
+  ([below](#encrypted-backups)).
+- When a copy fails, the archive in the container is still there. The card says why, `proxer backup` ends with an error, and
+  the event *backup failed* goes to your notification channels.
+- Nothing is mounted: an unprivileged container may not mount NFS. Proxer speaks NFS version 3 itself, so the server has to
+  offer version 3 (TrueNAS does by default).
+- When the container gets another address, open **Change…** and save again, or correct the share on the NAS.
 
 ### The last backup before a replace
 
@@ -2478,6 +2550,9 @@ You need the archive and its passphrase. After losing the container:
    rm /var/lib/proxer/restore.tar.gz.enc
    proxer doctor
    ```
+
+With copies on the NAS, steps 2 and 3 need no file: `proxer restore nas.lab:/mnt/tank/proxer --force` takes the newest copy,
+`proxer restore nas.lab:/mnt/tank/proxer/<archive> --force` that one. The share has to let the address of the new container in.
 
 `proxer restore` recognises an encrypted archive by itself. It takes the passphrase from
 `--passphrase-file FILE`, else from this machine's passphrase file if that one opens the archive,
@@ -3178,7 +3253,8 @@ Supported: **TrueNAS 25.10 or newer**. Proxer uses TrueNAS' WebSocket API; the R
 used.
 
 These stay in the TrueNAS web interface: creating pools, users and the permissions on files, snapshots, installing
-updates, and **deleting datasets and volumes**. Proxer has no function that deletes data on the NAS.
+updates, and **deleting datasets and volumes**. Proxer deletes no data on the NAS, with one exception: when it copies its own
+backups there, it removes the oldest of these copies ([Copies on the NAS](#copies-on-the-nas)).
 
 ### Connect
 
@@ -3207,7 +3283,11 @@ shows one alone; the settings of the connection stay under **Settings > Connecti
 A NAS is shown as it is now: pools with their state, capacity (what can be stored
 after parity, not the raw size) and last scrub, CPU and memory of the last minute, every disk with pool,
 temperature and throughput (behind the line with the number of disks), open alerts, and whether TrueNAS has an update. It is read when you open the page and with
-**Refresh**; nothing is stored. A part the user may not read is named, the rest is shown.
+**Refresh**; only the answer about updates is kept. A part the user may not read is named, the rest is shown.
+
+**Updates of TrueNAS** are on the page **Updates** (card *NAS*: installed version, new version, release notes) and on the
+start page. Proxer asks when somebody opens one of these pages and the last answer is older than six hours, or with
+**Check the NAS**. It only shows them: you install an update in TrueNAS.
 
 ### Datasets, volumes and shares
 
@@ -3242,11 +3322,28 @@ config:
 - **An NFS share has to say who may mount it.** An empty list would open it to the whole network, so that takes an
   explicit `everyone: true`. A machine without a known address is an error of that share; nothing is guessed. When a
   machine gets another address, the next apply updates the share.
+- **A new share without its dataset**: when there is no dataset at the path, the dialog offers to create it too.
 - **`access`** decides what root on a client may do: `squash` (the default) turns it into nobody, `root` keeps it
   root, which backups and containers often need, `all` lets everybody act as one user of the NAS.
 - **Who may open an SMB share** is decided by the users and permissions on the NAS.
 - **Deduplication** is not offered: ZFS needs a lot of memory for it and it cannot be undone for data that is
   written. Set it on the NAS if you want it; Proxer leaves it as it is.
+
+### Shares for your machines
+
+The module `nfs` mounts shares on a machine. When you pick it for a machine, a host or a job, the form lists the **NFS shares
+of every connected NAS** above the field *Shares*:
+
+- **Add** writes the line (`nas.lab:/mnt/tank/media /mnt/media`). Change the mount point in the field if you want another.
+- **Open to web01 and add**: the share does not let this machine in yet. Proxer adds the machine to the share in the
+  connection and applies it on the NAS at once. A share Proxer does not manage has to be taken over first.
+- **New share…** creates a share only this machine may mount, with its dataset when there is none. Root on the machine
+  stays root on this share.
+
+The machine has to be saved and needs a known address. The machine itself changes with its next rollout. The share with the
+backups of Proxer is not in the list.
+
+### Check and apply
 
 **Check** and **Apply** are runs: buttons on the page, **NAS check** and **NAS apply** in job definitions,
 `proxer nas check|apply` in the CLI, `nas-check` / `nas-apply` in the API (target = the connection, empty = every
@@ -3283,6 +3380,9 @@ curl -s -H "$H" $P/api/integrations/nas/nas/overview      # pools, disks, alerts
 curl -s -H "$H" -X POST $P/api/jobs -d '{"action": "nas-check", "target": "nas"}'
 curl -s -H "$H" $P/api/integrations/nas/nas               # last check: report.items
 curl -s -H "$H" -X POST $P/api/integrations/nas/nas/adopt -d '{"kind": "dataset", "key": "tank/media"}'
+curl -s -H "$H" "$P/api/nas-shares?machine=web01"         # the NFS shares of every NAS, and whether web01 may mount them
+curl -s -H "$H" -X POST $P/api/integrations/nas/nas/share -d '{"path": "/mnt/tank/media", "machines": ["web01"]}'
+curl -s -H "$H" $P/api/nas-updates                        # is there an update for TrueNAS itself
 ```
 
 NAS differences are not part of the drift check or the Rollout page; schedule a job with a **NAS check** step.

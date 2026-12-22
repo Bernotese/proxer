@@ -324,7 +324,7 @@ function SecretValueRow({ label, reveal, multiline }: { label: string; reveal: (
 
 const USE_LINK: Record<SecretUse['kind'], (id: string) => string> = {
   vm: (id) => machineHref(id), host: (id) => machineHref(id, 'host'), baseline: () => '#/modules', job: (id) => `#/jobs/def/${id}`, module: (id) => `#/modules/${id}`,
-  integration: (id) => `#/integrations/${id}`, settings: () => '#/notifications', app: () => '#/code',
+  integration: (id) => `#/integrations/${id}`, settings: () => '#/notifications', app: (id) => `#/apps/${id}`,
 }
 
 function SecretDetail({ meta, env, onEdit, onDeleted }: { meta: SecretMeta; env?: SecretEnv; onEdit: () => void; onDeleted: () => void }) {

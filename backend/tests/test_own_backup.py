@@ -142,6 +142,7 @@ def test_set_up_on_the_nas_then_copy(own):
     r = own.post("/api/own-backup/run")
     assert r.status_code == 200, r.text
     assert r.json()["last"]["ok"] and r.json()["last"]["copies"] == 1 and r.json()["local"]["count"] == 1
+    assert shares(own) == {}  # not offered to machines
     assert list(own.nfs.files) == [r.json()["local"]["newest"]["file"]]
     # a settings form from before this setting must not switch it off
     s = own.get("/api/settings").json()

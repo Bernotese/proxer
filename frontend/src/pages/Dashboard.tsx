@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api } from '../api'
+import { AppTable } from '../components/AppParts'
 import { Icon } from '../components/icons'
 import { AREA_HUE, IconTile, KIND_LOOK, runLook } from '../components/looks'
 import { Meter, MiniUsage, fmtBytes, fmtUptime, useLiveStatus } from '../components/LiveStatus'
@@ -9,7 +10,7 @@ import { History } from '../components/ServiceChecks'
 import { Badge, Card, Led } from '../components/ui'
 import { useRole } from '../me'
 import { go } from '../router'
-import type { BackupOverview, Job, NodesInfo, ScheduleRow, ServiceMachine, StatusReport } from '../types'
+import type { AppOut, AppSetOut, BackupOverview, Job, NodesInfo, RestoreTestBrief, ScheduleRow, ServiceMachine, StatusReport } from '../types'
 import { ago, duration, runTitle, tone as runTone } from './jobUtils'
 import { backupText, hostItem, vmItem, type MachineItem } from './machineItems'
 import {
@@ -52,6 +53,9 @@ function useNow(ms = POLL_MS) {
 
 const readBackups = () => api.backups()
 const readNasUpdates = () => api.nasUpdates()
+const NONE: never[] = []
+const readSets = () => api.appSets()
+const readTests = () => api.restoreTests()
 const clock = (t: number) => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
 /** The start page: what needs a person, how the machines are, where there is room, and the day. It only reads; every part links on. */
@@ -68,6 +72,9 @@ export default function Dashboard() {
   const schedules = usePolled(api.schedules)
   const backups = usePolled(readBackups, 5 * 60_000)
   const nas = usePolled(readNasUpdates, 60 * 60_000)
+  const apps = usePolled(api.apps)
+  const sets = usePolled(readSets, 5 * 60_000)
+  const tests = usePolled(readTests, 5 * 60_000)
   const { canWrite, limited } = useRole()
   const now = useNow()
 
@@ -75,8 +82,8 @@ export default function Dashboard() {
   const data: DashboardData = {
     live, vms: vms.data ?? [], hosts: hosts.data?.hosts ?? [], jobs: jobs.data ?? [], updates: reports, drift: drift.data,
     services: services.data?.machines ?? [],
-    certificates: certs.data?.certificates ?? [], schedules: schedules.data ?? [], backups: backups.data, nas: nas.data?.nas,
-    broken: { hosts: hosts.data?.broken ?? {}, certificates: certs.data?.broken ?? {} },
+    certificates: certs.data?.certificates ?? [], schedules: schedules.data ?? [], backups: backups.data, apps: apps.data?.apps, nas: nas.data?.nas,
+    broken: { hosts: hosts.data?.broken ?? {}, certificates: certs.data?.broken ?? {}, apps: apps.data?.broken ?? {} },
   }
   const machines = useMemo(() => [
     ...(vms.data ?? []).map((v) => vmItem(v, live, reports[v.vm.name])),
@@ -85,10 +92,10 @@ export default function Dashboard() {
   const needs = attention(data, now)
   // the heading makes a claim: only once everything it rests on has answered
   const loading = !live || !vms.data || !hosts.data || !jobs.data
-  const parts: [string, Polled<unknown>][] = [['the machines', vms], ['the hardware', hosts], ['the runs', jobs], ['the updates', updates], ['the drift', drift],
+  const parts: [string, Polled<unknown>][] = [['the machines', vms], ['the hardware', hosts], ['the runs', jobs], ['the apps', apps], ['the updates', updates], ['the drift', drift],
     ['the certificates', certs], ['the service checks', services], ['the schedules', schedules], ['the backups', backups]]
   // a limited account is refused what is about every machine: that is no fault, only its own machines and runs count
-  const failing = parts.filter(([, p], i) => p.error && (!limited || i < 3))
+  const failing = parts.filter(([, p], i) => p.error && (!limited || i < 4))
   const firstRun = !limited && vms.data?.length === 0 && hosts.data?.hosts.length === 0
   const virtual = machines.filter((m) => m.kind !== 'host')
   const going = data.jobs.filter((j) => j.status === 'running' || j.status === 'queued').length
@@ -126,6 +133,7 @@ export default function Dashboard() {
       )}
 
       <div className="stack">
+        {apps.data && apps.data.apps.length > 0 && <Apps apps={apps.data.apps} sets={sets.data?.sets ?? NONE} services={data.services} backups={backups.data} tests={tests.data?.tests ?? NONE} />}
         {machines.length > 0 && <Machines items={machines} live={live} services={data.services} backups={backups.data} />}
         <div className="over-two">
           <Room nodes={nodes} items={machines} whole={!limited} />
@@ -159,6 +167,14 @@ function Needs({ items }: { items: AttentionItem[] }) {
       </ul>
       {shown.length < items.length && <button className="link small over-all" onClick={() => setAll(true)}>Show {items.length - shown.length} more</button>}
     </section>
+  )
+}
+
+function Apps({ apps, sets, services, backups, tests }: { apps: AppOut[]; sets: AppSetOut[]; services: ServiceMachine[]; backups: BackupOverview | null; tests: RestoreTestBrief[] }) {
+  return (
+    <Card title="Apps" mark={<IconTile look={['grid', AREA_HUE.apps]} size={14} />} actions={<More href="#/apps">All apps</More>}>
+      <AppTable apps={apps} sets={sets} services={services} backups={backups} tests={tests} />
+    </Card>
   )
 }
 

@@ -166,7 +166,6 @@ export default function Updates() {
   )
 }
 
-/** Modules and images of the workspace that have a newer version in the hub. */
 /** Updates of the NAS itself. Only shown: they are installed in the web interface of the NAS. Nothing without a NAS. */
 export function NasUpdatesCard() {
   const [rows, setRows] = useState<NasUpdate[] | null>(null)
@@ -203,6 +202,7 @@ export function NasUpdatesCard() {
   )
 }
 
+/** Modules and images of the workspace that have a newer version in the hub. */
 function HubUpdatesCard() {
   const { canWrite } = useRole()
   const [u, setU] = useState<HubUpdates | null>(null)

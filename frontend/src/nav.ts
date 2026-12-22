@@ -14,6 +14,7 @@ const page = (path: string, label: string, icon: string): NavPage => ({ path, la
 const HOME: NavArea = { id: 'overview', label: 'Overview', icon: 'dashboard', pages: [page('', 'Overview', 'dashboard')] }
 /** The digit keys 1, 2, ... jump to these, in this order. */
 const AREAS: NavArea[] = [
+  { id: 'apps', label: 'Apps', icon: 'grid', pages: [page('apps', 'Apps', 'grid')] },
   { id: 'machines', label: 'Machines', icon: 'machines', pages: [
     page('machines', 'Machines', 'machines'),
     page('updates', 'Updates', 'updates'),
