@@ -69,7 +69,8 @@ After **Install** it:
   backups are encrypted with it and it is in no backup,
 - unless switched off in the form (`PROXER_RESTORE_NET=no`), adds the bridge `vmbrtest` (no port, no
   address) to `/etc/network/interfaces` and a second network card on it to the container, for restore
-  tests.
+  tests. If network changes are waiting in Proxmox, the installer warns and skips this: apply or revert them, then run
+  the command the page Backups shows.
 
 Why the shared storage: Proxmox cannot upload cloud-init snippets through its API. Proxer
 writes the vendor data that bakes `qemu-guest-agent` into images there, and downloads the
