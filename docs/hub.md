@@ -246,7 +246,7 @@ All routes need a login; the ones that change the workspace need write access (`
 | GET | `/api/hub/images/{id}` | | `{id, version, image, installed, update, diff}` (`installed` and `update` as in the catalog; `diff`: unified diff of the YAML, `""` when not installed) |
 | POST | `/api/hub/images/{id}/add` | `{default?: false}` | `{id, version, default, commit}`; 409 when the image exists |
 | POST | `/api/hub/images/{id}/update` | `{mode?: "replace" \| "keep"}` | `{id, version, state, commit}` |
-| POST | `/api/hub/upload` | multipart `file` (a module archive), `?replace=true` | `{installed: [{id, version}], commit}`; lock source `upload`; 409 when the module exists (without `replace`), 422 for a refused archive |
+| POST | `/api/hub/upload` | multipart `file` (the archive of a module or an app set), `?replace=true` | `{installed: [{id, version}], commit}`, for an app set also `kind: app-set`; lock source `upload` for a module, an uploaded app set counts as your own; 409 when it exists (without `replace`), 422 for a refused archive |
 | GET | `/api/images/catalog` | | as before, from the hub: `[{...image, version, source, added}]` |
 
 **Catalog** (`GET /api/hub`):

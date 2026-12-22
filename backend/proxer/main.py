@@ -368,6 +368,7 @@ def _admin_only(method: str, path: str) -> bool:
         (path.startswith("/api/vms/") and path.endswith("/manage") and path.count("/") == 4) or \
         (path == "/api/settings" and method not in SAFE_METHODS) or \
         (path.startswith("/api/git-remote") and method not in SAFE_METHODS) or \
+        (path.startswith("/api/app-sets/") and path.endswith("/submit")) or \
         (path.startswith("/api/secret-envs") and (method not in SAFE_METHODS or path.endswith("/subjects")))
 
 

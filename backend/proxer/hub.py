@@ -22,6 +22,7 @@ from __future__ import annotations
 import difflib
 import hashlib
 import io
+import itertools
 import json
 import logging
 import os
@@ -279,6 +280,16 @@ def unpack_app_set(data: bytes, dest: Path, set_id: str | None = None) -> Loaded
         shutil.rmtree(folder, ignore_errors=True)
         raise HubError(f"app set {top} does not load: {'; '.join(found.errors)[:600]}", 422)
     return found
+
+
+def _is_app_set(data: bytes) -> bool:
+    """Whether an uploaded archive holds an app set. What is wrong with it is said when it is unpacked."""
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+            return any(PurePosixPath(m.name).parts[1:] == (appsets.SET_FILE,)
+                       for m in itertools.islice(tar, MAX_ENTRIES))
+    except (tarfile.TarError, EOFError, OSError, ValueError):
+        return False
 
 
 def _allowed(rel: list[str], member: tarfile.TarInfo, meta: str) -> bool:
@@ -1064,7 +1075,9 @@ class Hub:
         return {"removed": module_id, "commit": ch.commit or ""}
 
     def upload(self, data: bytes, replace: bool = False, author: str | None = None) -> dict:
-        """Install a module from an uploaded archive (the same rules as for one from a hub)."""
+        """Install a module or an app set from an uploaded archive (the same rules as for one from a hub)."""
+        if _is_app_set(data):
+            return self._upload_app_set(data, replace, author)
         with self.store.change("proxer: install a module from an upload", author) as ch, self._tmp() as tmp:
             mod = unpack_module(data, Path(tmp))
             if self._has_module(mod.id) and not replace:
@@ -1082,6 +1095,26 @@ class Hub:
             log.info("hub: installed module %s %s from an upload", mod.id, version)
             ch.message = f"proxer: install module {mod.id} {version} from an upload"
         return {"installed": [{"id": mod.id, "version": version}], "commit": ch.commit or ""}
+
+    def _upload_app_set(self, data: bytes, replace: bool, author: str | None) -> dict:
+        """It is the workspace's own set afterwards: no hub has news for it."""
+        with self.store.change("proxer: add an app set from an upload", author) as ch, self._tmp() as tmp:
+            found = unpack_app_set(data, Path(tmp))
+            target = self._set_folder(found.id, found.version)
+            if target.exists() and not replace:
+                raise HubError(f"app set {found.id} {found.version} is in the workspace already (upload with replace "
+                               "to overwrite it)")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.exists():
+                shutil.rmtree(target)
+            os.replace(found.path, target)
+            lock = read_lock(self.store.root)
+            if lock["app_sets"].pop(f"{found.id}/{found.version}", None):
+                self._save_lock(lock)
+            log.info("hub: added app set %s %s from an upload", found.id, found.version)
+            ch.message = f"proxer: add app set {found.id} {found.version} from an upload"
+        return {"installed": [{"id": found.id, "version": found.version}], "kind": "app-set",
+                "commit": ch.commit or ""}
 
     def _image_rec(self, image_id: str) -> tuple[Source, dict]:
         hit = self._find("images", image_id)

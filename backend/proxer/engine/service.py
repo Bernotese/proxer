@@ -569,6 +569,20 @@ class Engine:
         self.store.save_survey(found)
         return found
 
+    def on_machine(self, vm: Machine, ask: Callable[[Connection], Any]) -> Any:
+        """Ask one machine something over SSH, outside a run. Raises EngineError when it cannot be asked."""
+        c = self._client_or_none()
+        try:
+            if note := self.hands_off(vm, c):
+                raise EngineError(note)
+            host = self.address(vm, c)
+            if not host:
+                raise EngineError(f"{vm.name} has no address yet")
+            return ask(self.connect(vm, host))
+        finally:
+            if c:
+                c.close()
+
     # --- service checks -------------------------------------------------------------
     def _services_applied(self, vm: Machine, source: str, res: RunResult, others: list[str]) -> None:
         """Remember the service checks of the modules a run has applied, and their first answers. ``others``: the

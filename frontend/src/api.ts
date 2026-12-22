@@ -158,7 +158,7 @@ export const api = {
     req<HubImageAdded>('POST', `/api/hub/images/${encodeURIComponent(id)}/add`, asDefault ? { default: true } : {}),
   hubUpdateImage: (id: string, mode?: 'replace' | 'keep') =>
     req<HubUpdateResult>('POST', `/api/hub/images/${encodeURIComponent(id)}/update`, mode ? { mode } : {}),
-  /** A module archive (.tar.gz) from this computer; `replace` overwrites a module with the same id. */
+  /** The archive (.tar.gz) of a module or an app set from this computer; `replace` overwrites the one that is there. */
   hubUpload: (file: File, replace = false) => {
     const form = new FormData()
     form.append('file', file)
