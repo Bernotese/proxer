@@ -11,15 +11,16 @@ type Draft = {
   id: string; name: string; description: string; notes: string; category: string; icon: string; homepage: string
   version: number | string; min_proxer: string; os: string[]; requires: string[]; conflicts: string[]; order: number; ports: Port[]
   inputs: [string, ModuleInput][]; steps: RawStep[]; handlers: [string, RawStep][]; checks: RawStep[]
+  instances: string; remove: RawStep[]
 }
-type Tab = 'general' | 'inputs' | 'steps' | 'handlers' | 'checks' | 'files' | 'yaml'
+type Tab = 'general' | 'inputs' | 'steps' | 'handlers' | 'checks' | 'remove' | 'files' | 'yaml'
 const COMMON = ['name', 'when', 'loop', 'notify', 'register']
 const INPUT_TYPES: InputType[] = ['string', 'text', 'int', 'bool', 'list', 'choice', 'secret']
 const OSES = ['ubuntu', 'debian']
 
 const blank = (): Draft => ({
   id: '', name: '', description: '', notes: '', category: 'Other', icon: '', homepage: '', version: '1.0.0', min_proxer: '', os: ['ubuntu', 'debian'],
-  requires: [], conflicts: [], order: 50, ports: [], inputs: [], steps: [], handlers: [], checks: [],
+  requires: [], conflicts: [], order: 50, ports: [], inputs: [], steps: [], handlers: [], checks: [], instances: '', remove: [],
 })
 const newInput = (): ModuleInput => ({ type: 'string', label: '', help: '', default: '', options: [], required: false })
 
@@ -28,7 +29,7 @@ function fromSpec(s: ModuleSpec): Draft {
     ...blank(), ...s, description: s.description ?? '', notes: s.notes ?? '', category: s.category ?? 'Other', icon: s.icon ?? '',
     homepage: s.homepage ?? '', version: s.version ?? 1, min_proxer: s.min_proxer ?? '', os: s.os ?? [], requires: s.requires ?? [], conflicts: s.conflicts ?? [],
     order: s.order ?? 50, ports: s.ports ?? [], inputs: Object.entries(s.inputs ?? {}), steps: s.steps ?? [],
-    handlers: Object.entries(s.handlers ?? {}), checks: s.checks ?? [],
+    handlers: Object.entries(s.handlers ?? {}), checks: s.checks ?? [], instances: s.instances ?? '', remove: s.remove ?? [],
   }
 }
 function toSpec(d: Draft): ModuleSpec {
@@ -121,7 +122,7 @@ function ModuleEditorForm({ id, from }: { id?: string; from?: string }) {
   ]
   const errors = [...local, ...(check?.errors ?? [])]
   const canSave = !saving && !validating && check !== null && check.ok && local.length === 0
-  const missingTemplates = draft.steps.flatMap((s) => {
+  const missingTemplates = [...draft.steps, ...draft.remove].flatMap((s) => {
     const t = (s.template as Record<string, unknown> | undefined)?.src
     return typeof t === 'string' && t && !(t in templates) ? [t] : []
   })
@@ -147,7 +148,7 @@ function ModuleEditorForm({ id, from }: { id?: string; from?: string }) {
 
   const stepCount = draft.steps.length
   const TABS: [Tab, string, number | null][] = [['general', 'General', null], ['inputs', 'Inputs', draft.inputs.length], ['steps', 'Steps', stepCount],
-    ['handlers', 'Handlers', draft.handlers.length], ['checks', 'Service checks', draft.checks.length], ['files', 'Templates & files', Object.keys(templates).length + Object.keys(files).length], ['yaml', 'YAML', null]]
+    ['handlers', 'Handlers', draft.handlers.length], ['checks', 'Service checks', draft.checks.length], ['remove', 'Removal', draft.remove.length], ['files', 'Templates & files', Object.keys(templates).length + Object.keys(files).length], ['yaml', 'YAML', null]]
 
   return (
     <>
@@ -170,7 +171,7 @@ function ModuleEditorForm({ id, from }: { id?: string; from?: string }) {
           <div className="tabs">
             {TABS.map(([t, l, n]) => (
               <button key={t} className={tab === t ? 'tab active' : 'tab'} disabled={yamlEdit !== null && t !== 'yaml'}
-                title={yamlEdit !== null && t !== 'yaml' ? 'Apply the YAML to the form or discard it first' : undefined} onClick={() => setTab(t)}>{l}{n ? <span className="tab-count">{n}</span> : null}</button>
+                title={yamlEdit !== null && t !== 'yaml' ? 'Apply the YAML to the form or discard it first' : undefined} onClick={() => { setTab(t); if (t === 'remove') setOpenStep(null) }}>{l}{n ? <span className="tab-count">{n}</span> : null}</button>
             ))}
           </div>
 
@@ -214,6 +215,12 @@ function ModuleEditorForm({ id, from }: { id?: string; from?: string }) {
                   {OSES.map((o) => <label key={o} className="check"><input type="checkbox" checked={draft.os.includes(o)} onChange={(e) => set({ os: e.target.checked ? [...draft.os, o] : draft.os.filter((x) => x !== o) })} /> {o}</label>)}
                 </div>
               </Field>
+              <Field label="Several copies on one machine" hint="The text input that tells the copies apart, for example the name of a stack. Every file and service of the module must carry it.">
+                <select value={draft.instances} onChange={(e) => set({ instances: e.target.value })}>
+                  <option value="">No, one per machine</option>
+                  {draft.inputs.filter(([k, i]) => i.type === 'string' || k === draft.instances).map(([k, i]) => <option key={k} value={k}>Told apart by {i.label || k}</option>)}
+                </select>
+              </Field>
               <Field label="Needs" hint="Modules that must be on the same machine; they run first">
                 <ModulePicker mods={others} value={draft.requires} onChange={(requires) => set({ requires, conflicts: draft.conflicts.filter((c) => !requires.includes(c)) })} />
               </Field>
@@ -242,18 +249,7 @@ function ModuleEditorForm({ id, from }: { id?: string; from?: string }) {
           {tab === 'steps' && (
             <div className="stack tight">
               <p className="muted small">Steps run top to bottom. Every value can use Jinja: <code>{'{{ inputs.port }}'}</code>, <code>{'{{ facts.codename }}'}</code>, <code>{'{{ vm.name }}'}</code>. Quote shell values with <code>{'| quote'}</code>.</p>
-              {draft.steps.map((raw, i) => (
-                <StepCard key={i} index={i} raw={raw} types={types} handlers={handlerNames} open={openStep === i}
-                  onToggle={() => setOpenStep(openStep === i ? null : i)}
-                  onChange={(r) => set({ steps: draft.steps.map((x, j) => (j === i ? r : x)) })}
-                  onRemove={() => set({ steps: draft.steps.filter((_, j) => j !== i) })}
-                  onDuplicate={() => { set({ steps: [...draft.steps.slice(0, i + 1), structuredClone(raw), ...draft.steps.slice(i + 1)] }); setOpenStep(i + 1) }}
-                  onMove={(d) => {
-                    const j = i + d
-                    if (j < 0 || j >= draft.steps.length) return
-                    const s = [...draft.steps];[s[i], s[j]] = [s[j], s[i]]; set({ steps: s }); setOpenStep(j)
-                  }} />
-              ))}
+              <StepList steps={draft.steps} types={types} handlers={handlerNames} open={openStep} onOpen={setOpenStep} onChange={(steps) => set({ steps })} />
               {!draft.steps.length && <p className="muted">No steps yet. Pick a step type below.</p>}
               <StepPalette types={types} onAdd={(kind) => { set({ steps: [...draft.steps, { [kind]: {} }] }); setOpenStep(draft.steps.length) }} />
             </div>
@@ -294,6 +290,14 @@ function ModuleEditorForm({ id, from }: { id?: string; from?: string }) {
                   onRemove={() => set({ checks: draft.checks.filter((_, j) => j !== i) })} />
               ))}
               <div><button onClick={() => set({ checks: [...draft.checks, { name: '', http: '' }] })}><Icon name="plus" size={14} />Add check</button></div>
+            </div>
+          )}
+
+          {tab === 'remove' && (
+            <div className="stack tight">
+              <p className="muted small">The steps that take the module off a machine again; afterwards it also leaves the machine's spec. Undo what the steps set up, in reverse. Keep the user's data and say in the notes where it stays. Without steps here Proxer cannot remove the module from a machine.</p>
+              <StepList steps={draft.remove} types={types} handlers={handlerNames} open={openStep} onOpen={setOpenStep} onChange={(remove) => set({ remove })} />
+              <StepPalette types={types} onAdd={(kind) => { set({ remove: [...draft.remove, { [kind]: {} }] }); setOpenStep(draft.remove.length) }} />
             </div>
           )}
 
@@ -463,6 +467,23 @@ function StepPalette({ types, onAdd, label = 'Add step' }: { types: StepTypes; o
       </div>
     </div>
   )
+}
+
+function StepList({ steps, types, handlers, open, onOpen, onChange }: {
+  steps: RawStep[]; types: StepTypes; handlers: string[]; open: number | null; onOpen: (i: number | null) => void; onChange: (s: RawStep[]) => void
+}) {
+  return steps.map((raw, i) => (
+    <StepCard key={i} index={i} raw={raw} types={types} handlers={handlers} open={open === i}
+      onToggle={() => onOpen(open === i ? null : i)}
+      onChange={(r) => onChange(steps.map((x, j) => (j === i ? r : x)))}
+      onRemove={() => onChange(steps.filter((_, j) => j !== i))}
+      onDuplicate={() => { onChange([...steps.slice(0, i + 1), structuredClone(raw), ...steps.slice(i + 1)]); onOpen(i + 1) }}
+      onMove={(d) => {
+        const j = i + d
+        if (j < 0 || j >= steps.length) return
+        const s = [...steps];[s[i], s[j]] = [s[j], s[i]]; onChange(s); onOpen(j)
+      }} />
+  ))
 }
 
 function StepCard({ index, raw, types, handlers, open, handler, onToggle, onChange, onRemove, onDuplicate, onMove }: {

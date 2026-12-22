@@ -145,6 +145,16 @@ Give it to a machine
    does not succeed fails the run and says why. get_service_checks shows them later on, start_job('service-check',
    name) asks again.
 For every machine: get_baseline, save_baseline.
+A module whose `instances` names an input can be on a machine several times: `{id: compose-app, instance:
+paperless, inputs}` next to `{id: compose-app, instance: immich, ...}`. Without a value that input (its name)
+is the instance. Results, checks and secrets call such a copy `compose-app@paperless`.
+
+Take it off a machine
+- The module has `remove` steps (get_module): start_job('module-remove', name, {module: 'compose-app@paperless'}).
+  They run on the machine first, then the module leaves the spec. Ask the user before; read in the module's notes
+  what stays (data usually does). A failed run leaves the spec as it is and can be repeated.
+- It has none, or it comes from the baseline: taking it out of the list only means that Proxer stops looking after
+  it. What it set up stays on the machine.
 get_variables shows every effective input per machine and where it comes from.
 
 Secret inputs

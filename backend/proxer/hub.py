@@ -765,7 +765,7 @@ class Hub:
                 b = new_files[rel].read_bytes() if rel in new_files else None
                 status = "added" if a is None else "removed" if b is None else "same" if a == b else "changed"
                 files.append({"path": rel, "status": status, "diff": "" if status == "same" else _diff(a, b, rel)})
-            commands = [str(body[k]) for raw in [*mod.steps, *mod.handlers.values()]
+            commands = [str(body[k]) for raw in [*mod.steps, *mod.handlers.values(), *mod.remove]
                         if isinstance(raw, dict) and isinstance(body := raw.get("command"), dict)
                         for k in ("cmd", "unless", "onlyif") if body.get(k)]
             commands += [str(c["command"]) for c in mod.checks if isinstance(c, dict) and c.get("command")]

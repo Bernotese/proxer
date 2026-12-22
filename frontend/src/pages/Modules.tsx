@@ -7,9 +7,10 @@ import { Icon, categoryLook, stepLook } from '../components/icons'
 import { InputField } from '../components/ModuleInputs'
 import UsageCard from '../components/UsageCard'
 import { machineHref } from '../machines'
+import { baseId, isStored, moduleKey, moduleLabel } from '../modules'
 import { go } from '../router'
 import { useRole } from '../me'
-import type { Baseline, Module, ModuleDetail, StepInfo, Variables } from '../types'
+import type { Baseline, Module, ModuleDetail, ModuleSelection, StepInfo, Variables } from '../types'
 import { HubModuleDialog, HubView, RemoveModuleDialog } from './Hub'
 import { CopyExpr, ModuleValuesTable, SourceTag, ValueView, fmtValue, moduleColumns, varMachineHref } from './Variables'
 
@@ -241,12 +242,13 @@ function ModuleMatrix({ mods }: { mods: Module[] }) {
                   {vm.warnings.length > 0 && <span className="warn-text" title={vm.warnings.join('\n')}> <Icon name="alert" size={12} /></span>}
                   {!vm.baseline && <div className="muted small" title={vm.baseline_note}>no baseline</div>}</th>
                 {cols.map((m) => {
-                  const sel = vm.modules.find((x) => x.module === m.id)
+                  const sels = vm.modules.filter((x) => baseId(x.module) === m.id)
+                  const sel = sels.length > 1 ? { ...sels[0], inputs: sels.flatMap((x) => x.inputs), errors: sels.flatMap((x) => x.errors), drift: sels.reduce((n, x) => n + (x.drift ?? 0), 0) } : sels[0]
                   if (!sel) return <td key={m.id} className="mx-empty" />
                   const set = sel.inputs.filter((i) => i.source === 'machine' || i.source === 'baseline')
                   const bad = sel.errors.length > 0 || sel.inputs.some((i) => i.missing)
                   const kind = sel.origin === 'baseline' ? 'mx-baseline' : sel.overrides_baseline ? 'mx-replaces' : 'mx-vm'
-                  const title = [`${m.name} on ${vm.name}`, sel.origin === 'baseline' ? 'from the baseline' : sel.overrides_baseline ? "machine's own, replaces the baseline" : "machine's own",
+                  const title = [`${m.name} on ${vm.name}${sels.length > 1 ? ` (${sels.length} copies)` : ''}`, sel.origin === 'baseline' ? 'from the baseline' : sel.overrides_baseline ? "machine's own, replaces the baseline" : "machine's own",
                     ...set.map((i) => `${i.key} = ${i.secret ? '(secret, set)' : fmtValue(i.value)} [${i.source}]`),
                     ...(sel.drift ? [`${sel.drift} step(s) drifted`] : []), ...sel.errors].join('\n')
                   return (
@@ -372,12 +374,12 @@ function BaselineCard({ mods, onSaved, startEditing }: { mods: Module[]; onSaved
           const m = byId.get(sel.id)
           const set = Object.keys(sel.inputs).length
           return (
-            <div key={sel.id} className="flow-item">
+            <div key={moduleKey(sel)} className="flow-item">
               {i > 0 && <span className="flow-arrow"><Icon name="arrow" size={16} /></span>}
               <a className="flow-node" href={`#/modules/${encodeURIComponent(sel.id)}`}>
                 {m ? <ModIcon m={m} size={14} /> : <Icon name="alert" />}
                 <div>
-                  <strong>{m?.name ?? sel.id}</strong>
+                  <strong>{moduleLabel(moduleKey(sel), m?.name)}</strong>
                   <div className="muted small">{m ? `${m.step_info.length} steps` : 'unknown module'}{set ? ` · ${set} value${set === 1 ? '' : 's'} set` : ''}</div>
                 </div>
               </a>
@@ -402,11 +404,11 @@ function BaselineEditor({ initial, mods, secretsSet, onClose, onSaved }: {
   useEffect(() => { api.machines().then((r) => setMachines(r.map((x) => x.name))).catch(() => {}) }, [])
   const has = (id: string) => b.modules.some((m) => m.id === id)
   const toggle = (id: string) => {
-    setB({ ...b, modules: has(id) ? b.modules.filter((m) => m.id !== id) : [...b.modules, { id, inputs: {} }] })
+    setB({ ...b, modules: has(id) ? b.modules.filter((m) => m !== b.modules.find((x) => x.id === id)) : [...b.modules, { id, inputs: {} }] })
     if (!has(id)) setOpen(id)
   }
-  const setInput = (id: string, key: string, v: unknown) =>
-    setB({ ...b, modules: b.modules.map((m) => (m.id === id ? { ...m, inputs: { ...m.inputs, [key]: v } } : m)) })
+  const setInput = (sel: ModuleSelection, key: string, v: unknown) =>
+    setB({ ...b, modules: b.modules.map((m) => (m === sel ? { ...m, inputs: { ...m.inputs, [key]: v } } : m)) })
   const save = async () => {
     setError(null)
     try { const r = await api.saveBaseline(b); onSaved(r.baseline, r.secrets_set) } catch (e) { setError((e as Error).message) }
@@ -436,7 +438,7 @@ function BaselineEditor({ initial, mods, secretsSet, onClose, onSaved }: {
                   <div className="app-vars">
                     {inputs.map(([key, spec]) => (
                       <InputField key={key} name={key} spec={spec} value={sel.inputs[key]}
-                        isSet={secretsSet.includes(`${m.id.replace(/-/g, '_')}_${key}`)} onChange={(v) => setInput(m.id, key, v)} />
+                        isSet={isStored(secretsSet, sel, key)} onChange={(v) => setInput(sel, key, v)} />
                     ))}
                   </div>
                 )}
@@ -473,7 +475,7 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
   const [removing, setRemoving] = useState(false)
   const [updating, setUpdating] = useState(false)
   const [note, setNote] = useState<string | null>(null)
-  const load = () => api.module(id).then(setM).catch((e) => setError(e.message))
+  const load = () => api.module(baseId(id)).then(setM).catch((e) => setError(e.message))
   useEffect(() => {
     load()
     api.variables().then(setVars).catch(() => {})
@@ -489,7 +491,7 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
     ...Object.fromEntries(Object.entries(m.static_files).map(([k, v]) => [`files/${k}`, v])) }
   const hub = hubOf(m)
   const sections: [string, string][] = [['about', 'About'], ['inputs', `Inputs (${inputs.length})`], ['values', `Values on machines (${m.used_by.length})`],
-    ['steps', `Steps (${m.step_info.length})`], ...(m.checks?.length ? [['checks', `Service checks (${m.checks.length})`] as [string, string]] : []), ['files', 'Files']]
+    ['steps', `Steps (${m.step_info.length})`], ...(m.checks?.length ? [['checks', `Service checks (${m.checks.length})`] as [string, string]] : []), ...(m.remove?.length ? [['remove', 'Removal'] as [string, string]] : []), ['files', 'Files']]
   return (
     <>
       <header className="page-head">
@@ -600,6 +602,13 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
             </section>
           )}
 
+          {!!m.remove?.length && (
+            <section id="mod-remove" className="card">
+              <header className="card-head"><h3>Removal</h3><span className="muted small">what a run does to take it off a machine (Machines → a machine → Modules)</span></header>
+              <ol className="small">{m.remove.map((s, i) => <li key={i}>{s}</li>)}</ol>
+            </section>
+          )}
+
           <section id="mod-files" className="card">
             <details>
               <summary className="card-head files-summary"><h3>Files</h3><span className="muted small">{Object.keys(files).length} file{Object.keys(files).length === 1 ? '' : 's'} · click to show</span></summary>
@@ -619,6 +628,7 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
               <dt>Run order</dt><dd>{m.order} <span className="muted small">(lower runs first)</span></dd>
               <dt>Version</dt><dd>{hub.version ?? m.version}{hub.update && <> <HubUpdateBadge version={hub.update} /></>}</dd>
               <dt>Source</dt><dd>{sourceLabel(hub.source, sources)} <HubStateBadge state={hub.state} /></dd>
+              <dt>Per machine</dt><dd>{m.instances ? <>several copies, told apart by <code>{m.instances}</code></> : 'one copy'}</dd>
               <dt>Ports</dt><dd className="chips">{m.ports.length ? m.ports.map((p) => <span key={`${p.port}${p.proto}`} className="chip">{p.port}/{p.proto ?? 'tcp'}{p.label ? ` ${p.label}` : ''}</span>) : <span className="muted">none</span>}</dd>
             </dl>
           </Card>

@@ -82,6 +82,18 @@ class ServiceChecks:
         with self._lock:
             self._path(name).unlink(missing_ok=True)
 
+    def drop(self, name: str, module: str) -> None:
+        """A module of the machine is gone, and so are its checks (those a job set up for it stay)."""
+        with self._lock:
+            data = self.load(name)
+            if data["modules"].pop(f"/{module}", None) is None:
+                return
+            if not data["modules"]:
+                self.forget(name)
+                return
+            data["results"] = {k: r for k, r in data["results"].items() if not k.startswith(f"/{module}/")}
+            self._save(name, data)
+
     def checks(self, name: str) -> list[tuple[str, str, dict]]:
         """[(key of its result, module, the check)] of a machine."""
         return [(f"{k}/{c['name']}", m["module"], c)

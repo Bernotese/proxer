@@ -32,6 +32,7 @@ NAME_RE = re.compile(r"^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$")
 ID_RE = re.compile(r"^[a-z0-9]([a-z0-9.-]{0,40}[a-z0-9])?$")
 # names the UI uses as routes (#/vms/new, #/modules/new/...): a machine or module with one is unreachable
 RESERVED_NAMES = frozenset({"new", "edit"})
+INSTANCE_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$")
 TAG_RE = re.compile(r"^[a-z0-9_][a-z0-9_+.-]*$")
 # Proxmox identifiers that end up in API paths and in comma-separated config strings (net0, scsi0):
 # never let a value carry a "/", "," or "=" (security review #12).
@@ -452,7 +453,31 @@ LEGACY_DEFAULT_IMAGE = "ubuntu-24.04"
 class ModuleSelection(BaseModel):
     """A module on a VM and the values for its inputs."""
     id: str
+    # Which copy this is, for a module that can be on a machine several times (`instances` in module.yaml)
+    instance: str | None = Field(None, description="Name of this copy when the module is on the machine more than "
+                                                   "once: lowercase letters, digits and dashes.")
     inputs: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _key(cls, data: Any) -> Any:
+        """``id: compose-app@paperless`` is the short form of id + instance."""
+        if isinstance(data, dict) and isinstance(data.get("id"), str) and "@" in data["id"]:
+            mid, _, name = data["id"].partition("@")
+            if data.get("instance") not in (None, "", name):
+                raise ValueError(f"id: {data['id']} names another copy than instance: {data['instance']}")
+            return {**data, "id": mid, "instance": name}
+        return data
+
+    @field_validator("instance")
+    @classmethod
+    def _instance(cls, v: str | None) -> str | None:
+        return _match(INSTANCE_RE, "name of a copy", v) if v else None
+
+    @property
+    def key(self) -> str:
+        """What tells the modules of one machine apart: the id, or ``<id>@<instance>`` for a named copy."""
+        return f"{self.id}@{self.instance}" if self.instance else self.id
 
 
 class VM(BaseModel):
@@ -976,12 +1001,22 @@ class CertificateOpts(_Opts):
     force: StrictBool = False  # renew although the certificate is not due yet
 
 
+class ModuleRemoveOpts(_Opts):
+    module: str  # the module on the target machine: its id, or <id>@<instance> for one of several copies
+
+    @field_validator("module")
+    @classmethod
+    def _module(cls, v: str) -> str:
+        return ModuleSelection(id=v).key
+
+
 OPTION_MODELS: dict[str, type[_Opts]] = {"dns-apply": DnsApplyOpts, "proxy-apply": ProxyApplyOpts,
                                          "nas-apply": NasApplyOpts, "vm-backup": VmBackupOpts,
                                          "certificate": CertificateOpts,
                                          "apply": ApplyOpts, "deploy": ApplyOpts, "destroy": DestroyOpts,
                                          "drift": DriftOpts, "power": PowerOpts, "upgrade": UpgradeOpts,
-                                         "updates": UpdatesOpts}
+                                         "updates": UpdatesOpts,
+                                         "module-remove": ModuleRemoveOpts}
 
 
 def check_options(action: str, options: dict[str, Any] | None) -> dict[str, Any]:

@@ -28,7 +28,8 @@ log = logging.getLogger(__name__)
 
 Action = Literal["plan", "apply", "configure", "check", "deploy", "destroy", "drift", "image-build", "power",
                  "updates", "upgrade", "dns-check", "dns-apply", "proxy-check", "proxy-apply", "nas-check", "nas-apply",
-                 "pbs-check", "pbs-apply", "vm-backup", "certificate", "service-check"]
+                 "pbs-check", "pbs-apply", "vm-backup", "certificate", "service-check",
+                 "module-remove"]
 Status = Literal["queued", "running", "succeeded", "failed", "cancelled"]
 DONE = ("succeeded", "failed", "cancelled")
 KEEP_JOBS = 200
@@ -369,6 +370,10 @@ class JobRunner:
                 ok = e.proxy(job, names, apply=job.action == "proxy-apply", delete=o.get("delete", True) is not False)
             elif job.action in ("nas-check", "nas-apply"):
                 ok = e.nas(job, names, apply=job.action == "nas-apply", delete=o.get("delete", True) is not False)
+            elif job.action == "module-remove":
+                if not job.target or not o.get("module"):
+                    raise JobFailed("module-remove needs a target machine and options.module")
+                ok = e.remove_module(job, job.target, str(o["module"]), job.actor)
             elif job.action == "service-check":
                 ok = e.services(job, names)
             elif job.action in ("pbs-check", "pbs-apply"):

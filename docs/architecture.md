@@ -400,6 +400,18 @@ certificate has another serial than the stored one, which is also what starts th
 `certs.start_pending_deploys` runs when a run ends (`JobRunner.idle`) and on every scheduler tick,
 so the job is queued behind the current run and survives a restart.
 
+### Copies and removal of modules
+
+What tells the modules of a machine apart is their key: the id, or `<id>@<instance>` for a module that names an
+`instances` input. `load_modules` returns a `ModuleMap`, whose lookup with such a key gives the module with the key as its
+id and the copy's name as the default of that input, so the runner, approvals, checks and drift need no special case.
+`requires`, `conflicts`, usage and the hub work with the id alone (`base_id`).
+
+`Engine.remove_module` (action `module-remove`) has no state of its own: the module is in the spec until its `remove`
+steps have succeeded on the machine, then one commit takes it out, with its secret inputs, approvals, checks and drift
+entries. It refuses modules of the baseline, those without `remove`, and those another module on the machine requires.
+A job definition cannot run it.
+
 ### Service checks
 
 `checks` in module.yaml (`engine/servicechecks.py`): http, tcp, service and command, asked over SSH on the machine.
@@ -564,7 +576,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/backups[?fresh=true]` | Machines with `state` (ok, overdue, failed, missing, unknown, none), newest backups and covering jobs; backup storages and connections. At most ten seconds old. Limited accounts see their machines only |
 | GET | `/api/backups/servers/{id}` | A backup server, read now: `version`, `node`, `datastore` (space, `dedup`), `runs` (gc, prune, verify), last `report`, the `command` for the Proxmox host |
 | GET, POST | `/api/backups/setup` | The guided setup: each step with `state` and `action`; POST writes everything for a new backup server into the workspace (409 when a name is taken) and starts nothing |
-| POST | `/api/jobs` `{action, target, options}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `service-check`, `image-build`, `power`, `updates`, `upgrade`, `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply`, `nas-check`, `nas-apply`, `pbs-check`, `pbs-apply` (target = connection id), `vm-backup` (target = machine or none = every one, `options.storage`, `options.mode`), `certificate` (target = certificate id or none = every enabled one, `options.force`). 409 with the running `job` when another run is in progress |
+| POST | `/api/jobs` `{action, target, options}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `service-check`, `module-remove` (target = machine, `options.module`), `image-build`, `power`, `updates`, `upgrade`, `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply`, `nas-check`, `nas-apply`, `pbs-check`, `pbs-apply` (target = connection id), `vm-backup` (target = machine or none = every one, `options.storage`, `options.mode`), `certificate` (target = certificate id or none = every enabled one, `options.force`). 409 with the running `job` when another run is in progress |
 | GET | `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/stream` | Runs, one run with log, events and pipeline state, live SSE |
 | POST | `/api/jobs/{id}/cancel`, `/api/jobs/{id}/rerun` | Cooperative cancel; run again |
 | GET/PUT/DELETE | `/api/job-defs`, `/api/job-defs/{id}` | Job definitions with last runs, next run, token state |

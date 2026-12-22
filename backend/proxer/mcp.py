@@ -162,6 +162,8 @@ ACTIONS: dict[str, tuple[str, str]] = {  # action -> (what target names, what it
                   "when it runs on a machine of the workspace. Removes no backup itself."),
     "vm-backup": ("a VM, or none for every one", "Back it up with Proxmox (vzdump) to the backup storage. The machine "
                   "of the backup server is left out. Result: list_backups."),
+    "module-remove": ("a machine (required)", "Take a module off the machine: run its `remove` steps, then drop it "
+                      "from the spec. Data usually stays (get_module says what the steps do)."),
     "certificate": ("a certificate id, or none for every enabled one that is due", "Issue or renew a "
                     "Let's Encrypt certificate."),
 }
@@ -426,6 +428,8 @@ TOOLS: list[Tool] = [
                       "pbs-check and pbs-apply (retention and verification on a backup server, the same way), "
                       "vm-backup (back up one machine, target = its name, or every one without a target). "
                       "service-check (do the services answer; target = machine or none for all), "
+                      "module-remove (take a module off a machine and out of its spec; target = machine, "
+                      "options.module = its id, or id@instance for one of several copies; ask the user first), "
                       "certificate (issue or renew a Let's Encrypt certificate: target = certificate id, "
                       "or none for every enabled one that is due; options.force). "
                       "apply/deploy take options allow_destroy, allow_replace (replace = a VM whose image, "
@@ -441,7 +445,7 @@ TOOLS: list[Tool] = [
                                                 "image-build", "power", "updates", "upgrade", "dns-check",
                                                 "dns-apply", "proxy-check", "proxy-apply", "nas-check",
                                                 "nas-apply", "pbs-check", "pbs-apply", "vm-backup",
-                                                "certificate", "service-check"]},
+                                                "certificate", "service-check", "module-remove"]},
           "target": {"type": "string", "description": "VM name (image id; connection id for dns-*, proxy-*, "
                                                       "nas-* and pbs-*; "
                                                       "certificate id); omit for all"},

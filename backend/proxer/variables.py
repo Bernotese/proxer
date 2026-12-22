@@ -166,10 +166,10 @@ def collect(store: Store) -> dict[str, Any]:
             k = (str(it.get("vm")), str(it["module"]))
             drift[k] = drift.get(k, 0) + 1
 
-    base_ids = {m.id for m in baseline.modules}
+    base_ids = {m.key for m in baseline.modules}
     def selection(sel: ModuleSelection | tuple[str, dict, str], scope: str,
                   keys: set[str], given_source: str, vm: str | None = None) -> dict[str, Any]:
-        mid, given = (sel.id, sel.inputs) if isinstance(sel, ModuleSelection) else (sel[0], sel[1])
+        mid, given = (sel.key, sel.inputs) if isinstance(sel, ModuleSelection) else (sel[0], sel[1])
         mod = mods.get(mid)
         out: dict[str, Any] = {"module": mid, "name": mod.name if mod else mid, "category": mod.category if mod else "",
                                "icon": mod.icon if mod else "", "exists": mod is not None}

@@ -1,3 +1,4 @@
+import { moduleKey } from '../modules'
 import type { HostScope, Job, JobDef, JobEvent, PipelineState, PipelineStep } from '../types'
 
 // --- status helpers --------------------------------------------------------------------------------
@@ -64,7 +65,7 @@ export function stepDetail(s: PipelineStep): string {
   if (s.action === 'vm-backup' && s.options?.storage) bits.push(`to ${String(s.options.storage)}`)
   if (s.action === 'image-build') bits.push(s.target || 'every image')
   if (s.action === 'certificate') bits.push(s.target || 'every certificate that is due')
-  if (s.modules) bits.push(s.modules.length ? `modules: ${s.modules.map((m) => m.id).join(', ')}` : 'no modules')
+  if (s.modules) bits.push(s.modules.length ? `modules: ${s.modules.map(moduleKey).join(', ')}` : 'no modules')
   else if (['configure', 'check', 'deploy'].includes(s.action)) bits.push("each machine's own modules")
   return bits.join(' · ')
 }

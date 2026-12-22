@@ -1463,7 +1463,7 @@ example.org`.
 
 Inputs of type *secret* (for example database passwords) are never written into
 `vms/*.yaml`. Proxer keeps them in its encrypted secret store (see [Secrets](#secrets-the-secret-store)),
-as entry `inputs/<machine>/<module id>/<key>`. In the editor, a stored secret shows `•••••••• (set)`.
+as entry `inputs/<machine>/<module id>/<key>` (one of several copies: `inputs/<machine>/<module id>/<copy>/<key>`). In the editor, a stored secret shows `•••••••• (set)`.
 Leave the field empty to keep it. To share one secret between machines, type `vault:<name>`
 (for example `vault:db/main`) instead of the value: the machine then uses that vault entry.
 
@@ -1677,6 +1677,25 @@ issues a fresh certificate.
 5. Handlers (e.g. "reload nginx") run once at the end, only if a step changed something.
 
 Modules whose `os` list does not include the guest's OS are skipped.
+
+### The same module more than once
+
+Some modules can be on a machine several times, for example one *Docker Compose app* per stack. Tick the module, then
+**Add another** below its values and give the copy a name. Each copy has its own values, secrets, service checks and
+results, and is shown as `compose-app@paperless`. The module's page says under *Per machine* whether it can do that.
+
+### Removing a module from a machine
+
+There are two ways, and they differ in what happens on the machine:
+
+- **Remove from the machine…** (machine › *Modules*, below the values of the module) starts a run that undoes what the
+  module set up. The question before it lists the steps. When they have succeeded, the module leaves the machine's
+  spec, together with its stored secrets. When one fails, the spec stays as it is and you can start the run again.
+  **Data usually stays**: the module's notes say what is kept, and where.
+- **Unticking** it and saving only means that Proxer no longer looks after it. What it set up stays as it is.
+
+The button is there for modules that say how they are removed (*Removal* on the module's page). A module that another one
+on the machine needs, or one that comes from the baseline, cannot be removed this way.
 
 ### Service checks: does it really answer?
 

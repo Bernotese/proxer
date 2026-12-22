@@ -5,6 +5,7 @@ import { show } from '../components/PlanTable'
 import { Badge, Card, ErrorBox, Led, ReadOnlyNote, type Tone } from '../components/ui'
 import { machineHref } from '../machines'
 import { go, takeFlash } from '../router'
+import { baseId, moduleLabel } from '../modules'
 import { useRole } from '../me'
 import type { Change, Job, JobAction, JobEvent, Rollout, RolloutStage } from '../types'
 import { ago, when } from './jobUtils'
@@ -396,7 +397,7 @@ function GuestStage({ r, on, check }: { r: Rollout; on: boolean; check: boolean 
               <ol className="ro-mods">
                 {v.modules.map((mod) => (
                   <li key={mod.id} className={mod.error ? 'bad' : ''} title={mod.error ?? `${mod.steps} step(s)`}>
-                    <a href={`#/modules/${encodeURIComponent(mod.id)}`}>{mod.name}</a>
+                    <a href={`#/modules/${encodeURIComponent(baseId(mod.id))}`}>{moduleLabel(mod.id, mod.name)}</a>
                     <span className="muted small">{mod.steps} steps{mod.source === 'baseline' ? ' · baseline' : ''}</span>
                   </li>
                 ))}

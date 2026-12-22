@@ -70,6 +70,8 @@ inputs: {}                # see below
 steps: []                 # see below
 handlers: {}              # name -> one step
 checks: []                # does it really answer? see "Service checks"
+instances: ""             # optional: the input that tells several copies apart, see "Several copies on one machine"
+remove: []                # optional: the steps that take it off a machine again, see "Removal"
 ```
 
 ### Inputs
@@ -262,6 +264,55 @@ And these keys, all optional:
   ([user guide](user-guide.md#service-checks-does-it-really-answer)). A change to a module or an input takes effect with
   the next **Apply software**.
 - Check mode (job `check`) and the drift check do not run them.
+
+### Several copies on one machine
+
+A module is on a machine once, unless it names the input that tells its copies apart:
+
+```yaml
+instances: name           # a `string` input of this module
+inputs:
+  name: {type: string, default: app, pattern: "[a-z0-9][a-z0-9_-]*"}
+```
+
+The machine then lists the module as often as needed, each with its own `instance`:
+
+```yaml
+modules:
+  - {id: compose-app, instance: paperless, inputs: {compose: "..."}}
+  - {id: compose-app, instance: immich, inputs: {compose: "..."}}
+```
+
+- The name of the copy is the default of that input: `inputs.name` is `paperless` in the first one. An `instance` has
+  lowercase letters, digits and dashes, at most 32 characters.
+- Runs, service checks, drift, secrets and approvals call a copy `<module id>@<instance>`; `id: compose-app@paperless` is
+  the short form in a spec. Its secret inputs are stored under `inputs/<vm>/<module id>/<instance>/<key>`.
+- An entry without `instance` can stand next to named ones. Two copies with the same value for that input are refused.
+- Every path, unit, container or database the module makes must contain the input, otherwise the copies overwrite each
+  other. That is why a module without `instances` cannot be listed twice.
+- `requires` and `conflicts` name modules, not copies. `vm.all_modules` and `vm.machine_modules` have each id once.
+
+### Removal
+
+`remove` holds the steps that undo the module, in the format of `steps`:
+
+```yaml
+remove:
+  - name: Stop the service
+    service: {name: myapp, state: stopped, enabled: false}
+  - name: Unit
+    file: {dest: /etc/systemd/system/myapp.service, state: absent}
+    notify: daemon-reload
+```
+
+The action `module-remove` (*Remove from the machine* in the UI) runs them on the machine and then takes the module out
+of its spec, with its stored secret inputs. If a step fails, the spec stays as it is and the run can be repeated, so
+write the steps like all others: check first, and fine when it is already gone.
+
+- **Keep the user's data** (databases, uploads, volumes) and say in `notes` where it stays.
+- Remove only what is the module's alone: a package or repository that other software may use stays.
+- A module without `remove` cannot be removed this way; taking it out of the list leaves everything in place.
+- Older versions of Proxer ignore `instances` and `remove`; they need no higher `min_proxer`.
 
 ## Complete example
 

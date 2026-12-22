@@ -3,6 +3,7 @@ import { api } from '../api'
 import { InputField } from '../components/ModuleInputs'
 import { Badge, Card, ErrorBox, Field, FormArea, ReadOnlyNote } from '../components/ui'
 import { WebhookPicker } from '../components/WebhookPicker'
+import { AddCopy, inputOf, isStored, moduleKey, moduleLabel } from '../modules'
 import { go, useDirtyGuard } from '../router'
 import { useRole } from '../me'
 import type { HostPreview, HostScope, ImageOut, IntegrationOut, JobDef, JobDefAction, MachineRef, Module, NotifyOn, PipelineStep, Stage } from '../types'
@@ -47,7 +48,6 @@ const emptyJob = (): JobDef => ({
   id: '', name: '', description: '', enabled: true, stages: [{ name: 'configure', steps: [newStep()] }],
   triggers: { schedules: [], api: false }, notify: { discord: null, channels: [] }, params: {},
 })
-const roleKey = (mid: string, key: string) => `${mid.replace(/-/g, '_')}_${key}`
 
 function move<T>(list: T[], i: number, d: number): T[] {
   const j = i + d
@@ -368,9 +368,9 @@ function ModulePicker({ step, mods, secretsSet, onChange }: { step: PipelineStep
             const mod = byId[sel.id]
             const inputs = Object.entries(mod?.inputs ?? {})
             return (
-              <div key={sel.id} className="app selected">
+              <div key={moduleKey(sel)} className="app selected">
                 <div className="row between center">
-                  <span><strong>{mod?.name ?? sel.id}</strong> <code>{sel.id}</code>{!mod && <Badge tone="bad">unknown</Badge>}</span>
+                  <span><strong>{moduleLabel(moduleKey(sel), mod?.name)}</strong> <code>{moduleKey(sel)}</code>{!mod && <Badge tone="bad">unknown</Badge>}</span>
                   <span className="row gap">
                     <button className="small" disabled={i === 0} onClick={() => { const n = [...list]; [n[i - 1], n[i]] = [n[i], n[i - 1]]; onChange(n) }}>↑</button>
                     <button className="small" onClick={() => onChange(list.filter((_, j) => j !== i))}>Remove</button>
@@ -378,12 +378,13 @@ function ModulePicker({ step, mods, secretsSet, onChange }: { step: PipelineStep
                 </div>
                 {inputs.length > 0 && (
                   <div className="app-vars">
-                    {inputs.map(([key, spec]) => (
-                      <InputField key={key} name={key} spec={spec} value={sel.inputs[key]} isSet={secretsSet.includes(roleKey(sel.id, key))}
+                    {inputs.map(([key]) => (
+                      <InputField key={key} name={key} spec={inputOf(mod, sel, key)} value={sel.inputs[key]} isSet={isStored(secretsSet, sel, key)}
                         onChange={(v) => onChange(list.map((x, j) => (j === i ? { ...x, inputs: { ...x.inputs, [key]: v } } : x)))} />
                     ))}
                   </div>
                 )}
+                {mod?.instances && <AddCopy mod={mod} taken={list.map(moduleKey)} onAdd={(n) => onChange([...list.slice(0, i + 1), n, ...list.slice(i + 1)])} />}
               </div>
             )
           })}
