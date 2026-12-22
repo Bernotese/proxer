@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { seen } from '../answers'
 import { api, type ApiError } from '../api'
 import { show } from '../components/PlanTable'
 import RunButtons from '../components/RunButtons'
@@ -14,7 +15,7 @@ const ORPHAN = ['destroy', 'missing']
 
 /** The last drift check: what differs between the spec and reality, and what to do about each. `only`: the machine in the address. */
 export default function DriftPage({ only }: { only?: string }) {
-  const [drift, setDrift] = useState<Drift | null>(null)
+  const [drift, setDrift] = useState(() => seen<Drift>('/api/drift'))
   const [error, setError] = useState<string | null>(null)
   const [machines, setMachines] = useState<MachineRef[]>([])
   const { can } = useRole()
@@ -62,7 +63,7 @@ export default function DriftPage({ only }: { only?: string }) {
             ? <p className="muted">{!drift.checked ? 'Run “Check drift” to compare Proxmox and the guests with the spec.' : !drift.ok ? 'The last check did not finish, so there may be differences that are not listed.' : only ? `${only} matches its spec.` : 'Proxmox and the guests match the spec.'}</p>
             : (
             <table className="table fold">
-              <thead><tr><th>Machine</th><th>Where</th><th>What</th><th>Spec → actual</th><th aria-label="Actions" /></tr></thead>
+              <thead><tr><th>Machine</th><th>Where</th><th>What</th><th>Spec → actual</th><th><span className="sr-only">Actions</span></th></tr></thead>
               <tbody>
                 {items.map((it, i) => (
                   <tr key={i}>

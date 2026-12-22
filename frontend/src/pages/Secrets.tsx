@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { seen } from '../answers'
 import { api } from '../api'
 import { go } from '../router'
 import { Badge, Card, ErrorBox, Field, Modal } from '../components/ui'
@@ -62,8 +63,8 @@ function expiry(m: SecretMeta): { text: string; tone: 'ok' | 'bad' | 'busy' } | 
 
 export default function Secrets({ selected }: { selected?: string }) {
   const me = useMe()
-  const [items, setItems] = useState<SecretMeta[] | null>(null)
-  const [envs, setEnvs] = useState<SecretEnv[]>([])
+  const [items, setItems] = useState(() => seen<SecretMeta[]>('/api/secrets'))
+  const [envs, setEnvs] = useState(() => seen<SecretEnv[]>('/api/secret-envs') ?? [])
   const [envError, setEnvError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [tab, setTab] = useState<'entries' | 'approvals' | 'audit'>('entries')
@@ -120,14 +121,14 @@ export default function Secrets({ selected }: { selected?: string }) {
           <button onClick={load}>Reload</button>
         </div>
       )}
-      <div className="env-strip" role="list" aria-label="Environments">
-        <button role="listitem" className={`env-card env-all${env === 'all' ? ' active' : ''}`} onClick={() => setEnv('all')}>
+      <div className="env-strip" role="group" aria-label="Environments">
+        <button aria-pressed={env === 'all'} className={`env-card env-all${env === 'all' ? ' active' : ''}`} onClick={() => setEnv('all')}>
           <span className="env-card-name">All environments</span>
           <span className="env-card-count">{items?.length ?? '…'}</span>
           <span className="env-card-meta">{envError ? 'environments not loaded' : `${envs.length} environment${envs.length === 1 ? '' : 's'}`}{expiring ? ` · ${expiring} expiring` : ''}</span>
         </button>
         {envs.map((e) => (
-          <div key={e.id} role="listitem" className={`env-card env-${e.color}${env === e.id ? ' active' : ''}`}>
+          <div key={e.id} className={`env-card env-${e.color}${env === e.id ? ' active' : ''}`}>
             <button className="env-card-hit" onClick={() => setEnv(env === e.id ? 'all' : e.id)} aria-pressed={env === e.id}>
               <span className="env-card-name"><span className="env-dot" />{e.name}</span>
               <span className="env-card-count">{e.count}</span>
@@ -195,7 +196,7 @@ export default function Secrets({ selected }: { selected?: string }) {
 function UsageHelp() {
   return (
     <div className="stack tight usage-help">
-      <h3>Using secrets</h3>
+      <h2>Using secrets</h2>
       <p className="muted small">Select a secret to see its details. Every reference works in module inputs of machines, the baseline and job steps, and in job parameters:</p>
       <dl className="vault-meta">
         <dt><code>{'${secret:apps/db}'}</code></dt><dd>the value of <code>apps/db</code>; the job fails if it does not exist</dd>

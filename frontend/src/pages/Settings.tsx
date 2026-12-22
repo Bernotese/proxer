@@ -157,7 +157,7 @@ export default function SettingsPage({ section }: { section?: string }) {
         <Card id="s-templates" title="Static templates" actions={<span className="muted small">existing cloud-init templates; usually you build images instead</span>}>
           <FormArea readOnly={!admin}>
           <div className="table-wrap"><table className="table">
-            <thead><tr><th>Key</th><th>Label</th><th>VM ID</th><th>Node</th><th /></tr></thead>
+            <thead><tr><th>Key</th><th>Label</th><th>VM ID</th><th>Node</th><th><span className="sr-only">Actions</span></th></tr></thead>
             <tbody>
               {Object.entries(s.templates).map(([k, t]) => (
                 <tr key={k}>

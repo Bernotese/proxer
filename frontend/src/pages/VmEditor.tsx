@@ -444,12 +444,12 @@ export default function VmEditor({ name }: { name?: string }) {
 
           {step === 'network' && (
             <div className="form">
-              <h3>Network</h3>
+              <h2>Network</h2>
               <NetworkCards nets={vm.networks} bridges={bridges} defaultBridge={settings.default_bridge} container={ct} onChange={(networks) => set({ networks })} />
               <Field label="Further DNS names" hint="Comma separated, next to the name a DNS connection builds (name.zone). “git” becomes git.<zone> on every DNS connection that covers this machine; a full name like git.lab.example is used by the connection with that zone. See Network > DNS.">
                 <ListInput className="mono" value={vm.dns_names ?? []} placeholder="git, shop.lab.example" onChange={(dns_names) => set({ dns_names })} />
               </Field>
-              <h3 className="form-section">Access</h3>
+              <h2 className="form-section">Access</h2>
               <div className="row gap">
                 <Field label="User" hint={ct ? 'Created by Proxer over SSH after the first start; Proxer connects as this user. A later change is not applied to an existing container.' : 'Created by cloud-init; Proxer connects as this user over SSH.'}>
                   <input value={vm.user} onChange={(e) => set({ user: e.target.value })} />
@@ -476,7 +476,7 @@ export default function VmEditor({ name }: { name?: string }) {
           {review && (
             <div className="form">
               <div>
-                <h3>What happens on Proxmox</h3>
+                <h2>What happens on Proxmox</h2>
                 <p className="muted small review-note">
                   {isNew ? 'Saving writes the spec file and commits it. Nothing changes on Proxmox until you roll out.'
                     : dirty ? 'The plan for the machine as edited here. Save first; the rollout works from the saved spec.' : 'The plan for the saved spec. Roll out to apply it.'}
@@ -487,7 +487,7 @@ export default function VmEditor({ name }: { name?: string }) {
                       : <p className="muted">Reading the plan from Proxmox…</p>}
               </div>
               <div>
-                <h3>On the guest</h3>
+                <h2>On the guest</h2>
                 <p className="review-mods">
                   {baselineOn && baseline!.modules.map((b) => <span key={`b-${moduleKey(b)}`} className="chip">{moduleName(b)} <span className="muted">baseline</span></span>)}
                   {vm.modules.map((m) => <span key={moduleKey(m)} className="chip">{moduleName(m)}</span>)}
@@ -515,7 +515,7 @@ export default function VmEditor({ name }: { name?: string }) {
           )}
         </Card>
 
-        <aside className="wizard-side">
+        <aside className="wizard-side" aria-label="Summary">
           <Card title={isNew ? 'Your machine' : 'This machine'}>
             <dl className="machine-summary">
               <dt>Name</dt><dd>{vm.name || <span className="muted">not named yet</span>}</dd>
@@ -576,7 +576,7 @@ function EditorLoading({ name, error, failed }: { name?: string; error: string |
                 ))}
               </div>
             </Card>
-            <aside className="wizard-side"><Card><div className="skel skel-summary" /></Card></aside>
+            <aside className="wizard-side" aria-label="Summary"><Card><div className="skel skel-summary" /></Card></aside>
           </div>
         </div>
       )}

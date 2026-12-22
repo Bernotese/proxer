@@ -207,7 +207,7 @@ function JobDetail({ id }: { id: string }) {
           <Card title="Triggers">
             <div className="stack tight">
               <div>
-                <h4 className="muted">Schedules</h4>
+                <h3 className="muted">Schedules</h3>
                 {(out.schedules ?? []).length === 0 ? <p className="muted small">None: runs only by hand{j.triggers.api ? ' or via the API' : ''}.</p> : (out.schedules ?? []).map((s) => (
                   <div key={s.cron} className="small">
                     <Icon name="clock" /> <code>{s.cron}</code> {describeCron(s.cron) !== s.cron && <span>({describeCron(s.cron)})</span>}
@@ -216,7 +216,7 @@ function JobDetail({ id }: { id: string }) {
                 ))}
               </div>
               <div>
-                <h4 className="muted">API trigger</h4>
+                <h3 className="muted">API trigger</h3>
                 {!j.triggers.api ? <p className="muted small">Off. Turn it on in the editor to start this job from scripts or CI with its own token.</p> : (
                   <>
                     <p className="small">{out.token ? <>Token created {when(out.token.created)}, last used {when(out.token.last_used)}.</> : <span className="bad-text">No token yet: create one in the editor.</span>}</p>
@@ -225,7 +225,7 @@ function JobDetail({ id }: { id: string }) {
                 )}
               </div>
               <div>
-                <h4 className="muted">Notifications</h4>
+                <h3 className="muted">Notifications</h3>
                 {j.notify.channels.map((c) => <p key={c.channel} className="small"><Icon name="bell" /> Channel <strong>{c.channel}</strong> on {c.on.join(', ')}</p>)}
                 {j.notify.discord
                   ? <p className="small"><Icon name="bell" /> Discord (<code>{j.notify.discord.webhook_secret}</code>) on {j.notify.discord.on.join(', ')}{j.notify.discord.mention ? `, mentions ${j.notify.discord.mention}` : ''}</p>
@@ -246,7 +246,7 @@ function JobDetail({ id }: { id: string }) {
         <Card title={`Runs (${out.runs.length})`}>
           {out.runs.length === 0 ? <p className="muted">No runs yet.</p> : (
             <div><table className="table fold">
-              <thead><tr><th>Status</th><th>Run</th><th>Stages</th><th>Trigger</th><th>Started</th><th>Duration</th><th aria-label="Actions" /></tr></thead>
+              <thead><tr><th>Status</th><th>Run</th><th>Stages</th><th>Trigger</th><th>Started</th><th>Duration</th><th><span className="sr-only">Actions</span></th></tr></thead>
               <tbody>
                 {out.runs.map((r) => (
                   <tr key={r.id} className="click" onClick={() => go(`/jobs/${r.id}`)}>
@@ -467,10 +467,10 @@ function AdhocResults({ events }: { events: JobEvent[] }) {
   if (!plan && !applied.length && !tasks.length && !okCount && !drift) return null
   return (
     <Card title="Results">
-      {plan && <><h4 className="muted">Plan</h4><PlanTable changes={plan.changes} /></>}
+      {plan && <><h3 className="muted">Plan</h3><PlanTable changes={plan.changes} /></>}
       {applied.length > 0 && (
         <>
-          <h4 className="muted">Changes</h4>
+          <h3 className="muted">Changes</h3>
           {applied.map((e, i) => (
             <div key={i} className="task-row">
               <span className={`status-${e.status}`}>{String(e.status ?? '')}</span>
@@ -484,7 +484,7 @@ function AdhocResults({ events }: { events: JobEvent[] }) {
       )}
       {(tasks.length > 0 || okCount > 0) && (
         <>
-          <h4 className="muted">Module steps <span className="small">({okCount} already as wanted)</span></h4>
+          <h3 className="muted">Module steps <span className="small">({okCount} already as wanted)</span></h3>
           {tasks.map((e, i) => (
             <div key={i} className="task-row">
               <span className={`status-${e.status}`}>{String(e.status)}</span>
@@ -497,7 +497,7 @@ function AdhocResults({ events }: { events: JobEvent[] }) {
       )}
       {drift && (
         <>
-          <h4 className="muted">Drift ({drift.items.length})</h4>
+          <h3 className="muted">Drift ({drift.items.length})</h3>
           {drift.items.length === 0 ? <p className="muted">Everything matches the spec.</p> : drift.items.map((it, i) => (
             <div key={i} className="task-row"><span className="status-drift">{it.level}</span>
               <span><code>{it.vm}</code> · {it.spec_field ?? it.step ?? ''} <span className="muted">{it.note}</span></span></div>

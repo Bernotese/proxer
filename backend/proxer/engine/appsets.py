@@ -16,6 +16,7 @@ already, or on a new one. On a server the app gets its own database and user thr
 """
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, Protocol
@@ -24,6 +25,7 @@ import yaml
 from jinja2 import TemplateError, nodes
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from .. import yamlcache
 from ..models import ID_RE, INSTANCE_RE, RESERVED_NAMES, App, AppNeeds, DatabaseChoice, DatabaseEngine, ModuleSelection
 from .modules import (
     SECRET_REF,
@@ -252,7 +254,7 @@ def load_set(folder: Path) -> LoadedSet:
     """The set in ``sets/<id>/<version>/``. Never raises for what is written there."""
     out = LoadedSet(id=folder.parent.name, version=folder.name, path=str(folder))
     try:
-        data = yaml.safe_load((folder / SET_FILE).read_text())
+        data = yamlcache.load((folder / SET_FILE).read_text())
         out.spec = AppSet(**(data if isinstance(data, dict) else {}))
     except ValidationError as e:
         out.errors = [f"{'.'.join(map(str, x['loc'])) or SET_FILE}: {x['msg'].removeprefix('Value error, ')}"
@@ -263,8 +265,27 @@ def load_set(folder: Path) -> LoadedSet:
         return out
     if (out.spec.id, out.spec.version) != (out.id, out.version):
         out.errors.append(f"{SET_FILE} says {out.spec.id} {out.spec.version}, but the folder is {out.id}/{out.version}")
-    out.errors += lint_set(out.spec, folder)
+    out.errors += _lint_once(out.spec, folder)
     return out
+
+
+_linted: dict[bytes, list[str]] = {}
+
+
+def _lint_once(aset: AppSet, folder: Path) -> list[str]:
+    """``lint_set``, once per content of the folder: every page that shows machines or apps loads their sets."""
+    h = hashlib.sha256(str(folder).encode())
+    for p in sorted(folder.iterdir()):
+        if p.is_symlink() or not p.is_file():
+            return lint_set(aset, folder)
+        data = p.read_bytes()
+        h.update(f"\0{p.name}\0{len(data)}\0".encode("utf-8", "surrogateescape") + data)
+    key = h.digest()
+    if key not in _linted:
+        if len(_linted) >= 500:
+            _linted.clear()
+        _linted[key] = lint_set(aset, folder)
+    return list(_linted[key])
 
 
 def set_files(folder: Path) -> dict[str, str]:
@@ -645,7 +666,7 @@ def compose_services(selections: list[ModuleSelection]) -> list[dict[str, Any]]:
             if not isinstance(value, str) or "services:" not in value:
                 continue
             try:
-                data = yaml.safe_load(value)
+                data = yamlcache.parse(value)
             except yaml.YAMLError:
                 continue
             services = data.get("services") if isinstance(data, dict) else None

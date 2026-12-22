@@ -1,5 +1,6 @@
 import { OsLogo } from '../components/looks'
 import { useEffect, useState } from 'react'
+import { seen } from '../answers'
 import { api } from '../api'
 import { Badge, Card, CodeBlock, Empty, ErrorBox, Field, Led, ListInput, Modal, ReadOnlyNote } from '../components/ui'
 import { Icon } from '../components/icons'
@@ -46,14 +47,14 @@ const cardId = (id: string) => `image-${id}`
 /** `focus`: the image the address names (#/images/<id>, a hit of the search); its card is scrolled to and marked. */
 export default function Images({ focus }: { focus?: string }) {
   const { canWrite, role } = useRole()
-  const [images, setImages] = useState<ImageOut[] | null>(null)
+  const [images, setImages] = useState(() => seen<{ images: ImageOut[] }>('/api/images')?.images ?? null)
   const [pveError, setPveError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [editing, setEditing] = useState<Image | null>(null)
   const [isNew, setIsNew] = useState(false)
   const [catalogOpen, setCatalogOpen] = useState(false)
-  const [vms, setVms] = useState<VMOut[]>([])
-  const [hub, setHub] = useState<HubCatalog | null>(null)
+  const [vms, setVms] = useState(() => seen<VMOut[]>('/api/vms') ?? [])
+  const [hub, setHub] = useState(() => seen<HubCatalog>('/api/hub'))
   const [updating, setUpdating] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
 

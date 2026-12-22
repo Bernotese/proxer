@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { startTransition, useEffect, useState } from 'react'
 
 const decode = (s: string) => { try { return decodeURIComponent(s) } catch { return s } }
 const parse = () => window.location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decode)
@@ -26,7 +26,8 @@ export function useRoute(): string[] {
       }
       leaveGuard = null
       current = window.location.hash
-      setRoute(parse())
+      // the old page stays until the new one is ready, and a click in between is not blocked
+      startTransition(() => setRoute(parse()))
     }
     window.addEventListener('hashchange', on)
     return () => window.removeEventListener('hashchange', on)

@@ -87,14 +87,14 @@ export default function Setup() {
       <p>This workspace has no modules and no images yet. Both come from the <strong>hub</strong>, the public catalog Proxer installs from. Start with what every machine should have: its modules go into the baseline and the image becomes the default for new machines. Everything can be changed or removed later.</p>
       {base && (
         <section className="setup-part">
-          <h4><Icon name="layers" size={15} /> Set: {base.name} <span className="muted small">{plural(base.modules.length, 'module')}</span></h4>
+          <h3><Icon name="layers" size={15} /> Set: {base.name} <span className="muted small">{plural(base.modules.length, 'module')}</span></h3>
           <p className="muted small">{base.description}</p>
           <div className="chips small">{base.modules.map((id) => <span key={id} className="chip" title={id}>{names.get(id) ?? id}</span>)}</div>
         </section>
       )}
       {images.length > 0 && (
         <section className="setup-part">
-          <h4><Icon name="image" size={15} /> Image <span className="muted small">the system new machines start from</span></h4>
+          <h3><Icon name="image" size={15} /> Image <span className="muted small">the system new machines start from</span></h3>
           <div className="setup-images" role="radiogroup" aria-label="Image">
             {images.map((i) => (
               <label key={i.id} className={image === i.id ? 'setup-image active' : 'setup-image'}>

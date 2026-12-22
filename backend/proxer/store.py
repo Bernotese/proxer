@@ -33,6 +33,7 @@ from urllib.parse import urlsplit
 import yaml
 from pydantic import BaseModel, Field, ValidationError
 
+from . import yamlcache
 from .engine import appsets
 from .engine.appsets import AppSetError, LoadedSet, load_set, secret_name
 from .engine.modules import SECRET_REF, SEMVER_RE, Module, load_modules, version_tuple
@@ -255,7 +256,7 @@ class Store:
         would mean none, so the list is written out."""
         p = self.root / "baseline.yaml"
         try:
-            data = yaml.safe_load(p.read_text()) if p.exists() else None
+            data = yamlcache.load(p.read_text()) if p.exists() else None
         except (yaml.YAMLError, OSError):
             return  # a file that does not load stays as it is
         if data is None and p.exists():
@@ -269,7 +270,7 @@ class Store:
         does not fit its model still counts; one that is not YAML is skipped."""
         def load(path: Path) -> Any:
             try:
-                return yaml.safe_load(path.read_text())
+                return yamlcache.load(path.read_text())
             except (yaml.YAMLError, OSError, UnicodeDecodeError):
                 return None
 
@@ -307,7 +308,7 @@ class Store:
         if not p.exists():
             return 0
         with self.lock:
-            old = yaml.safe_load(p.read_text()) or {}
+            old = yamlcache.load(p.read_text()) or {}
             items = {f"{INPUTS_PREFIX}{scope}/{key}": str(v) for scope, keys in old.items()
                      if isinstance(keys, dict) for key, v in keys.items() if v not in (None, "")}
             self.vault.put_many(items, kind="password", source="migration",
@@ -342,7 +343,7 @@ class Store:
 
     # --- settings --------------------------------------------------------
     def load_settings(self) -> Settings:
-        data = yaml.safe_load((self.root / "proxer.yaml").read_text()) or {}
+        data = yamlcache.load((self.root / "proxer.yaml").read_text()) or {}
         return Settings(**data)
 
     def save_settings(self, s: Settings, commit: bool = True) -> None:
@@ -390,7 +391,7 @@ class Store:
         p = self.root / "baseline.yaml"
         if not p.exists():
             return Baseline(enabled=False, modules=[])
-        return Baseline(**(yaml.safe_load(p.read_text()) or {}))
+        return Baseline(**(yamlcache.load(p.read_text()) or {}))
 
     def save_baseline(self, b: Baseline, actor: str = "user") -> None:
         """Like save_vm: secret inputs go to the vault under ``inputs/_baseline/``."""
@@ -593,7 +594,7 @@ class Store:
             return None
 
     def _read_host(self, p: Path) -> Host:
-        host = Host(**(yaml.safe_load(p.read_text()) or {}))
+        host = Host(**(yamlcache.load(p.read_text()) or {}))
         if host.name != p.stem:
             raise ValueError(f"name: the file is called {p.name}, the host in it {host.name}")
         if (self.vms_dir / p.name).exists():  # secrets, scopes and state go by name: one machine per name
@@ -673,7 +674,7 @@ class Store:
         return "host" if (self.hosts_dir / f"{name}.yaml").exists() else None
 
     def _read_vm(self, p: Path) -> VM:
-        vm = VM(**(yaml.safe_load(p.read_text()) or {}))
+        vm = VM(**(yamlcache.load(p.read_text()) or {}))
         if vm.uses_default_image:
             vm.image = self.default_image()
             if not vm.image:
@@ -723,7 +724,7 @@ class Store:
         return bad
 
     def _read_image(self, p: Path) -> Image:
-        data = yaml.safe_load(p.read_text()) or {}
+        data = yamlcache.load(p.read_text()) or {}
         data.setdefault("id", p.stem)
         return Image(**data)
 
@@ -774,7 +775,7 @@ class Store:
         return self._read_subnet(p) if ID_RE.match(subnet_id) and p.exists() else None
 
     def _read_subnet(self, p: Path) -> Subnet:
-        return Subnet(**{**(yaml.safe_load(p.read_text()) or {}), "id": p.stem})
+        return Subnet(**{**(yamlcache.load(p.read_text()) or {}), "id": p.stem})
 
     def save_subnet(self, subnet: Subnet) -> None:
         data = subnet.model_dump(mode="json", exclude_none=True, exclude_defaults=True)
@@ -832,7 +833,7 @@ class Store:
         return self._read_app(p) if INSTANCE_RE.match(app_id) and p.exists() else None
 
     def _read_app(self, p: Path) -> App:
-        return App(**{**(yaml.safe_load(p.read_text()) or {}), "id": p.stem})
+        return App(**{**(yamlcache.load(p.read_text()) or {}), "id": p.stem})
 
     def save_app(self, app: App, actor: str = "user") -> None:
         """Secret answers go to the vault under ``inputs/_app.<id>/``; an empty one keeps the stored value."""
@@ -1011,7 +1012,7 @@ class Store:
         return self._read_certificate(p) if p.exists() else None
 
     def _read_certificate(self, p: Path) -> Certificate:
-        data = yaml.safe_load(p.read_text()) or {}
+        data = yamlcache.load(p.read_text()) or {}
         data.setdefault("id", p.stem)
         return Certificate(**data)
 
@@ -1063,7 +1064,7 @@ class Store:
         return self._read_jobdef(p) if p.exists() else None
 
     def _read_jobdef(self, p: Path) -> JobDef:
-        data = yaml.safe_load(p.read_text()) or {}
+        data = yamlcache.load(p.read_text()) or {}
         data.setdefault("id", p.stem)
         return JobDef(**data)
 
@@ -1117,7 +1118,7 @@ class Store:
         return self._read_integration(p) if p.exists() else None
 
     def _read_integration(self, p: Path) -> Integration:
-        data = yaml.safe_load(p.read_text()) or {}
+        data = yamlcache.load(p.read_text()) or {}
         data.setdefault("id", p.stem)
         return Integration(**data)
 
@@ -1170,7 +1171,7 @@ class Store:
         if not p.exists():
             return []
         try:
-            data = yaml.safe_load(p.read_text()) or {}
+            data = yamlcache.load(p.read_text()) or {}
             old = [_OldSchedule(**sc) for sc in (data.get("schedules") or [])]
         except (yaml.YAMLError, ValidationError, TypeError, ValueError, AttributeError, OSError) as e:
             log.warning("schedules.yaml does not load and is left as it is (schedules live in jobs/ now; move "
@@ -1218,7 +1219,7 @@ class Store:
         with self.lock:
             for f in sorted(self.jobs_dir.glob("*.yaml")):
                 try:
-                    data = yaml.safe_load(f.read_text())
+                    data = yamlcache.load(f.read_text())
                     found = [st["options"] for stage in data["stages"] for st in stage["steps"]
                              if st.get("action") in ("apply", "deploy")
                              and "allow_replace" in (st.get("options") or {})]
@@ -1242,7 +1243,7 @@ class Store:
         the setting is added (empty when the workspace has no ubuntu-24.04). Returns the changed VM files."""
         p = self.root / "proxer.yaml"
         try:
-            raw = yaml.safe_load(p.read_text()) or {}
+            raw = yamlcache.load(p.read_text()) or {}
         except (yaml.YAMLError, OSError) as e:
             log.warning("proxer.yaml does not load, default image not migrated: %s", str(e).splitlines()[0][:200])
             return []
@@ -1252,7 +1253,7 @@ class Store:
         with self.lock:
             for f in sorted(self.vms_dir.glob("*.yaml")):
                 try:
-                    data = yaml.safe_load(f.read_text())
+                    data = yamlcache.load(f.read_text())
                 except (yaml.YAMLError, OSError):
                     continue  # a broken file stays as it is (see broken_vms())
                 if isinstance(data, dict) and not data.get("image"):
@@ -1274,7 +1275,7 @@ class Store:
         setting is added. Returns the changed VM files."""
         p = self.root / "proxer.yaml"
         try:
-            raw = yaml.safe_load(p.read_text()) or {}
+            raw = yamlcache.load(p.read_text()) or {}
         except (yaml.YAMLError, OSError) as e:
             log.warning("proxer.yaml does not load, default layout not migrated: %s", str(e).splitlines()[0][:200])
             return []
@@ -1284,7 +1285,7 @@ class Store:
         with self.lock:
             for f in sorted(self.vms_dir.glob("*.yaml")):
                 try:
-                    data = yaml.safe_load(f.read_text())
+                    data = yamlcache.load(f.read_text())
                 except (yaml.YAMLError, OSError):
                     continue  # a broken file stays as it is (see broken_vms())
                 if not isinstance(data, dict) or ("disk" in data and "disks" in data):
@@ -1306,7 +1307,7 @@ class Store:
         (migrate_split_modules() adds it then) or the workspace has its own module ``disks``."""
         p = self.root / "baseline.yaml"
         try:
-            data = yaml.safe_load(p.read_text()) if p.exists() else None
+            data = yamlcache.load(p.read_text()) if p.exists() else None
         except (yaml.YAMLError, OSError):
             return
         mods = data.get("modules") if isinstance(data, dict) else None
@@ -1335,7 +1336,7 @@ class Store:
                      *sorted(self.images_dir.glob("*.yaml"))]
             for f in files:
                 try:
-                    data = yaml.safe_load(f.read_text())
+                    data = yamlcache.load(f.read_text())
                 except (yaml.YAMLError, OSError):
                     continue  # a broken or missing file stays as it is
                 if not isinstance(data, dict):

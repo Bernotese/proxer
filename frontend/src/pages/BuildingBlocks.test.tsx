@@ -32,7 +32,7 @@ describe('Variables by machine', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
     expect(host.textContent).toContain('port-value')
     await type(host.querySelector<HTMLInputElement>('.search')!, 'domain')
-    expect([...host.querySelectorAll('.var-machine h3')].map((h) => h.textContent)).toEqual(['web-01'])
+    expect([...host.querySelectorAll('.var-machine h2')].map((h) => h.textContent)).toEqual(['web-01'])
     expect(host.textContent).toContain('domain-value')
   })
 })

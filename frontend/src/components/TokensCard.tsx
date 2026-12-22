@@ -44,10 +44,10 @@ export function TokensCard({ onChanged }: { onChanged: () => void }) {
       ))}
       <div className="row gap wrap" style={{ marginTop: 12 }}>
         <input style={{ flex: '1 1 200px' }} placeholder="token name, e.g. laptop-cli" value={name} onChange={(e) => setName(e.target.value)} />
-        <select style={{ width: 130, flex: "0 0 auto" }} value={scope} onChange={(e) => setScope(e.target.value as TokenScope)} title="What the token may do">
+        <select style={{ width: 130, flex: "0 0 auto" }} value={scope} onChange={(e) => setScope(e.target.value as TokenScope)} title="What the token may do" aria-label="What the token may do">
           <option value="read">read</option><option value="write">write</option><option value="admin">admin</option><option value="secrets">secrets only</option>
         </select>
-        <input className="num" type="number" min={1} placeholder="days" title="Expires after this many days (empty = never)" value={days} onChange={(e) => setDays(e.target.value)} />
+        <input className="num" type="number" min={1} placeholder="days" aria-label="Expires after days" title="Expires after this many days (empty = never)" value={days} onChange={(e) => setDays(e.target.value)} />
         <button disabled={!name} onClick={create}>Create token</button>
       </div>
     </Card>

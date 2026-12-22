@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { seen } from '../answers'
 import { api } from '../api'
 import { AppTable } from '../components/AppParts'
 import { Icon } from '../components/icons'
@@ -7,7 +8,7 @@ import { Meter, MiniUsage, fmtBytes, fmtUptime, useLiveStatus } from '../compone
 import { NodeMemory } from '../components/NodeMemory'
 import RunButtons from '../components/RunButtons'
 import { History } from '../components/ServiceChecks'
-import { Badge, Card, Led } from '../components/ui'
+import { Badge, Card, Led, PageSkeleton } from '../components/ui'
 import { useRole } from '../me'
 import { go } from '../router'
 import type { AppOut, AppSetOut, BackupOverview, Job, NodesInfo, RestoreTestBrief, ScheduleRow, ServiceMachine, StatusReport } from '../types'
@@ -25,16 +26,16 @@ const RUNS_SHOWN = 8
 
 const loadServices = () => api.serviceChecks(true)
 type Polled<T> = { data: T | null; error: string | null }
-/** Loads once and then every `ms`, while the tab is visible. An error keeps the data of the last good answer. */
-function usePolled<T>(load: () => Promise<T>, ms = POLL_MS): Polled<T> {
-  const [state, setState] = useState<Polled<T>>({ data: null, error: null })
+/** Starts with the last answer of `url`, loads once and then every `ms`, while the tab is visible. An error keeps the data of the last good answer. */
+function usePolled<T>(load: () => Promise<T>, url: string, ms = POLL_MS): Polled<T> {
+  const [state, setState] = useState<Polled<T>>(() => ({ data: seen<T>(`/api/${url}`), error: null }))
   useEffect(() => {
     let stop = false
     let timer: number | undefined
     const tick = () => {
       if (document.hidden) { timer = window.setTimeout(tick, ms); return }
       load()
-        .then((data) => { if (!stop) setState({ data, error: null }) })
+        .then((data) => { if (!stop) setState((s) => (s.data === data && !s.error ? s : { data, error: null })) })
         .catch((e) => { if (!stop) setState((s) => ({ data: s.data, error: (e as Error).message })) })
         .finally(() => { if (!stop) timer = window.setTimeout(tick, ms) })
     }
@@ -51,6 +52,16 @@ function useNow(ms = POLL_MS) {
   return now
 }
 
+/** True once every part has answered, or after a moment: one slow system must not keep the page empty. What comes later moves the page. */
+const WAIT_MS = 1500
+function useSettled(all: boolean) {
+  const [late, setLate] = useState(false)
+  const [done, setDone] = useState(all)
+  if (all && !done) setDone(true)
+  useEffect(() => { const t = window.setTimeout(() => setLate(true), WAIT_MS); return () => window.clearTimeout(t) }, [])
+  return done || late
+}
+
 const readBackups = () => api.backups()
 const NONE: never[] = []
 const readSets = () => api.appSets()
@@ -60,20 +71,21 @@ const clock = (t: number) => new Date(t * 1000).toLocaleTimeString([], { hour: '
 /** The start page: what needs a person, how the machines are, where there is room, and the day. It only reads; every part links on. */
 export default function Dashboard() {
   const live = useLiveStatus()
-  const vms = usePolled(api.vms)
-  const hosts = usePolled(api.hosts)
-  const jobs = usePolled(api.jobs, 10000)
-  const updates = usePolled(api.updates)
-  const drift = usePolled(api.drift)
-  const nodes = usePolled(api.nodes)
-  const certs = usePolled(api.certificates)
-  const services = usePolled(loadServices)
-  const schedules = usePolled(api.schedules)
-  const backups = usePolled(readBackups, 5 * 60_000)
-  const apps = usePolled(api.apps)
-  const sets = usePolled(readSets, 5 * 60_000)
-  const tests = usePolled(readTests, 5 * 60_000)
+  const vms = usePolled(api.vms, 'vms')
+  const hosts = usePolled(api.hosts, 'hosts')
+  const jobs = usePolled(api.jobs, 'jobs', 10000)
+  const updates = usePolled(api.updates, 'updates')
+  const drift = usePolled(api.drift, 'drift')
+  const nodes = usePolled(api.nodes, 'nodes')
+  const certs = usePolled(api.certificates, 'certificates')
+  const services = usePolled(loadServices, 'service-checks?history=true')
+  const schedules = usePolled(api.schedules, 'schedules')
+  const backups = usePolled(readBackups, 'backups', 5 * 60_000)
+  const apps = usePolled(api.apps, 'apps')
+  const sets = usePolled(readSets, 'app-sets', 5 * 60_000)
+  const tests = usePolled(readTests, 'restore-tests', 5 * 60_000)
   const { canWrite, limited } = useRole()
+  const settled = useSettled([vms, hosts, jobs, apps, updates, drift, nodes, certs, services, schedules, backups].every((p) => p.data || p.error) && !!live)
   const now = useNow()
 
   const reports = useMemo(() => updates.data?.vms ?? {}, [updates.data])
@@ -98,6 +110,7 @@ export default function Dashboard() {
   const virtual = machines.filter((m) => m.kind !== 'host')
   const going = data.jobs.filter((j) => j.status === 'running' || j.status === 'queued').length
 
+  if (!settled) return <PageSkeleton title="Overview" />
   return (
     <>
       <header className="page-head">
@@ -119,7 +132,7 @@ export default function Dashboard() {
       {firstRun && (
         <section className="card stack-gap" aria-label="Getting started">
           <div className="empty">
-            <h3>Create the first machine</h3>
+            <h2>Create the first machine</h2>
             <p className="muted">Build an OS image, then create the first machine. A server that already runs is added as hardware.</p>
             <div className="row gap wrap">
               {canWrite && <button className="primary" onClick={() => go('/vms/new')}><Icon name="plus" />Create a machine</button>}
@@ -273,7 +286,7 @@ function Today({ jobs, schedules, now }: { jobs: Job[] | null; schedules: Schedu
     <Card title="Today" mark={<IconTile look={['activity', AREA_HUE.activity]} size={14} />} actions={<More href="#/runs">All runs</More>}>
       {!jobs && <p className="dash-note muted" role="status">Loading the runs…</p>}
       {(coming.length > 0 || later) && <>
-        <h4 className="over-part">Still to come</h4>
+        <h3 className="over-part">Still to come</h3>
         <ul className="dash-list">
           {coming.map((r) => (
             <li key={r.id}><a className="dash-row over-line" href="#/schedules">
@@ -288,7 +301,7 @@ function Today({ jobs, schedules, now }: { jobs: Job[] | null; schedules: Schedu
           </a></li>}
         </ul>
       </>}
-      {jobs && <h4 className="over-part">So far</h4>}
+      {jobs && <h3 className="over-part">So far</h3>}
       {jobs && runs.length === 0 && <p className="dash-note muted">{last ? <>Nothing ran today. The last run: <a href={`#/jobs/${last.id}`}>{runTitle(last)}</a>, {last.status} {ago(last.finished ?? last.created)}.</> : 'No runs yet. A run starts from the rollout page, a job or a schedule.'}</p>}
       {runs.length > 0 && <ul className="dash-list">
         {runs.slice(0, RUNS_SHOWN).map(({ job: j, times }) => {

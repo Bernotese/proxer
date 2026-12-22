@@ -17,6 +17,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.requests import ClientDisconnect
 
 from . import __version__, logs
@@ -567,6 +568,9 @@ class BodyLimit:
         await self.app(scope, counted_receive, guarded_send)
 
 
+# The UI is 1 MB of text and most of it travels over a home network: a tenth of the time with gzip. Live logs (SSE)
+# are left alone by the middleware.
+app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)
 app.add_middleware(BodyLimit)  # added last = outermost: it also covers what the login guard refuses
 
 
@@ -3061,10 +3065,20 @@ def mcp_no_stream() -> Response:
 
 # --- web UI --------------------------------------------------------------------
 if STATIC_DIR.exists():
-    app.mount("/assets", StaticFiles(directory=STATIC_DIR / "assets"), name="assets")
+    class Assets(StaticFiles):
+        """Their names change with their content (Vite), so a browser never has to ask again."""
+
+        async def get_response(self, path: str, scope: Any) -> Response:
+            r = await super().get_response(path, scope)
+            if r.status_code in (200, 304):
+                r.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            return r
+
+    app.mount("/assets", Assets(directory=STATIC_DIR / "assets"), name="assets")
 
     @app.get("/{full_path:path}", include_in_schema=False)
     def spa(full_path: str) -> FileResponse:
         if full_path.startswith("api/"):
             raise HTTPException(404)
-        return FileResponse(STATIC_DIR / "index.html")
+        # asked every time: it names the files of the version that runs
+        return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})

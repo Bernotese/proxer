@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { seen } from './answers'
 import { api } from './api'
 import type { HubCatalog, HubSource, HubState, Module, ModuleHub } from './types'
 
@@ -68,7 +69,7 @@ export function useHubSources(skip = false): HubSource[] | undefined {
 }
 
 export function useHub() {
-  const [hub, setHub] = useState<HubCatalog | null>(null)
+  const [hub, setHub] = useState(() => seen<HubCatalog>('/api/hub'))
   const [error, setError] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const load = () => api.hub().then((h) => { setHub(h); setError(null) }).catch((e) => setError((e as Error).message))

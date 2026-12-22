@@ -24,6 +24,7 @@ The workflow runs for pull requests, for pushes to `main`, for tags `vX.Y.Z`, an
 ## Workflow
 
 - `main` stays green. Work goes on a branch, then a pull request, and is merged once the checks pass.
+  Under a larger feature pull request, comment `@coderabbitai review` first and fix its justified remarks before the merge.
 - To release, bump `__version__` in `backend/proxer/__init__.py` (and `pyproject.toml`), merge,
   then tag `vX.Y.Z` on `main`. The workflow publishes the wheel as a GitHub release.
 - The tag **is** the release: the installer and `proxer-update` install the newest tag `vX.Y.Z`
