@@ -32,7 +32,8 @@ CHECK_TYPES: dict[str, set[str]] = {
     "service": set(),
     "command": set(),
 }
-COMMON = {"name", "when", "loop", "timeout", "wait"}
+# isolated: false = it needs another machine or the internet, so a restore test does not ask it in its copy
+COMMON = {"name", "when", "loop", "timeout", "wait", "isolated"}
 TIMEOUT, WAIT = 5, 60  # seconds: one attempt; how long a run keeps asking after it applied the module
 LIMITS = {"timeout": (1, 60), "wait": (0, 900)}
 MAX_REASON = 200
@@ -126,6 +127,8 @@ def normalize(raw: dict) -> dict[str, Any]:
         raise CheckError(f"'{kind}' is empty")
     out: dict[str, Any] = {"name": " ".join(check_label(raw).split())[:100], "type": kind, "target": value,
                            "timeout": _number(raw, "timeout", TIMEOUT), "wait": _number(raw, "wait", WAIT)}
+    if raw.get("isolated") is not None and str(raw["isolated"]).lower() in ("false", "no", "0"):
+        out["isolated"] = False
     if kind == "http":
         try:
             u = urlsplit(value)

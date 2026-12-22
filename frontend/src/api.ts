@@ -8,7 +8,7 @@ import type { ChannelStatus, CommitDetail, NotifyChannel, NotifyEventInfo, Pendi
   Certificate, CertificateOut, NextAddress, Subnet, SubnetList, SubnetOut, EnvIn, EnvSubjects, Me, SecretEnv, User, UserRole,
   Integration, IntegrationDetail, IntegrationOut, IntegrationTest, IntegrationType,
   Host, HostAnalysis, HostImport, HostList, HostOut, MachineRef,
-  BackupOverview, BackupServer, BackupSetup, BackupSetupIn, NasDetail, NasOverview, NasShareKind, ProxyDetail, ProxyImportEntry, ProxyNotImported, ProxyOptions,
+  BackupOverview, BackupServer, BackupSetup, BackupSetupIn, NasDetail, NasOverview, RestoreLook, RestoreTest, RestoreTestList, NasShareKind, ProxyDetail, ProxyImportEntry, ProxyNotImported, ProxyOptions,
   HubAppSetPreview, HubCatalog, HubImageAdded, HubImageDetail, HubInstallResult, HubPreview, HubUpdateResult, HubUpdates,
 } from './types'
 import type { GitRemoteStatus, GitRemoteTest, OpenChanges } from './types'
@@ -282,6 +282,12 @@ export const api = {
   backupSetup: () => req<BackupSetup>('GET', '/api/backups/setup'),
   createBackupSetup: (body: BackupSetupIn) =>
     req<{ id: string; machine: string; job: string; schedule_job: string }>('POST', '/api/backups/setup', body),
+  restoreTests: () => req<RestoreTestList>('GET', '/api/restore-tests'),
+  restoreTest: (id: string) => req<RestoreTest>('GET', `/api/restore-tests/${encodeURIComponent(id)}`),
+  addRestoreNote: (id: string, text: string) => req<unknown>('POST', `/api/restore-tests/${encodeURIComponent(id)}/notes`, { text }),
+  lookAtCopy: (id: string, body: { what: RestoreLook; name: string }) =>
+    req<{ what: RestoreLook; text: string }>('POST', `/api/restore-tests/${encodeURIComponent(id)}/look`, body),
+  finishRestoreTest: (id: string) => req<unknown>('POST', `/api/restore-tests/${encodeURIComponent(id)}/finish`),
   nas: (id: string) => req<NasDetail>('GET', `/api/integrations/${encodeURIComponent(id)}/nas`),
   nasOverview: (id: string) => req<NasOverview>('GET', `/api/integrations/${encodeURIComponent(id)}/nas/overview`),
   adoptNasItem: (id: string, body: { kind: NasShareKind; key: string; id: number | null }) =>

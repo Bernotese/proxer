@@ -127,6 +127,7 @@ from .pipelines import HookLimiter, TriggerTokens, resolve_params, scope_preview
 from .proxmox import ProxmoxError, StatusReport, StatusService
 from .proxy_api import register as register_proxy
 from .proxy_api import store_certificates
+from .restore_api import register as register_restore
 from .rollout import rollout_preview
 from .scheduler import Scheduler, next_runs
 from .servicechecks import ServiceMonitor
@@ -318,6 +319,7 @@ async def lifespan(_: FastAPI):
             log.warning("%s: %s does not load and is ignored: %s", kind, name, str(why)[:300])
     scheduler.start()
     monitor.start()
+    engine.restores.start()
     gitsync.start()
     for job in runner.interrupted:  # failed while nobody was there to say so
         notifier.run_ended(job, None, "failed")
@@ -327,6 +329,7 @@ async def lifespan(_: FastAPI):
     yield
     scheduler.stop()
     monitor.stop()
+    engine.restores.stop()
     gitsync.stop()
     notifier.flush(5)
     if in_use is not None:
@@ -2369,7 +2372,9 @@ def start_job(body: JobIn, request: Request) -> dict:
     certificate uploads that are no longer wanted), nas-check and nas-apply (datasets, volumes and shares of a
     NAS connection, the same way; nas-apply option delete = false keeps shares that are no longer wanted),
     pbs-check and pbs-apply (retention, garbage collection and verification of a backup connection), vm-backup
-    (back up one machine, or every one without a target; options storage and mode), certificate (issue or
+    (back up one machine, or every one without a target; options storage and mode), restore-test (restore the newest
+    backup of a machine as a copy without a network, check it and delete it; target = machine, or options.count for
+    those that have waited longest; the report is in GET /api/restore-tests), certificate (issue or
     renew; target = certificate id,
     or none for every enabled one that is due; options.force renews before it is due), service-check (ask the
     service checks of the modules; target = machine or all; the answers are in GET /api/service-checks),
@@ -3001,6 +3006,7 @@ def _setup_secret(request: Request, name: str, description: str) -> None:
 register_backups(app, store=store, engine=engine, machines=_machines, actor=_actor, error=_integration_error,
                  put_integration=put_integration, create_vm=create_vm, put_jobdef=put_jobdef,
                  install=_install_for_setup, new_secret=_setup_secret, token=status.token)
+register_restore(app, store=store, engine=engine, machines=_machines, actor=_actor)
 
 
 # --- before an update of Proxer itself (proxer/updatecheck.py) ----------------------------------

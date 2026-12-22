@@ -82,7 +82,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: shellcheck --version && shellcheck install/*.sh backend/proxer/engine/bootstrap.sh .github/scripts/*.sh
+      - run: shellcheck --version && shellcheck install/*.sh backend/proxer/engine/*.sh .github/scripts/*.sh
       # The host installer's storage mount and update snapshot, with stand-ins for pct and pvesh.
       - run: .github/scripts/host-test.sh
       # The release manifest and its check in both installers, with a small repository as the release.

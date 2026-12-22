@@ -178,6 +178,6 @@ cd backend && ruff check . && pytest -q -n auto
 make -C .. lock && git diff --exit-code requirements.lock     # the lockfile is up to date
 python -c "from proxer.engine.modules import load_modules; print({k: v.errors for k, v in load_modules().items()})"
 cd ../frontend && npm run lint && npx tsc -b && npm test && npm run build
-shellcheck install/*.sh backend/proxer/engine/bootstrap.sh && .github/scripts/host-test.sh && .github/scripts/release-test.sh
+shellcheck install/*.sh backend/proxer/engine/*.sh && .github/scripts/host-test.sh && .github/scripts/release-test.sh
 pip install pip-audit && .github/scripts/deps-audit.sh python && .github/scripts/deps-audit.sh npm
 ```

@@ -254,6 +254,7 @@ And these keys, all optional:
 | `when`, `loop` | As in steps |
 | `timeout` | Seconds for one attempt, 1 to 60 (default 5) |
 | `wait` | Seconds a run keeps asking before it calls the service down, 0 to 900 (default 60); raise it for slow starters |
+| `isolated` | `false`: it needs another machine or the internet, so a [restore test](user-guide.md#restore-test-does-the-backup-really-work) does not ask it in its copy. An `http` or `tcp` check of another address is left out there anyway |
 
 - Values are templates with `inputs`, `vm` and `facts`, but **without secrets**: a check is stored and shown as it is.
   For a page behind a login, expect the status it gives without one (`expect: [200, 401]`); for "anything but a server

@@ -34,7 +34,7 @@ from ..models import DATA_DISK_SLOT, MAX_DATA_DISKS, VM, DataDisk, Network, Sett
 from ..proxmox import ProxmoxClient, ProxmoxError
 from . import EngineError, Reporter, cancelled
 from . import containers as ct
-from .pveconf import NET_MODELS, nic_mac, normalize_ipconfig, parse_kv, size_gb, tags_of
+from .pveconf import COPY_IDS, NET_MODELS, nic_mac, normalize_ipconfig, parse_kv, size_gb, tags_of
 
 log = logging.getLogger(__name__)
 
@@ -572,8 +572,8 @@ def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | No
         for c in p.changes:
             c.machine = p.vm.type
     for r in rows:
-        if row_managed(r) and IMAGE_TAG not in tags_of(r.get("tags")) and not r.get("template") \
-                and int(r["vmid"]) not in claimed:
+        if row_managed(r) and int(r["vmid"]) not in COPY_IDS and IMAGE_TAG not in tags_of(r.get("tags")) \
+                and not r.get("template") and int(r["vmid"]) not in claimed:
             out.orphans.append(Change(str(r.get("name")), "destroy", vmid=int(r["vmid"]), destructive=True,
                                       current=r.get("node"), machine="container" if r.get("type") == "lxc" else "vm",
                                       note="tagged 'proxer' on Proxmox but no longer in the spec"))

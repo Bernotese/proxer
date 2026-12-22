@@ -33,6 +33,8 @@
 # PROXER_VERSION           release to install: latest (default, the newest tag vX.Y.Z) or e.g. 0.10.0
 # PROXER_REF               development only: a branch instead of a release
 # PROXER_BACKUP_ENCRYPT    yes (default): backups are encrypted, the passphrase is shown once at the end
+# PROXER_RESTORE_NET       yes (default): also make the network of the restore tests, a bridge vmbrtest without
+#                          a port and without an address, and a card on it for the container
 # PROXER_VERIFY            how what is downloaded is checked before it runs, against the manifest
 #                          (SHA256SUMS) of its release and the manifest's signature: auto (default;
 #                          a release from before releases were signed passes with a warning),
@@ -49,6 +51,7 @@ PROXER_VERSION="${PROXER_VERSION:-}"
 PROXER_REF="${PROXER_REF:-}"
 PROXER_BACKUP_ENCRYPT="${PROXER_BACKUP_ENCRYPT:-yes}"
 PROXER_VERIFY="${PROXER_VERIFY:-auto}"
+PROXER_RESTORE_NET="${PROXER_RESTORE_NET:-yes}"
 PROXER_RELEASE_URL="${PROXER_RELEASE_URL:-}"
 # Where the in-container installer is downloaded from when this script does not run from a
 # checkout; set_raw fills in the default once the version is known.
@@ -157,6 +160,7 @@ in the web UI) PROXER_STORAGE_ID PROXER_STORAGE_PATH PROXER_REPO (git URL; defau
 checkout this script runs from) PROXER_REPO_TOKEN (access token for a private repository) PROXER_RAW
 PROXER_VERSION (latest (default) or a release such as 0.10.0) PROXER_REF (development: a
 branch instead of a release) PROXER_BACKUP_ENCRYPT (yes/no: encrypted backups, default yes)
+PROXER_RESTORE_NET (yes/no: the bridge vmbrtest for restore tests, which leads nowhere, default yes)
 PROXER_VERIFY (auto/require/no: the check of what is downloaded against the manifest of its release)
 PROXER_SNAPSHOT (yes/no: snapshot of the container before an update, default yes). For an update,
 PROXER_CTID names the container and PROXER_VERSION the release (default: the latest).
@@ -597,7 +601,7 @@ settings_form() {
     "Template storage" "Bridge" "VLAN tag" "IPv4 address" "Gateway" "HTTPS port" "HTTP port"
     "VM pool" "VM storage" "API token")
   [[ -n "$PROXER_SOURCE" ]] || order+=("Version" "Repository" "Access token")
-  order+=("Backups" "Install")
+  order+=("Backups" "Restore tests" "Install")
   local sel="Install" problem items opts key i rows height text
   while true; do
     problem="$(check_settings)" || true
@@ -624,6 +628,7 @@ settings_form() {
         "Repository") items+=("$key" "$REPO_URL") ;;
         "Access token") items+=("$key" "$(if [[ -n "$REPO_CRED" ]]; then echo "set"; else echo "none (public repository)"; fi)") ;;
         "Backups") items+=("$key" "$(if [[ "$PROXER_BACKUP_ENCRYPT" == yes ]]; then echo "encrypted"; else echo "not encrypted"; fi)") ;;
+        "Restore tests") items+=("$key" "$(if [[ "$PROXER_RESTORE_NET" == yes ]]; then echo "add the bridge vmbrtest for them"; else echo "no network for them"; fi)") ;;
         "Install") items+=("$key" "create the container with these settings") ;;
       esac
     done
@@ -686,6 +691,7 @@ settings_form() {
         ;;
       "Access token") edit_token ;;
       "Backups") yesno PROXER_BACKUP_ENCRYPT "$sel" "Encrypt the daily backups?\n\nThe passphrase is created in the container and shown once at the end. Without it a backup cannot be restored." ;;
+      "Restore tests") yesno PROXER_RESTORE_NET "$sel" "Prepare this host for restore tests?\n\nA test starts a copy of a machine from its backup, on a network of its own. This adds the bridge vmbrtest to /etc/network/interfaces, without a port and without an address, and a second network card on it for the container. Tests only run when you start or schedule them." ;;
       "Install")
         if problem="$(check_settings)"; then
           repo_ok && return 0
@@ -753,6 +759,7 @@ Shared storage: $STORAGE_ID ($STORAGE_PATH -> $STORAGE_MOUNT in the container)
 VM defaults:    node $NODE, storage ${VM_STORAGE:-?}, bridge $BRIDGE
 Source:         ${PROXER_SOURCE:-$REPO_URL ($(source_label)$([[ -z "$REPO_CRED" ]] || echo ", with access token"))}
 Backups:        $(if [[ "$PROXER_BACKUP_ENCRYPT" == yes ]]; then echo encrypted; else echo "not encrypted"; fi)
+Restore tests:  $(if [[ "$PROXER_RESTORE_NET" == yes ]]; then echo "bridge vmbrtest, which leads nowhere"; else echo "no network for them"; fi)
 EOF
 }
 
@@ -913,6 +920,57 @@ create_container() {
     sleep 1
   done
   die "The container has no network/DNS after 60s (check bridge '$BRIDGE' and IP '$IP')."
+}
+
+# --- the network of the restore tests ----------------------------------------------------------
+# A copy of backend/proxer/engine/restore-net.sh, which the web UI shows for existing installs
+# (a test compares the two).
+restore_net_script() {
+  cat <<'RESTORE_NET'
+#!/bin/bash
+# The network of Proxer's restore tests: the bridge vmbrtest, which leads nowhere (no port, no address),
+# and a second network card on it for Proxer's container. Nothing else on this host changes. Run as root.
+set -eu
+CT="${CT:-$(grep -lE '^tags:.*[ ;,]proxer($|[ ;,])' /etc/pve/lxc/*.conf | xargs grep -LE '^tags:.*proxer-(ct|restore)' | sed 's/.*\///;s/\.conf//')}"
+case "$CT" in '' | *[!0-9]*) echo "Which container is Proxer? Run this again with CT=<its ID>: ${CT:-none found}"; exit 1 ;; esac
+F=/etc/network/interfaces
+if ! grep -q '^iface vmbrtest ' "$F"; then
+  if [ -e "$F.new" ]; then echo "There are network changes waiting in Proxmox: apply or revert them first."; exit 1; fi
+  cp -p "$F" "$F.before-proxer"
+  cat >>"$F" <<'IFACE'
+
+auto vmbrtest
+iface vmbrtest inet manual
+    bridge-ports none
+    bridge-stp off
+    bridge-fd 0
+    post-up echo 1 > /proc/sys/net/ipv6/conf/vmbrtest/disable_ipv6
+    post-up echo 1 > /proc/sys/net/ipv4/conf/vmbrtest/arp_ignore
+    post-up echo 1 > /proc/sys/net/ipv4/conf/vmbrtest/rp_filter
+    post-up echo 0 > /proc/sys/net/ipv4/conf/vmbrtest/forwarding
+#Restore tests of Proxer. Leads nowhere on purpose: no port, no address
+IFACE
+fi
+[ -d /sys/class/net/vmbrtest ] || ifup vmbrtest </dev/null
+C="$(pct config "$CT")"
+if ! echo "$C" | grep -qE '^net[0-9]+:.*name=restore0'; then
+  N=1
+  while echo "$C" | grep -q "^net$N:"; do N=$((N + 1)); done
+  pct set "$CT" "--net$N" name=restore0,bridge=vmbrtest </dev/null
+fi
+echo "The network for restore tests is ready: vmbrtest, container $CT"
+RESTORE_NET
+}
+
+setup_restore_net() {
+  [[ "$PROXER_RESTORE_NET" == yes ]] || return 0
+  local out
+  if out="$(restore_net_script | CT="$CTID" bash 2>&1)"; then
+    msg_ok "Network for restore tests: bridge vmbrtest, without a port and without an address"
+  else
+    msg_warn "The network for restore tests was not set up: $(tail -n 1 <<<"$out")"
+    printf '   Everything else works without it. The page Backups shows the command to do it later.\n'
+  fi
 }
 
 ct_ip() { pct exec "$CTID" -- hostname -I 2>/dev/null | awk '{print $1}'; }
@@ -1466,6 +1524,7 @@ main() {
   create_token
   install_proxer
   share_storage
+  setup_restore_net
   build_templates
   finish
 }

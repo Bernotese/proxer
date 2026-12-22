@@ -29,6 +29,7 @@ import History from './pages/History'
 import Logs from './pages/Logs'
 import SettingsPage from './pages/Settings'
 import Backups from './pages/Backups'
+import { RestoreReport } from './pages/RestoreTests'
 import DriftPage from './pages/Drift'
 import Runs from './pages/Runs'
 import Storage from './pages/Storage'
@@ -179,7 +180,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
       break
     case 'code': page = <CodeBrowser initial={route.slice(1).join('/')} />; break
     case 'jobs': page = <Jobs route={route.slice(1)} />; break
-    case 'backups': page = <Backups />; break
+    case 'backups': page = route[1] === 'test' && route[2] ? <RestoreReport key={route[2]} id={route[2]} /> : <Backups />; break
     case 'storage': page = <Storage only={route[1]} />; break
     case 'images': page = <Images focus={route[1]} />; break
     case 'integrations':

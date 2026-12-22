@@ -142,7 +142,7 @@ install_packages() {
   msg_info "Installing system packages"
   quiet apt-get update
   quiet apt-get install -y --no-install-recommends \
-    ca-certificates curl git gnupg jq openssh-client openssl python3 python3-venv rsync \
+    ca-certificates curl git gnupg jq nftables openssh-client openssl python3 python3-venv rsync \
     sudo tar unzip xz-utils
   msg_ok "Installed system packages"
 }
@@ -822,6 +822,63 @@ EOF
   fi
 }
 
+# A copy that a restore test started may answer Proxer, and nothing more: it must not open a
+# connection to this container. The rules also hold when the card restore0 is added later.
+protect_restore_net() {
+  cat >/usr/local/lib/proxer-restore-net.nft <<'EOF'
+table inet proxer_restore
+delete table inet proxer_restore
+table inet proxer_restore {
+  chain input {
+    type filter hook input priority -10; policy accept;
+    iifname "restore0" ct state established,related accept
+    iifname "restore0" icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept
+    iifname "restore0" drop
+  }
+  chain forward {
+    type filter hook forward priority -10; policy accept;
+    iifname "restore0" drop
+    oifname "restore0" drop
+  }
+  chain output {
+    type filter hook output priority -10; policy accept;
+    oifname "restore0" meta nfproto ipv4 drop
+  }
+}
+table arp proxer_restore
+delete table arp proxer_restore
+table arp proxer_restore {
+  chain input {
+    type filter hook input priority 0; policy accept;
+    iifname "restore0" drop
+  }
+}
+EOF
+  cat >/etc/systemd/system/proxer-restore-net.service <<'EOF'
+[Unit]
+Description=Firewall of the network for Proxer's restore tests
+Before=network-pre.target
+Wants=network-pre.target
+DefaultDependencies=no
+After=local-fs.target
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /usr/local/lib/proxer-restore-net.nft
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  chmod 0644 /usr/local/lib/proxer-restore-net.nft /etc/systemd/system/proxer-restore-net.service
+  systemctl daemon-reload
+  systemctl enable -q proxer-restore-net.service
+  systemctl restart proxer-restore-net.service 2>/dev/null ||
+    msg_warn "The firewall for restore tests did not start (systemctl status proxer-restore-net)"
+}
+
 check_storage_mount() {
   if [[ -d "$STORAGE_MOUNT" ]] && runuser -u "$SVC_USER" -- test -w "$STORAGE_MOUNT/snippets" 2>/dev/null; then
     msg_ok "Shared storage at $STORAGE_MOUNT is writable"
@@ -890,6 +947,7 @@ main() {
   wait_healthy
   setup_backup_passphrase
   install_backup_timer
+  protect_restore_net
   check_storage_mount
   motd
   if [[ -n "$ROLLBACK_POINT" ]]; then

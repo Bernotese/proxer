@@ -43,6 +43,8 @@ beforeEach(() => {
   ran.length = 0; copied.length = 0
   Object.assign(calls, {
     backups: async () => overview([machine({})]),
+    restoreTests: async () => ({ network: null, command: null, tests: [] }),
+    jobDefs: async () => ({ jobs: [], broken: {} }),
     backupSetup: async () => setup([step('server', 'done')]),
     startJob: async (...a: unknown[]) => { ran.push(a); return { id: 'j1' } },
     runJobDef: async (...a: unknown[]) => { ran.push(['job', ...a]); return { id: 'j2' } },
@@ -65,6 +67,18 @@ describe('machines', () => {
     expect(ran).toEqual([['vm-backup', 'db']])
     await click('1 backup ▾')
     expect(document.querySelectorAll('.backup-list li').length).toBe(1)
+  })
+
+  it('shows the last test that says something, and starts one only when the network is there', async () => {
+    const t = (id: string, result: string) => ({ id, machine: 'web01', state: 'done', result, summary: '', started: NOW, finished: NOW, ready_seconds: null, hold_until: null, leftover: null, job: null, actor: null })
+    const tests = [t('b', 'error'), t('a', 'failed')]
+    calls.restoreTests = async () => ({ network: null, command: null, tests })
+    await show()
+    expect(document.querySelector('td a[href="#/backups/test/a"]')!.textContent).toBe('failed')
+    expect(button('Test the backup of web01')).toBeDefined()
+    calls.restoreTests = async () => ({ network: 'no bridge', command: 'x', tests })
+    await click('Refresh')
+    expect(button('Test the backup of web01')).toBeUndefined()
   })
 
   it('puts what needs somebody first and says which job backs up what', async () => {

@@ -1143,7 +1143,28 @@ class AppInstallOpts(_Opts):
     backup: StrictBool = True
 
 
-OPTION_MODELS: dict[str, type[_Opts]] = {"dns-apply": DnsApplyOpts, "proxy-apply": ProxyApplyOpts,
+class RestoreTestOpts(_Opts):
+    # the backup to restore (its volume ID); left out = the newest one
+    backup: StrictStr | None = Field(None, max_length=300, pattern=r"^[A-Za-z0-9._-]+:[^\s,]+$")
+    # the storage of the copy; left out = the default storage
+    storage: StrictStr | None = None
+    # memory of the copy; left out = as much as the machine has
+    memory_mb: StrictInt | None = Field(None, ge=128, le=1 << 20)
+    # how long the copy gets until somebody can log in to it
+    boot_min: StrictInt = Field(10, ge=1, le=120)
+    # keep the copy this long after the test for a look at it; never in a job definition
+    hold_min: StrictInt = Field(0, ge=0, le=60)
+    # test only this many machines of the scope, those that have waited longest first; without a target
+    count: StrictInt | None = Field(None, ge=1, le=50)
+
+    @field_validator("storage")
+    @classmethod
+    def _storage(cls, v: str | None) -> str | None:
+        return _match(STORAGE_RE, "storage name", v) if v else None
+
+
+OPTION_MODELS: dict[str, type[_Opts]] = {"restore-test": RestoreTestOpts,
+                                         "dns-apply": DnsApplyOpts, "proxy-apply": ProxyApplyOpts,
                                          "nas-apply": NasApplyOpts, "vm-backup": VmBackupOpts,
                                          "certificate": CertificateOpts,
                                          "apply": ApplyOpts, "deploy": ApplyOpts, "destroy": DestroyOpts,
@@ -1166,7 +1187,7 @@ def check_options(action: str, options: dict[str, Any] | None) -> dict[str, Any]
 # --- job definitions (pipelines) -----------------------------------------------------------------
 JobDefAction = Literal["configure", "check", "apply", "deploy", "plan", "drift", "updates", "upgrade",
                        "image-build", "power", "backup", "dns-check", "dns-apply", "proxy-check", "proxy-apply",
-                       "nas-check", "nas-apply", "pbs-check", "pbs-apply", "vm-backup", "certificate",
+                       "nas-check", "nas-apply", "pbs-check", "pbs-apply", "vm-backup", "restore-test", "certificate",
                        "service-check"]
 # Actions whose `target` names a connection (integrations/<id>.yaml); empty = every enabled connection
 # with that capability (DNS for dns-*, proxy for proxy-*, nas for nas-*, backup for pbs-*).
@@ -1245,6 +1266,8 @@ class PipelineStep(BaseModel):
         if "allow_replace" in self.options:
             raise ValueError("options: a job never replaces VMs (allow_replace): a replace deletes the VM and its "
                              "disk; remove the option and confirm the replacement on the Rollout page")
+        if self.action == "restore-test" and {"hold_min", "backup"} & set(self.options):
+            raise ValueError("options: hold_min and backup are for a restore test started by hand")
         if self.action == "upgrade" and "all" in self.options:
             raise ValueError("options.all: the host scope picks the machines of a step")
         if self.target and self.action not in ("image-build", "certificate", *INTEGRATION_ACTIONS):
@@ -1647,6 +1670,7 @@ NOTIFY_EVENTS: dict[str, EventInfo] = {
     "image_failed": EventInfo("Image build failed", "Also inside a job that allows the step to fail"),
     "certificate_failed": EventInfo("Certificate renewal failed", "Also the first issue"),
     "backup_failed": EventInfo("Backup failed", "Backups of machines and Proxer's own nightly backup"),
+    "restore_failed": EventInfo("Restore test failed", "Also one that could not be carried out"),
     "schedule_missed": EventInfo("Schedule missed", "A scheduled job that waited too long for another run, or could "
                                  "not start"),
     "git_failed": EventInfo("Git mirror failed", "The first push that fails, until one works again"),

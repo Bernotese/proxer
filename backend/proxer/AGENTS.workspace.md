@@ -34,7 +34,7 @@ notifications:              # empty = nothing is sent; only admins can change th
     url: https://ntfy.lab.example   # the server's root URL, default https://ntfy.sh
     topic: proxer           # or topic_secret: <vault entry that holds the topic>, never both
     secret: ntfy/token      # vault entry with an access token; optional
-    events: [run_failed, image_failed, certificate_failed, backup_failed, schedule_missed, git_failed,
+    events: [run_failed, image_failed, certificate_failed, backup_failed, restore_failed, schedule_missed, git_failed,
              login_locked, service, drift, vulns]   # = the default; also: updates, machine_changed,
                                            #   certificate_issued, run_succeeded; [] = only jobs that name it
   - type: smtp
@@ -330,6 +330,10 @@ files: `GET /api/backups/setup` lists the steps, `POST /api/backups/setup` with 
 dataset | nfs, schedule, keep}` writes everything, then run the job `backup-setup`. One step is a command a person runs as
 root on the Proxmox host. `GET /api/backups` says which machine has no good backup. Proxer never removes a backup.
 
+`restore-test` restores the newest backup of a machine as a copy on a network that leads nowhere, checks it, writes a report
+(`GET /api/restore-tests`) and deletes the copy; the machine is not touched. Options: `backup`, `storage`, `memory_mb`,
+`boot_min`, `hold_min` (keep the copy for a look; only by hand), `count` (in a job: only so many machines, longest untested first).
+
 ## Subnet file (`subnets/<id>.yaml`)
 
 ```yaml
@@ -559,6 +563,7 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET /api/integrations/{id}/nas`, `GET .../nas/overview`, `POST .../nas/adopt` | NAS connection: last check (`report.items`); live state (pools, disks, alerts, load); take over a dataset or share |
 | `GET/POST /api/apps`, `GET/PUT/DELETE /api/apps/{id}`, `POST /api/apps/preview`, `GET /api/app-sets`, `GET/PUT/DELETE /api/app-sets/{id}`, `POST /api/app-sets/check`, `/api/app-sets/draft` (a set from a compose file or a running app) | apps and app sets |
 | `GET /api/backups`, `GET /api/backups/servers/{id}`, `GET/POST /api/backups/setup` | backups per machine with a state; a backup server read now; the guided setup |
+| `GET /api/restore-tests`, `GET /api/restore-tests/{id}`, `POST .../look`, `.../notes`, `.../finish` | restore tests with their reports; a kept copy: look (read-only), note, delete |
 | `POST /api/jobs {action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `service-check` (ask the service checks of a machine, empty = all), `module-remove` (target machine, `options.module` = id or `<id>@<instance>`: runs the module's `remove` steps, then takes it out of the spec), `app-install` (option `backup`: an update of the app backs up its machines first, false = without), `app-remove` (target = app id), `image-build`, `power` (`options.action`: start, stop, shutdown, reboot, reset), `updates` (option `vulns`), `upgrade` (target VM or `options.all`; options `apt`, `packages`, `docker`, `stacks`, `prune`, `reboot`, and `pilot` + `health_timeout` for a staged update), `dns-check`, `dns-apply` (target connection id or empty; option `delete`), `proxy-check`, `proxy-apply` (the same for proxy connections), `nas-check`, `nas-apply` (the same for NAS connections), `pbs-check`, `pbs-apply` (the same for backup connections, no option), `vm-backup` (target machine or empty = every one; options `storage`, `mode`); `apply`/`deploy` options: `allow_destroy` + `destroy_vmids`, `allow_replace` |
 | `GET /api/jobs`, `GET /api/jobs/{id}`, `GET /api/jobs/{id}/stream`, `POST /api/jobs/{id}/cancel\|rerun` | runs (SSE stream; `pipeline` = stage/step/host status) |
 | `GET /api/files`, `GET /api/history` | workspace files, git log |

@@ -18,6 +18,7 @@ from ..grants import freeze
 from ..models import VM, App, Certificate, Host, Machine, ModuleSelection
 from ..openchanges import OpenChanges
 from ..proxmox import ProxmoxClient, ProxmoxError, StatusService
+from ..restoretests import RestoreTests
 from ..servicechecks import ServiceChecks
 from ..store import BASELINE_SECRETS, JOB_SECRETS, Store, input_secret_name
 from . import EngineError, Reporter, appupdate, cancelled, publish
@@ -68,6 +69,9 @@ class Engine:
         self.template_http = None  # tests put an httpx.Client here (download of a container template)
         # The service checks of every machine and what they said last (proxer/servicechecks.py)
         self.service_state = ServiceChecks(store.state_dir / "service-checks")
+        # The reports of the restore tests, and the copies they made (engine/restoretest.py)
+        self.restores = RestoreTests(store.state_dir / "restore-tests")
+        self.restores.remove = self._remove_copy
         # What of the spec is rolled out, for the changes that are not (proxer/openchanges.py)
         self.open = OpenChanges(store, proxer_key)
         # Called with the service checks whose answer changed in a run: a service that is down or back.
@@ -1188,6 +1192,33 @@ class Engine:
         from .backups import VmBackup
 
         return VmBackup(self, _actor(r)).run(r, names, opts or {}, picked)
+
+    def restore_test(self, r: Reporter, name: str, opts: dict[str, Any] | None = None) -> bool:
+        """Restore the machine's newest backup as a copy without a network, check it and delete it again."""
+        from .restoretest import RestoreTest
+
+        vm = self.store.try_machine(name)
+        if vm is None or isinstance(vm, Host):
+            raise EngineError(f"{name} is a physical host: Proxmox has no backup of it" if vm else
+                              f"no machine named {name} in the spec")
+        return RestoreTest(self, r, vm, opts or {}).run()["result"] in ("passed", "partial")
+
+    def restore_tests(self, r: Reporter, names: list[str] | None = None, opts: dict[str, Any] | None = None) -> bool:
+        """The run ``restore-test``: one machine, or ``count`` of them, one after the other."""
+        from .restoretest import pick
+
+        ok = True
+        for name in names or pick(self, [m.name for m in self.store.list_machines()], (opts or {}).get("count")):
+            if cancelled(r):
+                r.log("! cancelled: the remaining machines are not tested")
+                return False
+            ok = self.restore_test(r, name, opts) and ok
+        return ok
+
+    def _remove_copy(self, rep: dict) -> None:
+        from .restoretest import remove_copy
+
+        remove_copy(self, rep)
 
     # --- certificates ------------------------------------------------------------------
     def certificates(self, r: Reporter, target: str | None = None, force: bool = False,

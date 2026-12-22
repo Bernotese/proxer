@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from .engine.pveconf import parse_kv
+from .engine.pveconf import COPY_TAG, parse_kv, tags_of
 from .models import VM, AddressRange, Network, Reservation, Subnet
 from .proxmox import ProxmoxClient, ProxmoxError
 from .store import Store
@@ -200,7 +200,8 @@ class Ipam:
         networks: list[dict] = []
         c = self.client()
         try:
-            guests = [g for g in c.cluster_vms() if g.get("vmid") not in ours]
+            guests = [g for g in c.cluster_vms() if g.get("vmid") not in ours
+                      and COPY_TAG not in tags_of(g.get("tags"))]  # a copy has its original's address, unseen
             try:
                 interfaces = c.get(f"/nodes/{node}/network") or []
             except ProxmoxError as e:
