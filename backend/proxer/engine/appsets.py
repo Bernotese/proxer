@@ -281,11 +281,13 @@ def _lint_once(aset: AppSet, folder: Path) -> list[str]:
         data = p.read_bytes()
         h.update(f"\0{p.name}\0{len(data)}\0".encode("utf-8", "surrogateescape") + data)
     key = h.digest()
-    if key not in _linted:
+    found = _linted.get(key)
+    if found is None:
+        found = lint_set(aset, folder)
         if len(_linted) >= 500:
             _linted.clear()
-        _linted[key] = lint_set(aset, folder)
-    return list(_linted[key])
+        _linted[key] = found
+    return list(found)
 
 
 def set_files(folder: Path) -> dict[str, str]:
