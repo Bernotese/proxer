@@ -1,6 +1,6 @@
 # Proxer user guide
 
-This guide covers day-to-day use of Proxer 0.6: installing it, connecting it to Proxmox, building
+This guide covers day-to-day use of Proxer 0.16: installing it, connecting it to Proxmox, building
 images, creating and changing VMs, configuring them with modules, handling drift, and keeping
 Proxer itself backed up and up to date.
 
@@ -69,7 +69,7 @@ The UI, the API and this guide use these words in one meaning each.
 
 | Word | Meaning |
 |---|---|
-| **Job** (job definition) | A saved pipeline, `jobs/<id>.yaml`: stages of steps, with triggers. Listed under Jobs > Job definitions. API: `/api/job-defs`. |
+| **Job** (job definition) | A saved pipeline, `jobs/<id>.yaml`: stages of steps, with triggers. Listed under Activity > Jobs, in the card **Job definitions**. API: `/api/job-defs`. |
 | **Run** | One execution with a log and a status (`queued`, `running`, `succeeded`, `failed`, `cancelled`). Either a run of a job definition or an **ad-hoc run** of a single action started from a page, the CLI or the API. API: `/api/jobs` (the API calls a run a "job" for historical reasons). |
 | **Plan** | What an apply would change on Proxmox, computed without changing anything. Shown as stage 2 of the Rollout page; also `proxer plan` and `GET /api/plan`. There is no separate Plan button. |
 | **Apply** | Carry out the plan on Proxmox. Rollout page: "Infrastructure only". |
@@ -83,7 +83,7 @@ The UI, the API and this guide use these words in one meaning each.
 | **Adopt** | Resolve infrastructure drift the other way: write Proxmox's value into the spec (a commit). |
 | **Fix** | Resolve guest drift: a configure run on that machine. |
 | **App set**, **app** | A template of an application made of modules, `sets/<id>/<version>/`, and one installation of it on a machine, `apps/<id>.yaml` ([app-sets.md](app-sets.md)). |
-| **Connection** | One external application Proxer manages over its API (a DNS server, Nginx Proxy Manager), `integrations/<id>.yaml`. Listed under Settings > Connections; its records or proxy hosts are under Network. |
+| **Connection** | One external application Proxer manages over its API (a DNS server, Nginx Proxy Manager, TrueNAS, Proxmox Backup Server), `integrations/<id>.yaml`. Listed under Settings > Connections; its records or proxy hosts are under Network, NAS shares and backups under Storage and backups. |
 | **Take over** | Make a DNS record, a proxy host or a dataset or share on a NAS that exists already, and that Proxer did not create, one of Proxer's, so an apply may change it. |
 | **Proxy host** | One entry of Nginx Proxy Manager: a set of domain names forwarded to a target. Proxer identifies it by its domain names. |
 
@@ -95,7 +95,7 @@ The UI, the API and this guide use these words in one meaning each.
 
 - Proxmox VE **8.4 or newer**, or 9. Image builds need the `import` content type, which arrived in
   8.4. On 8.0 to 8.3 you can only clone existing templates.
-- A single node. `default_node` in Settings selects it. Clusters are planned for a later release.
+- Tested on a single node; `default_node` in Settings selects it. Multi-node clusters are not tested.
 - Internet access from the host and from the container: Debian and Ubuntu mirrors, cloud images,
   and nodejs.org for the one-time UI build.
 - Guests: Ubuntu or Debian (apt and systemd).
@@ -151,8 +151,10 @@ form starts with:
 | Restore tests | the bridge `vmbrtest`, which leads nowhere, and a card on it for the container | `PROXER_RESTORE_NET=yes\|no` |
 
 Only as environment variables: `PROXER_TLS=no` (plain HTTP on `PROXER_PORT`), `PROXER_STORAGE_ID`
-and `PROXER_STORAGE_PATH` (the shared storage, default `proxer` at `/var/lib/proxer-storage`) and
-`PROXER_REF` (development: a branch instead of a release).
+and `PROXER_STORAGE_PATH` (the shared storage, default `proxer` at `/var/lib/proxer-storage`),
+`PROXER_VERIFY` (the check of a release against its signed manifest, `auto`, `require` or `no`;
+[reference](reference.md#verified-installation)) and `PROXER_REF` (development: a branch instead
+of a release).
 
 The ports can be the standard ones (HTTPS `443`, HTTP `80`). The service still runs as its own user
 `proxer`, not as root: for a port below 1024 its systemd unit gets the one capability to bind it
@@ -535,9 +537,11 @@ They are on the Users page. See [section 12](#12-api-tokens-and-cli).
 ## 5. Images
 
 An *image* is an OS cloud image that Proxer turns into a ready-to-clone Proxmox
-templates. New VMs are always cloned from the **newest** template of their image.
+template. New VMs are always cloned from the **newest** template of their image.
 
-Built in: `ubuntu-26.04`, `ubuntu-24.04`, `ubuntu-22.04`, `debian-13`, `debian-12` (all amd64).
+Proxer itself brings no image definitions. They come from the [hub](hub.md) (**From the hub**, see
+below), or you write your own (**Own image**). The official hub offers `ubuntu-26.04`, `ubuntu-24.04`,
+`ubuntu-22.04`, `debian-13` and `debian-12` (all amd64).
 
 ### Build an image
 
@@ -679,7 +683,7 @@ An existing machine shows the same four areas as tabs, in any order.
 | Type | **Virtual machine** or **Container (LXC)**, see [Containers](#containers-lxc). Fixed once the machine is saved. |
 | Name | Lowercase letters, digits and dashes, must start with a letter, at most 63 characters. It becomes the file name and the VM name. It cannot be renamed later. |
 | Description | Shown as the VM's notes in Proxmox |
-| Image | An image id, or a static template key. A new machine starts with the first image that is built. Changing it on an existing VM **replaces the VM**: it is destroyed and built again and all data on its disks is lost. That only happens in a run with the "Allow replacing" tick (see [Change a machine](#change-a-machine)). |
+| Image | An image id, or a static template key. A new machine starts with the default image; without one, with the first image that is built. Changing it on an existing VM **replaces the VM**: it is destroyed and built again and all data on its disks is lost. That only happens in a run with the "Allow replacing" tick (see [Change a machine](#change-a-machine)). |
 | Node | Empty means `default_node`. Changing it on an existing VM replaces the VM in the same way. |
 | VM ID | Empty means the next free ID. Proxer writes the ID into the file after creating the VM. Locked once the VM exists on Proxmox. |
 | Tags | Comma separated. `proxer` is always added. |
@@ -689,7 +693,8 @@ An existing machine shows the same four areas as tabs, in any order.
 | Check the modules on the guest during drift checks (step Modules) | `guest_drift`, see [section 8](#8-drift-adopt-revert-fix) |
 
 **Size:** Small (2 vCPU, 2 GB, 32 GB disk), Medium (4 vCPU, 4 GB, 64 GB) or Large (8 vCPU, 16 GB,
-128 GB), or **Custom** for your own CPU cores, memory (MiB) and disk size (GB). This is the boot disk; a new
+128 GB), or **Custom** for your own CPU cores, memory (MiB) and disk size (GB). Containers have smaller
+sizes: Small (1 vCPU, 512 MB, 8 GB), Medium (2, 2 GB, 16 GB), Large (4, 4 GB, 32 GB). This is the boot disk; a new
 machine starts with the size of the default layout. Further disks with their partitions are under
 **Data disks** ([Disks and partitions](#disks-and-partitions)). Disks can only **grow**.
 Shrinking shows an error in the plan. The storage is used when the VM is created; changing it
@@ -823,7 +828,7 @@ of user or SSH keys in the spec does not reach a container that exists; use the 
 
 ### Network cards
 
-A machine has one to eight network cards (Network tab). Card 0 (`net0`) is the primary one: it
+A machine has one to eight network cards (Network & access). Card 0 (`net0`) is the primary one: it
 usually carries the default gateway, and Proxer connects to its address (the static one, or what
 the guest agent reports for that card). Further cards are `net1`, `net2`, … on Proxmox, each with
 its own bridge, VLAN tag and DHCP or static address (cloud-init `ipconfig<N>`). Give a gateway only
@@ -1112,8 +1117,9 @@ listed as skipped with the reason. The result is kept in `.proxer/updates.json` 
 
 This starts an `upgrade` run, which checks the machine again at the end. To update on a
 schedule, create a job with an `upgrade` step and a cron schedule (see
-[section 9](#9-jobs-pipelines-runs-and-history)); the Schedules page only lists schedules. There
-is no built-in automatic update check: schedule a job with an `updates` step for that.
+[section 9](#9-jobs-pipelines-runs-and-history)); the Schedules page only lists schedules. An
+automatic update check is off by default: switch it on under **Settings > Notifications > Checks and
+alerts** (see [below](#known-vulnerabilities)) or schedule a job with an `updates` step.
 
 #### Staged updates
 
@@ -1416,6 +1422,9 @@ them into `modules/` once, unchanged. These are the modules of the official hub:
 | `postgresql` | PostgreSQL with one database and its owner | `db_name`, `db_user`, `db_password` (secret), `listen_all`, `allow_from` |
 | `mariadb` | MariaDB with one database and user. Conflicts with `mysql`. | `db_name`, `db_user`, `db_password` (secret, required), `listen_all` |
 | `mysql` | MySQL (LTS) from the official MySQL repository with one database and user, amd64 only. Conflicts with `mariadb`. | `release`, `db_name`, `db_user`, `db_password` (secret, required), `listen_all` |
+| `postgresql-database` | A database and its user for an app on a PostgreSQL server that is there already; Proxer adds it for apps | `name`, `password` (secret, required), `client`, `container`, `port`, `extensions`, `min_version` |
+| `mysql-database` | The same on a MariaDB or MySQL server | `name`, `password` (secret, required), `client`, `container`, `port`, `min_version` |
+| `proxmox-backup-server` | Proxmox Backup Server with a datastore on an NFS share, for a Debian 13 machine of its own; set up from the Backups page | `datastore`, `nfs`, `password` (secret, required), `storage_password` (secret, required), `subscription` |
 | `database-dumps` | Finds every PostgreSQL, MariaDB and MySQL server of the machine and of its running Docker containers and dumps each database once a day into `/var/backups/databases` | `time`, `keep_days`, `directory`, `containers`, `exclude` |
 | `restic-backup` | Encrypted daily backup of folders (the dumps included) to a NAS folder, S3, SFTP or a REST server, with retention and a weekly check | `repository`, `password` (secret, required), `access_key`, `secret_key` (secret), `paths`, `exclude`, `time`, `keep_daily`, `keep_weekly`, `keep_monthly`, `check`, `allow_local` |
 | `node-exporter` | Prometheus node exporter for host metrics, port 9100 | `port`, `listen_address`, `collectors`, `disabled_collectors`, `extra_args` |
@@ -1479,10 +1488,10 @@ Example: your home network is 192.168.1.0/24 on `vmbr0`, the internal network is
 1. **Proxmox:** create the internal bridge once (node → System → Network → Create → Linux Bridge
    `vmbr1`, no bridge ports, no IP; or an SDN Simple zone with a VNet). Proxer does not create
    bridges.
-2. **Router machine:** new machine `router01`, 1 core, 512–1024 MB. Network tab:
+2. **Router machine:** new machine `router01`, 1 core, 512–1024 MB. Network & access:
    - `net0`: bridge `vmbr0`, DHCP (or static 192.168.1.2/24 with gateway 192.168.1.1),
    - Add network card → `net1`: bridge `vmbr1`, static `10.10.0.1/24`, **no gateway**.
-   Modules tab: tick **Router (forwarding and NAT)**. Defaults: WAN = card 0, LAN = card 1, NAT on.
+   Modules: tick **Router (forwarding and NAT)**. Defaults: WAN = card 0, LAN = card 1, NAT on.
    Tick **DHCP server** and/or **DNS forwarder** if the LAN machines should get addresses and names
    from the router (both use card 1 by default). Save, then Deploy.
 3. **LAN machines:** `net0` on `vmbr1`, static `10.10.0.20/24` with gateway `10.10.0.1`, or DHCP
@@ -1556,7 +1565,7 @@ modules) and copyable references.
   without revealing. Changing the environment of an entry moves it.
 - **Show** reveals the value for 30 seconds; **Copy** puts it on the clipboard. Revealing needs read
   access to the environment and is written to the audit log.
-- **Audit** lists every create, change, generate, read by a job, reveal, move and delete, and
+- **Audit log** (a tab) lists every create, change, generate, read by a job, reveal, move and delete, and
   changes to environments and users: who and when, never values.
 
 **Using secrets in machines and pipelines.** Any module input (of a machine, the baseline or a job
@@ -2070,6 +2079,8 @@ schedules are edited where they belong:
 - image rebuilds (`image:<id>`, from each image's *schedule* on the Images page),
 - the drift check (`drift`, from Settings; an interval that does not fit a cron, like 90 minutes,
   runs as a true interval),
+- the automatic update and vulnerability check (`updates`, when it is switched on under
+  *Notifications*),
 - the nightly certificate renewal (`certificates`, 03:43; present while a certificate with
   automatic renewal exists, see [Certificates](#certificates)).
 
@@ -2094,9 +2105,16 @@ The workspace (`/var/lib/proxer/workspace`) is an ordinary git repository:
 
 ```
 proxer.yaml        settings
-vms/<name>.yaml    one file per VM
+vms/<name>.yaml    one file per VM or container
+hosts/<name>.yaml  one file per physical host
 images/<id>.yaml   one file per image
-modules/<id>/      your own modules
+modules/<id>/      modules, installed from the hub or your own
+hub.lock.yaml      what was installed from the hub
+sets/<id>/<version>/  app sets
+apps/<id>.yaml     apps
+integrations/<id>.yaml  connections
+certificates/<id>.yaml  certificate definitions
+subnets/<id>.yaml  subnets
 baseline.yaml      modules every machine gets before its own
 jobs/<id>.yaml     job definitions (pipelines with their schedules and triggers)
 AGENTS.md          guide for people and AI agents (rewritten on every start)
@@ -2121,8 +2139,9 @@ git commit -am "web01: 4 GB RAM"
 ```
 
 JSON Schemas for every file type are at `/api/schema/vm`, `/api/schema/image`,
-`/api/schema/module`, `/api/schema/settings`, `/api/schema/baseline`, `/api/schema/job`,
-`/api/schema/integration` and `/api/schema/certificate`.
+`/api/schema/host`, `/api/schema/module`, `/api/schema/settings`, `/api/schema/baseline`,
+`/api/schema/job`, `/api/schema/integration`, `/api/schema/certificate`, `/api/schema/subnet`,
+`/api/schema/app` and `/api/schema/app-set`.
 
 A broken YAML file in `vms/` makes most pages fail until you fix it. Use the API where you can,
 because it validates input first.
@@ -2202,10 +2221,10 @@ Every token has a **scope** and can **expire**:
 
 | Scope | May |
 |---|---|
-| `read` | `GET` everything except users, tokens and the system log, plus the POSTs that change nothing: `/api/preview`, `/api/images/preview`, `/api/job-defs/preview-hosts`, `/api/cron/preview`, `/api/hub/refresh` and `/api/secrets/generate`. `POST /api/modules/validate` is **not** among them: validating a module draft needs `write`. |
+| `read` | `GET` everything except what is for admins (users, tokens, the system log, notification tests, machine groups, the login provider), plus the POSTs that change nothing: `/api/preview`, `/api/images/preview`, `/api/job-defs/preview-hosts`, `/api/cron/preview`, `/api/hub/refresh`, `/api/apps/preview`, `/api/app-sets/check` and `/api/secrets/generate`. `POST /api/modules/validate` is **not** among them: validating a module draft needs `write`. |
 | `write` (default) | Everything a deploy needs: VMs, images, modules, jobs, runs. Not users, tokens, the system log or `PUT /api/settings` |
 | `admin` | Everything |
-| `secrets` | Only the secret store (`/api/secrets*`, `/api/secret-envs`), within the environments the token is granted; for agents and CI that only fetch secrets |
+| `secrets` | Only the secret store (`/api/secrets*`, `/api/secret-envs`, `/api/secret-approvals`), within the environments the token is granted; for agents and CI that only fetch secrets |
 
 In the secret store every scope is further limited by the environments' access rules
 ([Secrets: the secret store](#secrets-the-secret-store)).
@@ -2237,7 +2256,7 @@ claude mcp add --transport http proxer https://192.168.1.20:8443/api/mcp \
 
 Any other client takes the same two values: the URL, and the header `Authorization: Bearer pxr_…`.
 
-**What an agent can do.** Everything the UI can, except managing accounts: the 142 tools cover every
+**What an agent can do.** Everything the UI can, except managing accounts: the 166 tools cover every
 route of the API that is not on the short list below.
 
 | Area | Tools |
@@ -2267,7 +2286,7 @@ route of the API that is not on the short list below.
 - The server's `instructions` (sent at `initialize`) describe the cycle every change follows: read, change
   the spec, preview, run, verify.
 - `guide` explains the concepts and has one topic per kind of work, each a step list that names the tools in
-  order: `start`, `machines`, `addresses`, `software`, `apps`, `images`, `runs`, `updates`, `import`, `connections`, `jobs`,
+  order: `start`, `machines`, `addresses`, `software`, `apps`, `images`, `runs`, `updates`, `import`, `connections`, `backups`, `jobs`,
   `secrets`, `safety`, `files` (every workspace file format) and `limits`. The same texts are MCP
   resources (`proxer://guide/<topic>`).
 - `get_schema` gives the JSON Schema of every workspace file, `list_actions` every action of a run with
@@ -2329,7 +2348,7 @@ agent its own token so you can revoke it alone.
 | `GET /api/history/<hash>` | One commit: files, diff, runs that started from it |
 | `GET /api/history/pending` | Changes that are saved but not committed yet |
 
-Job actions: `plan`, `apply`, `deploy`, `configure`, `check`, `drift`, `image-build` (target:
+Job actions: `plan`, `apply`, `deploy`, `configure`, `check`, `image-build` (target:
 image id), `power` (target: VM, `options.action`: `start`, `stop`, `shutdown`, `reboot` or
 `reset`), `drift` (option `guests`, default true: also check the modules on the guests that
 opted in), `updates` (target: VM or none; option `vulns`, default true: also scan for known
@@ -2340,6 +2359,8 @@ and for a [staged update](#staged-updates) `pilot` (a machine name) and `health_
 and `destroy` (needs a target, or `options.all: true` for every VM in the spec). Options for
 `apply` and `deploy` are `allow_destroy`, `destroy_vmids`, `allow_replace` and `replace_vms`. These
 are the options of ad-hoc runs; in the steps of a job definition they are refused.
+The other actions a job step can have ([section 9](#9-jobs-pipelines-runs-and-history)), such as
+`backup`, `vm-backup`, `restore-test`, `certificate` or `dns-apply`, can be started the same way.
 
 With `allow_replace`, pass the replacements you checked in the plan as `replace_vms` (the UI does):
 one entry per VM, `{"vmid": 120, "changes": [{"field", "current", "desired", "loses"}]}`, with the
@@ -2392,6 +2413,7 @@ proxer …`. The commands run as the `proxer` user.
 | `proxer app list`, `proxer app install ID`, `proxer app remove ID` | Apps: every app and whether it answers; set one up on its machine; take it off again (data stays) |
 | `proxer services [VM]` | Do the services answer? Asks the service checks of one machine or of all |
 | `proxer image build ID` | Build an image |
+| `proxer hub list [--installed] [--updates]`, `proxer hub install ID[@VERSION]` / `--set ID` / `--app-set ID`, `proxer hub update [ID] [--keep\|--replace]`, `proxer hub remove ID`, `proxer hub refresh` | The [hub](hub.md): what it offers, install, update, remove |
 | `proxer dns check [CONNECTION]`, `proxer dns apply [CONNECTION] [--keep]` | Check or apply the DNS records of one connection, or of every enabled DNS connection (`--keep`: do not remove records that are no longer wanted) |
 | `proxer proxy check [CONNECTION]`, `proxer proxy apply [CONNECTION] [--keep]` | Check or apply the proxy hosts and certificates of one proxy connection, or of every enabled one (`--keep`: do not remove hosts and certificate uploads that are no longer wanted) |
 | `proxer nas check [CONNECTION]`, `proxer nas apply [CONNECTION] [--keep]` | Check or apply the datasets, volumes and shares of one NAS connection, or of every enabled one (`--keep`: do not remove shares that are no longer wanted) |
@@ -2444,9 +2466,9 @@ the confirmation on the Rollout page, and in the log of the run right before the
 | `missing` | The backup storages were read and hold no backup of this VM |
 | `unknown` | A backup storage, or the list of storages, could not be read. That is no proof either way |
 
-A backup whose verification failed (Proxmox Backup Server) does not count. Proxer only reads: it
-creates no backup and restores nothing, and it does not test whether a backup can be restored. Do
-that in Proxmox (restore to a new VM ID) for the machines that matter.
+A backup whose verification failed (Proxmox Backup Server) does not count. This check only reads: it
+creates no backup, restores nothing and does not test whether the backup can be restored. A
+[restore test](#restore-test-does-the-backup-really-work) does that.
 
 The rule is a setting (Settings, or `proxer set replace_backup block`):
 
@@ -2761,8 +2783,10 @@ Proxer is built for a trusted home network. Know these points:
   container too, and treat a plain archive like a password file.
 - **Installs are pinned.** A release installs the dependency versions recorded in its lockfiles,
   each Python package checked against its hash, so an install made later gets the same code as
-  one made on release day. The release itself is taken from a git tag over HTTPS; the tags are
-  not signed, so the installer trusts the host it clones from (GitHub by default).
+  one made on release day. From 0.13.0 on a release comes with a signed manifest, and the installers
+  check the fetched source against it before they use it
+  ([reference](reference.md#verified-installation)). Releases up to 0.12.0 and branches are not
+  signed: they pass with a warning.
 - **AI agents (MCP):** give an agent a `read` token unless it really must start runs. What guests
   print (logs, package names) reaches the agent as text and could contain instructions.
 - **Workspace modules run with Proxer's rights on the guests.** Their templates run in a Jinja2
@@ -2799,11 +2823,11 @@ Proxer writes one line per event, with a level:
 
 Log lines never contain secrets: request bodies, query strings, SSH scripts and their output are not
 logged, and every line is filtered for tokens, passwords, webhook URLs and private keys before it is
-written. The log of a single run (what a job did on which machine) is on the run's page under Jobs.
+written. The log of a single run (what a job did on which machine) is on the run's page (**Activity > Runs**).
 
 | Symptom | Cause and fix |
 |---|---|
-| Top line: "No Proxmox token" | Add `PROXMOX_VE_API_TOKEN=…` to `/etc/proxer/secrets.env` (owner `proxer`, mode 600). |
+| Side bar: "No Proxmox token" | Add `PROXMOX_VE_API_TOKEN=…` to `/etc/proxer/secrets.env` (owner `proxer`, mode 600). |
 | Test connection: "rejected the API token (401)" | Token wrong or deleted. Create a new one for `proxer@pve` and replace it in `secrets.env`. |
 | 403 from Proxmox | The token lacks a privilege, or the VM, template or storage is outside the pool and paths the role is granted on. Run `bash proxer.sh --fix-permissions <CTID>` on the host, or check the `Proxer` role and ACLs under Datacenter > Permissions. |
 | "not the one the API token is bound to" | The endpoint in Settings differs from `PROXMOX_VE_ENDPOINT` in `secrets.env`. Run `proxer trust --endpoint URL` in the container. |
@@ -2999,7 +3023,7 @@ and certificates NPM issues itself with Let's Encrypt (Proxer can assign them, N
    **no two-factor authentication**. Either make it an administrator, or give it these permissions:
    item visibility **All Items**, **Manage** on Proxy Hosts and on Certificates, at least **View**
    on Access Lists. Only an administrator may set a proxy host's advanced configuration.
-2. Put the password into the secret store (**Secrets > + New**, kind password, e.g. `npm/password`).
+2. Put the password into the secret store (**Secrets > New secret**, kind password, e.g. `npm/password`).
 3. **Settings > Connections > + New connection**, type *Nginx Proxy Manager*. Endpoint: the address of NPM's
    admin interface (port 81 by default, e.g. `http://npm.lab.example:81`). User name: the e-mail
    address. Secret: the entry from step 2. **Test connection** logs in and reads the proxy hosts.
@@ -3228,7 +3252,7 @@ updates, and **deleting datasets and volumes**. Proxer has no function that dele
    **Sharing Admin**. It can create datasets and shares, but cannot delete datasets, install updates or restart the
    NAS. For a connection that only shows the state, **Readonly Admin** is enough.
 2. Select the user in the list and add an **API key** for it (Access > Add API Key). TrueNAS shows the key once. Put
-   it into the secret store (**Secrets > + New**, kind token, e.g. `truenas/api-key`).
+   it into the secret store (**Secrets > New secret**, kind token, e.g. `truenas/api-key`).
 3. **Settings > Connections > + New connection**, type *TrueNAS*. Endpoint: the address of the web interface, with
    **https**. User name: the user from step 1. Secret: the entry from step 2.
 4. **The certificate.** A new TrueNAS has a self-signed certificate for the name `localhost`, which no client can
@@ -3432,7 +3456,7 @@ disks of `/etc/fstab` are mounted; Docker and its containers run; the databases 
 
 The report also names disks that are **not in the backup**, because Proxmox was told to leave them out.
 
-**Start one:** with *Test...* next to the machine on the **Backups** page, as a run (`restore-test` with the machine as its
+**Start one:** with **Test…** next to the machine on the **Backups** page, as a run (`restore-test` with the machine as its
 target), from an agent through [MCP](#mcp-server-for-ai-agents), or in a job
 on a schedule. It takes as long as reading the whole backup, and other runs wait meanwhile. It needs room for the disks on
 the default storage and free memory for the machine (`memory_mb` gives the copy less).
@@ -3462,7 +3486,7 @@ triggers: {schedules: ["0 4 * * 0"]}
 
 **Looking into a kept copy** is read-only: services, logs, disks, ports, containers, and the names and sizes of files. There
 is no shell in it, for you or for an agent. What somebody finds goes into the report as a note, next to the measured
-result, which stays as it is. The copy goes when its time is up, or earlier with *finish*.
+result, which stays as it is. The copy goes when its time is up, or earlier with **Delete the copy now**.
 
 **The network.** A new installation makes it unless you say no (`PROXER_RESTORE_NET=no`). For an older one,
 the Backups page (and `GET /api/restore-tests`) says what is missing and gives the command root runs once on the Proxmox host. It adds the
