@@ -4,23 +4,24 @@ Manage the VMs and LXC containers of your Proxmox homelab, their OS images and t
 with everything kept as plain YAML in a git repository.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/machines-dark.png">
-  <img src="docs/screenshots/machines-light.png" alt="The Machines page: every machine with its state, size, address and load">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dashboard-dark.png">
+  <img src="docs/screenshots/dashboard-light.png" alt="The overview: what needs you, and every machine with its state, services, load and last backup">
 </picture>
 
 ## What it does
 
-- **Click a VM or container together.** Name, image, size, network and software in four steps. Proxer shows a plan
-  of what will change on Proxmox before anything runs.
-- **Software as modules.** Docker, Nginx, PostgreSQL, a firewall and more are installed from the
-  [hub](docs/hub.md) and ticked per machine; your own module is a few lines of YAML.
-- **Clean infrastructure as code.** Every change in the UI is a commit in a git repository of
-  readable YAML files. Edit them by hand, through the API or with an AI agent instead, it is the same.
-- **Jobs and schedules.** Run rollouts, checks and upgrades by hand, on a cron schedule or from a
-  webhook, and get told on Discord, ntfy, by e-mail or over a webhook when something fails.
-- **Drift.** See what was changed by hand on Proxmox or on a guest, then take it over or put it back.
-- **Updates and vulnerabilities.** Pending packages, newer container images and known
-  vulnerabilities per machine; upgrades run as jobs.
+- **Machines.** Click a VM or LXC container together and see the plan before anything changes on Proxmox. Physical
+  Linux machines can be looked after too.
+- **Software.** Docker, Nginx, PostgreSQL, a firewall and more are modules from the [hub](docs/hub.md), ticked per
+  machine; your own is a few lines of YAML. [App sets](docs/app-sets.md) such as Paperless-ngx and Immich set up a whole
+  application (through the API or an AI agent for now).
+- **Network.** Addresses, DNS records, reverse proxy hosts and Let's Encrypt certificates, on the systems you already
+  run (Pi-hole, AdGuard Home, Technitium, UniFi, Cloudflare, Nginx Proxy Manager).
+- **Storage and backups.** Backups to a Proxmox Backup Server with restore tests, and shares on TrueNAS.
+- **Staying healthy.** Service checks, drift, pending updates and known vulnerabilities per machine, jobs on a
+  schedule or from a webhook, and a message when something fails.
+- **Infrastructure as code.** Every change in the UI is a commit of readable YAML in git. The same can be done through
+  the REST API, the CLI or an AI agent (MCP server).
 
 Proxer runs in one LXC container on the Proxmox host (Proxmox VE 8.4+ and 9) and manages Ubuntu and
 Debian guests. The full list of features is in the [reference](docs/reference.md#features-in-full).
@@ -40,6 +41,8 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/Bernotese/proxer/main/in
    modules and no images itself) and build the image under **Images**.
 3. Create your first machine under **Machines** with **New machine**, then **Review rollout**.
 
+In the UI, `Ctrl K` searches everything and `?` lists the keyboard shortcuts.
+
 To update, run the same command again. The walk-through with every step and what to do when
 something fails is in [docs/first-deploy.md](docs/first-deploy.md).
 
@@ -55,26 +58,26 @@ the key with the fingerprint `SHA256:SZahR/rTR5M2j36AI/OT0wnCl7is821kuNDbO4wqw0g
   <tr>
     <td width="50%">
       <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/machines-dark.png">
+        <img src="docs/screenshots/machines-light.png" alt="The Machines page: every machine with its state, size, address and load">
+      </picture>
+      <b>Machines.</b> VMs, containers and hardware in one list.
+    </td>
+    <td width="50%">
+      <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/machine-new-step1-dark.png">
         <img src="docs/screenshots/machine-new-step1-light.png" alt="New machine, step 1 of 4">
       </picture>
       <b>New machine.</b> Four steps from the name to the rollout, with a summary beside the form.
     </td>
+  </tr>
+  <tr>
     <td width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/modules-dark.png">
         <img src="docs/screenshots/modules-light.png" alt="The Modules page">
       </picture>
       <b>Modules.</b> The software you can put on a machine, from the hub or your own.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/run-dark.png">
-        <img src="docs/screenshots/run-light.png" alt="A run of a job with its stages and log">
-      </picture>
-      <b>Runs.</b> Each run of a job shows its stages, the machines it touched and the log.
     </td>
     <td width="50%">
       <picture>
@@ -103,19 +106,6 @@ flowchart LR
   pve -. actual state .-> engine
 ```
 
-## Keyboard shortcuts
-
-| Key | What |
-|---|---|
-| `Ctrl K` or `/` | Search and jump to a page, machine, image or module |
-| `D` | Open the overview, the start page |
-| `1` to `5` | Open one of the areas of the side bar |
-| `,` | Settings |
-| `T` | Switch between light and dark |
-| `Ctrl Enter` | Machine editor: next step, or save |
-| `B` | Machine editor: show or hide the blueprint (YAML) |
-| `?` | All shortcuts |
-
 ## More
 
 - [First deploy](docs/first-deploy.md): install, first image, first VM, troubleshooting
@@ -124,6 +114,7 @@ flowchart LR
 - [Reference](docs/reference.md): what the installer does, paths, login and roles, API,
   environment variables, CLI
 - [Modules](docs/modules.md): the module format and how to write your own
+- [App sets](docs/app-sets.md): finished applications, and how to make your own
 - [The hub](docs/hub.md): where modules and images are installed from, versions and updates
 - [Architecture](docs/architecture.md) and [plan and roadmap](docs/engine-plan.md)
 - [Development](docs/development.md), [CI](docs/ci.md) and [UI design](docs/ui-design.md)

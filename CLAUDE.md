@@ -37,7 +37,6 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/jobs.py         JobRunner: one run at a time, log + structured events, last 200 kept, SSE
   proxer/pipelines.py    Runs a job definition (stages, steps, host scopes, params), trigger tokens, hook limiter
   proxer/certificates_api.py  Routes of the certificate definitions (/api/certificates)
-  proxer/integrations/   Connections to other systems (DNS providers); certificates use txt_provider()
   proxer/import_api.py   Routes of the Proxmox import (/api/import/..., /api/vms/{name}/manage, /api/plan/preview)
   proxer/hosts_api.py    Routes of the physical hosts (/api/hosts): inventory, bootstrap package, check, import
   proxer/rollout.py      Rollout preview by stage (spec, Proxmox, guests, verify) for GET /api/rollout
@@ -57,7 +56,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/integrations/   Connections to external applications: registry + Provider/DnsProvider/TxtProvider
                          (__init__.py, dns.py), ProxyProvider (proxy.py), NasProvider (nas.py), the shared HTTP client
                          (http.py), the backup server (pbs.py), one file per provider (pihole, adguard, technitium, unifi, cloudflare, npm,
-                         truenas)
+                         truenas); certificates set their TXT records through txt_provider()
   proxer/hub.py          Hub client (docs/hub.md): indexes and their cache, archive rules, hub.lock.yaml, states,
                          install / update / remove, images, sets, upload; hub_api.py: the /api/hub routes
   proxer/hub_snapshot/   Copy of the official hub inside the package (index.json + archives); `make hub-snapshot`
@@ -81,6 +80,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          hub list|install|update|remove|refresh|backup|restore|version` (+ `acme-hook`, called by Certbot)
   proxer/logs.py         Logging setup: levels, redaction of secrets, in-memory buffer for /api/logs
   proxer/doctor.py, backup.py, config.py
+  proxer/statefile.py    The small JSON state files (users, tokens, ...): a corrupt one is moved aside, never read as empty
   proxer/AGENTS.workspace.md  Copied to the workspace as AGENTS.md on every start
   proxer/engine/
     vms.py               Desired vs actual per VM (incl. data disks on scsi10+), plan, VMApplier, replace, destroy,
@@ -120,7 +120,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          from it, conftest.py fills every workspace a test creates (`@pytest.mark.empty_workspace`: not);
                          fakedns.py = fakes of the DNS products' APIs, fakenpm.py = Nginx Proxy Manager,
                          fakepbs.py = Proxmox Backup Server, faketruenas.py = TrueNAS (a real WebSocket server);
-                         fakehub.py = a hub published from tests/hub/
+                         fakehub.py = a hub published from tests/hub/,
+                         fakesmtp.py = a mail server; workspace012/ = a workspace as 0.12 left it (migration test)
 frontend/                React 19 + TypeScript + Vite; builds into backend/proxer/static/
   src/api.ts             Typed fetch wrapper for every endpoint (holds GETs while the session is expired);
                          src/types.ts mirrors the Pydantic models
@@ -133,12 +134,12 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/login.ts           useLoginForm(): state of the login page and of the "session expired" dialog
   src/me.ts              Who is logged in; useRole() gives canWrite / admin / can(machine, right) for hiding
                          write actions
-  src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), VmList (`#/machines`: VMs, containers and hosts), VmEditor, Rollout,
-                         Images, Updates + Vulns, Jobs + JobEditor, ImportVms, the network area (Subnets = Addresses, Dns, Proxy, Certificates; ConnectionPage), Storage (Proxmox storages, NAS) + Backups, Runs, Drift, Schedules, Modules + ModuleEditor, Secrets,
+  src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), VmList (`#/machines`: VMs, containers and hosts), VmEditor, HostEditor (+ Host*), Rollout,
+                         Images, Updates + Vulns, Jobs + JobEditor, ImportVms, the network area (Subnets = Addresses, Dns, Proxy, Certificates; ConnectionPage), Storage (Proxmox storages, NAS) + Backups + RestoreTests, Runs, Drift, Schedules, Modules + ModuleEditor + Hub, Secrets,
                          Integrations (= Connections) + IntegrationEditor, Variables, CodeBrowser,
                          History, Logs, Users, Account, Settings + Notifications (one file, settingsDraft.ts), Login
   src/components/        Shared UI (ui.tsx, icons.tsx, ModuleInputs, PlanTable, RunButtons, LiveStatus,
-                         SecretRef, CommandPalette, SessionExpired)
+                         SecretRef, CommandPalette, SessionExpired; looks.tsx: the one map of things to icon, hue and logo)
 install/                 Bash installers in the style of the Proxmox community scripts
   proxer.sh              Runs on the PVE host: storage, LXC, PVE user/role/token, then calls the next one.
                          Run again, it updates the existing container (snapshot, then `proxer-update`).

@@ -66,7 +66,10 @@ After **Install** it:
 - installs Proxer, makes `/mnt/proxer-storage/snippets` writable for the container's `proxer`
   user, and ends with a `proxer doctor` report, the admin password and the backup passphrase.
   Both are shown once. **Store the backup passphrase outside the container** (password manager):
-  backups are encrypted with it and it is in no backup.
+  backups are encrypted with it and it is in no backup,
+- unless switched off in the form (`PROXER_RESTORE_NET=no`), adds the bridge `vmbrtest` (no port, no
+  address) to `/etc/network/interfaces` and a second network card on it to the container, for restore
+  tests.
 
 Why the shared storage: Proxmox cannot upload cloud-init snippets through its API. Proxer
 writes the vendor data that bakes `qemu-guest-agent` into images there, and downloads the
