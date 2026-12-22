@@ -247,7 +247,7 @@ and Images → From the hub. It never shows in a workspace that already has a mo
   Logins sent at the same time count too: an address gets two password checks at once, all
   addresses together eight; one more is answered with "try again in a moment" (HTTP 429).
   Restarting the service (`systemctl restart proxer`) also lifts the lockout.
-- **Session:** A login is valid for 12 hours. "Log out" is at the right end of the top line.
+- **Session:** A login is valid for 12 hours. "Log out" is at the foot of the side bar (on a phone: under **More**).
   When the session ends while you work (after 12 hours, a password change, a logout in another
   tab), a **Session expired** dialog opens on top of the page instead of the login page: sign in
   again and the page is exactly as you left it, including unsaved input in an editor. What the page
@@ -265,9 +265,9 @@ and Images → From the hub. It never shows in a workspace that already has a mo
 
 If no password is set yet, the login page tells you to run `proxer passwd` in the container.
 
-### The dashboard
+### The overview
 
-After the login Proxer opens the **Dashboard** (`#/`, the first entry of the navigation, the logo,
+After the login Proxer opens the **Overview** (`#/`, the first entry of the navigation, the logo,
 or the key `D`). It answers "is everything all right?" at one glance and changes nothing itself:
 every part opens the page behind it.
 
@@ -407,7 +407,7 @@ If you skipped the token during installation, create one in Proxmox (Datacenter 
 API Tokens, user `proxer@pve`, privilege separated, and grant it the role `Proxer` on the paths
 listed above). Then put it into that file, owned by `proxer` with
 mode 600. No restart is needed, because Proxer reads the file on every call. As long as the token is
-missing, the connection status in the top line shows a warning.
+missing, the connection status in the side bar shows a warning.
 
 ### Defaults
 
@@ -804,7 +804,7 @@ the new form on the next save.
 
 ### Subnets and addresses
 
-**More → Subnets** holds your networks (`subnets/<id>.yaml`): which addresses Proxer may assign, and who uses
+**Network → Subnets** holds your networks (`subnets/<id>.yaml`): which addresses Proxer may assign, and who uses
 which one.
 
 1. **New subnet**, or **Create this subnet** next to a network Proxer found on a bridge of the node. Enter the
@@ -836,7 +836,7 @@ the DHCP range you enter is a note for Proxer. Changing or removing a subnet cha
 ### Rollout: plan, apply, configure, deploy
 
 **Review rollout** on the Machines page (all VMs) or in the editor (one VM) opens the
-**Rollout** page (also under **More** in the navigation). It shows how a change travels, in four stages:
+**Rollout** page (also under **Activity** in the navigation). It shows how a change travels, in four stages:
 
 | Stage | What it is | Run by |
 |---|---|---|
@@ -1728,7 +1728,7 @@ command that must succeed ([format](modules.md#service-checks)). The module's pa
   A run like this fails when a service does not answer.
 
 The page of a machine or a physical host has a **Services** card: what answers, how fast, since when, the reason if
-not, and the last 24 hours. A service that does not answer is also under *Needs attention* on the dashboard, and the
+not, and the last 24 hours. A service that does not answer is also under *Needs attention* on the overview, and the
 event **Service does not answer** reports it to your [notification channels](#notifications).
 
 *Not known* means that Proxer could not ask, for example because the machine does not answer over SSH.
@@ -2671,7 +2671,7 @@ Proxer writes one line per event, with a level:
 | `info` (default) | What happened: start and stop, logins, every changing API request with who made it, jobs started and finished, schedules |
 | `debug` | How it happened: every request, every Proxmox API call, every SSH run with its duration |
 
-- **System log page** (under **More** in the navigation, admins only): the last 2000 lines since the start, with a level filter,
+- **System log page** (under **Settings** in the navigation, admins only): the last 2000 lines since the start, with a level filter,
   a text filter and "follow". `GET /api/logs?level=warning` gives the same to scripts.
 - **Journal:** the full log. `journalctl -u proxer -p warning` shows only warnings and errors,
   `journalctl -u proxer -f` follows.
@@ -3269,7 +3269,7 @@ certificate as the CA, or its name must match a real one. The page Backups then 
 | no backup | none on any storage Proxer can see |
 | unknown | a storage could not be read, or there is none |
 
-With a backup connection, machines without a recent backup also show up on the dashboard.
+With a backup connection, machines without a recent backup also show up on the overview.
 
 ### Retention, and who can delete backups
 

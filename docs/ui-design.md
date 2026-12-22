@@ -16,7 +16,7 @@ live at the top of `frontend/src/index.css`.
    page header. Everything else is a button with an edge. A dialog is a view of its own.
 4. **Little monospace.** The mono face is for code, logs, IP addresses, IDs and keys. Labels, names
    and numbers are in the text face.
-5. **Light and dark are equal.** The mode follows the system; the button in the top line (or `T`)
+5. **Light and dark are equal.** The mode follows the system; the button in the side bar (or `T`)
    switches it and the choice is stored per browser. Switching back to what the system asks for
    forgets the choice.
 6. **Motion only when something happens.** The busy lamp pulses, dialogs and menus pop in briefly, the
@@ -110,27 +110,30 @@ everything.
 ## Layout
 
 ```
- Proxer    Machines / db-01            [Search and jump  Ctrl K] ● pve  ☾ ⚙ v0.11.0
-      [ ▦ Machines Images Modules Variables Secrets | Jobs Schedules Updates | Code History | More ]
+ Proxer                Machines  Hosts  Updates  Images
+ [ Search   Ctrl K ]   -------------------------------------------------------------------
+   Overview            Machines   4 machines  3 running     [New machine] [Review rollout]
+ > Machines            +-----------------------------------------------------------------+
+   Network             | * gateway  running     2 vCPU 2 GB   10.0.0.101   CPU --  RAM -- |
+   Backups             | * db-01    running     4 vCPU 8 GB   10.0.0.105   CPU -   RAM -- |
+   Activity            +-----------------------------------------------------------------+
+   Building blocks
 
- Machines   4 machines · 3 running · 1 with drift        [Import] [New machine] [Review rollout]
- +-------------------------------------------------------------------------------------------+
- | ● gateway  running      2 vCPU 2 GB     10.0.0.101     CPU ▬▬  RAM ▬▬▬   ⏻ ↻ Check Apply |
- | ● db-01    running      4 vCPU 8 GB     10.0.0.105     CPU ▬   RAM ▬▬▬▬  ⏻ ↻ Check Apply |
- +-------------------------------------------------------------------------------------------+
+ * pve
+   Settings
 ```
 
-- No sidebar. The top line holds the logo, the path of the open page (clickable on sub-pages), the
-  search button, the Proxmox connection (lamp + node), a counter of going runs, the light/dark switch,
-  the settings and the version (which opens the shortcut overview).
-- Below it is the **navigation bar** (`.island` in the code): the dashboard (the start page, `#/`; icon only below 1420px), then
-  ten areas in three groups (Build, Run, Trace) and **More** (hosts,
-  rollout, subnets, integrations, certificates, users, system log). It stays in view while scrolling
-  (`--sticky-top` is where sticky page parts stop below it). Add an area by adding one line to `NAV`
-  in `App.tsx`. Below 1180px only the main areas (`PRIMARY` in `App.tsx`: machines, jobs, updates) and
-  **More** keep their label, the others show their icon. See [Narrow screens](#narrow-screens) for 900px and below.
-- Keys: `Ctrl/Cmd+K` or `/` search, `D` the dashboard, `1`-`9` and `0` the ten areas, `,` settings, `T` light/dark,
-  `?` the overview. They do nothing while typing in a field or while a dialog is open.
+- The **side bar** (`components/Navigation.tsx`) holds the search, the areas, and at its foot the Proxmox
+  connection (lamp and node), the runs that are going, the settings, the account, the light/dark switch and the
+  version (which opens the shortcut overview).
+- Every page belongs to one area; `src/nav.ts` is the only place that says which. The pages of the open area are
+  **tabs** at the top of each of them (`<AreaTabs>`). An area with one page has no tabs. A page about one single
+  thing (a machine, a run, a module) has none either: it starts with a link back to its list. Its area stays
+  marked. Add a page by adding a line to its area. Addresses (`#/updates`) do not contain the area, so a link
+  never breaks when a page moves.
+- A page an account cannot use has no tab, and an area without a page has no entry (`navFor`).
+- Keys: `Ctrl/Cmd+K` or `/` search, `D` the overview, `1`-`5` the areas, `,` settings, `T` light/dark,
+  `?` the list of keys. They do nothing while typing in a field or while a dialog is open.
 - A flow in steps (new machine) is a row of `.steps`: the number in an ink circle on the open
   step, a green tick on the ones done. `Ctrl/Cmd+Enter` goes on and saves on the last step. The same
   areas of an existing object are plain `.tabs`. Layout: `.wizard` (form card + `.wizard-side` summary),
@@ -149,10 +152,10 @@ everything.
 The UI is checked at three widths: 390px (phone), 768px (tablet) and 1280px (desktop). The page itself
 never scrolls sideways; a wide table scrolls inside its `.table-wrap`.
 
-- **900px and below:** the bar holds the dashboard and the main areas only (`PRIMARY`), each with
-  its label, and the button at its end is called **Menu**. The menu lists every other page by group
-  (Build, Run, Trace, More), so each page has a labelled entry at every width. At 520px and below the
-  label sits under the icon.
+- **900px and below:** the side bar gives way to a line on top (connection, search) and a bar at the bottom with
+  four areas and **More**. More opens the side bar as a menu with all areas, the settings and the account. It
+  closes on Escape, on a click outside and when the page changes.
+- Between 900px and 1400px the side bar takes 224px of the width: a breakpoint for page content has to count it in.
 - **A table whose columns do not fit gets a compact list** for these widths instead of a minimum
   width. The hosts page is the pattern: `.host-list` shows name, state and the actions of each host,
   and a "Details" button (`aria-expanded`, `aria-controls`) opens the other columns. Table and list
@@ -160,21 +163,20 @@ never scrolls sideways; a wide table scrolls inside its `.table-wrap`.
   table), so the desktop table stays as it is.
 - Controls stay links and buttons in reading order, so the keyboard reaches them without extra work.
 
-Manual check after a change to the shell, the bar or a list page, in light and dark:
+Manual check after a change to the navigation or a list page, in light and dark:
 
 1. At 390px open Hosts and Machines with a long name (40+ characters) in the list. Nothing is cut
    off, `document.documentElement.scrollWidth` equals `window.innerWidth`.
 2. Tab through the hosts list: name, "Details", the actions, in that order for each host. Enter on
    "Details" opens and closes the details.
-3. Open **Menu**: all pages that are not in the bar are there with their label, the open page is
-   marked, Escape closes it.
-4. At 768px the same, with the labels beside the icons. At 1280px the hosts page shows the table and
-   the bar shows **More**.
+3. Open **More**: all areas are there, the open one is marked, Escape closes it and the focus is back on the
+   button. The last line of a long page can be scrolled clear of the bottom bar.
+4. At 768px the same. At 1280px the hosts page shows the table and the side bar is there.
 
 `frontend/src/pages/Hosts.test.tsx` covers the compact list (what it shows closed, the details,
 the actions).
 
-The pictures below still show the layout with the older colours.
+The pictures below still show the older layout and colours.
 
 ![Hosts and machines at 390, 768 and 1280px, light](screenshots/narrow-light.jpg)
 ![The same in dark](screenshots/narrow-dark.jpg)

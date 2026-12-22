@@ -86,7 +86,7 @@ export default function Dashboard() {
       <header className="page-head">
         <div>
           <div className="title-row">
-            <h1>Dashboard</h1>
+            <h1>Overview</h1>
             <span className="page-facts" role="status">
               {going > 0 && <a className="fact" href="#/jobs"><Led tone="busy" /><strong>{going}</strong> {going === 1 ? 'run' : 'runs'} going</a>}
               {live?.ok && <span className="fact">live, updated {new Date(live.checked * 1000).toLocaleTimeString()}</span>}

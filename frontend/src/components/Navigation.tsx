@@ -1,0 +1,90 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { areaPath, isDetail, pageOf, type NavArea } from '../nav'
+import { Icon } from './icons'
+
+type Nav = { home: NavArea; areas: NavArea[]; settings: NavArea }
+
+/** An area's link. On another page than the one it leads to it is marked too, but not as "this page". */
+function AreaLink({ area, route, hotkey, size = 18 }: { area: NavArea; route: string[]; hotkey?: string; size?: number }) {
+  const path = areaPath(area), here = area.pages.some((p) => p.path === pageOf(route))
+  const exact = here && (route[0] ?? '') === path && route.length <= 1
+  return (
+    <a href={`#/${path}`} className={here ? 'nav-link active' : 'nav-link'} aria-current={exact ? 'page' : here ? 'true' : undefined}
+      title={hotkey ? `${area.label} (${hotkey})` : undefined} aria-keyshortcuts={hotkey}>
+      <Icon name={area.icon} size={size} /><span>{area.label}</span>
+    </a>
+  )
+}
+
+/**
+ * The side bar: search, the areas, and at its foot the state of the system, the settings and the account.
+ * On a narrow screen it is the menu that "More" in the bottom bar opens.
+ */
+export function SideNav({ nav, route, onSearch, status, foot }: { nav: Nav; route: string[]; onSearch: () => void; status: ReactNode; foot: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const box = useRef<HTMLElement>(null)
+  const more = useRef<HTMLButtonElement>(null)
+  // closes when the page changes, on Escape (the focus goes back to the button) and on a click outside
+  const key = route.join('/')
+  const [at, setAt] = useState(key)
+  if (at !== key) { setAt(key); setOpen(false) }
+  useEffect(() => {
+    if (!open) return
+    box.current?.querySelector<HTMLElement>('.nav-link')?.focus()
+    const onDown = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node) && !more.current?.contains(e.target as Node)) setOpen(false) }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); more.current?.focus() } }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey) }
+  }, [open])
+  const main = [nav.home, ...nav.areas]
+  // the bottom bar: at most four areas and "More"
+  const first = ['overview', 'machines', 'network', 'activity']
+  const short = main.filter((a) => first.includes(a.id))
+  const current = [...main, nav.settings].find((a) => a.pages.some((p) => p.path === pageOf(route)))
+  const inMore = !!current && !short.includes(current)
+  return (
+    <>
+      <header className="phone-bar">
+        <a href="#/" className="brand" aria-label="Proxer, to the overview">Proxer</a>
+        <div className="phone-tools">{status}
+          <button className="icon-btn" onClick={onSearch} aria-label="Search and jump"><Icon name="search" size={18} /></button>
+        </div>
+      </header>
+      <aside ref={box} className={open ? 'side open' : 'side'} id="side">
+        <a href="#/" className="brand" aria-label="Proxer, to the overview">Proxer</a>
+        <button className="search-btn" onClick={() => { setOpen(false); onSearch() }} aria-label="Search and jump (Ctrl K)">
+          <Icon name="search" size={17} /><span className="grow">Search</span><kbd>Ctrl K</kbd>
+        </button>
+        <nav className="side-areas" aria-label="Main">
+          {main.map((a, i) => <AreaLink key={a.id} area={a} route={route} hotkey={i ? String(i) : 'D'} />)}
+        </nav>
+        <div className="side-foot">
+          <div className="side-status">{status}</div>
+          <AreaLink area={nav.settings} route={route} hotkey="," />
+          {foot}
+        </div>
+      </aside>
+      <nav className="bottom-bar" aria-label="Main, short">
+        {short.map((a) => <AreaLink key={a.id} area={a} route={route} size={20} />)}
+        <button ref={more} className={open || inMore ? 'nav-link active' : 'nav-link'} aria-expanded={open} aria-controls="side" onClick={() => setOpen((o) => !o)}>
+          <Icon name="more" size={20} /><span>More</span>
+        </button>
+      </nav>
+    </>
+  )
+}
+
+/** The pages of the open area as tabs. Nothing for an area with one page, and on a page about one single thing. */
+export function AreaTabs({ nav, route }: { nav: Nav; route: string[] }) {
+  const here = pageOf(route)
+  const area = [...nav.areas, nav.settings].find((a) => a.pages.some((p) => p.path === here))
+  if (!area || area.pages.length < 2 || isDetail(route)) return null
+  return (
+    <nav className="tabs area-tabs" aria-label={area.label}>
+      {area.pages.map((p) => (
+        <a key={p.path} href={`#/${p.path}`} className={p.path === here ? 'tab active' : 'tab'} aria-current={p.path === here ? 'page' : undefined}>{p.label}</a>
+      ))}
+    </nav>
+  )
+}
