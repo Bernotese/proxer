@@ -127,8 +127,8 @@ class Restore:
         except EngineError as e:
             if self.row is not None:
                 raise
-            raise EngineError(f"{e}. The machine does not exist on Proxmox any more, and Proxmox shows the backups of a "
-                              f"deleted one to root only: restore it there with the VM ID {vm.vmid}") from None
+            raise EngineError(f"{e}. The machine does not exist on Proxmox any more, and Proxmox shows the backups of "
+                              f"a deleted one to root only: restore it there with the VM ID {vm.vmid}") from None
         if backup["verified"] == "failed":
             raise EngineError("this backup did not pass the verification on the backup server: take another one")
         cfg = parse_config(c.get(f"/nodes/{self.node}/vzdump/extractconfig", volume=backup["volid"]))
