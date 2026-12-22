@@ -50,7 +50,8 @@ apps/<id>.yaml        apps: an app set on a machine with the answers to its ques
 sets/<id>/<version>/  the app sets of the workspace: set.yaml and its files
 AGENTS.md             guide for people and AIs; rewritten on every start
 .proxer/              runtime, git-ignored: jobs/ (runs), drift.json, updates.json, vulns.json, service-checks/,
-                      outputs.json (addresses), schedules.json (trigger state), job-tokens.json
+                      outputs.json (addresses), rolled-out.json (what of the spec is rolled out),
+                      schedules.json (trigger state), job-tokens.json
                       (hashes of the jobs' trigger tokens), vault.enc (secret store),
                       vault-audit.jsonl, integrations.json (DNS records, proxy hosts and NAS items Proxer owns,
                       certificate uploads, last checks),
@@ -568,6 +569,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/history/{hash}` | One commit: `files` (`path`, `status`, `added`, `deleted`, `binary`, a bounded `diff` with credentials masked, `truncated`), `hidden` (files on protected paths, not shown) and `runs` (the runs that started from it; a run carries `commit`). Read-only |
 | GET | `/api/history/pending` | Changes that are saved but that git could not commit yet (`message`, `author`, `paths`). Every route that saves to the workspace answers with the header `X-Proxer-Commit`: the short hash of the commit, `unchanged`, or `pending` |
 | GET | `/api/logs[?level=&after=&limit=&q=]` | The service log (admins): last 2000 lines in memory, redacted (`proxer/logs.py`); level from `log_level` in `proxer.yaml` or `PROXER_LOG_LEVEL` |
+| GET | `/api/open-changes` | What is saved but not rolled out yet, per machine (`proxer/openchanges.py`): the spec against the note of the last rollout in `.proxer/rolled-out.json`, which runs, plans and guest checks keep. Asks no machine |
 | GET | `/api/rollout[?vm=]` | Rollout preview by stage: spec commits since the last rollout, Proxmox plan, modules per guest, last drift check, and which stages each action runs |
 | GET | `/api/service-checks[?history=true]` | Service checks per machine: last result, reason, answer time, since when, modules whose checks start with the next configure run (`waiting`); with `history` the last 24 hours |
 | GET | `/api/vulns[?severity=&fixable=]` | Last vulnerability scan per VM (`engine/vulns.py`: dpkg/apk inventory over SSH, host and container images, matched against OSV.dev, fix state from the apt candidates and registry digests) |

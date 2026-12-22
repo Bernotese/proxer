@@ -49,7 +49,7 @@ describe('Dashboard', () => {
     expect(text()).toContain('Nothing here yet')
     expect(text()).toContain('Nothing needs attention')
     expect(text()).not.toContain('Create a machine')
-    expect(text()).toContain('Review rollout')
+    expect(text()).not.toContain('Check drift')
     await act(async () => root.unmount())
     root = createRoot(box)
     await render(admin)

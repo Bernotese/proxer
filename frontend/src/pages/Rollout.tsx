@@ -138,7 +138,8 @@ export default function RolloutPage({ vm }: { vm?: string }) {
   const freshPlan = useRef(false)
   // How many machines the inventory has (VMs and physical hosts). The rollout of one machine does not say,
   // so the two lists are asked; null while either is not here, and the drift button then names no number.
-  const [machines, setMachines] = useState<number | null>(null)
+  const [inventory, setInventory] = useState<string[] | null>(null)
+  const machines = inventory && inventory.length
   const reads = useRef(0)
   const load = useCallback(() => {
     const read = ++reads.current
@@ -147,12 +148,10 @@ export default function RolloutPage({ vm }: { vm?: string }) {
     freshPlan.current = false
     setFresh(false); setAllowDestroy(false); setAllowReplace(false)
     setLoading(true); setLoadError(null); setError(null)
-    setMachines(null)
-    if (vm) {
-      Promise.all([api.vms(), api.hosts()])
-        .then(([v, h]) => { if (read === reads.current) setMachines(v.length + h.hosts.length) })
-        .catch(() => { /* no number on the button, nothing else depends on it */ })
-    }
+    setInventory(null)
+    Promise.all([api.vms(), api.hosts()])
+      .then(([v, h]) => { if (read === reads.current) setInventory([...v.map((x) => x.vm.name), ...h.hosts.map((x) => x.host.name)]) })
+      .catch(() => { /* no number on the button and no other machine to pick */ })
     api.rollout(vm).then((d) => {
       if (read !== reads.current) return
       setData(d); setLoadedAt(Date.now() / 1000); setFresh(true); freshPlan.current = true
@@ -227,7 +226,13 @@ export default function RolloutPage({ vm }: { vm?: string }) {
           <h1>Rollout{vm ? `: ${vm}` : ''}</h1>
           <p className="muted">How a change gets from the spec in git onto Proxmox and into the guests. Pick what to run; the lit stages are the ones it touches.</p>
         </div>
-        <button onClick={load} disabled={loading}><Icon name="loop" /> {loading ? 'Reading…' : 'Refresh'}</button>
+        <div className="row gap wrap">
+          <select className="ro-pick" aria-label="Rollout of" value={vm ?? ''} onChange={(e) => go(e.target.value ? `/rollout/${encodeURIComponent(e.target.value)}` : '/rollout')}>
+            <option value="">All machines</option>
+            {[...new Set([...(vm ? [vm] : []), ...(inventory ?? [])])].sort().map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+          <button onClick={load} disabled={loading}><Icon name="loop" /> {loading ? 'Reading…' : 'Refresh'}</button>
+        </div>
       </header>
       {data && !fresh && (
         <p className="warn" role="status">

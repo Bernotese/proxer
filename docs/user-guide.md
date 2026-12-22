@@ -75,7 +75,7 @@ The UI, the API and this guide use these words in one meaning each.
 | **Apply** | Carry out the plan on Proxmox. Rollout page: "Infrastructure only". |
 | **Configure** | Run the modules inside the guests (check each step, fix what differs). Rollout page: "Software only". On a machine or host the button is **Apply software**. |
 | **Deploy** | Apply, then configure. Rollout page: "Full rollout". |
-| **Rollout** | Getting a change from the spec onto Proxmox and into the guests; the **Rollout page** shows it stage by stage and starts an apply, configure or deploy. **Review rollout** opens that page; opening it changes nothing. |
+| **Rollout** | Getting a change from the spec onto Proxmox and into the guests; the **Rollout page** shows it stage by stage and starts an apply, configure or deploy. **Review and roll out** in the [bar with open changes](#changes-not-rolled-out) opens that page; opening it changes nothing. |
 | **Check** | A configure in check mode: logs in and reports what the modules would change, changes nothing. Rollout page: "Dry run on guests"; on a machine or host the button is **Check software**. Not the same as the *update check* (Updates page) or the *readiness checks* (Settings, `proxer doctor`). |
 | **Drift** | A difference between the spec and reality, on Proxmox (infrastructure) or in a guest. |
 | **Drift check** | The read-only run that finds drift: a plan plus a check on the guests that opted in. "Check drift" starts one; stage 4 "Verify" of the Rollout page shows the last one. |
@@ -622,8 +622,8 @@ words must all match; `#prod` looks at tags only. Search and counters combine, f
 
 While a filter is set, a line says how many machines are shown and **Reset filter** takes
 everything off. The filter stays for the browser tab: it is still set when you come back from a
-machine, a run or another page. It only narrows the list. **Check drift** and **Review rollout**
-at the top still cover all machines, and the line says so. "No machine matches the filter" means
+machine, a run or another page. It only narrows the list. **Check drift**
+at the top still covers all machines, and the line says so. "No machine matches the filter" means
 the filter is too narrow; an empty inventory shows "Create the first machine" instead.
 
 ### Create a machine
@@ -833,10 +833,35 @@ assigns an address it also asks the network (ping, ARP, TCP 22, 80 and 443) and 
 A device that is switched off and not reserved is invisible to Proxer, and Proxer does not configure your router:
 the DHCP range you enter is a note for Proxer. Changing or removing a subnet changes no machine. Only IPv4.
 
+### Changes not rolled out
+
+Saving changes the workspace, nothing else. As long as something saved is not rolled out, a bar at the top of every
+page says how many changes there are and on which machines: a new or removed machine, a field Proxmox does not have
+yet ("cores 2 → 4"), a module that is new or has new settings, a new version or a new secret. **Review and roll out**
+opens the rollout: of that machine when it is the only one, otherwise of all.
+
+Without the bar there is nothing to roll out, and the buttons for it are gone as well. The Rollout page stays
+reachable under **Activity**.
+
+- A run on one machine takes only the changes of that machine off the list, an apply only those on Proxmox, a
+  configure only the modules. What failed stays.
+- Setting a value back to what is rolled out takes the change away again.
+- The bar asks neither Proxmox nor a guest. It compares the spec with what was rolled out last. Something changed by
+  hand on a machine is [drift](#8-drift-adopt-revert-fix) and does not show up here.
+- A module taken out of a list is no change: what it set up stays on the machine and a run does nothing about it.
+  The same goes for modules of a machine that is not to run, and for hosts and imported machines that are not
+  handed over yet.
+- DNS records, proxy hosts, shares, certificates and images have runs of their own and are not counted.
+- After an update from a version without this bar the modules of existing machines count as rolled out. Differences
+  on Proxmox show up with the first plan or drift check.
+
+`GET /api/open-changes` has the same list.
+
 ### Rollout: plan, apply, configure, deploy
 
-**Review rollout** on the Machines page (all VMs) or in the editor (one VM) opens the
-**Rollout** page (also under **Activity** in the navigation). It shows how a change travels, in four stages:
+**Review and roll out** in the bar with open changes, or **Review rollout** in the editor of one machine, opens the
+**Rollout** page (always there under **Activity** in the navigation; the list at its top picks one machine or all).
+It shows how a change travels, in four stages:
 
 | Stage | What it is | Run by |
 |---|---|---|
@@ -905,8 +930,8 @@ Each machine row has **Shut down**, **Reboot** or **Start**, and two buttons for
 | **Apply software** | `configure` | Runs the modules on this machine and changes what differs. |
 
 Both start a run and open its log. The tooltip of each button names the machine and the effect.
-**Review rollout** at the top of the page is the third word of the family: a preview of all
-machines that starts nothing by itself. Viewers see **Review rollout** only.
+Viewers see neither. The preview of everything that is not rolled out yet is behind
+**Review and roll out** in the [bar with open changes](#changes-not-rolled-out).
 
 A power button is a one-off action: it does not change the spec. Shut down and Reboot ask first
 (the dialog also offers a hard **Stop**). If the spec says *Running* and you shut the machine
@@ -929,7 +954,8 @@ links to it ("Another job is still running: drift. Open that run").
 
 ### Change a machine
 
-Open it, change something, and click **Save & commit**. Then click **Review rollout**: the
+Open it, change something, and click **Save & commit**. Then click **Review rollout**, which appears
+as soon as there is something to roll out: the
 rollout page shows the effect, and **Full rollout** (or **Infrastructure only**) carries it out.
 
 Three fields behave differently once the VM exists on Proxmox, and the editor says so next to
@@ -2123,13 +2149,13 @@ claude mcp add --transport http proxer https://192.168.1.20:8443/api/mcp \
 
 Any other client takes the same two values: the URL, and the header `Authorization: Bearer pxr_…`.
 
-**What an agent can do.** Everything the UI can, except managing accounts: the 141 tools cover every
+**What an agent can do.** Everything the UI can, except managing accounts: the 142 tools cover every
 route of the API that is not on the short list below.
 
 | Area | Tools |
 |---|---|
 | Orientation | `guide`, `whoami`, `proxer_info`, `doctor`, `proxmox_check`, `get_proxmox_connection`, `proxer_update_check`, `get_schema`, `list_actions` |
-| Machines | `list_vms`, `get_vm`, `status`, `get_vm_status`, `save_vm`, `preview_vm`, `plan_vm`, `delete_vm`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `list_nodes`, `list_container_templates` |
+| Machines | `list_vms`, `get_vm`, `status`, `get_vm_status`, `save_vm`, `preview_vm`, `plan_vm`, `delete_vm`, `open_changes`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `list_nodes`, `list_container_templates` |
 | Physical hosts | `list_hosts`, `get_host`, `save_host`, `preview_host`, `delete_host`, `get_host_bootstrap`, `check_host`, `forget_host_key`, `get_host_analysis`, `analyze_host`, `import_host_apps` |
 | Subnets and addresses | `list_subnets`, `get_subnet`, `save_subnet`, `delete_subnet`, `next_free_address`, `reserve_address`, `release_address`, `scan_subnet` |
 | Import of Proxmox VMs | `import_candidates`, `import_preview`, `import_vms`, `manage_imported_vm` |
@@ -2186,6 +2212,7 @@ agent its own token so you can revoke it alone.
 | `DELETE /api/vms/{name}` | Remove a VM from the spec |
 | `POST /api/preview` | What a VM spec would mean (YAML, Proxmox settings, module steps) |
 | `GET /api/plan` | Current plan |
+| `GET /api/open-changes` | What is saved but not rolled out yet, per machine |
 | `GET /api/rollout[?vm=]` | Rollout preview by stage (spec, Proxmox, guests, verify) |
 | `POST /api/mcp` | MCP server (JSON-RPC) for AI agents, see above |
 | `POST /api/jobs` | Start an ad-hoc run: `{"action": "deploy", "target": "web01", "options": {}}`. 409 while another run is in progress; the body names it (`job: {id, action, target}`) |

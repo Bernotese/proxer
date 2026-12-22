@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api'
 import { MeContext } from '../me'
 import type { Job, Me } from '../types'
+import { setOpenChanges } from '../openChanges'
 import RunButtons from './RunButtons'
 import SoftwareButtons from './SoftwareButtons'
 
@@ -22,6 +23,7 @@ beforeEach(() => {
   window.history.replaceState(null, '', '#/machines')
   box = document.createElement('div')
   root = createRoot(box)
+  setOpenChanges(null)
 })
 afterEach(async () => { await act(async () => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
@@ -55,16 +57,16 @@ describe('SoftwareButtons', () => {
 })
 
 describe('RunButtons', () => {
-  it('opens the rollout of all machines, or of the one it stands for', async () => {
-    await render(<RunButtons />)
-    expect(button('Review rollout').getAttribute('aria-label')).toBe('Review rollout of all machines')
-    await click(button('Review rollout'))
-    expect(window.location.hash).toBe('#/rollout')
-
+  it('opens the rollout of its machine, while there is something to roll out', async () => {
     await render(<RunButtons target="web 01" />)
     expect(button('Review rollout').getAttribute('aria-label')).toBe('Review rollout of web 01')
     await click(button('Review rollout'))
     expect(window.location.hash).toBe('#/rollout/web%2001')
+
+    await act(async () => setOpenChanges({ count: 1, machines: [{ name: 'db', kind: 'new', type: 'vm', changes: [] }] }))
+    expect(buttons()).toEqual([])
+    await render(<RunButtons target="db" />)
+    expect(buttons()).toHaveLength(1)
   })
 
   it('starts the drift check for every machine, read-only job "drift"', async () => {
@@ -79,6 +81,8 @@ describe('RunButtons', () => {
   it('shows a viewer the preview only: no button that starts a run', async () => {
     const start = vi.spyOn(api, 'startJob')
     await render(<RunButtons />, viewer)
+    expect(buttons()).toEqual([])
+    await render(<RunButtons target="web01" />, viewer)
     expect(buttons().map((b) => b.textContent!.trim())).toEqual(['Review rollout'])
     expect(button('Review rollout').title).not.toContain('apply, configure or deploy')
     await click(button('Review rollout'))

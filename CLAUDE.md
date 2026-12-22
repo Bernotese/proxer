@@ -41,6 +41,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/import_api.py   Routes of the Proxmox import (/api/import/..., /api/vms/{name}/manage, /api/plan/preview)
   proxer/hosts_api.py    Routes of the physical hosts (/api/hosts): inventory, bootstrap package, check, import
   proxer/rollout.py      Rollout preview by stage (spec, Proxmox, guests, verify) for GET /api/rollout
+  proxer/openchanges.py  What is saved but not rolled out (GET /api/open-changes, the bar on every page): the note
+                         .proxer/rolled-out.json, kept by runs, plans and guest checks
   proxer/servicechecks.py  Results and 24 h history of the modules' service checks, and the thread that asks them again
   proxer/scheduler.py    Starts due triggers (job schedules, image `schedule:`, drift interval, certificate renewal)
   proxer/notify.py       Discord message at the end of a run of a job definition
@@ -117,6 +119,7 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/router.ts          Tiny hash router (no react-router), useDirtyGuard for unsaved changes
   src/hub.ts             Hub helpers (state of a module, version compare, useHub); the hub UI is pages/Hub.tsx
                          (catalog view, preview/update/remove/upload dialogs) and components/Setup.tsx (first login)
+  src/openChanges.ts     The changes that are not rolled out, one answer for the whole app; components/OpenChangesBar.tsx
   src/login.ts           useLoginForm(): state of the login page and of the "session expired" dialog
   src/me.ts              Who is logged in; useRole() gives canWrite / admin / can(machine, right) for hiding
                          write actions

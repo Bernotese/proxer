@@ -90,7 +90,7 @@ export default function VmList() {
           {filtered && <>
             <span className="muted small" role="status">
               Showing {shown.length} of {total} {total === 1 ? 'machine' : 'machines'}.
-              {' '}{canWrite ? '“Check drift” and “Review rollout”' : '“Review rollout”'} still {canWrite ? 'cover' : 'covers'} all {total}.
+              {canWrite && <> “Check drift” still covers all {total}.</>}
             </span>
             <button className="small" onClick={() => setFilter(NO_FILTER)}><Icon name="x" />Reset filter</button>
           </>}

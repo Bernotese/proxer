@@ -72,7 +72,7 @@ _OPEN_PATHS: list[tuple[str, re.Pattern[str]]] = [(m, re.compile(f"^/api/{p}$"))
     ("GET", f"(apps|app-sets)(/{_NAME})?"),
     ("POST", "apps(/preview)?"),
     ("(PUT|DELETE)", f"apps/{_NAME}"),
-    ("GET", "(vms|hosts|status|plan|rollout|drift|updates|vulns|service-checks|backups)"),
+    ("GET", "(vms|hosts|status|plan|rollout|open-changes|drift|updates|vulns|service-checks|backups)"),
     ("POST", "(preview|plan/preview|images/preview|cron/preview|drift/adopt)"),
     ("GET", f"jobs(/{_NAME}(/stream)?)?"),
     ("POST", f"jobs(/{_NAME}/(cancel|rerun))?"),

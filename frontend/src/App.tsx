@@ -14,6 +14,8 @@ import CommandPalette, { type PaletteItem } from './components/CommandPalette'
 import Login from './pages/Login'
 import SessionExpired from './components/SessionExpired'
 import { PendingCommitBar } from './components/SaveNote'
+import OpenChangesBar from './components/OpenChangesBar'
+import { useOpenChangesWatch } from './openChanges'
 import Dashboard from './pages/Dashboard'
 import Setup from './components/Setup'
 import VmList from './pages/VmList'
@@ -117,6 +119,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
   const [help, setHelp] = useState(false)
   const [theme, toggleTheme] = useTheme()
   const { conn, runs } = useSystemStatus()
+  useOpenChangesWatch(runs.map((r) => r.id).join())
   const [logoutError, setLogoutError] = useState<string | null>(null)
   const [loggingOut, setLoggingOut] = useState(false)
   const logout = async () => {
@@ -221,6 +224,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
       <main className="content" id="main" tabIndex={-1}>
         {logoutError && <div className="error" role="alert"><Icon name="alert" /><span className="grow">{logoutError}</span><button onClick={logout}>Try again</button></div>}
         <PendingCommitBar />
+        <OpenChangesBar route={route} />
         <AreaTabs nav={nav} route={route} />
         {page}
       </main>
