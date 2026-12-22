@@ -129,7 +129,7 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/me.ts              Who is logged in; useRole() gives canWrite / admin / can(machine, right) for hiding
                          write actions
   src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), VmList (`#/machines`: VMs, containers and hosts), VmEditor, Rollout,
-                         Images, Updates + Vulns, Jobs + JobEditor, ImportVms, Certificates, Subnets, Schedules, Modules + ModuleEditor, Secrets,
+                         Images, Updates + Vulns, Jobs + JobEditor, ImportVms, the network area (Subnets = Addresses, Dns, Proxy, Certificates; ConnectionPage), Schedules, Modules + ModuleEditor, Secrets,
                          Integrations + IntegrationEditor, Variables, CodeBrowser,
                          History, Logs, Users, Settings, Login
   src/components/        Shared UI (ui.tsx, icons.tsx, ModuleInputs, PlanTable, RunButtons, LiveStatus,

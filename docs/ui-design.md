@@ -158,6 +158,12 @@ everything.
 - The bar of a node (`.mem-bar`) shows parts of a whole by width: tinted = running, grey = stopped. The names in it are
   a help only, the numbers are in the text above it and in its accessible name.
 
+- **Settings of a connection and its contents are two places.** The connection (address, credentials) is under
+  Settings > Integrations. What it holds is where one looks for it: DNS records and proxy hosts in the network area
+  (`ConnectionPage.tsx`: one section per connection, with its state, Check and Apply). Each links to the other.
+- The bar of a subnet (`.amap`) shows places on a line: tinted = Proxer assigns from here, hatched = DHCP, marks = used
+  addresses. Everything in it is in the table below as well.
+
 ## Narrow screens
 
 The UI is checked at three widths: 390px (phone), 768px (tablet) and 1280px (desktop). The page itself
@@ -168,7 +174,9 @@ never scrolls sideways; a wide table scrolls inside its `.table-wrap`.
   closes on Escape, on a click outside and when the page changes.
 - Between 900px and 1400px the side bar takes 224px of the width: a breakpoint for page content has to count it in.
 - **A table whose columns do not fit gets a compact list** for these widths instead of a minimum
-  width. The Machines page is the pattern: a row (`.mrow`) is a grid with named areas, and a breakpoint only
+  width. For a plain table that is the class `.table.fold` without a `.table-wrap`: its cells wrap, and on a phone each
+  row stacks them with the menu (`td.fold-menu`) at the top right; long names carry `.token`. For richer rows the
+  Machines page is the pattern: a row (`.mrow`) is a grid with named areas, and a breakpoint only
   places the same cells anew, so nothing is built twice or hidden.
 - Controls stay links and buttons in reading order, so the keyboard reaches them without extra work.
 

@@ -373,7 +373,7 @@ class DnsRunner:
                 r.log(f"  ~ {name}: is {it['have']}, wanted {it['want']}" + (f" ({it['note']})" if it["note"] else ""))
             elif st == "conflict":
                 r.log(f"  ! {name}: conflict: {it['have']} exists and is not Proxer's, wanted {it['want']} "
-                      "(left alone; take it over on the Integrations page)")
+                      "(left alone; take it over on the DNS records page)")
             elif st == "delete":
                 r.log(f"  - {name} {it['have']}: Proxer's, no longer wanted")
         r.log(f"  = {_summary(_counts(items))}" + (" after the apply" if applied else ""))

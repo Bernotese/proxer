@@ -64,10 +64,10 @@ export default function Integrations() {
       <header className="page-head">
         <div>
           <h1>Integrations</h1>
-          <p className="muted">Applications Proxer manages over their API. A connection names the endpoint and a secret with the credentials; DNS connections keep the records of your machines up to date, a proxy connection (Nginx Proxy Manager) its proxy hosts and certificates, a NAS connection (TrueNAS) datasets and shares, a backup connection (Proxmox Backup Server) retention and verification.</p>
+          <p className="muted">Applications Proxer manages over their API. A connection names the endpoint and a secret with the credentials; DNS connections keep the <a href="#/dns">records</a> of your machines up to date, a proxy connection (Nginx Proxy Manager) its <a href="#/proxy">proxy hosts</a> and certificates, a NAS connection (TrueNAS) datasets and shares, a backup connection (Proxmox Backup Server) retention and verification.</p>
         </div>
         {canWrite && (
-          <div className="row gap">
+          <div className="row gap wrap">
             {dns.length > 0 && <button title="Compare the records of every enabled DNS connection with what Proxer wants (changes nothing)" onClick={() => run('dns-check')}>Check DNS</button>}
             {proxies.length > 0 && <button title="Compare the proxy hosts of every enabled proxy connection with what Proxer wants (changes nothing)" onClick={() => run('proxy-check')}>Check proxies</button>}
             {storage.length > 0 && <button title="Compare the datasets and shares of every enabled NAS connection with what Proxer wants (changes nothing)" onClick={() => run('nas-check')}>Check NAS</button>}

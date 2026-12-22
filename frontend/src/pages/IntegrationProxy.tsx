@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, type ApiError } from '../api'
 import { Badge, Card, Empty, ErrorBox, Field, Led, ListInput, Modal, type Tone } from '../components/ui'
+import { Icon } from '../components/icons'
+import RowMenu, { type MenuEntry } from '../components/RowMenu'
 import { hrefOf } from '../machines'
 import { useDirtyGuard } from '../router'
 import type {
@@ -57,12 +59,12 @@ export function ProxySummary({ counts }: { counts: ProxyCounts | null }) {
 type Row = { key: string; status: RowStatus; spec: ProxyHostSpec | null; index: number; item: ProxyItem | null; address: string | null; problem: string | null }
 
 /**
- * The proxy side of a connection: the wanted proxy hosts with the state of the last check, the editor of a
+ * The proxy side of a connection (`said`: its message, which the page shows already): the wanted proxy hosts with the state of the last check, the editor of a
  * host, the import of hosts the proxy holds already and the take-over of a conflicting one. Hosts are
- * saved with the connection (PUT /api/integrations/<id>); check and apply are runs, started by the page.
+ * saved with the connection (PUT /api/integrations/<id>); check and apply are runs, started by the page (Proxy.tsx).
  */
-export default function ProxySection({ conn, canWrite, locked, onSaved }: {
-  conn: Integration; canWrite: boolean; locked: boolean; onSaved: (d: IntegrationDetail) => void
+export default function ProxySection({ conn, said, canWrite, onSaved }: {
+  conn: Integration; said?: string; canWrite: boolean; onSaved: (d: IntegrationDetail) => void
 }) {
   const [detail, setDetail] = useState<ProxyDetail | null>(null)
   const [vms, setVms] = useState<MachineRef[]>([])
@@ -74,7 +76,8 @@ export default function ProxySection({ conn, canWrite, locked, onSaved }: {
   const hosts = useMemo(() => ((conn.config as ProxyConfig).proxy_hosts ?? []), [conn])
 
   const load = () => api.proxy(conn.id).then(setDetail).catch((e) => setError((e as Error).message))
-  useEffect(() => { load(); api.machines().then(setVms).catch(() => {}) }, [conn.id, conn.config])
+  useEffect(() => { load() }, [conn.id, conn.config])
+  useEffect(() => { api.machines().then(setVms).catch(() => {}) }, [])
 
   const saveHosts = async (next: ProxyHostSpec[]) => {
     setBusy(true); setError(null)
@@ -116,19 +119,24 @@ export default function ProxySection({ conn, canWrite, locked, onSaved }: {
   const foreign = rows.filter((r) => r.status === 'foreign')
   const shown = showForeign ? rows : rows.filter((r) => r.status !== 'foreign')
   const certs = rep?.certificates ?? []
-  const editable = canWrite && !locked
+  const entries = (r: Row): MenuEntry[] => {
+    const { spec, item: it } = r
+    return [
+      ...(it?.status === 'conflict' && it.id != null ? [{ label: 'Take over…', icon: 'lock', note: 'Proxer may change this host from then on.', disabled: busy, onPick: () => adopt(it) }] : []),
+      ...(spec ? [{ label: 'Edit', icon: 'edit', disabled: busy, onPick: () => setEditing({ index: r.index, spec }) }, { label: 'Remove…', icon: 'trash', disabled: busy, onPick: () => remove(r) }] : []),
+    ]
+  }
 
   return (
     <div className="stack">
       <ErrorBox error={error} />
-      {rep?.error && <div className="error" role="alert">The last {rep.mode} failed: {rep.error}</div>}
-      {locked && canWrite && <p className="warn" role="status">The connection has unsaved changes: save them on the Connection tab before you edit proxy hosts.</p>}
+      {rep?.error && rep.error !== said && <div className="error" role="alert">The last {rep.mode} failed: {rep.error}</div>}
       <Card
         title="Proxy hosts"
         actions={<span className="row gap center wrap">
           {rep && <span className="muted small">last {rep.mode} {when(rep.checked)}</span>}
-          {editable && <button className="small" disabled={busy} title="Read the proxy hosts that exist on the proxy and take chosen ones into the wanted hosts. Changes nothing on the proxy." onClick={() => setImporting(true)}>Import from the proxy</button>}
-          {editable && <button className="small" disabled={busy} onClick={() => setEditing({ index: -1, spec: blankHost() })}>+ Proxy host</button>}
+          {canWrite && <button className="small" disabled={busy} title="Read the proxy hosts that exist on the proxy and take chosen ones into the wanted hosts. Changes nothing on the proxy." onClick={() => setImporting(true)}>Import from the proxy</button>}
+          {canWrite && <button className="small" disabled={busy} onClick={() => setEditing({ index: -1, spec: blankHost() })}><Icon name="plus" />New proxy host</button>}
         </span>}
       >
         <div className="stack tight">
@@ -136,49 +144,41 @@ export default function ProxySection({ conn, canWrite, locked, onSaved }: {
           {shown.length === 0 ? (
             <Empty title="No proxy host yet">Add a proxy host, or import the ones the proxy holds already. Hosts that are not listed here are never changed.</Empty>
           ) : (
-            <div className="table-wrap">
-              <table className="table integ-records">
-                <thead><tr><th>State</th><th>Domains</th><th>Target</th><th>Certificate</th><th>Details</th><th /></tr></thead>
-                <tbody>
-                  {shown.map((r) => {
-                    const s = STATUS[r.status]
-                    const spec = r.spec
-                    const it = r.item
-                    return (
-                      <tr key={`${r.key}/${r.status}`} className={r.status === 'foreign' ? 'muted-row' : undefined}>
-                        <td title={s.help}><span className="row gap center nowrap"><Led tone={s.tone} /> {s.word}</span></td>
-                        <td className="mono small">
-                          {(spec?.domains ?? it?.domains ?? []).map((d) => <div key={d}>{d}</div>)}
-                          {spec && !spec.enabled && <Badge tone="off">disabled</Badge>}
-                        </td>
-                        <td className="mono small">
-                          {spec ? <>{spec.scheme}://{spec.vm ? <a href={hrefOf(vms, spec.vm)}>{spec.vm}</a> : spec.forward_host}:{spec.forward_port}{spec.vm && <div className="muted">{r.address ?? 'no address yet'}</div>}</> : it?.target}
-                        </td>
-                        <td className="small">{certLabel(spec ? spec.certificate : it?.certificate)}</td>
-                        <td className="small">
-                          {r.problem && <div className="bad-text">{r.problem}</div>}
-                          {!r.problem && it?.note && <div className={it.status === 'error' || it.status === 'conflict' ? 'bad-text' : 'muted'}>{it.note}</div>}
-                          {it && it.changes.length > 0 && (
-                            <ul className="integ-notes">
-                              {it.changes.map((c) => <li key={c.field}><span className="mono">{c.field}</span>: is {show(c.have)}, wanted {show(c.want)}</li>)}
-                            </ul>
-                          )}
-                          {it && it.unmapped.length > 0 && <div className="muted" title="Settings on the proxy that Proxer does not manage. They stay as they are.">not managed: {it.unmapped.join('; ')}</div>}
-                          {it?.status === 'ok' && !it.owned && <Badge title="The host was there already with these settings. Proxer did not create it and will not change or remove it. Import it to make it Proxer’s.">not Proxer’s</Badge>}
-                        </td>
-                        <td>
-                          <span className="row gap nowrap">
-                            {editable && spec && <button className="small" disabled={busy} onClick={() => setEditing({ index: r.index, spec })}>Edit</button>}
-                            {editable && spec && <button className="small" disabled={busy} aria-label={`Remove ${r.key}`} onClick={() => remove(r)}>Remove</button>}
-                            {editable && it?.status === 'conflict' && it.id != null && <button className="small" title="Proxer may change this host from then on; the next apply sets the wanted settings" onClick={() => adopt(it)}>Take over</button>}
-                          </span>
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
+            <table className="table fold">
+              <thead><tr><th>State</th><th>Domains</th><th>Leads to</th><th>Certificate</th><th><span className="sr-only">Actions</span></th></tr></thead>
+              <tbody>
+                {shown.map((r) => {
+                  const s = STATUS[r.status]
+                  const spec = r.spec
+                  const it = r.item
+                  const menu = canWrite ? entries(r) : []
+                  return (
+                    <tr key={`${r.key}/${r.status}`} className={r.status === 'foreign' ? 'muted-row' : undefined}>
+                      <td title={s.help}><span className="row gap center nowrap"><Led tone={s.tone} /> {s.word}</span></td>
+                      <td>
+                        {(spec?.domains ?? it?.domains ?? []).map((d) => <div key={d} className="mono token">{d}</div>)}
+                        {spec && !spec.enabled && <Badge tone="off">disabled</Badge>}
+                        {it?.status === 'ok' && !it.owned && <Badge title="The host was there already with these settings. Proxer did not create it and will not change or remove it. Import it to make it Proxer’s.">not Proxer’s</Badge>}
+                        {r.problem && <div className="small bad-text">{r.problem}</div>}
+                        {!r.problem && it?.note && <div className={it.status === 'error' || it.status === 'conflict' ? 'small bad-text' : 'small muted'}>{it.note}</div>}
+                        {it && it.changes.length > 0 && (
+                          <ul className="integ-notes small">
+                            {it.changes.map((c) => <li key={c.field}><span className="mono">{c.field}</span>: is {show(c.have)}, wanted {show(c.want)}</li>)}
+                          </ul>
+                        )}
+                        {it && it.unmapped.length > 0 && <div className="small muted" title="Settings on the proxy that Proxer does not manage. They stay as they are.">not managed: {it.unmapped.join('; ')}</div>}
+                      </td>
+                      <td className="fold-wide">
+                        <span className="mono token">{spec ? <>{spec.scheme}://{spec.vm ? <a href={hrefOf(vms, spec.vm)}>{spec.vm}</a> : spec.forward_host}:{spec.forward_port}</> : it?.target}</span>
+                        {spec?.vm && <div className="small muted">{r.address ?? 'no address yet'}</div>}
+                      </td>
+                      <td className="small token">{(spec ? spec.certificate : it?.certificate) ? certLabel(spec ? spec.certificate : it?.certificate) : <span className="muted">no certificate</span>}</td>
+                      <td className="fold-menu">{menu.length > 0 && <RowMenu of={r.key} entries={menu} />}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
           )}
           {foreign.length > 0 && (
             <div><button className="link" onClick={() => setShowForeign((v) => !v)}>{showForeign ? 'Hide' : 'Show'} {foreign.length} other proxy host{foreign.length > 1 ? 's' : ''}</button> <span className="muted small">Proxer never touches them. Import takes them into the wanted hosts.</span></div>
@@ -187,26 +187,24 @@ export default function ProxySection({ conn, canWrite, locked, onSaved }: {
       </Card>
       {certs.length > 0 && (
         <Card title="Certificates from the secret store">
-          <div className="table-wrap">
-            <table className="table">
-              <thead><tr><th>State</th><th>Secret</th><th>On the proxy</th><th>Expires</th><th>Note</th></tr></thead>
-              <tbody>
-                {certs.map((c, i) => {
-                  const tone: Tone = c.status === 'ok' ? 'ok' : c.status === 'error' ? 'bad' : c.status === 'remove' ? 'warn' : 'drift'
-                  const word = { ok: 'ok', upload: 'to upload', replace: 'to renew', error: 'error', remove: 'to remove' }[c.status]
-                  return (
-                    <tr key={`${c.secret}/${c.id}/${i}`}>
-                      <td><span className="row gap center nowrap"><Led tone={tone} /> {word}</span></td>
-                      <td className="mono small">{c.secret ? <a href={`#/secrets/${c.secret}`}>{c.secret}</a> : '—'}</td>
-                      <td className="mono small">{c.id ? `proxer:${c.secret} (#${c.id})` : '—'}</td>
-                      <td className="small">{c.expires ? new Date(c.expires * 1000).toLocaleDateString() : '—'}</td>
-                      <td className={c.status === 'error' ? 'small bad-text' : 'small'}>{c.note}</td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
+          <table className="table fold">
+            <thead><tr><th>State</th><th>Secret</th><th>On the proxy</th><th>Expires</th><th>Note</th></tr></thead>
+            <tbody>
+              {certs.map((c, i) => {
+                const tone: Tone = c.status === 'ok' ? 'ok' : c.status === 'error' ? 'bad' : c.status === 'remove' ? 'warn' : 'drift'
+                const word = { ok: 'ok', upload: 'to upload', replace: 'to renew', error: 'error', remove: 'to remove' }[c.status]
+                return (
+                  <tr key={`${c.secret}/${c.id}/${i}`}>
+                    <td><span className="row gap center nowrap"><Led tone={tone} /> {word}</span></td>
+                    <td className="mono small">{c.secret ? <a href={`#/secrets/${c.secret}`}>{c.secret}</a> : '—'}</td>
+                    <td className="mono small">{c.id ? `proxer:${c.secret} (#${c.id})` : '—'}</td>
+                    <td className="small">{c.expires ? new Date(c.expires * 1000).toLocaleDateString() : '—'}</td>
+                    <td className={c.status === 'error' ? 'small bad-text' : 'small'}>{c.note}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
           <p className="muted small">An apply uploads the certificate the secret store holds now, moves the hosts to it and removes the older upload once no host uses it.</p>
         </Card>
       )}

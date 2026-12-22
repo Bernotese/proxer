@@ -83,7 +83,7 @@ The UI, the API and this guide use these words in one meaning each.
 | **Adopt** | Resolve infrastructure drift the other way: write Proxmox's value into the spec (a commit). |
 | **Fix** | Resolve guest drift: a configure run on that machine. |
 | **App set**, **app** | A template of an application made of modules, `sets/<id>/<version>/`, and one installation of it on a machine, `apps/<id>.yaml` ([app-sets.md](app-sets.md)). |
-| **Connection** | One external application Proxer manages over its API (a DNS server, Nginx Proxy Manager), `integrations/<id>.yaml`. Listed under Integrations. |
+| **Connection** | One external application Proxer manages over its API (a DNS server, Nginx Proxy Manager), `integrations/<id>.yaml`. Listed under Settings > Integrations; its records or proxy hosts are under Network. |
 | **Take over** | Make a DNS record, a proxy host or a dataset or share on a NAS that exists already, and that Proxer did not create, one of Proxer's, so an apply may change it. |
 | **Proxy host** | One entry of Nginx Proxy Manager: a set of domain names forwarded to a target. Proxer identifies it by its domain names. |
 
@@ -817,8 +817,9 @@ the new form on the next save.
 
 ### Subnets and addresses
 
-**Network → Subnets** holds your networks (`subnets/<id>.yaml`): which addresses Proxer may assign, and who uses
-which one.
+**Network → Addresses** holds your networks (`subnets/<id>.yaml`): which addresses Proxer may assign, and who uses
+which one. The bar of a subnet shows where its ranges and the used addresses lie; the list below names each user and
+the DNS names that point there.
 
 1. **New subnet**, or **Create this subnet** next to a network Proxer found on a bridge of the node. Enter the
    network (`192.168.1.0/24`), its gateway, and the bridge and VLAN tag when they are not the default.
@@ -1585,7 +1586,7 @@ does not change it in the database yet.
 
 ### Certificates
 
-The **Certificates** page (Configuration) manages Let's Encrypt certificates from the request to the
+The **Certificates** page (Network) manages Let's Encrypt certificates from the request to the
 machines that use them: Proxer has [Certbot](https://certbot.eff.org/) issue a certificate, keeps
 it in the secret store, renews it before it expires and, if you want, starts a job that rolls the
 new files out.
@@ -1622,7 +1623,7 @@ only the fixed time).
 | After a renewal, run the job | `deploy`: a job definition, see "Roll out" below. |
 | Renew automatically | `enabled`. Off: the nightly check skips it; *Issue now* still works. |
 
-Saving writes the file and commits; it issues nothing. **Issue now** (or *Save & issue*) starts a
+Saving writes the file and commits; it issues nothing. **Issue now** in the menu of its row (or *Save & issue*) starts a
 run of the action `certificate`; its log shows Certbot's command line and output and what the DNS
 hooks did.
 
@@ -2774,7 +2775,7 @@ creates and updates the DNS records of your machines on the DNS server you alrea
 
 1. Store the credentials under **Secrets** first (kind token or password; what exactly, see the
    table below), in an environment that jobs may use.
-2. **Integrations > + New connection.** Pick the type, give the connection an ID, enter the
+2. **Settings > Integrations > + New connection.** Pick the type, give the connection an ID, enter the
    **endpoint** (the address of the product's web interface or API, `http://` or `https://`) and
    pick the secret with the key button.
 3. **TLS.** For `https` endpoints Proxer verifies the certificate. A self-signed or private
@@ -2785,7 +2786,8 @@ creates and updates the DNS records of your machines on the DNS server you alrea
    "certificate of https://… is not trusted: add its CA to the connection or switch verification
    off", "the credentials were refused (HTTP 401)", "the token lacks the permission for … (HTTP
    403)". The same messages appear in the log of a run.
-5. Set the **zone** and the records (next section), then **Create connection**.
+5. Set the **zone** and which machines get a record (next section), then **Create connection**. Proxer opens the
+   **DNS records** page.
 
 Whoever saves a connection needs read access to the secret it names, and the secret's environment
 must allow jobs. Changing the endpoint, the type or the TLS rules of a connection (certificate check
@@ -2810,7 +2812,8 @@ never reads or touches records outside it.
   is the address Proxer last saw (from the guest agent, after an apply or a status check). A
   machine without a known address gets **no record**; the check lists it under "Left out" instead
   of guessing.
-- **Further records** are explicit ones for things that are not machines: `nas` → `192.168.1.20`,
+- **Further records** are explicit ones for things that are not machines, added with **New record** on the page
+  **Network > DNS records** and changed in the menu of their row: `nas` → `192.168.1.20`,
   an alias (`CNAME`), an IPv6 address (`AAAA`). A name without the zone is relative to it, `@` is
   the zone itself. An explicit record wins over a machine record with the same name.
 
@@ -2818,7 +2821,7 @@ The TTL is optional; empty means the server's default. Not every product stores 
 
 ### Check and apply
 
-Two runs work on DNS connections. Both are on the connection's page, in job definitions (actions
+Two runs work on DNS connections. Both are on the page **Network > DNS records**, in job definitions (actions
 **DNS check** and **DNS apply**, so they can run on a schedule or after a deploy), in the CLI
 (`proxer dns check`, `proxer dns apply`) and in the API (`dns-check`, `dns-apply`; the target is
 the connection, empty means every enabled DNS connection).
@@ -2829,7 +2832,9 @@ the connection, empty means every enabled DNS connection).
   records that nothing wants any more (`--keep`, or the option `delete: false`, leaves those).
 
 One broken connection does not stop the others: each connection reports for itself, and the run
-fails at the end if any had an error. The page of a connection shows the last check:
+fails at the end if any had an error. The page shows the wanted
+records of every connection with the state of the last check. With several connections, a switch shows one alone
+(`#/dns/<id>`):
 
 | State | Meaning | An apply |
 |---|---|---|
@@ -2838,6 +2843,7 @@ fails at the end if any had an error. The page of a connection shows the last ch
 | different | A record of Proxer's has another value or TTL | updates it |
 | conflict | A record with this name exists, has another value and is **not Proxer's** | leaves it alone |
 | to remove | A record Proxer created that is no longer wanted | removes it |
+| not checked | Added or changed since the last check | depends on what the server has |
 | foreign | Any other record in the zone (hidden until you ask for them) | never touches it |
 
 Applying twice with the same wanted records changes nothing the second time: a record that is
@@ -2852,7 +2858,7 @@ Cloudflare) Proxer also writes `managed by Proxer` there, so ownership survives 
 
 - A record with a wanted name that exists with **another value** and is not Proxer's is a
   **conflict**. The page shows both values. Nothing happens to it, whatever you run.
-- **Take over** (the button in that row; `POST /api/integrations/<id>/dns/adopt`) makes the record
+- **Take over** (in the menu of that row; `POST /api/integrations/<id>/dns/adopt`) makes the record
   Proxer's. Proxer reads the record again first and refuses when it changed meanwhile. Taking over
   changes nothing on the server; the next apply sets the wanted value.
 - A record that exists with **exactly the wanted value** is "ok" and stays foreign (marked "not
@@ -2924,7 +2930,7 @@ and certificates NPM issues itself with Let's Encrypt (Proxer can assign them, N
    item visibility **All Items**, **Manage** on Proxy Hosts and on Certificates, at least **View**
    on Access Lists. Only an administrator may set a proxy host's advanced configuration.
 2. Put the password into the secret store (**Secrets > + New**, kind password, e.g. `npm/password`).
-3. **Integrations > + New connection**, type *Nginx Proxy Manager*. Endpoint: the address of NPM's
+3. **Settings > Integrations > + New connection**, type *Nginx Proxy Manager*. Endpoint: the address of NPM's
    admin interface (port 81 by default, e.g. `http://npm.lab.example:81`). User name: the e-mail
    address. Secret: the entry from step 2. **Test connection** logs in and reads the proxy hosts.
 
@@ -2934,7 +2940,7 @@ unencrypted; put NPM's admin interface behind https where you can.
 
 ### Proxy hosts
 
-On the connection's page, **+ Proxy host** (or `config.proxy_hosts` in the file):
+On the page **Network > Proxy**, **New proxy host** (or `config.proxy_hosts` in the file):
 
 ```yaml
 config:
@@ -2963,7 +2969,7 @@ config:
 - `ssl_forced` and `http2` need a certificate, `hsts` needs `ssl_forced`, `hsts_subdomains` needs
   `hsts`: NPM switches them off otherwise, so Proxer refuses the combination when you save.
 
-**Check** and **Apply** are runs, like for DNS: buttons on the connection's page, the actions
+**Check** and **Apply** are runs, like for DNS: buttons on the Proxy page, the actions
 **Proxy check** and **Proxy apply** in job definitions, `proxer proxy check|apply` in the CLI and
 `proxy-check` / `proxy-apply` in the API (target = the connection, empty = every enabled proxy
 connection). The check changes nothing. For every wanted host it says:
@@ -2985,7 +2991,7 @@ still applied, and the run fails at the end.
 is recorded per connection in `.proxer/integrations.json` (NPM's number of the host together with
 its domains) and as a marker in the host's `meta` in NPM, so ownership survives a lost state file.
 A host that was there before with exactly the wanted settings is *ok* and stays foreign. A host
-with other settings is a **conflict**: **Take over** in that row
+with other settings is a **conflict**: **Take over** in the menu of that row
 (`POST /api/integrations/<id>/proxy/adopt`) makes it Proxer's, after reading it again; the next
 apply then changes it. Settings Proxer does not manage (custom locations) stay as they are.
 
@@ -3019,7 +3025,7 @@ the store holds at that moment.
 
 ### Import what NPM already has
 
-**Import from the proxy** on the connection's page reads every proxy host and shows what an import
+**Import from the proxy** on the Proxy page reads every proxy host and shows what an import
 would do; the same over the API:
 
 ```bash
