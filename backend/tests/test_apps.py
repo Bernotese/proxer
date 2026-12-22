@@ -298,3 +298,34 @@ def test_missing_modules_come_from_the_hub(c, monkeypatch):
     assert c.post("/api/apps", json={"app": APP, "install_modules": False}).status_code == 409
     r = c.post("/api/apps", json={"app": APP})
     assert r.status_code == 201 and r.json()["installed"] == ["helper"] == r.json()["added"], r.text
+
+
+# --- the checks a set brings ---------------------------------------------------------------------------------
+def test_checks_of_a_set(c, tmp_path, monkeypatch):  # noqa: F811
+    from proxer.engine import servicechecks
+
+    data = yaml.safe_load(SET)
+    for check, why in (({"command": "true"}, "are for modules"), ({"tcp": 80, "loop": [1]}, "are for modules"),
+                       ({"tcp": "{{ values.nope }}"}, "values.nope"),
+                       ({"tcp": 80, "when": "values.nope"}, "values.nope"),
+                       ({"http": "http://x/{{ secrets.db_password }}"}, "without secrets"),
+                       ({"http": "http://x/{{ values.mail_password }}"}, "without secrets"),
+                       ({"tcp": 80, "odd": 1}, "unknown key")):
+        folder = _write(tmp_path / f"s{abs(hash(str(check)))}", yaml.safe_dump(data | {"checks": [check]}))
+        assert any(why in e for e in lint_set(AppSet(**(data | {"checks": [check]})), folder)), check
+
+    asked = []
+    real = servicechecks.ask
+    monkeypatch.setattr(servicechecks, "ask", lambda conn, k: real(conn, k) if k["type"] == "command" else
+                        asked.append(k["target"]) or {"status": "ok", "reason": "", "ms": 1})
+    checks = [{"name": "Page", "http": "http://127.0.0.1:{{ values.port }}/{{ app.id }}"},
+              {"name": "Never", "tcp": 1, "when": "values.port == 1"}]
+    assert c.put("/api/app-sets/notes", json={"yaml": yaml.safe_dump(data | {"version": "3.0.0", "checks": checks})}
+                 ).status_code == 200
+    app = APP | {"version": "3.0.0"}
+    p = c.post("/api/apps/preview", json=app).json()
+    assert any("? Page" in s for m in p["modules"] for s in m["steps"]), p
+    assert c.post("/api/apps", json={"app": app}).status_code == 201
+    assert _job(c, "app-install", "one")["status"] == "succeeded"
+    assert asked == ["http://127.0.0.1:8000/one"]
+    assert {(k["name"], k["status"]) for k in c.get("/api/apps/one").json()["checks"]} == {("Up", "ok"), ("Page", "ok")}

@@ -54,6 +54,30 @@ of the baseline are, and are written nowhere. They run in every configure, check
 (`inputs/_app.<id>/...` in the secret store), because the data may need them: an app with the same id gets them again.
 Secrets a person typed in are deleted. A removal that fails leaves the app in the workspace and can be repeated.
 
+### Does it answer?
+
+An app is set up when it answers, not when its containers have started. `app-install` ends with the
+[service checks](modules.md#service-checks) of the app and fails when one of them does; Proxer asks them again every few
+minutes. `status` in `GET /api/apps` sums them up, `checks` has each one with its reason. There are three kinds, in the
+order of the way a request takes:
+
+1. **The modules' own**, for example whether all containers of the compose file run and the page answers on the machine.
+2. **The set's own** (`checks` in `set.yaml`), for example a page only a working application delivers.
+3. **`Address`**, for an app with a DNS name and a proxy: does the name answer through the proxy? It is asked on the app's
+   machine and goes straight to the proxy, so it says nothing about DNS. The certificate is checked too when Proxer
+   issued it.
+
+So when only the third one fails, the application is fine and the proxy is the place to look.
+
+```yaml
+# in set.yaml
+checks:
+  - {name: Login page, http: "http://127.0.0.1:{{ values.port }}/login", expect: 200, contains: Sign in}
+  - {name: Mail, tcp: "{{ values.mail_port }}", when: values.mail}
+```
+
+The format is that of a module, with what the set's templates know, but without `loop`, `command` and secrets.
+
 The modules of an app build on each other, so its runs stop at the first one that fails. The log has the reason, and
 the run can be repeated.
 
@@ -182,6 +206,7 @@ modules:
 | `publish` | What people open: `port` on the machine (a number or a template with `values`), `scheme` (`http`), and for a proxy `websockets`, `max_upload_mb` (0 = no limit), `timeout_seconds`. Without it an app of the set has no address |
 | `secrets` | Generated once per app on the first run, never asked: `length` (32), `charset` (`alnum`) |
 | `machine` | A suggestion: `cores`, `memory_mb`, `root_gb` |
+| `checks` | What proves that the application answers, see [Does it answer?](#does-it-answer) |
 | `modules` | `id`, `inputs`, `shared: true` for a module of the machine, `once: true` for an own module that cannot be there several times (it has no `instances`) |
 
 **Values.** A string in `inputs` is a template with `app.id`, `app.name`, `app.machine`, `values.<question>` and

@@ -51,6 +51,7 @@ from .engine.modules import (
     secret_refs,
     version_tuple,
     vm_context,
+    with_checks,
 )
 from .engine.offers import (
     database_notes,
@@ -140,6 +141,7 @@ class Plan(BaseModel):
     own: list[Placed] = Field(default_factory=list)
     add: list[Placed] = Field(default_factory=list)  # shared modules their machine does not have yet
     shared: list[Placed] = Field(default_factory=list)
+    checks: list[dict[str, Any]] = Field(default_factory=list)  # the set's own ones
     install: list[str] = Field(default_factory=list)  # modules that come from the hub first
     certificate: Certificate | None = None  # a definition that is written with the app
     errors: list[str] = Field(default_factory=list)
@@ -204,7 +206,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
             return out
         typed = {k for k, v in spec.values.items() if v not in (None, "")}
         try:
-            out.own, out.shared = derive(found.spec, Path(found.path), spec, stored_keys(spec.id) | typed, store)
+            out.own, out.shared, out.checks = derive(
+                found.spec, Path(found.path), spec, stored_keys(spec.id) | typed, store)
         except AppSetError as e:
             out.errors.append(str(e))
             return out
@@ -408,6 +411,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
     def shown(p: Plan) -> dict[str, Any]:
         """The preview: what the app sets up, before anything is saved."""
         mods = store.modules()
+        if p.own:
+            mods = with_checks(mods, {p.own[-1].module.key: p.checks})
         rows = []
         for (name, m), state in [*((m, "add") for m in p.add), *((m, "app") for m in p.own)]:
             mod, vm = mods.get(m.key), store.try_machine(name)
@@ -457,8 +462,9 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         if lost := [name for name in spec.machines if store.try_machine(name) is None]:
             problem = f"the machine '{lost[0]}' is not in the spec"
         try:
-            mine, others = store.app_modules(spec)
-            own, shared = [m.module.key for m in mine], [m.module.id for m in others]
+            found_modules = store.app_modules(spec)
+            own = [m.module.key for m in found_modules.own]
+            shared = [m.module.id for m in found_modules.shared]
         except AppSetError as e:
             problem = problem or str(e)
         mark = f"app '{spec.id}': "

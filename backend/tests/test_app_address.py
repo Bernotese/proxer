@@ -11,7 +11,7 @@ from test_apps import APP, SET, _job, _write, c  # noqa: F401
 from test_certificates import make_cert
 
 from proxer import integrations
-from proxer.engine import publish
+from proxer.engine import publish, servicechecks
 from proxer.engine.appsets import load_set
 
 NAME = "notes.example.com"
@@ -22,8 +22,19 @@ ADDRESS = {"name": NAME, "dns": "cf", "proxy": "npm"}
 
 
 @pytest.fixture
-def px(c):  # noqa: F811
-    """The machine of test_apps with a DNS and a proxy connection, both fakes."""
+def px(c, monkeypatch):  # noqa: F811
+    """The machine of test_apps with a DNS and a proxy connection, both fakes. ``c.answer``: what the app's name
+    answers through the proxy, ``c.asked``: the checks of it."""
+    c.answer, c.asked = {"status": "ok", "reason": "HTTP 200", "ms": 3}, []
+    real = servicechecks.ask
+
+    def ask(conn, check):
+        if check["name"] != publish.ADDRESS_CHECK:
+            return real(conn, check)
+        c.asked.append(check)
+        return dict(c.answer)
+
+    monkeypatch.setattr(servicechecks, "ask", ask)
     c.npm, c.cf = FakeNPM(), FakeCloudflare()
     ways = {True: c.npm.transport(), False: c.cf.transport()}
     integrations.TEST_TRANSPORT = httpx.MockTransport(
@@ -249,3 +260,30 @@ def test_what_is_refused(px):
     assert j["status"] == "failed" and any("cf" in x and "✘" in x for x in j["log"])
     c.cf.token = "cf-token"
     assert _job(c, "app-install", "one")["status"] == "succeeded"
+
+
+def test_the_address_is_asked_through_the_proxy(px):
+    c = px  # noqa: F811
+    _put(c, _app(), new=True)
+    c.answer = {"status": "failed", "reason": "HTTP 502", "ms": 3}
+    j = _job(c, "app-install", "one")
+    said = "\n".join(j["log"])
+    assert j["status"] == "failed" and f"http://{NAME}/: HTTP 502" in said and "look at the proxy" in said
+    assert {(k["name"], k["address"], k["verify"] if "verify" in k else True) for k in c.asked} == \
+        {("Address", "10.0.0.2", False)}
+    app = c.get("/api/apps/one").json()
+    assert app["status"] == "failed"
+    assert {x["name"]: x["status"] for x in app["checks"]} == {"Up": "ok", "Address": "failed"}
+    c.answer = {"status": "ok", "reason": "HTTP 200", "ms": 3}
+    assert _job(c, "app-install", "one")["status"] == "succeeded"
+    assert c.get("/api/apps/one").json()["status"] == "ok"
+    # the machine's own runs and the periodic check ask it too
+    for action in ("configure", "service-check"):
+        c.asked.clear()
+        assert _job(c, action, "web")["status"] == "succeeded" and c.asked, action
+    assert {x["name"] for x in c.get("/api/apps/one").json()["checks"]} == {"Up", "Address"}
+    # without the proxy there is nothing more to ask than the modules do
+    _put(c, APP | {"version": "2.0.0"})
+    c.asked.clear()
+    assert _job(c, "app-install", "one")["status"] == "succeeded" and not c.asked
+    assert {x["name"] for x in c.get("/api/apps/one").json()["checks"]} == {"Up"}
