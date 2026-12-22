@@ -19,7 +19,7 @@ make build              # UI into backend/proxer/static, then `proxer serve` ser
 ```
 
 Runs need `ssh` on the PATH and a Proxmox API token in `secrets.env`: with `make dev-backend` that is
-`./secrets.env` in the repository root (the file is set by `PROXER_SECRETS`, default `/etc/proxer/secrets.env`):
+`./secrets.env` in the repository root (the file is set by `PROXER_SECRETS`; without it, `secrets.env` in `PROXER_CONFIG_DIR`, which defaults to `/etc/proxer`; the file in the repository root is git-ignored):
 
 ```
 PROXMOX_VE_API_TOKEN=proxer@pve!proxer=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
