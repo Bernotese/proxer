@@ -281,7 +281,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     <div className="shell" inert={expired}>
       <a className="skip-link" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus() }}>Skip to content</a>
       <header className="topbar">
-        <a href="#/" className="brand" aria-label="Proxer, to the dashboard"><span className="orb" aria-hidden="true" />PROXER</a>
+        <a href="#/" className="brand" aria-label="Proxer, to the dashboard">Proxer</a>
         <nav className="crumbs" aria-label="Breadcrumb">
           <ol>
             {trail.map((c, i) => (

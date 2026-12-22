@@ -210,7 +210,7 @@ function ModuleBlock({ m, inputs, scope, owner, note }: { m: VarModule; inputs: 
         <span className="muted small">{m.inputs.length} input{m.inputs.length === 1 ? '' : 's'}{inputs.length !== m.inputs.length ? `, ${inputs.length} shown` : ''}</span>
       </div>
       {m.errors.length > 0 && <div className="error inline small">{m.errors.join('; ')}</div>}
-      {inputs.length > 0 && <InputTable inputs={inputs} scope={scope} owner={owner} />}
+      {inputs.length > 0 && <div className="var-scroll"><InputTable inputs={inputs} scope={scope} owner={owner} /></div>}
     </div>
   )
 }
@@ -375,7 +375,7 @@ function Context({ data }: { data: VarsData }) {
       <div className="stack">
         <Card title="What a module can read" actions={<a className="muted small" href="#/modules">Modules</a>}>
           <p className="muted small">In <code>module.yaml</code> (any value, <code>when:</code>, <code>loop:</code>) and in <code>templates/*.j2</code>.</p>
-          <table className="table var-table">
+          <div className="var-scroll"><table className="table var-table">
             <tbody>
               {[...data.context, ...data.facts].map((c) => (
                 <tr key={c.key}>
@@ -390,12 +390,12 @@ function Context({ data }: { data: VarsData }) {
                 <td className="muted small">A value from the secret store (<a className="accent" href="#/secrets">Secrets</a>); never written to logs</td>
               </tr>
             </tbody>
-          </table>
+          </table></div>
           <p className="muted small">Facts are read from the guest at the start of every run.</p>
         </Card>
         <Card title="Settings" actions={<a className="muted small" href="#/settings">Edit settings</a>}>
           <p className="muted small"><code>proxer.yaml</code>. The defaults for new machines and images; the Proxmox token lives outside the workspace and is not shown.</p>
-          <table className="table var-table">
+          <div className="var-scroll"><table className="table var-table">
             <tbody>
               {data.settings.map((s) => (
                 <tr key={s.key}>
@@ -404,7 +404,7 @@ function Context({ data }: { data: VarsData }) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         </Card>
       </div>
       <Card title="vm.* per machine" actions={data.machines.length > 0 && (
@@ -414,7 +414,7 @@ function Context({ data }: { data: VarsData }) {
         {!vm && <p className="muted small">No machines yet.</p>}
         {vm && <>
           <p className="muted small">What <code>vm</code> holds on <a className="accent" href={varMachineHref(vm)}>{vm.name}</a>: its spec plus <code>vm.address</code>.</p>
-          <table className="table var-table">
+          <div className="var-scroll"><table className="table var-table">
             <tbody>
               {vm.vm.map((p) => {
                 const expr = `{{ ${p.key} }}`
@@ -426,7 +426,7 @@ function Context({ data }: { data: VarsData }) {
                 )
               })}
             </tbody>
-          </table>
+          </table></div>
         </>}
       </Card>
     </div>

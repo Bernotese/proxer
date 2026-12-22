@@ -2,7 +2,7 @@ import { HUB_STATES, diffLineClass } from '../hub'
 import type { HubState } from '../types'
 import { Badge } from './ui'
 
-/** The state pill: "hub", "modified" or "own module"; `what` names an image's own state ("own image"). */
+/** The state mark: "hub", "modified" or "own module"; `what` names an image's own state ("own image"). */
 export function HubStateBadge({ state, what = 'module' }: { state: HubState; what?: 'module' | 'image' }) {
   const s = HUB_STATES[state]
   return <Badge tone={s.tone} title={what === 'image' ? s.title.replace('module', 'image') : s.title}>{state === 'own' ? `own ${what}` : s.label}</Badge>

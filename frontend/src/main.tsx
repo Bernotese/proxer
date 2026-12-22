@@ -1,8 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { applyTheme } from './theme'
-import '@fontsource-variable/figtree'
-import '@fontsource-variable/outfit'
+import '@fontsource-variable/instrument-sans'
 import './index.css'
 import App from './App.tsx'
 
