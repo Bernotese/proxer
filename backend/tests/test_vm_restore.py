@@ -108,6 +108,14 @@ def test_a_disk_without_a_backup_stays(c):
     assert c.pve.vms[101]["config"]["scsi10"].startswith("local-lvm:vm-101-disk-5,backup=0")
 
 
+def test_disks_left_out_do_not_end_up_in_the_description(c):
+    c.pve.vms[101]["config"].update(scsi10="local-lvm:vm-101-disk-5,backup=0,size=50G", description="Web\nscsi: x\n")
+    old = c.pve.add_backup(101, time.time() - 60)["volid"]
+    assert restore(c, backup=old)["status"] == "succeeded"
+    assert c.pve.vms[101]["config"]["description"] == "Web\nscsi: x"
+    assert c.pve.vms[101]["config"]["scsi10"].startswith("local-lvm:vm-101-disk-5")
+
+
 def test_proxers_tags_come_back(c):
     c.pve.archives[c.old]["config"]["tags"] = "old"
     assert restore(c)["status"] == "succeeded"
@@ -148,11 +156,35 @@ def test_nothing_is_overwritten_when_the_current_state_cannot_be_saved(c):
     assert c.pve.vms[101]["config"]["cores"] == 8
 
 
+def test_a_refused_restore_leaves_the_machine_running(c):
+    c.pve.forbid_restore = True
+    j = restore(c)
+    assert j["status"] == "failed" and "Nothing was overwritten" in text(j), text(j)
+    assert c.pve.vms[101]["status"] == "running" and c.pve.vms[101]["config"]["cores"] == 8
+
+
 def test_a_restore_that_fails_names_the_way_back(c):
     c.pve.fail_tasks.add("qmrestore")
+    c.pve.vms[101]["config"]["scsi10"] = "local-lvm:vm-101-disk-5,backup=0,size=50G"
     j = restore(c)
     saved = c.pve.storage_content["backups"][-1]["volid"]
     assert j["status"] == "failed" and f"is in the backup {saved}" in text(j)
+    # what is left is still Proxer's, with the disk no backup holds: the next try works
+    left = c.pve.vms[101]["config"]
+    assert left["tags"] == "proxer" and left["name"] == "web01" and "vm-101-disk-5" in left["scsi10"]
+    c.pve.fail_tasks.clear()
+    j = restore(c, backup=saved, save=False)
+    assert j["status"] == "succeeded", text(j)
+    assert c.pve.vms[101]["config"]["cores"] == "8" and "vm-101-disk-5" in c.pve.vms[101]["config"]["scsi10"]
+
+
+def test_a_container_after_a_restore_that_failed(c):
+    old = container(c)
+    c.pve.fail_tasks.add("vzrestore")
+    assert restore(c, "ct01", old)["status"] == "failed" and 131 not in c.pve.vms
+    c.pve.fail_tasks.clear()
+    j = restore(c, "ct01", old)
+    assert j["status"] == "succeeded" and c.pve.vms[131]["status"] == "running", text(j)
 
 
 def test_cancel_before_anything_is_overwritten(c):
@@ -190,7 +222,10 @@ def test_a_container(c):
     old = container(c, mp0="local-lvm:vm-131-disk-1,mp=/srv,backup=1,size=8G")
     j = restore(c, "ct01", old)
     assert j["status"] == "succeeded", text(j)
-    assert restored(c)[-1]["ostemplate"] == old and restored(c)[-1]["force"] == "1"
+    sent = restored(c)[-1]
+    assert sent["ostemplate"] == old and sent["force"] == "1"
+    # each volume by itself: without them Proxmox wants rights on the storage `local`
+    assert sent["rootfs"] == "local-lvm:8" and sent["mp0"] == "local-lvm:8,mp=/srv,backup=1"
 
 
 def test_a_volume_of_a_container_without_a_backup_is_not_deleted(c):

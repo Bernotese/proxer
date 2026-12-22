@@ -52,6 +52,7 @@ class FakePVE:
                         _template("debian-12-turnkey-core_18.1-1_amd64.tar.gz", section="turnkeylinux")]
         self.permissions: dict[str, dict] = {"/": {"VM.Backup": 1}}  # GET /access/permissions
         self.archives: dict[str, dict] = {}  # volume ID of a backup -> {type, config}
+        self.forbid_restore = False
         self.hold_restores = False  # a restore task runs until it is stopped
         self.on_restore = lambda cfg: None  # a test changes what comes out of a backup here
         self.hold_backups = False  # a vzdump task runs until it is stopped
@@ -108,12 +109,14 @@ class FakePVE:
 
     def _restore(self, data: dict, kind: str) -> str:
         vmid = int(data.pop("vmid"))
+        if self.forbid_restore:
+            return httpx.Response(403, json={"data": None, "message": "Permission check failed (/storage/local)"})
         before = self.vms.get(vmid)
         force, storage = data.pop("force", None), data.pop("storage", None)
         if before and (force != "1" or before["status"] == "running"):
             raise ValueError(f"{vmid} already exists")
         old = self.archives[data.pop("ostemplate" if kind == "lxc" else "archive")]
-        assert old["type"] == kind and (storage or kind == "qemu" or force)
+        assert old["type"] == kind and (storage or kind == "qemu" or "rootfs" in data)
         cfg = {k: re.sub(r"\bvm-\d+-", f"vm-{vmid}-", str(v)) for k, v in old["config"].items()
                if "backup=0" not in str(v)}
         cfg.update({k: v for k, v in data.items() if k not in ("pool", "restore")})
@@ -121,10 +124,20 @@ class FakePVE:
             disks = [v.split(",")[0] for k, v in before["config"].items() if re.match(r"(scsi|unused)\d", k)
                      and k not in cfg]
             cfg.update({f"unused{i}": v for i, v in enumerate(disks)})
+        if kind == "qemu" and (gone := [f"{k}: {v}\n" for k, v in old["config"].items() if "backup=0" in str(v)]):
+            cfg["description"] = cfg.get("description", "") + "".join(gone)
+        if kind == "lxc":  # new volumes, from <storage>:<GiB>
+            cfg.update({k: re.sub(r":([\d.]+)(.*)", rf":vm-{vmid}-{k}\2,size=\1G", v) for k, v in data.items()
+                        if re.match(r"(rootfs|mp\d+)$", k)})
         self.on_restore(cfg)
         upid = self._upid("vzrestore" if kind == "lxc" else "qmrestore", vmid)
         if self.hold_restores:
             self.tasks[upid]["status"] = "running"
+        if self.tasks[upid]["exitstatus"] != "OK" and before:  # what is left of a machine then
+            if kind == "lxc":
+                del self.vms[vmid]
+            else:
+                before["config"] = {"memory": "128"}
         if self.tasks[upid]["exitstatus"] == "OK":
             self.vms[vmid] = {"vmid": vmid, "node": self.node, "status": "stopped", "config": cfg, "polls": 0,
                               **({"type": "lxc"} if kind == "lxc" else {})}
