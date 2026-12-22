@@ -382,9 +382,24 @@ export type HubImage = {
 }
 /** A named bundle; `missing` = its modules and images that are not in the workspace. */
 export type HubSet = { id: string; name: string; description: string; modules: string[]; images: string[]; missing: string[] }
-export type HubCatalog = { sources: HubSource[]; modules: HubModule[]; images: HubImage[]; sets: HubSet[]; updates: number }
+/** An app set of the hub (docs/app-sets.md); every version is installed next to the others. */
+export type HubAppSet = {
+  id: string; name: string; description: string; category: string; icon: string; homepage: string; min_proxer: string
+  modules: string[]; images: string[]; latest: string; versions: string[]; compatible: boolean; source: string
+  installed: HubInstalled[]; update: string | null
+}
+/** GET /api/hub/app-sets/{id}: `services` are the containers with the default answers, `texts` the files. */
+export type HubAppSetPreview = {
+  id: string; version: string; source: string; installed: HubInstalled | null; compared_with: string | null
+  set: { name: string; description: string; notes: string; ask: Record<string, { label: string; help: string; type: string }>
+    needs: { database: { engine: string[]; options: string[] } | null } }
+  texts: Record<string, string>; files: HubFile[]
+  services: { module: string; service: string; image: string; ports: string[]; risks: string[] }[]
+  modules: { id: string; installed: boolean; in_hub: boolean }[]
+}
+export type HubCatalog = { sources: HubSource[]; modules: HubModule[]; images: HubImage[]; sets: HubSet[]; app_sets?: HubAppSet[]; updates: number }
 export type HubUpdate = { id: string; name: string; installed: string; latest: string; state: HubState }
-export type HubUpdates = { checked_at: number | null; modules: HubUpdate[]; images: HubUpdate[] }
+export type HubUpdates = { checked_at: number | null; modules: HubUpdate[]; images: HubUpdate[]; app_sets?: HubUpdate[] }
 export type HubFile = { path: string; status: 'added' | 'changed' | 'removed' | 'same'; diff: string }
 /** GET /api/hub/modules/{id}: one version before it is installed, against the module in the workspace. */
 export type HubPreview = {

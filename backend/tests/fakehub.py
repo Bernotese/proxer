@@ -44,7 +44,7 @@ class FakeHub:
         self.site, self.url = site, url
         self.work = site.parent / f"{site.name}-work"
         self.index: dict = {"format": 1, "name": "Test Hub", "homepage": "https://hub.test", "modules": {},
-                            "images": {}, "sets": {}}
+                            "images": {}, "sets": {}, "app_sets": {}}
         self.down = False
         self.fetched: list[str] = []
         site.mkdir(parents=True, exist_ok=True)
@@ -88,6 +88,31 @@ class FakeHub:
         rec["versions"] = sorted([v for v in rec["versions"] if v["version"] != version] + [entry],
                                  key=lambda v: tuple(int(x) for x in v["version"].split(".")), reverse=True)
         rec["latest"] = rec["versions"][0]["version"]
+        self.write()
+        return entry
+
+    def publish_app_set(self, set_id: str, version: str = "1.0.0", files: dict[str, str] | None = None,
+                        archive: bytes | None = None, **meta) -> dict:
+        """Publish a version of tests/hub/app-sets/<id>, changed like a module in ``publish``."""
+        folder = self.work / "app-sets" / version / set_id
+        if folder.exists():
+            shutil.rmtree(folder)
+        shutil.copytree(SRC / "app-sets" / set_id, folder)
+        data = {**yaml.safe_load((folder / "set.yaml").read_text()), "version": version, **meta}
+        (folder / "set.yaml").write_text(yaml.safe_dump(data, sort_keys=False))
+        for name, text in (files or {}).items():
+            (folder / name).write_text(text)
+        blob = archive if archive is not None else archive_of(folder)
+        rel = f"app-sets/{set_id}/{set_id}-{version}.tar.gz"
+        (self.site / rel).parent.mkdir(parents=True, exist_ok=True)
+        (self.site / rel).write_bytes(blob)
+        entry = {"version": version, **{k: data.get(k, "") for k in ("name", "description", "category", "min_proxer")},
+                 "modules": [m["id"] for m in data["modules"]], "images": ["example/notes:1.0"],
+                 "machine": data.get("machine"), "database": None,
+                 "archive": rel, "sha256": hashlib.sha256(blob).hexdigest(), "size": len(blob)}
+        rec = self.index["app_sets"].setdefault(set_id, {"versions": []})
+        rec["versions"] = [entry] + [v for v in rec["versions"] if v["version"] != version]
+        rec["latest"] = version
         self.write()
         return entry
 

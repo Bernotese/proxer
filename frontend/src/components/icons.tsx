@@ -3,6 +3,7 @@
  * MODULE_PATHS are the icons a module can pick (see ICON_NAMES); UI_PATHS are used by the app chrome.
  */
 const MODULE_PATHS: Record<string, string[]> = {
+  photo: ['M4 5h16v14H4z', 'M8.5 8.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z', 'm4 17 5-4 3 2.5 4-4.5 4 4'],
   server: ['M4 4h16v6H4z', 'M4 14h16v6H4z', 'M8 7h.01', 'M8 17h.01'],
   box: ['M12 3 3 7.5v9L12 21l9-4.5v-9z', 'M3 7.5 12 12l9-4.5', 'M12 12v9'],
   layers: ['m12 3 9 5-9 5-9-5z', 'm3 13 9 5 9-5', 'm3 17.5 9 5 9-5'],
@@ -97,7 +98,7 @@ export function Icon({ name, size = 16, className }: { name: string; size?: numb
 const CATEGORY: Record<string, [string, string]> = {
   system: ['server', 'blue'], containers: ['box', 'teal'], web: ['globe', 'amber'], databases: ['database', 'purple'],
   monitoring: ['activity', 'green'], security: ['shield', 'red'], network: ['network', 'teal'],
-  backup: ['disc', 'green'],
+  backup: ['disc', 'green'], documents: ['file', 'blue'], media: ['photo', 'purple'],
 }
 export const categoryLook = (category: string, icon?: string): [string, string] => {
   const [i, c] = CATEGORY[category.toLowerCase()] ?? ['puzzle', 'gray']

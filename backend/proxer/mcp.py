@@ -328,7 +328,8 @@ TOOLS: list[Tool] = [
     Tool("get_module", "One module: inputs, steps, templates.", "GET", lambda a: f"/api/modules/{_q(a['id'])}",
          {"id": S}, ["id"], sample="/api/modules/x"),
     # --- hub ---------------------------------------------------------------------------------
-    Tool("hub_list", "The hub: modules, images and sets that can be installed, what is installed here (state hub, "
+    Tool("hub_list", "The hub: modules, images, sets of modules and app sets (app_sets) that can be installed, what "
+                     "is installed here (state hub, "
                      "modified or own) and which updates are available.",
          "GET", lambda a: "/api/hub", sample="/api/hub"),
     Tool("hub_preview", "A module version of the hub before installing it: inputs, steps, every shell line it runs, "
@@ -815,6 +816,15 @@ TOOLS: list[Tool] = [
          lambda a: f"/api/hub/images/{_q(a['id'])}/update",
          {"id": S, "mode": {"type": "string", "enum": ["replace", "keep"]}}, ["id"], body=_pick("mode"),
          sample="/api/hub/images/x/update", read_only=False, destructive=True),
+    Tool("hub_app_set_preview", "An app set of the hub before installing it: questions, modules, files, the containers "
+                                "it starts with their risks. Show the risks to the user.",
+         "GET", lambda a: f"/api/hub/app-sets/{_q(a['id'])}", {"id": S, "version": S}, ["id"], query=_pick("version"),
+         sample="/api/hub/app-sets/x"),
+    Tool("hub_install_app_set", "Put a version of an app set (default: the newest) into the workspace, next to the "
+                                "versions there. An app moves to it with save_app and that version. replace=true "
+                                "drops changes made here to the same version; ask the user first.",
+         "POST", lambda a: f"/api/hub/app-sets/{_q(a['id'])}/install", {"id": S, "version": S, "replace": B}, ["id"],
+         body=_pick("version", "replace"), sample="/api/hub/app-sets/x/install", read_only=False, destructive=True),
     # --- modules and hub: more -------------------------------------------------------------------
     Tool("list_step_types", "The step types a module is made of (package, apt_repo, file, template, directory, line, "
                             "download, service, user, command) with their parameters.", "GET",
@@ -839,7 +849,7 @@ TOOLS: list[Tool] = [
          destructive=True),
     Tool("hub_refresh", "Fetch the index of every hub source now (network), then return the catalog like hub_list.",
          "POST", lambda a: "/api/hub/refresh", body=lambda a: None, sample="/api/hub/refresh"),
-    Tool("hub_updates", "Installed modules and images the hub has a newer version of.", "GET",
+    Tool("hub_updates", "Installed modules, images and app sets the hub has a newer version of.", "GET",
          lambda a: "/api/hub/updates", sample="/api/hub/updates"),
     Tool("hub_install_set", "Install a set of the hub: all of its modules (one commit). images=true also adds its "
                             "images, baseline=true also puts its modules into the baseline, so every machine gets "

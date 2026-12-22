@@ -9,7 +9,7 @@ import type { ChannelStatus, CommitDetail, NotifyChannel, NotifyEventInfo, Pendi
   Integration, IntegrationDetail, IntegrationOut, IntegrationTest, IntegrationType,
   Host, HostAnalysis, HostImport, HostList, HostOut, MachineRef,
   BackupOverview, BackupServer, BackupSetup, BackupSetupIn, NasDetail, NasOverview, NasShareKind, ProxyDetail, ProxyImportEntry, ProxyNotImported, ProxyOptions,
-  HubCatalog, HubImageAdded, HubImageDetail, HubInstallResult, HubPreview, HubUpdateResult, HubUpdates,
+  HubAppSetPreview, HubCatalog, HubImageAdded, HubImageDetail, HubInstallResult, HubPreview, HubUpdateResult, HubUpdates,
 } from './types'
 import type { GitRemoteStatus, GitRemoteTest, OpenChanges } from './types'
 
@@ -149,6 +149,9 @@ export const api = {
   /** `images`: add the set's images too. `baseline`: put its modules into the baseline. */
   hubInstallSet: (id: string, opts: { images?: boolean; baseline?: boolean } = {}) =>
     req<HubInstallResult>('POST', `/api/hub/sets/${encodeURIComponent(id)}/install`, { images: !!opts.images, baseline: !!opts.baseline }),
+  hubAppSet: (id: string) => req<HubAppSetPreview>('GET', `/api/hub/app-sets/${encodeURIComponent(id)}`),
+  hubInstallAppSet: (id: string, version: string, replace = false) =>
+    req<{ id: string; version: string; commit: string }>('POST', `/api/hub/app-sets/${encodeURIComponent(id)}/install`, { version, replace }),
   hubImage: (id: string) => req<HubImageDetail>('GET', `/api/hub/images/${encodeURIComponent(id)}`),
   /** `asDefault`: make it the default image when none is set; `default` in the answer says whether it is now. */
   hubAddImage: (id: string, asDefault = false) =>

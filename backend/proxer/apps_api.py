@@ -645,7 +645,9 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
     # --- app sets ----------------------------------------------------------------------------------
     def set_out(s: LoadedSet, full: bool = False) -> dict[str, Any]:
         used = sorted(a.id for a in store.list_apps() if (a.set, a.version) == (s.id, s.version))
+        state = hub.app_set_state(s.id, s.version)
         out: dict[str, Any] = {"id": s.id, "version": s.version, "errors": s.errors, "used_by": used,
+                               "state": state["state"] if state else "own",
                                **{k: getattr(s.spec, k) if s.spec else "" for k in (
                                    "name", "description", "category", "icon", "homepage", "min_proxer")}}
         if full:
@@ -734,4 +736,5 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
                                      "them first")
         with commit(request, f"proxer: remove app set {set_id} {version}"):
             store.delete_set(set_id, version)
+            hub.drop_lock_entries()
         return {"ok": True}

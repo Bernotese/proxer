@@ -19,6 +19,9 @@ modules/<id>/files/           static files (optional)
 modules/<id>/README.md        what the module does, its inputs
 images/<id>.yaml              an image definition
 sets/<id>.yaml                a named bundle of modules (and images)
+app-sets/<id>/set.yaml        an app set, as in docs/app-sets.md
+app-sets/<id>/README.md       what the application is and how to start with it
+app-sets/<id>/<file>          the files set.yaml names, for example compose.yaml (no folders)
 tools/hub.py                  validate, version check, build of index and archives
 tests/                        tests of the modules (pytest, with Proxer installed from main)
 ```
@@ -42,6 +45,10 @@ images: []            # optional
 The official hub has at least the sets `base` (the seven modules above) and `router`
 (`router`, `router-firewall`, `port-forward`, `dhcp-server`, `dns-forwarder`).
 
+A **set** is a plain list of modules. An **app set** is a whole application with questions, secrets and files
+([app-sets.md](app-sets.md)); it has versions like a module, and in the hub it needs `min_proxer`, `description` and
+`category`.
+
 ## 2. Additions to module.yaml
 
 ```yaml
@@ -61,6 +68,7 @@ The branch `gh-pages` of the hub repository, written by its CI on every merge to
 index.json
 modules/<id>/<id>-<version>.tar.gz     one per published version, never changed or removed
 modules/<id>/<version>.json            the hub's own record of that version (not read by Proxer)
+app-sets/<id>/<id>-<version>.tar.gz    the same for app sets, with <version>.json next to it
 ```
 
 Stable URLs (no token needed):
@@ -114,6 +122,19 @@ Stable URLs (no token needed):
   },
   "sets": {
     "base": {"name": "Base setup", "description": "...", "modules": ["disks", "..."], "images": []}
+  },
+  "app_sets": {
+    "paperless-ngx": {
+      "latest": "1.0.0",
+      "versions": [
+        {"version": "1.0.0", "name": "Paperless-ngx", "description": "...", "category": "Documents", "icon": "file",
+         "homepage": "https://docs.paperless-ngx.com", "min_proxer": "0.14.0",
+         "modules": ["docker", "compose-app"], "images": ["ghcr.io/paperless-ngx/paperless-ngx:3.6.3"],
+         "machine": {"cores": 2, "memory_mb": 4096, "root_gb": 32},
+         "database": {"engine": ["postgresql"], "options": ["bundled", "existing", "new"], "default": "bundled"},
+         "archive": "app-sets/paperless-ngx/paperless-ngx-1.0.0.tar.gz", "sha256": "...", "size": 1234}
+      ]
+    }
   }
 }
 ```
@@ -121,6 +142,8 @@ Stable URLs (no token needed):
 - `versions` is sorted newest first; `latest` is `versions[0].version`.
 - `image` is what goes into `images/<id>.yaml` (fields of the `Image` model only). Images have one
   version in the index, the current one.
+- `app_sets` came later and is optional: a Proxer from before it does not look at the key. `images` there are the
+  container images with the default answers, `database` is `needs.database` of the set or null.
 - Proxer refuses an index whose `format` is higher than it knows (1).
 
 **Archive:** a gzip-compressed tar with one top folder `<id>/` holding the module's files. Proxer
@@ -132,7 +155,8 @@ a dot and `__pycache__` (the tree hash leaves them out, so they would be content
 more than 2000 entries, and an archive above 6 MiB compressed. After unpacking, the module must load
 without errors (`load_module`) and carry the version the index names. An `archive` that is neither
 a relative path nor an `https://` URL is not followed. Nothing reaches the workspace before every
-archive of an action passed all of this.
+archive of an action passed all of this. The archive of an app set follows the same rules, but its folder holds
+`set.yaml` and plain files of up to 256 KiB, no folders.
 
 ## 4. hub.lock.yaml
 
@@ -149,6 +173,11 @@ images:
     source: bundled
     version: 1.0.0
     sha256: <definition hash of the image as the hub delivered that version>
+app_sets:                      # only when there is one; a key per version
+  paperless-ngx/1.0.0:
+    source: https://raw.githubusercontent.com/Bernotese/proxer-hub/gh-pages/index.json
+    version: 1.0.0
+    sha256: <tree hash of sets/paperless-ngx/1.0.0/>
 ```
 
 `source` is the index URL, `bundled` (the snapshot inside Proxer, section 6) or `upload` (an
@@ -174,8 +203,8 @@ For an image the fields that belong to an installation (`node`, `storage`, `sche
 count: they are left out of the hash that is compared with the lock, so a rebuild schedule does not
 make a hub image `modified`, and an update keeps them.
 
-A lock entry whose module or image is gone from the workspace is dropped with the next hub action
-(and by `DELETE /api/modules/{id}` and `DELETE /api/images/{id}`).
+A lock entry whose module, image or app set is gone from the workspace is dropped with the next hub action
+(and by `DELETE /api/modules/{id}`, `DELETE /api/images/{id}` and `DELETE /api/app-sets/{id}`).
 An **update is available** when the index of a source has a version higher than the lock's
 `version` (for images: the index version) that this Proxer can run (`min_proxer`).
 
@@ -206,12 +235,14 @@ All routes need a login; the ones that change the workspace need write access (`
 |---|---|---|---|
 | GET | `/api/hub` | | the catalog, see below |
 | POST | `/api/hub/refresh` | | fetches every index now, then the catalog |
-| GET | `/api/hub/updates` | | `{checked_at, modules: [{id, name, installed, latest, state}], images: [{id, name, installed, latest, state}]}` |
+| GET | `/api/hub/updates` | | `{checked_at, modules: [{id, name, installed, latest, state}], images: [{id, name, installed, latest, state}], app_sets: [{...the same}]}` |
 | GET | `/api/hub/modules/{id}?version=` | | preview of a version (default: latest), see below |
 | POST | `/api/hub/modules/{id}/install` | `{version?, with_requires?: true}` | `{installed: [{id, version}], commit}`; 409 when the module exists |
 | POST | `/api/hub/modules/{id}/update` | `{version?, mode?: "replace" \| "keep"}` | `{id, version, state, installed: [{id, version}], commit}` (`installed`: requirements the new version brought) |
 | DELETE | `/api/hub/modules/{id}` | | `{removed: id, commit}`; 409 `{detail, used_by: [..]}` while in use; 409 for a module with the state `own` |
 | POST | `/api/hub/sets/{id}/install` | `{images?: false, baseline?: false}` | `{installed: [{id, version}], images: [id], baseline: [id], commit}`; what is there already is skipped |
+| GET | `/api/hub/app-sets/{id}?version=` | | preview: `{id, version, source, set, texts: {file: text}, files, compared_with, services, modules: [{id, installed, in_hub}], installed}` |
+| POST | `/api/hub/app-sets/{id}/install` | `{version?, replace?: false}` | `{id, version, commit}`; 409 when that version is there (changed here: `replace` puts the hub's back) |
 | GET | `/api/hub/images/{id}` | | `{id, version, image, installed, update, diff}` (`installed` and `update` as in the catalog; `diff`: unified diff of the YAML, `""` when not installed) |
 | POST | `/api/hub/images/{id}/add` | `{default?: false}` | `{id, version, default, commit}`; 409 when the image exists |
 | POST | `/api/hub/images/{id}/update` | `{mode?: "replace" \| "keep"}` | `{id, version, state, commit}` |
@@ -234,6 +265,11 @@ All routes need a login; the ones that change the workspace need write access (`
               "installed": null, "update": null}],
   "sets": [{"id": "base", "name": "Base setup", "description": "…", "modules": ["disks"], "images": [],
             "missing": ["disks"]}],
+  "app_sets": [{"id": "paperless-ngx", "name": "Paperless-ngx", "description": "…", "category": "Documents", "icon": "file",
+                "homepage": "…", "modules": ["docker", "compose-app"], "images": ["ghcr.io/…:3.6.3"],
+                "machine": {"cores": 2, "memory_mb": 4096, "root_gb": 32}, "database": {}, "latest": "1.0.0",
+                "versions": ["1.0.0"], "min_proxer": "0.14.0", "compatible": true, "source": "https://…/index.json",
+                "installed": [{"version": "1.0.0", "state": "hub"}], "update": null}],
   "updates": 1
 }
 ```
@@ -244,7 +280,8 @@ All routes need a login; the ones that change the workspace need write access (`
 - `latest`, `min_proxer` and `compatible` describe the newest version this Proxer can run;
   `compatible: false` means there is none, and install answers 409.
 - `update` is the version an update would install, or null. `updates` counts modules and images
-  with one. `sets[].missing` lists the modules and images of the set that are not in the workspace.
+  with one. An app set has every installed version in `installed`, newest first; its `update` is not counted in
+  `updates`, because installing it changes no app. `sets[].missing` lists the modules and images of the set that are not in the workspace.
 
 **Preview** (`GET /api/hub/modules/{id}`): downloads the archive (checksum and archive rules
 apply) and answers
@@ -283,6 +320,11 @@ Requirements the new version brings are installed in the same commit.
 written. The module's version comes from its `module.yaml`. The body may also be the archive itself
 (any other content type than multipart).
 
+**App sets** are never updated in place: installing a newer version writes it next to the others, and an app moves
+to it when it is saved with that version. Their modules are installed when an app is saved. `services` in the
+preview are the containers with the default answers and what is risky about them; `files` compares with the same
+version in the workspace, else with the newest there (`compared_with`).
+
 **Sets:** `baseline: true` also puts the set's modules into `baseline.yaml` (entries that are there
 stay as they are, with their inputs; a missing file is written, switched on). **Images:**
 `default: true` makes the added image `default_image` in `proxer.yaml` when the settings name none
@@ -305,11 +347,11 @@ A module that still ships inside Proxer has `state: "own"` and nulls.
 
 CLI: `proxer hub list [--installed|--updates]`, `proxer hub install <id>[@version] ...`,
 `proxer hub install --set <id>`, `proxer hub update [<id> ...] [--keep|--replace]`,
-`proxer hub install --set <id> [--images]`, `proxer hub remove <id>`, `proxer hub refresh`. The CLI
+`proxer hub install --set <id> [--images]`, `proxer hub install --app-set <id>[@version]`, `proxer hub remove <id>`, `proxer hub refresh`. The CLI
 talks to the running service (like `proxer plan`), so each action is the same commit as from the UI;
 `proxer hub update` without ids updates every module and image that has an update. MCP tools:
 `hub_list`, `hub_refresh`, `hub_updates`, `hub_preview`, `hub_install`, `hub_update`, `hub_remove`,
-`hub_install_set`, `hub_image_preview`, `hub_add_image`, `hub_update_image`, each one REST call.
+`hub_install_set`, `hub_app_set_preview`, `hub_install_app_set`, `hub_image_preview`, `hub_add_image`, `hub_update_image`, each one REST call.
 
 ## 6. The bundled snapshot
 
@@ -318,6 +360,7 @@ Every Proxer build carries a copy of the official hub for installs without netwo
 ```
 backend/proxer/hub_snapshot/index.json
 backend/proxer/hub_snapshot/modules/<id>/<id>-<version>.tar.gz     the latest version of every module
+backend/proxer/hub_snapshot/app-sets/<id>/<id>-<version>.tar.gz    the latest version of every app set
 ```
 
 It is the published layout of section 3, cut down to the latest versions, with relative `archive`

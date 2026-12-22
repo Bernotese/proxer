@@ -24,7 +24,7 @@ import yaml
 from jinja2 import TemplateError, nodes
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from ..models import ID_RE, INSTANCE_RE, RESERVED_NAMES, App, DatabaseChoice, DatabaseEngine, ModuleSelection
+from ..models import ID_RE, INSTANCE_RE, RESERVED_NAMES, App, AppNeeds, DatabaseChoice, DatabaseEngine, ModuleSelection
 from .modules import (
     SECRET_REF,
     SEMVER_RE,
@@ -558,6 +558,33 @@ def derive(aset: AppSet, folder: Path, app: App, stored: set[str] | None = None,
             own.append(Placed(app.machine, ModuleSelection(id=m.id, instance=None if m.once else app.id,
                                                            inputs=inputs)))
     return Derived(own, shared)
+
+
+class _Nowhere:
+    """The workspace around an example: addresses from the range for documentation."""
+
+    def address_of(self, machine: str) -> str | None:
+        return "192.0.2.20" if machine == "database" else "192.0.2.10"
+
+    def nas_address(self, connection: str) -> str | None:
+        return "192.0.2.30"
+
+
+def example(aset: AppSet, folder: Path, use: str | None = None) -> Derived:
+    """What an app of the set comes down to with the default answers, to show or check a set that has no app
+    yet. ``use``: another place for the database than the default one."""
+    values: dict[str, Any] = {}
+    for key, q in aset.ask.items():
+        if q.required and q.type != "secret" and q.default in (None, "", []):
+            values[key] = q.options[0] if q.options else {"int": q.min or 1, "list": ["example"]}.get(q.type, "example")
+    needs = AppNeeds()
+    if need := aset.needs.database:
+        choice = need.choice()
+        use = use or (choice.use if choice else "existing")
+        needs.database = DatabaseChoice(use="existing", machine="database", engine=need.engine[0],
+                                        port=DB_PORTS[need.engine[0]]) if use == "existing" else DatabaseChoice(use=use)
+    return derive(aset, folder, App(id=aset.id, set=aset.id, version=aset.version, machine="machine", values=values,
+                                    needs=needs), set(), _Nowhere())
 
 
 # --- what a compose file starts --------------------------------------------------------------------------

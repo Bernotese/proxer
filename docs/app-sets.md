@@ -4,9 +4,22 @@ A module sets up one thing on a machine. An **app set** combines modules into a 
 questions, generates the passwords and says which modules run with which values. An **app** is one installation of a
 set on a machine.
 
-Status: sets live in the workspace and are written there through the API or MCP. The hub does not offer any yet, and
-there is no page for them in the UI. The sets of the hub's index today (`base`, `router`) are something else: plain
-lists of modules.
+Sets come from the [hub](https://bernotese.github.io/proxer-hub/app-sets/) or are written in the workspace. The Hub view of
+the Modules page shows those of the hub; apps are set up through the API or MCP, there is no page for them yet. The
+*sets* of the hub (`base`, `router`) are something else: plain lists of modules.
+
+## From the hub to a running app
+
+1. `POST /api/hub/app-sets/paperless-ngx/install` (or `proxer hub install --app-set paperless-ngx`) writes the set to
+   `sets/paperless-ngx/<version>/`. `GET /api/hub/app-sets/paperless-ngx` shows it first, with its files, questions and
+   containers.
+2. `POST /api/survey`, then `POST /api/apps/offers`: what is there already that the app can use.
+3. `POST /api/apps/preview`, `POST /api/apps`: check and save the app. Missing modules come from the hub.
+4. The run `app-install`.
+
+A newer version in the hub is installed next to the one you have. The apps stay where they are until each is saved with
+the new version. A version nobody uses is removed with `DELETE /api/app-sets/<id>?version=`. The module descriptions,
+checksums and archive rules of [hub.md](hub.md) apply to sets too.
 
 ## The app
 
@@ -205,6 +218,8 @@ version drops a module, what that module set up stays on the machine; the previe
 
 | Method | Route | |
 |---|---|---|
+| GET | `/api/hub/app-sets/{id}[?version=]` | one version of the hub before it is installed |
+| POST | `/api/hub/app-sets/{id}/install` `{version?, replace?}` | write it into the workspace; 409 when it is there |
 | GET | `/api/app-sets`, `/api/app-sets/{id}[?version=]` | every version with the apps on it; one with questions and files |
 | POST | `/api/app-sets/check` `{yaml \| spec, files}` | is it written correctly; saves nothing |
 | PUT | `/api/app-sets/{id}[?create=true]` | the same body; writes the version named in it |

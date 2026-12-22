@@ -390,7 +390,7 @@ def test_lock_entries_of_removed_things_are_dropped(lab):
 
 
 def test_lock_file_round_trip(tmp_path):
-    assert read_lock(tmp_path) == {"modules": {}, "images": {}}
+    assert read_lock(tmp_path) == {"modules": {}, "images": {}, "app_sets": {}}
     lock = {"modules": {"b": {"source": "bundled", "version": "1.0.0", "sha256": "x"},
                         "a": {"source": URL, "version": 2, "sha256": "y"}}, "images": {}}
     write_lock(tmp_path, lock)
@@ -398,9 +398,9 @@ def test_lock_file_round_trip(tmp_path):
     assert text.index("  a:") < text.index("  b:") and "version: 2.0.0" in text
     assert read_lock(tmp_path)["modules"]["a"] == {"source": URL, "version": "2.0.0", "sha256": "y"}
     (tmp_path / "hub.lock.yaml").write_text("modules: [not, a, map]\nimages: {x: nonsense}\n")
-    assert read_lock(tmp_path) == {"modules": {}, "images": {}}
+    assert read_lock(tmp_path) == {"modules": {}, "images": {}, "app_sets": {}}
     (tmp_path / "hub.lock.yaml").write_text(": : broken")
-    assert read_lock(tmp_path) == {"modules": {}, "images": {}}
+    assert read_lock(tmp_path) == {"modules": {}, "images": {}, "app_sets": {}}
 
 
 # --- update ------------------------------------------------------------------------------------------
@@ -722,7 +722,7 @@ def test_snapshot_functions_for_the_migration(tmp_path):
         snapshot_index()["images"]["ubuntu-24.04"]["image"])
     assert snapshot_image_entry("nope") is None
     write_lock(ws, {"modules": {"docker": entry}, "images": {"ubuntu-24.04": img}})
-    assert read_lock(ws) == {"modules": {"docker": entry}, "images": {"ubuntu-24.04": img}}
+    assert read_lock(ws) == {"modules": {"docker": entry}, "images": {"ubuntu-24.04": img}, "app_sets": {}}
 
 
 def test_every_snapshot_module_unpacks_and_loads(tmp_path):
@@ -754,7 +754,7 @@ def api(env, tmp_path):  # noqa: F811
 def test_api_catalog_install_update_remove(api):
     c = api
     cat = c.get("/api/hub").json()
-    assert set(cat) == {"sources", "modules", "images", "sets", "updates"} and cat["updates"] == 0
+    assert set(cat) == {"sources", "modules", "images", "sets", "app_sets", "updates"} and cat["updates"] == 0
     hello = next(m for m in cat["modules"] if m["id"] == "hello")
     assert set(hello) == {"id", "name", "description", "category", "icon", "homepage", "os", "requires", "conflicts",
                           "latest", "versions", "min_proxer", "compatible", "source", "installed", "update"}

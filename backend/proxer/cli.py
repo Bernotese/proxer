@@ -135,7 +135,7 @@ def main(argv: list[str] | None = None) -> int:
     cr = ces.add_parser("renew", help="renew every enabled certificate that is due (what the daily schedule does)")
     cr.add_argument("--force", action="store_true", help="renew all of them now (mind the CA's rate limits)")
     ces.add_parser("list", help="certificates with state and expiry")
-    hb = sub.add_parser("hub", help="modules and images from the hub: list, install, update, remove")
+    hb = sub.add_parser("hub", help="modules, images and app sets from the hub: list, install, update, remove")
     hbs = hb.add_subparsers(dest="hub_cmd", required=True)
     hl = hbs.add_parser("list", help="what the hub offers and what is installed")
     hl.add_argument("--installed", action="store_true", help="only what is in the workspace")
@@ -143,6 +143,7 @@ def main(argv: list[str] | None = None) -> int:
     hi = hbs.add_parser("install", help="install modules (with the modules they require), or a set")
     hi.add_argument("ids", nargs="*", metavar="id[@version]")
     hi.add_argument("--set", dest="set_id", metavar="ID", help="install the modules of a set that are missing")
+    hi.add_argument("--app-set", dest="app_set", metavar="ID[@VERSION]", help="put an app set into the workspace")
     hi.add_argument("--images", action="store_true", help="with --set: also add the set's images")
     hu = hbs.add_parser("update", help="update installed modules and images (all with an update when none is named)")
     hu.add_argument("ids", nargs="*", metavar="id")
@@ -571,11 +572,24 @@ def _hub(args: argparse.Namespace) -> int:
                         hint = f"update {it['update']}" if it["update"] else "" if it["compatible"] \
                             else f"needs Proxer {it['min_proxer']}"
                         print(f"{kind[:-1]:<7} {it['id']:<24} {latest:<8} {state:<16} {hint}".rstrip())
+                for it in cat["app_sets"]:
+                    if (args.installed and not it["installed"]) or (args.updates and not it["update"]):
+                        continue
+                    state = ", ".join(f"{i['state']} {i['version']}" for i in it["installed"]) or "-"
+                    hint = f"new version {it['update']}" if it["update"] else "" if it["compatible"] \
+                        else f"needs Proxer {it['min_proxer']}"
+                    print(f"app set {it['id']:<24} {it['latest']:<8} {state:<16} {hint}".rstrip())
                 return 0
             if cmd == "install":
-                if not args.ids and not args.set_id:
-                    print("Name a module (id or id@version) or a set (--set ID).", file=sys.stderr)
+                if not args.ids and not args.set_id and not args.app_set:
+                    print("Name a module (id or id@version), a set (--set ID) or an app set (--app-set ID).",
+                          file=sys.stderr)
                     return 1
+                if args.app_set:
+                    sid, _, version = args.app_set.partition("@")
+                    res = call(c, "POST", f"/api/hub/app-sets/{sid}/install", {"version": version or None})
+                    if res:
+                        print(f"app set {sid} {res['version']} is in the workspace")
                 if args.set_id:
                     res = call(c, "POST", f"/api/hub/sets/{args.set_id}/install", {"images": args.images})
                     if res:

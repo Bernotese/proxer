@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, ApiError } from '../api'
 import { Badge, Card, CodeBlock, Empty, ErrorBox, Led, Modal, ReadOnlyNote } from '../components/ui'
+import { HubAppSets } from '../components/HubAppSets'
 import { DiffView, HubStateBadge, HubUpdateBadge } from '../components/HubBits'
 import { cmpVersion, moduleUse, plural, sourceLabel, useHub, useHubSources, when } from '../hub'
 import { Icon, categoryLook } from '../components/icons'
@@ -71,9 +72,10 @@ export function HubView({ onChanged }: { onChanged: () => void }) {
       </div>
       {note && <p className="status-line ok-text" role="status"><Led tone="ok" />{note}</p>}
 
+      <HubAppSets sets={hub.app_sets ?? []} query={query} onDone={done} />
       {hub.sets.length > 0 && (
         <section className="mod-group">
-          <h4 className="mod-group-head"><Icon name="layers" size={14} /> Sets <span className="muted">{hub.sets.length}</span></h4>
+          <h4 className="mod-group-head"><Icon name="layers" size={14} /> Module sets <span className="muted">{hub.sets.length}</span></h4>
           <div className="mod-grid compact">
             {hub.sets.map((s) => {
               const total = s.modules.length + s.images.length
@@ -352,7 +354,7 @@ export function SetDialog({ set, hub, onClose, onDone }: { set: HubSet; hub: Hub
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
   return (
-    <Modal title={`Set: ${set.name}`} onClose={onClose}>
+    <Modal title={`Module set: ${set.name}`} onClose={onClose}>
       <ErrorBox error={error} />
       <p>{set.description}</p>
       <p className="muted small">Installing a set installs its modules in their newest version. What is in the workspace already is left as it is.</p>
