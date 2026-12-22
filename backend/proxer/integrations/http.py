@@ -36,21 +36,29 @@ def origin(url: str) -> str:
     return f"{u.scheme}://{host}" + (f":{u.port}" if u.port else "")
 
 
+def ca_context(pem: str) -> ssl.SSLContext:
+    """Trust these certificates and no others. Raises ssl.SSLError when the text is not PEM."""
+    ctx = ssl.create_default_context(cadata=pem)
+    # Python 3.13 refuses a CA without the key usage extension, and that is what `openssl req -x509` makes: the CA
+    # of many a homelab. Somebody entered exactly this one, so its form does not matter.
+    ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT
+    # No CA among them (CA:FALSE): this is the server's own certificate. Then only the server that has its key can
+    # answer with it, and the name in it, often just "localhost", does not matter.
+    if (n := ctx.cert_store_stats())["x509"] and not n["x509_ca"]:
+        ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+        ctx.check_hostname = False
+    return ctx
+
+
 def tls_verify(integration: Integration) -> Any:
     if not integration.endpoint.lower().startswith("https://"):
         return True
     if integration.tls.ca:
         try:
-            ctx = ssl.create_default_context(cadata=integration.tls.ca)
+            return ca_context(integration.tls.ca)
         except ssl.SSLError as e:
             raise IntegrationError("the CA certificate of the connection is not a valid PEM certificate",
                                    kind="config") from e
-        # No CA among them (CA:FALSE): this is the server's own certificate. Then only the server that has its key can
-        # answer with it, and the name in it, often just "localhost", does not matter.
-        if (n := ctx.cert_store_stats())["x509"] and not n["x509_ca"]:
-            ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
-            ctx.check_hostname = False
-        return ctx
     return bool(integration.tls.verify)
 
 
@@ -94,8 +102,10 @@ def _chain(e: BaseException) -> list[BaseException]:
     return out
 
 
-def connect_error(origin: str, e: BaseException) -> IntegrationError:
-    """The IntegrationError for a connection that could not be made (TLS, refused, unknown name)."""
+def connect_error(origin: str, e: BaseException, can_skip: bool = True) -> IntegrationError:
+    """The IntegrationError for a connection that could not be made (TLS, refused, unknown name). ``can_skip``: the
+    verification can be switched off there."""
+    skip = " or switch verification off" if can_skip else ""
     chain = _chain(e)
     text = " ".join(str(x) for x in chain)
     cert = next((x for x in chain if isinstance(x, ssl.SSLCertVerificationError)), None)
@@ -103,9 +113,9 @@ def connect_error(origin: str, e: BaseException) -> IntegrationError:
         if "Hostname mismatch" in text or "IP address mismatch" in text or "doesn't match" in text:
             return IntegrationError(
                 f"the certificate of {origin} is for another name (hostname mismatch): use the name the "
-                "certificate was issued for as the endpoint, or switch verification off", kind="tls")
-        return IntegrationError(f"certificate of {origin} is not trusted: add its CA to the connection or "
-                                "switch verification off", kind="tls")
+                f"certificate was issued for as the endpoint{',' if skip else ''}{skip}", kind="tls")
+        return IntegrationError(f"certificate of {origin} is not trusted: add its CA to the connection"
+                                + skip, kind="tls")
     if any(isinstance(x, ssl.SSLError) for x in chain) or "SSL" in text or "TLS" in text.upper().split():
         return IntegrationError(f"TLS handshake with {origin} failed: is the endpoint really https?",
                                 kind="tls")

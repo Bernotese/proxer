@@ -47,6 +47,7 @@ def tls_context(cafile: str | Path) -> ssl.SSLContext:
     """Verify against this CA, or against a pinned node certificate (partial chains are accepted)."""
     ctx = ssl.create_default_context(cafile=str(cafile))
     ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+    ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT  # an old cluster's CA can miss extensions Python 3.13 insists on
     return ctx
 
 

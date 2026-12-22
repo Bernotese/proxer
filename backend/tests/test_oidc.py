@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import json
+import ssl
 import time
 from urllib.parse import parse_qs, urlsplit
 
@@ -13,7 +14,9 @@ from fastapi.testclient import TestClient
 from joserfc import jwt
 from joserfc.jwk import RSAKey
 from test_api import PW, env  # noqa: F401
+from test_backups import certificate
 
+from proxer.integrations.http import ca_context
 from proxer.oidc import LoginFailed
 
 ISSUER = "https://auth.example.com/realms/home"
@@ -274,6 +277,27 @@ def test_the_configuration(sso):
         assert b.request(method, path, json={}).status_code == 401
     token = c.post("/api/tokens", json={"name": "ci", "scope": "write"}).json()["token"]
     assert b.get("/api/oidc", headers={"Authorization": f"Bearer {token}"}).status_code == 403
+
+
+def test_the_test_says_why_the_provider_cannot_be_asked(sso):
+    c, p = sso
+    p.down = True
+    assert c.post("/api/oidc/test", json=CONFIG).json()["detail"] == \
+        "the provider's configuration: cannot reach https://auth.example.com (ConnectError)"
+
+    def untrusted(r):
+        raise httpx.ConnectError("x") from ssl.SSLCertVerificationError(1, "certificate verify failed: self-signed")
+
+    c.main.oidc.transport = httpx.MockTransport(untrusted)
+    detail = c.post("/api/oidc/test", json=CONFIG).json()["detail"]
+    assert "is not trusted: add its CA" in detail and "switch" not in detail
+
+
+def test_a_homelab_ca_without_key_usage_is_accepted():
+    """`openssl req -x509` makes one like that, and Python 3.13 refuses it in its strict mode."""
+    pem, _ = certificate(ca=True)
+    assert not ca_context(pem).verify_flags & ssl.VERIFY_X509_STRICT
+    assert ca_context(pem).check_hostname
 
 
 def test_another_host_name_goes_to_the_public_one_first(sso):

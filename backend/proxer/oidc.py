@@ -39,6 +39,7 @@ from joserfc.jwk import KeySet
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from .auth import ROLES, _write_private
+from .integrations.http import ca_context, connect_error
 
 log = logging.getLogger(__name__)
 
@@ -212,8 +213,16 @@ class Oidc:
 
     # --- the provider ----------------------------------------------------------------------------
     def _client(self, c: OidcConfig) -> httpx.Client:
-        verify = ssl.create_default_context(cadata=c.ca) if c.ca else True
+        verify = ca_context(c.ca) if c.ca else True
         return httpx.Client(timeout=10, follow_redirects=False, verify=verify, transport=self.transport)
+
+    @staticmethod
+    def _why(url: str, e: httpx.HTTPError) -> str:
+        """Why the provider could not be asked, in words. The address only as far as the port."""
+        origin = "{0.scheme}://{0.netloc}".format(urlsplit(url))
+        if isinstance(e, httpx.TimeoutException):
+            return f"{origin} did not answer in time"
+        return str(connect_error(origin, e, can_skip=False)) if isinstance(e, httpx.ConnectError) else type(e).__name__
 
     @staticmethod
     def _json(r: httpx.Response, what: str) -> dict[str, Any]:
@@ -232,7 +241,7 @@ class Oidc:
             with self._client(c) as http:
                 r = http.get(url, headers={"Authorization": f"Bearer {token}"} if token else {})
         except httpx.HTTPError as e:
-            raise LoginFailed("provider", f"{what}: {type(e).__name__}") from None
+            raise LoginFailed("provider", f"{what}: {self._why(url, e)}") from None
         return self._json(r, what)
 
     def metadata(self, c: OidcConfig) -> dict[str, Any]:
@@ -351,7 +360,8 @@ class Oidc:
             with self._client(c) as http:
                 r = http.post(m["token_endpoint"], data=form, auth=auth, headers={"Accept": "application/json"})
         except httpx.HTTPError as e:
-            raise LoginFailed("provider", f"the provider's token endpoint: {type(e).__name__}") from None
+            raise LoginFailed("provider", f"the provider's token endpoint: {self._why(m['token_endpoint'], e)}") \
+                from None
         return self._json(r, "the provider's token endpoint")
 
     def _id_token(self, c: OidcConfig, token: str, nonce: str, access_token: Any) -> dict[str, Any]:
