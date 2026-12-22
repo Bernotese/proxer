@@ -54,6 +54,30 @@ beforeEach(() => {
 })
 afterEach(async () => { await act(async () => root.unmount()); box.remove(); vi.unstubAllGlobals() })
 
+describe('restore', () => {
+  it('offers the good backups and starts only after the name is typed', async () => {
+    const old = backup({ time: NOW - 90000, volid: 'pbs:backup/vm/101/0', notes: 'web01: before a restore' })
+    calls.backups = async () => overview([machine({ count: 3, backups: [backup({ volid: 'pbs:backup/vm/101/2', verified: 'failed' }), backup(), old] })])
+    await show()
+    await click('Restore web01')
+    const select = document.querySelector<HTMLSelectElement>('.modal select')!
+    expect([...select.options].map((o) => o.value)).toEqual(['pbs:backup/vm/101/1', 'pbs:backup/vm/101/0'])
+    expect(text()).toContain('before a restore')
+    expect(button('Restore')!.disabled).toBe(true)
+    await type('Type web01', 'web0')
+    expect(button('Restore')!.disabled).toBe(true)
+    await type('Type web01', 'web01')
+    await click('Restore')
+    expect(ran).toEqual([['vm-restore', 'web01', { backup: 'pbs:backup/vm/101/1', save: true, allow_overwrite: true }]])
+  })
+
+  it('is not there without the right to delete, a backup, or for the backup server', async () => {
+    calls.backups = async () => overview([machine({}), machine({ name: 'db', backups: [], count: 0, last: null, state: 'missing' }), machine({ name: 'pbs', server: true })])
+    await show({ scope: 'write', machines: { web01: ['read', 'run'], db: ['read', 'run', 'delete'], pbs: ['read', 'run', 'delete'] } } as Partial<Me>)
+    expect(document.querySelectorAll('[aria-label^="Restore "]').length).toBe(0)
+  })
+})
+
 describe('machines', () => {
   it('says how good the backups are and starts one', async () => {
     calls.backups = async () => overview([machine({}), machine({ name: 'db', vmid: 102, state: 'missing', last: null, count: 0, backups: [], jobs: [] }), machine({ name: 'pbs', state: 'none', server: true, last: null, count: 0, backups: [], jobs: [] })])

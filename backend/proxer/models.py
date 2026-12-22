@@ -1143,9 +1143,28 @@ class AppInstallOpts(_Opts):
     backup: StrictBool = True
 
 
+BACKUP_ID = r"^[A-Za-z0-9._-]+:[^\s,]+$"  # a volume ID like pbs:backup/vm/100/2026-01-31T03:00:00Z
+
+
+class VmRestoreOpts(_Opts):
+    # the backup to restore (its volume ID); required, so that nobody gets another one than the one looked at
+    backup: StrictStr = Field(max_length=300, pattern=BACKUP_ID)
+    # back up the current state before it is overwritten
+    save: StrictBool = True
+    # the storage of the disks; left out = where they were
+    storage: StrictStr | None = None
+    # required: the machine as it is now is overwritten
+    allow_overwrite: Literal[True]
+
+    @field_validator("storage")
+    @classmethod
+    def _storage(cls, v: str | None) -> str | None:
+        return _match(STORAGE_RE, "storage name", v) if v else None
+
+
 class RestoreTestOpts(_Opts):
     # the backup to restore (its volume ID); left out = the newest one
-    backup: StrictStr | None = Field(None, max_length=300, pattern=r"^[A-Za-z0-9._-]+:[^\s,]+$")
+    backup: StrictStr | None = Field(None, max_length=300, pattern=BACKUP_ID)
     # the storage of the copy; left out = the default storage
     storage: StrictStr | None = None
     # memory of the copy; left out = as much as the machine has
@@ -1164,6 +1183,7 @@ class RestoreTestOpts(_Opts):
 
 
 OPTION_MODELS: dict[str, type[_Opts]] = {"restore-test": RestoreTestOpts,
+                                         "vm-restore": VmRestoreOpts,
                                          "dns-apply": DnsApplyOpts, "proxy-apply": ProxyApplyOpts,
                                          "nas-apply": NasApplyOpts, "vm-backup": VmBackupOpts,
                                          "certificate": CertificateOpts,

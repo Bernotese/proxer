@@ -256,7 +256,7 @@ function JobDetail({ id }: { id: string }) {
                     <td className="small">{r.source}{r.actor && r.actor !== 'user' && r.actor !== r.source ? ` · ${r.actor}` : ''}</td>
                     <td className="small">{when(r.started ?? r.created)}</td>
                     <td className="small">{duration(r.started ?? r.created, r.finished)}</td>
-                    <td className="fold-end">{canOn(r.machines) && r.status !== 'running' && r.status !== 'queued' && <button className="small" onClick={(e) => { e.stopPropagation(); rerun(r.id) }}>↻ Rerun</button>}</td>
+                    <td className="fold-end">{canOn(r.machines) && r.action !== 'vm-restore' && r.status !== 'running' && r.status !== 'queued' && <button className="small" onClick={(e) => { e.stopPropagation(); rerun(r.id) }}>↻ Rerun</button>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -356,7 +356,7 @@ function RunView({ id }: { id: string }) {
         </div>
         {job && canOn(job.machines) && status && <div className="row gap">
           {running && <button disabled={job?.cancel_requested} onClick={cancel}>■ Cancel</button>}
-          {!running && <button title="Start a new run with the same action, target and options" onClick={rerun}>↻ Rerun</button>}
+          {!running && job.action !== 'vm-restore' && <button title="Start a new run with the same action, target and options" onClick={rerun}>↻ Rerun</button>}
         </div>}
       </header>
       <ErrorBox error={error} />

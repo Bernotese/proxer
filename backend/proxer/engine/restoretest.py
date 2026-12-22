@@ -115,15 +115,80 @@ def disks(cfg: dict[str, str], container: bool) -> dict[str, dict[str, str]]:
     return out
 
 
-def left_out(cfg: dict[str, str], container: bool) -> list[str]:
-    """The disks the backup does not hold: Proxmox leaves them out by their own setting."""
+def left_out(cfg: dict[str, str], container: bool, keys: bool = False) -> list[str]:
+    """The disks a backup does not hold, because Proxmox leaves them out by their own setting. ``keys``: their names
+    in the configuration instead of a text."""
     out = []
     for key, kv in disks(cfg, container).items():
         if container and key != "rootfs" and kv.get("backup") != "1":
-            out.append(f"the volume at {kv.get('mp', '?')} ({key})")
+            out.append(key if keys else f"the volume at {kv.get('mp', '?')} ({key})")
         elif not container and kv.get("backup") in ("0", "no", "off"):
-            out.append(f"the disk {key} ({kv.get('size', 'size unknown')})")
+            out.append(key if keys else f"the disk {key} ({kv.get('size', 'size unknown')})")
     return out
+
+
+def find_backup(c: ProxmoxClient, node: str, vm: VM, want: str | None, storages: dict[str, dict]) -> dict[str, Any]:
+    """The backup ``want`` (a volume ID) of a machine, or its newest one, on the ``storages`` of this node."""
+    found, unread = [], []
+    for name, s in storages.items():
+        if "backup" not in str(s.get("content") or "").split(",") or s.get("enabled", 1) in (0, "0"):
+            continue
+        try:
+            rows = c.get(f"/nodes/{node}/storage/{name}/content", content="backup", vmid=vm.vmid) or []
+        except ProxmoxError as e:
+            unread.append(f"{name}: {e}")
+            continue
+        for b in rows:
+            kind = OF_VM.search(str(b.get("volid") or ""))
+            if b.get("vmid") and int(b["vmid"]) == vm.vmid and b.get("ctime") and kind \
+                    and (kind[1] in ("ct", "lxc")) == vm.is_container:
+                found.append({"volid": str(b["volid"]), "time": float(b["ctime"]), "storage": name,
+                              "size": b.get("size"), "verified": (b.get("verification") or {}).get("state")})
+    found = [b for b in found if not want or b["volid"] == want]
+    if not found:
+        raise NotCarriedOut(("no such backup of this machine" if want else
+                             "there is no backup of it that this node can read")
+                            + (f" ({'; '.join(unread)})" if unread else ""))
+    return max(found, key=lambda b: b["time"])
+
+
+def follow_restore(c: ProxmoxClient, node: str, upid: str, r: Reporter, stop: Callable[[], str | None]) -> None:
+    """Wait for the task of a restore, with a progress line now and then. ``stop``: asked every few seconds, a
+    reason ends the task. Raises when the restore did not work."""
+    path = f"/nodes/{node}/tasks/{upid}"
+    began = shown = time.monotonic()
+    misses = 0
+    while True:
+        try:
+            state = c.get(f"{path}/status") or {}
+            misses = 0
+        except ProxmoxError as e:
+            misses += 1
+            if misses >= 30:
+                raise NotCarriedOut(f"lost sight of the restore: {e}") from None
+            state = {}
+        if state.get("status") == "stopped":
+            break
+        now = time.monotonic()
+        why = "it took more than a day" if now - began > RESTORE_TIMEOUT else stop()
+        if why:
+            c.delete(path)
+            raise NotCarriedOut(f"the restore was stopped: {why}" if why != "cancelled" else why)
+        if now - shown >= PROGRESS_EVERY:
+            shown = now
+            lines = [m[1] for x in c.task_log_tail(node, upid, 5).splitlines() if (m := PROGRESS.match(x))]
+            if lines:
+                r.log(f"    {lines[-1]}")
+        time.sleep(POLL)
+    status = str(state.get("exitstatus") or "")
+    if status == "OK" or status.startswith("WARNINGS"):
+        return
+    text = c.task_log_tail(node, upid)
+    if "Permission check failed" in status + text:
+        raise NotCarriedOut(f"Proxmox refused the restore: {status}. Proxer needs the rights of the backup setup "
+                            "(page Backups)")
+    errors = [x for x in text.splitlines() if "error" in x.lower()]
+    raise EngineError(f"the backup could not be restored: {(errors or [status])[-1][:300]}")
 
 
 def moved_card(value: str, container: bool) -> str:
@@ -464,7 +529,7 @@ class RestoreTest:
         if problem := network_problem(c, self.node):
             raise NotCarriedOut(problem)
         storages = {str(s["storage"]): s for s in c.get(f"/nodes/{self.node}/storage") or []}
-        backup = self._backup(storages)
+        backup = find_backup(c, self.node, vm, self.opts.get("backup"), storages)
         self.rep["backup"] = backup
         cfg = parse_config(c.get(f"/nodes/{self.node}/vzdump/extractconfig", volume=backup["volid"]))
         if not cfg:
@@ -476,29 +541,6 @@ class RestoreTest:
             self.r.log(f"! {vm.name}: not in the backup: {d}")
         self._room(storages.get(self.storage), cfg)
         return cfg
-
-    def _backup(self, storages: dict[str, dict]) -> dict[str, Any]:
-        want, found, unread = self.opts.get("backup"), [], []
-        for name, s in storages.items():
-            if "backup" not in str(s.get("content") or "").split(",") or s.get("enabled", 1) in (0, "0"):
-                continue
-            try:
-                rows = self.c.get(f"/nodes/{self.node}/storage/{name}/content", content="backup",
-                                  vmid=self.vm.vmid) or []
-            except ProxmoxError as e:
-                unread.append(f"{name}: {e}")
-                continue
-            for b in rows:
-                kind = OF_VM.search(str(b.get("volid") or ""))
-                if b.get("vmid") and int(b["vmid"]) == self.vm.vmid and b.get("ctime") and kind \
-                        and (kind[1] in ("ct", "lxc")) == self.vm.is_container:
-                    found.append({"volid": str(b["volid"]), "time": float(b["ctime"]), "storage": name,
-                                  "size": b.get("size"), "verified": (b.get("verification") or {}).get("state")})
-        found = [b for b in found if not want or b["volid"] == want]
-        if not found:
-            raise NotCarriedOut("no such backup" if want else "there is no backup of it that this node can read"
-                                + (f" ({'; '.join(unread)})" if unread else ""))
-        return max(found, key=lambda b: b["time"])
 
     def _room(self, storage: dict | None, cfg: dict[str, str]) -> None:
         if storage is None:
@@ -546,44 +588,18 @@ class RestoreTest:
 
     def _follow(self, upid: str) -> None:
         """Wait for the restore. It is stopped when the run is cancelled or the storage runs full."""
-        path = f"/nodes/{self.node}/tasks/{upid}"
-        began = shown = looked = time.monotonic()
-        misses = 0
-        while True:
-            try:
-                state = self.c.get(f"{path}/status") or {}
-                misses = 0
-            except ProxmoxError as e:
-                misses += 1
-                if misses >= 30:
-                    raise NotCarriedOut(f"lost sight of the restore: {e}") from None
-                state = {}
-            if state.get("status") == "stopped":
-                break
-            now = time.monotonic()
-            why = "cancelled" if cancelled(self.r) else \
-                "it took more than a day" if now - began > RESTORE_TIMEOUT else None
-            if why is None and now - looked > 15:
-                looked, why = now, self._full()
-            if why:
-                self.c.delete(path)
-                raise NotCarriedOut(f"the restore was stopped: {why}" if why != "cancelled" else why)
-            if now - shown >= PROGRESS_EVERY:
-                shown = now
-                tail = self.c.task_log_tail(self.node, upid, 5).splitlines()
-                lines = [m[1] for x in tail if (m := PROGRESS.match(x))]
-                if lines:
-                    self.r.log(f"    {lines[-1]}")
-            time.sleep(POLL)
-        status = str(state.get("exitstatus") or "")
-        if status == "OK" or status.startswith("WARNINGS"):
-            return
-        text = self.c.task_log_tail(self.node, upid)
-        if "Permission check failed" in status + text:
-            raise NotCarriedOut(f"Proxmox refused the restore: {status}. Proxer needs the rights of the backup setup "
-                                "(page Backups)")
-        errors = [x for x in text.splitlines() if "error" in x.lower()]
-        raise EngineError(f"the backup could not be restored: {(errors or [status])[-1][:300]}")
+        looked = time.monotonic()
+
+        def stop() -> str | None:
+            nonlocal looked
+            if cancelled(self.r):
+                return "cancelled"
+            if time.monotonic() - looked > 15:
+                looked = time.monotonic()
+                return self._full()
+            return None
+
+        follow_restore(self.c, self.node, upid, self.r, stop)
 
     def _full(self) -> str | None:
         try:

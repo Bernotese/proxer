@@ -9,6 +9,7 @@ import { useRole } from '../me'
 import { go } from '../router'
 import type { BackupGuide, BackupMachine, BackupOverview, BackupServer, BackupSetup, BackupSetupIn, BackupState, BackupStep, JobAction, PbsKeep, PbsRun, RestoreTestBrief, RestoreTestList } from '../types'
 import { ago, describeCron, when } from './jobUtils'
+import { RestoreDialog } from './RestoreDialog'
 import { LastTest, RestoreTestsCard, TestDialog } from './RestoreTests'
 
 /** What a machine's backups are worth, in the lamps and words of the UI. */
@@ -40,6 +41,7 @@ export default function Backups() {
   const [open, setOpen] = useState<string | null>(null)
   const [form, setForm] = useState(false)
   const [tests, setTests] = useState<RestoreTestList | null>(null)
+  const [restoring, setRestoring] = useState<{ machine: BackupMachine; backup?: string } | null>(null)
   const [testing, setTesting] = useState<string | true | null>(null)
 
   const load = useCallback((fresh = false) => {
@@ -112,6 +114,7 @@ export default function Backups() {
                   {machines.map((m) => (
                     <MachineRow key={m.name} m={m} open={open === m.name} onToggle={() => setOpen(open === m.name ? null : m.name)}
                       test={lastTest(m.name)} onTest={testable.includes(m.name) ? () => setTesting(m.name) : undefined}
+                      onRestore={can(m.name, 'delete') && !m.server && m.backups.some((b) => b.verified !== 'failed') ? (backup) => setRestoring({ machine: m, backup }) : undefined}
                       onRun={can(m.name) && !m.server && m.vmid && data.storages.length + data.connections.length + (limited ? 1 : 0) > 0 ? () => run('vm-backup', m.name) : undefined} />
                   ))}
                 </tbody>
@@ -133,6 +136,7 @@ export default function Backups() {
         {tests && (tests.tests.length > 0 || machines.some((m) => m.count > 0)) && (
           <RestoreTestsCard data={tests} canWrite={canWrite} limited={limited} onTest={testable.length ? () => setTesting(true) : undefined} />
         )}
+        {restoring && <RestoreDialog {...restoring} onClose={() => setRestoring(null)} />}
         {testing && <TestDialog machines={testable} machine={testing === true ? undefined : testing} onClose={() => setTesting(null)} />}
         {data && !limited && data.connections.map((c) => <Server key={c.id} {...c} onRun={canWrite ? (action) => run(action, c.id) : undefined} />)}
         {data && data.storages.some((s) => !data.connections.some((c) => c.storage === s.storage)) && (
@@ -161,7 +165,7 @@ function plansOf(machines: BackupMachine[]) {
   return [...plans.values()].sort((a, b) => a.name.localeCompare(b.name))
 }
 
-function MachineRow({ m, open, test, onToggle, onRun, onTest }: { m: BackupMachine; open: boolean; test?: RestoreTestBrief; onToggle: () => void; onRun?: () => void; onTest?: () => void }) {
+function MachineRow({ m, open, test, onToggle, onRun, onTest, onRestore }: { m: BackupMachine; open: boolean; test?: RestoreTestBrief; onToggle: () => void; onRun?: () => void; onTest?: () => void; onRestore?: (backup?: string) => void }) {
   const st = STATE[m.state]
   return (
     <Fragment>
@@ -173,7 +177,7 @@ function MachineRow({ m, open, test, onToggle, onRun, onTest }: { m: BackupMachi
         <td>{m.count > 0 && <button type="button" className="small" aria-expanded={open} onClick={onToggle}>{m.count} {m.count === 1 ? 'backup' : 'backups'}{open ? ' ▴' : ' ▾'}</button>}</td>
         <td className="small">{m.jobs.length ? m.jobs.map((j) => <div key={j.id}><a href={`#/jobs/def/${encodeURIComponent(j.id)}`}>{j.schedules.map(describeCron).join(', ')}</a></div>) : m.state === 'none' ? null : <span className="warn-text">no job</span>}</td>
         <td>{(m.count > 0 || test) && <LastTest test={test} />}</td>
-        <td className="fold-end">{onTest && <><button type="button" className="small" aria-label={`Test the backup of ${m.name}`} onClick={onTest}>Test…</button>{' '}</>}{onRun && <button type="button" className="small" aria-label={`Back up ${m.name} now`} onClick={onRun}>Back up now</button>}</td>
+        <td className="fold-end">{onTest && <><button type="button" className="small" aria-label={`Test the backup of ${m.name}`} onClick={onTest}>Test…</button>{' '}</>}{onRestore && <><button type="button" className="small" aria-label={`Restore ${m.name}`} onClick={() => onRestore()}>Restore…</button>{' '}</>}{onRun && <button type="button" className="small" aria-label={`Back up ${m.name} now`} onClick={onRun}>Back up now</button>}</td>
       </tr>
       {open && m.backups.length > 0 && (
         <tr className="backup-more">
@@ -181,7 +185,8 @@ function MachineRow({ m, open, test, onToggle, onRun, onTest }: { m: BackupMachi
             <ul className="backup-list" aria-label={`Backups of ${m.name}`}>
               {m.backups.map((b) => (
                 <li key={b.volid}><span>{when(b.time)}</span><span className="muted">{b.size ? fmtBytes(b.size) : ''}</span><span className="muted">{b.storage}</span>
-                  <span className={b.verified === 'failed' ? 'bad-text' : 'muted'}>{b.verified === 'ok' ? 'verified' : b.verified === 'failed' ? 'damaged' : 'not verified yet'}{b.protected ? ', protected' : ''}</span></li>
+                  <span className={b.verified === 'failed' ? 'bad-text' : 'muted'}>{b.verified === 'ok' ? 'verified' : b.verified === 'failed' ? 'damaged' : 'not verified yet'}{b.protected ? ', protected' : ''}{b.notes && b.notes !== m.name ? `, ${b.notes.replace(`${m.name}: `, '')}` : ''}</span>
+                  {onRestore && b.verified !== 'failed' && <button type="button" className="small" aria-label={`Restore the backup of ${when(b.time)}`} onClick={() => onRestore(b.volid)}>Restore…</button>}</li>
               ))}
             </ul>
             {m.count > m.backups.length && <p className="muted small">The newest {m.backups.length} of {m.count}.</p>}

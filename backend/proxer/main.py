@@ -2372,7 +2372,9 @@ def start_job(body: JobIn, request: Request) -> dict:
     certificate uploads that are no longer wanted), nas-check and nas-apply (datasets, volumes and shares of a
     NAS connection, the same way; nas-apply option delete = false keeps shares that are no longer wanted),
     pbs-check and pbs-apply (retention, garbage collection and verification of a backup connection), vm-backup
-    (back up one machine, or every one without a target; options storage and mode), restore-test (restore the newest
+    (back up one machine, or every one without a target; options storage and mode), vm-restore
+    (overwrite a machine with one of its backups; target = machine, options backup = volume ID, allow_overwrite = true,
+    save = false goes without a backup of the current state, storage), restore-test (restore the newest
     backup of a machine as a copy without a network, check it and delete it; target = machine, or options.count for
     those that have waited longest; the report is in GET /api/restore-tests), certificate (issue or
     renew; target = certificate id,
@@ -2460,6 +2462,8 @@ def rerun_job(job_id: str, request: Request) -> dict:
                 raise HTTPException(404, f"job definition '{old.job_def}' no longer exists")
             job = runner.submit_pipeline(jd, source="rerun", actor=_actor(request),
                                          params=resolve_params(jd, old.params), rerun_of=old.id)
+        elif old.action == "vm-restore":
+            raise ValueError("a restore overwrites the machine: start it again from the page Backups")
         else:
             job = runner.submit(old.action, old.target, old.options, source="rerun", actor=_actor(request),
                                 rerun_of=old.id)

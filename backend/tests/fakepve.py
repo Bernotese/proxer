@@ -108,13 +108,19 @@ class FakePVE:
 
     def _restore(self, data: dict, kind: str) -> str:
         vmid = int(data.pop("vmid"))
-        if vmid in self.vms:
+        before = self.vms.get(vmid)
+        force, storage = data.pop("force", None), data.pop("storage", None)
+        if before and (force != "1" or before["status"] == "running"):
             raise ValueError(f"{vmid} already exists")
         old = self.archives[data.pop("ostemplate" if kind == "lxc" else "archive")]
-        assert old["type"] == kind and data.pop("storage")
+        assert old["type"] == kind and (storage or kind == "qemu" or force)
         cfg = {k: re.sub(r"\bvm-\d+-", f"vm-{vmid}-", str(v)) for k, v in old["config"].items()
                if "backup=0" not in str(v)}
         cfg.update({k: v for k, v in data.items() if k not in ("pool", "restore")})
+        if before and kind == "qemu":  # a disk the backup has no other for is detached, not deleted
+            disks = [v.split(",")[0] for k, v in before["config"].items() if re.match(r"(scsi|unused)\d", k)
+                     and k not in cfg]
+            cfg.update({f"unused{i}": v for i, v in enumerate(disks)})
         self.on_restore(cfg)
         upid = self._upid("vzrestore" if kind == "lxc" else "qmrestore", vmid)
         if self.hold_restores:
