@@ -3170,16 +3170,21 @@ updates, and **deleting datasets and volumes**. Proxer has no function that dele
 
 Plain `http` is refused: TrueNAS revokes an API key it receives unencrypted.
 
-### Overview
+### Storage
 
-The first tab of the connection shows the NAS as it is now: pools with their state, capacity (what can be stored
+The page **Storage** (area *Storage and backups*) starts with the storages of your Proxmox node: what each holds, how much
+is free, and whether it can be reached. Below it is every connected NAS, with **Check** and **Apply**. `#/storage/<id>`
+shows one alone; the settings of the connection stay under **Integrations**.
+
+A NAS is shown as it is now: pools with their state, capacity (what can be stored
 after parity, not the raw size) and last scrub, CPU and memory of the last minute, every disk with pool,
-temperature and throughput, open alerts, and whether TrueNAS has an update. It is read when you open the page and with
+temperature and throughput (behind the line with the number of disks), open alerts, and whether TrueNAS has an update. It is read when you open the page and with
 **Refresh**; nothing is stored. A part the user may not read is named, the rest is shown.
 
 ### Datasets, volumes and shares
 
-On the tab **Datasets and shares**, or in the file:
+Below the state of the NAS on the page **Storage**. The menu of a row edits it, removes it from the list or takes it
+over. Or in the file:
 
 ```yaml
 config:
@@ -3232,7 +3237,7 @@ enabled NAS connection). The check changes nothing.
 Applying twice changes nothing the second time. When something in a run fails, no share is removed in that run: its
 replacement may be what failed.
 
-**What is there already.** Click **Show … not managed by Proxer** and **Take over**: the dataset or share is written into
+**What is there already.** Click **Show … not managed by Proxer** and pick **Take over…** in the menu of a row: the dataset or share is written into
 the connection as it is (one commit) and is Proxer's from then on; nothing changes on the NAS. Settings Proxer does
 not know stay as they are and are listed. Something with settings an entry cannot hold (another compression, say)
 cannot be taken over.
@@ -3258,8 +3263,8 @@ NAS differences are not part of the drift check or the Rollout page; schedule a 
 
 ## 21. Backups of the machines
 
-The page **Backups** (under *More*) shows for every machine how old its newest backup is, and builds what is needed for
-it: a **Proxmox Backup Server** in a small VM, whose data is on your NAS.
+The page **Backups** (area *Storage and backups*) shows for every machine how old its newest backup is, those that need
+somebody first, and which jobs back them up when. It also builds what is needed for it: a **Proxmox Backup Server** in a small VM, whose data is on your NAS.
 
 ```
  Proxmox VE ──backup──▶ Proxmox Backup Server (VM "pbs") ──NFS──▶ dataset on the NAS
@@ -3325,7 +3330,8 @@ With a backup connection, machines without a recent backup also show up on the o
 ### Retention, and who can delete backups
 
 The connection holds how many backups of each machine stay (default: 7 daily, 4 weekly, 3 monthly) and when the server
-thins out, frees space and verifies. **Check** compares this with the server, **Apply** sets it. Proxer changes only its
+thins out, frees space and verifies. The page Backups shows both with the state of the server. **Check** there compares
+the connection with the server, **Apply** sets it. Proxer changes only its
 own two jobs there (`proxer-<datastore>`); another retention job on the same datastore is reported, because the smaller
 numbers win.
 

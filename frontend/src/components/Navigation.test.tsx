@@ -21,7 +21,7 @@ describe('navigation', () => {
     const { home, areas, settings } = navFor({ admin: true, limited: false })
     const paths = [home, ...areas, settings].flatMap((a) => a.pages.map((p) => p.path))
     expect([...paths].sort()).toEqual(['', 'backups', 'certificates', 'code', 'dns', 'history', 'images', 'integrations', 'jobs', 'logs', 'machines',
-      'modules', 'proxy', 'rollout', 'schedules', 'secrets', 'settings', 'subnets', 'updates', 'users', 'variables'])
+      'modules', 'proxy', 'rollout', 'schedules', 'secrets', 'settings', 'storage', 'subnets', 'updates', 'users', 'variables'])
   })
 
   it('shows the pages of the open area as tabs and marks both', async () => {
@@ -43,7 +43,7 @@ describe('navigation', () => {
     await show(['settings'], { admin: false, limited: false })
     expect(tabs()).toEqual(['Settings', 'Integrations'])
     await show(['modules'], { admin: false, limited: true })
-    expect(side().map((a) => a.textContent)).toEqual(['Overview', 'Machines', 'Backups', 'Activity', 'Building blocks', 'Settings'])
+    expect(side().map((a) => a.textContent)).toEqual(['Overview', 'Machines', 'Storage and backups', 'Activity', 'Building blocks', 'Settings'])
     expect(tabs()).toEqual(['Modules', 'Secrets'])
   })
 

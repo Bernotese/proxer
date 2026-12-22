@@ -64,7 +64,7 @@ export default function Integrations() {
       <header className="page-head">
         <div>
           <h1>Integrations</h1>
-          <p className="muted">Applications Proxer manages over their API. A connection names the endpoint and a secret with the credentials; DNS connections keep the <a href="#/dns">records</a> of your machines up to date, a proxy connection (Nginx Proxy Manager) its <a href="#/proxy">proxy hosts</a> and certificates, a NAS connection (TrueNAS) datasets and shares, a backup connection (Proxmox Backup Server) retention and verification.</p>
+          <p className="muted">Applications Proxer manages over their API. A connection names the endpoint and a secret with the credentials; DNS connections keep the <a href="#/dns">records</a> of your machines up to date, a proxy connection (Nginx Proxy Manager) its <a href="#/proxy">proxy hosts</a> and certificates, a NAS connection (TrueNAS) <a href="#/storage">datasets and shares</a>, a backup connection (Proxmox Backup Server) the retention and verification of your <a href="#/backups">backups</a>.</p>
         </div>
         {canWrite && (
           <div className="row gap wrap">

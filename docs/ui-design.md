@@ -115,7 +115,7 @@ everything.
    Overview            Machines   4 machines  3 running    [Add hardware] [New machine]
  > Machines            [ All 4 | Virtual machines 3 | Hardware 1 ]  [ Search            ]
    Network             +-----------------------------------------------------------------+
-   Backups             | pve  [ db-01      | gateway |                                  ] |
+   Storage and backups | pve  [ db-01      | gateway |                                  ] |
    Activity            | gateway  * running   10.0.0.101   2 CPU, 2 GB   CPU --  RAM - … |
    Building blocks     | db-01    * running   10.0.0.105   4 CPU, 8 GB   CPU -   RAM - … |
                        +-----------------------------------------------------------------+
@@ -159,10 +159,14 @@ everything.
   a help only, the numbers are in the text above it and in its accessible name.
 
 - **Settings of a connection and its contents are two places.** The connection (address, credentials) is under
-  Settings > Integrations. What it holds is where one looks for it: DNS records and proxy hosts in the network area
-  (`ConnectionPage.tsx`: one section per connection, with its state, Check and Apply). Each links to the other.
+  Settings > Integrations. What it holds is where one looks for it: DNS records and proxy hosts in the network area,
+  datasets and shares on the page Storage (`ConnectionPage.tsx`: one section per connection, with its state, Check and
+  Apply), a backup server on the page Backups. Each links to the other.
 - The bar of a subnet (`.amap`) shows places on a line: tinted = Proxer assigns from here, hatched = DHCP, marks = used
   addresses. Everything in it is in the table below as well.
+
+- An empty cell stays empty, without a dash: `.table.fold` leaves it out on a phone, where a dash without its column head
+  says nothing. For the same reason a value there carries its own word ("3 backups", "at most 500 GiB").
 
 ## Narrow screens
 

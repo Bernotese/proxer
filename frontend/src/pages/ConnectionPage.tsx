@@ -9,15 +9,16 @@ import type { useConnections } from './connections'
 import { connectionState } from './Integrations'
 import { when } from './jobUtils'
 
-type Action = 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply'
+type Action = 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply'
 
 /**
- * A page of the network area that is about connections of one kind: DNS records, proxy hosts. One section per connection with
+ * A page that is about connections of one kind: DNS records, proxy hosts, NAS. One section per connection with
  * its state and its runs. `only`: the connection in the address, the others are left out.
+ * `before`: what the page shows above the connections.
  */
-export default function ConnectionPage({ title, intro, path, only, data, kind, empty, primary, help, children }: {
-  title: string; intro: ReactNode; path: string; only?: string; data: ReturnType<typeof useConnections>; kind: 'dns' | 'proxy'
-  empty: { title: string; text: string }; primary?: ReactNode; help: { check: string; apply: string }; children: (d: IntegrationDetail) => ReactNode
+export default function ConnectionPage({ title, intro, path, only, data, kind, empty, primary, help, before, children }: {
+  title: string; intro: ReactNode; path: string; only?: string; data: ReturnType<typeof useConnections>; kind: 'dns' | 'proxy' | 'nas'
+  empty: { title: string; text: string }; primary?: ReactNode; help: { check: string; apply: string }; before?: ReactNode; children: (d: IntegrationDetail) => ReactNode
 }) {
   const { canWrite } = useRole()
   const { list, error, setError } = data
@@ -33,6 +34,7 @@ export default function ConnectionPage({ title, intro, path, only, data, kind, e
         {canWrite && shown.length > 0 && primary}
       </header>
       <ErrorBox error={error} />
+      {before}
       {list && list.length > 1 && (
         <div className="toolbar">
           <div className="segmented" role="group" aria-label="Connection">
