@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { Badge, Card, Empty, ErrorBox, Led, Modal } from '../components/ui'
 import { Icon } from '../components/icons'
-import RunButtons from '../components/RunButtons'
 import UsageCard from '../components/UsageCard'
 import PlanTable from '../components/PlanTable'
 import { go } from '../router'
@@ -61,7 +60,6 @@ function JobsHome() {
   const [defs, defsError, reloadDefs] = usePoll(() => api.jobDefs(), 3000)
   const [jobs] = usePoll(() => api.jobs(), 3000)
   const [error, setError] = useState<string | null>(null)
-  const adhoc = (jobs ?? []).filter((j) => !j.job_def).slice(0, 25)
   const busy = (jobs ?? []).some((j) => j.status === 'running' || j.status === 'queued')
 
   const runNow = async (id: string, hasParams: boolean) => {
@@ -75,9 +73,9 @@ function JobsHome() {
       <header className="page-head">
         <div>
           <h1>Jobs</h1>
-          <p className="muted">Pipelines of stages and steps in <code>jobs/*.yaml</code>: run them by hand, on a schedule or from a webhook. One run at a time.</p>
+          <p className="muted">Pipelines of stages and steps in <code>jobs/*.yaml</code>: run them by hand, on a schedule or from a webhook. What they did is under <a href="#/runs">Runs</a>.</p>
         </div>
-        {canWrite && <button className="primary" onClick={() => go('/jobs/new')}>+ New job</button>}
+        {canWrite && <button className="primary" onClick={() => go('/jobs/new')}><Icon name="plus" />New job</button>}
       </header>
       <ErrorBox error={error ?? defsError} />
       {defs && Object.keys(defs.broken).length > 0 && (
@@ -86,7 +84,7 @@ function JobsHome() {
       <div className="stack">
         <Card title="Job definitions" actions={busy ? <Badge tone="busy">a run is in progress</Badge> : undefined}>
           {defs && defs.jobs.length === 0 && (
-            <Empty title="No jobs yet" action={canWrite ? <button className="primary" onClick={() => go('/jobs/new')}>+ New job</button> : undefined}>
+            <Empty title="No jobs yet" action={canWrite ? <button className="primary" onClick={() => go('/jobs/new')}><Icon name="plus" />New job</button> : undefined}>
               A job is a pipeline: e.g. stage <em>configure</em> runs the modules on <code>#web</code>, then stage <em>verify</em> checks everything; nightly, with a Discord message when it fails.
             </Empty>
           )}
@@ -116,32 +114,13 @@ function JobsHome() {
                   </div>
                   {/* a limited account is only shown the jobs that stay on its machines */}
                   {writes && <div className="row gap">
-                    <button disabled={busy} title={busy ? 'Another run is in progress' : 'Start a run of this job now'} onClick={() => runNow(o.job.id, Object.keys(o.job.params).length > 0)}>▶ Run</button>
+                    <button disabled={busy} title={busy ? 'Another run is in progress' : 'Start a run of this job now'} onClick={() => runNow(o.job.id, Object.keys(o.job.params).length > 0)}><Icon name="play" />Run</button>
                     {canWrite && <button onClick={() => go(`/jobs/def/${o.job.id}/edit`)}>Edit</button>}
                   </div>}
                 </div>
               )
             })}
           </div>
-        </Card>
-        <Card title="Ad-hoc runs" actions={<RunButtons />}>
-          <p className="muted small">Quick actions from the UI, the API (<code>POST /api/jobs</code>) and the machine pages.</p>
-          {adhoc.length === 0 ? <p className="muted">None yet.</p> : (
-            <div className="table-wrap"><table className="table">
-              <thead><tr><th>Status</th><th>Action</th><th>Started</th><th>Duration</th><th>By</th></tr></thead>
-              <tbody>
-                {adhoc.map((j) => (
-                  <tr key={j.id} className="click" onClick={() => go(`/jobs/${j.id}`)}>
-                    <td><StatusPill status={j.status} /></td>
-                    <td><a href={`#/jobs/${j.id}`}><strong>{j.action}</strong>{j.target && <span className="muted"> {j.target}</span>}</a></td>
-                    <td className="small">{when(j.created)}</td>
-                    <td className="small">{duration(j.started ?? j.created, j.finished)}</td>
-                    <td className="small muted">{j.source}{j.actor && j.actor !== 'user' ? ` · ${j.actor}` : ''}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table></div>
-          )}
         </Card>
       </div>
     </>
@@ -173,7 +152,7 @@ function RunDialog({ out, onClose }: { out: JobDefOut; onClose: () => void }) {
       </div>
       <div className="row gap modal-foot" style={{ justifyContent: 'flex-end' }}>
         <button onClick={onClose}>Cancel</button>
-        <button className="primary" onClick={start}>▶ Run</button>
+        <button className="primary" onClick={start}><Icon name="play" />Run</button>
       </div>
     </Modal>
   )
@@ -215,7 +194,7 @@ function JobDetail({ id }: { id: string }) {
             ? <><span className="muted small">Delete this job? Its runs stay.</span><button onClick={() => setConfirmDelete(false)}>Keep</button><button className="danger" onClick={remove}>Delete</button></>
             : <button onClick={() => setConfirmDelete(true)}>Delete</button>)}
           {canWrite && <button onClick={() => go(`/jobs/def/${id}/edit`)}>Edit</button>}
-          <button className="primary" disabled={out.running} title={out.running ? 'A run of this job is in progress' : 'Start a run of this job now'} onClick={run}>▶ Run</button>
+          <button className="primary" disabled={out.running} title={out.running ? 'A run of this job is in progress' : 'Start a run of this job now'} onClick={run}><Icon name="play" />Run</button>
         </div>}
       </header>
       <ErrorBox error={err ?? error} />
@@ -266,8 +245,8 @@ function JobDetail({ id }: { id: string }) {
         <UsageCard kind="job" id={id} />
         <Card title={`Runs (${out.runs.length})`}>
           {out.runs.length === 0 ? <p className="muted">No runs yet.</p> : (
-            <div className="table-wrap"><table className="table">
-              <thead><tr><th>Status</th><th>Run</th><th>Stages</th><th>Trigger</th><th>Started</th><th>Duration</th><th /></tr></thead>
+            <div><table className="table fold">
+              <thead><tr><th>Status</th><th>Run</th><th>Stages</th><th>Trigger</th><th>Started</th><th>Duration</th><th aria-label="Actions" /></tr></thead>
               <tbody>
                 {out.runs.map((r) => (
                   <tr key={r.id} className="click" onClick={() => go(`/jobs/${r.id}`)}>
@@ -277,7 +256,7 @@ function JobDetail({ id }: { id: string }) {
                     <td className="small">{r.source}{r.actor && r.actor !== 'user' && r.actor !== r.source ? ` · ${r.actor}` : ''}</td>
                     <td className="small">{when(r.started ?? r.created)}</td>
                     <td className="small">{duration(r.started ?? r.created, r.finished)}</td>
-                    <td>{canOn(r.machines) && r.status !== 'running' && r.status !== 'queued' && <button className="small" onClick={(e) => { e.stopPropagation(); rerun(r.id) }}>↻ Rerun</button>}</td>
+                    <td className="fold-end">{canOn(r.machines) && r.status !== 'running' && r.status !== 'queued' && <button className="small" onClick={(e) => { e.stopPropagation(); rerun(r.id) }}>↻ Rerun</button>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -363,7 +342,7 @@ function RunView({ id }: { id: string }) {
       <header className="page-head">
         <div>
           <div className="muted small">
-            <a href="#/jobs">Jobs</a> / {job?.job_def && <><a href={`#/jobs/def/${job.job_def}`}>{job.job_def}</a> / </>}run <code>{id}</code>
+            <a href="#/runs">Runs</a> / {job?.job_def && <><a href={`#/jobs/def/${job.job_def}`}>{job.job_def}</a> / </>}run <code>{id}</code>
           </div>
           <h1>{title} {status && <StatusPill status={status} />} {conn !== 'live' && <Badge tone={conn === 'lost' ? 'bad' : 'busy'}>{conn === 'lost' ? 'connection lost, retrying…' : 'reconnected (polling)'}</Badge>}</h1>
           {job && (

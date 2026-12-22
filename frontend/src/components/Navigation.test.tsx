@@ -20,8 +20,8 @@ describe('navigation', () => {
   it('has one place for every page', () => {
     const { home, areas, settings } = navFor({ admin: true, limited: false })
     const paths = [home, ...areas, settings].flatMap((a) => a.pages.map((p) => p.path))
-    expect([...paths].sort()).toEqual(['', 'backups', 'certificates', 'code', 'dns', 'history', 'images', 'integrations', 'jobs', 'logs', 'machines',
-      'modules', 'proxy', 'rollout', 'schedules', 'secrets', 'settings', 'storage', 'subnets', 'updates', 'users', 'variables'])
+    expect([...paths].sort()).toEqual(['', 'backups', 'certificates', 'code', 'dns', 'drift', 'history', 'images', 'integrations', 'jobs', 'logs', 'machines',
+      'modules', 'proxy', 'rollout', 'runs', 'schedules', 'secrets', 'settings', 'storage', 'subnets', 'updates', 'users', 'variables'])
   })
 
   it('shows the pages of the open area as tabs and marks both', async () => {

@@ -106,7 +106,7 @@ describe('attention', () => {
     expect(by.security).toMatchObject({ text: '2 security updates pending', detail: 'a', href: '#/updates' })
     expect(by.updates).toMatchObject({ text: '1 update pending', detail: 'b' })
     expect(by['cert-web'].text).toBe('Certificate web expires in 6 days')
-    expect(by.drift).toMatchObject({ text: '3 differences between spec and reality', detail: 'a, b', href: '#/machines' })
+    expect(by.drift).toMatchObject({ text: '3 differences between spec and reality', detail: 'a, b', href: '#/drift' })
   })
 })
 

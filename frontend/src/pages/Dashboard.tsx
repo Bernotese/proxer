@@ -88,7 +88,7 @@ export default function Dashboard() {
           <div className="title-row">
             <h1>Overview</h1>
             <span className="page-facts" role="status">
-              {going > 0 && <a className="fact" href="#/jobs"><Led tone="busy" /><strong>{going}</strong> {going === 1 ? 'run' : 'runs'} going</a>}
+              {going > 0 && <a className="fact" href="#/runs/going"><Led tone="busy" /><strong>{going}</strong> {going === 1 ? 'run' : 'runs'} going</a>}
               {live?.ok && <span className="fact">live, updated {new Date(live.checked * 1000).toLocaleTimeString()}</span>}
             </span>
           </div>
@@ -104,12 +104,12 @@ export default function Dashboard() {
           note={stats.busy > 0 ? `${stats.busy} busy` : undefined} />
         <Tile href="#/machines" value={vms.data && live ? stats.stopped : null} label="stopped" tone="off"
           note={stats.offSpec + stats.unknown > 0 ? `${stats.offSpec + stats.unknown} not as specified` : undefined} />
-        <Tile href="#/machines" value={drift.data ? drifting : null} label="with drift"
+        <Tile href="#/drift" value={drift.data ? drifting : null} label="with drift"
           tone={drifting > 0 ? 'drift' : drift.data?.checked ? 'ok' : 'off'}
           note={drift.data ? (drift.data.checked ? `checked ${ago(drift.data.checked)}` : 'not checked yet') : undefined} />
         <Tile href="#/updates" value={updates.data ? updateCount : null} label={updateCount === 1 ? 'update pending' : 'updates pending'}
           tone={updateCount > 0 ? 'warn' : 'ok'} note={stats.withUpdates > 0 ? `on ${stats.withUpdates} ${stats.withUpdates === 1 ? 'machine' : 'machines'}` : undefined} />
-        <Tile href={failed.length === 1 ? `#/jobs/${failed[0].id}` : '#/jobs'} value={jobs.data ? failed.length : null}
+        <Tile href={failed.length === 1 ? `#/jobs/${failed[0].id}` : '#/runs/failed'} value={jobs.data ? failed.length : null}
           label={failed.length === 1 ? 'failed run' : 'failed runs'} tone={failed.length > 0 ? 'bad' : 'ok'} note="last 24 hours" />
       </section>
 
@@ -233,7 +233,7 @@ function MachinesCard({ vms, live, updates }: { vms: Polled<VMOut[]>; live: Stat
 function RunsCard({ jobs }: { jobs: Polled<Job[]> }) {
   const runs = recentRuns(jobs.data ?? [], RUNS_SHOWN)
   return (
-    <Card title="Runs" actions={<More href="#/jobs">Jobs</More>}>
+    <Card title="Runs" actions={<More href="#/runs">All runs</More>}>
       <CardState loading={!jobs.data} error={jobs.error} what="the runs" />
       {jobs.data && runs.length === 0 && <p className="dash-note muted">No runs yet. A run starts from the rollout page, a job or a schedule.</p>}
       {runs.length > 0 && (

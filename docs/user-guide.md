@@ -635,8 +635,8 @@ words must all match; `#prod` looks at tags only. Search and counters combine, f
 
 While a filter is set, a line says how many machines are shown and **Reset filter** takes
 everything off. The filter stays for the browser tab: it is still set when you come back from a
-machine, a run or another page. It only narrows the list: **Check drift** in the Drift card below
-still covers all machines. "No machine matches the filter" means
+machine, a run or another page. It only narrows the list: **Check drift** still covers all
+machines. "No machine matches the filter" means
 the filter is too narrow; an empty inventory shows "Create the first machine" instead.
 
 ### Create a machine
@@ -895,8 +895,8 @@ Below the diagram you pick what to run; the stages it touches light up:
 The page itself is the plan: it is read-only until you click the run button. While Proxmox is
 not reachable or the plan has an error, the run button of the actions that touch Proxmox
 (deploy, apply) is disabled and the page says why; **Software only** still works. The run's own
-page shows the same stage line and lights each stage as the run gets there. **Check drift** stays as a
-quick button in the Drift card of the Machines page. The API behind the page is `GET /api/rollout[?vm=NAME]`.
+page shows the same stage line and lights each stage as the run gets there. **Check drift** is also a
+button on the page Drift. The API behind the page is `GET /api/rollout[?vm=NAME]`.
 
 What an apply does for a **new** VM: it clones the newest template of the image (a full clone) to
 the target storage, sets CPU, memory, tags, `onboot`, the network, the cloud-init user and the SSH
@@ -1834,7 +1834,7 @@ A drift check compares two things:
   a real check (plain commands without `creates`/`unless`/`onlyif`, and restarts) are left out.
 
 It runs every 15 minutes (Settings > Drift check every) and on **Check drift**. Results appear in
-the **Drift** card on the Machines page and as a badge on each machine.
+the page **Activity > Drift** and as a badge on each machine, which leads to its differences (`#/drift/<name>`).
 
 For each item you can:
 
@@ -1846,7 +1846,7 @@ For each item you can:
 
 Rows that are not a single setting have no Revert: a VM that is on Proxmox but no longer in the
 spec (`destroy`), or in the spec but gone from Proxmox (`missing`). **Open rollout** takes you to
-the plan, where such a VM is destroyed (with the tick) or created again. The card reads the
+the plan, where such a VM is destroyed (with the tick) or created again. The page reads the
 report again after an adopt and every 30 seconds.
 
 ---
@@ -1896,12 +1896,16 @@ lists all runs under `/api/jobs` and the definitions under `/api/job-defs`.
   Jobs from before 0.10 that had `allow_replace` lose the option when Proxer starts (a commit in the
   workspace); a file that gets it by hand later is listed on the Jobs page as not loading.
 
+### The Runs page
+
+**Activity > Runs** lists every run by day, newest first, whatever started it: a job, a schedule, a button on another
+page or the API. Narrow it to what is running or what failed (`#/runs/going`, `#/runs/failed`), or search for an action,
+a machine, a job or a person. Click a run to open it.
+
 ### The Jobs page
 
 - **Job definitions:** one row per job with its last 10 runs as coloured bars (newest right),
   the next scheduled run, its triggers (schedule, API, Discord) and a **Run** button.
-- **Ad-hoc runs:** the runs started from the rollout page, **Check drift** and everything started
-  from the machine pages or `POST /api/jobs`.
 - **Job detail** (click a job): the pipeline as stage columns, the triggers with the next three
   times, the curl command for the webhook, and the history of runs (status, trigger, who,
   duration) with **Rerun**.

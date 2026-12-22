@@ -30,9 +30,11 @@ const AREAS: NavArea[] = [
     page('storage', 'Storage', 'database'),
   ] },
   { id: 'activity', label: 'Activity', icon: 'activity', pages: [
+    page('runs', 'Runs', 'activity'),
     page('jobs', 'Jobs', 'jobs'),
     page('schedules', 'Schedules', 'clock'),
     page('rollout', 'Rollout', 'play'),
+    page('drift', 'Drift', 'eye'),
     page('history', 'History', 'history'),
   ] },
   { id: 'blocks', label: 'Building blocks', icon: 'modules', pages: [
