@@ -10,7 +10,7 @@ export function usageHref({ kind, id }: Pick<UsageRef, 'kind' | 'id'>): string {
     case 'baseline': return '#/modules/~baseline'
     case 'module': return `#/modules/${name}`
     case 'job': return `#/jobs/def/${name}`
-    case 'app': return '#/code'
+    case 'app': return `#/apps/${name}`
     case 'image': return '#/images'
     case 'certificate': return '#/certificates'
     case 'integration': return `#/integrations/${name}`

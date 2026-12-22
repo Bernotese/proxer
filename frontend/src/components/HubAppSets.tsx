@@ -42,6 +42,7 @@ export function HubAppSets({ sets, query, onDone }: { sets: HubAppSet[]; query: 
                 <span>{plural(s.images.length, 'container')}</span>
               </div>
               {s.compatible && <button className="small hub-card-action" onClick={() => setOpen(s)}>{s.update ? `Look at ${s.update}` : newest ? 'Show' : 'Preview & install'}</button>}
+              {newest && <a className="btn-link small hub-card-action" href={`#/apps/new/${s.id}`}>Set up an app</a>}
             </div>
           )
         })}

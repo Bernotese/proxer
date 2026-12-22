@@ -9,8 +9,9 @@ const POLL_MS = 30000
 const TONE: Record<ServiceCheck['status'], Tone | 'none'> = { ok: 'ok', failed: 'bad', unknown: 'none' }
 const WORD: Record<ServiceCheck['status'], string> = { ok: 'answers', failed: 'does not answer', unknown: 'not known' }
 
-/** Whether the services of one machine answer: every service check of its modules with its last result. */
-export default function ServiceChecks({ name }: { name: string }) {
+/** Whether the services of one machine answer: every service check of its modules with its last result. `only`: the
+ *  modules of one app, by their key. */
+export default function ServiceChecks({ name, only, title = 'Services' }: { name: string; only?: string[]; title?: string }) {
   const { can } = useRole()
   const [state, setState] = useState<{ row: ServiceMachine | null; interval: number } | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -36,10 +37,11 @@ export default function ServiceChecks({ name }: { name: string }) {
     setAsking(false)
   }
 
-  const row = state?.row
+  const found = state?.row
+  const row = found && only ? { ...found, checks: found.checks.filter((c) => !c.source && only.includes(c.module)), waiting: found.waiting.filter((w) => only.includes(w)) } : found
   if (!row && !error) return null
   return (
-    <Card title="Services" actions={<>
+    <Card title={title} actions={<>
       {row?.checked && <span className="muted small">asked {ago(row.checked)}{state!.interval ? `, every ${state!.interval} min` : ''}</span>}
       {row && row.checks.length > 0 && can(name, 'run') && <button disabled={asking} onClick={ask}>{asking ? 'Asking…' : 'Check now'}</button>}
     </>}>

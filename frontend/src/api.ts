@@ -1,3 +1,4 @@
+import type { AppOffers, AppOut, AppPreview, AppSetDetail, AppSetOut, AppSpec, AppsReport } from './types'
 import type { MachineAccess, MachineGroup, OidcConfig, OidcStatus, SecretApproval, Usage, UsageKind } from './types'
 import { noteSave } from './saveState'
 import type { ChannelStatus, CommitDetail, NotifyChannel, NotifyEventInfo, PendingCommit, UpdateStatus,
@@ -277,6 +278,19 @@ export const api = {
     req<{ hosts: ProxyImportEntry[]; not_imported: ProxyNotImported[] }>('GET', `/api/integrations/${encodeURIComponent(id)}/proxy/import`),
   proxyImportPreview: (id: string, host_ids: number[]) =>
     req<{ hosts: ProxyImportEntry[] }>('POST', `/api/integrations/${encodeURIComponent(id)}/proxy/import/preview`, { host_ids }),
+  apps: () => req<AppsReport>('GET', '/api/apps'),
+  app: (id: string) => req<AppOut>('GET', `/api/apps/${encodeURIComponent(id)}`),
+  previewApp: (app: AppSpec) => req<AppPreview>('POST', '/api/apps/preview', app),
+  /** Modules the set needs come from the hub. `takeOver`: a DNS record or proxy host that has the address already becomes Proxer's. */
+  saveApp: (app: AppSpec, create: boolean, takeOver = false) =>
+    req<AppOut & { warnings: string[] }>(create ? 'POST' : 'PUT', create ? '/api/apps' : `/api/apps/${encodeURIComponent(app.id)}`, { app, install_modules: true, take_over: takeOver }),
+  /** Only the file goes: what the app set up keeps running. The run app-remove takes it off the machine. */
+  forgetApp: (id: string) => req<{ ok: boolean; note: string }>('DELETE', `/api/apps/${encodeURIComponent(id)}`),
+  appOffers: (body: { set: string; version?: string; machine?: string; name?: string }) => req<AppOffers>('POST', '/api/apps/offers', body),
+  appSets: () => req<{ sets: AppSetOut[] }>('GET', '/api/app-sets'),
+  appSet: (id: string, version = '') => req<AppSetDetail>('GET', `/api/app-sets/${encodeURIComponent(id)}${version ? `?version=${encodeURIComponent(version)}` : ''}`),
+  /** Look at machines over SSH (reads only); null: every running VM and container. */
+  survey: (machines: string[] | null) => req<{ machines: Record<string, unknown> }>('POST', '/api/survey', { machines }),
   backups: (fresh = false) => req<BackupOverview>('GET', `/api/backups${fresh ? '?fresh=true' : ''}`),
   backupServer: (id: string) => req<BackupServer>('GET', `/api/backups/servers/${encodeURIComponent(id)}`),
   backupSetup: () => req<BackupSetup>('GET', '/api/backups/setup'),
