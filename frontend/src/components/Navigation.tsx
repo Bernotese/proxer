@@ -45,7 +45,7 @@ export function SideNav({ nav, route, onSearch, status, foot }: { nav: Nav; rout
   }, [open])
   const main = [nav.home, ...nav.areas]
   // the bottom bar: at most four areas and "More"
-  const first = ['overview', 'machines', 'network', 'activity']
+  const first = ['overview', 'apps', 'machines', 'activity']
   const short = main.filter((a) => first.includes(a.id))
   const current = [...main, nav.settings].find((a) => a.pages.some((p) => p.path === pageOf(route)))
   const inMore = !!current && !short.includes(current)

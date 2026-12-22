@@ -5,7 +5,7 @@ questions, generates the passwords and says which modules run with which values.
 set on a machine.
 
 Sets come from the [hub](https://bernotese.github.io/proxer-hub/app-sets/) or are written in the workspace. The Hub view of
-the Modules page shows those of the hub; apps are set up through the API or MCP, there is no page for them yet. The
+the Modules page shows those of the hub; apps are set up on the page **Apps** ([user guide](user-guide.md#apps-finished-applications)), through the API or MCP. A set of your own is written as files or through the API; there is no page for that yet. The
 *sets* of the hub (`base`, `router`) are something else: plain lists of modules.
 
 ## From the hub to a running app

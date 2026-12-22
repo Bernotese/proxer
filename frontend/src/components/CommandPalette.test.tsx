@@ -12,6 +12,7 @@ vi.mock('../api', () => ({
     hosts: () => Promise.resolve({ hosts: [] }),
     images: () => Promise.resolve({ images: lists.images }),
     modules: () => Promise.resolve([]),
+    apps: () => Promise.resolve({ apps: [], broken: {} }),
   },
 }))
 

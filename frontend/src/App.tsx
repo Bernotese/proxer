@@ -20,6 +20,8 @@ import OpenChangesBar from './components/OpenChangesBar'
 import { useOpenChangesWatch } from './openChanges'
 import Dashboard from './pages/Dashboard'
 import Setup from './components/Setup'
+import Apps, { AppPage } from './pages/Apps'
+import AppForm, { PickSet } from './pages/AppForm'
 import VmList from './pages/VmList'
 import VmEditor from './pages/VmEditor'
 import HostEditor from './pages/HostEditor'
@@ -104,9 +106,9 @@ export default function App() {
 }
 
 const SHORTCUTS: [string[], string][] = [
-  [['Ctrl K', '/'], 'Search and jump to a page, machine, host, image or module'],
+  [['Ctrl K', '/'], 'Search and jump to a page, app, machine, host, image or module'],
   [['D'], 'Open the overview'],
-  [['1', '…', '5'], 'Open an area of the side bar, in its order'],
+  [['1', '…', '6'], 'Open an area of the side bar, in its order'],
   [[','], 'Open the settings'],
   [['T'], 'Switch between light and dark'],
   [['?'], 'Show this overview'],
@@ -177,6 +179,11 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     case 'vms': page = <VmEditor key={route[1]} name={route[1] === 'new' ? undefined : route[1]} />; break
     case 'hosts':
       page = route[1] ? <HostEditor key={route[1]} name={route[1] === 'new' ? undefined : route[1]} /> : <VmList key="hosts" kind="host" />
+      break
+    case 'apps':
+      if (!route[1]) page = <Apps />
+      else if (route[1] === 'new') page = route[2] ? <AppForm key={`new-${route[2]}`} set={route[2]} /> : <PickSet />
+      else page = route[2] === 'edit' ? <AppForm key={`edit-${route[1]}`} id={route[1]} version={route[3]} /> : <AppPage key={route[1]} id={route[1]} />
       break
     case 'code': page = <CodeBrowser initial={route.slice(1).join('/')} />; break
     case 'jobs': page = <Jobs route={route.slice(1)} />; break

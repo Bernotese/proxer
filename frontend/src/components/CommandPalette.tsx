@@ -14,7 +14,7 @@ const imageItem = (img: { id: string; name?: string | null }): PaletteItem => ({
 })
 
 /**
- * Ctrl/Cmd+K quick jump: pages, machines, hosts, images and modules. Mount it only while open; it loads its lists then.
+ * Ctrl/Cmd+K quick jump: pages, apps, machines, hosts, images and modules. Mount it only while open; it loads its lists then.
  * A dialog like <Modal>: Tab stays in the search field, Escape closes it and the focus goes back to where it was.
  */
 export default function CommandPalette({ pages, onClose }: { pages: PaletteItem[]; onClose: () => void }) {
@@ -25,8 +25,9 @@ export default function CommandPalette({ pages, onClose }: { pages: PaletteItem[
   useDialogFocus(box, onClose)
 
   useEffect(() => {
-    Promise.allSettled([api.vms(), api.hosts(), api.images(), api.modules()]).then(([v, h, i, m]) => {
+    Promise.allSettled([api.vms(), api.hosts(), api.images(), api.modules(), api.apps()]).then(([v, h, i, m, a]) => {
       const items: PaletteItem[] = []
+      if (a.status === 'fulfilled') a.value.apps.forEach((x) => items.push({ label: x.name, hint: 'App', icon: 'grid', path: `/apps/${x.app.id}`, also: `${x.app.id} ${x.app.address.name}` }))
       if (v.status === 'fulfilled') v.value.forEach(({ vm }) => items.push({ label: vm.name, hint: 'Machine', icon: 'server', path: `/vms/${vm.name}` }))
       if (h.status === 'fulfilled') h.value.hosts.forEach(({ host }) => items.push({ label: host.name, hint: 'Host', icon: 'host', path: `/hosts/${host.name}` }))
       if (i.status === 'fulfilled') i.value.images.forEach((img) => items.push(imageItem(img)))
@@ -54,7 +55,7 @@ export default function CommandPalette({ pages, onClose }: { pages: PaletteItem[
       <div ref={box} className="cmdk" role="dialog" aria-modal="true" aria-label="Go to" onClick={(e) => e.stopPropagation()}>
         <div className="cmdk-input">
           <Icon name="search" />
-          <input value={q} placeholder="Go to a page, machine, host, image or module" aria-label="Search"
+          <input value={q} placeholder="Go to a page, app, machine, host, image or module" aria-label="Search"
             role="combobox" aria-expanded="true" aria-controls="cmdk-list" aria-activedescendant={results[sel] ? `cmdk-${sel}` : undefined}
             onChange={(e) => { setQ(e.target.value); setSel(0) }} onKeyDown={onKey} />
           <kbd>Esc</kbd>

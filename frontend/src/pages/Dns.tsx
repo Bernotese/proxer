@@ -75,7 +75,7 @@ function Zone({ detail: d, machines, onEdit, onRemove, onAdopt }: {
     ...(r.index >= 0 ? [{ label: 'Edit', icon: 'edit', onPick: () => onEdit(r.index) }, { label: 'Remove…', icon: 'trash', onPick: () => onRemove(r) }] : []),
   ]
   const from = (s: string | null) => (!s ? '' : s === 'record' ? 'written down here'
-    : s.startsWith('vm:') ? <a href={hrefOf(machines, s.slice(3))}>{s.slice(3)}</a> : s.startsWith('app:') ? `app ${s.slice(4)}` : s)
+    : s.startsWith('vm:') ? <a href={hrefOf(machines, s.slice(3))}>{s.slice(3)}</a> : s.startsWith('app:') ? <a href={`#/apps/${s.slice(4)}`}>app {s.slice(4)}</a> : s)
   return (
     <>
       {rep?.error && rep.error !== d.status?.message && <div className="error" role="alert"><span>The last {rep.mode} failed: {rep.error}</span></div>}
