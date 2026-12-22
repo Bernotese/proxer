@@ -23,14 +23,14 @@ export default function Schedules() {
     r.job_def ? <a href={`#/jobs/def/${r.job_def}`}>{r.name || r.job_def}</a>
       : r.action === 'image-build' ? <a href="#/images">{r.name || r.target}</a>
         : r.action === 'certificate' ? <a href="#/certificates">{r.name || r.id}</a>
-        : <a href="#/settings">{r.name || r.id}</a>
+        : <a href={r.action === 'drift' ? '#/settings/engine' : '#/notifications'}>{r.name || r.id}</a>
 
   return (
     <>
       <header className="page-head">
         <div>
           <h1>Schedules</h1>
-          <p className="muted">All cron triggers, next run first. Job schedules are edited in the job, image rebuilds on the Images page, the renewal of certificates under Certificates, the drift check in Settings.</p>
+          <p className="muted">All cron triggers, next run first. Job schedules are edited in the job, image rebuilds on the Images page, the renewal of certificates under Certificates, the drift check in the Settings, the check for updates under Notifications.</p>
         </div>
         {canWrite && <button className="primary" onClick={() => go('/jobs/new')}><Icon name="plus" />New job</button>}
       </header>

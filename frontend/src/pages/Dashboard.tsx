@@ -264,9 +264,9 @@ function NodesCard({ nodes }: { nodes: Polled<NodesInfo> }) {
   const info = nodes.data
   const rows = nodeUsage(info?.nodes ?? [])
   return (
-    <Card title="Proxmox nodes" actions={<More href="#/settings">Connection</More>}>
+    <Card title="Proxmox nodes" actions={<More href="#/settings/proxmox">Connection</More>}>
       <CardState loading={!info} error={nodes.error} what="the nodes" />
-      {info && !info.ok && <p className="dash-note muted">No data from Proxmox: {info.error ?? 'not connected'}. Check the connection in the <a href="#/settings">settings</a>.</p>}
+      {info && !info.ok && <p className="dash-note muted">No data from Proxmox: {info.error ?? 'not connected'}. Check the connection in the <a href="#/settings/proxmox">settings</a>.</p>}
       {info?.ok && rows.length === 0 && <p className="dash-note muted">Proxmox reports no nodes.</p>}
       {rows.map((n) => (
         <div key={n.node} className="dash-node">

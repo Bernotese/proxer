@@ -8,6 +8,8 @@ export default function CodeBrowser({ initial }: { initial: string }) {
   const [files, setFiles] = useState<string[]>([])
   const [content, setContent] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [q, setQ] = useState('')
+  const [open, setOpen] = useState(false)  // the list of files on a narrow screen, where it is above the file
   const selected = initial || 'proxer.yaml'
 
   useEffect(() => { api.files().then(setFiles).catch((e) => setError(e.message)) }, [])
@@ -17,12 +19,12 @@ export default function CodeBrowser({ initial }: { initial: string }) {
 
   const groups = useMemo(() => {
     const g: Record<string, string[]> = {}
-    files.forEach((f) => {
+    files.filter((f) => f.toLowerCase().includes(q.trim().toLowerCase())).forEach((f) => {
       const dir = f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : '/'
       ;(g[dir] ??= []).push(f)
     })
     return g
-  }, [files])
+  }, [files, q])
 
   return (
     <>
@@ -35,12 +37,15 @@ export default function CodeBrowser({ initial }: { initial: string }) {
       <ErrorBox error={error} />
       <div className="split code-split">
         <Card>
-          <div className="tree">
+          <button className="tree-toggle" aria-expanded={open} aria-controls="files" onClick={() => setOpen(!open)}><Icon name="folder" size={15} />{open ? 'Hide the files' : 'Other files'}<Icon name={open ? 'up' : 'down'} size={14} /></button>
+          <div className={open ? 'tree open' : 'tree'} id="files">
+            <input className="search" type="search" placeholder="Find a file…" aria-label="Find a file" value={q} onChange={(e) => setQ(e.target.value)} />
+            {files.length > 0 && Object.keys(groups).length === 0 && <p className="muted small">No file matches.</p>}
             {Object.entries(groups).map(([dir, fs]) => (
               <div key={dir}>
                 <div className="tree-dir"><Icon name="folder" size={14} />{dir === '/' ? 'workspace' : dir}/</div>
                 {fs.map((f) => (
-                  <button key={f} className={f === selected ? 'tree-file active' : 'tree-file'} aria-current={f === selected ? 'true' : undefined} onClick={() => { setError(null); go(`/code/${f}`) }}>
+                  <button key={f} className={f === selected ? 'tree-file active' : 'tree-file'} aria-current={f === selected ? 'true' : undefined} onClick={() => { setError(null); setOpen(false); go(`/code/${f}`) }}>
                     {f.split('/').pop()}
                   </button>
                 ))}

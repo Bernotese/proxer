@@ -161,9 +161,15 @@ everything.
   a help only, the numbers are in the text above it and in its accessible name.
 
 - **Settings of a connection and its contents are two places.** The connection (address, credentials) is under
-  Settings > Integrations. What it holds is where one looks for it: DNS records and proxy hosts in the network area,
+  Settings > Connections (`#/integrations`). What it holds is where one looks for it: DNS records and proxy hosts in the network area,
   datasets and shares on the page Storage (`ConnectionPage.tsx`: one section per connection, with its state, Check and
   Apply), a backup server on the page Backups. Each links to the other.
+- **Pages that edit `proxer.yaml`** (Settings, Notifications) share `useSettingsDraft()` and the button `<SettingsSave>`. A save
+  puts the changed fields on top of what is stored then, so two pages do not overwrite each other. `useSection()` scrolls
+  to the card an address names (`#/settings/engine`, `#/users/tokens`): link to the card, not only to the page.
+- A long list of blocks (Variables by machine) starts closed, with the numbers that matter in each header, and a filter
+  opens what it finds. The switch is a button of its own with `aria-expanded`, never the whole header.
+- A list beside its content (`.code-split`) folds above it on a narrow screen, closed.
 - The bar of a subnet (`.amap`) shows places on a line: tinted = Proxer assigns from here, hatched = DHCP, marks = used
   addresses. Everything in it is in the table below as well.
 

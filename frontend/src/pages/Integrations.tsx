@@ -63,7 +63,7 @@ export default function Integrations() {
     <>
       <header className="page-head">
         <div>
-          <h1>Integrations</h1>
+          <h1>Connections</h1>
           <p className="muted">Applications Proxer manages over their API. A connection names the endpoint and a secret with the credentials; DNS connections keep the <a href="#/dns">records</a> of your machines up to date, a proxy connection (Nginx Proxy Manager) its <a href="#/proxy">proxy hosts</a> and certificates, a NAS connection (TrueNAS) <a href="#/storage">datasets and shares</a>, a backup connection (Proxmox Backup Server) the retention and verification of your <a href="#/backups">backups</a>.</p>
         </div>
         {canWrite && (
@@ -84,8 +84,7 @@ export default function Integrations() {
         </Empty>
       ) : rows && (
         <Card>
-          <div className="table-wrap">
-            <table className="table">
+          <table className="table fold">
               <thead><tr><th>Connection</th><th>Type</th><th>Endpoint</th><th>Last check</th><th>Checked</th></tr></thead>
               <tbody>
                 {rows.map((i) => {
@@ -97,15 +96,14 @@ export default function Integrations() {
                         <div className="muted small integ-sub">{i.status && !i.status.ok ? <span className="bad-text">{i.status.message}</span> : st.text}</div>
                       </td>
                       <td>{i.label}</td>
-                      <td className="mono small">{i.endpoint}</td>
+                      <td className="mono small token">{i.endpoint}</td>
                       <td>{i.capabilities.includes('dns') ? <DnsSummary counts={i.dns_counts} /> : i.capabilities.includes('proxy') ? <ProxySummary counts={i.proxy_counts} /> : i.capabilities.includes('nas') ? <NasSummary counts={i.nas_counts} /> : i.capabilities.includes('backup') ? <BackupSummary counts={i.pbs_counts} /> : '—'}</td>
-                      <td className="small">{when(i.status?.checked)}</td>
+                      <td className="small">{i.status && <><span className="fold-word muted">checked </span>{when(i.status.checked)}</>}</td>
                     </tr>
                   )
                 })}
               </tbody>
             </table>
-          </div>
         </Card>
       )}
     </>

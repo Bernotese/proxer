@@ -49,10 +49,10 @@ export function NotificationsCard({ channels, hooks, publicUrl, admin, onChange,
   }
 
   return (
-    <Card id="s-notifications" title="Notifications">
-      <p className="muted small">Where Proxer reports problems and news by itself. Messages hold names, a status and a link, never log output. Changes count after <strong>Save &amp; commit</strong>.</p>
+    <Card id="s-channels" title="Channels">
+      <p className="muted small">Changes count after <strong>Save &amp; commit</strong>.</p>
       {channels.length === 0 && <Empty title="No channel yet">Nothing is sent. A Discord channel needs nothing but its webhook URL. A job can also name a channel for its own runs.</Empty>}
-      {channels.length > 0 && !publicUrl && <p className="warn-text small">Set the Public URL under Engine to get links in the messages.</p>}
+      {channels.length > 0 && !publicUrl && <p className="warn-text small">Set the <a href="#/settings/engine">Public URL</a> to get links in the messages.</p>}
       {channels.map((c, i) => {
         const t = tests[i], last = status[c.name]
         return (

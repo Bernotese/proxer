@@ -84,8 +84,8 @@ export function attention(d: DashboardData, now: number): AttentionItem[] {
   const { live } = d
   if (live && !live.ok) {
     items.push(live.configured
-      ? { key: 'proxmox', tone: 'bad', text: 'Proxmox is unreachable', detail: live.error ?? undefined, href: '#/settings' }
-      : { key: 'proxmox', tone: 'warn', text: 'No Proxmox token yet', detail: 'Proxer cannot read or change VMs until the token is set.', href: '#/settings' })
+      ? { key: 'proxmox', tone: 'bad', text: 'Proxmox is unreachable', detail: live.error ?? undefined, href: '#/settings/proxmox' }
+      : { key: 'proxmox', tone: 'warn', text: 'No Proxmox token yet', detail: 'Proxer cannot read or change VMs until the token is set.', href: '#/settings/proxmox' })
   }
   for (const [kind, files] of Object.entries(d.broken)) {
     const list = Object.keys(files)

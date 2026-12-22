@@ -128,10 +128,6 @@ export default function Variables({ view: initial }: { view?: string }) {
           <h1>Variables</h1>
           <p className="muted">Every value your modules get, and where it comes from: the module's default, the baseline, or the machine itself. Read-only: click through to change a value. Secrets only show whether they are set and which secret store entry holds them.</p>
         </div>
-        <div className="row gap">
-          <a className="btn-link" href="#/secrets"><Icon name="shield" size={14} /> Secrets</a>
-          <a className="btn-link" href="#/modules"><Icon name="puzzle" size={14} /> Modules</a>
-        </div>
       </header>
       <ErrorBox error={error} />
       {!data && !error && <p className="muted">Loading…</p>}
@@ -143,7 +139,7 @@ export default function Variables({ view: initial }: { view?: string }) {
           <SourceTag source="machine" /><span>set in the machine’s file in <code>vms/</code> or <code>hosts/</code> (wins)</span>
         </div>
 
-        <div className="toolbar">
+        <div className="toolbar var-toolbar">
           <div className="segmented">
             {([['machine', 'server', 'By machine'], ['module', 'puzzle', 'By module'], ['all', 'list', 'All values'], ['context', 'code', 'Settings & templates']] as const).map(([v, icon, label]) => (
               <button key={v} className={view === v ? 'active' : ''} onClick={() => setView(v)}><Icon name={icon} size={14} /> {label}</button>
@@ -166,7 +162,7 @@ export default function Variables({ view: initial }: { view?: string }) {
           <p className="warn small"><Icon name="alert" size={13} /> {counts.missing} required value{counts.missing === 1 ? ' is' : 's are'} missing. Filter for <button className="link small" onClick={() => { setSources(new Set(['unset'])); setOnlyOverrides(false) }}>unset</button> to find {counts.missing === 1 ? 'it' : 'them'}.</p>
         )}
 
-        {view === 'machine' && <ByMachine data={data} keep={keep} />}
+        {view === 'machine' && <ByMachine data={data} keep={keep} filtered={!!query || sources.size > 0 || onlyOverrides || secretsOnly} />}
         {view === 'module' && <ByModule data={data} keep={keep} />}
         {view === 'all' && <AllValues rows={rows.filter((r) => (r.input ? keep(r.input, r.owner, r.module, r.moduleName)
           : !sources.size && !onlyOverrides && !secretsOnly && matches(query, r.key, r.value, r.owner, r.help)))} />}
@@ -179,7 +175,7 @@ export default function Variables({ view: initial }: { view?: string }) {
 // --- by machine -------------------------------------------------------------------------------
 function InputTable({ inputs, scope, owner }: { inputs: VarInput[]; scope: Scope; owner: VarMachine }) {
   return (
-    <table className="table var-table">
+    <table className="table fold var-table">
       <thead><tr><th>Input</th><th>Value</th><th>Source</th><th className="var-expr-col">Use in templates</th></tr></thead>
       <tbody>
         {inputs.map((i) => (
@@ -215,12 +211,16 @@ function ModuleBlock({ m, inputs, scope, owner, note }: { m: VarModule; inputs: 
   )
 }
 
-function ByMachine({ data, keep }: { data: VarsData; keep: (i: VarInput, ...ctx: unknown[]) => boolean }) {
-  const [closed, setClosed] = useState<Set<string>>(new Set())
+/** One block for each machine. A list of several starts closed, with what is set there in the header; a filter opens what it finds. */
+function ByMachine({ data, keep, filtered }: { data: VarsData; keep: (i: VarInput, ...ctx: unknown[]) => boolean; filtered: boolean }) {
+  const [flipped, setFlipped] = useState<Set<string>>(new Set())  // the blocks somebody opened or closed by hand
+  const [was, setWas] = useState(filtered)
+  if (was !== filtered) { setWas(filtered); setFlipped(new Set()) }
+  const openFirst = filtered || data.machines.length === 1
   const toggle = (name: string) => {
-    const n = new Set(closed)
+    const n = new Set(flipped)
     if (n.has(name)) n.delete(name); else n.add(name)
-    setClosed(n)
+    setFlipped(n)
   }
   if (!data.machines.length) return <Card><p className="muted">No machines yet. Values appear here once a machine has modules.</p></Card>
   return (
@@ -229,17 +229,21 @@ function ByMachine({ data, keep }: { data: VarsData; keep: (i: VarInput, ...ctx:
         const mods = vm.modules.map((m) => ({ m, inputs: m.inputs.filter((i) => keep(i, vm.name, m.module, m.name)) }))
         const shown = mods.filter((x) => x.inputs.length || !x.m.inputs.length)
         const total = mods.reduce((n, x) => n + x.inputs.length, 0)
-        const collapsed = closed.has(vm.name)
+        if (filtered && !total) return null
+        const collapsed = flipped.has(vm.name) === openFirst
+        const own = vm.modules.reduce((n, m) => n + m.inputs.filter((i) => i.source === 'machine').length, 0)
+        const missing = vm.modules.reduce((n, m) => n + m.inputs.filter((i) => i.missing).length, 0)
         return (
           <section key={vm.name} className="card var-machine">
-            <header className="var-machine-head" onClick={() => toggle(vm.name)} title={collapsed ? 'Show' : 'Hide'}>
+            <header className="var-machine-head">
               <Icon name={kindOf(vm) === 'host' ? 'host' : 'server'} size={18} />
-              <a href={varMachineHref(vm)} onClick={(e) => e.stopPropagation()}><h3>{vm.name}</h3></a>
+              <a href={varMachineHref(vm)}><h3>{vm.name}</h3></a>
               {vm.description && <span className="muted small ellipsis">{vm.description}</span>}
               <span className="grow" />
               {vm.baseline ? <span className="badge ok">baseline</span> : <span className="badge" title={vm.baseline_note}>no baseline · {vm.baseline_note}</span>}
-              <span className="muted small">{vm.modules.length} module{vm.modules.length === 1 ? '' : 's'} · {total} value{total === 1 ? '' : 's'}</span>
-              <Icon name={collapsed ? 'down' : 'up'} size={14} />
+              <span className="muted small">{vm.modules.length} module{vm.modules.length === 1 ? '' : 's'} · {total} value{total === 1 ? '' : 's'}{own > 0 && ` · ${own} set here`}</span>
+              {missing > 0 && <span className="badge bad">{missing} missing</span>}
+              <button className="icon-btn" aria-expanded={!collapsed} aria-label={`Values of ${vm.name}`} title={collapsed ? 'Show the values' : 'Hide the values'} onClick={() => toggle(vm.name)}><Icon name={collapsed ? 'down' : 'up'} size={16} /></button>
             </header>
             {!collapsed && <>
               {vm.warnings.length > 0 && <div className="warn small">{vm.warnings.map((w) => <div key={w}><Icon name="alert" size={12} /> {w}</div>)}</div>}
@@ -340,14 +344,14 @@ function AllValues({ rows }: { rows: Row[] }) {
   return (
     <Card>
       <div className="var-scroll">
-        <table className="table var-table">
+        <table className="table fold var-table">
           <thead><tr><th>Scope</th><th>Where</th><th>Module</th><th>Key</th><th>Value</th><th>Source</th><th>Expression</th><th /></tr></thead>
           <tbody>
             {rows.slice(0, limit).map((r, n) => (
               <tr key={n}>
                 <td><span className={`scope scope-${r.scope}`}>{r.scope}</span></td>
                 <td className="small">{r.scope === 'machine' ? <a className="accent" href={r.edit}>{r.owner}</a> : <code>{r.owner}</code>}</td>
-                <td className="small">{r.module ? <a href={`#/modules/${encodeURIComponent(r.module)}`}>{moduleLabel(r.module, r.moduleName)}</a> : <span className="muted">—</span>}</td>
+                <td className="small">{r.module ? <a href={`#/modules/${encodeURIComponent(r.module)}`}>{moduleLabel(r.module, r.moduleName)}</a> : null}</td>
                 <td><code>{r.key}</code>{r.help && <div className="muted small">{r.help}</div>}</td>
                 <td>{r.input ? <ValueView input={r.input} /> : <ValueView value={r.value} />}</td>
                 <td><SourceTag source={r.source} /></td>

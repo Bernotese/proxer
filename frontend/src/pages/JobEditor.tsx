@@ -502,7 +502,7 @@ function NotifyCard({ jd, set }: CardProps) {
     <Card title="Notifications">
       <ErrorBox error={error} />
       <p className="muted small">Where the end of a run of this job is told.</p>
-      {names.length === 0 && <p className="muted small">The channels from <a href="#/settings">Settings › Notifications</a> (Discord, ntfy, e-mail, webhook) appear here once there is one.</p>}
+      {names.length === 0 && <p className="muted small">The channels from <a href="#/notifications">Notifications</a> (Discord, ntfy, e-mail, webhook) appear here once there is one.</p>}
       {names.map((n) => {
         const c = picked.find((x) => x.channel === n)
         return (

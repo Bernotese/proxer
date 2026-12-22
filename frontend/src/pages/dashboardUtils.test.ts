@@ -73,7 +73,7 @@ describe('attention', () => {
   })
   it('says that the token is missing, and does not blame the machines for it', () => {
     const d = data({ live: { configured: false, ok: false, error: 'no token', checked: NOW, vms: {} }, vms: [vm('a')] })
-    expect(attention(d, NOW)).toEqual([expect.objectContaining({ key: 'proxmox', tone: 'warn', href: '#/settings' })])
+    expect(attention(d, NOW)).toEqual([expect.objectContaining({ key: 'proxmox', tone: 'warn', href: '#/settings/proxmox' })])
   })
   it('reports an unreachable Proxmox as a failure', () => {
     const d = data({ live: { configured: true, ok: false, error: 'connection refused', checked: NOW, vms: {} } })
