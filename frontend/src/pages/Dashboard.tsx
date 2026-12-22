@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api } from '../api'
 import { Icon } from '../components/icons'
+import { AREA_HUE, IconTile, KIND_LOOK, runLook } from '../components/looks'
 import { Meter, MiniUsage, fmtBytes, fmtUptime, useLiveStatus } from '../components/LiveStatus'
 import { NodeMemory } from '../components/NodeMemory'
 import RunButtons from '../components/RunButtons'
@@ -178,7 +179,7 @@ function Machines({ items, live, services, backups }: { items: MachineItem[]; li
   const saved = shown.some((m) => backupText(backups?.machines.find((b) => b.name === m.name), backups).text)
   const todo = shown.some((m) => m.drift > 0 || pendingUpdates(m.report) > 0)
   return (
-    <Card title="Machines" actions={<More href="#/machines">{items.length > shown.length ? `All ${items.length} machines` : 'All machines'}</More>}>
+    <Card title="Machines" mark={<IconTile look={['machines', AREA_HUE.machines]} size={14} />} actions={<More href="#/machines">{items.length > shown.length ? `All ${items.length} machines` : 'All machines'}</More>}>
       {live && !live.ok && live.configured && <p className="dash-note warn-text" role="status">Live status unavailable: {live.error}</p>}
       <table className="table fold over-machines">
         <thead><tr><th>Machine</th><th>Now</th>{checked && <th>Services, last 24 hours</th>}<th className="over-load">Load</th>{saved && <th>Backup</th>}{todo && <th>To do</th>}</tr></thead>
@@ -189,7 +190,7 @@ function Machines({ items, live, services, backups }: { items: MachineItem[]; li
             const pending = pendingUpdates(m.report)
             return (
               <tr key={m.name}>
-                <td className="fold-mid"><a className="over-name" href={m.href}>{m.name}</a><div className="sub-line">{m.address || (m.st?.found ? 'no address yet' : '')}</div></td>
+                <td className="fold-mid"><div className="over-who"><IconTile look={KIND_LOOK[m.kind]} size={14} /><div><a className="over-name" href={m.href}>{m.name}</a><div className="sub-line">{m.address || (m.st?.found ? 'no address yet' : '')}</div></div></div></td>
                 <td className="fold-mid"><span className={`mrow-state ${m.tone}`}><Led tone={m.tone} /><span>{m.text}{m.st?.status === 'running' && m.st.uptime ? ` ${fmtUptime(m.st.uptime)}` : ''}{m.hint ? `, ${m.hint}` : ''}</span></span></td>
                 {checked && <td>{checks && says.text ? <><History rows={mergedHistory(checks)} /><div className={`small ${says.tone ? `${says.tone}-text` : 'muted'}`}>{says.text}</div></> : null}</td>}
                 <td className="over-load">{m.st?.status === 'running' ? <MiniUsage st={m.st} vm={m.kind === 'vm'} /> : null}</td>
@@ -214,7 +215,7 @@ function Room({ nodes, items, whole }: { nodes: Polled<NodesInfo>; items: Machin
   const disks = (info?.storages ?? []).filter((s) => s.maxdisk && /images|rootdir/.test(s.content ?? '')).sort((a, b) => a.storage.localeCompare(b.storage))
   const problem = nodes.error ?? (info && !info.ok ? info.error ?? 'not connected' : null)
   return (
-    <Card title="Where there is room" actions={<More href="#/storage">Storage</More>}>
+    <Card title="Where there is room" mark={<IconTile look={['database', AREA_HUE.storage]} size={14} />} actions={<More href="#/storage">Storage</More>}>
       {problem ? <p className="dash-note muted">No data from Proxmox: {problem}. Check the connection in the <a href="#/settings/proxmox">settings</a>.</p>
         : !info ? <p className="dash-note muted" role="status">Reading Proxmox…</p>
           : rows.length === 0 ? <p className="dash-note muted">Proxmox reports no nodes.</p> : null}
@@ -253,7 +254,7 @@ function Today({ jobs, schedules, now }: { jobs: Job[] | null; schedules: Schedu
   const later = coming.length === 0 ? due[0] : undefined
   const last = runs.length === 0 ? [...(jobs ?? [])].sort((a, b) => b.created - a.created)[0] : undefined
   return (
-    <Card title="Today" actions={<More href="#/runs">All runs</More>}>
+    <Card title="Today" mark={<IconTile look={['activity', AREA_HUE.activity]} size={14} />} actions={<More href="#/runs">All runs</More>}>
       {!jobs && <p className="dash-note muted" role="status">Loading the runs…</p>}
       {(coming.length > 0 || later) && <>
         <h4 className="over-part">Still to come</h4>
@@ -279,7 +280,7 @@ function Today({ jobs, schedules, now }: { jobs: Job[] | null; schedules: Schedu
           return (
             <li key={j.id}><a className="dash-row over-line" href={`#/jobs/${j.id}`}>
               <Led tone={runTone(j.status)} label={j.status} />
-              <span className="dash-row-main"><span>{runTitle(j)}{times > 1 && <> <Badge title={`${times} runs today that ended like this; the link opens the last one`}>{times} times</Badge></>}</span></span>
+              <IconTile look={runLook(j.action)} size={12} /><span className="dash-row-main"><span>{runTitle(j)}{times > 1 && <> <Badge title={`${times} runs today that ended like this; the link opens the last one`}>{times} times</Badge></>}</span></span>
               <span className="over-when">{j.status !== 'succeeded' && <span className={`status-${j.status}`}>{j.status}</span>} {going ? `for ${duration(j.started ?? j.created)}` : clock(j.finished ?? j.created)}</span>
             </a></li>
           )

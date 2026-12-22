@@ -70,11 +70,11 @@ export function byNode(items: MachineItem[]): [string, MachineItem[]][] {
   return groups
 }
 
-export type MemoryShare = { name: string; bytes: number; running: boolean }
+export type MemoryShare = { name: string; kind: MachineKind; bytes: number; running: boolean }
 /** What Proxer's machines on a node were given, the largest first. Only those that exist there. */
 export function memoryShares(items: MachineItem[], node: string): MemoryShare[] {
   return items.filter((m) => m.node === node && m.st?.found)
-    .map((m) => ({ name: m.name, bytes: m.st!.maxmem || (m.vm?.vm.memory_mb ?? 0) * 1024 ** 2, running: m.st!.status === 'running' }))
+    .map((m) => ({ name: m.name, kind: m.kind, bytes: m.st!.maxmem || (m.vm?.vm.memory_mb ?? 0) * 1024 ** 2, running: m.st!.status === 'running' }))
     .sort((a, b) => b.bytes - a.bytes)
 }
 

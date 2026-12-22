@@ -3,6 +3,7 @@ import { api } from '../api'
 import { Card, ErrorBox, Field, FormArea, ListInput } from '../components/ui'
 import { DataDisksEditor } from '../components/DiskLayout'
 import { UpdateCard } from '../components/UpdateCard'
+import { LOGOS } from '../components/looks'
 import { GitRemoteCard } from '../components/GitRemoteCard'
 import { SettingsSave } from '../components/SettingsSave'
 import { useSection, useSettingsDraft } from '../settingsDraft'
@@ -10,7 +11,7 @@ import type { Check, Connection, ImageOut, Info, Settings } from '../types'
 
 const SECTIONS = [
   ['ready', 'Ready to deploy?'], ['proxmox', 'Proxmox connection'], ['defaults', 'Defaults'], ['engine', 'Engine'], ['git', 'Git remote'],
-  ['templates', 'Static templates'], ['update', 'Proxer update'],
+  ['templates', 'Static templates'], ['update', 'Proxer update'], ['logos', 'Logos'],
 ] as const
 
 /** How Proxer itself works. The channels, the accounts and the connections have pages of their own beside it. */
@@ -176,6 +177,7 @@ export default function SettingsPage({ section }: { section?: string }) {
           </FormArea>
         </Card>
         <UpdateCard />
+        <LogosCard />
       </div>
       </div>
     </>
@@ -214,6 +216,21 @@ function ReadinessCard() {
           </ul>
         </>
       )}
+    </Card>
+  )
+}
+
+/** Whose logos the pages show: their owners ask to be named. */
+function LogosCard() {
+  return (
+    <Card id="s-logos" title="Logos">
+      <p className="muted small">The logos of other projects only show which software is meant. Their owners have no part in Proxer and do not endorse it.</p>
+      <ul className="logo-list">
+        {Object.values(LOGOS).map((l) => (
+          <li key={l.name}><span className="mod-icon logo" style={{ width: 32, height: 32 }}><img src={l.src} alt="" /></span>
+            <div><a href={l.home} target="_blank" rel="noreferrer">{l.name}</a><div className="muted small">{l.credit} {l.licence}.</div></div></li>
+        ))}
+      </ul>
     </Card>
   )
 }

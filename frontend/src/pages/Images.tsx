@@ -1,3 +1,4 @@
+import { OsLogo } from '../components/looks'
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { Badge, Card, CodeBlock, Empty, ErrorBox, Field, Led, ListInput, Modal, ReadOnlyNote } from '../components/ui'
@@ -121,7 +122,7 @@ export default function Images({ focus }: { focus?: string }) {
       )}
       <div className="stack">
         {images?.map((img) => { const h = img.hub; return (
-          <Card key={img.id} id={cardId(img.id)} tabIndex={img.id === focus ? -1 : undefined} className={img.id === focus ? 'img-card img-target' : 'img-card'} title={<><Led tone={img.versions.length ? 'ok' : 'none'} label={img.versions.length ? 'built' : pveError ? 'unknown, Proxmox unavailable' : 'not built yet'} />{img.name || img.id}
+          <Card key={img.id} id={cardId(img.id)} tabIndex={img.id === focus ? -1 : undefined} className={img.id === focus ? 'img-card img-target' : 'img-card'} title={<><Led tone={img.versions.length ? 'ok' : 'none'} label={img.versions.length ? 'built' : pveError ? 'unknown, Proxmox unavailable' : 'not built yet'} /><OsLogo image={img.id} />{img.name || img.id}
             {h && <HubStateBadge state={h.state} what="image" />}{h?.update && <HubUpdateBadge version={h.update} />}</>} actions={canWrite &&
             <>
               {h?.update && <button onClick={() => setUpdating(img.id)} title="Shows what changes in the definition before anything is written"><Icon name="download" />Update to {h.update}…</button>}

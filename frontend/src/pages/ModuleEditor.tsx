@@ -5,7 +5,8 @@ import { ICON_NAMES, Icon, categoryLook, stepLook } from '../components/icons'
 import { go, useDirtyGuard } from '../router'
 import { useRole } from '../me'
 import type { InputType, Module, ModuleCheck, ModuleInput, ModuleSpec, Port, RawStep, StepParam, StepTypes } from '../types'
-import { ModIcon, StepTimeline } from './Modules'
+import { ModIcon } from '../components/looks'
+import { StepTimeline } from './Modules'
 
 type Draft = {
   id: string; name: string; description: string; notes: string; category: string; icon: string; homepage: string

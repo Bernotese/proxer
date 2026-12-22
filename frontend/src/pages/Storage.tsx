@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { Meter, fmtBytes } from '../components/LiveStatus'
 import { Card, Led } from '../components/ui'
+import { IconTile } from '../components/looks'
 import { useRole } from '../me'
 import type { NodesInfo, ProxmoxStorage } from '../types'
 import ConnectionPage from './ConnectionPage'
@@ -52,7 +53,7 @@ function StorageRow({ s }: { s: ProxmoxStorage }) {
   return (
     <li>
       <Led tone={away ? 'bad' : 'ok'} label={away ? 'not reachable' : 'reachable'} />
-      <div className="store-name"><strong>{s.storage}</strong>{s.plugintype && <span className="muted small"> {s.plugintype}{s.shared ? ', shared' : ''}</span>}<div className="muted small">{holds(s.content) || 'holds nothing'}</div></div>
+      <IconTile look={[/images|rootdir/.test(s.content ?? '') ? 'disc' : 'folder', 'coral']} size={14} /><div className="store-name"><strong>{s.storage}</strong>{s.plugintype && <span className="muted small"> {s.plugintype}{s.shared ? ', shared' : ''}</span>}<div className="muted small">{holds(s.content) || 'holds nothing'}</div></div>
       {away ? <span className="bad-text small">not reachable</span>
         : pct == null ? <span className="muted small">size unknown</span>
           : <Meter label={`${fmtBytes(s.maxdisk! - (s.disk ?? 0))} free`} value={pct} text={`${fmtBytes(s.disk ?? 0)} of ${fmtBytes(s.maxdisk!)}`} title={`${s.storage}: ${pct}% used`} />}

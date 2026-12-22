@@ -8,7 +8,8 @@ import { Icon, categoryLook } from '../components/icons'
 import { useRole } from '../me'
 import type { HubCatalog, HubFile, HubModule, HubPreview, HubSet, HubSource, MachineRef, Module, StepInfo, UsageRef } from '../types'
 import { usageHref, usageLabel } from '../usage'
-import { ModIcon, StepTimeline } from './Modules'
+import { ModIcon } from '../components/looks'
+import { StepTimeline } from './Modules'
 
 /** Which sources the catalog comes from, and whether they could be reached. */
 export function HubSources({ hub }: { hub: HubCatalog }) {

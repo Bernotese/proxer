@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { Badge, Card, Empty, ErrorBox, Led, type Tone } from '../components/ui'
+import { connectionLook, IconTile } from '../components/looks'
 import { go, takeFlash } from '../router'
 import { useRole } from '../me'
 import type { DnsCounts, IntegrationOut, PbsCounts } from '../types'
@@ -92,7 +93,7 @@ export default function Integrations() {
                   return (
                     <tr key={i.id}>
                       <td>
-                        <span className="row gap center"><Led tone={st.tone} label={st.text} /><a href={`#/integrations/${i.id}`}><strong>{i.name || i.id}</strong></a></span>
+                        <span className="row gap center"><IconTile look={connectionLook(i.capabilities)} size={14} /><Led tone={st.tone} label={st.text} /><a href={`#/integrations/${i.id}`}><strong>{i.name || i.id}</strong></a></span>
                         <div className="muted small integ-sub">{i.status && !i.status.ok ? <span className="bad-text">{i.status.message}</span> : st.text}</div>
                       </td>
                       <td>{i.label}</td>

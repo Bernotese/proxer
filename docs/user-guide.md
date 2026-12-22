@@ -625,6 +625,11 @@ Proxmox node, and below them the [hardware](#19-physical-hosts) it reaches over 
 (running or stopped, for hardware whether Proxer can log in), the address, the size, CPU and memory in use, drift,
 pending updates and how old the last backup is.
 
+The tile in front of the name says what it is: blue for a virtual machine, teal for a container, orange for hardware;
+the parts of the memory bar have the same colours. The small marks beside the number of modules show what is installed.
+Colours like these only tell things apart. How something is doing is always a dot with a word. Some modules and systems
+show the logo of their project; whose logos these are is listed under **Settings > Logos**.
+
 The bar at the top of a node shows how its memory is given out: one part per machine that Proxer manages, grey while
 it is stopped. The text beside it says how much the node has free right now, with everything else that runs on it. An
 account that sees only some machines does not get the bar.

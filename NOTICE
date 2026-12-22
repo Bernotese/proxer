@@ -1,2 +1,17 @@
 Proxer
 Copyright 2026 Proxer contributors
+
+The web interface shows logos of other projects (frontend/src/assets/logos) to
+say which software is meant. They are not covered by Proxer's license, and
+their owners do not endorse Proxer:
+
+- Debian: Debian Open Use Logo, copyright 1999 Software in the Public Interest,
+  Inc., CC BY-SA 3.0 (https://www.debian.org/logos/)
+- Apache HTTP Server: trademark of The Apache Software Foundation, Apache
+  License 2.0 (https://httpd.apache.org)
+- Prometheus: trademark of The Linux Foundation (https://prometheus.io)
+- QEMU: logo by Benoît Canet, CC BY 3.0 (https://www.qemu.org)
+- restic: copyright 2014 Alexander Neumann, BSD 2-Clause, scaled down
+  (https://restic.net)
+- Zsh: logo by Justin Dorfman and contributors, CC BY-SA 4.0
+  (https://www.zsh.org)

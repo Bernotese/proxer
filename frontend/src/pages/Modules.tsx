@@ -1,3 +1,4 @@
+import { ModIcon } from '../components/looks'
 import { useEffect, useState, type ReactNode } from 'react'
 import { api } from '../api'
 import { Badge, Card, CodeBlock, Empty, ErrorBox, Led, Modal } from '../components/ui'
@@ -150,11 +151,6 @@ function Tile({ label, value, sub, icon, tone, onClick }: { label: string; value
       </div>
     </button>
   )
-}
-
-export function ModIcon({ m, size = 20 }: { m: Pick<Module, 'category' | 'icon'>; size?: number }) {
-  const [icon, color] = categoryLook(m.category, m.icon)
-  return <span className={`mod-icon c-${color}`} style={{ width: size + 16, height: size + 16 }}><Icon name={icon} size={size} /></span>
 }
 
 function SourceBadges({ m }: { m: Module }) {

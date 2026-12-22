@@ -12,10 +12,10 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
   )
 }
 
-export function Card({ title, actions, children, className, id, tabIndex }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; id?: string; tabIndex?: number }) {
+export function Card({ title, mark, actions, children, className, id, tabIndex }: { title?: ReactNode; mark?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; id?: string; tabIndex?: number }) {
   return (
     <section id={id} tabIndex={tabIndex} className={className ? `card ${className}` : 'card'}>
-      {(title || actions) && <header className="card-head"><h3>{title}</h3><div className="card-actions">{actions}</div></header>}
+      {(title || actions) && <header className="card-head"><h3>{mark}{title}</h3><div className="card-actions">{actions}</div></header>}
       {children}
     </section>
   )
