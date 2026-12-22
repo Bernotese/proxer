@@ -343,11 +343,10 @@ The badge on the Modules page is the number of items with `hub.update` (the same
 `modules.length` of `/api/hub/updates`); the Updates page lists `/api/hub/updates`. Every item of
 `GET /api/images` gains the same `hub` field. It is derived from the lock, not from the index: an
 image or module stays `hub` or `modified` when its id is gone from the hub (`update` is then null).
-A module that still ships inside Proxer has `state: "own"` and nulls.
 
 CLI: `proxer hub list [--installed|--updates]`, `proxer hub install <id>[@version] ...`,
-`proxer hub install --set <id>`, `proxer hub update [<id> ...] [--keep|--replace]`,
-`proxer hub install --set <id> [--images]`, `proxer hub install --app-set <id>[@version]`, `proxer hub remove <id>`, `proxer hub refresh`. The CLI
+`proxer hub install --set <id> [--images]`, `proxer hub update [<id> ...] [--keep|--replace]`,
+`proxer hub install --app-set <id>[@version]`, `proxer hub remove <id>`, `proxer hub refresh`. The CLI
 talks to the running service (like `proxer plan`), so each action is the same commit as from the UI;
 `proxer hub update` without ids updates every module and image that has an update. MCP tools:
 `hub_list`, `hub_refresh`, `hub_updates`, `hub_preview`, `hub_install`, `hub_update`, `hub_remove`,

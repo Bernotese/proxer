@@ -18,7 +18,7 @@ tools at `POST /api/mcp` (with an API token): the tool `guide` explains the work
 | `hub.lock.yaml` | What came from a hub: `modules` / `images`: `<id>: {source, version, sha256}`, `app_sets`: the same under `<id>/<version>`. Written by every hub action (`POST /api/hub/...`, `proxer hub ...`). A module or image with an entry is `hub` while its files match the checksum and `modified` once they differ; without an entry it is `own` | no (edit the module or image itself; the state follows) |
 | `baseline.yaml` | `enabled`, `modules: [{id, inputs}]`, `exclude: [vm names]`: modules every VM gets before its own. Empty in a new workspace; the hub's set `base` is the base setup, one module per concern: `disks` (sets up the data disks of a VM's `disks`; does nothing without any), `qemu-guest-agent`, `timezone`, `apt`, `unattended-upgrades`, `ssh-hardening`, `journald` (there is no module `base` any more; a router is `router` plus `dhcp-server`, `dns-forwarder`, `router-firewall`, `port-forward` as needed) | yes (or `PUT /api/baseline`) |
 | `jobs/<id>.yaml` | Job definitions (pipelines), see below; `/api/schema/job` | yes (or `PUT /api/job-defs/<id>`) |
-| `integrations/<id>.yaml` | Connections to external applications (DNS servers, Nginx Proxy Manager), see below; `/api/schema/integration`, provider configs: `GET /api/integrations/types` | yes (or `PUT /api/integrations/<id>`) |
+| `integrations/<id>.yaml` | Connections to external applications (DNS servers, Nginx Proxy Manager, TrueNAS, Proxmox Backup Server), see below; `/api/schema/integration`, provider configs: `GET /api/integrations/types` | yes (or `PUT /api/integrations/<id>`) |
 | `certificates/<id>.yaml` | Let's Encrypt certificates (Certbot, DNS-01), see below; `/api/schema/certificate` | yes (or `PUT /api/certificates/<id>`) |
 | `subnets/<id>.yaml` | Networks and the address ranges Proxer assigns from, see below; `/api/schema/subnet` | yes (or `PUT /api/subnets/<id>`) |
 | `apps/<id>.yaml` | Apps: an app set on a machine (`set`, `version`, `machine`, `values`), see below; `/api/schema/app` | yes (or `POST/PUT /api/apps`) |
@@ -160,12 +160,15 @@ stages:                     # run in order; the steps of a stage one after the o
   - name: configure
     steps:
       - name: web servers
-        action: configure     # configure|check|deploy|apply|plan|drift|updates|upgrade|power|image-build|backup|certificate
+        action: configure     # configure|check|deploy|apply|plan|drift|updates|upgrade|power|image-build|certificate|
+                              #   service-check|dns-check|dns-apply|proxy-check|proxy-apply|nas-check|nas-apply|
+                              #   pbs-check|pbs-apply|vm-backup|restore-test|backup (Proxer's own backup)
         hosts: {all: false, names: [], tags: [web], exclude: []}
         modules: null         # null = each VM's own modules (+ baseline); a list = exactly these, on every host:
                               #   [{id: nginx, inputs: {server_name: "${domain}"}}]  (secret inputs via the API only)
         target: null          # image-build: the image id (null = every image); certificate: the certificate
-                              #   id (null = every enabled certificate that is due)
+                              #   id (null = every enabled certificate that is due); dns-*, proxy-*, nas-*, pbs-*:
+                              #   the connection id (null = every enabled one of that kind); else not allowed
         options: {}           # strict per action: upgrade {apt, packages, docker, stacks, prune, reboot,
                               #   pilot, health_timeout} (pilot: that machine first, the others only after
                               #   its health check; the first machine that fails stops the step),
@@ -536,7 +539,7 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/schema/{vm,image,module,settings,baseline,job,integration,certificate}` | JSON Schema of each file type |
+| `GET /api/schema/{vm,host,image,module,settings,baseline,job,integration,certificate,subnet,app,app-set}` | JSON Schema of each file type |
 | `GET/PUT /api/settings` | settings |
 | `GET /api/git-remote`, `POST /api/git-remote/{test,sync,key}`, `DELETE /api/git-remote/host-keys` | the workspace's git remote: status (public key, last push, pending commits, last error), connection test, push now, new key pair, forget host keys (all but the GET: admin) |
 | `GET /api/modules`, `GET /api/modules/{id}` | modules, inputs, lint errors, YAML, usage |
@@ -563,7 +566,7 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `POST/DELETE /api/job-defs/{id}/token` | the job's trigger token (shown once) for `POST /api/hooks/jobs/{id}` |
 | `POST /api/job-defs/preview-hosts`, `POST /api/cron/preview` | which hosts a scope matches; next cron runs |
 | `GET/POST /api/discord/webhooks`, `POST /api/discord/test` | Discord webhook URLs in the vault (names only) |
-| `GET /api/integrations`, `GET /api/integrations/types`, `GET/PUT/DELETE /api/integrations/{id}` | connections to external applications (DNS); one connection comes with its last DNS check (`dns.items`: `ok`, `create`, `update`, `conflict`, `delete`, `foreign`), the records Proxer owns and the ones it wants |
+| `GET /api/integrations`, `GET /api/integrations/types`, `GET/PUT/DELETE /api/integrations/{id}` | connections to external applications; one DNS connection comes with its last DNS check (`dns.items`: `ok`, `create`, `update`, `conflict`, `delete`, `foreign`), the records Proxer owns and the ones it wants |
 | `POST /api/integrations/{id}/test`, `POST /api/integrations/{id}/dns/adopt` | connection test (`{ok, message}`; body = an unsaved connection to test that instead); take over a conflicting DNS record |
 | `GET /api/integrations/{id}/proxy`, `GET .../proxy/options`, `POST .../proxy/adopt`, `GET .../proxy/import`, `POST .../proxy/import/preview`, `POST .../proxy/import` | proxy connection: last check (`report.items`, `report.certificates`), wanted hosts and what Proxer owns; NPM's certificates and access lists for references; take over a conflicting host; import existing hosts (candidates, preview, confirm) |
 | `GET /api/status`, `GET /api/vms/{name}/status`, `GET /api/nodes` | live status |
@@ -572,7 +575,7 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET/POST /api/apps`, `GET/PUT/DELETE /api/apps/{id}`, `POST /api/apps/preview`, `GET /api/app-sets`, `GET/PUT/DELETE /api/app-sets/{id}`, `POST /api/app-sets/check`, `/api/app-sets/draft` (a set from a compose file or a running app) | apps and app sets |
 | `GET /api/backups`, `GET /api/backups/servers/{id}`, `GET/POST /api/backups/setup` | backups per machine with a state; a backup server read now; the guided setup |
 | `GET /api/restore-tests`, `GET /api/restore-tests/{id}`, `POST .../look`, `.../notes`, `.../finish` | restore tests with their reports; a kept copy: look (read-only), note, delete |
-| `POST /api/jobs {action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `service-check` (ask the service checks of a machine, empty = all), `module-remove` (target machine, `options.module` = id or `<id>@<instance>`: runs the module's `remove` steps, then takes it out of the spec), `app-install` (option `backup`: an update of the app backs up its machines first, false = without), `app-remove` (target = app id), `image-build`, `power` (`options.action`: start, stop, shutdown, reboot, reset), `updates` (option `vulns`), `upgrade` (target VM or `options.all`; options `apt`, `packages`, `docker`, `stacks`, `prune`, `reboot`, and `pilot` + `health_timeout` for a staged update), `dns-check`, `dns-apply` (target connection id or empty; option `delete`), `proxy-check`, `proxy-apply` (the same for proxy connections), `nas-check`, `nas-apply` (the same for NAS connections), `pbs-check`, `pbs-apply` (the same for backup connections, no option), `vm-backup` (target machine or empty = every one; options `storage`, `mode`); `apply`/`deploy` options: `allow_destroy` + `destroy_vmids`, `allow_replace` |
+| `POST /api/jobs {action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `service-check` (ask the service checks of a machine, empty = all), `module-remove` (target machine, `options.module` = id or `<id>@<instance>`: runs the module's `remove` steps, then takes it out of the spec), `app-install` (option `backup`: an update of the app backs up its machines first, false = without), `app-remove` (target = app id), `image-build`, `power` (`options.action`: start, stop, shutdown, reboot, reset), `updates` (option `vulns`), `upgrade` (target VM or `options.all`; options `apt`, `packages`, `docker`, `stacks`, `prune`, `reboot`, and `pilot` + `health_timeout` for a staged update), `dns-check`, `dns-apply` (target connection id or empty; option `delete`), `proxy-check`, `proxy-apply` (the same for proxy connections), `nas-check`, `nas-apply` (the same for NAS connections), `pbs-check`, `pbs-apply` (the same for backup connections, no option), `vm-backup` (target machine or empty = every one; options `storage`, `mode`), `restore-test` (target machine; options see Backup connection), `certificate` (target certificate id, empty = every due one; option `force`); `apply`/`deploy` options: `allow_destroy` + `destroy_vmids`, `allow_replace` |
 | `GET /api/jobs`, `GET /api/jobs/{id}`, `GET /api/jobs/{id}/stream`, `POST /api/jobs/{id}/cancel\|rerun` | runs (SSE stream; `pipeline` = stage/step/host status) |
 | `GET /api/files`, `GET /api/history` | workspace files, git log |
 | `GET /api/history/{hash}` | one commit: its files with a bounded diff (credentials masked) and the runs that started from it |
