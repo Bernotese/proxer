@@ -5,7 +5,7 @@ with everything kept as plain YAML in a git repository.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/machines-dark.png">
-  <img src="docs/screenshots/machines-light.png" alt="The Machines page: every VM with its state, size, address and load">
+  <img src="docs/screenshots/machines-light.png" alt="The Machines page: every machine with its state, size, address and load">
 </picture>
 
 ## What it does

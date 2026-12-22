@@ -205,14 +205,9 @@ Manual check after a change to the navigation or a list page, in light and dark:
    menu with the focus on its first entry, the arrow keys move, Escape closes it and the focus is back on the dots.
 3. Open **More**: all areas are there, the open one is marked, Escape closes it and the focus is back on the
    button. The last line of a long page can be scrolled clear of the bottom bar.
-4. At 768px the same. At 1280px the hosts page shows the table and the side bar is there.
+4. At 768px the same. At 1280px the side bar is there.
 
-`frontend/src/pages/Hosts.test.tsx` covers the compact list (what it shows closed, the details,
-the actions).
-
-The pictures below still show the older layout and colours.
-
-![Hosts and machines at 390, 768 and 1280px, light](screenshots/narrow-light.jpg)
+![Overview and machines at 390, 768 and 1280px, light](screenshots/narrow-light.jpg)
 ![The same in dark](screenshots/narrow-dark.jpg)
 
 ## Roles, read-only and unsaved changes
