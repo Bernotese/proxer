@@ -13,10 +13,11 @@ roles, the API, the environment variables and the CLI. Step by step for a first 
 - **Images.** Ubuntu 26.04/24.04/22.04 and Debian 13/12 cloud images become templates, one per image,
   with the guest agent baked in, customised (packages, files, commands) and rebuilt on a schedule
   if you like.
-- **Modules.** The base setup (`disks`, `qemu-guest-agent`, `timezone`, `apt`, `unattended-upgrades`,
+- **Modules.** Installed from the [hub](hub.md): the base setup (`disks`, `qemu-guest-agent`, `timezone`, `apt`, `unattended-upgrades`,
   `ssh-hardening`, `journald`), `logrotate`, `remove-snap`, `sudo`, `users`, `ssh`, `firewall`, `motd`, `zsh`, `docker`,
   `compose-app`, `container`, `nginx`, `apache`, `caddy`, `chrony`, `postgresql`, `mariadb`, `mysql`,
-  `database-dumps`, `restic-backup`, `nfs`, the router modules (`router`, `dhcp-server`, `dns-forwarder`,
+  `mysql-database`, `postgresql-database`,
+  `database-dumps`, `restic-backup`, `nfs`, `ssl`, `proxmox-backup-server`, the router modules (`router`, `dhcp-server`, `dns-forwarder`,
   `router-firewall`, `port-forward`), `node-exporter`, `postgres-exporter`, `mysql-exporter`, `cadvisor`,
   `prometheus`, `grafana`, and your own in a
   few lines of YAML ([modules.md](modules.md)).
@@ -45,8 +46,8 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/Bernotese/proxer/main/in
 ```
 
 It shows one settings form in the terminal (ID, hostname, CPU/RAM/disk, storages, bridge, VLAN,
-static IP, ports, version, repository and access token): select a line to change it, then
-**Install**. After that it:
+static IP, ports, pool, API token, version, repository and access token, backup encryption,
+restore tests): select a line to change it, then **Install**. After that it:
 
 1. creates the directory storage `proxer` (`/var/lib/proxer-storage`, content `snippets`,
    `import` and `vztmpl`) for cloud-init snippets, image and container template downloads,
@@ -64,7 +65,11 @@ static IP, ports, version, repository and access token): select a line to change
 5. creates a self-signed certificate (the UI is served over HTTPS on port 8443; port 8080 only
    redirects), sets a random admin password, creates a backup passphrase and installs a daily
    timer for encrypted backups, and prints the URL, the password and the backup passphrase (once
-   each: store the passphrase somewhere else) and a `proxer doctor` readiness report.
+   each: store the passphrase somewhere else) and a `proxer doctor` readiness report,
+6. prepares the network for restore tests (unless switched off, `PROXER_RESTORE_NET=no`): the bridge
+   `vmbrtest` in `/etc/network/interfaces`, without a port and without an address, and a second network
+   card `restore0` on it for the container. If network changes are waiting in Proxmox, this is skipped with a warning:
+   apply or revert them, then run the command the page Backups shows.
 
 An install from before 0.3 is brought to the same least-privilege setup with
 `bash proxer.sh --fix-permissions <CTID>` on the host.
@@ -136,8 +141,10 @@ the key is changed, and what happens when it leaks, is in [CI/CD](ci.md#signing-
 |---|---|
 | `/opt/proxer/{src,venv}` | source and Proxer venv |
 | `/opt/proxer/rollback-points` | names, versions, dates and sizes of the rollback points, written by the installer for the update check in Settings (the points are in `/var/lib/proxer-rollback`, root only) |
-| `/etc/proxer/` | `proxer.env`, `secrets.env` (Proxmox token), `ssh/`, `admin.hash`, `users.json`, `machine-groups.json` (who is limited to which machines), `oidc.json` (login provider with its client secret), `api-tokens.json`, `vault.key` (key of the secret store), `backup.pass` (backup passphrase), `git-sync/` (key pair and known hosts of the workspace's git remote) |
-| `/var/lib/proxer/workspace` | the git repo: `vms/`, `images/`, `modules/`, `jobs/`, `baseline.yaml`, `proxer.yaml` |
+| `/etc/proxer/` | `proxer.env`, `secrets.env` (Proxmox token), `ssh/`, `admin.hash`, `users.json`, `machine-groups.json` (who is limited to which machines), `oidc.json` (login provider with its client secret), `api-tokens.json`, `cli.token` (the CLI's own token), `session.key`, `sessions-revoked.json`, `tls/` (the web UI's certificate and key), `pve-ca.pem`, `vault.key` (key of the secret store), `backup.pass` (backup passphrase), `git-sync/` (key pair and known hosts of the workspace's git remote) |
+| `/var/lib/proxer/workspace` | the git repo: `vms/`, `hosts/`, `images/`, `modules/`, `jobs/`, `integrations/`, `certificates/`, `subnets/`, `apps/`, `sets/`, `baseline.yaml`, `proxer.yaml`, `hub.lock.yaml`; runtime data in `.proxer/` (not in git) |
+| `/var/lib/proxer/backups` | archives of `proxer backup` |
+| `/var/lib/proxer/acme` | Certbot's account keys and copies of certificates |
 | `/mnt/proxer-storage` | the host's `proxer` storage (snippets, image imports, container templates) |
 
 ## Login and roles
@@ -185,7 +192,7 @@ curl -s -H "Authorization: Bearer $TOKEN" -X POST $PROXER/api/jobs \
 ```
 
 JSON Schemas for every file type:
-`/api/schema/{vm,image,module,settings,baseline,job}`. The
+`/api/schema/{vm,host,image,module,settings,baseline,job,integration,certificate,subnet,app,app-set}`. The
 workspace's `AGENTS.md` explains the layout and rules for AI agents.
 
 ## Notification webhook
@@ -240,7 +247,8 @@ Environment variables: `PROXER_WORKSPACE` (default `./workspace`), `PROXER_CONFI
 `PROXER_VAULT_KEY_FILE`, `PROXER_PASSWORD_FILE`, `PROXER_SESSION_KEY_FILE` (default: `vault.key`,
 `admin.hash`, `session.key` in `$PROXER_CONFIG_DIR`), `PROXER_GIT_SYNC_DIR` (default: `git-sync/` in
 `$PROXER_CONFIG_DIR`; key pair and known hosts of the workspace's git remote), `PROXER_STATIC` (directory of the built
-UI), `PROXER_GIT_NAME` and `PROXER_GIT_EMAIL` (author of the workspace commits). For the CLI's
+UI), `PROXER_GIT_NAME` and `PROXER_GIT_EMAIL` (author of the workspace commits), `PROXER_ACME_DIR`
+(Certbot's data, default `acme/` next to the workspace), `PROXER_CERTBOT` (another certbot executable). For the CLI's
 job commands: `PROXER_URL` (default: the local service) and `PROXER_TOKEN` (an API token; by
 default the CLI keeps its own in `$PROXER_CONFIG_DIR/cli.token`).
 
@@ -256,6 +264,10 @@ default the CLI keeps its own in `$PROXER_CONFIG_DIR/cli.token`).
 | `proxer trust [--endpoint URL] [--ca FILE] [-y]` | bind the Proxmox token to an endpoint and pin its certificate |
 | `proxer set KEY VALUE` | change one setting in `proxer.yaml` (validated and committed) |
 | `proxer plan`, `proxer apply [VM]`, `proxer deploy [VM]` (`--allow-destroy`, `--allow-replace` with a VM name or `--replace-vmid ID`), `proxer configure [VM] [--check]`, `proxer drift`, `proxer image build ID` | start a run through the local API and follow its log |
+| `proxer services [VM]` | ask the service checks of the modules now, through the local API |
+| `proxer dns check\|apply [CONNECTION]`, `proxer proxy check\|apply [CONNECTION]`, `proxer nas check\|apply [CONNECTION]`, `proxer pbs check\|apply [CONNECTION]` | compare or apply DNS records, proxy hosts, NAS datasets and shares, and a backup server's retention and checks ([user guide](user-guide.md#17-integrations-dns-records-for-your-machines)); `apply --keep` (DNS, proxy, NAS) removes nothing |
+| `proxer vm-backup [VM] [--storage S]` | back up machines with Proxmox |
+| `proxer cert issue ID [--force]`, `proxer cert renew [--force]`, `proxer cert list` | Let's Encrypt certificates |
 | `proxer app list`, `proxer app install ID`, `proxer app remove ID` | apps ([app-sets.md](app-sets.md)), through the local API: list them, set one up on its machine, take it off again |
 | `proxer hub list [--installed\|--updates]`, `proxer hub install ID[@VERSION] ...`, `proxer hub install --set ID [--images]`, `proxer hub install --app-set ID[@VERSION]`, `proxer hub update [ID ...] [--keep\|--replace]`, `proxer hub remove ID`, `proxer hub refresh` | modules, images and app sets from the hub ([hub.md](hub.md)), through the local API: list what the hub offers and what is installed, install (with requirements), update (all with an update when none is named; `--keep` / `--replace` decide for a module that was changed here), remove (refused while used), fetch the indexes now |
 | `make hub-snapshot` (repository) | refresh the copy of the official hub inside the package (`backend/proxer/hub_snapshot/`) |

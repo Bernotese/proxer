@@ -40,6 +40,7 @@ Every run is a job with a live log and structured events (`plan`, `change`, `tas
 proxer.yaml           settings: endpoint, node/storage/bridge/image defaults, shared storage, drift interval
 vms/<name>.yaml       one VM: hardware, network, image, modules and their inputs
 images/<id>.yaml      one OS image: source URL, checksum URL, baked packages, schedule
+hosts/<name>.yaml     one physical host: address, login, modules
 modules/<id>/         modules: installed from the hub (docs/hub.md) or your own
 baseline.yaml         modules every machine gets before its own
 jobs/<id>.yaml        job definitions: stages of steps (action + host scope + modules), triggers, Discord
@@ -48,6 +49,7 @@ certificates/<id>.yaml  Let's Encrypt certificates: domains, DNS connection, tar
 subnets/<id>.yaml     networks: ranges Proxer assigns from, DHCP ranges, reservations
 apps/<id>.yaml        apps: an app set on a machine with the answers to its questions (docs/app-sets.md)
 sets/<id>/<version>/  the app sets of the workspace: set.yaml and its files
+hub.lock.yaml         what was installed from the hub: version, source, checksums (docs/hub.md)
 AGENTS.md             guide for people and AIs; rewritten on every start
 .proxer/              runtime, git-ignored: jobs/ (runs), drift.json, updates.json, vulns.json, service-checks/,
                       outputs.json (addresses), rolled-out.json (what of the spec is rolled out),
@@ -57,7 +59,8 @@ AGENTS.md             guide for people and AIs; rewritten on every start
                       certificate uploads, last checks),
                       osv/ (advisory cache), ssh/, certificates.json (per certificate: last
                       attempt, result, error, expiry, pending deploy job), subnet-scans.json
-                      (addresses that answered the last scan)
+                      (addresses that answered the last scan), hub/ (cached indexes), restore-tests/ (reports),
+                      apps.json (published addresses), survey.json, analysis.json, git-sync.json, notify.json
 ```
 
 Next to the workspace, `/var/lib/proxer/acme/{production,staging,server-<host>-<hash>}/{config,work,logs}`
@@ -105,8 +108,9 @@ Rules:
   `proxer`, and the installer writes inside `/etc/proxer` only as `proxer`.
 - **The Proxmox token is bound to one endpoint** (`PROXMOX_VE_ENDPOINT` in `secrets.env`) and the
   certificate is verified against the pinned cluster CA (`pve-ca.pem`); API tokens have scopes
-  (read, write, admin, secrets). Users, API tokens, the system log, writing settings and managing
-  secret environments need the admin role or an admin token. Revealing a vault value does not
+  (read, write, admin, secrets). Users, API tokens, the system log, notifications, machine groups, the
+  login provider, writing settings and the git remote, handing over an imported VM, submitting an app set
+  and managing secret environments need the admin role or an admin token. Revealing a vault value does not
   depend on the role alone: it needs read access to the entry's environment, for a user and for
   a token alike (admins have it in every environment).
 - **Secrets never enter git.** The Proxmox token is in `/etc/proxer/secrets.env`
@@ -250,8 +254,8 @@ is read from its events in `run_events` instead, so that one run stays one messa
 channels itself (`notify.channels`). The nightly `proxer backup` runs outside the service and sends
 its own failure.
 
-`scheduler.py` starts due triggers: job schedules, image `schedule:` fields, the nightly certificate renewal and the drift interval
-(`@every <n>m` when it does not fit a cron). Waiting triggers are kept in `.proxer/schedules.json`
+`scheduler.py` starts due triggers: job schedules, image `schedule:` fields, the nightly certificate renewal, the drift interval
+(`@every <n>m` when it does not fit a cron) and the update check interval. Waiting triggers are kept in `.proxer/schedules.json`
 (status `pending`) across restarts; a started trigger gets its run's final status.
 
 ### Integrations (`backend/proxer/integrations/`, `engine/dns.py`)
@@ -269,7 +273,7 @@ its own failure.
 ```
 
 A **connection** (`models.Integration`) is one external application. A **provider** is a class
-registered in `integrations/__init__.py` with a `type`, `capabilities` (`dns`, `txt`), the supported
+registered in `integrations/__init__.py` with a `type`, `capabilities` (`dns`, `txt`, `proxy`, `nas`, `backup`), the supported
 `products` and a Pydantic `Config` for the connection's `config`. Other code uses only
 `provider_types()`, `open_provider(store, vault, id, actor)` (resolves the secret, audited; refuses a
 disabled connection and a secret whose environment jobs may not use), `txt_provider(...)` (a provider
@@ -516,8 +520,9 @@ machines of the run, or cannot be updated now, fails the run before any machine 
 
 The host installer creates the directory storage `proxer` (`/var/lib/proxer-storage`, content
 `snippets,import,vztmpl`) and bind-mounts it at `/mnt/proxer-storage`. Proxmox cannot upload snippets
-through the API, so Proxer writes the cloud-init vendor data for build VMs there. Shipped
-images: Ubuntu 26.04, Ubuntu 24.04, Ubuntu 22.04, Debian 13, Debian 12. A VM's `image` clones the newest
+through the API, so Proxer writes the cloud-init vendor data for build VMs there. Proxer ships no
+images: they are added from the hub ([hub.md](hub.md)), which offers Ubuntu 26.04, 24.04 and 22.04 and
+Debian 13 and 12, or defined in the workspace. A VM's `image` clones the newest
 template of that image; static templates in Settings (`templates:`) still work.
 
 ## API (all JSON; cookie session or `Authorization: Bearer pxr_…`)
@@ -531,7 +536,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET, PUT, DELETE | `/api/oidc` | The login provider's configuration, without the client secret (admin) |
 | POST | `/api/oidc/test` | Read the provider's configuration and keys with these settings, save nothing (admin) |
 | POST | `/api/auth/login`, `/api/auth/logout`, `/api/auth/password` | Log in (`username`, `password`; sets the session cookie), log out, change your own password |
-| GET | `/api/schema/{vm,image,module,settings,baseline,job,integration,certificate}` | JSON Schema of each file type |
+| GET | `/api/schema/{vm,host,image,module,settings,baseline,job,integration,certificate,subnet,app,app-set}` | JSON Schema of each file type |
 | GET/PUT | `/api/settings` | `proxer.yaml` (PUT: admin role or admin token; the endpoint stays the bound one; `default_image` must be an image or a static template, or empty; secrets of new or changed `notifications` channels must exist and fit) |
 | GET | `/api/notifications/events` | What a channel can subscribe to: `[{id, label, hint, default}]` (admin) |
 | GET | `/api/notifications/status` | Last delivery per notification channel since the start: `{name: {at, ok, error}}` (admin) |
@@ -564,6 +569,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | PUT, DELETE | `/api/images/{id}` | Create or change an image; remove it (409 while a machine uses it or it is the default image) |
 | GET, POST | `/api/hosts` | Physical hosts with `connection` (last check, facts, host key fingerprints); create. `support`: distributions and architectures; `broken`: files that do not load |
 | GET, PUT, DELETE | `/api/hosts/{name}` | One host. A new address, port or user needs a new connection check. Delete touches nothing on the machine |
+| POST | `/api/hosts/{name}/preview` | The spec file and module steps of an unsaved host; read-only |
 | GET | `/api/hosts/{name}/bootstrap` | The bootstrap package (`bootstrap.sh`, `README.txt`): Proxer's public key, no secret |
 | POST | `/api/hosts/{name}/check`, `/forget-key` | Log in once and read the facts (the first success connects the host); forget the SSH host key (`confirm`) |
 | GET, POST | `/api/hosts/{name}/analysis`, `/analyze`, `/import` | Application analysis, started by a person only: no run or schedule calls it. The import writes modules, the host file and secrets, all or nothing |
@@ -599,6 +605,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | POST | `/api/hub/refresh` | Fetch every source's index now |
 | GET | `/api/hub/modules/{id}[?version=]`, `/api/hub/images/{id}` | Preview before installing: the module's inputs, steps and shell lines, and the diff of every file against the workspace |
 | POST | `/api/hub/modules/{id}/install`, `.../update`, `/api/hub/sets/{id}/install`, `/api/hub/images/{id}/add`, `.../update`, `/api/hub/upload` | Install (with requirements), update (`mode: replace` or `keep` for a module changed here), a whole set, an image, an uploaded archive. Checksum and archive rules apply; each action is one commit and updates `hub.lock.yaml` |
+| GET, POST | `/api/hub/app-sets/{id}[?version=]`, `.../install` | Preview an app set of the hub before installing; write a version of it into the workspace |
 | DELETE | `/api/hub/modules/{id}` | Remove a hub module; 409 with `used_by` while a machine, host, the baseline, a job definition or an image's defaults names it |
 | POST | `/api/images/preview` | The cloud-init vendor data a build of the posted image would use |
 | GET | `/api/docs`, `/api/openapi.json` | Swagger UI and the OpenAPI schema (login required) |
@@ -693,17 +700,17 @@ open) waits for the login and is then sent again, one per URL; any other method 
 as the same user resumes; a login as another user, or leaving the dialog, reloads the app.
 
 API tokens (`pxr_…`, stored as SHA-256) carry a scope and an optional expiry: `read` tokens GET
-(plus a few POSTs that change nothing: `/api/preview`, `/api/images/preview`,
-`/api/job-defs/preview-hosts`, `/api/cron/preview`, `/api/secrets/generate`), `write` tokens may
-not touch users, tokens, the system log or settings, `admin` tokens may do everything, and
-`secrets` tokens reach only the secret store. Every response carries a CSP and `X-Frame-Options: DENY` (not `/api/docs`, whose
+(plus a few POSTs that change no file of the spec and no machine: `/api/preview`, `/api/plan/preview`,
+`/api/images/preview`, `/api/apps/preview`, `/api/app-sets/check`, `/api/job-defs/preview-hosts`,
+`/api/cron/preview`, `/api/secrets/generate`, `/api/hub/refresh`; not the Proxmox import and not the
+`GET`s below `/api/integrations/{id}/proxy/`), `write` tokens may
+not touch the admin-only routes (see *Rules* above), `admin` tokens may do everything, and
+`secrets` tokens reach only the secret store (and `/api/auth/me`). Every response carries a CSP and `X-Frame-Options: DENY` (not `/api/docs`, whose
 Swagger UI loads from a CDN). Writes with a foreign `Origin` header are refused
 (CSRF), and five failed logins lock that client out for 15 minutes. `PROXER_AUTH=off` hands
 login to a reverse proxy.
 
 ## Next milestones
 
-See "Status as of 0.10" and "Current roadmap" in [engine-plan.md](engine-plan.md). Still open:
-snapshots before apply, a general audit log, git remote push, health checks per module, a caddy
-module, multi-node, VM dependencies and outputs, and further
-integrations.
+See "Current roadmap" in [engine-plan.md](engine-plan.md): what was done, what is still open and what
+was decided against.

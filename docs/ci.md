@@ -8,7 +8,7 @@ The checks are a GitHub Actions workflow, `.github/workflows/ci.yml`, on GitHub'
 | lint | `backend:lint` | `ruff check` on the backend |
 | lint | `frontend:lint` | `oxlint` and the TypeScript compiler |
 | lint | `backend:lock` | `backend/requirements.lock` is what `make lock` writes for `pyproject.toml` |
-| lint | `install:lint` | `shellcheck` on the installers in `install/` and the host bootstrap script; then `.github/scripts/host-test.sh`: the storage mount and the update snapshot of `install/proxer.sh` against stand-ins for `pct` and `pvesh`; and `.github/scripts/release-test.sh`: the release manifest, its signature and their check in both installers, with a key made for the run (a matching release, changed and added files, a changed manifest, another key, another namespace, a missing signature) |
+| lint | `install:lint` | `shellcheck` on the installers in `install/`, the engine's shell scripts (`backend/proxer/engine/*.sh`) and `.github/scripts/*.sh`; then `.github/scripts/host-test.sh`: the storage mount and the update snapshot of `install/proxer.sh` against stand-ins for `pct` and `pvesh`; and `.github/scripts/release-test.sh`: the release manifest, its signature and their check in both installers, with a key made for the run (a matching release, changed and added files, a changed manifest, another key, another namespace, a missing signature) |
 | audit | `deps:python` | `pip-audit` on `backend/requirements.lock`: known vulnerabilities in the locked Python dependencies |
 | audit | `deps:npm` | `npm audit` on `frontend/package-lock.json`: known high or critical vulnerabilities in the locked npm dependencies |
 | test | `backend:test` | `pytest` against a mocked Proxmox API and a local SSH stand-in, one worker per CPU (JUnit report as artifact `backend-test-report`) |
@@ -89,7 +89,7 @@ in the pull request that is merged anyway.
 | `SHA256SUMS.sig` | The signature of the manifest by the release key (`ssh-keygen -Y sign`, namespace `proxer-release`) |
 | `proxer-X.Y.Z-source.sha256` | The SHA-256 of every file of the tag, which is what the installer fetches and builds from |
 | `proxer.sh`, `proxer-install.sh` | The two installers as they are in the tag |
-| `proxer-X.Y.Z-py3-none-any.whl` | The wheel, with UI and modules inside |
+| `proxer-X.Y.Z-py3-none-any.whl` | The wheel, with UI and hub snapshot inside |
 | `requirements.lock` | The dependency versions it was built with |
 
 `.github/scripts/release-manifest.sh` writes them from the commit (not from the working tree).
@@ -176,8 +176,8 @@ pip install --no-deps proxer-<version>-py3-none-any.whl
 ```bash
 cd backend && ruff check . && pytest -q -n auto
 make -C .. lock && git diff --exit-code requirements.lock     # the lockfile is up to date
-python -c "from proxer.engine.modules import load_modules; print({k: v.errors for k, v in load_modules().items()})"
+python -c "from pathlib import Path; from proxer.engine.modules import load_modules; print({k: v.errors for k, v in load_modules(Path('tests/hub012/modules')).items() if v.errors})"
 cd ../frontend && npm run lint && npx tsc -b && npm test && npm run build
-shellcheck install/*.sh backend/proxer/engine/*.sh && .github/scripts/host-test.sh && .github/scripts/release-test.sh
+shellcheck install/*.sh backend/proxer/engine/*.sh .github/scripts/*.sh && .github/scripts/host-test.sh && .github/scripts/release-test.sh
 pip install pip-audit && .github/scripts/deps-audit.sh python && .github/scripts/deps-audit.sh npm
 ```

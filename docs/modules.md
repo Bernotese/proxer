@@ -15,7 +15,7 @@ Proxer ships no modules itself. Every module is a folder `modules/<id>/` in the 
 from the hub ([hub.md](hub.md)) or written by you. The official hub has the base setup (`disks`,
 `qemu-guest-agent`, `timezone`, `apt`, `unattended-upgrades`, `ssh-hardening`, `journald`), `logrotate`, `remove-snap`,
 `sudo`, `users`, `ssh`, `firewall`, `docker`, `compose-app`, `container`, `nginx`, `apache`, `caddy`,
-`chrony`, `postgresql`, `mariadb`, `mysql`, `database-dumps`, `restic-backup`, `node-exporter`,
+`chrony`, `postgresql`, `mariadb`, `mysql`, `postgresql-database`, `mysql-database`, `database-dumps`, `proxmox-backup-server`, `restic-backup`, `node-exporter`,
 `postgres-exporter`, `mysql-exporter`, `cadvisor`, `prometheus`, `grafana`, the router modules (`router`,
 `dhcp-server`, `dns-forwarder`, `router-firewall`, `port-forward`), `nfs`, `ssl`, `motd`, `zsh` (the user
 guide's "Modules of the hub" table says what each does). The easiest way to write or change one is the
@@ -358,8 +358,8 @@ services:
 
 ## Write a new module in 5 minutes
 
-1. Create `modules/<id>/module.yaml` in the workspace (in the UI under Code, or with git/an
-   editor; `id` must equal the folder name).
+1. Create `modules/<id>/module.yaml` in the workspace (in the UI with Modules → New module, or with
+   git/an editor; `id` must equal the folder name).
 2. List the inputs the user should fill in, with defaults.
 3. Write steps from the table above: packages first, then repos/files/templates, then services.
    Notify a handler from config files instead of restarting every time.

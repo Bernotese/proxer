@@ -8,4 +8,5 @@ backend/build/
 backend/workspace/
 /workspace/
 dev-config/
+/secrets.env
 dist/

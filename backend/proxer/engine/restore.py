@@ -122,7 +122,13 @@ class Restore:
                                   f"off. In that case remove the lock on the Proxmox host with "
                                   f"{'pct' if vm.is_container else 'qm'} unlock {vm.vmid}")
         storages = {str(s["storage"]): s for s in c.get(f"/nodes/{self.node}/storage") or []}
-        backup = find_backup(c, self.node, vm, self.opts.get("backup"), storages)
+        try:
+            backup = find_backup(c, self.node, vm, self.opts.get("backup"), storages)
+        except EngineError as e:
+            if self.row is not None:
+                raise
+            raise EngineError(f"{e}. The machine does not exist on Proxmox any more, and Proxmox shows the backups of a "
+                              f"deleted one to root only: restore it there with the VM ID {vm.vmid}") from None
         if backup["verified"] == "failed":
             raise EngineError("this backup did not pass the verification on the backup server: take another one")
         cfg = parse_config(c.get(f"/nodes/{self.node}/vzdump/extractconfig", volume=backup["volid"]))
@@ -192,6 +198,7 @@ class Restore:
         runs again as it was."""
         r, vm, c = self.r, self.vm, self.c
         if self.row is None:
+            # after a restore of a container that failed; of one deleted by hand Proxer sees no backups
             r.log(f"… {vm.name}: it does not exist on Proxmox any more, so there is nothing to save")
             return None
         self._stop_asked()
