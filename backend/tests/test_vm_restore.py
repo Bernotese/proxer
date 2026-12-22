@@ -232,6 +232,10 @@ def test_a_volume_of_a_container_without_a_backup_is_not_deleted(c):
     old = container(c, mp0="local-lvm:vm-131-disk-1,mp=/srv,size=8G")
     j = restore(c, "ct01", old)
     assert j["status"] == "failed" and "the volume at /srv (mp0)" in text(j) and not c.pve.paths("POST")
+    config = c.pve.vms[131]["config"]
+    config["unused0"] = config.pop("mp0").split(",")[0]
+    j = restore(c, "ct01", old)
+    assert j["status"] == "failed" and "detached volume local-lvm:vm-131-disk-1" in text(j) and not c.pve.paths("POST")
 
 
 def test_a_volume_newer_than_the_backup(c):

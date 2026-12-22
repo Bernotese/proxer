@@ -80,6 +80,8 @@ class Restore:
             ran = bool(self.row) and self.row.get("status") == "running"
             saved = self._save(ran, backup)
             self._overwrite(backup, cfg, ran, saved)
+            self.engine.forget_host_key(vm.name, vm.vmid)  # the backup may hold an older one
+            self.engine.open.restored(vm.name, vm.vmid or 0)
             self._tidy(cfg)
             note = ""
             if ran or vm.started:
@@ -154,8 +156,10 @@ class Restore:
         never = left_out(self.now, ct, keys=True)  # disks no backup holds, neither the old nor the new one
         held = self._held(cfg)
         lost = [k for k in have if k in never and (ct or k in held)]
-        if lost:
-            names = [d for k, d in zip(never, left_out(self.now, ct), strict=True) if k in lost]
+        names = [d for k, d in zip(never, left_out(self.now, ct), strict=True) if k in lost]
+        if ct:  # Proxmox deletes these too; of a VM it keeps them
+            names += [f"the detached volume {v} ({k})" for k, v in self.now.items() if re.match(r"unused\d+$", k)]
+        if names:
             raise EngineError(f"the restore would delete {' and '.join(names)}, and no backup holds that. Include it "
                               "in the backups first (machine page), or move the data away")
         if newer := [k for k in have if k not in held and ct]:
@@ -319,8 +323,6 @@ class Restore:
     def _start(self) -> str:
         """Start, log in, ask the services, compare with the workspace. Returns what is not as it should be."""
         r, vm, c, engine = self.r, self.vm, self.c, self.engine
-        engine.forget_host_key(vm.name, vm.vmid)  # the backup may hold an older one
-        engine.open.restored(vm.name, vm.vmid or 0)
         r.log(f"… {vm.name}: starting")
         try:
             c.wait_task(self.node, c.post(f"{self.base}/status/start"), timeout=300)
