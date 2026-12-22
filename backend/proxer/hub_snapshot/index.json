@@ -266,25 +266,25 @@
       ]
     },
     "chrony": {
-      "latest": "1.1.0",
+      "latest": "1.2.0",
       "versions": [
         {
-          "archive": "modules/chrony/chrony-1.1.0.tar.gz",
+          "archive": "modules/chrony/chrony-1.2.0.tar.gz",
           "category": "System",
           "conflicts": [],
           "description": "Keeps the machine's clock exact with chrony and serves the time to your network over NTP.",
           "homepage": "https://chrony-project.org",
           "icon": "server",
-          "min_proxer": "0.13.0",
+          "min_proxer": "0.16.0",
           "name": "Time server (chrony)",
           "os": [
             "ubuntu",
             "debian"
           ],
           "requires": [],
-          "sha256": "64333d2b90815ba47cf0521977962b7739495c9de541356c182fe90f1b1f0c6c",
-          "size": 2359,
-          "version": "1.1.0"
+          "sha256": "e2c462ddca8aa0b017007313ef0b0b8961f83259648a133fa5f605ccdb666402",
+          "size": 2454,
+          "version": "1.2.0"
         }
       ]
     },
@@ -642,48 +642,48 @@
       ]
     },
     "mysql-exporter": {
-      "latest": "1.1.0",
+      "latest": "1.2.0",
       "versions": [
         {
-          "archive": "modules/mysql-exporter/mysql-exporter-1.1.0.tar.gz",
+          "archive": "modules/mysql-exporter/mysql-exporter-1.2.0.tar.gz",
           "category": "Monitoring",
           "conflicts": [],
           "description": "Prometheus metrics of the MariaDB or MySQL server on the same machine, on port 9104.",
           "homepage": "https://github.com/prometheus/mysqld_exporter",
           "icon": "activity",
-          "min_proxer": "0.13.0",
+          "min_proxer": "0.16.0",
           "name": "MySQL and MariaDB exporter",
           "os": [
             "ubuntu",
             "debian"
           ],
           "requires": [],
-          "sha256": "21d520fa8702d1278952f69ed62af16e79a944f00b491ad734aedd472064b0fd",
-          "size": 2748,
-          "version": "1.1.0"
+          "sha256": "0f54400a37fd981736e0c6909f114b4dbdc44a29e970d02c9f5d36906a609507",
+          "size": 2758,
+          "version": "1.2.0"
         }
       ]
     },
     "nfs": {
-      "latest": "1.2.0",
+      "latest": "1.3.0",
       "versions": [
         {
-          "archive": "modules/nfs/nfs-1.2.0.tar.gz",
+          "archive": "modules/nfs/nfs-1.3.0.tar.gz",
           "category": "Storage",
           "conflicts": [],
           "description": "Mounts NFS shares (e.g. from a NAS) through /etc/fstab, optionally as systemd automounts.",
           "homepage": "",
           "icon": "database",
-          "min_proxer": "0.13.0",
+          "min_proxer": "0.16.0",
           "name": "NFS mounts",
           "os": [
             "ubuntu",
             "debian"
           ],
           "requires": [],
-          "sha256": "37aaa7431ea3bf684f83e0b52541b71fb8971c6ae31cbd8bde9fb94623d25e87",
-          "size": 2511,
-          "version": "1.2.0"
+          "sha256": "69e294c76eb85ee18928343fad662d362483751805f493227a708f1e8e89be83",
+          "size": 2519,
+          "version": "1.3.0"
         }
       ]
     },
@@ -761,16 +761,16 @@
       ]
     },
     "postgres-exporter": {
-      "latest": "1.1.0",
+      "latest": "1.2.0",
       "versions": [
         {
-          "archive": "modules/postgres-exporter/postgres-exporter-1.1.0.tar.gz",
+          "archive": "modules/postgres-exporter/postgres-exporter-1.2.0.tar.gz",
           "category": "Monitoring",
           "conflicts": [],
           "description": "Prometheus metrics of the PostgreSQL server on the same machine, on port 9187.",
           "homepage": "https://github.com/prometheus-community/postgres_exporter",
           "icon": "activity",
-          "min_proxer": "0.13.0",
+          "min_proxer": "0.16.0",
           "name": "PostgreSQL exporter",
           "os": [
             "ubuntu",
@@ -779,9 +779,9 @@
           "requires": [
             "postgresql"
           ],
-          "sha256": "91849099c58fe1e3fdf5afaf76b9b2aa4fa48d7e8750432ab58ad9a3c14bd3d8",
-          "size": 1837,
-          "version": "1.1.0"
+          "sha256": "b8b2ec072345d9061de296401f53e5185156b6a2042574d4d155de5186bacf18",
+          "size": 1848,
+          "version": "1.2.0"
         }
       ]
     },
@@ -922,25 +922,25 @@
       ]
     },
     "restic-backup": {
-      "latest": "1.1.0",
+      "latest": "1.2.0",
       "versions": [
         {
-          "archive": "modules/restic-backup/restic-backup-1.1.0.tar.gz",
+          "archive": "modules/restic-backup/restic-backup-1.2.0.tar.gz",
           "category": "Backup",
           "conflicts": [],
           "description": "Encrypted daily backup of folders to a NAS, an S3 storage, an SFTP or a REST server with restic.",
           "homepage": "https://restic.net",
           "icon": "disc",
-          "min_proxer": "0.13.0",
+          "min_proxer": "0.16.0",
           "name": "restic backup",
           "os": [
             "ubuntu",
             "debian"
           ],
           "requires": [],
-          "sha256": "b867ed00e1cb2a7b5f65890603e220dce2743d726fa36c9e6e0b29ca8cd5f974",
-          "size": 4965,
-          "version": "1.1.0"
+          "sha256": "5cc52bf5b2368a75a271076f8bc7972c3f9d43359aedc60311aad1e852d411ff",
+          "size": 4973,
+          "version": "1.2.0"
         }
       ]
     },
@@ -993,10 +993,10 @@
       ]
     },
     "ssh": {
-      "latest": "1.1.0",
+      "latest": "1.1.1",
       "versions": [
         {
-          "archive": "modules/ssh/ssh-1.1.0.tar.gz",
+          "archive": "modules/ssh/ssh-1.1.1.tar.gz",
           "category": "Security",
           "conflicts": [],
           "description": "Configures the OpenSSH server (port, logins, forwarding, modern crypto, banner, extra keys) without locking Proxer out.",
@@ -1009,9 +1009,9 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "28ca8437dd0648d142457932b48256887f1557d84757566e431d01e88e704ec0",
-          "size": 4454,
-          "version": "1.1.0"
+          "sha256": "9524380f825907bc805fd2851615b1572acc93dabc2de38bb4cebad8857d8d0d",
+          "size": 4589,
+          "version": "1.1.1"
         }
       ]
     },
