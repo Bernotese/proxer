@@ -10,7 +10,6 @@ import type {
 import { KeepFields } from './Backups'
 import { connOf } from './connections'
 import { connectionState } from './Integrations'
-import NasSection, { NasOverviewPanel } from './IntegrationNas'
 import { HostPicker } from './JobEditor'
 import { when } from './jobUtils'
 
@@ -22,7 +21,7 @@ const blank = (): Integration => ({
 })
 /** The keys every DNS connection has; anything else in a provider's schema is drawn as a plain field. */
 const DNS_KEYS = new Set(['zone', 'records', 'machines'])
-/** Edited on the tab Datasets and shares. */
+/** Edited on the page Storage. */
 const NAS_KEYS = new Set(['datasets', 'nfs', 'smb'])
 const BACKUP_KEYS = new Set(['keep'])
 
@@ -36,7 +35,6 @@ export default function IntegrationEditor({ id }: { id?: string }) {
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [test, setTest] = useState<IntegrationTest | 'running' | null>(null)
-  const [tab, setTab] = useState<'overview' | 'shares' | 'connection'>(id ? 'overview' : 'connection')
   const dirty = !!draft && JSON.stringify(draft) !== clean
   const leave = useDirtyGuard(dirty && canWrite)
 
@@ -51,12 +49,10 @@ export default function IntegrationEditor({ id }: { id?: string }) {
   }, [id])
 
   const type = useMemo(() => types.find((t) => t.type === draft?.type), [types, draft?.type])
-  const saved = useMemo(() => JSON.parse(clean) as Integration | null, [clean])
   const isDns = !!type?.capabilities.includes('dns')
   const isProxy = !!type?.capabilities.includes('proxy')
   const isNas = !!type?.capabilities.includes('nas')
   const isBackup = !!type?.capabilities.includes('backup')
-  const hasTabs = isNas  // records and proxy hosts have pages of their own in the network area
   if (!draft) return <><header className="page-head"><h1>Connection</h1></header><ErrorBox error={error} /></>
 
   const set = (patch: Partial<Integration>) => { setDraft({ ...draft, ...patch }); setTest(null) }
@@ -75,7 +71,7 @@ export default function IntegrationEditor({ id }: { id?: string }) {
     try {
       const saved = await api.saveIntegration(draft, !id)
       take(saved)
-      if (!id) { leave(); go(`/${isDns ? 'dns' : isProxy ? 'proxy' : 'integrations'}/${saved.id}`) }
+      if (!id) { leave(); go(`/${isDns ? 'dns' : isProxy ? 'proxy' : isNas ? 'storage' : 'integrations'}/${saved.id}`) }
     } catch (e) { setError((e as Error).message) } finally { setSaving(false) }
   }
   const remove = async () => {
@@ -85,10 +81,6 @@ export default function IntegrationEditor({ id }: { id?: string }) {
   const runTest = async () => {
     setTest('running'); setError(null)
     try { setTest(await api.testIntegration(draft.id || 'draft', draft)) } catch (e) { setTest(null); setError((e as Error).message) }
-  }
-  const run = async (action: 'nas-check' | 'nas-apply' | 'pbs-check' | 'pbs-apply') => {
-    setError(null)
-    try { const job = await api.startJob(action, id); go(`/jobs/${job.id}`) } catch (e) { setError((e as Error).message) }
   }
   const state = detail ? connectionState(detail) : null
 
@@ -105,132 +97,110 @@ export default function IntegrationEditor({ id }: { id?: string }) {
             </p>
           )}
         </div>
-        <div className="row gap center">
-          {canWrite && id && isNas && !dirty && draft.enabled && <>
-            <button title="Compare the datasets and shares on the NAS with what Proxer wants. Changes nothing." onClick={() => run('nas-check')}>Check</button>
-            <button className="primary" title="Create and update the datasets, volumes and shares; remove Proxer’s own shares that are no longer wanted (their files stay). Conflicts are left alone, data is never deleted." onClick={() => run('nas-apply')}>Apply</button>
-          </>}
-          {canWrite && id && isBackup && !dirty && draft.enabled && <>
-            <button title="Compare retention, garbage collection and verification on the backup server with this connection. Changes nothing." onClick={() => run('pbs-check')}>Check</button>
-            <button className="primary" title="Set retention, garbage collection and verification on the backup server. Removes no backup itself." onClick={() => run('pbs-apply')}>Apply</button>
-          </>}
-        </div>
       </header>
       <ErrorBox error={error} />
       {id && isDns && <p className="status-line"><a className="text-link" href={`#/dns/${id}`}>DNS records of this connection, with check and apply</a></p>}
       {id && isProxy && <p className="status-line"><a className="text-link" href={`#/proxy/${id}`}>Proxy hosts of this connection, with check and apply</a></p>}
-      {id && isBackup && <p className="status-line"><a className="text-link" href="#/backups">Backups of the machines and the setup, step by step</a></p>}
-      {id && hasTabs && (
-        <div className="tabs" role="tablist">
-          <button role="tab" aria-selected={tab === 'overview'} className={tab === 'overview' ? 'tab active' : 'tab'} onClick={() => setTab('overview')}>Overview</button>
-          <button role="tab" aria-selected={tab === 'shares'} className={tab === 'shares' ? 'tab active' : 'tab'} onClick={() => setTab('shares')}>Datasets and shares</button>
-          <button role="tab" aria-selected={tab === 'connection'} className={tab === 'connection' ? 'tab active' : 'tab'} onClick={() => setTab('connection')}>Connection{dirty ? ' •' : ''}</button>
-        </div>
-      )}
-
-      {id && isNas && tab === 'overview' && <NasOverviewPanel id={id} />}
-      {id && isNas && tab === 'shares' && saved && <NasSection conn={saved} canWrite={canWrite} locked={dirty} onSaved={take} />}
-
-      {(tab === 'connection' || !id || !hasTabs) && (
-        <FormArea readOnly={!canWrite}>
-          <div className="split">
-            <div className="stack">
-              <Card title="Application">
-                <div className="form">
-                  <Field label="Type" hint={type ? type.products : 'What Proxer talks to.'}>
-                    <select value={draft.type} disabled={!!id} onChange={(e) => pickType(e.target.value)}>
-                      <option value="" disabled>Choose…</option>
-                      {types.map((t) => <option key={t.type} value={t.type}>{t.label}</option>)}
-                    </select>
+      {id && isBackup && <p className="status-line"><a className="text-link" href="#/backups">Backups of the machines and the state of this server, with check and apply</a></p>}
+      {id && isNas && <p className="status-line"><a className="text-link" href={`#/storage/${id}`}>State, datasets and shares of this NAS, with check and apply</a></p>}
+      <FormArea readOnly={!canWrite}>
+        <div className="split">
+          <div className="stack">
+            <Card title="Application">
+              <div className="form">
+                <Field label="Type" hint={type ? type.products : 'What Proxer talks to.'}>
+                  <select value={draft.type} disabled={!!id} onChange={(e) => pickType(e.target.value)}>
+                    <option value="" disabled>Choose…</option>
+                    {types.map((t) => <option key={t.type} value={t.type}>{t.label}</option>)}
+                  </select>
+                </Field>
+                <div className="row gap">
+                  <Field label="ID" hint={id ? 'Fixed: the file is integrations/<id>.yaml.' : draft.id && !idOk ? 'Lowercase letters, digits, dots and dashes.' : 'For example lab-dns. Becomes the file name.'}>
+                    <input className="mono" value={draft.id} disabled={!!id} placeholder="lab-dns" onChange={(e) => set({ id: e.target.value.toLowerCase() })} />
                   </Field>
-                  <div className="row gap">
-                    <Field label="ID" hint={id ? 'Fixed: the file is integrations/<id>.yaml.' : draft.id && !idOk ? 'Lowercase letters, digits, dots and dashes.' : 'For example lab-dns. Becomes the file name.'}>
-                      <input className="mono" value={draft.id} disabled={!!id} placeholder="lab-dns" onChange={(e) => set({ id: e.target.value.toLowerCase() })} />
-                    </Field>
-                    <Field label="Name"><input value={draft.name} placeholder="Lab DNS" onChange={(e) => set({ name: e.target.value })} /></Field>
-                  </div>
-                  <Field label="Endpoint" hint="The address of the application’s API or web interface, http or https. Proxer never follows a redirect to somewhere else.">
-                    <input className="mono" value={draft.endpoint} placeholder={type?.default_endpoint || 'https://dns.lab.example'} onChange={(e) => set({ endpoint: e.target.value.trim() })} />
-                  </Field>
-                  <label className="check"><input type="checkbox" checked={draft.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> Enabled (runs use this connection)</label>
+                  <Field label="Name"><input value={draft.name} placeholder="Lab DNS" onChange={(e) => set({ name: e.target.value })} /></Field>
                 </div>
-              </Card>
-              <Card title="Credentials">
-                <div className="form">
-                  {type?.needs_username && (
-                    <Field label={isProxy ? 'User name (e-mail address)' : 'User name'}><input value={draft.credentials.username ?? ''} autoComplete="off" onChange={(e) => set({ credentials: { ...draft.credentials, username: e.target.value || null } })} /></Field>
-                  )}
-                  <Field label="Secret" hint={type?.credentials_help || 'The name of the secret-store entry that holds the token, key or password. The value never leaves the secret store.'}>
-                    <span className="row gap center">
-                      <input className="mono grow" value={draft.credentials.secret ?? ''} placeholder={isProxy ? 'npm/password' : isNas ? 'truenas/api-key' : isBackup ? 'pbs/proxer' : 'dns/token'} onChange={(e) => set({ credentials: { ...draft.credentials, secret: e.target.value.trim() || null } })} />
-                      <SecretRefButton plain onInsert={(name) => set({ credentials: { ...draft.credentials, secret: name } })} />
-                    </span>
-                  </Field>
-                  {type?.permissions && <p className="muted small">Rights it needs: {type.permissions}</p>}
-                  {draft.endpoint.toLowerCase().startsWith('https://') && <>
-                    <label className="check"><input type="checkbox" checked={draft.tls.verify} onChange={(e) => set({ tls: { ...draft.tls, verify: e.target.checked } })} /> Verify the TLS certificate</label>
-                    {!draft.tls.verify && <p className="warn-text small">Without verification anyone on the network path can pose as this application and read the credentials. Better: paste the CA below.</p>}
-                    <Field label="CA certificate (PEM, optional)" hint="For a self-signed or private certificate: the certificate of the CA that signed it (or the certificate itself).">
-                      <textarea className="mono" rows={3} spellCheck={false} value={draft.tls.ca ?? ''} placeholder="-----BEGIN CERTIFICATE-----" onChange={(e) => set({ tls: { ...draft.tls, ca: e.target.value || null } })} />
-                    </Field>
-                  </>}
-                  {draft.endpoint.toLowerCase().startsWith('http://') && (type?.https_only
-                    ? <p className="bad-text small">{type.label} needs an https:// address.</p>
-                    : <p className="warn-text small">Plain http: the credentials cross the network unencrypted.</p>)}
-                  <div className="row gap center wrap">
-                    <button type="button" disabled={!draft.type || !draft.endpoint || (isDns && !cfg.zone) || test === 'running'} onClick={runTest}>{test === 'running' ? 'Testing…' : 'Test connection'}</button>
-                    {test && test !== 'running' && (
-                      <span className="row gap center integ-test" role="status"><Led tone={test.ok ? 'ok' : 'bad'} /><span className={test.ok ? 'ok-text' : 'bad-text'}>{test.message}</span></span>
-                    )}
-                  </div>
-                </div>
-              </Card>
-              {type && !isDns && !isProxy && Object.keys(type.config_schema.properties ?? {}).length > 0 && (
-                <Card title="Settings"><div className="form"><Extras type={type} config={draft.config} onChange={setCfg} skip={isBackup ? BACKUP_KEYS : NAS_KEYS} />
-                  {isBackup && <KeepFields value={{ last: 0, daily: 7, weekly: 4, monthly: 3, yearly: 0, ...(draft.config.keep as object) }} onChange={(keep) => setCfg({ keep })} />}
-                </div></Card>
-              )}
-            </div>
-
-            {isDns && type && (
-              <div className="stack">
-                <Card title="Zone">
-                  <div className="form">
-                    <Field label="Zone" hint="The domain Proxer manages records in. Records outside it are never read or touched.">
-                      <input className="mono" value={cfg.zone ?? ''} placeholder="lab.example" onChange={(e) => setCfg({ zone: e.target.value.trim().toLowerCase() })} />
-                    </Field>
-                    <Extras type={type} config={draft.config} onChange={setCfg} skip={DNS_KEYS} />
-                  </div>
-                </Card>
-                <Card title="Records from the machines">
-                  <div className="form">
-                    <label className="check"><input type="checkbox" checked={!!cfg.machines?.enabled} onChange={(e) => setCfg({ machines: { ...dnsDefaults().machines, ...cfg.machines, enabled: e.target.checked } })} /> One record per machine, pointing at its address</label>
-                    {cfg.machines?.enabled && <>
-                      <HostPicker scope={cfg.machines.hosts ?? ALL} vms={vms} onChange={(hosts) => setCfg({ machines: { ...cfg.machines, hosts } })} />
-                      <div className="row gap">
-                        <Field label="Name pattern" hint={`{name} is the machine’s name, {zone} the zone: web01 becomes ${(cfg.machines.pattern || '{name}.{zone}').replace('{name}', 'web01').replace('{zone}', cfg.zone || 'zone')}. Further names per machine: its “Further DNS names”.`}>
-                          <input className="mono" value={cfg.machines.pattern ?? ''} onChange={(e) => setCfg({ machines: { ...cfg.machines, pattern: e.target.value.trim() } })} />
-                        </Field>
-                        <Field label="TTL (s)" hint="Empty = the server’s default">
-                          <input className="num" type="number" min={1} value={cfg.machines.ttl ?? ''} onChange={(e) => setCfg({ machines: { ...cfg.machines, ttl: e.target.value ? Number(e.target.value) : null } })} />
-                        </Field>
-                      </div>
-                      <p className="muted small">The address is the first network card’s static address, else the address Proxer last saw; for a physical host it is the host’s own address when that is an IP. A machine without a known address gets no record; the check says so.</p>
-                    </>}
-                  </div>
-                </Card>
+                <Field label="Endpoint" hint="The address of the application’s API or web interface, http or https. Proxer never follows a redirect to somewhere else.">
+                  <input className="mono" value={draft.endpoint} placeholder={type?.default_endpoint || 'https://dns.lab.example'} onChange={(e) => set({ endpoint: e.target.value.trim() })} />
+                </Field>
+                <label className="check"><input type="checkbox" checked={draft.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> Enabled (runs use this connection)</label>
               </div>
+            </Card>
+            <Card title="Credentials">
+              <div className="form">
+                {type?.needs_username && (
+                  <Field label={isProxy ? 'User name (e-mail address)' : 'User name'}><input value={draft.credentials.username ?? ''} autoComplete="off" onChange={(e) => set({ credentials: { ...draft.credentials, username: e.target.value || null } })} /></Field>
+                )}
+                <Field label="Secret" hint={type?.credentials_help || 'The name of the secret-store entry that holds the token, key or password. The value never leaves the secret store.'}>
+                  <span className="row gap center">
+                    <input className="mono grow" value={draft.credentials.secret ?? ''} placeholder={isProxy ? 'npm/password' : isNas ? 'truenas/api-key' : isBackup ? 'pbs/proxer' : 'dns/token'} onChange={(e) => set({ credentials: { ...draft.credentials, secret: e.target.value.trim() || null } })} />
+                    <SecretRefButton plain onInsert={(name) => set({ credentials: { ...draft.credentials, secret: name } })} />
+                  </span>
+                </Field>
+                {type?.permissions && <p className="muted small">Rights it needs: {type.permissions}</p>}
+                {draft.endpoint.toLowerCase().startsWith('https://') && <>
+                  <label className="check"><input type="checkbox" checked={draft.tls.verify} onChange={(e) => set({ tls: { ...draft.tls, verify: e.target.checked } })} /> Verify the TLS certificate</label>
+                  {!draft.tls.verify && <p className="warn-text small">Without verification anyone on the network path can pose as this application and read the credentials. Better: paste the CA below.</p>}
+                  <Field label="CA certificate (PEM, optional)" hint="For a self-signed or private certificate: the certificate of the CA that signed it (or the certificate itself).">
+                    <textarea className="mono" rows={3} spellCheck={false} value={draft.tls.ca ?? ''} placeholder="-----BEGIN CERTIFICATE-----" onChange={(e) => set({ tls: { ...draft.tls, ca: e.target.value || null } })} />
+                  </Field>
+                </>}
+                {draft.endpoint.toLowerCase().startsWith('http://') && (type?.https_only
+                  ? <p className="bad-text small">{type.label} needs an https:// address.</p>
+                  : <p className="warn-text small">Plain http: the credentials cross the network unencrypted.</p>)}
+                <div className="row gap center wrap">
+                  <button type="button" disabled={!draft.type || !draft.endpoint || (isDns && !cfg.zone) || test === 'running'} onClick={runTest}>{test === 'running' ? 'Testing…' : 'Test connection'}</button>
+                  {test && test !== 'running' && (
+                    <span className="row gap center integ-test" role="status"><Led tone={test.ok ? 'ok' : 'bad'} /><span className={test.ok ? 'ok-text' : 'bad-text'}>{test.message}</span></span>
+                  )}
+                </div>
+              </div>
+            </Card>
+            {type && !isDns && !isProxy && Object.keys(type.config_schema.properties ?? {}).length > 0 && (
+              <Card title="Settings"><div className="form"><Extras type={type} config={draft.config} onChange={setCfg} skip={isBackup ? BACKUP_KEYS : NAS_KEYS} />
+                {isBackup && <KeepFields value={{ last: 0, daily: 7, weekly: 4, monthly: 3, yearly: 0, ...(draft.config.keep as object) }} onChange={(keep) => setCfg({ keep })} />}
+              </div></Card>
             )}
           </div>
-          <div className="row gap center form-actions">
-            {canWrite ? <>
-              <button className="primary" disabled={!ready || saving || (!!id && !dirty)} onClick={save}>{saving ? 'Saving…' : id ? 'Save' : 'Create connection'}</button>
-              {id && <button className="danger" onClick={remove}>Remove</button>}
-              {dirty && id && <span className="muted small">Unsaved changes. Check and Apply use the saved connection.</span>}
-            </> : <ReadOnlyNote role={role} />}
-          </div>
-        </FormArea>
-      )}
+
+          {isDns && type && (
+            <div className="stack">
+              <Card title="Zone">
+                <div className="form">
+                  <Field label="Zone" hint="The domain Proxer manages records in. Records outside it are never read or touched.">
+                    <input className="mono" value={cfg.zone ?? ''} placeholder="lab.example" onChange={(e) => setCfg({ zone: e.target.value.trim().toLowerCase() })} />
+                  </Field>
+                  <Extras type={type} config={draft.config} onChange={setCfg} skip={DNS_KEYS} />
+                </div>
+              </Card>
+              <Card title="Records from the machines">
+                <div className="form">
+                  <label className="check"><input type="checkbox" checked={!!cfg.machines?.enabled} onChange={(e) => setCfg({ machines: { ...dnsDefaults().machines, ...cfg.machines, enabled: e.target.checked } })} /> One record per machine, pointing at its address</label>
+                  {cfg.machines?.enabled && <>
+                    <HostPicker scope={cfg.machines.hosts ?? ALL} vms={vms} onChange={(hosts) => setCfg({ machines: { ...cfg.machines, hosts } })} />
+                    <div className="row gap">
+                      <Field label="Name pattern" hint={`{name} is the machine’s name, {zone} the zone: web01 becomes ${(cfg.machines.pattern || '{name}.{zone}').replace('{name}', 'web01').replace('{zone}', cfg.zone || 'zone')}. Further names per machine: its “Further DNS names”.`}>
+                        <input className="mono" value={cfg.machines.pattern ?? ''} onChange={(e) => setCfg({ machines: { ...cfg.machines, pattern: e.target.value.trim() } })} />
+                      </Field>
+                      <Field label="TTL (s)" hint="Empty = the server’s default">
+                        <input className="num" type="number" min={1} value={cfg.machines.ttl ?? ''} onChange={(e) => setCfg({ machines: { ...cfg.machines, ttl: e.target.value ? Number(e.target.value) : null } })} />
+                      </Field>
+                    </div>
+                    <p className="muted small">The address is the first network card’s static address, else the address Proxer last saw; for a physical host it is the host’s own address when that is an IP. A machine without a known address gets no record; the check says so.</p>
+                  </>}
+                </div>
+              </Card>
+            </div>
+          )}
+        </div>
+        <div className="row gap center form-actions">
+          {canWrite ? <>
+            <button className="primary" disabled={!ready || saving || (!!id && !dirty)} onClick={save}>{saving ? 'Saving…' : id ? 'Save' : 'Create connection'}</button>
+            {id && <button className="danger" onClick={remove}>Remove</button>}
+            {dirty && id && <span className="muted small">Unsaved changes. Check and Apply use the saved connection.</span>}
+          </> : <ReadOnlyNote role={role} />}
+        </div>
+      </FormArea>
     </>
   )
 }

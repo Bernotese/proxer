@@ -1125,7 +1125,7 @@ select.ro-pick { width: auto; max-width: 240px; }
 .net-conn { margin-bottom: 32px; }
 .net-conn-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 16px; margin-bottom: 12px; }
 .net-conn-head h2 { display: flex; align-items: center; gap: 10px; }
-.net-conn .card-head { flex-wrap: wrap; }
+.net-conn .card-head, .backup-server .card-head { flex-wrap: wrap; }
 .net-conn-head p { margin: 4px 0 0; overflow-wrap: anywhere; }
 .amap { margin: 4px 0 12px; }
 .amap-text { margin: 0 0 6px; font-size: var(--fs-sm); }
@@ -1335,8 +1335,18 @@ button.starting .icon { animation: led-pulse 1.4s ease-in-out infinite; }
   #hub-updates .card-head h2, #hub-updates .card-head h3 { flex: 1 0 100%; }
 }
 
+/* --- storage --- */
+.store-card { margin-bottom: 32px; }
+.store-list { list-style: none; margin: 0; padding: 0; }
+.store-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); gap: 4px 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--rule); }
+.store-list li:first-child { border-top: none; }
+.store-name { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 720px) { .store-list li { grid-template-columns: auto minmax(0, 1fr); } .store-list li > :last-child { grid-column: 2; } }
+
 /* --- NAS connection --- */
 .nas-facts .nas-read { margin-left: auto; }
+.nas-detail { margin: 8px 0 0; }
+.net-conn .stack > p.warn { margin: 0; }
 .nas-alerts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .nas-alerts li { display: flex; gap: 10px; align-items: baseline; overflow-wrap: anywhere; }
 .nas-machines { border: 1px solid var(--rule); border-radius: var(--r-2); margin: 0; padding: 8px 12px; display: flex; flex-wrap: wrap; gap: 4px 18px; max-height: 180px; overflow-y: auto; }

@@ -384,6 +384,7 @@ def test_doctor_and_nodes(env):
     assert not checks["proxer_storage"]["ok"] and checks["proxer_storage"]["warn_only"]
     n = c.get("/api/nodes").json()
     assert n["ok"] and n["bridges"] == ["vmbr0", "vmbr1"] and n["nodes"][0]["node"] == "pve"
+    assert n["storages"][0]["content"] == "images,rootdir" and n["storages"][0]["maxdisk"] == 100 << 30
     assert c.get("/api/proxmox/check").json() == {"ok": True, "version": "9.1.2", "release": "9.1"}
 
 

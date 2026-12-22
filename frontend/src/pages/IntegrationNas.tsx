@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api } from '../api'
+import { Icon } from '../components/icons'
+import RowMenu, { type MenuEntry } from '../components/RowMenu'
 import { Meter, fmtBytes, fmtUptime } from '../components/LiveStatus'
 import { Badge, Card, Empty, ErrorBox, Field, Led, ListInput, Modal, type Tone } from '../components/ui'
 import { useDirtyGuard } from '../router'
@@ -53,8 +55,9 @@ function scanText(p: NasPool): string {
   return `last ${s.kind} ${s.state}${s.ended ? ` ${ago(s.ended)}` : ''}${errors}`
 }
 
-/** The NAS as it is now: health, capacity, disks, utilisation. Read when the page opens and on Refresh. */
-export function NasOverviewPanel({ id }: { id: string }) {
+/** The NAS as it is now: health, capacity, disks, utilisation. Read when the page opens and on Refresh.
+ *  `said`: what the page shows about the connection already. */
+export function NasOverviewPanel({ id, said }: { id: string; said?: string }) {
   const [data, setData] = useState<NasOverview | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -63,9 +66,12 @@ export function NasOverviewPanel({ id }: { id: string }) {
   }, [id])
   useEffect(load, [load])
   const refresh = () => { setLoading(true); load() }
-  if (!data) return error ? <div className="stack"><ErrorBox error={error} /><div><button disabled={loading} onClick={refresh}>{loading ? 'Reading…' : 'Try again'}</button></div></div> : <p className="muted" role="status">Reading the NAS…</p>
+  if (!data) return error ? <div className="stack">{error !== said && <ErrorBox error={error} />}<div className="row gap center wrap"><button disabled={loading} onClick={refresh}>{loading ? 'Reading…' : 'Try again'}</button><span className="muted">The NAS cannot be read right now.</span></div></div> : <p className="muted" role="status">Reading the NAS…</p>
   const { system: sys, pools, disks, alerts, load: use, update } = data
   const usedMem = sys?.memory && use?.memory_available != null ? sys.memory - use.memory_available : null
+  const degrees = (disks ?? []).flatMap((d) => (d.temperature != null ? [d.temperature] : []))
+  const [cool, hot] = [Math.min(...degrees), Math.max(...degrees)]
+  const heat = degrees.length ? `, ${cool === hot ? '' : `${cool} to `}${hot} °C` : ''
   return (
     <div className="stack">
       <ErrorBox error={error} />
@@ -94,7 +100,7 @@ export function NasOverviewPanel({ id }: { id: string }) {
               <div key={p.name} className="dash-node">
                 <div className="dash-node-head"><Led tone={poolTone(p)} /><strong>{p.name}</strong> {(p.status ?? 'unknown').toLowerCase()}<span className="muted small">{scanText(p)}</span></div>
                 {total != null && <Meter label="Used" value={pct} text={`${fmtBytes(p.used!)} of ${fmtBytes(total)} (${pct}%)`} title={`${fmtBytes(p.available!)} free. What can be stored after parity; the disks together have ${fmtBytes(p.raw_size ?? 0)}.`} />}
-                {p.detail && <p className="warn-text small">{p.detail}</p>}
+                {p.detail && <p className="warn-text small nas-detail">{p.detail}</p>}
               </div>
             )
           })}
@@ -113,7 +119,8 @@ export function NasOverviewPanel({ id }: { id: string }) {
           )}
         </Card>
       </div>
-      <Card title={disks ? `Disks (${disks.length})` : 'Disks'}>
+      <details className="advanced">
+        <summary>{disks ? plural(disks.length, 'disk') : 'Disks'}{heat}</summary>
         {!disks ? <p className="muted">Not readable.</p> : (
           <div className="table-wrap">
             <table className="table">
@@ -137,7 +144,7 @@ export function NasOverviewPanel({ id }: { id: string }) {
             </table>
           </div>
         )}
-      </Card>
+      </details>
     </div>
   )
 }
@@ -158,9 +165,10 @@ const BLANK: { dataset: NasDatasetSpec; nfs: NasNfsSpec; smb: NasSmbSpec } = {
 }
 
 /** The wanted datasets, volumes and shares with the state of the last check, their editors, and taking over
- *  what the NAS holds already. Saved with the connection; check and apply are runs, started by the page. */
-export default function NasSection({ conn, canWrite, locked, onSaved }: {
-  conn: Integration; canWrite: boolean; locked: boolean; onSaved: (d: IntegrationDetail) => void
+ *  what the NAS holds already. Saved with the connection; check and apply are runs, started by the page.
+ *  `said`: what the page shows about the connection already. */
+export default function NasSection({ conn, said, canWrite, onSaved }: {
+  conn: Integration; said?: string; canWrite: boolean; onSaved: (d: IntegrationDetail) => void
 }) {
   const [detail, setDetail] = useState<NasDetail | null>(null)
   const [vms, setVms] = useState<MachineRef[]>([])
@@ -223,7 +231,6 @@ export default function NasSection({ conn, canWrite, locked, onSaved }: {
     }
     return out.sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || a.key.localeCompare(b.key))
   }
-  const editable = canWrite && !locked
   const services = (rep?.items ?? []).filter((i) => i.kind === 'service' && i.status !== 'ok')
   // where a share can be: the filesystems on the NAS and the wanted ones
   const paths = [...new Set([
@@ -233,7 +240,7 @@ export default function NasSection({ conn, canWrite, locked, onSaved }: {
 
   const section = (kind: NasShareKind, title: string, empty: string, head: string[], cells: (r: Row) => ReactNode) => (
     <Section
-      title={title} kind={kind} empty={empty} head={head} cells={cells} rows={rows(kind)} busy={busy} editable={editable}
+      title={title} kind={kind} empty={empty} head={head} cells={cells} rows={rows(kind)} busy={busy} editable={canWrite}
       onAdd={() => setEditing({ kind, index: -1, spec: BLANK[kind], exists: false })}
       onEdit={(r) => setEditing({ kind, index: r.index, spec: r.spec!, exists: r.item?.status !== 'create' })}
       onRemove={remove} onAdopt={adopt}
@@ -243,10 +250,9 @@ export default function NasSection({ conn, canWrite, locked, onSaved }: {
   return (
     <div className="stack">
       <ErrorBox error={error} />
-      {rep?.error && <div className="error" role="alert">The last {rep.mode} failed: {rep.error}</div>}
-      {locked && canWrite && <p className="warn" role="status">The connection has unsaved changes: save them on the Connection tab first.</p>}
+      {rep?.error && rep.error !== said && <div className="error" role="alert">The last {rep.mode} failed: {rep.error}</div>}
       <div className="row gap center wrap">
-        <NasSummary counts={rep?.counts ?? null} />
+        {!(rep?.error && rep.items.length === 0) && <NasSummary counts={rep?.counts ?? null} />}
         {rep && <span className="muted small">last {rep.mode} {when(rep.checked)}</span>}
         {!rep && <span className="muted small">Check reads what the NAS holds and changes nothing.</span>}
       </div>
@@ -254,16 +260,16 @@ export default function NasSection({ conn, canWrite, locked, onSaved }: {
         <p key={s.key} className="warn" role="status">The {s.key.toUpperCase()} service: {s.status === 'update' ? 'not running, or not started at boot. An apply starts it.' : s.note}</p>
       ))}
       {section('dataset', 'Datasets and volumes', 'A dataset is a folder tree with settings of its own, a volume a block device (zvol). Proxer never deletes either.',
-        ['Name', 'Kind', 'Used', 'Limit or size'], (r) => {
+        ['Name', 'Kind', 'Space'], (r) => {
           const d = r.spec as NasDatasetSpec | null
           const volume = (d?.kind ?? r.item?.type) === 'volume'
           const size = d ? (volume ? d.size_gib : d.quota_gib) : null
           const bytes = volume ? r.item?.size : r.item?.quota
+          const limit = size ? `${size} GiB` : !d && bytes ? fmtBytes(bytes) : null
           return <>
-            <td><span className="mono small">{r.key}</span><Comment text={d ? d.comment : r.item?.comment} />{r.item?.locked && <Badge tone="warn">locked</Badge>}</td>
+            <td className="token"><span className="mono small">{r.key}</span><Comment text={d ? d.comment : r.item?.comment} />{r.item?.locked && <Badge tone="warn">locked</Badge>}</td>
             <td>{volume ? 'volume' : 'dataset'}</td>
-            <td className="nowrap">{r.item?.used != null ? fmtBytes(r.item.used) : '—'}</td>
-            <td className="nowrap">{size ? `${size} GiB` : !d && bytes ? fmtBytes(bytes) : volume ? '—' : 'no quota'}</td>
+            <td>{[r.item?.used != null && `${fmtBytes(r.item.used)} used`, limit ? (volume ? `${limit} in size` : `at most ${limit}`) : !volume && 'no quota'].filter(Boolean).join(', ')}</td>
           </>
         })}
       {section('nfs', 'NFS shares', 'For Linux machines and Proxmox. Say per share which machines or networks may mount it.',
@@ -271,7 +277,7 @@ export default function NasSection({ conn, canWrite, locked, onSaved }: {
           const s = r.spec as NasNfsSpec | null
           const who = s ? [...s.machines, ...s.clients, ...s.networks] : r.item?.clients ?? []
           return <>
-            <td><span className="mono small">{r.key}</span><Comment text={s ? s.comment : r.item?.comment} /></td>
+            <td className="token"><span className="mono small">{r.key}</span><Comment text={s ? s.comment : r.item?.comment} /></td>
             <td className="small">{who.length ? who.join(', ') : <span className="warn-text">everyone</span>}</td>
             <td className="small">{(s ? s.readonly : r.item?.readonly) ? 'read only' : 'read and write'}{(s ? s.enabled : r.item?.enabled) === false && <Badge tone="off">disabled</Badge>}</td>
           </>
@@ -281,7 +287,7 @@ export default function NasSection({ conn, canWrite, locked, onSaved }: {
           const s = r.spec as NasSmbSpec | null
           return <>
             <td><strong>{r.key}</strong><Comment text={s ? s.comment : r.item?.comment} /></td>
-            <td className="mono small">{s ? s.path : r.item?.path}</td>
+            <td className="mono small token">{s ? s.path : r.item?.path}</td>
             <td className="small">{(s ? s.readonly : r.item?.readonly) ? 'read only' : 'read and write'}{(s ? s.enabled : r.item?.enabled) === false && <Badge tone="off">disabled</Badge>}</td>
           </>
         })}
@@ -311,33 +317,36 @@ function Section({ title, kind, empty, head, rows, cells, editable, busy, onAdd,
   const [showForeign, setShowForeign] = useState(false)
   const foreign = rows.filter((r) => r.status === 'foreign').length
   const shown = showForeign ? rows : rows.filter((r) => r.status !== 'foreign')
+  const entries = (r: Row): MenuEntry[] => {
+    const it = r.item
+    const theirs = !!it && (['conflict', 'foreign'].includes(it.status) || (it.status === 'ok' && !it.owned))
+    return [
+      ...(theirs ? [{ label: 'Take over…', icon: 'lock', note: 'Manage it with Proxer. Nothing changes on the NAS right now.', disabled: busy, onPick: () => onAdopt(r) }] : []),
+      ...(r.spec ? [{ label: 'Edit', icon: 'edit', disabled: busy, onPick: () => onEdit(r) }, { label: 'Remove…', icon: 'trash', note: kind === 'dataset' ? 'Only from this list: it stays on the NAS with its data.' : undefined, disabled: busy, onPick: () => onRemove(r) }] : []),
+    ]
+  }
   return (
-    <Card title={title} actions={editable && <button className="small" disabled={busy} onClick={onAdd}>{kind === 'dataset' ? '+ Dataset or volume' : `+ ${KIND[kind]}`}</button>}>
+    <Card title={title} actions={editable && <button className="small" disabled={busy} onClick={onAdd}><Icon name="plus" />{kind === 'dataset' ? 'New dataset or volume' : `New ${KIND[kind]}`}</button>}>
       <div className="stack tight">
         {shown.length === 0 ? <p className="muted">None managed by Proxer yet. {empty}</p> : (
-          <div className="table-wrap">
-            <table className="table integ-records">
-              <thead><tr><th>State</th>{head.map((h) => <th key={h}>{h}</th>)}<th>Details</th><th /></tr></thead>
+          <div>
+            <table className="table fold">
+              <thead><tr><th>State</th>{head.map((h) => <th key={h}>{h}</th>)}<th>Details</th><th aria-label="Actions" /></tr></thead>
               <tbody>
                 {shown.map((r) => {
                   const it = r.item
+                  const menu = editable ? entries(r) : []
                   return (
                     <tr key={`${r.key}/${r.status}/${it?.id}`} className={r.status === 'foreign' ? 'muted-row' : undefined}>
                       <td title={STATUS[r.status].help}><span className="row gap center nowrap"><Led tone={STATUS[r.status].tone} /> {STATUS[r.status].word}</span></td>
                       {cells(r)}
-                      <td className="small">
+                      <td className="small fold-mid">
                         {r.problem ? <div className="bad-text">{r.problem}</div> : it?.note && <div className={['error', 'conflict'].includes(it.status) ? 'bad-text' : 'muted'}>{it.note}</div>}
                         {it && it.changes.length > 0 && <ul className="integ-notes">{it.changes.map((c) => <li key={c.field}><span className="mono">{c.field}</span>: is {show(c.have)}, wanted {show(c.want)}</li>)}</ul>}
                         {it && it.unmapped.length > 0 && <div className="muted" title="Settings on the NAS that Proxer does not manage. They stay as they are.">not managed: {it.unmapped.join('; ')}</div>}
                         {it?.status === 'ok' && !it.owned && <Badge title="It was there already with these settings. Proxer did not create it and changes it only after you take it over.">not Proxer’s</Badge>}
                       </td>
-                      <td>
-                        <span className="row gap nowrap">
-                          {editable && r.spec && <button className="small" disabled={busy} aria-label={`Edit ${r.key}`} onClick={() => onEdit(r)}>Edit</button>}
-                          {editable && r.spec && <button className="small" disabled={busy} aria-label={`Remove ${r.key}`} onClick={() => onRemove(r)}>Remove</button>}
-                          {editable && it && (['conflict', 'foreign'].includes(it.status) || (it.status === 'ok' && !it.owned)) && <button className="small" disabled={busy} aria-label={`Take over ${r.key}`} title="Manage it with Proxer. Nothing changes on the NAS right now." onClick={() => onAdopt(r)}>Take over</button>}
-                        </span>
-                      </td>
+                      <td className="fold-menu">{menu.length > 0 && <RowMenu of={r.key} entries={menu} />}</td>
                     </tr>
                   )
                 })}

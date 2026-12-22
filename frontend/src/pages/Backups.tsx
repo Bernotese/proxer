@@ -24,7 +24,11 @@ const STEP: Record<BackupStep['state'], { tone: Tone | 'none'; word: string }> =
 }
 const RUN_LABEL: Partial<Record<JobAction, string>> = { 'nas-apply': 'Create on the NAS', deploy: 'Create the machine', 'pbs-apply': 'Set it up', 'vm-backup': 'Back up all machines now' }
 const KEEP: [keyof PbsKeep, string][] = [['last', 'newest'], ['daily', 'days'], ['weekly', 'weeks'], ['monthly', 'months'], ['yearly', 'years']]
+const KEEP_DEFAULT: PbsKeep = { last: 0, daily: 7, weekly: 4, monthly: 3, yearly: 0 }
 const POLL_MS = 15000
+/** What needs somebody comes first. */
+const ORDER: BackupState[] = ['failed', 'missing', 'overdue', 'unknown', 'ok', 'none']
+const keepText = (k: PbsKeep) => KEEP.filter(([n]) => k[n] > 0).map(([n, w]) => `${k[n]} ${w}`).join(', ')
 
 export default function Backups() {
   const { canWrite, limited, can, role } = useRole()
@@ -59,7 +63,8 @@ export default function Backups() {
     try { const job = await api.runJobDef(id); go(`/jobs/${job.id}`) } catch (e) { setError((e as Error).message) }
   }
   const connected = !!data?.connections.length
-  const machines = data?.machines ?? []
+  const machines = [...(data?.machines ?? [])].sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || a.name.localeCompare(b.name))
+  const plans = plansOf(machines)
   const count = (s: BackupState) => machines.filter((m) => m.state === s).length
   const bad = count('missing') + count('failed') + count('overdue')
   const nothing = !!setup && setup.setups.length === 0
@@ -91,9 +96,9 @@ export default function Backups() {
         {setup?.setups.filter((s) => !s.done).map((s) => <Guide key={s.id} guide={s} canWrite={canWrite} onRun={run} onJob={runJob} />)}
         {data && machines.length > 0 && (
           <Card title="Machines" actions={<span className="muted small">{bad ? `${bad} without a good backup` : count('ok') ? 'all backed up' : ''}</span>}>
-            <div className="table-wrap">
-              <table className="table">
-                <thead><tr><th>Machine</th><th>State</th><th>Newest backup</th><th>Size</th><th>Backups</th><th>Schedule</th><th aria-label="Actions" /></tr></thead>
+            <div>
+              <table className="table fold">
+                <thead><tr><th>Machine</th><th>State</th><th>Newest backup</th><th>Backups</th><th>Schedule</th><th aria-label="Actions" /></tr></thead>
                 <tbody>
                   {machines.map((m) => (
                     <MachineRow key={m.name} m={m} open={open === m.name} onToggle={() => setOpen(open === m.name ? null : m.name)}
@@ -104,7 +109,18 @@ export default function Backups() {
             </div>
           </Card>
         )}
-        {data && !limited && data.connections.map((c) => <Server key={c.id} id={c.id} name={c.name} endpoint={c.endpoint} machine={c.machine} />)}
+        {plans.length > 0 && (
+          <Card title="Schedules">
+            <ul className="nas-alerts">
+              {plans.map((p) => (
+                <li key={p.id}><Icon name="clock" />
+                  <span><a href={`#/jobs/def/${encodeURIComponent(p.id)}`}><strong>{p.name}</strong></a> <span className="muted">{p.schedules.map(describeCron).join(', ')},
+                    {' '}{p.machines.length === 1 ? p.machines[0] : `${p.machines.length} machines`}</span></span></li>
+              ))}
+            </ul>
+          </Card>
+        )}
+        {data && !limited && data.connections.map((c) => <Server key={c.id} {...c} onRun={canWrite ? (action) => run(action, c.id) : undefined} />)}
         {data && data.storages.some((s) => !data.connections.some((c) => c.storage === s.storage)) && (
           <Card title="Other backup storages in Proxmox">
             <ul className="nas-alerts">
@@ -120,23 +136,33 @@ export default function Backups() {
   )
 }
 
+/** The jobs that back up machines on a schedule, each with the machines it covers. */
+function plansOf(machines: BackupMachine[]) {
+  const plans = new Map<string, { id: string; name: string; schedules: string[]; machines: string[] }>()
+  for (const m of machines) for (const j of m.jobs) {
+    const p = plans.get(j.id) ?? { ...j, name: j.name || j.id, machines: [] }
+    p.machines.push(m.name)
+    plans.set(j.id, p)
+  }
+  return [...plans.values()].sort((a, b) => a.name.localeCompare(b.name))
+}
+
 function MachineRow({ m, open, onToggle, onRun }: { m: BackupMachine; open: boolean; onToggle: () => void; onRun?: () => void }) {
   const st = STATE[m.state]
   return (
     <Fragment>
       <tr>
-        <td><a href={machineHref(m.name)}><strong>{m.name}</strong></a></td>
+        <td className="token"><a href={machineHref(m.name)}><strong>{m.name}</strong></a></td>
         <td><Badge tone={st.tone === 'none' ? 'neutral' : st.tone} title={st.help}>{st.word}</Badge>
           {m.state === 'none' && <div className="muted small">{m.server ? 'the backup server itself' : 'not on Proxmox yet'}</div>}</td>
-        <td>{m.last ? <span title={when(m.last.time)}>{ago(m.last.time)}</span> : '—'}{m.last?.verified === 'ok' && <span className="muted small"> · verified</span>}</td>
-        <td className="nowrap">{m.last?.size ? fmtBytes(m.last.size) : '—'}</td>
-        <td>{m.count ? <button type="button" className="small" aria-expanded={open} onClick={onToggle}>{m.count}{open ? ' ▴' : ' ▾'}</button> : '0'}</td>
-        <td className="small">{m.jobs.length ? m.jobs.map((j) => <div key={j.id}><a href={`#/jobs/def/${encodeURIComponent(j.id)}`}>{j.schedules.map(describeCron).join(', ')}</a></div>) : m.state === 'none' ? '—' : <span className="warn-text">no job</span>}</td>
-        <td className="right">{onRun && <button type="button" className="small" aria-label={`Back up ${m.name} now`} onClick={onRun}>Back up now</button>}</td>
+        <td>{m.last && <><span title={when(m.last.time)}>{ago(m.last.time)}</span>{!!m.last.size && `, ${fmtBytes(m.last.size)}`}{m.last.verified === 'ok' && <span className="muted small"> · verified</span>}</>}</td>
+        <td>{m.count > 0 && <button type="button" className="small" aria-expanded={open} onClick={onToggle}>{m.count} {m.count === 1 ? 'backup' : 'backups'}{open ? ' ▴' : ' ▾'}</button>}</td>
+        <td className="small">{m.jobs.length ? m.jobs.map((j) => <div key={j.id}><a href={`#/jobs/def/${encodeURIComponent(j.id)}`}>{j.schedules.map(describeCron).join(', ')}</a></div>) : m.state === 'none' ? null : <span className="warn-text">no job</span>}</td>
+        <td className="fold-end">{onRun && <button type="button" className="small" aria-label={`Back up ${m.name} now`} onClick={onRun}>Back up now</button>}</td>
       </tr>
       {open && m.backups.length > 0 && (
-        <tr>
-          <td colSpan={7}>
+        <tr className="backup-more">
+          <td colSpan={6}>
             <ul className="backup-list" aria-label={`Backups of ${m.name}`}>
               {m.backups.map((b) => (
                 <li key={b.volid}><span>{when(b.time)}</span><span className="muted">{b.size ? fmtBytes(b.size) : ''}</span><span className="muted">{b.storage}</span>
@@ -211,7 +237,7 @@ export function SetupForm({ nas, onCancel, onDone }: { nas: BackupSetup['nas']; 
   const [address, setAddress] = useState('')
   const [gateway, setGateway] = useState('')
   const [schedule, setSchedule] = useState('0 2 * * *')
-  const [keep, setKeep] = useState<PbsKeep>({ last: 0, daily: 7, weekly: 4, monthly: 3, yearly: 0 })
+  const [keep, setKeep] = useState<PbsKeep>(KEEP_DEFAULT)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const ready = !!name && CIDR.test(address) && !!schedule && (where === 'nas' ? !!conn && /^[^/\s]+\/\S+$/.test(dataset) : /^[^\s:]+:\/\S+$/.test(nfs)) && KEEP.some(([k]) => keep[k] > 0)
@@ -284,15 +310,24 @@ export function KeepFields({ value, onChange }: { value: PbsKeep; onChange: (k: 
 const runText = (r: PbsRun | null) => (!r ? 'not set up' : `${r.state ? (r.state === 'OK' ? 'last run ok' : `last run: ${r.state}`) : 'has not run yet'}${r.ended ? `, ${ago(r.ended)}` : ''}${r.next ? ` · next ${when(r.next)}` : ''}`)
 const runTone = (r: PbsRun | null): Tone | 'none' => (!r || !r.state ? 'none' : r.state === 'OK' ? 'ok' : r.state.startsWith('WARNINGS') ? 'warn' : 'bad')
 
-function Server({ id, name, endpoint, machine }: { id: string; name: string; endpoint: string; machine: string | null }) {
+function Server({ id, name, endpoint, machine, onRun }: BackupOverview['connections'][number] & { onRun?: (action: 'pbs-check' | 'pbs-apply') => void }) {
   const [data, setData] = useState<BackupServer | null>(null)
+  const [conn, setConn] = useState<{ enabled: boolean; keep: PbsKeep } | null>(null)
   const [error, setError] = useState<string | null>(null)
-  useEffect(() => { api.backupServer(id).then(setData).catch((e) => setError((e as Error).message)) }, [id])
+  useEffect(() => {
+    api.backupServer(id).then(setData).catch((e) => setError((e as Error).message))
+    api.integration(id).then((d) => setConn({ enabled: d.enabled, keep: { ...KEEP_DEFAULT, ...(d.config.keep as Partial<PbsKeep> | undefined) } })).catch(() => {})
+  }, [id])
   const ds = data?.datastore
   const pct = ds?.total && ds.used != null ? Math.round((ds.used / ds.total) * 100) : null
   const open = data?.report ? data.report.counts.create + data.report.counts.update + data.report.counts.conflict : 0
   return (
-    <Card title={name} actions={<><a className="btn-link" href={endpoint} target="_blank" rel="noreferrer">Web interface</a><a className="btn-link" href={`#/integrations/${encodeURIComponent(id)}`}>Settings</a></>}>
+    <Card title={name} className="backup-server" actions={<span className="row gap center wrap">
+      {onRun && conn?.enabled && <>
+        <button title="Compare retention, garbage collection and verification on the backup server with this connection. Changes nothing." onClick={() => onRun('pbs-check')}><Icon name="eye" />Check</button>
+        <button title="Set retention, garbage collection and verification on the backup server. Removes no backup itself." onClick={() => onRun('pbs-apply')}><Icon name="play" />Apply</button>
+      </>}
+      <a className="btn-link" href={endpoint} target="_blank" rel="noreferrer">Web interface</a><a className="btn-link" href={`#/integrations/${encodeURIComponent(id)}`}>Connection</a></span>}>
       {error && <p className="status-line bad-text"><Led tone="bad" />{error}</p>}
       {!data && !error && <p className="muted" role="status">Reading the backup server…</p>}
       {data && ds && (
@@ -300,6 +335,7 @@ function Server({ id, name, endpoint, machine }: { id: string; name: string; end
           <p className="muted small">Proxmox Backup Server {data.version}{machine && <> on <a href={machineHref(machine)}>{machine}</a></>}{data.node.uptime ? ` · up ${fmtUptime(data.node.uptime)}` : ''}</p>
           {pct != null && <Meter label={`Datastore ${ds.name}`} value={pct} text={`${fmtBytes(ds.used!)} of ${fmtBytes(ds.total!)} (${pct}%)`} />}
           <dl className="facts wide">
+            {conn && <><dt>Kept per machine</dt><dd>{keepText(conn.keep)}</dd></>}
             <dt>Deduplication</dt><dd>{ds.dedup ? `${ds.dedup.toFixed(1)}×: ${fmtBytes(ds.data)} of backups in ${fmtBytes(ds.stored)}` : 'known after the first garbage collection'}</dd>
             {([['prune', 'Retention'], ['gc', 'Garbage collection'], ['verify', 'Verification']] as const).map(([k, label]) => (
               <Fragment key={k}><dt>{label}</dt><dd className="row gap center"><Led tone={runTone(data.runs[k])} /><span>{runText(data.runs[k])}</span></dd></Fragment>

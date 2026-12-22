@@ -8,7 +8,7 @@ export function connOf(d: IntegrationDetail): Integration {
   return conn
 }
 
-/** Every connection that can do one thing (dns, proxy), with its details. One that does not answer does not hold back the others. */
+/** Every connection that can do one thing (dns, proxy, nas), with its details. One that does not answer does not hold back the others. */
 export function useConnections(capability: string) {
   const [list, setList] = useState<IntegrationDetail[] | null>(null)
   const [error, setError] = useState<string | null>(null)

@@ -475,7 +475,9 @@ export type ApiToken = {
   envs: { env: string; name: string; level: EnvLevel }[]
 }
 export type Connection = { pinned_endpoint: string | null; tls: 'ca' | 'system' | 'off'; ca_file: string | null }
-export type NodesInfo = { ok: boolean; error?: string; nodes?: Record<string, unknown>[]; storages?: { storage: string; content?: string }[]; bridges?: string[] }
+/** A storage of the default node, as Proxmox reports it. */
+export type ProxmoxStorage = { storage: string; content?: string; node?: string; status?: string; plugintype?: string; shared?: number; disk?: number; maxdisk?: number }
+export type NodesInfo = { ok: boolean; error?: string; nodes?: Record<string, unknown>[]; storages?: ProxmoxStorage[]; bridges?: string[] }
 
 export type JobAction = 'plan' | 'apply' | 'configure' | 'check' | 'deploy' | 'destroy' | 'drift' | 'image-build' | 'power'
   | 'updates' | 'upgrade' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply'

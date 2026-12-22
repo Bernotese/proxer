@@ -57,14 +57,36 @@ describe('machines', () => {
     calls.backups = async () => overview([machine({}), machine({ name: 'db', vmid: 102, state: 'missing', last: null, count: 0, backups: [], jobs: [] }), machine({ name: 'pbs', state: 'none', server: true, last: null, count: 0, backups: [], jobs: [] })])
     await show()
     expect(text()).toContain('backed up')
-    expect(text()).toContain('2 h ago · verified')
+    expect(text()).toContain('2 h ago, 4.0 GB · verified')
     expect(text()).toContain('1 without a good backup')
     expect(text()).toContain('the backup server itself')
     expect(button('Back up pbs now')).toBeUndefined()
     await click('Back up db now')
     expect(ran).toEqual([['vm-backup', 'db']])
-    await click('1 ▾')
+    await click('1 backup ▾')
     expect(document.querySelectorAll('.backup-list li').length).toBe(1)
+  })
+
+  it('puts what needs somebody first and says which job backs up what', async () => {
+    const nightly = [{ id: 'backup-machines', name: 'All', schedules: ['0 2 * * *'] }]
+    calls.backups = async () => overview([machine({ name: 'a' }), machine({ name: 'b', state: 'overdue', jobs: nightly }), machine({ name: 'c', state: 'failed', jobs: [{ id: 'weekly', name: '', schedules: ['0 5 * * 0'] }] })])
+    await show()
+    expect([...document.querySelectorAll('tbody tr td:first-child')].map((x) => x.textContent)).toEqual(['c', 'b', 'a'])
+    const plans = [...document.querySelectorAll('.nas-alerts li')].map((x) => x.textContent)
+    expect(plans[0]).toMatch(/All.*2 machines/)
+    expect(plans[1]).toMatch(/weekly.*c$/)
+  })
+
+  it('checks and applies the settings of the backup server', async () => {
+    calls.integration = async () => ({ id: 'pbs', enabled: true, config: { keep: { daily: 14 } } })
+    calls.backupServer = async () => ({ version: '4.2', runs: { prune: null, gc: null, verify: null }, node: {}, report: null, datastore: { name: 'backup', total: 10, used: 5, dedup: null } })
+    await show()
+    expect(text()).toContain('14 days, 4 weeks, 3 months')
+    await click('Check')
+    await click('Apply')
+    expect(ran).toEqual([['pbs-check', 'pbs'], ['pbs-apply', 'pbs']])
+    await show({ scope: 'read', admin: false } as Partial<Me>)
+    expect(button('Apply')).toBeUndefined()
   })
 
   it('a limited account asks for its machines only', async () => {

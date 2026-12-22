@@ -26,11 +26,14 @@ const saved: Integration[] = []
 const text = () => document.body.textContent ?? ''
 const button = (label: string) => [...document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent) === label)
 const click = (label: string) => act(async () => { button(label)!.click() })
+/** The entries of a row's menu, opened. */
+const menu = async (of: string) => { await click(`Actions for ${of}`); return [...document.querySelectorAll<HTMLElement>('[role=menuitem]')] }
+const pick = async (of: string, label: string) => { const e = (await menu(of)).find((x) => x.textContent!.startsWith(label))!; await act(async () => { e.click() }) }
 const type = (el: Element, value: string) => act(async () => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, value)
   el.dispatchEvent(new Event('input', { bubbles: true }))
 })
-const render = (config = {}, props = {}) => act(async () => { root.render(<NasSection conn={conn(config)} canWrite locked={false} onSaved={() => {}} {...props} />) })
+const render = (config = {}, props = {}) => act(async () => { root.render(<NasSection conn={conn(config)} canWrite onSaved={() => {}} {...props} />) })
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -57,7 +60,7 @@ describe('datasets and shares', () => {
     expect(text()).not.toContain('tank/theirs')
     await click('Show 1 not managed by Proxer')
     expect(text()).toContain('tank/theirs')
-    expect(button('Take over tank/theirs')).toBeTruthy()
+    expect((await menu('tank/theirs')).map((e) => e.textContent)).toEqual([expect.stringContaining('Take over')])
   })
 
   it('takes over a conflict with the kind, key and id of the check', async () => {
@@ -68,13 +71,13 @@ describe('datasets and shares', () => {
     })
     await render({ smb: [{ name: 'media', path: '/mnt/tank/media', comment: '', readonly: true, browsable: true, purpose: 'default', enabled: true }] })
     expect(text()).toContain('readonly: is off, wanted on')
-    await click('Take over media')
+    await pick('media', 'Take over')
     expect(adopt).toHaveBeenCalledWith('nas', { kind: 'smb', key: 'Media', id: 7 })
   })
 
   it('adds an NFS share only when it says who may mount it', async () => {
     await render({ datasets: [dataset] })
-    await click('+ NFS share')
+    await click('New NFS share')
     await type(document.querySelector('input[placeholder="/mnt/tank/media"]')!, '/mnt/tank/media')
     expect(button('Add NFS share')!.disabled).toBe(true)
     await act(async () => { [...document.querySelectorAll('label')].find((l) => l.textContent!.includes('web01'))!.querySelector('input')!.click() })
@@ -87,7 +90,7 @@ describe('datasets and shares', () => {
   it('keeps the dialog open with the reason when saving fails', async () => {
     calls.saveIntegration = async () => { throw new Error('datasets: not allowed') }
     await render()
-    await click('+ Dataset or volume')
+    await click('New dataset or volume')
     await type(document.querySelector('input[placeholder="tank/media"]')!, 'tank/new')
     await click('Add dataset')
     expect(text()).toContain('datasets: not allowed')
@@ -96,15 +99,15 @@ describe('datasets and shares', () => {
 
   it('says that removing a dataset keeps its data', async () => {
     await render({ datasets: [dataset] })
-    await click('Remove tank/media')
+    await pick('tank/media', 'Remove')
     expect(vi.mocked(window.confirm).mock.calls[0][0]).toContain('never deletes a dataset')
     expect(saved[0].config.datasets).toEqual([])
   })
 
   it('offers no change to a viewer', async () => {
     await render({ datasets: [dataset] }, { canWrite: false })
-    expect(button('Edit tank/media')).toBeUndefined()
-    expect(button('+ NFS share')).toBeUndefined()
+    expect(button('Actions for tank/media')).toBeUndefined()
+    expect(button('New NFS share')).toBeUndefined()
   })
 })
 
