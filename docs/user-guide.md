@@ -284,6 +284,8 @@ many there are. The page changes nothing itself; every part opens the page behin
   updates, pending reboots, certificates that failed or expire, missing or damaged backups, schedules that cannot run,
   drift, and workspace files that do not load. A failed run is gone from here once a later run of the same job on the
   same target has succeeded. Without anything to show the list is not there.
+- **Apps:** every [app](#apps-finished-applications): whether it answers, its last 24 hours, its machine and the last
+  backup of that machine. Without an app this part is not there.
 - **Machines:** VMs, containers and hardware with their state, the answers of their services in the last 24 hours, load,
   last backup, drift and pending updates. What needs a look comes first.
 - **Where there is room:** the memory each Proxmox node has given to Proxer's machines, what everything else on it uses
@@ -1768,7 +1770,47 @@ on the machine needs, or one that comes from the baseline, cannot be removed thi
 ### Apps: finished applications
 
 An *app set* combines modules into an application, an *app* is one installation of it on a machine
-([app-sets.md](app-sets.md)). For now they are installed through the API, the CLI or an AI agent:
+([app-sets.md](app-sets.md)). The page **Apps** (`#/apps`) lists them: does the app answer, did it all day, where does
+it run, and how old is the last backup.
+
+**Add an app:** choose a set. One that is only in the hub is fetched first. Then the form asks for
+
+- the **machine**. The one that fits best is at the top, with what speaks against the others. **Look at the machines**
+  reads over SSH what is there: free space and memory, Docker, database servers, mounted disks and shares. It changes
+  nothing and only runs when you press it. If nothing fits, the form says which size a new machine should have.
+- the **settings** of the set, for example where the data lives: a folder next to the app, a mounted share, or a folder
+  you name.
+- the **database**, when the app needs one: in a container of the app, on a server that is there, or on a new one. The
+  machine, the ID and the database cannot be changed after the first save.
+- the **address**. Type the DNS name, and Proxer suggests the DNS connection, the proxy and a certificate that fit it.
+  Without a name the app is reached at the address and port of its machine.
+
+*What will happen* next to it follows every change: errors, what is set up where, the containers with their ports, and
+what the DNS and proxy connections have for the name already. If something else has the address, you decide whether
+Proxer may take it over. **Save and install** starts the run, **Save only** leaves the machine as it is.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/app-dark.png">
+  <img src="screenshots/app-light.png" alt="The page of an app that does not answer: the chain from its address to its backup, cut before the app">
+</picture>
+
+**The page of an app** starts with a chain: address, proxy, app, database server, machine, node, backup. Each part says
+how it is, and the line is cut before a part that is broken. So a proxy that does not get through looks different from
+an app that is down. Below it are the service checks, the last runs and what the app is made of.
+
+- **Change** opens the form again. What you save is on the machine only after the next install.
+- **Update to ...** appears when the workspace has a newer version of the set. Saving it changes nothing on the machine
+  yet; **Install ...** then backs up the machine and updates the app. Without a backup it stops, unless you take the tick
+  away.
+- **Set up again** checks every part and repairs what differs.
+- **Remove** takes the app off its machine with its DNS record and proxy host. Folders, volumes, the database and the
+  generated passwords stay.
+- **Forget** only takes the app out of Proxer. It keeps running.
+
+An account limited to some machines sees and changes the apps on them. Giving an app a DNS name, or fetching a set from
+the hub, needs an account that reaches everything.
+
+The same without the UI:
 
 ```bash
 curl -s -H "$H" $P/api/app-sets/notes                                   # its questions

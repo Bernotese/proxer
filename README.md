@@ -13,8 +13,8 @@ with everything kept as plain YAML in a git repository.
 - **Machines.** Click a VM or LXC container together and see the plan before anything changes on Proxmox. Physical
   Linux machines can be looked after too.
 - **Software.** Docker, Nginx, PostgreSQL, a firewall and more are modules from the [hub](docs/hub.md), ticked per
-  machine; your own is a few lines of YAML. [App sets](docs/app-sets.md) such as Paperless-ngx and Immich set up a whole
-  application (through the API or an AI agent for now).
+  machine; your own is a few lines of YAML. Under **Apps**, [app sets](docs/app-sets.md) such as Paperless-ngx and Immich set up a whole
+  application, with its address and backup.
 - **Network.** Addresses, DNS records, reverse proxy hosts and Let's Encrypt certificates, on the systems you already
   run (Pi-hole, AdGuard Home, Technitium, UniFi, Cloudflare, Nginx Proxy Manager).
 - **Storage and backups.** Backups to a Proxmox Backup Server with restore tests, and shares on TrueNAS.
@@ -65,10 +65,10 @@ the key with the fingerprint `SHA256:SZahR/rTR5M2j36AI/OT0wnCl7is821kuNDbO4wqw0g
     </td>
     <td width="50%">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/machine-new-step1-dark.png">
-        <img src="docs/screenshots/machine-new-step1-light.png" alt="New machine, step 1 of 4">
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/app-dark.png">
+        <img src="docs/screenshots/app-light.png" alt="The page of an app: its address, proxy, machine and backup, and whether it answers">
       </picture>
-      <b>New machine.</b> Four steps from the name to the rollout, with a summary beside the form.
+      <b>Apps.</b> From the address to the backup on one page, and whether the app answers.
     </td>
   </tr>
   <tr>
