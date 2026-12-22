@@ -224,6 +224,44 @@ def test_a_machine_stays_the_machine_it_is(team):
     assert "prod01" not in c.get("/api/machine-groups").text
 
 
+def test_apps_follow_their_machine(team):
+    c, olga = team
+    spec = {"id": "note", "name": "Note", "instances": "name", "inputs": {"name": {}, "text": {}},
+            "steps": [{"command": {"cmd": "true", "creates": "/"}}],
+            "remove": [{"command": {"cmd": "true", "creates": "/"}}]}
+    assert c.put("/api/modules/note", json={"spec": spec}).status_code == 200
+    aset = {"id": "note", "name": "Note", "version": "1.0.0", "secrets": {"key": {}},
+            "ask": {"text": {"type": "string"}},
+            "modules": [{"id": "note", "inputs": {"text": "{{ values.text }}{{ secrets.key }}"}}]}
+    assert c.put("/api/app-sets/note", json={"spec": aset}).status_code == 200
+    c.post("/api/secrets", json={"name": "prod/key", "value": "example-value"})
+    app = lambda i, machine, **values: {"app": {"id": i, "set": "note", "machine": machine, "values": values}}  # noqa: E731
+    assert c.post("/api/apps", json=app("shop", "prod01")).status_code == 201
+    group(c, ["test01"], "read")
+    assert olga.post("/api/apps/preview", json=app("mine", "test01")["app"]).json()["ok"]
+    assert olga.post("/api/apps", json=app("mine", "test01")).status_code == 403
+    group(c, ["test01"], "run")
+    assert olga.post("/api/apps", json=app("mine", "test01")).status_code == 201
+    # its own generated secret may be used, others not
+    uses = [a for a in c.get("/api/secret-approvals").json() if a["place"] == "_app.mine"]
+    assert [(a["secret"], a["state"]) for a in uses] == [("inputs/_app.mine/key", "approved")]
+    r = olga.put("/api/apps/mine", json=app("mine", "test01", text="${secret:prod/key}"))
+    assert r.status_code == 403 and "prod/key" in r.text
+    r = olga.put("/api/apps/mine", json=app("mine", "test01", text="${secret:inputs/_app.shop/key}"))
+    assert r.status_code == 403
+    assert [a["app"]["id"] for a in olga.get("/api/apps").json()["apps"]] == ["mine"]
+    for path in ("apps", "app-sets", "app-sets/note", "modules/note", "secrets", "secret-approvals",
+                 "usage/machine/test01", "usage/module/note"):
+        r = olga.get(f"/api/{path}")
+        assert r.status_code == 200 and "shop" not in r.text and "prod01" not in r.text, (path, r.text)
+    assert olga.get("/api/apps/shop").status_code == 404 and olga.delete("/api/apps/shop").status_code == 404
+    assert olga.post("/api/apps", json=app("other", "prod01")).status_code == 403
+    for action in ("app-install", "app-remove"):
+        assert start(olga, action, "shop").status_code == 403 and start(olga, action, "ghost").status_code == 403
+    assert olga.put("/api/app-sets/note", json={"spec": aset}).status_code == 403
+    assert done(olga, start(olga, "app-install", "mine"))["machines"] == ["test01"]
+
+
 def test_tokens_and_mcp_follow_the_same_rules(team):
     c, _ = team
     tok = c.post("/api/tokens", json={"name": "agent", "scope": "write"}).json()["token"]
@@ -319,7 +357,8 @@ def test_every_route_is_open_filtered_or_closed_on_purpose(env):  # noqa: F811
         GET jobs/{job_id}/stream|POST jobs|POST jobs/{job_id}/cancel|POST jobs/{job_id}/rerun|GET job-defs
         GET job-defs/{job_id}|POST job-defs/{job_id}/run|GET secret-envs|GET secret-approvals
         POST secret-approvals/approve|POST secret-approvals/revoke|GET secrets|POST secrets|GET secrets/audit
-        GET usage/{kind}/{ident}
+        GET usage/{kind}/{ident}|GET apps|POST apps|POST apps/preview|GET apps/{app_id}|PUT apps/{app_id}
+        DELETE apps/{app_id}|GET app-sets|GET app-sets/{set_id}
         POST secrets/generate|GET secrets/usage|GET secrets/{name:path}|PUT secrets/{name:path}
         DELETE secrets/{name:path}|POST secrets/{name:path}/reveal|POST mcp|GET mcp
         """.strip().replace("\n        ", "|").strip().split("|"))

@@ -82,6 +82,7 @@ The UI, the API and this guide use these words in one meaning each.
 | **Revert** | Resolve infrastructure drift by putting the spec's value back on Proxmox (an apply; you review it on the Rollout page first). |
 | **Adopt** | Resolve infrastructure drift the other way: write Proxmox's value into the spec (a commit). |
 | **Fix** | Resolve guest drift: a configure run on that machine. |
+| **App set**, **app** | A template of an application made of modules, `sets/<id>/<version>/`, and one installation of it on a machine, `apps/<id>.yaml` ([app-sets.md](app-sets.md)). |
 | **Connection** | One external application Proxer manages over its API (a DNS server, Nginx Proxy Manager), `integrations/<id>.yaml`. Listed under Integrations. |
 | **Take over** | Make a DNS record, a proxy host or a dataset or share on a NAS that exists already, and that Proxer did not create, one of Proxer's, so an apply may change it. |
 | **Proxy host** | One entry of Nginx Proxy Manager: a set of domain names forwarded to a target. Proxer identifies it by its domain names. |
@@ -1697,6 +1698,21 @@ There are two ways, and they differ in what happens on the machine:
 The button is there for modules that say how they are removed (*Removal* on the module's page). A module that another one
 on the machine needs, or one that comes from the baseline, cannot be removed this way.
 
+### Apps: finished applications
+
+An *app set* combines modules into an application, an *app* is one installation of it on a machine
+([app-sets.md](app-sets.md)). For now they are installed through the API, the CLI or an AI agent:
+
+```bash
+curl -s -H "$H" $P/api/app-sets/notes                                   # its questions
+curl -s -H "$H" -X POST $P/api/apps/preview -d '{"id": "notes", "set": "notes", "machine": "docker01", "values": {}}'
+curl -s -H "$H" -X POST $P/api/apps -d '{"app": {"id": "notes", "set": "notes", "machine": "docker01", "values": {}}}'
+proxer app install notes        # in the container; `proxer app list` shows every app
+proxer app remove notes         # its data and generated passwords stay
+```
+
+The machine's module list shows what an app brings. You change it in the app, not on the machine.
+
 ### Service checks: does it really answer?
 
 A run that installed everything without an error does not yet mean that the service works. Modules can therefore
@@ -2118,6 +2134,7 @@ route of the API that is not on the short list below.
 | Subnets and addresses | `list_subnets`, `get_subnet`, `save_subnet`, `delete_subnet`, `next_free_address`, `reserve_address`, `release_address`, `scan_subnet` |
 | Import of Proxmox VMs | `import_candidates`, `import_preview`, `import_vms`, `manage_imported_vm` |
 | Modules and baseline | `list_modules`, `get_module`, `list_step_types`, `validate_module`, `save_module`, `delete_module`, `get_baseline`, `save_baseline`, `get_variables`, `get_usage` |
+| Apps | `list_apps`, `get_app`, `preview_app`, `save_app`, `forget_app`, `list_app_sets`, `get_app_set`, `check_app_set`, `save_app_set`, `delete_app_set` |
 | Hub | `hub_list`, `hub_refresh`, `hub_updates`, `hub_preview`, `hub_install`, `hub_update`, `hub_remove`, `hub_install_set`, `hub_image_preview`, `hub_add_image`, `hub_update_image` |
 | Images | `list_images`, `image_catalog`, `preview_image`, `save_image`, `delete_image` |
 | Runs | `start_job`, `get_job`, `list_jobs`, `cancel_job`, `rerun_job` |
@@ -2135,7 +2152,7 @@ route of the API that is not on the short list below.
 - The server's `instructions` (sent at `initialize`) describe the cycle every change follows: read, change
   the spec, preview, run, verify.
 - `guide` explains the concepts and has one topic per kind of work, each a step list that names the tools in
-  order: `start`, `machines`, `addresses`, `software`, `images`, `runs`, `updates`, `import`, `connections`, `jobs`,
+  order: `start`, `machines`, `addresses`, `software`, `apps`, `images`, `runs`, `updates`, `import`, `connections`, `jobs`,
   `secrets`, `safety`, `files` (every workspace file format) and `limits`. The same texts are MCP
   resources (`proxer://guide/<topic>`).
 - `get_schema` gives the JSON Schema of every workspace file, `list_actions` every action of a run with
@@ -2256,6 +2273,7 @@ proxer …`. The commands run as the `proxer` user.
 | `proxer deploy [VM] [--allow-destroy] [--allow-replace [--replace-vmid ID]...]` | Apply and configure, with the same rule |
 | `proxer configure [VM] [--check]` | Run the modules (or check them) |
 | `proxer drift` | Drift check |
+| `proxer app list`, `proxer app install ID`, `proxer app remove ID` | Apps: every app and whether it answers; set one up on its machine; take it off again (data stays) |
 | `proxer services [VM]` | Do the services answer? Asks the service checks of one machine or of all |
 | `proxer image build ID` | Build an image |
 | `proxer dns check [CONNECTION]`, `proxer dns apply [CONNECTION] [--keep]` | Check or apply the DNS records of one connection, or of every enabled DNS connection (`--keep`: do not remove records that are no longer wanted) |

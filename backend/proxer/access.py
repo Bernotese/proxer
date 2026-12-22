@@ -43,6 +43,8 @@ Machines = dict[str, set[str]] | None
 MACHINE_ACTIONS = {"apply", "deploy", "configure", "check", "updates", "upgrade", "power", "destroy",
                    "service-check", "vm-backup", "module-remove"}
 
+APP_ACTIONS = {"app-install", "app-remove"}  # on the machine of the app they name
+
 # What a limited account may change on a machine. Its name, VM ID, network, login and tags say which machine
 # this is and which jobs reach it: with them a spec could be pointed at somebody else's machine.
 FREE_FIELDS = {"description", "cores", "memory_mb", "disk", "disks", "container", "image", "started", "on_boot",
@@ -67,6 +69,9 @@ _OPEN_PATHS: list[tuple[str, re.Pattern[str]]] = [(m, re.compile(f"^/api/{p}$"))
     ("POST", "auth/(login|logout|password)"),
     ("GET", f"(modules(/{_NAME})?|images(/catalog)?|baseline|settings(/connection)?|nodes|proxmox/check)"),
     ("GET", "container-templates"),
+    ("GET", f"(apps|app-sets)(/{_NAME})?"),
+    ("POST", "apps(/preview)?"),
+    ("(PUT|DELETE)", f"apps/{_NAME}"),
     ("GET", "(vms|hosts|status|plan|rollout|drift|updates|vulns|service-checks|backups)"),
     ("POST", "(preview|plan/preview|images/preview|cron/preview|drift/adopt)"),
     ("GET", f"jobs(/{_NAME}(/stream)?)?"),
@@ -124,9 +129,13 @@ def changed_fields(old: Machine, new: Machine) -> list[str]:
 
 # --- runs --------------------------------------------------------------------------------------
 def run_machines(action: str, target: str | None, jobdef: JobDef | None = None,
-                 machines: Callable[[], list[Machine]] = list) -> list[str] | None:
+                 machines: Callable[[], list[Machine]] = list,
+                 app_machine: Callable[[str], str | None] = lambda _: None) -> list[str] | None:
     """The machines a run works on. None: it is not (only) about machines it names, such as a run on
     everything, a drift check, an image build or a job with such a step."""
+    if action in APP_ACTIONS:  # the target is an app
+        name = app_machine(target or "")
+        return [name] if name else None
     if jobdef is None:
         return [target] if target and action in MACHINE_ACTIONS else None
     from .pipelines import SCOPED, _structure
@@ -147,7 +156,8 @@ def check_run(machines: Machines, action: str, options: dict[str, Any], names: l
         return
     if names is None:
         raise AccessDenied(f"your access is limited to some machines: name one of them for '{action}'"
-                           if action in MACHINE_ACTIONS else
+                           if action in MACHINE_ACTIONS else "no such app on your machines"
+                           if action in APP_ACTIONS else
                            "your access is limited to some machines, and this run is not about these only")
     if not names:
         raise AccessDenied("this run matches no machine you have access to")

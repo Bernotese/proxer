@@ -22,6 +22,7 @@ from starlette.requests import ClientDisconnect
 from . import __version__, logs
 from .access import Access, AccessDenied, Machines, changed_fields, check_request, need, run_machines
 from .access_api import register as register_access
+from .apps_api import register as register_apps
 from .auth import (
     COOKIE,
     MAX_PASSWORD,
@@ -57,6 +58,7 @@ from .config import (
 )
 from .doctor import run_checks
 from .engine import EngineError, containers
+from .engine.appsets import APP_SECRETS, AppSet, AppSetError
 from .engine.cron import validate as validate_cron
 from .engine.modules import (
     Module,
@@ -94,6 +96,7 @@ from .models import (
     NODE_RE,
     RESERVED_NAMES,
     VM,
+    App,
     Baseline,
     Certificate,
     Host,
@@ -309,7 +312,8 @@ async def lifespan(_: FastAPI):
     for kind, broken in (("vms", store.broken_vms()), ("hosts", store.broken_hosts()),
                          ("images", store.broken_images()),
                          ("jobs", store.broken_jobdefs()), ("integrations", store.broken_integrations()),
-                         ("certificates", store.broken_certificates()), ("subnets", store.broken_subnets())):
+                         ("certificates", store.broken_certificates()), ("subnets", store.broken_subnets()),
+                         ("apps", store.broken_apps())):
         for name, why in broken.items():  # the name already carries its folder (vms/x.yaml)
             log.warning("%s: %s does not load and is ignored: %s", kind, name, str(why)[:300])
     scheduler.start()
@@ -341,7 +345,8 @@ PUBLIC_API = {"/api/auth/login", "/api/auth/status", "/api/health", "/api/auth/o
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 # POSTs that change nothing: a read-only token may use them.
 READ_ONLY_POSTS = {"/api/preview", "/api/plan/preview", "/api/secrets/generate", "/api/job-defs/preview-hosts",
-                   "/api/cron/preview", "/api/images/preview", "/api/hub/refresh"}
+                   "/api/cron/preview", "/api/images/preview", "/api/hub/refresh", "/api/apps/preview",
+                   "/api/app-sets/check"}
 # Authenticated by the job's own trigger token, not a session (see hook_job).
 HOOKS = "/api/hooks/"
 # The UI's own security headers. Swagger UI (/api/docs) loads its JS and CSS from a CDN, so it gets none.
@@ -850,12 +855,14 @@ def info() -> dict:
 
 SCHEMAS: dict[str, type[BaseModel]] = {"vm": VM, "image": Image, "module": Module, "settings": Settings,
                                        "baseline": Baseline, "job": JobDef, "integration": Integration,
-                                       "certificate": Certificate, "host": Host, "subnet": Subnet}
+                                       "certificate": Certificate, "host": Host, "subnet": Subnet,
+                                       "app": App, "app-set": AppSet}
 
 
 @app.get("/api/schema/{kind}")
 def schema(kind: str) -> dict:
     """JSON Schema of a workspace file type: vm, host, image, module, settings, baseline, job, certificate, subnet,
+    app, app-set (sets/<id>/<version>/set.yaml),
     integration (the provider-specific ``config`` of a connection: GET /api/integrations/types)."""
     model = SCHEMAS.get(kind)
     if not model:
@@ -1162,7 +1169,7 @@ def get_logs(limit: int = 200, level: str = "info", after: int = 0, q: str = "")
 # --- vms -----------------------------------------------------------------------
 class EffectiveModule(BaseModel):
     id: str
-    source: str  # baseline | vm
+    source: str  # baseline | vm | app:<id>
 
 
 class VMOut(BaseModel):
@@ -1196,6 +1203,7 @@ def _machine_out(vm: Machine, baseline: Baseline | None = None, mods: dict[str, 
                                "guest is not assigned (add it to the machine or to the baseline)" if have else
                     "the disk layout has partitions, but the module 'disks' that sets them up on the guest is "
                     "not installed (install it from the hub, then add it to the machine or to the baseline)"]
+    warnings = [*warnings, *store.app_problems(vm.name)]
     return {"secrets_set": store.secret_keys(vm.name), "drift": drift, "modules_effective": eff,
             "module_warnings": warnings}
 
@@ -1364,7 +1372,8 @@ def _machine_preview(vm: Machine) -> dict[str, str]:
                 check_lines(mod, inputs, ctx)
         except (ValueError, TypeError) as e:
             steps = [f"  ! {e}"]
-        lines += [f"{mod.name} ({mod.id})" + ("  [baseline]" if src == "baseline" else ""), *steps]
+        origin = "  [baseline]" if src == "baseline" else f"  [app {src[4:]}]" if src.startswith("app:") else ""
+        lines += [f"{mod.name} ({mod.id}){origin}", *steps]
     data = vm.model_dump(mode="json", exclude_none=True)
     for sel in data.get("modules", []):
         mod = mods.get(ModuleSelection(**sel).key)
@@ -2021,6 +2030,11 @@ def secret_usage() -> dict[str, list[dict]]:
     for vm in store.list_machines():
         scan([m.inputs for m in vm.modules], "host" if isinstance(vm, Host) else "vm", vm.name)
     scan([m.inputs for m in store.load_baseline().modules], "baseline", "baseline")
+    for app_ in store.list_apps():
+        try:
+            scan([m.inputs for m in store.app_modules(app_)[0]], "app", app_.id)
+        except AppSetError:
+            scan(app_.values, "app", app_.id)
     for jd in store.list_jobdefs():
         scan(jd.model_dump(mode="json"), "job", jd.id)
     for integ in store.list_integrations():
@@ -2047,6 +2061,7 @@ def secret_usage() -> dict[str, list[dict]]:
             scope = parts[0]
             kind, ident = ("baseline", "baseline") if scope == BASELINE_SECRETS else \
                 ("job", scope[len(JOB_SECRETS):]) if scope.startswith(JOB_SECRETS) else \
+                ("app", scope[len(APP_SECRETS):]) if scope.startswith(APP_SECRETS) else \
                 ("host" if store.try_host(scope) else "vm", scope)
             add(e["name"], kind, ident)
     return out
@@ -2083,7 +2098,8 @@ def get_usage(kind: str, ident: str, request: Request) -> dict[str, list[dict]]:
     def shown(node: Node) -> bool:
         k, name = node
         return not limited or (sees(name) if k in ("vm", "host") else name in jobs if k == "job"
-                               else k not in ("certificate", "integration"))
+                               else k not in ("certificate", "integration", "app") or (
+                                   k == "app" and sees(getattr(store.try_app(name), "machine", None))))
 
     found = Usage(store, secret_usage(), stored).of(kind, ident, shown)
     if found is None:
@@ -2347,7 +2363,8 @@ def start_job(body: JobIn, request: Request) -> dict:
     or none for every enabled one that is due; options.force renews before it is due), service-check (ask the
     service checks of the modules; target = machine or all; the answers are in GET /api/service-checks),
     module-remove (take a module off a machine: run its `remove` steps, then drop it from the spec; target =
-    machine, options.module = its id, or <id>@<instance> for one of several copies).
+    machine, options.module = its id, or <id>@<instance> for one of several copies), app-install and app-remove
+    (set an app up on its machine, or take it off again; target = app id).
     apply options: allow_destroy (+ destroy_vmids), allow_replace (+ replace_vms: the replacements of the
     reviewed plan; without the list a replace needs a target machine)."""
     source = "api" if getattr(request.state, "token", None) else "ui"
@@ -2942,6 +2959,9 @@ def _commit_author(request: Request) -> str | None:
 
 
 register_hub(app, hub=hub, author=_commit_author, approvals=_approvals)
+register_apps(app, store=store, engine=engine, hub=hub, runs=runner.all, commit=_commit, actor=_actor,
+              author=_commit_author, machines=_machines, approvals=_approvals, check_rights=_check_secret_rights,
+              secret_names=_selection_secrets)
 
 
 def _install_for_setup(kind: str, name: str, request: Request) -> None:

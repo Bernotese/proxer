@@ -8,6 +8,8 @@
     jobs/<id>.yaml     job definitions: pipelines of stages and steps, with triggers and notifications
     integrations/<id>.yaml  connections to external applications (DNS servers, ...)
     subnets/<id>.yaml  networks and the address ranges Proxer assigns from
+    apps/<id>.yaml     apps: an app set on a machine, with the answers to its questions
+    sets/<id>/<version>/  the app sets they are made from
     AGENTS.md          how the files fit together (for people and AIs); rewritten on start
     .proxer/           runtime data, git-ignored: jobs, drift, secrets, addresses, SSH state
 """
@@ -30,15 +32,19 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, Field, ValidationError
 
-from .engine.modules import Module, load_modules
+from .engine import appsets
+from .engine.appsets import AppSetError, LoadedSet, load_set, secret_name
+from .engine.modules import SECRET_REF, SEMVER_RE, Module, load_modules, version_tuple
 from .grants import Grants
 from .models import (
     BASELINE_MODULES,
     ID_RE,
+    INSTANCE_RE,
     LEGACY_BASELINE_MODULES,
     LEGACY_DEFAULT_IMAGE,
     NAME_RE,
     VM,
+    App,
     Baseline,
     Certificate,
     DiskLayout,
@@ -98,6 +104,8 @@ class Store:
         self.integrations_dir = root / "integrations"
         self.certificates_dir = root / "certificates"
         self.subnets_dir = root / "subnets"
+        self.apps_dir = root / "apps"
+        self.sets_dir = root / "sets"
         self.state_dir = root / ".proxer"  # runtime data, not committed
         # Read-modify-write of secrets.yml, outputs.json, updates.json and VM files: API requests run in
         # parallel threads (security review #18).
@@ -410,14 +418,22 @@ class Store:
                     self.vault.put(name, str(value), "password", f"input {key} of module {sel.key} ({scope})", actor)
 
     def selections(self, vm: Machine, baseline: Baseline | None = None) -> list[tuple[str, dict, str]]:
-        """The modules that run on a VM: (key, inputs, 'baseline'|'vm'), baseline ones first.
-        The key is the module's id, or ``<id>@<instance>`` for one of several copies."""
+        """The modules that run on a VM: (key, inputs, 'baseline'|'vm'|'app:<id>'), baseline ones first, those of
+        its apps last. The key is the module's id, or ``<id>@<instance>`` for one of several copies. An app that
+        does not work out (app_problems) has no modules here."""
         b = baseline if baseline is not None else self.load_baseline()
         own = [(m.key, m.inputs, "vm") for m in vm.modules]
+        taken = {m.key for m in vm.modules}
+        for app in self.list_apps(vm.name):
+            try:
+                mine = self.app_modules(app)[0]
+            except AppSetError:
+                continue
+            own += [(m.key, m.inputs, f"app:{app.id}") for m in mine if m.key not in taken]
+            taken |= {m.key for m in mine}
         if not (b.enabled and vm.baseline and vm.name not in b.exclude):
             return own
-        keys = {m.key for m in vm.modules}
-        return [(m.key, m.inputs, "baseline") for m in b.modules if m.key not in keys] + own
+        return [(m.key, m.inputs, "baseline") for m in b.modules if m.key not in taken] + own
 
     def run_secrets(self, vm: Machine | str, baseline: Baseline | None = None) -> dict[str, dict[str, str]]:
         """Stored secret inputs of the modules that run on a VM: {module id: {key: value}}. A module from
@@ -431,6 +447,8 @@ class Store:
         stored = self.load_secrets()
         out: dict[str, dict[str, str]] = {}
         for mid, _, source in self.selections(vm, baseline):
+            if source.startswith("app:"):  # they name their secrets themselves (appsets.derive)
+                continue
             scope = BASELINE_SECRETS if source == "baseline" else vm.name
             mine = stored.get(scope, {}).get(mid)
             if mine:
@@ -779,6 +797,133 @@ class Store:
             if scan:
                 data[subnet_id] = scan
             self._save_json("subnet-scans.json", data)
+
+    # --- apps (apps/<id>.yaml) and the sets they are made from (sets/<id>/<version>/) --------
+    def list_apps(self, machine: str | None = None) -> list[App]:
+        return [a for a in self._app_files() if isinstance(a, App) and machine in (None, a.machine)]
+
+    def broken_apps(self) -> dict[str, str]:
+        return dict(a for a in self._app_files() if not isinstance(a, App))
+
+    def _app_files(self) -> Iterator[App | tuple[str, str]]:
+        """Every app, or (file, reason) for one that does not load."""
+        for p in sorted(self.apps_dir.glob("*.yaml")):
+            try:
+                yield self._read_app(p)
+            except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError) as e:
+                yield f"apps/{p.name}", " ".join(str(e).split())[:300]
+
+    def get_app(self, app_id: str) -> App | None:
+        """None when there is no such file. Raises for a file that does not load."""
+        p = self.apps_dir / f"{app_id}.yaml"
+        return self._read_app(p) if INSTANCE_RE.match(app_id) and p.exists() else None
+
+    def _read_app(self, p: Path) -> App:
+        return App(**{**(yaml.safe_load(p.read_text()) or {}), "id": p.stem})
+
+    def save_app(self, app: App, actor: str = "user") -> None:
+        """Secret answers go to the vault under ``inputs/_app.<id>/``; an empty one keeps the stored value."""
+        app = app.model_copy(deep=True)
+        found = self.get_set(app.set, app.version)
+        for key, spec in (found.spec.ask if found and found.spec else {}).items():
+            if spec.type != "secret":
+                continue
+            value = app.values.pop(key, None)
+            if isinstance(value, str) and value.startswith((VAULT_REF, SECRET_REF)):
+                app.values[key] = value
+                self.vault.delete(secret_name(app.id, key), actor)
+            elif value not in (None, ""):
+                self.vault.put(secret_name(app.id, key), str(value), "password", f"{key} of the app {app.id}", actor)
+        with self.lock:
+            _write_yaml(self.apps_dir / f"{app.id}.yaml", app.model_dump(mode="json", exclude_defaults=True))
+
+    def delete_app(self, app_id: str, actor: str = "user") -> bool:
+        """Take the app out of the spec, with the secrets a person typed in. Those Proxer generated stay in the
+        vault: the data on the machine may need them (the password of a database), and an app with the same id gets
+        them again."""
+        p = self.apps_dir / f"{app_id}.yaml"
+        if not INSTANCE_RE.match(app_id) or not p.exists():
+            return False
+        with self.lock:
+            app = self.try_app(app_id)
+            found = self.get_set(app.set, app.version) if app else None
+            p.unlink()
+            for key, spec in (found.spec.ask if found and found.spec else {}).items():
+                if spec.type == "secret":
+                    self.vault.delete(secret_name(app_id, key), actor)
+        return True
+
+    def try_app(self, app_id: str) -> App | None:
+        try:
+            return self.get_app(app_id)
+        except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError):
+            return None
+
+    def app_modules(self, app: App) -> tuple[list[ModuleSelection], list[ModuleSelection]]:
+        """(its own modules, the shared ones it needs on the machine). Raises AppSetError with the reason."""
+        found = self.get_set(app.set, app.version)
+        if found is None:
+            raise AppSetError(f"the set {app.set} {app.version} is not in the workspace")
+        if found.spec is None or found.errors:
+            raise AppSetError(f"the set {app.set} {app.version}: {'; '.join(found.errors)}")
+        prefix = secret_name(app.id, "")
+        stored = {e["name"][len(prefix):] for e in self.vault.list(prefix)} \
+            if any(s.type == "secret" for s in found.spec.ask.values()) else set()
+        return appsets.derive(found.spec, Path(found.path), app, stored)
+
+    def app_problems(self, machine: str) -> list[str]:
+        """Why apps of a machine have no modules, or not all of them."""
+        out = []
+        vm = self.try_machine(machine)
+        taken = {m.key: f"the module list of {machine}" for m in vm.modules} if vm else {}
+        for app in self.list_apps(machine):
+            try:
+                for m in self.app_modules(app)[0]:
+                    if m.key in taken:
+                        out.append(f"app '{app.id}': '{m.key}' is in {taken[m.key]} too")
+                    taken.setdefault(m.key, f"the app '{app.id}'")
+            except AppSetError as e:
+                out.append(f"app '{app.id}': {e}")
+        return out
+
+    def list_sets(self) -> list[LoadedSet]:
+        """Every version of every set, the newest version of each first."""
+        out = []
+        for d in sorted(p for p in self.sets_dir.glob("*") if p.is_dir() and INSTANCE_RE.match(p.name)):
+            versions = [v for v in d.iterdir() if v.is_dir() and SEMVER_RE.match(v.name)]
+            out += [load_set(v) for v in sorted(versions, key=lambda v: version_tuple(v.name), reverse=True)]
+        return out
+
+    def get_set(self, set_id: str, version: str = "") -> LoadedSet | None:
+        """One version of a set, the newest without ``version``."""
+        if not INSTANCE_RE.match(set_id) or (version and not SEMVER_RE.match(version)):
+            return None
+        if not version:
+            names = [v.name for v in (self.sets_dir / set_id).glob("*") if v.is_dir() and SEMVER_RE.match(v.name)]
+            if not names:
+                return None
+            version = max(names, key=version_tuple)
+        folder = self.sets_dir / set_id / version
+        return load_set(folder) if folder.is_dir() else None
+
+    def save_set(self, set_id: str, version: str, yaml_text: str, files: dict[str, str]) -> None:
+        """Write ``sets/<id>/<version>/``; it holds exactly these files afterwards."""
+        folder = self.sets_dir / set_id / version
+        folder.mkdir(parents=True, exist_ok=True)
+        for p in folder.iterdir():
+            if p.is_file() and p.name not in files:
+                p.unlink()
+        for name, text in {**files, appsets.SET_FILE: yaml_text}.items():
+            (folder / name).write_text(text if text.endswith("\n") or not text else text + "\n")
+
+    def delete_set(self, set_id: str, version: str) -> bool:
+        folder = self.sets_dir / set_id / version
+        if self.get_set(set_id, version) is None:
+            return False
+        shutil.rmtree(folder)
+        if not any(folder.parent.iterdir()):
+            folder.parent.rmdir()
+        return True
 
     # --- certificates (certificates/<id>.yaml; the folder appears with the first one) -------
     def list_certificates(self) -> list[Certificate]:

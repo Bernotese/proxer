@@ -141,7 +141,7 @@ export type VM = {
 export type VMOut = {
   vm: VM; secrets_set: string[]; address: string | null; drift: number
   /** What runs on the VM in run order: baseline modules (unless excluded) and its own. */
-  modules_effective: { id: string; source: 'baseline' | 'vm' }[]
+  modules_effective: { id: string; source: 'baseline' | 'vm' | `app:${string}` }[]
   module_warnings: string[]
 }
 
@@ -465,6 +465,7 @@ export type NodesInfo = { ok: boolean; error?: string; nodes?: Record<string, un
 export type JobAction = 'plan' | 'apply' | 'configure' | 'check' | 'deploy' | 'destroy' | 'drift' | 'image-build' | 'power'
   | 'updates' | 'upgrade' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply'
   | 'pbs-check' | 'pbs-apply' | 'vm-backup' | 'certificate' | 'service-check' | 'module-remove'
+  | 'app-install' | 'app-remove'
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 export type Job = {
   id: string; action: JobAction | 'pipeline'; target: string | null; options: Record<string, unknown>; source: string
@@ -576,10 +577,10 @@ export type EnvSubjects = {
   users: { name: string; role: UserRole; display_name: string }[]; roles: UserRole[]
   tokens: { name: string; scope: TokenScope }[]
 }
-export type SecretUse = { kind: 'vm' | 'host' | 'baseline' | 'job' | 'module' | 'integration' | 'settings'; id: string; generate: boolean }
+export type SecretUse = { kind: 'vm' | 'host' | 'baseline' | 'job' | 'app' | 'module' | 'integration' | 'settings'; id: string; generate: boolean }
 export type UsageKind = 'machine' | 'module' | 'job'
 export type UsageRef = {
-  kind: 'vm' | 'host' | 'baseline' | 'module' | 'job' | 'image' | 'certificate' | 'integration' | 'secret'
+  kind: 'vm' | 'host' | 'baseline' | 'module' | 'job' | 'app' | 'image' | 'certificate' | 'integration' | 'secret'
   id: string; how: string[]; missing: boolean
 }
 export type Usage = { used_by: UsageRef[]; uses: UsageRef[] }
@@ -603,7 +604,7 @@ export type SecretApproval = {
 export type SecretAudit = { t: number; action: string; name: string; actor: string; kind?: string; value?: string }
 
 // GET /api/variables (proxer/variables.py): every variable, read-only; secrets only as set/unset
-export type VarSource = 'default' | 'baseline' | 'machine' | 'unset'
+export type VarSource = 'default' | 'baseline' | 'machine' | 'app' | 'unset'
 export type VarInput = {
   key: string; label: string; type: InputType; required: boolean; help: string; expr: string; secret: boolean
   value: unknown; default: unknown; source: VarSource; templated: boolean; missing: boolean
@@ -612,7 +613,7 @@ export type VarInput = {
 export type VarModule = {
   module: string; name: string; category: string; icon: string; exists: boolean
   inputs: VarInput[]; errors: string[]; vault_refs: string[]
-  origin?: 'baseline' | 'vm'; overrides_baseline?: boolean; drift?: number
+  origin?: 'baseline' | 'vm' | `app:${string}`; overrides_baseline?: boolean; drift?: number
 }
 export type VarMachine = {
   name: string; description: string; baseline: boolean; baseline_note: string

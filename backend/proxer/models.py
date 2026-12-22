@@ -480,6 +480,31 @@ class ModuleSelection(BaseModel):
         return f"{self.id}@{self.instance}" if self.instance else self.id
 
 
+class App(BaseModel):
+    """One installation of an app set on a machine (apps/<id>.yaml). Its modules come from the set and the answers
+    each time they are needed (engine/appsets.py); nothing of them is written into the machine's file."""
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(description="Also the name of the app's module copies, e.g. compose-app@<id>.")
+    name: str = Field("", max_length=80, description="Shown name; empty = the name of the set.")
+    set: str = Field(description="Id of the app set (sets/<set>/<version>/).")
+    version: str = Field("", description="Version of the set. Left out in an API request: the newest one here.")
+    machine: str = Field(description="VM, container or physical host the app runs on. Fixed once it is saved.")
+    values: dict[str, Any] = Field(default_factory=dict, description="Answers to the questions of the set (`ask`). A "
+                                   "secret one goes to the secret store, or names an entry there (vault:<name>).")
+
+    @field_validator("id", "set")
+    @classmethod
+    def _id(cls, v: str) -> str:
+        if not INSTANCE_RE.match(v) or v in RESERVED_NAMES:
+            raise ValueError("up to 32 lowercase letters, digits and dashes")
+        return v
+
+    @field_validator("machine")
+    @classmethod
+    def _machine(cls, v: str) -> str:
+        return _match(NAME_RE, "machine name", v) or v
+
+
 class VM(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 

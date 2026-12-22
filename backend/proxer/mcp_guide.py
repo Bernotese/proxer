@@ -441,11 +441,43 @@ LIMITS_HEAD = """\
 Every tool is one call of Proxer's REST API with your token. The calls below have no tool, on purpose:
 """
 
+APPS = """\
+# Apps: finished applications from app sets
+
+An app set (sets/<id>/<version>/) is a template of an application: questions, generated secrets, the modules that set
+it up and their files, usually a compose file. An app (apps/<id>.yaml) is one installation of a set on a machine. Its
+modules come from the set and the answers on every run; do not add them to the machine yourself.
+
+Install
+1. list_app_sets, get_app_set(id): `set.ask` holds the questions with type, default and required.
+2. Pick a machine that is there (list_vms), or create one first: `set.machine` says what it should have.
+3. preview_app({id, set, machine, values}). `errors` must be empty. Tell the user which containers start, and every
+   entry of `risks` in full.
+4. save_app(app, create=true), start_job('app-install', id), get_job(run, wait=50), get_app(id): status ok.
+Secrets of the set are generated on the first run. An answer of type secret goes to the secret store; give
+`vault:<name>` to use an entry that exists.
+
+Change: save_app with the whole app and new values, then app-install. New version of the set (`update` in get_app):
+the same with that `version`.
+Remove: ask the user, then start_job('app-remove', id). Containers go; data, generated secrets and shared modules
+such as docker stay. The same id installed again finds its data and passwords.
+
+Write a set
+set.yaml has id, name, version (MAJOR.MINOR.PATCH), ask {key: {type, label, default, required, ...}} (types as in
+module inputs), secrets {key: {length}}, machine {cores, memory_mb, root_gb} and modules:
+- {id: docker, shared: true}: belongs to the machine, added when it is missing.
+- {id: compose-app, inputs: {compose: {template: compose.yaml}, env: "DB_PASSWORD={{ secrets.db_password }}"}}:
+  belongs to the app. Strings and {template: file} may use app.id, app.name, app.machine, values.<question>,
+  secrets.<key>; {file: name} takes a file as it is. `once: true` for a module that has no `instances`.
+A set holds no commands and names no secret of the store. Use fixed image versions. check_app_set, then save_app_set.
+"""
+
 TOPICS: dict[str, tuple[str, str]] = {
     "start": ("Concepts, the change-preview-run cycle, first calls", START),
     "machines": ("Create, change, power, remove and replace VMs; drift", MACHINES),
     "addresses": ("Subnets, free addresses for machines, reservations", ADDRESSES),
     "software": ("Modules, baseline, hub, writing a module", SOFTWARE),
+    "apps": ("App sets and apps: install, change, remove, write a set", APPS),
     "images": ("OS images: add, build, update", IMAGES),
     "runs": ("Start a run, wait for it, read its result", RUNS),
     "updates": ("Update checks, vulnerabilities, staged upgrades", UPDATES),

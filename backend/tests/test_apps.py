@@ -1,0 +1,282 @@
+"""App sets and the apps made from them: the format, the modules they give, install, change and removal."""
+import time
+
+import pytest
+import yaml
+from test_api import env  # noqa: F401
+from test_module_copies import _app
+from test_modules import LocalWithFacts
+
+from proxer.engine import appsets
+from proxer.engine.appsets import AppSet, compose_services, derive, lint_set
+from proxer.models import App, ModuleSelection
+
+SET = """\
+id: notes
+name: Notes
+version: 1.0.0
+category: Documents
+ask:
+  port: {type: int, default: 8000, label: Port}
+  title: {type: string, required: true, label: Title}
+  mail_password: {type: secret, label: Mail password}
+secrets:
+  db_password: {length: 40}
+modules:
+  - {id: base-tool, shared: true, inputs: {text: from the set}}
+  - id: app
+    inputs:
+      text: "{{ values.title | upper }}"
+      password: "{{ secrets.db_password }}"
+"""
+
+
+def _write(folder, text, **files):
+    folder.mkdir(parents=True)
+    (folder / "set.yaml").write_text(text)
+    for name, content in files.items():
+        (folder / name.replace("__", ".")).write_text(content)
+    return folder
+
+
+# --- the format ------------------------------------------------------------------------------------------
+def test_derive_and_files(tmp_path):
+    folder = _write(tmp_path / "x/1.0.0", "", compose__yaml="ports: ['{{ values.port }}:80'] # {{ app.id }}",
+                    raw__txt="{{.Name}}")
+    spec = AppSet(**(yaml.safe_load(SET) | {"id": "x", "modules": [
+        {"id": "compose-app", "inputs": {"compose": {"template": "compose.yaml"}, "note": {"file": "raw.txt"},
+                                         "port": "{{ values.port }}", "env": "A={{ secrets.db_password }}\n"
+                                         "B={{ values.mail_password }}"}},
+        {"id": "router", "once": True}, {"id": "docker", "shared": True}]}))
+    assert lint_set(spec, folder) == []
+    app = App(id="one", set="x", version="1.0.0", machine="web", values={"title": "t", "port": "81"})
+    own, shared = derive(spec, folder, app, set())
+    assert [m.key for m in own] == ["compose-app@one", "router"] and [m.id for m in shared] == ["docker"]
+    inp = own[0].inputs
+    assert inp["compose"] == "ports: ['81:80'] # one" and inp["note"] == "{{.Name}}" and inp["port"] == 81
+    assert inp["env"] == "A=${secret:inputs/_app.one/db_password|generate,length=40,charset=alnum}\nB="
+    app.values["mail_password"] = "vault:mail/smtp"
+    assert derive(spec, folder, app, set())[0][0].inputs["env"].endswith("B=${secret:mail/smtp}")
+    del app.values["mail_password"]
+    assert derive(spec, folder, app, {"mail_password"})[0][0].inputs["env"].endswith(
+        "B=${secret:inputs/_app.one/mail_password}")
+
+
+@pytest.mark.parametrize("change, error", [
+    ({"modules": [{"id": "app", "inputs": {"text": "{{ values.nope }}"}}]}, "there is no values.nope"),
+    ({"modules": [{"id": "app", "inputs": {"text": "{{ secrets['no'] }}"}}]}, "there is no secrets.no"),
+    ({"modules": [{"id": "app", "inputs": {"text": "{{ secret('x') }}"}}]}, "secret() works in modules only"),
+    ({"modules": [{"id": "app", "inputs": {"text": "${secret:other}"}}]}, "cannot name a secret of the store"),
+    ({"modules": [{"id": "app", "inputs": {"password": "vault:other"}}]}, "cannot name a secret of the store"),
+    ({"modules": [{"id": "app", "inputs": {"text": {"file": "../set.yaml"}}}]}, "not a file of the set"),
+    ({"modules": [{"id": "app", "inputs": {"text": {"template": "no.txt"}}}]}, "has no file 'no.txt'"),
+    ({"modules": [{"id": "app", "inputs": {"text": "{{ oops"}}]}, "not a valid template"),
+    ({"modules": [{"id": "docker", "shared": True}]}, "at least one has to belong to the app"),
+    ({"secrets": {"title": {}}}, "a question and a generated secret"),
+    ({"ask": {"Bad": {"type": "string"}}, "modules": [{"id": "app"}]}, "input 'Bad'"),
+])
+def test_lint(tmp_path, change, error):
+    spec = AppSet(**(yaml.safe_load(SET) | change))
+    assert any(error in e for e in lint_set(spec, _write(tmp_path / "s", ""))), lint_set(spec, tmp_path / "s")
+
+
+def test_a_set_that_does_not_load(tmp_path):
+    bad = appsets.load_set(_write(tmp_path / "notes/1.0.0", SET + "commands: [rm -rf /]\n"))
+    assert bad.spec is None and "commands" in bad.errors[0]
+    other = appsets.load_set(_write(tmp_path / "notes/2.0.0", SET))
+    assert "the folder is notes/2.0.0" in other.errors[0]
+
+
+def test_what_a_compose_file_starts():
+    text = yaml.safe_dump({"services": {
+        "web": {"image": "nginx:1.29", "ports": ["80:80"], "volumes": ["./data:/data", "db:/var"]},
+        "agent": {"image": "agent", "privileged": True, "network_mode": "host", "cap_add": ["SYS_ADMIN"],
+                  "volumes": ["/var/run/docker.sock:/var/run/docker.sock:ro", "/:/host"]}}}, sort_keys=False)
+    web, agent = compose_services([ModuleSelection(id="compose-app@x", inputs={"compose": text, "name": "x"})])
+    assert web == {"module": "compose-app@x", "service": "web", "image": "nginx:1.29", "ports": ["80:80"], "risks": []}
+    risks = " ".join(agent["risks"])
+    for word in ("privileged", "network_mode", "SYS_ADMIN", "docker.sock", "reaches / of", "no fixed image version"):
+        assert word in risks
+
+
+# --- the API ----------------------------------------------------------------------------------------------
+@pytest.fixture
+def c(env, tmp_path):  # noqa: F811
+    c, main = env, env.main
+    c.dir = tmp_path / "machine"
+    c.dir.mkdir()
+    main.engine.connect = lambda vm, host: LocalWithFacts()
+    main.engine.health_sleep = lambda s: None
+    main.engine._client_or_none = lambda: None
+    spec = _app(tmp_path)
+    # the password ends up on the machine, so a test can see which one it was
+    spec["steps"].append({"file": {"dest": f"{c.dir}/{{{{ inputs.name }}}}.pw", "content": "{{ inputs.password }}",
+                                   "owner": "", "group": "", "sensitive": True}})
+    assert c.put("/api/modules/app", json={"spec": spec | {"requires": ["base-tool"]}}).status_code == 200
+    tool = {"id": "base-tool", "name": "Tool", "inputs": {"text": {"type": "string", "default": "x"}},
+            "steps": [{"command": {"cmd": f"echo {{{{ inputs.text }}}} > {c.dir}/tool", "creates": f"{c.dir}/tool"}}]}
+    other = {"id": "other", "name": "Other", "steps": [{"command": {"cmd": f"touch {c.dir}/other",
+                                                                    "creates": f"{c.dir}/other"}}],
+             "checks": [{"name": "There", "command": f"test -f {c.dir}/other"}]}
+    for m in (tool, other):
+        assert c.put(f"/api/modules/{m['id']}", json={"spec": m}).status_code == 200
+    vm = {"name": "web", "vmid": 120, "baseline": False, "modules": [{"id": "other"}],
+          "networks": [{"bridge": "vmbr0", "mode": "static", "address": "10.0.0.5/24", "gateway": "10.0.0.1"}]}
+    assert c.post("/api/vms", json=vm).status_code == 201
+    assert c.put("/api/app-sets/notes", json={"yaml": SET}).status_code == 200
+    return c
+
+
+def _job(c, action, target, **options):
+    r = c.post("/api/jobs", json={"action": action, "target": target, "options": options})
+    assert r.status_code == 200, r.text
+    while (j := c.get(f"/api/jobs/{r.json()['id']}").json())["status"] in ("queued", "running"):
+        time.sleep(0.02)
+    return j
+
+
+APP = {"id": "one", "set": "notes", "machine": "web", "values": {"title": "hello", "mail_password": "mail-secret"}}
+
+
+def test_preview_save_install_remove(c):
+    store = c.main.store
+    p = c.post("/api/apps/preview", json=APP).json()
+    assert p["ok"] and p["set"]["version"] == "1.0.0" and "mail-secret" not in str(p)
+    assert [(m["module"], m["state"]) for m in p["modules"]] == [("base-tool", "add"), ("app@one", "app")]
+    assert p["secrets"] == [{"name": "inputs/_app.one/db_password", "generate": True, "exists": False}]
+    assert store.list_apps() == []
+
+    r = c.post("/api/apps", json={"app": APP})
+    assert r.status_code == 201, r.text
+    assert r.json()["added"] == ["base-tool"] and r.json()["status"] == "none"
+    text = (c.ws / "apps/one.yaml").read_text()
+    assert yaml.safe_load(text) == {"id": "one", "set": "notes", "version": "1.0.0", "machine": "web",
+                                    "values": {"title": "hello"}}
+    head = store.commit_detail(store.head())
+    assert {f["path"] for f in head["files"]} == {"apps/one.yaml", "vms/web.yaml"}  # one commit for both
+    vm = c.get("/api/vms/web").json()
+    assert [m["id"] for m in vm["vm"]["modules"]] == ["other", "base-tool"]
+    assert {"id": "app@one", "source": "app:one"} in vm["modules_effective"]
+    assert c.post("/api/apps", json={"app": APP}).status_code == 409
+    assert store.vault.get("inputs/_app.one/mail_password") == "mail-secret"
+    uses = {(a["place"], a["module"], a["secret"], a["state"]) for a in c.get("/api/secret-approvals").json()}
+    assert ("_app.one", "app@one", "inputs/_app.one/db_password", "approved") in uses
+
+    _job(c, "service-check", "web")
+    j = _job(c, "app-install", "one")
+    assert j["status"] == "succeeded", j["log"]
+    assert j["machines"] == ["web"]
+    assert (c.dir / "one").read_text() == "HELLO\n" and (c.dir / "tool").read_text() == "from the set\n"
+    assert not (c.dir / "other").exists()  # not a module of the app
+    password = store.vault.get("inputs/_app.one/db_password")
+    assert len(password) == 40 and (c.dir / "one.pw").read_text().strip() == password and password not in str(j)
+    out = c.get("/api/apps/one").json()
+    assert out["status"] == "ok" and out["last_run"]["action"] == "app-install" and out["problem"] == ""
+
+    # a run of the whole machine covers the app; a run of the app leaves the checks of the others alone
+    assert _job(c, "configure", "web")["status"] == "succeeded"
+    assert _job(c, "app-install", "one")["status"] == "succeeded"
+    assert {x["module"] for m in c.get("/api/service-checks").json()["machines"] for x in m["checks"]} == \
+        {"app@one", "other"}
+    # everything that shows a machine's modules knows it
+    machine = next(m for m in c.get("/api/variables").json()["machines"] if m["name"] == "web")
+    assert next(m for m in machine["modules"] if m["module"] == "app@one")["origin"] == "app:one"
+    used = c.get("/api/usage/machine/web").json()["used_by"]
+    assert any((u["kind"], u["id"]) == ("app", "one") for u in used)
+    assert "app one" in c.post("/api/preview", json=vm["vm"]).json()["modules (run order)"]
+    assert _job(c, "module-remove", "web", module="app@one")["status"] == "failed"
+
+    j = _job(c, "app-remove", "one")
+    assert j["status"] == "succeeded", j["log"]
+    assert not (c.dir / "one").exists() and (c.dir / "data-one").is_dir() and not (c.ws / "apps/one.yaml").exists()
+    assert [m["id"] for m in c.get("/api/vms/web").json()["vm"]["modules"]] == ["other", "base-tool"]
+    # what the data may need stays, what a person typed in goes
+    assert store.vault.exists("inputs/_app.one/db_password") and not store.vault.exists("inputs/_app.one/mail_password")
+    assert not any(a["place"] == "_app.one" for a in c.get("/api/secret-approvals").json())
+    assert c.post("/api/apps", json={"app": APP}).status_code == 201
+    assert _job(c, "app-install", "one")["status"] == "succeeded"
+    assert store.vault.get("inputs/_app.one/db_password") == password
+
+
+def test_two_apps_change_and_new_version(c):
+    for i in ("one", "two"):
+        assert c.post("/api/apps", json={"app": APP | {"id": i, "values": {"title": i}}}).status_code == 201
+        assert _job(c, "app-install", i)["status"] == "succeeded"
+    assert (c.dir / "one").read_text() == "ONE\n" and (c.dir / "two").read_text() == "TWO\n"
+    body = {"app": APP | {"values": {"title": "new"}}}
+    assert c.put("/api/apps/two", json=body).status_code == 400
+    assert c.put("/api/apps/one", json={"app": APP | {"machine": "elsewhere"}}).status_code == 422
+    # a new version changes nothing until the app is moved to it
+    v2 = SET.replace("1.0.0", "1.1.0").replace("| upper", "| lower")
+    assert c.put("/api/app-sets/notes?create=true", json={"yaml": SET}).status_code == 409
+    assert c.put("/api/app-sets/notes?create=true", json={"yaml": v2}).status_code == 200
+    assert c.get("/api/app-sets/notes").json()["versions"] == ["1.1.0", "1.0.0"]
+    assert c.get("/api/apps/one").json()["update"] == "1.1.0"
+    assert _job(c, "app-install", "one")["status"] == "succeeded" and (c.dir / "one").read_text() == "ONE\n"
+    r = c.put("/api/apps/one", json={"app": APP | {"version": "1.1.0", "values": {"title": "New"}}})
+    assert r.status_code == 200 and r.json()["update"] is None
+    assert _job(c, "app-install", "one")["status"] == "succeeded" and (c.dir / "one").read_text() == "new\n"
+    assert c.delete("/api/app-sets/notes?version=1.0.0").status_code == 409  # two uses it
+    assert c.request("DELETE", "/api/modules/app").status_code == 409
+    # taking it out of the workspace only: it keeps running
+    assert "still there" in c.delete("/api/apps/two").json()["note"] and (c.dir / "two").exists()
+    assert c.delete("/api/app-sets/notes?version=1.0.0").json() == {"ok": True}
+
+
+def test_what_is_refused(c):
+    def errors(**kw):
+        p = c.post("/api/apps/preview", json=APP | kw).json()
+        assert c.post("/api/apps", json={"app": APP | kw}).status_code == 422
+        return " ".join(p["errors"])
+
+    assert "Title is required" in errors(values={})
+    assert "Port" in errors(values={"title": "x", "port": "many"}) and "no question 'x'" in errors(values={"x": 1})
+    assert "no machine 'nope'" in errors(machine="nope")
+    assert c.post("/api/apps/preview", json=APP | {"set": "nope"}).status_code == 422
+    vm = c.get("/api/vms/web").json()["vm"]
+    vm["modules"].append({"id": "app", "instance": "one"})
+    assert c.put("/api/vms/web", json=vm).status_code == 200
+    assert "has 'app@one' already" in errors()
+    vm["modules"][-1] = {"id": "app", "instance": "mine", "inputs": {"name": "one"}}
+    assert c.put("/api/vms/web", json=vm).status_code == 200
+    assert "the same copy" in errors()
+    # a set that needs a module nobody has
+    text = SET.replace("notes", "bad").replace("id: base-tool", "id: missing-tool")
+    assert c.put("/api/app-sets/bad", json={"yaml": text}).status_code == 200
+    assert "neither in the workspace nor in the hub" in errors(set="bad")
+    assert c.put("/api/app-sets/bad", json={"yaml": SET}).status_code == 400
+    assert c.put("/api/app-sets/bad", json={"yaml": text, "files": {"../x": ""}}).status_code == 422
+    r = c.post("/api/app-sets/check", json={"yaml": SET.replace("values.title", "values.titel")}).json()
+    assert not r["ok"] and "values.titel" in r["errors"][0]
+
+
+def test_broken_files_do_not_stop_the_machine(c):
+    assert c.post("/api/apps", json={"app": APP}).status_code == 201
+    (c.ws / "apps/bad.yaml").write_text("set: [")
+    (c.ws / "sets/notes/1.0.0/set.yaml").write_text(SET.replace("| upper", "| nofilter"))
+    out = c.get("/api/apps").json()
+    assert "apps/bad.yaml" in out["broken"] and "nofilter" in out["apps"][0]["problem"]
+    assert any("app 'one'" in w for w in c.get("/api/vms/web").json()["module_warnings"])
+    j = _job(c, "configure", "web")
+    assert j["status"] == "succeeded" and any("app 'one'" in x for x in j["log"])
+    assert _job(c, "app-install", "one")["status"] == "failed" and _job(c, "app-remove", "no")["status"] == "failed"
+
+
+def test_missing_modules_come_from_the_hub(c, monkeypatch):
+    hub = c.main.hub
+    offered = {"id": "helper", "compatible": True}
+    monkeypatch.setattr(hub, "catalog", lambda: {"modules": [offered]})
+
+    def install(mid, author=None):
+        spec = {"id": mid, "name": "Helper", "steps": []}
+        with c.main.store.change("hub", author):
+            c.main.store.save_module(mid, yaml.safe_dump(spec), None, None)
+
+    monkeypatch.setattr(hub, "install", install)
+    assert c.put("/api/app-sets/notes", json={"yaml": SET.replace("{id: base-tool, shared: true, inputs: {text: "
+                                                                 "from the set}}", "{id: helper, shared: true}")
+                                             }).status_code == 200
+    assert c.post("/api/apps/preview", json=APP).json()["install_from_hub"] == ["helper"]
+    assert c.post("/api/apps", json={"app": APP, "install_modules": False}).status_code == 409
+    r = c.post("/api/apps", json={"app": APP})
+    assert r.status_code == 201 and r.json()["installed"] == ["helper"] == r.json()["added"], r.text

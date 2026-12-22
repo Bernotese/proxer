@@ -14,7 +14,8 @@ read live as the actual state.
 Read first: [docs/architecture.md](docs/architecture.md) (design, data flow, API table),
 [docs/engine-plan.md](docs/engine-plan.md) (plan and roadmap, section 13 = next milestones),
 [docs/modules.md](docs/modules.md) (module format), [docs/hub.md](docs/hub.md) (the hub: contract of index, lock file,
-API and migration), [docs/user-guide.md](docs/user-guide.md),
+API and migration),
+[docs/app-sets.md](docs/app-sets.md) (app sets and apps), [docs/user-guide.md](docs/user-guide.md),
 [docs/first-deploy.md](docs/first-deploy.md), [docs/reference.md](docs/reference.md) (installer, paths,
 environment variables, CLI), [docs/development.md](docs/development.md), [docs/ci.md](docs/ci.md).
 The README is the short overview with screenshots; details belong in `docs/`.
@@ -58,6 +59,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/hub.py          Hub client (docs/hub.md): indexes and their cache, archive rules, hub.lock.yaml, states,
                          install / update / remove, images, sets, upload; hub_api.py: the /api/hub routes
   proxer/hub_snapshot/   Copy of the official hub inside the package (index.json + archives); `make hub-snapshot`
+  proxer/apps_api.py     Routes of the apps and of the workspace's app sets (/api/apps, /api/app-sets); docs/app-sets.md
   proxer/proxy_api.py    Routes of the proxy hosts of a connection (/api/integrations/{id}/proxy...: last check,
                          editor options, take over, import with preview)
   proxer/nas_api.py      Routes of a NAS connection (/api/integrations/{id}/nas...: last check, live overview, take over)
@@ -71,7 +73,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/auth.py         Users and roles (scrypt), signed session cookie, API tokens with scopes, lockout
   proxer/cli.py          `proxer serve|passwd|user|token|doctor|trust|set|plan|apply|deploy|configure|
                          drift|services|dns check|dns apply|proxy check|proxy apply|nas check|nas apply|
-                         pbs check|pbs apply|vm-backup|image build|cert issue|renew|list|
+                         pbs check|pbs apply|vm-backup|app list|install|remove|image build|cert issue|renew|list|
                          hub list|install|update|remove|refresh|backup|restore|version` (+ `acme-hook`, called by Certbot)
   proxer/logs.py         Logging setup: levels, redaction of secrets, in-memory buffer for /api/logs
   proxer/doctor.py, backup.py, config.py
@@ -87,6 +89,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
     modules.py           Load + lint modules, ordering (requires/order), check/fix, handlers, facts
     steps.py             The ten step types: package, apt_repo, file, template, directory, line,
                          download, service, user, command
+    appsets.py           App sets: format, lint, from an app to its modules (Store.selections), what a compose file starts
     images.py            Cloud image → verified download → build VM (import-from) → template, one per image
     dns.py               DNS records on connections: wanted records, diff with ownership, apply, take over
     proxy.py             Proxy hosts on Nginx Proxy Manager: diff with ownership, store certificates (upload,

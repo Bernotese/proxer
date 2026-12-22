@@ -42,7 +42,7 @@ INSTRUCTIONS = (
     "software on the guests through modules, job definitions (pipelines), connections to DNS, proxy and NAS, "
     "certificates and a secret store. The workspace is the desired state, Proxmox is read live. "
     "Call guide() first: it explains the concepts and has one topic per kind of work (machines, addresses, software, "
-    "images, runs, updates, import, connections, jobs, secrets, safety, files, limits). "
+    "apps, images, runs, updates, import, connections, jobs, secrets, safety, files, limits). "
     "Every change is the same cycle: read (list_*, get_*, get_schema), change the spec (save_*: one git commit, "
     "nothing happens on Proxmox yet), preview (rollout_preview, plan), run (start_job, then get_job with wait "
     "until it has ended; list_actions has every action and its options), verify (status, get_drift). "
@@ -164,6 +164,10 @@ ACTIONS: dict[str, tuple[str, str]] = {  # action -> (what target names, what it
                   "of the backup server is left out. Result: list_backups."),
     "module-remove": ("a machine (required)", "Take a module off the machine: run its `remove` steps, then drop it "
                       "from the spec. Data usually stays (get_module says what the steps do)."),
+    "app-install": ("an app id (required)", "Set the app up on its machine, or bring it to its spec again. Runs the "
+                    "app's modules and those they need, not the machine's others. Result: get_app."),
+    "app-remove": ("an app id (required)", "Take the app off its machine and out of the workspace. Its data, generated "
+                   "secrets and shared modules (docker) stay."),
     "certificate": ("a certificate id, or none for every enabled one that is due", "Issue or renew a "
                     "Let's Encrypt certificate."),
 }
@@ -229,7 +233,7 @@ TOOLS: list[Tool] = [
     Tool("get_schema", "JSON Schema of a workspace file type, to build valid input for save_vm and others.",
          "GET", lambda a: f"/api/schema/{_q(a['kind'])}",
          {"kind": {"type": "string", "enum": ["vm", "host", "image", "module", "settings", "baseline", "job",
-                                              "certificate", "integration", "subnet"]}},
+                                              "certificate", "integration", "subnet", "app", "app-set"]}},
          ["kind"], sample="/api/schema/vm"),
     Tool("history", "The last commits of the workspace (every spec change is one).", "GET",
          lambda a: "/api/history", sample="/api/history"),
@@ -344,6 +348,51 @@ TOOLS: list[Tool] = [
                        "job definition or an image's defaults uses it (the answer lists them).",
          "DELETE", lambda a: f"/api/hub/modules/{_q(a['id'])}", {"id": S}, ["id"],
          sample="/api/hub/modules/x", read_only=False, destructive=True),
+    # --- apps -----------------------------------------------------------------------------------
+    Tool("list_apps", "The apps (an app set on a machine): their file, modules, status of their service checks (ok, "
+                      "failed, unknown, none), problem, update (a newer version of the set here), last run.",
+         "GET", lambda a: "/api/apps", sample="/api/apps"),
+    Tool("get_app", "One app, as in list_apps.", "GET", lambda a: f"/api/apps/{_q(a['id'])}", {"id": S}, ["id"],
+         sample="/api/apps/x"),
+    Tool("preview_app", "What saving and installing an app means, without changing anything: modules with their steps, "
+                        "what comes from the hub, containers with their risks, secrets, and the errors that would "
+                        "refuse it. Show the risks to the user.",
+         "POST", lambda a: "/api/apps/preview", {"app": _obj("see get_schema('app'); values = answers "
+                                                             "to the questions of the set (get_app_set, set.ask)")},
+         ["app"],
+         body=lambda a: a["app"], sample="/api/apps/preview"),
+    Tool("save_app", "Create or change an app (apps/<id>.yaml, committed). Installs missing modules from the hub and "
+                     "adds shared ones to the machine's list. Nothing happens on the machine before "
+                     "start_job('app-install', id). The machine of an app is fixed; a new version of its set is a "
+                     "save with that version.",
+         "PUT", lambda a: "/api/apps" if a.get("create") else f"/api/apps/{_q(a['app'].get('id', ''))}",
+         {"app": _obj("the whole app, see get_schema('app')"), "install_modules": B,
+          "create": {"type": "boolean", "description": "true for a new app"}}, ["app"],
+         body=lambda a: {"app": a["app"], **_pick("install_modules")(a)},
+         method_for=lambda a: "POST" if a.get("create") else "PUT", also=[("POST", "/api/apps")],
+         sample="/api/apps/x", read_only=False, destructive=True),
+    Tool("forget_app", "Take an app out of the workspace only: what it set up keeps running and Proxer no longer looks "
+                       "after it. Usually wanted instead: start_job('app-remove', id).",
+         "DELETE", lambda a: f"/api/apps/{_q(a['id'])}", {"id": S}, ["id"], sample="/api/apps/x",
+         read_only=False, destructive=True),
+    Tool("list_app_sets", "The app sets of the workspace, every version, with the apps made from each.",
+         "GET", lambda a: "/api/app-sets", sample="/api/app-sets"),
+    Tool("get_app_set", "One app set: its questions (set.ask), modules, files and versions.",
+         "GET", lambda a: f"/api/app-sets/{_q(a['id'])}", {"id": S, "version": S}, ["id"], query=_pick("version"),
+         sample="/api/app-sets/x"),
+    Tool("check_app_set", "Check a set you wrote; saves nothing. guide('apps') has the format.",
+         "POST", lambda a: "/api/app-sets/check", {"yaml": S, "spec": OBJ, "files": OBJ},
+         body=_pick("yaml", "spec", "files"), sample="/api/app-sets/check"),
+    Tool("save_app_set", "Write a version of a set (sets/<id>/<version>/, committed): set.yaml as yaml text or as "
+                         "spec, and its other files {name: text}. Apps on that version follow with their next run; for "
+                         "a change they should not get yet, raise the version.",
+         "PUT", lambda a: f"/api/app-sets/{_q(a['id'])}",
+         {"id": S, "yaml": S, "spec": OBJ, "files": OBJ, "create": CREATE}, ["id"],
+         body=_pick("yaml", "spec", "files"), query=_create, sample="/api/app-sets/x", read_only=False,
+         destructive=True),
+    Tool("delete_app_set", "Remove one version of a set; refused while an app uses it.",
+         "DELETE", lambda a: f"/api/app-sets/{_q(a['id'])}", {"id": S, "version": S}, ["id", "version"],
+         query=_pick("version"), sample="/api/app-sets/x", read_only=False, destructive=True),
     # --- subnets ------------------------------------------------------------------------------
     Tool("list_subnets", "The networks with their address ranges: every address in use and by whom (machines, hosts, "
                          "gateway, reservations, guests Proxmox knows, devices the last scan found), conflicts "
@@ -430,6 +479,8 @@ TOOLS: list[Tool] = [
                       "service-check (do the services answer; target = machine or none for all), "
                       "module-remove (take a module off a machine and out of its spec; target = machine, "
                       "options.module = its id, or id@instance for one of several copies; ask the user first), "
+                      "app-install and app-remove (an app on its machine; target = app id; ask the user before a "
+                      "removal), "
                       "certificate (issue or renew a Let's Encrypt certificate: target = certificate id, "
                       "or none for every enabled one that is due; options.force). "
                       "apply/deploy take options allow_destroy, allow_replace (replace = a VM whose image, "
@@ -445,7 +496,8 @@ TOOLS: list[Tool] = [
                                                 "image-build", "power", "updates", "upgrade", "dns-check",
                                                 "dns-apply", "proxy-check", "proxy-apply", "nas-check",
                                                 "nas-apply", "pbs-check", "pbs-apply", "vm-backup",
-                                                "certificate", "service-check", "module-remove"]},
+                                                "certificate", "service-check", "module-remove", "app-install",
+                                                "app-remove"]},
           "target": {"type": "string", "description": "VM name (image id; connection id for dns-*, proxy-*, "
                                                       "nas-* and pbs-*; "
                                                       "certificate id); omit for all"},

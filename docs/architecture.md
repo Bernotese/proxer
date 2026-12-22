@@ -46,6 +46,8 @@ jobs/<id>.yaml        job definitions: stages of steps (action + host scope + mo
 integrations/<id>.yaml  connections to external applications: endpoint, secret reference, TLS, provider config
 certificates/<id>.yaml  Let's Encrypt certificates: domains, DNS connection, target secret, deploy job
 subnets/<id>.yaml     networks: ranges Proxer assigns from, DHCP ranges, reservations
+apps/<id>.yaml        apps: an app set on a machine with the answers to its questions (docs/app-sets.md)
+sets/<id>/<version>/  the app sets of the workspace: set.yaml and its files
 AGENTS.md             guide for people and AIs; rewritten on every start
 .proxer/              runtime, git-ignored: jobs/ (runs), drift.json, updates.json, vulns.json, service-checks/,
                       outputs.json (addresses), schedules.json (trigger state), job-tokens.json
@@ -412,6 +414,15 @@ steps have succeeded on the machine, then one commit takes it out, with its secr
 entries. It refuses modules of the baseline, those without `remove`, and those another module on the machine requires.
 A job definition cannot run it.
 
+### Apps (`engine/appsets.py`, `apps_api.py`)
+
+`Store.selections` adds the modules of a machine's apps to its own (origin `app:<id>`), worked out by `appsets.derive`
+from the set and the answers. Everything that asks for a machine's modules so knows them: runs, drift, checks, the
+rollout, variables. Their secrets are references into the scope `inputs/_app.<id>/`, which is also the place of their
+approvals; whoever saves the app approves its own secrets, others need the usual rights. `Engine.install_app` and
+`remove_app` run a part of the machine's modules (`configure(only=...)`); the service checks of the rest are kept.
+The format and the rules are in [app-sets.md](app-sets.md).
+
 ### Service checks
 
 `checks` in module.yaml (`engine/servicechecks.py`): http, tcp, service and command, asked over SSH on the machine.
@@ -576,7 +587,9 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/backups[?fresh=true]` | Machines with `state` (ok, overdue, failed, missing, unknown, none), newest backups and covering jobs; backup storages and connections. At most ten seconds old. Limited accounts see their machines only |
 | GET | `/api/backups/servers/{id}` | A backup server, read now: `version`, `node`, `datastore` (space, `dedup`), `runs` (gc, prune, verify), last `report`, the `command` for the Proxmox host |
 | GET, POST | `/api/backups/setup` | The guided setup: each step with `state` and `action`; POST writes everything for a new backup server into the workspace (409 when a name is taken) and starts nothing |
-| POST | `/api/jobs` `{action, target, options}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `service-check`, `module-remove` (target = machine, `options.module`), `image-build`, `power`, `updates`, `upgrade`, `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply`, `nas-check`, `nas-apply`, `pbs-check`, `pbs-apply` (target = connection id), `vm-backup` (target = machine or none = every one, `options.storage`, `options.mode`), `certificate` (target = certificate id or none = every enabled one, `options.force`). 409 with the running `job` when another run is in progress |
+| GET, POST | `/api/apps`, `/api/apps/{id}`, `/api/apps/preview` | Apps with status, problem, update and last run; save a new one (`{app, install_modules}`); what it would set up. PUT changes, DELETE only forgets ([app-sets.md](app-sets.md)). Limited accounts: those on their machines |
+| GET, PUT, DELETE | `/api/app-sets`, `/api/app-sets/{id}`; POST `/api/app-sets/check` | The app sets of the workspace, one folder per version |
+| POST | `/api/jobs` `{action, target, options}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `service-check`, `module-remove` (target = machine, `options.module`), `app-install`, `app-remove` (target = app id), `image-build`, `power`, `updates`, `upgrade`, `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply`, `nas-check`, `nas-apply`, `pbs-check`, `pbs-apply` (target = connection id), `vm-backup` (target = machine or none = every one, `options.storage`, `options.mode`), `certificate` (target = certificate id or none = every enabled one, `options.force`). 409 with the running `job` when another run is in progress |
 | GET | `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/stream` | Runs, one run with log, events and pipeline state, live SSE |
 | POST | `/api/jobs/{id}/cancel`, `/api/jobs/{id}/rerun` | Cooperative cancel; run again |
 | GET/PUT/DELETE | `/api/job-defs`, `/api/job-defs/{id}` | Job definitions with last runs, next run, token state |

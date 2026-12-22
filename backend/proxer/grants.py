@@ -162,12 +162,15 @@ class Grants:
 
     # what the workspace holds
     def places(self) -> list[str]:
+        from .engine.appsets import APP_SECRETS
         from .store import BASELINE_SECRETS, JOB_SECRETS
 
         return [m.name for m in self.store.list_machines()] + [BASELINE_SECRETS] + \
-            [JOB_SECRETS + jd.id for jd in self.store.list_jobdefs()]
+            [JOB_SECRETS + jd.id for jd in self.store.list_jobdefs()] + \
+            [APP_SECRETS + a.id for a in self.store.list_apps()]
 
     def _selections(self, place: str) -> list[tuple[str, dict[str, Any]]]:
+        from .engine.appsets import APP_SECRETS, AppSetError
         from .pipelines import substitute
         from .store import BASELINE_SECRETS, JOB_SECRETS
 
@@ -181,6 +184,12 @@ class Grants:
             defaults = {k: p.default for k, p in jd.params.items()}
             return [(m.key, substitute(m.inputs, defaults)) for st in jd.stages for step in st.steps
                     for m in step.modules or []]
+        elif place.startswith(APP_SECRETS):
+            app = self.store.try_app(place[len(APP_SECRETS):])
+            try:
+                sels = self.store.app_modules(app)[0] if app else []
+            except AppSetError:
+                return []
         else:
             vm = next((m for m in self.store.list_machines() if m.name == place), None)
             sels = vm.modules if vm else []
@@ -370,8 +379,11 @@ class Grants:
 
 
 def describe(place: str) -> str:
+    from .engine.appsets import APP_SECRETS
     from .store import BASELINE_SECRETS, JOB_SECRETS
 
     if place == BASELINE_SECRETS:
         return "the baseline"
+    if place.startswith(APP_SECRETS):
+        return f"the app {place[len(APP_SECRETS):]}"
     return f"the job {place[len(JOB_SECRETS):]}" if place.startswith(JOB_SECRETS) else place
