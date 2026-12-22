@@ -8,7 +8,7 @@ import { go } from '../router'
 import { Icon } from '../components/icons'
 import { HubStateBadge } from '../components/HubBits'
 import { plural, when as hubWhen } from '../hub'
-import type { ContainerStatus, HubUpdates, MachineRef, UpdateContainer, UpdateReport, VulnReport } from '../types'
+import type { ContainerStatus, HubUpdates, MachineRef, NasUpdate, UpdateContainer, UpdateReport, VulnReport } from '../types'
 import { HubModuleDialog } from './Hub'
 import { ImageUpdateDialog } from './Images'
 import Vulnerabilities from './Vulns'
@@ -110,6 +110,7 @@ export default function Updates() {
         ))}
       </div>
       {!limited && <HubUpdatesCard />}
+      {!limited && <NasUpdatesCard />}
       <Card>
         {vms.length === 0 ? <p className="muted">No machines yet.</p> : (
           <div className="table-wrap"><table className="table upd-table">
@@ -166,6 +167,42 @@ export default function Updates() {
 }
 
 /** Modules and images of the workspace that have a newer version in the hub. */
+/** Updates of the NAS itself. Only shown: they are installed in the web interface of the NAS. Nothing without a NAS. */
+export function NasUpdatesCard() {
+  const [rows, setRows] = useState<NasUpdate[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [asking, setAsking] = useState(false)
+  const load = (fresh = false) => api.nasUpdates(fresh).then((r) => { setRows(r.nas); setError(null) }).catch((e) => setError((e as Error).message))
+  useEffect(() => { void load() }, [])
+  const refresh = async () => { setAsking(true); await load(true); setAsking(false) }
+  if (!error && !rows?.length) return null
+  const n = rows?.filter((r) => r.available).length ?? 0
+  return (
+    <Card className="stack-gap" title={<>NAS {n > 0 && <span className="badge upd-avail">{plural(n, 'update')}</span>}</>}
+      actions={<button onClick={refresh} disabled={asking} title="Ask every NAS again now">{asking ? 'Asking…' : 'Check the NAS'}</button>}>
+      {error && <p className="bad-text small">The updates of the NAS could not be read: {error}</p>}
+      {!!rows?.length && (
+        <div className="table-wrap"><table className="table upd-table">
+          <thead><tr><th>NAS</th><th>Installed</th><th>Update</th><th>Checked</th></tr></thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id}>
+                <td><a href={`#/storage/${encodeURIComponent(r.id)}`}><strong>{r.name}</strong></a></td>
+                <td className="mono small">{r.version?.replace(/^TrueNAS-(SCALE-)?/, '') || '—'}</td>
+                <td>{r.error ? <span className="bad-text small">{r.error}</span> : r.available
+                  ? <><span className="badge upd-avail">{r.available}</span> {r.url && <a className="small accent" href={r.url} target="_blank" rel="noreferrer">Release notes</a>}</>
+                  : <span className="ok-text small">up to date</span>}</td>
+                <td className="small muted">{when(r.checked)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table></div>
+      )}
+      {n > 0 && <p className="muted small">Install it in the web interface of the NAS: Proxer only shows it. Machines with shares on the NAS lose them while it restarts.</p>}
+    </Card>
+  )
+}
+
 function HubUpdatesCard() {
   const { canWrite } = useRole()
   const [u, setU] = useState<HubUpdates | null>(null)

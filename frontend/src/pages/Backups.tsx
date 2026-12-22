@@ -9,6 +9,7 @@ import { useRole } from '../me'
 import { go } from '../router'
 import type { BackupGuide, BackupMachine, BackupOverview, BackupServer, BackupSetup, BackupSetupIn, BackupState, BackupStep, JobAction, PbsKeep, PbsRun, RestoreTestBrief, RestoreTestList } from '../types'
 import { ago, describeCron, when } from './jobUtils'
+import OwnBackupCard from './OwnBackup'
 import { LastTest, RestoreTestsCard, TestDialog } from './RestoreTests'
 
 /** What a machine's backups are worth, in the lamps and words of the UI. */
@@ -135,6 +136,7 @@ export default function Backups() {
         )}
         {testing && <TestDialog machines={testable} machine={testing === true ? undefined : testing} onClose={() => setTesting(null)} />}
         {data && !limited && data.connections.map((c) => <Server key={c.id} {...c} onRun={canWrite ? (action) => run(action, c.id) : undefined} />)}
+        {!limited && <OwnBackupCard />}
         {data && data.storages.some((s) => !data.connections.some((c) => c.storage === s.storage)) && (
           <Card title="Other backup storages in Proxmox">
             <ul className="nas-alerts">

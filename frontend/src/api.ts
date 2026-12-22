@@ -8,7 +8,7 @@ import type { ChannelStatus, CommitDetail, NotifyChannel, NotifyEventInfo, Pendi
   Certificate, CertificateOut, NextAddress, Subnet, SubnetList, SubnetOut, EnvIn, EnvSubjects, Me, SecretEnv, User, UserRole,
   Integration, IntegrationDetail, IntegrationOut, IntegrationTest, IntegrationType,
   Host, HostAnalysis, HostImport, HostList, HostOut, MachineRef,
-  BackupOverview, BackupServer, BackupSetup, BackupSetupIn, NasDetail, NasOverview, RestoreLook, RestoreTest, RestoreTestList, NasShareKind, ProxyDetail, ProxyImportEntry, ProxyNotImported, ProxyOptions,
+  BackupOverview, BackupServer, BackupSetup, BackupSetupIn, NasDetail, NasOverview, NasShareOffers, NasUpdate, OwnBackup, RestoreLook, RestoreTest, RestoreTestList, NasShareKind, ProxyDetail, ProxyImportEntry, ProxyNotImported, ProxyOptions,
   HubAppSetPreview, HubCatalog, HubImageAdded, HubImageDetail, HubInstallResult, HubPreview, HubUpdateResult, HubUpdates,
 } from './types'
 import type { GitRemoteStatus, GitRemoteTest, OpenChanges } from './types'
@@ -290,6 +290,12 @@ export const api = {
   finishRestoreTest: (id: string) => req<unknown>('POST', `/api/restore-tests/${encodeURIComponent(id)}/finish`),
   nas: (id: string) => req<NasDetail>('GET', `/api/integrations/${encodeURIComponent(id)}/nas`),
   nasOverview: (id: string) => req<NasOverview>('GET', `/api/integrations/${encodeURIComponent(id)}/nas/overview`),
+  nasShares: (machine?: string) => req<NasShareOffers>('GET', `/api/nas-shares${machine ? `?machine=${encodeURIComponent(machine)}` : ''}`),
+  shareWithMachines: (id: string, path: string, machines: string[]) => req<NasDetail>('POST', `/api/integrations/${encodeURIComponent(id)}/nas/share`, { path, machines }),
+  nasUpdates: (fresh = false) => req<{ nas: NasUpdate[] }>('GET', `/api/nas-updates${fresh ? '?fresh=true' : ''}`),
+  ownBackup: () => req<OwnBackup>('GET', '/api/own-backup'),
+  runOwnBackup: () => req<OwnBackup>('POST', '/api/own-backup/run'),
+  setOwnBackupTarget: (body: { nas?: string; dataset?: string; nfs?: string; keep: number }) => req<OwnBackup & { apply: string | null }>('POST', '/api/own-backup/target', body),
   adoptNasItem: (id: string, body: { kind: NasShareKind; key: string; id: number | null }) =>
     req<NasDetail>('POST', `/api/integrations/${encodeURIComponent(id)}/nas/adopt`, body),
   proxyImport: (id: string, host_ids: number[]) =>

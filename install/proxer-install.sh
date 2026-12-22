@@ -632,9 +632,16 @@ EOF
   # `proxer ...` from a root shell runs as the service user, so files stay readable by the service.
   # Root drops to the service user *before* reading proxer.env: the file lives in a directory the
   # service user owns, so sourcing it as root would let a compromised service run code as root.
+  # It keeps the right to open a port below 1024, like the service: NFS servers want that of a client
+  # (`proxer backup` and `proxer restore` with a share). Without setpriv it goes without.
   cat >/usr/local/bin/proxer <<EOF
 #!/usr/bin/env bash
-if [[ \$(id -u) -eq 0 ]]; then exec runuser -u $SVC_USER -- "\$0" "\$@"; fi
+if [[ \$(id -u) -eq 0 ]]; then
+  drop=(setpriv --reuid $SVC_USER --regid $SVC_USER --init-groups --bounding-set=-all,+net_bind_service
+    --inh-caps=-all,+net_bind_service --ambient-caps=-all,+net_bind_service --)
+  "\${drop[@]}" true 2>/dev/null || drop=(runuser -u $SVC_USER --)
+  exec "\${drop[@]}" "\$0" "\$@"
+fi
 set -a; . $CONF_DIR/proxer.env; set +a
 exec $VENV/bin/proxer "\$@"
 EOF
@@ -696,17 +703,6 @@ seed_workspace() {
   msg_ok "Seeded first-run settings in $WORKSPACE/proxer.yaml"
 }
 
-# The capabilities of the service: none, unless it listens on a port below 1024 (HTTPS on 443, the
-# redirect on 80). The service user can bind such a port only with CAP_NET_BIND_SERVICE.
-low_port() { [[ "$1" =~ ^[0-9]+$ && "$1" -lt 1024 ]]; }
-service_capabilities() {
-  if low_port "$(serve_port)" || { [[ "$PROXER_TLS" == yes ]] && low_port "$PROXER_PORT"; }; then
-    printf 'CapabilityBoundingSet=CAP_NET_BIND_SERVICE\nAmbientCapabilities=CAP_NET_BIND_SERVICE\n'
-  else
-    printf 'CapabilityBoundingSet=\n'
-  fi
-}
-
 install_service() {
   cat >/etc/systemd/system/proxer.service <<EOF
 [Unit]
@@ -738,7 +734,10 @@ RestrictRealtime=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
 SystemCallArchitectures=native
-$(service_capabilities)
+# To open a port below 1024, and nothing else: HTTPS on 443, and as a client of NFS servers, which take
+# requests from such a port only (copies of Proxer's own backups on the NAS).
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
 UMask=0027
 
 [Install]
@@ -796,6 +795,8 @@ EnvironmentFile=$CONF_DIR/proxer.env
 WorkingDirectory=$DATA_DIR
 ExecStart=$VENV/bin/proxer backup --keep 14
 NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
 UMask=0077
 EOF
   cat >/etc/systemd/system/proxer-backup.timer <<EOF

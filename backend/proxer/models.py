@@ -1865,6 +1865,26 @@ class HubSettings(BaseModel):
         return out
 
 
+NFS_SOURCE_RE = re.compile(r"^(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?):/[^\s\x00-\x1f\x7f]+$")
+
+
+class OwnBackup(BaseModel):
+    """Where the backups of Proxer itself go besides its own disk (nasbackup.py)."""
+    model_config = ConfigDict(extra="forbid")
+    # An NFS share, server:/path. Every encrypted backup is copied there. Empty = no copy.
+    nfs: str = Field("", max_length=1000)
+    # How many copies stay there; the oldest ones beyond that are removed. 0 = all of them.
+    keep: int = Field(30, ge=0, le=10000)
+
+    @field_validator("nfs")
+    @classmethod
+    def _nfs(cls, v: str) -> str:
+        v = v.strip().rstrip("/")
+        if v and not NFS_SOURCE_RE.match(v):
+            raise ValueError("an NFS share like nas.lab:/mnt/tank/proxer")
+        return v
+
+
 class Settings(BaseModel):
     proxmox_endpoint: str = "https://proxmox.local:8006/"
     # Skip TLS verification. Only used while no CA is configured (PROXMOX_VE_CA / pve-ca.pem next to
@@ -1915,6 +1935,8 @@ class Settings(BaseModel):
     hub: HubSettings = Field(default_factory=HubSettings)
     # A private git repository that mirrors the workspace: every commit is pushed there over SSH.
     git_remote: GitRemote = Field(default_factory=GitRemote)
+    # A second place for the backups of Proxer itself: an NFS share, usually on the NAS.
+    own_backup: OwnBackup = Field(default_factory=OwnBackup)
     # Templates that already exist on Proxmox. A VM's `image` may name one of these.
     templates: dict[str, Template] = Field(default_factory=dict)
 

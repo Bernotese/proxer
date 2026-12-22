@@ -51,6 +51,7 @@ function useNow(ms = POLL_MS) {
 }
 
 const readBackups = () => api.backups()
+const readNasUpdates = () => api.nasUpdates()
 const clock = (t: number) => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
 /** The start page: what needs a person, how the machines are, where there is room, and the day. It only reads; every part links on. */
@@ -66,6 +67,7 @@ export default function Dashboard() {
   const services = usePolled(loadServices)
   const schedules = usePolled(api.schedules)
   const backups = usePolled(readBackups, 5 * 60_000)
+  const nas = usePolled(readNasUpdates, 60 * 60_000)
   const { canWrite, limited } = useRole()
   const now = useNow()
 
@@ -73,7 +75,7 @@ export default function Dashboard() {
   const data: DashboardData = {
     live, vms: vms.data ?? [], hosts: hosts.data?.hosts ?? [], jobs: jobs.data ?? [], updates: reports, drift: drift.data,
     services: services.data?.machines ?? [],
-    certificates: certs.data?.certificates ?? [], schedules: schedules.data ?? [], backups: backups.data,
+    certificates: certs.data?.certificates ?? [], schedules: schedules.data ?? [], backups: backups.data, nas: nas.data?.nas,
     broken: { hosts: hosts.data?.broken ?? {}, certificates: certs.data?.broken ?? {} },
   }
   const machines = useMemo(() => [

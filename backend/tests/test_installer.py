@@ -68,40 +68,13 @@ def _install_function(name: str) -> str:
     return match.group(0)
 
 
-def _capabilities(tls: str, https: str, http: str) -> list[str]:
-    """What service_capabilities writes into proxer.service for these ports."""
-    script = "\n".join([
-        "set -Eeuo pipefail", _install_function("serve_port"), _install_function("low_port"),
-        _install_function("service_capabilities"),
-        'PROXER_TLS="$1" PROXER_HTTPS_PORT="$2" PROXER_PORT="$3"', "service_capabilities",
-    ])
-    done = subprocess.run(["bash", "-c", script, "bash", tls, https, http], capture_output=True, text=True, check=True)
-    return done.stdout.splitlines()
-
-
-NO_CAPABILITY = ["CapabilityBoundingSet="]
-BIND_LOW_PORTS = ["CapabilityBoundingSet=CAP_NET_BIND_SERVICE", "AmbientCapabilities=CAP_NET_BIND_SERVICE"]
-
-
-@pytest.mark.parametrize(("tls", "https", "http", "lines"), [
-    ("yes", "8443", "8080", NO_CAPABILITY),
-    ("yes", "443", "80", BIND_LOW_PORTS),       # the service user cannot bind these without it
-    ("yes", "443", "8080", BIND_LOW_PORTS),
-    ("yes", "8443", "80", BIND_LOW_PORTS),      # the redirect to HTTPS
-    ("yes", "1023", "8080", BIND_LOW_PORTS),
-    ("yes", "1024", "8080", NO_CAPABILITY),
-    ("no", "443", "8080", NO_CAPABILITY),       # without TLS the HTTPS port is not used
-    ("no", "8443", "80", BIND_LOW_PORTS),
-])
-def test_service_may_bind_a_port_below_1024_only_when_it_listens_on_one(tls, https, http, lines):
-    assert _capabilities(tls, https, http) == lines
-
-
-def test_service_unit_takes_its_capabilities_from_the_ports():
-    unit = _install_function("install_service")
-    assert "$(service_capabilities)" in unit
-    assert "CapabilityBoundingSet=" not in unit.replace("$(service_capabilities)", "")
-    assert "User=$SVC_USER" in unit  # not root: that is why the capability is needed
+def test_service_and_nightly_backup_may_open_low_ports_and_nothing_else():
+    """HTTPS on 443, and NFS servers, which take requests from ports below 1024 only (nfs3.py)."""
+    for name in ("install_service", "install_backup_timer"):
+        unit = _install_function(name)
+        assert "\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\nAmbientCapabilities=CAP_NET_BIND_SERVICE\n" in unit
+        assert "User=$SVC_USER" in unit  # not root: that is why the capability is needed
+        assert "NoNewPrivileges=yes" in unit
 
 
 def test_a_service_that_does_not_come_up_shows_its_state_and_log(tmp_path: Path):

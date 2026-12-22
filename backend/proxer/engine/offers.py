@@ -147,7 +147,7 @@ def storage(app_machine: str, address: str | None, survey: Survey,
         if not s["enabled"] or s["readonly"]:
             ok = False
             notes.append("The share is read-only" if s["enabled"] else "The share is switched off")
-        elif not _may_mount(address, s["clients"]):
+        elif not may_mount(address, s["clients"]):
             ok = False
             notes.append(f"The share is not open to {app_machine}: add the machine to it in the connection "
                          f"'{s['connection']}', then apply that")
@@ -158,7 +158,7 @@ def storage(app_machine: str, address: str | None, survey: Survey,
     return sorted(out, key=lambda o: not o["ok"])
 
 
-def _may_mount(address: str | None, clients: list[str]) -> bool:
+def may_mount(address: str | None, clients: list[str]) -> bool:
     """NFS: no list = everybody. A host name on the list cannot be judged here and counts as a no."""
     if not clients:
         return True

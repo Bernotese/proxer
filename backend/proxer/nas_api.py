@@ -1,6 +1,7 @@
 """Routes for the NAS side of a connection (/api/integrations/{id}/nas...): the last check with the wanted
 datasets and shares, the live overview (pools, disks, alerts, utilisation) and the take-over of what is on
-the NAS already. Registered by main.py.
+the NAS already. Also the NFS shares of every NAS for the machines that mount them (/api/nas-shares) and the
+updates of the NAS itself (/api/nas-updates). Registered by main.py.
 
 Check and apply are runs (job actions nas-check and nas-apply); the desired state is changed with
 PUT /api/integrations/{id} like any other connection config.
@@ -12,20 +13,25 @@ import threading
 import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager
-from typing import Literal
+from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError, field_validator
 
-from .engine.nas import Adopt, NasRunner, desired_nfs
+from .engine.nas import Adopt, Look, NasRunner, ShareError, desired_nfs, with_share
+from .engine.offers import may_mount, nas_shares
 from .engine.service import Engine
 from .integrations import IntegrationError, parse_config, provider_class
-from .integrations.nas import NasConfig
+from .integrations.nas import PATH_RE, NasConfig
 from .models import Integration
 from .store import Change, Store
 
 log = logging.getLogger(__name__)
 OVERVIEW_TTL = 10.0  # seconds: several open pages ask the NAS once
+SHARES_TTL = 30.0
+UPDATE_TTL = 6 * 3600.0  # how old the answer about TrueNAS updates may get before the NAS is asked again
+UPDATE_RETRY = 900.0  # the same after a failed question
 
 
 class NasAdoptIn(BaseModel):
@@ -35,9 +41,25 @@ class NasAdoptIn(BaseModel):
     id: StrictInt | None = None  # shares: the NAS's id, as the check showed it
 
 
+class NfsShareIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    path: str = Field(max_length=1000, description="the share on the NAS, for example /mnt/tank/media")
+    machines: list[str] = Field(min_length=1, max_length=50, description="machines that may mount it")
+
+    @field_validator("path")
+    @classmethod
+    def _path(cls, v: str) -> str:
+        v = v.strip().rstrip("/")
+        if not PATH_RE.match(v) or any(p in (".", "..") or any(c.isspace() for c in p) for p in v.split("/")):
+            raise ValueError("a path on the NAS like /mnt/tank/media, without spaces")
+        return v
+
+
 def register(app: FastAPI, *, store: Store, engine: Engine, get_integration: Callable[[str], Integration],
              commit: Callable[[Request, str], AbstractContextManager[Change]], actor: Callable[[Request], str],
-             error: Callable[[IntegrationError], HTTPException]) -> None:
+             error: Callable[[IntegrationError], HTTPException], put_integration: Callable[..., Any]) -> None:
+    looks: dict[str, tuple[float, str, Look]] = {}
+    asking = threading.Lock()  # one question about updates at a time: the start page and Updates may ask together
     cache: dict[str, tuple[float, str, dict]] = {}
     cache_lock = threading.Lock()
 
@@ -82,7 +104,125 @@ def register(app: FastAPI, *, store: Store, engine: Engine, get_integration: Cal
             raise error(e) from None
         with cache_lock:
             cache[integ.id] = (time.monotonic(), key, out)
+        _note_update(integ, out)
         return out
+
+    # --- updates of the NAS itself ----------------------------------------------------------------
+    def _note_update(integ: Integration, overview: dict) -> None:
+        update = overview.get("update") or {"available": None, "url": None, "error": "not readable"}
+        store.update_integration_state(integ.id, update={
+            "endpoint": integ.endpoint, "checked": time.time(), "version": overview.get("version") or "", **update})
+
+    @app.get("/api/nas-updates")
+    def nas_updates(request: Request, fresh: bool = False) -> dict:
+        """Whether there is an update for the NAS itself, per enabled NAS connection: ``version``, ``available``
+        (null = none), ``url`` of the release notes, ``error``, ``checked``. The NAS is asked again when the
+        answer is older than six hours, or with ``fresh``. It is installed in TrueNAS, never by Proxer."""
+        runner, rows = NasRunner(store, engine.address, actor(request)), []
+        with asking:
+            for integ in runner.targets(None):
+                have = store.integration_state(integ.id).get("update") or {}
+                age = time.time() - (have.get("checked") or 0)
+                if fresh or have.get("endpoint") != integ.endpoint or not \
+                        0 <= age < (UPDATE_RETRY if have.get("error") else UPDATE_TTL):
+                    try:
+                        provider = runner.open(integ)
+                        try:
+                            _note_update(integ, provider.update_status())
+                        finally:
+                            provider.close()
+                    except IntegrationError as e:
+                        _note_update(integ, {"version": have.get("version"), "update": {
+                            "available": None, "url": None, "error": str(e)}})
+                    have = store.integration_state(integ.id)["update"]
+                rows.append({"id": integ.id, "name": integ.name or integ.id,
+                             **{k: have.get(k) for k in ("version", "available", "url", "error", "checked")}})
+        return {"nas": rows}
+
+    # --- NFS shares for the machines --------------------------------------------------------------
+    def _look(integ: Integration, request: Request) -> Look:
+        """The NAS's shares, at most half a minute old; a check or an apply since then makes it ask again."""
+        key = f"{integ.model_dump_json()}{(store.integration_state(integ.id).get('nas') or {}).get('checked')}"
+        with cache_lock:
+            hit = looks.get(integ.id)
+        if hit and hit[1] == key and time.monotonic() - hit[0] < SHARES_TTL:
+            return hit[2]
+        out = NasRunner(store, engine.address, actor(request)).look(integ)
+        with cache_lock:
+            looks[integ.id] = (time.monotonic(), key, out)
+        return out
+
+    @app.get("/api/nas-shares")
+    def nas_shares_for(request: Request, machine: str | None = None) -> dict:
+        """The NFS shares of every enabled NAS connection, for whoever wants to mount one. ``shares``: ``source``
+        (server:/path, as the module nfs wants it), ``state`` (shared, planned = wanted but not on the NAS yet,
+        disabled), ``readonly``, ``managed`` (Proxer's connection wants it) and, with ``machine``, ``open``: yes,
+        pending (after the next nas-apply), no, or unknown (it is not saved, or its address is not
+        known). ``nas``: the connections
+        with their pools; ``error`` when one did not answer, its shares are then those of the last check."""
+        m = store.try_machine(machine) if machine else None
+        address = engine.address(m) if m is not None else None
+        nas, shares = [], []
+        for integ in NasRunner(store, engine.address, actor(request)).targets(None):
+            row: dict[str, Any] = {"id": integ.id, "name": integ.name or integ.id, "pools": [], "error": None}
+            nas.append(row)
+            try:
+                cfg = parse_config(provider_class(integ), integ.config)
+                assert isinstance(cfg, NasConfig)
+            except IntegrationError as e:
+                row["error"] = str(e)
+                continue
+            try:
+                look = _look(integ, request)
+                row["pools"] = look.pools
+                there = [{"path": s.path, "clients": [*s.hosts, *s.networks], "readonly": s.readonly,
+                          "enabled": s.enabled} for s in look.nfs]
+            except IntegrationError as e:
+                row["error"] = str(e)
+                there = nas_shares({integ.id: store.integration_state(integ.id)})
+            wanted = {w.spec.path: w for w in desired_nfs(cfg, store.list_machines(), engine.address)}
+            known = {s["path"].rstrip("/") for s in there}
+            there += [{"path": p, "clients": None, "readonly": w.spec.readonly, "enabled": w.spec.enabled}
+                      for p, w in wanted.items() if p not in known]
+            host = urlsplit(integ.endpoint).hostname or ""
+            for s in there:
+                path, w = s["path"].rstrip("/"), wanted.get(s["path"].rstrip("/"))
+                will = w is not None and (w.spec.everyone or machine in w.spec.machines
+                                          or may_mount(address, [*w.hosts, *w.spec.networks, "-"]))
+                now = s["clients"] is not None and s["enabled"] and may_mount(address, s["clients"])
+                shares.append({
+                    "connection": integ.id, "nas": row["name"], "path": path,
+                    "source": f"{f'[{host}]' if ':' in host else host}:{path}", "readonly": s["readonly"],
+                    "state": "planned" if s["clients"] is None else "shared" if s["enabled"] else "disabled",
+                    "managed": w is not None, "comment": w.spec.comment if w else "",
+                    "open": None if not machine else "yes" if now else "pending" if will
+                    else "no" if address else "unknown"})
+        return {"nas": nas, "shares": sorted(shares, key=lambda s: (s["nas"], s["path"]))}
+
+    @app.post("/api/integrations/{integration_id}/nas/share")
+    def share_with_machines(integration_id: str, body: NfsShareIn, request: Request) -> dict:
+        """Let machines mount an NFS share: a share the connection wants gets them added, any other path becomes a
+        new share (root of these machines stays root on it), with its dataset when there is none. One commit; the
+        NAS changes with the next nas-apply run. 409: a share that is on the NAS already but not managed by Proxer
+        (take it over first), no such pool, or a machine without a known address."""
+        integ, _ = _nas(integration_id)
+        for name in body.machines:
+            m = store.try_machine(name)
+            if m is None:
+                raise HTTPException(404, f"no machine '{name}' in the workspace: save it first")
+            if not engine.address(m):
+                raise HTTPException(409, f"{name} has no known address yet: give it a fixed one, or roll it out first")
+        try:
+            look = NasRunner(store, engine.address, actor(request)).look(integ)
+            config = with_share(look, body.path, machines=list(dict.fromkeys(body.machines)))
+        except IntegrationError as e:
+            raise error(e) from None
+        except ValidationError as e:
+            raise HTTPException(422, "; ".join(x["msg"] for x in e.errors())) from None
+        except ShareError as e:
+            raise HTTPException(409, str(e)) from None
+        put_integration(integ.id, integ.model_copy(update={"config": config}), request)
+        return get_nas(integration_id)
 
     @app.post("/api/integrations/{integration_id}/nas/adopt")
     def adopt_nas_item(integration_id: str, body: NasAdoptIn, request: Request) -> dict:

@@ -306,6 +306,8 @@ def _run_step(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list
         res = run_backup(engine.store.root)
         if res.get("status") == "succeeded":
             rep.log(f"✔ backup written to {res['file']}")
+            if res["copy"]:
+                rep.log(f"✔ copied to {res['copy']['target']} ({res['copy']['copies']} there)")
             return True
         rep.log(f"✘ backup failed: {res.get('error')}")
         return False
@@ -415,14 +417,14 @@ def _staged_upgrade(rep: StepReporter, engine: Engine, hosts: list[str], opts: d
 
 
 def run_backup(workspace: Path) -> dict:
-    from .backup import create_backup, default_dest
     from .config import BACKUP_PASSPHRASE_FILE, CONFIG_DIR
+    from .nasbackup import back_up
 
     try:
-        out = create_backup(workspace, CONFIG_DIR, default_dest(workspace), passphrase_file=BACKUP_PASSPHRASE_FILE)
+        out, copy = back_up(workspace, CONFIG_DIR, passphrase_file=BACKUP_PASSPHRASE_FILE)
     except (OSError, ValueError) as e:
         return {"status": "failed", "error": str(e)}
-    return {"status": "succeeded", "file": str(out), "finished": time.time()}
+    return {"status": "succeeded", "file": str(out), "copy": copy, "finished": time.time()}
 
 
 # --- trigger tokens --------------------------------------------------------------------------------

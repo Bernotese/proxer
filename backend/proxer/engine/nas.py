@@ -92,6 +92,50 @@ def desired_nfs(cfg: NasConfig, machines: list[Machine],
     return out
 
 
+class ShareError(ValueError):
+    """An NFS share cannot be added or opened from here."""
+
+
+@dataclass
+class Look:
+    """A NAS connection's desired state next to the shares and datasets that are on the NAS now."""
+    config: NasConfig
+    pools: list[str]
+    datasets: list[Dataset]
+    nfs: list[NfsShare]
+
+
+def with_share(look: Look, path: str, *, machines: list[str] | None = None, clients: list[str] | None = None,
+               comment: str = "", access: str = "root") -> dict[str, Any]:
+    """The connection's config with an NFS share of ``path`` that these machines and clients may mount. A share it
+    wants already gets them added and stays as it is otherwise; a new one also brings its dataset, and the ones
+    above it, when they are not on the NAS. ``access``: root of a new share's clients, root by default: a new
+    dataset belongs to root, so with ``squash`` nobody could write to it."""
+    cfg = look.config.model_copy(deep=True)
+    path = path.rstrip("/")
+    who = {"machines": machines or [], "clients": clients or []}
+    spec = next((s for s in cfg.nfs if s.path == path), None)
+    if spec is not None:
+        if not spec.everyone:
+            spec.machines += [m for m in who["machines"] if m not in spec.machines]
+            spec.clients += [c for c in who["clients"] if c not in spec.clients]
+        return cfg.model_dump(mode="json", exclude_defaults=True)
+    if any(s.path.rstrip("/") == path for s in look.nfs):
+        raise ShareError(f"the share {path} is on the NAS already and not managed by Proxer: take it over on the page "
+                         "Storage first")
+    if not any(d.mountpoint == path for d in look.datasets):
+        name = path.removeprefix("/mnt/")
+        there = {d.name for d in look.datasets} | {d.name for d in cfg.datasets} | set(look.pools)
+        if name.split("/")[0] not in look.pools:
+            raise ShareError(f"the NAS has no pool '{name.split('/')[0]}' (it has {', '.join(look.pools) or 'none'})")
+        parts = name.split("/")
+        for n in range(2, len(parts) + 1):
+            if (one := "/".join(parts[:n])) not in there:
+                cfg.datasets.append(DatasetSpec(name=one, comment=comment if n == len(parts) else ""))
+    cfg.nfs.append(NfsShareSpec(path=path, comment=comment, access=access, **who))
+    return cfg.model_dump(mode="json", exclude_defaults=True)
+
+
 # --- ownership ---------------------------------------------------------------------------------------
 @dataclass
 class Owned:
@@ -456,6 +500,14 @@ class NasRunner:
             provider.close()
             raise IntegrationError(f"connection '{integ.id}' is not a NAS connection", kind="config")
         return provider
+
+    def look(self, integ: Integration) -> Look:
+        """Pools, datasets and NFS shares as they are now."""
+        p = self.open(integ)
+        try:
+            return Look(p.config, p.list_pools(), p.list_datasets(), p.list_nfs())
+        finally:
+            p.close()
 
     @staticmethod
     def read(p: NasProvider) -> Actual:

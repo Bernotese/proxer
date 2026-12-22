@@ -394,7 +394,7 @@ function ModulePicker({ step, mods, secretsSet, onChange }: { step: PipelineStep
                 {inputs.length > 0 && (
                   <div className="app-vars">
                     {inputs.map(([key]) => (
-                      <InputField key={key} name={key} spec={inputOf(mod, sel, key)} value={sel.inputs[key]} isSet={isStored(secretsSet, sel, key)}
+                      <InputField key={key} name={key} module={sel.id} spec={inputOf(mod, sel, key)} value={sel.inputs[key]} isSet={isStored(secretsSet, sel, key)}
                         onChange={(v) => onChange(list.map((x, j) => (j === i ? { ...x, inputs: { ...x.inputs, [key]: v } } : x)))} />
                     ))}
                   </div>

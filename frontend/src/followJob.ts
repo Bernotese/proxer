@@ -42,3 +42,12 @@ export function followJob(id: string, on: Handlers): () => void {
   later(POLL_MS, POLL_MS)
   return () => { stop = true; window.clearTimeout(timer) }
 }
+
+/** Waits for a run and rejects when it did not succeed. For a page that goes on with something after it. */
+export const jobEnd = (id: string) => new Promise<void>((resolve, reject) => {
+  followJob(id, {
+    onLost: () => {},
+    onEnd: (j) => (j.status === 'succeeded' ? resolve() : reject(new Error(`The run ${j.status === 'cancelled' ? 'was cancelled' : 'failed'}. [run ${j.id}]`))),
+    onGone: () => reject(new Error(`The run is no longer in the list, its result is unknown. [run ${id}]`)),
+  })
+})

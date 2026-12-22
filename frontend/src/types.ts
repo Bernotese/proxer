@@ -236,6 +236,8 @@ export type Settings = {
   log_level?: LogLevel | null
   /** a private git repository that mirrors the workspace; url null = off */
   git_remote: GitRemote
+  /** the second place for the backups of Proxer itself: an NFS share (server:/path, '' = none) and how many copies stay there (0 = all) */
+  own_backup?: OwnBackupTarget
   /** where modules and images are installed from; the settings form has no field for it and sends it back as it came */
   hub?: HubSettings
   templates: Record<string, Template>
@@ -777,6 +779,23 @@ export type NasOverview = {
   alerts: { level: string; text: string; since: number | null }[] | null
   load: { cpu: number | null; memory_available: number | null; disks: Record<string, { read: number; write: number }>; seconds: number } | null
   update: { available: string | null; url: string | null; error: string | null } | null
+}
+
+/** GET /api/nas-shares: the NFS shares of every NAS. `open`: may the machine asked about mount it (null = none was named)? */
+export type NasShareOffer = {
+  connection: string; nas: string; path: string; source: string; readonly: boolean; managed: boolean; comment: string
+  state: 'shared' | 'planned' | 'disabled'; open: 'yes' | 'pending' | 'no' | 'unknown' | null
+}
+export type NasShareOffers = { nas: { id: string; name: string; pools: string[]; error: string | null }[]; shares: NasShareOffer[] }
+/** GET /api/nas-updates: updates of the NAS itself, which are installed on the NAS */
+export type NasUpdate = { id: string; name: string; version: string | null; available: string | null; url: string | null; error: string | null; checked: number | null }
+
+// --- backups of Proxer itself (own_backup_api.py, nasbackup.py) ---
+export type OwnBackupTarget = { nfs: string; keep: number }
+export type OwnBackup = {
+  local: { folder: string; count: number; newest: { file: string; time: number; size: number; encrypted: boolean } | null }
+  encrypted: boolean; target: OwnBackupTarget
+  last: { target: string; checked: number; ok: boolean; error: string | null; file: string | null; size: number | null; copies: number | null } | null
 }
 
 // --- backups of the machines (backups_api.py, engine/backups.py, integrations/pbs.py) ---

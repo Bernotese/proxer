@@ -123,6 +123,7 @@ from .notify import (
 )
 from .oidc import Oidc
 from .oidc_api import register as register_oidc
+from .own_backup_api import register as register_own_backup
 from .pipelines import HookLimiter, TriggerTokens, resolve_params, scope_preview, substitute
 from .proxmox import ProxmoxError, StatusReport, StatusService
 from .proxy_api import register as register_proxy
@@ -371,6 +372,7 @@ def _admin_only(method: str, path: str) -> bool:
         (path.startswith("/api/vms/") and path.endswith("/manage") and path.count("/") == 4) or \
         (path == "/api/settings" and method not in SAFE_METHODS) or \
         (path.startswith("/api/git-remote") and method not in SAFE_METHODS) or \
+        path == "/api/own-backup/target" or \
         (path.startswith("/api/app-sets/") and path.endswith("/submit")) or \
         (path.startswith("/api/secret-envs") and (method not in SAFE_METHODS or path.endswith("/subjects")))
 
@@ -1134,6 +1136,8 @@ def put_settings(s: Settings, request: Request) -> Settings:
     cur = store.load_settings()
     if "hub" not in s.model_fields_set:  # a client from before the hub: its settings form does not know the key
         s.hub = cur.hub
+    if "own_backup" not in s.model_fields_set:
+        s.own_backup = cur.own_backup
     if s.storage_mount != cur.storage_mount:
         raise HTTPException(422, "storage_mount is set by the installer (the container's bind mount); change it in "
                                  "proxer.yaml from the shell")
@@ -2910,7 +2914,9 @@ def adopt_dns_record(integration_id: str, body: DnsAdoptIn, request: Request) ->
 register_proxy(app, store=store, engine=engine, get_integration=_get_integration, commit=_commit, actor=_actor,
                error=_integration_error, check_rights=_proxy_certificate_rights)
 register_nas(app, store=store, engine=engine, get_integration=_get_integration, commit=_commit, actor=_actor,
-             error=_integration_error)
+             error=_integration_error, put_integration=put_integration)
+register_own_backup(app, store=store, engine=engine, commit=_commit, actor=_actor, error=_integration_error,
+                    put_integration=put_integration)
 
 
 # --- Discord -------------------------------------------------------------------------

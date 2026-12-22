@@ -433,7 +433,7 @@ function BaselineEditor({ initial, mods, secretsSet, onClose, onSaved }: {
                 {sel && open === m.id && inputs.length > 0 && (
                   <div className="app-vars">
                     {inputs.map(([key, spec]) => (
-                      <InputField key={key} name={key} spec={spec} value={sel.inputs[key]}
+                      <InputField key={key} name={key} module={sel.id} spec={spec} value={sel.inputs[key]}
                         isSet={isStored(secretsSet, sel, key)} onChange={(v) => setInput(sel, key, v)} />
                     ))}
                   </div>
