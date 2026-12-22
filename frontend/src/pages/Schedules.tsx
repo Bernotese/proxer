@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { Badge, Card, ErrorBox } from '../components/ui'
+import { Icon } from '../components/icons'
+import { go } from '../router'
 import { useRole } from '../me'
 import type { ScheduleRow } from '../types'
 import { describeCron, when } from './jobUtils'
@@ -28,14 +30,14 @@ export default function Schedules() {
       <header className="page-head">
         <div>
           <h1>Schedules</h1>
-          <p className="muted">All cron triggers, next run first. Job schedules are edited in the job, image rebuilds on the Images page, the drift check in Settings.</p>
+          <p className="muted">All cron triggers, next run first. Job schedules are edited in the job, image rebuilds on the Images page, the renewal of certificates under Certificates, the drift check in Settings.</p>
         </div>
-        {canWrite && <button className="primary" onClick={() => { window.location.hash = '/jobs/new' }}>+ New scheduled job</button>}
+        {canWrite && <button className="primary" onClick={() => go('/jobs/new')}><Icon name="plus" />New job</button>}
       </header>
       <ErrorBox error={error} />
       <Card>
         {rows.length === 0 ? <p className="muted">No schedules.</p> : (
-          <table className="table">
+          <table className="table fold">
             <thead><tr><th>What</th><th>When</th><th>Next run</th><th>Last run</th></tr></thead>
             <tbody>
               {sorted.map((r) => (
@@ -48,13 +50,13 @@ export default function Schedules() {
                     <code>{r.cron}</code> {describeCron(r.cron) !== r.cron && <span className="small">{describeCron(r.cron)}</span>}
                     {r.error && <div className="bad-text small">{r.error}</div>}
                   </td>
-                  <td className="small">{r.enabled ? when(r.next) : '—'}</td>
+                  <td className="small">{r.enabled && <><span className="fold-word">next </span>{when(r.next)}</>}</td>
                   <td className="small">
                     {r.last ? <>
                       <span className={`status-${r.last.status}`}>{r.last.status}</span> {when(r.last.at)}
                       {r.last.job && <> · <a href={`#/jobs/${r.last.job}`}>run</a></>}
                       {r.last.error && <div className="bad-text small">{r.last.error}</div>}
-                    </> : '—'}
+                    </> : <span className="muted">never ran</span>}
                   </td>
                 </tr>
               ))}

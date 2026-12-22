@@ -27,6 +27,8 @@ import History from './pages/History'
 import Logs from './pages/Logs'
 import SettingsPage from './pages/Settings'
 import Backups from './pages/Backups'
+import DriftPage from './pages/Drift'
+import Runs from './pages/Runs'
 import Storage from './pages/Storage'
 import Images from './pages/Images'
 import Integrations from './pages/Integrations'
@@ -185,6 +187,8 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
       else if (route[2] === 'edit') page = <ModuleEditor key={`edit-${route[1]}`} id={route[1]} />
       else page = <Modules key={route[1] ?? ''} selected={route[1]} />
       break
+    case 'runs': page = <Runs state={route[1]} />; break
+    case 'drift': page = <DriftPage only={route[1]} />; break
     case 'schedules': page = <Schedules />; break
     case 'certificates': page = <Certificates key={route[1] ?? ''} route={route.slice(1)} />; break
     case 'dns': page = <Dns only={route[1]} />; break

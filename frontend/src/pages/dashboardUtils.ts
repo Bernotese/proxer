@@ -146,10 +146,10 @@ export function attention(d: DashboardData, now: number): AttentionItem[] {
     if (s.enabled && s.error) items.push({ key: `schedule-${s.id}`, tone: 'warn', text: `Schedule ${s.name || s.id} cannot run`, detail: s.error, href: '#/schedules' })
   }
   if (d.drift) {
-    if (!d.drift.ok && d.drift.checked) items.push({ key: 'drift-error', tone: 'warn', text: 'The last drift check failed', detail: d.drift.error ?? undefined, href: '#/machines' })
+    if (!d.drift.ok && d.drift.checked) items.push({ key: 'drift-error', tone: 'warn', text: 'The last drift check failed', detail: d.drift.error ?? undefined, href: '#/drift' })
     const drifting = [...new Set(d.drift.items.map((i) => i.vm))]
     if (drifting.length) {
-      items.push({ key: 'drift', tone: 'drift', text: `${plural(d.drift.items.length, 'difference')} between spec and reality`, detail: names(drifting), href: '#/machines' })
+      items.push({ key: 'drift', tone: 'drift', text: `${plural(d.drift.items.length, 'difference')} between spec and reality`, detail: names(drifting), href: '#/drift' })
     }
   }
   return items.sort((a, b) => ORDER[a.tone] - ORDER[b.tone])

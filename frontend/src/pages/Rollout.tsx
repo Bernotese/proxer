@@ -419,7 +419,7 @@ function GuestStage({ r, on, check }: { r: Rollout; on: boolean; check: boolean 
 function VerifyStage({ r, on }: { r: Rollout; on: boolean }) {
   const v = r.verify
   return (
-    <StageCard id="verify" n={4} title="Verify: does reality match the spec?" on={on} actions={<a href="#/machines" className="small">drift on the machines page</a>}>
+    <StageCard id="verify" n={4} title="Verify: does reality match the spec?" on={on} actions={<a href="#/drift" className="small">see the drift</a>}>
       <p className="muted small">A drift check reads Proxmox and runs every module in check mode. It changes nothing; differences show up on the machines page, where you can revert or adopt them.</p>
       {v.checked == null ? <p className="muted">Never checked yet.</p> : (
         <p><Led tone={v.error ? 'bad' : v.ok ? 'ok' : 'drift'} /> {v.error ? v.error : v.ok ? 'Everything matched the spec' : `${v.infra} Proxmox and ${v.guest} guest difference(s)`} <span className="muted small">({when(v.checked)})</span></p>

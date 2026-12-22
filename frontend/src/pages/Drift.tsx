@@ -1,0 +1,90 @@
+import { useEffect, useState } from 'react'
+import { api, type ApiError } from '../api'
+import { show } from '../components/PlanTable'
+import RunButtons from '../components/RunButtons'
+import { Badge, Card, ErrorBox, Led } from '../components/ui'
+import { hrefOf } from '../machines'
+import { useRole } from '../me'
+import { go } from '../router'
+import type { Drift, MachineRef } from '../types'
+import { when } from './jobUtils'
+
+/** Drift rows that are not a setting to put back: a VM without a spec, or a spec without its VM. */
+const ORPHAN = ['destroy', 'missing']
+
+/** The last drift check: what differs between the spec and reality, and what to do about each. `only`: the machine in the address. */
+export default function DriftPage({ only }: { only?: string }) {
+  const [drift, setDrift] = useState<Drift | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [machines, setMachines] = useState<MachineRef[]>([])
+  const { can } = useRole()
+  const load = () => api.drift().then(setDrift).catch((e) => setError(e.message))
+  useEffect(() => { api.machines().then(setMachines).catch(() => {}) }, [])
+  // a drift check that ends elsewhere (schedule, another tab) shows up here without a reload
+  useEffect(() => { load(); const t = window.setInterval(load, 30000); return () => window.clearInterval(t) }, [])
+
+  const adopt = async (vm: string, field: string, expected: unknown) => {
+    setError(null)
+    // The value shown in the row goes along: if Proxmox has another one by now, the API adopts nothing (409)
+    // and says what it is. The API drops the adopted row from the stored report; read it again.
+    try { await api.adopt(vm, field, expected); await load() } catch (e) {
+      const stale = (e as ApiError).status === 409
+      setError(`${(e as Error).message}${stale ? ' Run “Check drift” again to see the current state.' : ''}`); load()
+    }
+  }
+  const fix = async (vm: string) => {
+    try { const j = await api.startJob('configure', vm); go(`/jobs/${j.id}`) } catch (e) { setError((e as Error).message) }
+  }
+
+  const hit = new Set((drift?.items ?? []).map((i) => i.vm)).size
+  const count = `${hit} ${hit === 1 ? 'machine' : 'machines'}`
+  const items = (drift?.items ?? []).filter((i) => !only || i.vm === only)
+  return (
+    <>
+      <header className="page-head">
+        <div>
+          <h1>Drift</h1>
+          <p>Differences between the spec and reality, for example because somebody changed a VM in Proxmox. Adopt writes what is there into the spec, revert and fix bring the machine back to the spec.</p>
+        </div>
+        <RunButtons />
+      </header>
+      <ErrorBox error={error ?? (!drift || drift.ok ? null : drift.error ?? 'Drift check failed')} />
+      {drift && (
+        <p className="status-line">
+          <Led tone={drift.items.length ? 'drift' : drift.checked && drift.ok ? 'ok' : 'none'} />
+          {drift.checked ? `Checked ${when(drift.checked)}` : 'Not checked yet'}{drift.items.length > 0 && `, ${drift.items.length} ${drift.items.length === 1 ? 'difference' : 'differences'} on ${count}`}
+        </p>
+      )}
+      {only && <p className="muted">Only <strong>{only}</strong> is shown. <a href="#/drift">Show all machines</a></p>}
+      {drift && (
+        <Card>
+          {items.length === 0
+            ? <p className="muted">{!drift.checked ? 'Run “Check drift” to compare Proxmox and the guests with the spec.' : !drift.ok ? 'The last check did not finish, so there may be differences that are not listed.' : only ? `${only} matches its spec.` : 'Proxmox and the guests match the spec.'}</p>
+            : (
+            <table className="table fold">
+              <thead><tr><th>Machine</th><th>Where</th><th>What</th><th>Spec → actual</th><th aria-label="Actions" /></tr></thead>
+              <tbody>
+                {items.map((it, i) => (
+                  <tr key={i}>
+                    <td className="token">{machines.some((m) => m.name === it.vm) ? <a href={hrefOf(machines, it.vm)}><strong>{it.vm}</strong></a> : <strong>{it.vm}</strong>}</td>
+                    <td><Badge tone="drift">{it.level}</Badge> <span className="muted small">{it.kind}</span></td>
+                    <td className="small">{it.level === 'guest' ? `${it.module} / ${it.step}` : it.spec_field ?? ''}<div className="muted small" style={{ whiteSpace: 'pre-wrap' }}>{it.note}</div></td>
+                    <td className="small mono token">{it.field ? <>{show(it.desired)} → <strong>{show(it.current)}</strong></> : ''}</td>
+                    <td className="fold-end">
+                      <div className="vm-actions">
+                        {can(it.vm) && it.level === 'infra' && it.field && <button title="Adopt: write what Proxmox has into the spec (one commit)" onClick={() => adopt(it.vm, it.field!, it.current)}>Adopt</button>}
+                        {it.level === 'infra' && !ORPHAN.includes(it.kind) && <button title="Revert: open the rollout page for this machine, review the plan, then apply the spec to Proxmox" onClick={() => go(`/rollout/${encodeURIComponent(it.vm)}`)}>Revert…</button>}
+                        {it.level === 'infra' && ORPHAN.includes(it.kind) && <button title={it.kind === 'destroy' ? 'This VM is on Proxmox but no longer in the spec: destroy it from the rollout page, or add it to the spec again' : 'This VM is in the spec but not on Proxmox: see the plan on the rollout page'} onClick={() => go('/rollout')}>Open rollout</button>}
+                        {can(it.vm) && it.level === 'guest' && <button title={`Fix: apply software on ${it.vm} (runs all its modules, job configure)`} onClick={() => fix(it.vm)}>Fix</button>}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            )}
+        </Card>
+      )}
+    </>
+  )
+}

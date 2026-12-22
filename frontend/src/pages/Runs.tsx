@@ -1,0 +1,75 @@
+import { useEffect, useState } from 'react'
+import { api } from '../api'
+import { Card, Empty, ErrorBox } from '../components/ui'
+import { Icon } from '../components/icons'
+import { go } from '../router'
+import type { Job } from '../types'
+import { StatusPill } from './JobParts'
+import { duration, runTitle } from './jobUtils'
+import { isGoing, matchesRun, RUN_FILTERS, runsByDay, type RunFilter } from './runList'
+
+const POLL_MS = 3000
+const PAGE = 50
+const WORD: Record<RunFilter, string> = { all: 'All', going: 'Running', failed: 'Failed' }
+
+/** Every run, newest first, whatever started it. The state in the address (#/runs/failed) narrows the list, so other pages can link to it. */
+export default function Runs({ state }: { state?: string }) {
+  const [runs, setRuns] = useState<Job[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [q, setQ] = useState('')
+  const [max, setMax] = useState(PAGE)
+  useEffect(() => {
+    let gone = false
+    const load = () => { if (!document.hidden) api.jobs().then((j) => { if (!gone) { setRuns(j); setError(null) } }).catch((e) => { if (!gone) setError((e as Error).message) }) }
+    load()
+    const t = window.setInterval(load, POLL_MS)
+    return () => { gone = true; window.clearInterval(t) }
+  }, [])
+  const filter: RunFilter = RUN_FILTERS.find((f) => f === state) ?? 'all'
+  const all = runs ?? []
+  const found = all.filter((j) => matchesRun(j, filter, q))
+  return (
+    <>
+      <header className="page-head">
+        <div>
+          <h1>Runs</h1>
+          <p>What Proxer did, newest first: started by hand, by a job, on a schedule or over the API. One run goes at a time.</p>
+        </div>
+      </header>
+      <ErrorBox error={error} />
+      {all.length > 0 && (
+        <div className="toolbar">
+          <div className="segmented" role="group" aria-label="State of the run">
+            {RUN_FILTERS.map((f) => (
+              <button key={f} className={filter === f ? 'active' : ''} aria-pressed={filter === f} onClick={() => go(f === 'all' ? '/runs' : `/runs/${f}`)}>{WORD[f]} {all.filter((j) => matchesRun(j, f, '')).length}</button>
+            ))}
+          </div>
+          <input className="search" type="search" aria-label="Search runs" placeholder="Search action, machine, job, person" value={q} onChange={(e) => setQ(e.target.value)} />
+        </div>
+      )}
+      {runs?.length === 0 && <Card><Empty title="No runs yet">A run starts from the rollout page, a job, a schedule or a button such as “Check drift”.</Empty></Card>}
+      {all.length > 0 && found.length === 0 && <p className="muted" role="status">{filter === 'going' && !q ? 'Nothing is running right now.' : 'No run matches.'}</p>}
+      {runsByDay(found.slice(0, max)).map(([day, list]) => (
+        <section key={day} className="run-day" aria-label={day}>
+          <h2>{day}</h2>
+          <ul className="run-list">{list.map((j) => <RunRow key={j.id} j={j} />)}</ul>
+        </section>
+      ))}
+      {found.length > max && <button onClick={() => setMax(max + PAGE)}><Icon name="down" />Show older runs ({found.length - max})</button>}
+    </>
+  )
+}
+
+function RunRow({ j }: { j: Job }) {
+  const start = new Date((j.started ?? j.created) * 1000)
+  return (
+    <li>
+      <a href={`#/jobs/${j.id}`}>
+        <span className="run-time" title={start.toLocaleString()}>{start.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
+        <span className="run-what"><strong>{runTitle(j)}</strong><span className="muted small">{j.source}{j.actor && j.actor !== 'user' && j.actor !== j.source ? `, ${j.actor}` : ''}</span></span>
+        <span className="run-state"><StatusPill status={j.status} /></span>
+        <span className="run-took">{j.status === 'queued' ? '' : duration(j.started ?? j.created, isGoing(j) ? null : j.finished)}</span>
+      </a>
+    </li>
+  )
+}

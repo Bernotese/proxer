@@ -332,9 +332,8 @@ def new_drift(known: set[str], report: dict, guests: bool, partial: bool) -> tup
     return [i for k, i in now.items() if k not in known], now.keys() | keep
 
 
-def drift_message(fresh: list[dict], total: int, hosts: Iterable[str] = ()) -> Message:
-    """``hosts``: the names of the physical hosts. Drift on hosts alone links to the host (or to Hosts);
-    everything else links to Machines, where the drift card is."""
+def drift_message(fresh: list[dict], total: int) -> Message:
+    """Links to the page Drift, for one machine to its part of it."""
     by_vm: dict[str, list[str]] = {}
     for i in fresh:
         what = f"{i.get('module')}: {i.get('step')}" if i.get("level") == "guest" else \
@@ -344,7 +343,7 @@ def drift_message(fresh: list[dict], total: int, hosts: Iterable[str] = ()) -> M
     lines = [f"{vm}: {_names(dict.fromkeys(w), 6)}" for vm, w in sorted(by_vm.items())]
     lines = lines[:20] + ([f"+{len(lines) - 20} more machines"] if len(lines) > 20 else [])
     n = len(by_vm)
-    path = "machines" if by_vm.keys() - set(hosts) else f"hosts/{next(iter(by_vm))}" if n == 1 else "hosts"
+    path = f"drift/{next(iter(by_vm))}" if n == 1 else "drift"
     return Message(f"New drift on {n} machine{'' if n == 1 else 's'}",
                    [*lines, f"{len(fresh)} new, {total} in all"], path, "warn",
                    data={"machines": sorted(by_vm), "new": len(fresh), "total": total})
@@ -582,7 +581,7 @@ class Notifier:
         if not fresh:
             return
         total = sum(1 for i in report["items"] if i.get("kind") not in NOT_COMPARED)
-        msg = drift_message(fresh, total, [h.name for h in self.store.list_hosts()])
+        msg = drift_message(fresh, total)
         if told := self.emit("drift", msg):
             r.log(f"… {len(fresh)} new drift item(s), notifying {', '.join(told)}")
 

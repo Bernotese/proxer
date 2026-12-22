@@ -78,10 +78,16 @@ export function SideNav({ nav, route, onSearch, status, foot }: { nav: Nav; rout
 /** The pages of the open area as tabs. Nothing for an area with one page, and on a page about one single thing. */
 export function AreaTabs({ nav, route }: { nav: Nav; route: string[] }) {
   const here = pageOf(route)
+  const box = useRef<HTMLElement>(null)
+  // on a phone the tabs may be wider than the screen: the open one is in sight
+  useEffect(() => {
+    const nav = box.current, tab = nav?.querySelector<HTMLElement>('.tab.active')
+    if (nav && tab) nav.scrollLeft = Math.max(0, tab.offsetLeft - nav.offsetLeft + tab.offsetWidth - nav.clientWidth)
+  }, [here])
   const area = [...nav.areas, nav.settings].find((a) => a.pages.some((p) => p.path === here))
   if (!area || area.pages.length < 2 || isDetail(route)) return null
   return (
-    <nav className="tabs area-tabs" aria-label={area.label}>
+    <nav ref={box} className="tabs area-tabs" aria-label={area.label}>
       {area.pages.map((p) => (
         <a key={p.path} href={`#/${p.path}`} className={p.path === here ? 'tab active' : 'tab'} aria-current={p.path === here ? 'page' : undefined}>{p.label}</a>
       ))}

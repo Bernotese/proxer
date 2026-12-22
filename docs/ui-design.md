@@ -132,6 +132,8 @@ everything.
   thing (a machine, a run, a module) has none either: it starts with a link back to its list. Its area stays
   marked. Add a page by adding a line to its area. Addresses (`#/updates`) do not contain the area, so a link
   never breaks when a page moves.
+- On a phone the tabs scroll sideways when they do not fit, and the open one is brought into sight.
+- A state that other pages link to is part of the address: `#/runs/failed`, `#/drift/<machine>`.
 - A page an account cannot use has no tab, and an area without a page has no entry (`navFor`).
 - Keys: `Ctrl/Cmd+K` or `/` search, `D` the overview, `1`-`5` the areas, `,` settings, `T` light/dark,
   `?` the list of keys. They do nothing while typing in a field or while a dialog is open.
