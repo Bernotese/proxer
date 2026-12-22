@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING, Any
 
 from jinja2 import TemplateError, nodes
 
-from .engine.modules import VAULT_REF, Module, load_module, make_env, secret_refs
+from .engine.modules import VAULT_REF, Module, ModuleMap, base_id, load_module, make_env, secret_refs
 
 if TYPE_CHECKING:
     from .models import ModuleSelection
@@ -70,6 +70,7 @@ def _sources(mod: Module) -> list[str]:
 
     walk(mod.steps)
     walk(mod.handlers)
+    walk(mod.remove)
     folder = Path(mod.path) / "templates" if mod.path else None
     for p in sorted(folder.rglob("*")) if folder and folder.is_dir() else []:
         try:
@@ -141,11 +142,11 @@ def version_of(mod: Module) -> str:
     return h.hexdigest()
 
 
-def freeze(mods: dict[str, Module], ids: set[str], folder: Path) -> dict[str, Module]:
+def freeze(mods: dict[str, Module], ids: set[str], folder: Path) -> ModuleMap:
     """``mods`` with the workspace modules in ``ids`` read from a copy below ``folder``: a run uses the
     files whose version was checked, also when somebody saves the module meanwhile."""
-    out = dict(mods)
-    for mid in ids:
+    out = ModuleMap(mods)
+    for mid in {base_id(i) for i in ids}:
         mod = mods.get(mid)
         if mod is None:
             continue
@@ -178,16 +179,16 @@ class Grants:
             if jd is None:
                 return []
             defaults = {k: p.default for k, p in jd.params.items()}
-            return [(m.id, substitute(m.inputs, defaults)) for st in jd.stages for step in st.steps
+            return [(m.key, substitute(m.inputs, defaults)) for st in jd.stages for step in st.steps
                     for m in step.modules or []]
         else:
             vm = next((m for m in self.store.list_machines() if m.name == place), None)
             sels = vm.modules if vm else []
-        return [(m.id, m.inputs) for m in sels]
+        return [(m.key, m.inputs) for m in sels]
 
     def needs(self, place: str, mods: dict[str, Module]) -> Needs:
         """Every secret the modules of a place use, by module."""
-        from .store import INPUTS_PREFIX
+        from .store import input_secret_name
 
         out: Needs = {}
         for mid, given in self._selections(place):
@@ -200,7 +201,7 @@ class Grants:
             mine.update(names_in_inputs(mod, given))
             if computed:
                 mine[ANY] = {"generate": False, "env": None}
-            prefix = f"{INPUTS_PREFIX}{place}/{mid}/"
+            prefix = input_secret_name(place, mid, "")
             mine.update({e["name"]: {"generate": False, "env": None} for e in self.store.vault.list(prefix)
                          if e["name"][len(prefix):] in mod.inputs})
         return {mid: names for mid, names in out.items() if names}

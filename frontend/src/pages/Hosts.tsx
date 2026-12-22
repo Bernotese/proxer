@@ -4,6 +4,7 @@ import { Icon } from '../components/icons'
 import SoftwareButtons from '../components/SoftwareButtons'
 import { Badge, Card, Empty, ErrorBox, Led } from '../components/ui'
 import { useRole } from '../me'
+import { moduleKey, moduleLabel } from '../modules'
 import { go, takeFlash } from '../router'
 import type { HostList, HostOut, Module, UpdateReport } from '../types'
 import HostSupported from './HostSupported'
@@ -53,7 +54,7 @@ export default function Hosts() {
   /** The cells of one host: the table of a wide screen and the compact list of a narrow one show the same. */
   const parts = ({ host, connection: c, drift, modules_effective }: HostOut) => {
     const st = connectionState(c)
-    const own = new Set(host.modules.map((m) => m.id))
+    const own = new Set(host.modules.map(moduleKey))
     const extra = modules_effective.filter((m) => !own.has(m.id))
     return {
       st,
@@ -74,7 +75,7 @@ export default function Hosts() {
       </>,
       modules: (
         <div className="chips small">
-          {host.modules.map((m) => <a key={m.id} className="chip" href={`#/modules/${m.id}`}>{mods[m.id]?.name ?? m.id}</a>)}
+          {host.modules.map((m) => <a key={moduleKey(m)} className="chip" href={`#/modules/${m.id}`}>{moduleLabel(moduleKey(m), mods[m.id]?.name)}</a>)}
           {extra.length > 0 && <a className="chip" href="#/modules" title={`From the baseline: ${extra.map((m) => mods[m.id]?.name ?? m.id).join(', ')}`}>+{extra.length} baseline</a>}
           {modules_effective.length === 0 && <span className="muted small">none</span>}
         </div>

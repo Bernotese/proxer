@@ -25,7 +25,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -43,6 +43,7 @@ from .steps import COMMON_KEYS, STEP_SCHEMA, STEP_TYPES, Step, StepError, q
 
 log = logging.getLogger(__name__)
 
+COPY_SEP = "@"  # compose-app@paperless: the copy "paperless" of the module compose-app on a machine
 MIN_SECRET = 6  # shortest secret input value (shorter ones could not be masked in logs)
 VAULT_REF = "vault:"  # a secret input given as vault:<name> takes its value from that vault entry
 log = logging.getLogger(__name__)
@@ -52,6 +53,11 @@ MAX_PATTERN = 300
 NESTED_QUANTIFIER_RE = re.compile(r"\((?:[^()\\]|\\.)*(?:[+*|]|\{\d*,\})(?:[^()\\]|\\.)*\)(?:[+*]|\{\d*,\})")
 MAX_MATCH_CHARS = 4000  # longer values never match a pattern
 MATCH_TIMEOUT = 2.0
+
+
+def base_id(key: str) -> str:
+    """The module a selection key names: ``compose-app@paperless`` -> ``compose-app``."""
+    return str(key).partition(COPY_SEP)[0]
 
 
 def pattern_matches(pattern: str, text: str) -> bool:
@@ -143,6 +149,10 @@ class Module(BaseModel):
     handlers: dict[str, dict[str, Any]] = Field(default_factory=dict)
     # What proves that the service answers (engine/servicechecks.py); asked after a run and then periodically
     checks: list[dict[str, Any]] = Field(default_factory=list)
+    # The input that tells several copies of the module on one machine apart (e.g. name); empty = one copy only
+    instances: str = ""
+    # What takes the module off a machine again (same format as steps); empty = Proxer cannot remove it
+    remove: list[dict[str, Any]] = Field(default_factory=list)
     source: str = "workspace"  # where it was loaded from; always the workspace (modules/<id>/) since the hub
     path: str = ""
     errors: list[str] = Field(default_factory=list)
@@ -176,9 +186,10 @@ class Module(BaseModel):
         return f"{self.role}_{key}"
 
     def public(self) -> dict:
-        d = self.model_dump(exclude={"steps", "handlers", "path"})
+        d = self.model_dump(exclude={"steps", "handlers", "remove", "path"})
         d["steps"] = [describe_step(s) for s in self.steps]
         d["step_info"] = [step_info(s) for s in self.steps if isinstance(s, dict)]
+        d["remove"] = [describe_step(s) for s in self.remove if isinstance(s, dict)]
         d["handlers"] = {k: step_info(v) for k, v in self.handlers.items() if isinstance(v, dict)}
         return d
 
@@ -188,7 +199,7 @@ class Module(BaseModel):
 
 
 SPEC_ORDER = ["id", "name", "description", "notes", "category", "icon", "homepage", "version", "min_proxer", "os",
-              "requires", "conflicts", "order", "ports", "inputs", "steps", "handlers", "checks"]
+              "requires", "conflicts", "order", "ports", "instances", "inputs", "steps", "handlers", "checks", "remove"]
 STEP_KEY_ORDER = ["name", "when", "loop"]
 
 
@@ -237,7 +248,7 @@ def clean_spec(spec: dict) -> dict:
             dflt = Input().model_dump()
             v = {k: {ik: iv for ik, iv in (i or {}).items() if ik == "type" or dflt.get(ik, object()) != iv}
                  for k, i in v.items()}
-        elif key in ("steps", "checks") and isinstance(v, list):
+        elif key in ("steps", "checks", "remove") and isinstance(v, list):
             v = [_order_step(x) for x in v]
         elif key == "handlers" and isinstance(v, dict):
             v = {k: _order_step(x) for k, x in v.items()}
@@ -275,8 +286,10 @@ def step_kind(raw: dict) -> str:
 
 def lint(mod: Module, folder: Path) -> list[str]:
     errors = []
-    for i, raw in enumerate([*mod.steps, *mod.handlers.values()]):
-        label = f"step {i + 1}" if i < len(mod.steps) else f"handler '{list(mod.handlers)[i - len(mod.steps)]}'"
+    labelled = [*((f"step {i}", x) for i, x in enumerate(mod.steps, 1)),
+                *((f"handler '{k}'", x) for k, x in mod.handlers.items()),
+                *((f"remove step {i}", x) for i, x in enumerate(mod.remove, 1))]
+    for label, raw in labelled:
         if not isinstance(raw, dict):
             errors.append(f"{label}: must be a mapping")
             continue
@@ -336,6 +349,9 @@ def lint(mod: Module, folder: Path) -> list[str]:
                           "leave it empty, or use secret('name', generate=True) in the steps")
         if spec.default not in (None, "") and spec.type != "secret":
             errors.extend(f"input '{key}' default: {e}" for e in _check_value(spec, spec.default))
+    if mod.instances and (mod.instances not in mod.inputs or mod.inputs[mod.instances].type != "string"):
+        errors.append(f"instances: '{mod.instances}' is not a string input of this module (it names the input that "
+                      "tells several copies on one machine apart)")
     for other in [*mod.requires, *mod.conflicts]:
         if other == mod.id:
             errors.append(f"'{mod.id}' cannot require or conflict with itself")
@@ -502,10 +518,51 @@ def load_module(folder: Path, source: str) -> Module:
     return mod
 
 
-def load_modules(workspace_dir: Path | None = None) -> dict[str, Module]:
+class ModuleMap(dict[str, Module]):
+    """The modules by id. A lookup with the key of a copy (``compose-app@paperless``) gives that module with the
+    key as its id and the copy's name as the default of the input named by ``instances``; iterating yields the
+    modules themselves only."""
+
+    def __contains__(self, key: object) -> bool:
+        return dict.__contains__(self, base_id(key) if isinstance(key, str) else key)
+
+    def __missing__(self, key: str) -> Module:
+        base, sep, name = str(key).partition(COPY_SEP)
+        if not sep or not dict.__contains__(self, base):
+            raise KeyError(key)
+        mod = dict.__getitem__(self, base)
+        spec = mod.inputs.get(mod.instances)
+        if spec is None:
+            return mod.model_copy(update={"id": key, "errors": [
+                *mod.errors, f"'{base}' can be on a machine only once (it has no `instances`)"]})
+        return mod.model_copy(update={"id": key, "inputs": {
+            **mod.inputs, mod.instances: spec.model_copy(update={"default": name})}})
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self[key] if key in self else default
+
+
+def same_copies(selections: list[tuple[str, dict]], mods: dict[str, Module]) -> list[str]:
+    """Why these copies of a module cannot be on one machine: two with the same value for the input that tells
+    them apart would write over each other's files."""
+    seen: dict[tuple[str, str], str] = {}
+    out = []
+    for key, given in selections:
+        mod = mods.get(key)
+        if mod is None or not mod.instances or mod.instances not in mod.inputs:
+            continue
+        value = given.get(mod.instances)
+        value = str(mod.inputs[mod.instances].default if value is None else value).strip()
+        first = seen.setdefault((base_id(key), value), key)
+        if first != key:
+            out.append(f"'{first}' and '{key}' are the same copy: both have {mod.instances} '{value}'")
+    return out
+
+
+def load_modules(workspace_dir: Path | None = None) -> ModuleMap:
     """The modules of a workspace (``modules/<id>/``). Proxer ships none itself: they are installed from the
     hub (docs/hub.md) or written here."""
-    mods: dict[str, Module] = {}
+    mods = ModuleMap()
     if workspace_dir and workspace_dir.is_dir():
         for d in sorted(workspace_dir.iterdir()):
             if d.is_dir() and (d / "module.yaml").exists():
@@ -520,13 +577,16 @@ def order_modules(ids: list[str], mods: dict[str, Module]) -> tuple[list[str], l
     for i in ids:
         if i not in mods:
             warnings.append(f"module '{i}' does not exist")
+    copies: dict[str, list[str]] = {}  # requires and conflicts name modules, whichever copies there are
+    for i in chosen:
+        copies.setdefault(base_id(i), []).append(i)
     for i in chosen:
         for r in mods[i].requires:
-            if r not in chosen:
+            if r not in copies:
                 warnings.append(f"'{i}' expects '{r}' on the same VM")
         for x in mods[i].conflicts:
-            if x in chosen and f"'{x}' and '{i}' conflict" not in " ".join(warnings):
-                warnings.append(f"'{i}' and '{x}' conflict; do not put both on one VM")
+            if x in copies and f"'{x}' and '{base_id(i)}' conflict" not in " ".join(warnings):
+                warnings.append(f"'{base_id(i)}' and '{x}' conflict; do not put both on one VM")
     pos = {m: n for n, m in enumerate(chosen)}
     out: list[str] = []
     visiting: set[str] = set()
@@ -538,8 +598,10 @@ def order_modules(ids: list[str], mods: dict[str, Module]) -> tuple[list[str], l
             warnings.append(f"dependency cycle at '{m}'")
             return
         visiting.add(m)
-        for r in sorted(mods[m].requires, key=lambda x: (mods[x].order if x in mods else 0, pos.get(x, 0))):
-            visit(r)
+        for r in sorted(mods[m].requires, key=lambda x: (mods[x].order if x in mods else 0,
+                                                             min((pos[c] for c in copies.get(x, [])), default=0))):
+            for c in copies.get(r, []):
+                visit(c)
         visiting.discard(m)
         out.append(m)
 
@@ -729,6 +791,11 @@ class SecretAccess:
 IFNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,15}$")
 
 
+def _ids(keys: Iterable[str]) -> list[str]:
+    """The modules behind these selection keys, each once however many copies there are."""
+    return list(dict.fromkeys(base_id(k) for k in keys))
+
+
 def vm_context(vm: Any, host: str | None, pve_config: dict | None = None,
                modules: list[str] | None = None, assigned: list[str] | None = None) -> dict[str, Any]:
     """``vm`` as modules see it: the spec plus ``kind`` (vm | container | host), ``address``,
@@ -746,10 +813,10 @@ def vm_context(vm: Any, host: str | None, pve_config: dict | None = None,
         mac = n.get("mac") or (nic_mac(cfg[f"net{i}"]) if cfg.get(f"net{i}") else None)
         nets.append({**n, "index": i, "mac": mac})
     data.update(networks=nets, network=nets[0] if nets else {}, address=host,
-                all_modules=list(modules if modules is not None else [m["id"] for m in data.get("modules", [])]))
+                all_modules=_ids(modules if modules is not None else [m["id"] for m in data.get("modules", [])]))
     data["data_disks"], data["filesystems"] = disk_context(data.get("disks"))
     if assigned is not None or modules is not None:
-        data["machine_modules"] = list(assigned if assigned is not None else modules or [])
+        data["machine_modules"] = _ids(assigned if assigned is not None else modules or [])
     return data
 
 
@@ -986,12 +1053,13 @@ def run_modules(conn: Connection, vm: dict, selections: list[tuple[str, dict]], 
                 secrets: dict[str, dict[str, Any]], report: Reporter, check_only: bool = False, vault: Any = None,
                 actor: str = "job", check: Callable[[str, str], str | None] | None = None,
                 stored: dict[str, list[str]] | None = None,
-                sleep: Callable[[float], None] = time.sleep) -> RunResult:
+                sleep: Callable[[float], None] = time.sleep, remove: bool = False) -> RunResult:
     """Apply (or with ``check_only`` just check) the modules on one guest. ``secrets``: stored secret
     inputs per module ({module id: {key: value}}, see Store.run_secrets). ``vault`` serves ``secret()``
     and ``vault:<name>`` inputs; ``actor`` (job:<id>) is recorded for what the run reads or generates.
     ``check(module, secret)``: why a module may not use a secret, None when it may (Grants.checker);
     ``stored``: the vault names behind ``secrets``, asked about before a module gets them.
+    ``remove`` runs the modules' `remove` steps instead, the last module first.
     At the end the service checks of the applied modules run; one that does not succeed fails its module.
     The result (errors, step labels, details) is masked like the log, so drift.json and the job keep
     no secret either."""
@@ -1006,8 +1074,8 @@ def run_modules(conn: Connection, vm: dict, selections: list[tuple[str, dict]], 
     access = SecretAccess(vault, actor, masker, check)
     res = RunResult(vm=vm.get("name", conn.host))
     try:
-        _run_all(conn, vm, selections, mods, secrets, masker, check_only, access, res, stored or {})
-        if not check_only and not res.error:
+        _run_all(conn, vm, selections, mods, secrets, masker, check_only, access, res, stored or {}, remove)
+        if not check_only and not remove and not res.error:
             _service_checks(conn, vm, selections, mods, res, masker, sleep)
     except Exception as e:  # noqa: BLE001 - anything unexpected: never let a secret out in the message
         raise StepError(masker.mask(f"{type(e).__name__}: {e}")) from None
@@ -1021,13 +1089,12 @@ def run_modules(conn: Connection, vm: dict, selections: list[tuple[str, dict]], 
 
 def _run_all(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mods: dict[str, Module],
              secrets: dict[str, dict[str, Any]], report: MaskingReporter, check_only: bool, access: SecretAccess,
-             res: RunResult, stored: dict[str, list[str]]) -> None:
+             res: RunResult, stored: dict[str, list[str]], remove: bool = False) -> None:
     name = res.vm
     given = dict(selections)
     order, warnings = order_modules([s[0] for s in selections], mods)
-    vm = {**vm, "all_modules": order}
-    vm.setdefault("machine_modules", order)
-    for w in warnings:
+    vm = _with_modules(vm, order)
+    for w in [] if remove else warnings:
         report.log(f"! {name}: {w}")
     try:
         res.facts = gather_facts(conn)
@@ -1038,8 +1105,9 @@ def _run_all(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mod
         return
     f = res.facts
     report.log(f"… {name}: {f['os_id']} {f['os_version']} ({f['arch']}), {len(order)} module(s)"
-               + (" [check only]" if check_only else ""))
-    for mid in order:
+               + (" [check only]" if check_only else " [remove]" if remove else ""))
+    seen: dict[tuple[str, str], str] = {}
+    for mid in reversed(order) if remove else order:
         mod = mods[mid]
         if mod.errors:
             res.results.append(StepResult(mid, "module", "failed", "; ".join(mod.errors)))
@@ -1051,8 +1119,8 @@ def _run_all(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mod
             continue
         mine = access.for_module(mid)
         try:
-            for name in stored.get(mid, []):
-                mine.allow(name)
+            for entry in stored.get(mid, []):
+                mine.allow(entry)
             inputs = resolve_inputs(mod, given.get(mid, {}), secrets.get(mid) or {}, mine.lookup, mine.ref)
         except SecretLookupError as e:
             res.results.append(StepResult(mid, "module", "failed", str(e)))
@@ -1063,15 +1131,27 @@ def _run_all(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mod
             report.log(f"✘ {name} · {mid}: invalid input: {e}")
             continue
         bad = check_inputs(mod, inputs, resolved=True)
+        if mod.instances:
+            value = str(inputs[mod.instances])
+            first = seen.setdefault((base_id(mid), value), mid)
+            if first != mid:
+                bad.append(f"{mid}: '{first}' on this machine has the same {mod.instances} '{value}'")
         if bad:
             res.results.append(StepResult(mid, "module", "failed", "; ".join(bad)))
             report.log(f"✘ {name} · {mid}: {'; '.join(bad)}")
             continue
-        _run_module(conn, vm, mod, inputs, f, res, report, check_only, mine.secret)
+        _run_module(conn, vm, mod, inputs, f, res, report, check_only, mine.secret, remove)
+
+
+def _with_modules(vm: dict, order: list[str]) -> dict:
+    """The machine as its modules see it: which modules run with them, whatever the number of copies."""
+    ids = _ids(order)
+    return {"machine_modules": ids, **vm, "all_modules": ids}
 
 
 def _run_module(conn: Connection, vm: dict, mod: Module, inputs: dict, facts: dict, res: RunResult,
-                report: Reporter, check_only: bool, secret: Callable[..., str] | None = None) -> None:
+                report: Reporter, check_only: bool, secret: Callable[..., str] | None = None,
+                remove: bool = False) -> None:
     folder = Path(mod.path)
     env = make_env(folder, secret)
     ctx: dict[str, Any] = {"inputs": inputs, "vm": vm, "facts": facts, "registered": {},
@@ -1118,7 +1198,7 @@ def _run_module(conn: Connection, vm: dict, mod: Module, inputs: dict, facts: di
             _record(res, report, name, mod.id, label, "failed", f"{type(e).__name__}: {e}")
             return False
 
-    for raw in mod.steps:
+    for raw in mod.remove if remove else mod.steps:
         label = describe_step(raw)
         loop = raw.get("loop")
         if loop is not None:
@@ -1181,8 +1261,7 @@ def _service_checks(conn: Connection, vm: dict, selections: list[tuple[str, dict
     broken = {r.module for r in res.results if r.status in ("failed", "skipped")}
     order, _ = order_modules([s[0] for s in selections], mods)
     given = dict(selections)
-    vm = {**vm, "all_modules": order}
-    vm.setdefault("machine_modules", order)
+    vm = _with_modules(vm, order)
     todo: list[tuple[str, dict]] = []
     for mid in order:
         if mid in broken:

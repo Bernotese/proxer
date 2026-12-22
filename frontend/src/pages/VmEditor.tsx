@@ -6,6 +6,7 @@ import PlanTable, { show } from '../components/PlanTable'
 import { Icon } from '../components/icons'
 import RunButtons from '../components/RunButtons'
 import ModuleSelector from './ModuleSelector'
+import { moduleKey, moduleLabel } from '../modules'
 import { go, setFlash, useDirtyGuard } from '../router'
 import { dialogOpen } from '../shortcuts'
 import { useRole } from '../me'
@@ -20,7 +21,7 @@ import { DataDisksEditor } from '../components/DiskLayout'
 import SubnetPick from '../components/SubnetPick'
 import { VolumesEditor } from '../components/VolumesEditor'
 import { describeDisk, describeVolume } from '../diskLayout'
-import { emptyVM, MAX_NICS, type Baseline, type ContainerTemplates, type ImageOut, type Module, type Network, type NodesInfo, type PlanPreview, type Settings, type VM } from '../types'
+import { emptyVM, MAX_NICS, type Baseline, type ContainerTemplates, type ImageOut, type Module, type ModuleSelection, type Network, type NodesInfo, type PlanPreview, type Settings, type VM } from '../types'
 import { emptyContainer, gb, isContainer, NAME_OK, nounOf, sizeOf, sizesFor, STEPS, type Step } from './machineSteps'
 
 export default function VmEditor({ name }: { name?: string }) {
@@ -217,7 +218,7 @@ export default function VmEditor({ name }: { name?: string }) {
   const size = customSize ? undefined : sizeOf(vm)
   const imageName = ct ? vm.image : images.find((i) => i.id === vm.image)?.name ?? settings.templates[vm.image]?.label ?? (vm.image || 'no image yet')
   const baselineOn = !!baseline?.enabled && baseline.modules.length > 0 && vm.baseline !== false && !baseline.exclude.includes(vm.name)
-  const moduleName = (id: string) => catalog.find((m) => m.id === id)?.name ?? id
+  const moduleName = (m: ModuleSelection) => moduleLabel(moduleKey(m), catalog.find((x) => x.id === m.id)?.name)
   const changes = impact?.changes ?? []
 
   const blueprintCard = (
@@ -465,7 +466,8 @@ export default function VmEditor({ name }: { name?: string }) {
 
           {step === 'modules' && (
             <div className="form">
-              <ModuleSelector name={vm.name} modules={vm.modules} getsBaseline={vm.baseline !== false} baseline={baseline} catalog={catalog} secretsSet={secretsSet} onChange={set} />
+              <ModuleSelector name={vm.name} modules={vm.modules} getsBaseline={vm.baseline !== false} baseline={baseline} catalog={catalog} secretsSet={secretsSet}
+                saved={name && canWrite ? vm.modules : undefined} dirty={dirty} onError={setError} onChange={set} />
               <label className="check"><input type="checkbox" checked={vm.guest_drift} onChange={(e) => set({ guest_drift: e.target.checked })} /> Check the modules on the guest during drift checks</label>
             </div>
           )}
@@ -487,8 +489,8 @@ export default function VmEditor({ name }: { name?: string }) {
               <div>
                 <h3>On the guest</h3>
                 <p className="review-mods">
-                  {baselineOn && baseline!.modules.map((b) => <span key={`b-${b.id}`} className="chip">{moduleName(b.id)} <span className="muted">baseline</span></span>)}
-                  {vm.modules.map((m) => <span key={m.id} className="chip">{moduleName(m.id)}</span>)}
+                  {baselineOn && baseline!.modules.map((b) => <span key={`b-${moduleKey(b)}`} className="chip">{moduleName(b)} <span className="muted">baseline</span></span>)}
+                  {vm.modules.map((m) => <span key={moduleKey(m)} className="chip">{moduleName(m)}</span>)}
                   {!baselineOn && vm.modules.length === 0 && <span className="muted">No modules: the machine is created and left as the {source} made it.</span>}
                 </p>
               </div>
@@ -530,7 +532,7 @@ export default function VmEditor({ name }: { name?: string }) {
               </dd>
               <dt>Access</dt><dd>{vm.user}, port {vm.ssh_port ?? 22}{vm.ssh_keys.length ? `, ${vm.ssh_keys.length} own key${vm.ssh_keys.length === 1 ? '' : 's'}` : ''}</dd>
               <dt>Modules</dt>
-              <dd>{vm.modules.length ? vm.modules.map((m) => moduleName(m.id)).join(', ') : 'none of its own'}{baselineOn ? ' + baseline' : ''}</dd>
+              <dd>{vm.modules.length ? vm.modules.map(moduleName).join(', ') : 'none of its own'}{baselineOn ? ' + baseline' : ''}</dd>
               <dt>State</dt><dd>{vm.started ? 'running' : 'stopped'}{vm.on_boot ? ', starts with the host' : ''}</dd>
             </dl>
             {!review && (

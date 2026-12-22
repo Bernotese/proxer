@@ -41,7 +41,7 @@ Machines = dict[str, set[str]] | None
 
 # The runs a limited account may start: they work on the machines they name and on nothing else.
 MACHINE_ACTIONS = {"apply", "deploy", "configure", "check", "updates", "upgrade", "power", "destroy",
-                   "service-check", "vm-backup"}
+                   "service-check", "vm-backup", "module-remove"}
 
 # What a limited account may change on a machine. Its name, VM ID, network, login and tags say which machine
 # this is and which jobs reach it: with them a spec could be pointed at somebody else's machine.

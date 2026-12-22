@@ -13,6 +13,8 @@ export type ModuleSpec = {
   id: string; name: string; description?: string; notes?: string; category?: string; icon?: string; homepage?: string
   version?: number | string; min_proxer?: string; os?: string[]; requires?: string[]; conflicts?: string[]; order?: number; ports?: Port[]
   inputs?: Record<string, ModuleInput>; steps?: RawStep[]; handlers?: Record<string, RawStep>; checks?: RawStep[]
+  /** the input that tells several copies on one machine apart; the steps that take the module off a machine */
+  instances?: string; remove?: RawStep[]
 }
 export type Module = {
   id: string; name: string; description: string; notes: string; category: string; icon: string; homepage: string
@@ -20,6 +22,10 @@ export type Module = {
   inputs: Record<string, ModuleInput>; steps: string[]; step_info: StepInfo[]; handlers: Record<string, StepInfo>
   /** the service checks as written in module.yaml: http, tcp, service or command plus options */
   checks?: RawStep[]
+  /** the input that tells several copies on one machine apart ('' = one copy only) */
+  instances?: string
+  /** labels of the steps that take the module off a machine (none = Proxer cannot remove it) */
+  remove?: string[]
   /** always 'workspace' since the hub: no module ships inside Proxer; where it came from is `hub` */
   source: 'workspace'; errors: string[]
   used_by: string[]; in_baseline: boolean; drift_on: string[]; overrides: boolean
@@ -78,7 +84,8 @@ export type SubnetList = {
   suggestions: SubnetSuggestion[]; proxmox: { ok: boolean; error: string | null }
 }
 export type NextAddress = { addresses: string[]; gateway: string | null; bridge: string | null; vlan: number | null; answered: string[] }
-export type ModuleSelection = { id: string; inputs: Record<string, unknown> }
+/** `instance`: which copy this is, when the module is on the machine more than once (key: `<id>@<instance>`). */
+export type ModuleSelection = { id: string; instance?: string | null; inputs: Record<string, unknown> }
 /** One partition of a data disk: its file system and where it is mounted (swap has no mount point). */
 export type Partition = {
   mount?: string | null
@@ -457,7 +464,7 @@ export type NodesInfo = { ok: boolean; error?: string; nodes?: Record<string, un
 
 export type JobAction = 'plan' | 'apply' | 'configure' | 'check' | 'deploy' | 'destroy' | 'drift' | 'image-build' | 'power'
   | 'updates' | 'upgrade' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply'
-  | 'pbs-check' | 'pbs-apply' | 'vm-backup' | 'certificate' | 'service-check'
+  | 'pbs-check' | 'pbs-apply' | 'vm-backup' | 'certificate' | 'service-check' | 'module-remove'
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 export type Job = {
   id: string; action: JobAction | 'pipeline'; target: string | null; options: Record<string, unknown>; source: string

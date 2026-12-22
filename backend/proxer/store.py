@@ -322,7 +322,7 @@ class Store:
         for name in flat:
             scope, key = name[len(INPUTS_PREFIX):].split("/", 1)
             vm = self.get_machine(scope) if scope != BASELINE_SECRETS else None
-            in_scope = {m.id for m in (baseline.modules if scope == BASELINE_SECRETS else vm.modules if vm else [])}
+            in_scope = {m.key for m in (baseline.modules if scope == BASELINE_SECRETS else vm.modules if vm else [])}
             hits = [(m.id, k) for m in mods.values() for k, spec in m.inputs.items()
                     if spec.type == "secret" and m.secret_key(k) == key]
             own = [h for h in hits if h[0] in in_scope]
@@ -397,26 +397,27 @@ class Store:
         and replaces it."""
         mods = self.modules()
         for sel in selections:
-            mod = mods.get(sel.id)
+            mod = mods.get(sel.key)
             for key, spec in (mod.inputs.items() if mod else []):
                 if spec.type != "secret":
                     continue
-                name = input_secret_name(scope, sel.id, key)
+                name = input_secret_name(scope, sel.key, key)
                 value = sel.inputs.pop(key, None)
                 if isinstance(value, str) and (value.startswith(VAULT_REF) or value.startswith("${secret:")):
                     sel.inputs[key] = value
                     self.vault.delete(name, actor)
                 elif value not in (None, ""):
-                    self.vault.put(name, str(value), "password", f"input {key} of module {sel.id} ({scope})", actor)
+                    self.vault.put(name, str(value), "password", f"input {key} of module {sel.key} ({scope})", actor)
 
     def selections(self, vm: Machine, baseline: Baseline | None = None) -> list[tuple[str, dict, str]]:
-        """The modules that run on a VM: (id, inputs, 'baseline'|'vm'), baseline ones first."""
+        """The modules that run on a VM: (key, inputs, 'baseline'|'vm'), baseline ones first.
+        The key is the module's id, or ``<id>@<instance>`` for one of several copies."""
         b = baseline if baseline is not None else self.load_baseline()
-        own = [(m.id, m.inputs, "vm") for m in vm.modules]
+        own = [(m.key, m.inputs, "vm") for m in vm.modules]
         if not (b.enabled and vm.baseline and vm.name not in b.exclude):
             return own
-        ids = {m.id for m in vm.modules}
-        return [(m.id, m.inputs, "baseline") for m in b.modules if m.id not in ids] + own
+        keys = {m.key for m in vm.modules}
+        return [(m.key, m.inputs, "baseline") for m in b.modules if m.key not in keys] + own
 
     def run_secrets(self, vm: Machine | str, baseline: Baseline | None = None) -> dict[str, dict[str, str]]:
         """Stored secret inputs of the modules that run on a VM: {module id: {key: value}}. A module from
@@ -435,6 +436,19 @@ class Store:
             if mine:
                 out[mid] = dict(mine)
         return out
+
+    def drop_module(self, name: str, key: str, actor: str = "user") -> bool:
+        """Take one module out of a machine's own list, with its stored secret inputs. False when it is not there."""
+        with self.lock:
+            vm = self.get_machine(name)
+            if vm is None or key not in {m.key for m in vm.modules}:
+                return False
+            vm.modules = [m for m in vm.modules if m.key != key]
+            (self.save_host if isinstance(vm, Host) else self.save_vm)(vm, actor)
+            mod = self.modules().get(key)
+            for k in mod.inputs if mod else []:
+                self.vault.delete(input_secret_name(name, key, k), actor)
+        return True
 
     # --- vms ---------------------------------------------------------------
     def list_vms(self) -> list[VM]:
@@ -496,12 +510,13 @@ class Store:
         out: dict[str, dict[str, dict[str, str]]] = {}
         for name, value in self.vault.values(INPUTS_PREFIX).items():
             parts = name[len(INPUTS_PREFIX):].split("/")
-            if len(parts) == 3:
-                out.setdefault(parts[0], {}).setdefault(parts[1], {})[parts[2]] = value
+            if len(parts) in (3, 4):  # <scope>/<module>/<key>, or <scope>/<module>/<instance>/<key>
+                out.setdefault(parts[0], {}).setdefault("@".join(parts[1:-1]), {})[parts[-1]] = value
         return out
 
     def secret_keys(self, name: str) -> list[str]:
-        """Secret inputs stored for a VM (or ``_baseline``): ``<module id>/<key>``, plus the older
+        """Secret inputs stored for a VM (or ``_baseline``): ``<module id>/<key>``
+        (``<module id>@<instance>/<key>`` for a copy), plus the older
         ``<module>_<key>`` form the UI still checks."""
         prefix = f"{INPUTS_PREFIX}{name}/"
         out: set[str] = set()
@@ -510,6 +525,8 @@ class Store:
             if rest.count("/") == 1:
                 mid, key = rest.split("/")
                 out |= {rest, f"{mid.replace('-', '_')}_{key}"}
+            elif rest.count("/") == 2:
+                out.add(rest.replace("/", "@", 1))
         return sorted(out)
 
     def delete_vm(self, name: str, actor: str = "user") -> bool:
@@ -1503,15 +1520,16 @@ def split_selections(selections: list, old_ids: set[str] | None = None) -> list:
 
 
 def input_secret_name(scope: str, module_id: str, key: str) -> str:
-    """Vault entry of one secret module input: inputs/<vm or _baseline>/<module id>/<key>."""
-    return f"{INPUTS_PREFIX}{scope}/{module_id}/{key}"
+    """Vault entry of one secret module input: inputs/<vm or _baseline>/<module id>/<key>, with the copy's name
+    between module and key for ``<module id>@<instance>``."""
+    return f"{INPUTS_PREFIX}{scope}/{module_id.replace('@', '/', 1)}/{key}"
 
 
 def _drop_unknown_inputs(selections: list, mods: dict[str, Module]) -> None:
     """Values for inputs a module does not have do nothing, and could be secrets of an older version of
     it: they are not written to git. Selections of unknown modules are kept as they are."""
     for sel in selections:
-        mod = mods.get(sel.id)
+        mod = mods.get(sel.key)
         if mod and not mod.errors:
             for key in [k for k in sel.inputs if k not in mod.inputs]:
                 sel.inputs.pop(key)

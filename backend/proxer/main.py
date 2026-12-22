@@ -60,6 +60,7 @@ from .engine import EngineError, containers
 from .engine.cron import validate as validate_cron
 from .engine.modules import (
     Module,
+    base_id,
     check_inputs,
     check_lines,
     dump_module,
@@ -67,6 +68,7 @@ from .engine.modules import (
     order_modules,
     plan_lines,
     resolve_inputs,
+    same_copies,
     vm_context,
 )
 from .engine.service import Engine
@@ -870,12 +872,13 @@ def _usage(sees: Callable[[str | None], bool]) -> tuple[dict[str, list[str]], se
         if not sees(vm.name):
             continue
         for mid, _, _ in store.selections(vm, baseline):
-            used.setdefault(mid, []).append(vm.name)
+            if vm.name not in used.setdefault(base_id(mid), []):
+                used[base_id(mid)].append(vm.name)
     drift: dict[str, list[str]] = {}
     for it in store.load_drift().get("items", []):
-        if it.get("level") == "guest" and it.get("module") and sees(it.get("vm")) \
-                and it.get("vm") not in drift.get(it["module"], []):
-            drift.setdefault(it["module"], []).append(it["vm"])
+        mid = base_id(it.get("module") or "")
+        if it.get("level") == "guest" and mid and sees(it.get("vm")) and it.get("vm") not in drift.get(mid, []):
+            drift.setdefault(mid, []).append(it["vm"])
     ids = {m.id for m in baseline.modules} if baseline.enabled else set()
     return used, ids, drift
 
@@ -1059,11 +1062,16 @@ class BaselineOut(BaseModel):
 def _validate_selections(sels: list[ModuleSelection], secrets_set: set[str]) -> None:
     mods = store.modules()
     errors: list[str] = []
+    keys = [sel.key for sel in sels]
+    errors.extend(f"'{k}' is in the list more than once" for k in dict.fromkeys(keys) if keys.count(k) > 1)
+    errors.extend(same_copies([(sel.key, sel.inputs) for sel in sels], mods))
     for sel in sels:
-        mod = mods.get(sel.id)
+        mod = mods.get(sel.key)
         if not mod:
             errors.append(f"unknown module '{sel.id}'")
             continue
+        if sel.instance and not mod.instances:
+            errors.append(f"'{sel.id}' can be on a machine only once: leave out `instance`")
         errors.extend(check_inputs(mod, sel.inputs, secrets_set))
     if errors:
         raise HTTPException(422, "; ".join(errors))
@@ -1077,7 +1085,7 @@ def get_baseline() -> BaselineOut:
 
 @app.put("/api/baseline")
 def put_baseline(b: Baseline, request: Request) -> BaselineOut:
-    ids = [m.id for m in b.modules]
+    ids = [m.key for m in b.modules]
     if len(ids) != len(set(ids)):
         raise HTTPException(422, "a module can be in the baseline only once")
     _validate_selections(b.modules, set(store.secret_keys(BASELINE_SECRETS)))
@@ -1359,7 +1367,7 @@ def _machine_preview(vm: Machine) -> dict[str, str]:
         lines += [f"{mod.name} ({mod.id})" + ("  [baseline]" if src == "baseline" else ""), *steps]
     data = vm.model_dump(mode="json", exclude_none=True)
     for sel in data.get("modules", []):
-        mod = mods.get(sel["id"])
+        mod = mods.get(ModuleSelection(**sel).key)
         for k, spec in (mod.inputs.items() if mod else []):
             if spec.type == "secret":
                 sel.get("inputs", {}).pop(k, None)
@@ -1838,8 +1846,8 @@ def _selection_secrets(sels: list[ModuleSelection]) -> dict[str, dict]:
     mods = store.modules()
     out = _secret_names([m.inputs for m in sels])
     for m in sels:
-        if m.id in mods:
-            out = names_in_inputs(mods[m.id], m.inputs) | out
+        if m.key in mods:
+            out = names_in_inputs(mods[m.key], m.inputs) | out
     return out
 
 
@@ -1865,8 +1873,8 @@ def _approvals(request: Request, place: str | None = None, sels: list[ModuleSele
     None: every place, for a change of a module. ``sels``: the saved selections; secret inputs that came with
     a value count as typed in by the author."""
     mods = store.modules()
-    typed = {input_secret_name(place or "", m.id, k) for m in sels or [] if m.id in mods
-             for k, spec in mods[m.id].inputs.items() if spec.type == "secret" and m.inputs.get(k) not in (None, "")}
+    typed = {input_secret_name(place or "", m.key, k) for m in sels or [] if m.key in mods
+             for k, spec in mods[m.key].inputs.items() if spec.type == "secret" and m.inputs.get(k) not in (None, "")}
     return store.grants.saving(_may_use(request), _actor(request), [place] if place else None,
                                provided=typed | (provided or set()), trusted=trusted)
 
@@ -2337,7 +2345,9 @@ def start_job(body: JobIn, request: Request) -> dict:
     (back up one machine, or every one without a target; options storage and mode), certificate (issue or
     renew; target = certificate id,
     or none for every enabled one that is due; options.force renews before it is due), service-check (ask the
-    service checks of the modules; target = machine or all; the answers are in GET /api/service-checks).
+    service checks of the modules; target = machine or all; the answers are in GET /api/service-checks),
+    module-remove (take a module off a machine: run its `remove` steps, then drop it from the spec; target =
+    machine, options.module = its id, or <id>@<instance> for one of several copies).
     apply options: allow_destroy (+ destroy_vmids), allow_replace (+ replace_vms: the replacements of the
     reviewed plan; without the list a replace needs a target machine)."""
     source = "api" if getattr(request.state, "token", None) else "ui"
@@ -2495,14 +2505,18 @@ def _validate_jobdef(jd: JobDef) -> None:
                 errors.append(f"{where}: no connection '{st.target}'")
             if st.modules is not None and st.action not in ("configure", "check", "deploy"):
                 errors.append(f"{where}: a module list only works with configure, check or deploy")
-            ids = [m.id for m in st.modules or []]
+            ids = [m.key for m in st.modules or []]
             if len(ids) != len(set(ids)):
                 errors.append(f"{where}: a module can be in the list only once")
+            errors.extend(f"{where}: {e}" for e in same_copies(
+                [(m.key, substitute(m.inputs, defaults)) for m in st.modules or []], mods))
             for sel in st.modules or []:
-                mod = mods.get(sel.id)
+                mod = mods.get(sel.key)
                 if not mod:
                     errors.append(f"{where}: unknown module '{sel.id}'")
                     continue
+                if sel.instance and not mod.instances:
+                    errors.append(f"{where}: '{sel.id}' can be in the list only once: leave out `instance`")
                 errors.extend(f"{where}: {e}" for e in check_inputs(mod, substitute(sel.inputs, defaults), secrets_set))
     d = jd.notify.discord
     if d and not vault.exists(d.webhook_secret):
@@ -2526,7 +2540,7 @@ def put_jobdef(job_id: str, jd: JobDef, request: Request) -> dict:
     def names(d: JobDef) -> dict[str, dict]:
         out = _secret_names(d.model_dump(mode="json"))
         defaults = {k: p.default for k, p in d.params.items()}
-        out |= _selection_secrets([ModuleSelection(id=m.id, inputs=substitute(m.inputs, defaults))
+        out |= _selection_secrets([m.model_copy(update={"inputs": substitute(m.inputs, defaults)})
                                    for st in d.stages for step in st.steps for m in step.modules or []]) | out
         if d.notify.discord:
             out.setdefault(d.notify.discord.webhook_secret, {"generate": False, "env": None})

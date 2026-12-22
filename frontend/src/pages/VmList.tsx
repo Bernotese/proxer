@@ -6,6 +6,7 @@ import RunButtons from '../components/RunButtons'
 import SoftwareButtons from '../components/SoftwareButtons'
 import { show } from '../components/PlanTable'
 import { MiniUsage, fmtUptime, liveState, useLiveStatus } from '../components/LiveStatus'
+import { moduleKey, moduleLabel } from '../modules'
 import { go } from '../router'
 import { useRole } from '../me'
 import type { Check, Drift, Module, UpdateReport, VM, VMOut } from '../types'
@@ -147,7 +148,7 @@ export default function VmList() {
                     {vm.description && <div className="mrow-desc" title={vm.description}>{vm.description}</div>}
                     {(hasModules || vm.tags.length > 0) && (
                       <div className="chips small">
-                        {vm.modules.map((a) => <a key={a.id} className="chip" href={`#/modules/${a.id}`}>{mods[a.id]?.name ?? a.id}</a>)}
+                        {vm.modules.map((a) => <a key={moduleKey(a)} className="chip" href={`#/modules/${a.id}`}>{moduleLabel(moduleKey(a), mods[a.id]?.name)}</a>)}
                         {fromBaseline.length > 0 && <a className="chip" href="#/modules" title={`From the baseline: ${fromBaseline.map((m) => mods[m.id]?.name ?? m.id).join(', ')}`}>+{fromBaseline.length} baseline</a>}
                         {vm.tags.map((t) => <span key={t} className="chip tag">#{t}</span>)}
                       </div>

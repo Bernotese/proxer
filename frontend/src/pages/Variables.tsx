@@ -4,6 +4,7 @@ import { Card, ErrorBox } from '../components/ui'
 import { copyText } from '../copy'
 import { machineHref } from '../machines'
 import { Icon, categoryLook } from '../components/icons'
+import { baseId, moduleLabel } from '../modules'
 import type { VarInput, VarMachine, VarModule, VarSource, Variables as VarsData } from '../types'
 
 /** Variables: every value modules and templates see, where it comes from, read-only. */
@@ -264,9 +265,10 @@ export type ValueColumn = { label: string; href: string; scope: Scope; m: VarMod
 export function moduleColumns(data: VarsData): Map<string, { meta: VarModule; cols: ValueColumn[] }> {
   const groups = new Map<string, { meta: VarModule; cols: ValueColumn[] }>()
   const add = (label: string, href: string, scope: Scope, m: VarModule) => {
-    const g = groups.get(m.module) ?? { meta: m, cols: [] }
-    g.cols.push({ label, href, scope, m })
-    groups.set(m.module, g)
+    const id = baseId(m.module)
+    const g = groups.get(id) ?? { meta: { ...m, module: id }, cols: [] }
+    g.cols.push({ label: moduleLabel(m.module.replace(id, label), label), href, scope, m })
+    groups.set(id, g)
   }
   data.baseline.modules.forEach((m) => add('baseline', '#/modules/~baseline', 'baseline', m))
   data.machines.forEach((vm) => vm.modules.forEach((m) => add(vm.name, varMachineHref(vm), 'machine', m)))
@@ -282,7 +284,7 @@ export function ModuleValuesTable({ meta, cols, keys }: { meta: VarModule; cols:
         <thead>
           <tr>
             <th>Input</th><th>Default</th>
-            {cols.map((c) => <th key={c.label}><a href={c.href}>{c.scope === 'baseline' ? <><Icon name="shield" size={12} /> baseline</> : c.label}</a></th>)}
+            {cols.map((c) => <th key={c.label}><a href={c.href}>{c.scope === 'baseline' && <><Icon name="shield" size={12} /> </>}{c.label}</a></th>)}
           </tr>
         </thead>
         <tbody>
@@ -316,7 +318,7 @@ function ByModule({ data, keep }: { data: VarsData; keep: (i: VarInput, ...ctx: 
           return i && keep(i, c.label, meta.module, meta.name)
         }))
         if (meta.inputs.length && !keys.length) return null
-        const machines = cols.filter((c) => c.scope === 'machine').length
+        const machines = new Set(cols.filter((c) => c.scope === 'machine').map((c) => c.href)).size
         return (
           <section key={meta.module} className="card">
             <div className="var-block-head">
@@ -345,7 +347,7 @@ function AllValues({ rows }: { rows: Row[] }) {
               <tr key={n}>
                 <td><span className={`scope scope-${r.scope}`}>{r.scope}</span></td>
                 <td className="small">{r.scope === 'machine' ? <a className="accent" href={r.edit}>{r.owner}</a> : <code>{r.owner}</code>}</td>
-                <td className="small">{r.module ? <a href={`#/modules/${encodeURIComponent(r.module)}`}>{r.moduleName}</a> : <span className="muted">—</span>}</td>
+                <td className="small">{r.module ? <a href={`#/modules/${encodeURIComponent(r.module)}`}>{moduleLabel(r.module, r.moduleName)}</a> : <span className="muted">—</span>}</td>
                 <td><code>{r.key}</code>{r.help && <div className="muted small">{r.help}</div>}</td>
                 <td>{r.input ? <ValueView input={r.input} /> : <ValueView value={r.value} />}</td>
                 <td><SourceTag source={r.source} /></td>

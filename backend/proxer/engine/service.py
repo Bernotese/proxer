@@ -18,7 +18,7 @@ from ..store import BASELINE_SECRETS, JOB_SECRETS, Store, input_secret_name
 from . import EngineError, Reporter, cancelled
 from .containers import ensure_login
 from .images import ImageBuilder
-from .modules import RunResult, run_modules, vm_context
+from .modules import RunResult, base_id, run_modules, vm_context
 from .servicechecks import ask_all
 from .ssh import Connection, SSHConnection
 from .steps import StepError
@@ -306,12 +306,13 @@ class Engine:
     # --- guests -----------------------------------------------------------------
     def configure(self, r: Reporter, names: list[str] | None = None, check_only: bool = False,
                   modules: list[ModuleSelection] | None = None, secrets: dict | None = None,
-                  place: str | None = None) -> list[RunResult]:
+                  place: str | None = None, remove: str | None = None) -> list[RunResult]:
         """Run modules on guests. ``modules=None``: each VM's own modules (baseline first). A list: exactly
         these modules with these inputs on every VM in ``names`` (a job's own module list); ``secrets``
         then holds the stored secret inputs of that list and wins over the VM's own;
         ``place`` says whose list it is (``_job.<id>``). A module reads only secrets that are approved for it
-        there (grants.py), whoever or whatever started the run."""
+        there (grants.py), whoever or whatever started the run. ``remove``: run only the `remove` steps of
+        this one of the machines' own modules (see remove_module)."""
         baseline = self.store.load_baseline()
         vms = [v for v in self.store.list_machines() if (names is None or v.name in names)
                and (modules is not None or self.store.selections(v, baseline))]
@@ -320,7 +321,7 @@ class Engine:
         if not vms or modules == []:
             r.log(f"{', '.join(names)}: no modules to configure" if names else "No machine with modules to configure")
             return []
-        ids = {m.id for m in modules} if modules is not None else \
+        ids = {remove} if remove else {m.key for m in modules} if modules is not None else \
             {i for v in vms for i, _, _ in self.store.selections(v, baseline)}
         # the files the approvals are checked against are the ones that run
         copies = tempfile.TemporaryDirectory(prefix="proxer-run-")
@@ -344,13 +345,14 @@ class Engine:
                 conn = self.guest(vm, host, r, change=not check_only)
                 if modules is None:
                     chosen = self.store.selections(vm, baseline)
-                    sels = [(i, inp) for i, inp, _ in chosen]
+                    sels = [(i, inp) for i, inp, _ in chosen if remove in (None, i)]
                     places = {i: BASELINE_SECRETS if origin == "baseline" else vm.name for i, _, origin in chosen}
-                    run_secrets = self.store.run_secrets(vm, baseline)
+                    run_secrets = {i: s for i, s in self.store.run_secrets(vm, baseline).items()
+                                   if remove in (None, i)}
                 else:  # a job's own list: only the job's stored secrets, per module
-                    sels = [(m.id, dict(m.inputs)) for m in modules]
-                    run_secrets = {m.id: dict((secrets or {}).get(m.id) or {}) for m in modules}
-                    places = {m.id: place or "" for m in modules}
+                    sels = [(m.key, dict(m.inputs)) for m in modules]
+                    run_secrets = {m.key: dict((secrets or {}).get(m.key) or {}) for m in modules}
+                    places = {m.key: place or "" for m in modules}
                 stored = {i: [input_secret_name(places[i], i, k) for k in keys
                               if i in mods and k in mods[i].inputs] for i, keys in run_secrets.items()}
                 try:
@@ -359,7 +361,7 @@ class Engine:
                     res = run_modules(conn, ctx, sels, mods,
                                       run_secrets, r, check_only=check_only, vault=self.store.vault,
                                       actor=_actor(r), check=self.store.grants.checker(places, mods),
-                                      stored=stored, sleep=self.health_sleep)
+                                      stored=stored, sleep=self.health_sleep, remove=remove is not None)
                 except Exception as e:  # noqa: BLE001 - one machine must not end the run for the others
                     # run_modules raises a masked StepError for anything unexpected; other types stay unnamed
                     msg = str(e) if isinstance(e, StepError) else f"unexpected {type(e).__name__}"
@@ -368,7 +370,7 @@ class Engine:
                     r.event("host", vm=vm.name, status="failed", error=msg)
                     results.append(RunResult(vm=vm.name, error=msg))
                     continue
-                if not check_only and not res.error:
+                if not check_only and not remove and not res.error:
                     source = "" if modules is None else "job:" + (place or "").removeprefix(JOB_SECRETS)
                     self._services_applied(vm, source, res)
                 counts = ", ".join(f"{n} {k}" for k, n in sorted(res.counts().items())) or "nothing to do"
@@ -381,6 +383,51 @@ class Engine:
                 c.close()
         return results
 
+    def remove_module(self, r: Reporter, name: str, key: str, actor: str | None = None) -> bool:
+        """Take a module off a machine: run its `remove` steps there, then drop it from the spec with its stored
+        secrets. Anything that goes wrong on the machine leaves the spec as it is, so the run can be repeated."""
+        vm = self.store.get_machine(name)
+        if vm is None:
+            raise EngineError(f"no machine '{name}' in the spec")
+        sels, mods = self.store.selections(vm), self.store.modules()
+        origin = next((o for i, _, o in sels if i == key), None)
+        if origin is None:
+            raise EngineError(f"'{key}' is not a module of {name}")
+        if origin == "baseline":
+            raise EngineError(f"'{key}' comes from the baseline: every machine gets it. Take it out of the "
+                              f"baseline, or switch the baseline off for {name}; what it set up stays")
+        mod = mods.get(key)
+        if mod is None or mod.errors:
+            raise EngineError(f"module '{key}': {'; '.join(mod.errors) if mod else 'it does not exist'}")
+        if not mod.remove:
+            raise EngineError(f"module '{key}' does not say how it is removed (no `remove` steps): take it out of the "
+                              f"module list of {name}; what it set up stays on the machine")
+        rest = [i for i, _, _ in sels if i != key]
+        base = base_id(key)
+        if any(i == key for i, _, o in self.store.selections(vm.model_copy(update={
+                "modules": [m for m in vm.modules if m.key != key]}))):
+            raise EngineError(f"'{key}' is in the baseline too: {name} would get it back with the next run")
+        if base not in map(base_id, rest) and (users := [i for i in rest if i in mods and base in mods[i].requires]):
+            raise EngineError(f"{', '.join(users)} on {name} needs '{base}': remove that first")
+        res = self.configure(r, [name], remove=key)
+        if not res or any(x.failed for x in res) or cancelled(r):
+            r.log(f"! {name}: '{key}' stays in the spec, because its removal did not finish")
+            return False
+        who = actor or "proxer"
+        with self.store.change(f"proxer: remove module {key} from {name}", who.replace(":", "-")), \
+                self.store.grants.saving(lambda *_: False, who, [name]):
+            self.store.drop_module(name, key, who)
+        self.service_state.drop(name, key)
+        drift = self.store.load_drift()
+        if items := drift.get("items"):
+            self.store.save_drift({**drift, "items": [
+                i for i in items if (i.get("vm"), i.get("module")) != (name, key)]})
+        r.log(f"✔ {name}: '{key}' is off the machine and out of the spec")
+        for jd in self.store.list_jobdefs():
+            if any(m.key == key for st in jd.stages for step in st.steps for m in step.modules or []):
+                r.log(f"! the job '{jd.id}' has '{key}' in its own module list: where it runs, it comes back")
+        return True
+
     # --- service checks -------------------------------------------------------------
     def _services_applied(self, vm: Machine, source: str, res: RunResult) -> None:
         """Remember the service checks of the modules a run has applied, and their first answers."""
@@ -388,7 +435,7 @@ class Engine:
             changes = self.service_state.applied(
                 vm.name, source, res.service_checks,
                 keep=[r.module for r in res.results if r.module not in res.service_checks],
-                jobs={j.id: {m.id for st in j.stages for step in st.steps for m in step.modules or []}
+                jobs={j.id: {m.key for st in j.stages for step in st.steps for m in step.modules or []}
                       for j in self.store.list_jobdefs()})
             self._services_changed(changes)
         except (OSError, ValueError) as e:

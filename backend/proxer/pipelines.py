@@ -174,7 +174,7 @@ def _structure(jd: JobDef, vms: list[Machine]) -> list[dict]:
             elif st.action in ("image-build", "certificate") or st.action in INTEGRATION_ACTIONS:
                 hosts = [st.target] if st.target else []
             steps.append({"name": st.name, "action": st.action, "hosts": hosts, "skipped_hosts": skipped,
-                          "modules": [m.id for m in st.modules] if st.modules is not None else None,
+                          "modules": [m.key for m in st.modules] if st.modules is not None else None,
                           "continue_on_error": st.continue_on_error})
         stages.append({"name": stage.name, "steps": steps})
     return stages
@@ -256,7 +256,7 @@ def _run_step(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list
     opts = check_options(a, substitute(dict(step.options), params))
     modules = None
     if step.modules is not None:
-        modules = [ModuleSelection(id=m.id, inputs=substitute(dict(m.inputs), params)) for m in step.modules]
+        modules = [m.model_copy(update={"inputs": substitute(dict(m.inputs), params)}) for m in step.modules]
     if a in PER_HOST or a == "deploy":
         if a in PER_HOST and not hosts:
             rep.log("No machine matches the host scope")

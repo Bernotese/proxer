@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
+from .engine.modules import base_id
 from .models import INTEGRATION_ACTIONS, Host, HostScope, JobDef, Machine
 from .pipelines import SCOPED, resolve_hosts
 
@@ -52,7 +53,7 @@ class Usage:
         for m in self._machines:
             me = (self._kind[m.name], m.name)
             for mid, _, origin in store.selections(m, baseline):
-                self._add(me, ("module", mid), "from the baseline" if origin == "baseline" else "")
+                self._add(me, ("module", base_id(mid)), "from the baseline" if origin == "baseline" else "")
             if not isinstance(m, Host) and not m.imported and not m.is_container:
                 self._add(me, ("image", m.image))
         for sel in baseline.modules:

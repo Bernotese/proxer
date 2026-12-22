@@ -104,6 +104,9 @@ dns_names: []               # further DNS names next to the one a DNS connection
 modules:                    # the baseline's modules run first; list one here only to give it other values
   - id: nginx
     inputs: {server_name: web01.lab, proxy_pass: "http://127.0.0.1:3000"}
+  - id: compose-app         # a module with `instances` in module.yaml can be there several times:
+    instance: paperless     #   the name of this copy; everything else calls it compose-app@paperless
+    inputs: {compose: "..."}
 ```
 
 A **container** (`type: container`) has the same fields except `disks`. Its `image` is a system template of Proxmox
@@ -448,6 +451,8 @@ module `ssl` with the inputs `certificate: ${secret:certs/web}`,
   `service` (systemd unit) or `command`, plus `name`, `expect`, `contains`, `wait`. They run on the machine after a
   configure run (one that fails fails the run) and then every few minutes; no secrets in them. A run that ended well
   is no proof for a module without checks; look at `GET /api/service-checks`.
+- **Taking a module off a machine** is the run `module-remove`, not an edit: deleting it from `modules:` only stops
+  Proxer from looking after it, and what it set up stays. Write `remove:` steps for your own modules; they keep data.
 - Hand edits to files are picked up immediately; commit them with a clear message.
 
 ## API (Bearer token)
@@ -514,7 +519,7 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET /api/doctor` | readiness checks |
 | `GET /api/integrations/{id}/nas`, `GET .../nas/overview`, `POST .../nas/adopt` | NAS connection: last check (`report.items`); live state (pools, disks, alerts, load); take over a dataset or share |
 | `GET /api/backups`, `GET /api/backups/servers/{id}`, `GET/POST /api/backups/setup` | backups per machine with a state; a backup server read now; the guided setup |
-| `POST /api/jobs {action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `service-check` (ask the service checks of a machine, empty = all), `image-build`, `power` (`options.action`: start, stop, shutdown, reboot, reset), `updates` (option `vulns`), `upgrade` (target VM or `options.all`; options `apt`, `packages`, `docker`, `stacks`, `prune`, `reboot`, and `pilot` + `health_timeout` for a staged update), `dns-check`, `dns-apply` (target connection id or empty; option `delete`), `proxy-check`, `proxy-apply` (the same for proxy connections), `nas-check`, `nas-apply` (the same for NAS connections), `pbs-check`, `pbs-apply` (the same for backup connections, no option), `vm-backup` (target machine or empty = every one; options `storage`, `mode`); `apply`/`deploy` options: `allow_destroy` + `destroy_vmids`, `allow_replace` |
+| `POST /api/jobs {action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `service-check` (ask the service checks of a machine, empty = all), `module-remove` (target machine, `options.module` = id or `<id>@<instance>`: runs the module's `remove` steps, then takes it out of the spec), `image-build`, `power` (`options.action`: start, stop, shutdown, reboot, reset), `updates` (option `vulns`), `upgrade` (target VM or `options.all`; options `apt`, `packages`, `docker`, `stacks`, `prune`, `reboot`, and `pilot` + `health_timeout` for a staged update), `dns-check`, `dns-apply` (target connection id or empty; option `delete`), `proxy-check`, `proxy-apply` (the same for proxy connections), `nas-check`, `nas-apply` (the same for NAS connections), `pbs-check`, `pbs-apply` (the same for backup connections, no option), `vm-backup` (target machine or empty = every one; options `storage`, `mode`); `apply`/`deploy` options: `allow_destroy` + `destroy_vmids`, `allow_replace` |
 | `GET /api/jobs`, `GET /api/jobs/{id}`, `GET /api/jobs/{id}/stream`, `POST /api/jobs/{id}/cancel\|rerun` | runs (SSE stream; `pipeline` = stage/step/host status) |
 | `GET /api/files`, `GET /api/history` | workspace files, git log |
 | `GET /api/history/{hash}` | one commit: its files with a bounded diff (credentials masked) and the runs that started from it |

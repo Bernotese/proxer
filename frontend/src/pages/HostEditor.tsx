@@ -137,7 +137,7 @@ export default function HostEditor({ name }: { name?: string }) {
               )}
               {tab === 'modules' && (
                 <ModuleSelector name={host.name} modules={host.modules} getsBaseline={host.baseline} baseline={baseline} catalog={catalog}
-                  secretsSet={out?.secrets_set ?? []} note={BASELINE_NOTE} onChange={set} />
+                  secretsSet={out?.secrets_set ?? []} note={BASELINE_NOTE} saved={canWrite ? out?.host.modules : undefined} dirty={dirty} onError={setError} onChange={set} />
               )}
             </FormArea>
           </Card>

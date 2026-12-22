@@ -1,16 +1,23 @@
 import { useMemo } from 'react'
+import { api } from '../api'
 import { hubOf } from '../hub'
 import { InputField } from '../components/ModuleInputs'
+import { Icon } from '../components/icons'
+import { AddCopy, inputOf, isStored, moduleKey, moduleLabel } from '../modules'
+import { go } from '../router'
 import { ModIcon } from './Modules'
 import type { Baseline, Module, ModuleSelection } from '../types'
 
 /**
  * The modules of one machine (VM or physical host): the baseline switch, then every module with its inputs.
+ * `saved`: the modules of the saved spec; those that say how can be removed from the machine by a run (not while
+ * there are unsaved changes: `dirty`).
  * `note`: shown instead of the usual hint while the machine does not take the baseline.
  */
-export default function ModuleSelector({ name, modules, getsBaseline, baseline, catalog, secretsSet, note, onChange }: {
+export default function ModuleSelector({ name, modules, getsBaseline, baseline, catalog, secretsSet, saved, dirty, note, onError, onChange }: {
   name: string; modules: ModuleSelection[]; getsBaseline: boolean; baseline: Baseline | null; catalog: Module[]; secretsSet: string[]
-  note?: string; onChange: (patch: { modules?: ModuleSelection[]; baseline?: boolean }) => void
+  saved?: ModuleSelection[]; dirty?: boolean; note?: string; onError?: (message: string) => void
+  onChange: (patch: { modules?: ModuleSelection[]; baseline?: boolean }) => void
 }) {
   const byCategory = useMemo(() => {
     const m: Record<string, Module[]> = {}
@@ -22,8 +29,13 @@ export default function ModuleSelector({ name, modules, getsBaseline, baseline, 
     const has = modules.some((a) => a.id === id)
     onChange({ modules: has ? modules.filter((a) => a.id !== id) : [...modules, { id, inputs: {} }] })
   }
-  const setInput = (id: string, key: string, value: unknown) =>
-    onChange({ modules: modules.map((a) => (a.id === id ? { ...a, inputs: { ...a.inputs, [key]: value } } : a)) })
+  const setInput = (sel: ModuleSelection, key: string, value: unknown) =>
+    onChange({ modules: modules.map((a) => (a === sel ? { ...a, inputs: { ...a.inputs, [key]: value } } : a)) })
+  const takeOff = async (mod: Module, sel: ModuleSelection) => {
+    const label = moduleLabel(moduleKey(sel), mod.name)
+    if (!window.confirm(`Remove ${label} from ${name}?\n\nA run does this on the machine now:\n${mod.remove!.map((s) => `- ${s}`).join('\n')}\n\nThen it leaves the spec, with its stored secrets. The module's notes say what stays on the machine.`)) return
+    try { go(`/jobs/${(await api.startJob('module-remove', name, { module: moduleKey(sel) })).id}`) } catch (e) { onError?.((e as Error).message) }
+  }
   // What runs on this machine as edited (not yet saved): the baseline unless opted out or excluded, then its own.
   const effective = new Set([...(baseline?.enabled && getsBaseline && !excluded ? baseline.modules.map((b) => b.id) : []), ...modules.map((m) => m.id)])
   return (
@@ -37,8 +49,9 @@ export default function ModuleSelector({ name, modules, getsBaseline, baseline, 
           <div className="chips">
             {baseline.modules.map((b) => {
               const m = catalog.find((x) => x.id === b.id)
-              const own = modules.some((x) => x.id === b.id)
-              return <a key={b.id} className="chip" href={`#/modules/${b.id}`} title={own ? 'Also selected below: the values below win' : ''}>{m ? m.name : b.id}{own ? ' (own values)' : ''}</a>
+              const key = moduleKey(b)
+              const own = modules.some((x) => moduleKey(x) === key)
+              return <a key={key} className="chip" href={`#/modules/${b.id}`} title={own ? 'Also selected below: the values below win' : ''}>{moduleLabel(key, m?.name)}{own ? ' (own values)' : ''}</a>
             })}
           </div>
           <div className="muted small">{excluded ? 'Excluded in the baseline settings.' : !getsBaseline && note ? note : 'Runs before the modules below. Edit it under Modules → Baseline.'}</div>
@@ -48,7 +61,8 @@ export default function ModuleSelector({ name, modules, getsBaseline, baseline, 
         <div key={cat}>
           <h4 className="muted">{cat}</h4>
           {mods.map((mod) => {
-            const sel = modules.find((a) => a.id === mod.id)
+            const sels = modules.filter((a) => a.id === mod.id)
+            const sel = sels[0]
             const inputs = Object.entries(mod.inputs)
             const missing = mod.requires.filter((r) => !effective.has(r))
             const clash = mod.conflicts.filter((r) => effective.has(r))
@@ -68,15 +82,30 @@ export default function ModuleSelector({ name, modules, getsBaseline, baseline, 
                   </div>
                   <a className="muted small" href={`#/modules/${mod.id}`} onClick={(e) => e.stopPropagation()}>details</a>
                 </label>
-                {sel && inputs.length > 0 && (
-                  <div className="app-vars">
-                    {inputs.map(([key, spec]) => (
-                      <InputField key={key} name={key} spec={spec} value={sel.inputs[key]}
-                        isSet={secretsSet.includes(`${mod.id}/${key}`) || secretsSet.includes(`${mod.id.replace(/-/g, '_')}_${key}`)}
-                        onChange={(val) => setInput(mod.id, key, val)} />
-                    ))}
-                  </div>
-                )}
+                {sels.map((s) => {
+                  const removable = !!mod.remove?.length && !!saved?.some((x) => moduleKey(x) === moduleKey(s))
+                  return (inputs.length > 0 || s.instance || sels.length > 1 || removable) && (
+                    <div key={moduleKey(s)} className="app-vars">
+                      {(s.instance || sels.length > 1) && (
+                        <div className="row between center">
+                          <strong className="mono">{s.instance ?? 'without a name'}</strong>
+                          <button className="icon-btn" title="Take this copy out of the list" onClick={() => onChange({ modules: modules.filter((x) => x !== s) })}><Icon name="trash" size={14} /></button>
+                        </div>
+                      )}
+                      {inputs.map(([key]) => (
+                        <InputField key={key} name={key} spec={inputOf(mod, s, key)} value={s.inputs[key]} isSet={isStored(secretsSet, s, key)}
+                          onChange={(val) => setInput(s, key, val)} />
+                      ))}
+                      {removable && (
+                        <div className="row gap center">
+                          <button className="danger small" disabled={dirty} title={dirty ? 'Save or discard your changes first' : undefined} onClick={() => takeOff(mod, s)}>Remove from the machine…</button>
+                          <span className="muted small">Only unticking it leaves what it set up in place.</span>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+                {sel && mod.instances && <div className="app-vars"><AddCopy mod={mod} taken={modules.map(moduleKey)} onAdd={(n) => onChange({ modules: [...modules, n] })} /></div>}
               </div>
             )
           })}
