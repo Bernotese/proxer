@@ -1,25 +1,26 @@
-# UI design: "Glass"
+# UI design
 
-Proxer's UI is calm frosted glass over soft fields of colour: round shapes, a lot of air, one accent.
-Nothing shouts; a state is a small lamp and a word. This file is the reference for anyone adding a
-page; the tokens live at the top of `frontend/src/index.css`.
+Proxer's UI is flat and quiet: white sheets on a cool grey ground, one typeface, ink for the main action
+and colour only where it says something. This file is the reference for anyone adding a page; the tokens
+live at the top of `frontend/src/index.css`.
 
 ## Principles
 
-1. **Glass on colour.** The page is one colour with three soft colour fields that stay fixed. Cards,
-   tables and the navigation are sheets of frosted glass above it. A panel inside a panel is a plain
-   inset box, never a second sheet.
-2. **Status is a lamp, not a colour wash.** A state is shown as a round dot plus a word, as a lamp or
-   as a status pill on a tint of its own colour. Never colour a whole card or row by state.
-3. **One primary action per view.** Exactly one filled, blue button; it sits at the outer right of the
-   page header. Everything else is a glass button. A dialog is a view of its own.
+1. **Sheets on the ground.** The page is one colour. Cards, tables and the navigation are opaque sheets on
+   it, without blur, gradient or shadow. A box inside a sheet is an inset, never a second sheet. Only what
+   floats above the page (dialogs, menus, the command palette) has a shadow.
+2. **Status is a lamp and a word.** A state is shown as a round dot plus a word in the colour of the state,
+   without a tinted pill around it. Never colour a whole card or row by state.
+3. **One primary action per view.** Exactly one filled button, in ink (light on dark in the dark
+   mode); it sits at the outer right of the
+   page header. Everything else is a button with an edge. A dialog is a view of its own.
 4. **Little monospace.** The mono face is for code, logs, IP addresses, IDs and keys. Labels, names
    and numbers are in the text face.
 5. **Light and dark are equal.** The mode follows the system; the button in the top line (or `T`)
    switches it and the choice is stored per browser. Switching back to what the system asks for
    forgets the choice.
 6. **Motion only when something happens.** The busy lamp pulses, dialogs and menus pop in briefly, the
-   pill of `<GlideTabs>` slides to the tab that was chosen (160 ms). The state itself changes at once and
+   line of `<GlideTabs>` slides to the tab that was chosen (160 ms). The state itself changes at once and
    never waits for the motion. `prefers-reduced-motion` turns all of it off.
 
 ## Status language
@@ -34,7 +35,8 @@ page; the tokens live at the top of `frontend/src/index.css`.
 | off | hollow ring | `--muted` | stopped |
 | none | dashed ring | `--muted` | not created yet, no status |
 
-Components: `<Led tone=… />` and `<Badge tone=…>` (the status pill) in `components/ui.tsx`; the
+Components: `<Led tone=… />` and `<Badge tone=…>` (lamp and word; without a tone a quiet
+mark in a box) in `components/ui.tsx`; the
 job-result words use `.status-<word>` classes. Load bars (`<Meter>`) are 6px, round, filled in the
 accent and amber above 80%.
 
@@ -45,11 +47,11 @@ Modules, images and sets come from the hub ([hub.md](hub.md)). The word in the U
 
 | What | How it looks | Component |
 |------|--------------|-----------|
-| from the hub, unchanged | grey pill **hub** | `<HubStateBadge state="hub" />` |
-| from the hub, changed here | violet pill **modified** | `<HubStateBadge state="modified" />` |
-| written here | hollow-ring pill **own module** / **own image** | `<HubStateBadge state="own" what=… />` |
-| a newer version in the hub | amber pill **update x.y.z** | `<HubUpdateBadge version=… />` |
-| a unified diff | console block, added lines green, removed lines red | `<DiffView diff=… />` |
+| from the hub, unchanged | boxed mark **hub** | `<HubStateBadge state="hub" />` |
+| from the hub, changed here | violet lamp **modified** | `<HubStateBadge state="modified" />` |
+| written here | hollow ring **own module** / **own image** | `<HubStateBadge state="own" what=… />` |
+| a newer version in the hub | amber lamp **update x.y.z** | `<HubUpdateBadge version=… />` |
+| a unified diff | code block, added lines green, removed lines red | `<DiffView diff=… />` |
 
 - Nothing from the hub is written without a preview: `<HubModuleDialog>` (`pages/Hub.tsx`) shows the
   steps, the commands on guests and the files or the diff, and holds the one primary button
@@ -74,50 +76,42 @@ Every colour is written once as `light-dark(light, dark)`. Colour (light / dark)
 
 | Token | Light | Dark | Role |
 |-------|-------|------|------|
-| `--bg` | `#eef3f9` | `#0a0f1e` | page background |
-| `--b1` `--b2` `--b3` | `#bfe0ff` `#dccbff` `#bff1e2` | `#16407a` `#43257c` `#0e5550` | the three colour fields |
-| `--panel` | white 58% | white 7% | glass: cards, tables, the island |
-| `--panel-solid` | white 92% | white 16% | active entries, inputs |
-| `--panel-2` | ink 4.5% | white 5% | inset areas inside a panel |
-| `--pop` | near-white 86% | deep blue 84% | dialogs, command palette, menus |
-| `--line` | white 85% | white 14% | the edge of a glass surface |
-| `--rule` / `--rule-strong` | ink 8% / 16% | white 10% / 20% | separators / input borders |
-| `--text` / `--muted` | `#182033` / `#566178` | `#eef2fb` / `#a7b2c9` | text / secondary text |
-| `--accent` | `#2f6bff` | `#5b8dff` | focus ring, fills, selection |
-| `--accent-ink` | `#1b4fd6` | `#9dbbff` | links and accent-coloured text |
-| `--primary` | `#2f6bff` | `#3a69e8` | the primary button (white text at 4.5:1) |
-| `--led-ok` / `--ok-ink` | `#0b8f4d` / `#066a38` | `#3ddc84` | lamp / text |
-| `--led-warn` / `--warn-ink` | `#a86a00` / `#7f4f00` | `#ffc53d` | lamp / text |
-| `--led-crit` / `--crit-ink` | `#d11f36` / `#b8182d` | `#ff6b7d` / `#ff9aa6` | lamp / text |
-| `--console` | `#141b2e` | `#0c1222` | code and logs (dark in both modes) |
+| `--bg` | `#e4eaec` | `#0f161b` | the ground of the page |
+| `--panel` | `#fff` | `#182228` | sheets, buttons, inputs, the chosen entry of a segmented control |
+| `--panel-2` / `--row-hover` | `#f2f5f6` | `#202c33` | insets, code, hovered things inside a sheet |
+| `--pop` | `#fff` | `#1d2930` | dialogs, command palette, menus |
+| `--rule` / `--rule-strong` | `#dce3e6` / `#c3ced3` | `#2a373f` / `#40505a` | separators / edges of buttons and boxes |
+| `--field-edge` | `#758690` | `#71838e` | edges of inputs (3:1) |
+| `--text` / `--muted` | `#14212b` / `#53626d` | `#e9eff2` / `#9faeb7` | text / secondary text |
+| `--accent` | `#1b50c8` | `#93b4ff` | links, selection, focus, load bars |
+| `--primary` / `--on-primary` | `#14212b` / `#fff` | `#e9eff2` / `#14212b` | the primary button and its text |
+| `--led-ok` / `--ok-ink` | `#1c8a62` / `#126647` | `#4fcb9c` | lamp / text |
+| `--led-warn` / `--warn-ink` | `#b87200` / `#7d4a00` | `#f2b24b` | lamp / text |
+| `--led-crit` / `--crit-ink` | `#d0312d` / `#b3211e` | `#ff7f77` / `#ff9a93` | lamp / text |
+| `--led-drift` / `--drift-ink` | `#7b45c4` / `#6a35b0` | `#be95f7` / `#cba9fa` | lamp / text |
+| `--console` | = `--panel-2` | = `--panel-2` | code and logs, in the mode of the page |
 
-The lamp colours are for dots, bars and borders; text uses the `-ink` token, which keeps 4.5:1 on
-glass in both modes, also inside a status pill. Module categories use `--cat-*` (via `.c-blue` …
-`.c-coral`).
-
-The glass surface: `background: var(--panel)`, `border: 1px solid var(--line)`,
-`backdrop-filter: blur(22px) saturate(170%)`, a lit top edge and one soft shadow
-(`--glass-shadow`). Without `backdrop-filter` the panels become nearly opaque (`@supports`).
-Because a surface with `backdrop-filter` holds `position: fixed` children in its own box, `<Modal>`
-renders into the shell's `#overlays` layer.
+The lamp colours are for dots, bars and borders (3:1 on every surface); text uses the `-ink` token, which
+keeps 4.5:1 on the ground, a sheet and an inset in both modes. Module categories use `--cat-*` (via
+`.c-blue` … `.c-coral`).
 
 Type (self-hosted, the CSP allows only 'self'):
 
-- **Figtree** (variable, `@fontsource-variable/figtree`): all text, 14.5px base, 12.5px smallest.
-- **Outfit** (variable, `@fontsource-variable/outfit`): page titles (500, 31px, -0.015em), the logo and
-  big numbers.
+- **Instrument Sans** (variable, `@fontsource-variable/instrument-sans`): everything, 14px base, 12.5px smallest
+  (12px in the navigation of a phone). Headings are 600 with slightly tighter letters, the page title is 27px.
 - **Red Hat Mono** 400/600 (`src/assets/fonts`): code, logs, IPs, IDs.
-- Scale: 12.5 / 13 / 14.5 / 16 / 20 / 31 px (`--fs-xs` … `--fs-2xl`).
+- Scale: 12.5 / 13 / 14 / 16 / 18 / 27 px (`--fs-xs` … `--fs-2xl`).
 
-Shape: 22px for cards and tables (`--r-3`), 12px for inputs and inner boxes (`--r-2`), 16px for code
-(`--r-code`), pills for buttons, status pills, tabs and the navigation (`--r-pill`). Buttons and
-inputs are 38px high (`--control`). Focus is a 2px accent ring with a 2px gap, on everything.
+Shape: 14px for sheets (`--r-3`), 10px for boxes inside a sheet (`--r-box`), 8px for buttons and inputs
+(`--r-2`), 6px for small marks (`--r-1`). Buttons and inputs are 36px high (`--control`), 40px at 720px and
+below. Tabs are words on a line, the open one underlined. Focus is a 2px accent ring with a 2px gap, on
+everything.
 
 ## Layout
 
 ```
- ● PROXER  Machines / db-01            [Search and jump  Ctrl K] ● pve  ☾ ⚙ v0.11.0
-      ( ▦ Machines Images Modules Variables Secrets | Jobs Schedules Updates | Code History | More )
+ Proxer    Machines / db-01            [Search and jump  Ctrl K] ● pve  ☾ ⚙ v0.11.0
+      [ ▦ Machines Images Modules Variables Secrets | Jobs Schedules Updates | Code History | More ]
 
  Machines   4 machines · 3 running · 1 with drift        [Import] [New machine] [Review rollout]
  +-------------------------------------------------------------------------------------------+
@@ -127,9 +121,9 @@ inputs are 38px high (`--control`). Focus is a 2px accent ring with a 2px gap, o
 ```
 
 - No sidebar. The top line holds the logo, the path of the open page (clickable on sub-pages), the
-  search pill, the Proxmox connection (lamp + node), a counter of going runs, the light/dark switch,
+  search button, the Proxmox connection (lamp + node), a counter of going runs, the light/dark switch,
   the settings and the version (which opens the shortcut overview).
-- Below it floats the **island**: the dashboard (the start page, `#/`; icon only below 1420px), then
+- Below it is the **navigation bar** (`.island` in the code): the dashboard (the start page, `#/`; icon only below 1420px), then
   ten areas in three groups (Build, Run, Trace) and **More** (hosts,
   rollout, subnets, integrations, certificates, users, system log). It stays in view while scrolling
   (`--sticky-top` is where sticky page parts stop below it). Add an area by adding one line to `NAV`
@@ -137,7 +131,7 @@ inputs are 38px high (`--control`). Focus is a 2px accent ring with a 2px gap, o
   **More** keep their label, the others show their icon. See [Narrow screens](#narrow-screens) for 900px and below.
 - Keys: `Ctrl/Cmd+K` or `/` search, `D` the dashboard, `1`-`9` and `0` the ten areas, `,` settings, `T` light/dark,
   `?` the overview. They do nothing while typing in a field or while a dialog is open.
-- A flow in steps (new machine) is a row of `.steps` pills: the number in an accent circle on the open
+- A flow in steps (new machine) is a row of `.steps`: the number in an ink circle on the open
   step, a green tick on the ones done. `Ctrl/Cmd+Enter` goes on and saves on the last step. The same
   areas of an existing object are plain `.tabs`. Layout: `.wizard` (form card + `.wizard-side` summary),
   `.wizard-foot` for Back/Next. Code previews stay closed until asked for (`B`, "Show blueprint").
@@ -155,7 +149,7 @@ inputs are 38px high (`--control`). Focus is a 2px accent ring with a 2px gap, o
 The UI is checked at three widths: 390px (phone), 768px (tablet) and 1280px (desktop). The page itself
 never scrolls sideways; a wide table scrolls inside its `.table-wrap`.
 
-- **900px and below:** the island holds the dashboard and the main areas only (`PRIMARY`), each with
+- **900px and below:** the bar holds the dashboard and the main areas only (`PRIMARY`), each with
   its label, and the button at its end is called **Menu**. The menu lists every other page by group
   (Build, Run, Trace, More), so each page has a labelled entry at every width. At 520px and below the
   label sits under the icon.
@@ -166,19 +160,21 @@ never scrolls sideways; a wide table scrolls inside its `.table-wrap`.
   table), so the desktop table stays as it is.
 - Controls stay links and buttons in reading order, so the keyboard reaches them without extra work.
 
-Manual check after a change to the shell, the island or a list page, in light and dark:
+Manual check after a change to the shell, the bar or a list page, in light and dark:
 
 1. At 390px open Hosts and Machines with a long name (40+ characters) in the list. Nothing is cut
    off, `document.documentElement.scrollWidth` equals `window.innerWidth`.
 2. Tab through the hosts list: name, "Details", the actions, in that order for each host. Enter on
    "Details" opens and closes the details.
-3. Open **Menu**: all pages that are not in the island are there with their label, the open page is
+3. Open **Menu**: all pages that are not in the bar are there with their label, the open page is
    marked, Escape closes it.
 4. At 768px the same, with the labels beside the icons. At 1280px the hosts page shows the table and
-   the island shows **More**.
+   the bar shows **More**.
 
 `frontend/src/pages/Hosts.test.tsx` covers the compact list (what it shows closed, the details,
 the actions).
+
+The pictures below still show the layout with the older colours.
 
 ![Hosts and machines at 390, 768 and 1280px, light](screenshots/narrow-light.jpg)
 ![The same in dark](screenshots/narrow-dark.jpg)

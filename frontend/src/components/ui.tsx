@@ -23,7 +23,7 @@ export function Card({ title, actions, children, className, id, tabIndex }: { ti
 
 export type Tone = 'neutral' | 'ok' | 'bad' | 'busy' | 'warn' | 'drift' | 'off'
 
-/** A status pill: a round dot and a word on a tint of its colour. */
+/** A status: a lamp and a word. Without a tone it is a quiet mark in a box. */
 export function Badge({ tone = 'neutral', children, title }: { tone?: Tone; children: ReactNode; title?: string }) {
   return <span className={`badge ${tone}`} title={title}>{children}</span>
 }
@@ -115,8 +115,8 @@ export function useDialogFocus(box: RefObject<HTMLElement | null>, onClose: () =
 
 /**
  * A dialog: role=dialog + aria-modal, focus moves in on open and back on close, Escape and a click on
- * the backdrop close it, Tab stays inside (useDialogFocus). It renders into the shell's #overlays layer: a
- * glass surface (backdrop-filter) would otherwise hold a dialog opened from inside it in its own box.
+ * the backdrop close it, Tab stays inside (useDialogFocus). It renders into the shell's #overlays layer,
+ * so nothing it is opened from can clip it or hold it in a stacking order of its own.
  */
 export function Modal({ title, onClose, children, className }: { title: string; onClose: () => void; children: ReactNode; className?: string }) {
   const box = useRef<HTMLDivElement>(null)

@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 
 /**
- * Tabs whose active pill slides over from the tab that was active before. The tab and its content switch at once;
- * only the pill (`.tabs.glide .tab.active::before`) moves, as a CSS animation, so `prefers-reduced-motion` turns it
+ * Tabs whose underline slides over from the tab that was active before. The tab and its content switch at once;
+ * only the line (`.tabs.glide .tab.active::before`) moves, as a CSS animation, so `prefers-reduced-motion` turns it
  * off like every other one. Between tabs on different lines there is no slide.
  */
 export default function GlideTabs<T extends string>({ tabs, active, onSelect }: { tabs: { id: T; label: ReactNode }[]; active: T; onSelect: (id: T) => void }) {
