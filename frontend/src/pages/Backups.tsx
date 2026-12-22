@@ -7,8 +7,9 @@ import { Icon } from '../components/icons'
 import { machineHref } from '../machines'
 import { useRole } from '../me'
 import { go } from '../router'
-import type { BackupGuide, BackupMachine, BackupOverview, BackupServer, BackupSetup, BackupSetupIn, BackupState, BackupStep, JobAction, PbsKeep, PbsRun } from '../types'
+import type { BackupGuide, BackupMachine, BackupOverview, BackupServer, BackupSetup, BackupSetupIn, BackupState, BackupStep, JobAction, PbsKeep, PbsRun, RestoreTestBrief, RestoreTestList } from '../types'
 import { ago, describeCron, when } from './jobUtils'
+import { LastTest, RestoreTestsCard, TestDialog } from './RestoreTests'
 
 /** What a machine's backups are worth, in the lamps and words of the UI. */
 const STATE: Record<BackupState, { tone: Tone | 'none'; word: string; help: string }> = {
@@ -38,9 +39,11 @@ export default function Backups() {
   const [loading, setLoading] = useState(true)
   const [open, setOpen] = useState<string | null>(null)
   const [form, setForm] = useState(false)
+  const [tests, setTests] = useState<RestoreTestList | null>(null)
+  const [testing, setTesting] = useState<string | true | null>(null)
 
   const load = useCallback((fresh = false) => {
-    const parts: Promise<unknown>[] = [api.backups(fresh).then(setData)]
+    const parts: Promise<unknown>[] = [api.backups(fresh).then(setData), api.restoreTests().then(setTests)]
     // the setup says what the whole installation needs: nothing for somebody who is limited to some machines
     if (!limited) parts.push(api.backupSetup().then(setSetup))
     return Promise.all(parts).then(() => setError(null)).catch((e) => setError((e as Error).message)).finally(() => setLoading(false))
@@ -67,6 +70,12 @@ export default function Backups() {
   const plans = plansOf(machines)
   const count = (s: BackupState) => machines.filter((m) => m.state === s).length
   const bad = count('missing') + count('failed') + count('overdue')
+  const testable = tests && !tests.network ? machines.filter((m) => m.count > 0 && !m.server && can(m.name)).map((m) => m.name) : []
+  // a test that was not carried out says nothing about the backup: the one before it still counts
+  const lastTest = (name: string) => {
+    const own = tests?.tests.filter((t) => t.machine === name) ?? []
+    return own.find((t) => t.result !== 'error') ?? own[0]
+  }
   const nothing = !!setup && setup.setups.length === 0
 
   return (
@@ -98,10 +107,11 @@ export default function Backups() {
           <Card title="Machines" actions={<span className="muted small">{bad ? `${bad} without a good backup` : count('ok') ? 'all backed up' : ''}</span>}>
             <div>
               <table className="table fold">
-                <thead><tr><th>Machine</th><th>State</th><th>Newest backup</th><th>Backups</th><th>Schedule</th><th aria-label="Actions" /></tr></thead>
+                <thead><tr><th>Machine</th><th>State</th><th>Newest backup</th><th>Backups</th><th>Schedule</th><th>Restore test</th><th aria-label="Actions" /></tr></thead>
                 <tbody>
                   {machines.map((m) => (
                     <MachineRow key={m.name} m={m} open={open === m.name} onToggle={() => setOpen(open === m.name ? null : m.name)}
+                      test={lastTest(m.name)} onTest={testable.includes(m.name) ? () => setTesting(m.name) : undefined}
                       onRun={can(m.name) && !m.server && m.vmid && data.storages.length + data.connections.length + (limited ? 1 : 0) > 0 ? () => run('vm-backup', m.name) : undefined} />
                   ))}
                 </tbody>
@@ -120,6 +130,10 @@ export default function Backups() {
             </ul>
           </Card>
         )}
+        {tests && (tests.tests.length > 0 || machines.some((m) => m.count > 0)) && (
+          <RestoreTestsCard data={tests} canWrite={canWrite} limited={limited} onTest={testable.length ? () => setTesting(true) : undefined} />
+        )}
+        {testing && <TestDialog machines={testable} machine={testing === true ? undefined : testing} onClose={() => setTesting(null)} />}
         {data && !limited && data.connections.map((c) => <Server key={c.id} {...c} onRun={canWrite ? (action) => run(action, c.id) : undefined} />)}
         {data && data.storages.some((s) => !data.connections.some((c) => c.storage === s.storage)) && (
           <Card title="Other backup storages in Proxmox">
@@ -147,7 +161,7 @@ function plansOf(machines: BackupMachine[]) {
   return [...plans.values()].sort((a, b) => a.name.localeCompare(b.name))
 }
 
-function MachineRow({ m, open, onToggle, onRun }: { m: BackupMachine; open: boolean; onToggle: () => void; onRun?: () => void }) {
+function MachineRow({ m, open, test, onToggle, onRun, onTest }: { m: BackupMachine; open: boolean; test?: RestoreTestBrief; onToggle: () => void; onRun?: () => void; onTest?: () => void }) {
   const st = STATE[m.state]
   return (
     <Fragment>
@@ -158,11 +172,12 @@ function MachineRow({ m, open, onToggle, onRun }: { m: BackupMachine; open: bool
         <td>{m.last && <><span title={when(m.last.time)}>{ago(m.last.time)}</span>{!!m.last.size && `, ${fmtBytes(m.last.size)}`}{m.last.verified === 'ok' && <span className="muted small"> · verified</span>}</>}</td>
         <td>{m.count > 0 && <button type="button" className="small" aria-expanded={open} onClick={onToggle}>{m.count} {m.count === 1 ? 'backup' : 'backups'}{open ? ' ▴' : ' ▾'}</button>}</td>
         <td className="small">{m.jobs.length ? m.jobs.map((j) => <div key={j.id}><a href={`#/jobs/def/${encodeURIComponent(j.id)}`}>{j.schedules.map(describeCron).join(', ')}</a></div>) : m.state === 'none' ? null : <span className="warn-text">no job</span>}</td>
-        <td className="fold-end">{onRun && <button type="button" className="small" aria-label={`Back up ${m.name} now`} onClick={onRun}>Back up now</button>}</td>
+        <td>{(m.count > 0 || test) && <LastTest test={test} />}</td>
+        <td className="fold-end">{onTest && <><button type="button" className="small" aria-label={`Test the backup of ${m.name}`} onClick={onTest}>Test…</button>{' '}</>}{onRun && <button type="button" className="small" aria-label={`Back up ${m.name} now`} onClick={onRun}>Back up now</button>}</td>
       </tr>
       {open && m.backups.length > 0 && (
         <tr className="backup-more">
-          <td colSpan={6}>
+          <td colSpan={7}>
             <ul className="backup-list" aria-label={`Backups of ${m.name}`}>
               {m.backups.map((b) => (
                 <li key={b.volid}><span>{when(b.time)}</span><span className="muted">{b.size ? fmtBytes(b.size) : ''}</span><span className="muted">{b.storage}</span>

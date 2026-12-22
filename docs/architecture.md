@@ -362,6 +362,27 @@ no method that removes a backup or a datastore. Faked in `tests/fakepbs.py`.
  GET /api/backups: storages with content "backup" → backups by VM ID → state; jobs that cover the machine
 ```
 
+**Restore tests (`engine/restoretest.py`, `restoretests.py`, `restore_api.py`).**
+
+```
+ restore-test (machine):
+   report .proxer/restore-tests/<id>.json, written before anything is made on Proxmox
+   prepare   bridge vmbrtest without port and address, card restore0 → newest backup → extractconfig
+             refuse what reaches into the host; space, memory
+   restore   POST qemu {archive} | lxc {restore=1}: VM ID 99000-99099, own MAC addresses on vmbrtest, onboot=0,
+             description "proxer-restore-test <id>" → follow the task; stop it on cancel or a full storage
+   isolate   tag proxer-restore-test instead of proxer → read the config back: every card on vmbrtest, every disk its
+             own, else delete it unstarted
+   check     ssh <user>@fe80::<EUI-64 of the MAC>%restore0 → units, fstab, containers, databases, service checks;
+             a fault the machine itself has too, or that comes from the missing network, is `skipped`
+   end       delete, or keep for hold_min (state held); the thread in restoretests.py deletes what is left over
+```
+
+Name and MAC addresses stay, because netplan and cloud-init go by them: with others the copy would have a "first boot".
+A delete needs the VM ID range, the test's id in the description and no machine of the spec with this VM ID.
+`engine/restore-net.sh` makes the network; `install/proxer.sh` carries a copy of it. `proxer-restore-net.service` in the
+container drops everything on `restore0` that Proxer did not ask for.
+
 A `tls.ca` that holds only the server's own certificate (CA:FALSE) is pinned: exactly this certificate is accepted,
 whatever name it carries. Proxer's token needs `VM.Backup` on its pool and `Datastore.AllocateSpace` and `Datastore.Audit`
 on the one storage. The installer does not grant them; `host_command()` builds the command for root, without a secret in
@@ -588,6 +609,9 @@ template of that image; static templates in Settings (`templates:`) still work.
 | POST | `/api/integrations/{id}/nas/adopt` | Take over a dataset or share `{kind, key, id}`: a conflict becomes Proxer's, anything else is also written into the connection (one commit). 409 when it is gone, 422 when an entry cannot hold its settings. Changes nothing on the NAS |
 | GET | `/api/backups[?fresh=true]` | Machines with `state` (ok, overdue, failed, missing, unknown, none), newest backups and covering jobs; backup storages and connections. At most ten seconds old. Limited accounts see their machines only |
 | GET | `/api/backups/servers/{id}` | A backup server, read now: `version`, `node`, `datastore` (space, `dedup`), `runs` (gc, prune, verify), last `report`, the `command` for the Proxmox host |
+| GET | `/api/restore-tests[?machine=]` | Restore tests, newest first; `network`: what is missing before one can run, with the `command` for the Proxmox host |
+| GET | `/api/restore-tests/{id}` | One report with steps, checks, notes and `markdown` |
+| POST | `/api/restore-tests/{id}/look` `{what, name, lines}`, `.../notes` `{text}`, `.../finish` | A kept copy: ask one of a fixed list of read-only questions; add a note; delete it now |
 | GET, POST | `/api/backups/setup` | The guided setup: each step with `state` and `action`; POST writes everything for a new backup server into the workspace (409 when a name is taken) and starts nothing |
 | GET, POST | `/api/apps`, `/api/apps/{id}`, `/api/apps/preview` | Apps with status, problem, update and last run; save a new one (`{app, install_modules, take_over}`); what it would set up. PUT changes, DELETE only forgets ([app-sets.md](app-sets.md)). Limited accounts: those on their machines |
 | GET, POST | `/api/survey` | What the last look at the machines found (Docker, database servers, storage); POST looks now, at a physical host only when it is named |

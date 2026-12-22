@@ -148,6 +148,7 @@ form starts with:
 | Repository | the origin of the checkout, else the main repository | `PROXER_REPO` |
 | Access token (private repository) | the one the checkout was cloned with | `PROXER_REPO_TOKEN` |
 | Backups | encrypted | `PROXER_BACKUP_ENCRYPT=yes\|no` |
+| Restore tests | the bridge `vmbrtest`, which leads nowhere, and a card on it for the container | `PROXER_RESTORE_NET=yes\|no` |
 
 Only as environment variables: `PROXER_TLS=no` (plain HTTP on `PROXER_PORT`), `PROXER_STORAGE_ID`
 and `PROXER_STORAGE_PATH` (the shared storage, default `proxer` at `/var/lib/proxer-storage`) and
@@ -488,6 +489,7 @@ only their names. For a self-signed certificate paste its CA under **TLS certifi
 |---|---|
 | Any run failed | Every failed run: started by hand, by a schedule, over the API, as a job, or cut short by a restart of Proxer. Cancelled runs are not reported. A drift or update check that keeps failing on its schedule is reported once, until it worked again |
 | Image build failed, Certificate renewal failed, Backup failed | The same for this kind of work only, also when a job lets the step fail and goes on. *Backup failed* covers Proxer's own nightly backup too |
+| Restore test failed | A [restore test](#restore-test-does-the-backup-really-work) found something wrong, or could not be carried out |
 | Schedule missed | A scheduled job waited more than 30 minutes for another run, or could not start. The same schedule is reported at most every 12 hours; a drift check that had to wait is not reported |
 | Git mirror failed | The first background push to the [git remote](#git-remote) that fails, until one works again |
 | Login locked | An address was locked out after five failed logins; at most one message in 15 minutes |
@@ -1884,6 +1886,7 @@ lists all runs under `/api/jobs` and the definitions under `/api/job-defs`.
 - **Stages** run in order. The **steps** of a stage run one after the other.
 - Each step is one **action** on a **host scope**: `configure`, `check`, `deploy`, `apply`, `plan`,
   `drift`, `service-check`, `updates`, `upgrade`, `power`, `image-build`, `backup` (Proxer's own files), `vm-backup` (the machines),
+  `restore-test` ([tests their backups](#restore-test-does-the-backup-really-work)),
   `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply`, `nas-check`, `nas-apply`, `pbs-check` or `pbs-apply` (the last
   eight work on a connection instead of machines, see [section 17](#17-integrations-dns-records-for-your-machines),
   [section 18](#18-integrations-nginx-proxy-manager), [section 20](#20-integrations-truenas) and
@@ -2206,6 +2209,7 @@ route of the API that is not on the short list below.
 | Updates and services | `get_updates`, `get_vm_updates`, `get_vulnerabilities`, `get_service_checks` |
 | Connections | `list_integrations`, `list_integration_types`, `get_integration`, `save_integration`, `delete_integration`, `test_integration`, `adopt_dns_record`, `get_proxy`, `get_proxy_options`, `adopt_proxy_host`, `list_proxy_import`, `preview_proxy_import`, `import_proxy_hosts`, `get_nas`, `get_nas_overview`, `adopt_nas_item` |
 | Backups | `list_backups`, `get_backup_server`, `get_backup_setup`, `create_backup_setup` |
+| Restore tests | `list_restore_tests`, `get_restore_test`, `look_at_restore_copy`, `add_restore_note`, `finish_restore_test` |
 | Certificates | `list_certificates`, `get_certificate`, `save_certificate`, `delete_certificate` |
 | Secret store | `list_secrets`, `get_secret`, `reveal_secret`, `put_secret`, `delete_secret`, `generate_secret`, `list_secret_envs`, `secrets_usage`, `secrets_audit`, `list_secret_approvals`, `approve_secret_use`, `revoke_secret_approval`, `list_discord_webhooks`, `test_discord_webhook` |
 | Workspace and history | `list_files`, `read_file`, `history`, `get_commit`, `pending_commits`, `get_git_remote`, `get_settings` |
@@ -3359,11 +3363,82 @@ them, so somebody who takes over the Proxmox host cannot delete them. Whoever co
 
 **Restoring** is done in Proxmox: the storage > Backups > Restore.
 
+### Restore test: does the backup really work?
+
+A backup that was never restored is a hope. A restore test restores the newest backup of a machine as a **copy next to
+it**, starts the copy, asks it what a person would ask, writes a report and deletes the copy. The machine keeps running
+and is only read.
+
+The copy cannot get in the way: it runs on the bridge `vmbrtest`, which leads nowhere. It keeps its name and addresses, but
+it reaches neither your network nor the internet nor the Proxmox host, and nobody reaches it except Proxer.
+
+**What is checked:** the backup can be restored; the machine starts and Proxer can log in; no system service failed; the
+disks of `/etc/fstab` are mounted; Docker and its containers run; the databases answer; and the
+[service checks](#service-checks-does-it-really-answer) of its modules.
+
+| Result | Meaning |
+|---|---|
+| passed | everything that was asked is fine |
+| passed, not everything could be checked | nothing failed, but some things make no sense in a copy without a network, or do not work on the machine itself either |
+| failed | the backup cannot be restored, the copy does not start, or something in it does not work. The report says what |
+| not carried out | no backup, no space, the network is missing, ... This says nothing about the backup |
+
+The report also names disks that are **not in the backup**, because Proxmox was told to leave them out.
+
+**Start one:** with *Test...* next to the machine on the **Backups** page, as a run (`restore-test` with the machine as its
+target), from an agent through [MCP](#mcp-server-for-ai-agents), or in a job
+on a schedule. It takes as long as reading the whole backup, and other runs wait meanwhile. It needs room for the disks on
+the default storage and free memory for the machine (`memory_mb` gives the copy less).
+
+| Option | Meaning |
+|---|---|
+| `backup` | the volume ID of an older backup; left out = the newest |
+| `storage`, `memory_mb` | where the copy goes and how much memory it gets |
+| `boot_min` | minutes until somebody can log in, before the copy counts as broken (10) |
+| `hold_min` | keep the copy that long (at most 60) for a look at it. Not in a job |
+| `count` | without a target, or in a job: test only so many machines, those that have waited longest |
+
+The reports are on the same page, under **Restore tests**. A report can be copied as Markdown.
+
+**On a schedule** it is off until you tick *Test backups on a schedule* on the Backups page. That makes an ordinary job,
+which you can change: two machines every Sunday, those that have waited longest. As a file it looks like this:
+
+```yaml
+id: restore-test
+name: Restore test
+stages:
+  - name: Test
+    steps:
+      - {name: Two machines, action: restore-test, hosts: {all: true}, options: {count: 2}}
+triggers: {schedules: ["0 4 * * 0"]}
+```
+
+**Looking into a kept copy** is read-only: services, logs, disks, ports, containers, and the names and sizes of files. There
+is no shell in it, for you or for an agent. What somebody finds goes into the report as a note, next to the measured
+result, which stays as it is. The copy goes when its time is up, or earlier with *finish*.
+
+**The network.** A new installation makes it unless you say no (`PROXER_RESTORE_NET=no`). For an older one,
+the Backups page (and `GET /api/restore-tests`) says what is missing and gives the command root runs once on the Proxmox host. It adds the
+bridge to `/etc/network/interfaces`, without a port and without an address, and a second network card `restore0` for
+Proxer's container. In the container a firewall lets the copies answer Proxer and nothing more. Without the bridge, or when it
+has a port or an address, no test runs. The rights are those of the [guided setup](#21-backups-of-the-machines).
+
+**What it cannot test:** a machine with a device of the host (PCI or USB passthrough, a folder of the host, a privileged
+container), because only root may restore it. A machine that needs another one to start, such as an app with its
+database elsewhere, shows that as failed or not checkable. Data itself is not compared with the original.
+
+Copies have VM IDs from 99000 to 99099 and the tag `proxer-restore-test`. Proxer deletes a machine here only when the
+VM ID, the note of the test in its description and its own report agree. After a crash or a restart the copy is found and
+deleted.
+
 ### API
 
 ```bash
 curl -s -H "$H" $P/api/backups                            # machines, state, newest backups, jobs
 curl -s -H "$H" $P/api/backups/setup                      # the steps with their state
+curl -s -H "$H" $P/api/restore-tests                      # restore tests, and whether the network is there
+curl -s -H "$H" $P/api/restore-tests/0123456789ab         # one report; .markdown is the same as text
+curl -s -H "$H" -X POST $P/api/jobs -d '{"action": "restore-test", "target": "web01"}'
 curl -s -H "$H" $P/api/backups/servers/pbs                # space, deduplication, last and next runs
 curl -s -H "$H" -X POST $P/api/jobs -d '{"action": "vm-backup", "target": "web01"}'
 curl -s -H "$H" -X POST $P/api/jobs -d '{"action": "pbs-apply", "target": "pbs"}'

@@ -5,6 +5,9 @@ import ipaddress
 import re
 from typing import Any
 
+COPY_TAG = "proxer-restore-test"  # instead of `proxer` on the copy a restore test makes (restoretest.py)
+COPY_IDS = range(99000, 99100)  # the VM IDs of these copies
+
 
 def parse_kv(value: str) -> dict[str, str]:
     """'virtio=AA:BB,bridge=vmbr0,tag=5' -> {'virtio': 'AA:BB', 'bridge': 'vmbr0', 'tag': '5'}"""

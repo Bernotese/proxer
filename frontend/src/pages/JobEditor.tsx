@@ -29,6 +29,7 @@ const ACTIONS: { id: JobDefAction; label: string; help: string }[] = [
   { id: 'nas-check', label: 'NAS check', help: 'NAS connections (TrueNAS): which datasets, volumes and shares are missing, different or in conflict (read-only)' },
   { id: 'nas-apply', label: 'NAS apply', help: 'NAS connections: create and update datasets, volumes and shares, remove Proxer’s own shares that are no longer wanted. Data is never deleted' },
   { id: 'vm-backup', label: 'Machine backup', help: 'Back up the machines with Proxmox, one after the other (Backups page). The backup server itself is left out' },
+  { id: 'restore-test', label: 'Restore test', help: 'Restore the newest backup of the machines as isolated copies, check them and delete them (Backups page)' },
   { id: 'pbs-check', label: 'Backup server check', help: 'Backup connections (Proxmox Backup Server): do retention and verification match the connection (read-only)' },
   { id: 'pbs-apply', label: 'Backup server apply', help: 'Backup connections: set retention, garbage collection and verification. No backup is removed by this step itself' },
   { id: 'certificate', label: 'Certificate', help: 'Issue or renew a Let’s Encrypt certificate (Certificates page)' },
@@ -38,7 +39,7 @@ const ACTIONS: { id: JobDefAction; label: string; help: string }[] = [
 const CONNECTION: Partial<Record<JobDefAction, { capability: string; word: string }>> = Object.fromEntries(
   ([['dns', 'dns', 'DNS'], ['proxy', 'proxy', 'proxy'], ['nas', 'nas', 'NAS'], ['pbs', 'backup', 'backup']] as const).flatMap(([prefix, capability, word]) => ['check', 'apply'].map((a) => [`${prefix}-${a}`, { capability, word }])),
 )
-const SCOPED: JobDefAction[] = ['configure', 'check', 'deploy', 'apply', 'updates', 'upgrade', 'power', 'service-check', 'vm-backup']
+const SCOPED: JobDefAction[] = ['configure', 'check', 'deploy', 'apply', 'updates', 'upgrade', 'power', 'service-check', 'vm-backup', 'restore-test']
 const MODULES: JobDefAction[] = ['configure', 'check', 'deploy']
 
 const newStep = (n = 1): PipelineStep => ({
@@ -196,7 +197,7 @@ function StepEditor({ step, index, count, vms, mods, images, connections, secret
         </Field>
       </div>
       {SCOPED.includes(step.action) && <HostPicker scope={step.hosts} vms={vms} onChange={(hosts) => set({ hosts })} />}
-      {['apply', 'deploy', 'power', 'vm-backup'].includes(step.action) && vms.some((v) => v.kind === 'host') && (
+      {['apply', 'deploy', 'power', 'vm-backup', 'restore-test'].includes(step.action) && vms.some((v) => v.kind === 'host') && (
         <p className="muted small">{step.action === 'deploy' ? 'On physical hosts this only runs the modules.' : 'Physical hosts have no VM on Proxmox: this step leaves them out.'}</p>
       )}
       {step.action === 'image-build' && (
@@ -231,6 +232,20 @@ function StepEditor({ step, index, count, vms, mods, images, connections, secret
               <option value="snapshot">Snapshot</option><option value="suspend">Suspend</option><option value="stop">Stop</option>
             </select>
           </Field>
+        </div>
+      )}
+      {step.action === 'restore-test' && (
+        <div className="row gap wrap">
+          {([['count', 'Machines per run', 'Those that have waited longest for a test. Empty = all of them', 1, 50],
+            ['memory_mb', 'Memory of a copy (MB)', 'Empty = as much as the machine has', 128, 1 << 20]] as const).map(([key, label, hint, min, max]) => (
+            <Field key={key} label={label} hint={hint}>
+              <input type="number" min={min} max={max} value={typeof o[key] === 'number' ? o[key] : ''} onChange={(e) => {
+                const rest = { ...o }
+                delete rest[key]
+                set({ options: e.target.value ? { ...rest, [key]: Number(e.target.value) } : rest })
+              }} />
+            </Field>
+          ))}
         </div>
       )}
       {step.action === 'nas-apply' && (

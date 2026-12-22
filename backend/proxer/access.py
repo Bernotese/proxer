@@ -41,7 +41,7 @@ Machines = dict[str, set[str]] | None
 
 # The runs a limited account may start: they work on the machines they name and on nothing else.
 MACHINE_ACTIONS = {"apply", "deploy", "configure", "check", "updates", "upgrade", "power", "destroy",
-                   "service-check", "vm-backup", "module-remove"}
+                   "service-check", "vm-backup", "restore-test", "module-remove"}
 
 APP_ACTIONS = {"app-install", "app-remove"}  # on the machine of the app they name
 
@@ -81,6 +81,8 @@ _OPEN_PATHS: list[tuple[str, re.Pattern[str]]] = [(m, re.compile(f"^/api/{p}$"))
     ("POST", f"job-defs/{_NAME}/run"),
     ("GET", "secret-(envs|approvals)"),
     ("POST", "secret-approvals/(approve|revoke)"),
+    ("GET", f"restore-tests(/{_NAME})?"),
+    ("POST", f"restore-tests/{_NAME}/(finish|notes|look)"),
     ("GET", f"usage/{_NAME}/{_NAME}"),
     ("(GET|POST|PUT|DELETE)", "secrets(/.+)?"),
     ("(GET|POST)", "mcp"),

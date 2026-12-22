@@ -42,8 +42,8 @@ from .store import JOB_SECRETS
 log = logging.getLogger(__name__)
 
 # Actions that run per machine and so draw one box per host.
-PER_HOST = {"configure", "check", "updates", "upgrade", "power", "service-check", "vm-backup"}
-ON_PROXMOX = {"power", "vm-backup"}  # about the VM, not its guest: a machine that is off is not left out
+PER_HOST = {"configure", "check", "updates", "upgrade", "power", "service-check", "vm-backup", "restore-test"}
+ON_PROXMOX = {"power", "vm-backup", "restore-test"}  # not about the guest: one that is off is not left out
 # Actions whose host scope matters at all (apply/deploy limit the plan to these machines).
 SCOPED = PER_HOST | {"apply", "deploy"}
 MAX_PARAM_LEN = 1000
@@ -335,6 +335,16 @@ def _per_host(rep: StepReporter, engine: Engine, a: str, hosts: list[str], opts:
               modules: list[ModuleSelection] | None, job_secrets: dict, picked: list[str]) -> bool:
     if a == "upgrade" and opts.get("pilot"):
         return _staged_upgrade(rep, engine, hosts, opts)
+    if a == "restore-test":
+        from .engine.restoretest import pick
+
+        scope, count = hosts, opts.get("count")
+        hosts = pick(engine, scope, count) + ([] if count else [h for h in scope if h in picked])
+        hosts = list(dict.fromkeys(hosts))
+        for h in scope:
+            if h not in hosts:
+                rep.job.event("step_host", stage=rep.stage, step=rep.step, host=h, status="skipped",
+                              note="not its turn" if count else "nothing to restore")
     ok = True
     for h in hosts:
         if cancelled(rep):
@@ -370,6 +380,9 @@ def _per_host(rep: StepReporter, engine: Engine, a: str, hosts: list[str], opts:
                 engine.power(rep, h, str(opts.get("action", "start")))
             elif a == "vm-backup":
                 if not engine.vm_backup(rep, [h], opts, picked=h in picked):
+                    status = "failed"
+            elif a == "restore-test":
+                if not engine.restore_test(rep, h, opts):
                     status = "failed"
         except (EngineError, ProxmoxError) as e:
             rep.log(f"✘ {h}: {e}")

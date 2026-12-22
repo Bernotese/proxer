@@ -236,7 +236,7 @@ def run_events(job: Any, final: str) -> dict[str, list[str]]:
     if final == "failed":
         out["run_failed"] = []
     by_action = {"image-build": "image_failed", "certificate": "certificate_failed", "backup": "backup_failed",
-                 "vm-backup": "backup_failed"}
+                 "vm-backup": "backup_failed", "restore-test": "restore_failed"}
     for stage in (job.pipeline or {}).get("stages", []):
         for st in stage.get("steps", []):
             hosts = [h for h, s in (st.get("host_status") or {}).items() if s == "failed"]
@@ -245,6 +245,8 @@ def run_events(job: Any, final: str) -> dict[str, list[str]]:
     if job.action in by_action and final == "failed":
         certs = [e["id"] for e in list(job.events) if e.get("type") == "certificate" and e.get("status") == "failed"]
         certs += [e["vm"] for e in list(job.events) if e.get("type") == "vm-backup" and e.get("status") == "failed"]
+        certs += [e["vm"] for e in list(job.events) if e.get("type") == "restore-test"
+                  and e.get("status") in ("failed", "error")]
         out[by_action[job.action]] = certs or ([job.target] if job.target else [])
     return {k: list(dict.fromkeys(v)) for k, v in out.items()}
 
@@ -262,7 +264,7 @@ def machine_changes(job: Any) -> dict[str, str]:
 
 
 EVENT_TITLES = {"image_failed": "Image build failed", "certificate_failed": "Certificate renewal failed",
-                "backup_failed": "Backup failed"}
+                "backup_failed": "Backup failed", "restore_failed": "Restore test failed"}
 NEWS_TITLES = {"machine_changed": "Machines", "certificate_issued": "Certificate issued"}
 
 

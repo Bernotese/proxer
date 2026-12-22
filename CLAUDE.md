@@ -66,6 +66,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          editor options, take over, import with preview)
   proxer/nas_api.py      Routes of a NAS connection (/api/integrations/{id}/nas...: last check, live overview, take over)
   proxer/backups_api.py  Routes of the machine backups (/api/backups: overview, backup server, guided setup)
+  proxer/restoretests.py  Reports of the restore tests, and the thread that deletes leftover copies; restore_api.py: its
+                         routes (/api/restore-tests)
   proxer/mcp.py          MCP server (POST /api/mcp): each tool is one in-process REST call. A new route needs a
                          tool there or an entry in NOT_TOOLS with the reason (a test checks it); mcp_guide.py:
                          the workflow texts of the `guide` tool, update them with a new feature
@@ -104,6 +106,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          renewal, cleanup), apply, take over, import of existing hosts
     nas.py               Datasets, volumes, NFS and SMB shares on a NAS (TrueNAS): diff with ownership, apply, take over
     backups.py           Machine backups: a backup server's settings (check, apply), vzdump runs, overview per machine
+    restoretest.py       Restore test: a backup as an isolated copy, checked and deleted; restore-net.sh: its network
+                         (install/proxer.sh carries a copy, a test compares them)
     updates.py           Pending apt/docker updates over SSH, the upgrade run
     vulns.py             Vulnerability scan: package inventory matched against OSV.dev
     certs.py             Let's Encrypt: Certbot run (DNS-01 with hooks), renewal timing, vault entry, deploy job
@@ -176,7 +180,7 @@ make passwd                            # admin password for the dev backend (./d
 make dev-backend                       # API on :8080, workspace in ./workspace
 make dev-frontend                      # Vite on :5173, proxies /api to :8080
 
-shellcheck install/*.sh backend/proxer/engine/bootstrap.sh .github/scripts/*.sh   # installers
+shellcheck install/*.sh backend/proxer/engine/*.sh .github/scripts/*.sh   # installers
 .github/scripts/host-test.sh           # install/proxer.sh: storage mount and update snapshot, pct/pvesh stand-ins
 .github/scripts/release-test.sh        # release manifest, its signature and their check in both installers
 .github/scripts/release-signers.sh sync   # after changing install/release-signers: copies into the installers
@@ -223,7 +227,9 @@ dependencies from `backend/requirements.lock` (hashes) and the UI's from `packag
   proxy hosts on a proxy connection (owned = created, imported or taken over); a certificate's private
   key goes to the provider and nowhere else (no log, report, event or state). On a NAS connection only owned datasets
   and shares are changed, only shares are ever removed, a volume only grows: there is no code that deletes data there.
-  A backup is never removed by Proxer: thinning out is the backup server's own job.
+  A backup is never removed by Proxer: thinning out is the backup server's own job. A restore test deletes only its own
+  copy (VM ID 99000-99099, the test's id in the description, not in the spec) and never starts one whose network cards
+  are not all on `vmbrtest`.
 - **Modules:** check-then-fix, idempotent. Every `command` step needs `creates`, `unless` or
   `onlyif`; quote shell values with `| quote`. Proxer ships no modules: they live in the hub repository
   ([docs/hub.md](docs/hub.md)) and are installed into the workspace. `backend/tests/hub012/` holds fixtures only.

@@ -481,7 +481,7 @@ export type NodesInfo = { ok: boolean; error?: string; nodes?: Record<string, un
 
 export type JobAction = 'plan' | 'apply' | 'configure' | 'check' | 'deploy' | 'destroy' | 'drift' | 'image-build' | 'power'
   | 'updates' | 'upgrade' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply'
-  | 'pbs-check' | 'pbs-apply' | 'vm-backup' | 'certificate' | 'service-check' | 'module-remove'
+  | 'pbs-check' | 'pbs-apply' | 'vm-backup' | 'restore-test' | 'certificate' | 'service-check' | 'module-remove'
   | 'app-install' | 'app-remove'
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 export type Job = {
@@ -506,7 +506,7 @@ export type JobFull = Job & { log: string[]; events: JobEvent[]; pipeline: Pipel
 // Job definitions (jobs/<id>.yaml)
 export type JobDefAction = 'configure' | 'check' | 'apply' | 'deploy' | 'plan' | 'drift' | 'updates' | 'upgrade'
   | 'image-build' | 'power' | 'backup' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply'
-  | 'pbs-check' | 'pbs-apply' | 'vm-backup' | 'certificate' | 'service-check'
+  | 'pbs-check' | 'pbs-apply' | 'vm-backup' | 'restore-test' | 'certificate' | 'service-check'
 export type HostScope = { all: boolean; names: string[]; tags: string[]; exclude: string[] }
 export type PipelineStep = {
   name: string; action: JobDefAction; hosts: HostScope; modules: ModuleSelection[] | null
@@ -796,6 +796,20 @@ export type BackupOverview = {
   checked: number; error: string | null; warn_hours: number; machines: BackupMachine[]; storages: BackupStorage[]
   connections: { id: string; name: string; storage: string; datastore: string; machine: string | null; endpoint: string }[]
 }
+/** GET /api/restore-tests (restore_api.py); result null: it still runs. */
+export type RestoreTestBrief = {
+  id: string; machine: string; state: 'running' | 'held' | 'cleanup' | 'done'; result: 'passed' | 'partial' | 'failed' | 'error' | null
+  summary: string; started: number; finished: number | null; ready_seconds: number | null; hold_until: number | null
+  leftover: string | null; job: string | null; actor: string | null; backup_time?: number | null
+}
+/** network: what is missing before a test can run; command: what root runs on the Proxmox host to set it up. */
+export type RestoreTestList = { network: string | null; command: string | null; tests: RestoreTestBrief[] }
+export type RestoreCheck = { name: string; status: string; detail: string; seconds?: number }
+export type RestoreTest = RestoreTestBrief & {
+  backup: { time: number; storage: string } | null; copy: { vmid: number } | null; missing_disks: string[]
+  steps: RestoreCheck[]; checks: RestoreCheck[]; notes: { time: number; author: string; text: string }[]; markdown: string
+}
+export type RestoreLook = 'services' | 'log' | 'disks' | 'ports' | 'docker' | 'container-log' | 'files'
 export type PbsRun = { state: string | null; ended: number | null; next: number | null; schedule: string | null }
 /** GET /api/backups/servers/{id}; dedup: how many times the stored size the backups would need without deduplication. */
 export type BackupServer = {

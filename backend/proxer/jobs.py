@@ -28,7 +28,7 @@ log = logging.getLogger(__name__)
 
 Action = Literal["plan", "apply", "configure", "check", "deploy", "destroy", "drift", "image-build", "power",
                  "updates", "upgrade", "dns-check", "dns-apply", "proxy-check", "proxy-apply", "nas-check", "nas-apply",
-                 "pbs-check", "pbs-apply", "vm-backup", "certificate", "service-check",
+                 "pbs-check", "pbs-apply", "vm-backup", "restore-test", "certificate", "service-check",
                  "module-remove", "app-install", "app-remove"]
 Status = Literal["queued", "running", "succeeded", "failed", "cancelled"]
 DONE = ("succeeded", "failed", "cancelled")
@@ -389,6 +389,11 @@ class JobRunner:
                 ok = e.pbs(job, names, apply=job.action == "pbs-apply")
             elif job.action == "vm-backup":
                 ok = e.vm_backup(job, names, o)
+            elif job.action == "restore-test":
+                if not job.target and not o.get("count"):
+                    raise JobFailed("restore-test needs a target machine, or options.count for the machines that have "
+                                    "waited longest")
+                ok = e.restore_tests(job, names, o)
             elif job.action == "certificate":
                 ok = e.certificates(job, job.target, force=bool(o.get("force")))
             else:

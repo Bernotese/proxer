@@ -20,7 +20,7 @@ from ..proxmox import ProxmoxClient, ProxmoxError
 from . import EngineError
 from .containers import CONTAINER_TAG, VOLUME_SLOT
 from .containers import actual as container_state
-from .pveconf import nic_mac, parse_kv, size_gb, tags_of
+from .pveconf import COPY_TAG, nic_mac, parse_kv, size_gb, tags_of
 from .vms import DISK_KEYS, MANAGED_TAG, NIC_KEY, SOURCE_TAG, boot_disk, disk_storage, is_managed, row_managed
 
 log = logging.getLogger(__name__)
@@ -40,8 +40,10 @@ def _owners(vms: list[VM], known_vmids: dict[str, int]) -> dict[int, str]:
 
 
 def _own_container(row: dict) -> str:
-    """Not empty for the container Proxer itself runs in: its installer tags it 'proxer' and nothing else.
-    Managed by itself, an apply could stop it in the middle of the run."""
+    """Not empty for the copy of a restore test, and for the container Proxer itself runs in: its installer
+    tags it 'proxer' and nothing else. Managed by itself, an apply could stop it in the middle of the run."""
+    if COPY_TAG in tags_of(row.get("tags")):
+        return "the copy of a restore test, which Proxer deletes again"
     if row.get("type") == "lxc" and MANAGED_TAG in tags_of(row.get("tags")) and not row_managed(row):
         return f"a container with the tag '{MANAGED_TAG}', which marks the one Proxer runs in"
     return ""

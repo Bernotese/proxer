@@ -4,6 +4,7 @@ Covers what Proxer uses: cluster resources, nextid, clone, create (import-from),
 (form-encoded, URL-encoded sshkeys, ``delete=``), resize, cloudinit, power, template, destroy,
 storage content and download-url, guest agent addresses, nodes, networks, tasks. LXC containers: create,
 config (at once, by PUT), resize, power, interfaces, destroy, and the index of system templates (aplinfo).
+Restore of a backup as another machine, with the configuration the machine had when it was backed up.
 """
 from __future__ import annotations
 
@@ -50,6 +51,9 @@ class FakePVE:
                         _template("alpine-3.22-default_20250617_amd64.tar.xz"),
                         _template("debian-12-turnkey-core_18.1-1_amd64.tar.gz", section="turnkeylinux")]
         self.permissions: dict[str, dict] = {"/": {"VM.Backup": 1}}  # GET /access/permissions
+        self.archives: dict[str, dict] = {}  # volume ID of a backup -> {type, config}
+        self.hold_restores = False  # a restore task runs until it is stopped
+        self.on_restore = lambda cfg: None  # a test changes what comes out of a backup here
         self.hold_backups = False  # a vzdump task runs until it is stopped
         self.backup_errors: dict[int, tuple[str, list[str]]] = {}  # VM ID -> (exit status, log lines)
 
@@ -88,10 +92,37 @@ class FakePVE:
         """A finished vzdump backup of a VM on a backup storage (created on first use)."""
         if not any(s["storage"] == storage for s in self.storages):
             self.storages.append({"storage": storage, "content": "backup", "type": "pbs"})
-        item = {"volid": f"{storage}:backup/vm/{vmid}/{int(ctime)}", "content": "backup", "vmid": vmid,
+        kind = "ct" if self.vms.get(vmid, {}).get("type") == "lxc" else "vm"
+        item = {"volid": f"{storage}:backup/{kind}/{vmid}/{int(ctime)}", "content": "backup", "vmid": vmid,
                 "ctime": int(ctime), "format": "pbs-vm", "size": 1 << 30, **extra}
         self.storage_content.setdefault(storage, []).append(item)
+        if vmid in self.vms:
+            vm = self.vms[vmid]
+            self.archives[item["volid"]] = {"type": vm.get("type", "qemu"), "config": dict(vm["config"])}
         return item
+
+    def add_restore_net(self) -> None:
+        """The bridge of the restore tests, as the setup makes it."""
+        self.bridges.append("vmbrtest")
+        self.bridge_config["vmbrtest"] = {"bridge_ports": "", "method": "manual"}
+
+    def _restore(self, data: dict, kind: str) -> str:
+        vmid = int(data.pop("vmid"))
+        if vmid in self.vms:
+            raise ValueError(f"{vmid} already exists")
+        old = self.archives[data.pop("ostemplate" if kind == "lxc" else "archive")]
+        assert old["type"] == kind and data.pop("storage")
+        cfg = {k: re.sub(r"\bvm-\d+-", f"vm-{vmid}-", str(v)) for k, v in old["config"].items()
+               if "backup=0" not in str(v)}
+        cfg.update({k: v for k, v in data.items() if k not in ("pool", "restore")})
+        self.on_restore(cfg)
+        upid = self._upid("vzrestore" if kind == "lxc" else "qmrestore", vmid)
+        if self.hold_restores:
+            self.tasks[upid]["status"] = "running"
+        if self.tasks[upid]["exitstatus"] == "OK":
+            self.vms[vmid] = {"vmid": vmid, "node": self.node, "status": "stopped", "config": cfg, "polls": 0,
+                              **({"type": "lxc"} if kind == "lxc" else {})}
+        return upid
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self)
@@ -205,6 +236,11 @@ class FakePVE:
             if m.group(2) == "log":
                 return [{"n": 1, "t": f"task {t['type']}"}, {"n": 2, "t": t["exitstatus"]}]
             return {"status": "stopped", "exitstatus": t["exitstatus"], "type": t["type"]}
+        if method == "GET" and path == f"/nodes/{n}/vzdump/extractconfig":
+            return "".join(f"{k}: {v}\n" for k, v in self.archives[params["volume"]]["config"].items())
+        m = re.fullmatch(rf"/nodes/{n}/storage/([^/]+)/status", path)
+        if m:
+            return next(s for s in self.storages if s["storage"] == m.group(1))
         m = re.fullmatch(rf"/nodes/{n}/storage/([^/]+)/(content|download-url)", path)
         if m:
             st = m.group(1)
@@ -219,6 +255,10 @@ class FakePVE:
             self.storage_content.setdefault(st, []).append(
                 {"volid": f"{st}:{data['content']}/{data['filename']}", "content": data["content"]})
             return self._upid("download", "")
+        if method == "POST" and path == f"/nodes/{n}/qemu" and "archive" in data:
+            return self._restore(data, "qemu")
+        if method == "POST" and path == f"/nodes/{n}/lxc" and data.get("restore") == "1":
+            return self._restore(data, "lxc")
         if method == "POST" and path == f"/nodes/{n}/qemu":
             vmid = int(data.pop("vmid"))
             if vmid in self.vms:
