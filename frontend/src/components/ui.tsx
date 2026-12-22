@@ -15,7 +15,7 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
 export function Card({ title, mark, actions, children, className, id, tabIndex }: { title?: ReactNode; mark?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; id?: string; tabIndex?: number }) {
   return (
     <section id={id} tabIndex={tabIndex} className={className ? `card ${className}` : 'card'}>
-      {(title || actions) && <header className="card-head"><h3>{mark}{title}</h3><div className="card-actions">{actions}</div></header>}
+      {(title || actions) && <header className="card-head"><h2>{mark}{title}</h2><div className="card-actions">{actions}</div></header>}
       {children}
     </section>
   )
@@ -60,7 +60,7 @@ export function FormArea({ readOnly, children }: { readOnly: boolean; children: 
 export function Empty({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
   return (
     <div className="empty">
-      <h3>{title}</h3>
+      <h2>{title}</h2>
       {children && <p className="muted">{children}</p>}
       {action}
     </div>
@@ -71,7 +71,7 @@ export function Empty({ title, children, action }: { title: string; children?: R
 export function CodeBlock({ code }: { code: string }) {
   const lines = code.replace(/\n$/, '').split('\n')
   return (
-    <pre className="code numbered"><code>{lines.map((l, i) => <span key={i} className="ln">{l}{'\n'}</span>)}</code></pre>
+    <pre className="code numbered" tabIndex={0}><code>{lines.map((l, i) => <span key={i} className="ln">{l}{'\n'}</span>)}</code></pre>
   )
 }
 
@@ -126,7 +126,7 @@ export function Modal({ title, onClose, children, className }: { title: string; 
     <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <div ref={box} className={className ? `modal ${className}` : 'modal'} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
         <section className="card">
-          <header className="card-head"><h3 id={titleId}>{title}</h3>
+          <header className="card-head"><h2 id={titleId}>{title}</h2>
             <button className="icon-btn" aria-label="Close" onClick={onClose}><Icon name="x" /></button></header>
           {children}
         </section>
@@ -155,3 +155,14 @@ export function ListInput({ value, onChange, rows, placeholder, className }: { v
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i])
 
 export const textToList = (s: string) => s.split(/[\n,]/).map((x) => x.trim()).filter(Boolean)
+
+/** The shape of a page until its parts are there, so nothing jumps when they come. */
+export function PageSkeleton({ title }: { title?: string }) {
+  return (
+    <>
+      <header className="page-head"><div>{title ? <h1>{title}</h1> : <span className="skel" style={{ width: 180, height: 30 }} />}
+        <div className="page-facts"><span className="fact" role="status">Loading…</span></div></div></header>
+      <div className="stack" aria-hidden="true"><span className="skel" style={{ height: 118 }} /><span className="skel" style={{ height: 320 }} /></div>
+    </>
+  )
+}

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { seen } from '../answers'
 import { api } from '../api'
 import { Badge, type Tone } from './ui'
 import type { StatusReport, VM, VMStatus } from '../types'
@@ -7,7 +8,7 @@ const POLL_MS = 5000
 
 /** Polls live status from Proxmox. Pass a name to watch one VM only. */
 export function useLiveStatus(name?: string) {
-  const [report, setReport] = useState<StatusReport | null>(null)
+  const [report, setReport] = useState(() => (name ? null : seen<StatusReport>('/api/status')))
   useEffect(() => {
     let stop = false
     let timer: number | undefined
@@ -67,7 +68,7 @@ export function Meter({ label, value, text, title, calm }: { label: string; valu
   return (
     <div className="meter" title={title ?? `${label}: ${text}`}>
       <div className="meter-head"><span className="muted">{label}</span><span>{text}</span></div>
-      <div className="meter-track"><div className={`meter-fill${value > 80 && !calm ? ' hot' : ''}`} style={{ width: `${value}%` }} /></div>
+      <div className="meter-track"><div className={`meter-fill${value > 80 && !calm ? ' hot' : ''}`} style={{ transform: `translateX(${Math.min(100, value) - 100}%)` }} /></div>
     </div>
   )
 }

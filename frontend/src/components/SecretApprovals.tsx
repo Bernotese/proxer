@@ -54,7 +54,7 @@ export function SecretApprovals({ onOpen }: { onOpen: (count: number) => void })
       {rows === null ? !error && <p className="muted">Loading…</p> : shown.length === 0 ? <p className="muted">{all ? 'No module uses a secret yet.' : 'Every use of a secret is approved.'}</p> : (
         <div className="table-wrap">
           <table className="table">
-            <thead><tr><th>Secret</th><th>Module</th><th>Used for</th><th>State</th><th /></tr></thead>
+            <thead><tr><th>Secret</th><th>Module</th><th>Used for</th><th>State</th><th><span className="sr-only">Actions</span></th></tr></thead>
             <tbody>
               {shown.map((a) => (
                 <tr key={key(a)}>

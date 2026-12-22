@@ -1,0 +1,5 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# Reviews are limited per hour, so only larger feature pull requests get one: comment "@coderabbitai review" (CLAUDE.md).
+reviews:
+  auto_review:
+    enabled: false

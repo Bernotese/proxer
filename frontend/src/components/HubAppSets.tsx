@@ -20,7 +20,7 @@ export function HubAppSets({ sets, query, onDone }: { sets: HubAppSet[]; query: 
   if (!shown.length) return null
   return (
     <section className="mod-group">
-      <h4 className="mod-group-head"><Icon name="grid" size={14} /> App sets <span className="muted">{shown.length}</span></h4>
+      <h3 className="mod-group-head"><Icon name="grid" size={14} /> App sets <span className="muted">{shown.length}</span></h3>
       <div className="mod-grid compact">
         {shown.map((s) => {
           const newest = s.installed[0]
@@ -79,7 +79,7 @@ function AppSetDialog({ set, onClose, onDone }: { set: HubAppSet; onClose: () =>
       {p && <>
         <p>{p.set.description}</p>
         {p.set.notes && <p className="muted small" style={{ whiteSpace: 'pre-line' }}>{p.set.notes}</p>}
-        <h4>Containers</h4>
+        <h3>Containers</h3>
         <ul className="hub-set-list">
           {p.services.map((s) => (
             <li key={s.service}>
@@ -89,12 +89,12 @@ function AppSetDialog({ set, onClose, onDone }: { set: HubAppSet; onClose: () =>
           ))}
         </ul>
         {db && <p className="small">Database: {db.options.map((o) => DATABASE[o] ?? o).join(', or ')}.</p>}
-        <h4>What it asks</h4>
+        <h3>What it asks</h3>
         <ul className="small">
           {Object.entries(p.set.ask).map(([key, q]) => <li key={key}>{q.label || key}{q.help && <span className="muted"> {q.help}</span>}</li>)}
         </ul>
         <p className="small">Modules: {p.modules.map((m) => m.id + (m.installed ? '' : m.in_hub ? ' (comes from the hub with the first app)' : ' (not in the hub)')).join(', ')}</p>
-        <h4>Files</h4>
+        <h3>Files</h3>
         {Object.entries(p.texts).filter(([name]) => name !== 'README.md').map(([name, text]) => (
           <details key={name}><summary className="mono small">{name}</summary><CodeBlock code={text} /></details>
         ))}

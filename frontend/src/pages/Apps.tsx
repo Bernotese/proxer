@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { seen } from '../answers'
 import { api } from '../api'
 import { appBackup, appState, chain, waitingVersion } from '../apps'
 import { AppIcon, AppTable, Chain } from '../components/AppParts'
@@ -10,7 +11,7 @@ import ServiceChecks from '../components/ServiceChecks'
 import { Badge, Card, Empty, ErrorBox, ErrorText, Led, Modal } from '../components/ui'
 import { useRole } from '../me'
 import { go, setFlash, takeFlash } from '../router'
-import type { AppOut, AppPreview, AppSetOut, BackupOverview, Job, RestoreTestBrief, ServiceMachine } from '../types'
+import type { AppOut, AppPreview, AppSetOut, AppsReport, BackupOverview, Job, RestoreTestList, ServiceReport } from '../types'
 import { ago, runTitle, tone as runTone } from './jobUtils'
 import { LastTest } from './RestoreTests'
 
@@ -18,17 +19,21 @@ const POLL_MS = 10000
 const RUNS = 6
 const DATABASE = { bundled: 'in a container of the app', existing: 'on a server that was there', new: 'on a server Proxer set up' }
 /** Something the page can do without: what is refused or fails is left out, the page itself stays. */
-const quiet = <T,>(p: Promise<T>, set: (v: T) => void) => { p.then(set).catch(() => {}) }
+const quiet = <T,>(p: Promise<T>, set: (v: T) => void) => {
+  let gone = false
+  p.then((v) => { if (!gone) set(v) }).catch(() => {})
+  return () => { gone = true }  // a later question took its place
+}
 
 /** Every app Proxer looks after. */
 export default function Apps() {
   const { writes } = useRole()
-  const [apps, setApps] = useState<AppOut[] | null>(null)
-  const [broken, setBroken] = useState<Record<string, string>>({})
-  const [sets, setSets] = useState<AppSetOut[]>([])
-  const [services, setServices] = useState<ServiceMachine[]>([])
-  const [backups, setBackups] = useState<BackupOverview | null>(null)
-  const [tests, setTests] = useState<RestoreTestBrief[]>([])
+  const [apps, setApps] = useState(() => seen<AppsReport>('/api/apps')?.apps ?? null)
+  const [broken, setBroken] = useState(() => seen<{ broken: Record<string, string> }>('/api/apps')?.broken ?? {})
+  const [sets, setSets] = useState(() => seen<{ sets: AppSetOut[] }>('/api/app-sets')?.sets ?? [])
+  const [services, setServices] = useState(() => seen<ServiceReport>('/api/service-checks?history=true')?.machines ?? [])
+  const [backups, setBackups] = useState(() => seen<BackupOverview>('/api/backups'))
+  const [tests, setTests] = useState(() => seen<RestoreTestList>('/api/restore-tests')?.tests ?? [])
   const [error, setError] = useState<string | null>(null)
   const [flash] = useState(takeFlash)
   useEffect(() => {
@@ -73,14 +78,14 @@ export default function Apps() {
 export function AppPage({ id }: { id: string }) {
   const { canOn, limited } = useRole()
   const live = useLiveStatus()
-  const [a, setA] = useState<AppOut | null>(null)
+  const [a, setA] = useState(() => seen<AppsReport>('/api/apps')?.apps.find((x) => x.app.id === id) ?? null)
   const [error, setError] = useState<string | null>(null)
   const [set, setSet] = useState<AppSetOut>()
   const [nodes, setNodes] = useState<Record<string, boolean>>({})
   const [hosts, setHosts] = useState<string[]>([])
-  const [backups, setBackups] = useState<BackupOverview | null>(null)
-  const [tests, setTests] = useState<RestoreTestBrief[]>([])
-  const [jobs, setJobs] = useState<Job[]>([])
+  const [backups, setBackups] = useState(() => seen<BackupOverview>('/api/backups'))
+  const [tests, setTests] = useState(() => seen<RestoreTestList>('/api/restore-tests')?.tests ?? [])
+  const [jobs, setJobs] = useState(() => seen<Job[]>('/api/jobs') ?? [])
   const [look, setLook] = useState<AppPreview['address'] | null>(null)
   const [dialog, setDialog] = useState<'update' | 'remove' | 'forget' | null>(null)
   const [flash] = useState(takeFlash)
@@ -96,10 +101,10 @@ export function AppPage({ id }: { id: string }) {
     return () => window.clearInterval(t)
   }, [load])
   const spec = a?.app, setId = spec?.set, version = spec?.version
-  useEffect(() => { if (setId) quiet(api.appSet(setId, version), setSet) }, [setId, version])
+  useEffect(() => { if (setId) return quiet(api.appSet(setId, version), setSet) }, [setId, version])
   // whether the record and the proxy host are there: asks both connections, so once per address and not with every poll
   const asks = !limited && spec?.address.name && (spec.address.dns || spec.address.proxy) ? JSON.stringify(spec) : ''
-  useEffect(() => { if (asks) quiet(api.previewApp(JSON.parse(asks)), (p) => setLook(p.address)) }, [asks])
+  useEffect(() => { if (asks) return quiet(api.previewApp(JSON.parse(asks)), (p) => setLook(p.address)) }, [asks])
 
   const start = async (action: 'app-install' | 'app-remove', options: Record<string, unknown> = {}) => {
     setError(null)

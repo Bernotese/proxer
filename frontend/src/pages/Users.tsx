@@ -64,7 +64,7 @@ export default function Users({ section }: { section?: string }) {
       <Card>
         {users === null ? <p className="muted">Loading…</p> : (
           <table className="table fold users-table">
-            <thead><tr><th>User</th><th>Role</th><th>Secrets</th><th>Last login</th><th /></tr></thead>
+            <thead><tr><th>User</th><th>Role</th><th>Secrets</th><th>Last login</th><th><span className="sr-only">Actions</span></th></tr></thead>
             <tbody>
               {users.map((u) => {
                 const self = u.name === me?.name

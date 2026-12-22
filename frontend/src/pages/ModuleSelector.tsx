@@ -59,7 +59,7 @@ export default function ModuleSelector({ name, modules, getsBaseline, baseline, 
       )}
       {Object.entries(byCategory).map(([cat, mods]) => (
         <div key={cat}>
-          <h4 className="muted">{cat}</h4>
+          <h3 className="muted">{cat}</h3>
           {mods.map((mod) => {
             const sels = modules.filter((a) => a.id === mod.id)
             const sel = sels[0]

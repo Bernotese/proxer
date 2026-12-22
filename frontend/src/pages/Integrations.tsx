@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { seen } from '../answers'
 import { api } from '../api'
 import { Badge, Card, Empty, ErrorBox, Led, type Tone } from '../components/ui'
 import { connectionLook, IconTile } from '../components/looks'
@@ -45,8 +46,8 @@ function BackupSummary({ counts }: { counts: PbsCounts | null }) {
 /** Connections to external applications Proxer manages over their API (DNS servers first). */
 export default function Integrations() {
   const { canWrite } = useRole()
-  const [rows, setRows] = useState<IntegrationOut[] | null>(null)
-  const [broken, setBroken] = useState<Record<string, string>>({})
+  const [rows, setRows] = useState(() => seen<{ integrations: IntegrationOut[] }>('/api/integrations')?.integrations ?? null)
+  const [broken, setBroken] = useState(() => seen<{ broken: Record<string, string> }>('/api/integrations')?.broken ?? {})
   const [error, setError] = useState<string | null>(null)
   const [flash] = useState(takeFlash)
   useEffect(() => {
