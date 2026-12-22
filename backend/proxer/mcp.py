@@ -366,9 +366,10 @@ TOOLS: list[Tool] = [
          "POST", lambda a: "/api/survey", {"machines": _names("machine names")}, body=_pick("machines"),
          sample="/api/survey", read_only=False),
     Tool("app_offers", "What an app of this set can use of what is there: machines (the best first), database servers, "
-                       "places for its data, each with ok and notes. From the last survey: make_survey first.",
-         "POST", lambda a: "/api/apps/offers", {"set": S, "version": S, "machine": S}, ["set"],
-         body=_pick("set", "version", "machine"), sample="/api/apps/offers"),
+                       "places for its data, each with ok and notes. From the last survey: make_survey first. "
+                       "With a DNS name also what the DNS and proxy connections and certificates have for it.",
+         "POST", lambda a: "/api/apps/offers", {"set": S, "version": S, "machine": S, "name": S}, ["set"],
+         body=_pick("set", "version", "machine", "name"), sample="/api/apps/offers"),
     Tool("preview_app", "What saving and installing an app means, without changing anything: modules with their steps, "
                         "what comes from the hub, containers with their risks, secrets, and the errors that would "
                         "refuse it. Show the risks to the user.",
@@ -382,8 +383,10 @@ TOOLS: list[Tool] = [
                      "save with that version.",
          "PUT", lambda a: "/api/apps" if a.get("create") else f"/api/apps/{_q(a['app'].get('id', ''))}",
          {"app": _obj("the whole app, see get_schema('app')"), "install_modules": B,
+          "take_over": {"type": "boolean", "description": "make a DNS record or proxy host under the app's address "
+                                                          "Proxer's own; ask the user first"},
           "create": {"type": "boolean", "description": "true for a new app"}}, ["app"],
-         body=lambda a: {"app": a["app"], **_pick("install_modules")(a)},
+         body=lambda a: {"app": a["app"], **_pick("install_modules", "take_over")(a)},
          method_for=lambda a: "POST" if a.get("create") else "PUT", also=[("POST", "/api/apps")],
          sample="/api/apps/x", read_only=False, destructive=True),
     Tool("forget_app", "Take an app out of the workspace only: what it set up keeps running and Proxer no longer looks "

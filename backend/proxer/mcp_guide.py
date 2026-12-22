@@ -458,23 +458,30 @@ Install
    needs.database is a `choice` of app_offers: bundled, existing (own database and user on that server, nothing else
    there is touched) or new. It is fixed afterwards. A question of type storage takes a `value` of app_offers, or a
    folder below one.
+   address {name, dns, proxy, certificate} when the user wants a DNS name and the set has `publish`: app_offers(set,
+   name=...) lists connections, what they have for the name, and certificates that cover it; certificate "new" has one
+   issued. preview_app then has `address.conflicts`: a record or proxy host that is not Proxer's. Ask the user before
+   you save with take_over=true, it is changed by the next run.
 4. save_app(app, create=true), start_job('app-install', id), get_job(run, wait=50), get_app(id): status ok.
 Secrets of the set are generated on the first run. An answer of type secret goes to the secret store; give
 `vault:<name>` to use an entry that exists.
 
 Change: save_app with the whole app and new values, then app-install. New version of the set (`update` in get_app):
 the same with that `version`.
-Remove: ask the user, then start_job('app-remove', id). Containers go; data, generated secrets and shared modules
-such as docker stay. The same id installed again finds its data and passwords.
+save_app replaces the whole app: without `address` the next app-install takes its record and proxy host away.
+Remove: ask the user, then start_job('app-remove', id). Containers, DNS record and
+proxy host go; data, generated secrets and shared modules such as docker stay.
+The same id installed again finds its data and passwords.
 
 Write a set
 set.yaml has id, name, version (MAJOR.MINOR.PATCH), ask {key: {type, label, default, required, ...}} (types as in
 module inputs, and `storage`: a place for data, in templates a folder), secrets {key: {length}}, machine {cores,
-memory_mb, root_gb}, needs {database: {engine, options: [bundled, existing, new], min_version, extensions}} and modules:
+memory_mb, root_gb}, needs {database: {engine, options: [bundled, existing, new], min_version, extensions}},
+publish {port, scheme, websockets, max_upload_mb, timeout_seconds} for its address, and modules:
 - {id: docker, shared: true}: belongs to the machine, added when it is missing.
 - {id: compose-app, inputs: {compose: {template: compose.yaml}, env: "DB_PASSWORD={{ secrets.db_password }}"}}:
   belongs to the app. Strings and {template: file} may use app.id, app.name, app.machine, values.<question>,
-  secrets.<key>, needs.database.{use, engine, host, port, name, user, password};
+  secrets.<key>, needs.database.{use, engine, host, port, name, user, password}, address.{url, host, name};
   {file: name} takes a file as it is. `once: true` for a module that has no `instances`.
 With `bundled` the compose file has to start the database itself, as a service named `database`:
 {% if needs.database.use == 'bundled' %}...{% endif %}.

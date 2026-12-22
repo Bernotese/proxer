@@ -403,7 +403,8 @@ def run(engine: Any, r: Reporter, target: str | None = None, force: bool = False
             return False
         if on_each:
             on_each(cert.id, "running")
-        failed = issue(engine, r, cert, force).get("result") == "failed"
+        result = issue(engine, r, cert, force).get("result")
+        failed = result == "failed" or result in ("issued", "renewed") and not engine.certificate_changed(r, cert)
         if on_each:
             on_each(cert.id, "failed" if failed else "succeeded")
         ok = ok and not failed

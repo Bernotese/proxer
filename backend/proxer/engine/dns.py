@@ -33,7 +33,7 @@ from typing import Any
 from ..integrations import DnsProvider, IntegrationError, open_provider, provider_class
 from ..integrations.dns import DnsConfig, Record, check_record, in_zone, norm_name
 from ..models import Host, Integration, Machine
-from . import Reporter
+from . import Reporter, publish
 
 log = logging.getLogger(__name__)
 MAX_FOREIGN = 500  # foreign records kept in a report
@@ -42,7 +42,7 @@ MAX_FOREIGN = 500  # foreign records kept in a report
 @dataclass(frozen=True)
 class Wanted:
     record: Record
-    source: str  # "record" (explicit) or "vm:<name>"
+    source: str  # "record" (explicit), "vm:<name>" or "app:<id>"
 
 
 def full_name(name: str, zone: str) -> str:
@@ -66,9 +66,11 @@ def vm_names(vm: Machine, cfg: DnsConfig) -> list[str]:
 
 
 def desired_records(cfg: DnsConfig, vms: list[Machine],
-                    address: Callable[[Machine], str | None]) -> tuple[list[Wanted], list[dict]]:
+                    address: Callable[[Machine], str | None],
+                    apps: list[publish.AppRecord] | None = None) -> tuple[list[Wanted], list[dict]]:
     """The records a connection should hold and notes about what could not be worked out
-    ([{name?, vm?, note}]). Explicit records win over machine records with the same name."""
+    ([{name?, vm?, keep?, note}]; ``keep``: what is there for the name stays). Explicit records win over machine
+    records with the same name, and both over those of ``apps`` (publish.records)."""
     from ..pipelines import resolve_hosts
 
     zone = cfg.zone
@@ -106,6 +108,12 @@ def desired_records(cfg: DnsConfig, vms: list[Machine],
                 continue
             for fq in vm_names(vm, cfg):
                 add(Record(fq, "AAAA" if ":" in ip else "A", ip, cfg.machines.ttl), f"vm:{name}")
+    for a in apps or []:
+        if a.record is None or not in_zone(a.name, zone):
+            notes.append({"name": a.name, "keep": True, "note": f"app {a.app}: "
+                          + (a.error or f"the name is not in the zone {zone}")})
+        else:
+            add(a.record, f"app:{a.app}")
     return wanted, notes
 
 
@@ -118,7 +126,8 @@ def _is_ip(v: str) -> bool:
 
 
 def _src(source: str) -> str:
-    return "explicit record" if source == "record" else f"machine {source[3:]}"
+    kind, _, name = source.partition(":")
+    return "explicit record" if kind == "record" else f"{'app' if kind == 'app' else 'machine'} {name}"
 
 
 def owned_set(state: dict) -> set[tuple[str, str, str]]:
@@ -258,9 +267,11 @@ class DnsRunner:
             ok = ok and report["ok"]
         return ok
 
-    def one(self, r: Reporter, integ: Integration, apply: bool, delete: bool = True) -> dict:
+    def one(self, r: Reporter, integ: Integration, apply: bool, delete: bool = True, only: set[str] | None = None,
+            without: str = "") -> dict:
         """Check (and apply) one connection; the report is saved and returned. Never raises for a
-        problem of the connection: that is the report's ``error``."""
+        problem of the connection: that is the report's ``error``. ``only``: change nothing but the records with
+        these names; ``without``: as if this app had no address."""
         report: dict[str, Any] = {"checked": time.time(), "mode": "apply" if apply else "check", "ok": False,
                                   "error": None, "zone": None, "items": [], "notes": [], "counts": _counts([]),
                                   "changed": 0, "failed": 0}
@@ -273,15 +284,21 @@ class DnsRunner:
                 raise IntegrationError(f"connection '{integ.id}' is not a DNS connection", kind="config")
             cfg: DnsConfig = provider.config
             report["zone"] = cfg.zone
-            wanted, notes = desired_records(cfg, self.store.list_machines(), self.address)
+            wanted, notes = desired_records(cfg, self.store.list_machines(), self.address,
+                                            publish.records(self.store, integ.id, self.address, without))
             report["notes"] = notes
             for n in notes:
                 r.log(f"  ! {n.get('vm') or n.get('name')}: {n['note']}")
+            keep = {n["name"] for n in notes if n.get("keep")}
+            if broken := self.store.broken_apps():
+                r.log(f"  ! {', '.join(broken)} does not load: no record is removed")
             state = self.store.integration_state(integ.id)
             owned = owned_set(state)
             actual = provider.list_records(cfg.zone)
             items, steps = diff(wanted, actual, owned, provider.ttl_types)
             if apply:
+                steps = [s for s in steps if (rec := s.new or s.old) and (only is None or rec.name in only)
+                         and not (s.kind == "delete" and only is None and (broken or rec.name in keep))]
                 changed, failed = self._apply(r, provider, steps, owned, delete)
                 # records with the wanted value that carry the marker are Proxer's: remember them, and
                 # forget what is gone
@@ -385,7 +402,7 @@ def adopt(store: Any, address: Callable[[Machine], str | None], integration_id: 
         if not isinstance(provider, DnsProvider):
             raise IntegrationError(f"connection '{integ.id}' is not a DNS connection", kind="config")
         cfg: DnsConfig = provider.config
-        wanted, _ = desired_records(cfg, store.list_machines(), address)
+        wanted, _ = desired_records(cfg, store.list_machines(), address, publish.records(store, integ.id, address))
         if not any(w.record.name == name for w in wanted):
             raise IntegrationError(f"{name} is not a record Proxer wants on this connection: nothing to take over",
                                    kind="config")

@@ -242,6 +242,11 @@ def test_apps_follow_their_machine(team):
     assert olga.post("/api/apps", json=app("mine", "test01")).status_code == 403
     group(c, ["test01"], "run")
     assert olga.post("/api/apps", json=app("mine", "test01")).status_code == 201
+    # an address reaches connections and names that are not the machine's
+    named = app("mine", "test01")
+    named["app"]["address"] = {"name": "mine.example.com"}
+    assert olga.put("/api/apps/mine", json=named).status_code == 403
+    assert olga.post("/api/apps/preview", json=named["app"]).status_code == 403
     # its own generated secret may be used, others not
     uses = [a for a in c.get("/api/secret-approvals").json() if a["place"] == "_app.mine"]
     assert [(a["secret"], a["state"]) for a in uses] == [("inputs/_app.mine/key", "approved")]

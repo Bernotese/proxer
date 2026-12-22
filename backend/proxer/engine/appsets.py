@@ -142,6 +142,16 @@ class SetNeeds(BaseModel):
     database: DatabaseNeed | None = None
 
 
+class SetPublish(BaseModel):
+    """What the application offers over HTTP, for its address (publish.py)."""
+    model_config = ConfigDict(extra="forbid")
+    port: int | str  # on the machine; a template with `values` when the port is a question
+    scheme: Literal["http", "https"] = "http"
+    websockets: bool = False
+    max_upload_mb: int | None = Field(None, ge=0, le=1_000_000)  # largest upload through a proxy; 0 = no limit
+    timeout_seconds: int | None = Field(None, ge=1, le=86400)  # how long a proxy waits for an answer
+
+
 class SetSecret(BaseModel):
     """A secret Proxer generates for each app of the set, once; it is never asked for."""
     model_config = ConfigDict(extra="forbid")
@@ -188,6 +198,7 @@ class AppSet(BaseModel):
     machine: SetMachine | None = None
     ask: dict[str, Question] = Field(default_factory=dict)
     needs: SetNeeds = Field(default_factory=SetNeeds)
+    publish: SetPublish | None = None
     secrets: dict[str, SetSecret] = Field(default_factory=dict)
     modules: list[SetModule] = Field(min_length=1)
 
@@ -330,9 +341,12 @@ def lint_set(aset: AppSet, folder: Path) -> list[str]:
         errors.append("modules: at least one has to belong to the app (not `shared`)")
     texts, bad = _texts(aset, folder)
     errors += bad
+    if aset.publish:
+        texts.append(("publish.port", str(aset.publish.port)))
     env = make_env(None)
     known: dict[str, set[str]] = {"app": {"id", "name", "machine"}, "values": set(aset.ask),
-                                  "secrets": set(aset.secrets), "needs": {k for k, v in aset.needs if v}}
+                                  "secrets": set(aset.secrets), "needs": {k for k, v in aset.needs if v},
+                                  "address": {"name", "host", "url"} if aset.publish else set()}
     for where, text in texts:
         if SECRET_REF in text or text.startswith(VAULT_REF):
             errors.append(f"{where}: a set cannot name a secret of the store. Generate one under `secrets` or ask "
@@ -469,6 +483,38 @@ def _storage(aset: AppSet, app: App, values: dict[str, Any], site: Site | None) 
     return [Placed(app.machine, ModuleSelection(id="nfs", instance=app.id, inputs={"mounts": "\n".join(mounts)}))]
 
 
+def port_of(aset: AppSet, values: dict[str, Any]) -> int:
+    """The port of the machine the application answers on."""
+    assert aset.publish is not None
+    try:
+        port = int(str(render_value(make_env(None), str(aset.publish.port), {"values": values})).strip())
+    except (TemplateError, TypeError, ValueError, KeyError) as e:
+        raise AppSetError(f"publish.port: {e}") from None
+    if not 0 < port < 65536:
+        raise AppSetError(f"publish.port: {port} is not a port")
+    return port
+
+
+def address_of(aset: AppSet, app: App, site: Site | None) -> dict[str, str]:
+    """The address of an app (see _address); all empty for a set that publishes nothing."""
+    if aset.publish is None:
+        return {"name": "", "host": "", "url": ""}
+    return _address(aset, app, answers(aset, app), site)
+
+
+def _address(aset: AppSet, app: App, values: dict[str, Any], site: Site | None) -> dict[str, str]:
+    """What the templates see as ``address``: the name (empty without one), the host and the URL people use."""
+    a, publish = app.address, aset.publish
+    assert publish is not None
+    if a.name and a.proxy:
+        return {"name": a.name, "host": a.name, "url": f"{'https' if a.certificate else 'http'}://{a.name}"}
+    port = port_of(aset, values)
+    host = a.name or (site.address_of(app.machine) if site else None) or app.machine
+    shown = f"[{host}]" if ":" in host else host
+    usual = {"http": 80, "https": 443}[publish.scheme]
+    return {"name": a.name, "host": host, "url": f"{publish.scheme}://{shown}" + ("" if port == usual else f":{port}")}
+
+
 def derive(aset: AppSet, folder: Path, app: App, stored: set[str] | None = None, site: Site | None = None) -> Derived:
     """The modules of an app with their inputs filled in. Secrets stay references. ``stored``: secret answers
     that have a value; an optional one without is empty. ``site``: for addresses (without it, names stand there)."""
@@ -480,6 +526,10 @@ def derive(aset: AppSet, folder: Path, app: App, stored: set[str] | None = None,
     ctx = {"app": {"id": app.id, "name": app.name or aset.name, "machine": app.machine}, "values": values,
            "secrets": {k: f"{SECRET_REF}{secret_name(app.id, k)}|generate,length={s.length},charset={s.charset}}}"
                        for k, s in aset.secrets.items()}, "needs": {}}
+    if aset.publish:
+        ctx["address"] = _address(aset, app, values, site)
+    elif app.address.name:
+        raise AppSetError("address: this set does not say what to publish")
     own, shared = _storage(aset, app, values, site), []
     if aset.needs.database:
         ctx["needs"]["database"], db_own, db_shared = _database(aset.needs.database, app, site)
