@@ -3,6 +3,7 @@ import NeedsModule from '../components/NeedsModule'
 import { api } from '../api'
 import { Badge, Card, Empty, ErrorBox, Field, FormArea, Led, ListInput, ReadOnlyNote, type Tone } from '../components/ui'
 import { Icon } from '../components/icons'
+import RowMenu, { type MenuEntry } from '../components/RowMenu'
 import { go, useDirtyGuard } from '../router'
 import { useRole } from '../me'
 import type { Certificate, CertificateOut, CertificateState, IntegrationOut, JobDefOut, SecretEnv } from '../types'
@@ -47,6 +48,14 @@ function List() {
   const renewDue = async () => {
     try { const j = await api.startJob('certificate', null); go(`/jobs/${j.id}`) } catch (e) { setError((e as Error).message) }
   }
+  const entries = (c: CertificateOut): MenuEntry[] => {
+    const edit: MenuEntry = { label: canWrite ? 'Edit' : 'Open', icon: canWrite ? 'edit' : 'eye', href: `#/certificates/${encodeURIComponent(c.id)}` }
+    if (!canWrite) return [edit]
+    const again = !!c.status.not_after && c.status.state !== 'expired'
+    return [edit, again
+      ? { label: c.status.state === 'valid' ? 'Renew now…' : 'Renew now', icon: 'updates', note: 'Gets a new certificate, although this one still works.', onPick: () => issue(c, c.status.state === 'valid') }
+      : { label: 'Issue now', icon: 'play', note: 'Runs Certbot for this certificate.', onPick: () => issue(c, false) }]
+  }
   return (
     <>
       <header className="page-head">
@@ -72,9 +81,8 @@ function List() {
       )}
       {!!rows?.length && (
         <Card>
-          <div className="table-wrap">
-            <table className="table">
-              <thead><tr><th>Status</th><th>Certificate</th><th>Domains</th><th>Expires</th><th>Last run</th><th>Next renewal</th><th /></tr></thead>
+            <table className="table fold">
+              <thead><tr><th>State</th><th>Certificate</th><th>Domains</th><th>Expires</th><th>Last run</th><th><span className="sr-only">Actions</span></th></tr></thead>
               <tbody>
                 {rows.map((c) => {
                   const s = c.status
@@ -91,34 +99,23 @@ function List() {
                         </div>
                         <div className="small muted">secret <a href={`#/secrets/${c.secret_name}`}><code>{c.secret_name}</code></a></div>
                       </td>
-                      <td className="mono small">{c.domains.map((d) => <div key={d}>{d}</div>)}</td>
-                      <td className="small">{issued ? <>{day(s.not_after)}<div className="muted">{s.days_left! < 0 ? `${-s.days_left!} d ago` : `in ${s.days_left} d`}</div></> : '—'}</td>
-                      <td className="small">
+                      <td className="mono small token fold-mid">{c.domains.map((d) => <div key={d}>{d}</div>)}</td>
+                      <td className="small">{issued ? <>{day(s.not_after)}<div className="muted">{s.days_left! < 0 ? `${-s.days_left!} d ago` : `in ${s.days_left} d`}, {!c.enabled ? 'renewal off' : s.state === 'expiring' ? 'renewed by the next nightly run' : `renewed from ${day(s.next_renewal)}`}</div></> : <span className="muted">not issued</span>}</td>
+                      <td className="small fold-wide">
                         {s.last_attempt
                           ? <><span className={s.result === 'failed' ? 'status-failed' : 'status-succeeded'}>{s.result}</span> {s.job ? <a href={`#/jobs/${s.job}`}>{when(s.last_attempt)}</a> : when(s.last_attempt)}</>
-                          : '—'}
+                          : <span className="muted">no run yet</span>}
                         {s.result === 'failed' && s.error && <div className="bad-text cert-error">{s.error}</div>}
                         {s.deploy_error && <div className="warn-text cert-error">{s.deploy_error}</div>}
                         {c.deploy && s.deploy_job && <div className="muted">rolled out by <a href={`#/jobs/${s.deploy_job}`}>{c.deploy}</a></div>}
                         {s.deploy_pending && <div className="muted">{s.deploy_pending} starts when the runner is free</div>}
                       </td>
-                      <td className="small">{!issued ? '—' : !c.enabled ? 'off' : s.state === 'expiring' ? 'with the next nightly run' : day(s.next_renewal)}</td>
-                      <td>
-                        {canWrite && (
-                          <div className="row gap nowrap">
-                            {issued && s.state !== 'expired'
-                              ? <button title="Get a new certificate now, although this one is not due" onClick={() => issue(c, s.state === 'valid')}><Icon name="updates" />Renew now</button>
-                              : <button title="Run Certbot for this certificate" onClick={() => issue(c, false)}><Icon name="play" />Issue now</button>}
-                            <button onClick={() => go(`/certificates/${encodeURIComponent(c.id)}`)}><Icon name="edit" />Edit</button>
-                          </div>
-                        )}
-                      </td>
+                      <td className="fold-menu"><RowMenu of={c.id} entries={entries(c)} /></td>
                     </tr>
                   )
                 })}
               </tbody>
             </table>
-          </div>
         </Card>
       )}
     </>

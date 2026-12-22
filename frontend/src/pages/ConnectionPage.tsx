@@ -1,0 +1,71 @@
+import type { ReactNode } from 'react'
+import { api } from '../api'
+import { Card, Empty, ErrorBox, Led } from '../components/ui'
+import { Icon } from '../components/icons'
+import { useRole } from '../me'
+import { go } from '../router'
+import type { IntegrationDetail } from '../types'
+import type { useConnections } from './connections'
+import { connectionState } from './Integrations'
+import { when } from './jobUtils'
+
+type Action = 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply'
+
+/**
+ * A page of the network area that is about connections of one kind: DNS records, proxy hosts. One section per connection with
+ * its state and its runs. `only`: the connection in the address, the others are left out.
+ */
+export default function ConnectionPage({ title, intro, path, only, data, kind, empty, primary, help, children }: {
+  title: string; intro: ReactNode; path: string; only?: string; data: ReturnType<typeof useConnections>; kind: 'dns' | 'proxy'
+  empty: { title: string; text: string }; primary?: ReactNode; help: { check: string; apply: string }; children: (d: IntegrationDetail) => ReactNode
+}) {
+  const { canWrite } = useRole()
+  const { list, error, setError } = data
+  const shown = only ? (list ?? []).filter((d) => d.id === only) : list ?? []
+  const run = async (action: Action, id: string) => {
+    setError(null)
+    try { const job = await api.startJob(action, id); go(`/jobs/${job.id}`) } catch (e) { setError((e as Error).message) }
+  }
+  return (
+    <>
+      <header className="page-head">
+        <div><h1>{title}</h1><p>{intro}</p></div>
+        {canWrite && shown.length > 0 && primary}
+      </header>
+      <ErrorBox error={error} />
+      {list && list.length > 1 && (
+        <div className="toolbar">
+          <div className="segmented" role="group" aria-label="Connection">
+            <button className={only ? '' : 'active'} aria-pressed={!only} onClick={() => go(`/${path}`)}>All</button>
+            {list.map((d) => <button key={d.id} className={only === d.id ? 'active' : ''} aria-pressed={only === d.id} onClick={() => go(`/${path}/${encodeURIComponent(d.id)}`)}>{d.name || d.id}</button>)}
+          </div>
+        </div>
+      )}
+      {list && list.length === 0 && !error && (
+        <Card><Empty title={empty.title} action={canWrite ? <button className="primary" onClick={() => go('/integrations/new')}><Icon name="plus" />New connection</button> : undefined}>{empty.text}</Empty></Card>
+      )}
+      {only && list && list.length > 0 && shown.length === 0 && <p className="muted">There is no such connection: <code>{only}</code>. <a href={`#/${path}`}>Show all</a></p>}
+      {shown.map((d) => {
+        const state = connectionState(d)
+        return (
+          <section key={d.id} className="net-conn" aria-label={d.name || d.id}>
+            <header className="net-conn-head">
+              <div>
+                <h2><Led tone={state.tone} label={state.text} /> {d.name || d.id}</h2>
+                <p className="muted small">{d.label}, <span className="mono">{d.endpoint}</span>{d.status && !d.status.ok && <>. <span className="bad-text">{d.status.message}</span> ({when(d.status.checked)})</>}{!d.enabled && '. Disabled: runs leave it out.'}</p>
+              </div>
+              <div className="row gap wrap">
+                {canWrite && d.enabled && <>
+                  <button title={help.check} onClick={() => run(`${kind}-check`, d.id)}><Icon name="eye" />Check</button>
+                  <button title={help.apply} onClick={() => run(`${kind}-apply`, d.id)}><Icon name="play" />Apply</button>
+                </>}
+                <a className="btn-link" href={`#/integrations/${encodeURIComponent(d.id)}`}>Connection</a>
+              </div>
+            </header>
+            {children(d)}
+          </section>
+        )
+      })}
+    </>
+  )
+}

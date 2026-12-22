@@ -724,7 +724,7 @@ class ProxyRunner:
                 r.log(f"  ~ {name}: differs ({what})")
             elif st == "conflict":
                 r.log(f"  ! {name}: conflict: {it['note']}" + (f" ({what})" if what else "")
-                      + " (left alone; take it over on the Integrations page)")
+                      + " (left alone; take it over on the Proxy page)")
             elif st == "error":
                 r.log(f"  ✘ {name}: {it['note']}")
             elif st == "delete":

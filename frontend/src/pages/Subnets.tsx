@@ -1,11 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
 import { Icon } from '../components/icons'
 import { Card, Empty, ErrorBox, Field, FormArea, Led, ListInput, Modal, ReadOnlyNote } from '../components/ui'
 import { useRole } from '../me'
 import { go, useDirtyGuard } from '../router'
-import { USE_LABEL } from '../subnets'
+import { USE_LABEL, mapOf } from '../subnets'
+import type { MapPart } from '../subnets'
 import type { AddressUse, NodesInfo, Subnet, SubnetAddress, SubnetList, SubnetOut } from '../types'
+import { useConnections } from './connections'
+import { namesByAddress } from './dnsRows'
 import { when } from './jobUtils'
 
 const ID_RE = /^[a-z0-9]([a-z0-9.-]{0,40}[a-z0-9])?$/
@@ -23,6 +26,8 @@ function List() {
   const { canWrite, role } = useRole()
   const [data, setData] = useState<SubnetList | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const { list: dns } = useConnections('dns')  // only for the names: without them the page is still right
+  const names = useMemo(() => namesByAddress(dns ?? []), [dns])
   const load = () => api.subnets().then((r) => { setData(r); setError(null) }).catch(fail(setError))
   useEffect(() => { load() }, [])
   const add = <button className="primary" onClick={() => go('/subnets/new')}><Icon name="plus" />New subnet</button>
@@ -30,8 +35,8 @@ function List() {
     <>
       <header className="page-head">
         <div>
-          <h1>Subnets</h1>
-          <p>Your networks in <code>subnets/</code>, with the ranges Proxer assigns static addresses from and who uses which address.</p>
+          <h1>Addresses</h1>
+          <p>Your subnets, with the ranges Proxer assigns static addresses from and who uses which address. Each one is a file in <code>subnets/</code>.</p>
         </div>
         {canWrite ? add : <ReadOnlyNote role={role} />}
       </header>
@@ -46,7 +51,7 @@ function List() {
             </Empty>
           </Card>
         )}
-        {data?.subnets.map((s) => <SubnetCard key={s.id} subnet={s} onChange={load} />)}
+        {data?.subnets.map((s) => <SubnetCard key={s.id} subnet={s} names={names} onChange={load} />)}
         {data && (data.suggestions.length > 0 || data.outside.length > 0) && (
           <Card title="Not in a subnet">
             {data.suggestions.map((n) => (
@@ -63,7 +68,7 @@ function List() {
   )
 }
 
-function SubnetCard({ subnet: s, onChange }: { subnet: SubnetOut; onChange: () => Promise<void> }) {
+function SubnetCard({ subnet: s, names, onChange }: { subnet: SubnetOut; names: Map<string, string[]>; onChange: () => Promise<void> }) {
   const { canWrite } = useRole()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -73,8 +78,7 @@ function SubnetCard({ subnet: s, onChange }: { subnet: SubnetOut; onChange: () =
     try { await what(); await onChange() } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
   const release = (address: string) => { if (confirm(`Release ${address}? Proxer may then assign it to a machine.`)) void run(() => api.releaseAddress(s.id, address)) }
-  const { size, used, free, next } = s.usage
-  const share = size ? used / size : 0
+  const { size, free, next } = s.usage
   const spans = s.reserved.filter((r) => r.address.includes('-'))
   const facts = [s.gateway && `gateway ${s.gateway}`, s.bridge, s.vlan && `VLAN ${s.vlan}`, s.dhcp.length > 0 && `DHCP ${s.dhcp.join(', ')}`].filter(Boolean)
   return (
@@ -86,30 +90,24 @@ function SubnetCard({ subnet: s, onChange }: { subnet: SubnetOut; onChange: () =
       </div>
     ) : undefined}>
       {s.description && <p>{s.description}</p>}
-      <p className="muted small">{facts.join(' · ')}{s.scan ? `${facts.length ? ' · ' : ''}scanned ${when(s.scan.at)}` : ''}</p>
+      <p className="muted small">{[...facts, s.scan && `scanned ${when(s.scan.at)}`].filter(Boolean).join(', ')}</p>
       <ErrorBox error={error} />
-      {size > 0 ? (
-        <div className="meter">
-          <div className="meter-head"><span>{s.ranges.join(', ')}</span><span>{free} of {size} free{next ? `, next ${next}` : ''}</span></div>
-          <div className="meter-track"><div className={`meter-fill${share > 0.8 ? ' hot' : ''}`} style={{ width: `${share * 100}%` }} /></div>
-        </div>
-      ) : <p className="muted small">No range to assign from: Proxer only shows this subnet.</p>}
+      <AddressMap subnet={s} text={size > 0 ? `${free} of ${size} free${next ? `, next ${next}` : ''}` : 'No range to assign from: Proxer only shows this subnet.'} />
       {(s.addresses.length > 0 || spans.length > 0) && (
-        <div className="table-wrap">
-          <table className="table">
-            <thead><tr><th>Address</th><th>Used by</th><th /></tr></thead>
+          <table className="table fold">
+            <thead><tr><th>Address</th><th>Used by</th><th>DNS name</th><th><span className="sr-only">Actions</span></th></tr></thead>
             <tbody>
-              {s.addresses.map((a) => <AddressRow key={a.address} row={a} canWrite={canWrite && !busy} onRelease={release} onReserve={setReserving} />)}
+              {s.addresses.map((a) => <AddressRow key={a.address} row={a} names={names.get(a.address) ?? []} canWrite={canWrite && !busy} onRelease={release} onReserve={setReserving} />)}
               {spans.map((r) => (
                 <tr key={r.address}>
-                  <td className="mono nowrap">{r.address}</td>
+                  <td><span className="ip nowrap">{r.address}</span></td>
                   <td>{r.note || 'reserved'} <span className="muted small">reserved range</span></td>
-                  <td>{canWrite && <button className="small" disabled={busy} onClick={() => release(r.address)}>Release</button>}</td>
+                  <td />
+                  <td className="fold-end">{canWrite && <button className="small" disabled={busy} onClick={() => release(r.address)}>Release</button>}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </div>
       )}
       {reserving !== null && <ReserveDialog subnet={s} address={reserving} onClose={() => setReserving(null)} onDone={() => { setReserving(null); void onChange() }} />}
     </Card>
@@ -118,17 +116,35 @@ function SubnetCard({ subnet: s, onChange }: { subnet: SubnetOut; onChange: () =
 
 const LINK: Record<string, string> = { machine: 'vms', seen: 'vms', host: 'hosts' }
 
-function AddressRow({ row, canWrite, onRelease, onReserve }: { row: SubnetAddress; canWrite: boolean; onRelease: (a: string) => void; onReserve: (a: string) => void }) {
+/** Where in the network the ranges and the used addresses lie. What it shows is in the table too, so it is one picture for a screen reader. */
+function AddressMap({ subnet, text }: { subnet: SubnetOut; text: string }) {
+  const { parts, ticks } = mapOf(subnet)
+  const kinds = new Set(parts.map((p) => p.kind))
+  return (
+    <div className="amap">
+      <p className="amap-text">{text}</p>
+      <div className="amap-bar" role="img" aria-label={`${subnet.cidr}: ${text}, ${subnet.addresses.length} addresses in use`}>
+        {parts.map((p, i) => <span key={i} className={`amap-part ${p.kind}`} style={{ left: `${p.left}%`, width: `${p.width}%` }} title={p.title} />)}
+      </div>
+      <div className="amap-ticks" aria-hidden>{ticks.map((t, i) => <span key={i}>{t}</span>)}</div>
+      <p className="amap-key" aria-hidden>{KEY.filter(([k]) => kinds.has(k)).map(([k, word]) => <span key={k}><i className={k} />{word}</span>)}</p>
+    </div>
+  )
+}
+const KEY: [MapPart['kind'], string][] = [['used', 'in use'], ['problem', 'used twice or inside DHCP'], ['unknown', 'unknown device'], ['reserved', 'reserved'], ['assigns', 'Proxer assigns from here'], ['dhcp', 'DHCP of the router']]
+
+function AddressRow({ row, names, canWrite, onRelease, onReserve }: { row: SubnetAddress; names: string[]; canWrite: boolean; onRelease: (a: string) => void; onReserve: (a: string) => void }) {
   const has = (kind: string) => row.uses.some((u) => u.kind === kind)
   const who = (u: AddressUse) => (LINK[u.kind] ? <a href={`#/${LINK[u.kind]}/${encodeURIComponent(u.name)}`}>{u.name}</a> : u.name)
   return (
     <tr>
-      <td className="mono nowrap">{row.address}</td>
+      <td><span className="ip nowrap">{row.address}</span></td>
       <td>
         {row.uses.map((u) => <div key={`${u.kind}-${u.name}-${u.note}`}>{who(u)} <span className="muted small">{USE_LABEL[u.kind] ?? u.kind}{u.note ? `, ${u.note}` : ''}</span></div>)}
         {row.problem && <div className="warn-text small"><Led tone="warn" /> {row.problem}</div>}
       </td>
-      <td>
+      <td className="mono small token">{names.map((n) => <div key={n}>{n}</div>)}</td>
+      <td className="fold-end">
         {canWrite && has('reserved') && <button className="small" onClick={() => onRelease(row.address)}>Release</button>}
         {canWrite && has('answers') && <button className="small" onClick={() => onReserve(row.address)}>Reserve</button>}
       </td>
@@ -235,7 +251,7 @@ function Editor({ id, draft }: { id?: string; draft?: string }) {
               <Field label="DHCP range of your router" hint="Proxer never assigns from here and warns about static addresses inside it.">
                 <ListInput rows={2} className="mono" value={net.dhcp} placeholder="192.168.1.100-192.168.1.199" onChange={(dhcp) => set({ dhcp })} />
               </Field>
-              <p className="muted small">Single devices such as a printer are reserved on the <a href="#/subnets">overview</a>{net.reserved.length > 0 ? ` (${net.reserved.length} so far)` : ''}.</p>
+              <p className="muted small">Single devices such as a printer are reserved on the <a href="#/subnets">Addresses</a> page{net.reserved.length > 0 ? ` (${net.reserved.length} so far)` : ''}.</p>
             </div>
           </Card>
         </div>

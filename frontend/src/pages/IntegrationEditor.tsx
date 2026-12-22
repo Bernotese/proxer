@@ -1,17 +1,16 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
-import { Badge, Card, Empty, ErrorBox, Field, FormArea, Led, ReadOnlyNote, type Tone } from '../components/ui'
+import { Card, ErrorBox, Field, FormArea, Led, ReadOnlyNote } from '../components/ui'
 import { SecretRefButton } from '../components/SecretRef'
-import { hrefOf } from '../machines'
 import { go, setFlash, useDirtyGuard } from '../router'
 import { useRole } from '../me'
 import type {
-  DnsConfig, DnsItem, DnsRecordSpec, DnsStatus, HostScope, Integration, IntegrationDetail, IntegrationTest, IntegrationType, MachineRef,
+  DnsConfig, HostScope, Integration, IntegrationDetail, IntegrationTest, IntegrationType, MachineRef,
 } from '../types'
 import { KeepFields } from './Backups'
-import { DnsSummary, connectionState } from './Integrations'
+import { connOf } from './connections'
+import { connectionState } from './Integrations'
 import NasSection, { NasOverviewPanel } from './IntegrationNas'
-import ProxySection from './IntegrationProxy'
 import { HostPicker } from './JobEditor'
 import { when } from './jobUtils'
 
@@ -27,18 +26,6 @@ const DNS_KEYS = new Set(['zone', 'records', 'machines'])
 const NAS_KEYS = new Set(['datasets', 'nfs', 'smb'])
 const BACKUP_KEYS = new Set(['keep'])
 
-/** What the diff calls a record, in the words and lamps of the UI. */
-const STATUS: Record<DnsStatus, { tone: Tone; word: string; help: string }> = {
-  conflict: { tone: 'bad', word: 'conflict', help: 'A record with this name exists, has another value and is not Proxer’s. It is left alone until you take it over.' },
-  create: { tone: 'warn', word: 'missing', help: 'Not on the server yet. An apply creates it.' },
-  update: { tone: 'drift', word: 'different', help: 'Proxer’s record has another value. An apply updates it.' },
-  delete: { tone: 'warn', word: 'to remove', help: 'Proxer created it and nothing wants it any more. An apply removes it.' },
-  ok: { tone: 'ok', word: 'ok', help: 'On the server as wanted.' },
-  foreign: { tone: 'off', word: 'foreign', help: 'Another record in the zone. Proxer never touches it.' },
-}
-const ORDER: DnsStatus[] = ['conflict', 'create', 'update', 'delete', 'ok', 'foreign']
-const sourceLabel = (s: string | null) => (!s ? '' : s === 'record' ? 'explicit' : s.startsWith('vm:') ? s.slice(3) : s)
-
 export default function IntegrationEditor({ id }: { id?: string }) {
   const { canWrite, role } = useRole()
   const [types, setTypes] = useState<IntegrationType[]>([])
@@ -49,12 +36,12 @@ export default function IntegrationEditor({ id }: { id?: string }) {
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [test, setTest] = useState<IntegrationTest | 'running' | null>(null)
-  const [tab, setTab] = useState<'records' | 'shares' | 'connection'>(id ? 'records' : 'connection')
+  const [tab, setTab] = useState<'overview' | 'shares' | 'connection'>(id ? 'overview' : 'connection')
   const dirty = !!draft && JSON.stringify(draft) !== clean
   const leave = useDirtyGuard(dirty && canWrite)
 
   const take = (d: IntegrationDetail) => {
-    const { label: _l, capabilities: _c, status: _s, dns_counts: _n, dns_checked: _k, proxy_counts: _pn, proxy_checked: _pk, nas_counts: _nn, nas_checked: _nk, pbs_counts: _bn, pbs_checked: _bk, dns: _d, owned: _o, desired: _w, notes: _t, ...conn } = d
+    const conn = connOf(d)
     setDetail(d); setDraft(conn); setClean(JSON.stringify(conn))
   }
   useEffect(() => {
@@ -69,7 +56,7 @@ export default function IntegrationEditor({ id }: { id?: string }) {
   const isProxy = !!type?.capabilities.includes('proxy')
   const isNas = !!type?.capabilities.includes('nas')
   const isBackup = !!type?.capabilities.includes('backup')
-  const hasTabs = isDns || isProxy || isNas
+  const hasTabs = isNas  // records and proxy hosts have pages of their own in the network area
   if (!draft) return <><header className="page-head"><h1>Connection</h1></header><ErrorBox error={error} /></>
 
   const set = (patch: Partial<Integration>) => { setDraft({ ...draft, ...patch }); setTest(null) }
@@ -88,7 +75,7 @@ export default function IntegrationEditor({ id }: { id?: string }) {
     try {
       const saved = await api.saveIntegration(draft, !id)
       take(saved)
-      if (!id) { leave(); go(`/integrations/${saved.id}`) }
+      if (!id) { leave(); go(`/${isDns ? 'dns' : isProxy ? 'proxy' : 'integrations'}/${saved.id}`) }
     } catch (e) { setError((e as Error).message) } finally { setSaving(false) }
   }
   const remove = async () => {
@@ -99,15 +86,9 @@ export default function IntegrationEditor({ id }: { id?: string }) {
     setTest('running'); setError(null)
     try { setTest(await api.testIntegration(draft.id || 'draft', draft)) } catch (e) { setTest(null); setError((e as Error).message) }
   }
-  const run = async (action: 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply' | 'pbs-check' | 'pbs-apply') => {
+  const run = async (action: 'nas-check' | 'nas-apply' | 'pbs-check' | 'pbs-apply') => {
     setError(null)
     try { const job = await api.startJob(action, id); go(`/jobs/${job.id}`) } catch (e) { setError((e as Error).message) }
-  }
-  const adopt = async (it: DnsItem) => {
-    if (!id || !it.have) return
-    if (!window.confirm(`Take over ${it.name} (${it.have_type ?? it.type} ${it.have})? Proxer may change this record from then on: the next apply sets it to ${it.want}. Nothing changes right now.`)) return
-    setError(null)
-    try { take(await api.adoptDnsRecord(id, { name: it.name, type: it.have_type ?? it.type, expected: it.have })) } catch (e) { setError((e as Error).message) }
   }
   const state = detail ? connectionState(detail) : null
 
@@ -125,14 +106,6 @@ export default function IntegrationEditor({ id }: { id?: string }) {
           )}
         </div>
         <div className="row gap center">
-          {canWrite && id && isDns && !dirty && draft.enabled && <>
-            <button title="Compare the records on the server with what Proxer wants. Changes nothing." onClick={() => run('dns-check')}>Check</button>
-            <button className="primary" title="Create and update the records; remove Proxer’s own that are no longer wanted. Conflicts are left alone." onClick={() => run('dns-apply')}>Apply</button>
-          </>}
-          {canWrite && id && isProxy && !dirty && draft.enabled && <>
-            <button title="Compare the proxy hosts and certificates on the proxy with what Proxer wants. Changes nothing." onClick={() => run('proxy-check')}>Check</button>
-            <button className="primary" title="Create and update the proxy hosts, upload renewed certificates, remove Proxer’s own hosts that are no longer wanted. Conflicts are left alone." onClick={() => run('proxy-apply')}>Apply</button>
-          </>}
           {canWrite && id && isNas && !dirty && draft.enabled && <>
             <button title="Compare the datasets and shares on the NAS with what Proxer wants. Changes nothing." onClick={() => run('nas-check')}>Check</button>
             <button className="primary" title="Create and update the datasets, volumes and shares; remove Proxer’s own shares that are no longer wanted (their files stay). Conflicts are left alone, data is never deleted." onClick={() => run('nas-apply')}>Apply</button>
@@ -144,18 +117,18 @@ export default function IntegrationEditor({ id }: { id?: string }) {
         </div>
       </header>
       <ErrorBox error={error} />
+      {id && isDns && <p className="status-line"><a className="text-link" href={`#/dns/${id}`}>DNS records of this connection, with check and apply</a></p>}
+      {id && isProxy && <p className="status-line"><a className="text-link" href={`#/proxy/${id}`}>Proxy hosts of this connection, with check and apply</a></p>}
       {id && isBackup && <p className="status-line"><a className="text-link" href="#/backups">Backups of the machines and the setup, step by step</a></p>}
       {id && hasTabs && (
         <div className="tabs" role="tablist">
-          <button role="tab" aria-selected={tab === 'records'} className={tab === 'records' ? 'tab active' : 'tab'} onClick={() => setTab('records')}>{isProxy ? 'Proxy hosts' : isNas ? 'Overview' : 'DNS records'}</button>
-          {isNas && <button role="tab" aria-selected={tab === 'shares'} className={tab === 'shares' ? 'tab active' : 'tab'} onClick={() => setTab('shares')}>Datasets and shares</button>}
-          <button role="tab" aria-selected={tab === 'connection'} className={tab === 'connection' ? 'tab active' : 'tab'} onClick={() => setTab('connection')}>{isDns ? 'Connection and wanted records' : 'Connection'}{dirty ? ' •' : ''}</button>
+          <button role="tab" aria-selected={tab === 'overview'} className={tab === 'overview' ? 'tab active' : 'tab'} onClick={() => setTab('overview')}>Overview</button>
+          <button role="tab" aria-selected={tab === 'shares'} className={tab === 'shares' ? 'tab active' : 'tab'} onClick={() => setTab('shares')}>Datasets and shares</button>
+          <button role="tab" aria-selected={tab === 'connection'} className={tab === 'connection' ? 'tab active' : 'tab'} onClick={() => setTab('connection')}>Connection{dirty ? ' •' : ''}</button>
         </div>
       )}
 
-      {id && isDns && tab === 'records' && detail && <Records machines={vms} detail={detail} canWrite={canWrite} onAdopt={adopt} />}
-      {id && isProxy && tab === 'records' && detail && saved && <ProxySection conn={saved} canWrite={canWrite} locked={dirty} onSaved={take} />}
-      {id && isNas && tab === 'records' && <NasOverviewPanel id={id} />}
+      {id && isNas && tab === 'overview' && <NasOverviewPanel id={id} />}
       {id && isNas && tab === 'shares' && saved && <NasSection conn={saved} canWrite={canWrite} locked={dirty} onSaved={take} />}
 
       {(tab === 'connection' || !id || !hasTabs) && (
@@ -246,9 +219,6 @@ export default function IntegrationEditor({ id }: { id?: string }) {
                     </>}
                   </div>
                 </Card>
-                <Card title="Further records">
-                  <RecordsInput records={cfg.records ?? []} zone={cfg.zone} onChange={(records) => setCfg({ records })} />
-                </Card>
               </div>
             )}
           </div>
@@ -283,120 +253,5 @@ function Extras({ type, config, onChange, skip }: { type: IntegrationType; confi
         )
       })}
     </>
-  )
-}
-
-function RecordsInput({ records, zone, onChange }: { records: DnsRecordSpec[]; zone: string; onChange: (r: DnsRecordSpec[]) => void }) {
-  const set = (i: number, patch: Partial<DnsRecordSpec>) => onChange(records.map((r, j) => (j === i ? { ...r, ...patch } : r)))
-  return (
-    <div className="form">
-      <p className="muted small">Records that do not come from a machine: a NAS, a printer, an alias. A name without the zone is relative to it (nas = nas.{zone || 'zone'}), @ is the zone itself.</p>
-      {records.length > 0 && (
-        <div className="table-wrap">
-          <table className="table integ-records-input">
-            <thead><tr><th>Name</th><th>Type</th><th>Value</th><th>TTL (s)</th><th /></tr></thead>
-            <tbody>
-              {records.map((r, i) => (
-                <tr key={i}>
-                  <td><input className="mono" aria-label="Name" value={r.name} placeholder="nas" onChange={(e) => set(i, { name: e.target.value.trim().toLowerCase() })} /></td>
-                  <td>
-                    <select aria-label="Type" value={r.type} onChange={(e) => set(i, { type: e.target.value as DnsRecordSpec['type'] })}>
-                      <option>A</option><option>AAAA</option><option>CNAME</option>
-                    </select>
-                  </td>
-                  <td><input className="mono" aria-label="Value" value={r.value} placeholder={r.type === 'CNAME' ? `web01.${zone || 'zone'}` : r.type === 'AAAA' ? 'fd00::20' : '192.168.1.20'} onChange={(e) => set(i, { value: e.target.value.trim() })} /></td>
-                  <td><input className="num" aria-label="TTL" type="number" min={1} value={r.ttl ?? ''} placeholder="default" onChange={(e) => set(i, { ttl: e.target.value ? Number(e.target.value) : null })} /></td>
-                  <td><button type="button" className="small" aria-label={`Remove ${r.name || 'record'}`} onClick={() => onChange(records.filter((_, j) => j !== i))}>Remove</button></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      <div><button type="button" onClick={() => onChange([...records, { name: '', type: 'A', value: '', ttl: null }])}>+ Record</button></div>
-    </div>
-  )
-}
-
-/** The last check: every wanted record with its state, then Proxer's leftovers, then the rest of the zone. */
-function Records({ detail, machines, canWrite, onAdopt }: { detail: IntegrationDetail; machines: MachineRef[]; canWrite: boolean; onAdopt: (it: DnsItem) => void }) {
-  const [showForeign, setShowForeign] = useState(false)
-  const rep = detail.dns
-  if (!rep) {
-    return (
-      <div className="stack">
-        <Empty title="Not checked yet">
-          {detail.enabled ? 'Check compares the records on the server with what Proxer wants and changes nothing.' : 'This connection is disabled.'}
-        </Empty>
-        {detail.desired.length > 0 && (
-          <Card title={`Wanted records (${detail.desired.length})`}>
-            <div className="table-wrap">
-              <table className="table">
-                <thead><tr><th>Name</th><th>Type</th><th>Value</th><th>From</th></tr></thead>
-                <tbody>{detail.desired.map((d) => <tr key={`${d.name}/${d.type}`}><td className="mono small">{d.name}</td><td>{d.type}</td><td className="mono small">{d.value}</td><td className="small">{sourceLabel(d.source)}</td></tr>)}</tbody>
-              </table>
-            </div>
-          </Card>
-        )}
-        <Notes notes={detail.notes} machines={machines} />
-      </div>
-    )
-  }
-  const items = [...rep.items].sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || a.name.localeCompare(b.name))
-  const foreign = items.filter((i) => i.status === 'foreign')
-  const shown = showForeign ? items : items.filter((i) => i.status !== 'foreign')
-  return (
-    <div className="stack">
-      {rep.error && <div className="error" role="alert">The last {rep.mode} failed: {rep.error}</div>}
-      <Card title={<>Zone <span className="mono">{rep.zone ?? '—'}</span></>} actions={<span className="muted small">last {rep.mode} {when(rep.checked)}</span>}>
-        <div className="stack tight">
-          <DnsSummary counts={rep.counts} />
-          {shown.length === 0 ? <p className="muted">No records wanted and none of Proxer’s on the server.</p> : (
-            <div className="table-wrap">
-              <table className="table integ-records">
-                <thead><tr><th>State</th><th>Name</th><th>Type</th><th>Wanted</th><th>On the server</th><th>From</th><th /></tr></thead>
-                <tbody>
-                  {shown.map((it) => {
-                    const s = STATUS[it.status]
-                    return (
-                      <tr key={`${it.name}/${it.type}/${it.status}/${it.have}`} className={it.status === 'foreign' ? 'muted-row' : undefined}>
-                        <td title={s.help}><span className="row gap center nowrap"><Led tone={s.tone} /> {s.word}</span></td>
-                        <td className="mono small">{it.name}</td>
-                        <td>{it.type}{it.have_type && it.have_type !== it.type && <span className="muted small"> (is {it.have_type})</span>}</td>
-                        <td className="mono small">{it.want ?? '—'}{it.want_ttl ? <span className="muted"> · {it.want_ttl}s</span> : null}</td>
-                        <td className="mono small">
-                          {it.have ?? '—'}{it.have_ttl ? <span className="muted"> · {it.have_ttl}s</span> : null}
-                          {it.note && <div className="muted small integ-note">{it.note}</div>}
-                        </td>
-                        <td className="small">
-                          {it.source?.startsWith('vm:') ? <a href={hrefOf(machines, it.source.slice(3))}>{it.source.slice(3)}</a> : sourceLabel(it.source)}
-                          {it.status === 'ok' && !it.owned && <Badge title="The record was there already with this value. Proxer did not create it and will not change or remove it.">not Proxer’s</Badge>}
-                        </td>
-                        <td>{canWrite && it.status === 'conflict' && <button className="small" title="Proxer may change this record from then on; the next apply sets the wanted value" onClick={() => onAdopt(it)}>Take over</button>}</td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-          {foreign.length > 0 && (
-            <div><button className="link" onClick={() => setShowForeign((v) => !v)}>{showForeign ? 'Hide' : 'Show'} {foreign.length} other record{foreign.length > 1 ? 's' : ''} in the zone</button> <span className="muted small">Proxer never touches them.</span></div>
-          )}
-        </div>
-      </Card>
-      <Notes notes={rep.notes} machines={machines} />
-    </div>
-  )
-}
-
-function Notes({ notes, machines }: { notes: IntegrationDetail['notes']; machines: MachineRef[] }) {
-  if (!notes.length) return null
-  return (
-    <Card title="Left out">
-      <ul className="integ-notes">
-        {notes.map((n, i) => <li key={i}>{n.vm ? <a href={hrefOf(machines, n.vm)}>{n.vm}</a> : n.name ? <span className="mono small">{n.name}</span> : null}{(n.vm || n.name) && ': '}{n.note}</li>)}
-      </ul>
-    </Card>
   )
 }

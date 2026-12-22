@@ -40,6 +40,8 @@ import RolloutPage from './pages/Rollout'
 import ImportVms from './pages/ImportVms'
 import Certificates from './pages/Certificates'
 import Subnets from './pages/Subnets'
+import Dns from './pages/Dns'
+import Proxy from './pages/Proxy'
 
 const POLL_MS = 15000
 /** What the side bar shows about the system: can Proxer reach Proxmox, and which runs are going. */
@@ -183,6 +185,8 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
       break
     case 'schedules': page = <Schedules />; break
     case 'certificates': page = <Certificates key={route[1] ?? ''} route={route.slice(1)} />; break
+    case 'dns': page = <Dns only={route[1]} />; break
+    case 'proxy': page = <Proxy only={route[1]} />; break
     case 'subnets': page = <Subnets key={route[1] ?? ''} route={route.slice(1)} />; break
     case 'variables': page = <Variables key={route[1] ?? ''} view={route[1]} />; break
     case 'updates': page = <Updates />; break
