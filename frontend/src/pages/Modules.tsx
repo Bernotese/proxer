@@ -25,6 +25,7 @@ export default function Modules({ selected }: { selected?: string }) {
 }
 
 // --- overview -------------------------------------------------------------------------------
+const CHECK_KINDS = ['http', 'tcp', 'service', 'command']
 type Filter = 'all' | 'used' | 'unused' | 'baseline' | 'own' | 'modified' | 'updates' | 'issues'
 type View = 'catalog' | 'matrix' | 'map'
 const FILTERS: [Filter, string, (m: Module) => boolean][] = [
@@ -488,7 +489,7 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
     ...Object.fromEntries(Object.entries(m.static_files).map(([k, v]) => [`files/${k}`, v])) }
   const hub = hubOf(m)
   const sections: [string, string][] = [['about', 'About'], ['inputs', `Inputs (${inputs.length})`], ['values', `Values on machines (${m.used_by.length})`],
-    ['steps', `Steps (${m.step_info.length})`], ['files', 'Files']]
+    ['steps', `Steps (${m.step_info.length})`], ...(m.checks?.length ? [['checks', `Service checks (${m.checks.length})`] as [string, string]] : []), ['files', 'Files']]
   return (
     <>
       <header className="page-head">
@@ -586,6 +587,18 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
               <StepTimeline steps={handlers.map(([k, s]) => ({ ...s, label: `${k}: ${s.label}` }))} handler />
             </>}
           </section>
+
+          {!!m.checks?.length && (
+            <section id="mod-checks" className="card">
+              <header className="card-head"><h3>Service checks</h3><span className="muted small">asked at the end of a run and then every few minutes: does it really answer?</span></header>
+              <ul className="svc-list">
+                {m.checks.map((c, i) => {
+                  const kind = CHECK_KINDS.find((k) => k in c) ?? ''
+                  return <li key={i}><strong>{String(c.name ?? kind)}</strong> <span className="chip">{kind}</span> <code>{String(c[kind] ?? '')}</code></li>
+                })}
+              </ul>
+            </section>
+          )}
 
           <section id="mod-files" className="card">
             <details>

@@ -19,6 +19,7 @@ const POLL_MS = 30000
 const MACHINES_SHOWN = 8
 const RUNS_SHOWN = 7
 
+const loadServices = () => api.serviceChecks()
 type Polled<T> = { data: T | null; error: string | null }
 /** Loads once and then every `ms`, while the tab is visible. An error keeps the data of the last good answer. */
 function usePolled<T>(load: () => Promise<T>, ms = POLL_MS): Polled<T> {
@@ -58,6 +59,7 @@ export default function Dashboard() {
   const drift = usePolled(api.drift)
   const nodes = usePolled(api.nodes)
   const certs = usePolled(api.certificates)
+  const services = usePolled(loadServices)
   const schedules = usePolled(api.schedules)
   const { canWrite, limited } = useRole()
 
@@ -65,6 +67,7 @@ export default function Dashboard() {
   const reports = updates.data?.vms ?? {}
   const data: DashboardData = {
     live, vms: vms.data ?? [], hosts: hosts.data?.hosts ?? [], jobs: jobs.data ?? [], updates: reports, drift: drift.data,
+    services: services.data?.machines ?? [],
     certificates: certs.data?.certificates ?? [], schedules: schedules.data ?? [],
     broken: { hosts: hosts.data?.broken ?? {}, certificates: certs.data?.broken ?? {} },
   }

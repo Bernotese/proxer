@@ -13,6 +13,7 @@ import { savedLabel, useLastSave } from '../saveState'
 import { SaveNote } from '../components/SaveNote'
 import UsageCard from '../components/UsageCard'
 import { usageQuestion } from '../usage'
+import ServiceChecks from '../components/ServiceChecks'
 import { LivePanel, useLiveStatus } from '../components/LiveStatus'
 import GlideTabs from '../components/GlideTabs'
 import { DataDisksEditor } from '../components/DiskLayout'
@@ -283,6 +284,7 @@ export default function VmEditor({ name }: { name?: string }) {
         </div>
       )}
       {!isNew && <div className="stack-gap"><Card className={live ? undefined : 'live-wait'}><LivePanel vm={vm} report={live} /></Card></div>}
+      {name && <div className="stack-gap"><ServiceChecks name={name} /></div>}
 
       {isNew ? (
         <ol className="steps" aria-label="Steps">

@@ -40,6 +40,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/import_api.py   Routes of the Proxmox import (/api/import/..., /api/vms/{name}/manage, /api/plan/preview)
   proxer/hosts_api.py    Routes of the physical hosts (/api/hosts): inventory, bootstrap package, check, import
   proxer/rollout.py      Rollout preview by stage (spec, Proxmox, guests, verify) for GET /api/rollout
+  proxer/servicechecks.py  Results and 24 h history of the modules' service checks, and the thread that asks them again
   proxer/scheduler.py    Starts due triggers (job schedules, image `schedule:`, drift interval, certificate renewal)
   proxer/notify.py       Discord message at the end of a run of a job definition
   proxer/notifications.py  Global channels (Discord, ntfy, SMTP, webhook) and their events, sent by one worker thread; a new
@@ -68,7 +69,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/oidc.py         Login through an OpenID Connect provider (optional); oidc_api.py: its routes
   proxer/auth.py         Users and roles (scrypt), signed session cookie, API tokens with scopes, lockout
   proxer/cli.py          `proxer serve|passwd|user|token|doctor|trust|set|plan|apply|deploy|configure|
-                         drift|dns check|dns apply|proxy check|proxy apply|nas check|nas apply|image build|cert issue|renew|list|
+                         drift|services|dns check|dns apply|proxy check|proxy apply|nas check|nas apply|image build|cert issue|renew|list|
                          hub list|install|update|remove|refresh|backup|restore|version` (+ `acme-hook`, called by Certbot)
   proxer/logs.py         Logging setup: levels, redaction of secrets, in-memory buffer for /api/logs
   proxer/doctor.py, backup.py, config.py
@@ -93,6 +94,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
     vulns.py             Vulnerability scan: package inventory matched against OSV.dev
     certs.py             Let's Encrypt: Certbot run (DNS-01 with hooks), renewal timing, vault entry, deploy job
     dnscheck.py          Minimal DNS client: is a TXT record on the zone's authoritative name servers
+    servicechecks.py     Service checks of a module (http, tcp, service, command): lint, script, asking
     ssh.py               OpenSSH client wrapper, one shared connection per guest (LocalConnection for tests)
     cron.py              Cron parser; service.py: the Engine object used by API, jobs and scheduler
   tests/                 pytest; fakepve.py = in-memory Proxmox VE 9 API via httpx.MockTransport;

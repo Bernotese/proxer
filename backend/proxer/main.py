@@ -60,6 +60,7 @@ from .engine.cron import validate as validate_cron
 from .engine.modules import (
     Module,
     check_inputs,
+    check_lines,
     dump_module,
     load_module,
     order_modules,
@@ -122,6 +123,7 @@ from .proxy_api import register as register_proxy
 from .proxy_api import store_certificates
 from .rollout import rollout_preview
 from .scheduler import Scheduler, next_runs
+from .servicechecks import ServiceMonitor
 from .store import (
     BASELINE_SECRETS,
     FILE_NAME_RE,
@@ -248,6 +250,9 @@ hub = Hub(store)
 notifier = Notifier(store, vault, runs=runner.all, discord_transport=lambda: DISCORD_TRANSPORT)
 engine.on_drift = notifier.drift_checked
 engine.on_updates = notifier.updates_checked
+engine.on_services = notifier.services_changed
+monitor = ServiceMonitor(store, engine, runner)
+monitor.on_changes = notifier.services_changed
 scheduler.on_missed = notifier.schedule_missed
 gitsync.on_failure = notifier.git_failed
 
@@ -305,6 +310,7 @@ async def lifespan(_: FastAPI):
         for name, why in broken.items():  # the name already carries its folder (vms/x.yaml)
             log.warning("%s: %s does not load and is ignored: %s", kind, name, str(why)[:300])
     scheduler.start()
+    monitor.start()
     gitsync.start()
     for job in runner.interrupted:  # failed while nobody was there to say so
         notifier.run_ended(job, None, "failed")
@@ -313,6 +319,7 @@ async def lifespan(_: FastAPI):
              len(store.list_images()), len(store.list_jobdefs()), len(runner.jobs))
     yield
     scheduler.stop()
+    monitor.stop()
     gitsync.stop()
     notifier.flush(5)
     if in_use is not None:
@@ -1343,8 +1350,9 @@ def _machine_preview(vm: Machine) -> dict[str, str]:
         mod = mods[mid]
         inputs, src = given[mid]
         try:
-            steps = plan_lines(mod, resolve_inputs(mod, inputs, secrets.get(mid) or {}),
-                               vm_context(vm, None, {}, order))
+            ctx = vm_context(vm, None, {}, order)
+            steps = plan_lines(mod, resolve_inputs(mod, inputs, secrets.get(mid) or {}), ctx) + \
+                check_lines(mod, inputs, ctx)
         except (ValueError, TypeError) as e:
             steps = [f"  ! {e}"]
         lines += [f"{mod.name} ({mod.id})" + ("  [baseline]" if src == "baseline" else ""), *steps]
@@ -1488,6 +1496,28 @@ def get_updates(request: Request) -> dict:
     """Last update check per VM in the spec: apt packages, reboot, docker stacks and images."""
     data, sees = store.load_updates(), _sees(request)
     return {"vms": {vm.name: data[vm.name] for vm in store.list_machines() if vm.name in data and sees(vm.name)}}
+
+
+@app.get("/api/service-checks")
+def get_service_checks(request: Request, history: bool = False) -> dict:
+    """Whether the services on the machines answer: the last result of every service check, per machine (name,
+    module, type, target, status ok | failed | unknown, reason, ms, checked, since). ``history``: also the last 24
+    hours in steps of 15 minutes, [start, ok, failed, unknown, mean ms]. ``waiting``: modules that have checks
+    the machine does not know yet, because no run has applied them since. The action ``service-check`` asks now."""
+    baseline, mods, sees = store.load_baseline(), store.modules(), _sees(request)
+    rows = []
+    for vm in store.list_machines():
+        if not sees(vm.name):
+            continue
+        row = engine.service_state.view(vm.name, history)
+        known = {c["module"] for c in row["checks"] if not c["source"]}
+        row["waiting"] = [i for i, _, _ in store.selections(vm, baseline)
+                          if i in mods and mods[i].checks and i not in known]
+        if row["checks"] or row["waiting"]:
+            rows.append(row)
+    states = [c["status"] for r in rows for c in r["checks"]]
+    return {"interval_min": store.load_settings().service_check_interval_min, "machines": rows,
+            "summary": {s: states.count(s) for s in ("ok", "failed", "unknown")}}
 
 
 @app.get("/api/vulns")
@@ -2303,7 +2333,8 @@ def start_job(body: JobIn, request: Request) -> dict:
     certificate uploads that are no longer wanted), nas-check and nas-apply (datasets, volumes and shares of a
     NAS connection, the same way; nas-apply option delete = false keeps shares that are no longer wanted),
     certificate (issue or renew; target = certificate id,
-    or none for every enabled one that is due; options.force renews before it is due).
+    or none for every enabled one that is due; options.force renews before it is due), service-check (ask the
+    service checks of the modules; target = machine or all; the answers are in GET /api/service-checks).
     apply options: allow_destroy (+ destroy_vmids), allow_replace (+ replace_vms: the replacements of the
     reviewed plan; without the list a replace needs a target machine)."""
     source = "api" if getattr(request.state, "token", None) else "ui"

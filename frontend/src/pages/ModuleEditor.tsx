@@ -10,16 +10,16 @@ import { ModIcon, StepTimeline } from './Modules'
 type Draft = {
   id: string; name: string; description: string; notes: string; category: string; icon: string; homepage: string
   version: number | string; min_proxer: string; os: string[]; requires: string[]; conflicts: string[]; order: number; ports: Port[]
-  inputs: [string, ModuleInput][]; steps: RawStep[]; handlers: [string, RawStep][]
+  inputs: [string, ModuleInput][]; steps: RawStep[]; handlers: [string, RawStep][]; checks: RawStep[]
 }
-type Tab = 'general' | 'inputs' | 'steps' | 'handlers' | 'files' | 'yaml'
+type Tab = 'general' | 'inputs' | 'steps' | 'handlers' | 'checks' | 'files' | 'yaml'
 const COMMON = ['name', 'when', 'loop', 'notify', 'register']
 const INPUT_TYPES: InputType[] = ['string', 'text', 'int', 'bool', 'list', 'choice', 'secret']
 const OSES = ['ubuntu', 'debian']
 
 const blank = (): Draft => ({
   id: '', name: '', description: '', notes: '', category: 'Other', icon: '', homepage: '', version: '1.0.0', min_proxer: '', os: ['ubuntu', 'debian'],
-  requires: [], conflicts: [], order: 50, ports: [], inputs: [], steps: [], handlers: [],
+  requires: [], conflicts: [], order: 50, ports: [], inputs: [], steps: [], handlers: [], checks: [],
 })
 const newInput = (): ModuleInput => ({ type: 'string', label: '', help: '', default: '', options: [], required: false })
 
@@ -28,7 +28,7 @@ function fromSpec(s: ModuleSpec): Draft {
     ...blank(), ...s, description: s.description ?? '', notes: s.notes ?? '', category: s.category ?? 'Other', icon: s.icon ?? '',
     homepage: s.homepage ?? '', version: s.version ?? 1, min_proxer: s.min_proxer ?? '', os: s.os ?? [], requires: s.requires ?? [], conflicts: s.conflicts ?? [],
     order: s.order ?? 50, ports: s.ports ?? [], inputs: Object.entries(s.inputs ?? {}), steps: s.steps ?? [],
-    handlers: Object.entries(s.handlers ?? {}),
+    handlers: Object.entries(s.handlers ?? {}), checks: s.checks ?? [],
   }
 }
 function toSpec(d: Draft): ModuleSpec {
@@ -147,7 +147,7 @@ function ModuleEditorForm({ id, from }: { id?: string; from?: string }) {
 
   const stepCount = draft.steps.length
   const TABS: [Tab, string, number | null][] = [['general', 'General', null], ['inputs', 'Inputs', draft.inputs.length], ['steps', 'Steps', stepCount],
-    ['handlers', 'Handlers', draft.handlers.length], ['files', 'Templates & files', Object.keys(templates).length + Object.keys(files).length], ['yaml', 'YAML', null]]
+    ['handlers', 'Handlers', draft.handlers.length], ['checks', 'Service checks', draft.checks.length], ['files', 'Templates & files', Object.keys(templates).length + Object.keys(files).length], ['yaml', 'YAML', null]]
 
   return (
     <>
@@ -283,6 +283,17 @@ function ModuleEditorForm({ id, from }: { id?: string; from?: string }) {
                 while (handlerNames.includes(n)) n += '2'
                 set({ handlers: [...draft.handlers, [n, { [kind]: kind === 'service' ? { state: 'restarted' } : {} }]] })
               }} />
+            </div>
+          )}
+
+          {tab === 'checks' && (
+            <div className="stack tight">
+              <p className="muted small">A service check asks whether the service really answers. It runs on the machine at the end of a run (a check that fails fails the run) and then every few minutes. It changes nothing and cannot use secrets.</p>
+              {draft.checks.map((raw, i) => (
+                <CheckRow key={i} raw={raw} onChange={(c) => set({ checks: draft.checks.map((x, j) => (j === i ? c : x)) })}
+                  onRemove={() => set({ checks: draft.checks.filter((_, j) => j !== i) })} />
+              ))}
+              <div><button onClick={() => set({ checks: [...draft.checks, { name: '', http: '' }] })}><Icon name="plus" size={14} />Add check</button></div>
             </div>
           )}
 
@@ -594,6 +605,48 @@ function RawField({ value, format, parse, onChange, rows, className }: {
     : <input {...common} onChange={(e) => change(e.target.value)} />
 }
 const listOrExprText = (v: unknown) => (Array.isArray(v) ? v.join(', ') : v === undefined || v === null ? '' : String(v))
+
+// --- service checks --------------------------------------------------------------------------------------
+const CHECK_KINDS: Record<string, { label: string; hint: string; placeholder: string }> = {
+  http: { label: 'HTTP answer', hint: 'A URL as the machine itself reaches it', placeholder: 'http://127.0.0.1:{{ inputs.port }}/' },
+  tcp: { label: 'Open port', hint: 'A TCP port on the machine', placeholder: '{{ inputs.port }}' },
+  service: { label: 'Running unit', hint: 'The name of a systemd unit', placeholder: 'nginx' },
+  command: { label: 'Command', hint: 'Good when it ends with exit code 0; its last line is the reason otherwise', placeholder: 'pg_isready -q' },
+}
+/** One check: what is asked, plus the options most checks need. Other options (loop, address, ...) stay as they are in the YAML. */
+function CheckRow({ raw, onChange, onRemove }: { raw: RawStep; onChange: (c: RawStep) => void; onRemove: () => void }) {
+  const kind = Object.keys(CHECK_KINDS).find((k) => k in raw) ?? 'http'
+  const put = (key: string, v: unknown) => {
+    const c = { ...raw, [key]: v }
+    if (v === '' || v === undefined) delete c[key]
+    onChange(key === kind ? { ...raw, [key]: v } : c)
+  }
+  const swap = (to: string) => {
+    const c: RawStep = { ...raw, [to]: raw[kind] ?? '' }
+    for (const k of [kind, 'expect', 'contains', 'verify', 'address', 'host']) delete c[k]
+    onChange(c)
+  }
+  return (
+    <div className="handler-box">
+      <div className="split">
+        <Field label="Name"><input value={String(raw.name ?? '')} placeholder="Web page" onChange={(e) => put('name', e.target.value)} /></Field>
+        <Field label="Asks for"><select value={kind} onChange={(e) => swap(e.target.value)}>{Object.entries(CHECK_KINDS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></Field>
+        <Field label={CHECK_KINDS[kind].label} hint={CHECK_KINDS[kind].hint}><input className="mono" value={String(raw[kind] ?? '')} placeholder={CHECK_KINDS[kind].placeholder} onChange={(e) => put(kind, e.target.value)} /></Field>
+        <Field label="Only when" hint="Jinja expression, optional"><input className="mono" value={String(raw.when ?? '')} placeholder="inputs.enabled" onChange={(e) => put('when', e.target.value)} /></Field>
+        {kind === 'http' && <>
+          <Field label="Expected status" hint="A code (200) or class (2xx), several with commas, or any; empty = everything below 400">
+            <RawField value={raw.expect} format={listOrExprText} parse={(t) => {
+              const list = t.split(',').map((x) => x.trim()).filter(Boolean).map((x) => (/^\d+$/.test(x) ? Number(x) : x))
+              return list.length > 1 ? list : list[0]
+            }} onChange={(v) => put('expect', v)} className="mono" />
+          </Field>
+          <Field label="Answer contains" hint="Optional text"><input value={String(raw.contains ?? '')} onChange={(e) => put('contains', e.target.value)} /></Field>
+        </>}
+      </div>
+      <button className="icon-btn" title="Remove check" aria-label="Remove check" onClick={onRemove}><Icon name="trash" size={14} /></button>
+    </div>
+  )
+}
 
 // --- templates and files ------------------------------------------------------------------------------
 function FileSet({ title, hint, files, onChange, placeholder }: { title: string; hint: string; files: Record<string, string>; onChange: (f: Record<string, string>) => void; placeholder: string }) {

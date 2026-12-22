@@ -83,6 +83,8 @@ def main(argv: list[str] | None = None) -> int:
     cf.add_argument("vm", nargs="?")
     cf.add_argument("--check", action="store_true", help="only check, change nothing")
     sub.add_parser("drift", help="compare Proxmox and the guests with the spec")
+    sc = sub.add_parser("services", help="ask the service checks of the modules now")
+    sc.add_argument("vm", nargs="?", help="only this machine")
     im = sub.add_parser("image", help="OS images and templates")
     ims = im.add_subparsers(dest="image_cmd", required=True)
     ims.add_parser("build", help="build a template from an image").add_argument("id")
@@ -156,7 +158,8 @@ def main(argv: list[str] | None = None) -> int:
         return _set(args.key, args.value)
     if args.cmd == "trust":
         return _trust(args.endpoint, args.ca, args.yes)
-    if args.cmd in ("plan", "apply", "deploy", "configure", "drift", "image", "dns", "proxy", "nas", "cert"):
+    if args.cmd in ("plan", "apply", "deploy", "configure", "drift", "services", "image", "dns", "proxy", "nas",
+                    "cert"):
         return _job(args)
 
     if args.cmd == "version":
@@ -428,6 +431,8 @@ def _job(args: argparse.Namespace) -> int:
             body["options"]["replace_vms"] = [{"vmid": i} for i in args.replace_vmid]
     elif cmd == "configure" and args.check:
         body["action"] = "check"
+    elif cmd == "services":
+        body["action"] = "service-check"
     elif cmd == "image":
         body.update(action="image-build", target=args.id)
     elif cmd == "dns":

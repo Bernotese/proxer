@@ -52,7 +52,7 @@ LEVELS = {"bad": (0xD1242F, 4, "rotating_light"), "warn": (0xBF8700, 3, "warning
 # Built-in checks that run every few minutes or hours: a run that fails like the one before says nothing new.
 REPEATING = ("drift", "updates")
 # Runs by hand that only look: their success is no news (a job is always reported).
-LOOKING = ("plan", "check", "drift", "updates", "dns-check", "proxy-check", "nas-check")
+LOOKING = ("plan", "check", "drift", "updates", "dns-check", "proxy-check", "nas-check", "service-check")
 # The same schedule problem is told again after this long, the lock of another address after LOGIN_QUIET.
 SCHEDULE_QUIET = 12 * 3600
 LOGIN_QUIET = 15 * 60
@@ -469,6 +469,26 @@ class Notifier:
         self.emit("git_failed", Message("Git mirror: push failed", [
             f"Reason: {kind.replace('_', ' ')}", "The workspace is not mirrored until a push works again."],
             "settings", "bad", data={"reason": kind}))
+
+    def services_changed(self, changes: list[dict]) -> None:
+        """Service checks whose answer changed (Engine.on_services, ServiceMonitor.on_changes): one message for
+        what does not answer any more, one for what is back. A machine that cannot be asked counts as one."""
+        for status, title, level in (("failed", "does not answer", "bad"), ("ok", "answers again", "info")):
+            rows = [c for c in changes if c["status"] == status]
+            if not rows:
+                continue
+            what = [f"{c['vm']} · {c['name']}" if c["name"] else c["vm"] for c in rows]
+            lines = [w + (f": {c['reason']}" if status == "failed" and c["reason"] else "")
+                     for w, c in zip(what, rows, strict=True)]
+            vms = sorted({c["vm"] for c in rows})
+            hosts = {h.name for h in self.store.list_hosts()}
+            path = "machines" if len(vms) > 1 else f"hosts/{vms[0]}" if vms[0] in hosts else f"vms/{vms[0]}"
+            head = f"{what[0]} {title}" if len(rows) == 1 else \
+                f"{len(rows)} services {'do not answer' if status == 'failed' else 'answer again'}"
+            self.emit("service", Message(head, lines[:20] + ([f"+{len(lines) - 20} more"] if len(lines) > 20 else []),
+                                         path, level, data={"status": status, "services": [
+                                             {"machine": c["vm"], "module": c["module"], "name": c["name"]}
+                                             for c in rows[:50]]}))
 
     def login_locked(self, client: str, failures: int, seconds: float) -> None:
         if self._quiet("login", "locked", LOGIN_QUIET):  # guesses from many addresses are one message

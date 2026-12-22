@@ -16,6 +16,7 @@ const ACTIONS: { id: JobDefAction; label: string; help: string }[] = [
   { id: 'apply', label: 'Apply', help: 'Create and change the VMs on Proxmox' },
   { id: 'plan', label: 'Plan', help: 'What an apply would change (read-only)' },
   { id: 'drift', label: 'Drift check', help: 'Compare Proxmox and the guests with the spec' },
+  { id: 'service-check', label: 'Service check', help: 'Do the services answer? Asks the service checks of the modules (read-only)' },
   { id: 'updates', label: 'Update check', help: 'Pending apt packages and container images' },
   { id: 'upgrade', label: 'Upgrade', help: 'Install updates (apt, compose stacks), reboot if wanted' },
   { id: 'power', label: 'Power', help: 'Start, stop, shut down or reboot the machines' },
@@ -33,7 +34,7 @@ const ACTIONS: { id: JobDefAction; label: string; help: string }[] = [
 const CONNECTION: Partial<Record<JobDefAction, { capability: string; word: string }>> = Object.fromEntries(
   ([['dns', 'DNS'], ['proxy', 'proxy'], ['nas', 'NAS']] as const).flatMap(([capability, word]) => ['check', 'apply'].map((a) => [`${capability}-${a}`, { capability, word }])),
 )
-const SCOPED: JobDefAction[] = ['configure', 'check', 'deploy', 'apply', 'updates', 'upgrade', 'power']
+const SCOPED: JobDefAction[] = ['configure', 'check', 'deploy', 'apply', 'updates', 'upgrade', 'power', 'service-check']
 const MODULES: JobDefAction[] = ['configure', 'check', 'deploy']
 
 const newStep = (n = 1): PipelineStep => ({

@@ -37,7 +37,7 @@ How every change works
    before you save it).
 4. Run: start_job(action, target, options), then get_job(id, wait=50) until status is succeeded, failed or
    cancelled. list_actions tells you every action with its target and options.
-5. Verify: status, get_drift, get_job results.
+5. Verify: get_service_checks (do the services answer), status, get_drift, get_job results.
 
 First calls in a new session: whoami (what your token may do), proxer_info, doctor (is the installation
 healthy), list_vms and status. With an admin token get_logs reads Proxer's own log when something fails
@@ -140,7 +140,9 @@ Find a module
 Give it to a machine
 1. get_module(id) for its inputs (type, default, required).
 2. get_vm(name), add `{id, inputs}` to `modules`, preview_vm, save_vm.
-3. start_job('configure', name), get_job(id, wait=50).
+3. start_job('configure', name), get_job(id, wait=50). At the end the service checks of the modules run; one that
+   does not succeed fails the run and says why. get_service_checks shows them later on, start_job('service-check',
+   name) asks again.
 For every machine: get_baseline, save_baseline.
 get_variables shows every effective input per machine and where it comes from.
 
