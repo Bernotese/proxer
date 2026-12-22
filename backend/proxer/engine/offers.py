@@ -99,6 +99,8 @@ def places(aset: AppSet, machines: list[Machine], survey: Survey) -> list[dict[s
     """Machines for the app, the best first: those that fit, then VMs before containers when it needs Docker."""
     docker = any(m.id in ("docker", "compose-app", "container") for m in aset.modules)
     want = aset.machine
+    # The set names the size of a new machine. On one of exactly that size a part is taken by the system and Docker.
+    room = 0.75
     out = []
     for m in machines:
         s = survey.get(m.name, {})
@@ -112,10 +114,10 @@ def places(aset: AppSet, machines: list[Machine], survey: Survey) -> list[dict[s
             notes.append("Docker will be installed")
         if docker and (why := docker_note(s)):
             notes.append(why)
-        if want and free is not None and free < want.root_gb:
+        if want and free is not None and free < want.root_gb * room:
             fits = False
             notes.append(f"{free} GB free, the app should have {want.root_gb}")
-        if want and s.get("memory_free_mb") is not None and s["memory_free_mb"] < want.memory_mb:
+        if want and s.get("memory_free_mb") is not None and s["memory_free_mb"] < want.memory_mb * room:
             fits = False
             notes.append(f"{s['memory_free_mb']} MB of memory free, the app should have {want.memory_mb}")
         if docker and kind == "container":

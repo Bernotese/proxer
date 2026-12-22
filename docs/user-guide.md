@@ -283,8 +283,8 @@ many there are. The page changes nothing itself; every part opens the page behin
   same target has succeeded. Without anything to show the list is not there.
 - **Machines:** VMs, containers and hardware with their state, the answers of their services in the last 24 hours, load,
   last backup, drift and pending updates. What needs a look comes first.
-- **Where there is room:** the memory each Proxmox node has given to machines and has free, and the free space of the
-  storages that hold their disks.
+- **Where there is room:** the memory each Proxmox node has given to Proxer's machines, what everything else on it uses
+  and what is free, and the free space of the storages that hold their disks.
 - **Today:** what is still scheduled, and what ran since midnight. The same check with the same result is one line with
   its number.
 

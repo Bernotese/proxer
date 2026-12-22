@@ -52,10 +52,10 @@ export default function ServiceChecks({ name }: { name: string }) {
             <tbody>
               {row.checks.map((c) => (
                 <tr key={`${c.source}/${c.module}/${c.name}`}>
-                  <td><strong>{c.name}</strong><div className="muted small">{c.module}{c.source ? ` · ${c.source}` : ''} · <span className="mono">{c.target}</span></div></td>
+                  <td><strong>{c.name}</strong><div className="muted small">{c.module}{c.source ? ` · ${c.source}` : ''} · <span className="mono" title={c.target}>{c.target.includes('\n') ? 'a script' : c.target}</span></div></td>
                   <td><span className="row gap center"><Led tone={TONE[c.status]} />{WORD[c.status]}</span>
                     {c.status !== 'ok' && c.reason && !row.error && <div className="muted small">{c.reason}</div>}
-                    {c.since && <div className="muted small">since {new Date(c.since * 1000).toLocaleString()}</div>}</td>
+                    {c.since && <div className="muted small nowrap">since {new Date(c.since * 1000).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}</div>}</td>
                   <td>{c.status === 'ok' && c.ms != null ? `${c.ms} ms` : '–'}</td>
                   <td><History rows={c.history ?? []} /></td>
                 </tr>

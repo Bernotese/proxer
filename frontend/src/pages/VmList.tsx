@@ -220,7 +220,7 @@ function MachineRow({ m, mods, backups, checking, entries }: { m: MachineItem; m
         <span className="sub-line" title={m.sizeNote}>{m.sizeNote}</span>
       </div>
       <div className="mrow-load">
-        <MiniUsage st={m.st} />
+        <MiniUsage st={m.st} vm={m.kind === 'vm'} />
         {backup.text && <a className={`sub-line${backup.tone ? ` ${backup.tone}-text` : ''}`} href="#/backups">{backup.text}</a>}
       </div>
       <div className="mrow-actions"><RowMenu of={m.name} entries={entries} /></div>
