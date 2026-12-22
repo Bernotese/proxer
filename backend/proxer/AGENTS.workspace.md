@@ -357,7 +357,10 @@ id: notes                   # = file name; its modules run as compose-app@notes
 set: notes
 version: 1.0.0
 machine: docker01           # fixed; a VM, container or physical host
-values: {port: 8000}        # answers to the questions (`ask`) of the set; secret ones as vault:<name>
+values: {port: 8000, files: "nas:truenas:/mnt/tank/notes"}   # answers to the questions (`ask`) of the set; secret ones as
+                            # vault:<name>; storage: a folder, nas:<connection>:<NFS path>, or empty = with the app
+needs:                      # only when the set asks for it; fixed after the first save
+  database: {use: existing, machine: db01, engine: postgresql, port: 5432}   # or {use: bundled}, {use: new, machine: ...}
 ```
 
 The app's modules come from the set on every run: do not add them to the machine. Shared modules of the set (docker)
@@ -370,13 +373,15 @@ id: notes
 name: Notes
 version: 1.0.0              # with the id the folder name
 ask: {port: {type: int, default: 8000, label: Port}}      # like module inputs
-secrets: {db_password: {length: 40}}                      # generated once per app
+secrets: {session_key: {length: 40}}                      # generated once per app
+needs: {database: {engine: postgresql, options: [bundled, existing, new], min_version: "14"}}
 modules:
   - {id: docker, shared: true}
-  - {id: compose-app, inputs: {compose: {template: compose.yaml}, env: "DB_PASSWORD={{ secrets.db_password }}"}}
+  - {id: compose-app, inputs: {compose: {template: compose.yaml}, env: "DB_PASSWORD={{ needs.database.password }}"}}
 ```
 
-Templates know `app.id`, `app.name`, `app.machine`, `values.<question>`, `secrets.<key>`. No commands, no `secret()`, no names
+Templates know `app.id`, `app.name`, `app.machine`, `values.<question>`, `secrets.<key>` and
+`needs.database.{use,engine,host,port,name,user,password}` (`host` is `database` when it is bundled). No commands, no `secret()`, no names
 of other secrets; fixed image versions. Raise the version for a change that apps should not get by themselves.
 
 ## Certificate file (`certificates/<id>.yaml`)

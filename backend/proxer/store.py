@@ -28,6 +28,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 import yaml
 from pydantic import BaseModel, Field, ValidationError
@@ -426,7 +427,7 @@ class Store:
         taken = {m.key for m in vm.modules}
         for app in self.list_apps(vm.name):
             try:
-                mine = self.app_modules(app)[0]
+                mine = self.app_modules(app).on(vm.name)
             except AppSetError:
                 continue
             own += [(m.key, m.inputs, f"app:{app.id}") for m in mine if m.key not in taken]
@@ -798,9 +799,21 @@ class Store:
                 data[subnet_id] = scan
             self._save_json("subnet-scans.json", data)
 
+    # --- what is on the machines (engine/survey.py) --------------------------------------------------
+    def load_survey(self) -> dict[str, dict]:
+        """The last look at each machine (.proxer/survey.json): {machine: {asked, ...}}."""
+        data = self._json("survey.json", {})
+        return data if isinstance(data, dict) else {}
+
+    def save_survey(self, found: dict[str, dict]) -> None:
+        with self.lock:
+            here = {m.name for m in self.list_machines()}
+            self._save_json("survey.json", {k: v for k, v in (self.load_survey() | found).items() if k in here})
+
     # --- apps (apps/<id>.yaml) and the sets they are made from (sets/<id>/<version>/) --------
     def list_apps(self, machine: str | None = None) -> list[App]:
-        return [a for a in self._app_files() if isinstance(a, App) and machine in (None, a.machine)]
+        """All apps, or those with modules on this machine (they run on it, or have their database there)."""
+        return [a for a in self._app_files() if isinstance(a, App) and (machine is None or machine in a.machines)]
 
     def broken_apps(self) -> dict[str, str]:
         return dict(a for a in self._app_files() if not isinstance(a, App))
@@ -859,8 +872,27 @@ class Store:
         except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError):
             return None
 
-    def app_modules(self, app: App) -> tuple[list[ModuleSelection], list[ModuleSelection]]:
-        """(its own modules, the shared ones it needs on the machine). Raises AppSetError with the reason."""
+    def address_of(self, machine: str) -> str | None:
+        """Where a machine is reached, from the spec or as last seen (Engine.address asks Proxmox too)."""
+        vm = self.try_machine(machine)
+        return self.vm_address(vm) if vm else None
+
+    def vm_address(self, vm: Machine) -> str | None:
+        if isinstance(vm, Host):
+            return vm.address
+        if vm.network.mode == "static" and vm.network.address:
+            return vm.network.address.split("/")[0]
+        cached = self.load_outputs().get(vm.name) or {}
+        if vm.vmid and cached.get("vm_id") not in (None, vm.vmid):
+            return None  # recorded for an older VM with the same name
+        return cached.get("ipv4")
+
+    def nas_address(self, connection: str) -> str | None:
+        integ = self.get_integration(connection) if ID_RE.match(connection) else None
+        return urlsplit(integ.endpoint).hostname if integ and integ.type == "truenas" else None
+
+    def app_modules(self, app: App) -> appsets.Derived:
+        """Its own modules and the shared ones it needs, each with its machine. Raises AppSetError with the reason."""
         found = self.get_set(app.set, app.version)
         if found is None:
             raise AppSetError(f"the set {app.set} {app.version} is not in the workspace")
@@ -869,7 +901,7 @@ class Store:
         prefix = secret_name(app.id, "")
         stored = {e["name"][len(prefix):] for e in self.vault.list(prefix)} \
             if any(s.type == "secret" for s in found.spec.ask.values()) else set()
-        return appsets.derive(found.spec, Path(found.path), app, stored)
+        return appsets.derive(found.spec, Path(found.path), app, stored, self)
 
     def app_problems(self, machine: str) -> list[str]:
         """Why apps of a machine have no modules, or not all of them."""
@@ -878,7 +910,7 @@ class Store:
         taken = {m.key: f"the module list of {machine}" for m in vm.modules} if vm else {}
         for app in self.list_apps(machine):
             try:
-                for m in self.app_modules(app)[0]:
+                for m in self.app_modules(app).on(machine):
                     if m.key in taken:
                         out.append(f"app '{app.id}': '{m.key}' is in {taken[m.key]} too")
                     taken.setdefault(m.key, f"the app '{app.id}'")

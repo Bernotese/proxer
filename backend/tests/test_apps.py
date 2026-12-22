@@ -50,15 +50,16 @@ def test_derive_and_files(tmp_path):
         {"id": "router", "once": True}, {"id": "docker", "shared": True}]}))
     assert lint_set(spec, folder) == []
     app = App(id="one", set="x", version="1.0.0", machine="web", values={"title": "t", "port": "81"})
-    own, shared = derive(spec, folder, app, set())
-    assert [m.key for m in own] == ["compose-app@one", "router"] and [m.id for m in shared] == ["docker"]
-    inp = own[0].inputs
+    got = derive(spec, folder, app, set())
+    assert [m.key for m in got.on("web")] == ["compose-app@one", "router"]
+    assert [(p.machine, p.module.id) for p in got.shared] == [("web", "docker")] and got.on("other") == []
+    inp = got.modules[0].inputs
     assert inp["compose"] == "ports: ['81:80'] # one" and inp["note"] == "{{.Name}}" and inp["port"] == 81
     assert inp["env"] == "A=${secret:inputs/_app.one/db_password|generate,length=40,charset=alnum}\nB="
     app.values["mail_password"] = "vault:mail/smtp"
-    assert derive(spec, folder, app, set())[0][0].inputs["env"].endswith("B=${secret:mail/smtp}")
+    assert derive(spec, folder, app, set()).modules[0].inputs["env"].endswith("B=${secret:mail/smtp}")
     del app.values["mail_password"]
-    assert derive(spec, folder, app, {"mail_password"})[0][0].inputs["env"].endswith(
+    assert derive(spec, folder, app, {"mail_password"}).modules[0].inputs["env"].endswith(
         "B=${secret:inputs/_app.one/mail_password}")
 
 
@@ -73,6 +74,9 @@ def test_derive_and_files(tmp_path):
     ({"modules": [{"id": "app", "inputs": {"text": "{{ oops"}}]}, "not a valid template"),
     ({"modules": [{"id": "docker", "shared": True}]}, "at least one has to belong to the app"),
     ({"secrets": {"title": {}}}, "a question and a generated secret"),
+    ({"needs": {"database": {"engine": "postgresql", "options": ["new"]}}, "secrets": {"database_password": {}},
+      "modules": [{"id": "app"}]}, "`needs.database` generates"),
+    ({"modules": [{"id": "app", "inputs": {"text": "{{ needs.database.host }}"}}]}, "there is no needs.database"),
     ({"ask": {"Bad": {"type": "string"}}, "modules": [{"id": "app"}]}, "input 'Bad'"),
 ])
 def test_lint(tmp_path, change, error):
@@ -196,6 +200,20 @@ def test_preview_save_install_remove(c):
     assert c.post("/api/apps", json={"app": APP}).status_code == 201
     assert _job(c, "app-install", "one")["status"] == "succeeded"
     assert store.vault.get("inputs/_app.one/db_password") == password
+
+
+def test_a_failed_module_stops_the_app(c):
+    """The modules of an app build on each other: nothing runs after one that failed, and the log has the reason."""
+    tool = {"id": "base-tool", "name": "Tool", "inputs": {"text": {"type": "string", "default": "x"}},
+            "steps": [{"name": "Try", "command": {"cmd": "echo first; echo the name is taken >&2; exit 1",
+                                                  "creates": f"{c.dir}/tool"}}]}
+    assert c.put("/api/modules/base-tool", json={"spec": tool}).status_code == 200
+    assert c.post("/api/apps", json={"app": APP}).status_code == 201
+    j = _job(c, "app-install", "one")
+    assert j["status"] == "failed" and not (c.dir / "one").exists()
+    log = "\n".join(j["log"])
+    assert "Try: command failed (exit 1): the name is taken" in log
+    assert "app@one: skipped, a module before it failed" in log
 
 
 def test_two_apps_change_and_new_version(c):

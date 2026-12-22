@@ -9,18 +9,22 @@ and the answers. Its modules are worked out from both on every read (``derive``)
 the baseline is. Each belongs to the app alone and runs as the copy ``<module>@<app id>`` (``once``: under its id).
 A module marked ``shared`` (docker) belongs to the machine: installing the app adds it to the machine's own list
 when it is not there, and nothing of the app changes or removes it later.
+
+A set can need a database (``needs``). Where it is, the app says: bundled with it, on a server that is there
+already, or on a new one. On a server the app gets its own database and user through a module of its own
+(``postgresql-database``, ``mysql-database``), which can be on another machine than the app.
 """
 from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, NamedTuple, Protocol
 
 import yaml
 from jinja2 import TemplateError, nodes
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from ..models import ID_RE, INSTANCE_RE, RESERVED_NAMES, App, ModuleSelection
+from ..models import ID_RE, INSTANCE_RE, RESERVED_NAMES, App, DatabaseChoice, DatabaseEngine, ModuleSelection
 from .modules import (
     SECRET_REF,
     SEMVER_RE,
@@ -41,10 +45,101 @@ FILE_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$")
 MAX_FILE = 256 * 1024
 MAX_FILES = 50
 KEY_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
+DB_PASSWORD = "database_password"  # the generated secret of an app with a database
+DB_PORTS = {"postgresql": 5432, "mariadb": 3306, "mysql": 3306}
+# The module that gives an app its own database and user on a server.
+DB_MODULES = {"postgresql": "postgresql-database", "mariadb": "mysql-database", "mysql": "mysql-database"}
+# A folder of the machine, or an NFS share of a NAS connection: nas:<connection>:<path on the NAS>
+STORAGE_PATTERN = r"/[A-Za-z0-9._/-]*|nas:[a-z0-9][a-z0-9.-]*:/[A-Za-z0-9._/-]+"
 
 
 class AppSetError(ValueError):
     """The set and the answers of an app do not give modules. The message says why."""
+
+
+class Question(Input):
+    """An input of a module, or ``storage``: a place for data on the machine or on a NAS."""
+    type: Literal["string", "text", "bool", "int", "list", "secret", "choice", "storage"] = "string"  # type: ignore[assignment]
+
+
+class DatabaseNeed(BaseModel):
+    """The database of an application, and where it may be."""
+    model_config = ConfigDict(extra="forbid")
+    engine: list[DatabaseEngine] = Field(min_length=1)  # one, or a list; the first is what a new one becomes
+    options: list[Literal["bundled", "existing", "new"]] = Field(min_length=1)
+    default: Literal["bundled", "new"] | None = None
+    # {engine: version}, or just the version when there is one engine
+    min_version: dict[DatabaseEngine, str] = Field(default_factory=dict)
+    max_version: dict[DatabaseEngine, str] = Field(default_factory=dict)  # 17 allows 17.x
+    extensions: list[str] = Field(default_factory=list)  # PostgreSQL extensions the application uses
+
+    @model_validator(mode="before")
+    @classmethod
+    def _short_forms(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        out = dict(data)
+        if isinstance(out.get("engine"), str):
+            out["engine"] = [out["engine"]]
+        for key in ("min_version", "max_version"):
+            v = out.get(key)
+            if v in (None, ""):
+                out.pop(key, None)
+            elif not isinstance(v, dict):
+                if not isinstance(out.get("engine"), list) or len(out["engine"]) != 1:
+                    raise ValueError(f"{key}: with several engines say it for each, like {{postgresql: 14}}")
+                out[key] = {out["engine"][0]: str(v)}
+            else:
+                out[key] = {k: str(x) for k, x in v.items()}
+        return out
+
+    @field_validator("min_version", "max_version")
+    @classmethod
+    def _versions(cls, v: dict[str, str]) -> dict[str, str]:
+        if any(not re.match(r"^\d+(\.\d+){0,2}$", x) for x in v.values()):
+            raise ValueError("a version like 14 or 10.5")
+        return v
+
+    @field_validator("extensions")
+    @classmethod
+    def _extensions(cls, v: list[str]) -> list[str]:
+        if any(not re.match(r"^[a-z][a-z0-9_-]{0,62}$", x) for x in v):
+            raise ValueError("extensions: names like pg_trgm")
+        return v
+
+    @model_validator(mode="after")
+    def _check(self) -> DatabaseNeed:
+        if self.default and self.default not in self.options:
+            raise ValueError(f"default '{self.default}' is not one of the options")
+        return self
+
+    def choice(self) -> DatabaseChoice | None:
+        """What an app gets that does not say."""
+        first = self.default or next((o for o in self.options if o != "existing"), None)
+        return DatabaseChoice(use=first) if first else None
+
+    def misfit(self, engine: str, version: str, extensions: list[str] | None = None) -> str:
+        """Why a server does not fit ("" when it does)."""
+        if engine not in self.engine:
+            return f"the app works with {' or '.join(self.engine)}"
+        have = _version_of(version)
+        low, high = self.min_version.get(engine, ""), self.max_version.get(engine, "")  # type: ignore[call-overload]
+        if low and have < _version_of(low):
+            return f"the app needs {engine} {low} or newer"
+        if high and have[:len(top := _version_of(high))] > top:
+            return f"the app works with {engine} up to {high}"
+        if extensions is not None and (lack := [x for x in self.extensions if x not in extensions]):
+            return f"the server does not have the extension {', '.join(lack)}"
+        return ""
+
+
+def _version_of(text: str) -> tuple[int, ...]:
+    return tuple(int(x) for x in re.findall(r"\d+", text)[:3])
+
+
+class SetNeeds(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    database: DatabaseNeed | None = None
 
 
 class SetSecret(BaseModel):
@@ -91,7 +186,8 @@ class AppSet(BaseModel):
     icon: str = ""
     homepage: str = ""
     machine: SetMachine | None = None
-    ask: dict[str, Input] = Field(default_factory=dict)
+    ask: dict[str, Question] = Field(default_factory=dict)
+    needs: SetNeeds = Field(default_factory=SetNeeds)
     secrets: dict[str, SetSecret] = Field(default_factory=dict)
     modules: list[SetModule] = Field(min_length=1)
 
@@ -114,7 +210,14 @@ class AppSet(BaseModel):
     @property
     def questions(self) -> Module:
         """The questions as the inputs of a module, so both are checked and filled in by the same code."""
-        return Module(id=self.id, name=self.name, inputs=self.ask)
+        place = {"type": "string", "pattern": STORAGE_PATTERN}
+        return Module(id=self.id, name=self.name, inputs={
+            k: Input(**(q.model_dump() | (place if q.type == "storage" else {}))) for k, q in self.ask.items()})
+
+    @property
+    def secret_keys(self) -> list[str]:
+        """The keys of an app's own secrets: generated and asked."""
+        return [*self.secrets, *self.ask, *([DB_PASSWORD] if self.needs.database else [])]
 
 
 class LoadedSet(BaseModel):
@@ -219,6 +322,8 @@ def lint_set(aset: AppSet, folder: Path) -> list[str]:
             errors.append(f"secret '{key}': use lowercase letters, digits and _")
         if key in aset.ask:
             errors.append(f"'{key}' is a question and a generated secret: pick two names")
+    if aset.needs.database and DB_PASSWORD in [*aset.secrets, *aset.ask]:
+        errors.append(f"'{DB_PASSWORD}' is the name of the secret `needs.database` generates: pick another one")
     ids = [m.id for m in aset.modules]
     errors += [f"module '{i}' is in the set more than once" for i in dict.fromkeys(ids) if ids.count(i) > 1]
     if all(m.shared for m in aset.modules):
@@ -227,7 +332,7 @@ def lint_set(aset: AppSet, folder: Path) -> list[str]:
     errors += bad
     env = make_env(None)
     known: dict[str, set[str]] = {"app": {"id", "name", "machine"}, "values": set(aset.ask),
-                                  "secrets": set(aset.secrets)}
+                                  "secrets": set(aset.secrets), "needs": {k for k, v in aset.needs if v}}
     for where, text in texts:
         if SECRET_REF in text or text.startswith(VAULT_REF):
             errors.append(f"{where}: a set cannot name a secret of the store. Generate one under `secrets` or ask "
@@ -279,10 +384,94 @@ def check_answers(aset: AppSet, app: App, stored: set[str]) -> list[str]:
     return out
 
 
-def derive(aset: AppSet, folder: Path, app: App, stored: set[str] | None = None
-           ) -> tuple[list[ModuleSelection], list[ModuleSelection]]:
-    """(the app's own modules, the shared ones it needs on the machine), with their inputs filled in. Secrets
-    stay references. ``stored``: secret answers that have a value; an optional one without is empty."""
+class Site(Protocol):
+    """What an app has to know about the workspace around it."""
+
+    def address_of(self, machine: str) -> str | None:
+        """Where a machine is reached."""
+
+    def nas_address(self, connection: str) -> str | None:
+        """The host of a NAS connection; None when there is no such connection."""
+
+
+class Placed(NamedTuple):
+    machine: str
+    module: ModuleSelection
+
+
+class Derived(NamedTuple):
+    """The modules an app comes down to: its own, and the shared ones it needs on a machine."""
+    own: list[Placed]
+    shared: list[Placed]
+
+    def on(self, machine: str) -> list[ModuleSelection]:
+        return [p.module for p in self.own if p.machine == machine]
+
+    @property
+    def modules(self) -> list[ModuleSelection]:
+        return [p.module for p in self.own]
+
+
+def _database(need: DatabaseNeed, app: App, site: Site | None) -> tuple[dict[str, Any], list[Placed], list[Placed]]:
+    """(what the templates see as ``needs.database``, own modules, shared modules)."""
+    c = app.needs.database or need.choice()
+    if c is None:
+        raise AppSetError("the app needs a database: say where it is (needs.database)")
+    if c.use not in need.options:
+        raise AppSetError(f"needs.database: this set offers {', '.join(need.options)}, not '{c.use}'")
+    engine = c.engine or need.engine[0]
+    if engine not in need.engine:
+        raise AppSetError(f"needs.database: the app works with {' or '.join(need.engine)}, not {engine}")
+    name = app.id.replace("-", "_")
+    password = f"{SECRET_REF}{secret_name(app.id, DB_PASSWORD)}|generate,length=32,charset=alnum}}"
+    seen = {"use": c.use, "engine": engine, "host": "database", "port": DB_PORTS[engine], "name": name, "user": name,
+            "password": password}
+    if c.use == "bundled":
+        return seen, [], []
+    machine = c.machine or app.machine
+    host = site.address_of(machine) if site else machine
+    if not host:
+        raise AppSetError(f"needs.database: Proxer does not know the address of {machine} yet")
+    # From the same machine the app comes with the address of a Docker network, which nobody knows before
+    client = "local" if machine == app.machine else (site.address_of(app.machine) if site else app.machine)
+    if not client:
+        raise AppSetError(f"needs.database: Proxer does not know the address of {app.machine} yet, and only that "
+                          "address may use the database")
+    port = c.port or DB_PORTS[engine]
+    inputs = {"name": app.id, "password": password, "client": client, "container": c.container, "port": port}
+    if engine == "postgresql":
+        inputs["extensions"] = list(need.extensions)
+    if engine in need.min_version:
+        inputs["min_version"] = need.min_version[engine]
+    own = [Placed(machine, ModuleSelection(id=DB_MODULES[engine], instance=app.id, inputs=inputs))]
+    shared = [Placed(machine, ModuleSelection(id=engine, inputs={"db_name": ""}))] if c.use == "new" else []
+    return seen | {"host": host, "port": port}, own, shared
+
+
+def _storage(aset: AppSet, app: App, values: dict[str, Any], site: Site | None) -> list[Placed]:
+    """Turns the storage answers into folders of the machine (in ``values``); a share of a NAS gives a module that
+    mounts it."""
+    mounts = []
+    for key, q in aset.ask.items():
+        if q.type != "storage":
+            continue
+        v = str(values.get(key) or "")
+        if v.startswith("nas:"):
+            _, conn, path = v.split(":", 2)
+            host = site.nas_address(conn) if site else conn
+            if not host:
+                raise AppSetError(f"{q.label or key}: there is no NAS connection '{conn}'")
+            v = f"/mnt/{app.id}/{key}"
+            mounts.append(f"{host}:{path} {v}")
+        values[key] = v.rstrip("/") or f"/opt/stacks/{app.id}/{key}"
+    if not mounts:
+        return []
+    return [Placed(app.machine, ModuleSelection(id="nfs", instance=app.id, inputs={"mounts": "\n".join(mounts)}))]
+
+
+def derive(aset: AppSet, folder: Path, app: App, stored: set[str] | None = None, site: Site | None = None) -> Derived:
+    """The modules of an app with their inputs filled in. Secrets stay references. ``stored``: secret answers
+    that have a value; an optional one without is empty. ``site``: for addresses (without it, names stand there)."""
     values = answers(aset, app)
     if stored is not None:
         for k, s in aset.ask.items():
@@ -290,9 +479,14 @@ def derive(aset: AppSet, folder: Path, app: App, stored: set[str] | None = None
                 values[k] = ""
     ctx = {"app": {"id": app.id, "name": app.name or aset.name, "machine": app.machine}, "values": values,
            "secrets": {k: f"{SECRET_REF}{secret_name(app.id, k)}|generate,length={s.length},charset={s.charset}}}"
-                       for k, s in aset.secrets.items()}}
+                       for k, s in aset.secrets.items()}, "needs": {}}
+    own, shared = _storage(aset, app, values, site), []
+    if aset.needs.database:
+        ctx["needs"]["database"], db_own, db_shared = _database(aset.needs.database, app, site)
+        own, shared = own + db_own, shared + db_shared
+    elif app.needs.database:
+        raise AppSetError("needs.database: this set does not ask for a database")
     env = make_env(None)
-    own, shared = [], []
     for m in aset.modules:
         inputs = {}
         for key, value in m.inputs.items():
@@ -309,10 +503,11 @@ def derive(aset: AppSet, folder: Path, app: App, stored: set[str] | None = None
             except (TypeError, ValueError, KeyError, ArithmeticError) as e:
                 raise AppSetError(f"module '{m.id}', input '{key}': {e}") from None
         if m.shared:
-            shared.append(ModuleSelection(id=m.id, inputs=inputs))
+            shared.append(Placed(app.machine, ModuleSelection(id=m.id, inputs=inputs)))
         else:
-            own.append(ModuleSelection(id=m.id, instance=None if m.once else app.id, inputs=inputs))
-    return own, shared
+            own.append(Placed(app.machine, ModuleSelection(id=m.id, instance=None if m.once else app.id,
+                                                           inputs=inputs)))
+    return Derived(own, shared)
 
 
 # --- what a compose file starts --------------------------------------------------------------------------

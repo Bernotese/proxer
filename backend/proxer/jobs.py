@@ -267,7 +267,7 @@ class JobRunner:
                jobdef: JobDef | None = None, params: dict | None = None, rerun_of: str | None = None) -> Job:
         if action != "pipeline":
             options = check_options(action, options)  # ValueError for loose or unknown options
-        machines = run_machines(action, target, jobdef, self.engine.store.list_machines, self._app_machine)
+        machines = run_machines(action, target, jobdef, self.engine.store.list_machines, self._app_machines)
         limit = self.access(actor)
         check_run(limit, action, options or {}, machines)  # AccessDenied before anything is touched
         with self._lock:
@@ -285,9 +285,9 @@ class JobRunner:
             t.join()
         return job
 
-    def _app_machine(self, app_id: str) -> str | None:
+    def _app_machines(self, app_id: str) -> list[str] | None:
         app = self.engine.store.try_app(app_id)
-        return app.machine if app else None
+        return app.machines if app else None
 
     def submit_pipeline(self, jd: JobDef, source: str = "ui", actor: str | None = None,
                         params: dict | None = None, wait: bool = False, rerun_of: str | None = None) -> Job:

@@ -23,6 +23,7 @@ from .engine.appsets import (
     AppSet,
     AppSetError,
     LoadedSet,
+    Placed,
     check_answers,
     compose_services,
     derive,
@@ -44,9 +45,19 @@ from .engine.modules import (
     version_tuple,
     vm_context,
 )
+from .engine.offers import (
+    database_notes,
+    database_problem,
+    databases,
+    docker_note,
+    find_database,
+    nas_shares,
+    places,
+    storage,
+)
 from .engine.service import Engine
 from .hub import Hub
-from .models import App, Host, Machine, ModuleSelection
+from .models import NAME_RE, App, AppNeeds, Host, ModuleSelection
 from .store import Change, Store
 
 
@@ -64,13 +75,26 @@ class SetIn(BaseModel):
     files: dict[str, str] = Field(default_factory=dict, description="The other files, {name: text}")
 
 
+class SurveyIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    machines: list[str] | None = Field(None, description="Left out: every running VM and container Proxer manages. A "
+                                                         "physical host is only looked at when it is named here.")
+
+
+class OffersIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    set: str
+    version: str = ""
+    machine: str = Field("", description="Where the app would run; left out: the best one found.")
+
+
 class Plan(BaseModel):
     """What saving an app means. ``errors`` keep it from being saved."""
     app: App
     found: LoadedSet
-    own: list[ModuleSelection] = Field(default_factory=list)
-    add: list[ModuleSelection] = Field(default_factory=list)  # shared modules the machine does not have yet
-    shared: list[str] = Field(default_factory=list)
+    own: list[Placed] = Field(default_factory=list)
+    add: list[Placed] = Field(default_factory=list)  # shared modules their machine does not have yet
+    shared: list[Placed] = Field(default_factory=list)
     install: list[str] = Field(default_factory=list)  # modules that come from the hub first
     errors: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
@@ -120,39 +144,47 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
             out.errors.append(f"machine: the app is on {old.machine}. Remove it there and make a new one; Proxer does "
                               "not move its data")
             return out
-        vm = store.try_machine(spec.machine)
-        if vm is None:
-            out.errors.append(f"machine: there is no machine '{spec.machine}'")
+        spec = settle_database(out, spec, old)
+        vms = {name: store.try_machine(name) for name in spec.machines}
+        out.errors += [f"machine: there is no machine '{name}'" for name, vm in vms.items() if vm is None]
+        if out.errors:
             return out
         if not hub.compatible(found.spec.min_proxer):
             out.errors.append(f"the set needs Proxer {found.spec.min_proxer} or newer")
         out.errors += check_answers(found.spec, spec, stored_keys(spec.id))
         if out.errors:
             return out
-        have = [(k, i, o) for k, i, o in store.selections(vm) if o != f"app:{spec.id}"]
         typed = {k for k, v in spec.values.items() if v not in (None, "")}
         try:
-            out.own, shared = derive(found.spec, Path(found.path), spec, stored_keys(spec.id) | typed)
+            out.own, out.shared = derive(found.spec, Path(found.path), spec, stored_keys(spec.id) | typed, store)
         except AppSetError as e:
             out.errors.append(str(e))
             return out
-        there = {base_id(k) for k, _, _ in have}
-        out.shared = [m.id for m in shared]
-        out.add = [m for m in shared if m.id not in there]
-        for m in out.own:
-            for key, _, origin in have:
-                if key == m.key and origin != "baseline":
-                    whose = f" (app {origin[4:]})" if origin.startswith("app:") else " in its module list"
-                    out.errors.append(f"{spec.machine} has '{key}' already{whose}")
-        mods = store.modules()
-        lacking = [m.id for m in [*out.add, *out.own] if m.id not in mods]
+        mods, every = store.modules(), {}
+        for name, vm in vms.items():
+            assert vm is not None
+            have = [(k, i, o) for k, i, o in store.selections(vm) if o != f"app:{spec.id}"]
+            there = {base_id(k) for k, _, _ in have}
+            for p in out.shared:
+                if p.machine == name and p.module.id not in there:
+                    out.add.append(p)
+                    there.add(p.module.id)
+            mine = [p.module for p in [*out.add, *out.own] if p.machine == name]
+            for m in mine:
+                for key, _, origin in have:
+                    if key == m.key and origin != "baseline":
+                        whose = f" (app {origin[4:]})" if origin.startswith("app:") else " in its module list"
+                        out.errors.append(f"{name} has '{key}' already{whose}")
+            every[name] = [*((k, i) for k, i, _ in have), *((m.key, m.inputs) for m in mine)]
+        new = [p.module for p in [*out.add, *out.own]]
+        lacking = list(dict.fromkeys(m.id for m in new if m.id not in mods))
         offered = {m["id"]: m for m in hub.catalog()["modules"]} if lacking else {}
         for mid in lacking:
             if mid in offered and offered[mid]["compatible"]:
                 out.install.append(mid)
             else:
                 out.errors.append(f"the module '{mid}' is neither in the workspace nor in the hub")
-        for m in [*out.add, *out.own]:
+        for m in new:
             mod = mods.get(m.key)
             if mod is None:
                 continue
@@ -161,13 +193,19 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
                 out.errors.append(f"module '{m.key}': {'; '.join(mod.errors)}{hint}")
                 continue
             out.errors += check_inputs(mod, m.inputs)
-        every = [*((k, i) for k, i, _ in have), *((m.key, m.inputs) for m in [*out.add, *out.own])]
-        out.errors += same_copies(every, mods)
-        out.warnings += [w for w in order_modules([k for k, _ in every if k in mods], mods)[1]
-                         if not any(f"'{i}'" in w for i in out.install)]
+        for sels in every.values():
+            out.errors += same_copies(sels, mods)
+            out.warnings += [w for w in order_modules([k for k, _ in sels if k in mods], mods)[1]
+                             if not any(f"'{i}'" in w for i in out.install)]
+        for name in {p.machine for p in out.add if p.module.id == "docker"}:
+            if why := docker_note(store.load_survey().get(name, {})):
+                out.warnings.append(f"{name}: {why}")
+        db = spec.needs.database
+        if db and db.machine and any(base_id(k) == "firewall" for k, _ in every[db.machine]):
+            out.warnings.append(f"{db.machine} has a firewall: it has to let the app in on port {db.port}")
         if old and old.version != spec.version:
             try:
-                gone = [m.key for m in store.app_modules(old)[0] if m.key not in {x.key for x in out.own}]
+                gone = [m.key for m in store.app_modules(old).modules if m.key not in {p.module.key for p in out.own}]
             except AppSetError:
                 gone = []
             if gone:
@@ -175,10 +213,56 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
                                     f"{spec.machine}")
         return out
 
+    def settle_database(out: Plan, spec: App, old: App | None) -> App:
+        """The app with its database choice written out, so a later change of the set's default does not move it.
+        An existing server has to be one Proxer has found, and has to fit."""
+        need_db = out.found.spec.needs.database if out.found.spec else None
+        db = spec.needs.database
+        if need_db is None:
+            if db:
+                out.errors.append("needs.database: this set does not ask for a database")
+            return spec
+        before = old.needs.database if old else None
+        db = db or before or need_db.choice()
+        if db is None:
+            out.errors.append("needs.database: say which database the app uses (POST /api/apps/offers lists them)")
+            return spec
+        if db.use not in need_db.options:
+            out.errors.append(f"needs.database: this set offers {', '.join(need_db.options)}, not '{db.use}'")
+            return spec
+        if db.use == "new" and not db.machine:
+            db = db.model_copy(update={"machine": spec.machine})
+        if before and all(getattr(db, k) in (None, "", getattr(before, k)) for k in ("machine", "container", "engine",
+                                                                                     "port")) and db.use == before.use:
+            db = before
+        elif before:
+            out.errors.append("needs.database: the app has its data in the database it was set up with; Proxer does "
+                              "not move it. Remove the app and make a new one")
+            return spec
+        elif db.use == "existing":
+            seen = find_database(store.load_survey(), db, need_db)
+            where = f"{db.machine}, container {db.container}" if db.container else db.machine
+            if seen is None:
+                out.errors.append(f"needs.database: Proxer has found no such server on {where}. Look again with "
+                                  "POST /api/survey")
+                return spec
+            if why := database_problem(need_db, seen, {a.id for a in store.list_apps() if a.machine == db.machine}):
+                out.errors.append(f"needs.database: {seen['engine']} on {where} cannot be used: {why}")
+                return spec
+            db = db.model_copy(update={"engine": seen["engine"], "port": seen["port"]})
+            out.warnings += database_notes(seen, db.machine, spec.machine)
+        else:
+            db = db.model_copy(update={"engine": db.engine or need_db.engine[0], "port": None})
+            if db.use == "new":
+                out.warnings.append(f"{db.machine} gets a database server ({db.engine}) that other apps can use too")
+        spec = spec.model_copy(update={"needs": AppNeeds(database=db)})
+        out.app = spec
+        return spec
+
     def names_of(spec: App) -> set[str]:
         """The app's own secrets: whoever may save the app may have it use them."""
         found = store.get_set(spec.set, spec.version)
-        keys = [*found.spec.secrets, *found.spec.ask] if found and found.spec else []
+        keys = found.spec.secret_keys if found and found.spec else []
         return {secret_name(spec.id, k) for k in keys}
 
     def foreign(sels: list[ModuleSelection], spec: App) -> dict[str, dict]:
@@ -186,17 +270,17 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
 
     def modules_of(spec: App | None) -> list[ModuleSelection]:
         try:
-            return store.app_modules(spec)[0] if spec else []
+            return store.app_modules(spec).modules if spec else []
         except AppSetError:
             return []
 
     def shown(p: Plan) -> dict[str, Any]:
         """The preview: what the app sets up, before anything is saved."""
-        mods, vm = store.modules(), store.try_machine(p.app.machine)
+        mods = store.modules()
         rows = []
-        for m, state in [*((m, "add") for m in p.add), *((m, "app") for m in p.own)]:
-            mod = mods.get(m.key)
-            row: dict[str, Any] = {"module": m.key, "name": mod.name if mod else m.id, "state": state,
+        for (name, m), state in [*((m, "add") for m in p.add), *((m, "app") for m in p.own)]:
+            mod, vm = mods.get(m.key), store.try_machine(name)
+            row: dict[str, Any] = {"module": m.key, "machine": name, "name": mod.name if mod else m.id, "state": state,
                                    "from_hub": m.id in p.install, "inputs": m.inputs, "steps": []}
             if mod and not mod.errors and vm:
                 try:
@@ -206,9 +290,10 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
                 except (ValueError, TypeError) as e:
                     row["steps"] = [f"! {e}"]
             rows.append(row)
-        rows += [{"module": i, "name": mods[i].name if i in mods else i, "state": "present", "from_hub": False,
-                  "inputs": {}, "steps": []} for i in p.shared if i not in {m.id for m in p.add}]
-        refs: dict[str, dict] = {r["name"]: r for m in p.own for r in secret_refs(m.inputs)}
+        rows += [{"module": m.id, "machine": name, "name": mods[m.id].name if m.id in mods else m.id,
+                  "state": "present", "from_hub": False, "inputs": {}, "steps": []}
+                 for name, m in p.shared if (name, m.id) not in {(a.machine, a.module.id) for a in p.add}]
+        refs: dict[str, dict] = {r["name"]: r for m in p.own for r in secret_refs(m.module.inputs)}
         data = p.app.model_dump(mode="json", exclude_defaults=True)
         questions = p.found.spec.ask if p.found.spec else {}
         for key in list(data.get("values") or {}):
@@ -218,7 +303,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         return {"app": data, "set": {"id": p.app.set, "version": p.found.version,
                                      "name": p.found.spec.name if p.found.spec else p.app.set},
                 "ok": not p.errors, "errors": p.errors, "warnings": p.warnings, "modules": rows,
-                "install_from_hub": p.install, "services": compose_services(p.own),
+                "install_from_hub": p.install, "services": compose_services([m.module for m in p.own]),
                 "secrets": [{"name": n, "generate": r["generate"], "exists": store.vault.exists(n)
                              if n.startswith(f"inputs/{APP_SECRETS}{p.app.id}/") else None}
                             for n, r in sorted(refs.items())],
@@ -227,17 +312,18 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
     def describe(spec: App) -> dict[str, Any]:
         found = store.get_set(spec.set, spec.version)
         problem, own, shared = "", [], []
-        if store.try_machine(spec.machine) is None:
-            problem = f"the machine '{spec.machine}' is not in the spec"
+        if lost := [name for name in spec.machines if store.try_machine(name) is None]:
+            problem = f"the machine '{lost[0]}' is not in the spec"
         try:
             mine, others = store.app_modules(spec)
-            own, shared = [m.key for m in mine], [m.id for m in others]
+            own, shared = [m.module.key for m in mine], [m.module.id for m in others]
         except AppSetError as e:
             problem = problem or str(e)
         mark = f"app '{spec.id}': "
-        problem = problem or "; ".join(p.removeprefix(mark) for p in store.app_problems(spec.machine)
-                                       if p.startswith(mark))
-        checks = [c for c in engine.service_state.view(spec.machine, False)["checks"]
+        problem = problem or "; ".join(p.removeprefix(mark) for name in spec.machines
+                                       for p in store.app_problems(name) if p.startswith(mark))
+        checks = [{**c, "machine": name} for name in spec.machines
+                  for c in engine.service_state.view(name, False)["checks"]
                   if not c["source"] and c["module"] in own]
         states = {c["status"] for c in checks}
         last = max((j for j in runs() if j.action in ("app-install", "app-remove") and j.target == spec.id),
@@ -274,14 +360,14 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         (``state``: app = its own, add = goes into the machine's module list, present = is there already),
         modules that come from the hub first, the containers its compose file starts with their ``risks``, the secrets,
         and ``errors`` that keep it from being saved."""
-        need(machines(request), [spec.machine], "read")
+        need(machines(request), spec.machines, "read")
         old = store.try_app(spec.id)
         if old:
             the_app(spec.id, request)
         return shown(prepare(spec, old))
 
     def save(body: AppIn, old: App | None, request: Request) -> dict:
-        need(machines(request), [body.app.machine], "run")
+        need(machines(request), body.app.machines, "run")
         with store.lock:
             p = prepare(body.app, old)
             if p.errors:
@@ -293,7 +379,9 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
                 if machines(request) is not None:
                     raise HTTPException(403, f"the set needs {', '.join(p.install)} from the hub: only somebody with "
                                              "access to every machine installs modules")
-            check_rights(request, foreign(p.own + p.add, p.app), foreign(modules_of(old), old) if old else None)
+            need(machines(request), p.app.machines, "run")
+            check_rights(request, foreign([m.module for m in p.own + p.add], p.app),
+                         foreign(modules_of(old), old) if old else None)
             from_hub = p.install
             for mid in from_hub:
                 if mid not in store.modules():  # another one may have brought it along
@@ -303,18 +391,19 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
                 p = prepare(body.app, old)
                 if p.errors:
                     raise HTTPException(422, "; ".join(p.errors))
-            vm: Machine | None = store.get_machine(p.app.machine)
-            assert vm is not None  # prepare checked it
             place = APP_SECRETS + p.app.id
             with commit(request, f"proxer: {'update' if old else 'add'} app {p.app.id}"), \
-                    approvals(request, place, provided=names_of(p.app)), \
-                    approvals(request, vm.name, p.add):
-                if p.add:
-                    vm.modules = [*vm.modules, *p.add]
-                    (store.save_host if isinstance(vm, Host) else store.save_vm)(vm, actor(request))
+                    approvals(request, place, provided=names_of(p.app)):
+                for name in dict.fromkeys(m.machine for m in p.add):
+                    vm = store.get_machine(name)
+                    assert vm is not None  # prepare checked it
+                    more = [m.module for m in p.add if m.machine == name]
+                    with approvals(request, name, more):
+                        vm.modules = [*vm.modules, *more]
+                        (store.save_host if isinstance(vm, Host) else store.save_vm)(vm, actor(request))
                 store.save_app(p.app, actor(request))
         return {**describe(store.get_app(p.app.id)), "warnings": p.warnings,  # type: ignore[arg-type]
-                "installed": from_hub, "added": [m.id for m in p.add]}
+                "installed": from_hub, "added": [m.module.id for m in p.add]}
 
     @app.post("/api/apps", status_code=201)
     def create_app(body: AppIn, request: Request) -> dict:
@@ -350,6 +439,57 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
             if not store.delete_app(app_id, actor(request)):
                 raise HTTPException(404, "app not found")
         return {"ok": True, "note": f"What the app set up on {old.machine} is still there." if old else ""}
+
+    # --- what is there already ----------------------------------------------------------------------
+    def in_reach(request: Request, right: str = "read") -> list[Any]:
+        limited = machines(request)
+        return [m for m in store.list_machines() if limited is None or right in limited.get(m.name, ())]
+
+    @app.get("/api/survey")
+    def get_survey(request: Request) -> dict:
+        """What the last look at each machine found: Docker with free space, database servers (installed or in a
+        container) with version and extensions, disks and mounted shares. Asks no machine."""
+        mine = {m.name for m in in_reach(request)}
+        return {"machines": {k: v for k, v in store.load_survey().items() if k in mine}}
+
+    @app.post("/api/survey")
+    def make_survey(body: SurveyIn, request: Request) -> dict:
+        """Look at the machines now. Reads only, over SSH; may take some seconds. A physical host has to be named."""
+        if body.machines is None:
+            names = [m.name for m in in_reach(request, "run") if m.started and not isinstance(m, Host)]
+        else:
+            names = body.machines
+            need(machines(request), names, "run")
+            if unknown := [n for n in names if not NAME_RE.match(n) or store.try_machine(n) is None]:
+                raise HTTPException(404, f"no machine '{unknown[0]}'")
+        return {"machines": engine.survey(names)}
+
+    @app.post("/api/apps/offers")
+    def app_offers(body: OffersIn, request: Request) -> dict:
+        """What of the things that are there already an app of this set can use, from the last look at the
+        machines (POST /api/survey): ``machines`` for it and ``new_machine`` (what a new one should have),
+        ``needs.database`` and ``storage`` per question of that type. Each list starts with the suggestion;
+        ``ok: false`` says in ``notes`` why not. ``choice`` goes into the app's ``needs.database``, ``value`` into
+        its answer."""
+        found = the_set(body.set, body.version)
+        if found.spec is None or found.errors:
+            raise HTTPException(422, f"the set {body.set} {found.version}: {'; '.join(found.errors)}")
+        mine, survey = in_reach(request, "run"), store.load_survey()
+        ranked = places(found.spec, mine, survey)
+        if body.machine:
+            need(machines(request), [body.machine], "run")
+            if store.try_machine(body.machine) is None:
+                raise HTTPException(404, f"no machine '{body.machine}'")
+        best = next((p["machine"] for p in ranked if p["fits"] and p["asked"]), "")
+        where = body.machine or best
+        # whole connections, not machines: only for accounts that see everything
+        shares = nas_shares(store.load_integration_state()) if machines(request) is None else []
+        db = found.spec.needs.database
+        return {"set": {"id": found.id, "version": found.version}, "machine": where, "machines": ranked,
+                "new_machine": found.spec.machine.model_dump() if found.spec.machine else None,
+                "needs": {"database": databases(db, where, mine, survey, store.list_apps())} if db else {},
+                "storage": {k: storage(where, store.address_of(where) if where else None, survey, shares)
+                            for k, q in found.spec.ask.items() if q.type == "storage"}}
 
     # --- app sets ----------------------------------------------------------------------------------
     def set_out(s: LoadedSet, full: bool = False) -> dict[str, Any]:
@@ -428,7 +568,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         with store.lock:
             users = [a for a in store.list_apps() if (a.set, a.version) == (set_id, found.version)]
             assert found.spec is not None  # it has no errors
-            own = {secret_name(a.id, k) for a in users for k in [*found.spec.secrets, *found.spec.ask]}
+            own = {secret_name(a.id, k) for a in users for k in found.spec.secret_keys}
             with commit(request, f"proxer: {'update' if exists else 'add'} app set {set_id} {found.version}"), \
                     approvals(request, provided=own):
                 store.save_set(set_id, found.version, text, body.files)

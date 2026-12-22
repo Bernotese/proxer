@@ -354,6 +354,17 @@ TOOLS: list[Tool] = [
          "GET", lambda a: "/api/apps", sample="/api/apps"),
     Tool("get_app", "One app, as in list_apps.", "GET", lambda a: f"/api/apps/{_q(a['id'])}", {"id": S}, ["id"],
          sample="/api/apps/x"),
+    Tool("get_survey", "What the last look at each machine found: Docker with free space, database servers (installed "
+                       "or in a container), disks and mounted shares. Asks no machine.", "GET", lambda a: "/api/survey",
+         sample="/api/survey"),
+    Tool("make_survey", "Look at the machines now (read-only, over SSH, some seconds). Without machines: every running "
+                        "VM and container. A physical host only when the user agreed to it: name it.",
+         "POST", lambda a: "/api/survey", {"machines": _names("machine names")}, body=_pick("machines"),
+         sample="/api/survey", read_only=False),
+    Tool("app_offers", "What an app of this set can use of what is there: machines (the best first), database servers, "
+                       "places for its data, each with ok and notes. From the last survey: make_survey first.",
+         "POST", lambda a: "/api/apps/offers", {"set": S, "version": S, "machine": S}, ["set"],
+         body=_pick("set", "version", "machine"), sample="/api/apps/offers"),
     Tool("preview_app", "What saving and installing an app means, without changing anything: modules with their steps, "
                         "what comes from the hub, containers with their risks, secrets, and the errors that would "
                         "refuse it. Show the risks to the user.",

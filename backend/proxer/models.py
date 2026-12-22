@@ -480,6 +480,48 @@ class ModuleSelection(BaseModel):
         return f"{self.id}@{self.instance}" if self.instance else self.id
 
 
+DatabaseEngine = Literal["postgresql", "mariadb", "mysql"]
+
+
+class DatabaseChoice(BaseModel):
+    """Where the database of an app is. Fixed once the app is saved: Proxer does not move data."""
+    model_config = ConfigDict(extra="forbid")
+    use: Literal["bundled", "existing", "new"] = Field(description="bundled: a container of the app. existing: a "
+                                                       "server Proxer has found (GET /api/survey). new: a server "
+                                                       "set up on `machine`.")
+    machine: str = Field("", description="existing, new: the machine of the server; new without one: the app's.")
+    container: str = Field("", max_length=128, description="existing: the container of the server, if it is in one.")
+    engine: DatabaseEngine | None = Field(None, description="Left out: the first one the set works with.")
+    port: int | None = Field(None, ge=1, le=65535, description="Filled in when the app is saved.")
+
+    @field_validator("machine")
+    @classmethod
+    def _machine(cls, v: str) -> str:
+        return _match(NAME_RE, "machine name", v) or "" if v else ""
+
+    @field_validator("container")
+    @classmethod
+    def _container(cls, v: str) -> str:
+        if v and not re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$", v):
+            raise ValueError("not a container name")
+        return v
+
+    @model_validator(mode="after")
+    def _check(self) -> DatabaseChoice:
+        if self.use == "existing" and not self.machine:
+            raise ValueError("an existing database needs its machine")
+        if self.use == "bundled" and (self.machine or self.container):
+            raise ValueError("a bundled database is on the app's machine: leave machine and container out")
+        if self.use == "new" and self.container:
+            raise ValueError("container belongs to an existing database")
+        return self
+
+
+class AppNeeds(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    database: DatabaseChoice | None = None
+
+
 class App(BaseModel):
     """One installation of an app set on a machine (apps/<id>.yaml). Its modules come from the set and the answers
     each time they are needed (engine/appsets.py); nothing of them is written into the machine's file."""
@@ -491,6 +533,14 @@ class App(BaseModel):
     machine: str = Field(description="VM, container or physical host the app runs on. Fixed once it is saved.")
     values: dict[str, Any] = Field(default_factory=dict, description="Answers to the questions of the set (`ask`). A "
                                    "secret one goes to the secret store, or names an entry there (vault:<name>).")
+    needs: AppNeeds = Field(default_factory=AppNeeds, description="What the app uses of what is there already, when "
+                            "its set asks for it (`needs`). Left out: the set's default.")
+
+    @property
+    def machines(self) -> list[str]:
+        """Every machine the app has modules on: its own first, then the one of its database."""
+        db = self.needs.database
+        return list(dict.fromkeys([self.machine, *([db.machine] if db and db.machine else [])]))
 
     @field_validator("id", "set")
     @classmethod
