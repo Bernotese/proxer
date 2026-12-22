@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
+from . import auditlog
 from .hub import MAX_ARCHIVE, Hub, HubError
 
 log = logging.getLogger(__name__)
@@ -154,6 +155,8 @@ def register(app: FastAPI, *, hub: Hub, author: Callable[[Request], str | None],
 
         def upload() -> dict:
             with approvals(request):
-                return hub.upload(data, replace, author(request))
+                out = hub.upload(data, replace, author(request))
+            auditlog.note(", ".join(f"{i['id']} {i.get('version', '')}".strip() for i in out.get("installed", [])))
+            return out
 
         return await run_in_threadpool(upload)

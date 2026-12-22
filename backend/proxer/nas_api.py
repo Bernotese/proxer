@@ -17,6 +17,7 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
+from . import auditlog
 from .engine.nas import Adopt, NasRunner, desired_nfs
 from .engine.service import Engine
 from .integrations import IntegrationError, parse_config, provider_class
@@ -92,6 +93,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, get_integration: Cal
         is not there any more, 422 when it has settings Proxer cannot manage. Returns the NAS side with the
         new check."""
         _nas(integration_id)
+        auditlog.note(f"{integration_id}: {body.kind} {body.key}")
         try:
             with commit(request, f"proxer: manage {body.kind} {body.key} on connection {integration_id}"):
                 item = Adopt(store, engine.address, integration_id, body.kind, body.key, body.id, actor(request))

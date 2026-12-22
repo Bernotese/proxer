@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from . import auditlog
 from .access import Machines
 from .engine.backups import (
     ROLE,
@@ -300,6 +301,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, machines: Callable[[
         the job ``backup-setup`` that builds it all and the job ``backup-machines`` with the schedule. Nothing is
         changed on Proxmox or the NAS until ``backup-setup`` runs (POST /api/job-defs/backup-setup/run)."""
         m = body.machine
+        auditlog.note(m.name)
         nas_new, source = None, body.nfs
         # look at everything first: a half-written setup helps nobody
         taken = [w for w, hit in ((f"a connection '{body.id}'", store.get_integration(body.id)),

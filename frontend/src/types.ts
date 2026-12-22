@@ -286,6 +286,17 @@ export type LogLevel = 'debug' | 'info' | 'warning' | 'error'
 export interface LogLine { seq: number; t: number; level: LogLevel; logger: string; msg: string; trace?: string }
 export interface Logs { level: LogLevel; levels: LogLevel[]; size: number; lines: LogLine[] }
 
+export type AuditArea = 'run' | 'machine' | 'app' | 'module' | 'image' | 'job' | 'network' | 'connection' | 'secret' | 'backup' | 'settings' | 'account' | 'login'
+export type AuditVia = 'ui' | 'api' | 'mcp' | 'cli' | 'hook' | 'schedule' | 'system'
+/** One line of the audit log: `what` and `target` together are a sentence. `actor`: user:<name>, token:<name>, scheduler, hook, cli, unknown */
+export interface AuditEntry {
+  id: string; t: number; actor: string; via: AuditVia; area: AuditArea; what: string; target: string
+  outcome: 'ok' | 'refused' | 'failed' | 'running' | 'cancelled'
+  detail?: string; client?: string; run?: string; commits?: string[]
+}
+/** `actors`: everybody in the log, whatever the filter says */
+export interface AuditPage { entries: AuditEntry[]; more: boolean; actors: string[] }
+
 /** state: current (young enough), stale, missing (storages read, none found), unknown (not readable) */
 export interface ReplaceBackup {
   state: 'current' | 'stale' | 'missing' | 'unknown'

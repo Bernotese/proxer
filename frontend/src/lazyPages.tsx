@@ -18,6 +18,7 @@ const files = {
   CodeBrowser: () => import('./pages/CodeBrowser'),
   Jobs: () => import('./pages/Jobs'),
   History: () => import('./pages/History'),
+  Audit: () => import('./pages/Audit'),
   Logs: () => import('./pages/Logs'),
   Settings: () => import('./pages/Settings'),
   Backups: () => import('./pages/Backups'),
@@ -80,6 +81,7 @@ export const HostEditor = page(files.HostEditor, (m) => m.default)
 export const CodeBrowser = page(files.CodeBrowser, (m) => m.default)
 export const Jobs = page(files.Jobs, (m) => m.default)
 export const History = page(files.History, (m) => m.default)
+export const Audit = page(files.Audit, (m) => m.default)
 export const Logs = page(files.Logs, (m) => m.default)
 export const SettingsPage = page(files.Settings, (m) => m.default)
 export const Backups = page(files.Backups, (m) => m.default)

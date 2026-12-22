@@ -260,7 +260,7 @@ The "State" column is brought up to date as of 0.16; the version numbers the pla
 | LXC guests | many homelab services run better as containers | done: `type: container` |
 | Multi-node and HA | node picker, migrate, shared storage awareness | not planned (one list per node is shown; a node change replaces the VM) |
 | Dependencies between VMs | DB before app; outputs of one module as inputs of another | decided against (2026-12): app sets declare what they need |
-| Audit log | who changed what, through UI/API/token | partly: git author per commit, an audit trail for the secret store, the system log; a general audit log is open |
+| Audit log | who changed what, through UI/API/token | done: the page Audit log and `GET /api/audit`, besides the git author per commit, the audit trail of the secret store and the system log |
 | Health checks per module | "is nginx answering on :80?" shown in the UI | done: service checks of modules |
 | Patch management | `apt upgrade` window with reboot policy | done: update status, upgrade runs with an optional reboot, `upgrade` steps in scheduled jobs, and the automatic update and vulnerability check (`updates_interval_hours`, 0.8) |
 | Git remote push | off-box copy of the spec (a git remote) | done: git mirror over SSH |
@@ -332,7 +332,6 @@ management (subnets), the caddy module in the hub, signed release manifests, and
 
 Open, in no fixed order:
 
-- A change log in the UI (who did what through UI, API or token), beyond git authors and the secret store's audit trail.
 - NFS shares of a connected NAS offered for choice in module inputs.
 - Pending TrueNAS updates shown in the UI.
 - Signed release tags.

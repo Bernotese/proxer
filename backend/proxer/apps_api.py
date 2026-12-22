@@ -16,7 +16,7 @@ import yaml
 from fastapi import FastAPI, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from . import __version__, integrations
+from . import __version__, auditlog, integrations
 from .access import Machines, need
 from .certificates_api import check_target
 from .engine import appupdate, publish, setdraft, setshare
@@ -615,6 +615,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
     def create_app(body: AppIn, request: Request) -> dict:
         """Save a new app (apps/<id>.yaml). Missing modules are installed from the hub, shared ones are added to
         the machine's list. Nothing happens on the machine before the run ``app-install``."""
+        auditlog.note(body.app.id)
         if (store.apps_dir / f"{body.app.id}.yaml").exists():
             raise HTTPException(409, f"an app '{body.app.id}' exists already")
         return save(body, None, request)
@@ -856,6 +857,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         repo = body.repository or setshare.repository(store.load_settings().hub.sources)
         if not repo:
             raise HTTPException(422, "the hub is not on GitHub: name a `repository`")
+        auditlog.note(f"{set_id} {found.version}", f"to {repo}")
         token = store.vault.get(body.token_secret, actor(request))
         if not token:
             raise HTTPException(422, f"the secret store has no entry '{body.token_secret}'")

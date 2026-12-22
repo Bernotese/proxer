@@ -15,6 +15,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
+from . import auditlog
 from .engine import publish
 from .engine.proxy import ProxyImport, adopt, desired_hosts, owned_hosts
 from .engine.service import Engine
@@ -117,6 +118,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, get_integration: Cal
         host is read again; when it no longer has exactly these ``domains`` the answer is 409. Nothing
         changes on the proxy until the next proxy-apply run. Returns the proxy side with the new check."""
         _proxy(integration_id)
+        auditlog.note(f"{integration_id}: {', '.join(body.domains)}")
         try:
             adopt(store, engine.address, integration_id, body.host_id, body.domains, actor(request))
         except IntegrationError as e:
