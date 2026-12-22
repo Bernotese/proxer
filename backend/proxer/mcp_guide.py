@@ -468,7 +468,9 @@ Secrets of the set are generated on the first run. An answer of type secret goes
 `vault:<name>` to use an entry that exists.
 
 Change: save_app with the whole app and new values, then app-install. New version of the set (`update` in get_app):
-the same with that `version`.
+the same with that `version`. The preview says what changes. app-install then backs up the app's machines first; without
+a backup storage it stops, and options {backup: false} goes without (ask the user). Another major version of the app's
+database is refused: tell the user, do not work around it.
 save_app replaces the whole app: without `address` the next app-install takes its record and proxy host away.
 Remove: ask the user, then start_job('app-remove', id). Containers, DNS record and
 proxy host go; data, generated secrets and shared modules such as docker stay.

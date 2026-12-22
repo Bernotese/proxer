@@ -47,12 +47,32 @@ of the baseline are, and are written nowhere. They run in every configure, check
 | Save | `POST /api/apps` `{app}` | Installs missing modules from the hub, then one commit: `apps/<id>.yaml` and the machine's shared modules |
 | Install | run `app-install`, target = app id | The app's modules and those they need. The machine's other modules do not run |
 | Change | `PUT /api/apps/<id>`, then `app-install` | New answers, or another `version` of the set |
+| Update | `PUT /api/apps/<id>` with the new `version`, then `app-install` | See [Updates](#updates) |
 | Remove | run `app-remove`, target = app id | The `remove` steps of the app's own modules, then its file goes |
 | Forget | `DELETE /api/apps/<id>` | Only the file goes. What the app set up keeps running |
 
 **Removing an app deletes no data.** Its folders and volumes stay, and so do the passwords Proxer generated for it
 (`inputs/_app.<id>/...` in the secret store), because the data may need them: an app with the same id gets them again.
 Secrets a person typed in are deleted. A removal that fails leaves the app in the workspace and can be repeated.
+
+### Updates
+
+`update` in `GET /api/apps` names a newer version of the set in the workspace, `running` the one that is installed. Save
+the app with the new version, read the preview, then run `app-install`. Changing an image in a set of your own is an
+update too.
+
+- **A backup comes first.** The run backs up the app's machines with Proxmox, like `vm-backup`, the one with its database
+  too. No backup, no update: without a backup storage, or when the backup fails, nothing changes. The option
+  `backup: false` goes without one. A physical host needs it, because Proxmox cannot back that up.
+- **Only `app-install` updates.** A rollout or `configure` of the machine leaves an app whose update waits as it is and
+  says so in the log.
+- **The backup holds whole machines.** Restoring one also takes back everything else on it. Data on a NAS is not part of
+  it; the preview names it.
+- **When the update fails**, the log says how to go back. Proxer does not restore anything by itself. Repeating the run
+  within a day keeps the backup from before the update and makes no second one.
+- **The database keeps its major version.** An update that would start PostgreSQL 18 on data of PostgreSQL 17 is refused:
+  the server could not read it. The same holds for MariaDB, MySQL and MongoDB, up and down. Proxer reads the version
+  from the tag of the image; one without a version in its tag is not noticed.
 
 ### Does it answer?
 

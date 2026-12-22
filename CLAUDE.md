@@ -92,6 +92,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
     steps.py             The ten step types: package, apt_repo, file, template, directory, line,
                          download, service, user, command
     appsets.py           App sets: format, lint, from an app to its modules (Store.selections), what a compose file starts
+    appupdate.py         What an app-install changes about an app that runs; no jump of a database's major version
     setdraft.py          A draft of an app set from a compose file or from what runs in Docker on a machine
     setshare.py          An app set for others: private values out, archive, pull request to a hub on GitHub
     survey.py            What is on a machine that an app could use: Docker, database servers, storage (reads only)
