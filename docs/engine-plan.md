@@ -247,23 +247,23 @@ and shows the next run in the UI. Image `schedule:` fields and the drift interva
 
 ## 11. What was missing from the list
 
-The "State" column is the state as of 0.10; the version numbers the plan once gave are gone.
+The "State" column is brought up to date as of 0.16; the version numbers the plan once gave are gone.
 
 | Topic | Why it matters | State |
 |---|---|---|
 | Secrets | DB passwords, tokens: kept out of git, injected at runtime | done: the secret store (v0.5) |
-| Snapshots before risky changes | one-click rollback when an apply or module run breaks a VM | open |
+| Snapshots before risky changes | one-click rollback when an apply or module run breaks a VM | decided against (2026-12): roll back through the configuration in git |
 | Backups of VMs (vzdump/PBS jobs) | the brain should also own backup policy | done after 0.13 |
 | Notifications (ntfy, email, webhook) | drift found, build failed, schedule missed | done: Discord per job definition; global channels (Discord, ntfy, e-mail, webhook) for failed runs, image builds, certificates and backups, missed schedules, the git mirror, locked logins, new drift, findings and updates, changed machines and successful runs |
-| IP address management | avoid collisions, hand out static IPs from a range | open |
+| IP address management | avoid collisions, hand out static IPs from a range | done: subnets (Network > Addresses) |
 | DNS records (Pi-hole/AdGuard/Technitium) | `web01.lab` resolves without manual edits | built in 0.9: connections under Integrations (Pi-hole, AdGuard Home, Technitium, UniFi, Cloudflare), `dns-check` / `dns-apply` |
-| LXC guests | many homelab services run better as containers | open |
-| Multi-node and HA | node picker, migrate, shared storage awareness | open (one list per node is shown; a node change replaces the VM) |
-| Dependencies between VMs | DB before app; outputs of one module as inputs of another | open |
+| LXC guests | many homelab services run better as containers | done: `type: container` |
+| Multi-node and HA | node picker, migrate, shared storage awareness | not planned (one list per node is shown; a node change replaces the VM) |
+| Dependencies between VMs | DB before app; outputs of one module as inputs of another | decided against (2026-12): app sets declare what they need |
 | Audit log | who changed what, through UI/API/token | partly: git author per commit, an audit trail for the secret store, the system log; a general audit log is open |
-| Health checks per module | "is nginx answering on :80?" shown in the UI | open |
+| Health checks per module | "is nginx answering on :80?" shown in the UI | done: service checks of modules |
 | Patch management | `apt upgrade` window with reboot policy | done: update status, upgrade runs with an optional reboot, `upgrade` steps in scheduled jobs, and the automatic update and vulnerability check (`updates_interval_hours`, 0.8) |
-| Git remote push | off-box copy of the spec (a git remote) | open |
+| Git remote push | off-box copy of the spec (a git remote) | done: git mirror over SSH |
 | Importing existing VMs | adopt what already runs on the cluster | done in 0.8 (`engine/importer.py`, issue #4) |
 
 ## 12. Migration from the Terraform/Ansible version
@@ -325,18 +325,20 @@ Done after 0.13: TrueNAS as a connection (`nas-check` / `nas-apply`): state of p
 and SMB shares. Tested live against TrueNAS in a VM. LXC containers as machines (`type: container`), with
 system templates, volumes and import.
 Backups of the machines on a Proxmox Backup Server (`vm-backup`, `pbs-check` / `pbs-apply`, page Backups with a guided
-setup). Restore tests (`restore-test`): the newest backup as an isolated copy, checked and deleted again. A restore from
-Proxer is open.
+setup). Restore tests (`restore-test`): the newest backup as an isolated copy, checked and deleted again.
+Also since then, from the earlier open list: a git mirror of the workspace, service checks of modules, IP address
+management (subnets), the caddy module in the hub, signed release manifests, and app sets with their apps and the pages for them.
 
 Open, in no fixed order:
 
-- Snapshots before apply (and a rollback from the UI).
-- A general audit log (who did what through UI, API or token), beyond git authors and the
-  secret store's audit trail.
-- Git remote push: an off-box copy of the workspace.
-- Health checks per module.
-- A caddy module.
-- Multi-node: node picker, migration instead of replace, shared-storage awareness.
-- Dependencies between VMs, and outputs of one module as inputs of another.
-- Restore of a backup in place of a broken machine.
+- Restore of a backup in place of a broken machine, with one button.
+- A change log in the UI (who did what through UI, API or token), beyond git authors and the secret store's audit trail.
+- NFS shares of a connected NAS offered for choice in module inputs.
+- Pending TrueNAS updates shown in the UI.
 - Signed release tags.
+
+Decided against for now (2026-12):
+
+- Snapshots before apply: a change is rolled back through the configuration in git.
+- Dependencies between VMs: app sets declare what they need; for your own jobs, the order of the steps does.
+- Migration between nodes and failover of several nodes.

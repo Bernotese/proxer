@@ -66,7 +66,10 @@ After **Install** it:
 - installs Proxer, makes `/mnt/proxer-storage/snippets` writable for the container's `proxer`
   user, and ends with a `proxer doctor` report, the admin password and the backup passphrase.
   Both are shown once. **Store the backup passphrase outside the container** (password manager):
-  backups are encrypted with it and it is in no backup.
+  backups are encrypted with it and it is in no backup,
+- unless switched off in the form (`PROXER_RESTORE_NET=no`), adds the bridge `vmbrtest` (no port, no
+  address) to `/etc/network/interfaces` and a second network card on it to the container, for restore
+  tests.
 
 Why the shared storage: Proxmox cannot upload cloud-init snippets through its API. Proxer
 writes the vendor data that bakes `qemu-guest-agent` into images there, and downloads the
@@ -159,7 +162,7 @@ every VM next to your keys, so Proxer can log in even when a machine has its own
 - Disk import from the `import` content type (`import-from=`) needs PVE 8.4 or newer.
 - VMs and build VMs use `q35`, CPU `x86-64-v2-AES`, `virtio-scsi-single`, a serial console
   (Ubuntu cloud images expect it) and the guest agent.
-- Single node for now: `default_node` in Settings. Cluster support is a later release.
+- Tested on a single node: `default_node` in Settings. Multi-node clusters are not tested.
 
 ## Safety nets
 
