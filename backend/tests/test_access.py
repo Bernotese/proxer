@@ -63,9 +63,9 @@ def test_a_limited_account_sees_its_machines_only(team):
     c.post("/api/secrets", json={"name": "prod/key", "value": "example"})
     group(c, ["test01"], "read")
     assert olga.get("/api/auth/me").json()["machines"] == {"test01": ["read"]}
-    for path in ("vms", "hosts", "status", "plan", "rollout", "drift", "updates", "vulns", "jobs", "job-defs",
-                 "service-checks", "modules", "modules/timezone", "images", "settings", "baseline", "secrets",
-                 "secrets/usage", "secret-approvals", "nodes"):
+    for path in ("vms", "hosts", "status", "plan", "rollout", "open-changes", "drift", "updates", "vulns", "jobs",
+                 "job-defs", "service-checks", "modules", "modules/timezone", "images", "settings", "baseline",
+                 "secrets", "secrets/usage", "secret-approvals", "nodes"):
         r = olga.get(f"/api/{path}")
         assert r.status_code == 200, (path, r.text)
         assert "prod01" not in r.text, path
@@ -351,8 +351,8 @@ def test_every_route_is_open_filtered_or_closed_on_purpose(env):  # noqa: F811
         GET vms
         GET vms/{name}|PUT vms/{name}|DELETE vms/{name}|GET vms/{name}/status|GET vms/{name}/updates|GET hosts
         GET hosts/{name}|PUT hosts/{name}|DELETE hosts/{name}|GET hosts/{name}/analysis|POST hosts/{name}/preview
-        POST hosts/{name}/check|POST hosts/{name}/analyze|GET status|GET plan|GET rollout|GET drift|GET updates
-        GET vulns|GET service-checks|GET backups|POST preview|POST plan/preview|POST images/preview
+        POST hosts/{name}/check|POST hosts/{name}/analyze|GET status|GET plan|GET rollout|GET open-changes|GET drift
+        GET updates|GET vulns|GET service-checks|GET backups|POST preview|POST plan/preview|POST images/preview
         POST cron/preview|POST drift/adopt|GET jobs|GET jobs/{job_id}
         GET jobs/{job_id}/stream|POST jobs|POST jobs/{job_id}/cancel|POST jobs/{job_id}/rerun|GET job-defs
         GET job-defs/{job_id}|POST job-defs/{job_id}/run|GET secret-envs|GET secret-approvals

@@ -39,7 +39,7 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   window.history.replaceState(null, '', '#/rollout')
   rollout.mockReset(); startJob.mockReset(); vms.mockReset(); hosts.mockReset()
-  vms.mockResolvedValue([{}, {}, {}]); hosts.mockResolvedValue({ hosts: [{}] })
+  vms.mockResolvedValue(['web01', 'web02', 'db01'].map((name) => ({ vm: { name } }))); hosts.mockResolvedValue({ hosts: [{ host: { name: 'nas01' } }] })
   startJob.mockResolvedValue({ id: 'j1' })
   host = document.createElement('div')
   document.body.append(host)
@@ -174,15 +174,23 @@ describe('the reach of the drift check', () => {
     expect(button('Check drift')!.textContent!.trim()).toBe('Check drift on all machines')
   })
 
-  it('keeps the plain label on the fleet page and does not ask for the inventory', async () => {
+  it('keeps the plain label on the fleet page', async () => {
     rollout.mockResolvedValueOnce(plan([]))
     await render()
     await pickDrift()
     expect(button('Check drift')!.textContent!.trim()).toBe('Check drift')
-    expect(vms).not.toHaveBeenCalled()
     await click(button('Check drift'))
     expect(startJob).toHaveBeenCalledExactlyOnceWith('drift', null, { guests: true })
   })
+})
+
+it('offers every machine to pick, so that one without open changes can be rolled out too', async () => {
+  rollout.mockResolvedValueOnce(plan([]))
+  await render()
+  const pick = host.querySelector('select')!
+  expect([...pick.options].map((o) => o.textContent)).toEqual(['All machines', 'db01', 'nas01', 'web01', 'web02'])
+  await act(async () => { pick.value = 'db01'; pick.dispatchEvent(new Event('change', { bubbles: true })) })
+  expect(window.location.hash).toBe('#/rollout/db01')
 })
 
 describe('starting the run', () => {

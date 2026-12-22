@@ -241,7 +241,7 @@ export default function VmEditor({ name }: { name?: string }) {
           </div>
         </div>
         <div className="row gap wrap">
-          {!isNew && <RunButtons target={vm.name} quiet />}
+          {!isNew && <RunButtons target={vm.name} />}
           {can(name, 'delete') && !isNew && <button className="danger" title="Remove the machine from the spec. It stays on Proxmox until it is destroyed from the rollout page." onClick={remove}>Remove</button>}
           {isNew && <button onClick={() => go('/machines')}>Cancel</button>}
           {!canWrite ? <ReadOnlyNote role={role} />

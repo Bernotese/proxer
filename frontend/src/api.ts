@@ -11,7 +11,7 @@ import type { ChannelStatus, CommitDetail, NotifyChannel, NotifyEventInfo, Pendi
   BackupOverview, BackupServer, BackupSetup, BackupSetupIn, NasDetail, NasOverview, NasShareKind, ProxyDetail, ProxyImportEntry, ProxyNotImported, ProxyOptions,
   HubCatalog, HubImageAdded, HubImageDetail, HubInstallResult, HubPreview, HubUpdateResult, HubUpdates,
 } from './types'
-import type { GitRemoteStatus, GitRemoteTest } from './types'
+import type { GitRemoteStatus, GitRemoteTest, OpenChanges } from './types'
 
 export type ModuleBody = { spec?: ModuleSpec; yaml?: string; templates?: Record<string, string>; files?: Record<string, string> }
 
@@ -241,6 +241,7 @@ export const api = {
   saveWebhook: (name: string, url: string) => req<{ ok: boolean; name: string }>('POST', '/api/discord/webhooks', { name, url }),
   testWebhook: (webhook_secret: string, mention?: string | null) =>
     req<{ ok: boolean }>('POST', '/api/discord/test', { webhook_secret, mention: mention || null }),
+  openChanges: () => req<OpenChanges>('GET', '/api/open-changes'),
   rollout: (vm?: string) => req<Rollout>('GET', `/api/rollout${vm ? `?vm=${encodeURIComponent(vm)}` : ''}`),
   serviceChecks: (history = false) => req<ServiceReport>('GET', `/api/service-checks${history ? '?history=true' : ''}`),
   drift: () => req<Drift>('GET', '/api/drift'),

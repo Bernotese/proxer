@@ -830,3 +830,10 @@ export type UpdateStatus = {
   host: { available: boolean; reason: string }
   procedure: { steps: { where: string; command: string; what: string }[]; docs: string }
 }
+
+/** GET /api/open-changes: what is saved but not rolled out yet (proxer/openchanges.py). */
+export type OpenChange =
+  | { area: 'proxmox'; field: string; from?: unknown; to?: unknown }
+  | { area: 'guest'; module: string; what: 'added' | 'inputs' | 'module' | 'secret' }
+export interface OpenMachine { name: string; kind: 'new' | 'changed' | 'removed'; type: 'vm' | 'container' | 'host'; changes: OpenChange[] }
+export interface OpenChanges { count: number; machines: OpenMachine[] }

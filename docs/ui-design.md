@@ -112,7 +112,7 @@ everything.
 ```
  Proxer                Machines  Hosts  Updates  Images
  [ Search   Ctrl K ]   -------------------------------------------------------------------
-   Overview            Machines   4 machines  3 running     [New machine] [Review rollout]
+   Overview            Machines   4 machines  3 running     [Check drift] [New machine]
  > Machines            +-----------------------------------------------------------------+
    Network             | * gateway  running     2 vCPU 2 GB   10.0.0.101   CPU --  RAM -- |
    Backups             | * db-01    running     4 vCPU 8 GB   10.0.0.105   CPU -   RAM -- |
@@ -141,8 +141,10 @@ everything.
 - Content is centred, at most 1400px wide. Page header = title, a short line of facts beside it
   (`.title-row` + `.page-facts`), the actions on the right with the primary one outermost.
   A fact that filters the list below is a button `.fact.fact-switch` with `aria-pressed`; `.active` while it is set.
-- Plan, apply, configure and deploy have no buttons of their own in page headers: "Review rollout"
-  opens the Rollout page, which shows the plan and starts the run.
+- Plan, apply, configure and deploy have no buttons of their own in page headers. The Rollout
+  page shows the plan and starts the run. The way there is the bar with open changes (`OpenChangesBar`, on top of every
+  page, only while something is not rolled out). "Review rollout" stands on a machine's page, only while that machine
+  has open changes.
 - Three labels keep reading and changing apart: "Check software" (run `check`, changes nothing) and
   "Apply software" (run `configure`) on a machine or host, from `SoftwareButtons`, and "Review rollout"
   (a page, starts nothing). Tooltip and accessible name carry the target and the effect.

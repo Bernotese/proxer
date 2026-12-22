@@ -16,6 +16,7 @@ from pydantic import ValidationError
 
 from ..grants import freeze
 from ..models import VM, App, Host, Machine, ModuleSelection
+from ..openchanges import OpenChanges
 from ..proxmox import ProxmoxClient, ProxmoxError, StatusService
 from ..servicechecks import ServiceChecks
 from ..store import BASELINE_SECRETS, JOB_SECRETS, Store, input_secret_name
@@ -66,6 +67,8 @@ class Engine:
         self.template_http = None  # tests put an httpx.Client here (download of a container template)
         # The service checks of every machine and what they said last (proxer/servicechecks.py)
         self.service_state = ServiceChecks(store.state_dir / "service-checks")
+        # What of the spec is rolled out, for the changes that are not (proxer/openchanges.py)
+        self.open = OpenChanges(store, proxer_key)
         # Called with the service checks whose answer changed in a run: a service that is down or back.
         self.on_services: Callable[[list[dict]], None] | None = None
         self.certbot = None  # tests put a fake runner here (engine/certs.py: Runner)
@@ -148,8 +151,11 @@ class Engine:
         c = client or self.client()
         try:
             specs = self.store.vm_files()
-            return plan(c, self.store.load_settings(), [vm for _, vm in specs], self.proxer_key(),
-                        self.known_vmids(), broken=self.store.broken_vms(), files=[f for f, _ in specs])
+            s = self.store.load_settings()
+            p = plan(c, s, [vm for _, vm in specs], self.proxer_key(),
+                     self.known_vmids(), broken=self.store.broken_vms(), files=[f for f, _ in specs])
+            self.open.planned(p, s)
+            return p
         finally:
             if own:
                 c.close()
@@ -165,6 +171,7 @@ class Engine:
                 # Also after a replace: the rebuilt guest has a new host key and maybe a new address.
                 self.forget_host_key(name, vmid)
                 self.service_state.forget(name)  # nothing of what was checked is installed there yet
+                self.open.created(name, vmid)
                 self.store.record_address(name, vmid, [])
                 self.store.set_vmid(name, vmid)
                 created.append(name)
@@ -184,9 +191,10 @@ class Engine:
                 # The container exists whatever comes of this; the next run on it tries again.
                 self.guest(self.store.get_vm(vm.name) or vm, host, r, wait=90)
 
-            applier = VMApplier(c, self.store.load_settings(), self.proxer_key(), r, on_vmid, on_address, opts,
-                                on_login, self.template_http)
+            s = self.store.load_settings()
+            applier = VMApplier(c, s, self.proxer_key(), r, on_vmid, on_address, opts, on_login, self.template_http)
             ok = applier.run(p)
+            self.open.applied(applier.done, s)
             for vp in p.vms:
                 if vp.exists and not vp.vm.is_container and vp.vm.name not in applier.failed and any(
                         ch.kind == "update" and is_cloudinit(ch.field) for ch in vp.changes):
@@ -197,6 +205,7 @@ class Engine:
                     for name, vmid in applier.destroyed:
                         self.forget_host_key(name, vmid)
                         self.service_state.forget(name)
+                        self.open.orphan_gone(name, vmid)
                         if (out.get(name) or {}).get("vm_id") in (vmid, str(vmid)):
                             out.pop(name, None)
                     self.store.save_outputs(out)
@@ -263,6 +272,7 @@ class Engine:
                     applier.destroy(vp.vmid or 0, vp.node, vp.vm.name, container=vp.vm.is_container)
                     self.forget_host_key(vp.vm.name, vp.vmid)
                     self.service_state.forget(vp.vm.name)
+                    self.open.destroyed(vp.vm.name)
                     out = self.store.load_outputs()
                     out.pop(vp.vm.name, None)
                     self.store.save_outputs(out)
@@ -367,6 +377,8 @@ class Engine:
                 try:
                     assigned = [i for i, _, _ in self.store.selections(vm, baseline)]
                     ctx = vm_context(vm, host, self._pve_config(c, vm), assigned=assigned)
+                    was = self.open.guest_of(vm, mods, baseline) if modules is None and not remove else {}
+                    was = {k: m for k, m in was.items() if only is None or k in only}
                     res = run_modules(conn, ctx, sels, mods,
                                       run_secrets, r, check_only=check_only, vault=self.store.vault,
                                       actor=_actor(r), check=self.store.grants.checker(places, mods),
@@ -383,6 +395,8 @@ class Engine:
                 if not check_only and not remove and not res.error:
                     source = "" if modules is None else "job:" + (place or "").removeprefix(JOB_SECRETS)
                     self._services_applied(vm, source, res, [i for i in assigned if i not in only] if only else [])
+                if was:
+                    self.open.configured(vm.name, was, self.open.guest_of(vm, mods, baseline), res, check_only)
                 counts = ", ".join(f"{n} {k}" for k, n in sorted(res.counts().items())) or "nothing to do"
                 if not res.error:
                     r.log(f"{'✘' if res.failed else '✔'} {vm.name}: {counts}")
@@ -440,6 +454,7 @@ class Engine:
         """These modules are off the machine: so are their service checks and drift entries."""
         for key in keys:
             self.service_state.drop(name, key)
+        self.open.forget_modules(name, keys)
         drift = self.store.load_drift()
         if items := drift.get("items"):
             self.store.save_drift({**drift, "items": [

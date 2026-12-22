@@ -135,9 +135,10 @@ describe('Machines: filter', () => {
   it('says that the fleet-wide actions still cover all machines', async () => {
     await render()
     await click(counter('stopped'))
-    expect(text()).toContain('Showing 1 of 4 machines. “Check drift” and “Review rollout” still cover all 4.')
+    expect(text()).toContain('Showing 1 of 4 machines. “Check drift” still covers all 4.')
     await act(async () => root.unmount()); root = createRoot(box)
     await render(viewer)
-    expect(text()).toContain('Showing 1 of 4 machines. “Review rollout” still covers all 4.')
+    expect(text()).toContain('Showing 1 of 4 machines.')
+    expect(text()).not.toContain('still cover')
   })
 })

@@ -1409,6 +1409,13 @@ def get_rollout(request: Request, vm: str | None = None) -> dict:
                            only=_machines(request))
 
 
+@app.get("/api/open-changes")
+def get_open_changes(request: Request) -> dict:
+    """What is saved but not rolled out yet, per machine. Asks neither Proxmox nor a guest (openchanges.py), so it
+    is cheap enough for every page; what a rollout would really do is ``/api/rollout``."""
+    return engine.open.report(_machines(request))
+
+
 @app.get("/api/drift")
 def get_drift(request: Request) -> dict:
     d = store.load_drift() or {"checked": None, "items": [], "ok": True}

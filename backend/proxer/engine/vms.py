@@ -798,6 +798,7 @@ class VMApplier:
         self.c, self.s, self.key, self.r = client, s, proxer_key, report
         self.on_vmid, self.on_address, self.opts = on_vmid, on_address, opts
         self.failed: list[str] = []
+        self.done: list[VMPlan] = []  # the machines that are now as their spec says
         self.blocked = False  # set by run(): the plan has spec files that claim the same VM
         self.destroyed: list[tuple[str, int]] = []  # orphans (no longer in the spec) this run destroyed
 
@@ -844,6 +845,9 @@ class VMApplier:
                 continue
             try:
                 self._one(vp)
+                left_out = not self.opts.allow_replace and any(c.kind == "replace" for c in vp.changes)
+                if vp.vm.name not in self.failed and not left_out:
+                    self.done.append(vp)
             except (ProxmoxError, EngineError) as e:
                 self.r.log(f"✘ {vp.vm.name}: {e}")
                 self.r.event("vm", vm=vp.vm.name, status="failed", error=str(e))

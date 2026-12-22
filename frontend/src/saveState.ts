@@ -13,6 +13,10 @@ export const COMMIT_HEADER = 'X-Proxer-Commit'
 let last: SaveResult | null = null
 const listeners = new Set<() => void>()
 
+const savedListeners = new Set<() => void>()
+/** Called after every save to the workspace, whatever became of its commit. */
+export const onSave = (l: () => void) => { savedListeners.add(l); return () => { savedListeners.delete(l) } }
+
 export function setLastSave(result: SaveResult | null) {
   last = result
   for (const l of listeners) l()
@@ -23,6 +27,7 @@ export function noteSave(headers: Headers) {
   const v = headers.get(COMMIT_HEADER)
   if (v === null) return
   setLastSave({ commit: v === 'pending' || v === 'unchanged' ? null : v, pending: v === 'pending' })
+  for (const l of savedListeners) l()
 }
 
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } }

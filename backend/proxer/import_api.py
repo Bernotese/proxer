@@ -95,6 +95,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, proxer_key: Callable
                     store.record_address(vm.name, vm.vmid or 0, [])
         except ProxmoxError as e:
             raise HTTPException(502, str(e)) from e
+        engine.open.imported(vm.name for vm in vms)
         clear_status()
         log.info("import: %s wrote %d machine(s) from Proxmox: %s", actor(request), len(vms), names)
         return {"imported": [vm.name for vm in vms], "vms": entries}
@@ -120,6 +121,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, proxer_key: Callable
         except ProxmoxError as e:
             raise HTTPException(502, f"{e} (Proxer's API token must be allowed to change this VM: is it in "
                                      f"Proxer's pool?)") from e
+        engine.open.managed(name)
         clear_status()
         log.info("import: %s handed VM %s (%s) over to Proxer", actor(request), body.vmid, name)
         return {"ok": True, "vmid": body.vmid, "tags": tags}

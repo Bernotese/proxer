@@ -277,6 +277,10 @@ TOOLS: list[Tool] = [
                             "each guest would run, and the last drift check. Optional vm limits it to one machine.",
          "GET", lambda a: "/api/rollout", {"vm": S}, query=lambda a: {"vm": a["vm"]} if a.get("vm") else {},
          sample="/api/rollout"),
+    Tool("open_changes", "What is saved but not rolled out yet, per machine: changed fields, modules that are new or "
+                         "have new inputs, a new version or a new secret, new and removed machines. Quick, asks no "
+                         "machine; rollout_preview says what a deploy would really do.",
+         "GET", lambda a: "/api/open-changes", sample="/api/open-changes"),
     Tool("plan", "The Proxmox plan only: what an apply would change right now.", "GET", lambda a: "/api/plan",
          sample="/api/plan"),
     Tool("get_drift", "The last drift check: where Proxmox or a guest differs from the spec.", "GET",
