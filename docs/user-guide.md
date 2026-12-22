@@ -683,7 +683,7 @@ An existing machine shows the same four areas as tabs, in any order.
 | Type | **Virtual machine** or **Container (LXC)**, see [Containers](#containers-lxc). Fixed once the machine is saved. |
 | Name | Lowercase letters, digits and dashes, must start with a letter, at most 63 characters. It becomes the file name and the VM name. It cannot be renamed later. |
 | Description | Shown as the VM's notes in Proxmox |
-| Image | An image id, or a static template key. A new machine starts with the default image; without one, with the first image that is built. Changing it on an existing VM **replaces the VM**: it is destroyed and built again and all data on its disks is lost. That only happens in a run with the "Allow replacing" tick (see [Change a machine](#change-a-machine)). |
+| Image | An image id, or a static template key. A new VM starts with the default image; without one, with the first image that is built, or the first image defined. A container takes a system template instead ([Containers](#containers-lxc)). Changing it on an existing VM **replaces the VM**: it is destroyed and built again and all data on its disks is lost. That only happens in a run with the "Allow replacing" tick (see [Change a machine](#change-a-machine)). |
 | Node | Empty means `default_node`. Changing it on an existing VM replaces the VM in the same way. |
 | VM ID | Empty means the next free ID. Proxer writes the ID into the file after creating the VM. Locked once the VM exists on Proxmox. |
 | Tags | Comma separated. `proxer` is always added. |
@@ -2360,7 +2360,8 @@ and `destroy` (needs a target, or `options.all: true` for every VM in the spec).
 `apply` and `deploy` are `allow_destroy`, `destroy_vmids`, `allow_replace` and `replace_vms`. These
 are the options of ad-hoc runs; in the steps of a job definition they are refused.
 The other actions a job step can have ([section 9](#9-jobs-pipelines-runs-and-history)), such as
-`backup`, `vm-backup`, `restore-test`, `certificate` or `dns-apply`, can be started the same way.
+`vm-backup`, `restore-test`, `certificate` or `dns-apply`, can be started the same way, except `backup`
+(a job step or `proxer backup`).
 
 With `allow_replace`, pass the replacements you checked in the plan as `replace_vms` (the UI does):
 one entry per VM, `{"vmid": 120, "changes": [{"field", "current", "desired", "loses"}]}`, with the
@@ -2783,10 +2784,10 @@ Proxer is built for a trusted home network. Know these points:
   container too, and treat a plain archive like a password file.
 - **Installs are pinned.** A release installs the dependency versions recorded in its lockfiles,
   each Python package checked against its hash, so an install made later gets the same code as
-  one made on release day. From 0.13.0 on a release comes with a signed manifest, and the installers
-  check the fetched source against it before they use it
-  ([reference](reference.md#verified-installation)). Releases up to 0.12.0 and branches are not
-  signed: they pass with a warning.
+  one made on release day. From 0.13.0 on a release comes with a signed manifest, and by default
+  (`PROXER_VERIFY=auto`) the installers check the fetched source against it before they use it.
+  Releases up to 0.12.0 and branches are not signed: they pass with a warning (`require` refuses
+  them, `no` skips the check; [reference](reference.md#verified-installation)).
 - **AI agents (MCP):** give an agent a `read` token unless it really must start runs. What guests
   print (logs, package names) reaches the agent as text and could contain instructions.
 - **Workspace modules run with Proxer's rights on the guests.** Their templates run in a Jinja2
