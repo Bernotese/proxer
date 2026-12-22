@@ -71,7 +71,7 @@ export default function HostEditor({ name }: { name?: string }) {
     try {
       const r = await api.deleteHost(name)
       setFlash(`${name} was removed. ${r.note ?? ''}`)
-      leave(); go('/hosts')
+      leave(); go('/machines')
     } catch (e) { setError((e as Error).message) }
   }
   const was = out?.host
@@ -83,7 +83,7 @@ export default function HostEditor({ name }: { name?: string }) {
     <>
       <header className="page-head">
         <div>
-          <a className="muted small" href="#/hosts">← Hosts</a>
+          <a className="muted small" href="#/machines">← Machines</a>
           <h1>{isNew ? 'New host' : name}</h1>
         </div>
         <div className="row gap wrap">

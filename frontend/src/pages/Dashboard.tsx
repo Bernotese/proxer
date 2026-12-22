@@ -117,11 +117,11 @@ export default function Dashboard() {
         <section className="card stack-gap" aria-label="Getting started">
           <div className="empty">
             <h3>Nothing here yet</h3>
-            <p className="muted">Build an OS image, then create the first machine. A server that already runs is added under Hosts.</p>
+            <p className="muted">Build an OS image, then create the first machine. A server that already runs is added as hardware.</p>
             <div className="row gap wrap">
               {canWrite && <button onClick={() => go('/vms/new')}><Icon name="plus" />Create a machine</button>}
               <button onClick={() => go('/images')}>Go to images</button>
-              <button onClick={() => go('/hosts')}>Go to hosts</button>
+              <button onClick={() => go('/hosts')}>Go to hardware</button>
             </div>
           </div>
         </section>
@@ -328,9 +328,9 @@ function UpdatesCard({ updates, kinds }: { updates: Polled<{ vms: Record<string,
 function HostsCard({ hosts }: { hosts: Polled<{ hosts: HostOut[] }> }) {
   const list = hosts.data?.hosts ?? []
   return (
-    <Card title="Physical hosts" actions={<More href="#/hosts">Hosts</More>}>
+    <Card title="Physical hosts" actions={<More href="#/hosts">Hardware</More>}>
       <CardState loading={!hosts.data} error={hosts.error} what="the hosts" />
-      {hosts.data && list.length === 0 && <p className="dash-note muted">None. A server that already runs is added under Hosts and gets modules like a VM.</p>}
+      {hosts.data && list.length === 0 && <p className="dash-note muted">None. A server that already runs is added under Machines and gets modules like a VM.</p>}
       {list.length > 0 && (
         <ul className="dash-list">
           {list.map(({ host, connection }) => {

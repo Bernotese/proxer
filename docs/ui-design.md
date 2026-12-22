@@ -110,14 +110,15 @@ everything.
 ## Layout
 
 ```
- Proxer                Machines  Hosts  Updates  Images
+ Proxer                Machines  Updates  Images
  [ Search   Ctrl K ]   -------------------------------------------------------------------
-   Overview            Machines   4 machines  3 running     [Check drift] [New machine]
- > Machines            +-----------------------------------------------------------------+
-   Network             | * gateway  running     2 vCPU 2 GB   10.0.0.101   CPU --  RAM -- |
-   Backups             | * db-01    running     4 vCPU 8 GB   10.0.0.105   CPU -   RAM -- |
-   Activity            +-----------------------------------------------------------------+
-   Building blocks
+   Overview            Machines   4 machines  3 running    [Add hardware] [New machine]
+ > Machines            [ All 4 | Virtual machines 3 | Hardware 1 ]  [ Search            ]
+   Network             +-----------------------------------------------------------------+
+   Backups             | pve  [ db-01      | gateway |                                  ] |
+   Activity            | gateway  * running   10.0.0.101   2 CPU, 2 GB   CPU --  RAM - … |
+   Building blocks     | db-01    * running   10.0.0.105   4 CPU, 8 GB   CPU -   RAM - … |
+                       +-----------------------------------------------------------------+
 
  * pve
    Settings
@@ -146,8 +147,16 @@ everything.
   page, only while something is not rolled out). "Review rollout" stands on a machine's page, only while that machine
   has open changes.
 - Three labels keep reading and changing apart: "Check software" (run `check`, changes nothing) and
-  "Apply software" (run `configure`) on a machine or host, from `SoftwareButtons`, and "Review rollout"
-  (a page, starts nothing). Tooltip and accessible name carry the target and the effect.
+  "Apply software" (run `configure`) on a machine or host, from `SoftwareButtons` or the menu of its row, and
+  "Review rollout" (a page, starts nothing). Tooltip and accessible name carry the target and the effect.
+
+- **Actions of a row** are in a `<RowMenu>` (three dots) once there are more than two. Each entry has an icon and a
+  label; a note below it says what a run does, so no tooltip is needed. An entry that asks first ends with "…". Entries
+  that do not apply are left out, not greyed.
+- Machines, containers and hardware share **one list** (`VmList.tsx`). What a row shows comes from `MachineItem`
+  (`machineItems.ts`); a new kind of machine is a function that makes one.
+- The bar of a node (`.mem-bar`) shows parts of a whole by width: tinted = running, grey = stopped. The names in it are
+  a help only, the numbers are in the text above it and in its accessible name.
 
 ## Narrow screens
 
@@ -159,18 +168,16 @@ never scrolls sideways; a wide table scrolls inside its `.table-wrap`.
   closes on Escape, on a click outside and when the page changes.
 - Between 900px and 1400px the side bar takes 224px of the width: a breakpoint for page content has to count it in.
 - **A table whose columns do not fit gets a compact list** for these widths instead of a minimum
-  width. The hosts page is the pattern: `.host-list` shows name, state and the actions of each host,
-  and a "Details" button (`aria-expanded`, `aria-controls`) opens the other columns. Table and list
-  are built from the same cells (`parts()` in `Hosts.tsx`), CSS shows one of them (`.host-wide` is the
-  table), so the desktop table stays as it is.
+  width. The Machines page is the pattern: a row (`.mrow`) is a grid with named areas, and a breakpoint only
+  places the same cells anew, so nothing is built twice or hidden.
 - Controls stay links and buttons in reading order, so the keyboard reaches them without extra work.
 
 Manual check after a change to the navigation or a list page, in light and dark:
 
-1. At 390px open Hosts and Machines with a long name (40+ characters) in the list. Nothing is cut
+1. At 390px open Machines with a long name (40+ characters) in the list. Nothing is cut
    off, `document.documentElement.scrollWidth` equals `window.innerWidth`.
-2. Tab through the hosts list: name, "Details", the actions, in that order for each host. Enter on
-   "Details" opens and closes the details.
+2. Tab through the list: name, modules, backup, the three dots, in that order for each row. Enter on the dots opens the
+   menu with the focus on its first entry, the arrow keys move, Escape closes it and the focus is back on the dots.
 3. Open **More**: all areas are there, the open one is marked, Escape closes it and the focus is back on the
    button. The last line of a long page can be scrolled clear of the bottom bar.
 4. At 768px the same. At 1280px the hosts page shows the table and the side bar is there.
@@ -213,7 +220,7 @@ The pictures below still show the older layout and colours.
 
 Reuse the shared classes: `page-head`, `card` (or `<Card>`), `stack`, `split`, `grid`, `table`
 (wrap wide tables in `.table-wrap`), `tabs`/`tab`, `segmented`, `field`/`<Field>`, `chip`,
-`badge`/`<Badge>`, `<Led>`, `<Empty>` for empty states, `<Modal>` for dialogs (focus, Escape, focus
+`badge`/`<Badge>`, `<Led>`, `<RowMenu>` for the actions of a row, `<Empty>` for empty states, `<Modal>` for dialogs (focus, Escape, focus
 trap; a dialog that is not a `<Modal>` uses `useDialogFocus()` for the same), `<ListInput>` for list fields (keeps trailing commas and new lines while typing), `button.primary` for the one main action of
 a view (`<RunButtons quiet>` where a save button is that action), `button.danger` for removals. Put page CSS in its own section at the end of `index.css` and
 use tokens, never raw colours.

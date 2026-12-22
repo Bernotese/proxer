@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { UpdateReport } from '../types'
 import { NO_FILTER, hasUpdates, isFiltered, loadFilter, matches, matchesSearch, saveFilter, type MachineFacts } from './machineFilter'
 
-const m = (over: Partial<MachineFacts> = {}): MachineFacts => ({ name: 'web-01', ips: ['10.0.0.13'], vmid: 103, tags: ['prod', 'Edge'], state: 'ok', drift: 0, updates: false, ...over })
+const m = (over: Partial<MachineFacts> = {}): MachineFacts => ({ name: 'web-01', kind: 'vm', ips: ['10.0.0.13'], vmid: 103, tags: ['prod', 'Edge'], state: 'ok', drift: 0, updates: false, ...over })
 
 describe('matchesSearch', () => {
   it('finds a machine by name, IP address, VM ID and tag, whatever the case', () => {
@@ -36,6 +36,8 @@ describe('matches', () => {
     expect(matches(m({ updates: true }), { ...NO_FILTER, updates: true })).toBe(true)
     expect(matches(m(), { ...NO_FILTER, updates: true })).toBe(false)
     expect(matches(m(), NO_FILTER)).toBe(true)
+    expect(matches(m({ kind: 'host' }), { ...NO_FILTER, kind: 'host' })).toBe(true)
+    expect(matches(m(), { ...NO_FILTER, kind: 'host' })).toBe(false)
   })
 })
 
@@ -55,7 +57,7 @@ describe('the stored filter', () => {
 
   it('comes back as it was saved', () => {
     expect(loadFilter()).toEqual(NO_FILTER)
-    const f = { q: 'web', state: 'ok', drift: true, updates: false }
+    const f = { q: 'web', kind: 'container' as const, state: 'ok', drift: true, updates: false }
     saveFilter(f)
     expect(loadFilter()).toEqual(f)
     expect(isFiltered(loadFilter())).toBe(true)
@@ -67,7 +69,7 @@ describe('the stored filter', () => {
     expect(window.sessionStorage.length).toBe(0)
     window.sessionStorage.setItem('proxer.machines.filter', '{not json')
     expect(loadFilter()).toEqual(NO_FILTER)
-    window.sessionStorage.setItem('proxer.machines.filter', '{"q": 5, "state": 7, "drift": "yes"}')
+    window.sessionStorage.setItem('proxer.machines.filter', '{"q": 5, "kind": "toaster", "state": 7, "drift": "yes"}')
     expect(loadFilter()).toEqual(NO_FILTER)
   })
 })

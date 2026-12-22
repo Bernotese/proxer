@@ -125,7 +125,7 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/login.ts           useLoginForm(): state of the login page and of the "session expired" dialog
   src/me.ts              Who is logged in; useRole() gives canWrite / admin / can(machine, right) for hiding
                          write actions
-  src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), VmList (`#/machines`), VmEditor, Rollout,
+  src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), VmList (`#/machines`: VMs, containers and hosts), VmEditor, Rollout,
                          Images, Updates + Vulns, Jobs + JobEditor, ImportVms, Certificates, Subnets, Schedules, Modules + ModuleEditor, Secrets,
                          Integrations + IntegrationEditor, Variables, CodeBrowser,
                          History, Logs, Users, Settings, Login
