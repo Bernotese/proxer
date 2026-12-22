@@ -253,7 +253,7 @@ The "State" column is the state as of 0.10; the version numbers the plan once ga
 |---|---|---|
 | Secrets | DB passwords, tokens: kept out of git, injected at runtime | done: the secret store (v0.5) |
 | Snapshots before risky changes | one-click rollback when an apply or module run breaks a VM | open |
-| Backups of VMs (vzdump/PBS jobs) | the brain should also own backup policy | open |
+| Backups of VMs (vzdump/PBS jobs) | the brain should also own backup policy | done after 0.13 |
 | Notifications (ntfy, email, webhook) | drift found, build failed, schedule missed | done: Discord per job definition; global channels (Discord, ntfy, e-mail, webhook) for failed runs, image builds, certificates and backups, missed schedules, the git mirror, locked logins, new drift, findings and updates, changed machines and successful runs |
 | IP address management | avoid collisions, hand out static IPs from a range | open |
 | DNS records (Pi-hole/AdGuard/Technitium) | `web01.lab` resolves without manual edits | built in 0.9: connections under Integrations (Pi-hole, AdGuard Home, Technitium, UniFi, Cloudflare), `dns-check` / `dns-apply` |
@@ -324,6 +324,8 @@ a real mail provider are not tested.
 Done after 0.13: TrueNAS as a connection (`nas-check` / `nas-apply`): state of pools and disks, datasets, volumes, NFS
 and SMB shares. Tested live against TrueNAS in a VM. LXC containers as machines (`type: container`), with
 system templates, volumes and import.
+Backups of the machines on a Proxmox Backup Server (`vm-backup`, `pbs-check` / `pbs-apply`, page Backups with a guided
+setup). A restore from Proxer and a restore test are open.
 
 Open, in no fixed order:
 
@@ -335,5 +337,5 @@ Open, in no fixed order:
 - A caddy module.
 - Multi-node: node picker, migration instead of replace, shared-storage awareness.
 - Dependencies between VMs, and outputs of one module as inputs of another.
-- vzdump/PBS backup policies for the VMs.
+- Restore of a backup and an automatic restore test.
 - Signed release tags.

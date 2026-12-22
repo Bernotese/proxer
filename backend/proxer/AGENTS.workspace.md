@@ -185,7 +185,7 @@ A connection is one external application Proxer manages over its API. Types (`GE
 lists them with their `config` schema, supported versions and the rights the credentials need):
 `pihole`, `adguard`, `technitium`, `unifi`, `cloudflare`: all DNS; `technitium` and `cloudflare` can
 also set TXT records (capability `txt`). `npm` = Nginx Proxy Manager (capability `proxy`) and
-`truenas` = TrueNAS (capability `nas`), see below.
+`truenas` = TrueNAS (capability `nas`), `pbs` = Proxmox Backup Server (capability `backup`), see below.
 
 ```yaml
 id: lab-dns                 # = file name
@@ -296,6 +296,34 @@ connection. Item states as for proxy hosts. A dataset or share that is not Proxe
 alone until `POST /api/integrations/<id>/nas/adopt {kind: dataset|nfs|smb, key, id}` (ask the user first); the same call
 on a `foreign` item writes it into the connection as it is. `GET /api/integrations/<id>/nas/overview` reads pools,
 disks, alerts and utilisation. Pools, users, permissions, snapshots and deleting data: only in TrueNAS itself.
+
+### Backup connection (`type: pbs`, Proxmox Backup Server 4)
+
+```yaml
+id: pbs
+type: pbs
+endpoint: https://192.168.1.50:8007         # https only
+credentials: {username: proxer@pbs, secret: pbs/proxer}
+tls: {verify: true, ca: "-----BEGIN ..."}   # the server's own certificate; pbs-apply fills it when machine is set
+config:
+  datastore: backup
+  storage: pbs                              # its name as a storage in Proxmox VE
+  storage_user: pve@pbs                     # what Proxmox logs in with; storage_secret: NAME of its password
+  machine: pbs                              # the machine it runs on (never backed up itself), or left out
+  keep: {last: 0, daily: 7, weekly: 4, monthly: 3, yearly: 0}
+  prune_schedule: "04:30"                   # calendar events of Proxmox, not cron
+  gc_schedule: "sat 05:30"
+  verify_schedule: "sun 06:30"
+  verify_days: 30
+  verify_new: true
+  warn_hours: 48                            # older = overdue
+```
+
+Runs: `pbs-check` (changes nothing), `pbs-apply` (sets this on the server), `vm-backup` (backs up one machine, or every one;
+options `storage`, `mode`: snapshot|suspend|stop). For a new backup server use the guided setup instead of writing the
+files: `GET /api/backups/setup` lists the steps, `POST /api/backups/setup` with `{machine: {name, address, gateway}, nas +
+dataset | nfs, schedule, keep}` writes everything, then run the job `backup-setup`. One step is a command a person runs as
+root on the Proxmox host. `GET /api/backups` says which machine has no good backup. Proxer never removes a backup.
 
 ## Subnet file (`subnets/<id>.yaml`)
 
@@ -485,7 +513,8 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET /api/status`, `GET /api/vms/{name}/status`, `GET /api/nodes` | live status |
 | `GET /api/doctor` | readiness checks |
 | `GET /api/integrations/{id}/nas`, `GET .../nas/overview`, `POST .../nas/adopt` | NAS connection: last check (`report.items`); live state (pools, disks, alerts, load); take over a dataset or share |
-| `POST /api/jobs {action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `service-check` (ask the service checks of a machine, empty = all), `image-build`, `power` (`options.action`: start, stop, shutdown, reboot, reset), `updates` (option `vulns`), `upgrade` (target VM or `options.all`; options `apt`, `packages`, `docker`, `stacks`, `prune`, `reboot`, and `pilot` + `health_timeout` for a staged update), `dns-check`, `dns-apply` (target connection id or empty; option `delete`), `proxy-check`, `proxy-apply` (the same for proxy connections), `nas-check`, `nas-apply` (the same for NAS connections); `apply`/`deploy` options: `allow_destroy` + `destroy_vmids`, `allow_replace` |
+| `GET /api/backups`, `GET /api/backups/servers/{id}`, `GET/POST /api/backups/setup` | backups per machine with a state; a backup server read now; the guided setup |
+| `POST /api/jobs {action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `service-check` (ask the service checks of a machine, empty = all), `image-build`, `power` (`options.action`: start, stop, shutdown, reboot, reset), `updates` (option `vulns`), `upgrade` (target VM or `options.all`; options `apt`, `packages`, `docker`, `stacks`, `prune`, `reboot`, and `pilot` + `health_timeout` for a staged update), `dns-check`, `dns-apply` (target connection id or empty; option `delete`), `proxy-check`, `proxy-apply` (the same for proxy connections), `nas-check`, `nas-apply` (the same for NAS connections), `pbs-check`, `pbs-apply` (the same for backup connections, no option), `vm-backup` (target machine or empty = every one; options `storage`, `mode`); `apply`/`deploy` options: `allow_destroy` + `destroy_vmids`, `allow_replace` |
 | `GET /api/jobs`, `GET /api/jobs/{id}`, `GET /api/jobs/{id}/stream`, `POST /api/jobs/{id}/cancel\|rerun` | runs (SSE stream; `pipeline` = stage/step/host status) |
 | `GET /api/files`, `GET /api/history` | workspace files, git log |
 | `GET /api/history/{hash}` | one commit: its files with a bounded diff (credentials masked) and the runs that started from it |

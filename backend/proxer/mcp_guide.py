@@ -26,7 +26,8 @@ Words
 - run: one execution of an action (plan, apply, configure, deploy, ...). One run at a time.
 - job: a job definition, a saved pipeline of stages and steps with schedules and triggers. A run of a job is
   still a run.
-- connection: a link to another application (DNS server, Nginx Proxy Manager, TrueNAS).
+- connection: a link to another application (DNS server, Nginx Proxy Manager, TrueNAS,
+  Proxmox Backup Server).
 - secret store: encrypted entries in environments; specs hold only the names.
 
 How every change works
@@ -43,8 +44,8 @@ First calls in a new session: whoami (what your token may do), proxer_info, doct
 healthy), list_vms and status. With an admin token get_logs reads Proxer's own log when something fails
 outside a run.
 
-More: guide(topic) with machines, addresses, software, images, runs, updates, import, connections, jobs, secrets,
-safety, files, limits.
+More: guide(topic) with machines, addresses, software, images, runs, updates, import, connections, backups, jobs,
+secrets, safety, files, limits.
 """
 
 MACHINES = """\
@@ -302,6 +303,34 @@ start_job('certificate', id). list_certificates shows state and expiry. The cert
 store; renewal is automatic. options.force renews before it is due.
 """
 
+BACKUPS = """\
+# Backups of the machines
+
+Proxmox makes them (vzdump) and a Proxmox Backup Server keeps them, deduplicated, usually on a NAS.
+
+Look: list_backups gives every machine with its newest backups and a state: ok, overdue, failed (the backup did not
+pass the verification), missing, unknown (a storage could not be read) or none (nothing to back up).
+get_backup_server(id) shows space, deduplication and the last retention, garbage collection and verification.
+
+Back up now: start_job('vm-backup', name), or without a target every machine, one after the other. A failed machine does
+not stop the others. Then get_job(id, wait=50); a first backup can take hours.
+
+Set up a backup server
+1. get_backup_setup: what exists already, and the NAS connections (`nas`) that can hold the data.
+2. Ask the user for a free fixed address and where the data goes, then create_backup_setup(machine, nas + dataset, or
+   nfs, schedule, keep). It writes the workspace only.
+3. run_job_def('backup-setup') and get_job(id, wait=50): it creates the dataset, the share and the machine and sets the
+   retention. A new datastore can take up to an hour; when the job ends before that, run it again.
+4. get_backup_setup: the step `proxmox` holds a command. Give it to the user: root has to run it on the Proxmox host.
+   It asks for a password, the secret named in the step; the user can copy it on the page Backups. Do not run or work
+   around this step.
+5. start_job('vm-backup'), then list_backups.
+
+Rules: retention is config.keep of the connection (save_integration, then start_job('pbs-apply', id)); smaller numbers
+make the server remove old backups, so ask the user first. No tool removes a backup. The machine of the backup
+server is never backed up itself. A restore is done by a person in Proxmox.
+"""
+
 JOBS = """\
 # Job definitions: pipelines, schedules, triggers
 
@@ -412,6 +441,7 @@ TOPICS: dict[str, tuple[str, str]] = {
     "updates": ("Update checks, vulnerabilities, staged upgrades", UPDATES),
     "import": ("Take over existing Proxmox VMs and physical hosts", IMPORT),
     "connections": ("DNS, reverse proxy, NAS and certificates", CONNECTIONS),
+    "backups": ("Backups of the machines, setting up a backup server", BACKUPS),
     "jobs": ("Job definitions, schedules, host scopes", JOBS),
     "secrets": ("Secret store, references, approvals", SECRETS),
     "safety": ("Safety rules, when to ask the user, what errors mean", SAFETY),

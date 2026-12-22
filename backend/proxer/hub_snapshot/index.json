@@ -721,6 +721,28 @@
         }
       ]
     },
+    "proxmox-backup-server": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/proxmox-backup-server/proxmox-backup-server-1.0.0.tar.gz",
+          "category": "Backup",
+          "conflicts": [],
+          "description": "Proxmox Backup Server with a datastore on a NAS (NFS), and the accounts Proxer and Proxmox VE need.",
+          "homepage": "https://www.proxmox.com/en/products/proxmox-backup-server/overview",
+          "icon": "disc",
+          "min_proxer": "0.13.0",
+          "name": "Proxmox Backup Server",
+          "os": [
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "bf1cb4ed874f13cef7cdb5b8b96b436727fd6134b7e064fdb52283ab8c70c011",
+          "size": 5200,
+          "version": "1.0.0"
+        }
+      ]
+    },
     "qemu-guest-agent": {
       "latest": "1.0.0",
       "versions": [

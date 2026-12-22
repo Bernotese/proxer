@@ -1,6 +1,6 @@
 import { liveState } from '../components/LiveStatus'
 import { machineHref } from '../machines'
-import type { CertificateOut, Drift, HostOut, Job, ScheduleRow, ServiceMachine, StatusReport, UpdateReport, VMOut } from '../types'
+import type { BackupOverview, CertificateOut, Drift, HostOut, Job, ScheduleRow, ServiceMachine, StatusReport, UpdateReport, VMOut } from '../types'
 import { runTitle } from './jobUtils'
 
 /** Pending package and container image updates of one machine. */
@@ -69,6 +69,7 @@ export type DashboardData = {
   services: ServiceMachine[]
   certificates: CertificateOut[]
   schedules: ScheduleRow[]
+  backups?: BackupOverview | null
   /** workspace files Proxer cannot read: kind → file → error */
   broken: Record<string, Record<string, string>>
 }
@@ -119,6 +120,14 @@ export function attention(d: DashboardData, now: number): AttentionItem[] {
     } else if (s.state === 'expiring') {
       items.push({ key: `cert-${c.id}`, tone: 'warn', text: `Certificate ${c.id} expires${s.days_left != null ? ` in ${plural(s.days_left, 'day')}` : ' soon'}`, href: `#/certificates/${encodeURIComponent(c.id)}` })
     }
+  }
+  // only once there is a backup server: without one, "no backup" is a choice and not a fault
+  if (d.backups?.connections.length && !d.backups.error) {
+    const of = (...s: string[]) => d.backups!.machines.filter((m) => s.includes(m.state)).map((m) => m.name)
+    const bad = of('failed')
+    const none = of('missing', 'overdue')
+    if (bad.length) items.push({ key: 'backup-failed', tone: 'bad', text: `The newest backup of ${plural(bad.length, 'machine')} is damaged`, detail: names(bad), href: '#/backups' })
+    if (none.length) items.push({ key: 'backup-missing', tone: 'warn', text: `${plural(none.length, 'machine')} without a recent backup`, detail: names(none), href: '#/backups' })
   }
   const reports = Object.values(d.updates)
   const security = reports.filter((r) => !r.error && (r.summary?.security ?? 0) > 0)

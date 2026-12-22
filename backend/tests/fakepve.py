@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import itertools
 import re
+import time
 from urllib.parse import parse_qs
 
 import httpx
@@ -48,6 +49,9 @@ class FakePVE:
                         _template("debian-13-standard_13.1-2_arm64.tar.zst"),
                         _template("alpine-3.22-default_20250617_amd64.tar.xz"),
                         _template("debian-12-turnkey-core_18.1-1_amd64.tar.gz", section="turnkeylinux")]
+        self.permissions: dict[str, dict] = {"/": {"VM.Backup": 1}}  # GET /access/permissions
+        self.hold_backups = False  # a vzdump task runs until it is stopped
+        self.backup_errors: dict[int, tuple[str, list[str]]] = {}  # VM ID -> (exit status, log lines)
 
     # --- setup helpers -------------------------------------------------------
     def add_vm(self, vmid: int, name: str, template: bool = False, tags: str = "", status: str = "stopped",
@@ -106,6 +110,24 @@ class FakePVE:
         self.tasks[upid] = {"type": kind, "exitstatus": "ERROR: failed" if kind in self.fail_tasks else "OK"}
         return upid
 
+    def _vzdump(self, data: dict) -> str:
+        """A backup like Proxmox makes it: a refusal shows only in the task."""
+        vmid, storage = int(data["vmid"]), data["storage"]
+        if not any(s["storage"] == storage for s in self.storages):
+            raise ValueError(f"storage '{storage}' does not exist")
+        upid = self._upid("vzdump", vmid)
+        t = self.tasks[upid]
+        if vmid in self.backup_errors:
+            t["exitstatus"], t["log"] = self.backup_errors[vmid]
+        elif self.hold_backups:
+            t["status"], t["log"] = "running", ["INFO:   3% (1.0 GiB of 32.0 GiB) in 3s, read: 341.3 MiB/s"]
+        else:
+            t["log"] = ["INFO: starting new backup job", "INFO: 100% (3.5 GiB of 3.5 GiB) in 9s, read: 1 MiB/s",
+                        "INFO: backup was done incrementally, reused 3.40 GiB (97%)",
+                        f"INFO: Finished Backup of VM {vmid} (00:00:09)"]
+            self.add_backup(vmid, time.time(), storage, verification={"state": "ok"})
+        return upid
+
     def _row(self, vm: dict) -> dict:
         c = vm["config"]
         template = int(c.get("template", 0))
@@ -161,9 +183,22 @@ class FakePVE:
                     return httpx.Response(400, json={"data": None, "errors": {"vmid": "VM 9000 already exists"}})
                 return str(params["vmid"])
             return str(max([99, *[v for v in self.vms if v < 9000]]) + 1)
+        if method == "GET" and path == "/access/permissions":
+            return self.permissions
+        if method == "POST" and path == f"/nodes/{n}/vzdump":
+            return self._vzdump(data)
+        m = re.fullmatch(rf"/nodes/{n}/tasks/(UPID:[^/]+)", path)
+        if m and method == "DELETE":
+            self.tasks[m.group(1)].update(status="stopped", exitstatus="interrupted by signal")
+            return None
         m = re.fullmatch(rf"/nodes/{n}/tasks/(UPID:[^/]+)/(status|log)", path)
         if m:
             t = self.tasks[m.group(1)]
+            if m.group(2) == "log" and "log" in t:
+                start = int(params.get("start", 0))
+                return [{"n": i, "t": x} for i, x in enumerate(t["log"], 1)][start:start + int(params["limit"])]
+            if m.group(2) == "status" and t.get("status") == "running":
+                return {"status": "running", "type": t["type"]}
             if m.group(2) == "log":
                 return [{"n": 1, "t": f"task {t['type']}"}, {"n": 2, "t": t["exitstatus"]}]
             return {"status": "stopped", "exitstatus": t["exitstatus"], "type": t["type"]}

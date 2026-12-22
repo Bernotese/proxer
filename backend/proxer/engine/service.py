@@ -859,6 +859,22 @@ class Engine:
 
         return NasRunner(self.store, self.address, _actor(r)).run(r, ids, apply, delete)
 
+    # --- backups of the machines -------------------------------------------------------
+    def pbs(self, r: Reporter, ids: list[str] | None = None, apply: bool = False) -> bool:
+        """Check (``apply`` false) or apply the settings of the datastores of the named backup connections, or of
+        every enabled one. False when one had an error; differences are not errors."""
+        from .backups import PbsRunner
+
+        return PbsRunner(self, _actor(r)).run(r, ids, apply)
+
+    def vm_backup(self, r: Reporter, names: list[str] | None = None, opts: dict[str, Any] | None = None,
+                  picked: bool = True) -> bool:
+        """Back up machines with Proxmox (vzdump), one after the other; ``names`` None: every one on Proxmox.
+        ``picked`` false: the names come from a scope like "all", so one not on Proxmox yet is left out."""
+        from .backups import VmBackup
+
+        return VmBackup(self, _actor(r)).run(r, names, opts or {}, picked)
+
     # --- certificates ------------------------------------------------------------------
     def certificates(self, r: Reporter, target: str | None = None, force: bool = False,
                      on_each: Callable[[str, str], None] | None = None) -> bool:

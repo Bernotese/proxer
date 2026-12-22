@@ -961,12 +961,23 @@ class NasApplyOpts(_Opts):
     delete: StrictBool = True  # also remove shares Proxer owns that are no longer wanted (their files stay)
 
 
+class VmBackupOpts(_Opts):
+    # the storage in Proxmox VE the backup goes to; left out = the one of the backup connection
+    storage: StrictStr | None = None
+    mode: Literal["snapshot", "suspend", "stop"] = "snapshot"
+
+    @field_validator("storage")
+    @classmethod
+    def _storage(cls, v: str | None) -> str | None:
+        return _match(STORAGE_RE, "storage name", v) if v else None
+
+
 class CertificateOpts(_Opts):
     force: StrictBool = False  # renew although the certificate is not due yet
 
 
 OPTION_MODELS: dict[str, type[_Opts]] = {"dns-apply": DnsApplyOpts, "proxy-apply": ProxyApplyOpts,
-                                         "nas-apply": NasApplyOpts,
+                                         "nas-apply": NasApplyOpts, "vm-backup": VmBackupOpts,
                                          "certificate": CertificateOpts,
                                          "apply": ApplyOpts, "deploy": ApplyOpts, "destroy": DestroyOpts,
                                          "drift": DriftOpts, "power": PowerOpts, "upgrade": UpgradeOpts,
@@ -987,10 +998,12 @@ def check_options(action: str, options: dict[str, Any] | None) -> dict[str, Any]
 # --- job definitions (pipelines) -----------------------------------------------------------------
 JobDefAction = Literal["configure", "check", "apply", "deploy", "plan", "drift", "updates", "upgrade",
                        "image-build", "power", "backup", "dns-check", "dns-apply", "proxy-check", "proxy-apply",
-                       "nas-check", "nas-apply", "certificate", "service-check"]
+                       "nas-check", "nas-apply", "pbs-check", "pbs-apply", "vm-backup", "certificate",
+                       "service-check"]
 # Actions whose `target` names a connection (integrations/<id>.yaml); empty = every enabled connection
-# with that capability (DNS for dns-*, proxy for proxy-*, nas for nas-*).
-INTEGRATION_ACTIONS = ("dns-check", "dns-apply", "proxy-check", "proxy-apply", "nas-check", "nas-apply")
+# with that capability (DNS for dns-*, proxy for proxy-*, nas for nas-*, backup for pbs-*).
+INTEGRATION_ACTIONS = ("dns-check", "dns-apply", "proxy-check", "proxy-apply", "nas-check", "nas-apply", "pbs-check",
+                       "pbs-apply")
 # Names in the secret store (proxer/vault.py)
 VAULT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,127}$")
 PARAM_RE = re.compile(r"^[a-z_][a-z0-9_]{0,39}$")
@@ -1031,8 +1044,9 @@ class PipelineStep(BaseModel):
     ``modules`` (configure/check/deploy): null runs each VM's own modules incl. the baseline; a list
     runs exactly these modules with these inputs on every host (like a playbook against the inventory).
     ``target``: the image id for image-build (empty = every image), the connection id for dns-check,
-    dns-apply, proxy-check, proxy-apply, nas-check and nas-apply (empty = every enabled DNS, proxy or NAS
-    connection), the certificate id for certificate (empty = every enabled certificate that is due).
+    dns-apply, proxy-check, proxy-apply, nas-check, nas-apply, pbs-check and pbs-apply (empty = every enabled
+    DNS, proxy, NAS or backup connection), the certificate id for certificate (empty = every enabled
+    certificate that is due).
     """
     name: str = Field(min_length=1, max_length=80)
     action: JobDefAction
@@ -1066,8 +1080,8 @@ class PipelineStep(BaseModel):
         if self.action == "upgrade" and "all" in self.options:
             raise ValueError("options.all: the host scope picks the machines of a step")
         if self.target and self.action not in ("image-build", "certificate", *INTEGRATION_ACTIONS):
-            raise ValueError("target is only for image-build (the image id), the dns-* and proxy-* "
-                             "actions (the connection id) and certificate (the certificate id)")
+            raise ValueError("target is only for image-build (the image id), the dns-*, proxy-*, nas-* and "
+                             "pbs-* actions (the connection id) and certificate (the certificate id)")
         return self
 
 
@@ -1464,7 +1478,7 @@ NOTIFY_EVENTS: dict[str, EventInfo] = {
                             "update check that keeps failing on its schedule is reported once."),
     "image_failed": EventInfo("Image build failed", "Also inside a job that allows the step to fail"),
     "certificate_failed": EventInfo("Certificate renewal failed", "Also the first issue"),
-    "backup_failed": EventInfo("Backup failed", "Backup steps of jobs and Proxer's own nightly backup"),
+    "backup_failed": EventInfo("Backup failed", "Backups of machines and Proxer's own nightly backup"),
     "schedule_missed": EventInfo("Schedule missed", "A scheduled job that waited too long for another run, or could "
                                  "not start"),
     "git_failed": EventInfo("Git mirror failed", "The first push that fails, until one works again"),

@@ -27,14 +27,17 @@ const ACTIONS: { id: JobDefAction; label: string; help: string }[] = [
   { id: 'proxy-apply', label: 'Proxy apply', help: 'Proxy connections: create and update the proxy hosts, upload renewed certificates from the secret store, remove Proxer’s own hosts that are no longer wanted' },
   { id: 'nas-check', label: 'NAS check', help: 'NAS connections (TrueNAS): which datasets, volumes and shares are missing, different or in conflict (read-only)' },
   { id: 'nas-apply', label: 'NAS apply', help: 'NAS connections: create and update datasets, volumes and shares, remove Proxer’s own shares that are no longer wanted. Data is never deleted' },
+  { id: 'vm-backup', label: 'Machine backup', help: 'Back up the machines with Proxmox, one after the other (Backups page). The backup server itself is left out' },
+  { id: 'pbs-check', label: 'Backup server check', help: 'Backup connections (Proxmox Backup Server): do retention and verification match the connection (read-only)' },
+  { id: 'pbs-apply', label: 'Backup server apply', help: 'Backup connections: set retention, garbage collection and verification. No backup is removed by this step itself' },
   { id: 'certificate', label: 'Certificate', help: 'Issue or renew a Let’s Encrypt certificate (Certificates page)' },
-  { id: 'backup', label: 'Backup', help: 'Back up the workspace and Proxer config' },
+  { id: 'backup', label: 'Proxer’s own backup', help: 'Back up the workspace and Proxer’s own configuration, not the machines' },
 ]
 /** Actions on connections: the capability a connection needs for them, and its word in the UI. */
 const CONNECTION: Partial<Record<JobDefAction, { capability: string; word: string }>> = Object.fromEntries(
-  ([['dns', 'DNS'], ['proxy', 'proxy'], ['nas', 'NAS']] as const).flatMap(([capability, word]) => ['check', 'apply'].map((a) => [`${capability}-${a}`, { capability, word }])),
+  ([['dns', 'dns', 'DNS'], ['proxy', 'proxy', 'proxy'], ['nas', 'nas', 'NAS'], ['pbs', 'backup', 'backup']] as const).flatMap(([prefix, capability, word]) => ['check', 'apply'].map((a) => [`${prefix}-${a}`, { capability, word }])),
 )
-const SCOPED: JobDefAction[] = ['configure', 'check', 'deploy', 'apply', 'updates', 'upgrade', 'power', 'service-check']
+const SCOPED: JobDefAction[] = ['configure', 'check', 'deploy', 'apply', 'updates', 'upgrade', 'power', 'service-check', 'vm-backup']
 const MODULES: JobDefAction[] = ['configure', 'check', 'deploy']
 
 const newStep = (n = 1): PipelineStep => ({
@@ -193,7 +196,7 @@ function StepEditor({ step, index, count, vms, mods, images, connections, secret
         </Field>
       </div>
       {SCOPED.includes(step.action) && <HostPicker scope={step.hosts} vms={vms} onChange={(hosts) => set({ hosts })} />}
-      {['apply', 'deploy', 'power'].includes(step.action) && vms.some((v) => v.kind === 'host') && (
+      {['apply', 'deploy', 'power', 'vm-backup'].includes(step.action) && vms.some((v) => v.kind === 'host') && (
         <p className="muted small">{step.action === 'deploy' ? 'On physical hosts this only runs the modules.' : 'Physical hosts have no VM on Proxmox: this step leaves them out.'}</p>
       )}
       {step.action === 'image-build' && (
@@ -214,6 +217,21 @@ function StepEditor({ step, index, count, vms, mods, images, connections, secret
       )}
       {step.action === 'proxy-apply' && (
         <label className="check"><input type="checkbox" checked={o.delete !== false} onChange={(e) => opt('delete', e.target.checked)} /> remove proxy hosts Proxer owns that are no longer wanted, and superseded certificate uploads</label>
+      )}
+      {step.action === 'vm-backup' && (
+        <div className="row gap">
+          <Field label="Storage in Proxmox" hint="Empty = the storage of the backup connection">
+            <input className="mono" value={typeof o.storage === 'string' ? o.storage : ''} placeholder="pbs" onChange={(e) => {
+              const { storage: _s, ...rest } = o
+              set({ options: e.target.value.trim() ? { ...rest, storage: e.target.value.trim() } : rest })
+            }} />
+          </Field>
+          <Field label="Mode" hint="Snapshot keeps the machine running; the others pause or stop it for a consistent copy">
+            <select value={typeof o.mode === 'string' ? o.mode : 'snapshot'} onChange={(e) => opt('mode', e.target.value)}>
+              <option value="snapshot">Snapshot</option><option value="suspend">Suspend</option><option value="stop">Stop</option>
+            </select>
+          </Field>
+        </div>
       )}
       {step.action === 'nas-apply' && (
         <label className="check"><input type="checkbox" checked={o.delete !== false} onChange={(e) => opt('delete', e.target.checked)} /> remove shares Proxer owns that are no longer wanted (their files stay)</label>

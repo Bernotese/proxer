@@ -203,6 +203,7 @@ the workspace holds at that moment, so existing jobs keep running.
 | `dns.py` | DNS records on connections: wanted records from the spec, diff with ownership, apply, take over (see Integrations). |
 | `proxy.py` | Proxy hosts on a proxy connection (Nginx Proxy Manager): wanted hosts, diff with ownership, certificates from the secret store, apply, take over, import (see Integrations). |
 | `nas.py` | Datasets, volumes, NFS and SMB shares on a NAS connection (TrueNAS): diff with ownership, apply, take over (see Integrations). |
+| `backups.py` | Backups of the machines: settings of a backup server's datastore (check, apply, certificate pinning), vzdump runs, what is backed up when. |
 | `certs.py` | Let's Encrypt certificates: when one is due, the Certbot run, the DNS-01 hooks, the write to the secret store, the deploy job afterwards. |
 | `dnscheck.py` | A minimal DNS client: is a TXT record on every authoritative name server of its zone? |
 | `cron.py` | Five-field cron plus `@hourly/@daily/@weekly/@monthly`. |
@@ -342,6 +343,26 @@ pinned version, because 25.10.9 fails on its own older versions. Faked in `tests
 Identities are the full dataset name, the path of an NFS share and the name of an SMB share. Ownership is saved after
 every step and is void when the NAS reports another host id. The overview is read live and cached for ten seconds; a part
 that fails is null and named in `notes`.
+
+**Backups (`integrations/pbs.py`, `engine/backups.py`, `backups_api.py`).**
+Capability `backup`; the provider `pbs` speaks the REST API of Proxmox Backup Server 4 (ticket login or API token). It has
+no method that removes a backup or a datastore. Faked in `tests/fakepbs.py`.
+
+```
+ pbs-check / pbs-apply (connection):
+   apply only: certificate of config.machine over SSH → pinned in tls.ca (one commit)
+   wanted = config: keep, schedules      actual = /config/datastore, /config/prune, /config/verify
+   diff   → ok | create | update | conflict (a foreign retention job) | foreign; own jobs: proxer-<datastore>
+ vm-backup (machines):
+   per machine: tag proxer? → POST /nodes/<n>/vzdump (remove=0) → follow the task; cancel stops it
+   left out: the machine the backup server runs on
+ GET /api/backups: storages with content "backup" → backups by VM ID → state; jobs that cover the machine
+```
+
+A `tls.ca` that holds only the server's own certificate (CA:FALSE) is pinned: exactly this certificate is accepted,
+whatever name it carries. Proxer's token needs `VM.Backup` on its pool and `Datastore.AllocateSpace` and `Datastore.Audit`
+on the one storage. The installer does not grant them; `host_command()` builds the command for root, without a secret in
+it. `POST /api/backups/setup` only writes the workspace, through the same functions as the single routes.
 
 ### Certificates
 
@@ -540,7 +561,10 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/integrations/{id}/nas` | NAS connection, without asking the NAS: the last check or apply (`report`: `items`, `counts`) and the wanted NFS shares with their machines resolved (`nfs`) |
 | GET | `/api/integrations/{id}/nas/overview` | Read from the NAS now (at most ten seconds old): `system`, `pools`, `disks`, `alerts`, `load`, `update`; null parts are explained in `notes` |
 | POST | `/api/integrations/{id}/nas/adopt` | Take over a dataset or share `{kind, key, id}`: a conflict becomes Proxer's, anything else is also written into the connection (one commit). 409 when it is gone, 422 when an entry cannot hold its settings. Changes nothing on the NAS |
-| POST | `/api/jobs` `{action, target, options}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `service-check`, `image-build`, `power`, `updates`, `upgrade`, `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply`, `nas-check`, `nas-apply` (target = connection id), `certificate` (target = certificate id or none = every enabled one, `options.force`). 409 with the running `job` when another run is in progress |
+| GET | `/api/backups[?fresh=true]` | Machines with `state` (ok, overdue, failed, missing, unknown, none), newest backups and covering jobs; backup storages and connections. At most ten seconds old. Limited accounts see their machines only |
+| GET | `/api/backups/servers/{id}` | A backup server, read now: `version`, `node`, `datastore` (space, `dedup`), `runs` (gc, prune, verify), last `report`, the `command` for the Proxmox host |
+| GET, POST | `/api/backups/setup` | The guided setup: each step with `state` and `action`; POST writes everything for a new backup server into the workspace (409 when a name is taken) and starts nothing |
+| POST | `/api/jobs` `{action, target, options}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `service-check`, `image-build`, `power`, `updates`, `upgrade`, `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply`, `nas-check`, `nas-apply`, `pbs-check`, `pbs-apply` (target = connection id), `vm-backup` (target = machine or none = every one, `options.storage`, `options.mode`), `certificate` (target = certificate id or none = every enabled one, `options.force`). 409 with the running `job` when another run is in progress |
 | GET | `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/stream` | Runs, one run with log, events and pipeline state, live SSE |
 | POST | `/api/jobs/{id}/cancel`, `/api/jobs/{id}/rerun` | Cooperative cancel; run again |
 | GET/PUT/DELETE | `/api/job-defs`, `/api/job-defs/{id}` | Job definitions with last runs, next run, token state |
@@ -610,5 +634,5 @@ login to a reverse proxy.
 
 See "Status as of 0.10" and "Current roadmap" in [engine-plan.md](engine-plan.md). Still open:
 snapshots before apply, a general audit log, git remote push, health checks per module, a caddy
-module, multi-node, VM dependencies and outputs, vzdump/PBS policies, and further
+module, multi-node, VM dependencies and outputs, and further
 integrations.

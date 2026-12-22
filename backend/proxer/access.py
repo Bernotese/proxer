@@ -41,7 +41,7 @@ Machines = dict[str, set[str]] | None
 
 # The runs a limited account may start: they work on the machines they name and on nothing else.
 MACHINE_ACTIONS = {"apply", "deploy", "configure", "check", "updates", "upgrade", "power", "destroy",
-                   "service-check"}
+                   "service-check", "vm-backup"}
 
 # What a limited account may change on a machine. Its name, VM ID, network, login and tags say which machine
 # this is and which jobs reach it: with them a spec could be pointed at somebody else's machine.
@@ -67,7 +67,7 @@ _OPEN_PATHS: list[tuple[str, re.Pattern[str]]] = [(m, re.compile(f"^/api/{p}$"))
     ("POST", "auth/(login|logout|password)"),
     ("GET", f"(modules(/{_NAME})?|images(/catalog)?|baseline|settings(/connection)?|nodes|proxmox/check)"),
     ("GET", "container-templates"),
-    ("GET", "(vms|hosts|status|plan|rollout|drift|updates|vulns|service-checks)"),
+    ("GET", "(vms|hosts|status|plan|rollout|drift|updates|vulns|service-checks|backups)"),
     ("POST", "(preview|plan/preview|images/preview|cron/preview|drift/adopt)"),
     ("GET", f"jobs(/{_NAME}(/stream)?)?"),
     ("POST", f"jobs(/{_NAME}/(cancel|rerun))?"),

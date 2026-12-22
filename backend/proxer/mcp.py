@@ -156,6 +156,12 @@ ACTIONS: dict[str, tuple[str, str]] = {  # action -> (what target names, what it
                   "volumes and shares; removes shares only."),
     "service-check": ("a machine, or none for all", "Ask the service checks of the modules: do the services answer? "
                       "Changes nothing. Result: get_service_checks."),
+    "pbs-check": ("a connection id, or none for every backup connection", "Compare retention, garbage collection and "
+                  "verification on the backup server. Changes nothing."),
+    "pbs-apply": ("a connection id, or none for every backup connection", "Set them, and pin the server's certificate "
+                  "when it runs on a machine of the workspace. Removes no backup itself."),
+    "vm-backup": ("a VM, or none for every one", "Back it up with Proxmox (vzdump) to the backup storage. The machine "
+                  "of the backup server is left out. Result: list_backups."),
     "certificate": ("a certificate id, or none for every enabled one that is due", "Issue or renew a "
                     "Let's Encrypt certificate."),
 }
@@ -181,7 +187,7 @@ def _job_tail(data: Any, args: dict) -> Any:
     out = {k: v for k, v in data.items() if k not in ("log", "events")}
     out["log_lines"] = len(log)
     out["log"] = log[-n:]
-    keep = ("plan", "change", "vm", "drift", "host", "upgrade")
+    keep = ("plan", "change", "vm", "drift", "host", "upgrade", "vm-backup")
     results = [e for e in data.get("events") or [] if e.get("type") in keep
                or (e.get("type") == "task" and e.get("status") != "ok")]
     out["results"] = results[-200:]
@@ -416,7 +422,9 @@ TOOLS: list[Tool] = [
                       "conflict; read-only) and dns-apply (create and update them; target = connection id), "
                       "proxy-check and proxy-apply (proxy hosts and certificates of a proxy connection, the same "
                       "way), "
-                      "nas-check and nas-apply (datasets, volumes and shares of a NAS connection, the same way). "
+                      "nas-check and nas-apply (datasets, volumes and shares of a NAS connection, the same way), "
+                      "pbs-check and pbs-apply (retention and verification on a backup server, the same way), "
+                      "vm-backup (back up one machine, target = its name, or every one without a target). "
                       "service-check (do the services answer; target = machine or none for all), "
                       "certificate (issue or renew a Let's Encrypt certificate: target = certificate id, "
                       "or none for every enabled one that is due; options.force). "
@@ -432,9 +440,10 @@ TOOLS: list[Tool] = [
          {"action": {"type": "string", "enum": ["plan", "apply", "configure", "check", "deploy", "destroy", "drift",
                                                 "image-build", "power", "updates", "upgrade", "dns-check",
                                                 "dns-apply", "proxy-check", "proxy-apply", "nas-check",
-                                                "nas-apply", "certificate", "service-check"]},
-          "target": {"type": "string", "description": "VM name (image id; connection id for dns-*, proxy-* and "
-                                                      "nas-*; "
+                                                "nas-apply", "pbs-check", "pbs-apply", "vm-backup",
+                                                "certificate", "service-check"]},
+          "target": {"type": "string", "description": "VM name (image id; connection id for dns-*, proxy-*, "
+                                                      "nas-* and pbs-*; "
                                                       "certificate id); omit for all"},
           "options": OBJ}, ["action"],
          body=lambda a: {"action": a["action"], "target": a.get("target"), "options": a.get("options") or {}},
@@ -544,6 +553,33 @@ TOOLS: list[Tool] = [
           "share_id": {"type": "integer"}}, ["id", "kind", "key"],
          body=lambda a: {"kind": a["kind"], "key": a["key"], "id": a.get("share_id")},
          sample="/api/integrations/x/nas/adopt", read_only=False),
+    Tool("list_backups", "Every machine with its backups on Proxmox (time, storage, whether the backup server "
+                         "verified it) and a state: ok, overdue, failed, missing, unknown, none; plus the jobs that "
+                         "back it up. Start a vm-backup job to make one now.", "GET",
+         lambda a: "/api/backups", sample="/api/backups"),
+    Tool("get_backup_setup", "The guided setup of the machine backups, step by step with the state of each: what is "
+                             "done, and what is still to do (action: a run to start, or a command the user runs on "
+                             "the Proxmox host). nas: the NAS connections a new setup can use.", "GET",
+         lambda a: "/api/backups/setup", sample="/api/backups/setup"),
+    Tool("create_backup_setup", "Write all a new Proxmox Backup Server needs into the workspace: machine, dataset "
+                                "and NFS share (nas + dataset) or an existing share (nfs), connection, secrets and two "
+                                "jobs. Starts nothing: run_job_def('backup-setup') then builds it. "
+                                "guide('backups') has the steps.",
+         "POST", lambda a: "/api/backups/setup",
+         {"machine": {"type": "object", "description": "name, address (free, fixed, with prefix length: "
+                                                       "192.168.1.50/24), gateway; optional bridge, vlan, node, "
+                                                       "storage, cores, memory_mb, disk_gb"},
+          "nas": {"type": "string", "description": "id of a TrueNAS connection"},
+          "dataset": {"type": "string", "description": "pool/name, new or of an earlier backup server"},
+          "quota_gib": {"type": "integer"}, "nfs": {"type": "string", "description": "server:/path instead of nas"},
+          "schedule": {"type": "string", "description": "cron of the nightly backup, default 0 2 * * *"},
+          "keep": {"type": "object", "description": "last, daily, weekly, monthly, yearly"}, "id": S}, ["machine"],
+         body=_pick("id", "machine", "nas", "dataset", "quota_gib", "nfs", "schedule", "keep"),
+         sample="/api/backups/setup", read_only=False),
+    Tool("get_backup_server", "The state of a backup server (connection of the type pbs), read now: version, space, "
+                              "what deduplication saves, last and next retention, garbage collection and "
+                              "verification, and the last settings check.", "GET",
+         lambda a: f"/api/backups/servers/{_q(a['id'])}", {"id": S}, ["id"], sample="/api/backups/servers/x"),
     # --- secret store ------------------------------------------------------------------------
     Tool("list_secrets", "Secret-store entries you may list: name, kind, environment, description, where used. "
                          "Never values.", "GET", lambda a: "/api/secrets",

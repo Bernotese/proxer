@@ -42,7 +42,8 @@ from .store import JOB_SECRETS
 log = logging.getLogger(__name__)
 
 # Actions that run per machine and so draw one box per host.
-PER_HOST = {"configure", "check", "updates", "upgrade", "power", "service-check"}
+PER_HOST = {"configure", "check", "updates", "upgrade", "power", "service-check", "vm-backup"}
+ON_PROXMOX = {"power", "vm-backup"}  # about the VM, not its guest: a machine that is off is not left out
 # Actions whose host scope matters at all (apply/deploy limit the plan to these machines).
 SCOPED = PER_HOST | {"apply", "deploy"}
 MAX_PARAM_LEN = 1000
@@ -160,9 +161,9 @@ def _structure(jd: JobDef, vms: list[Machine]) -> list[dict]:
             skipped: list[str] = []
             if st.action in SCOPED:
                 hosts = resolve_hosts(st.hosts, vms)
-                if st.action == "power":  # a physical host has no power control; one named explicitly fails
+                if st.action in ON_PROXMOX:  # nothing for a physical host; one named explicitly fails
                     hosts = [h for h in hosts if h not in physical or h in st.hosts.names]
-                if st.action in PER_HOST and st.action != "power":
+                if st.action in PER_HOST and st.action not in ON_PROXMOX:
                     # Machines that are off in the spec are skipped, unless named explicitly.
                     skipped = [h for h in hosts if h not in started and h not in st.hosts.names]
                     hosts = [h for h in hosts if h not in skipped]
@@ -262,7 +263,8 @@ def _run_step(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list
             return True
         if a == "deploy" and not _apply(rep, engine, step, hosts):
             return False
-        return _per_host(rep, engine, a, [h for h in hosts if h not in (skip or [])], opts, modules, job_secrets)
+        return _per_host(rep, engine, a, [h for h in hosts if h not in (skip or [])], opts, modules, job_secrets,
+                         step.hosts.names)
     if a == "apply":
         return _apply(rep, engine, step, hosts)
     if a == "plan":
@@ -288,6 +290,8 @@ def _run_step(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list
                 st, ok = "failed", False
             rep.job.event("step_host", stage=rep.stage, step=rep.step, host=img, status=st)
         return ok
+    if a in ("pbs-check", "pbs-apply"):
+        return engine.pbs(rep, [step.target] if step.target else None, apply=a == "pbs-apply")
     if a in INTEGRATION_ACTIONS:
         run = {"dns": engine.dns, "proxy": engine.proxy, "nas": engine.nas}[a.split("-")[0]]
         return run(rep, [step.target] if step.target else None, apply=a.endswith("-apply"),
@@ -328,7 +332,7 @@ def _apply(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list[st
 
 
 def _per_host(rep: StepReporter, engine: Engine, a: str, hosts: list[str], opts: dict,
-              modules: list[ModuleSelection] | None, job_secrets: dict) -> bool:
+              modules: list[ModuleSelection] | None, job_secrets: dict, picked: list[str]) -> bool:
     if a == "upgrade" and opts.get("pilot"):
         return _staged_upgrade(rep, engine, hosts, opts)
     ok = True
@@ -364,6 +368,9 @@ def _per_host(rep: StepReporter, engine: Engine, a: str, hosts: list[str], opts:
                     status = "failed"
             elif a == "power":
                 engine.power(rep, h, str(opts.get("action", "start")))
+            elif a == "vm-backup":
+                if not engine.vm_backup(rep, [h], opts, picked=h in picked):
+                    status = "failed"
         except (EngineError, ProxmoxError) as e:
             rep.log(f"✘ {h}: {e}")
             status = "failed"

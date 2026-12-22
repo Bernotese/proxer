@@ -3,7 +3,7 @@ import { api } from '../api'
 import { Badge, Card, Empty, ErrorBox, Led, type Tone } from '../components/ui'
 import { go, takeFlash } from '../router'
 import { useRole } from '../me'
-import type { DnsCounts, IntegrationOut } from '../types'
+import type { DnsCounts, IntegrationOut, PbsCounts } from '../types'
 import { NasSummary } from './IntegrationNas'
 import { ProxySummary } from './IntegrationProxy'
 import { when } from './jobUtils'
@@ -25,6 +25,18 @@ export function DnsSummary({ counts }: { counts: DnsCounts | null }) {
       {counts.update > 0 && <Badge tone="drift">{counts.update} different</Badge>}
       {counts.conflict > 0 && <Badge tone="bad">{counts.conflict} conflict{counts.conflict > 1 ? 's' : ''}</Badge>}
       {counts.delete > 0 && <Badge tone="warn">{counts.delete} to remove</Badge>}
+    </span>
+  )
+}
+
+function BackupSummary({ counts }: { counts: PbsCounts | null }) {
+  if (!counts) return <span className="muted small">no check yet</span>
+  const open = counts.create + counts.update
+  return (
+    <span className="row gap wrap center">
+      <Badge tone="ok">{counts.ok} ok</Badge>
+      {open > 0 && <Badge tone="drift">{open} different</Badge>}
+      {counts.conflict > 0 && <Badge tone="bad">{counts.conflict} conflict{counts.conflict > 1 ? 's' : ''}</Badge>}
     </span>
   )
 }
@@ -52,7 +64,7 @@ export default function Integrations() {
       <header className="page-head">
         <div>
           <h1>Integrations</h1>
-          <p className="muted">Applications Proxer manages over their API. A connection names the endpoint and a secret with the credentials; DNS connections keep the records of your machines up to date, a proxy connection (Nginx Proxy Manager) its proxy hosts and certificates, a NAS connection (TrueNAS) datasets and shares.</p>
+          <p className="muted">Applications Proxer manages over their API. A connection names the endpoint and a secret with the credentials; DNS connections keep the records of your machines up to date, a proxy connection (Nginx Proxy Manager) its proxy hosts and certificates, a NAS connection (TrueNAS) datasets and shares, a backup connection (Proxmox Backup Server) retention and verification.</p>
         </div>
         {canWrite && (
           <div className="row gap">
@@ -86,7 +98,7 @@ export default function Integrations() {
                       </td>
                       <td>{i.label}</td>
                       <td className="mono small">{i.endpoint}</td>
-                      <td>{i.capabilities.includes('dns') ? <DnsSummary counts={i.dns_counts} /> : i.capabilities.includes('proxy') ? <ProxySummary counts={i.proxy_counts} /> : i.capabilities.includes('nas') ? <NasSummary counts={i.nas_counts} /> : '—'}</td>
+                      <td>{i.capabilities.includes('dns') ? <DnsSummary counts={i.dns_counts} /> : i.capabilities.includes('proxy') ? <ProxySummary counts={i.proxy_counts} /> : i.capabilities.includes('nas') ? <NasSummary counts={i.nas_counts} /> : i.capabilities.includes('backup') ? <BackupSummary counts={i.pbs_counts} /> : '—'}</td>
                       <td className="small">{when(i.status?.checked)}</td>
                     </tr>
                   )

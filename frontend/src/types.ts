@@ -456,7 +456,8 @@ export type Connection = { pinned_endpoint: string | null; tls: 'ca' | 'system' 
 export type NodesInfo = { ok: boolean; error?: string; nodes?: Record<string, unknown>[]; storages?: { storage: string; content?: string }[]; bridges?: string[] }
 
 export type JobAction = 'plan' | 'apply' | 'configure' | 'check' | 'deploy' | 'destroy' | 'drift' | 'image-build' | 'power'
-  | 'updates' | 'upgrade' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply' | 'certificate' | 'service-check'
+  | 'updates' | 'upgrade' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply'
+  | 'pbs-check' | 'pbs-apply' | 'vm-backup' | 'certificate' | 'service-check'
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 export type Job = {
   id: string; action: JobAction | 'pipeline'; target: string | null; options: Record<string, unknown>; source: string
@@ -479,7 +480,8 @@ export type JobFull = Job & { log: string[]; events: JobEvent[]; pipeline: Pipel
 
 // Job definitions (jobs/<id>.yaml)
 export type JobDefAction = 'configure' | 'check' | 'apply' | 'deploy' | 'plan' | 'drift' | 'updates' | 'upgrade'
-  | 'image-build' | 'power' | 'backup' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply' | 'certificate' | 'service-check'
+  | 'image-build' | 'power' | 'backup' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply'
+  | 'pbs-check' | 'pbs-apply' | 'vm-backup' | 'certificate' | 'service-check'
 export type HostScope = { all: boolean; names: string[]; tags: string[]; exclude: string[] }
 export type PipelineStep = {
   name: string; action: JobDefAction; hosts: HostScope; modules: ModuleSelection[] | null
@@ -618,7 +620,7 @@ export type Variables = {
 }
 
 // --- integrations (connections to external applications) ---
-export type IntegrationCapability = 'dns' | 'txt' | 'proxy' | 'nas' | string
+export type IntegrationCapability = 'dns' | 'txt' | 'proxy' | 'nas' | 'backup' | string
 export type DnsRecordType = 'A' | 'AAAA' | 'CNAME'
 export type DnsRecordSpec = { name: string; type: DnsRecordType; value: string; ttl?: number | null }
 export type DnsMachines = { enabled: boolean; hosts: HostScope; pattern: string; ttl?: number | null }
@@ -649,6 +651,7 @@ export type IntegrationOut = Integration & {
   dns_counts: DnsCounts | null; dns_checked: number | null
   proxy_counts: ProxyCounts | null; proxy_checked: number | null
   nas_counts: NasCounts | null; nas_checked: number | null
+  pbs_counts: PbsCounts | null; pbs_checked: number | null
 }
 export type IntegrationDetail = IntegrationOut & {
   dns: DnsReport | null
@@ -749,6 +752,43 @@ export type NasOverview = {
   alerts: { level: string; text: string; since: number | null }[] | null
   load: { cpu: number | null; memory_available: number | null; disks: Record<string, { read: number; write: number }>; seconds: number } | null
   update: { available: string | null; url: string | null; error: string | null } | null
+}
+
+// --- backups of the machines (backups_api.py, engine/backups.py, integrations/pbs.py) ---
+export type PbsKeep = { last: number; daily: number; weekly: number; monthly: number; yearly: number }
+export type PbsCounts = Record<'ok' | 'create' | 'update' | 'conflict' | 'foreign', number>
+export type PbsItem = { kind: 'datastore' | 'prune' | 'verify'; key: string; status: keyof PbsCounts; changes: { field: string; current: unknown; desired: unknown }[]; note: string }
+export type PbsReport = { checked: number; mode: 'check' | 'apply'; ok: boolean; error: string | null; items: PbsItem[]; counts: PbsCounts; changed: number }
+export type BackupState = 'ok' | 'overdue' | 'failed' | 'missing' | 'unknown' | 'none'
+export type MachineBackup = { vmid: number; time: number; storage: string; volid: string; size: number | null; verified: 'ok' | 'failed' | null; protected: boolean; notes: string | null }
+export type BackupMachine = {
+  name: string; vmid: number | null; state: BackupState; server: boolean; last: MachineBackup | null; count: number
+  backups: MachineBackup[]; jobs: { id: string; name: string; schedules: string[] }[]
+}
+export type BackupStorage = { storage: string; node: string; type: string; enabled: boolean; active: boolean; total: number | null; used: number | null; error: string | null }
+/** GET /api/backups */
+export type BackupOverview = {
+  checked: number; error: string | null; warn_hours: number; machines: BackupMachine[]; storages: BackupStorage[]
+  connections: { id: string; name: string; storage: string; datastore: string; machine: string | null; endpoint: string }[]
+}
+export type PbsRun = { state: string | null; ended: number | null; next: number | null; schedule: string | null }
+/** GET /api/backups/servers/{id}; dedup: how many times the stored size the backups would need without deduplication. */
+export type BackupServer = {
+  read: number; version: string; command: string; report: PbsReport | null
+  node: { cpu?: number; memory?: { total: number; used: number }; uptime?: number }
+  runs: Record<'gc' | 'prune' | 'verify', PbsRun | null>
+  datastore: { name: string; total: number | null; used: number | null; available: number | null; stored: number; data: number; dedup: number | null }
+}
+export type BackupStep = {
+  id: string; title: string; state: 'done' | 'todo' | 'waiting' | 'error'; note: string
+  action: { kind: 'run'; action: JobAction; target: string | null } | { kind: 'command'; command: string; secret: string | null } | { kind: 'link'; href: string } | null
+}
+export type BackupGuide = { id: string; name: string; steps: BackupStep[]; job: string | null; done: boolean }
+/** GET /api/backups/setup */
+export type BackupSetup = { setups: BackupGuide[]; nas: { id: string; name: string; pools: string[] }[] }
+export type BackupSetupIn = {
+  machine: { name: string; address: string; gateway: string | null; bridge?: string | null; vlan?: number | null; node?: string | null; storage?: string | null }
+  nas?: string; dataset?: string; quota_gib?: number | null; nfs?: string; schedule: string; keep: PbsKeep
 }
 
 // --- certificates (models.Certificate, engine/certs.py status) ---------------------------------

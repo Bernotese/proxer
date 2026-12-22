@@ -23,6 +23,7 @@ import Jobs from './pages/Jobs'
 import History from './pages/History'
 import Logs from './pages/Logs'
 import SettingsPage from './pages/Settings'
+import Backups from './pages/Backups'
 import Images from './pages/Images'
 import Integrations from './pages/Integrations'
 import IntegrationEditor from './pages/IntegrationEditor'
@@ -65,6 +66,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
 ]
 /** The pages behind "More" at the end of the island. */
 const MORE: NavItem[] = [
+  ['backups', 'Backups', 'disc'],
   ['hosts', 'Hosts', 'host'],
   ['rollout', 'Rollout', 'play'],
   ['subnets', 'Subnets', 'network'],
@@ -248,6 +250,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
       break
     case 'code': page = <CodeBrowser initial={route.slice(1).join('/')} />; break
     case 'jobs': page = <Jobs route={route.slice(1)} />; break
+    case 'backups': page = <Backups />; break
     case 'images': page = <Images focus={route[1]} />; break
     case 'integrations':
       page = route[1] ? <IntegrationEditor key={route[1]} id={route[1] === 'new' ? undefined : route[1]} /> : <Integrations />
