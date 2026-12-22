@@ -2032,7 +2032,7 @@ def secret_usage() -> dict[str, list[dict]]:
     scan([m.inputs for m in store.load_baseline().modules], "baseline", "baseline")
     for app_ in store.list_apps():
         try:
-            scan([m.inputs for m in store.app_modules(app_)[0]], "app", app_.id)
+            scan([m.inputs for m in store.app_modules(app_).modules], "app", app_.id)
         except AppSetError:
             scan(app_.values, "app", app_.id)
     for jd in store.list_jobdefs():

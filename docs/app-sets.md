@@ -19,6 +19,8 @@ machine: docker01       # VM, container or physical host; fixed
 values: {address: docs.example.com, port: 8000}     # answers to the questions of the set
 ```
 
+A set that needs a database adds where it is, see [What is there already](#what-is-there-already).
+
 This file is all there is. The modules are worked out from the set and the answers on every run, the way the modules
 of the baseline are, and are written nowhere. They run in every configure, check and drift check of the machine.
 
@@ -39,8 +41,54 @@ of the baseline are, and are written nowhere. They run in every configure, check
 (`inputs/_app.<id>/...` in the secret store), because the data may need them: an app with the same id gets them again.
 Secrets a person typed in are deleted. A removal that fails leaves the app in the workspace and can be repeated.
 
+The modules of an app build on each other, so its runs stop at the first one that fails. The log has the reason, and
+the run can be repeated.
+
 An app whose set is missing or broken has no modules. The machine's other modules run as usual, and the run, the
 machine and `GET /api/apps` say what is wrong.
+
+## What is there already
+
+Before an app is set up, Proxer can look for what it could use. `POST /api/survey` asks the machines over SSH and only
+reads: Docker and its free space, database servers with version and extensions, installed or in a container, disks and
+mounted shares. It asks every running VM and LXC container Proxer manages, and a physical host only when the request
+names it. Nothing asks by itself, and no password leaves a machine.
+
+`POST /api/apps/offers` `{set, version, machine}` then says what fits, the suggestion first. What does not fit is listed
+too, with the reason.
+
+**The database.** The set says what is possible, the app which one it uses:
+
+```yaml
+# in apps/<id>.yaml
+needs:
+  database: {use: existing, machine: db01, engine: postgresql, port: 5432}
+```
+
+| `use` | What happens |
+|---|---|
+| `bundled` | A container of the app |
+| `existing` | A server Proxer has found gets a database and a user for this app, both named after the app. Its other databases are not touched. `container` names the container when the server is in one; its port has to be published |
+| `new` | The module `postgresql`, `mariadb` or `mysql` sets a server up on `machine` (default: the app's), then as above. Other apps can use it afterwards |
+
+The choice is fixed with the first save, because Proxer does not move data. The app gets a module of its own for it,
+`postgresql-database` or `mysql-database`, on the machine of the server; `app-install` runs that one first.
+
+A server that answers on its own machine only has to listen on the network for the app. The preview says so. The server
+restarts once. PostgreSQL then lets the app's user in from the address of the app's machine only, or, when both are
+on one machine, from the networks of that machine. MariaDB and MySQL do the same with the user's host; for an app
+on the same machine it is `%`, because the address of a container is not known before. A firewall on the machine has to
+be opened by hand.
+
+Removing the app keeps its database and locks the user.
+
+**Storage.** A question of type `storage` is answered with a folder of the machine (`/data/paperless`), with an NFS share
+of a NAS connection (`nas:<connection>:/mnt/tank/documents`), or with nothing: then the folder is
+`/opt/stacks/<app>/<question>`. For a share, Proxer mounts it with the module `nfs` under `/mnt/<app>/<question>`. The share
+has to be open to the machine already, and the user the app runs as needs write access on the NAS.
+
+**Docker** that comes from the distribution (`docker.io`) is replaced with Docker's own packages when an app brings the
+module `docker` to a machine. Images, volumes and containers stay; the preview says so.
 
 ## The set
 
@@ -56,8 +104,11 @@ machine: {cores: 2, memory_mb: 4096, root_gb: 32}   # what a new machine for it 
 ask:
   port: {type: int, default: 8000, min: 1, max: 65535, label: Port}
   mail_password: {type: secret, label: Password of the mailbox}
+  documents: {type: storage, label: Where the documents live}
+needs:
+  database: {engine: postgresql, options: [bundled, existing, new], default: bundled, min_version: "14"}
 secrets:
-  db_password: {length: 40}
+  secret_key: {length: 64}
 
 modules:
   - {id: docker, shared: true}
@@ -65,7 +116,8 @@ modules:
     inputs:
       compose: {template: compose.yaml}
       env: |
-        DB_PASSWORD={{ secrets.db_password }}
+        DB_PASSWORD={{ needs.database.password }}
+        SECRET_KEY={{ secrets.secret_key }}
         MAIL_PASSWORD={{ values.mail_password }}
 ```
 
@@ -73,7 +125,8 @@ modules:
 |---|---|
 | `id`, `version` | Folder names. The id has up to 32 lowercase letters, digits and dashes, the version is `MAJOR.MINOR.PATCH` |
 | `name`, `description`, `notes`, `category`, `icon`, `homepage`, `min_proxer` | As in a module |
-| `ask` | The questions, written like the inputs of a module ([modules.md](modules.md#inputs)): type, label, default, `required`, limits, `pattern` |
+| `ask` | The questions, written like the inputs of a module ([modules.md](modules.md#inputs)): type, label, default, `required`, limits, `pattern`. Also `storage`: in templates it is the folder |
+| `needs.database` | `engine` (one or a list), `options` out of `bundled`, `existing`, `new`, `default`, `min_version`, `max_version` (`17` allows 17.x; with several engines `{postgresql: 14, mariadb: "10.5"}`), `extensions` of PostgreSQL. Without it the app has no database Proxer knows of |
 | `secrets` | Generated once per app on the first run, never asked: `length` (32), `charset` (`alnum`) |
 | `machine` | A suggestion: `cores`, `memory_mb`, `root_gb` |
 | `modules` | `id`, `inputs`, `shared: true` for a module of the machine, `once: true` for an own module that cannot be there several times (it has no `instances`) |
@@ -81,6 +134,19 @@ modules:
 **Values.** A string in `inputs` is a template with `app.id`, `app.name`, `app.machine`, `values.<question>` and
 `secrets.<key>`, and the filters of modules. `{template: <file>}` is a file of the set filled in the same way,
 `{file: <file>}` one taken as it is. A secret appears as a reference, so it reaches neither git nor the preview.
+
+**The database in templates** is `needs.database` with `use`, `engine`, `host`, `port`, `name`, `user` and `password`. With
+`bundled` the compose file starts it as a service named `database`, which is then the `host`:
+
+```yaml
+services:
+  app:
+    environment: {DB_HOST: "{{ needs.database.host }}", DB_PORT: "{{ needs.database.port }}"}
+{% if needs.database.use == 'bundled' %}
+  database:
+    image: postgres:17.6
+{% endif %}
+```
 
 **What a set cannot do.** It holds no commands: those are in modules, which you can read before you install them. It
 cannot name a secret of the store, and an app may use only its own secrets. Somebody who answers a question with

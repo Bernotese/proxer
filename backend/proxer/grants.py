@@ -187,7 +187,7 @@ class Grants:
         elif place.startswith(APP_SECRETS):
             app = self.store.try_app(place[len(APP_SECRETS):])
             try:
-                sels = self.store.app_modules(app)[0] if app else []
+                sels = self.store.app_modules(app).modules if app else []
             except AppSetError:
                 return []
         else:

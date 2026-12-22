@@ -450,9 +450,14 @@ modules come from the set and the answers on every run; do not add them to the m
 
 Install
 1. list_app_sets, get_app_set(id): `set.ask` holds the questions with type, default and required.
-2. Pick a machine that is there (list_vms), or create one first: `set.machine` says what it should have.
-3. preview_app({id, set, machine, values}). `errors` must be empty. Tell the user which containers start, and every
-   entry of `risks` in full.
+2. make_survey, then app_offers(set): machines, database servers and places for data that are there, the suggestion
+   first. Offer the user the choice; `ok: false` has the reason in `notes`. No machine fits: create one first,
+   `new_machine` says what it should have. A physical host is only looked at when the user agrees.
+3. preview_app({id, set, machine, values, needs}). `errors` must be empty. Tell the user which containers start, every
+   entry of `risks` in full, and every warning.
+   needs.database is a `choice` of app_offers: bundled, existing (own database and user on that server, nothing else
+   there is touched) or new. It is fixed afterwards. A question of type storage takes a `value` of app_offers, or a
+   folder below one.
 4. save_app(app, create=true), start_job('app-install', id), get_job(run, wait=50), get_app(id): status ok.
 Secrets of the set are generated on the first run. An answer of type secret goes to the secret store; give
 `vault:<name>` to use an entry that exists.
@@ -464,11 +469,15 @@ such as docker stay. The same id installed again finds its data and passwords.
 
 Write a set
 set.yaml has id, name, version (MAJOR.MINOR.PATCH), ask {key: {type, label, default, required, ...}} (types as in
-module inputs), secrets {key: {length}}, machine {cores, memory_mb, root_gb} and modules:
+module inputs, and `storage`: a place for data, in templates a folder), secrets {key: {length}}, machine {cores,
+memory_mb, root_gb}, needs {database: {engine, options: [bundled, existing, new], min_version, extensions}} and modules:
 - {id: docker, shared: true}: belongs to the machine, added when it is missing.
 - {id: compose-app, inputs: {compose: {template: compose.yaml}, env: "DB_PASSWORD={{ secrets.db_password }}"}}:
   belongs to the app. Strings and {template: file} may use app.id, app.name, app.machine, values.<question>,
-  secrets.<key>; {file: name} takes a file as it is. `once: true` for a module that has no `instances`.
+  secrets.<key>, needs.database.{use, engine, host, port, name, user, password};
+  {file: name} takes a file as it is. `once: true` for a module that has no `instances`.
+With `bundled` the compose file has to start the database itself, as a service named `database`:
+{% if needs.database.use == 'bundled' %}...{% endif %}.
 A set holds no commands and names no secret of the store. Use fixed image versions. check_app_set, then save_app_set.
 """
 

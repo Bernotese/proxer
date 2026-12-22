@@ -90,6 +90,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
     steps.py             The ten step types: package, apt_repo, file, template, directory, line,
                          download, service, user, command
     appsets.py           App sets: format, lint, from an app to its modules (Store.selections), what a compose file starts
+    survey.py            What is on a machine that an app could use: Docker, database servers, storage (reads only)
+    offers.py            Which of it fits an app set, with reasons (POST /api/apps/offers)
     images.py            Cloud image → verified download → build VM (import-from) → template, one per image
     dns.py               DNS records on connections: wanted records, diff with ownership, apply, take over
     proxy.py             Proxy hosts on Nginx Proxy Manager: diff with ownership, store certificates (upload,

@@ -70,7 +70,8 @@ _OPEN_PATHS: list[tuple[str, re.Pattern[str]]] = [(m, re.compile(f"^/api/{p}$"))
     ("GET", f"(modules(/{_NAME})?|images(/catalog)?|baseline|settings(/connection)?|nodes|proxmox/check)"),
     ("GET", "container-templates"),
     ("GET", f"(apps|app-sets)(/{_NAME})?"),
-    ("POST", "apps(/preview)?"),
+    ("POST", "apps(/preview|/offers)?"),
+    ("(GET|POST)", "survey"),
     ("(PUT|DELETE)", f"apps/{_NAME}"),
     ("GET", "(vms|hosts|status|plan|rollout|drift|updates|vulns|service-checks|backups)"),
     ("POST", "(preview|plan/preview|images/preview|cron/preview|drift/adopt)"),
@@ -130,12 +131,11 @@ def changed_fields(old: Machine, new: Machine) -> list[str]:
 # --- runs --------------------------------------------------------------------------------------
 def run_machines(action: str, target: str | None, jobdef: JobDef | None = None,
                  machines: Callable[[], list[Machine]] = list,
-                 app_machine: Callable[[str], str | None] = lambda _: None) -> list[str] | None:
+                 app_machines: Callable[[str], list[str] | None] = lambda _: None) -> list[str] | None:
     """The machines a run works on. None: it is not (only) about machines it names, such as a run on
     everything, a drift check, an image build or a job with such a step."""
     if action in APP_ACTIONS:  # the target is an app
-        name = app_machine(target or "")
-        return [name] if name else None
+        return app_machines(target or "")
     if jobdef is None:
         return [target] if target and action in MACHINE_ACTIONS else None
     from .pipelines import SCOPED, _structure

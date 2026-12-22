@@ -59,7 +59,8 @@ class Usage:
             if not isinstance(m, Host) and not m.imported and not m.is_container:
                 self._add(me, ("image", m.image))
         for app in store.list_apps():
-            self._machine(("app", app.id), app.machine, "runs on it")
+            for name in app.machines:
+                self._machine(("app", app.id), name, "runs on it" if name == app.machine else "its database")
         for sel in baseline.modules:
             self._add(("baseline", "baseline"), ("module", sel.id), "" if baseline.enabled else "baseline is off")
         for name in baseline.exclude:

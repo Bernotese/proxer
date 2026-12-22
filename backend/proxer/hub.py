@@ -37,6 +37,7 @@ import yaml
 from pydantic import ValidationError
 
 from . import __version__
+from .engine.appsets import AppSetError
 from .engine.modules import SEMVER_RE, Module, load_module, version_text, version_tuple
 from .models import HUB_INDEX, ID_RE, Image
 from .store import Store
@@ -404,7 +405,12 @@ def module_users(store: Store, module_id: str) -> list[str]:
     users += [f"image:{img.id}" for img in store.list_images() if module_id in img.vm_defaults.modules]
     for app in store.list_apps():
         found = store.get_set(app.set, app.version)
-        if found and found.spec and any(m.id == module_id for m in found.spec.modules):
+        try:
+            derived = store.app_modules(app)
+            used = {p.module.id for p in [*derived.own, *derived.shared]}
+        except AppSetError:
+            used = {m.id for m in found.spec.modules} if found and found.spec else set()
+        if module_id in used:
             users.append(f"app:{app.id}")
     return users
 

@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -19,13 +20,14 @@ from ..proxmox import ProxmoxClient, ProxmoxError, StatusService
 from ..servicechecks import ServiceChecks
 from ..store import BASELINE_SECRETS, JOB_SECRETS, Store, input_secret_name
 from . import EngineError, Reporter, cancelled
-from .appsets import APP_SECRETS, AppSetError, with_requires
+from .appsets import APP_SECRETS, AppSetError, Derived, with_requires
 from .containers import ensure_login
 from .images import ImageBuilder
 from .modules import RunResult, base_id, run_modules, vm_context
 from .servicechecks import ask_all
 from .ssh import Connection, SSHConnection
 from .steps import StepError
+from .survey import survey
 from .updates import UpdateReport, UpgradeOptions, collect, health, upgrade, wait_healthy
 from .vms import (
     ApplyOptions,
@@ -138,10 +140,7 @@ class Engine:
             if ips:
                 self.store.record_address(vm.name, vm.vmid, ips)
                 return ips[0]
-        cached = self.store.load_outputs().get(vm.name) or {}
-        if vm.vmid and cached.get("vm_id") not in (None, vm.vmid):
-            return None  # recorded for an older VM with the same name
-        return cached.get("ipv4")
+        return self.store.vm_address(vm)
 
     # --- VMs ------------------------------------------------------------------
     def plan(self, client: ProxmoxClient | None = None) -> Plan:
@@ -310,13 +309,15 @@ class Engine:
     # --- guests -----------------------------------------------------------------
     def configure(self, r: Reporter, names: list[str] | None = None, check_only: bool = False,
                   modules: list[ModuleSelection] | None = None, secrets: dict | None = None,
-                  place: str | None = None, remove: bool = False, only: set[str] | None = None) -> list[RunResult]:
+                  place: str | None = None, remove: bool = False, only: set[str] | None = None,
+                  stop: bool = False) -> list[RunResult]:
         """Run modules on guests. ``modules=None``: each VM's own modules (baseline first). A list: exactly
         these modules with these inputs on every VM in ``names`` (a job's own module list); ``secrets``
         then holds the stored secret inputs of that list and wins over the VM's own;
         ``place`` says whose list it is (``_job.<id>``). A module reads only secrets that are approved for it
         there (grants.py), whoever or whatever started the run. ``only``: of the machines' modules just these
-        (keys); ``remove``: run their `remove` steps instead (see remove_module)."""
+        (keys); ``remove``: run their `remove` steps instead (see remove_module);
+        ``stop``: after a module that failed, the others of that machine do not run."""
         baseline = self.store.load_baseline()
         vms = [v for v in self.store.list_machines() if (names is None or v.name in names)
                and (modules is not None or self.store.selections(v, baseline))]
@@ -369,7 +370,8 @@ class Engine:
                     res = run_modules(conn, ctx, sels, mods,
                                       run_secrets, r, check_only=check_only, vault=self.store.vault,
                                       actor=_actor(r), check=self.store.grants.checker(places, mods),
-                                      stored=stored, sleep=self.health_sleep, remove=remove)
+                                      stored=stored, sleep=self.health_sleep, remove=remove,
+                                      stop=stop)
                 except Exception as e:  # noqa: BLE001 - one machine must not end the run for the others
                     # run_modules raises a masked StepError for anything unexpected; other types stay unnamed
                     msg = str(e) if isinstance(e, StepError) else f"unexpected {type(e).__name__}"
@@ -444,66 +446,108 @@ class Engine:
                 i for i in items if not (i.get("vm") == name and i.get("module") in keys)]})
 
     # --- apps -------------------------------------------------------------------------
-    def _app(self, app_id: str) -> tuple[App, list[str], list[str]]:
-        """An app that works out, with the keys of its own modules and of the shared ones."""
+    def _app(self, app_id: str) -> tuple[App, Derived]:
+        """An app that works out, with its modules."""
         try:
             app = self.store.get_app(app_id)
         except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError) as e:
             raise EngineError(f"apps/{app_id}.yaml does not load: {str(e).splitlines()[0][:200]}") from None
         if app is None:
             raise EngineError(f"no app '{app_id}' in the workspace")
-        if self.store.try_machine(app.machine) is None:
-            raise EngineError(f"the machine '{app.machine}' of the app '{app_id}' is not in the spec")
+        for name in app.machines:
+            if self.store.try_machine(name) is None:
+                raise EngineError(f"the machine '{name}' of the app '{app_id}' is not in the spec")
         try:
-            own, shared = self.store.app_modules(app)
+            found = self.store.app_modules(app)
         except AppSetError as e:
             raise EngineError(f"app '{app_id}': {e}") from None
-        problems = [p for p in self.store.app_problems(app.machine) if p.startswith(f"app '{app_id}':")]
+        problems = [p for name in app.machines for p in self.store.app_problems(name)
+                    if p.startswith(f"app '{app_id}':")]
         if problems:
             raise EngineError("; ".join(problems))
-        return app, [m.key for m in own], [m.id for m in shared]
+        return app, found
 
     def install_app(self, r: Reporter, app_id: str) -> bool:
-        """Set an app up on its machine, or bring it to its spec again: run its modules, and before them the
-        machine's modules they need. The other modules of the machine do not run."""
-        app, own, shared = self._app(app_id)
-        vm, mods = self.store.get_machine(app.machine), self.store.modules()
-        assert vm is not None  # _app checked it
-        have = [i for i, _, _ in self.store.selections(vm)]
-        if missing := [i for i in shared if i not in map(base_id, have)]:
-            raise EngineError(f"the app '{app_id}' needs {', '.join(missing)} on {app.machine}: add it to the machine "
-                              "(saving the app again does)")
-        only = with_requires([*own, *(i for i in have if base_id(i) in shared)], have, mods)
-        res = self.configure(r, [app.machine], only=only)
-        ok = bool(res) and not any(x.failed for x in res) and not cancelled(r)
+        """Set an app up, or bring it to its spec again: run its modules, and before them the modules of the machine
+        they need. The other modules of the machine do not run. A database on another machine comes first."""
+        app, found = self._app(app_id)
+        mods = self.store.modules()
+        runs = {}
+        for name in reversed(app.machines):
+            vm = self.store.get_machine(name)
+            assert vm is not None  # _app checked it
+            have = [i for i, _, _ in self.store.selections(vm)]
+            shared = [p.module.id for p in found.shared if p.machine == name]
+            if missing := [i for i in shared if i not in map(base_id, have)]:
+                raise EngineError(f"the app '{app_id}' needs {', '.join(missing)} on {name}: add it to the machine "
+                                  "(saving the app again does)")
+            runs[name] = with_requires([*(m.key for m in found.on(name)), *(i for i in have if base_id(i) in shared)],
+                                       have, mods)
+        ok = all(self._app_run(r, name, only) for name, only in runs.items())  # stops at the first that fails
         r.log(f"✔ app '{app_id}' runs on {app.machine}" if ok else
               f"! app '{app_id}' is not completely set up on {app.machine}; the run can be repeated")
         return ok
 
+    def _app_run(self, r: Reporter, name: str, only: set[str], remove: bool = False) -> bool:
+        if not only:
+            return True
+        res = self.configure(r, [name], only=only, remove=remove, stop=True)
+        return bool(res) and not any(x.failed for x in res) and not cancelled(r)
+
     def remove_app(self, r: Reporter, app_id: str, actor: str | None = None) -> bool:
         """Take an app off its machine: the `remove` steps of its own modules, then its file, the secrets that were
         typed in and what Proxer remembers about it. Shared modules, its data and the generated secrets stay."""
-        app, own, shared = self._app(app_id)
+        app, found = self._app(app_id)
         mods = self.store.modules()
-        for key in own:
-            mod = mods.get(key)
+        for name, own in found.own:
+            mod = mods.get(own.key)
             if mod is None or mod.errors:
-                raise EngineError(f"module '{key}': {'; '.join(mod.errors) if mod else 'it does not exist'}")
+                raise EngineError(f"module '{own.key}': {'; '.join(mod.errors) if mod else 'it does not exist'}")
             if not mod.remove:
-                raise EngineError(f"module '{key}' does not say how it is removed (no `remove` steps). Delete the app "
-                                  f"from the workspace only; what it set up stays on {app.machine}")
-        res = self.configure(r, [app.machine], remove=True, only=set(own))
-        if not res or any(x.failed for x in res) or cancelled(r):
+                raise EngineError(f"module '{own.key}' does not say how it is removed (no `remove` steps). Delete the "
+                                  f"app from the workspace only; what it set up stays on {name}")
+        if not all(self._app_run(r, name, {m.key for m in found.on(name)}, remove=True) for name in app.machines):
             r.log(f"! the app '{app_id}' stays in the workspace, because its removal did not finish")
             return False
         who = actor or "proxer"
         with self.store.change(f"proxer: remove app {app_id}", who.replace(":", "-")), \
                 self.store.grants.saving(lambda *_: False, who, [APP_SECRETS + app_id]):
             self.store.delete_app(app_id, who)
-        self._forget_modules(app.machine, set(own))
+        for name in app.machines:
+            self._forget_modules(name, {m.key for m in found.on(name)})
+        shared = sorted({p.module.id for p in found.shared})
         r.log(f"✔ app '{app_id}' is off {app.machine}. Its data and generated secrets are still there"
               + (f", and so is {', '.join(shared)}" if shared else ""))
         return True
+
+    # --- what is there already -------------------------------------------------------------
+    def survey(self, names: list[str]) -> dict[str, dict]:
+        """Look at these machines (survey.py) and remember what was found. One that cannot be asked says why."""
+        c = self._client_or_none()
+
+        def one(vm: Machine) -> dict:
+            try:
+                if note := self.hands_off(vm, c):
+                    return {"error": note}
+                host = self.address(vm, c)
+                return survey(self.connect(vm, host)) if host else {"error": "no address yet"}
+            except Exception as e:  # noqa: BLE001 - one machine must not end it for the others
+                log.warning("survey %s: %s", vm.name, type(e).__name__)
+                return {"error": str(e)[:200] if isinstance(e, EngineError) else f"unexpected {type(e).__name__}"}
+
+        vms = [m for m in self.store.list_machines() if m.name in names]
+        try:
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                found = {vm.name: {"asked": time.time(), **res}
+                         for vm, res in zip(vms, pool.map(one, vms), strict=True)}
+        finally:
+            if c:
+                c.close()
+        before = self.store.load_survey()  # an error does not wipe what was known
+        found = {k: {**before.get(k, {}), "error": v["error"], "failed": v["asked"]} if v["error"] else v
+                 for k, v in found.items()}
+        self.store.save_survey(found)
+        return found
 
     # --- service checks -------------------------------------------------------------
     def _services_applied(self, vm: Machine, source: str, res: RunResult, others: list[str]) -> None:

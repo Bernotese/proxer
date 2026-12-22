@@ -1053,13 +1053,15 @@ def run_modules(conn: Connection, vm: dict, selections: list[tuple[str, dict]], 
                 secrets: dict[str, dict[str, Any]], report: Reporter, check_only: bool = False, vault: Any = None,
                 actor: str = "job", check: Callable[[str, str], str | None] | None = None,
                 stored: dict[str, list[str]] | None = None,
-                sleep: Callable[[float], None] = time.sleep, remove: bool = False) -> RunResult:
+                sleep: Callable[[float], None] = time.sleep, remove: bool = False,
+                stop: bool = False) -> RunResult:
     """Apply (or with ``check_only`` just check) the modules on one guest. ``secrets``: stored secret
     inputs per module ({module id: {key: value}}, see Store.run_secrets). ``vault`` serves ``secret()``
     and ``vault:<name>`` inputs; ``actor`` (job:<id>) is recorded for what the run reads or generates.
     ``check(module, secret)``: why a module may not use a secret, None when it may (Grants.checker);
     ``stored``: the vault names behind ``secrets``, asked about before a module gets them.
     ``remove`` runs the modules' `remove` steps instead, the last module first.
+    ``stop``: after a module that failed, the others do not run (the modules of an app build on each other).
     At the end the service checks of the applied modules run; one that does not succeed fails its module.
     The result (errors, step labels, details) is masked like the log, so drift.json and the job keep
     no secret either."""
@@ -1074,7 +1076,8 @@ def run_modules(conn: Connection, vm: dict, selections: list[tuple[str, dict]], 
     access = SecretAccess(vault, actor, masker, check)
     res = RunResult(vm=vm.get("name", conn.host))
     try:
-        _run_all(conn, vm, selections, mods, secrets, masker, check_only, access, res, stored or {}, remove)
+        _run_all(conn, vm, selections, mods, secrets, masker, check_only, access, res, stored or {}, remove,
+                 stop)
         if not check_only and not remove and not res.error:
             _service_checks(conn, vm, selections, mods, res, masker, sleep)
     except Exception as e:  # noqa: BLE001 - anything unexpected: never let a secret out in the message
@@ -1089,7 +1092,8 @@ def run_modules(conn: Connection, vm: dict, selections: list[tuple[str, dict]], 
 
 def _run_all(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mods: dict[str, Module],
              secrets: dict[str, dict[str, Any]], report: MaskingReporter, check_only: bool, access: SecretAccess,
-             res: RunResult, stored: dict[str, list[str]], remove: bool = False) -> None:
+             res: RunResult, stored: dict[str, list[str]], remove: bool = False,
+             stop: bool = False) -> None:
     name = res.vm
     given = dict(selections)
     order, warnings = order_modules([s[0] for s in selections], mods)
@@ -1109,6 +1113,10 @@ def _run_all(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mod
     seen: dict[tuple[str, str], str] = {}
     for mid in reversed(order) if remove else order:
         mod = mods[mid]
+        if stop and res.failed:
+            res.results.append(StepResult(mid, "module", "skipped", "a module before it failed"))
+            report.log(f"! {name} · {mid}: skipped, a module before it failed")
+            continue
         if mod.errors:
             res.results.append(StepResult(mid, "module", "failed", "; ".join(mod.errors)))
             report.log(f"✘ {name} · {mid}: invalid module: {'; '.join(mod.errors)}")
@@ -1299,7 +1307,10 @@ def _record(res: RunResult, report: Reporter, vm: str, module: str, step: str, s
     res.results.append(StepResult(module, step, status, detail))
     mark = {"ok": "✔", "changed": "↻", "drift": "≠", "failed": "✘", "skipped": "-"}[status]
     if status != "ok":
-        first = detail.splitlines()[0] if detail else ""
+        lines = detail.splitlines() or [""]
+        first = lines[0]
+        if status == "failed" and first.endswith(":") and len(lines) > 1:  # the reason a command gave comes last
+            first += f" {lines[-1].strip()[:300]}"
         report.log(f"{mark} {vm} · {module} · {step}" + (f": {first}" if first else ""))
     report.event("task", vm=vm, module=module, step=step, status=status, detail=detail)
 
