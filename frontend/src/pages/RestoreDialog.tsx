@@ -34,7 +34,7 @@ export function RestoreDialog({ machine, backup, onClose }: { machine: BackupMac
         {chosen && <p>The machine goes back to its state of <strong>{ago(chosen.time)}</strong>. What was written to it since then is gone from it, and so are its snapshots in Proxmox. It is off until the restore is done.</p>}
         <div className="stack tight">
           <label className="check"><input type="checkbox" checked={save} onChange={(e) => setSave(e.target.checked)} /> Back up the current state first</label>
-          <p className={`small ${save ? 'muted' : 'warn-text'}`}>{save ? 'You can go back to it the same way. Without this backup nothing is overwritten.' : 'The current state cannot be brought back. Only for a machine that is broken anyway.'}</p>
+          <p className={`small ${save ? 'muted' : 'warn-text'}`}>{save ? 'You can go back to it the same way. If this backup fails, nothing is overwritten.' : 'The current state cannot be brought back. Only for a machine that is broken anyway.'}</p>
         </div>
         <Field label={`Type ${machine.name} to confirm`}><input value={typed} autoComplete="off" spellCheck={false} onChange={(e) => setTyped(e.target.value)} /></Field>
         <ErrorBox error={error} />
