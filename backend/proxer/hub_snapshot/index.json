@@ -1,4 +1,91 @@
 {
+  "app_sets": {
+    "immich": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "app-sets/immich/immich-1.0.0.tar.gz",
+          "category": "Media",
+          "database": {
+            "engine": [
+              "postgresql"
+            ],
+            "options": [
+              "bundled"
+            ]
+          },
+          "description": "Photos and videos from your phones, backed up and browsed on your own server.",
+          "homepage": "https://docs.immich.app",
+          "icon": "photo",
+          "images": [
+            "ghcr.io/immich-app/immich-server:v4.0.1",
+            "ghcr.io/immich-app/immich-machine-learning:v4.0.1",
+            "docker.io/valkey/valkey:9@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7",
+            "ghcr.io/immich-app/postgres:19-vectorchord1.5.0"
+          ],
+          "machine": {
+            "cores": 4,
+            "memory_mb": 8192,
+            "root_gb": 64
+          },
+          "min_proxer": "0.14.0",
+          "modules": [
+            "docker",
+            "compose-app"
+          ],
+          "name": "Immich",
+          "sha256": "6b20a5231ac9ff78ea9b56f7112bace08042a22fd50b05d35d9dfa6d0203a881",
+          "size": 2032,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "paperless-ngx": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "app-sets/paperless-ngx/paperless-ngx-1.0.0.tar.gz",
+          "category": "Documents",
+          "database": {
+            "default": "bundled",
+            "engine": [
+              "postgresql"
+            ],
+            "min_version": {
+              "postgresql": "14"
+            },
+            "options": [
+              "bundled",
+              "existing",
+              "new"
+            ]
+          },
+          "description": "Document archive with full-text search. Scans and PDFs are read, sorted and found again.",
+          "homepage": "https://docs.paperless-ngx.com",
+          "icon": "file",
+          "images": [
+            "ghcr.io/paperless-ngx/paperless-ngx:3.6.3",
+            "docker.io/valkey/valkey:9.1-alpine",
+            "docker.io/library/postgres:18.4"
+          ],
+          "machine": {
+            "cores": 2,
+            "memory_mb": 4096,
+            "root_gb": 32
+          },
+          "min_proxer": "0.14.0",
+          "modules": [
+            "docker",
+            "compose-app"
+          ],
+          "name": "Paperless-ngx",
+          "sha256": "657dd0851618988509134170ed1e8305808ccca793c8398243752b3916316297",
+          "size": 2430,
+          "version": "1.0.0"
+        }
+      ]
+    }
+  },
   "format": 1,
   "homepage": "https://github.com/Bernotese/proxer-hub",
   "images": {
@@ -202,10 +289,10 @@
       ]
     },
     "compose-app": {
-      "latest": "1.1.0",
+      "latest": "1.2.0",
       "versions": [
         {
-          "archive": "modules/compose-app/compose-app-1.1.0.tar.gz",
+          "archive": "modules/compose-app/compose-app-1.2.0.tar.gz",
           "category": "Containers",
           "conflicts": [],
           "description": "Runs one Docker Compose stack from a compose file you paste in. Needs the docker module.",
@@ -220,17 +307,17 @@
           "requires": [
             "docker"
           ],
-          "sha256": "9c1b5b66b4adc54b27577279fd136346b8cbfba11068527167c29159a3dac8b3",
-          "size": 1704,
-          "version": "1.1.0"
+          "sha256": "07bfecf14376cd68f6ea070ec7224b515d65cf61b400f566ef6d4af6b65ffaf5",
+          "size": 2045,
+          "version": "1.2.0"
         }
       ]
     },
     "container": {
-      "latest": "1.1.0",
+      "latest": "1.2.0",
       "versions": [
         {
-          "archive": "modules/container/container-1.1.0.tar.gz",
+          "archive": "modules/container/container-1.2.0.tar.gz",
           "category": "Containers",
           "conflicts": [],
           "description": "Runs one container with docker run, without a compose file. Needs the docker module.",
@@ -245,9 +332,9 @@
           "requires": [
             "docker"
           ],
-          "sha256": "7e1cfc505c7842520430bffdb87c5b74e4c0e86cb74b6371e8ce504c59986553",
-          "size": 1993,
-          "version": "1.1.0"
+          "sha256": "088b204ff01df35b3f203925648273f6277b4c3080f98d3873f2ddb332936379",
+          "size": 2209,
+          "version": "1.2.0"
         }
       ]
     },
@@ -344,10 +431,10 @@
       ]
     },
     "docker": {
-      "latest": "1.1.0",
+      "latest": "1.2.0",
       "versions": [
         {
-          "archive": "modules/docker/docker-1.1.0.tar.gz",
+          "archive": "modules/docker/docker-1.2.0.tar.gz",
           "category": "Containers",
           "conflicts": [],
           "description": "Docker Engine and the compose plugin from the official Docker repository, with log rotation.",
@@ -360,9 +447,9 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "d9d3bcfe0e49641a7e563367fc3be4c1d67958ec19d52b8a2e65dbafb6d93ee5",
-          "size": 1354,
-          "version": "1.1.0"
+          "sha256": "c5b9799015f22307b3b6d4555c7248f643b184f8a0e5b23194383557a3013d17",
+          "size": 1737,
+          "version": "1.2.0"
         }
       ]
     },
@@ -459,15 +546,15 @@
       ]
     },
     "mariadb": {
-      "latest": "1.2.0",
+      "latest": "1.3.0",
       "versions": [
         {
-          "archive": "modules/mariadb/mariadb-1.2.0.tar.gz",
+          "archive": "modules/mariadb/mariadb-1.3.0.tar.gz",
           "category": "Databases",
           "conflicts": [
             "mysql"
           ],
-          "description": "MariaDB server from the distribution with one database and user.",
+          "description": "MariaDB server from the distribution with one database and user if you want.",
           "homepage": "",
           "icon": "database",
           "min_proxer": "0.13.0",
@@ -477,9 +564,9 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "b922f3a9defc5a8f5ee1138e82306937beee9dfa5c776cf871450d9520388873",
-          "size": 1823,
-          "version": "1.2.0"
+          "sha256": "8ebf664fb42645080ea5e42fe9e8c03eb98904a314718bae082adef19a2fcb72",
+          "size": 1942,
+          "version": "1.3.0"
         }
       ]
     },
@@ -507,15 +594,15 @@
       ]
     },
     "mysql": {
-      "latest": "1.1.0",
+      "latest": "1.2.0",
       "versions": [
         {
-          "archive": "modules/mysql/mysql-1.1.0.tar.gz",
+          "archive": "modules/mysql/mysql-1.2.0.tar.gz",
           "category": "Databases",
           "conflicts": [
             "mariadb"
           ],
-          "description": "MySQL Community Server from the official MySQL repository with one database and user.",
+          "description": "MySQL Community Server from the official MySQL repository with one database and user if you want.",
           "homepage": "https://dev.mysql.com/doc/",
           "icon": "database",
           "min_proxer": "0.13.0",
@@ -525,9 +612,32 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "964bc64d6ca5da93e9acd1d2508b539e6fad680a73dbab7e4d42a3f41dd00a91",
-          "size": 2379,
-          "version": "1.1.0"
+          "sha256": "985dcdc14b9cd37cd07a598813d16f235b8b67e0ad5abfff36a032975c4f64f1",
+          "size": 2484,
+          "version": "1.2.0"
+        }
+      ]
+    },
+    "mysql-database": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/mysql-database/mysql-database-1.0.0.tar.gz",
+          "category": "Databases",
+          "conflicts": [],
+          "description": "One database with its own user on a MariaDB or MySQL server that is there already, installed or in a container.",
+          "homepage": "",
+          "icon": "database",
+          "min_proxer": "0.13.0",
+          "name": "MariaDB or MySQL database for an app",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "a97eb3ee3126007c7141278d29bbd5997eaa48ba90ae75c71cceaabef4b47444",
+          "size": 3265,
+          "version": "1.0.0"
         }
       ]
     },
@@ -555,10 +665,10 @@
       ]
     },
     "nfs": {
-      "latest": "1.1.0",
+      "latest": "1.2.0",
       "versions": [
         {
-          "archive": "modules/nfs/nfs-1.1.0.tar.gz",
+          "archive": "modules/nfs/nfs-1.2.0.tar.gz",
           "category": "Storage",
           "conflicts": [],
           "description": "Mounts NFS shares (e.g. from a NAS) through /etc/fstab, optionally as systemd automounts.",
@@ -571,9 +681,9 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "b1e243240ad16c77808c4ad2a1441e5bc396c9e681b6c7e8edbbec25ef30cf5f",
-          "size": 2199,
-          "version": "1.1.0"
+          "sha256": "37aaa7431ea3bf684f83e0b52541b71fb8971c6ae31cbd8bde9fb94623d25e87",
+          "size": 2511,
+          "version": "1.2.0"
         }
       ]
     },
@@ -676,13 +786,13 @@
       ]
     },
     "postgresql": {
-      "latest": "1.1.0",
+      "latest": "1.2.0",
       "versions": [
         {
-          "archive": "modules/postgresql/postgresql-1.1.0.tar.gz",
+          "archive": "modules/postgresql/postgresql-1.2.0.tar.gz",
           "category": "Databases",
           "conflicts": [],
-          "description": "PostgreSQL from the distribution with one database and its owner.",
+          "description": "PostgreSQL from the distribution, with one database and its owner if you want.",
           "homepage": "",
           "icon": "database",
           "min_proxer": "0.13.0",
@@ -692,9 +802,32 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "77ec5c8798780a9578817f48609cb7f56e2b9144234384db678f6110851fd9e6",
-          "size": 1550,
-          "version": "1.1.0"
+          "sha256": "0be568e5ad8cea517d200b255270b47bd0008a506a04c0cdd9292bb90b4a755b",
+          "size": 1607,
+          "version": "1.2.0"
+        }
+      ]
+    },
+    "postgresql-database": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/postgresql-database/postgresql-database-1.0.0.tar.gz",
+          "category": "Databases",
+          "conflicts": [],
+          "description": "One database with its own user on a PostgreSQL server that is there already, installed or in a container.",
+          "homepage": "",
+          "icon": "database",
+          "min_proxer": "0.13.0",
+          "name": "PostgreSQL database for an app",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "66cbae06a0672af231b94c9398363a7bfaff11e92a0c3ec727ce9279602742ee",
+          "size": 3683,
+          "version": "1.0.0"
         }
       ]
     },
