@@ -515,6 +515,14 @@ def test_setup_from_the_form_to_the_first_backup(ready):
         assert c.pbs.jobs["prune"][0]["keep-daily"] == 14
         got, s = steps(c)
         assert got["machine"] == got["server"] == "done" and got["proxmox"] == "todo"
+        # the machine alone is not enough: the first login failed, and the module never ran
+        opened, vmid = c.main.engine.open, c.main.store.try_machine("pbs").vmid
+        note = opened._load()
+        opened.created("pbs", vmid)
+        half, h = steps(c)
+        assert half["machine"] == "todo"
+        assert next(x for x in h["steps"] if x["id"] == "machine")["action"]["action"] == "deploy"
+        opened._save(note)
         act = next(x for x in s["steps"] if x["id"] == "proxmox")["action"]
         assert act["secret"] == "pbs/proxmox" and "--fingerprint" in act["command"]
         password = c.main.vault.get("pbs/proxmox", actor="test")

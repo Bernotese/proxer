@@ -208,6 +208,9 @@ def register(app: FastAPI, *, store: Store, engine: Engine, machines: Callable[[
             return step("machine", title, "error", "it is not in the workspace any more")
         if isinstance(vm, VM) and not vm.vmid:
             return step("machine", title, "todo", "not on Proxmox yet", **run)
+        open_ = engine.open.report({cfg.machine})["machines"]
+        if any(c.get("module") == MODULE and c.get("what") == "added" for m in open_ for c in m["changes"]):
+            return step("machine", title, "todo", "it exists, but the backup server is not installed on it yet", **run)
         return step("machine", title, "done", engine.address(vm) or "")
 
     def check_server(integ: Integration, cfg: PbsConfig, who: str) -> dict:

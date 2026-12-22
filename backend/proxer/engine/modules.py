@@ -38,7 +38,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 from ..models import Host
 from . import Reporter, cancelled
 from .servicechecks import CheckError, ask_all, check_label, lint_checks, normalize
-from .ssh import Connection
+from .ssh import Connection, Result
 from .steps import COMMON_KEYS, STEP_SCHEMA, STEP_TYPES, Step, StepError, q
 
 log = logging.getLogger(__name__)
@@ -965,8 +965,28 @@ def parse_interfaces(text: str) -> list[dict]:
     return out
 
 
-def gather_facts(conn: Connection) -> dict[str, Any]:
+# How long a run waits for the SSH server of a machine that is still starting. The guest agent reports the
+# address of a new VM in the same second in which sshd starts, sometimes before it.
+SSH_START_WAIT = 90
+_STARTING = ("connection refused", "connection reset", "connection closed", "booting up")
+
+
+def _still_starting(r: Result) -> bool:
+    """The machine is there, but nobody can log in yet. 255 is OpenSSH's own failure, not the script's."""
+    return r.rc == 255 and any(s in r.err.lower() for s in _STARTING)
+
+
+def gather_facts(conn: Connection, sleep: Callable[[float], None] = time.sleep,
+                 on_wait: Callable[[], None] | None = None) -> dict[str, Any]:
+    """``on_wait``: wait for an SSH server that is still starting, and call this once before."""
     r = conn.run(FACTS_SCRIPT, timeout=960)
+    for i in range(SSH_START_WAIT // 3 if on_wait else 0):
+        if not _still_starting(r):
+            break
+        if i == 0 and on_wait:
+            on_wait()
+        sleep(3)
+        r = conn.run(FACTS_SCRIPT, timeout=960)
     if not r.ok:
         if "host key verification failed" in r.err.lower():
             raise StepError(f"cannot reach {conn.host}: its SSH host key is not the one Proxer remembers. Either "
@@ -1077,7 +1097,7 @@ def run_modules(conn: Connection, vm: dict, selections: list[tuple[str, dict]], 
     res = RunResult(vm=vm.get("name", conn.host))
     try:
         _run_all(conn, vm, selections, mods, secrets, masker, check_only, access, res, stored or {}, remove,
-                 stop)
+                 stop, sleep)
         if not check_only and not remove and not res.error:
             _service_checks(conn, vm, selections, mods, res, masker, sleep)
     except Exception as e:  # noqa: BLE001 - anything unexpected: never let a secret out in the message
@@ -1093,7 +1113,7 @@ def run_modules(conn: Connection, vm: dict, selections: list[tuple[str, dict]], 
 def _run_all(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mods: dict[str, Module],
              secrets: dict[str, dict[str, Any]], report: MaskingReporter, check_only: bool, access: SecretAccess,
              res: RunResult, stored: dict[str, list[str]], remove: bool = False,
-             stop: bool = False) -> None:
+             stop: bool = False, sleep: Callable[[float], None] = time.sleep) -> None:
     name = res.vm
     given = dict(selections)
     order, warnings = order_modules([s[0] for s in selections], mods)
@@ -1101,7 +1121,9 @@ def _run_all(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mod
     for w in [] if remove else warnings:
         report.log(f"! {name}: {w}")
     try:
-        res.facts = gather_facts(conn)
+        # a run that only looks says at once that nobody can log in
+        res.facts = gather_facts(conn, sleep, None if check_only else
+                                 lambda: report.log(f"… {name}: waiting for its SSH server"))
     except StepError as e:
         res.error = str(e)
         report.log(f"✘ {name}: {e}")
