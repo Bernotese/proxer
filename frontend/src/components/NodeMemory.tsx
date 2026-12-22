@@ -1,6 +1,7 @@
 import { memoryShares, type MachineItem } from '../pages/machineItems'
 import type { NodeUsage } from '../pages/dashboardUtils'
 import { fmtBytes } from './LiveStatus'
+import { KIND_LOOK } from './looks'
 
 /**
  * How the memory of a node is given out: one part per machine, filled while it runs. Two numbers, as they say different
@@ -20,7 +21,7 @@ export function NodeMemory({ node, items }: { node?: NodeUsage; items: MachineIt
       <p className="mem-text"><span className={given > node.maxmem ? 'warn-text' : undefined}>{text}</span>, everything else uses {fmtBytes(other)}, {fmtBytes(Math.max(0, node.maxmem - node.mem))} free right now</p>
       <div className="mem-bar" role="img" aria-label={`${text}: ${shares.map((s) => `${s.name} ${fmtBytes(s.bytes)}`).join(', ')}; everything else ${fmtBytes(other)}`}>
         {shares.map((s) => (
-          <span key={s.name} className={s.running ? 'mem-part' : 'mem-part off'} style={{ flexBasis: `${(s.bytes / whole) * 100}%` }}
+          <span key={s.name} className={`mem-part c-${KIND_LOOK[s.kind][1]}${s.running ? '' : ' off'}`} style={{ flexBasis: `${(s.bytes / whole) * 100}%` }}
             title={`${s.name}: ${fmtBytes(s.bytes)}${s.running ? '' : ', not running'}`}>{s.bytes / whole > 0.1 ? s.name : ''}</span>
         ))}
         {other / whole > 0.005 && <span className="mem-part other" style={{ flexBasis: `${(other / whole) * 100}%` }} title={`Everything else on ${node.node}: ${fmtBytes(other)} in use`}>{other / whole > 0.2 ? 'everything else' : ''}</span>}

@@ -1,7 +1,7 @@
 # UI design
 
 Proxer's UI is flat and quiet: white sheets on a cool grey ground, one typeface, ink for the main action
-and colour only where it says something. This file is the reference for anyone adding a page; the tokens
+and colour only where it says what a thing is or how it is. This file is the reference for anyone adding a page; the tokens
 live at the top of `frontend/src/index.css`.
 
 ## Principles
@@ -22,6 +22,14 @@ live at the top of `frontend/src/index.css`.
 6. **Motion only when something happens.** The busy lamp pulses, dialogs and menus pop in briefly, the
    line of `<GlideTabs>` slides to the tab that was chosen (160 ms). The state itself changes at once and
    never waits for the motion. `prefers-reduced-motion` turns all of it off.
+
+7. **A hue says what, a lamp says how.** Each area of the side bar, each kind of machine and each kind of run has
+   a hue. It appears on the icon, on the small tile behind it (`<IconTile>`), on the line under the open tab and in the
+   memory bar, never on text or a whole row. `components/looks.tsx` is the one place that maps things to icon and
+   hue. No emojis: an icon from `icons.tsx`, or a logo.
+8. **Logos only with permission.** A logo of another project is shown only when its licence or trademark policy allows
+   it, unchanged, with its credit in `LOGOS` (shown under Settings > Logos) and in `NOTICE`. Everything else keeps
+   the icon of its category.
 
 ## Status language
 

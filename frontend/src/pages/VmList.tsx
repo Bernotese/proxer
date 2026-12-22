@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
 import { ErrorBox, ErrorText, Led, Modal } from '../components/ui'
 import { Icon } from '../components/icons'
+import { IconTile, KIND_LOOK, ModIcon, OsLogo } from '../components/looks'
 import { NodeMemory } from '../components/NodeMemory'
 import RowMenu, { type MenuEntry } from '../components/RowMenu'
 import { MiniUsage, fmtUptime, useLiveStatus } from '../components/LiveStatus'
@@ -17,10 +18,10 @@ import { nounOf } from './machineSteps'
 import { NO_FILTER, isFiltered, loadFilter, matches, saveFilter, type MachineFilter, type MachineKind } from './machineFilter'
 import { backupText, byNode, hostItem, vmItem, type MachineItem } from './machineItems'
 
-const KIND: Record<MachineKind, { label: string; one: string; icon: string }> = {
-  vm: { label: 'Virtual machines', one: 'Virtual machine', icon: 'server' },
-  container: { label: 'Containers', one: 'Container', icon: 'box' },
-  host: { label: 'Hardware', one: 'Physical host', icon: 'host' },
+const KIND: Record<MachineKind, { label: string; one: string }> = {
+  vm: { label: 'Virtual machines', one: 'Virtual machine' },
+  container: { label: 'Containers', one: 'Container' },
+  host: { label: 'Hardware', one: 'Physical host' },
 }
 
 /** Every machine in one list: VMs and containers by Proxmox node, then the physical hosts. `kind`: opened for one kind (#/hosts). */
@@ -191,14 +192,16 @@ function MachineRow({ m, mods, backups, checking, entries }: { m: MachineItem; m
   const names = (ids: string[]) => ids.map((k) => moduleLabel(k, mods[k.split('@')[0]]?.name)).join(', ')
   const backup = backupText(backups?.machines.find((b) => b.name === m.name), backups)
   const n = m.modules.length + m.baseline.length
+  const marks = [...new Set(m.modules.map((k) => mods[k.split('@')[0]]))].filter((x) => !!x).slice(0, 5)
   return (
     <article className="mrow" aria-label={m.name}>
-      <span className="mrow-kind" title={KIND[m.kind].one}><Icon name={KIND[m.kind].icon} size={18} /><span className="sr-only">{KIND[m.kind].one}</span></span>
+      <span className="mrow-kind" title={KIND[m.kind].one}><IconTile look={KIND_LOOK[m.kind]} size={16} /><span className="sr-only">{KIND[m.kind].one}</span></span>
       <div className="mrow-id">
         <a className="mrow-label" href={m.href}>{m.name}</a>
         {m.description && <div className="mrow-desc" title={m.description}>{m.description}</div>}
         {(n > 0 || m.tags.length > 0) && (
           <div className="chips small">
+            {marks.length > 0 && <span className="mod-stack" aria-hidden="true">{marks.map((mod) => <ModIcon key={mod.id} m={mod} size={12} />)}</span>}
             {n > 0 && <a className="chip" href={m.href} title={[m.modules.length && names(m.modules), m.baseline.length && `from the baseline: ${names(m.baseline)}`].filter(Boolean).join('; ')}>{n} {n === 1 ? 'module' : 'modules'}</a>}
             {m.tags.map((t) => <span key={t} className="chip tag">#{t}</span>)}
           </div>
@@ -217,7 +220,7 @@ function MachineRow({ m, mods, backups, checking, entries }: { m: MachineItem; m
       </div>
       <div className="mrow-hw">
         {m.size && <span className="mrow-size">{m.size}</span>}
-        <span className="sub-line" title={m.sizeNote}>{m.sizeNote}</span>
+        <span className="sub-line" title={m.sizeNote}><OsLogo image={m.vm?.vm.image ?? m.host?.connection.facts?.os_id ?? ''} />{m.sizeNote}</span>
       </div>
       <div className="mrow-load">
         <MiniUsage st={m.st} vm={m.kind === 'vm'} />

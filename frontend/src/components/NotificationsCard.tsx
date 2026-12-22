@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { Icon } from './icons'
+import { CHANNEL_LOOK, IconTile } from './looks'
 import { SecretRefButton } from './SecretRef'
 import { Card, Empty, Field, FormArea, Led, ListInput } from './ui'
 import { WebhookPicker } from './WebhookPicker'
@@ -60,7 +61,7 @@ export function NotificationsCard({ channels, hooks, publicUrl, admin, onChange,
             <div className="list-row channel-row">
               <span className="row gap center wrap">
                 {last && <span title={`Last message ${new Date(last.at * 1000).toLocaleString()}${last.error ? `: ${last.error}` : ''}`}><Led tone={last.ok ? 'ok' : 'bad'} label={last.ok ? 'last message sent' : 'last message failed'} /></span>}
-                <strong>{c.name || '(no name)'}</strong><span className="chip tag">{TYPE_LABEL[c.type]}</span>
+                <IconTile look={CHANNEL_LOOK[c.type]} size={14} /><strong>{c.name || '(no name)'}</strong><span className="chip tag">{TYPE_LABEL[c.type]}</span>
                 <span className="muted small break">{where(c)}</span>
                 <span className="muted small">{c.events.length === events.length ? 'all events' : c.events.length === 0 ? 'only jobs that name it' : `${c.events.length} event${c.events.length === 1 ? '' : 's'}`}</span>
               </span>

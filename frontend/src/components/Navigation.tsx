@@ -1,15 +1,21 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { areaPath, isDetail, pageOf, type NavArea } from '../nav'
 import { Icon } from './icons'
+import { AREA_HUE } from './looks'
 
 type Nav = { home: NavArea; areas: NavArea[]; settings: NavArea }
+
+/** Proxer's own mark, the same as the icon of the browser tab. */
+const Mark = () => (
+  <svg className="brand-mark" viewBox="0 0 32 32" width="24" height="24" aria-hidden="true"><rect width="32" height="32" rx="8" /><path d="M11.5 24V8.5h5.6a4.9 4.9 0 0 1 0 9.8h-5.6" /></svg>
+)
 
 /** An area's link. On another page than the one it leads to it is marked too, but not as "this page". */
 function AreaLink({ area, route, hotkey, size = 18 }: { area: NavArea; route: string[]; hotkey?: string; size?: number }) {
   const path = areaPath(area), here = area.pages.some((p) => p.path === pageOf(route))
   const exact = here && (route[0] ?? '') === path && route.length <= 1
   return (
-    <a href={`#/${path}`} className={here ? 'nav-link active' : 'nav-link'} aria-current={exact ? 'page' : here ? 'true' : undefined}
+    <a href={`#/${path}`} className={`nav-link c-${AREA_HUE[area.id]}${here ? ' active' : ''}`} aria-current={exact ? 'page' : here ? 'true' : undefined}
       title={hotkey ? `${area.label} (${hotkey})` : undefined} aria-keyshortcuts={hotkey}>
       <Icon name={area.icon} size={size} /><span>{area.label}</span>
     </a>
@@ -46,13 +52,13 @@ export function SideNav({ nav, route, onSearch, status, foot }: { nav: Nav; rout
   return (
     <>
       <header className="phone-bar">
-        <a href="#/" className="brand" aria-label="Proxer, to the overview">Proxer</a>
+        <a href="#/" className="brand" aria-label="Proxer, to the overview"><Mark />Proxer</a>
         <div className="phone-tools">{status}
           <button className="icon-btn" onClick={onSearch} aria-label="Search and jump"><Icon name="search" size={18} /></button>
         </div>
       </header>
       <aside ref={box} className={open ? 'side open' : 'side'} id="side">
-        <a href="#/" className="brand" aria-label="Proxer, to the overview">Proxer</a>
+        <a href="#/" className="brand" aria-label="Proxer, to the overview"><Mark />Proxer</a>
         <button className="search-btn" onClick={() => { setOpen(false); onSearch() }} aria-label="Search and jump (Ctrl K)">
           <Icon name="search" size={17} /><span className="grow">Search</span><kbd>Ctrl K</kbd>
         </button>
@@ -87,9 +93,9 @@ export function AreaTabs({ nav, route }: { nav: Nav; route: string[] }) {
   const area = [...nav.areas, nav.settings].find((a) => a.pages.some((p) => p.path === here))
   if (!area || area.pages.length < 2 || isDetail(route)) return null
   return (
-    <nav ref={box} className="tabs area-tabs" aria-label={area.label}>
+    <nav ref={box} className={`tabs area-tabs c-${AREA_HUE[area.id]}`} aria-label={area.label}>
       {area.pages.map((p) => (
-        <a key={p.path} href={`#/${p.path}`} className={p.path === here ? 'tab active' : 'tab'} aria-current={p.path === here ? 'page' : undefined}>{p.label}</a>
+        <a key={p.path} href={`#/${p.path}`} className={p.path === here ? 'tab active' : 'tab'} aria-current={p.path === here ? 'page' : undefined}><Icon name={p.icon} size={15} />{p.label}</a>
       ))}
     </nav>
   )

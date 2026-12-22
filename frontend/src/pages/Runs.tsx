@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { Card, Empty, ErrorBox } from '../components/ui'
 import { Icon } from '../components/icons'
+import { IconTile, runLook } from '../components/looks'
 import { go } from '../router'
 import type { Job } from '../types'
 import { StatusPill } from './JobParts'
@@ -66,6 +67,7 @@ function RunRow({ j }: { j: Job }) {
     <li>
       <a href={`#/jobs/${j.id}`}>
         <span className="run-time" title={start.toLocaleString()}>{start.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
+        <IconTile look={runLook(j.action)} size={14} />
         <span className="run-what"><strong>{runTitle(j)}</strong><span className="muted small">{j.source}{j.actor && j.actor !== 'user' && j.actor !== j.source ? `, ${j.actor}` : ''}</span></span>
         <span className="run-state"><StatusPill status={j.status} /></span>
         <span className="run-took">{j.status === 'queued' ? '' : duration(j.started ?? j.created, isGoing(j) ? null : j.finished)}</span>

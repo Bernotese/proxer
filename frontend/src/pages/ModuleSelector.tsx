@@ -5,7 +5,7 @@ import { InputField } from '../components/ModuleInputs'
 import { Icon } from '../components/icons'
 import { AddCopy, inputOf, isStored, moduleKey, moduleLabel } from '../modules'
 import { go } from '../router'
-import { ModIcon } from './Modules'
+import { ModIcon } from '../components/looks'
 import type { Baseline, Module, ModuleSelection } from '../types'
 
 /**
