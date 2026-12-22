@@ -88,7 +88,7 @@ export default function IntegrationEditor({ id }: { id?: string }) {
     <>
       <header className="page-head">
         <div>
-          <p className="muted small"><a href="#/integrations">Integrations</a> /</p>
+          <p className="muted small"><a href="#/integrations">Connections</a> /</p>
           <h1>{id ? (draft.name || id) : 'New connection'}</h1>
           {state && detail && (
             <p className="muted row gap center wrap">

@@ -43,7 +43,7 @@ export default function Logs() {
       <header className="page-head">
         <div>
           <h1>System log</h1>
-          <p>What Proxer itself did and what went wrong: logins, API changes, jobs, schedules, Proxmox and SSH errors. The log of a single run is on its page under <a href="#/jobs">Jobs</a>.</p>
+          <p>What Proxer itself did and what went wrong: logins, API changes, jobs, schedules, Proxmox and SSH errors. The log of a single run is on its page under <a href="#/runs">Runs</a>.</p>
         </div>
       </header>
       <ErrorBox error={error} />
@@ -56,7 +56,7 @@ export default function Logs() {
           <label className="row center syslog-follow"><input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} /> follow</label>
         </div>
       }>
-        {hidden && <p className="muted small">Proxer currently logs from <b>{active}</b> upwards, so there are no {level} lines. Change the log level under <a href="#/settings">Settings</a>.</p>}
+        {hidden && <p className="muted small">Proxer currently logs from <b>{active}</b> upwards, so there are no {level} lines. Change the log level under <a href="#/settings/engine">Settings</a>.</p>}
         <div ref={box} className="syslog" role="log" aria-live="off" tabIndex={0}>
           {lines.length === 0 && <div className="muted">No lines at this level{q ? ' that match the filter' : ''} since Proxer started.</div>}
           {lines.map((l) => (

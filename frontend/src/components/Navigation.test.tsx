@@ -20,8 +20,8 @@ describe('navigation', () => {
   it('has one place for every page', () => {
     const { home, areas, settings } = navFor({ admin: true, limited: false })
     const paths = [home, ...areas, settings].flatMap((a) => a.pages.map((p) => p.path))
-    expect([...paths].sort()).toEqual(['', 'backups', 'certificates', 'code', 'dns', 'drift', 'history', 'images', 'integrations', 'jobs', 'logs', 'machines',
-      'modules', 'proxy', 'rollout', 'runs', 'schedules', 'secrets', 'settings', 'storage', 'subnets', 'updates', 'users', 'variables'])
+    expect([...paths].sort()).toEqual(['', 'account', 'backups', 'certificates', 'code', 'dns', 'drift', 'history', 'images', 'integrations', 'jobs', 'logs', 'machines',
+      'modules', 'notifications', 'proxy', 'rollout', 'runs', 'schedules', 'secrets', 'settings', 'storage', 'subnets', 'updates', 'users', 'variables'])
   })
 
   it('shows the pages of the open area as tabs and marks both', async () => {
@@ -41,10 +41,12 @@ describe('navigation', () => {
 
   it('leaves out what an account cannot use, and an area without a page', async () => {
     await show(['settings'], { admin: false, limited: false })
-    expect(tabs()).toEqual(['Settings', 'Integrations'])
+    expect(tabs()).toEqual(['Settings', 'Connections', 'Notifications', 'Your account'])
     await show(['modules'], { admin: false, limited: true })
     expect(side().map((a) => a.textContent)).toEqual(['Overview', 'Machines', 'Storage and backups', 'Activity', 'Building blocks', 'Settings'])
     expect(tabs()).toEqual(['Modules', 'Secrets'])
+    // of the settings only the own account is left
+    expect(side().at(-1)?.getAttribute('href')).toBe('#/account')
   })
 
   it('opens the whole menu from the bottom bar, closes it on Escape and on a new page', async () => {

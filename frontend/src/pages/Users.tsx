@@ -4,7 +4,9 @@ import { Badge, Card, ErrorBox, Field, Led, Modal } from '../components/ui'
 import { Icon } from '../components/icons'
 import { LoginProvider } from '../components/LoginProvider'
 import { MachineGroups } from '../components/MachineGroups'
+import { TokensCard } from '../components/TokensCard'
 import { useMe } from '../me'
+import { useSection } from '../settingsDraft'
 import type { SecretEnv, User, UserRole } from '../types'
 
 const ROLE_TEXT: Record<UserRole, string> = {
@@ -14,7 +16,9 @@ const ROLE_TEXT: Record<UserRole, string> = {
 }
 const when = (t: number | null) => (t ? new Date(t * 1000).toLocaleString() : 'never')
 
-export default function Users() {
+export default function Users({ section }: { section?: string }) {
+  useSection(section)
+  const [tokens, setTokens] = useState(0)  // bumped when a token comes or goes: the machine groups offer it
   const me = useMe()
   const [users, setUsers] = useState<User[] | null>(null)
   const [envs, setEnvs] = useState<SecretEnv[]>([])
@@ -46,7 +50,7 @@ export default function Users() {
       <header className="page-head">
         <div>
           <h1>Users</h1>
-          <p>Who can log in, and with which role. Access to secrets is granted per environment on the <a href="#/secrets">Secrets</a> page; scripts and AI agents use <a href="#/settings">API tokens</a> instead of a login.</p>
+          <p>Who can log in, and with which role. Access to secrets is granted per environment on the <a href="#/secrets">Secrets</a> page; scripts and AI agents use the API tokens below instead of a login.</p>
         </div>
         <button className="primary" onClick={() => setAdding(true)}><Icon name="plus" />Add user</button>
       </header>
@@ -59,7 +63,7 @@ export default function Users() {
       <div className="stack">
       <Card>
         {users === null ? <p className="muted">Loading…</p> : (
-          <div className="table-wrap"><table className="table users-table">
+          <table className="table fold users-table">
             <thead><tr><th>User</th><th>Role</th><th>Secrets</th><th>Last login</th><th /></tr></thead>
             <tbody>
               {users.map((u) => {
@@ -83,12 +87,12 @@ export default function Users() {
                         </select>
                       )}
                     </td>
-                    <td className="small">
+                    <td className="small"><span className="fold-word muted">Secrets: </span>
                       {r === null ? <span className="muted">all environments</span>
                         : r.length === 0 ? <span className="muted">none</span>
                           : <div className="chips">{r.map(({ env, level }) => <span key={env.id} className={`chip env-chip env-${env.color}`}>{env.name}: {level}</span>)}</div>}
                     </td>
-                    <td className="small muted">{when(u.last_login)}</td>
+                    <td className="small muted"><span className="fold-word">last login </span>{when(u.last_login)}</td>
                     <td>
                       <div className="row gap" style={{ justifyContent: 'flex-end' }}>
                         {!u.owner && !u.sso && <button onClick={() => setResetFor(u)}>Set password</button>}
@@ -100,12 +104,13 @@ export default function Users() {
                 )
               })}
             </tbody>
-          </table></div>
+          </table>
         )}
         <p className="muted small">The owner account <code>admin</code> is set with <code>proxer passwd</code> in the container. A new role, a new password or disabling logs that user out at once.</p>
       </Card>
+      <TokensCard onChanged={() => setTokens((n) => n + 1)} />
       <LoginProvider onChanged={load} />
-      <MachineGroups key={users?.map((u) => `${u.name}:${u.role}`).join()} />
+      <MachineGroups key={`${tokens} ${users?.map((u) => `${u.name}:${u.role}`).join()}`} />
       </div>
       {adding && <AddUser onClose={() => setAdding(false)} onDone={() => { setAdding(false); load() }} />}
       {resetFor && <ResetPassword user={resetFor} onClose={() => setResetFor(null)} />}
@@ -139,7 +144,7 @@ function AddUser({ onClose, onDone }: { onClose: () => void; onDone: () => void 
             {(['viewer', 'operator', 'admin'] as UserRole[]).map((r) => <button key={r} type="button" className={role === r ? 'active' : ''} onClick={() => setRole(r)}>{r}</button>)}
           </div>
         </Field>
-        <Field label="Initial password" hint="At least 8 characters. They can change it under Settings.">
+        <Field label="Initial password" hint="At least 8 characters. They can change it under Your account.">
           <input type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} />
         </Field>
         <div className="row gap" style={{ justifyContent: 'flex-end' }}>

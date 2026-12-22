@@ -96,7 +96,7 @@ container is not restarted, the mount stays as it is).
 
 The UI logs in with a user name and a password: the owner account is `admin`, with the
 password the installer printed (further users with a role: **Users**, or `proxer user add`). For `curl`, scripts or an AI agent create a token
-(shown once) under **Settings > API tokens**, with `pct exec <CTID> -- proxer token create
+(shown once) under **Settings > Users > API tokens**, with `pct exec <CTID> -- proxer token create
 laptop`, or through the API:
 
 ```bash

@@ -2,6 +2,8 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Settings as SettingsT } from '../types'
+import Account from './Account'
+import Notifications from './Notifications'
 import Settings from './Settings'
 
 const SETTINGS = {
@@ -13,10 +15,11 @@ const SETTINGS = {
   hub: { sources: ['https://hub.example/index.json', 'https://mirror.example/index.json'], refresh_hours: 6 },
 } as unknown as SettingsT
 
-const saved = vi.hoisted(() => ({ bodies: [] as unknown[] }))
+const saved = vi.hoisted(() => ({ bodies: [] as unknown[], elsewhere: {} as Record<string, unknown> }))
+const me = vi.hoisted(() => ({ limited: false }))
 vi.mock('../api', () => {
   const known: Record<string, (...a: unknown[]) => Promise<unknown>> = {
-    settings: () => Promise.resolve(structuredClone(SETTINGS)),
+    settings: () => Promise.resolve({ ...structuredClone(SETTINGS), ...saved.elsewhere }),
     saveSettings: (s) => { saved.bodies.push(s); return Promise.resolve(s) },
     images: () => Promise.resolve({ images: [], error: null }),
   }
@@ -24,7 +27,7 @@ vi.mock('../api', () => {
   return { api: new Proxy(known, { get: (t, k: string) => t[k] ?? (() => new Promise(() => {})) }) }
 })
 vi.mock('../me', () => ({
-  useRole: () => ({ me: { admin: true }, limited: false, canWrite: true, admin: true, role: 'admin' }),
+  useRole: () => ({ me: { admin: true }, limited: me.limited, canWrite: true, admin: !me.limited, role: 'admin' }),
   useMe: () => ({ kind: 'user', name: 'admin', role: 'admin', scope: 'admin', admin: true }),
 }))
 
@@ -32,7 +35,7 @@ let root: Root
 let host: HTMLElement
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  saved.bodies = []
+  saved.bodies = []; saved.elsewhere = {}; me.limited = false
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -44,7 +47,7 @@ afterEach(async () => {
 
 describe('Settings: the hub sources', () => {
   it('are sent back as they came when the form is saved, though it has no field for them', async () => {
-    await act(async () => root.render(<Settings authEnabled minPassword={8} />))
+    await act(async () => root.render(<Settings />))
     const node = Array.from(document.querySelectorAll<HTMLInputElement>('input')).find((i) => i.value === 'pve')
     if (!node) throw new Error('no field with the default node')
     await act(async () => {
@@ -53,8 +56,36 @@ describe('Settings: the hub sources', () => {
     })
     const save = Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.includes('Save & commit'))
     if (!save) throw new Error('no save button')
+    // meanwhile a channel was saved on another page: this one has the old list and must not put it back
+    saved.elsewhere = { notifications: [{ name: 'ops' }], default_bridge: 'vmbr9' }
     await act(async () => { save.click() })
     expect(saved.bodies).toHaveLength(1)
-    expect(saved.bodies[0]).toMatchObject({ default_node: 'pve-02', hub: SETTINGS.hub })
+    expect(saved.bodies[0]).toMatchObject({ default_node: 'pve-02', default_bridge: 'vmbr9', notifications: [{ name: 'ops' }], hub: SETTINGS.hub })
+  })
+})
+
+describe('Notifications', () => {
+  it('saves its own part of the settings on top of what is stored', async () => {
+    await act(async () => root.render(<Notifications />))
+    const every = Array.from(document.querySelectorAll('select')).find((x) => x.textContent?.includes('every week'))!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(every, '24')
+      every.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    saved.elsewhere = { default_node: 'pve-07' }
+    await act(async () => { Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.includes('Save & commit'))!.click() })
+    expect(saved.bodies[0]).toMatchObject({ updates_interval_hours: 24, default_node: 'pve-07' })
+  })
+})
+
+describe('Your account', () => {
+  it('lets everybody change the password, and only admins revoke the tokens with it', async () => {
+    await act(async () => root.render(<Account authEnabled minPassword={8} />))
+    expect(document.querySelectorAll('input[type=password]')).toHaveLength(3)
+    expect(document.body.textContent).toContain('revoke all API tokens')
+    me.limited = true
+    await act(async () => root.render(<Account key="limited" authEnabled minPassword={8} />))
+    expect(document.querySelectorAll('input[type=password]')).toHaveLength(3)
+    expect(document.body.textContent).not.toContain('revoke all API tokens')
   })
 })

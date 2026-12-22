@@ -83,7 +83,7 @@ The UI, the API and this guide use these words in one meaning each.
 | **Adopt** | Resolve infrastructure drift the other way: write Proxmox's value into the spec (a commit). |
 | **Fix** | Resolve guest drift: a configure run on that machine. |
 | **App set**, **app** | A template of an application made of modules, `sets/<id>/<version>/`, and one installation of it on a machine, `apps/<id>.yaml` ([app-sets.md](app-sets.md)). |
-| **Connection** | One external application Proxer manages over its API (a DNS server, Nginx Proxy Manager), `integrations/<id>.yaml`. Listed under Settings > Integrations; its records or proxy hosts are under Network. |
+| **Connection** | One external application Proxer manages over its API (a DNS server, Nginx Proxy Manager), `integrations/<id>.yaml`. Listed under Settings > Connections; its records or proxy hosts are under Network. |
 | **Take over** | Make a DNS record, a proxy host or a dataset or share on a NAS that exists already, and that Proxer did not create, one of Proxer's, so an apply may change it. |
 | **Proxy host** | One entry of Nginx Proxy Manager: a set of domain names forwarded to a target. Proxer identifies it by its domain names. |
 
@@ -239,7 +239,7 @@ and Images → From the hub. It never shows in a workspace that already has a mo
   <img src="screenshots/setup-light.png" alt="The setup step of a new workspace: the set Base setup and an image">
 </picture>
 
-- **Change the password:** Settings > Your password (8 to 1024 characters; the same limits hold for every account, in the UI, the API and the CLI). Changing it logs out
+- **Change the password:** Settings > Your account (8 to 1024 characters; the same limits hold for every account, in the UI, the API and the CLI). Changing it logs out
   every other session. In the container, `proxer passwd` does the same. Use
   `echo "$PW" | proxer passwd --stdin` from a script.
 - **Forgot the password:** run `pct exec <CTID> -- proxer passwd` on the host.
@@ -311,7 +311,7 @@ call answers 403 "Your role (viewer) may not do this."
 
 The login page asks for user name and password (`admin` is filled in). A new role, a new password
 or disabling a user logs that user out at once. Everyone changes their own password under
-Settings > Your password. The owner `admin` cannot be deleted or demoted.
+Settings > Your account (a click on your name in the side bar opens it). The owner `admin` cannot be deleted or demoted.
 
 ### Login provider
 
@@ -373,7 +373,19 @@ groups** an admin puts machines into a group and gives accounts or tokens rights
 
 ## 4. Settings and the Proxmox connection
 
-**Settings** saves to `proxer.yaml`. **Save & commit** writes the file and creates a git commit.
+**Settings** saves to `proxer.yaml`. **Save & commit** writes the file and creates a git commit. A save sends only what
+you changed on the page, on top of what is stored by then.
+
+The settings area has these pages:
+
+| Page | What is there |
+|---|---|
+| Settings | The readiness checks, the Proxmox connection, defaults of new machines, the engine, the git remote, static templates, the update of Proxer. `#/settings/engine` opens a section directly |
+| Connections | The other systems Proxer talks to: DNS servers, Nginx Proxy Manager, TrueNAS, Proxmox Backup Server |
+| Notifications | The channels, and the automatic check for updates and vulnerabilities with its alerts |
+| Users (admins) | Accounts, API tokens, the login provider, machine groups |
+| Your account | Your own password. An account limited to some machines finds only this page here |
+| System log (admins) | What Proxer itself did |
 
 ### Proxmox connection
 
@@ -455,7 +467,7 @@ pushed in the background. The details are in
 
 ### Notifications
 
-*Settings › Notifications* (admins) holds the channels Proxer reports problems and news to by itself.
+*Settings › Notifications* (admins change it) holds the channels Proxer reports problems and news to by itself.
 Nothing is sent until you add one. **+ Discord**, **+ ntfy**, **+ E-mail** or **+ Webhook** adds a
 channel, **Send test** tries it with the values on the page, **Save & commit** switches it on.
 
@@ -493,7 +505,7 @@ only the runs of [jobs that name it](#notifications-of-a-job).
 One run sends at most one such message per channel, and none to a Discord channel that already gets
 the job's own message or the alert of *Checks and alerts*. A message has names, status, counts and (with
 a **Public URL**) a link, never log output. Sending happens in the background and is tried once: a
-failure shows up on the channel in Settings and in the system log, and never changes a run.
+failure shows up on the channel and in the system log, and never changes a run.
 
 ### Ready to deploy?
 
@@ -512,7 +524,7 @@ optionally, its node. A VM can then use `image: ubuntu-legacy`. Normally you bui
 
 ### API tokens
 
-See [section 12](#12-api-tokens-and-cli).
+They are on the Users page. See [section 12](#12-api-tokens-and-cli).
 
 ---
 
@@ -1162,7 +1174,7 @@ package gets a warning, because it never receives a new kernel by itself. The Up
 the kernel in its own collapsed card per machine, so its long advisory list does not bury the
 other findings; `summary.kernel` in the API is the number of kernel findings.
 
-**Automatic checks and alerts.** *Settings › Checks and alerts* sets how often Proxer runs the
+**Automatic checks and alerts.** *Settings › Notifications › Checks and alerts* sets how often Proxer runs the
 update and vulnerability check by itself (`updates_interval_hours`, off by default; it shows up
 under Schedules) and a Discord webhook from the secret store (`alerts`). After a check, one
 message lists per machine the findings at the chosen severity or worse that the last scan of that
@@ -1571,7 +1583,7 @@ or *withdrawn*. Runs fail at that module until somebody with read access to the 
 from the next run step on, and only **Approve** brings it back. A module that computes the name of a
 secret can read every secret jobs may use; only admins can allow that.
 
-**AI agents and scripts.** Create an API token with scope **secrets** (Settings > API tokens); it
+**AI agents and scripts.** Create an API token with scope **secrets** (Settings > Users > API tokens); it
 reaches only the secret store (`/api/secrets`, `/api/secret-envs`, `/api/secret-approvals`). Grant it access in one or more
 environments. It can then list, read (`POST /api/secrets/<name>/reveal`) or write secrets there and
 nothing else. Other tokens are limited the same way: only admin tokens see every environment.
@@ -1593,7 +1605,7 @@ new files out.
 
 **How the proof works (DNS-01).** Let's Encrypt only issues a certificate for a name whose owner
 can put a given value into the TXT record `_acme-challenge.<name>`. Proxer sets that record through
-one of your **DNS connections** (Integrations page): any connection whose provider can set TXT
+one of your **DNS connections** (Connections page): any connection whose provider can set TXT
 records, such as Cloudflare or Technitium. The names must be in a zone that connection manages, and
 the zone must be answered by name servers that Let's Encrypt can reach from the internet; the
 machines themselves need not be reachable, and wildcards (`*.example.org`) work. After setting the
@@ -1805,7 +1817,9 @@ where it comes from:
 Views:
 
 - **By machine**: every machine with its modules (baseline ones first) and the effective value
-  of each input, its source, a link to edit it, and the template expression with a copy button.
+  of each input, its source, a link to edit it, and the template expression with a copy button. With several
+  machines the blocks start closed and say how many values are set on the machine itself; a search or a
+  filter shows only the machines where it finds something, opened.
 - **By module**: per module a table of inputs × (default, baseline, every machine).
 - **All values**: one flat table (scope, where, module, key, value, source, expression) to search
   and filter.
@@ -1949,13 +1963,13 @@ With a login or an API token (scope `write`) the normal endpoint works too:
 
 ### Notifications of a job
 
-To hear about every failed run, use the channels under [Notifications](#notifications) in Settings.
+To hear about every failed run, use the channels on the [Notifications](#notifications) page.
 The *Notifications* card of a job adds messages about this job alone:
 
-- Tick one of the channels from Settings (Discord, ntfy, e-mail or webhook) and choose when:
+- Tick one of the channels from the Notifications page (Discord, ntfy, e-mail or webhook) and choose when:
   `failure` (also a cancelled run), `success` or `always`. A channel that is told about the run
-  anyway gets one message, not two. A channel that a job names cannot be removed or renamed in
-  Settings until the job lets go of it.
+  anyway gets one message, not two. A channel that a job names cannot be removed or renamed
+  until the job lets go of it.
 - Or tick *A Discord webhook just for this job*, for a Discord channel nothing else uses.
 
 For the second, pick a webhook from the secret store or add one (**+ New webhook**: the URL from
@@ -2040,7 +2054,8 @@ AGENTS.md          guide for people and AI agents (rewritten on every start)
                    the encrypted secret store, SSH known hosts
 ```
 
-The **Code** page shows every file except `.proxer/` and `secrets.yml`. It is read-only.
+The **Code** page shows every file except `.proxer/` and `secrets.yml`. It is read-only. **Find a file** narrows the list by a part of the path; on a narrow
+screen the list opens with **Other files**.
 
 You can edit the files by hand, because the UI reads them on every request. Afterwards, commit
 the change yourself, or wait: Proxer commits everything (`git add -A`) after every run and on
@@ -2125,7 +2140,7 @@ The mirror is not a backup of Proxer: it has no secret store and no login data. 
 
 ### API tokens
 
-Create a token under **Settings > API tokens**, or with `pct exec <CTID> -- proxer token create
+Create a token under **Settings > Users > API tokens**, or with `pct exec <CTID> -- proxer token create
 laptop`. It is shown **once**. Use it as a bearer token:
 
 ```bash
@@ -2152,7 +2167,7 @@ proxer token create vault-reader --scope secrets
 ```
 
 Tokens from before scopes existed count as `write`. Give each script or agent its own token, so
-that you can revoke them one by one. Settings shows the scope, the expiry and when each token was
+that you can revoke them one by one. The Users page shows the scope, the expiry and when each token was
 last used. Revoke a token there, or with `proxer token revoke NAME`. Changing the password can
 revoke all tokens at once (the CLI's own token `cli` is kept).
 
@@ -2223,7 +2238,7 @@ agent its own token so you can revoke it alone.
 - Accounts and access: users, API tokens, machine groups, the OpenID Connect login, who may reach a
   secret environment, and a job's trigger token. An agent with an admin token could otherwise give itself
   more rights. These stay with a person, in the UI or the CLI.
-- Testing a notification channel (Settings), uploading a module archive (an agent writes a module with
+- Testing a notification channel (Notifications page), uploading a module archive (an agent writes a module with
   `save_module`), logging in and out, and the update of Proxer itself (`proxer_update_check` only reads).
 
 ### Common API calls
@@ -2294,7 +2309,7 @@ machines are left alone, and nothing is destroyed or replaced until one of the f
 Without the list Proxer destroys at most 3 VMs that left the spec, and none when the spec has no
 VMs at all, so a wrong or empty workspace cannot wipe the cluster.
 
-The interactive OpenAPI page is at `/api/docs` (the "API docs" link in Settings), the schema at
+The interactive OpenAPI page is at `/api/docs` (the "API docs" link beside the API tokens), the schema at
 `/api/openapi.json`. Both need a login.
 
 Example: create a VM with Docker and deploy it.
@@ -2779,7 +2794,7 @@ creates and updates the DNS records of your machines on the DNS server you alrea
 
 1. Store the credentials under **Secrets** first (kind token or password; what exactly, see the
    table below), in an environment that jobs may use.
-2. **Settings > Integrations > + New connection.** Pick the type, give the connection an ID, enter the
+2. **Settings > Connections > + New connection.** Pick the type, give the connection an ID, enter the
    **endpoint** (the address of the product's web interface or API, `http://` or `https://`) and
    pick the secret with the key button.
 3. **TLS.** For `https` endpoints Proxer verifies the certificate. A self-signed or private
@@ -2934,7 +2949,7 @@ and certificates NPM issues itself with Let's Encrypt (Proxer can assign them, N
    item visibility **All Items**, **Manage** on Proxy Hosts and on Certificates, at least **View**
    on Access Lists. Only an administrator may set a proxy host's advanced configuration.
 2. Put the password into the secret store (**Secrets > + New**, kind password, e.g. `npm/password`).
-3. **Settings > Integrations > + New connection**, type *Nginx Proxy Manager*. Endpoint: the address of NPM's
+3. **Settings > Connections > + New connection**, type *Nginx Proxy Manager*. Endpoint: the address of NPM's
    admin interface (port 81 by default, e.g. `http://npm.lab.example:81`). User name: the e-mail
    address. Secret: the entry from step 2. **Test connection** logs in and reads the proxy hosts.
 
@@ -3163,7 +3178,7 @@ updates, and **deleting datasets and volumes**. Proxer has no function that dele
    NAS. For a connection that only shows the state, **Readonly Admin** is enough.
 2. Select the user in the list and add an **API key** for it (Access > Add API Key). TrueNAS shows the key once. Put
    it into the secret store (**Secrets > + New**, kind token, e.g. `truenas/api-key`).
-3. **Integrations > + New connection**, type *TrueNAS*. Endpoint: the address of the web interface, with
+3. **Settings > Connections > + New connection**, type *TrueNAS*. Endpoint: the address of the web interface, with
    **https**. User name: the user from step 1. Secret: the entry from step 2.
 4. **The certificate.** A new TrueNAS has a self-signed certificate for the name `localhost`, which no client can
    verify under the address of the NAS. Best is a certificate of your own for its name (TrueNAS: Credentials >
@@ -3178,7 +3193,7 @@ Plain `http` is refused: TrueNAS revokes an API key it receives unencrypted.
 
 The page **Storage** (area *Storage and backups*) starts with the storages of your Proxmox node: what each holds, how much
 is free, and whether it can be reached. Below it is every connected NAS, with **Check** and **Apply**. `#/storage/<id>`
-shows one alone; the settings of the connection stay under **Integrations**.
+shows one alone; the settings of the connection stay under **Settings > Connections**.
 
 A NAS is shown as it is now: pools with their state, capacity (what can be stored
 after parity, not the raw size) and last scrub, CPU and memory of the last minute, every disk with pool,
@@ -3306,7 +3321,7 @@ every few seconds:
 5. **Schedule**: the job **backup-machines** backs up all machines every night. Change it under Jobs like any other.
 6. **First backup**: start it with the button.
 
-**A backup server of your own.** Connect it under **Integrations > + New connection**, type *Proxmox Backup Server*:
+**A backup server of your own.** Connect it under **Settings > Connections > + New connection**, type *Proxmox Backup Server*:
 the address with port 8007, an account with its realm (`proxer@pbs`) with the role *DatastoreAdmin* on the datastore
 and *Audit* on `/system`, and its password as a secret (or an API token, user name `proxer@pbs!name`). Paste its
 certificate as the CA, or its name must match a real one. The page Backups then shows the remaining steps.

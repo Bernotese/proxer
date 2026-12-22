@@ -33,7 +33,7 @@ export function MachineGroups() {
       <ErrorBox error={error} />
       <p className="muted small">Users and API tokens reach every machine, within their role. Whoever is in a group reaches only the machines of their groups. Admins are never limited.</p>
       {!data ? !error && <p className="muted">Loading…</p> : data.groups.length === 0 ? <p className="muted">No groups yet.</p> : (
-        <div className="table-wrap"><table className="table">
+        <table className="table fold">
           <thead><tr><th>Group</th><th>Machines</th><th>Access</th><th /></tr></thead>
           <tbody>
             {data.groups.map((g) => (
@@ -45,7 +45,7 @@ export function MachineGroups() {
               </tr>
             ))}
           </tbody>
-        </table></div>
+        </table>
       )}
       {!!data?.limited.length && (
         <div className="stack-tight">

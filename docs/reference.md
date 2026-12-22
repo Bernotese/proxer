@@ -155,7 +155,7 @@ set its password inside the container with `proxer passwd` (or
 
 What a user sees of the secret store is set per secret environment, not by the role alone.
 
-Everyone changes their own password under Settings. The scrypt hash of the owner is stored in
+Everyone changes their own password under Settings > Your account. The scrypt hash of the owner is stored in
 `/etc/proxer/admin.hash`, further users in `/etc/proxer/users.json`, and sessions are signed with
 `/etc/proxer/session.key` (all mode 600). Changing a password logs out that user's sessions
 (changing the owner's logs out everyone). Deleting a user ends their sessions for good: a new
@@ -171,7 +171,7 @@ turn the built-in login off with `PROXER_AUTH=off`. Never do that on a port othe
 ## API
 
 Everything the UI does goes through the REST API (OpenAPI at `/api/docs`). For scripts and AI
-agents, create a token (Settings > API tokens, or `proxer token create NAME` in the container):
+agents, create a token (Settings > Users > API tokens, or `proxer token create NAME` in the container):
 
 ```bash
 export PROXER=https://192.168.1.20:8443 TOKEN=pxr_…   # add --cacert or -k for the self-signed certificate

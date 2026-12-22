@@ -324,7 +324,7 @@ function SecretValueRow({ label, reveal, multiline }: { label: string; reveal: (
 
 const USE_LINK: Record<SecretUse['kind'], (id: string) => string> = {
   vm: (id) => machineHref(id), host: (id) => machineHref(id, 'host'), baseline: () => '#/modules', job: (id) => `#/jobs/def/${id}`, module: (id) => `#/modules/${id}`,
-  integration: (id) => `#/integrations/${id}`, settings: () => '#/settings', app: () => '#/code',
+  integration: (id) => `#/integrations/${id}`, settings: () => '#/notifications', app: () => '#/code',
 }
 
 function SecretDetail({ meta, env, onEdit, onDeleted }: { meta: SecretMeta; env?: SecretEnv; onEdit: () => void; onDeleted: () => void }) {
@@ -652,7 +652,7 @@ function EnvEditor({ initial, onClose, onSaved }: { initial: SecretEnv | null; o
         <div>
           <span className="field-label">Access</span>
           <p className="muted small">Admins always have full access. Grant others: <strong>list</strong> sees names and details, <strong>read</strong> also the values, <strong>write</strong> may also create, change and delete.
-            For an AI agent, create a token with scope <em>secrets</em> under Settings and grant it here.</p>
+            For an AI agent, create a token with scope <em>secrets</em> under <a href="#/users/tokens">Users</a> and grant it here.</p>
           {access.length === 0 && <p className="small"><Icon name="lock" size={12} /> Only admins.</p>}
           <table className="table small">
             <tbody>

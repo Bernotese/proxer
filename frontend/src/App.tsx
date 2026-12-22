@@ -7,6 +7,8 @@ import { useTheme } from './theme'
 import type { AuthStatus, Info, Job, Me, StatusReport } from './types'
 import { MeContext } from './me'
 import Users from './pages/Users'
+import Account from './pages/Account'
+import Notifications from './pages/Notifications'
 import { Icon } from './components/icons'
 import { Led, Modal } from './components/ui'
 import { AreaTabs, SideNav } from './components/Navigation'
@@ -166,6 +168,9 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     : conn?.ok ? `Connected to Proxmox${connNode ? `, node ${connNode}` : ''}` : conn?.error ?? connText
   const themeLabel = theme === 'dark' ? 'Switch to light (T)' : 'Switch to dark (T)'
 
+  const account = <Account authEnabled={authEnabled} minPassword={minPassword} />
+  // an account limited to some machines finds its own login where the others find the settings (access.py)
+  const at = me?.machines && route[0] === 'settings' ? ['account'] : route
   let page
   switch (route[0]) {
     case 'vms': page = <VmEditor key={route[1]} name={route[1] === 'new' ? undefined : route[1]} />; break
@@ -199,8 +204,10 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     case 'secrets': page = <Secrets selected={route.slice(1).join('/') || undefined} />; break
     case 'history': page = <History open={route[1]} />; break
     case 'logs': page = <Logs />; break
-    case 'users': page = <Users />; break
-    case 'settings': page = <SettingsPage authEnabled={authEnabled} minPassword={minPassword} />; break
+    case 'users': page = <Users section={route[1]} />; break
+    case 'settings': page = me?.machines ? account : <SettingsPage section={route[1]} />; break
+    case 'notifications': page = <Notifications />; break
+    case 'account': page = account; break
     case 'machines': page = <VmList key="machines" />; break
     default: page = <Dashboard />
   }
@@ -209,9 +216,9 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     <MeContext.Provider value={me}>
     <div className="shell" inert={expired}>
       <a className="skip-link" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus() }}>Skip to content</a>
-      <SideNav nav={nav} route={route} onSearch={() => setPalette(true)} status={(
+      <SideNav nav={nav} route={at} onSearch={() => setPalette(true)} status={(
         <>
-          <a className="side-line" href="#/settings" title={connTitle}><Led tone={connTone} /><span>{connText}</span></a>
+          <a className="side-line" href="#/settings/proxmox" title={connTitle}><Led tone={connTone} /><span>{connText}</span></a>
           {runs.length > 0 && (
             <a className="side-line" href={`#/jobs/${runs[0].id}`} title="Open the run that is going">
               <Led tone="busy" /><span>{runs.length} {runs.length === 1 ? 'run' : 'runs'} going</span>
@@ -221,9 +228,9 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
       )} foot={(
         <div className="side-account">
           {me && authEnabled && (
-            <span className="who" title={me.kind === 'token' ? `API token ${me.name}` : `Signed in as ${me.name}`}>
+            <a className="who" href="#/account" title={me.kind === 'token' ? `API token ${me.name}` : `Signed in as ${me.name}`}>
               <span className="who-name">{me.name}</span><span className="muted small">{me.role ?? me.scope}</span>
-            </span>
+            </a>
           )}
           <button className="icon-btn" onClick={toggleTheme} title={themeLabel} aria-label={themeLabel}><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={18} /></button>
           {authEnabled && <button className="icon-btn" onClick={logout} disabled={loggingOut} title="Log out" aria-label="Log out"><Icon name="logout" size={18} /></button>}
@@ -234,7 +241,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
         {logoutError && <div className="error" role="alert"><Icon name="alert" /><span className="grow">{logoutError}</span><button onClick={logout}>Try again</button></div>}
         <PendingCommitBar />
         <OpenChangesBar route={route} />
-        <AreaTabs nav={nav} route={route} />
+        <AreaTabs nav={nav} route={at} />
         {page}
       </main>
       <div id="overlays" />

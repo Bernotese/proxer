@@ -63,7 +63,7 @@ function Overview({ mods, error, reload, editBaseline, hub }: { mods: Module[] |
       <header className="page-head">
         <div>
           <h1>Modules</h1>
-          <p className="muted">Building blocks that configure software on your machines. Each step checks first and only changes what differs. Modules are installed from the hub into <code>modules/</code>, or written here. All values in one place: <a className="accent" href="#/variables">Variables</a>.</p>
+          <p className="muted">Building blocks that configure software on your machines. Each step checks first and only changes what differs. Modules are installed from the hub into <code>modules/</code>, or written here.</p>
         </div>
         {canWrite && <button className="primary" onClick={() => go('/modules/new')}><Icon name="plus" /> New module</button>}
       </header>
