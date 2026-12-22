@@ -80,10 +80,10 @@
   },
   "modules": {
     "apache": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/apache/apache-1.0.0.tar.gz",
+          "archive": "modules/apache/apache-1.1.0.tar.gz",
           "category": "Web",
           "conflicts": [
             "nginx"
@@ -98,9 +98,9 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "82bf4d165dc78ae58cbaf98e34902f66d1b23017c0849f5de20b50c6f67d6018",
-          "size": 1261,
-          "version": "1.0.0"
+          "sha256": "b43d1e2ca6f9daee9842b29f147e18cc2d3ef8f66803c0c6c73ab351d2ceb6b8",
+          "size": 1428,
+          "version": "1.1.0"
         }
       ]
     },
@@ -128,10 +128,10 @@
       ]
     },
     "caddy": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/caddy/caddy-1.0.0.tar.gz",
+          "archive": "modules/caddy/caddy-1.1.0.tar.gz",
           "category": "Web",
           "conflicts": [
             "nginx",
@@ -147,17 +147,17 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "7c66a6249be6a2a0099ed5f346505387e26fcf419f540600b548dca282bcb685",
-          "size": 3830,
-          "version": "1.0.0"
+          "sha256": "d67d3852b7a1643027de7e0a48d100a0d1da55ff2d41d9c7edbddcd7d73c39d5",
+          "size": 4112,
+          "version": "1.1.0"
         }
       ]
     },
     "cadvisor": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/cadvisor/cadvisor-1.0.0.tar.gz",
+          "archive": "modules/cadvisor/cadvisor-1.1.0.tar.gz",
           "category": "Monitoring",
           "conflicts": [],
           "description": "Prometheus metrics of every Docker container (CPU, memory, network, disk) on port 9338. Needs the docker module.",
@@ -172,17 +172,17 @@
           "requires": [
             "docker"
           ],
-          "sha256": "0a0d9b1391eed966670dfdf472175331d61fbe112917a756134fffd419acaad8",
-          "size": 1792,
-          "version": "1.0.0"
+          "sha256": "3650c33294e0325391ba2fcad13b39712957753285f76f77d3b9d45aa3fe66a3",
+          "size": 1904,
+          "version": "1.1.0"
         }
       ]
     },
     "chrony": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/chrony/chrony-1.0.0.tar.gz",
+          "archive": "modules/chrony/chrony-1.1.0.tar.gz",
           "category": "System",
           "conflicts": [],
           "description": "Keeps the machine's clock exact with chrony and serves the time to your network over NTP.",
@@ -195,17 +195,17 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "86c4cd3694599891e869beee429a2058da1e0f02709adbe31aee842166ef2ab0",
-          "size": 2141,
-          "version": "1.0.0"
+          "sha256": "64333d2b90815ba47cf0521977962b7739495c9de541356c182fe90f1b1f0c6c",
+          "size": 2359,
+          "version": "1.1.0"
         }
       ]
     },
     "compose-app": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/compose-app/compose-app-1.0.0.tar.gz",
+          "archive": "modules/compose-app/compose-app-1.1.0.tar.gz",
           "category": "Containers",
           "conflicts": [],
           "description": "Runs one Docker Compose stack from a compose file you paste in. Needs the docker module.",
@@ -220,17 +220,17 @@
           "requires": [
             "docker"
           ],
-          "sha256": "424520a95d7f294f02d7fac88e36415b3a6442f00ed6c0589034b60eb4bb98ed",
-          "size": 1316,
-          "version": "1.0.0"
+          "sha256": "9c1b5b66b4adc54b27577279fd136346b8cbfba11068527167c29159a3dac8b3",
+          "size": 1704,
+          "version": "1.1.0"
         }
       ]
     },
     "container": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/container/container-1.0.0.tar.gz",
+          "archive": "modules/container/container-1.1.0.tar.gz",
           "category": "Containers",
           "conflicts": [],
           "description": "Runs one container with docker run, without a compose file. Needs the docker module.",
@@ -245,17 +245,17 @@
           "requires": [
             "docker"
           ],
-          "sha256": "0aa3bfb314f521566c659fd4a61d07390a2e5330f161699350239c5e4c133c1d",
-          "size": 1674,
-          "version": "1.0.0"
+          "sha256": "7e1cfc505c7842520430bffdb87c5b74e4c0e86cb74b6371e8ce504c59986553",
+          "size": 1993,
+          "version": "1.1.0"
         }
       ]
     },
     "database-dumps": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/database-dumps/database-dumps-1.0.0.tar.gz",
+          "archive": "modules/database-dumps/database-dumps-1.1.0.tar.gz",
           "category": "Backup",
           "conflicts": [],
           "description": "Dumps every PostgreSQL, MariaDB and MySQL database it finds once a day, on the machine and in Docker containers.",
@@ -268,17 +268,17 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "4c8fcf0d185324bf5001b0164fe5dd39d17f07a0149b8eb970e79e938e90f373",
-          "size": 5218,
-          "version": "1.0.0"
+          "sha256": "d6ab1a83a58078a36901c5aeb4adc10da9aa10edcae97a936a76579c77fea8f5",
+          "size": 5308,
+          "version": "1.1.0"
         }
       ]
     },
     "dhcp-server": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/dhcp-server/dhcp-server-1.0.0.tar.gz",
+          "archive": "modules/dhcp-server/dhcp-server-1.1.0.tar.gz",
           "category": "Network",
           "conflicts": [],
           "description": "Hands out addresses, gateway and DNS servers on one network of the machine (dnsmasq), e.g. the LAN of a router.",
@@ -291,9 +291,9 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "823c2143a08f77e8dbc8cfdfd6e092bfd318387ef4ef6bafb13f559dd14abb8c",
-          "size": 2648,
-          "version": "1.0.0"
+          "sha256": "70075bb1df932d9cbe8cc429c9899d2e356ed71cfba0ab330225f1714cfd3c31",
+          "size": 2778,
+          "version": "1.1.0"
         }
       ]
     },
@@ -321,10 +321,10 @@
       ]
     },
     "dns-forwarder": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/dns-forwarder/dns-forwarder-1.0.0.tar.gz",
+          "archive": "modules/dns-forwarder/dns-forwarder-1.1.0.tar.gz",
           "category": "Network",
           "conflicts": [],
           "description": "Answers DNS queries on one network of the machine and forwards them upstream (dnsmasq), e.g. for the LAN of a router.",
@@ -337,17 +337,17 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "dea0d79a8a7e132a66f91cd75099a5064e71602e1b59af45b1b4c1834aeb07e4",
-          "size": 2259,
-          "version": "1.0.0"
+          "sha256": "ee7176a29106ef88581e00bf28b3476d7272f4c5b93b84624bd35f7fe3c2ec4c",
+          "size": 2474,
+          "version": "1.1.0"
         }
       ]
     },
     "docker": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/docker/docker-1.0.0.tar.gz",
+          "archive": "modules/docker/docker-1.1.0.tar.gz",
           "category": "Containers",
           "conflicts": [],
           "description": "Docker Engine and the compose plugin from the official Docker repository, with log rotation.",
@@ -360,17 +360,17 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "39594b8ddf76739bc8b87b6e53ea56bf2e9f5057d15390aff554935a27f59c5c",
-          "size": 1258,
-          "version": "1.0.0"
+          "sha256": "d9d3bcfe0e49641a7e563367fc3be4c1d67958ec19d52b8a2e65dbafb6d93ee5",
+          "size": 1354,
+          "version": "1.1.0"
         }
       ]
     },
     "firewall": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/firewall/firewall-1.0.0.tar.gz",
+          "archive": "modules/firewall/firewall-1.1.0.tar.gz",
           "category": "Security",
           "conflicts": [],
           "description": "Blocks incoming traffic except SSH and the ports you list.",
@@ -383,17 +383,17 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "1fcb7981437ca0a360826b12e05a021e7c8da62a28b41792bd7c1c189fe3a7f3",
-          "size": 1397,
-          "version": "1.0.0"
+          "sha256": "23a421b3a30b87f006f51d0200c748e1d95c2279a44f41da635503f217eebb68",
+          "size": 1492,
+          "version": "1.1.0"
         }
       ]
     },
     "grafana": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/grafana/grafana-1.0.0.tar.gz",
+          "archive": "modules/grafana/grafana-1.1.0.tar.gz",
           "category": "Monitoring",
           "conflicts": [],
           "description": "Grafana dashboards from the official Grafana repository, with an optional Prometheus data source.",
@@ -406,9 +406,9 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "31d8baf327c8670d506f40b248e591d93a0546ca8851cea4d3ce7117bdf35ec7",
-          "size": 2533,
-          "version": "1.0.0"
+          "sha256": "1dc943a06ba20cc6151f346bb1169e8e26e13812341a2a73fa3799fbc269c520",
+          "size": 2657,
+          "version": "1.1.0"
         }
       ]
     },
@@ -459,10 +459,10 @@
       ]
     },
     "mariadb": {
-      "latest": "1.1.0",
+      "latest": "1.2.0",
       "versions": [
         {
-          "archive": "modules/mariadb/mariadb-1.1.0.tar.gz",
+          "archive": "modules/mariadb/mariadb-1.2.0.tar.gz",
           "category": "Databases",
           "conflicts": [
             "mysql"
@@ -477,9 +477,9 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "1e477551ea0c3580ce2e9b578e6b9c57416a6b6a31baee6d99324fca52cc53bd",
-          "size": 1668,
-          "version": "1.1.0"
+          "sha256": "b922f3a9defc5a8f5ee1138e82306937beee9dfa5c776cf871450d9520388873",
+          "size": 1823,
+          "version": "1.2.0"
         }
       ]
     },
@@ -507,10 +507,10 @@
       ]
     },
     "mysql": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/mysql/mysql-1.0.0.tar.gz",
+          "archive": "modules/mysql/mysql-1.1.0.tar.gz",
           "category": "Databases",
           "conflicts": [
             "mariadb"
@@ -525,17 +525,17 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "49562408edc207b9cd482e0dc0d6fa075f104826a3eda661938be3542246fb10",
-          "size": 2235,
-          "version": "1.0.0"
+          "sha256": "964bc64d6ca5da93e9acd1d2508b539e6fad680a73dbab7e4d42a3f41dd00a91",
+          "size": 2379,
+          "version": "1.1.0"
         }
       ]
     },
     "mysql-exporter": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/mysql-exporter/mysql-exporter-1.0.0.tar.gz",
+          "archive": "modules/mysql-exporter/mysql-exporter-1.1.0.tar.gz",
           "category": "Monitoring",
           "conflicts": [],
           "description": "Prometheus metrics of the MariaDB or MySQL server on the same machine, on port 9104.",
@@ -548,17 +548,17 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "595bba795b9dffe22d5596586731ed0a56aa16cefe001a2610b1797ddcbca2b2",
-          "size": 2567,
-          "version": "1.0.0"
+          "sha256": "21d520fa8702d1278952f69ed62af16e79a944f00b491ad734aedd472064b0fd",
+          "size": 2748,
+          "version": "1.1.0"
         }
       ]
     },
     "nfs": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/nfs/nfs-1.0.0.tar.gz",
+          "archive": "modules/nfs/nfs-1.1.0.tar.gz",
           "category": "Storage",
           "conflicts": [],
           "description": "Mounts NFS shares (e.g. from a NAS) through /etc/fstab, optionally as systemd automounts.",
@@ -571,17 +571,17 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "acebcf92403c8cbb118cc09abef9516ba0bd8dda6d147748ea3582d42e1a14bf",
-          "size": 1985,
-          "version": "1.0.0"
+          "sha256": "b1e243240ad16c77808c4ad2a1441e5bc396c9e681b6c7e8edbbec25ef30cf5f",
+          "size": 2199,
+          "version": "1.1.0"
         }
       ]
     },
     "nginx": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/nginx/nginx-1.0.0.tar.gz",
+          "archive": "modules/nginx/nginx-1.1.0.tar.gz",
           "category": "Web",
           "conflicts": [
             "apache"
@@ -596,17 +596,17 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "f23ba3eb586b4102f118609814190c297c0b99090e3ee9ff33f582550c4ba8c8",
-          "size": 1415,
-          "version": "1.0.0"
+          "sha256": "a2363da2b37bf50dff6b00c8deec875439c7329843525825ec0474f89bbd8f9f",
+          "size": 1587,
+          "version": "1.1.0"
         }
       ]
     },
     "node-exporter": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/node-exporter/node-exporter-1.0.0.tar.gz",
+          "archive": "modules/node-exporter/node-exporter-1.1.0.tar.gz",
           "category": "Monitoring",
           "conflicts": [],
           "description": "Prometheus node exporter for host metrics (CPU, memory, disks, network) on port 9100.",
@@ -619,17 +619,17 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "0fa2d39f288d8d5fc86e9bc5e62ee4e68ba3dde1311d2820df7c31b9fdd7c721",
-          "size": 1481,
-          "version": "1.0.0"
+          "sha256": "9114d8ed1c5d535c996cdf621a3f3b7a3511b5a41b77761005da50b65f50cf82",
+          "size": 1584,
+          "version": "1.1.0"
         }
       ]
     },
     "port-forward": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/port-forward/port-forward-1.0.0.tar.gz",
+          "archive": "modules/port-forward/port-forward-1.1.0.tar.gz",
           "category": "Network",
           "conflicts": [],
           "description": "Forwards ports that arrive on the WAN interface of a router to machines in the LAN.",
@@ -644,17 +644,17 @@
           "requires": [
             "router"
           ],
-          "sha256": "abd0cf3e1793e8f8be2ed019e18e5173699cc6a2b5324f685519975d488b43ea",
-          "size": 2016,
-          "version": "1.0.0"
+          "sha256": "441e09371c4489503a259a74d54a412f1627454f230371ab825157ce9791a87c",
+          "size": 2096,
+          "version": "1.1.0"
         }
       ]
     },
     "postgres-exporter": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/postgres-exporter/postgres-exporter-1.0.0.tar.gz",
+          "archive": "modules/postgres-exporter/postgres-exporter-1.1.0.tar.gz",
           "category": "Monitoring",
           "conflicts": [],
           "description": "Prometheus metrics of the PostgreSQL server on the same machine, on port 9187.",
@@ -669,17 +669,17 @@
           "requires": [
             "postgresql"
           ],
-          "sha256": "de4b6ea81c817d1ba5a0af688594000eae59e6b264f6fc557bef84892424c750",
-          "size": 1709,
-          "version": "1.0.0"
+          "sha256": "91849099c58fe1e3fdf5afaf76b9b2aa4fa48d7e8750432ab58ad9a3c14bd3d8",
+          "size": 1837,
+          "version": "1.1.0"
         }
       ]
     },
     "postgresql": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/postgresql/postgresql-1.0.0.tar.gz",
+          "archive": "modules/postgresql/postgresql-1.1.0.tar.gz",
           "category": "Databases",
           "conflicts": [],
           "description": "PostgreSQL from the distribution with one database and its owner.",
@@ -692,17 +692,17 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "bcd11a8227af2799259bc27bc46b22676df58a43af99a224f27ee2861737a814",
-          "size": 1449,
-          "version": "1.0.0"
+          "sha256": "77ec5c8798780a9578817f48609cb7f56e2b9144234384db678f6110851fd9e6",
+          "size": 1550,
+          "version": "1.1.0"
         }
       ]
     },
     "prometheus": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/prometheus/prometheus-1.0.0.tar.gz",
+          "archive": "modules/prometheus/prometheus-1.1.0.tar.gz",
           "category": "Monitoring",
           "conflicts": [],
           "description": "Prometheus server that collects metrics from node exporters and other targets and keeps them for a set time.",
@@ -715,17 +715,17 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "7fa30371be50446a8b39cd529bf854f11a0bb9f05b256fb3f03de1cc9e513f59",
-          "size": 2747,
-          "version": "1.0.0"
+          "sha256": "bda2b8ba98bc48ff88fc50f45b7fc8de927406ab60ce77be06a5f700dddf0c77",
+          "size": 2886,
+          "version": "1.1.0"
         }
       ]
     },
     "proxmox-backup-server": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/proxmox-backup-server/proxmox-backup-server-1.0.0.tar.gz",
+          "archive": "modules/proxmox-backup-server/proxmox-backup-server-1.1.0.tar.gz",
           "category": "Backup",
           "conflicts": [],
           "description": "Proxmox Backup Server with a datastore on a NAS (NFS), and the accounts Proxer and Proxmox VE need.",
@@ -737,17 +737,17 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "bf1cb4ed874f13cef7cdb5b8b96b436727fd6134b7e064fdb52283ab8c70c011",
-          "size": 5200,
-          "version": "1.0.0"
+          "sha256": "0f76008f3a308a125ef632b23e6b87573d2e85a21fdf380d123e263b57f7e920",
+          "size": 5302,
+          "version": "1.1.0"
         }
       ]
     },
     "qemu-guest-agent": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/qemu-guest-agent/qemu-guest-agent-1.0.0.tar.gz",
+          "archive": "modules/qemu-guest-agent/qemu-guest-agent-1.1.0.tar.gz",
           "category": "System",
           "conflicts": [],
           "description": "The guest agent Proxmox uses to read addresses and shut the machine down cleanly.",
@@ -760,9 +760,9 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "d7f5ce1612e3849320f3b0e3b7461beb6870d8a457e54ea9eeaf125637032d88",
-          "size": 1097,
-          "version": "1.0.0"
+          "sha256": "68d28e0d30d3dd2be1cb46ff89efc31c42ec19794e55d7a69c3ada392e8cb05b",
+          "size": 1171,
+          "version": "1.1.0"
         }
       ]
     },
@@ -789,10 +789,10 @@
       ]
     },
     "restic-backup": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/restic-backup/restic-backup-1.0.0.tar.gz",
+          "archive": "modules/restic-backup/restic-backup-1.1.0.tar.gz",
           "category": "Backup",
           "conflicts": [],
           "description": "Encrypted daily backup of folders to a NAS, an S3 storage, an SFTP or a REST server with restic.",
@@ -805,17 +805,17 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "b0f86832c004bcafc4943919b3e14d16e818090ae75e143c2fb91a08f35dfd13",
-          "size": 4871,
-          "version": "1.0.0"
+          "sha256": "b867ed00e1cb2a7b5f65890603e220dce2743d726fa36c9e6e0b29ca8cd5f974",
+          "size": 4965,
+          "version": "1.1.0"
         }
       ]
     },
     "router": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/router/router-1.0.0.tar.gz",
+          "archive": "modules/router/router-1.1.0.tar.gz",
           "category": "Network",
           "conflicts": [],
           "description": "Turns the machine into a small router between two networks, e.g. an internal Proxmox bridge and your home network.",
@@ -828,17 +828,17 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "b53347ccbdda99787c59c1e8e1cf3f28706720be6c96030fc3781125d8acbeaf",
-          "size": 2724,
-          "version": "1.0.0"
+          "sha256": "a2a2e8be6249fdb75dfb3fa924635f8066baec0d195ab03a26f8709934404715",
+          "size": 2832,
+          "version": "1.1.0"
         }
       ]
     },
     "router-firewall": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/router-firewall/router-firewall-1.0.0.tar.gz",
+          "archive": "modules/router-firewall/router-firewall-1.1.0.tar.gz",
           "category": "Network",
           "conflicts": [],
           "description": "Firewall of a router. Forwarding is dropped except LAN to WAN and replies, and the router's own ports are limited.",
@@ -853,17 +853,17 @@
           "requires": [
             "router"
           ],
-          "sha256": "b16abe653440e7f75220de037c6044f16b05e322e406ac429f01897a61ce17af",
-          "size": 2217,
-          "version": "1.0.0"
+          "sha256": "a5683feb50006f45a2ef16ec249867fe630c33db51749084384d3dd3a16706d0",
+          "size": 2295,
+          "version": "1.1.0"
         }
       ]
     },
     "ssh": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/ssh/ssh-1.0.0.tar.gz",
+          "archive": "modules/ssh/ssh-1.1.0.tar.gz",
           "category": "Security",
           "conflicts": [],
           "description": "Configures the OpenSSH server (port, logins, forwarding, modern crypto, banner, extra keys) without locking Proxer out.",
@@ -876,9 +876,9 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "c6feb775f258cf61cf8acb1f7008bb36fe204ec4774b86fd8513ca4dc20d6920",
-          "size": 4348,
-          "version": "1.0.0"
+          "sha256": "28ca8437dd0648d142457932b48256887f1557d84757566e431d01e88e704ec0",
+          "size": 4454,
+          "version": "1.1.0"
         }
       ]
     },
