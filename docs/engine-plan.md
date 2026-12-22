@@ -325,8 +325,8 @@ Done after 0.13: TrueNAS as a connection (`nas-check` / `nas-apply`): state of p
 and SMB shares. Tested live against TrueNAS in a VM. LXC containers as machines (`type: container`), with
 system templates, volumes and import.
 Backups of the machines on a Proxmox Backup Server (`vm-backup`, `pbs-check` / `pbs-apply`, page Backups with a guided
-setup). Restore tests (`restore-test`): the newest backup as an isolated copy, checked and deleted again. A restore from
-Proxer is open.
+setup). Restore tests (`restore-test`): the newest backup as an isolated copy, checked and deleted again. A restore
+in place (`vm-restore`), after a backup of the current state.
 
 Open, in no fixed order:
 
@@ -338,5 +338,4 @@ Open, in no fixed order:
 - A caddy module.
 - Multi-node: node picker, migration instead of replace, shared-storage awareness.
 - Dependencies between VMs, and outputs of one module as inputs of another.
-- Restore of a backup in place of a broken machine.
 - Signed release tags.

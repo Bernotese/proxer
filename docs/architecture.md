@@ -362,6 +362,22 @@ no method that removes a backup or a datastore. Faked in `tests/fakepbs.py`.
  GET /api/backups: storages with content "backup" → backups by VM ID → state; jobs that cover the machine
 ```
 
+**Restore (`engine/restore.py`).**
+
+```
+ vm-restore (machine, options.backup, allow_overwrite, save = true, storage):
+   prepare    tag proxer, no lock, no protection → backup → extractconfig; refuse what reaches into the host, a disk
+              no backup holds and Proxmox would delete, a missing or full storage
+   save       shutdown → vzdump → its volume ID; on a failure or a cancel: start again, nothing overwritten
+   overwrite  POST qemu {archive, force=1} | lxc {ostemplate, restore=1, force=1}; no cancel from here on
+   tidy       Proxer's tags; disks of the VM the backup does not hold: unused → attached again
+   run again  forget the host key → start → log in → service checks → plan and check → open changes
+```
+
+Proxmox frees a VM's old disk before it writes the new one, so a restore that breaks off leaves an incomplete machine. The
+error then names the backup of the state before. The workspace is never changed by a restore, and a job definition has no
+such step.
+
 **Restore tests (`engine/restoretest.py`, `restoretests.py`, `restore_api.py`).**
 
 ```
@@ -619,7 +635,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET, PUT, DELETE | `/api/app-sets`, `/api/app-sets/{id}`; POST `/api/app-sets/check` | The app sets of the workspace, one folder per version |
 | POST | `/api/app-sets/running`, `/api/app-sets/draft` | What runs in Docker on a machine; a set made from it or from a compose file, saved nowhere and without its passwords |
 | GET, POST | `/api/app-sets/{id}/share`, `.../archive`, `.../submit` | What others would get, the archive for another Proxer, the pull request to the hub (admins) |
-| POST | `/api/jobs` `{action, target, options}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `service-check`, `module-remove` (target = machine, `options.module`), `app-install` (`options.backup`), `app-remove` (target = app id), `image-build`, `power`, `updates`, `upgrade`, `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply`, `nas-check`, `nas-apply`, `pbs-check`, `pbs-apply` (target = connection id), `vm-backup` (target = machine or none = every one, `options.storage`, `options.mode`), `certificate` (target = certificate id or none = every enabled one, `options.force`). 409 with the running `job` when another run is in progress |
+| POST | `/api/jobs` `{action, target, options}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `service-check`, `module-remove` (target = machine, `options.module`), `app-install` (`options.backup`), `app-remove` (target = app id), `image-build`, `power`, `updates`, `upgrade`, `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply`, `nas-check`, `nas-apply`, `pbs-check`, `pbs-apply` (target = connection id), `vm-backup` (target = machine or none = every one, `options.storage`, `options.mode`), `vm-restore` (target = machine; `options.backup`, `options.allow_overwrite`), `certificate` (target = certificate id or none = every enabled one, `options.force`). 409 with the running `job` when another run is in progress |
 | GET | `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/stream` | Runs, one run with log, events and pipeline state, live SSE |
 | POST | `/api/jobs/{id}/cancel`, `/api/jobs/{id}/rerun` | Cooperative cancel; run again |
 | GET/PUT/DELETE | `/api/job-defs`, `/api/job-defs/{id}` | Job definitions with last runs, next run, token state |

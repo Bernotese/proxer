@@ -1891,6 +1891,7 @@ lists all runs under `/api/jobs` and the definitions under `/api/job-defs`.
 - **Stages** run in order. The **steps** of a stage run one after the other.
 - Each step is one **action** on a **host scope**: `configure`, `check`, `deploy`, `apply`, `plan`,
   `drift`, `service-check`, `updates`, `upgrade`, `power`, `image-build`, `backup` (Proxer's own files), `vm-backup` (the machines),
+  `vm-restore` ([puts one back to a backup](#restore-a-machine); never in a job),
   `restore-test` ([tests their backups](#restore-test-does-the-backup-really-work)),
   `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply`, `nas-check`, `nas-apply`, `pbs-check` or `pbs-apply` (the last
   eight work on a connection instead of machines, see [section 17](#17-integrations-dns-records-for-your-machines),
@@ -2403,8 +2404,8 @@ the confirmation on the Rollout page, and in the log of the run right before the
 | `unknown` | A backup storage, or the list of storages, could not be read. That is no proof either way |
 
 A backup whose verification failed (Proxmox Backup Server) does not count. Proxer only reads: it
-creates no backup and restores nothing, and it does not test whether a backup can be restored. Do
-that in Proxmox (restore to a new VM ID) for the machines that matter.
+creates no backup and restores nothing, and it does not test whether a backup can be restored. A
+[restore test](#restore-test-does-the-backup-really-work) does that.
 
 The rule is a setting (Settings, or `proxer set replace_backup block`):
 
@@ -3366,7 +3367,33 @@ numbers win.
 Proxer never removes a backup itself. The account Proxmox uses (`pve@pbs`) can write and read backups, but not remove
 them, so somebody who takes over the Proxmox host cannot delete them. Whoever controls Proxer can change the retention.
 
-**Restoring** is done in Proxmox: the storage > Backups > Restore.
+### Restore a machine
+
+*Restore...* next to a machine on the **Backups** page puts it back to one of its backups. Choose the backup, type the name
+of the machine, and the run does the rest:
+
+1. It looks first. Whatever can be known to go wrong is refused while the machine still runs.
+2. It shuts the machine down and backs up its current state. That backup is in the list afterwards ("before a restore"), so
+   you can go back to it the same way. If it fails, nothing is overwritten and the machine starts again. Leave it out only
+   for a machine that is broken anyway.
+3. It restores the backup in place. VM ID, name and MAC addresses stay. From here on a cancel waits for the end.
+4. It starts the machine, logs in and asks the [service checks](#service-checks-does-it-really-answer). A machine that was
+   off, and that the spec wants off, stays off.
+5. It compares the machine with the workspace, which stays as it is. What is newer there than the backup shows up in the
+   open changes; the next run on the machine applies it. If an app was updated since the backup, save the app with the
+   version of that time first, or the next run updates it again.
+
+What was written to the machine after the backup is gone from it, and so are its snapshots in Proxmox. Data on a NAS is not
+part of a backup and stays.
+
+- **Disks that are not in the backup:** a VM keeps them, attached as before. Of a container Proxmox would delete such a
+  volume, so the restore is refused: include the volume in the backups first.
+- **A machine that is gone from Proxmox** but still in the spec with its VM ID is created again from the backup.
+- **Refused:** a machine with a device or folder of the host (only root may restore it: in Proxmox, the storage > Backups >
+  Restore), one that is protected in Proxmox or locked, the backup server itself, and a backup that did not pass the
+  verification.
+
+A limited account needs the right to delete on the machine. A job on a schedule can never restore.
 
 ### Restore test: does the backup really work?
 
@@ -3446,5 +3473,6 @@ curl -s -H "$H" $P/api/restore-tests/0123456789ab         # one report; .markdow
 curl -s -H "$H" -X POST $P/api/jobs -d '{"action": "restore-test", "target": "web01"}'
 curl -s -H "$H" $P/api/backups/servers/pbs                # space, deduplication, last and next runs
 curl -s -H "$H" -X POST $P/api/jobs -d '{"action": "vm-backup", "target": "web01"}'
+curl -s -H "$H" -X POST $P/api/jobs -d '{"action": "vm-restore", "target": "web01", "options": {"backup": "pbs:backup/vm/101/2026-12-20T01:00:00Z", "allow_overwrite": true}}'
 curl -s -H "$H" -X POST $P/api/jobs -d '{"action": "pbs-apply", "target": "pbs"}'
 ```
