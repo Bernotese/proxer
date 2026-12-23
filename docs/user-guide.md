@@ -1962,8 +1962,9 @@ lists all runs under `/api/jobs` and the definitions under `/api/job-defs`.
   `drift`, `service-check`, `updates`, `upgrade`, `power`, `image-build`, `backup` (Proxer's own files), `vm-backup` (the machines),
   `vm-restore` ([puts one back to a backup](#restore-a-machine); never in a job),
   `restore-test` ([tests their backups](#restore-test-does-the-backup-really-work)),
-  `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply`, `nas-check`, `nas-apply`, `nas-share` (one folder on a NAS), `pbs-check` or `pbs-apply` (the last
-  nine work on a connection instead of machines, see [section 17](#17-integrations-dns-records-for-your-machines),
+  `dns-check`, `dns-apply`, `dns-record` (one record), `dns-machines` (records for machines), `proxy-check`, `proxy-apply`, `proxy-host` (one proxy host),
+  `nas-check`, `nas-apply`, `nas-share` (one folder on a NAS), `pbs-check` or `pbs-apply` (these
+  work on a connection instead of machines, see [section 17](#17-integrations-dns-records-for-your-machines),
   [section 18](#18-integrations-nginx-proxy-manager), [section 20](#20-integrations-truenas) and
   [section 21](#21-backups-of-the-machines)) or `certificate` (issues or renews certificates,
   see [Certificates](#certificates)).
@@ -2967,7 +2968,7 @@ creates and updates the DNS records of your machines on the DNS server you alrea
    "certificate of https://… is not trusted: add its CA to the connection or switch verification
    off", "the credentials were refused (HTTP 401)", "the token lacks the permission for … (HTTP
    403)". The same messages appear in the log of a run.
-5. Set the **zone** and which machines get a record (next section), then **Create connection**. Proxer opens the
+5. Set the **zone**, leave **A record for every machine** on if you want that (next section), then **Create connection**. Proxer opens the
    **DNS records** page.
 
 Whoever saves a connection needs read access to the secret it names, and the secret's environment
@@ -2983,8 +2984,11 @@ address in the connection.
 All of a DNS connection's records live in one **zone** (a domain such as `lab.example`). Proxer
 never reads or touches records outside it.
 
-- **Records from the machines.** With "One record per machine" on, every machine in the host
-  scope (all, or by name and tag, minus except: the same picker as in a job step) gets a record
+Each wish is a **step of a job**, so the job shows what is set up where. What you add on the page **Network > DNS records**
+becomes a step of the job **dns-records** (made when there is none); you can put such steps into any other job too.
+
+- **Records for machines** (action `dns-machines`). Every machine in the step's host
+  scope (all, or by name and tag, minus except) gets a record
   from the **name pattern**, by default `{name}.{zone}`: `web01` becomes `web01.lab.example`. A
   machine's **Further DNS names** (machine editor, `dns_names`) add more names for the same
   address: `git` becomes `git.<zone>` on every DNS connection that covers the machine, a full name
@@ -2993,10 +2997,40 @@ never reads or touches records outside it.
   is the address Proxer last saw (from the guest agent, after an apply or a status check). A
   machine without a known address gets **no record**; the check lists it under "Left out" instead
   of guessing.
-- **Further records** are explicit ones for things that are not machines, added with **New record** on the page
-  **Network > DNS records** and changed in the menu of their row: `nas` → `192.168.1.20`,
-  an alias (`CNAME`), an IPv6 address (`AAAA`). A name without the zone is relative to it, `@` is
-  the zone itself. An explicit record wins over a machine record with the same name.
+- **A single record** (action `dns-record`): a name that points to an address (`nas` → `192.168.1.20`, IPv4 or IPv6), to
+  another name (a `CNAME`), or to a machine, whose address it follows. Add it with **New record**, change it in the menu of
+  its row. A name without the zone is relative to it, `@` is the zone itself. A single record wins over a machine record with
+  the same name.
+
+```yaml
+id: web
+name: Web server
+stages:
+  - name: Machine
+    steps:
+      - {name: Install, action: deploy, hosts: {names: [web01]}}
+  - name: Name
+    steps:
+      - name: www
+        action: dns-record
+        target: lab-dns             # the connection
+        options: {name: www, vm: web01}       # or value: 192.168.1.20; ttl is optional
+      - name: Every machine
+        action: dns-machines
+        target: lab-dns
+        hosts: {all: true, exclude: [test01]}
+        options: {pattern: "{name}.{zone}"}
+```
+
+- **The step sets its own records only** and leaves everything else in the zone to **Apply**. It fails when a record is in
+  conflict or a machine has no known address.
+- **When you delete the step or its job**, nothing wants the record any more: the check shows it as *to remove*, and the next
+  **Apply** removes it if it is Proxer's.
+- A name can be wanted in one place only: one job, the connection, or an app. A connection has one rule for machines.
+  Parameters (`${name}`) are not possible in these steps.
+
+**Records in the connection.** Up to 0.18 they were kept in the connection. These go on working as they are.
+**Move into a job…** on the page turns them into steps of the job `dns-records`; nothing changes on the DNS server.
 
 The TTL is optional; empty means the server's default. Not every product stores one (see the table).
 
@@ -3077,8 +3111,9 @@ curl -s -H "$H" $P/api/integrations/types                 # providers, versions,
 curl -s -H "$H" -X PUT $P/api/integrations/lab-dns -d '{
   "id": "lab-dns", "type": "technitium", "endpoint": "http://dns.lab.example:5380",
   "credentials": {"secret": "dns/technitium"},
-  "config": {"zone": "lab.example", "machines": {"enabled": true},
-             "records": [{"name": "nas", "type": "A", "value": "192.168.1.20"}]}}'
+  "config": {"zone": "lab.example"}}'
+curl -s -H "$H" -X POST $P/api/integrations/lab-dns/dns/machines -d '{"hosts": {"all": true}}'   # a record for every machine
+curl -s -H "$H" -X POST $P/api/integrations/lab-dns/dns/records -d '{"name": "nas", "value": "192.168.1.20"}'
 curl -s -H "$H" -X POST $P/api/integrations/lab-dns/test  # {"ok": true, "message": "… reachable"}
 curl -s -H "$H" -X POST $P/api/jobs -d '{"action": "dns-check", "target": "lab-dns"}'
 curl -s -H "$H" $P/api/integrations/lab-dns               # last check: dns.items, owned, desired
@@ -3093,8 +3128,8 @@ DNS differences are not part of the drift check or the Rollout page; schedule a 
 ## 18. Integrations: Nginx Proxy Manager
 
 Proxer can manage the proxy hosts of an **Nginx Proxy Manager** (NPM) you already run: which domain
-goes to which machine, with which certificate. The wanted proxy hosts are part of the connection
-(`integrations/<id>.yaml`, committed); NPM is read live, like Proxmox.
+goes to which machine, with which certificate. The wanted proxy hosts are steps of your
+jobs (committed); NPM is read live, like Proxmox.
 
 Supported: **Nginx Proxy Manager 2.9 or newer** (the API was checked against the API schema of
 2.9.22, 2.10.4, 2.11.3, 2.12.6, 2.13.5 and 2.17.1). Proxer manages **proxy hosts**, uploads
@@ -3121,23 +3156,35 @@ unencrypted; put NPM's admin interface behind https where you can.
 
 ### Proxy hosts
 
-On the page **Network > Proxy**, **New proxy host** (or `config.proxy_hosts` in the file):
+Each proxy host is one step **Proxy host** of a job. **New proxy host** on the page **Network > Proxy** adds it to the job
+**proxy-hosts** (made when there is none); you can put such a step into any other job too, for example after the one that
+installs the machine:
 
 ```yaml
-config:
-  proxy_hosts:
-    - domains: [git.example.com, www.git.example.com]
-      scheme: http                # how NPM talks to the target: http or https
-      vm: web01                   # a machine of this workspace ...
-      # forward_host: 192.168.1.20  # ... or a literal host name or address (exactly one of the two)
-      forward_port: 3000
-      certificate: certs/example  # see Certificates; leave out for http only
-      ssl_forced: true            # the switches: ssl_forced, http2, hsts, hsts_subdomains,
-      websockets: true            #   block_exploits, websockets, caching (all off by default)
-      access_list: staff          # an access list of NPM, by its name (optional)
-      advanced_config: ""         # extra nginx configuration (optional)
-      enabled: true
+      - name: git.example.com
+        action: proxy-host
+        target: npm                   # the connection
+        options:
+          domains: [git.example.com, www.git.example.com]
+          scheme: http                # how NPM talks to the target: http or https
+          vm: web01                   # a machine of this workspace ...
+          # forward_host: 192.168.1.20  # ... or a literal host name or address (exactly one of the two)
+          forward_port: 3000
+          certificate: certs/example  # see Certificates; leave out for http only
+          ssl_forced: true            # the switches: ssl_forced, http2, hsts, hsts_subdomains,
+          websockets: true            #   block_exploits, websockets, caching (all off by default)
+          access_list: staff          # an access list of NPM, by its name (optional)
+          advanced_config: ""         # extra nginx configuration (optional)
+          enabled: true
 ```
+
+- **The step sets its own host only**, with the certificate it needs. It fails when the host is in conflict or cannot be
+  worked out. When you delete the step or its job, the check shows the host as *to remove*, and the next **Apply** removes it
+  if it is Proxer's.
+- A domain can be wanted in one place only: one job, the connection, or an app. Parameters (`${name}`) are not possible in
+  this step.
+- **Proxy hosts in the connection.** Up to 0.18 they were kept there (`config.proxy_hosts`). These go on working as they are.
+  **Move into a job…** on the page turns them into steps of the job `proxy-hosts`; nothing changes on the proxy.
 
 - **The target** is a machine (`vm`) or a literal host. For a machine Proxer looks up its address
   at every check and apply the way the DNS records do: the first network card's static address,
@@ -3221,11 +3268,11 @@ them) and **conflicts**, with which a host cannot be imported: one of its domain
 another wanted proxy host, its certificate or access list is not visible to Proxer's NPM user, or
 its target is not a plain host. Redirection hosts, 404 hosts and streams are listed as not imported.
 
-Confirming writes the entries into the connection (one commit) and records that the hosts are
+Confirming makes a step of the job `proxy-hosts` from each host (one commit) and records that the hosts are
 Proxer's. **Nothing changes in NPM**: an apply right after the import finds everything as wanted.
 Certificates NPM issued are referenced as `npm:<id>`, not copied; their keys stay in NPM. A
 certificate Proxer uploaded from the secret store is mapped back to its secret. Importing a host
-again maps it onto the entry with the same domains (no duplicates) and takes NPM's current settings
+again maps it onto the entry with the same domains, in its job or in the connection (no duplicates), and takes NPM's current settings
 into it; the dialog preselects only hosts that are new.
 
 ### Good to know

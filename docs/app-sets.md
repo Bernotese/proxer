@@ -182,7 +182,7 @@ different or in the way.
 - Another name, or none: the next `app-install` removes the old record and host, once the new ones work. `app-remove` removes both first. A
   certificate definition stays and is renewed until you delete it.
 - A renewed certificate is brought to the proxy by the run that renews it.
-- The entries belong to the app, not to the lists of the connections. An app whose set does not load keeps its address.
+- The entries belong to the app: they are in no job and in no list of a connection, and a job step cannot want the same name. An app whose set does not load keeps its address.
 - After `DELETE /api/apps/<id>` nobody wants the record and the host any more: the next `dns-apply` and `proxy-apply`
   remove them.
 - Accounts limited to some machines cannot give an app an address or change it.

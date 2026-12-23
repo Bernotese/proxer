@@ -62,6 +62,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          install / update / remove, images, sets, upload; hub_api.py: the /api/hub routes
   proxer/hub_snapshot/   Copy of the official hub inside the package (index.json + archives); `make hub-snapshot`
   proxer/apps_api.py     Routes of the apps and of the workspace's app sets (/api/apps, /api/app-sets); docs/app-sets.md
+  proxer/dns_api.py      Routes of the DNS records of a connection (/api/integrations/{id}/dns/...: add, move into a job, take over)
   proxer/proxy_api.py    Routes of the proxy hosts of a connection (/api/integrations/{id}/proxy...: last check,
                          editor options, take over, import with preview)
   proxer/nas_api.py      Routes of a NAS connection (/api/integrations/{id}/nas...: last check, live overview, take over),
@@ -109,6 +110,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
     offers.py            Which of it fits an app set, with reasons (POST /api/apps/offers)
     publish.py           The address of an app: its DNS record, proxy host and certificate (added to dns.py and proxy.py)
     images.py            Cloud image → verified download → build VM (import-from) → template, one per image
+    declared.py          What job steps declare (nas-share, dns-record, dns-machines, proxy-host): find it in all jobs, add, move
     dns.py               DNS records on connections: wanted records, diff with ownership, apply, take over
     proxy.py             Proxy hosts on Nginx Proxy Manager: diff with ownership, store certificates (upload,
                          renewal, cleanup), apply, take over, import of existing hosts

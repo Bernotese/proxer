@@ -269,11 +269,20 @@ its own failure.
    credentials.secret ──▶ secret store (read as the run's actor, audited)
 
  dns-check / dns-apply:
-   wanted  = config.records + (config.machines: host scope × pattern, VM dns_names, VM address)
+   wanted  = steps dns-record of all jobs + config.records + apps' addresses
+             + (step dns-machines, or config.machines: host scope × pattern, VM dns_names, VM address)
    actual  = provider.list_records(zone)
    owned   = .proxer/integrations.json  ∪  records with the marker in their comment
    diff    ─▶ ok · create · update · conflict · delete · foreign ─▶ apply: delete, update, create
+ dns-record, dns-machines (one job step): the same with its own names only, removes nothing, fails on a conflict
 ```
+
+**Where the wish is kept** (`engine/declared.py`, for DNS, proxy and NAS alike). A record, a proxy host or a folder is a step of
+a job whose options are the desired state; the connection says where the server is. `wanted()` joins the steps of all jobs
+with the older entries of the connection, which go on working, and with the addresses of apps. A name may be wanted once
+only: saving a job, a connection or an app refuses a second one. A record or host whose step is gone is removed by the next
+`dns-apply` or `proxy-apply`, but nothing is removed while a job file does not load. The pages write into the jobs `dns-records` and
+`proxy-hosts`; `.../to-job` moves the entries of a connection there in one commit.
 
 A **connection** (`models.Integration`) is one external application. A **provider** is a class
 registered in `integrations/__init__.py` with a `type`, `capabilities` (`dns`, `txt`, `proxy`, `nas`, `backup`), the supported
@@ -310,12 +319,13 @@ multipart `upload`, `/api/nginx/access-lists`), faked in `tests/fakenpm.py`.
 
 ```
  proxy-check / proxy-apply:
-   wanted  = config.proxy_hosts (target = forward_host or the VM's address; certificate = none,
+   wanted  = steps proxy-host of all jobs + config.proxy_hosts + apps' addresses (target = forward_host or the VM's address; certificate = none,
              npm:<id|name>, or a secret-store entry of kind certificate)
    actual  = provider.list_hosts() + list_certificates() + list_access_lists()
    owned   = proxy_hosts in .proxer/integrations.json (id + domains)  ∪  hosts with the marker in meta
    diff    → ok | create | update | conflict | error | delete | foreign      (identity = set of domains)
    certs   → ok | upload | replace (store fingerprint ≠ proxy_certs[secret].fingerprint) | remove
+ proxy-host (one job step): the same with its own host and certificate only, removes nothing, fails on a conflict
 ```
 
 A proxy host's identity is its set of domain names; the product's id is a handle that only counts
@@ -331,7 +341,7 @@ appears in no log, report, event or state. Errors stay per host (`error` items, 
 the run goes on and fails at the end. The import (`ProxyImport`: candidates, preview, confirm; the
 pattern of `engine/importer.py`) maps hosts to `ProxyHostSpec`, lists what cannot be mapped, refuses
 hosts whose import would later take something away (invisible certificate or access list, a domain
-already wanted elsewhere), writes the connection in one commit and records ownership without
+already wanted elsewhere), writes the job `proxy-hosts` in one commit and records ownership without
 changing NPM.
 
 **NAS (`integrations/nas.py`, `integrations/truenas.py`, `engine/nas.py`, `nas_api.py`).**
@@ -647,12 +657,17 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/integrations`, `/api/integrations/types` | Connections with provider label, capabilities, last status and DNS counts (`{integrations, broken}`); the providers with supported products, credentials help and the JSON Schema of their `config` |
 | GET, PUT, DELETE | `/api/integrations/{id}` | One connection with its last DNS check (`dns`), the records Proxer owns (`owned`) and wants (`desired`); create or change it (`config` checked by the provider; the author needs read access to a new secret reference, also when the endpoint, the type or the TLS rules change; the secret's environment must allow jobs; `?create=true` answers 409 when the id exists); remove it (409 while a job step names it; nothing changes on the application) |
 | POST | `/api/integrations/{id}/test` | Connection test of the saved connection, or of the connection in the body (nothing saved; needs read access to its secret): `{ok, message, kind}` |
+| POST | `/api/integrations/{id}/dns/records` | The options of a step `dns-record`: adds it to the job `dns-records`. One commit, nothing on the server before the job or an apply runs. 422 when the name is wanted already |
+| POST | `/api/integrations/{id}/dns/machines` | `{hosts, pattern, ttl}`: a step `dns-machines` in that job; one per connection |
+| POST | `/api/integrations/{id}/dns/to-job` | Move the records and the rule for machines of the connection into that job. What is wanted stays the same; 409 when there is nothing to move |
 | POST | `/api/integrations/{id}/dns/adopt` | Take over a conflicting record `{name, type, expected}`: Proxer owns it from then on. Reads the record again, 409 when it no longer has `expected`. Changes nothing on the DNS server |
 | GET | `/api/integrations/{id}/proxy` | Proxy connection, without asking the proxy: the last check or apply (`report`: `items`, `certificates`, `counts`), the wanted hosts with resolved targets (`desired`), owned hosts and uploaded certificates |
 | GET | `/api/integrations/{id}/proxy/options` | Read from the proxy now: its certificates (`ref` = `npm:<id>`, never key material) and access list names, for the host editor. Write scope (it logs in at the proxy) |
+| POST | `/api/integrations/{id}/proxy/hosts` | The options of a step `proxy-host`: adds it to the job `proxy-hosts`. One commit, nothing on the proxy before the job or an apply runs |
+| POST | `/api/integrations/{id}/proxy/to-job` | Move the proxy hosts of the connection into that job; 409 when there is nothing to move |
 | POST | `/api/integrations/{id}/proxy/adopt` | Take over a conflicting proxy host `{host_id, domains}`: reads it again, 409 when its domains changed. Changes nothing on the proxy |
 | GET | `/api/integrations/{id}/proxy/import` | Every proxy host with what an import would do (`action`: add, update, same, conflict) and `not_imported` (redirection hosts, 404 hosts, streams). Read-only, write scope |
-| POST | `/api/integrations/{id}/proxy/import/preview`, `/api/integrations/{id}/proxy/import` | `{host_ids}`: per host the entry (`host`), the replaced one (`current`), `unmapped` and `conflicts`; with `confirm: true` the entries are written into `config.proxy_hosts` (one commit, same domains = replaced) and ownership is recorded; 409 and nothing written when any host has a conflict. Nothing changes on the proxy |
+| POST | `/api/integrations/{id}/proxy/import/preview`, `/api/integrations/{id}/proxy/import` | `{host_ids}`: per host the entry (`host`), the replaced one (`current`), `unmapped` and `conflicts`; with `confirm: true` new hosts become steps of the job `proxy-hosts` and wanted ones are changed where they stand (one commit) and ownership is recorded; 409 and nothing written when any host has a conflict. Nothing changes on the proxy |
 | POST | `/api/mcp` | MCP server (Streamable HTTP, JSON-RPC: initialize, tools/list, tools/call, resources/list, resources/read). Each tool is one in-process REST call with the caller's token (`proxer/mcp.py`), so scopes and secret-store rules apply unchanged; `tools/list` shows only what the scope allows. Every route of this table is a tool or listed in `NOT_TOOLS` with the reason (accounts and access stay with a person); the tool `guide` and the resources `proxer://guide/<topic>` carry the workflows (`proxer/mcp_guide.py`). `GET /api/mcp` answers 405 (no server-initiated stream) |
 | GET | `/api/integrations/{id}/nas` | NAS connection, without asking the NAS: the last check or apply (`report`: `items`, `counts`) and the wanted NFS shares with their machines resolved (`nfs`), the folders from jobs (`steps`) |
 | GET | `/api/integrations/{id}/nas/overview` | Read from the NAS now (at most ten seconds old): `system`, `pools`, `disks`, `alerts`, `load`, `update`; null parts are explained in `notes` |
