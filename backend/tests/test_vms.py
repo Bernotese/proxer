@@ -151,7 +151,7 @@ def test_node_change_needs_allow_replace(pve, client):
     pve.add_vm(120, "a", tags="proxer", status="running", node="pve")
     vm = VM(name="a", image=IMG, vmid=120, node="pve2")
     p = plan(client, Settings(), [vm], KEY)
-    assert kinds(p) == [("replace", "node")]
+    assert kinds(p) == [("replace", "node")] and "adopt the node" in p.vms[0].changes[0].note
     ok, r, *_ = apply(client, Settings(), [vm])
     assert ok and 120 in pve.vms and any("allow replace" in line for line in r.lines)
 

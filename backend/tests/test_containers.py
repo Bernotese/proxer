@@ -412,3 +412,13 @@ def test_the_fields_of_a_change_never_hide_the_type_of_its_event():
     """Changes go into run events as keywords; a field called `type` would hide a skipped replace."""
     from proxer.engine.vms import Change
     assert not {"type", "t", "ctx"} & set(Change("web", "replace").to_dict())
+
+
+def test_template_storage_of_another_cluster_node_is_not_used(pve, client):
+    """Proxmox lists a storage that is limited to other nodes too, with enabled = 0."""
+    pve.storages[1].update(content="snippets,import,vztmpl", enabled=0)
+    pve.storage_content["proxer"] = [{"volid": f"proxer:vztmpl/{DEB}", "content": "vztmpl"}]
+    t = resolve_template(client, "debian-13-standard", "pve")
+    assert not isinstance(t, str) and not t.volid
+    with pytest.raises(EngineError, match="Load it once by hand on pve: pveam download"):
+        fetch_template(client, Settings(default_node="other"), "pve", t, NullReporter())
