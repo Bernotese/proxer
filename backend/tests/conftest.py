@@ -35,8 +35,19 @@ def seeded_workspace(request, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def quiet_network(monkeypatch):
-    """No test asks the real network whether an address is in use; ``quiet_network`` is what answers."""
+    """No test asks the real network whether an address is in use; ``quiet_network`` is what answers. Container
+    registries do not answer at all, unless a test gives the client a transport."""
+    import httpx
+
     from proxer import ipam
+    from proxer.engine import imageversions
+
+    def offline(request):
+        raise httpx.ConnectError("no network in tests", request=request)
+
+    init = imageversions.Registry.__init__
+    monkeypatch.setattr(imageversions.Registry, "__init__",
+                        lambda self, transport=None: init(self, transport or httpx.MockTransport(offline)))
 
     alive: set = set()
     monkeypatch.setattr(ipam, "answering", lambda addresses: {ip for ip in addresses if ip in alive})

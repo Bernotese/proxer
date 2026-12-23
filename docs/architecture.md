@@ -209,6 +209,7 @@ the workspace holds at that moment, so existing jobs keep running.
 | `steps.py` | Step types: `package`, `apt_repo`, `file`, `template`, `directory`, `line`, `download`, `service`, `user`, `command`. |
 | `images.py` | Cloud image → Proxer downloads and verifies it into `<storage>/import/` (Proxmox `download-url` only as a fallback) → build VM with `import-from` → one boot with vendor data → template `<id with dashes>`; one per image, a rebuild replaces it. |
 | `updates.py` | Pending updates over SSH (apt simulation, reboot-required, docker images vs. registry digests) and the upgrade (apt or single packages, compose stacks, reboot). |
+| `imageversions.py` | Newer versions of images with a fixed tag: compares tags of the same shape, reads them from the registry (anonymous, HTTPS, kept 6 hours), rewrites only the tag in a compose file, its `.env` or an image input. |
 | `vulns.py` | Vulnerability scan: package inventory of the guest and of running images, OSV.dev matching (querybatch + cached advisories), dpkg version compare, CVSS v3 score, fix state. |
 | `dns.py` | DNS records on connections: wanted records from the spec, diff with ownership, apply, take over (see Integrations). |
 | `proxy.py` | Proxy hosts on a proxy connection (Nginx Proxy Manager): wanted hosts, diff with ownership, certificates from the secret store, apply, take over, import (see Integrations). |
@@ -602,7 +603,8 @@ template of that image; static templates in Settings (`templates:`) still work.
 | POST | `/api/import/vms/preview` | For `vmids` (optional `names` per VM ID): the spec that would be written, `unmapped` (what a spec cannot hold or what is missing) and `conflicts` (name or VM ID taken, invalid name, MAC or address clash). Read-only towards the workspace and Proxmox |
 | POST | `/api/import/vms` | With `confirm: true`: write `vms/<name>.yaml` (`imported: true`, the VM ID) in one commit; 409 and nothing written when any VM has a conflict. Changes nothing on Proxmox |
 | POST | `/api/vms/{name}/manage` | Hand an imported VM over: add the `proxer` tag on Proxmox (`{vmid, confirm: true}`; the VM ID must match the spec). Admins only |
-| GET | `/api/updates`, `/api/vms/{name}/updates` | Last update check per VM (apt, reboot, docker stacks and images) |
+| GET | `/api/updates`, `/api/vms/{name}/updates` | Last update check per VM (apt, reboot, docker stacks and images); `newer` of a container: higher versions than its fixed tag |
+| POST | `/api/image-updates/preview`, `/api/image-updates` | `{machine, container, tag}`: write a newer version (one of `newer`) to where the workspace has the image. Answer: `place` (app, machine or job, `changes`, `also` = other machines of the job), `run` to start next, `backup` (that run backs up first). 409 with the reason when Proxer does not manage it |
 | GET | `/api/images` | Images with their built template (`versions`; there is no GET for one image) |
 | PUT, DELETE | `/api/images/{id}` | Create or change an image; remove it (409 while a machine uses it or it is the default image) |
 | GET, POST | `/api/hosts` | Physical hosts with `connection` (last check, facts, host key fingerprints); create. `support`: distributions and architectures; `broken`: files that do not load |

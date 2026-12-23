@@ -160,6 +160,7 @@ export function AppPage({ id }: { id: string }) {
           <Card title="What it is made of">
             <dl className="app-facts">
               <dt>App set</dt><dd>{set?.name ?? spec.set} {a.running ?? spec.version}{set?.homepage && <> · <a href={set.homepage} target="_blank" rel="noreferrer">website</a></>}</dd>
+              {Object.keys(spec.images ?? {}).length > 0 && <><dt>Own versions</dt><dd title="Newer than those of the app set, taken over on the Updates page">{Object.entries(spec.images!).map(([image, tag]) => <div key={image}><code>{image}:{tag}</code></div>)}</dd></>}
               <dt>Machine</dt><dd><a href={hosts.includes(spec.machine) ? `#/hosts/${spec.machine}` : `#/vms/${spec.machine}`}>{spec.machine}</a></dd>
               {db && <><dt>Database</dt><dd>{db.machine ? `${db.engine ?? 'server'} on ${db.machine}, ` : ''}{DATABASE[db.use]}</dd></>}
               {spec.address.certificate && <><dt>Certificate</dt><dd className="break">{spec.address.certificate}</dd></>}

@@ -39,6 +39,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/pipelines.py    Runs a job definition (stages, steps, host scopes, params), trigger tokens, hook limiter
   proxer/certificates_api.py  Routes of the certificate definitions (/api/certificates)
   proxer/import_api.py   Routes of the Proxmox import (/api/import/..., /api/vms/{name}/manage, /api/plan/preview)
+  proxer/image_api.py    Routes for newer image versions (/api/image-updates): where the workspace has the image, save it
   proxer/hosts_api.py    Routes of the physical hosts (/api/hosts): inventory, bootstrap package, check, import
   proxer/rollout.py      Rollout preview by stage (spec, Proxmox, guests, verify) for GET /api/rollout
   proxer/openchanges.py  What is saved but not rolled out (GET /api/open-changes, the bar on every page): the note
@@ -120,6 +121,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
     restoretest.py       Restore test: a backup as an isolated copy, checked and deleted; restore-net.sh: its network
                          (install/proxer.sh carries a copy, a test compares them)
     updates.py           Pending apt/docker updates over SSH, the upgrade run
+    imageversions.py     Newer versions of container images with a fixed tag: compare tags, ask the registry, write one
     vulns.py             Vulnerability scan: package inventory matched against OSV.dev
     certs.py             Let's Encrypt: Certbot run (DNS-01 with hooks), renewal timing, vault entry, deploy job
     dnscheck.py          Minimal DNS client: is a TXT record on the zone's authoritative name servers

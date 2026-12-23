@@ -537,6 +537,8 @@ class Notifier:
                 continue
             packages = {f"{p['name']} {p['candidate']}": p for p in rep.get("packages") or []}
             images = {f"image {c['image']}" for c in rep.get("containers") or [] if c.get("status") == "outdated"}
+            images |= {f"version {c['image']} {n['tag']}" for c in rep.get("containers") or []
+                       for n in (c.get("newer") or [])[:1]}
             before = set(known.get(rep["vm"]) or [])
             fresh = [p for k, p in packages.items() if k not in before]
             new_images = images - before

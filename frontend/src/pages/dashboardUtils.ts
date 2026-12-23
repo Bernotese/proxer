@@ -5,7 +5,7 @@ import type { AppOut, BackupOverview, CertificateOut, Drift, HostOut, Job, NasUp
 import { runTitle } from './jobUtils'
 
 /** Pending package and container image updates of one machine. */
-export const pendingUpdates = (r?: UpdateReport) => (r?.summary && !r.error ? r.summary.packages + r.summary.images_outdated : 0)
+export const pendingUpdates = (r?: UpdateReport) => (r?.summary && !r.error ? r.summary.packages + r.summary.images_outdated + (r.summary.images_newer ?? 0) : 0)
 
 const DAY = 86400
 const active = (j: Job) => j.status === 'running' || j.status === 'queued'

@@ -573,6 +573,9 @@ class AppAddress(BaseModel):
         return self
 
 
+IMAGE_TAG_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$")
+
+
 class App(BaseModel):
     """One installation of an app set on a machine (apps/<id>.yaml). Its modules come from the set and the answers
     each time they are needed (engine/appsets.py); nothing of them is written into the machine's file."""
@@ -586,8 +589,19 @@ class App(BaseModel):
                                    "secret one goes to the secret store, or names an entry there (vault:<name>).")
     needs: AppNeeds = Field(default_factory=AppNeeds, description="What the app uses of what is there already, when "
                             "its set asks for it (`needs`). Left out: the set's default.")
+    images: dict[str, str] = Field(default_factory=dict, max_length=50, description="Newer image versions than those "
+                                   "of the set, {image without its tag: tag}. An entry counts only while it is "
+                                   "newer than what the set says.")
     address: AppAddress = Field(default_factory=AppAddress, description="The app's DNS name, proxy host and "
                                 "certificate. For a set that says what to publish (`publish`).")
+
+    @field_validator("images")
+    @classmethod
+    def _images(cls, v: dict[str, str]) -> dict[str, str]:
+        for image, tag in v.items():
+            if not re.match(r"^[a-z0-9][a-z0-9._:/-]{0,254}$", image) or not IMAGE_TAG_RE.match(tag):
+                raise ValueError("an image without its tag, and the tag: {ghcr.io/owner/app: v1.2.3}")
+        return v
 
     @property
     def machines(self) -> list[str]:

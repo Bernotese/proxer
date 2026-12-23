@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from .. import yamlcache
 from ..models import ID_RE, INSTANCE_RE, RESERVED_NAMES, App, AppNeeds, DatabaseChoice, DatabaseEngine, ModuleSelection
+from .imageversions import raise_tags
 from .modules import (
     SECRET_REF,
     SEMVER_RE,
@@ -611,6 +612,7 @@ def derive(aset: AppSet, folder: Path, app: App, stored: set[str] | None = None,
                 raise AppSetError(f"module '{m.id}', input '{key}': {e}") from None
             except (TypeError, ValueError, KeyError, ArithmeticError) as e:
                 raise AppSetError(f"module '{m.id}', input '{key}': {e}") from None
+        inputs = raise_tags(inputs, app.images)
         if m.shared:
             shared.append(Placed(app.machine, ModuleSelection(id=m.id, inputs=inputs)))
         else:

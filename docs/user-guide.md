@@ -1109,9 +1109,13 @@ newer version in the hub: the version here, the version there and the state (hub
   States: *up to date*, *update available*, *newer image pulled* (the tag was already pulled but
   the container still runs the old image), *pinned* (by digest), *local build*, and *unknown*
   (the registry could not be asked, e.g. a Docker Hub rate limit or a private registry).
+- **Newer versions of fixed tags:** an image like `immich-server:v4.0.1` never changes, so Proxer also
+  reads the list of tags from the registry and shows higher versions of the same kind: the newest with
+  the same first number, and the newest of all marked *(major)*. See
+  [Take over a newer image version](#take-over-a-newer-image-version).
 
 The tiles at the top add up all machines: machines checked, packages pending, security updates,
-reboots needed and outdated container images. Click a row for the details. The rows of the
+reboots needed, outdated container images and newer image versions. Click a row for the details. The rows of the
 Machines page show the same data as a small badge (`↑ 12 updates`, red when security updates are
 among them, and `reboot`).
 
@@ -1139,6 +1143,29 @@ schedule, create a job with an `upgrade` step and a cron schedule (see
 [section 9](#9-jobs-pipelines-runs-and-history)); the Schedules page only lists schedules. An
 automatic update check is off by default: switch it on under **Settings > Notifications > Checks and
 alerts** (see [below](#known-vulnerabilities)) or schedule a job with an `updates` step.
+
+#### Take over a newer image version
+
+**Take over…** next to a newer version opens a dialog that shows which images change from which
+version to which, and where: Proxer writes the version to the place in the workspace the image comes
+from.
+
+| The image comes from | What is saved | The run that follows |
+| --- | --- | --- |
+| an app | `images` in `apps/<id>.yaml`, a version of its own for this app; it counts until the app set has the same or a higher one | installs the app again |
+| a module of the machine (compose file, its `.env`, or an image field) | only the tag in that input; comments and everything else stay | configures the machine |
+| a job step | the same, in the job | runs the job, on every machine it is for |
+
+Images of the same stack that come from the same publisher in the same version, such as the server
+and the machine learning part of Immich, move together. **Back up … first** is ticked: when the backup
+fails, nothing is updated. Proxmox cannot back up a physical host, so do that yourself. Read the release notes before
+you start, above all for a major version: Proxer does not know them.
+
+Not offered: a new major version of a database (PostgreSQL, MariaDB, MySQL, MongoDB; its data has to
+be moved), images pinned by digest, and tags without a version such as `latest`. A version set in the
+baseline is changed on the Baseline page, because every machine gets it. Proxer asks the registries
+itself, without a login, over HTTPS, at most every six hours per image. For an image of a private registry the
+page says that newer versions are not known.
 
 #### Staged updates
 
@@ -2340,7 +2367,7 @@ route of the API that is not on the short list below.
 | Images | `list_images`, `image_catalog`, `preview_image`, `save_image`, `delete_image` |
 | Runs | `start_job`, `get_job`, `list_jobs`, `cancel_job`, `rerun_job` |
 | Job definitions and schedules | `list_job_defs`, `get_job_def`, `save_job_def`, `change_job_step`, `delete_job_def`, `run_job_def`, `preview_hosts`, `list_schedules`, `cron_preview` |
-| Updates and services | `get_updates`, `get_vm_updates`, `get_vulnerabilities`, `get_service_checks`, `get_space` |
+| Updates and services | `get_updates`, `get_vm_updates`, `preview_image_update`, `save_image_update`, `get_vulnerabilities`, `get_service_checks`, `get_space` |
 | Connections | `list_integrations`, `list_integration_types`, `get_integration`, `save_integration`, `delete_integration`, `test_integration`, `add_dns_record`, `add_dns_machines`, `move_dns_to_job`, `adopt_dns_record`, `get_proxy`, `get_proxy_options`, `add_proxy_host`, `move_proxy_to_job`, `adopt_proxy_host`, `list_proxy_import`, `preview_proxy_import`, `import_proxy_hosts`, `get_nas`, `get_nas_overview`, `adopt_nas_item`, `list_nas_shares`, `share_nas_folder`, `add_nas_folder`, `move_nas_to_job`, `list_nas_updates` |
 | Backups of Proxer itself | `get_own_backup`, `run_own_backup`, `set_own_backup_target` |
 | Backups | `list_backups`, `get_backup_server`, `get_backup_setup`, `create_backup_setup` |
@@ -2403,6 +2430,7 @@ agent its own token so you can revoke it alone.
 | `GET /api/import/vms`, `POST /api/import/vms/preview`, `POST /api/import/vms` | Import existing Proxmox VMs: list, preview (`{"vmids": [101], "names": {"101": "web"}}`), write the spec files (`"confirm": true`). Needs write access. Nothing on Proxmox changes |
 | `POST /api/vms/{name}/manage` | Hand an imported VM over: adds the `proxer` tag on Proxmox (`{"vmid": 101, "confirm": true}`); admins only |
 | `GET /api/updates`, `GET /api/vms/{name}/updates` | Last update check (apt packages, reboot, docker stacks and images) |
+| `POST /api/image-updates/preview`, `POST /api/image-updates` | A newer version of a container's image: what changes where; save it |
 | `GET /api/vulns` | Known vulnerabilities from the last scan (`?severity=`, `?fixable=true`) |
 | `GET /api/images`, `PUT /api/images/{id}`, `DELETE /api/images/{id}` | Images and built versions (all of them; there is no GET for one image); create or change one; remove one (409 while a machine uses it) |
 | `GET /api/modules`, `GET /api/modules/{id}` | Modules (with errors, YAML and files) |

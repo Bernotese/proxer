@@ -129,6 +129,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "PUT /api/secret-envs/{env_id}": ("secret", "Saved secret environment"),
     "DELETE /api/secret-envs/{env_id}": ("secret", "Deleted secret environment"),
     "POST /api/discord/webhooks": ("secret", "Stored Discord webhook"),
+    "POST /api/image-updates": ("machine", "Took over a newer image version on"),
     "POST /api/backups/setup": ("backup", "Set up the backup server"),
     "POST /api/own-backup/run": ("backup", "Backed up Proxer itself"),
     "POST /api/own-backup/target": ("backup", "Set where the backups of Proxer itself are copied to"),
@@ -145,7 +146,8 @@ NOT_RECORDED: dict[str, str] = {
         "POST /api/preview", "POST /api/plan/preview", "POST /api/images/preview", "POST /api/cron/preview",
         "POST /api/job-defs/preview-hosts", "POST /api/import/vms/preview", "POST /api/hosts/{name}/preview",
         "POST /api/integrations/{integration_id}/proxy/import/preview", "POST /api/modules/validate",
-        "POST /api/apps/preview", "POST /api/app-sets/check", "POST /api/app-sets/draft",
+        "POST /api/apps/preview", "POST /api/image-updates/preview",
+        "POST /api/app-sets/check", "POST /api/app-sets/draft",
         "POST /api/secrets/generate")},
     **{r: _READS for r in (
         "POST /api/survey", "POST /api/apps/offers", "POST /api/app-sets/running", "POST /api/hub/refresh",

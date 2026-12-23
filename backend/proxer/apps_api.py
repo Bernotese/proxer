@@ -158,7 +158,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
              approvals: Callable[..., AbstractContextManager[None]],
              check_rights: Callable[..., None],
              secret_names: Callable[[list[ModuleSelection]], dict[str, dict]],
-             principal: Callable[[Request], Principal]) -> None:
+             principal: Callable[[Request], Principal]) -> Callable[..., dict]:
+    """Returns the handler that saves an app."""
 
     def the_app(app_id: str, request: Request, right: str = "read") -> App:
         try:
@@ -922,3 +923,5 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
             store.delete_set(set_id, version)
             hub.drop_lock_entries()
         return {"ok": True}
+
+    return put_app

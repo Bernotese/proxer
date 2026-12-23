@@ -442,6 +442,7 @@ values: {port: 8000, files: "nas:truenas:/mnt/tank/notes"}   # answers to the qu
 needs:                      # only when the set asks for it; fixed after the first save
   database: {use: existing, machine: db01, engine: postgresql, port: 5432}   # or {use: bundled}, {use: new, machine: ...}
 address: {name: notes.example.com, dns: cf, proxy: npm, certificate: certs/wildcard}   # optional; dns, proxy = connection ids
+images: {ghcr.io/example/notes: v1.2.0}   # optional: image versions newer than the set's; ignored once the set caught up
 ```
 
 The app's modules come from the set on every run: do not add them to the machine. Shared modules of the set (docker)

@@ -1,5 +1,5 @@
 import { age, forget, keep, kept, shared } from './answers'
-import type { AppOffers, AppOut, AppPreview, AppSetDetail, AppSetOut, AppSpec, AppsReport } from './types'
+import type { AppOffers, AppOut, AppPreview, AppSetDetail, AppSetOut, AppSpec, AppsReport, ImageUpdate } from './types'
 import type { DnsMachinesOpts, DnsRecordOpts, PipelineStep, ProxyHostOpts } from './types'
 import type { MachineAccess, MachineGroup, OidcConfig, OidcStatus, SecretApproval, Usage, UsageKind } from './types'
 import { noteSave } from './saveState'
@@ -378,6 +378,8 @@ export const api = {
   nodes: () => req<NodesInfo>('GET', '/api/nodes'),
   containerTemplates: (node?: string | null) => req<ContainerTemplates>('GET', `/api/container-templates${node ? `?node=${encodeURIComponent(node)}` : ''}`),
   updates: () => req<{ vms: Record<string, UpdateReport> }>('GET', '/api/updates'),
+  previewImageUpdate: (machine: string, container: string, tag: string) => req<ImageUpdate>('POST', '/api/image-updates/preview', { machine, container, tag }),
+  saveImageUpdate: (machine: string, container: string, tag: string) => req<ImageUpdate>('POST', '/api/image-updates', { machine, container, tag }),
   vulns: () => req<{ vms: Record<string, VulnReport> }>('GET', '/api/vulns'),
   secrets: () => req<SecretMeta[]>('GET', '/api/secrets'),
   secretApprovals: () => req<SecretApproval[]>('GET', '/api/secret-approvals'),

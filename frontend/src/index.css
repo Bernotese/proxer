@@ -625,11 +625,15 @@ button.commit-hash:hover { text-decoration: underline; }
 .upd-row { cursor: pointer; }
 .upd-caret { width: 18px; padding-right: 0; }
 .upd-detail > td { background: var(--panel-2); }
-.upd-details { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 20px; }
+.upd-details { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
 .upd-details h3:first-child { margin-top: 4px; }
 .upd-details .mono { font-family: var(--mono); }
 .upd-sub td, .upd-sub th { padding: 4px 6px; font-size: var(--fs-sm); }
 .upd-stack { border: 1px solid var(--rule); background: var(--panel); border-radius: var(--r-2); padding: 8px 10px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 6px; }
+.plain-set { border: 0; margin: 0; padding: 0; min-width: 0; }
+.upd-newer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
+.upd-changes { margin: 4px 0 0; padding-left: 18px; }
+.upd-changes code { overflow-wrap: anywhere; }
 .upd-indent { margin-left: 4px; padding: 3px 0; }
 .upd-modal { width: min(560px, 100%); }
 .upd-staged-rest { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 0; }
@@ -643,6 +647,8 @@ button.commit-hash:hover { text-decoration: underline; }
 @media (max-width: 1200px) { .upd-details { grid-template-columns: minmax(0, 1fr); } }
 .upd-card-row { display: flex; gap: 6px; flex-wrap: wrap; }
 .upd-sub code, .upd-sub .mono { white-space: nowrap; }
+.upd-cts code, .upd-cts .mono { white-space: normal; overflow-wrap: anywhere; }
+.upd-cts td:first-child { width: 55%; }
 
 /* --- modules: overview, module page, editor -------------------------------------------------- */
 button .icon { margin-right: 0; }

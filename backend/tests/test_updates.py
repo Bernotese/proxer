@@ -214,7 +214,7 @@ def test_collect_full_report():
     d = rep.to_dict()
     assert d["ok"] and d["os"] == "Ubuntu 24.04.1 LTS" and d["apt_supported"] and not d["apt_error"]
     assert d["summary"] == {"packages": 4, "security": 3, "reboot": True, "images_outdated": 2,
-                            "images_unknown": 0}
+                            "images_unknown": 0, "images_newer": 0}
     assert d["reboot_packages"] == ["linux-base", "linux-image-6.8.0-51-generic"]
     st = {c["name"]: (c["status"], c["note"]) for c in d["containers"]}
     assert st["app-whoami-1"][0] == "outdated"
