@@ -1154,6 +1154,16 @@ class VmBackupOpts(_Opts):
         return _match(STORAGE_RE, "storage name", v) if v else None
 
 
+SPACE_LIMIT = 85  # percent
+
+
+class SpaceCheckOpts(_Opts):
+    # a disk or storage that is this full (percent) fails the check
+    max_used: StrictInt = Field(SPACE_LIMIT, ge=1, le=99)
+    # also look at the storages of Proxmox, not only at the machines
+    storages: StrictBool = True
+
+
 class CertificateOpts(_Opts):
     force: StrictBool = False  # renew although the certificate is not due yet
 
@@ -1222,7 +1232,7 @@ OPTION_MODELS: dict[str, type[_Opts]] = {"restore-test": RestoreTestOpts,
                                          "vm-restore": VmRestoreOpts,
                                          "dns-apply": DnsApplyOpts, "proxy-apply": ProxyApplyOpts,
                                          "nas-apply": NasApplyOpts, "pbs-apply": PbsApplyOpts,
-                                         "vm-backup": VmBackupOpts,
+                                         "vm-backup": VmBackupOpts, "space-check": SpaceCheckOpts,
                                          "certificate": CertificateOpts,
                                          "apply": ApplyOpts, "deploy": ApplyOpts, "destroy": DestroyOpts,
                                          "drift": DriftOpts, "power": PowerOpts, "upgrade": UpgradeOpts,
@@ -1254,7 +1264,8 @@ def check_options(action: str, options: dict[str, Any] | None) -> dict[str, Any]
 JobDefAction = Literal["configure", "check", "apply", "deploy", "plan", "drift", "updates", "upgrade",
                        "image-build", "power", "backup", "dns-check", "dns-apply", "dns-record", "dns-machines",
                        "proxy-check", "proxy-apply", "proxy-host", "nas-check", "nas-apply", "nas-share", "pbs-check",
-                       "pbs-apply", "vm-backup", "restore-test", "certificate", "service-check"]
+                       "pbs-apply", "vm-backup", "restore-test", "certificate", "service-check",
+                       "space-check"]
 # Actions whose `target` names a connection (integrations/<id>.yaml); empty = every enabled connection
 # with that capability (DNS for dns-*, proxy for proxy-*, nas for nas-*, backup for pbs-*).
 INTEGRATION_ACTIONS = ("dns-check", "dns-apply", "dns-record", "dns-machines", "proxy-check", "proxy-apply",
@@ -1753,6 +1764,8 @@ NOTIFY_EVENTS: dict[str, EventInfo] = {
     "login_locked": EventInfo("Login locked", "Too many failed logins from one address"),
     "service": EventInfo("Service does not answer", "A service check of a module fails or its machine is not "
                          "reachable, and when it answers again"),
+    "space_low": EventInfo("Disk almost full", "A space check found a machine or a storage of Proxmox over the limit "
+                           "of its job. Told once, until there is space again"),
     "drift": EventInfo("New drift", "Only what the last drift check did not have"),
     "vulns": EventInfo("New vulnerabilities", "From the severity set under Checks and alerts"),
     "updates": EventInfo("New updates", "Packages and container images the last update check did not have", False),

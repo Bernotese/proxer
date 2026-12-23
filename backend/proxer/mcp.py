@@ -158,6 +158,8 @@ ACTIONS: dict[str, tuple[str, str]] = {  # action -> (what target names, what it
                   "volumes and shares; removes shares only."),
     "service-check": ("a machine, or none for all", "Ask the service checks of the modules: do the services answer? "
                       "Changes nothing. Result: get_service_checks."),
+    "space-check": ("a machine, or none for all and the storages of Proxmox", "How full are the disks? Fails when one "
+                    "is over max_used percent. Changes nothing. Result: get_space."),
     "pbs-check": ("a connection id, or none for every backup connection", "Compare retention, garbage collection and "
                   "verification on the backup server. Changes nothing."),
     "pbs-apply": ("a connection id, or none for every backup connection", "Set them, and pin the server's certificate "
@@ -508,6 +510,11 @@ TOOLS: list[Tool] = [
                                "[start, ok, failed, unknown, mean ms].",
          "GET", lambda a: "/api/service-checks", {"history": {"type": "boolean"}},
          query=lambda a: {"history": "true"} if a.get("history") else {}, sample="/api/service-checks"),
+    Tool("get_space", "How full the disks of the machines and the storages of Proxmox were at the last space check: "
+                      "name, size, used and free in bytes, percent, limit, low (over the limit). jobs = the jobs with "
+                      "a space-check step. start_job('space-check') asks now; to be warned, save a job with a "
+                      "space-check step (options.max_used = percent) and a schedule.",
+         "GET", lambda a: "/api/space", sample="/api/space"),
     Tool("get_vulnerabilities", "Known vulnerabilities per VM from the last scan (runs with start_job('updates')): "
                                 "advisory, CVE, severity, package, installed and fixed version, and fix: fixable (an "
                                 "apt update fixes it; install with start_job('upgrade', target, {packages: [...]}), "
@@ -535,6 +542,7 @@ TOOLS: list[Tool] = [
                       "restore-test (restore the newest backup of a machine as an isolated copy, check it, delete it; "
                       "options.hold_min keeps it for look_at_restore_copy), "
                       "service-check (do the services answer; target = machine or none for all), "
+                      "space-check (how full are disks and storages; target = machine or none for all), "
                       "module-remove (take a module off a machine and out of its spec; target = machine, "
                       "options.module = its id, or id@instance for one of several copies; ask the user first), "
                       "app-install and app-remove (an app on its machine; target = app id; ask the user before a "
@@ -555,7 +563,8 @@ TOOLS: list[Tool] = [
                                                 "dns-apply", "proxy-check", "proxy-apply", "nas-check",
                                                 "nas-apply", "pbs-check", "pbs-apply", "vm-backup", "vm-restore",
                                                 "restore-test",
-                                                "certificate", "service-check", "module-remove", "app-install",
+                                                "certificate", "service-check", "space-check",
+                                                "module-remove", "app-install",
                                                 "app-remove"]},
           "target": {"type": "string", "description": "VM name (image id; connection id for dns-*, proxy-*, "
                                                       "nas-* and pbs-*; "

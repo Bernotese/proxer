@@ -38,6 +38,7 @@ from .engine import appsets
 from .engine.appsets import AppSetError, LoadedSet, load_set, secret_name
 from .engine.appupdate import replaced
 from .engine.modules import SECRET_REF, SEMVER_RE, Module, load_modules, version_tuple
+from .engine.space import SpaceState
 from .grants import Grants
 from .models import (
     BASELINE_MODULES,
@@ -1423,6 +1424,7 @@ class Store:
                 if data.pop(name, None) is not None:  # type: ignore[union-attr]
                     self._save_json(f, data)
             (self.state_dir / "service-checks" / f"{name}.json").unlink(missing_ok=True)
+        SpaceState(self.state_dir / "space.json").forget(name)
 
     def load_vulns(self) -> dict:
         """Last vulnerability scan per VM: {name: report} (see engine/vulns.py)."""

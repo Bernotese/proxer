@@ -74,10 +74,11 @@ export function folderText(f: NasFolder, nas?: string | null): string {
   return [`${f.path || 'no folder yet'}${nas ? ` on ${nas}` : ''}`, who && `NFS for ${who.join(', ') || 'nobody yet'}`, f.smb && `SMB as ${f.smb.name || '?'}`].filter(Boolean).join(', ')
 }
 
-const SCOPED = new Set(['configure', 'check', 'updates', 'upgrade', 'power', 'apply', 'deploy', 'service-check', 'vm-backup', 'restore-test'])
+const SCOPED = new Set(['configure', 'check', 'updates', 'upgrade', 'power', 'apply', 'deploy', 'service-check', 'space-check', 'vm-backup', 'restore-test'])
 export function stepDetail(s: PipelineStep): string {
   const bits: string[] = []
   if (SCOPED.has(s.action)) bits.push(scopeText(s.hosts))
+  if (s.action === 'space-check') bits.push(`${s.options?.storages === false ? '' : 'storages of Proxmox · '}warns at ${String(s.options?.max_used ?? 85)}%`)
   if (s.action === 'vm-backup' && s.options?.storage) bits.push(`to ${String(s.options.storage)}`)
   if (s.action === 'restore-test' && s.options?.count) bits.push(`${String(s.options.count)} at a time`)
   if (s.action === 'nas-share') bits.push(folderText(s.options as NasFolder, s.target))

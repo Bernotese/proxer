@@ -1642,6 +1642,19 @@ def get_service_checks(request: Request, history: bool = False) -> dict:
             "summary": {s: states.count(s) for s in ("ok", "failed", "unknown")}}
 
 
+@app.get("/api/space")
+def get_space(request: Request) -> dict:
+    """How full the disks of the machines and the storages of Proxmox were at the last space check: per disk name,
+    type, size, used, free, percent, limit and low. ``jobs``: the jobs that check it (step ``space-check``). The
+    action ``space-check`` asks now."""
+    data, sees = engine.space_state.load(), _sees(request)
+    names = [m.name for m in store.list_machines() if m.name in data["machines"] and sees(m.name)]
+    return {"machines": [{"name": n, **data["machines"][n]} for n in names], "storages": data["storages"],
+            "jobs": [{"id": j.id, "name": j.name or j.id, "enabled": j.enabled, "schedules": j.triggers.schedules}
+                     for j in store.list_jobdefs()
+                     if any(st.action == "space-check" for s in j.stages for st in s.steps)]}
+
+
 @app.get("/api/vulns")
 def get_vulns(request: Request, severity: str | None = None, fixable: bool = False) -> dict:
     """Last vulnerability scan per VM in the spec (it runs with the ``updates`` job): findings per
@@ -2480,6 +2493,8 @@ def start_job(body: JobIn, request: Request) -> dict:
     renew; target = certificate id,
     or none for every enabled one that is due; options.force renews before it is due), service-check (ask the
     service checks of the modules; target = machine or all; the answers are in GET /api/service-checks),
+    space-check (how full are the disks of a machine, target; without one of every machine and the storages of
+    Proxmox; options max_used = percent, storages; the answers are in GET /api/space),
     module-remove (take a module off a machine: run its `remove` steps, then drop it from the spec; target =
     machine, options.module = its id, or <id>@<instance> for one of several copies), app-install and app-remove
     (set an app up on its machine, or take it off again; target = app id).

@@ -54,7 +54,7 @@ LEVELS = {"bad": (0xD1242F, 4, "rotating_light"), "warn": (0xBF8700, 3, "warning
 REPEATING = ("drift", "updates")
 # Runs by hand that only look: their success is no news (a job is always reported).
 LOOKING = ("plan", "check", "drift", "updates", "dns-check", "proxy-check", "nas-check", "pbs-check",
-           "service-check")
+           "service-check", "space-check")
 # The same schedule problem is told again after this long, the lock of another address after LOGIN_QUIET.
 SCHEDULE_QUIET = 12 * 3600
 LOGIN_QUIET = 15 * 60
@@ -236,6 +236,9 @@ def run_events(job: Any, final: str) -> dict[str, list[str]]:
         return out
     if final == "failed":
         out["run_failed"] = []
+    if low := [f"{e.get('vm') or 'storage'} {e['disk']} ({e.get('percent')}%)" for e in list(job.events)
+               if e.get("type") == "space" and e.get("status") == "full" and e.get("new")]:
+        out["space_low"] = low
     by_action = {"image-build": "image_failed", "certificate": "certificate_failed", "backup": "backup_failed",
                  "vm-backup": "backup_failed", "restore-test": "restore_failed"}
     for stage in (job.pipeline or {}).get("stages", []):
@@ -265,7 +268,8 @@ def machine_changes(job: Any) -> dict[str, str]:
 
 
 EVENT_TITLES = {"image_failed": "Image build failed", "certificate_failed": "Certificate renewal failed",
-                "backup_failed": "Backup failed", "restore_failed": "Restore test failed"}
+                "backup_failed": "Backup failed", "restore_failed": "Restore test failed",
+                "space_low": "Disk almost full"}
 NEWS_TITLES = {"machine_changed": "Machines", "certificate_issued": "Certificate issued"}
 
 
@@ -350,6 +354,17 @@ def drift_message(fresh: list[dict], total: int) -> Message:
     return Message(f"New drift on {n} machine{'' if n == 1 else 's'}",
                    [*lines, f"{len(fresh)} new, {total} in all"], path, "warn",
                    data={"machines": sorted(by_vm), "new": len(fresh), "total": total})
+
+
+def _space_as_before(job: Any) -> bool:
+    """A scheduled run in which nothing failed but space checks, and those found only what they found before."""
+    if job.source != "schedule" or job.action != "pipeline":
+        return False
+    failed = [st for stage in (job.pipeline or {}).get("stages", []) for st in stage.get("steps", [])
+              if st.get("status") == "failed"]
+    return bool(failed) and all(st.get("action") == "space-check" for st in failed) \
+        and not any(e.get("type") == "space" and e.get("new") for e in list(job.events)) \
+        and any(e.get("type") == "space" and e.get("status") in ("full", "error") for e in list(job.events))
 
 
 # --- the notifier ----------------------------------------------------------------------------------
@@ -541,7 +556,7 @@ class Notifier:
         to the channels that subscribed to one of its events, and to those the job itself names."""
         try:
             events = {} if final == "failed" and self._repeats(job) else run_events(job, final)
-            failures = {e: v for e, v in events.items() if e.endswith("_failed")}
+            failures = {e: v for e, v in events.items() if e.endswith("_failed") or e == "space_low"}
             s = self.store.load_settings()
             own = jd.notify.discord if jd and jd.notify.discord and should_notify(jd.notify.discord.on, final) else None
             named = {c.channel for c in jd.notify.channels if should_notify(c.on, final)} if jd else set()
@@ -560,6 +575,8 @@ class Notifier:
             log.warning("job %s: notification not prepared: %s", getattr(job, "id", "-"), type(e).__name__)
 
     def _repeats(self, job: Any) -> bool:
+        if _space_as_before(job):
+            return True
         if job.source != "schedule" or job.action not in REPEATING:
             return False
         before = [j for j in self.runs() if j.action == job.action and j.id != job.id and j.created <= job.created
