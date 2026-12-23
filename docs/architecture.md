@@ -343,19 +343,27 @@ pinned version, because 25.10.9 fails on its own older versions. Faked in `tests
 
 ```
  nas-check / nas-apply:
-   wanted  = config.datasets, config.nfs (machines → addresses), config.smb
+   wanted  = steps nas-share of all jobs + config.datasets, config.nfs (machines → addresses), config.smb
    actual  = pools, datasets, shares, services
    owned   = nas_owned in .proxer/integrations.json (host id of the NAS; dataset names; share id + path or name)
    diff    → ok | create | update | conflict | error | delete (shares only) | foreign
    order   = datasets by depth, shares, services, then the removal of shares (skipped when anything failed)
+ nas-share (one job step): the same with its own folder only, removes nothing, fails on a conflict
 ```
+
+**Where the wish is kept.** A folder is a step `nas-share` of a job (`NasShareOpts`); the connection only says where the NAS
+is. `wanted()` joins the steps of all jobs with the older entries of the connection, which go on working. A share may be
+wanted once only (checked when a job or a connection is saved). A share a job wanted is marked in `nas_owned`
+and is never removed by Proxer: deleting a job must not take a share away from machines that use it. An existing
+dataset is no part of the step's diff. Volumes stay in the connection. The page, the form of the module `nfs` and the take-over write
+into the job `nas-shares`.
 
 Identities are the full dataset name, the path of an NFS share and the name of an SMB share. Ownership is saved after
 every step and is void when the NAS reports another host id. The overview is read live and cached for ten seconds; a part
 that fails is null and named in `notes`.
 
 `GET /api/nas-shares` joins the shares on the NAS with the wanted ones and says per machine whether its address is let in;
-the form of the module `nfs` builds its choices from it. `POST .../nas/share` only changes the connection, a `nas-apply` run
+the form of the module `nfs` builds its choices from it. `POST .../nas/share` only changes the job or the connection, a `nas-apply` run
 does the rest. `GET /api/nas-updates` keeps its answer in the connection's state for six hours.
 
 **Copies of Proxer's own backup (`nasbackup.py`, `nfs3.py`, `own_backup_api.py`).** An unprivileged container cannot mount
@@ -373,7 +381,7 @@ no method that removes a backup or a datastore. Faked in `tests/fakepbs.py`.
 ```
  pbs-check / pbs-apply (connection):
    apply only: certificate of config.machine over SSH → pinned in tls.ca (one commit)
-   wanted = config: keep, schedules      actual = /config/datastore, /config/prune, /config/verify
+   wanted = options of the job step pbs-apply, else config: keep, schedules      actual = /config/datastore, /config/prune, /config/verify
    diff   → ok | create | update | conflict (a foreign retention job) | foreign; own jobs: proxer-<datastore>
  vm-backup (machines):
    per machine: tag proxer? → POST /nodes/<n>/vzdump (remove=0) → follow the task; cancel stops it
@@ -646,11 +654,13 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/integrations/{id}/proxy/import` | Every proxy host with what an import would do (`action`: add, update, same, conflict) and `not_imported` (redirection hosts, 404 hosts, streams). Read-only, write scope |
 | POST | `/api/integrations/{id}/proxy/import/preview`, `/api/integrations/{id}/proxy/import` | `{host_ids}`: per host the entry (`host`), the replaced one (`current`), `unmapped` and `conflicts`; with `confirm: true` the entries are written into `config.proxy_hosts` (one commit, same domains = replaced) and ownership is recorded; 409 and nothing written when any host has a conflict. Nothing changes on the proxy |
 | POST | `/api/mcp` | MCP server (Streamable HTTP, JSON-RPC: initialize, tools/list, tools/call, resources/list, resources/read). Each tool is one in-process REST call with the caller's token (`proxer/mcp.py`), so scopes and secret-store rules apply unchanged; `tools/list` shows only what the scope allows. Every route of this table is a tool or listed in `NOT_TOOLS` with the reason (accounts and access stay with a person); the tool `guide` and the resources `proxer://guide/<topic>` carry the workflows (`proxer/mcp_guide.py`). `GET /api/mcp` answers 405 (no server-initiated stream) |
-| GET | `/api/integrations/{id}/nas` | NAS connection, without asking the NAS: the last check or apply (`report`: `items`, `counts`) and the wanted NFS shares with their machines resolved (`nfs`) |
+| GET | `/api/integrations/{id}/nas` | NAS connection, without asking the NAS: the last check or apply (`report`: `items`, `counts`) and the wanted NFS shares with their machines resolved (`nfs`), the folders from jobs (`steps`) |
 | GET | `/api/integrations/{id}/nas/overview` | Read from the NAS now (at most ten seconds old): `system`, `pools`, `disks`, `alerts`, `load`, `update`; null parts are explained in `notes` |
-| POST | `/api/integrations/{id}/nas/adopt` | Take over a dataset or share `{kind, key, id}`: a conflict becomes Proxer's, anything else is also written into the connection (one commit). 409 when it is gone, 422 when an entry cannot hold its settings. Changes nothing on the NAS |
+| POST | `/api/integrations/{id}/nas/adopt` | Take over a dataset or share `{kind, key, id}`: a conflict becomes Proxer's, anything else is also written into the job `nas-shares`, a volume into the connection (one commit). 409 when it is gone, 422 when an entry cannot hold its settings. Changes nothing on the NAS |
 | GET | `/api/nas-shares[?machine=NAME]` | NFS shares of every enabled NAS: `source`, `state`, `managed`, and with `machine` whether it may mount it (`open`: yes, pending, no, unknown). `nas`: the connections, with `error` when one did not answer |
 | POST | `/api/integrations/{id}/nas/share` | `{path, machines}`: let machines mount a share, or want a new one with its dataset. One commit, nothing on the NAS before `nas-apply`. 409 for a share that is not Proxer's or a machine without address |
+| POST | `/api/integrations/{id}/nas/folder` | The options of a step `nas-share`: adds it to the job `nas-shares`. One commit, nothing on the NAS before the job runs |
+| POST | `/api/integrations/{id}/nas/to-job` | Move datasets and shares of the connection into that job. The NAS stays as it is; 409 when there is nothing to move |
 | GET | `/api/nas-updates[?fresh=true]` | Per NAS: installed version, available update, release notes. Asked at most every six hours; Proxer never installs one |
 | GET | `/api/own-backup` | Backups of Proxer itself: `local`, `encrypted`, `target`, how the `last` copy went |
 | POST | `/api/own-backup/run` | Back up now and copy. 502 when only the copy failed |
