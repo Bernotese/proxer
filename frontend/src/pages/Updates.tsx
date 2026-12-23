@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState } from 'react'
+import { seen } from '../answers'
 import { api } from '../api'
 import { Badge, Card, ErrorBox, Field, Modal } from '../components/ui'
 import { followJob } from '../followJob'
@@ -43,8 +44,8 @@ function ContainerBadge({ c }: { c: UpdateContainer }) {
 
 export default function Updates() {
   const [vms, setVms] = useState<MachineRef[]>([])
-  const [reports, setReports] = useState<Record<string, UpdateReport>>({})
-  const [vulns, setVulns] = useState<Record<string, VulnReport>>({})
+  const [reports, setReports] = useState(() => seen<{ vms: Record<string, UpdateReport> }>('/api/updates')?.vms ?? {})
+  const [vulns, setVulns] = useState(() => seen<{ vms: Record<string, VulnReport> }>('/api/vulns')?.vms ?? {})
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [error, setError] = useState<string | null>(null)
   const [checking, setChecking] = useState<{ job: string; target: string | null } | null>(null)
@@ -113,7 +114,7 @@ export default function Updates() {
       <Card>
         {vms.length === 0 ? <p className="muted">No machines yet.</p> : (
           <div className="table-wrap"><table className="table upd-table">
-            <thead><tr><th /><th>Machine</th><th>Packages</th><th>Containers</th><th>Reboot</th><th>Checked</th><th /></tr></thead>
+            <thead><tr><th><span className="sr-only">Select or open</span></th><th>Machine</th><th>Packages</th><th>Containers</th><th>Reboot</th><th>Checked</th><th><span className="sr-only">Actions</span></th></tr></thead>
             <tbody>
               {vms.map((vm) => {
                 const r = reports[vm.name]
@@ -190,7 +191,7 @@ function HubUpdatesCard() {
       {u && n === 0 && <p className="muted small">Every module and image from the hub is at its newest version.</p>}
       {u && n > 0 && (
         <div className="table-wrap"><table className="table upd-table">
-          <thead><tr><th>From the hub</th><th>In the workspace</th><th>In the hub</th><th>State</th><th /></tr></thead>
+          <thead><tr><th>From the hub</th><th>In the workspace</th><th>In the hub</th><th>State</th><th><span className="sr-only">Actions</span></th></tr></thead>
           <tbody>
             {u.modules.map((m) => (
               <tr key={`m-${m.id}`}>
@@ -228,7 +229,7 @@ function Details({ r }: { r: UpdateReport }) {
   return (
     <div className="upd-details">
       <div>
-        <h4 className="muted">apt packages ({pkgs.length})</h4>
+        <h3 className="muted">apt packages ({pkgs.length})</h3>
         {pkgs.length === 0 ? <p className="muted small">Nothing to upgrade.</p> : (
           <table className="table upd-sub">
             <thead><tr><th>Package</th><th>Installed</th><th>Candidate</th><th>From</th></tr></thead>
@@ -249,7 +250,7 @@ function Details({ r }: { r: UpdateReport }) {
       </div>
       {r.docker && (
         <div>
-          <h4 className="muted">Docker</h4>
+          <h3 className="muted">Docker</h3>
           {stacks.length === 0 && loose.length === 0 && <p className="muted small">No running containers.</p>}
           {stacks.map((st) => (
             <div key={st.name} className="upd-stack">

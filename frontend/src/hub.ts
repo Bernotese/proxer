@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
+import { seen } from './answers'
 import { api } from './api'
 import type { HubCatalog, HubSource, HubState, Module, ModuleHub } from './types'
 
@@ -68,13 +69,19 @@ export function useHubSources(skip = false): HubSource[] | undefined {
 }
 
 export function useHub() {
-  const [hub, setHub] = useState<HubCatalog | null>(null)
+  const [hub, setHub] = useState(() => seen<HubCatalog>('/api/hub'))
   const [error, setError] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
-  const load = () => api.hub().then((h) => { setHub(h); setError(null) }).catch((e) => setError((e as Error).message))
+  const asked = useRef(0)  // an answer that comes after a later question is dropped
+  const ask = async (question: () => Promise<HubCatalog>) => {
+    const n = ++asked.current
+    try { const h = await question(); if (n === asked.current) { setHub(h); setError(null) } } catch (e) { if (n === asked.current) setError((e as Error).message) }
+  }
+  const load = () => ask(api.hub)
   const refresh = async () => {
     setRefreshing(true)
-    try { setHub(await api.hubRefresh()); setError(null) } catch (e) { setError((e as Error).message) } finally { setRefreshing(false) }
+    await ask(api.hubRefresh)
+    setRefreshing(false)
   }
   useEffect(() => { load() }, [])
   return { hub, error, load, refresh, refreshing }

@@ -20,6 +20,7 @@ docs/modules.md for the full reference.
 from __future__ import annotations
 
 import copy
+import hashlib
 import ipaddress
 import json
 import logging
@@ -35,6 +36,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined, TemplateError
 from jinja2.sandbox import ImmutableSandboxedEnvironment, SecurityError
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
+from .. import yamlcache
 from ..models import Host
 from . import Reporter, cancelled
 from .servicechecks import CheckError, ask_all, check_label, lint_checks, normalize
@@ -53,6 +55,9 @@ MAX_PATTERN = 300
 NESTED_QUANTIFIER_RE = re.compile(r"\((?:[^()\\]|\\.)*(?:[+*|]|\{\d*,\})(?:[^()\\]|\\.)*\)(?:[+*]|\{\d*,\})")
 MAX_MATCH_CHARS = 4000  # longer values never match a pattern
 MATCH_TIMEOUT = 2.0
+# Answers of the child process: starting one takes longer than everything else a page asks for. A value can be a secret,
+# so only its hash is kept. One that took too long is asked again: the machine may have been busy.
+_slow_matches: dict[tuple[str, bytes], bool] = {}
 
 
 def base_id(key: str) -> str:
@@ -72,14 +77,25 @@ def pattern_matches(pattern: str, text: str) -> bool:
     import subprocess
     import sys
 
-    code = "import re,sys; p,t=sys.stdin.read().split('\\0',1); sys.exit(0 if re.fullmatch(p,t) else 1)"
+    key = (pattern, hashlib.sha256(text.encode("utf-8", "surrogatepass")).digest())
+    if (known := _slow_matches.get(key)) is not None:
+        return known
+    script = "import re,sys; p,t=sys.stdin.read().split('\\0',1); sys.exit(0 if re.fullmatch(p,t) else 1)"
     try:
-        return subprocess.run([sys.executable, "-I", "-c", code], input=f"{pattern}\0{text}", text=True,
-                              capture_output=True, timeout=MATCH_TIMEOUT).returncode == 0
+        code = subprocess.run([sys.executable, "-I", "-c", script], input=f"{pattern}\0{text}", text=True,
+                            capture_output=True, timeout=MATCH_TIMEOUT).returncode
     except (subprocess.TimeoutExpired, OSError, ValueError):
         log.warning("pattern %r took longer than %.0f s on a value of %d characters: counted as no match",
                     pattern[:80], MATCH_TIMEOUT, len(text))
         return False
+    if code not in (0, 1):  # killed: no answer about the value, so the next call asks again
+        return False
+    if len(_slow_matches) >= 2000:
+        _slow_matches.clear()
+    _slow_matches[key] = code == 0
+    return code == 0
+
+
 # ${secret:NAME}, ${secret:NAME#field}, ${secret:NAME|generate,length=24,charset=symbols,env=apps}: in any
 # input value (and so in job params, container environments, ...). Resolved when a job runs; with
 # ``generate`` a missing entry is created first (password, token or ssh-key).
@@ -506,7 +522,7 @@ def check_inputs(mod: Module, given: dict[str, Any], secrets_set: set[str] | Non
 def load_module(folder: Path, source: str) -> Module:
     meta = folder / "module.yaml"
     try:
-        data = yaml.safe_load(meta.read_text()) or {}
+        data = yamlcache.load(meta.read_text()) or {}
         data.setdefault("id", folder.name)
         data.setdefault("name", folder.name)
         mod = Module(**data, source=source, path=str(folder))

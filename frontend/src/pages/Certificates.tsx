@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import NeedsModule from '../components/NeedsModule'
+import { seen } from '../answers'
 import { api } from '../api'
 import { Badge, Card, Empty, ErrorBox, Field, FormArea, Led, ListInput, ReadOnlyNote, type Tone } from '../components/ui'
 import { Icon } from '../components/icons'
@@ -32,8 +33,8 @@ export default function Certificates({ route }: { route: string[] }) {
 
 function List() {
   const { canWrite, role } = useRole()
-  const [rows, setRows] = useState<CertificateOut[] | null>(null)
-  const [broken, setBroken] = useState<Record<string, string>>({})
+  const [rows, setRows] = useState(() => seen<{ certificates: CertificateOut[] }>('/api/certificates')?.certificates ?? null)
+  const [broken, setBroken] = useState(() => seen<{ broken: Record<string, string> }>('/api/certificates')?.broken ?? {})
   const [error, setError] = useState<string | null>(null)
   const load = () => api.certificates().then((r) => { setRows(r.certificates); setBroken(r.broken); setError(null) }).catch((e) => setError(e.message))
   useEffect(() => {

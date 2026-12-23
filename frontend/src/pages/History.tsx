@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { seen } from '../answers'
 import { api } from '../api'
 import { Badge, Card, Empty, ErrorBox } from '../components/ui'
 import type { Commit, CommitDetail, CommitFile, PendingCommit } from '../types'
@@ -55,7 +56,7 @@ function Detail({ hash }: { hash: string }) {
 
 /** `open`: the hash (short or full) of a commit to show opened, from `#/history/<hash>`. */
 export default function History({ open }: { open?: string }) {
-  const [commits, setCommits] = useState<Commit[] | null>(null)
+  const [commits, setCommits] = useState(() => seen<Commit[]>('/api/history'))
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState<PendingCommit[]>([])
   const [opened, setOpened] = useState<Set<string>>(new Set())
@@ -99,7 +100,7 @@ export default function History({ open }: { open?: string }) {
         {commits && commits.length === 0 && <Empty title="No commits yet">The first change you save becomes the first commit.</Empty>}
         {days.map(([d, list]) => (
           <section key={d}>
-            <h4 className="day-head">{d}</h4>
+            <h2 className="day-head">{d}</h2>
             <ol className="commit-log">
               {list.map((c) => {
                 // the linked commit starts open; a click turns either state around

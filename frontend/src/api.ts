@@ -1,3 +1,4 @@
+import { age, forget, keep, kept, shared } from './answers'
 import type { AppOffers, AppOut, AppPreview, AppSetDetail, AppSetOut, AppSpec, AppsReport } from './types'
 import type { MachineAccess, MachineGroup, OidcConfig, OidcStatus, SecretApproval, Usage, UsageKind } from './types'
 import { noteSave } from './saveState'
@@ -39,7 +40,7 @@ function closeGate() {
 function afterLogin<T>(url: string, blob: boolean): Promise<T> {
   let w = waiting.get(url)
   if (!w) {
-    w = gate!.opened.then(() => req<T>('GET', url, undefined, blob))
+    w = gate!.opened.then(() => send<T>('GET', url, undefined, blob))
     waiting.set(url, w)
   }
   return w as Promise<T>
@@ -66,9 +67,22 @@ export class ApiError extends Error {
   constructor(message: string, status: number) { super(message); this.status = status }
 }
 
-/** `blob`: the answer is a file, not JSON. */
+/** A POST that only calculates something. The exact routes: a machine may be called `preview`. */
+const DRY = /^\/api\/(preview|(images|cron|plan|apps|import\/vms|hosts\/[^/]+|integrations\/[^/]+\/proxy\/import)\/preview|apps\/offers)$/
+const isDry = (method: string, url: string) => method === 'POST' && DRY.test(url)
+
+/** Several parts of a page asking for the same list at once share one request. */
 async function req<T>(method: string, url: string, body?: unknown, blob = false): Promise<T> {
-  const session = !ownAuth(url)
+  if (method !== 'GET') {
+    try { return await send<T>(method, url, body, blob) } finally { if (!isDry(method, url)) forget() }
+  }
+  if (!kept(url)) return send<T>(method, url, body, blob)
+  return shared(url, () => send<T>(method, url))
+}
+
+/** `blob`: the answer is a file, not JSON. */
+async function send<T>(method: string, url: string, body?: unknown, blob = false): Promise<T> {
+  const session = !ownAuth(url), before = age()
   if (session && gate && method === 'GET') return afterLogin<T>(url, blob)
   // a form (a file upload) goes out as multipart: the browser writes the Content-Type with its boundary
   const form = body instanceof FormData
@@ -106,6 +120,7 @@ async function req<T>(method: string, url: string, body?: unknown, blob = false)
     throw err
   }
   noteSave(res.headers)
+  if (method === 'GET' && kept(url)) return keep<T>(url, await res.text(), before)
   return blob ? res.blob() as Promise<T> : res.json()
 }
 

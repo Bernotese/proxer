@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useReducer } from 'react'
+import { seen } from '../answers'
 import { api } from '../api'
 import { Card, Empty, ErrorBox } from '../components/ui'
 import { Icon } from '../components/icons'
@@ -15,13 +16,14 @@ const WORD: Record<RunFilter, string> = { all: 'All', going: 'Running', failed: 
 
 /** Every run, newest first, whatever started it. The state in the address (#/runs/failed) narrows the list, so other pages can link to it. */
 export default function Runs({ state }: { state?: string }) {
-  const [runs, setRuns] = useState<Job[] | null>(null)
+  const [runs, setRuns] = useState(() => seen<Job[]>('/api/jobs'))
   const [error, setError] = useState<string | null>(null)
   const [q, setQ] = useState('')
   const [max, setMax] = useState(PAGE)
+  const [, beat] = useReducer((n: number) => n + 1, 0)  // the duration of a run goes on while nothing else changes
   useEffect(() => {
     let gone = false
-    const load = () => { if (!document.hidden) api.jobs().then((j) => { if (!gone) { setRuns(j); setError(null) } }).catch((e) => { if (!gone) setError((e as Error).message) }) }
+    const load = () => { if (!document.hidden) api.jobs().then((j) => { if (!gone) { setRuns(j); beat(); setError(null) } }).catch((e) => { if (!gone) setError((e as Error).message) }) }
     load()
     const t = window.setInterval(load, POLL_MS)
     return () => { gone = true; window.clearInterval(t) }

@@ -1,5 +1,6 @@
 import { ModIcon } from '../components/looks'
 import { useEffect, useState, type ReactNode } from 'react'
+import { seen } from '../answers'
 import { api } from '../api'
 import { Badge, Card, CodeBlock, Empty, ErrorBox, Led, Modal } from '../components/ui'
 import { HubStateBadge, HubUpdateBadge } from '../components/HubBits'
@@ -17,7 +18,7 @@ import { CopyExpr, ModuleValuesTable, SourceTag, ValueView, fmtValue, moduleColu
 
 /** Modules: the workspace's modules (baseline, cards, dependency map), the hub, and one module's page. */
 export default function Modules({ selected }: { selected?: string }) {
-  const [mods, setMods] = useState<Module[] | null>(null)
+  const [mods, setMods] = useState(() => seen<Module[]>('/api/modules'))
   const [error, setError] = useState<string | null>(null)
   const load = () => api.modules().then(setMods).catch((e) => setError(e.message))
   useEffect(() => { load() }, [])
@@ -128,7 +129,7 @@ function Overview({ mods, error, reload, editBaseline, hub }: { mods: Module[] |
         const inGroup = shown.filter((m) => m.category === g).sort((x, y) => x.name.localeCompare(y.name))
         return (
           <section key={g} className="mod-group">
-            <h4 className="mod-group-head"><span className={`dot c-${color}`} /><Icon name={icon} size={14} /> {g} <span className="muted">{inGroup.length}</span></h4>
+            <h3 className="mod-group-head"><span className={`dot c-${color}`} /><Icon name={icon} size={14} /> {g} <span className="muted">{inGroup.length}</span></h3>
             <div className="mod-grid compact">{inGroup.map((m) => <ModuleCard key={m.id} m={m} />)}</div>
           </section>
         )
@@ -355,7 +356,7 @@ function BaselineCard({ mods, onSaved, startEditing }: { mods: Module[]; onSaved
         <div className="baseline-title">
           <span className="mod-icon c-green" style={{ width: 36, height: 36 }}><Icon name="shield" size={20} /></span>
           <div>
-            <h3>Baseline</h3>
+            <h2>Baseline</h2>
             <div className="muted small">{b.enabled ? 'Every machine gets these modules first, before its own.' : 'Off: machines only get their own modules.'}
               {b.exclude.length > 0 && <> Not on: {b.exclude.join(', ')}.</>}</div>
           </div>
@@ -414,7 +415,7 @@ function BaselineEditor({ initial, mods, secretsSet, onClose, onSaved }: {
         <p className="muted small">Saved to <code>baseline.yaml</code>. When a machine lists one of these modules itself, its own values win. A machine opts out under Machines → Modules.</p>
         <ErrorBox error={error} />
         <label className="check"><input type="checkbox" checked={b.enabled} onChange={(e) => setB({ ...b, enabled: e.target.checked })} /> Baseline on</label>
-        <h4 className="muted">Modules</h4>
+        <h3 className="muted">Modules</h3>
         <div className="apps">
           {mods.map((m) => {
             const sel = b.modules.find((x) => x.id === m.id)
@@ -443,7 +444,7 @@ function BaselineEditor({ initial, mods, secretsSet, onClose, onSaved }: {
           })}
         </div>
         {machines.length > 0 && <>
-          <h4 className="muted">Not on these machines</h4>
+          <h3 className="muted">Not on these machines</h3>
           <div className="chips">
             {machines.map((n) => {
               const out = b.exclude.includes(n)
@@ -536,7 +537,7 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
           </section>
 
           <section id="mod-inputs" className="card">
-            <header className="card-head"><h3>Inputs</h3><span className="muted small">set per machine or in the baseline; <Icon name="copy" size={11} /> copies <code>{'{{ inputs.<key> }}'}</code></span></header>
+            <header className="card-head"><h2>Inputs</h2><span className="muted small">set per machine or in the baseline; <Icon name="copy" size={11} /> copies <code>{'{{ inputs.<key> }}'}</code></span></header>
             {inputs.length === 0 ? <p className="muted small">No inputs: the module always does the same.</p> : (
               <div className="var-scroll">
                 <table className="table var-table">
@@ -568,7 +569,7 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
           </section>
 
           <section id="mod-values" className="card">
-            <header className="card-head"><h3>Values on machines</h3><a className="muted small" href="#/variables/module">All variables</a></header>
+            <header className="card-head"><h2>Values on machines</h2><a className="muted small" href="#/variables/module">All variables</a></header>
             {!m.used_by.length && <p className="muted small">No machine uses this module yet. Add it under Machines → a machine → Modules{m.in_baseline ? '' : ', or put it in the baseline'}.</p>}
             {usage && inputs.length > 0 && <>
               <ModuleValuesTable meta={usage.meta} cols={usage.cols} />
@@ -578,17 +579,17 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
           </section>
 
           <section id="mod-steps" className="card">
-            <header className="card-head"><h3>How it runs</h3><span className="muted small">{m.step_info.length} steps, in this order; each checks first and changes only what differs</span></header>
+            <header className="card-head"><h2>How it runs</h2><span className="muted small">{m.step_info.length} steps, in this order; each checks first and changes only what differs</span></header>
             <StepTimeline steps={m.step_info} />
             {handlers.length > 0 && <>
-              <h4 className="muted">Handlers <span className="small">(run once at the end, only when a step that notifies them changed something)</span></h4>
+              <h3 className="muted">Handlers <span className="small">(run once at the end, only when a step that notifies them changed something)</span></h3>
               <StepTimeline steps={handlers.map(([k, s]) => ({ ...s, label: `${k}: ${s.label}` }))} handler />
             </>}
           </section>
 
           {!!m.checks?.length && (
             <section id="mod-checks" className="card">
-              <header className="card-head"><h3>Service checks</h3><span className="muted small">asked at the end of a run and then every few minutes: does it really answer?</span></header>
+              <header className="card-head"><h2>Service checks</h2><span className="muted small">asked at the end of a run and then every few minutes: does it really answer?</span></header>
               <ul className="svc-list">
                 {m.checks.map((c, i) => {
                   const kind = CHECK_KINDS.find((k) => k in c) ?? ''
@@ -600,14 +601,14 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
 
           {!!m.remove?.length && (
             <section id="mod-remove" className="card">
-              <header className="card-head"><h3>Removal</h3><span className="muted small">what a run does to take it off a machine (Machines → a machine → Modules)</span></header>
+              <header className="card-head"><h2>Removal</h2><span className="muted small">what a run does to take it off a machine (Machines → a machine → Modules)</span></header>
               <ol className="small">{m.remove.map((s, i) => <li key={i}>{s}</li>)}</ol>
             </section>
           )}
 
           <section id="mod-files" className="card">
             <details>
-              <summary className="card-head files-summary"><h3>Files</h3><span className="muted small">{Object.keys(files).length} file{Object.keys(files).length === 1 ? '' : 's'} · click to show</span></summary>
+              <summary className="card-head files-summary"><h2>Files</h2><span className="muted small">{Object.keys(files).length} file{Object.keys(files).length === 1 ? '' : 's'} · click to show</span></summary>
               <div className="tabs">
                 {Object.keys(files).map((f) => <button key={f} className={file === f ? 'tab active' : 'tab'} onClick={() => setFile(f)}>{f}</button>)}
               </div>

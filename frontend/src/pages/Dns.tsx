@@ -106,7 +106,7 @@ function Zone({ detail: d, machines, onEdit, onRemove, onAdopt }: {
         )}
         {foreign > 0 && <p><button className="link" onClick={() => setShowForeign((v) => !v)}>{showForeign ? 'Hide' : 'Show'} {foreign} other record{foreign > 1 ? 's' : ''} in the zone</button> <span className="muted small">Proxer never touches them.</span></p>}
         {notes.length > 0 && <>
-          <h4>Left out</h4>
+          <h3>Left out</h3>
           <ul className="integ-notes small">
             {notes.map((n, i) => <li key={i}>{n.vm ? <a href={hrefOf(machines, n.vm)}>{n.vm}</a> : n.name ? <span className="mono token">{n.name}</span> : null}{(n.vm || n.name) && ': '}{n.note}</li>)}
           </ul>

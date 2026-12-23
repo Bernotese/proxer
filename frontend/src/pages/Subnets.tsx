@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { seen } from '../answers'
 import { api } from '../api'
 import { Icon } from '../components/icons'
 import { Card, Empty, ErrorBox, Field, FormArea, Led, ListInput, Modal, ReadOnlyNote } from '../components/ui'
@@ -24,7 +25,7 @@ export default function Subnets({ route }: { route: string[] }) {
 
 function List() {
   const { canWrite, role } = useRole()
-  const [data, setData] = useState<SubnetList | null>(null)
+  const [data, setData] = useState(() => seen<SubnetList>('/api/subnets'))
   const [error, setError] = useState<string | null>(null)
   const { list: dns } = useConnections('dns')  // only for the names: without them the page is still right
   const names = useMemo(() => namesByAddress(dns ?? []), [dns])

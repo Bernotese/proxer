@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { areaPath, isDetail, pageOf, type NavArea } from '../nav'
 import { Icon } from './icons'
 import { AREA_HUE } from './looks'
+import { useGlide } from '../motion'
 
 type Nav = { home: NavArea; areas: NavArea[]; settings: NavArea }
 
@@ -43,6 +44,7 @@ export function SideNav({ nav, route, onSearch, status, foot }: { nav: Nav; rout
     document.addEventListener('keydown', onKey)
     return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey) }
   }, [open])
+  useGlide(box, pageOf(route), 'y', '.nav-link.active')
   const main = [nav.home, ...nav.areas]
   // the bottom bar: at most four areas and "More"
   const first = ['overview', 'apps', 'machines', 'activity']
@@ -57,7 +59,7 @@ export function SideNav({ nav, route, onSearch, status, foot }: { nav: Nav; rout
           <button className="icon-btn" onClick={onSearch} aria-label="Search and jump"><Icon name="search" size={18} /></button>
         </div>
       </header>
-      <aside ref={box} className={open ? 'side open' : 'side'} id="side">
+      <aside ref={box} className={open ? 'side open' : 'side'} id="side" aria-label="Proxer">
         <a href="#/" className="brand" aria-label="Proxer, to the overview"><Mark />Proxer</a>
         <button className="search-btn" onClick={() => { setOpen(false); onSearch() }} aria-label="Search and jump (Ctrl K)">
           <Icon name="search" size={17} /><span className="grow">Search</span><kbd>Ctrl K</kbd>
@@ -84,16 +86,21 @@ export function SideNav({ nav, route, onSearch, status, foot }: { nav: Nav; rout
 /** The pages of the open area as tabs. Nothing for an area with one page, and on a page about one single thing. */
 export function AreaTabs({ nav, route }: { nav: Nav; route: string[] }) {
   const here = pageOf(route)
+  const area = [...nav.areas, nav.settings].find((a) => a.pages.some((p) => p.path === here))
+  if (!area || area.pages.length < 2 || isDetail(route)) return null
+  return <TabRow key={area.id} area={area} here={here} />
+}
+
+function TabRow({ area, here }: { area: NavArea; here: string }) {
   const box = useRef<HTMLElement>(null)
   // on a phone the tabs may be wider than the screen: the open one is in sight
   useEffect(() => {
     const nav = box.current, tab = nav?.querySelector<HTMLElement>('.tab.active')
     if (nav && tab) nav.scrollLeft = Math.max(0, tab.offsetLeft - nav.offsetLeft + tab.offsetWidth - nav.clientWidth)
   }, [here])
-  const area = [...nav.areas, nav.settings].find((a) => a.pages.some((p) => p.path === here))
-  if (!area || area.pages.length < 2 || isDetail(route)) return null
+  useGlide(box, here, 'x')
   return (
-    <nav ref={box} className={`tabs area-tabs c-${AREA_HUE[area.id]}`} aria-label={area.label}>
+    <nav ref={box} className={`tabs glide area-tabs c-${AREA_HUE[area.id]}`} aria-label={area.label}>
       {area.pages.map((p) => (
         <a key={p.path} href={`#/${p.path}`} className={p.path === here ? 'tab active' : 'tab'} aria-current={p.path === here ? 'page' : undefined}><Icon name={p.icon} size={15} />{p.label}</a>
       ))}

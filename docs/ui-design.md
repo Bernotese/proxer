@@ -19,9 +19,14 @@ live at the top of `frontend/src/index.css`.
 5. **Light and dark are equal.** The mode follows the system; the button in the side bar (or `T`)
    switches it and the choice is stored per browser. Switching back to what the system asks for
    forgets the choice.
-6. **Motion only when something happens.** The busy lamp pulses, dialogs and menus pop in briefly, the
-   line of `<GlideTabs>` slides to the tab that was chosen (160 ms). The state itself changes at once and
-   never waits for the motion. `prefers-reduced-motion` turns all of it off.
+6. **Motion only when something happens.** It shows what changed and is over in under 200 ms (the bars of a
+   meter take 400): the line under the tabs and the marker of the side bar slide to the new entry (`useGlide`), a new page
+   fades in (`usePageFade`), dialogs and menus pop in, a `<details>` opens downwards, a pressed button gives way,
+   the busy lamp pulses. The state itself changes at once and never waits for the motion. Move with `transform`
+   and `opacity` only, never `width` or `top`. `prefers-reduced-motion` turns all of it off.
+   **Nothing jumps and nothing waits twice.** A page starts with what it showed last (`useState(() => seen('/api/…'))`,
+   `answers.ts`) and asks at the same time; without that it shows `<PageSkeleton>`, not parts that push each other
+   down. Never seed the fields of an editor with `seen()`, and keep "Edit" disabled until the fresh answer is there.
 
 7. **A hue says what, a lamp says how.** Each area of the side bar, each kind of machine and each kind of run has
    a hue. It appears on the icon, on the small tile behind it (`<IconTile>`), on the line under the open tab and in the
@@ -106,7 +111,7 @@ keeps 4.5:1 on the ground, a sheet and an inset in both modes. Module categories
 Type (self-hosted, the CSP allows only 'self'):
 
 - **Instrument Sans** (variable, `@fontsource-variable/instrument-sans`): everything, 14px base, 12.5px smallest
-  (12px in the navigation of a phone). Headings are 600 with slightly tighter letters, the page title is 27px.
+  (12px in the navigation of a phone). A page has one `h1`, its cards are `h2`, parts of a card `h3`. Headings are 600 with slightly tighter letters, the page title is 27px.
 - **Red Hat Mono** 400/600 (`src/assets/fonts`): code, logs, IPs, IDs.
 - Scale: 12.5 / 13 / 14 / 16 / 18 / 27 px (`--fs-xs` … `--fs-2xl`).
 
