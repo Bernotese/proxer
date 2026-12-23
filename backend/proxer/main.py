@@ -58,11 +58,16 @@ from .config import (
     WORKSPACE,
     proxer_public_key,
 )
+from .dns_api import register as register_dns
 from .doctor import run_checks
 from .engine import EngineError, containers, restore
+from .engine import dns as dns_engine
+from .engine import nas as nas_engine
+from .engine import proxy as proxy_engine
 from .engine.appsets import APP_SECRETS, AppSet, AppSetError, helper_info
 from .engine.backups import rule_clashes, rules_of
 from .engine.cron import validate as validate_cron
+from .engine.declared import change_step
 from .engine.modules import (
     Module,
     base_id,
@@ -77,7 +82,6 @@ from .engine.modules import (
     same_copies,
     vm_context,
 )
-from .engine.nas import Owned, config_clashes, share_clashes, shares_of
 from .engine.service import Engine
 from .engine.steps import STEP_SCHEMA
 from .engine.vms import adopt, desired_state, spec_field
@@ -95,6 +99,7 @@ from .jobs import DONE, Action, Job, JobBusy, JobRunner
 from .mcp import McpServer, asgi_call
 from .mcp import _error as mcp_error
 from .models import (
+    DECLARING,
     DEFAULT_CONTAINER_TEMPLATE,
     ID_RE,
     INTEGRATION_ACTIONS,
@@ -111,6 +116,7 @@ from .models import (
     JobDef,
     Machine,
     ModuleSelection,
+    PipelineStep,
     Settings,
     Subnet,
 )
@@ -2140,6 +2146,8 @@ def secret_usage() -> dict[str, list[dict]]:
             add(cert_, "app", app_.id)
     for jd in store.list_jobdefs():
         scan(jd.model_dump(mode="json"), "job", jd.id)
+        for _, name in proxy_engine.certificates_of(jd):
+            add(name, "job", jd.id)
     for integ in store.list_integrations():
         if integ.credentials.secret:
             add(integ.credentials.secret, "integration", integ.id)
@@ -2630,7 +2638,8 @@ def _validate_jobdef(jd: JobDef) -> None:
     for stage in jd.stages:
         for st in stage.steps:
             where = f"{stage.name} › {st.name}"
-            if st.action in ("configure", "check", "updates", "upgrade", "power", "deploy") and st.hosts.empty:
+            if st.action in ("configure", "check", "updates", "upgrade", "power", "deploy",
+                             "dns-machines") and st.hosts.empty:
                 errors.append(f"{where}: pick the hosts (all, names or tags)")
             if st.action == "image-build" and st.target and st.target not in images:
                 errors.append(f"{where}: no image '{st.target}'")
@@ -2651,7 +2660,8 @@ def _validate_jobdef(jd: JobDef) -> None:
                 if sel.instance and not mod.instances:
                     errors.append(f"{where}: '{sel.id}' can be in the list only once: leave out `instance`")
                 errors.extend(f"{where}: {e}" for e in check_inputs(mod, substitute(sel.inputs, defaults), secrets_set))
-    errors += share_clashes(store, jd) + rule_clashes(store, jd)
+    for clashes in (nas_engine.share_clashes, rule_clashes, dns_engine.step_clashes, proxy_engine.step_clashes):
+        errors += clashes(store, jd)
     d = jd.notify.discord
     if d and not vault.exists(d.webhook_secret):
         errors.append(f"Discord: no secret named '{d.webhook_secret}' in the secret store")
@@ -2663,10 +2673,8 @@ def _validate_jobdef(jd: JobDef) -> None:
         raise HTTPException(422, "; ".join(errors))
 
 
-@app.put("/api/job-defs/{job_id}")
-def put_jobdef(job_id: str, jd: JobDef, request: Request) -> dict:
-    if jd.id != job_id:
-        raise HTTPException(422, "the id in the body must match the URL")
+def _save_jobdef(jd: JobDef, request: Request) -> None:
+    job_id = jd.id
     _validate_jobdef(jd)
     was = store.get_jobdef(job_id)
     new = was is None
@@ -2681,12 +2689,49 @@ def put_jobdef(job_id: str, jd: JobDef, request: Request) -> dict:
         return out
 
     _check_secret_rights(request, names(jd), names(was) if was else None)
+    _job_certificate_rights(request, jd, was)
     sels = [m for st in jd.stages for step in st.steps for m in step.modules or []]
     with _commit(request, f"proxer: {'add' if new else 'update'} job {job_id}"), \
             _approvals(request, JOB_SECRETS + job_id, sels):
         _keep_what_jobs_set(store.get_jobdef(job_id), jd)  # first: a write that fails must not lose the rules
         store.save_jobdef(jd, actor=_actor(request))
+
+
+@app.put("/api/job-defs/{job_id}")
+def put_jobdef(job_id: str, jd: JobDef, request: Request) -> dict:
+    if jd.id != job_id:
+        raise HTTPException(422, "the id in the body must match the URL")
+    with store.lock:  # what the checks saw must still be true when the file is written
+        _save_jobdef(jd, request)
     return get_jobdef(job_id, request)
+
+
+class StepChangeIn(BaseModel):
+    step: PipelineStep  # as it is now
+    options: dict[str, Any] | None = None  # what it should say instead; null removes the step
+
+
+@app.post("/api/job-defs/{job_id}/step")
+def change_job_step(job_id: str, body: StepChangeIn, request: Request) -> dict:
+    """Change the options of one declaring step (dns-record, dns-machines, proxy-host, nas-share) or remove it, and
+    leave the rest of the job as it is. 409 when the job does not have the step any more. A stage without steps goes,
+    and so does a job without stages (``job``: null)."""
+    if body.step.action not in DECLARING:
+        raise HTTPException(422, f"only the steps {', '.join(sorted(DECLARING))} can be changed on their own")
+    auditlog.note(f"{job_id}: {body.step.name}")
+    with store.lock:
+        jd = store.get_jobdef(job_id)
+        try:
+            now = change_step(jd, body.step, body.options) if jd else None
+        except KeyError:
+            jd = None
+        if jd is None:
+            raise HTTPException(409, f"the job {job_id} was changed meanwhile and does not have this step any more; "
+                                     "reload the page")
+        if now is None:
+            delete_jobdef(job_id, request)
+            return {"job": None}
+        return {"job": put_jobdef(job_id, JobDef.model_validate(now.model_dump()), request)["job"]}
 
 
 def _keep_what_jobs_set(was: JobDef | None, now: JobDef | None) -> None:
@@ -2694,10 +2739,10 @@ def _keep_what_jobs_set(was: JobDef | None, now: JobDef | None) -> None:
     into the connection. Its shares are marked, so that no apply removes them from the NAS."""
     for conn in sorted({st.target for stage in (was.stages if was else []) for st in stage.steps
                         if st.action == "nas-share" and st.target}):
-        gone = {k for s in shares_of(was, conn) for k in s.shares}
+        gone = {k for s in nas_engine.shares_of(was, conn) for k in s.shares}
         state = store.integration_state(conn).get("nas_owned")
         if gone and isinstance(state, dict):
-            owned = Owned.load({"nas_owned": state}, str(state.get("host") or ""))
+            owned = nas_engine.Owned.load({"nas_owned": state}, str(state.get("host") or ""))
             owned.note_shares(gone)
             store.update_integration_state(conn, nas_owned=owned.to_json())
     for conn in sorted({st.target for stage in (was.stages if was else []) for st in stage.steps
@@ -2871,24 +2916,23 @@ def integration_types() -> list[dict]:
 @app.get("/api/integrations/{integration_id}")
 def get_integration(integration_id: str) -> dict:
     """One connection with its last DNS check (``dns``), the records Proxer owns there (``owned``) and
-    the records it wants right now (``desired``, worked out from the spec without asking the product)."""
-    from .engine import publish
-    from .engine.dns import desired_records
+    the records it wants right now (``desired``, worked out from the spec without asking the product; ``job``: the
+    job whose step wants it). ``machines_job``: the job with the rule for machines."""
     from .integrations import parse_config, provider_class
     from .integrations.dns import DnsConfig
 
     integ = _get_integration(integration_id)
     st = store.integration_state(integ.id)
     out = {**_integration_out(integ, st), "dns": st.get("dns"), "owned": st.get("owned") or [], "desired": [],
-           "notes": []}
+           "notes": [], "machines_job": None}
     try:
         cfg = parse_config(provider_class(integ), integ.config)
         if isinstance(cfg, DnsConfig):
-            wanted, notes = desired_records(cfg, store.list_machines(), engine.address,
-                                            publish.records(store, integ.id, engine.address))
+            wanted, notes = dns_engine.wanted_records(store, integ.id, cfg, engine.address)
             out["desired"] = [{"name": w.record.name, "type": w.record.type, "value": w.record.value,
-                               "ttl": w.record.ttl, "source": w.source} for w in wanted]
+                               "ttl": w.record.ttl, "source": w.source, "job": w.job} for w in wanted]
             out["notes"] = notes
+            out["machines_job"] = next((j for j, _ in dns_engine.job_dns(store, integ.id).rules), None)
     except IntegrationError as e:
         out["notes"] = [{"note": str(e)}]
     return out
@@ -2925,22 +2969,39 @@ def _proxy_certificate_rights(request: Request, integ: Integration, was: Integra
     # the apps with a host here send theirs to the same endpoint
     apps = [a.address.certificate for a in store.list_apps() if a.address.proxy == integ.id and a.address.certificate
             and not a.address.certificate.startswith("npm:") and vault.exists(a.address.certificate)]
-    names = list(dict.fromkeys([*store_certificates(integ), *apps]))
+    # and so do the hosts of jobs
+    jobs = [n for jd in store.list_jobdefs() for conn, n in proxy_engine.certificates_of(jd) if conn == integ.id
+            and vault.exists(n)]
+    names = list(dict.fromkeys([*store_certificates(integ), *apps, *jobs]))
     if not names:
         return
-    old = [*store_certificates(was), *apps] if was is not None and same_target(integ, was) else []
+    old = [*store_certificates(was), *apps, *jobs] if was is not None and same_target(integ, was) else []
     _check_secret_rights(request, {n: {"generate": False, "env": None} for n in names},
                          {n: {"generate": False, "env": None} for n in old})
+    _usable_certificates(names)
+
+
+def _job_certificate_rights(request: Request, jd: JobDef, was: JobDef | None) -> None:
+    """The same for the hosts a job wants (``proxy-host``). A certificate the job sends to that connection already
+    is not asked about again."""
+    new = proxy_engine.certificates_of(jd)
+    old = set(proxy_engine.certificates_of(was)) if was else set()
+    if added := {name for conn, name in new if (conn, name) not in old}:
+        _check_secret_rights(request, {n: {"generate": False, "env": None} for n in added})
+    _usable_certificates(list(dict.fromkeys(name for _, name in new)))
+
+
+def _usable_certificates(names: list[str]) -> None:
     for name in names:
         meta = _vault_call(vault.meta, name)
         if meta is None:
-            raise HTTPException(422, f"proxy_hosts: no certificate named '{name}' in the secret store (use "
+            raise HTTPException(422, f"proxy host: no certificate named '{name}' in the secret store (use "
                                      "npm:<id or name> for a certificate the proxy holds itself)")
         if meta.get("kind") != "certificate":
-            raise HTTPException(422, f"proxy_hosts: the secret '{name}' is a {meta.get('kind')}, not a certificate")
+            raise HTTPException(422, f"proxy host: the secret '{name}' is a {meta.get('kind')}, not a certificate")
         env = _vault_call(vault.env, meta.get("env") or DEFAULT_ENV)
         if env is not None and not env.get("jobs"):
-            raise HTTPException(422, f"proxy_hosts: the certificate '{name}' is in the environment '{env['id']}', "
+            raise HTTPException(422, f"proxy host: the certificate '{name}' is in the environment '{env['id']}', "
                                      "which jobs may not use")
 
 
@@ -2949,27 +3010,32 @@ def put_integration(integration_id: str, integ: Integration, request: Request, c
     """Create or change a connection (integrations/<id>.yaml, one commit). ``config`` is checked by the
     provider. ``?create=true`` answers 409 when the id exists."""
     from .integrations import check_integration, parse_config, provider_class
+    from .integrations.dns import DnsConfig
     from .integrations.nas import NasConfig
+    from .integrations.proxy import ProxyConfig
 
     if integ.id != integration_id:
         raise HTTPException(422, "the id in the body must match the URL")
-    try:
-        was = store.get_integration(integration_id)
-    except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError):
-        was = None  # a file that does not load is replaced
-    if create and (was is not None or (store.integrations_dir / f"{integration_id}.yaml").exists()):
-        raise HTTPException(409, f"a connection '{integration_id}' exists already")
-    try:
-        integ = check_integration(integ)
-    except IntegrationError as e:
-        raise HTTPException(422, str(e)) from None
-    _integration_secret_rights(request, integ, was)
-    _proxy_certificate_rights(request, integ, was)
-    with _commit(request, f"proxer: {'update' if was else 'add'} connection {integration_id}"):
-        cfg = parse_config(provider_class(integ), integ.config)
-        if isinstance(cfg, NasConfig) and (clashes := config_clashes(store, integration_id, cfg)):
-            raise HTTPException(422, "; ".join(clashes))
-        store.save_integration(integ)
+    with store.lock:  # what the checks saw must still be true when the file is written
+        try:
+            was = store.get_integration(integration_id)
+        except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError):
+            was = None  # a file that does not load is replaced
+        if create and (was is not None or (store.integrations_dir / f"{integration_id}.yaml").exists()):
+            raise HTTPException(409, f"a connection '{integration_id}' exists already")
+        try:
+            integ = check_integration(integ)
+        except IntegrationError as e:
+            raise HTTPException(422, str(e)) from None
+        _integration_secret_rights(request, integ, was)
+        _proxy_certificate_rights(request, integ, was)
+        with _commit(request, f"proxer: {'update' if was else 'add'} connection {integration_id}"):
+            cfg = parse_config(provider_class(integ), integ.config)
+            for kind, clashes in ((NasConfig, nas_engine.config_clashes), (DnsConfig, dns_engine.config_clashes),
+                                  (ProxyConfig, proxy_engine.config_clashes)):
+                if isinstance(cfg, kind) and (found := clashes(store, integration_id, cfg)):
+                    raise HTTPException(422, "; ".join(found))
+            store.save_integration(integ)
     return get_integration(integration_id)
 
 
@@ -3023,30 +3089,11 @@ def test_integration(integration_id: str, request: Request, draft: Integration |
     return result
 
 
-class DnsAdoptIn(BaseModel):
-    name: str
-    type: str = "A"
-    expected: str  # the value the record has now, as the check showed it
-
-
-@app.post("/api/integrations/{integration_id}/dns/adopt")
-def adopt_dns_record(integration_id: str, body: DnsAdoptIn, request: Request) -> dict:
-    """Take over a record Proxer does not own (a conflict): from now on Proxer may change it. The record
-    is read again; when it no longer has the ``expected`` value the answer is 409. Nothing changes on the
-    DNS server until the next dns-apply run. Returns the connection with the new check."""
-    from .engine.dns import adopt
-
-    _get_integration(integration_id)
-    auditlog.note(f"{integration_id}: {body.name} {body.type}")
-    try:
-        adopt(store, engine.address, integration_id, body.name, body.type, body.expected, _actor(request))
-    except IntegrationError as e:
-        raise _integration_error(e) from None
-    return get_integration(integration_id)
-
-
+register_dns(app, store=store, engine=engine, get_integration=_get_integration, show=get_integration, commit=_commit,
+             actor=_actor, error=_integration_error, put_jobdef=put_jobdef)
 register_proxy(app, store=store, engine=engine, get_integration=_get_integration, commit=_commit, actor=_actor,
-               error=_integration_error, check_rights=_proxy_certificate_rights)
+               error=_integration_error, check_rights=_proxy_certificate_rights,
+               check_job_rights=_job_certificate_rights, put_jobdef=put_jobdef)
 register_nas(app, store=store, engine=engine, get_integration=_get_integration, commit=_commit, actor=_actor,
              error=_integration_error, put_integration=put_integration, put_jobdef=put_jobdef)
 register_own_backup(app, store=store, engine=engine, commit=_commit, actor=_actor, error=_integration_error,

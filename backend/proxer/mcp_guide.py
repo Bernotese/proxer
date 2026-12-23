@@ -303,8 +303,16 @@ oldest copies of Proxer's own backups.
 options.delete: false on an apply keeps what is no longer wanted.
 
 What is wanted
-DNS records follow from the machines (name, addresses, dns_names) and the connection's zone. Proxy hosts are
-config.proxy_hosts of the connection (get_proxy_options lists the proxy's certificates and access lists).
+Everything is a step of a job, whose target is the connection; the step is the desired state and applies it.
+DNS    dns-record: name, and value or vm (a machine whose address it follows). add_dns_record writes one into the job
+       dns-records. dns-machines: a record for every machine in `hosts` (name after options.pattern, and the machine's
+       dns_names), once per connection: add_dns_machines.
+proxy  proxy-host: domains, forward_port, forward_host or vm, certificate and switches. add_proxy_host writes one into
+       the job proxy-hosts (get_proxy_options lists the proxy's certificates and access lists).
+run_job_def then creates them. A record or host whose step or job is gone is removed by the next dns-apply or
+proxy-apply; the check shows it as `delete` before. The address of an app belongs to the app: never add steps for it.
+Older entries are config.records, config.machines and config.proxy_hosts of the connection; they keep working, and
+move_dns_to_job and move_proxy_to_job move them. Each name is described in one place only.
 Folders on a NAS and their shares are steps of jobs: action nas-share, target = the connection, options path, comment,
 quota_gib, nfs {machines, networks, clients, access}, smb {name}. add_nas_folder writes one into the job nas-shares,
 which then creates it (run_job_def). Volumes, and shares from before, are config.datasets, config.nfs and config.smb

@@ -3,12 +3,16 @@ import { api } from '../api'
 import { Badge, Card, ErrorBox, Field, Led, Modal, type Tone } from '../components/ui'
 import { Icon } from '../components/icons'
 import RowMenu, { type MenuEntry } from '../components/RowMenu'
+import { DnsMachinesFields, DnsRecordFields } from '../components/DnsFields'
+import { HostPicker } from '../components/HostPicker'
+import { MoveToJob } from '../components/MoveToJob'
 import { hrefOf } from '../machines'
 import { useRole } from '../me'
-import type { DnsRecordSpec, IntegrationDetail, MachineRef } from '../types'
+import { changeStep } from '../steps'
+import type { DnsConfig, DnsMachinesOpts, DnsRecordOpts, DnsRecordSpec, HostScope, IntegrationDetail, MachineRef, PipelineStep } from '../types'
 import ConnectionPage from './ConnectionPage'
 import { connOf, useConnections } from './connections'
-import { dnsRows, fullName, type DnsRow, type DnsRowStatus } from './dnsRows'
+import { dnsRows, fullName, typeFor, type DnsRow, type DnsRowStatus } from './dnsRows'
 import { DnsSummary } from './Integrations'
 import { when } from './jobUtils'
 
@@ -23,20 +27,53 @@ const STATUS: Record<DnsRowStatus, { tone: Tone | 'none'; word: string; help: st
   foreign: { tone: 'off', word: 'foreign', help: 'Another record in the zone. Proxer never touches it.' },
 }
 const recordsOf = (d: IntegrationDetail) => (d.config.records as DnsRecordSpec[] | undefined) ?? []
-type Editing = { conn: string; index: number; record: DnsRecordSpec }
+const zoneOf = (d: IntegrationDetail) => String(d.config.zone ?? '')
+/** The job a new record goes into, as a step. */
+const JOB = 'dns-records'
+/** `job`: the job whose step it is, null for an entry of the connection (its place there: `index`), undefined for a new one. */
+type Editing = { conn: string; job?: string | null; index: number; record: DnsRecordOpts }
+const isStep = (d: IntegrationDetail, name: string, type: string) => (s: PipelineStep) => {
+  const r = s.options as DnsRecordOpts
+  return s.action === 'dns-record' && s.target === d.id && fullName(r.name ?? '', zoneOf(d)) === name && (!!r.vm || (r.type ?? typeFor(r.value ?? '')) === type)
+}
 
-/** The DNS records of every DNS connection: those of the machines and apps, and the ones written down here. */
+/** The DNS records of every DNS connection: those of the machines and apps, and the further ones. */
 export default function Dns({ only }: { only?: string }) {
   const data = useConnections('dns')
   const [machines, setMachines] = useState<MachineRef[]>([])
   const [editing, setEditing] = useState<Editing | null>(null)
+  const [rule, setRule] = useState<IntegrationDetail | null>(null)
   useEffect(() => { api.machines().then(setMachines).catch(() => {}) }, [])
   const { list, replace, setError } = data
   const saveRecords = async (d: IntegrationDetail, records: DnsRecordSpec[]) => replace(await api.saveIntegration({ ...connOf(d), config: { ...d.config, records } }))
   const remove = async (d: IntegrationDetail, row: DnsRow) => {
     if (!confirm(`Remove ${row.name} from the wanted records? The record on the server stays until the next apply, which removes it if it is Proxer’s.`)) return
     setError(null)
-    try { await saveRecords(d, recordsOf(d).filter((_, i) => i !== row.index)) } catch (e) { setError((e as Error).message) }
+    try {
+      if (row.job) { await changeStep(row.job, isStep(d, row.name, row.type), null); replace(await api.integration(d.id)) }
+      else await saveRecords(d, recordsOf(d).filter((_, i) => i !== row.index))
+    } catch (e) { setError((e as Error).message) }
+  }
+  const edit = async (d: IntegrationDetail, row: DnsRow) => {
+    if (!row.job) { setEditing({ conn: d.id, job: null, index: row.index, record: recordsOf(d)[row.index] }); return }
+    setError(null)
+    try {
+      const step = (await api.jobDef(row.job)).job.stages.flatMap((s) => s.steps).find(isStep(d, row.name, row.type))
+      if (!step) throw new Error(`The job ${row.job} was changed meanwhile. Reload the page.`)
+      setEditing({ conn: d.id, job: row.job, index: -1, record: step.options as DnsRecordOpts })
+    } catch (e) { setError((e as Error).message) }
+  }
+  const save = async (start: Editing, d: IntegrationDetail, r: DnsRecordOpts) => {
+    const out: DnsRecordOpts = { ...r, name: r.name.trim().toLowerCase(), ...(r.value ? { value: r.value.trim() } : {}) }
+    if (start.job === undefined) replace(await api.addDnsRecord(d.id, out))
+    else if (start.job === null) {
+      const value = out.value ?? ''
+      await saveRecords(d, recordsOf(d).map((x, i) => (i === start.index ? { name: out.name, type: out.type ?? typeFor(value), value, ttl: out.ttl ?? null } : x)))
+    } else {
+      const was = JSON.stringify(start.record)
+      await changeStep(start.job, (s) => s.action === 'dns-record' && s.target === d.id && JSON.stringify(s.options) === was, out)
+      replace(await api.integration(d.id))
+    }
   }
   const adopt = async (d: IntegrationDetail, row: DnsRow) => {
     const it = row.item
@@ -48,19 +85,21 @@ export default function Dns({ only }: { only?: string }) {
   return (
     <>
       <ConnectionPage title="DNS records" path="dns" only={only} data={data} kind="dns"
-        intro="The names of your machines and apps on your DNS servers, and further ones you write down here. A change is saved first and reaches the server with the next apply."
+        intro="The names of your machines and apps on your DNS servers, and further ones you add here. What you add becomes a step of a job; the server changes when the job or an apply runs."
         empty={{ title: 'No DNS server connected', text: 'Connect Pi-hole, AdGuard Home, Technitium, UniFi or Cloudflare, and Proxer keeps a record for every machine up to date.' }}
         help={{ check: 'Compare the records on the server with what Proxer wants. Changes nothing.', apply: 'Create and update the records; remove Proxer’s own that are no longer wanted. Conflicts are left alone.' }}
-        primary={<button className="primary" onClick={() => setEditing({ conn: first, index: -1, record: { name: '', type: 'A', value: '', ttl: null } })}><Icon name="plus" />New record</button>}>
-        {(d) => <Zone detail={d} machines={machines} onEdit={(index) => setEditing({ conn: d.id, index, record: recordsOf(d)[index] })} onRemove={(r) => remove(d, r)} onAdopt={(r) => adopt(d, r)} />}
+        primary={<button className="primary" onClick={() => setEditing({ conn: first, index: -1, record: { name: '' } })}><Icon name="plus" />New record</button>}>
+        {(d) => <Zone detail={d} machines={machines} onEdit={(r) => edit(d, r)} onRule={() => setRule(d)} onMoved={replace} onRemove={(r) => remove(d, r)} onAdopt={(r) => adopt(d, r)} />}
       </ConnectionPage>
-      {editing && list && <RecordDialog start={editing} conns={only ? list.filter((d) => d.id === only) : list} onClose={() => setEditing(null)} onSave={saveRecords} />}
+      {editing && list && <RecordDialog start={editing} conns={only ? list.filter((d) => d.id === only) : list} machines={machines} onClose={() => setEditing(null)} onSave={(d, r) => save(editing, d, r)} />}
+      {rule && <RuleDialog detail={rule} machines={machines} onClose={() => setRule(null)} onSaved={replace} />}
     </>
   )
 }
 
-function Zone({ detail: d, machines, onEdit, onRemove, onAdopt }: {
-  detail: IntegrationDetail; machines: MachineRef[]; onEdit: (index: number) => void; onRemove: (r: DnsRow) => void; onAdopt: (r: DnsRow) => void
+function Zone({ detail: d, machines, onEdit, onRule, onRemove, onAdopt, onMoved }: {
+  detail: IntegrationDetail; machines: MachineRef[]; onEdit: (r: DnsRow) => void; onRule: () => void
+  onRemove: (r: DnsRow) => void; onAdopt: (r: DnsRow) => void; onMoved: (d: IntegrationDetail) => void
 }) {
   const { canWrite } = useRole()
   const [showForeign, setShowForeign] = useState(false)
@@ -72,13 +111,20 @@ function Zone({ detail: d, machines, onEdit, onRemove, onAdopt }: {
   const notes = d.notes.filter((n) => !n.name || !rows.some((r) => r.index >= 0 && r.name === n.name && r.note === n.note))
   const entries = (r: DnsRow): MenuEntry[] => [
     ...(r.status === 'conflict' ? [{ label: 'Take over…', icon: 'lock', note: 'Proxer may change this record from then on.', onPick: () => onAdopt(r) }] : []),
-    ...(r.index >= 0 ? [{ label: 'Edit', icon: 'edit', onPick: () => onEdit(r.index) }, { label: 'Remove…', icon: 'trash', onPick: () => onRemove(r) }] : []),
+    ...(r.index >= 0 || (r.job && r.source === 'record') ? [{ label: 'Edit', icon: 'edit', onPick: () => onEdit(r) }, { label: 'Remove…', icon: 'trash', onPick: () => onRemove(r) }] : []),
   ]
-  const from = (s: string | null) => (!s ? '' : s === 'record' ? 'written down here'
+  const machinesHere = !!(d.config as DnsConfig).machines?.enabled
+  const move = async () => {
+    const { job: _j, moved, ...now } = await api.dnsToJob(d.id)
+    onMoved(now)
+    return moved
+  }
+  const from = ({ source: s, job }: DnsRow) => (!s ? '' : s === 'record' ? (job ? <a href={`#/jobs/def/${job}`}>job {job}</a> : 'this connection')
     : s.startsWith('vm:') ? <a href={hrefOf(machines, s.slice(3))}>{s.slice(3)}</a> : s.startsWith('app:') ? <a href={`#/apps/${s.slice(4)}`}>app {s.slice(4)}</a> : s)
   return (
     <>
       {rep?.error && rep.error !== d.status?.message && <div className="error" role="alert"><span>The last {rep.mode} failed: {rep.error}</span></div>}
+      {canWrite && <MoveToJob count={recordsOf(d).length + (machinesHere ? 1 : 0)} what={['entry for DNS records', 'entries for DNS records']} job={JOB} where="the DNS server" move={move} />}
       <Card title={<>Zone <span className="mono">{String(d.config.zone ?? '')}</span></>} actions={<span className="muted small">{rep ? `last ${rep.mode} ${when(rep.checked)}` : 'not checked yet'}</span>}>
         {rep && <DnsSummary counts={rep.counts} />}
         {shown.length === 0 ? <p className="muted">No records wanted and none of Proxer’s on the server.</p> : (
@@ -96,7 +142,7 @@ function Zone({ detail: d, machines, onEdit, onRemove, onAdopt }: {
                       {r.want && r.have && r.status !== 'ok' && r.status !== 'unchecked' && <div className="small muted">on the server: <span className="mono token">{r.item?.have_type && r.item.have_type !== r.type ? `${r.item.have_type} ` : ''}{r.have}</span></div>}
                       {r.note && <div className="small muted">{r.note}</div>}
                     </td>
-                    <td className="small">{from(r.source)}{r.status === 'ok' && r.item && !r.item.owned && <> <Badge title="The record was there already with this value. Proxer did not create it and will not change or remove it.">not Proxer’s</Badge></>}</td>
+                    <td className="small">{from(r)}{r.status === 'ok' && r.item && !r.item.owned && <> <Badge title="The record was there already with this value. Proxer did not create it and will not change or remove it.">not Proxer’s</Badge></>}</td>
                     <td className="fold-menu">{menu.length > 0 && <RowMenu of={`${r.name} ${r.type}`} entries={menu} />}</td>
                   </tr>
                 )
@@ -104,6 +150,9 @@ function Zone({ detail: d, machines, onEdit, onRemove, onAdopt }: {
             </tbody>
           </table>
         )}
+        <p className="muted small">{d.machines_job ? <>The records of the machines are set in the job <a href={`#/jobs/def/${d.machines_job}`}>{d.machines_job}</a>.</>
+          : machinesHere ? 'The records of the machines are set in this connection.'
+            : <>Machines get no record of their own here. {canWrite && <button className="link" onClick={onRule}>Add records for machines…</button>}</>}</p>
         {foreign > 0 && <p><button className="link" onClick={() => setShowForeign((v) => !v)}>{showForeign ? 'Hide' : 'Show'} {foreign} other record{foreign > 1 ? 's' : ''} in the zone</button> <span className="muted small">Proxer never touches them.</span></p>}
         {notes.length > 0 && <>
           <h3>Left out</h3>
@@ -116,43 +165,60 @@ function Zone({ detail: d, machines, onEdit, onRemove, onAdopt }: {
   )
 }
 
-/** One record that does not come from a machine. Saved into its connection (one commit). */
-function RecordDialog({ start, conns, onClose, onSave }: { start: Editing; conns: IntegrationDetail[]; onClose: () => void; onSave: (d: IntegrationDetail, records: DnsRecordSpec[]) => Promise<void> }) {
-  const isNew = start.index < 0
+/** One record that does not come from a rule. A new one becomes a step of a job; one that is there changes where it stands. */
+function RecordDialog({ start, conns, machines, onClose, onSave }: {
+  start: Editing; conns: IntegrationDetail[]; machines: MachineRef[]; onClose: () => void; onSave: (d: IntegrationDetail, r: DnsRecordOpts) => Promise<void>
+}) {
+  const isNew = start.job === undefined
   const [conn, setConn] = useState(start.conn)
-  const [r, setR] = useState<DnsRecordSpec>(start.record)
+  const [r, setR] = useState(start.record)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const d = conns.find((x) => x.id === conn) ?? conns[0]
-  const zone = String(d?.config.zone ?? '')
-  const set = (patch: Partial<DnsRecordSpec>) => setR({ ...r, ...patch })
   const save = async () => {
     setBusy(true); setError(null)
-    const out = { ...r, name: r.name.trim().toLowerCase(), value: r.value.trim() }
-    const have = recordsOf(d)
-    try { await onSave(d, isNew ? [...have, out] : have.map((x, i) => (i === start.index ? out : x))); onClose() } catch (e) { setError((e as Error).message); setBusy(false) }
+    try { await onSave(d, r); onClose() } catch (e) { setError((e as Error).message); setBusy(false) }
   }
   return (
-    <Modal title={isNew ? 'New DNS record' : `DNS record ${fullName(start.record.name, zone)}`} onClose={onClose}>
+    <Modal title={isNew ? 'New DNS record' : `DNS record ${fullName(start.record.name, zoneOf(d))}`} onClose={onClose}>
       <form className="form" onSubmit={(e) => { e.preventDefault(); void save() }}>
         {isNew && conns.length > 1 && (
-          <Field label="Connection"><select value={d.id} onChange={(e) => setConn(e.target.value)}>{conns.map((x) => <option key={x.id} value={x.id}>{x.name || x.id} ({String(x.config.zone)})</option>)}</select></Field>
+          <Field label="Connection"><select value={d.id} onChange={(e) => setConn(e.target.value)}>{conns.map((x) => <option key={x.id} value={x.id}>{x.name || x.id} ({zoneOf(x)})</option>)}</select></Field>
         )}
-        <Field label="Name" hint={r.name.trim() ? `Becomes ${fullName(r.name, zone)}` : `nas becomes nas.${zone}, @ is ${zone} itself.`}><input className="mono" autoFocus value={r.name} placeholder="nas" onChange={(e) => set({ name: e.target.value })} /></Field>
-        <Field label="Type">
-          <select value={r.type} onChange={(e) => set({ type: e.target.value as DnsRecordSpec['type'] })}>
-            <option value="A">A: an IPv4 address</option><option value="AAAA">AAAA: an IPv6 address</option><option value="CNAME">CNAME: another name</option>
-          </select>
-        </Field>
-        <Field label="Points to"><input className="mono" value={r.value} placeholder={r.type === 'CNAME' ? `web01.${zone}` : r.type === 'AAAA' ? 'fd00::20' : '192.168.1.20'} onChange={(e) => set({ value: e.target.value })} /></Field>
-        <Field label="TTL in seconds (optional)" hint="Empty: the server’s default."><input className="num" type="number" min={1} value={r.ttl ?? ''} onChange={(e) => set({ ttl: e.target.value ? Number(e.target.value) : null })} /></Field>
+        <DnsRecordFields record={r} zone={zoneOf(d)} vms={start.job === null ? undefined : machines} autoFocus onChange={setR} />
         <ErrorBox error={error} />
         <div className="row gap center modal-foot">
-          <button type="submit" className="primary" disabled={busy || !r.name.trim() || !r.value.trim()}>{busy ? 'Saving…' : isNew ? 'Add record' : 'Save'}</button>
+          <button type="submit" className="primary" disabled={busy || !r.name.trim() || !(r.vm || r.value?.trim())}>{busy ? 'Saving…' : isNew ? 'Add record' : 'Save'}</button>
           <button type="button" onClick={onClose}>Cancel</button>
-          <span className="muted small">The server changes with the next apply.</span>
+          <span className="muted small">{start.job === null ? 'Saved into the connection. The server changes with the next apply.' : `${isNew ? 'Becomes' : 'Changes'} a step of the job ${start.job ?? JOB}. The server changes when the job or an apply runs.`}</span>
         </div>
       </form>
+    </Modal>
+  )
+}
+
+/** Records for machines: the step `dns-machines`. */
+function RuleDialog({ detail: d, machines, onClose, onSaved }: { detail: IntegrationDetail; machines: MachineRef[]; onClose: () => void; onSaved: (d: IntegrationDetail) => void }) {
+  const [hosts, setHosts] = useState<HostScope>({ all: true, names: [], tags: [], exclude: [] })
+  const [rule, setRule] = useState<DnsMachinesOpts>({})
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const save = async () => {
+    setBusy(true); setError(null)
+    try { onSaved(await api.addDnsMachines(d.id, { hosts, ...rule })); onClose() } catch (e) { setError((e as Error).message); setBusy(false) }
+  }
+  return (
+    <Modal title={`Records for machines on ${d.name || d.id}`} onClose={onClose} className="wide">
+      <div className="form">
+        <HostPicker about scope={hosts} vms={machines} onChange={setHosts} />
+        <DnsMachinesFields rule={rule} zone={zoneOf(d)} onChange={setRule} />
+        <ErrorBox error={error} />
+        <div className="row gap center modal-foot">
+          <button className="primary" disabled={busy || !(hosts.all || hosts.names.length || hosts.tags.length)} onClick={save}>{busy ? 'Saving…' : 'Add records'}</button>
+          <button onClick={onClose}>Cancel</button>
+          <span className="muted small">Becomes a step of the job {JOB}. The server changes when the job or an apply runs.</span>
+        </div>
+      </div>
     </Modal>
   )
 }

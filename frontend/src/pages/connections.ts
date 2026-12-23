@@ -4,7 +4,7 @@ import type { Integration, IntegrationDetail } from '../types'
 
 /** The connection as its file has it, without what the API adds to it. Saving needs exactly this. */
 export function connOf(d: IntegrationDetail): Integration {
-  const { label: _l, capabilities: _c, status: _s, dns_counts: _n, dns_checked: _k, proxy_counts: _pn, proxy_checked: _pk, nas_counts: _nn, nas_checked: _nk, pbs_counts: _bn, pbs_checked: _bk, dns: _d, owned: _o, desired: _w, notes: _t, ...conn } = d
+  const { label: _l, capabilities: _c, status: _s, dns_counts: _n, dns_checked: _k, proxy_counts: _pn, proxy_checked: _pk, nas_counts: _nn, nas_checked: _nk, pbs_counts: _bn, pbs_checked: _bk, dns: _d, owned: _o, desired: _w, notes: _t, machines_job: _m, ...conn } = d
   return conn
 }
 

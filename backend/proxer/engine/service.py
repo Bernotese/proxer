@@ -15,7 +15,7 @@ import yaml
 from pydantic import ValidationError
 
 from ..grants import freeze
-from ..models import VM, App, Certificate, Host, Machine, ModuleSelection
+from ..models import VM, App, Certificate, Host, Machine, ModuleSelection, PipelineStep
 from ..openchanges import OpenChanges
 from ..proxmox import ProxmoxClient, ProxmoxError, StatusService
 from ..restoretests import RestoreTests
@@ -1160,6 +1160,12 @@ class Engine:
 
         return DnsRunner(self.store, self.address, _actor(r)).run(r, ids, apply, delete)
 
+    def dns_step(self, r: Reporter, step: PipelineStep) -> bool:
+        """The job steps ``dns-record`` and ``dns-machines``."""
+        from .dns import DnsRunner
+
+        return DnsRunner(self.store, self.address, _actor(r)).step(r, step)
+
     # --- proxy hosts on connections (integrations) ------------------------------------
     def proxy(self, r: Reporter, ids: list[str] | None = None, apply: bool = False, delete: bool = True) -> bool:
         """Check (``apply`` false) or apply the proxy hosts and certificates of the named connections, or of
@@ -1168,6 +1174,12 @@ class Engine:
         from .proxy import ProxyRunner
 
         return ProxyRunner(self.store, self.address, _actor(r)).run(r, ids, apply, delete)
+
+    def proxy_host(self, r: Reporter, step: PipelineStep) -> bool:
+        """The job step ``proxy-host``: one proxy host and its certificate."""
+        from .proxy import ProxyRunner
+
+        return ProxyRunner(self.store, self.address, _actor(r)).step(r, step)
 
     # --- datasets and shares on connections (integrations) ----------------------------
     def nas(self, r: Reporter, ids: list[str] | None = None, apply: bool = False, delete: bool = True) -> bool:

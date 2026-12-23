@@ -1,13 +1,16 @@
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { api } from '../api'
+import { DnsMachinesFields, DnsRecordFields } from '../components/DnsFields'
+import { HostPicker } from '../components/HostPicker'
 import { InputField } from '../components/ModuleInputs'
 import { FolderFields } from '../components/NasFolder'
+import { ProxyHostFields } from '../components/ProxyHostFields'
 import { Badge, Card, ErrorBox, Field, FormArea, ReadOnlyNote } from '../components/ui'
 import { WebhookPicker } from '../components/WebhookPicker'
 import { AddCopy, inputOf, isStored, moduleKey, moduleLabel, pickable } from '../modules'
 import { go, useDirtyGuard } from '../router'
 import { useRole } from '../me'
-import type { HostPreview, HostScope, ImageOut, IntegrationOut, JobDef, JobDefAction, MachineRef, Module, NasFolder, NotifyOn, PbsKeep, PipelineStep, Stage } from '../types'
+import type { DnsMachinesOpts, DnsRecordOpts, ImageOut, IntegrationOut, JobDef, JobDefAction, MachineRef, Module, NasFolder, NotifyOn, PbsKeep, PipelineStep, ProxyHostOpts, Stage } from '../types'
 import { KeepFields } from './Backups'
 import { PipelineGraph } from './JobParts'
 import { KEEP_DEFAULT, copy, curlFor, describeCron, graphFromDef, when } from './jobUtils'
@@ -24,8 +27,11 @@ const ACTIONS: { id: JobDefAction; label: string; help: string }[] = [
   { id: 'upgrade', label: 'Upgrade', help: 'Install updates (apt, compose stacks), reboot if wanted' },
   { id: 'power', label: 'Power', help: 'Start, stop, shut down or reboot the machines' },
   { id: 'image-build', label: 'Image build', help: 'Build a new template version of an image' },
+  { id: 'dns-record', label: 'DNS record', help: 'One name on a DNS server that points to a machine, an address or another name' },
+  { id: 'dns-machines', label: 'DNS records of machines', help: 'A name on a DNS server for every machine you pick, pointing at its address' },
   { id: 'dns-check', label: 'DNS check', help: 'DNS connections: which records are missing, different or in conflict (read-only)' },
   { id: 'dns-apply', label: 'DNS apply', help: 'DNS connections: create and update the records, remove Proxer’s own that are no longer wanted' },
+  { id: 'proxy-host', label: 'Proxy host', help: 'A name on the reverse proxy that leads to a machine or an address, with its certificate' },
   { id: 'proxy-check', label: 'Proxy check', help: 'Proxy connections (Nginx Proxy Manager): which proxy hosts are missing, different or in conflict, which certificates are to renew (read-only)' },
   { id: 'proxy-apply', label: 'Proxy apply', help: 'Proxy connections: create and update the proxy hosts, upload renewed certificates from the secret store, remove Proxer’s own hosts that are no longer wanted' },
   { id: 'nas-share', label: 'NAS share', help: 'One folder on the NAS: creates its dataset and shares it over NFS or SMB. Data is never deleted' },
@@ -38,9 +44,12 @@ const ACTIONS: { id: JobDefAction; label: string; help: string }[] = [
   { id: 'certificate', label: 'Certificate', help: 'Issue or renew a Let’s Encrypt certificate (Certificates page)' },
   { id: 'backup', label: 'Proxer’s own backup', help: 'Back up the workspace and Proxer’s own configuration, not the machines' },
 ]
+const EXTRA = { dns: ['record', 'machines'], proxy: ['host'], nas: ['share'], pbs: [] as string[] }
+/** Steps that say what is wanted: they are about one connection, which has to be picked. */
+const DECLARES: JobDefAction[] = ['dns-record', 'dns-machines', 'proxy-host', 'nas-share']
 /** Actions on connections: the capability a connection needs for them, and its word in the UI. */
 const CONNECTION: Partial<Record<JobDefAction, { capability: string; word: string }>> = Object.fromEntries(
-  ([['dns', 'dns', 'DNS'], ['proxy', 'proxy', 'proxy'], ['nas', 'nas', 'NAS'], ['pbs', 'backup', 'backup']] as const).flatMap(([prefix, capability, word]) => ['check', 'apply', ...(prefix === 'nas' ? ['share'] : [])].map((a) => [`${prefix}-${a}`, { capability, word }])),
+  ([['dns', 'dns', 'DNS'], ['proxy', 'proxy', 'proxy'], ['nas', 'nas', 'NAS'], ['pbs', 'backup', 'backup']] as const).flatMap(([prefix, capability, word]) => ['check', 'apply', ...EXTRA[prefix]].map((a) => [`${prefix}-${a}`, { capability, word }])),
 )
 const SCOPED: JobDefAction[] = ['configure', 'check', 'deploy', 'apply', 'updates', 'upgrade', 'power', 'service-check', 'vm-backup', 'restore-test']
 const MODULES: JobDefAction[] = ['configure', 'check', 'deploy']
@@ -178,8 +187,13 @@ function StepEditor({ step, index, count, vms, mods, images, connections, secret
   const lockedId = useId()
   const help = ACTIONS.find((a) => a.id === step.action)?.help
   const connection = CONNECTION[step.action]
-  const nasIds = connections.filter((i) => i.capabilities.includes('nas')).map((i) => i.id)
+  const fitting = (a: JobDefAction) => connections.filter((i) => CONNECTION[a] && i.capabilities.includes(CONNECTION[a].capability))
+  const declares = DECLARES.includes(step.action)
   const isShare = step.action === 'nas-share'
+  const targetFor = (a: JobDefAction) => {
+    const same = !!CONNECTION[a] && CONNECTION[a].capability === CONNECTION[step.action]?.capability
+    return (same && step.target) || (DECLARES.includes(a) ? fitting(a)[0]?.id ?? null : null)
+  }
   // the datasets the NAS has, to pick a folder from
   const [paths, setPaths] = useState<string[]>([])
   useEffect(() => {
@@ -203,13 +217,14 @@ function StepEditor({ step, index, count, vms, mods, images, connections, secret
         <Field label="Action" hint={help}>
           <select value={step.action} onChange={(e) => {
             const a = e.target.value as JobDefAction
-            set({ action: a, modules: MODULES.includes(a) ? step.modules : null, target: a === 'nas-share' && !step.target ? nasIds[0] ?? null : a === step.action || (CONNECTION[a] && CONNECTION[a].capability === CONNECTION[step.action]?.capability) ? step.target : null, options: {} })
+            set({ action: a, modules: MODULES.includes(a) ? step.modules : null, options: {}, target: targetFor(a) })
           }}>
             {ACTIONS.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
           </select>
         </Field>
       </div>
       {SCOPED.includes(step.action) && <HostPicker scope={step.hosts} vms={vms} onChange={(hosts) => set({ hosts })} />}
+      {step.action === 'dns-machines' && <HostPicker about scope={step.hosts} vms={vms} onChange={(hosts) => set({ hosts })} />}
       {['apply', 'deploy', 'power', 'vm-backup', 'restore-test'].includes(step.action) && vms.some((v) => v.kind === 'host') && (
         <p className="muted small">{step.action === 'deploy' ? 'On physical hosts this only runs the modules.' : 'Physical hosts have no VM on Proxmox: this step leaves them out.'}</p>
       )}
@@ -224,12 +239,15 @@ function StepEditor({ step, index, count, vms, mods, images, connections, secret
       {connection && (
         <Field label={isShare ? 'NAS' : 'Connection'} hint="Set up under Settings > Connections.">
           <select value={step.target ?? ''} onChange={(e) => set({ target: e.target.value || null, ...(!e.target.value && step.action === 'pbs-apply' && { options: {} }) })}>
-            <option value="">{isShare ? 'choose…' : `every enabled ${connection.word} connection`}</option>
-            {connections.filter((i) => i.capabilities.includes(connection.capability)).map((i) => <option key={i.id} value={i.id}>{i.name || i.id} ({i.label})</option>)}
+            <option value="">{declares ? 'choose…' : `every enabled ${connection.word} connection`}</option>
+            {fitting(step.action).map((i) => <option key={i.id} value={i.id}>{i.name || i.id} ({i.label})</option>)}
           </select>
         </Field>
       )}
       {isShare && <FolderFields folder={o as NasFolder} vms={vms} paths={paths} onChange={(f) => set({ options: { ...f } })} />}
+      {step.action === 'dns-record' && <DnsRecordFields record={o as DnsRecordOpts} zone={String(connections.find((i) => i.id === step.target)?.config.zone ?? '')} vms={vms} onChange={(r) => set({ options: { ...r } })} />}
+      {step.action === 'dns-machines' && <DnsMachinesFields rule={o as DnsMachinesOpts} zone={String(connections.find((i) => i.id === step.target)?.config.zone ?? '')} onChange={(r) => set({ options: { ...r } })} />}
+      {step.action === 'proxy-host' && <ProxyHostFields key={step.target} conn={step.target} host={o as ProxyHostOpts} vms={vms} onChange={(h) => set({ options: { ...h } })} />}
       {step.action === 'pbs-apply' && (step.target
         ? <>
           <label className="check"><input type="checkbox" checked={!!o.keep} onChange={(e) => { const { keep: _k, ...rest } = o; set({ options: e.target.checked ? { ...rest, keep: KEEP_DEFAULT } : rest }) }} /> <span>Set here how many backups stay. Otherwise the numbers of the connection count.</span></label>
@@ -326,60 +344,6 @@ function StepEditor({ step, index, count, vms, mods, images, connections, secret
       )}
       {MODULES.includes(step.action) && <ModulePicker step={step} mods={mods} secretsSet={secretsSet} onChange={(modules) => set({ modules })} />}
       <label className="check small"><input type="checkbox" checked={step.continue_on_error} onChange={(e) => set({ continue_on_error: e.target.checked })} /> continue the pipeline when this step fails</label>
-    </div>
-  )
-}
-
-function ChipInput({ values, options, placeholder, onChange }: { values: string[]; options: string[]; placeholder: string; onChange: (v: string[]) => void }) {
-  const rest = options.filter((x) => !values.includes(x))
-  return (
-    <div className="chips center">
-      {values.map((v) => <span key={v} className="chip">{v} <button className="link" onClick={() => onChange(values.filter((x) => x !== v))}>×</button></span>)}
-      <select value="" onChange={(e) => e.target.value && onChange([...values, e.target.value])}>
-        <option value="">{placeholder}</option>
-        {rest.map((x) => <option key={x} value={x}>{x}</option>)}
-      </select>
-    </div>
-  )
-}
-
-export function HostPicker({ scope, vms, onChange }: { scope: HostScope; vms: MachineRef[]; onChange: (s: HostScope) => void }) {
-  const [preview, setPreview] = useState<HostPreview | null>(null)
-  const names = vms.map((v) => v.name)
-  const tags = useMemo(() => [...new Set(vms.flatMap((v) => v.tags))].sort(), [vms])
-  const key = JSON.stringify(scope)
-  useEffect(() => {
-    const t = window.setTimeout(() => api.previewHosts(scope).then(setPreview).catch(() => setPreview(null)), 250)
-    return () => window.clearTimeout(t)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key])
-  return (
-    <div className="host-picker">
-      <div className="row gap center">
-        <span className="field-label">Hosts</span>
-        <div className="segmented">
-          <button className={scope.all ? 'active' : ''} onClick={() => onChange({ ...scope, all: true })}>All machines</button>
-          <button className={!scope.all ? 'active' : ''} onClick={() => onChange({ ...scope, all: false })}>By name / tag</button>
-        </div>
-      </div>
-      {!scope.all && (
-        <div className="row gap">
-          <Field label="Names"><ChipInput values={scope.names} options={names} placeholder="+ machine" onChange={(v) => onChange({ ...scope, names: v })} /></Field>
-          <Field label="Tags"><ChipInput values={scope.tags} options={tags} placeholder="+ tag" onChange={(v) => onChange({ ...scope, tags: v })} /></Field>
-        </div>
-      )}
-      <Field label="Except"><ChipInput values={scope.exclude} options={names} placeholder="+ exclude" onChange={(v) => onChange({ ...scope, exclude: v })} /></Field>
-      {preview && (
-        <div className="small">
-          <span className="muted">Matches now: </span>
-          {preview.hosts.length === 0 ? <span className="bad-text">no machine</span> : preview.hosts.map((h) => {
-            const skipped = preview.not_started.includes(h) ? 'not started (VM) or disabled (host) in the spec: skipped'
-              : preview.not_connected.includes(h) ? 'not connected yet: skipped until its first connection check' : ''
-            return <span key={h} className={`chip${skipped ? ' off' : ''}`} title={skipped}>{h}</span>
-          })}
-          {preview.unknown.length > 0 && <span className="bad-text"> · not in the spec: {preview.unknown.join(', ')}</span>}
-        </div>
-      )}
     </div>
   )
 }

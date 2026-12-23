@@ -1,5 +1,5 @@
 import { moduleKey } from '../modules'
-import type { HostScope, Job, JobDef, JobEvent, PipelineState, PipelineStep, NasFolder, PbsKeep } from '../types'
+import type { DnsRecordOpts, HostScope, Job, JobDef, JobEvent, PipelineState, PipelineStep, NasFolder, PbsKeep, ProxyHostOpts } from '../types'
 
 // --- status helpers --------------------------------------------------------------------------------
 /** Run, stage, step and host states in the status language of docs/ui-design.md (lamp + word). */
@@ -63,6 +63,11 @@ export const KEEP: [keyof PbsKeep, string][] = [['last', 'newest'], ['daily', 'd
 export const KEEP_DEFAULT: PbsKeep = { last: 0, daily: 7, weekly: 4, monthly: 3, yearly: 0 }
 export const keepText = (k: Partial<PbsKeep>) => KEEP.filter(([n]) => (k[n] ?? 0) > 0).map(([n, w]) => `${k[n]} ${w}`).join(', ')
 
+/** A DNS record in one line: "nas points to 192.168.1.10 on pihole". */
+export const recordText = (r: DnsRecordOpts, conn?: string | null) => `${r.name || 'no name yet'} points to ${r.vm || r.value || '?'}${conn ? ` on ${conn}` : ''}`
+/** A proxy host in one line: "git.lab.example leads to git:3000 on npm". */
+export const hostText = (h: ProxyHostOpts, conn?: string | null) => `${h.domains?.join(', ') || 'no domain yet'} leads to ${h.vm || h.forward_host || '?'}:${h.forward_port ?? '?'}${conn ? ` on ${conn}` : ''}`
+
 /** A folder on the NAS in one line: "/mnt/tank/media on nas, NFS for web01, SMB as Media". */
 export function folderText(f: NasFolder, nas?: string | null): string {
   const who = f.nfs && (f.nfs.everyone ? ['everyone'] : [...f.nfs.machines ?? [], ...f.nfs.clients ?? [], ...f.nfs.networks ?? []])
@@ -76,6 +81,9 @@ export function stepDetail(s: PipelineStep): string {
   if (s.action === 'vm-backup' && s.options?.storage) bits.push(`to ${String(s.options.storage)}`)
   if (s.action === 'restore-test' && s.options?.count) bits.push(`${String(s.options.count)} at a time`)
   if (s.action === 'nas-share') bits.push(folderText(s.options as NasFolder, s.target))
+  if (s.action === 'dns-record') bits.push(recordText(s.options as DnsRecordOpts, s.target))
+  if (s.action === 'dns-machines') bits.push(`${scopeText(s.hosts)}${s.target ? ` on ${s.target}` : ''}`)
+  if (s.action === 'proxy-host') bits.push(hostText(s.options as ProxyHostOpts, s.target))
   if (s.action === 'pbs-apply' && s.options?.keep) bits.push(`keeps ${keepText(s.options.keep as Partial<PbsKeep>)}`)
   if (s.action === 'image-build') bits.push(s.target || 'every image')
   if (s.action === 'certificate') bits.push(s.target || 'every certificate that is due')

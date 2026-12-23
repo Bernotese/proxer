@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
 import { Card, ErrorBox, Field, FormArea, Led, ReadOnlyNote } from '../components/ui'
+import { HostPicker } from '../components/HostPicker'
 import { SecretRefButton } from '../components/SecretRef'
 import { go, setFlash, useDirtyGuard } from '../router'
 import { useRole } from '../me'
@@ -9,12 +10,11 @@ import type {
 import { KeepFields } from './Backups'
 import { connOf } from './connections'
 import { connectionState } from './Integrations'
-import { HostPicker } from './JobEditor'
 import { when } from './jobUtils'
 
 const ID_RE = /^[a-z0-9]([a-z0-9.-]{0,40}[a-z0-9])?$/
 const ALL: HostScope = { all: true, names: [], tags: [], exclude: [] }
-const dnsDefaults = (): DnsConfig => ({ zone: '', records: [], machines: { enabled: true, hosts: ALL, pattern: '{name}.{zone}', ttl: null } })
+const dnsDefaults = (): DnsConfig => ({ zone: '', records: [], machines: { enabled: false, hosts: ALL, pattern: '{name}.{zone}', ttl: null } })
 const blank = (): Integration => ({
   id: '', name: '', type: '', endpoint: '', credentials: { secret: null, username: null }, tls: { verify: true, ca: null }, enabled: true, config: {},
 })
@@ -33,6 +33,7 @@ export default function IntegrationEditor({ id }: { id?: string }) {
   const [jobs, setJobs] = useState<JobDefOut[]>([])
   const [vms, setVms] = useState<MachineRef[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [everyMachine, setEveryMachine] = useState(true)
   const [saving, setSaving] = useState(false)
   const [test, setTest] = useState<IntegrationTest | 'running' | null>(null)
   const dirty = !!draft && JSON.stringify(draft) !== clean
@@ -60,6 +61,8 @@ export default function IntegrationEditor({ id }: { id?: string }) {
 
   const set = (patch: Partial<Integration>) => { setDraft({ ...draft, ...patch }); setTest(null) }
   const cfg = draft.config as DnsConfig
+  // written in the connection, as before there was a job step for it
+  const machinesHere = !!(detail?.config as DnsConfig | undefined)?.machines?.enabled
   const setCfg = (patch: Record<string, unknown>) => set({ config: { ...draft.config, ...patch } })
   const pickType = (t: string) => {
     const info = types.find((x) => x.type === t)
@@ -73,6 +76,10 @@ export default function IntegrationEditor({ id }: { id?: string }) {
     setSaving(true); setError(null)
     try {
       const saved = await api.saveIntegration(draft, !id)
+      if (!id && isDns && everyMachine) {
+        // the connection is there: a rule that cannot be added is a note on its page, not a failed save
+        try { await api.addDnsMachines(saved.id, { hosts: ALL }) } catch (e) { setFlash(`The connection is saved, but the records for the machines were not added: ${(e as Error).message}`) }
+      }
       take(saved)
       if (!id) { leave(); go(`/${isDns ? 'dns' : isProxy ? 'proxy' : isNas ? 'storage' : 'integrations'}/${saved.id}`) }
     } catch (e) { setError((e as Error).message) } finally { setSaving(false) }
@@ -178,7 +185,15 @@ export default function IntegrationEditor({ id }: { id?: string }) {
               </Card>
               <Card title="Records from the machines">
                 <div className="form">
-                  <label className="check"><input type="checkbox" checked={!!cfg.machines?.enabled} onChange={(e) => setCfg({ machines: { ...dnsDefaults().machines, ...cfg.machines, enabled: e.target.checked } })} /> One record per machine, pointing at its address</label>
+                  {!id ? (
+                    <label className="check"><input type="checkbox" checked={everyMachine} onChange={(e) => setEveryMachine(e.target.checked)} /> A record for every machine, as a step of the job dns-records</label>
+                  ) : machinesHere ? (
+                    <label className="check"><input type="checkbox" checked={!!cfg.machines?.enabled} onChange={(e) => setCfg({ machines: { ...dnsDefaults().machines, ...cfg.machines, enabled: e.target.checked } })} /> One record per machine, pointing at its address</label>
+                  ) : (
+                    <p className="muted small">{detail?.machines_job
+                      ? <>Set in the job <a href={`#/jobs/def/${detail.machines_job}`}>{detail.machines_job}</a>.</>
+                      : <>None. They are added on the page of the <a href={`#/dns/${id}`}>DNS records</a> and become a step of a job.</>}</p>
+                  )}
                   {cfg.machines?.enabled && <>
                     <HostPicker scope={cfg.machines.hosts ?? ALL} vms={vms} onChange={(hosts) => setCfg({ machines: { ...cfg.machines, hosts } })} />
                     <div className="row gap">

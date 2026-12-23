@@ -1,13 +1,17 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, type ApiError } from '../api'
-import { Badge, Card, Empty, ErrorBox, Field, Led, ListInput, Modal, type Tone } from '../components/ui'
+import { Badge, Card, Empty, ErrorBox, Led, Modal, type Tone } from '../components/ui'
 import { Icon } from '../components/icons'
+import { MoveToJob } from '../components/MoveToJob'
+import { ProxyHostFields } from '../components/ProxyHostFields'
 import RowMenu, { type MenuEntry } from '../components/RowMenu'
 import { hrefOf } from '../machines'
+import { SWITCHES, blankHost, certLabel, hostOptions, hostReady, keyOf } from '../proxyHosts'
 import { useDirtyGuard } from '../router'
+import { changeStep } from '../steps'
 import type {
-  Integration, IntegrationDetail, ProxyConfig, ProxyCounts, ProxyDetail, ProxyHostSpec, ProxyImportEntry, ProxyItem,
-  ProxyNotImported, ProxyOptions, ProxyStatus, SecretMeta, MachineRef,
+  Integration, IntegrationDetail, MachineRef, ProxyConfig, ProxyCounts, ProxyDetail, ProxyHostOpts, ProxyHostSpec, ProxyImportEntry,
+  ProxyItem, ProxyNotImported, ProxyStatus,
 } from '../types'
 import { when } from './jobUtils'
 
@@ -24,22 +28,7 @@ const STATUS: Record<RowStatus, { tone: Tone | 'none'; word: string; help: strin
   foreign: { tone: 'off', word: 'foreign', help: 'Another proxy host. Proxer never touches it.' },
 }
 const ORDER: RowStatus[] = ['conflict', 'error', 'create', 'update', 'delete', 'unchecked', 'ok', 'foreign']
-const SWITCHES: [keyof ProxyHostSpec, string, string][] = [
-  ['ssl_forced', 'Force SSL', 'Redirect http to https. Needs a certificate.'],
-  ['http2', 'HTTP/2', 'Needs a certificate.'],
-  ['hsts', 'HSTS', 'Needs Force SSL.'],
-  ['hsts_subdomains', 'HSTS for subdomains', 'Needs HSTS.'],
-  ['block_exploits', 'Block common exploits', ''],
-  ['websockets', 'WebSocket support', ''],
-  ['caching', 'Cache assets', ''],
-]
-const keyOf = (domains: string[]) => [...new Set(domains.map((d) => d.trim().toLowerCase()).filter(Boolean))].sort().join(',')
-const blankHost = (): ProxyHostSpec => ({
-  domains: [], scheme: 'http', forward_host: '', vm: null, forward_port: 80, certificate: null, ssl_forced: false, http2: false,
-  hsts: false, hsts_subdomains: false, block_exploits: false, websockets: false, caching: false, access_list: null, advanced_config: '', enabled: true,
-})
 const show = (v: unknown) => (v == null || v === '' ? '—' : Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? (v ? 'on' : 'off') : String(v))
-const certLabel = (c: string | null | undefined) => (!c ? '—' : c.startsWith('npm:') ? `on the proxy: ${c.slice(4)}` : c)
 
 /** "3 ok · 1 missing · 1 conflict": the counts of the last proxy check as badges. */
 export function ProxySummary({ counts }: { counts: ProxyCounts | null }) {
@@ -56,12 +45,18 @@ export function ProxySummary({ counts }: { counts: ProxyCounts | null }) {
   )
 }
 
-type Row = { key: string; status: RowStatus; spec: ProxyHostSpec | null; index: number; item: ProxyItem | null; address: string | null; problem: string | null }
+/** The job a new host goes into, as a step. */
+const JOB = 'proxy-hosts'
+/** `job`, `app`: whose host it is; neither: an entry of the connection, `index` its place there. */
+type Row = {
+  key: string; status: RowStatus; spec: ProxyHostSpec | null; index: number; job: string | null; app: string | null
+  item: ProxyItem | null; address: string | null; problem: string | null
+}
 
 /**
  * The proxy side of a connection (`said`: its message, which the page shows already): the wanted proxy hosts with the state of the last check, the editor of a
- * host, the import of hosts the proxy holds already and the take-over of a conflicting one. Hosts are
- * saved with the connection (PUT /api/integrations/<id>); check and apply are runs, started by the page (Proxy.tsx).
+ * host, the import of hosts the proxy holds already and the take-over of a conflicting one. A new host becomes a step
+ * of a job; one that is there changes where it stands. Check and apply are runs, started by the page (Proxy.tsx).
  */
 export default function ProxySection({ conn, said, canWrite, onSaved }: {
   conn: Integration; said?: string; canWrite: boolean; onSaved: (d: IntegrationDetail) => void
@@ -69,10 +64,11 @@ export default function ProxySection({ conn, said, canWrite, onSaved }: {
   const [detail, setDetail] = useState<ProxyDetail | null>(null)
   const [vms, setVms] = useState<MachineRef[]>([])
   const [error, setError] = useState<string | null>(null)
-  const [editing, setEditing] = useState<{ index: number; spec: ProxyHostSpec } | null>(null)
+  const [editing, setEditing] = useState<{ row: Row | null; host: ProxyHostOpts } | null>(null)
   const [importing, setImporting] = useState(false)
   const [showForeign, setShowForeign] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [stale, setStale] = useState(false)
   const hosts = useMemo(() => ((conn.config as ProxyConfig).proxy_hosts ?? []), [conn])
 
   const load = () => api.proxy(conn.id).then(setDetail).catch((e) => setError((e as Error).message))
@@ -84,9 +80,33 @@ export default function ProxySection({ conn, said, canWrite, onSaved }: {
     try { onSaved(await api.saveIntegration({ ...conn, config: { ...conn.config, proxy_hosts: next } })); return true }
     catch (e) { setError((e as Error).message); return false } finally { setBusy(false) }
   }
+  /** Write one host where it stands: in its job, in the connection or, when it is new, in the job for new ones. `null` removes it. */
+  const put = async (row: Row | null, host: ProxyHostOpts | null) => {
+    if (row && !row.job) return saveHosts(hosts.flatMap((h, i) => (i !== row.index ? [h] : host ? [{ ...blankHost(), ...host }] : [])))
+    setBusy(true); setError(null)
+    try {
+      if (row?.job) {
+        await changeStep(row.job, (s) => s.action === 'proxy-host' && s.target === conn.id && keyOf((s.options as ProxyHostOpts).domains ?? []) === row.key, host)
+        try { setDetail(await api.proxy(conn.id)) } catch (e) {
+          setStale(true)
+          setError(`It is saved, but this page could not be brought up to date (${(e as Error).message}). Reload it before you change something.`)
+        }
+      } else if (host) setDetail(await api.addProxyHost(conn.id, host))
+      return true
+    } catch (e) { setError((e as Error).message); return false } finally { setBusy(false) }
+  }
+  const move = async () => {
+    const r = await api.proxyToJob(conn.id)
+    try { onSaved(await api.integration(conn.id)) } catch (e) {
+      // the connection on this page still has the hosts: saving it would bring them back
+      setStale(true)
+      throw new Error(`The hosts are in the job ${r.job} now, but this page could not be brought up to date (${(e as Error).message}). Reload it before you change something.`)
+    }
+    return r.moved
+  }
   const remove = async (row: Row) => {
     if (!row.spec || !window.confirm(`Remove ${row.key} from the wanted proxy hosts? The host on the proxy stays until the next apply, which removes it if it is Proxer’s.`)) return
-    await saveHosts(hosts.filter((_, i) => i !== row.index))
+    await put(row, null)
   }
   const adopt = async (it: ProxyItem) => {
     if (it.id == null) return
@@ -103,16 +123,20 @@ export default function ProxySection({ conn, said, canWrite, onSaved }: {
   const rows = useMemo(() => {
     const items = new Map((rep?.items ?? []).map((i) => [i.key, i]))
     const wanted = new Map((detail?.desired ?? []).map((d) => [d.key, d]))
-    const out: Row[] = hosts.map((spec, index) => {
+    const row = (spec: ProxyHostSpec, index: number, job: string | null, app: string | null): Row => {
       const key = keyOf(spec.domains)
       const item = items.get(key) ?? null
       const d = wanted.get(key)
       const mine = item && !['delete', 'foreign'].includes(item.status) ? item : null
-      return { key, spec, index, item: mine, status: d?.error ? 'error' : mine ? mine.status : 'unchecked', address: d?.address ?? null, problem: d?.error ?? null }
-    })
+      return { key, spec, index, job, app, item: mine, status: d?.error ? 'error' : mine ? mine.status : 'unchecked', address: d?.address ?? null, problem: d?.error ?? null }
+    }
+    const out = [
+      ...hosts.map((spec, index) => row(spec, index, null, null)),
+      ...(detail?.desired ?? []).filter((d) => d.job || d.app).map((d) => row({ ...blankHost(), ...d }, -1, d.job ?? null, d.app ?? null)),
+    ]
     const used = new Set(out.map((r) => r.key))
     for (const it of rep?.items ?? []) {
-      if ((it.status === 'delete' || it.status === 'foreign') && !used.has(it.key)) out.push({ key: it.key, spec: null, index: -1, item: it, status: it.status, address: null, problem: null })
+      if ((it.status === 'delete' || it.status === 'foreign') && !used.has(it.key)) out.push({ key: it.key, spec: null, index: -1, job: null, app: null, item: it, status: it.status, address: null, problem: null })
     }
     return out.sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || a.key.localeCompare(b.key))
   }, [hosts, detail, rep])
@@ -123,7 +147,7 @@ export default function ProxySection({ conn, said, canWrite, onSaved }: {
     const { spec, item: it } = r
     return [
       ...(it?.status === 'conflict' && it.id != null ? [{ label: 'Take over…', icon: 'lock', note: 'Proxer may change this host from then on.', disabled: busy, onPick: () => adopt(it) }] : []),
-      ...(spec ? [{ label: 'Edit', icon: 'edit', disabled: busy, onPick: () => setEditing({ index: r.index, spec }) }, { label: 'Remove…', icon: 'trash', disabled: busy, onPick: () => remove(r) }] : []),
+      ...(spec && !r.app ? [{ label: 'Edit', icon: 'edit', disabled: busy, onPick: () => setEditing({ row: r, host: hostOptions(spec) }) }, { label: 'Remove…', icon: 'trash', disabled: busy, onPick: () => remove(r) }] : []),
     ]
   }
 
@@ -131,27 +155,28 @@ export default function ProxySection({ conn, said, canWrite, onSaved }: {
     <div className="stack">
       <ErrorBox error={error} />
       {rep?.error && rep.error !== said && <div className="error" role="alert">The last {rep.mode} failed: {rep.error}</div>}
+      {canWrite && <MoveToJob count={hosts.length} what={['proxy host', 'proxy hosts']} job={JOB} where="the proxy" disabled={busy || stale} move={move} />}
       <Card
         title="Proxy hosts"
         actions={<span className="row gap center wrap">
           {rep && <span className="muted small">last {rep.mode} {when(rep.checked)}</span>}
-          {canWrite && <button className="small" disabled={busy} title="Read the proxy hosts that exist on the proxy and take chosen ones into the wanted hosts. Changes nothing on the proxy." onClick={() => setImporting(true)}>Import from the proxy</button>}
-          {canWrite && <button className="small" disabled={busy} onClick={() => setEditing({ index: -1, spec: blankHost() })}><Icon name="plus" />New proxy host</button>}
+          {canWrite && <button className="small" disabled={busy || stale} title="Read the proxy hosts that exist on the proxy and take chosen ones into the wanted hosts. Changes nothing on the proxy." onClick={() => setImporting(true)}>Import from the proxy</button>}
+          {canWrite && <button className="small" disabled={busy || stale} onClick={() => setEditing({ row: null, host: hostOptions(blankHost()) })}><Icon name="plus" />New proxy host</button>}
         </span>}
       >
         <div className="stack tight">
           {rep && <ProxySummary counts={rep.counts} />}
           {shown.length === 0 ? (
-            <Empty title="No proxy host yet">Add a proxy host, or import the ones the proxy holds already. Hosts that are not listed here are never changed.</Empty>
+            <Empty title="No proxy host yet">Add a proxy host, or import the ones the proxy holds already. Hosts that Proxer does not know are never changed.</Empty>
           ) : (
             <table className="table fold">
-              <thead><tr><th>State</th><th>Domains</th><th>Leads to</th><th>Certificate</th><th><span className="sr-only">Actions</span></th></tr></thead>
+              <thead><tr><th>State</th><th>Domains</th><th>Leads to</th><th>Certificate</th><th>From</th><th><span className="sr-only">Actions</span></th></tr></thead>
               <tbody>
                 {shown.map((r) => {
                   const s = STATUS[r.status]
                   const spec = r.spec
                   const it = r.item
-                  const menu = canWrite ? entries(r) : []
+                  const menu = canWrite && !stale ? entries(r) : []
                   return (
                     <tr key={`${r.key}/${r.status}`} className={r.status === 'foreign' ? 'muted-row' : undefined}>
                       <td title={s.help}><span className="row gap center nowrap"><Led tone={s.tone} /> {s.word}</span></td>
@@ -173,6 +198,7 @@ export default function ProxySection({ conn, said, canWrite, onSaved }: {
                         {spec?.vm && <div className="small muted">{r.address ?? 'no address yet'}</div>}
                       </td>
                       <td className="small token">{(spec ? spec.certificate : it?.certificate) ? certLabel(spec ? spec.certificate : it?.certificate) : <span className="muted">no certificate</span>}</td>
+                      <td className="small">{r.job ? <a href={`#/jobs/def/${r.job}`}>job {r.job}</a> : r.app ? <a href={`#/apps/${r.app}`}>app {r.app}</a> : spec ? 'this connection' : ''}</td>
                       <td className="fold-menu">{menu.length > 0 && <RowMenu of={r.key} entries={menu} />}</td>
                     </tr>
                   )
@@ -210,123 +236,45 @@ export default function ProxySection({ conn, said, canWrite, onSaved }: {
       )}
       {editing && (
         <HostEditor
-          conn={conn} spec={editing.spec} isNew={editing.index < 0} vms={vms} others={hosts.filter((_, i) => i !== editing.index)}
+          conn={conn.id} host={editing.host} job={editing.row ? editing.row.job : JOB} isNew={!editing.row} vms={vms} error={error}
+          others={rows.filter((r) => r.spec && r.key !== editing.row?.key).flatMap((r) => r.spec!.domains)}
           onClose={() => setEditing(null)}
-          onSave={async (spec) => {
-            const next = editing.index < 0 ? [...hosts, spec] : hosts.map((h, i) => (i === editing.index ? spec : h))
-            if (await saveHosts(next)) { setEditing(null); return true }
-            return false
+          onSave={async (host) => {
+            const ok = await put(editing.row, host)
+            if (ok) setEditing(null)
+            return ok
           }}
         />
       )}
-      {importing && <ImportDialog conn={conn} onClose={() => setImporting(false)} onDone={async () => { setImporting(false); onSaved(await api.integration(conn.id)) }} />}
+      {importing && <ImportDialog conn={conn} onClose={() => setImporting(false)} onDone={async () => { setImporting(false); await load(); onSaved(await api.integration(conn.id)) }} />}
     </div>
   )
 }
 
-/** One proxy host: domains, target (a machine or a host), certificate, switches. */
-function HostEditor({ conn, spec, isNew, vms, others, onClose, onSave }: {
-  conn: Integration; spec: ProxyHostSpec; isNew: boolean; vms: MachineRef[]; others: ProxyHostSpec[]
-  onClose: () => void; onSave: (s: ProxyHostSpec) => Promise<boolean>
+/** One proxy host. A new one becomes a step of a job; one that is there changes where it stands. */
+function HostEditor({ conn, host, job, isNew, vms, error, others, onClose, onSave }: {
+  conn: string; host: ProxyHostOpts; job: string | null; isNew: boolean; vms: MachineRef[]; error: string | null; others: string[]
+  onClose: () => void; onSave: (h: ProxyHostOpts) => Promise<boolean>
 }) {
-  const [h, setH] = useState<ProxyHostSpec>({ ...blankHost(), ...spec })
-  const [clean] = useState(() => JSON.stringify({ ...blankHost(), ...spec }))
-  const [mode, setMode] = useState<'vm' | 'host'>(spec.vm ? 'vm' : 'host')
-  const [options, setOptions] = useState<ProxyOptions | null>(null)
-  const [optError, setOptError] = useState<string | null>(null)
-  const [secrets, setSecrets] = useState<SecretMeta[]>([])
+  const [h, setH] = useState(host)
   const [saving, setSaving] = useState(false)
-  const dirty = JSON.stringify(h) !== clean
+  const dirty = JSON.stringify(h) !== JSON.stringify(host)
   const leave = useDirtyGuard(dirty)
-  useEffect(() => {
-    api.proxyOptions(conn.id).then(setOptions).catch((e) => setOptError((e as Error).message))
-    api.secrets().then((s) => setSecrets(s.filter((x) => x.kind === 'certificate'))).catch(() => {})
-  }, [conn.id])
-
-  const set = (patch: Partial<ProxyHostSpec>) => setH((cur) => {
-    const n = { ...cur, ...patch }
-    // the rules the proxy applies itself: switches that need a certificate (or each other) go off with it
-    if (!n.certificate) { n.ssl_forced = false; n.http2 = false }
-    if (!n.ssl_forced) n.hsts = false
-    if (!n.hsts) n.hsts_subdomains = false
-    return n
-  })
   const close = () => { if (!dirty || window.confirm('Discard the changes to this proxy host?')) { leave(); onClose() } }
-  const taken = h.domains.find((d) => others.some((o) => o.domains.includes(d.toLowerCase())))
-  const target = mode === 'vm' ? !!h.vm : !!(h.forward_host ?? '').trim()
-  const ready = h.domains.length > 0 && !taken && target && h.forward_port >= 1 && h.forward_port <= 65535
+  const taken = h.domains.find((d) => others.includes(d.toLowerCase()))
   const save = async () => {
     setSaving(true)
-    const out: ProxyHostSpec = { ...h, domains: h.domains.map((d) => d.toLowerCase()), vm: mode === 'vm' ? h.vm : null, forward_host: mode === 'vm' ? null : (h.forward_host ?? '').trim() }
     leave()
-    if (!(await onSave(out))) setSaving(false)
+    if (!(await onSave({ ...h, domains: h.domains.map((d) => d.toLowerCase()) }))) setSaving(false)
   }
-  const own = (options?.certificates ?? []).filter((c) => !c.secret)
-  const cert = h.certificate ?? ''
-  const known = !cert || secrets.some((s) => s.name === cert) || own.some((c) => c.ref === cert)
-  const lists = [...new Set([...(options?.access_lists ?? []), ...(h.access_list ? [h.access_list] : [])])]
-  const disabled = (k: keyof ProxyHostSpec) => (k === 'ssl_forced' || k === 'http2' ? !h.certificate : k === 'hsts' ? !h.ssl_forced : k === 'hsts_subdomains' ? !h.hsts : false)
-
   return (
-    <Modal title={isNew ? 'New proxy host' : `Proxy host ${keyOf(spec.domains)}`} onClose={close} className="wide">
-      <div className="form">
-        {optError && <p className="warn-text small" role="status">The proxy could not be read ({optError}): its own certificates and access lists are not offered.</p>}
-        <Field label="Domain names" hint={taken ? `${taken} is already in another proxy host.` : 'One per line or comma separated. The set of domains identifies the host: Proxer finds it again by them.'}>
-          <ListInput className="mono" value={h.domains} placeholder="git.example.com" onChange={(domains) => set({ domains })} />
-        </Field>
-        <div className="row gap wrap">
-          <Field label="Scheme" hint="How the proxy talks to the target.">
-            <select value={h.scheme} onChange={(e) => set({ scheme: e.target.value as ProxyHostSpec['scheme'] })}><option>http</option><option>https</option></select>
-          </Field>
-          <Field label="Target">
-            <select value={mode} onChange={(e) => setMode(e.target.value as 'vm' | 'host')}>
-              <option value="vm">a machine of Proxer</option>
-              <option value="host">a host name or address</option>
-            </select>
-          </Field>
-          {mode === 'vm' ? (
-            <Field label="Machine" hint="Its address is looked up at every check and apply: a VM’s static address, else the one Proxer last saw; a physical host’s own address.">
-              <select value={h.vm ?? ''} onChange={(e) => set({ vm: e.target.value || null })}>
-                <option value="" disabled>Choose…</option>
-                {h.vm && !vms.some((v) => v.name === h.vm) && <option value={h.vm}>{h.vm} (not in the workspace)</option>}
-                {vms.map((v) => <option key={v.name} value={v.name}>{v.name}{v.address ? ` (${v.address})` : ''}</option>)}
-              </select>
-            </Field>
-          ) : (
-            <Field label="Host" hint="Without scheme, port or path."><input className="mono" value={h.forward_host ?? ''} placeholder="192.168.1.20" onChange={(e) => set({ forward_host: e.target.value })} /></Field>
-          )}
-          <Field label="Port"><input className="num" type="number" min={1} max={65535} value={h.forward_port || ''} onChange={(e) => set({ forward_port: Number(e.target.value) })} /></Field>
-        </div>
-        <Field label="Certificate" hint="From the secret store: Proxer uploads it to the proxy and replaces it there when the store holds a newer one. On the proxy: one it issued or holds itself; Proxer only assigns it.">
-          <select value={cert} onChange={(e) => set({ certificate: e.target.value || null })}>
-            <option value="">none (http only)</option>
-            {!known && <option value={cert}>{certLabel(cert)}</option>}
-            {secrets.length > 0 && <optgroup label="Secret store">{secrets.map((s) => <option key={s.name} value={s.name}>{s.name}{s.info.dns_names?.length ? ` (${s.info.dns_names.slice(0, 3).join(', ')})` : ''}</option>)}</optgroup>}
-            {own.length > 0 && <optgroup label="On the proxy">{own.map((c) => <option key={c.id} value={c.ref}>{c.name || `#${c.id}`}{c.custom ? ' (custom)' : ' (issued by the proxy)'}</option>)}</optgroup>}
-          </select>
-        </Field>
-        <div className="row gap wrap">
-          {SWITCHES.map(([k, label, hint]) => (
-            <label key={k} className="check" title={hint}><input type="checkbox" checked={!!h[k]} disabled={disabled(k)} onChange={(e) => set({ [k]: e.target.checked } as Partial<ProxyHostSpec>)} /> {label}</label>
-          ))}
-        </div>
-        <div className="row gap wrap">
-          <Field label="Access list" hint="By its name on the proxy. Access lists are edited there.">
-            <select value={h.access_list ?? ''} onChange={(e) => set({ access_list: e.target.value || null })}>
-              <option value="">publicly accessible</option>
-              {lists.map((n) => <option key={n}>{n}</option>)}
-            </select>
-          </Field>
-          <label className="check"><input type="checkbox" checked={h.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> Enabled</label>
-        </div>
-        <Field label="Advanced configuration (optional)" hint="Extra nginx configuration for this host, as in NPM’s Advanced tab. NPM lets only administrators set it.">
-          <textarea className="mono" rows={3} spellCheck={false} value={h.advanced_config} onChange={(e) => set({ advanced_config: e.target.value })} />
-        </Field>
-        <div className="row gap center modal-foot">
-          <button className="primary" disabled={!ready || saving || (!isNew && !dirty)} onClick={save}>{saving ? 'Saving…' : isNew ? 'Add proxy host' : 'Save'}</button>
-          <button onClick={close}>Cancel</button>
-          <span className="muted small">Saved into the connection (one commit). The proxy changes with the next apply.</span>
-        </div>
+    <Modal title={isNew ? 'New proxy host' : `Proxy host ${keyOf(host.domains)}`} onClose={close} className="wide">
+      <ProxyHostFields conn={conn} host={h} vms={vms} taken={taken} onChange={setH} />
+      <ErrorBox error={error} />
+      <div className="row gap center modal-foot">
+        <button className="primary" disabled={!hostReady(h) || !!taken || saving || (!isNew && !dirty)} onClick={save}>{saving ? 'Saving…' : isNew ? 'Add proxy host' : 'Save'}</button>
+        <button onClick={close}>Cancel</button>
+        <span className="muted small">{job ? `${isNew ? 'Becomes' : 'Changes'} a step of the job ${job} (one commit). The proxy changes when the job or an apply runs.` : 'Saved into the connection (one commit). The proxy changes with the next apply.'}</span>
       </div>
     </Modal>
   )
@@ -370,7 +318,7 @@ function ImportDialog({ conn, onClose, onDone }: { conn: Integration; onClose: (
         <ErrorBox error={error} />
         {!rows && !error && <p className="muted">Reading the proxy…</p>}
         {rows && !preview && <>
-          <p className="muted small">The import writes the chosen hosts into this connection’s wanted proxy hosts and marks them as Proxer’s. Nothing on the proxy changes. Importing a host again maps it onto the same entry.</p>
+          <p className="muted small">The import makes a step of the job {JOB} from each chosen host and marks it as Proxer’s. Nothing on the proxy changes. A host that is wanted already is changed where it stands.</p>
           {rows.length === 0 ? <p className="muted">The proxy has no proxy hosts.</p> : (
             <div className="table-wrap">
               <table className="table integ-records">

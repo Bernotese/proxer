@@ -161,7 +161,8 @@ stages:                     # run in order; the steps of a stage one after the o
     steps:
       - name: web servers
         action: configure     # configure|check|deploy|apply|plan|drift|updates|upgrade|power|image-build|certificate|
-                              #   service-check|dns-check|dns-apply|proxy-check|proxy-apply|nas-check|nas-apply|nas-share|
+                              #   service-check|dns-check|dns-apply|dns-record|dns-machines|proxy-check|proxy-apply|proxy-host|
+                              #   nas-check|nas-apply|nas-share|
                               #   pbs-check|pbs-apply|vm-backup|restore-test|backup (Proxer's own backup)
         hosts: {all: false, names: [], tags: [web], exclude: []}
         modules: null         # null = each VM's own modules (+ baseline); a list = exactly these, on every host:
@@ -173,7 +174,8 @@ stages:                     # run in order; the steps of a stage one after the o
                               #   pilot, health_timeout} (pilot: that machine first, the others only after
                               #   its health check; the first machine that fails stops the step),
                               #   updates {vulns}, drift {guests}, power {action},
-                              #   certificate {force}, nas-share {path, ...} and pbs-apply {keep, ...} (see below);
+                              #   certificate {force}, dns-record, dns-machines, proxy-host, nas-share and pbs-apply
+                              #   {keep, ...} (see below);
                               #   booleans are true/false. allow_destroy, destroy_vmids and allow_replace
                               #   are refused here (apply/deploy take no options)
         continue_on_error: false
@@ -207,6 +209,7 @@ tls: {verify: true, ca: null}               # ca: PEM of the CA that signed the 
 enabled: true
 config:                     # checked by the provider; DNS providers share these keys
   zone: lab.example         # records outside this zone are never read or touched
+  # records and machines: how it was up to 0.18. They still work; new ones belong into a job (below)
   records:                  # explicit records; name relative to the zone ("nas"), full, or "@"
     - {name: nas, type: A, value: 192.168.1.20, ttl: null}      # type: A, AAAA or CNAME
   machines:                 # records from the VM files
@@ -216,6 +219,25 @@ config:                     # checked by the provider; DNS providers share these
     ttl: null
   # unifi: site: default, api: auto|official|legacy    cloudflare: zone_id, proxied
 ```
+
+**New records belong into a job**, one step per record and one for the machines:
+
+```yaml
+- name: www
+  action: dns-record
+  target: lab-dns                 # the connection, required
+  options: {name: www, vm: web01}           # or value: <address or full name> (the type follows from it); optional: ttl
+- name: Every machine
+  action: dns-machines            # one per connection
+  target: lab-dns
+  hosts: {all: true}              # a host scope
+  options: {pattern: "{name}.{zone}"}       # optional: pattern, ttl
+```
+
+`POST /api/integrations/<id>/dns/records` with the options of `dns-record`, `POST .../dns/machines` with `{hosts, pattern, ttl}`
+add the step to the job `dns-records`; run the job then. `POST .../dns/to-job` moves the entries of the connection there. The
+step sets only its own records and fails on a conflict (`dns-record` also on an unknown address; `dns-machines` leaves such a machine out). Without the step the next `dns-apply` removes
+the record, if it is Proxer's. A name may be wanted in one place only (job, connection or app). No `${param}` in it.
 
 The address of a VM's records is the first card's static address, else the address Proxer last saw;
 a VM without a known address gets no record and the check says so. Runs: `dns-check` (what is missing,
@@ -238,7 +260,7 @@ credentials:
   username: proxer@lab.example              # e-mail address of an NPM user without 2FA
   secret: npm/password                      # NAME of the secret-store entry with its password
 config:
-  proxy_hosts:                              # the proxy hosts Proxer wants; others are never changed
+  proxy_hosts:                              # how it was up to 0.18; still works, new ones belong into a job (below)
     - domains: [git.example.com]            # the set of domains is the host's identity (unique per connection)
       scheme: http                          # http | https, how NPM talks to the target
       vm: web01                             # a machine of this workspace (its address is looked up per run) ...
@@ -255,6 +277,20 @@ config:
       enabled: true
 ```
 
+**New proxy hosts belong into a job**, one step per host:
+
+```yaml
+- name: git.example.com
+  action: proxy-host
+  target: npm                     # the connection, required
+  options: {domains: [git.example.com], vm: git, forward_port: 3000, certificate: certs/example}   # keys as above
+```
+
+`POST /api/integrations/<id>/proxy/hosts` with these options adds the step to the job `proxy-hosts`; run the job then.
+`POST .../proxy/to-job` moves the entries of the connection there. The step sets only its own host and fails on a conflict.
+Without the step the next `proxy-apply` removes the host, if it is Proxer's. A domain may be wanted in one place only (job,
+connection or app). No `${param}` in it.
+
 Runs: `proxy-check` (changes nothing) and `proxy-apply` (creates and updates hosts, uploads a store
 certificate as `proxer:<secret name>` and replaces it when the store holds another one, removes hosts
 Proxer owns that are no longer wanted and superseded uploads, unless `options.delete: false`);
@@ -265,8 +301,8 @@ proxy hosts it created, imported or took over (`.proxer/integrations.json`, plus
 host's `meta`). A host with wanted domains that is not Proxer's and differs is a **conflict**: left
 alone until `POST /api/integrations/<id>/proxy/adopt {host_id, domains}` (ask the user first).
 Existing hosts come in with `POST /api/integrations/<id>/proxy/import/preview {host_ids}` and
-`POST /api/integrations/<id>/proxy/import {host_ids, confirm: true}` (writes `proxy_hosts`, changes
-nothing in NPM; a host that is imported again replaces its entry). A job definition with a
+`POST /api/integrations/<id>/proxy/import {host_ids, confirm: true}` (makes steps of the job `proxy-hosts`, changes
+nothing in NPM; a host that is wanted already is changed where it stands). A job definition with a
 `proxy-apply` step is how a renewed certificate reaches NPM (start it from the certificate's rollout
 hook or a schedule). Never put a certificate or key into the connection file.
 
@@ -592,11 +628,13 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET /api/auth/me` | who this token is and its scope |
 | `GET /api/schedules` | every cron trigger (jobs, image rebuilds, drift) with next/last run; read-only, a schedule is a `triggers.schedules` entry of a job (there is no `schedules.yaml` any more: Proxer moves an old one into `jobs/` on start and removes it) |
 | `GET/PUT/DELETE /api/job-defs/{id}`, `POST /api/job-defs/{id}/run` | job definitions and runs (`{"params": {...}}`) |
+| `POST /api/job-defs/{id}/step` | change or remove one step like `dns-record` or `proxy-host`: `{step, options}`, `step` as it is now, `options: null` removes it |
 | `POST/DELETE /api/job-defs/{id}/token` | the job's trigger token (shown once) for `POST /api/hooks/jobs/{id}` |
 | `POST /api/job-defs/preview-hosts`, `POST /api/cron/preview` | which hosts a scope matches; next cron runs |
 | `GET/POST /api/discord/webhooks`, `POST /api/discord/test` | Discord webhook URLs in the vault (names only) |
 | `GET /api/integrations`, `GET /api/integrations/types`, `GET/PUT/DELETE /api/integrations/{id}` | connections to external applications; one DNS connection comes with its last DNS check (`dns.items`: `ok`, `create`, `update`, `conflict`, `delete`, `foreign`), the records Proxer owns and the ones it wants |
 | `POST /api/integrations/{id}/test`, `POST /api/integrations/{id}/dns/adopt` | connection test (`{ok, message}`; body = an unsaved connection to test that instead); take over a conflicting DNS record |
+| `POST .../dns/records`, `POST .../dns/machines`, `POST .../dns/to-job`, `POST .../proxy/hosts`, `POST .../proxy/to-job` | a record, records for machines or a proxy host as a new step of the job `dns-records` or `proxy-hosts`; move the entries of the connection there |
 | `GET /api/integrations/{id}/proxy`, `GET .../proxy/options`, `POST .../proxy/adopt`, `GET .../proxy/import`, `POST .../proxy/import/preview`, `POST .../proxy/import` | proxy connection: last check (`report.items`, `report.certificates`), wanted hosts and what Proxer owns; NPM's certificates and access lists for references; take over a conflicting host; import existing hosts (candidates, preview, confirm) |
 | `GET /api/status`, `GET /api/vms/{name}/status`, `GET /api/nodes` | live status |
 | `GET /api/doctor` | readiness checks |

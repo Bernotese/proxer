@@ -26,6 +26,7 @@ from .engine import EngineError, cancelled
 from .engine.service import Engine
 from .engine.vms import ApplyOptions
 from .models import (
+    DECLARING,
     INTEGRATION_ACTIONS,
     Host,
     HostScope,
@@ -253,7 +254,8 @@ def run_pipeline(job: Any, engine: Engine, jd: JobDef, params: dict[str, Any]) -
 def _run_step(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list[str],
               params: dict[str, Any], job_secrets: dict, skip: list[str] | None = None) -> bool:
     a = step.action
-    opts = check_options(a, substitute(dict(step.options), params))
+    # a step that says what is wanted has no params; ${host} in one is nginx's, not a param of the same name
+    opts = check_options(a, step.options if a in DECLARING else substitute(dict(step.options), params))
     modules = None
     if step.modules is not None:
         modules = [m.model_copy(update={"inputs": substitute(dict(m.inputs), params)}) for m in step.modules]
@@ -292,6 +294,10 @@ def _run_step(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list
         return ok
     if a == "nas-share":
         return engine.nas_share(rep, str(step.target), opts)
+    if a in ("dns-record", "dns-machines"):
+        return engine.dns_step(rep, step)
+    if a == "proxy-host":
+        return engine.proxy_host(rep, step)
     if a in ("pbs-check", "pbs-apply"):
         return engine.pbs(rep, [step.target] if step.target else None, apply=a == "pbs-apply")
     if a in INTEGRATION_ACTIONS:

@@ -14,7 +14,9 @@ from typing import TYPE_CHECKING, Any
 from pydantic import ValidationError
 
 from .engine.modules import base_id
+from .integrations.dns import DnsRecordOpts
 from .integrations.nas import NasShareOpts
+from .integrations.proxy import ProxyHostSpec
 from .models import INTEGRATION_ACTIONS, Host, HostScope, JobDef, Machine
 from .pipelines import SCOPED, resolve_hosts
 
@@ -99,13 +101,13 @@ class Usage:
     def _machine(self, source: Node, name: str, how: str) -> None:
         self._add(source, (self._kind.get(name, "vm"), name), how, missing=name not in self._kind)
 
-    def _scope(self, source: Node, scope: HostScope, machines: list[Machine]) -> None:
+    def _scope(self, source: Node, scope: HostScope, machines: list[Machine], what: str = "") -> None:
         tags = {m.name: sorted(set(m.tags) & set(scope.tags)) for m in machines}
         for name in dict.fromkeys([*(n for n in scope.names if n not in scope.exclude),
                                    *resolve_hosts(scope, machines)]):
             how = "every machine" if scope.all else "" if name in scope.names else \
                 ", ".join(f"tag {t}" for t in tags[name])
-            self._machine(source, name, how)
+            self._machine(source, name, what or how)
         for name in scope.exclude:
             self._machine(source, name, "left out")
 
@@ -122,6 +124,12 @@ class Usage:
             shared = NasShareOpts.model_validate(step.options).nfs_spec() if step.action == "nas-share" else None
             for name in shared.machines if shared else []:
                 self._machine(me, name, "NFS share")
+            if step.action == "dns-machines":
+                self._scope(me, step.hosts, self._machines, "DNS record")
+            elif step.action == "dns-record" and (vm := DnsRecordOpts.model_validate(step.options).vm):
+                self._machine(me, vm, "DNS record")
+            elif step.action == "proxy-host" and (vm := ProxyHostSpec.model_validate(step.options).vm):
+                self._machine(me, vm, "proxy host")
             if step.target:
                 kind = "image" if step.action == "image-build" else \
                     "integration" if step.action in INTEGRATION_ACTIONS else "certificate"
