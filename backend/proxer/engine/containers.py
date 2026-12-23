@@ -256,9 +256,9 @@ def fetch_template(client: ProxmoxClient, s: Settings, node: str, t: SystemTempl
             refused = f" ({st}: {e})"
             log.info("container template %s not downloaded to %s by Proxmox: %s", t.file, st, e)
     if node != s.default_node:  # another node of a cluster: Proxer's own storage is on its own node only
-        raise EngineError(f"container template {t.file} is not on node {node}, and Proxer cannot load it "
-                          f"there{refused}. Load it once by hand on {node}: pveam download <storage> {t.file}, on a "
-                          f"storage Proxer may read")
+        raise EngineError(f"container template {t.file} is not on node {node}. Load it once by hand there: pveam "
+                          f"download <storage> {t.file}, on a storage Proxer may read. Proxer could not load it "
+                          f"itself{refused}")
     raise EngineError(f"container template {t.file} is not on this node and Proxer has no place to put it{refused}. "
                       f"Run the host installer (proxer.sh) again: it lets the storage '{s.proxer_storage}' hold "
                       f"container templates. Or load it by hand on the host: pveam download <storage> {t.file}, on a "

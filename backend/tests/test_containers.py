@@ -420,5 +420,5 @@ def test_template_storage_of_another_cluster_node_is_not_used(pve, client):
     pve.storage_content["proxer"] = [{"volid": f"proxer:vztmpl/{DEB}", "content": "vztmpl"}]
     t = resolve_template(client, "debian-13-standard", "pve")
     assert not isinstance(t, str) and not t.volid
-    with pytest.raises(EngineError, match="Load it once by hand on pve: pveam download"):
+    with pytest.raises(EngineError, match="Load it once by hand there: pveam download"):
         fetch_template(client, Settings(default_node="other"), "pve", t, NullReporter())
