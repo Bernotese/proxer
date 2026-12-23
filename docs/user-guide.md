@@ -1640,9 +1640,11 @@ every run, also scheduled ones. Usually you notice nothing:
   has to be looked at again by somebody who may.
 - Updating a module from the hub keeps its approvals.
 - After the update to the first version with approvals, everything that is set up is approved.
+- The steps `command` and `http` of a job use secrets themselves. Such a step is treated like a module: its approval ends when
+  the step changes.
 
 What is left shows as a number on the tab **Approvals** of the Secrets page: *not approved* (added by
-somebody without access to the secret, or by editing the workspace files by hand), *module changed*
+somebody without access to the secret, or by editing the workspace files by hand), *changed* (the module or the step)
 or *withdrawn*. Runs fail at that module until somebody with read access to the secret presses
 **Approve**. Look at the module first: it receives the value. **Withdraw** takes an approval back
 from the next run step on, and only **Approve** brings it back. A module that computes the name of a
@@ -1995,8 +1997,9 @@ lists all runs under `/api/jobs` and the definitions under `/api/job-defs`.
   `nas-check`, `nas-apply`, `nas-share` (one folder on a NAS), `pbs-check` or `pbs-apply` (these
   work on a connection instead of machines, see [section 17](#17-integrations-dns-records-for-your-machines),
   [section 18](#18-integrations-nginx-proxy-manager), [section 20](#20-integrations-truenas) and
-  [section 21](#21-backups-of-the-machines)) or `certificate` (issues or renews certificates,
-  see [Certificates](#certificates)).
+  [section 21](#21-backups-of-the-machines)), `certificate` (issues or renews certificates,
+  see [Certificates](#certificates)), or a step of your own: `command`, `http` and `wait`, see
+  [Steps of your own](#steps-of-your-own-commands-a-url-waiting).
 - **Host scope:** *all machines*, or machines by name and/or tag, minus *except*. The editor shows
   which machines match right now. Machines that are not started in the spec are skipped, unless
   you named them.
@@ -2017,6 +2020,62 @@ lists all runs under `/api/jobs` and the definitions under `/api/job-defs`.
   image, storage or node of a VM changed: confirm both on the [Rollout page](#rollout-plan-apply-configure-deploy).
   Jobs from before 0.10 that had `allow_replace` lose the option when Proxer starts (a commit in the
   workspace); a file that gets it by hand later is listed on the Jobs page as not loading.
+
+### Steps of your own: commands, a URL, waiting
+
+Three actions are for what no other one does. They exist in jobs only, not as a single run.
+
+| Action | In the editor | What it does |
+| --- | --- | --- |
+| `command` | Own commands | Runs your commands with bash, as root, on every machine of the step |
+| `http` | Call a URL | Proxer sends one request and looks at the answer |
+| `wait` | Wait for a service | Proxer asks a port or a URL again and again until it answers |
+
+Example: stop an app, copy its data to the NAS, start it, wait until it is back, then tell another service.
+
+```yaml
+id: copy-photos
+name: Copy the photos
+params:
+  folder: {default: photos}
+stages:
+  - name: copy
+    steps:
+      - name: Copy
+        action: command
+        hosts: {names: [media01]}
+        options:
+          run: |
+            systemctl stop photos
+            trap 'systemctl start photos' EXIT
+            rsync -a "/srv/$folder/" "/mnt/nas/$folder/"
+          timeout: 1800                       # seconds per machine, 300 when left out
+      - name: Is it back
+        action: wait
+        options: {host: media01, port: 8080, timeout: 120}      # or url: https://photos.example.com
+      - name: Tell the monitoring
+        action: http
+        options:
+          url: https://status.example.com/api/done/${folder}
+          method: POST
+          headers: {Authorization: "Bearer ${secret:status/token}"}
+          expect: [2xx]                       # which answers are good
+```
+
+- **Commands** stop at the first one that fails, and the step fails then. They get no input, so nothing can ask a question.
+  Their output is in the log of the run once they are done (the last 400 lines). When the time is over they are stopped.
+  A machine that is switched off or not started in the spec is handled as in a `configure` step.
+- **Commands run every time.** Unlike a module, a command does not look first whether there is something to do. For the state a
+  machine should *have*, write a [module](modules.md); a command is for something that should *happen*.
+- **Parameters** of the job are variables in the commands: `"$folder"`, with quotes. Their values never become part of the
+  commands themselves. In a URL they work behind the host only, so a parameter cannot decide where a request goes.
+- **Secrets** go into `env` (*More variables* in the editor) for commands: `TOKEN: ${secret:name}`, used as `"$TOKEN"`. For a
+  request they may be in the URL, the headers and the body. They are masked in the log. Each use needs an
+  [approval](#secrets-the-secret-store), which you give by saving the job if you may read the secret. Changing the step, also its machines,
+  asks for it again.
+- **A request** never follows a redirect, and what the server answers is not shown: the log has the status code only. *Text in the answer*
+  makes the step fail when the text is missing. Proxer's own container (`localhost`) and link-local addresses are refused.
+- **Waiting** for a URL accepts 2xx and 3xx unless `expect` says otherwise. When the time is over the step fails.
 
 ### The Runs page
 

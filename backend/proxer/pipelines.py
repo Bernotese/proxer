@@ -22,11 +22,12 @@ from collections import defaultdict, deque
 from pathlib import Path
 from typing import Any
 
-from .engine import EngineError, cancelled
+from .engine import EngineError, cancelled, freesteps
 from .engine.service import Engine
 from .engine.vms import ApplyOptions
 from .models import (
     DECLARING,
+    FREE,
     INTEGRATION_ACTIONS,
     Host,
     HostScope,
@@ -44,7 +45,7 @@ log = logging.getLogger(__name__)
 
 # Actions that run per machine and so draw one box per host.
 PER_HOST = {"configure", "check", "updates", "upgrade", "power", "service-check", "space-check", "vm-backup",
-            "restore-test"}
+            "restore-test", "command"}
 ON_PROXMOX = {"power", "vm-backup", "restore-test"}  # not about the guest: one that is off is not left out
 # Actions whose host scope matters at all (apply/deploy limit the plan to these machines).
 SCOPED = PER_HOST | {"apply", "deploy"}
@@ -223,7 +224,8 @@ def run_pipeline(job: Any, engine: Engine, jd: JobDef, params: dict[str, Any]) -
                 job.log(f"– {h}: {'not configured' if step.action == 'deploy' else 'skipped'}, "
                         "not started in the spec")
             try:
-                step_ok = _run_step(rep, engine, step, info["hosts"], params, secrets_, info["skipped_hosts"])
+                step_ok = _free_step(rep, engine, jd, step, info["hosts"], params) if step.action in FREE else \
+                    _run_step(rep, engine, step, info["hosts"], params, secrets_, info["skipped_hosts"])
             except (EngineError, ProxmoxError, ValueError) as e:
                 job.log(f"✘ {step.name}: {e}")
                 step_ok = False
@@ -250,6 +252,20 @@ def run_pipeline(job: Any, engine: Engine, jd: JobDef, params: dict[str, Any]) -
         job.event("stage", stage=si, status=stage_status)
     job.event("section", stage=None, step=None, host=None, line=len(job.lines))  # the run's own lines again
     return ok
+
+
+def _free_step(rep: StepReporter, engine: Engine, jd: JobDef, step: PipelineStep, hosts: list[str],
+               params: dict[str, Any]) -> bool:
+    opts = check_options(step.action, step.options)
+    filled = freesteps.Filler(engine, rep, jd, step, params)
+    if step.action == "http":
+        return freesteps.http(rep, opts, filled)
+    if step.action == "wait":
+        return freesteps.wait(engine, rep, opts, filled)
+    if not hosts:
+        rep.log("No machine matches the host scope")
+        return True
+    return _per_host(rep, engine, step.action, hosts, opts, None, {}, step.hosts.names, filled)
 
 
 def _run_step(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list[str],
@@ -352,7 +368,8 @@ def _apply(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list[st
 
 
 def _per_host(rep: StepReporter, engine: Engine, a: str, hosts: list[str], opts: dict,
-              modules: list[ModuleSelection] | None, job_secrets: dict, picked: list[str]) -> bool:
+              modules: list[ModuleSelection] | None, job_secrets: dict, picked: list[str],
+              filled: freesteps.Filler | None = None) -> bool:
     if a == "upgrade" and opts.get("pilot"):
         return _staged_upgrade(rep, engine, hosts, opts)
     if a == "restore-test":
@@ -399,6 +416,8 @@ def _per_host(rep: StepReporter, engine: Engine, a: str, hosts: list[str], opts:
             elif a == "space-check":
                 if not engine.space(rep, [h], opts):
                     status = "failed"
+            elif a == "command" and filled:
+                status = freesteps.command(engine, rep, h, opts, filled)
             elif a == "power":
                 engine.power(rep, h, str(opts.get("action", "start")))
             elif a == "vm-backup":

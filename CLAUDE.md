@@ -111,6 +111,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
     offers.py            Which of it fits an app set, with reasons (POST /api/apps/offers)
     publish.py           The address of an app: its DNS record, proxy host and certificate (added to dns.py and proxy.py)
     images.py            Cloud image → verified download → build VM (import-from) → template, one per image
+    freesteps.py         Job steps of one's own: command, http, wait; where params and secrets may go in them
     declared.py          What job steps declare (nas-share, dns-record, dns-machines, proxy-host): find it in all jobs, add, move
     dns.py               DNS records on connections: wanted records, diff with ownership, apply, take over
     proxy.py             Proxy hosts on Nginx Proxy Manager: diff with ownership, store certificates (upload,

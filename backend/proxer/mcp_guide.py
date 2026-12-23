@@ -417,6 +417,9 @@ A job (jobs/<id>.yaml) is stages of steps; each step is an action on a host scop
 4. list_schedules: every cron trigger (jobs, image rebuilds, the drift interval) with next and last run.
 
 Things to know
+- Prefer an existing action or a module. For what neither can do: `command` (own commands as root on every machine of
+  the step, each run again), `http` (one request sent by Proxer) and `wait` (until a port or URL answers);
+  guide('files') has the options. Show the user the commands before you save them, and before the first run.
 - `updates` only checks (and scans for vulnerabilities); `upgrade` installs.
 - hosts.all means every machine there is when the run starts, physical hosts that are connected included.
 - A schedule is a cron expression in the local time of the Proxer container; cron_preview and list_schedules
@@ -455,6 +458,8 @@ Approvals
 A run hands a module a secret only while that use is approved: per place (machine, baseline, job), per secret,
 for one version of the module's files. Saving through these tools approves what you add, as far as you may
 read the secret. A changed module needs a new approval; a run then fails with "may not use the secret ...".
+A job step `command` or `http` that uses a secret is listed as the module `step:<step name>`; changing it
+ends the approval.
 list_secret_approvals shows the state of every use. approve_secret_use only when the user asked for it,
 otherwise tell them (Secrets > Approvals in the UI). revoke_secret_approval withdraws one.
 

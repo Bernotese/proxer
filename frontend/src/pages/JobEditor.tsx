@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react'
 import { api } from '../api'
 import { DnsMachinesFields, DnsRecordFields } from '../components/DnsFields'
+import { CommandFields, HttpFields, WaitFields } from '../components/FreeStepFields'
 import { HostPicker } from '../components/HostPicker'
 import { InputField } from '../components/ModuleInputs'
 import { FolderFields } from '../components/NasFolder'
@@ -10,7 +11,7 @@ import { WebhookPicker } from '../components/WebhookPicker'
 import { AddCopy, inputOf, isStored, moduleKey, moduleLabel, pickable } from '../modules'
 import { go, useDirtyGuard } from '../router'
 import { useRole } from '../me'
-import type { DnsMachinesOpts, DnsRecordOpts, ImageOut, IntegrationOut, JobDef, JobDefAction, MachineRef, Module, NasFolder, NotifyOn, PbsKeep, PipelineStep, ProxyHostOpts, Stage } from '../types'
+import type { CommandOpts, DnsMachinesOpts, DnsRecordOpts, HttpOpts, ImageOut, IntegrationOut, JobDef, JobDefAction, MachineRef, Module, NasFolder, NotifyOn, PbsKeep, PipelineStep, ProxyHostOpts, Stage, WaitOpts } from '../types'
 import { KeepFields } from './Backups'
 import { PipelineGraph } from './JobParts'
 import { KEEP_DEFAULT, copy, curlFor, describeCron, graphFromDef, when } from './jobUtils'
@@ -43,6 +44,9 @@ const ACTIONS: { id: JobDefAction; label: string; help: string }[] = [
   { id: 'pbs-check', label: 'Backup server check', help: 'Backup connections (Proxmox Backup Server): do retention and verification match the connection (read-only)' },
   { id: 'pbs-apply', label: 'Backup server apply', help: 'Backup server: set how many backups stay, garbage collection and verification. No backup is removed by this step itself' },
   { id: 'certificate', label: 'Certificate', help: 'Issue or renew a Let’s Encrypt certificate (Certificates page)' },
+  { id: 'command', label: 'Own commands', help: 'Run your own commands on the machines, for what no other action does' },
+  { id: 'http', label: 'Call a URL', help: 'Send one request, for example to a webhook, and check the answer' },
+  { id: 'wait', label: 'Wait for a service', help: 'Go on when a port accepts connections or a URL answers' },
   { id: 'backup', label: 'Proxer’s own backup', help: 'Back up the workspace and Proxer’s own configuration, not the machines' },
 ]
 const EXTRA = { dns: ['record', 'machines'], proxy: ['host'], nas: ['share'], pbs: [] as string[] }
@@ -52,7 +56,7 @@ const DECLARES: JobDefAction[] = ['dns-record', 'dns-machines', 'proxy-host', 'n
 const CONNECTION: Partial<Record<JobDefAction, { capability: string; word: string }>> = Object.fromEntries(
   ([['dns', 'dns', 'DNS'], ['proxy', 'proxy', 'proxy'], ['nas', 'nas', 'NAS'], ['pbs', 'backup', 'backup']] as const).flatMap(([prefix, capability, word]) => ['check', 'apply', ...EXTRA[prefix]].map((a) => [`${prefix}-${a}`, { capability, word }])),
 )
-const SCOPED: JobDefAction[] = ['configure', 'check', 'deploy', 'apply', 'updates', 'upgrade', 'power', 'service-check', 'space-check', 'vm-backup', 'restore-test']
+const SCOPED: JobDefAction[] = ['configure', 'check', 'deploy', 'apply', 'updates', 'upgrade', 'power', 'service-check', 'space-check', 'vm-backup', 'restore-test', 'command']
 const MODULES: JobDefAction[] = ['configure', 'check', 'deploy']
 
 const newStep = (n = 1): PipelineStep => ({
@@ -151,7 +155,7 @@ export default function JobEditor({ id }: { id?: string }) {
             <Field label="Stage name"><input value={stage.name} onChange={(e) => setStage(si, { ...stage, name: e.target.value })} /></Field>
             <div className="stack tight">
               {stage.steps.map((step, sj) => (
-                <StepEditor key={sj} step={step} index={sj} count={stage.steps.length} vms={vms} mods={mods} images={images} connections={connections}
+                <StepEditor key={sj} params={Object.keys(jd.params)} step={step} index={sj} count={stage.steps.length} vms={vms} mods={mods} images={images} connections={connections}
                   secretsSet={secretsSet}
                   onChange={(s) => setStage(si, { ...stage, steps: stage.steps.map((x, j) => (j === sj ? s : x)) })}
                   onMove={(d) => setStage(si, { ...stage, steps: move(stage.steps, sj, d) })}
@@ -178,7 +182,8 @@ export default function JobEditor({ id }: { id?: string }) {
 }
 
 // --- one step ----------------------------------------------------------------------------------------
-function StepEditor({ step, index, count, vms, mods, images, connections, secretsSet, onChange, onMove, onRemove }: {
+function StepEditor({ params, step, index, count, vms, mods, images, connections, secretsSet, onChange, onMove, onRemove }: {
+  params: string[]
   step: PipelineStep; index: number; count: number; vms: MachineRef[]; mods: Module[]; images: ImageOut[]; connections: IntegrationOut[]; secretsSet: string[]
   onChange: (s: PipelineStep) => void; onMove: (d: number) => void; onRemove: () => void
 }) {
@@ -249,6 +254,9 @@ function StepEditor({ step, index, count, vms, mods, images, connections, secret
       {step.action === 'dns-record' && <DnsRecordFields record={o as DnsRecordOpts} zone={String(connections.find((i) => i.id === step.target)?.config.zone ?? '')} vms={vms} onChange={(r) => set({ options: { ...r } })} />}
       {step.action === 'dns-machines' && <DnsMachinesFields rule={o as DnsMachinesOpts} zone={String(connections.find((i) => i.id === step.target)?.config.zone ?? '')} onChange={(r) => set({ options: { ...r } })} />}
       {step.action === 'proxy-host' && <ProxyHostFields key={step.target} conn={step.target} host={o as ProxyHostOpts} vms={vms} onChange={(h) => set({ options: { ...h } })} />}
+      {step.action === 'command' && <CommandFields o={o as CommandOpts} params={params} onChange={(c) => set({ options: { ...c } })} />}
+      {step.action === 'http' && <HttpFields o={o as HttpOpts} onChange={(h) => set({ options: { ...h } })} />}
+      {step.action === 'wait' && <WaitFields o={o as WaitOpts} vms={vms} onChange={(w) => set({ options: { ...w } })} />}
       {step.action === 'pbs-apply' && (step.target
         ? <>
           <label className="check"><input type="checkbox" checked={!!o.keep} onChange={(e) => { const { keep: _k, ...rest } = o; set({ options: e.target.checked ? { ...rest, keep: KEEP_DEFAULT } : rest }) }} /> <span>Set here how many backups stay. Otherwise the numbers of the connection count.</span></label>

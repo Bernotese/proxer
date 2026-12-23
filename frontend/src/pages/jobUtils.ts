@@ -74,7 +74,7 @@ export function folderText(f: NasFolder, nas?: string | null): string {
   return [`${f.path || 'no folder yet'}${nas ? ` on ${nas}` : ''}`, who && `NFS for ${who.join(', ') || 'nobody yet'}`, f.smb && `SMB as ${f.smb.name || '?'}`].filter(Boolean).join(', ')
 }
 
-const SCOPED = new Set(['configure', 'check', 'updates', 'upgrade', 'power', 'apply', 'deploy', 'service-check', 'space-check', 'vm-backup', 'restore-test'])
+const SCOPED = new Set(['configure', 'check', 'updates', 'upgrade', 'power', 'apply', 'deploy', 'service-check', 'space-check', 'vm-backup', 'restore-test', 'command'])
 export function stepDetail(s: PipelineStep): string {
   const bits: string[] = []
   if (SCOPED.has(s.action)) bits.push(scopeText(s.hosts))
@@ -86,6 +86,9 @@ export function stepDetail(s: PipelineStep): string {
   if (s.action === 'dns-machines') bits.push(`${scopeText(s.hosts)}${s.target ? ` on ${s.target}` : ''}`)
   if (s.action === 'proxy-host') bits.push(hostText(s.options as ProxyHostOpts, s.target))
   if (s.action === 'pbs-apply' && s.options?.keep) bits.push(`keeps ${keepText(s.options.keep as Partial<PbsKeep>)}`)
+  if (s.action === 'command') bits.push(String(s.options?.run ?? '').trim().split('\n')[0].slice(0, 80) || 'no commands yet')
+  if (s.action === 'http') bits.push(`${String(s.options?.method ?? 'GET')} ${String(s.options?.url ?? '')}`.trim())
+  if (s.action === 'wait') bits.push(`until ${s.options?.url ? String(s.options.url) : `${String(s.options?.host ?? '?')}, port ${String(s.options?.port ?? '?')}`} answers`)
   if (s.action === 'image-build') bits.push(s.target || 'every image')
   if (s.action === 'certificate') bits.push(s.target || 'every certificate that is due')
   if (s.modules) bits.push(s.modules.length ? `modules: ${s.modules.map(moduleKey).join(', ')}` : 'no modules')

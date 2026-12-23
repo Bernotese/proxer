@@ -1179,6 +1179,125 @@ class SpaceCheckOpts(_Opts):
     storages: StrictBool = True
 
 
+# --- free steps (engine/freesteps.py) ---
+STEP_ENV_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+HEADER_RE = re.compile(r"^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,100}$")
+# Behind the host anything goes; the host itself is written out, so that no param decides where a secret is sent.
+STEP_URL_RE = re.compile(r"^https?://[^\s/?#@$\\]+([/?#][^\s]*)?$")
+SECRET_URL_RE = re.compile(r"^\$\{secret:[^}\s]+\}[^\s]*$")
+StatusCode = StrictInt | Literal["1xx", "2xx", "3xx", "4xx", "5xx"]
+
+
+def _references(what: str, *texts: str) -> None:
+    """The ${secret:...} references of a step have to be well-formed. Raises ValueError."""
+    from .engine.modules import check_secret_refs
+
+    if errors := [e for t in texts for e in check_secret_refs(t)]:
+        raise ValueError(f"{what}: {'; '.join(errors)}")
+
+
+def _statuses(v: list[Any] | None) -> list[Any] | None:
+    if any(isinstance(c, int) and not 100 <= c <= 599 for c in v or []):
+        raise ValueError("a status code is 100 to 599")
+    return v
+
+
+class CommandOpts(_Opts):
+    """Commands on every machine of the step, run by bash as root. The first one that fails ends them."""
+    # the params of the job are environment variables in it: "$name"
+    run: StrictStr = Field(min_length=1, max_length=20_000)
+    # more variables; values may hold ${secret:name} and ${param}
+    env: dict[str, StrictStr] = Field(default_factory=dict, max_length=50)
+    timeout: StrictInt = Field(300, ge=1, le=7200)  # seconds per machine
+
+    @field_validator("run")
+    @classmethod
+    def _run(cls, v: str) -> str:
+        if not v.strip() or "\x00" in v:
+            raise ValueError("the commands are missing")
+        if "${secret:" in v:
+            raise ValueError("a secret comes in as a variable: put ${secret:...} into env and use \"$NAME\" here")
+        return v
+
+    @field_validator("env")
+    @classmethod
+    def _env(cls, v: dict[str, str]) -> dict[str, str]:
+        for k, text in v.items():
+            if not STEP_ENV_RE.match(k):
+                raise ValueError(f"'{k}': letters, digits and _, not starting with a digit")
+            if len(text) > 4000 or "\x00" in text:
+                raise ValueError(f"{k}: at most 4000 characters")
+            _references(k, text)
+        return v
+
+
+class HttpOpts(_Opts):
+    """One request, sent by Proxer. ${param} works behind the host, ${secret:name} in url, headers and body."""
+    url: StrictStr = Field(max_length=2000)
+    method: Literal["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"] = "GET"
+    headers: dict[str, StrictStr] = Field(default_factory=dict, max_length=30)
+    body: StrictStr | None = Field(None, max_length=50_000)
+    expect: list[StatusCode] | None = Field(None, max_length=20)  # which answers are good; left out = 2xx
+    contains: StrictStr | None = Field(None, min_length=1, max_length=500)  # text the answer has to hold
+    verify: StrictBool = True  # check the certificate
+    timeout: StrictInt = Field(30, ge=1, le=300)
+
+    _codes = field_validator("expect")(_statuses)
+
+    @field_validator("url")
+    @classmethod
+    def _url(cls, v: str) -> str:
+        if not STEP_URL_RE.match(v) and not SECRET_URL_RE.match(v):
+            raise ValueError("a URL like https://example.com/path, without a login and with the host written out, or "
+                             "one from the secret store: ${secret:name}")
+        _references("url", v)
+        return v
+
+    @field_validator("headers")
+    @classmethod
+    def _headers(cls, v: dict[str, str]) -> dict[str, str]:
+        for k, text in v.items():
+            if not HEADER_RE.match(k) or k.lower() in ("host", "content-length", "transfer-encoding", "connection"):
+                raise ValueError(f"'{k}' is not a header that can be set")
+            if len(text) > 4000 or re.search(r"[\r\n\x00]", text):
+                raise ValueError(f"{k}: one line, at most 4000 characters")
+            _references(k, text)
+        return v
+
+    @field_validator("body")
+    @classmethod
+    def _body(cls, v: str | None) -> str | None:
+        _references("body", v or "")
+        return v
+
+
+class WaitOpts(_Opts):
+    """Wait until something answers: a URL, or a TCP port. Asked by Proxer."""
+    url: StrictStr | None = Field(None, max_length=2000)
+    host: StrictStr | None = Field(None, max_length=253)  # a machine by name, a host name or an address
+    port: StrictInt | None = Field(None, ge=1, le=65535)
+    expect: list[StatusCode] | None = Field(None, max_length=20)  # for a URL; left out = 2xx and 3xx
+    verify: StrictBool = True
+    timeout: StrictInt = Field(300, ge=1, le=7200)  # give up after that many seconds
+    interval: StrictInt = Field(5, ge=1, le=300)
+
+    _codes = field_validator("expect")(_statuses)
+
+    @model_validator(mode="after")
+    def _one(self) -> WaitOpts:
+        if bool(self.url) == bool(self.host):
+            raise ValueError("either a url, or a host and a port")
+        if self.host and not self.port:
+            raise ValueError("port: which one of this host")
+        if self.url and self.port:
+            raise ValueError("port: it is part of the url")
+        if self.url and ("${secret:" in self.url or not STEP_URL_RE.match(self.url)):
+            raise ValueError("url: like https://example.com/path, without a login or a secret, the host written out")
+        if self.host and not re.match(r"^(\$\{[a-z_][a-z0-9_]*\}|[A-Za-z0-9._:-])+$", self.host):
+            raise ValueError("host: a machine, a host name or an address")
+        return self
+
+
 class CertificateOpts(_Opts):
     force: StrictBool = False  # renew although the certificate is not due yet
 
@@ -1248,6 +1367,7 @@ OPTION_MODELS: dict[str, type[_Opts]] = {"restore-test": RestoreTestOpts,
                                          "dns-apply": DnsApplyOpts, "proxy-apply": ProxyApplyOpts,
                                          "nas-apply": NasApplyOpts, "pbs-apply": PbsApplyOpts,
                                          "vm-backup": VmBackupOpts, "space-check": SpaceCheckOpts,
+                                         "command": CommandOpts, "http": HttpOpts, "wait": WaitOpts,
                                          "certificate": CertificateOpts,
                                          "apply": ApplyOpts, "deploy": ApplyOpts, "destroy": DestroyOpts,
                                          "drift": DriftOpts, "power": PowerOpts, "upgrade": UpgradeOpts,
@@ -1280,13 +1400,15 @@ JobDefAction = Literal["configure", "check", "apply", "deploy", "plan", "drift",
                        "image-build", "power", "backup", "dns-check", "dns-apply", "dns-record", "dns-machines",
                        "proxy-check", "proxy-apply", "proxy-host", "nas-check", "nas-apply", "nas-share", "pbs-check",
                        "pbs-apply", "vm-backup", "restore-test", "certificate", "service-check",
-                       "space-check"]
+                       "space-check", "command", "http", "wait"]
 # Actions whose `target` names a connection (integrations/<id>.yaml); empty = every enabled connection
 # with that capability (DNS for dns-*, proxy for proxy-*, nas for nas-*, backup for pbs-*).
 INTEGRATION_ACTIONS = ("dns-check", "dns-apply", "dns-record", "dns-machines", "proxy-check", "proxy-apply",
                        "proxy-host", "nas-check", "nas-apply", "nas-share", "pbs-check", "pbs-apply")
 # Steps whose options are the desired state itself, read without a run: no ${param} in them.
 DECLARING = ("dns-record", "dns-machines", "proxy-host", "nas-share", "pbs-apply")
+# Steps for what no other action does. They fill in their params and secrets themselves (engine/freesteps.py).
+FREE = ("command", "http", "wait")
 # Names in the secret store (proxer/vault.py)
 VAULT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,127}$")
 PARAM_RE = re.compile(r"^[a-z_][a-z0-9_]{0,39}$")
@@ -1358,7 +1480,7 @@ class PipelineStep(BaseModel):
                 raise ValueError(f"target: {self.action} needs the connection it is about")
         # Values with a ${param} are checked again at run time, once the param is filled in.
         fixed = {k: v for k, v in self.options.items()
-                 if self.action in DECLARING or not (isinstance(v, str) and "${" in v)}
+                 if self.action in (*DECLARING, *FREE) or not (isinstance(v, str) and "${" in v)}
         if self.action == "upgrade" and "pilot" in self.options and "pilot" not in fixed:
             fixed["pilot"] = "param"  # the pilot comes from a ${param}: the other staged options still count
         check_options(self.action, fixed)

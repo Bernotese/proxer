@@ -19,6 +19,9 @@ SecretAccess), whoever or whatever started it. Schedules and webhooks need no id
 approval is the identity of the run. Withdrawing one takes effect with the next secret a run asks for,
 and a later save does not bring it back; only an explicit approval does.
 
+A job's own steps ``command`` and ``http`` (engine/freesteps.py) use secrets without a module: they stand here as
+``step:<name>``, and their version is the hash of what the step does.
+
 Stored in the vault file (``Vault.edit_grants``), encrypted and out of reach of the workspace's git
 repository: a hand edit in ``vms/`` or ``modules/`` cannot approve itself. A vault without the list (from
 before approvals, or restored from such a backup) gets one for everything the workspace holds, once.
@@ -39,7 +42,7 @@ from jinja2 import TemplateError, nodes
 from .engine.modules import VAULT_REF, Module, ModuleMap, base_id, load_module, make_env, secret_refs
 
 if TYPE_CHECKING:
-    from .models import ModuleSelection
+    from .models import JobDef, ModuleSelection, PipelineStep
     from .store import Store
 
 log = logging.getLogger(__name__)
@@ -195,6 +198,25 @@ class Grants:
             sels = vm.modules if vm else []
         return [(m.key, m.inputs) for m in sels]
 
+    def _steps(self, place: str) -> dict[str, list[PipelineStep]]:
+        """The free steps (command, http) of a job: they use secrets themselves, without a module."""
+        from .engine.freesteps import steps_named
+        from .store import JOB_SECRETS
+
+        if not place.startswith(JOB_SECRETS):
+            return {}
+        jd = next((j for j in self.store.list_jobdefs() if j.id == place[len(JOB_SECRETS):]), None)
+        return steps_named(jd) if jd else {}
+
+    def _version(self, place: str, key: str, mods: dict[str, Module]) -> str:
+        """The version of what uses a secret there: a module, or a step of a job. Empty: it is gone."""
+        from .engine.freesteps import STEP, version_of_step
+
+        if key.startswith(STEP):
+            steps = self._steps(place).get(key)
+            return version_of_step(steps) if steps else ""
+        return version_of(mods[key]) if key in mods else ""
+
     def needs(self, place: str, mods: dict[str, Module]) -> Needs:
         """Every secret the modules of a place use, by module."""
         from .store import input_secret_name
@@ -213,6 +235,9 @@ class Grants:
             prefix = input_secret_name(place, mid, "")
             mine.update({e["name"]: {"generate": False, "env": None} for e in self.store.vault.list(prefix)
                          if e["name"][len(prefix):] in mod.inputs})
+        for key, steps in self._steps(place).items():
+            out[key] = {r["name"]: {"generate": r["generate"], "env": r["env"]}
+                        for r in secret_refs([s.options for s in steps])}
         return {mid: names for mid, names in out.items() if names}
 
     def load(self) -> Table:
@@ -225,7 +250,7 @@ class Grants:
         found: Table = {}
         for place in self.places():
             for mid, names in self.needs(place, mods).items():
-                version = version_of(mods[mid])
+                version = self._version(place, mid, mods)
                 found.setdefault(place, {})[mid] = {
                     n: {"version": version, "by": "migration", "at": now} for n in names}
         with self.store.vault.edit_grants() as table:
@@ -277,7 +302,7 @@ class Grants:
         before: dict[tuple[str, str], tuple[set[str], str]] = {}
         for place in places if places is not None else self.places():
             for mid, names in self.needs(place, mods).items():
-                before[place, mid] = (set(names), version_of(mods[mid]))
+                before[place, mid] = (set(names), self._version(place, mid, mods))
         yield
         mods = self.store.modules()
         exist = set(self.places())
@@ -285,7 +310,7 @@ class Grants:
             for place in sorted({*(places if places is not None else exist), *(table.keys() - exist)}):
                 old = table.pop(place, {})
                 mine = {mid: self._renew(old.get(mid, {}), names, before.get((place, mid), (set(), "")),
-                                         version_of(mods[mid]), may, actor, provided or set(), trusted)
+                                         self._version(place, mid, mods), may, actor, provided or set(), trusted)
                         for mid, names in self.needs(place, mods).items()} if place in exist else {}
                 # a withdrawn approval outlives the reference: removing and adding it again is no way around
                 for mid, names in old.items() if place in exist else []:
@@ -322,7 +347,7 @@ class Grants:
         out = []
         for place in self.places():
             for mid, names in sorted(self.needs(place, mods).items()):
-                version = version_of(mods[mid])
+                version = self._version(place, mid, mods)
                 for name, ref in sorted(names.items()):
                     entry = table.get(place, {}).get(mid, {}).get(name)
                     out.append({"place": place, "module": mid, "secret": name, "generate": ref["generate"],
@@ -337,7 +362,7 @@ class Grants:
     def approve(self, place: str, module: str, secret: str, actor: str, version: str) -> bool:
         """Approve one use for ``version`` of the module. False when the module is another version by now."""
         mods = self.store.modules()
-        if module not in mods or version_of(mods[module]) != version:
+        if not version or self._version(place, module, mods) != version:
             return False
         self.load()
         with self.store.vault.edit_grants() as table:
@@ -374,6 +399,22 @@ class Grants:
                    "changed": "the module changed since the approval"}[state]
             return (f"module '{module}' may not use the secret '{secret}' for {describe(place)}: {why} "
                     "(Secrets > Approvals)")
+
+        return check
+
+    def step_checker(self, jd: JobDef, key: str) -> Callable[[str, str], str | None]:
+        """The same for a free step of a job, as this run has it (the file may have changed meanwhile)."""
+        from .engine.freesteps import STEP, steps_named, version_of_step
+        from .store import JOB_SECRETS
+
+        version = version_of_step(steps_named(jd).get(key, []))
+
+        def check(_: str, secret: str) -> str | None:
+            state = self._state(self.load().get(JOB_SECRETS + jd.id, {}).get(key, {}).get(secret), version)
+            why = {"missing": "this use was never approved", "revoked": "the approval was withdrawn",
+                   "changed": "the step changed since the approval"}.get(state)
+            return why and (f"the step '{key.removeprefix(STEP)}' of the job {jd.id} may not use the secret "
+                            f"'{secret}': {why} (Secrets > Approvals)")
 
         return check
 

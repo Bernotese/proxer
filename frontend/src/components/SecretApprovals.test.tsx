@@ -32,7 +32,7 @@ it('shows open uses first and approves the version that was listed', async () =>
   await show()
   expect(opened).toHaveBeenLastCalledWith(1)
   expect(box.querySelectorAll('tbody tr')).toHaveLength(1)
-  expect(box.textContent).toContain('module changed')
+  expect(box.textContent).toContain('changed')
   await act(async () => buttons('Approve')[0].click())
   expect(calls.decide).toHaveBeenCalledWith('approve', changed)
   expect(opened).toHaveBeenLastCalledWith(0)
