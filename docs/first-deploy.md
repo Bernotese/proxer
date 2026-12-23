@@ -163,7 +163,8 @@ every VM next to your keys, so Proxer can log in even when a machine has its own
 - Disk import from the `import` content type (`import-from=`) needs PVE 8.4 or newer.
 - VMs and build VMs use `q35`, CPU `x86-64-v2-AES`, `virtio-scsi-single`, a serial console
   (Ubuntu cloud images expect it) and the guest agent.
-- Tested on a single node: `default_node` in Settings. Multi-node clusters are not tested.
+- Proxer works with one `default_node` (Settings), the node it was installed on. In a cluster see
+  [Proxmox cluster](user-guide.md#proxmox-cluster).
 
 ## Safety nets
 

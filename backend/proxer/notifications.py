@@ -31,6 +31,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from .integrations.http import ca_context
 from .models import (
     NTFY_TOPIC_RE,
     DiscordChannel,
@@ -96,7 +97,7 @@ def channel_secrets(ch: NotifyChannel) -> list[str]:
 def _ssl_context(tls: IntegrationTLS) -> ssl.SSLContext:
     if tls.ca:
         try:
-            return ssl.create_default_context(cadata=tls.ca)
+            return ca_context(tls.ca)
         except ssl.SSLError as e:
             raise NotifyError("the CA certificate of the channel is not a valid PEM certificate") from e
     ctx = httpx.create_ssl_context()

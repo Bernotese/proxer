@@ -232,6 +232,31 @@ def test_unreachable_host():
     assert res.failed and "No route to host" in res.error
 
 
+def test_waits_for_an_ssh_server_that_is_still_starting():
+    """The guest agent of a new VM can report the address before sshd listens."""
+    class Booting:
+        host = "10.9.9.9"
+        refused = 3
+
+        def run(self, script, timeout=900):
+            if self.refused:
+                self.refused -= 1
+                return Result(255, "", "ssh: connect to host 10.9.9.9 port 22: Connection refused")
+            return Result(0, "debian\n13\ntrixie\namd64\na\n1\n512\n[]\n", "")
+
+    naps: list[float] = []
+    res = run_modules(Booting(), {"name": "a"}, [], {}, {}, NullReporter(), sleep=naps.append)
+    assert not res.error and res.facts["os_id"] == "debian" and len(naps) == 3
+    # a run that only looks does not wait, and one that waits gives up
+    naps.clear()
+    res = run_modules(Booting(), {"name": "a"}, [], {}, {}, NullReporter(), check_only=True, sleep=naps.append)
+    assert "Connection refused" in res.error and not naps
+    dead = Booting()
+    dead.refused = 10_000
+    res = run_modules(dead, {"name": "a"}, [], {}, {}, NullReporter(), sleep=naps.append)
+    assert "Connection refused" in res.error and sum(naps) == 90
+
+
 def test_package_step_scripts():
     conn = Scripted([("dpkg-query", Result(0, "curl\n", ""))])
     step = Package({"name": ["curl", "it's-odd"]})
