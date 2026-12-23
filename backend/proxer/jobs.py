@@ -29,6 +29,7 @@ log = logging.getLogger(__name__)
 Action = Literal["plan", "apply", "configure", "check", "deploy", "destroy", "drift", "image-build", "power",
                  "updates", "upgrade", "dns-check", "dns-apply", "proxy-check", "proxy-apply", "nas-check", "nas-apply",
                  "pbs-check", "pbs-apply", "vm-backup", "vm-restore", "restore-test", "certificate", "service-check",
+                 "space-check",
                  "module-remove", "app-install", "app-remove"]
 Status = Literal["queued", "running", "succeeded", "failed", "cancelled"]
 DONE = ("succeeded", "failed", "cancelled")
@@ -393,6 +394,8 @@ class JobRunner:
                     if job.action == "app-install" else e.remove_app(job, job.target, job.actor)
             elif job.action == "service-check":
                 ok = e.services(job, names)
+            elif job.action == "space-check":
+                ok = e.space(job, names, o)
             elif job.action in ("pbs-check", "pbs-apply"):
                 ok = e.pbs(job, names, apply=job.action == "pbs-apply")
             elif job.action == "vm-backup":

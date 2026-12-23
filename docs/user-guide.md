@@ -516,6 +516,7 @@ only their names. For a self-signed certificate paste its CA under **TLS certifi
 | Git mirror failed | The first background push to the [git remote](#git-remote) that fails, until one works again |
 | Login locked | An address was locked out after five failed logins; at most one message in 15 minutes |
 | Service does not answer | A [service check](#service-checks-does-it-really-answer) that was good fails, or its machine cannot be reached any more; one more message when it answers again |
+| Disk almost full | A [space check](#space-check-warn-before-a-disk-is-full) found a machine or a storage of Proxmox over the limit. Told once, until there is space again |
 | New drift | A drift check found something the check before did not have. The same drift is not repeated; drift that was gone and comes back is new. VMs and physical hosts count alike; a machine that cannot be reached is not drift |
 | New vulnerabilities | An update check found something new, from the severity set under *Checks and alerts* |
 | New updates * | An update check found packages or container images the check before did not have |
@@ -1959,7 +1960,7 @@ lists all runs under `/api/jobs` and the definitions under `/api/job-defs`.
 
 - **Stages** run in order. The **steps** of a stage run one after the other.
 - Each step is one **action** on a **host scope**: `configure`, `check`, `deploy`, `apply`, `plan`,
-  `drift`, `service-check`, `updates`, `upgrade`, `power`, `image-build`, `backup` (Proxer's own files), `vm-backup` (the machines),
+  `drift`, `service-check`, `space-check` ([how full are the disks](#space-check-warn-before-a-disk-is-full)), `updates`, `upgrade`, `power`, `image-build`, `backup` (Proxer's own files), `vm-backup` (the machines),
   `vm-restore` ([puts one back to a backup](#restore-a-machine); never in a job),
   `restore-test` ([tests their backups](#restore-test-does-the-backup-really-work)),
   `dns-check`, `dns-apply`, `dns-record` (one record), `dns-machines` (records for machines), `proxy-check`, `proxy-apply`, `proxy-host` (one proxy host),
@@ -2059,6 +2060,24 @@ The message has the job name, status, duration, trigger, the failed steps and ma
 **Public URL** is set in Settings, a link to the run. Only `https://discord.com/api/webhooks/…`
 (and `discordapp.com`) URLs are accepted; the URL never appears in logs or API answers. If Discord
 cannot be reached, the run's log says so and its status does not change.
+
+### Space check: warn before a disk is full
+
+The page **Storage** shows how full the disks of your machines are. **Warn me** there creates the job `disk-space`: every
+hour it looks at every machine and at every storage of Proxmox, and fails when one is at least 85% full. Nothing is
+installed on the machines, and nothing is changed there.
+
+The job is an ordinary one with the step **Space check** (`space-check`). In its editor you choose the machines, the
+limit (**Warn when used**, `max_used`) and whether the storages of Proxmox count too (`storages`). For another limit on
+some machines add a second step. A step that fails stops the job, so a space check in front of an upgrade keeps it from
+running on a full disk.
+
+- To be told, add a channel under [Notifications](#notifications) with the event **Disk almost full** (a channel from
+  before this existed gets the message as *Any run failed*). A disk is reported once, and again only after it was two
+  points below the limit in between. A scheduled job that finds only what it found before fails quietly.
+- Counted are local disks, network shares are not. The space of a pool shared by several datasets counts once.
+- Machines that are off in the spec are left out. One that should run and cannot be asked fails the step.
+- *Check now* on the page Storage does the same at once, with the limit of 85%.
 
 ### History
 
@@ -2321,7 +2340,7 @@ route of the API that is not on the short list below.
 | Images | `list_images`, `image_catalog`, `preview_image`, `save_image`, `delete_image` |
 | Runs | `start_job`, `get_job`, `list_jobs`, `cancel_job`, `rerun_job` |
 | Job definitions and schedules | `list_job_defs`, `get_job_def`, `save_job_def`, `change_job_step`, `delete_job_def`, `run_job_def`, `preview_hosts`, `list_schedules`, `cron_preview` |
-| Updates and services | `get_updates`, `get_vm_updates`, `get_vulnerabilities`, `get_service_checks` |
+| Updates and services | `get_updates`, `get_vm_updates`, `get_vulnerabilities`, `get_service_checks`, `get_space` |
 | Connections | `list_integrations`, `list_integration_types`, `get_integration`, `save_integration`, `delete_integration`, `test_integration`, `add_dns_record`, `add_dns_machines`, `move_dns_to_job`, `adopt_dns_record`, `get_proxy`, `get_proxy_options`, `add_proxy_host`, `move_proxy_to_job`, `adopt_proxy_host`, `list_proxy_import`, `preview_proxy_import`, `import_proxy_hosts`, `get_nas`, `get_nas_overview`, `adopt_nas_item`, `list_nas_shares`, `share_nas_folder`, `add_nas_folder`, `move_nas_to_job`, `list_nas_updates` |
 | Backups of Proxer itself | `get_own_backup`, `run_own_backup`, `set_own_backup_target` |
 | Backups | `list_backups`, `get_backup_server`, `get_backup_setup`, `create_backup_setup` |

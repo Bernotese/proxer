@@ -59,16 +59,21 @@ def test_a_limited_account_sees_its_machines_only(team):
         {"vm": n, "level": "guest", "module": "timezone"} for n in ("test01", "prod01")]})
     for n in ("test01", "prod01"):
         c.main.store.save_update(n, {"vm": n})
+        c.main.engine.space_state.record(n, [{"name": "/", "percent": 90}], None)
+    step = {"name": "space", "action": "space-check"}
+    jd = {"id": "watch", "name": "about prod01", "stages": [{"name": "s", "steps": [step]}]}
+    assert c.put("/api/job-defs/watch", json=jd).status_code == 200
     hidden = done(c, start(c, "deploy", "prod01"))
     c.post("/api/secrets", json={"name": "prod/key", "value": "example"})
     group(c, ["test01"], "read")
     assert olga.get("/api/auth/me").json()["machines"] == {"test01": ["read"]}
     for path in ("vms", "hosts", "status", "plan", "rollout", "open-changes", "drift", "updates", "vulns", "jobs",
-                 "job-defs", "service-checks", "modules", "modules/timezone", "images", "settings", "baseline",
+                 "job-defs", "service-checks", "space", "modules", "modules/timezone", "images", "settings", "baseline",
                  "secrets", "secrets/usage", "secret-approvals", "nodes"):
         r = olga.get(f"/api/{path}")
         assert r.status_code == 200, (path, r.text)
         assert "prod01" not in r.text, path
+    assert [m["name"] for m in olga.get("/api/space").json()["machines"]] == ["test01"]
     assert "test01" in olga.get("/api/plan").text and "test01" in olga.get("/api/modules/timezone").text
     # what lists every machine, or what happened to them, is closed
     for path in ("vms/prod01", "vms/prod01/status", "vms/prod01/updates", "files", "files/content?path=vms/prod01.yaml",
@@ -357,7 +362,7 @@ def test_every_route_is_open_filtered_or_closed_on_purpose(env):  # noqa: F811
         GET vms/{name}|PUT vms/{name}|DELETE vms/{name}|GET vms/{name}/status|GET vms/{name}/updates|GET hosts
         GET hosts/{name}|PUT hosts/{name}|DELETE hosts/{name}|GET hosts/{name}/analysis|POST hosts/{name}/preview
         POST hosts/{name}/check|POST hosts/{name}/analyze|GET status|GET plan|GET rollout|GET open-changes|GET drift
-        GET updates|GET vulns|GET service-checks|GET backups|GET restore-tests|GET restore-tests/{test_id}
+        GET updates|GET vulns|GET service-checks|GET space|GET backups|GET restore-tests|GET restore-tests/{test_id}
         POST restore-tests/{test_id}/finish|POST restore-tests/{test_id}/notes|POST restore-tests/{test_id}/look
         POST preview|POST plan/preview|POST images/preview
         POST cron/preview|POST drift/adopt|GET jobs|GET jobs/{job_id}

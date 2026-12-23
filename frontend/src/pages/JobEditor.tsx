@@ -23,6 +23,7 @@ const ACTIONS: { id: JobDefAction; label: string; help: string }[] = [
   { id: 'plan', label: 'Plan', help: 'What an apply would change (read-only)' },
   { id: 'drift', label: 'Drift check', help: 'Compare Proxmox and the guests with the spec' },
   { id: 'service-check', label: 'Service check', help: 'Do the services answer? Asks the service checks of the modules (read-only)' },
+  { id: 'space-check', label: 'Space check', help: 'How full are the disks of the machines and the storages of Proxmox? Fails when one is over the limit (read-only)' },
   { id: 'updates', label: 'Update check', help: 'Pending apt packages and container images' },
   { id: 'upgrade', label: 'Upgrade', help: 'Install updates (apt, compose stacks), reboot if wanted' },
   { id: 'power', label: 'Power', help: 'Start, stop, shut down or reboot the machines' },
@@ -51,7 +52,7 @@ const DECLARES: JobDefAction[] = ['dns-record', 'dns-machines', 'proxy-host', 'n
 const CONNECTION: Partial<Record<JobDefAction, { capability: string; word: string }>> = Object.fromEntries(
   ([['dns', 'dns', 'DNS'], ['proxy', 'proxy', 'proxy'], ['nas', 'nas', 'NAS'], ['pbs', 'backup', 'backup']] as const).flatMap(([prefix, capability, word]) => ['check', 'apply', ...EXTRA[prefix]].map((a) => [`${prefix}-${a}`, { capability, word }])),
 )
-const SCOPED: JobDefAction[] = ['configure', 'check', 'deploy', 'apply', 'updates', 'upgrade', 'power', 'service-check', 'vm-backup', 'restore-test']
+const SCOPED: JobDefAction[] = ['configure', 'check', 'deploy', 'apply', 'updates', 'upgrade', 'power', 'service-check', 'space-check', 'vm-backup', 'restore-test']
 const MODULES: JobDefAction[] = ['configure', 'check', 'deploy']
 
 const newStep = (n = 1): PipelineStep => ({
@@ -256,6 +257,17 @@ function StepEditor({ step, index, count, vms, mods, images, connections, secret
         : <p className="muted small">Pick one connection to set here how many backups stay.</p>)}
       {step.action === 'proxy-apply' && (
         <label className="check"><input type="checkbox" checked={o.delete !== false} onChange={(e) => opt('delete', e.target.checked)} /> remove proxy hosts Proxer owns that are no longer wanted, and superseded certificate uploads</label>
+      )}
+      {step.action === 'space-check' && (
+        <div className="stack tight">
+          <Field label="Warn when used (%)" hint="A disk or storage this full fails the step. Channels hear of it once, until there is space again">
+            <input type="number" min={1} max={99} value={typeof o.max_used === 'number' ? o.max_used : ''} placeholder="85" onChange={(e) => {
+              const { max_used: _m, ...rest } = o
+              set({ options: e.target.value ? { ...rest, max_used: Number(e.target.value) } : rest })
+            }} />
+          </Field>
+          <label className="check"><input type="checkbox" checked={o.storages !== false} onChange={(e) => opt('storages', e.target.checked)} /> also check the storages of Proxmox</label>
+        </div>
       )}
       {step.action === 'vm-backup' && (
         <div className="row gap">

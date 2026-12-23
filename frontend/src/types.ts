@@ -494,11 +494,18 @@ export type ApiToken = {
 export type Connection = { pinned_endpoint: string | null; tls: 'ca' | 'system' | 'off'; ca_file: string | null }
 /** A storage of the default node, as Proxmox reports it. */
 export type ProxmoxStorage = { storage: string; content?: string; node?: string; status?: string; plugintype?: string; shared?: number; disk?: number; maxdisk?: number }
+/** GET /api/space: what the last space check found. `low`: over the limit of that check. */
+export type SpaceDisk = { name: string; type: string; size: number; used: number; free: number; percent: number; limit: number; low: boolean }
+export type SpaceFound = { checked: number; read: number | null; error: string | null; disks: SpaceDisk[] }
+export type SpaceReport = {
+  machines: ({ name: string } & SpaceFound)[]; storages: SpaceFound | null
+  jobs: { id: string; name: string; enabled: boolean; schedules: string[] }[]
+}
 export type NodesInfo = { ok: boolean; error?: string; nodes?: Record<string, unknown>[]; storages?: ProxmoxStorage[]; bridges?: string[] }
 
 export type JobAction = 'plan' | 'apply' | 'configure' | 'check' | 'deploy' | 'destroy' | 'drift' | 'image-build' | 'power'
   | 'updates' | 'upgrade' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply'
-  | 'pbs-check' | 'pbs-apply' | 'vm-backup' | 'vm-restore' | 'restore-test' | 'certificate' | 'service-check' | 'module-remove'
+  | 'pbs-check' | 'pbs-apply' | 'vm-backup' | 'vm-restore' | 'restore-test' | 'certificate' | 'service-check' | 'space-check' | 'module-remove'
   | 'app-install' | 'app-remove'
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 export type Job = {
@@ -524,7 +531,7 @@ export type JobFull = Job & { log: string[]; events: JobEvent[]; pipeline: Pipel
 export type JobDefAction = 'configure' | 'check' | 'apply' | 'deploy' | 'plan' | 'drift' | 'updates' | 'upgrade'
   | 'image-build' | 'power' | 'backup' | 'dns-check' | 'dns-apply' | 'dns-record' | 'dns-machines'
   | 'proxy-check' | 'proxy-apply' | 'proxy-host' | 'nas-check' | 'nas-apply'
-  | 'nas-share' | 'pbs-check' | 'pbs-apply' | 'vm-backup' | 'restore-test' | 'certificate' | 'service-check'
+  | 'nas-share' | 'pbs-check' | 'pbs-apply' | 'vm-backup' | 'restore-test' | 'certificate' | 'service-check' | 'space-check'
 export type HostScope = { all: boolean; names: string[]; tags: string[]; exclude: string[] }
 export type PipelineStep = {
   name: string; action: JobDefAction; hosts: HostScope; modules: ModuleSelection[] | null

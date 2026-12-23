@@ -54,7 +54,7 @@ export const KIND_LOOK: Record<'vm' | 'container' | 'host', Look> = { vm: ['serv
 export const AREA_HUE: Record<string, string> = { overview: 'blue', apps: 'pink', machines: 'teal', network: 'purple', storage: 'coral', activity: 'blue', blocks: 'blue', settings: 'gray' }
 
 const RUN: Record<string, Look> = {
-  check: ['eye', 'purple'], drift: ['eye', 'purple'], 'service-check': ['activity', 'purple'], apply: ['server', 'blue'], deploy: ['play', 'blue'], configure: ['wrench', 'blue'],
+  check: ['eye', 'purple'], drift: ['eye', 'purple'], 'service-check': ['activity', 'purple'], 'space-check': ['disc', 'purple'], apply: ['server', 'blue'], deploy: ['play', 'blue'], configure: ['wrench', 'blue'],
   'vm-backup': ['disc', 'coral'], 'vm-restore': ['disc', 'coral'], 'restore-test': ['disc', 'coral'], power: ['power', 'gray'], destroy: ['trash', 'gray'], 'module-remove': ['modules', 'gray'], 'app-remove': ['grid', 'gray'],
   pipeline: ['jobs', 'pink'], 'image-build': ['image', 'teal'], updates: ['updates', 'teal'], upgrade: ['updates', 'teal'], 'app-install': ['grid', 'pink'], certificate: ['shield', 'purple'],
 }

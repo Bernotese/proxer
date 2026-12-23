@@ -123,6 +123,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
     vulns.py             Vulnerability scan: package inventory matched against OSV.dev
     certs.py             Let's Encrypt: Certbot run (DNS-01 with hooks), renewal timing, vault entry, deploy job
     dnscheck.py          Minimal DNS client: is a TXT record on the zone's authoritative name servers
+    space.py             Space check: disks of the machines (df) and storages of Proxmox, the last result
     servicechecks.py     Service checks of a module (http, tcp, service, command): lint, script, asking
     ssh.py               OpenSSH client wrapper, one shared connection per guest (LocalConnection for tests)
     cron.py              Cron parser; service.py: the Engine object used by API, jobs and scheduler

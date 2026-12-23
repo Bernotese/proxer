@@ -157,8 +157,8 @@ NOT_RECORDED: dict[str, str] = {
 }
 
 # Runs that change nothing. On a schedule they come many times a day and would bury the rest.
-READING_RUNS = {"plan", "check", "drift", "updates", "service-check", "dns-check", "proxy-check", "nas-check",
-                "pbs-check"}
+READING_RUNS = {"plan", "check", "drift", "updates", "service-check", "space-check", "dns-check", "proxy-check",
+                "nas-check", "pbs-check"}
 RUN_VIA = {"schedule": "schedule", "hook": "hook", "certificate": "system", "resume": "system"}
 
 

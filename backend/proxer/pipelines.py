@@ -43,7 +43,8 @@ from .store import JOB_SECRETS
 log = logging.getLogger(__name__)
 
 # Actions that run per machine and so draw one box per host.
-PER_HOST = {"configure", "check", "updates", "upgrade", "power", "service-check", "vm-backup", "restore-test"}
+PER_HOST = {"configure", "check", "updates", "upgrade", "power", "service-check", "space-check", "vm-backup",
+            "restore-test"}
 ON_PROXMOX = {"power", "vm-backup", "restore-test"}  # not about the guest: one that is off is not left out
 # Actions whose host scope matters at all (apply/deploy limit the plan to these machines).
 SCOPED = PER_HOST | {"apply", "deploy"}
@@ -259,6 +260,12 @@ def _run_step(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list
     modules = None
     if step.modules is not None:
         modules = [m.model_copy(update={"inputs": substitute(dict(m.inputs), params)}) for m in step.modules]
+    if a == "space-check":
+        ok = _per_host(rep, engine, a, hosts, opts, None, job_secrets, step.hosts.names)
+        rep.at(None)
+        if opts.get("storages") is False or cancelled(rep):
+            return ok
+        return engine.space_storages(rep, opts) and ok
     if a in PER_HOST or a == "deploy":
         if a in PER_HOST and not hosts:
             rep.log("No machine matches the host scope")
@@ -388,6 +395,9 @@ def _per_host(rep: StepReporter, engine: Engine, a: str, hosts: list[str], opts:
                     status = "failed"
             elif a == "service-check":
                 if not engine.services(rep, [h]):
+                    status = "failed"
+            elif a == "space-check":
+                if not engine.space(rep, [h], opts):
                     status = "failed"
             elif a == "power":
                 engine.power(rep, h, str(opts.get("action", "start")))

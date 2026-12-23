@@ -15,13 +15,13 @@ import yaml
 from pydantic import ValidationError
 
 from ..grants import freeze
-from ..models import VM, App, Certificate, Host, Machine, ModuleSelection, PipelineStep
+from ..models import SPACE_LIMIT, VM, App, Certificate, Host, Machine, ModuleSelection, PipelineStep
 from ..openchanges import OpenChanges
 from ..proxmox import ProxmoxClient, ProxmoxError, StatusService
 from ..restoretests import RestoreTests
 from ..servicechecks import ServiceChecks
 from ..store import BASELINE_SECRETS, JOB_SECRETS, Store, input_secret_name
-from . import EngineError, Reporter, appupdate, cancelled, publish
+from . import EngineError, Reporter, appupdate, cancelled, publish, space
 from .appsets import APP_SECRETS, AppSetError, Derived, with_requires
 from .containers import ensure_login
 from .images import ImageBuilder
@@ -69,6 +69,7 @@ class Engine:
         self.template_http = None  # tests put an httpx.Client here (download of a container template)
         # The service checks of every machine and what they said last (proxer/servicechecks.py)
         self.service_state = ServiceChecks(store.state_dir / "service-checks")
+        self.space_state = space.SpaceState(store.state_dir / "space.json")
         # The reports of the restore tests, and the copies they made (engine/restoretest.py)
         self.restores = RestoreTests(store.state_dir / "restore-tests")
         self.restores.remove = self._remove_copy
@@ -176,6 +177,7 @@ class Engine:
                 # Also after a replace: the rebuilt guest has a new host key and maybe a new address.
                 self.forget_host_key(name, vmid)
                 self.service_state.forget(name)  # nothing of what was checked is installed there yet
+                self.space_state.forget(name)
                 self.open.created(name, vmid)
                 self.store.record_address(name, vmid, [])
                 self.store.set_vmid(name, vmid)
@@ -210,6 +212,7 @@ class Engine:
                     for name, vmid in applier.destroyed:
                         self.forget_host_key(name, vmid)
                         self.service_state.forget(name)
+                        self.space_state.forget(name)
                         self.open.orphan_gone(name, vmid)
                         if (out.get(name) or {}).get("vm_id") in (vmid, str(vmid)):
                             out.pop(name, None)
@@ -277,6 +280,7 @@ class Engine:
                     applier.destroy(vp.vmid or 0, vp.node, vp.vm.name, container=vp.vm.is_container)
                     self.forget_host_key(vp.vm.name, vp.vmid)
                     self.service_state.forget(vp.vm.name)
+                    self.space_state.forget(vp.vm.name)
                     self.open.destroyed(vp.vm.name)
                     out = self.store.load_outputs()
                     out.pop(vp.vm.name, None)
@@ -778,6 +782,74 @@ class Engine:
             view = self.service_state.view(name)
             ok = ok and not view["error"] and all(x["status"] == "ok" for x in view["checks"])
         return ok
+
+    # --- space ------------------------------------------------------------------------
+    def space(self, r: Reporter, names: list[str] | None = None, opts: dict[str, Any] | None = None) -> bool:
+        """The run ``space-check``: how full are the disks of these machines (None: of every one, and the storages
+        of Proxmox)? False when one is over the limit or could not be asked."""
+        opts = opts or {}
+        machines = {m.name: m for m in self.store.list_machines()}
+        if names is not None and (unknown := sorted(set(names) - machines.keys())):
+            raise EngineError(f"no machine named {', '.join(unknown)} in the spec")
+        ok = True
+        c = self._client_or_none()
+        try:
+            for name in names if names is not None else machines:
+                if cancelled(r):
+                    r.log("! cancelled: the remaining machines are skipped")
+                    return False
+                vm = machines[name]
+                left_alone, down = self._not_now(vm, c)
+                if left_alone:
+                    r.log(f"– {name}: skipped, {left_alone}")
+                    r.event("host", vm=name, status="skipped", note=left_alone)
+                    continue
+                disks: list[dict] = []
+                host = None if down else self.address(vm, c)
+                if not host:
+                    down = down or "no address yet (static IP, or a running guest agent, is needed)"
+                else:
+                    disks, down = space.ask(self.connect(vm, str(host)))
+                ok = self._space_found(r, name, disks, down, opts) and ok
+        finally:
+            if c:
+                c.close()
+        if names is None and opts.get("storages") is not False:
+            ok = self.space_storages(r, opts) and ok
+        return ok
+
+    def space_storages(self, r: Reporter, opts: dict[str, Any] | None = None) -> bool:
+        """How full the storages of Proxmox are, on every node."""
+        disks: list[dict] = []
+        silent: list[str] = []
+        error = None
+        try:
+            c = self.client()
+            try:
+                disks, silent = space.storages(c.get("/cluster/resources") or [])
+            finally:
+                c.close()
+        except ProxmoxError as e:
+            error = str(e)
+        for name in silent:
+            r.log(f"! storage {name}: Proxmox does not say how full it is (not reachable?)")
+        return self._space_found(r, None, disks, error, opts or {})
+
+    def _space_found(self, r: Reporter, name: str | None, disks: list[dict], error: str | None, opts: dict) -> bool:
+        limit = int(opts.get("max_used", SPACE_LIMIT))
+        found = self.space_state.record(name, disks, error, limit)
+        what = name or "Proxmox storages"
+        if error:
+            r.log(f"✘ {what}: {error}")
+            r.event("space", vm=name, disk=None, status="error", new=found["new_error"])
+            return False
+        for d in found["disks"]:
+            r.log(f"{'✘' if d['full'] else '✔'} {what} · {d['name']}: {d['percent']}% used, "
+                  f"{d['free'] / 2**30:.1f} of {d['size'] / 2**30:.1f} GiB free"
+                  + (f" (limit {limit}%)" if d["full"] else ""))
+            r.event("space", vm=name, disk=d["name"], percent=d["percent"], status="full" if d["full"] else "ok",
+                    new=d["new"])
+        return not any(d["full"] for d in found["disks"])
 
     def _not_now(self, vm: Machine, c: ProxmoxClient | None) -> tuple[str | None, str | None]:
         """(why a machine is left alone on purpose, why it cannot be reached although it should run)."""
