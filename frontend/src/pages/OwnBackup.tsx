@@ -8,14 +8,14 @@ import type { NasShareOffers, OwnBackup } from '../types'
 import { ago, when } from './jobUtils'
 
 /** The backups of Proxer itself: the archives in its container, and their copies on the NAS. */
-export default function OwnBackupCard() {
+export default function OwnBackupCard({ refresh = 0 }: { refresh?: number }) {
   const { canWrite, admin } = useRole()
   const [data, setData] = useState<OwnBackup | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [form, setForm] = useState(false)
-  const load = () => api.ownBackup().then(setData).catch((e) => setError((e as Error).message))
-  useEffect(() => { void load() }, [])
+  const load = () => api.ownBackup().then((d) => { setData(d); setError(null) }).catch((e) => setError((e as Error).message))
+  useEffect(() => { void load() }, [refresh])
 
   const run = async () => {
     setBusy('Backing up…'); setError(null)
@@ -52,30 +52,30 @@ export default function OwnBackupCard() {
           <li><Led tone={local.newest ? 'ok' : 'warn'} label={local.newest ? 'ok' : 'none yet'} />
             <span>In the container: {local.newest ? <>{local.count} {local.count === 1 ? 'backup' : 'backups'}, the newest <span title={when(local.newest.time)}>{ago(local.newest.time)}</span>, {fmtBytes(local.newest.size)}</> : 'none yet'}
               {!data.encrypted && <div className="warn-text small">Not encrypted. Run <code>proxer backup --set-passphrase</code> in the container and keep the passphrase somewhere else.</div>}</span></li>
-          <li><Led tone={!target.nfs ? 'off' : !last ? 'warn' : last.ok ? 'ok' : 'bad'} label={!target.nfs ? 'off' : !last ? 'no copy yet' : last.ok ? 'ok' : 'failed'} />
+          <li><Led tone={!target.nfs ? 'off' : !last || (last.ok && last.error) ? 'warn' : last.ok ? 'ok' : 'bad'} label={!target.nfs ? 'off' : !last ? 'no copy yet' : last.ok ? 'ok' : 'failed'} />
             <span className="grow">On the NAS: {!target.nfs ? <span className="muted">no copy. If the disk of the container is lost, so are these backups.</span> : <>
               <span className="mono small">{target.nfs}</span>
-              <div className={last && !last.ok ? 'bad-text small' : 'muted small'}>{!last ? 'No copy yet.' : last.ok ? <>{last.copies} {last.copies === 1 ? 'copy' : 'copies'}, the newest <span title={when(last.checked)}>{ago(last.checked)}</span>{target.keep ? `; the newest ${target.keep} stay` : '; all of them stay'}</> : <>{ago(last.checked)}: {last.error}</>}</div></>}</span>
+              <div className={last && !last.ok ? 'bad-text small' : 'muted small'}>{!last ? 'No copy yet.' : last.ok ? <>{last.copies === null ? 'Copied' : <>{last.copies} {last.copies === 1 ? 'copy' : 'copies'}, the newest</>} <span title={when(last.checked)}>{ago(last.checked)}</span>{target.keep ? `; the newest ${target.keep} stay` : '; all of them stay'}{last.error && <span className="warn-text"> ({last.error})</span>}</> : <>{ago(last.checked)}: {last.error}</>}</div></>}</span>
             {admin && !form && (target.nfs
               ? <span className="row gap"><button className="small" disabled={!!busy} onClick={() => setForm(true)}>Change…</button><button className="small" disabled={!!busy} onClick={stop}>Stop</button></span>
               : data.encrypted && <button className="small primary" disabled={!!busy} onClick={() => setForm(true)}>Copy to the NAS…</button>)}</li>
         </ul>
-        {form && <TargetForm keep={target.keep} busy={busy} onCancel={() => setForm(false)} onSave={setUp} />}
+        {form && <TargetForm keep={target.keep} nfs={target.nfs} managed={data.managed} busy={busy} onCancel={() => setForm(false)} onSave={setUp} />}
       </div>
     </Card>
   )
 }
 
-function TargetForm({ keep: keepNow, busy, onCancel, onSave }: { keep: number; busy: string | null; onCancel: () => void; onSave: (b: { nas?: string; dataset?: string; nfs?: string; keep: number }) => void }) {
+function TargetForm({ keep: keepNow, nfs: nfsNow, managed, busy, onCancel, onSave }: { keep: number; nfs: string; managed?: OwnBackup['managed']; busy: string | null; onCancel: () => void; onSave: (b: { nas?: string; dataset?: string; nfs?: string; keep: number }) => void }) {
   const [nas, setNas] = useState<NasShareOffers['nas'] | null>(null)
-  const [where, setWhere] = useState<'nas' | 'nfs'>('nas')
-  const [conn, setConn] = useState('')
-  const [dataset, setDataset] = useState('')
-  const [nfs, setNfs] = useState('')
+  const [where, setWhere] = useState<'nas' | 'nfs'>(nfsNow && !managed ? 'nfs' : 'nas')
+  const [conn, setConn] = useState(managed?.nas ?? '')
+  const [dataset, setDataset] = useState(managed?.dataset ?? '')
+  const [nfs, setNfs] = useState(managed ? '' : nfsNow)
   const [keep, setKeep] = useState(keepNow)
   const pick = (id: string, list = nas) => { setConn(id); setDataset(`${list?.find((n) => n.id === id)?.pools[0] ?? 'tank'}/proxer`) }
   useEffect(() => {
-    api.nasShares().then((r) => { setNas(r.nas); if (r.nas.length) pick(r.nas[0].id, r.nas); else setWhere('nfs') }).catch(() => { setNas([]); setWhere('nfs') })
+    api.nasShares().then((r) => { setNas(r.nas); if (managed) return; if (r.nas.length) pick(r.nas[0].id, r.nas); else setWhere('nfs') }).catch(() => { setNas([]); setWhere('nfs') })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the form opens
   }, [])
   if (!nas) return <p className="muted small" role="status">Reading the NAS…</p>

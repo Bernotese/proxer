@@ -362,7 +362,8 @@ does the rest. `GET /api/nas-updates` keeps its answer in the connection's state
 NFS, so `nfs3.py` is a small NFSv3 client: portmap, mountd and nfsd over TCP, `AUTH_SYS` as root, from a source port below
 1024 (servers demand one), which is why the services and the `proxer` command keep `CAP_NET_BIND_SERVICE`. A copy is written
 as `<name>.part`, read back, compared by SHA-256 and renamed; then the oldest beyond `keep` go, matched by the strict name of
-an archive. A plain archive is never sent. The result is in `.proxer/own-backup.json`. Faked in `tests/fakenfs.py` with real
+an archive. A plain archive is never sent, and none is restored from a share. A lock
+(`.proxer/own-backup.lock`) keeps service and command apart, the file `.proxer-owner` on the share two installations. The result is in `.proxer/own-backup.json`. Faked in `tests/fakenfs.py` with real
 sockets.
 
 **Backups (`integrations/pbs.py`, `engine/backups.py`, `backups_api.py`).**

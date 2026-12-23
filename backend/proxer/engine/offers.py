@@ -177,7 +177,8 @@ def nas_shares(state: dict[str, dict]) -> list[dict[str, Any]]:
     for conn, st in sorted(state.items()):
         for i in ((st or {}).get("nas") or {}).get("items") or []:
             if i.get("kind") == "nfs" and i.get("status") in ("ok", "foreign", "conflict", "update"):
+                now = i.get("there") or i  # how it is on the NAS, not how it is wanted
                 out.append({"connection": conn, "path": str(i.get("path") or i.get("key")),
-                            "clients": [str(c) for c in i.get("clients") or []],
-                            "readonly": bool(i.get("readonly")), "enabled": i.get("enabled", True) is not False})
+                            "clients": [str(c) for c in now.get("clients") or []],
+                            "readonly": bool(now.get("readonly")), "enabled": now.get("enabled", True) is not False})
     return out

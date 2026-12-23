@@ -20,7 +20,6 @@ NAME = "proxer-20260101-0300{:02}.tar.gz.enc"
 def nfs(monkeypatch):
     fake = FakeNfs()
     monkeypatch.setattr(nfs3, "PORTMAP_PORT", fake.port)
-    monkeypatch.setattr(nfs3.time, "sleep", lambda s: None)
     yield fake
     fake.close()
 
@@ -50,7 +49,8 @@ def test_files_go_there_and_come_back(nfs):
     assert nfs.modes["a"] == 0o600
 
 
-def test_a_busy_server_is_asked_again_and_a_restart_is_no_success(nfs):
+def test_a_busy_server_is_asked_again_and_a_restart_is_no_success(nfs, monkeypatch):
+    monkeypatch.setattr(nfs3.time, "sleep", lambda s: None)
     nfs.fail[8] = [nfs3.JUKEBOX, nfs3.JUKEBOX]
     with Share("127.0.0.1", "/mnt/tank/proxer") as s:
         s.write("a", io.BytesIO(b"x"))
@@ -82,29 +82,46 @@ def test_what_is_a_share():
 # --- the copy -----------------------------------------------------------------------------------------
 def test_copy_checks_it_and_thins_out_only_its_own_files(nfs, archive):
     old = [NAME.format(i) for i in range(4)]
-    others = ["notes.txt", "proxer-old.tar.gz.enc", "proxer-20260101-030000.tar.gz"]
+    others = ["notes.txt", NAME.format(5) + "\n", "proxer-old.tar.gz.enc", "proxer-20260101-030000.tar.gz"]
     left, fresh = f".{NAME.format(1)}.part", ".proxer-29990101-000000.tar.gz.enc.part"
     nfs.files = dict.fromkeys([*old, *others, left, fresh], b"x")
-    out = nasbackup.copy(archive, OwnBackup(nfs=SHARE, keep=3))
-    assert out == {"file": archive.name, "size": 200_000, "copies": 3}
+    out = nasbackup.copy(archive, OwnBackup(nfs=SHARE, keep=3), "me")
+    assert out == {"file": archive.name, "size": 200_000, "copies": 3, "error": None}
     assert nfs.files[archive.name] == archive.read_bytes()
-    assert set(nfs.files) == {archive.name, *old[2:], *others, fresh}
-    nasbackup.copy(archive, OwnBackup(nfs=SHARE, keep=0))
+    assert set(nfs.files) == {archive.name, *old[2:], *others, fresh, nasbackup.OWNER}
+    nasbackup.copy(archive, OwnBackup(nfs=SHARE, keep=0), "me")
     assert set(old[2:]) < set(nfs.files)
 
 
 def test_a_damaged_copy_removes_nothing_and_never_gets_its_name(nfs, archive):
     nfs.files, nfs.damage = {NAME.format(1): b"x"}, True
     with pytest.raises(NfsError, match="differs"):
-        nasbackup.copy(archive, OwnBackup(nfs=SHARE, keep=1))
+        nasbackup.copy(archive, OwnBackup(nfs=SHARE, keep=1), "me")
     assert NAME.format(1) in nfs.files and archive.name not in nfs.files
+
+
+def test_a_folder_belongs_to_one_proxer(nfs, archive):
+    nasbackup.copy(archive, OwnBackup(nfs=SHARE), "me")
+    nfs.files[NAME.format(1)] = b"x"
+    before = dict(nfs.files)
+    with pytest.raises(NfsError, match="another Proxer"):
+        nasbackup.copy(archive, OwnBackup(nfs=SHARE, keep=1), "you")
+    assert nfs.files == before
+    nfs.files[nasbackup.OWNER] = b""  # writing it was interrupted
+    assert nasbackup.copy(archive, OwnBackup(nfs=SHARE, keep=1), "you")["copies"] == 1
+
+
+def test_old_copies_that_stay_are_no_failed_copy(nfs, archive):
+    nfs.files, nfs.fail[12] = {NAME.format(1): b"x"}, [13]
+    out = nasbackup.copy(archive, OwnBackup(nfs=SHARE, keep=1), "me")
+    assert archive.name in nfs.files and "old ones were not removed" in out["error"]
 
 
 def test_a_plain_archive_stays_here(nfs, tmp_path):
     p = tmp_path / "proxer-20260101-030000.tar.gz"
     p.write_bytes(b"x")
     with pytest.raises(ValueError, match="not encrypted"):
-        nasbackup.copy(p, OwnBackup(nfs=SHARE))
+        nasbackup.copy(p, OwnBackup(nfs=SHARE), "me")
     assert nfs.calls == [] and nfs.files == {}
 
 
@@ -143,17 +160,44 @@ def test_set_up_on_the_nas_then_copy(own):
     assert r.status_code == 200, r.text
     assert r.json()["last"]["ok"] and r.json()["last"]["copies"] == 1 and r.json()["local"]["count"] == 1
     assert shares(own) == {}  # not offered to machines
-    assert list(own.nfs.files) == [r.json()["local"]["newest"]["file"]]
+    assert r.json()["managed"] == {"nas": "nas", "dataset": "tank/proxer"}
+    assert [n for n in own.nfs.files if n != nasbackup.OWNER] == [r.json()["local"]["newest"]["file"]]
     # a settings form from before this setting must not switch it off
     s = own.get("/api/settings").json()
     del s["own_backup"]
     assert own.put("/api/settings", json=s).json()["own_backup"]["nfs"] == SHARE
 
 
-def test_a_failed_copy_is_told_and_the_archive_stays(own):
+def test_the_share_of_the_backups_is_for_proxer_only(own, monkeypatch):
+    from proxer import own_backup_api
+
+    own.post("/api/vms", json={"name": "web01", "networks": [{"mode": "static", "address": "192.168.1.5/24"}]})
+    save(own)
+    target = {"nas": "nas", "dataset": "tank/proxer"}
+    assert own.post("/api/own-backup/target", json=target).status_code == 200
+    r = own.post("/api/integrations/nas/nas/share", json={"path": "/mnt/tank/proxer", "machines": ["web01"]})
+    assert r.status_code == 409 and "for Proxer only" in r.json()["detail"]
+    # a new address takes the place of the old one
+    monkeypatch.setattr(own_backup_api, "own_address", lambda host: "10.0.0.9")
+    assert own.post("/api/own-backup/target", json=target).status_code == 200
+    assert own.get("/api/integrations/nas").json()["config"]["nfs"][0]["clients"] == ["10.0.0.9"]
+    # a share that others may mount is not taken, and stays as it is
+    r = own.post("/api/integrations/nas/nas/share", json={"path": "/mnt/tank/apps", "machines": ["web01"]})
+    assert r.status_code == 200
+    r = own.post("/api/own-backup/target", json={"nas": "nas", "dataset": "tank/apps"})
+    assert r.status_code == 409 and "open to others" in r.json()["detail"]
+    assert own.get("/api/own-backup").json()["target"]["nfs"] == SHARE
+
+
+def test_a_failed_copy_is_told_and_the_archive_stays(own, monkeypatch):
+    from proxer.main import notifier
+
+    told = []
+    monkeypatch.setattr(notifier, "emit", lambda event, msg: told.append((event, msg.title)))
     assert own.post("/api/own-backup/target", json={"nfs": SHARE}).status_code == 200
     own.nfs.exports.clear()
     r = own.post("/api/own-backup/run")
+    assert told == [("backup_failed", "Backup failed: Proxer itself")]
     assert r.status_code == 502 and "on this machine only" in r.json()["detail"]
     state = own.get("/api/own-backup").json()
     assert state["local"]["count"] == 1 and not state["last"]["ok"] and "not open" in state["last"]["error"]
@@ -189,6 +233,10 @@ def test_restore_from_the_share(own, monkeypatch, tmp_path, capsys):
     assert cli._restore(SHARE, force=True) == 0
     assert (fresh / "proxer.yaml").exists()
     assert not list(fresh.parent.glob(".restore-*"))
+    own.nfs.files[NAME.format(1).replace("2026", "2999")] = b"\x1f\x8b plain"
+    capsys.readouterr()
+    assert cli._restore(SHARE, force=True) == 1
+    assert "not an encrypted backup" in capsys.readouterr().err
     own.nfs.exports.clear()
     assert cli._restore(SHARE, force=True) == 1
     assert "not open" in capsys.readouterr().err
@@ -249,6 +297,25 @@ def test_a_share_for_a_machine_with_its_dataset(c):  # noqa: F811
     assert r.status_code == 409 and "take it over" in r.json()["detail"]
 
 
+def test_a_share_that_is_not_ours_or_off_or_not_applied(c):  # noqa: F811
+    c.post("/api/vms", json={"name": "web01", "networks": [{"mode": "static", "address": "192.168.1.5/24"}]})
+    c.fake.add("tank/media")
+    c.fake.do_sharing_nfs_create({"path": "/mnt/tank/media", "comment": "", "hosts": ["192.168.1.9"], "networks": [],
+                                  "ro": False, "enabled": True})
+    save(c, datasets=[{"name": "tank/off"}], nfs=[
+        {"path": "/mnt/tank/media", "machines": ["web01"]},
+        {"path": "/mnt/tank/off", "machines": ["web01"], "enabled": False}])
+    for path, why in (("/mnt/tank/media", "take it over"), ("/mnt/tank/off", "switched off")):
+        r = c.post("/api/integrations/nas/nas/share", json={"path": path, "machines": ["web01"]})
+        assert r.status_code == 409 and why in r.json()["detail"]
+    off = shares(c, "web01")["/mnt/tank/off"]
+    assert (off["state"], off["open"]) == ("disabled", "no")
+    # the last check knows how the share is, not only how it is wanted
+    run(c, "nas-check", "nas")
+    c.fake.login_answer = "EXPIRED"
+    assert shares(c, "web01")["/mnt/tank/media"]["open"] == "pending"
+
+
 def test_a_nas_that_is_away_shows_the_shares_of_the_last_check(c):  # noqa: F811
     c.fake.add("tank/media")
     c.fake.do_sharing_nfs_create({"path": "/mnt/tank/media", "comment": "", "hosts": [], "networks": [],
@@ -269,6 +336,9 @@ def test_updates_of_the_nas_are_asked_for_every_few_hours_only(c):  # noqa: F811
     assert asked() == 1
     c.fake.answers["update.status"] = {"code": "NORMAL", "error": None, "status": {"new_version": None}}
     assert c.get("/api/nas-updates?fresh=true").json()["nas"][0]["available"] is None and asked() == 2
+    c.fake.answers["update.status"] = {"code": "ERROR", "error": {"reason": "no route"}, "status": None}
+    row = c.get("/api/nas-updates?fresh=true").json()["nas"][0]
+    assert row["error"] and row["version"] == "TrueNAS-25.10.9"
     c.fake.login_answer = "EXPIRED"
     row = c.get("/api/nas-updates?fresh=true").json()["nas"][0]
     assert "expired" in row["error"] and row["version"] == "TrueNAS-25.10.9"

@@ -307,7 +307,10 @@ def _run_step(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list
         if res.get("status") == "succeeded":
             rep.log(f"✔ backup written to {res['file']}")
             if res["copy"]:
-                rep.log(f"✔ copied to {res['copy']['target']} ({res['copy']['copies']} there)")
+                rep.log(f"✔ copied to {res['copy']['target']}" + (f" ({res['copy']['copies']} there)"
+                                                                  if not res["copy"]["error"] else ""))
+                if res["copy"]["error"]:
+                    rep.log(f"  ! {res['copy']['error']}")
             return True
         rep.log(f"✘ backup failed: {res.get('error')}")
         return False

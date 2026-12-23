@@ -31,6 +31,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit
 
 from pydantic import ValidationError
 
@@ -103,26 +104,42 @@ class Look:
     pools: list[str]
     datasets: list[Dataset]
     nfs: list[NfsShare]
+    owned: set[int] = field(default_factory=set)  # ids of the shares that are Proxer's
+
+
+def share_source(integ: Integration, path: str) -> str:
+    """An NFS share of a NAS connection as a machine names it: ``server:/path``."""
+    host = urlsplit(integ.endpoint).hostname or ""
+    return f"{f'[{host}]' if ':' in host else host}:{path.rstrip('/')}"
 
 
 def with_share(look: Look, path: str, *, machines: list[str] | None = None, clients: list[str] | None = None,
-               comment: str = "", access: str = "root") -> dict[str, Any]:
+               comment: str = "", access: str = "root", only: bool = False) -> dict[str, Any]:
     """The connection's config with an NFS share of ``path`` that these machines and clients may mount. A share it
     wants already gets them added and stays as it is otherwise; a new one also brings its dataset, and the ones
     above it, when they are not on the NAS. ``access``: root of a new share's clients, root by default: a new
-    dataset belongs to root, so with ``squash`` nobody could write to it."""
+    dataset belongs to root, so with ``squash`` nobody could write to it. ``only``: the share is for these clients
+    alone; one that lets others in is refused, a single other address counts as the client's former one."""
     cfg = look.config.model_copy(deep=True)
     path = path.rstrip("/")
     who = {"machines": machines or [], "clients": clients or []}
     spec = next((s for s in cfg.nfs if s.path == path), None)
+    there = [s for s in look.nfs if s.path.rstrip("/") == path]
+    if there and not any(s.id in look.owned for s in there):
+        raise ShareError(f"the share {path} is on the NAS already and not managed by Proxer: take it over on the page "
+                         "Storage first")
     if spec is not None:
-        if not spec.everyone:
+        if only:
+            if spec.everyone or spec.machines or spec.networks or len(spec.clients) > 1:
+                raise ShareError(f"the share {path} is open to others as well: use another dataset, or remove them "
+                                 "from the share on the page Storage first")
+            spec.clients, spec.access, spec.readonly, spec.enabled = who["clients"], "root", False, True
+        elif not spec.enabled:
+            raise ShareError(f"the share {path} is switched off: switch it on on the page Storage first")
+        elif not spec.everyone:
             spec.machines += [m for m in who["machines"] if m not in spec.machines]
             spec.clients += [c for c in who["clients"] if c not in spec.clients]
         return cfg.model_dump(mode="json", exclude_defaults=True)
-    if any(s.path.rstrip("/") == path for s in look.nfs):
-        raise ShareError(f"the share {path} is on the NAS already and not managed by Proxer: take it over on the page "
-                         "Storage first")
     if not any(d.mountpoint == path for d in look.datasets):
         name = path.removeprefix("/mnt/")
         there = {d.name for d in look.datasets} | {d.name for d in cfg.datasets} | set(look.pools)
@@ -387,6 +404,8 @@ class Diff:
             self._item(kind, key, "create", info=info)
             return None
         diffs = changes(have)
+        if diffs and kind == "nfs":
+            info = {**info, "there": _nfs_info(have)}  # what the machines meet until it is applied
         if not diffs:
             self._item(kind, key, "ok", have, info=info)
         elif self.owned.has(have):
@@ -505,7 +524,8 @@ class NasRunner:
         """Pools, datasets and NFS shares as they are now."""
         p = self.open(integ)
         try:
-            return Look(p.config, p.list_pools(), p.list_datasets(), p.list_nfs())
+            owned = Owned.load(self.store.integration_state(integ.id), p.nas_id())
+            return Look(p.config, p.list_pools(), p.list_datasets(), p.list_nfs(), set(owned.nfs))
         finally:
             p.close()
 

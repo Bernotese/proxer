@@ -14,13 +14,12 @@ import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from typing import Any, Literal
-from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError, field_validator
 
 from . import auditlog
-from .engine.nas import Adopt, Look, NasRunner, ShareError, desired_nfs, with_share
+from .engine.nas import Adopt, Look, NasRunner, ShareError, desired_nfs, share_source, with_share
 from .engine.offers import may_mount, nas_shares
 from .engine.service import Engine
 from .integrations import IntegrationError, parse_config, provider_class
@@ -186,19 +185,18 @@ def register(app: FastAPI, *, store: Store, engine: Engine, get_integration: Cal
             known = {s["path"].rstrip("/") for s in there}
             there += [{"path": p, "clients": None, "readonly": w.spec.readonly, "enabled": w.spec.enabled}
                       for p, w in wanted.items() if p not in known]
-            host = urlsplit(integ.endpoint).hostname or ""
             for s in there:
                 path, w = s["path"].rstrip("/"), wanted.get(s["path"].rstrip("/"))
-                will = w is not None and (w.spec.everyone or machine in w.spec.machines
+                will = w is not None and w.spec.enabled and (w.spec.everyone or machine in w.spec.machines
                                           or may_mount(address, [*w.hosts, *w.spec.networks, "-"]))
                 now = s["clients"] is not None and s["enabled"] and may_mount(address, s["clients"])
-                source = f"{f'[{host}]' if ':' in host else host}:{path}"
+                source = share_source(integ, path)
                 if source == own:
                     continue
                 shares.append({
                     "connection": integ.id, "nas": row["name"], "path": path,
                     "source": source, "readonly": s["readonly"],
-                    "state": "planned" if s["clients"] is None else "shared" if s["enabled"] else "disabled",
+                    "state": "disabled" if not s["enabled"] else "planned" if s["clients"] is None else "shared",
                     "managed": w is not None, "comment": w.spec.comment if w else "",
                     "open": None if not machine else "yes" if now else "pending" if will
                     else "no" if address else "unknown"})
@@ -209,9 +207,11 @@ def register(app: FastAPI, *, store: Store, engine: Engine, get_integration: Cal
         """Let machines mount an NFS share: a share the connection wants gets them added, any other path becomes a
         new share (root of these machines stays root on it), with its dataset when there is none. One commit; the
         NAS changes with the next nas-apply run. 409: a share that is on the NAS already but not managed by Proxer
-        (take it over first), no such pool, or a machine without a known address."""
+        (take it over first), the one with Proxer's own backups, no such pool, or a machine without a known address."""
         integ, _ = _nas(integration_id)
         auditlog.note(f"{integration_id}: {body.path}", f"for {', '.join(body.machines)}")
+        if share_source(integ, body.path) == store.load_settings().own_backup.nfs:
+            raise HTTPException(409, f"{body.path} holds the backups of Proxer itself and is for Proxer only")
         for name in body.machines:
             m = store.try_machine(name)
             if m is None:
@@ -220,14 +220,16 @@ def register(app: FastAPI, *, store: Store, engine: Engine, get_integration: Cal
                 raise HTTPException(409, f"{name} has no known address yet: give it a fixed one, or roll it out first")
         try:
             look = NasRunner(store, engine.address, actor(request)).look(integ)
-            config = with_share(look, body.path, machines=list(dict.fromkeys(body.machines)))
+            with store.lock:  # what was saved while the NAS answered stays
+                integ, look.config = _nas(integration_id)
+                config = with_share(look, body.path, machines=list(dict.fromkeys(body.machines)))
+                put_integration(integ.id, integ.model_copy(update={"config": config}), request)
         except IntegrationError as e:
             raise error(e) from None
         except ValidationError as e:
             raise HTTPException(422, "; ".join(x["msg"] for x in e.errors())) from None
         except ShareError as e:
             raise HTTPException(409, str(e)) from None
-        put_integration(integ.id, integ.model_copy(update={"config": config}), request)
         return get_nas(integration_id)
 
     @app.post("/api/integrations/{integration_id}/nas/adopt")

@@ -808,6 +808,8 @@ export type OwnBackupTarget = { nfs: string; keep: number }
 export type OwnBackup = {
   local: { folder: string; count: number; newest: { file: string; time: number; size: number; encrypted: boolean } | null }
   encrypted: boolean; target: OwnBackupTarget
+  /** the connection and dataset of the target, when it is a share of a connection */
+  managed?: { nas: string; dataset: string } | null
   last: { target: string; checked: number; ok: boolean; error: string | null; file: string | null; size: number | null; copies: number | null } | null
 }
 

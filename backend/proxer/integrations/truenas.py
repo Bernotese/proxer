@@ -318,7 +318,11 @@ class TrueNAS(NasProvider):
 
     def update_status(self) -> dict[str, Any]:
         self.rpc  # noqa: B018 - logs in, which reads the version
-        return {"version": self.version, "update": self._update()}
+        try:
+            update = self._update()
+        except IntegrationError as e:  # the version is known all the same
+            update = {"available": None, "url": None, "error": str(e)}
+        return {"version": self.version, "update": update}
 
     def _read(self, method: str, *params: Any, what: str) -> Any:
         return self.rpc.call(method, *params, what=what, timeout=READ_TIMEOUT)

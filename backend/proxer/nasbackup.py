@@ -10,13 +10,18 @@ the oldest copies beyond ``keep`` are removed; only files named like Proxer's ow
 """
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import hashlib
+import io
 import json
 import logging
 import os
 import re
 import tempfile
 import time
+import uuid
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -29,8 +34,10 @@ from .nfs3 import NfsError, Share, split
 
 log = logging.getLogger(__name__)
 STATE = "own-backup.json"
-ARCHIVE_RE = re.compile(r"^proxer-\d{8}-\d{6}\.tar\.gz\.enc$")
-PART_RE = re.compile(r"^\.proxer-\d{8}-\d{6}\.tar\.gz\.enc\.part$")
+ARCHIVE_RE = re.compile(r"^proxer-\d{8}-\d{6}\.tar\.gz\.enc\Z")
+PART_RE = re.compile(r"^\.proxer-\d{8}-\d{6}\.tar\.gz\.enc\.part\Z")
+OWNER = ".proxer-owner"  # in the folder on the share: which Proxer's copies are there
+ID_FILE = "own-backup-id"
 PART_AGE = 24 * 3600
 
 
@@ -74,13 +81,47 @@ def _remember(workspace: Path, state: dict[str, Any]) -> None:
         log.warning("the result of the backup copy was not saved: %s", e.strerror)
 
 
-def copy(archive: Path, conf: OwnBackup) -> dict[str, Any]:
-    """Put one archive on the share and thin out there. Returns {file, size, copies}; raises NfsError or OSError."""
+def _identity(workspace: Path) -> str:
+    """Names this Proxer on the share. It is part of the workspace, so a restored Proxer goes on with its copies."""
+    file = workspace / ".proxer" / ID_FILE
+    with contextlib.suppress(FileNotFoundError):
+        if have := file.read_text().strip():
+            return have
+    file.parent.mkdir(exist_ok=True)
+    file.write_text((new := uuid.uuid4().hex) + "\n")
+    return new
+
+
+@contextlib.contextmanager
+def _alone(workspace: Path) -> Iterator[None]:
+    """One backup at a time, also between the service and the command: each would thin out the other's copy."""
+    (workspace / ".proxer").mkdir(exist_ok=True)
+    with open(workspace / ".proxer" / "own-backup.lock", "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def _claim(share: Share, owner: str) -> None:
+    """The folder is for the copies of one Proxer: another one would thin out what is not its own."""
+    if any(e.name == OWNER for e in share.list()):
+        have = b"".join(share.read(OWNER)).decode(errors="replace").strip()
+        if have == owner:
+            return
+        if have:  # empty: writing it was interrupted
+            raise NfsError("another Proxer keeps its backups in this folder: use a folder of its own for each. If that "
+                           f"Proxer is gone, delete the file {OWNER} there; its copies then count as this one's")
+    share.write(OWNER, io.BytesIO(f"{owner}\n".encode()))
+
+
+def copy(archive: Path, conf: OwnBackup, owner: str) -> dict[str, Any]:
+    """Put one archive on the share and thin out there. Returns {file, size, copies, error}: ``error`` when the copy
+    is there but old ones could not be removed. Raises NfsError or OSError when there is no copy."""
     if not ARCHIVE_RE.match(archive.name):
         raise ValueError("the backup is not encrypted, so it stays on this machine: run `proxer backup "
                          "--set-passphrase` in the container first")
     part, digest = f".{archive.name}.part", hashlib.sha256()
     with Share(*split(conf.nfs)) as share:
+        _claim(share, owner)
         with open(archive, "rb") as f:
             size = share.write(part, f)
             f.seek(0)
@@ -92,21 +133,34 @@ def copy(archive: Path, conf: OwnBackup) -> dict[str, Any]:
         if back.digest() != digest.digest():
             raise NfsError("the copy on the share differs from the backup")
         share.rename(part, archive.name)
-        files = share.list()
-        copies = [e.name for e in files if ARCHIVE_RE.match(e.name)]
-        old = [n for n in copies if n != archive.name][:max(len(copies) - conf.keep, 0)] if conf.keep else []
-        # what an interrupted copy left behind (by the age in its name: the clocks may differ)
-        limit = time.strftime(".proxer-%Y%m%d-%H%M%S", time.localtime(time.time() - PART_AGE))
-        stale = [e.name for e in files if PART_RE.match(e.name) and e.name < limit]
-        for name in old + stale:
-            share.remove(name)
-    return {"file": archive.name, "size": size, "copies": len(copies) - len(old)}
+        done = {"file": archive.name, "size": size, "copies": None, "error": None}
+        try:
+            done["copies"] = _thin_out(share, archive.name, conf.keep)
+        except (OSError, ValueError) as e:
+            done["error"] = f"the copy is there, but old ones were not removed: {e}"
+            log.warning("backup %s copied to %s, but old copies were not removed: %s", archive.name, conf.nfs, e)
+        return done
+
+
+def _thin_out(share: Share, new: str, keep: int) -> int:
+    """Remove the oldest copies beyond ``keep`` and what interrupted ones left. Returns how many stay."""
+    files = share.list()
+    copies = [e.name for e in files if ARCHIVE_RE.match(e.name)]
+    old = [n for n in copies if n != new][:max(len(copies) - keep, 0)] if keep else []
+    # what an interrupted copy left behind (by the age in its name: the clocks may differ)
+    limit = time.strftime(".proxer-%Y%m%d-%H%M%S", time.localtime(time.time() - PART_AGE))
+    stale = [e.name for e in files if PART_RE.match(e.name) and e.name < limit]
+    for name in old + stale:
+        share.remove(name)
+    return len(copies) - len(old)
 
 
 def back_up(workspace: Path, config_dir: Path, keep: int = 14, vault_key: Path | None = None,
             passphrase_file: Path | None = None) -> tuple[Path, dict[str, Any] | None]:
     """A backup of Proxer in its usual folder and, when a share is set, a copy there. Returns the archive and the
     copy's state (None: no share). Raises what create_backup raises, CopyError when only the copy failed."""
+    with contextlib.suppress(OSError):
+        _identity(workspace)  # before the archive, which is to hold it
     out = create_backup(workspace, config_dir, default_dest(workspace), keep, vault_key=vault_key,
                         passphrase_file=passphrase_file)
     state: dict[str, Any] = {"target": "", "checked": time.time(), "ok": False, "error": None, "file": None,
@@ -116,7 +170,8 @@ def back_up(workspace: Path, config_dir: Path, keep: int = 14, vault_key: Path |
         if not conf.nfs:
             return out, None
         state["target"] = conf.nfs
-        state |= copy(out, conf) | {"ok": True}
+        with _alone(workspace):
+            state |= copy(out, conf, _identity(workspace)) | {"ok": True}
     except (OSError, ValueError) as e:
         state["error"] = str(e)
         log.warning("the backup was not copied to %s: %s", state["target"] or "the share", e)

@@ -310,8 +310,10 @@ To mount a share on a machine: `GET /api/nas-shares?machine=<name>` gives `sourc
 machines}`, then the run `nas-apply` with `options.delete: false`. `GET /api/nas-updates`: updates of TrueNAS itself, shown only.
 
 Copies of Proxer's own backups go to `own_backup: {nfs: "server:/path", keep: 30}` in `proxer.yaml` (`nfs: ""` = none, `keep:
-0` = all). Set it with `POST /api/own-backup/target` (admin), which also makes the dataset and the share; `GET
-/api/own-backup` says how the last copy went. Only encrypted archives are copied.
+0` = all). Set it with `POST /api/own-backup/target` (admin): `{nas, dataset}` only writes the wanted dataset and share, so
+run `nas-apply` for the connection in the answer's `apply` with `options.delete: false` and wait for it; `{nfs}` names a share
+that is there (`apply` is null: no run). Then `POST /api/own-backup/run` makes the first copy. `GET /api/own-backup` says how
+the last copy went. The share is for one Proxer alone. Only encrypted archives are copied.
 
 ### Backup connection (`type: pbs`, Proxmox Backup Server 4)
 

@@ -794,7 +794,8 @@ def _backup(dest: str | None, keep: int) -> int:
         return 1
     print(out)
     if copy:
-        print(f"Copied to {copy['target']} ({copy['copies']} there)", file=sys.stderr)
+        print(f"Copied to {copy['target']}" + (f": {copy['error']}" if copy["error"] else f" ({copy['copies']} there)"),
+              file=sys.stderr)
     if out.name.endswith(ENC_SUFFIX):
         print(f"Encrypted with the passphrase in {BACKUP_PASSPHRASE_FILE}. That file is not in the archive: "
               "without the passphrase the archive cannot be restored.", file=sys.stderr)
@@ -888,6 +889,7 @@ def _unreadable(e: PermissionError, given: list[str | None]) -> str:
 
 
 def _restore(archive: str, force: bool, passphrase_file: str | None = None, backup_token: bool = False) -> int:
+    from .backup import is_encrypted
     from .config import WORKSPACE
     from .nasbackup import fetch, is_source
 
@@ -900,6 +902,10 @@ def _restore(archive: str, force: bool, passphrase_file: str | None = None, back
         print(e, file=sys.stderr)
         return 1
     try:
+        if not is_encrypted(fetched):  # only the passphrase proves that it is from Proxer
+            print(f"{archive} is not an encrypted backup. From a share only encrypted ones are restored; copy the file "
+                  "here yourself if you know where it is from.", file=sys.stderr)
+            return 1
         print(f"Fetched {fetched.name.split('-', 2)[-1]} from {archive}", file=sys.stderr)
         return _restore_file(str(fetched), force, passphrase_file, backup_token)
     finally:

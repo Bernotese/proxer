@@ -53,6 +53,21 @@ it('sets the NAS up, applies it and makes the first copy', async () => {
   expect(text()).toContain('3 copies')
 })
 
+it('Change starts from what is set', async () => {
+  calls.ownBackup = async () => data({ target: { nfs: 'nas.lab:/mnt/fast/keep', keep: 5 }, managed: { nas: 'second', dataset: 'fast/keep' }, last })
+  await show()
+  await click('Change…')
+  await click('Save and copy now')
+  expect(ran[0]).toEqual(['target', { nas: 'second', dataset: 'fast/keep', keep: 5 }])
+  calls.ownBackup = async () => data({ ...onNas, last: { ...last, error: 'old ones were not removed' } })
+  await act(async () => root.render(null))
+  await show()
+  expect(text()).toContain('old ones were not removed')
+  await click('Change…')
+  await click('Save and copy now')
+  expect(ran[3]).toEqual(['target', { nfs: 'nas.lab:/mnt/tank/proxer', keep: 30 }])
+})
+
 it('offers no copy while backups are not encrypted', async () => {
   calls.ownBackup = async () => data({ encrypted: false })
   await show()

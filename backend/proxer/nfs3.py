@@ -304,8 +304,10 @@ class Share:
             offset += len(data)
             if data:
                 yield data
-            if eof or not data:
+            if eof:
                 return
+            if not data:
+                raise NfsError(f"reading {name}: the server stopped before the end of the file")
 
     def rename(self, old: str, new: str) -> None:
         self._call(14, self._name(old) + self._name(new), f"renaming {old}")

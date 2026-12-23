@@ -2527,7 +2527,11 @@ own_backup:
   the event *backup failed* goes to your notification channels.
 - Nothing is mounted: an unprivileged container may not mount NFS. Proxer speaks NFS version 3 itself, so the server has to
   offer version 3 (TrueNAS does by default).
-- When the container gets another address, open **Change…** and save again, or correct the share on the NAS.
+- When the container gets another address, open **Change…** and save again: the new address replaces the old one. For a share
+  you made yourself, correct it on the NAS.
+- **One folder per Proxer.** Proxer marks the folder with a file `.proxer-owner` and refuses one that another Proxer uses:
+  each would remove the other's copies. The mark is part of the backup, so a restored Proxer goes on with its folder. A share
+  that lets others in as well is refused too when Proxer is to manage it.
 
 ### The last backup before a replace
 
@@ -2622,7 +2626,8 @@ You need the archive and its passphrase. After losing the container:
    ```
 
 With copies on the NAS, steps 2 and 3 need no file: `proxer restore nas.lab:/mnt/tank/proxer --force` takes the newest copy,
-`proxer restore nas.lab:/mnt/tank/proxer/<archive> --force` that one. The share has to let the address of the new container in.
+`proxer restore nas.lab:/mnt/tank/proxer/<archive> --force` that one. The share has to let the address of the new container in. From a share only encrypted archives are
+restored: the passphrase proves that they are yours.
 
 `proxer restore` recognises an encrypted archive by itself. It takes the passphrase from
 `--passphrase-file FILE`, else from this machine's passphrase file if that one opens the archive,

@@ -81,6 +81,15 @@ it('adds nothing when the NAS refuses', async () => {
   expect(lines()).toEqual([])
 })
 
+it('adds nothing when the run succeeds but the NAS still keeps the machine out', async () => {
+  shares = [share('/mnt/tank/apps', { open: 'no' })]
+  calls.shareWithMachines = async () => {}
+  await show()
+  await click('Open to web01 and add')
+  expect(text()).toContain('is not open to web01')
+  expect(lines()).toEqual([])
+})
+
 it('does not offer to open what Proxer does not manage, or without the right to', async () => {
   shares = [share('/mnt/tank/apps', { open: 'no', managed: false })]
   await show()

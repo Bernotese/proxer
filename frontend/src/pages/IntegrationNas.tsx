@@ -294,7 +294,7 @@ export default function NasSection({ conn, said, canWrite, onSaved }: {
         })}
       {editing && (
         <Editor
-          kind={editing.kind} spec={editing.spec} isNew={editing.index < 0} exists={editing.exists} vms={vms} paths={paths}
+          kind={editing.kind} spec={editing.spec} isNew={editing.index < 0} exists={editing.exists} vms={vms} paths={paths} known={!!rep && !rep.error}
           taken={(lists[FIELD[editing.kind]] as Spec[]).filter((_, i) => i !== editing.index).map((s) => nameOf(editing.kind, s))}
           onClose={() => setEditing(null)}
           onSave={async (spec, dataset) => {
@@ -364,8 +364,8 @@ function Section({ title, kind, empty, head, rows, cells, editable, busy, onAdd,
 }
 
 // --- editors ----------------------------------------------------------------------------------------------
-function Editor({ kind, spec, isNew, exists, vms, paths, taken, onClose, onSave }: {
-  kind: NasShareKind; spec: Spec; isNew: boolean; exists: boolean; vms: MachineRef[]; paths: string[]; taken: string[]
+function Editor({ kind, spec, isNew, exists, vms, paths, known, taken, onClose, onSave }: {
+  kind: NasShareKind; spec: Spec; isNew: boolean; exists: boolean; vms: MachineRef[]; paths: string[]; known: boolean; taken: string[]
   onClose: () => void; onSave: (s: Spec, dataset?: string) => Promise<string | null>
 }) {
   const [start] = useState<Spec>(() => ({ ...BLANK[kind], ...spec }))
@@ -385,7 +385,7 @@ function Editor({ kind, spec, isNew, exists, vms, paths, taken, onClose, onSave 
       : !!name && (nfs.everyone || nfs.machines.length + nfs.clients.length + nfs.networks.length > 0) && (nfs.access !== 'all' || !!nfs.map_user)
   // a share for a folder that is no dataset yet: most of the time the dataset is what is missing
   const path = kind === 'dataset' ? '' : (value as NasNfsSpec | NasSmbSpec).path.trim().replace(/\/+$/, '')
-  const missing = isNew && paths.length > 0 && !paths.includes(path) ? /^\/mnt\/([^/\s]+(?:\/[^/\s]+)+)$/.exec(path)?.[1] : undefined
+  const missing = isNew && known && !paths.includes(path) ? /^\/mnt\/([^/\s]+(?:\/[^/\s]+)+)$/.exec(path)?.[1] : undefined
   const [withDataset, setWithDataset] = useState(true)
   const submit = async () => {
     setSaving(true)

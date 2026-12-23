@@ -34,22 +34,23 @@ export default function NfsShares({ text, machine, onAdd }: { text: string; mach
   const latest = useRef(add)
   useEffect(() => { latest.current = add })
   if (!data?.nas.length) return null
-  /** Lets the machine in and applies it on the NAS; shares that nothing wants any more stay (delete: false). */
+  /** Lets the machine in, applies it on the NAS and adds the line once the NAS says so: a run can succeed and leave a
+      conflict alone. Shares that nothing wants any more stay (delete: false). */
   const share = async (nas: string, path: string) => {
     setBusy(path); setError(null)
     try {
       await api.shareWithMachines(nas, path, [machine!])
       await jobEnd((await api.startJob('nas-apply', nas, { delete: false })).id)
+      const now = await api.nasShares(machine)
+      setData(now)
+      const made = now.shares.find((s) => s.connection === nas && s.path === path)
+      if (made?.open !== 'yes') throw new Error(`The run is done, but ${path} is not open to ${machine} on the NAS. The page Storage says why.`)
+      latest.current(made)
       return true
-    } catch (e) { setError((e as Error).message); return false } finally { await load(); setBusy(null) }
+    } catch (e) { setError((e as Error).message); await load(); return false } finally { setBusy(null) }
   }
-  const open = async (s: NasShareOffer) => { if (await share(s.connection, s.path)) latest.current(s) }
   const create = async () => {
-    const path = form!.path.trim().replace(/\/+$/, '')
-    if (!await share(form!.nas, path)) return
-    const made = (await api.nasShares(machine).catch(() => null))?.shares.find((s) => s.connection === form!.nas && s.path === path)
-    if (made) latest.current(made)
-    setForm(null)
+    if (await share(form!.nas, form!.path.trim().replace(/\/+$/, ''))) setForm(null)
   }
   const spaces = (s: NasShareOffer) => /\s/.test(s.path)
   const start = () => { const n = data.nas[0]; setForm({ nas: n.id, path: `/mnt/${n.pools[0] ?? 'tank'}/` }) }
@@ -78,7 +79,7 @@ export default function NfsShares({ text, machine, onAdd }: { text: string; mach
               {used ? <span className="muted small">in the list</span>
                 : s.state === 'disabled' || spaces(s) ? null
                   : canWrite && machine && s.managed && closed
-                    ? <button type="button" className="small" disabled={!!busy} title="Adds the machine to the share and applies it on the NAS now" onClick={() => open(s)}>{busy === s.path ? 'Opening…' : `Open to ${machine} and add`}</button>
+                    ? <button type="button" className="small" disabled={!!busy} title="Adds the machine to the share and applies it on the NAS now" onClick={() => share(s.connection, s.path)}>{busy === s.path ? 'Opening…' : `Open to ${machine} and add`}</button>
                     : <button type="button" className="small" disabled={!!busy} aria-label={`Add ${s.path}`} onClick={() => add(s)}>Add</button>}
             </li>
           )

@@ -313,8 +313,10 @@ list_nas_shares(machine) gives `source` for a line of the module nfs ("<source> 
 that is `no`, or for a new share: share_nas_folder, then start_job('nas-apply', id, options={"delete": false}).
 
 Backups of Proxer itself on the NAS
-get_own_backup shows them. set_own_backup_target(nas + dataset, or nfs), start_job('nas-apply', <apply of the
-answer>), run_own_backup. Backups have to be encrypted first.
+get_own_backup shows them. Backups have to be encrypted first.
+On a NAS connection: set_own_backup_target(nas, dataset), start_job('nas-apply', <apply of the answer>,
+options={"delete": false}), wait for it, run_own_backup.
+On a share that is there already: set_own_backup_target(nfs), run_own_backup. No nas-apply: `apply` is null.
 
 Certificates (Let's Encrypt, DNS-01 through a DNS connection)
 get_schema('certificate'), save_certificate(id, certificate) with staging: true first, then

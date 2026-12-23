@@ -3005,7 +3005,7 @@ register_proxy(app, store=store, engine=engine, get_integration=_get_integration
 register_nas(app, store=store, engine=engine, get_integration=_get_integration, commit=_commit, actor=_actor,
              error=_integration_error, put_integration=put_integration)
 register_own_backup(app, store=store, engine=engine, commit=_commit, actor=_actor, error=_integration_error,
-                    put_integration=put_integration)
+                    put_integration=put_integration, notifier=notifier)
 
 
 # --- Discord -------------------------------------------------------------------------
