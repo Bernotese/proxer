@@ -742,7 +742,7 @@ API tokens (`pxr_…`, stored as SHA-256) carry a scope and an optional expiry: 
 not touch the admin-only routes (see *Rules* above), `admin` tokens may do everything, and
 `secrets` tokens reach only the secret store (and `/api/auth/me`). Every response carries a CSP and `X-Frame-Options: DENY` (not `/api/docs`, whose
 Swagger UI loads from a CDN). Writes with a foreign `Origin` header are refused
-(CSRF), and five failed logins lock that client out for 15 minutes. `PROXER_AUTH=off` hands
+(CSRF), and five failed logins lock that client out for 15 minutes or until the owner's password is set anew. `PROXER_AUTH=off` hands
 login to a reverse proxy.
 
 ## Next milestones

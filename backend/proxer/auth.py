@@ -150,6 +150,14 @@ class Auth:
         _write_private(self.password_file, hash_password(password) + "\n")
         _write_private(self.key_file, secrets.token_hex(32) + "\n")  # invalidates all sessions
 
+    def password_mark(self) -> str:
+        """Changes when the owner's password is set, also by `proxer passwd` in another process (and not when a
+        login only re-hashes it): a digest of the session key, which set_password makes anew."""
+        try:
+            return hashlib.sha256(self.key_file.read_bytes()).hexdigest()
+        except OSError:
+            return ""
+
     def check_password(self, password: str, user: str = OWNER) -> bool:
         """One scrypt at a time: each takes 128 MiB, so parallel logins from anyone on the network could
         otherwise exhaust the container's memory. Passwords longer than any that can be set (see
@@ -429,6 +437,15 @@ class LoginLimiter:
         self._fails: dict[str, deque[float]] = {}
         self._pending: dict[int, tuple[str, float]] = {}  # slot -> (client, reserved at)
         self._next = 0
+        self._mark = ""
+
+    def new_password(self, mark: str) -> None:
+        """Forget every failure when the owner's password was set since the last call (Auth.password_mark):
+        whoever just reset it with `proxer passwd` is not kept out by the tries with the old one."""
+        with self._lock:
+            if mark != self._mark:
+                self._mark = mark
+                self._fails.clear()
 
     def _clean(self, now: float) -> None:
         """Drop what has run out: old failures, clients without any, slots nobody gave back."""
