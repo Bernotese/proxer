@@ -84,6 +84,11 @@ def save(c, *hosts, cid="npm"):
     return r.json()
 
 
+def in_job(c, job="proxy-hosts"):
+    """The proxy hosts the steps of a job want."""
+    return [s["options"] for st in c.get(f"/api/job-defs/{job}").json()["job"]["stages"] for s in st["steps"]]
+
+
 def items(c, cid="npm"):
     return {i["key"]: i for i in c.get(f"/api/integrations/{cid}/proxy").json()["report"]["items"]}
 
@@ -611,11 +616,12 @@ def test_import_preview_confirm_and_reimport(px):
     r = c.post("/api/integrations/npm/proxy/import", json={"host_ids": [git_host["id"], wiki["id"]], "confirm": True})
     assert r.status_code == 200, r.text
     assert r.json()["imported"] == ["git.example.com", "docs.example.com,wiki.example.com"]
-    cfg = c.get("/api/integrations/npm").json()["config"]["proxy_hosts"]
+    assert not c.get("/api/integrations/npm").json()["config"]["proxy_hosts"]
+    cfg = in_job(c)
     assert [h["domains"] for h in cfg] == [["git.example.com"], ["wiki.example.com", "docs.example.com"]]
     assert cfg[1]["enabled"] is False and cfg[1]["block_exploits"] is True
-    assert "import 2 proxy host(s) into connection npm" in git(c.ws, "log", "--oneline", "-1")
-    assert "wiki.lab.example" in (c.ws / "integrations" / "npm.yaml").read_text()
+    assert "import 2 proxy host(s) of connection npm" in git(c.ws, "log", "--oneline", "-1")
+    assert "wiki.lab.example" in (c.ws / "jobs" / "proxy-hosts.yaml").read_text()
     owned = c.get("/api/integrations/npm/proxy").json()["owned"]
     assert [o["id"] for o in owned] == [git_host["id"], wiki["id"]]
     assert writes(f) == []  # nothing changed on the proxy
@@ -636,11 +642,13 @@ def test_import_preview_confirm_and_reimport(px):
     assert got["git.example.com"]["action"] == "update" and got["git.example.com"]["owned"]
     assert got["git.example.com"]["current"]["forward_port"] == 3000
     r = c.post("/api/integrations/npm/proxy/import", json={"host_ids": [git_host["id"]], "confirm": True})
-    cfg = c.get("/api/integrations/npm").json()["config"]["proxy_hosts"]
+    cfg = in_job(c)
     assert len(cfg) == 2 and cfg[0]["forward_port"] == 3001
     # imported hosts are Proxer's now: a change in the desired state is applied to them
     cfg[0]["forward_port"] = 3002
-    save(c, *cfg)
+    jd = c.get("/api/job-defs/proxy-hosts").json()["job"]
+    jd["stages"][0]["steps"][0]["options"] = cfg[0]
+    assert c.put("/api/job-defs/proxy-hosts", json=jd).status_code == 200
     assert run(c, "proxy-apply")["status"] == "succeeded" and git_host["forward_port"] == 3002
     assert git_host["meta"]["proxer"] == MARKER and git_host["certificate_id"] == le["id"]
 

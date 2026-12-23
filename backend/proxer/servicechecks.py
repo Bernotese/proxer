@@ -34,7 +34,8 @@ BUCKET = 15 * 60
 STATES = ("ok", "failed", "unknown")
 # Runs that leave the services of a machine alone; any other run makes the periodic check wait.
 READ_ONLY = {"plan", "check", "drift", "updates", "service-check", "image-build", "restore-test", "certificate",
-             "dns-check", "dns-apply", "proxy-check", "proxy-apply", "nas-check", "nas-apply"}
+             "dns-check", "dns-apply", "dns-record", "dns-machines", "proxy-check", "proxy-apply", "proxy-host",
+             "nas-check", "nas-apply"}
 
 
 def _history(old: list[list], now: float, status: str, ms: int | None) -> list[list]:

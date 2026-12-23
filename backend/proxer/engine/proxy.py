@@ -1,7 +1,10 @@
 """Proxy hosts on a reverse proxy (Nginx Proxy Manager): what a proxy connection should hold, how that
 differs from what it holds, the apply, and the import of what is there already.
 
-The desired state is in the connection (``integrations/<id>.yaml``, ``config.proxy_hosts``). A host's
+The desired state has two places: steps ``proxy-host`` of job definitions, one host each, and the connection
+(``integrations/<id>.yaml``, ``config.proxy_hosts``), where everything was before there were such steps.
+``wanted_hosts`` joins the two; a step wins. A host that nothing wants any more goes with the next ``proxy-apply``,
+also when its job was deleted. A host's
 target is a literal ``forward_host`` or a machine (``vm``), whose address is looked up like the DNS
 records for machines do (static address, else the address Proxer last saw; unknown = an error of that
 host, never a guess). Its ``certificate`` is none, a certificate the proxy holds itself (``npm:<id or
@@ -40,7 +43,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from ..integrations import IntegrationError, open_provider, provider_class
+from ..integrations import IntegrationError, open_provider, parse_config, provider_class
 from ..integrations.proxy import (
     CERT_PREFIX,
     FLAGS,
@@ -53,8 +56,9 @@ from ..integrations.proxy import (
     ProxyProvider,
     domain_key,
 )
-from ..models import Integration, Machine
+from ..models import Integration, JobDef, Machine, PipelineStep
 from . import NullReporter, Reporter, publish
+from .declared import Home, is_there, job_steps, replace_options, steps_of, targets
 
 log = logging.getLogger(__name__)
 MAX_FOREIGN = 500  # foreign hosts kept in a report
@@ -62,6 +66,83 @@ PENDING = -1  # certificate id of an upload a check only announces
 EXPIRY_SLACK = 86400.0  # NPM reports the expiry in its own time zone: a day of tolerance when matching
 PEM_CERT_RE = re.compile(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", re.S)
 STATUSES = ("ok", "create", "update", "conflict", "error", "delete", "foreign")
+HOST_STEP = "proxy-host"
+HOSTS_JOB = "proxy-hosts"  # where a host goes that is made on a page or imported
+HOSTS = Home(HOSTS_JOB, "Proxy hosts", "One step per proxy host. Can run again at any time.", "Proxy hosts",
+             (HOST_STEP,))
+
+
+# --- what jobs want ----------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class JobHost:
+    """A step ``proxy-host`` of a job definition."""
+    job: str
+    step: str
+    spec: ProxyHostSpec
+
+
+def job_hosts(store: Any, connection: str) -> list[JobHost]:
+    return [JobHost(j, st.name, ProxyHostSpec.model_validate(st.options))
+            for j, st in job_steps(store, HOST_STEP, connection)]
+
+
+def hosts_of(jd: JobDef, connection: str) -> list[JobHost]:
+    return [JobHost(j, st.name, ProxyHostSpec.model_validate(st.options))
+            for j, st in steps_of(jd, HOST_STEP, connection)]
+
+
+def certificates_of(jd: JobDef) -> list[tuple[str, str]]:
+    """The certificates of the secret store that a job's hosts use: (connection, name)."""
+    return [(conn, h.spec.store_certificate) for conn in targets(jd, HOST_STEP) for h in hosts_of(jd, conn)
+            if h.spec.store_certificate]
+
+
+def step_clashes(store: Any, jd: JobDef) -> list[str]:
+    """Why the ``proxy-host`` steps of a job to save cannot stand next to what is wanted already: a domain belongs to
+    one host."""
+    out = []
+    for conn in targets(jd, HOST_STEP):
+        integ = store.get_integration(conn)
+        if integ is None:
+            continue
+        try:
+            cfg = parse_config(provider_class(integ), integ.config)
+        except IntegrationError as e:
+            out.append(str(e))
+            continue
+        if not isinstance(cfg, ProxyConfig):
+            out.append(f"connection '{conn}' is not a proxy connection")
+            continue
+        seen = {a.address.name: f"the app {a.id}" for a in store.list_apps() if a.address.proxy == conn}
+        seen |= {d: f"the connection {conn}" for s in cfg.proxy_hosts for d in s.domains}
+        seen |= {d: f"the job {h.job}" for h in job_hosts(store, conn) if h.job != jd.id for d in h.spec.domains}
+        for h in hosts_of(jd, conn):
+            out += [f"{h.step}: {seen[d]} has a proxy host for {d} already" for d in h.spec.domains if d in seen]
+            seen |= {d: f"the step {h.step}" for d in h.spec.domains}
+    return out
+
+
+def config_clashes(store: Any, connection: str, cfg: ProxyConfig) -> list[str]:
+    """The same for a connection to save: what of it a job wants already."""
+    mine = {d for s in cfg.proxy_hosts for d in s.domains}
+    return [f"the job {h.job} has a proxy host for {d} already" for h in job_hosts(store, connection)
+            for d in h.spec.domains if d in mine]
+
+
+def host_options(spec: ProxyHostSpec) -> dict[str, Any]:
+    return spec.model_dump(mode="json", exclude_defaults=True)
+
+
+def host_step(connection: str, spec: ProxyHostSpec) -> PipelineStep:
+    return PipelineStep(name=spec.domains[0][-80:], action=HOST_STEP, target=connection, options=host_options(spec))
+
+
+def move_to_job(cfg: ProxyConfig, jd: JobDef | None, connection: str) -> tuple[ProxyConfig, JobDef | None, int]:
+    """The hosts of a connection as steps of the job ``proxy-hosts``: (what stays in the connection, the job, how
+    many moved)."""
+    for spec in cfg.proxy_hosts:
+        jd = HOSTS.add(jd, host_step(connection, spec))
+    return cfg.model_copy(update={"proxy_hosts": []}), jd, len(cfg.proxy_hosts)
 
 
 # --- wanted hosts ------------------------------------------------------------------------------------
@@ -70,7 +151,8 @@ class Wanted:
     spec: ProxyHostSpec
     forward_host: str | None = None  # the target, resolved
     error: str | None = None
-    app: str | None = None  # the app it belongs to; None: an entry of the connection
+    app: str | None = None  # the app it belongs to
+    job: str | None = None  # the job whose step wants it; neither: an entry of the connection
 
     @property
     def key(self) -> str:
@@ -78,14 +160,21 @@ class Wanted:
 
 
 def desired_hosts(cfg: ProxyConfig, vms: list[Machine], address: Callable[[Machine], str | None],
-                  apps: list[publish.AppHost] | None = None) -> list[Wanted]:
+                  apps: list[publish.AppHost] | None = None, jobs: list[JobHost] | None = None) -> list[Wanted]:
     """The wanted hosts with their targets resolved. A machine that is unknown or has no known address is
-    the host's ``error``. ``apps``: the hosts of the apps (publish.hosts); a domain the connection's own entries have
-    is theirs."""
+    the host's ``error``. A domain in two places belongs to the first of: ``jobs``, the connection, ``apps`` (the
+    hosts of the apps, publish.hosts). Saving refuses that, but a file can be written by hand."""
     by_name = {v.name: v for v in vms}
     out: list[Wanted] = []
-    taken = {d for spec in cfg.proxy_hosts for d in spec.domains}
-    todo = [Wanted(spec, spec.forward_host) for spec in cfg.proxy_hosts]
+    taken: set[str] = set()
+    todo: list[Wanted] = []
+    for spec, job in [*((h.spec, h.job) for h in jobs or []), *((s, None) for s in cfg.proxy_hosts)]:
+        if twice := sorted(taken & set(spec.domains)):
+            log.info("the proxy host %s of %s is left out: %s is spoken for", spec.key,
+                     f"the job {job}" if job else "the connection", ", ".join(twice))
+            continue
+        taken |= set(spec.domains)
+        todo.append(Wanted(spec, spec.forward_host, job=job))
     for a in apps or []:
         if a.name in taken:
             log.info("the proxy host of the app %s is left out: %s is spoken for", a.app, a.name)
@@ -108,6 +197,13 @@ def desired_hosts(cfg: ProxyConfig, vms: list[Machine], address: Callable[[Machi
                                "Proxer has not seen one)")
         out.append(w)
     return out
+
+
+def wanted_hosts(store: Any, connection: str, cfg: ProxyConfig, address: Callable[[Machine], str | None],
+                 without: str = "") -> list[Wanted]:
+    """Everything that is wanted on a connection: by jobs, by its own settings and by apps (but ``without``)."""
+    return desired_hosts(cfg, store.list_machines(), address, publish.hosts(store, connection, without),
+                         job_hosts(store, connection))
 
 
 # --- certificates from the secret store --------------------------------------------------------------
@@ -372,6 +468,7 @@ def diff(wanted: list[Wanted], actual: list[ProxyHost], owned: dict[int, set[str
                       "id": have.id if have else None, "owned": bool(have and is_mine(have, owned)),
                       "target": _target(s.scheme, w.forward_host, s.forward_port), "vm": s.vm,
                       "certificate": s.certificate, "enabled": s.enabled, "changes": [], "note": "", "app": w.app,
+                      "job": w.job,
                       "unmapped": list(have.unmapped) if have else [], **extra})
 
     for w in wanted:
@@ -536,6 +633,29 @@ class ProxyRunner:
         plans = plan_certs(names, self.store.vault, self.actor, certs, cert_state(state))
         return hosts, Lookups(certs, plans, access)
 
+    def step(self, r: Reporter, step: PipelineStep) -> bool:
+        """The job step ``proxy-host``: this host and its certificate, nothing else on the proxy. Unlike
+        ``proxy-apply`` it fails when something is in the way (a conflict)."""
+        try:
+            integ = self.targets([str(step.target)])[0]
+        except IntegrationError as e:
+            r.log(f"✘ {e}")
+            return False
+        if not is_there(self.store, step):
+            r.log(f"✘ {step.name}: the job was changed while it was started; start it again")
+            return False
+        spec = ProxyHostSpec.model_validate(step.options)
+        report = self.one(r, integ, apply=True, only=set(spec.domains))
+        item = next((i for i in report["items"] if i["key"] == spec.key and i.get("job")), None)
+        # an error of another host on this proxy is not this step's
+        if item is not None and item["status"] == "ok" and not report["failed"]:
+            return True
+        if item is not None and item["status"] != "ok":
+            r.log(f"✘ {spec.key}: {item['note'] or 'not set up'}")
+        elif item is None and report["items"]:
+            r.log(f"✘ {spec.key}: it is not wanted on this connection")
+        return False
+
     def one(self, r: Reporter, integ: Integration, apply: bool, delete: bool = True, only: set[str] | None = None,
             without: str = "") -> dict:
         """Check (and apply) one connection; the report is saved and returned. Never raises for a
@@ -550,9 +670,8 @@ class ProxyRunner:
             r.log(f"── Proxy {integ.id} ({cls.label})")
             provider = self.open(integ)
             cfg: ProxyConfig = provider.config
-            wanted = desired_hosts(cfg, self.store.list_machines(), self.address,
-                                   publish.hosts(self.store, integ.id, without))
-            if broken := self.store.broken_apps():
+            wanted = wanted_hosts(self.store, integ.id, cfg, self.address, without)
+            if broken := [*self.store.broken_apps(), *self.store.broken_jobdefs()]:
                 r.log(f"  ! {', '.join(broken)} does not load: no proxy host is removed")
             state = self.store.integration_state(integ.id)
             owned = owned_hosts(state)
@@ -742,7 +861,7 @@ def adopt(store: Any, address: Callable[[Machine], str | None], integration_id: 
     integ = runner.targets([integration_id])[0]
     provider = runner.open(integ)
     try:
-        wanted = [*provider.config.proxy_hosts, *(a.spec for a in publish.hosts(store, integ.id))]
+        wanted = [w.spec for w in wanted_hosts(store, integ.id, provider.config, address)]
         host = next((h for h in provider.list_hosts() if h.id == host_id), None)
         if host is None or host.key != domain_key(expected):
             raise IntegrationError(f"proxy host #{host_id} is now {host.key if host else 'gone'}, not "
@@ -822,7 +941,8 @@ def map_host(h: ProxyHost, look: Lookups, known_certs: dict[str, dict], vault: A
 
 
 class ProxyImport:
-    """Read the proxy hosts of a connection and write chosen ones into its desired state."""
+    """Read the proxy hosts of a connection and write chosen ones into the desired state: a new one becomes a step of
+    the job ``proxy-hosts``, one that is wanted already changes where it stands."""
 
     def __init__(self, store: Any, address: Callable[[Machine], str | None], actor: str):
         self.store, self.address, self.actor = store, address, actor
@@ -850,13 +970,15 @@ class ProxyImport:
 
     def _entry(self, integration_id: str, h: ProxyHost, cfg: ProxyConfig, look: Lookups, state: dict,
                vms: list[Machine]) -> dict:
-        existing = next((s for s in cfg.proxy_hosts if s.key == h.key), None)
+        listed = [*((j.spec, j.job) for j in job_hosts(self.store, integration_id)),
+                  *((s, None) for s in cfg.proxy_hosts)]
+        existing, job = next(((s, j) for s, j in listed if s.key == h.key), (None, HOSTS_JOB))
         spec, unmapped, conflicts = map_host(h, look, cert_state(state), self.store.vault, existing, vms,
                                              self.address)
         for a in publish.hosts(self.store, integration_id):
             if a.name in h.domains:
                 conflicts.append(f"{a.name} is the address of the app '{a.app}'")
-        for s in cfg.proxy_hosts:
+        for s, _ in listed:
             both = sorted(set(s.domains) & set(h.domains))
             if both and s.key != h.key:
                 conflicts.append(f"{', '.join(both)} {'is' if len(both) == 1 else 'are'} already in the proxy "
@@ -866,7 +988,8 @@ class ProxyImport:
         new = _spec_json(spec) if spec else None
         old = _spec_json(existing) if existing else None
         action = "conflict" if conflicts else "add" if existing is None else "same" if new == old else "update"
-        return {"id": h.id, "key": h.key, "domains": list(h.domains), "action": action, "host": new,
+        # job: where the entry is, or goes to; None: the connection
+        return {"id": h.id, "key": h.key, "domains": list(h.domains), "action": action, "job": job, "host": new,
                 "current": old, "unmapped": unmapped, "conflicts": conflicts,
                 "owned": is_mine(h, owned_hosts(state)),
                 "target": _target(h.scheme, h.forward_host, h.forward_port), "enabled": h.enabled,
@@ -888,29 +1011,37 @@ class ProxyImport:
         for i in dict.fromkeys(host_ids):
             h = by_id.get(i)
             if h is None:
-                entries.append({"id": i, "key": "", "domains": [], "action": "conflict", "host": None,
+                entries.append({"id": i, "key": "", "domains": [], "action": "conflict", "job": None, "host": None,
                                 "current": None, "unmapped": [], "owned": False, "target": "", "enabled": False,
                                 "certificate": None, "conflicts": [f"the proxy has no proxy host with the id {i}"]})
             else:
                 entries.append(self._entry(integ.id, h, cfg, look, state, vms))
         return integ, cfg, entries
 
-    @staticmethod
-    def merge(integ: Integration, cfg: ProxyConfig, entries: list[dict]) -> Integration:
-        """The connection with the entries in its config; an entry with the same domains is replaced."""
+    def merge(self, integ: Integration, cfg: ProxyConfig, entries: list[dict]) -> tuple[Integration, list[JobDef]]:
+        """The connection and the jobs with the entries in them; an entry with the same domains is replaced. A
+        connection without a change comes back as it is."""
+        jobs: dict[str, JobDef] = {}
         specs = {s.key: s for s in cfg.proxy_hosts}
         for e in entries:
-            specs[e["key"]] = ProxyHostSpec.model_validate(e["host"])
-        new_cfg = ProxyConfig(proxy_hosts=list(specs.values()))
-        return integ.model_copy(update={"config": new_cfg.model_dump(mode="json", exclude_none=True)})
+            spec = ProxyHostSpec.model_validate(e["host"])
+            if e["job"] is None:
+                specs[e["key"]] = spec
+                continue
+            jd = jobs.get(e["job"]) or self.store.get_jobdef(e["job"])
+            old = next((st for _, st in (steps_of(jd, HOST_STEP, integ.id) if jd else [])
+                        if ProxyHostSpec.model_validate(st.options).key == e["key"]), None)
+            jobs[e["job"]] = HOSTS.add(jd, host_step(integ.id, spec)) if jd is None or old is None else \
+                replace_options(jd, old, host_options(spec))
+        if any(e["job"] is None for e in entries):
+            new_cfg = ProxyConfig(proxy_hosts=list(specs.values()))
+            integ = integ.model_copy(update={"config": new_cfg.model_dump(mode="json", exclude_none=True)})
+        return integ, list(jobs.values())
 
-    def save(self, integ: Integration, entries: list[dict]) -> Integration:
-        """Save the merged connection and record that Proxer owns these hosts. Nothing changes on the
-        proxy. The caller commits."""
+    def own(self, integration_id: str, entries: list[dict]) -> None:
+        """Record that Proxer owns these hosts. Nothing changes on the proxy."""
         with self.store.lock:
-            self.store.save_integration(integ)
-            owned = owned_hosts(self.store.integration_state(integ.id))
+            owned = owned_hosts(self.store.integration_state(integration_id))
             for e in entries:
                 owned[e["id"]] = set(e["domains"])
-            self.store.update_integration_state(integ.id, proxy_hosts=_owned_list(owned))
-        return integ
+            self.store.update_integration_state(integration_id, proxy_hosts=_owned_list(owned))

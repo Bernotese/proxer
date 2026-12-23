@@ -618,6 +618,26 @@ TOOLS: list[Tool] = [
          {"id": S, "integration": _obj("a draft to test instead of the saved connection")}, ["id"],
          body=lambda a: a.get("integration"),
          sample="/api/integrations/x/test", read_only=False),
+    Tool("add_dns_record", "Want a DNS record on a DNS connection: value (an address, or a host name for a CNAME) or "
+                           "vm (a machine whose address it follows). It becomes a step dns-record of the job "
+                           "dns-records; run_job_def('dns-records') then creates it.", "POST",
+         lambda a: f"/api/integrations/{_q(a['id'])}/dns/records",
+         {"id": S, "name": {"type": "string", "description": "full, or relative to the zone; @ = the zone itself"},
+          "value": S, "vm": S, "type": {"type": "string", "enum": ["A", "AAAA", "CNAME"],
+                                        "description": "left out = what fits the value"},
+          "ttl": {"type": "integer"}}, ["id", "name"], body=_pick("name", "value", "vm", "type", "ttl"),
+         sample="/api/integrations/x/dns/records", read_only=False),
+    Tool("add_dns_machines", "Want a DNS record for every machine in a host scope. It becomes a step dns-machines of "
+                             "the job dns-records; at most one such rule per connection.", "POST",
+         lambda a: f"/api/integrations/{_q(a['id'])}/dns/machines",
+         {"id": S, "hosts": _obj("a host scope: {all: true} (default) or names, tags, exclude"),
+          "pattern": {"type": "string", "description": "default {name}.{zone}"}, "ttl": {"type": "integer"}}, ["id"],
+         body=_pick("hosts", "pattern", "ttl"), sample="/api/integrations/x/dns/machines", read_only=False),
+    Tool("move_dns_to_job", "Move the records and the rule for machines that are written in a DNS connection into the "
+                            "job dns-records. What is wanted stays the same; nothing changes on the DNS server.",
+         "POST",
+         lambda a: f"/api/integrations/{_q(a['id'])}/dns/to-job", {"id": S}, ["id"],
+         sample="/api/integrations/x/dns/to-job", read_only=False),
     Tool("adopt_dns_record", "Take over a DNS record that is in conflict (it exists and is not Proxer's): Proxer may "
                              "change it from then on. expected = the value the record has now (from get_integration). "
                              "Changes nothing on the DNS server until the next dns-apply; ask the user first.", "POST",
@@ -628,9 +648,22 @@ TOOLS: list[Tool] = [
          sample="/api/integrations/x/dns/adopt", read_only=False),
     Tool("get_proxy", "The proxy hosts of a proxy connection (Nginx Proxy Manager): the last check (items: ok, "
                       "create, update, conflict, error, delete, foreign; certificates), the wanted hosts with "
-                      "their targets resolved and what Proxer owns. The wanted hosts are config.proxy_hosts of "
-                      "the connection (save_integration); start a proxy-check job for fresh data.", "GET",
+                      "their targets resolved and what Proxer owns. The wanted hosts are steps proxy-host of "
+                      "jobs (desired.job) and config.proxy_hosts of the connection; start a proxy-check job for "
+                      "fresh data.", "GET",
          lambda a: f"/api/integrations/{_q(a['id'])}/proxy", {"id": S}, ["id"], sample="/api/integrations/x/proxy"),
+    Tool("add_proxy_host", "Want a proxy host on a proxy connection. It becomes a step proxy-host of the job "
+                           "proxy-hosts; run_job_def('proxy-hosts') then creates it.", "POST",
+         lambda a: f"/api/integrations/{_q(a['id'])}/proxy/hosts",
+         {"id": S, "host": _obj("domains, forward_port, and forward_host (a name or address) or vm (a machine); "
+                                "optional scheme, certificate (a secret or npm:<id>), ssl_forced, http2, hsts, "
+                                "hsts_subdomains, block_exploits, websockets, caching, access_list, advanced_config, "
+                                "enabled")}, ["id", "host"], body=lambda a: a["host"],
+         sample="/api/integrations/x/proxy/hosts", read_only=False),
+    Tool("move_proxy_to_job", "Move the proxy hosts that are written in a proxy connection into the job proxy-hosts, "
+                              "one step per host. What is wanted stays the same; nothing changes on the proxy.", "POST",
+         lambda a: f"/api/integrations/{_q(a['id'])}/proxy/to-job", {"id": S}, ["id"],
+         sample="/api/integrations/x/proxy/to-job", read_only=False),
     Tool("adopt_proxy_host", "Take over a proxy host that is in conflict (it exists on the proxy and is not "
                              "Proxer's): Proxer may change it from then on. host_id and domains = what the check "
                              "showed. Changes nothing on the proxy until the next proxy-apply; ask the user first.",
@@ -644,8 +677,9 @@ TOOLS: list[Tool] = [
          "POST", lambda a: f"/api/integrations/{_q(a['id'])}/proxy/import/preview",
          {"id": S, "host_ids": {"type": "array", "items": {"type": "integer"}}}, ["id", "host_ids"],
          body=lambda a: {"host_ids": a["host_ids"]}, sample="/api/integrations/x/proxy/import/preview"),
-    Tool("import_proxy_hosts", "Write existing proxy hosts into the connection's proxy_hosts (one commit) and mark "
-                               "them as Proxer's. Changes nothing on the proxy. Review preview_proxy_import and ask "
+    Tool("import_proxy_hosts", "Write existing proxy hosts into the job proxy-hosts (one commit; one that is wanted "
+                               "already changes where it stands) and mark them as Proxer's. Changes nothing on the "
+                               "proxy. Review preview_proxy_import and ask "
                                "the user first.",
          "POST", lambda a: f"/api/integrations/{_q(a['id'])}/proxy/import",
          {"id": S, "host_ids": {"type": "array", "items": {"type": "integer"}}}, ["id", "host_ids"],

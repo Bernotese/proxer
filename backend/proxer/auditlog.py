@@ -105,6 +105,12 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "DELETE /api/certificates/{cert_id}": ("network", "Deleted certificate"),
     "PUT /api/integrations/{integration_id}": ("connection", "Saved connection"),
     "DELETE /api/integrations/{integration_id}": ("connection", "Deleted connection"),
+    "POST /api/integrations/{integration_id}/dns/records": ("connection", "Added a DNS record to a job, for"),
+    "POST /api/integrations/{integration_id}/dns/machines": (
+        "connection", "Added the DNS records of machines to a job, for"),
+    "POST /api/integrations/{integration_id}/dns/to-job": ("connection", "Moved the DNS records into a job from"),
+    "POST /api/integrations/{integration_id}/proxy/hosts": ("connection", "Added a proxy host to a job, for"),
+    "POST /api/integrations/{integration_id}/proxy/to-job": ("connection", "Moved the proxy hosts into a job from"),
     "POST /api/integrations/{integration_id}/dns/adopt": ("connection", "Took over a DNS record on"),
     "POST /api/integrations/{integration_id}/proxy/adopt": ("connection", "Took over a proxy host on"),
     "POST /api/integrations/{integration_id}/proxy/import": ("connection", "Imported proxy hosts of"),

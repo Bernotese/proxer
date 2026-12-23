@@ -53,14 +53,17 @@ from ..integrations.nas import (
     SmbShare,
     SmbShareSpec,
 )
-from ..models import Integration, JobDef, Machine, PipelineStep, Stage
+from ..models import Integration, JobDef, Machine, PipelineStep
 from . import NullReporter, Reporter
+from .declared import Home
 
 log = logging.getLogger(__name__)
 MAX_FOREIGN = 500  # foreign items kept in a report, per kind
 STATUSES = ("ok", "create", "update", "conflict", "error", "delete", "foreign")
 SHARE_STEP = "nas-share"
 SHARES_JOB = "nas-shares"  # where a share goes that is made on a page or in the form of a module
+SHARES = Home(SHARES_JOB, "Shares on the NAS", "One step per folder: its dataset and its shares. Can run again at any "
+              "time.", "Shares", (SHARE_STEP,))
 KINDS = {"dataset": "dataset", "nfs": "NFS share", "smb": "SMB share", "service": "service"}
 
 
@@ -323,17 +326,8 @@ def share_step(connection: str, options: dict[str, Any]) -> PipelineStep:
 
 
 def add_step(jd: JobDef | None, connection: str, options: dict[str, Any]) -> JobDef:
-    """The job ``nas-shares`` (new when ``jd`` is None) with one more step: at the end of its last stage of shares."""
-    step = share_step(connection, options)
-    if jd is None:
-        return JobDef(id=SHARES_JOB, name="Shares on the NAS", description="One step per folder: its dataset and its "
-                      "shares. Can run again at any time.", stages=[Stage(name="Shares", steps=[step])])
-    jd = jd.model_copy(deep=True)
-    if (stage := next((s for s in reversed(jd.stages) if all(x.action == SHARE_STEP for x in s.steps)), None)):
-        stage.steps.append(step)
-    else:
-        jd.stages.append(Stage(name="Shares", steps=[step]))
-    return jd
+    """The job ``nas-shares`` (new when ``jd`` is None) with one more step."""
+    return SHARES.add(jd, share_step(connection, options))
 
 
 def move_to_job(cfg: NasConfig, jd: JobDef | None, connection: str) -> tuple[NasConfig, JobDef | None, int]:

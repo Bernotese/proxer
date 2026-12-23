@@ -13,7 +13,7 @@ from typing import ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from ..models import DNS_NAME_RE, HostScope
+from ..models import DNS_NAME_RE, NAME_RE, HostScope
 from . import IntegrationError, Provider
 
 # Written into the comment/description field of a record where the product has one; a record that
@@ -37,6 +37,14 @@ def norm_value(rtype: str, value: str) -> str:
     if rtype == "CNAME":
         return norm_name(value)
     return value
+
+
+def type_for(value: str) -> str:
+    """The type of a record with this value."""
+    try:
+        return "AAAA" if ipaddress.ip_address(value).version == 6 else "A"
+    except ValueError:
+        return "AAAA" if ":" in value else "A" if value.replace(".", "").isdigit() else "CNAME"
 
 
 def in_zone(name: str, zone: str) -> bool:
@@ -110,6 +118,16 @@ class RecordSpec(BaseModel):
         return self
 
 
+def check_pattern(v: str) -> str:
+    v = v.strip().lower().rstrip(".")
+    if "{name}" not in v:
+        raise ValueError("needs {name} (the VM name), e.g. {name}.{zone}")
+    probe = v.replace("{name}", "vm").replace("{zone}", "zone.example")
+    if "{" in probe or "}" in probe or not DNS_NAME_RE.match(probe):
+        raise ValueError("a DNS name with {name} and optionally {zone}, e.g. {name}.{zone}")
+    return v
+
+
 class MachineRecords(BaseModel):
     """Records taken from the VM configuration: one name per machine in the scope, pointing at its
     address (the first card's static address, else the address Proxer last saw)."""
@@ -122,13 +140,71 @@ class MachineRecords(BaseModel):
     @field_validator("pattern")
     @classmethod
     def _pattern(cls, v: str) -> str:
-        v = v.strip().lower().rstrip(".")
-        if "{name}" not in v:
-            raise ValueError("needs {name} (the VM name), e.g. {name}.{zone}")
-        probe = v.replace("{name}", "vm").replace("{zone}", "zone.example")
-        if "{" in probe or "}" in probe or not DNS_NAME_RE.match(probe):
-            raise ValueError("a DNS name with {name} and optionally {zone}, e.g. {name}.{zone}")
-        return v
+        return check_pattern(v)
+
+
+class DnsRecordOpts(BaseModel):
+    """The options of a job step ``dns-record``: one record. It points at ``value``, or at the address of a machine
+    (``vm``). The step is the desired state, like an entry of the connection is."""
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(description='a full name, or relative to the zone ("nas" = nas.<zone>; "@" = the zone itself)')
+    type: Literal["A", "AAAA", "CNAME"] | None = Field(None, description="left out = what fits the value; "
+                                                                          "never with vm")
+    value: str | None = Field(None, description="an IP address, or a host name for a CNAME")
+    vm: str | None = Field(None, description="a machine, instead of a value: the record follows its address")
+    ttl: int | None = Field(None, ge=1, le=604800)
+
+    @field_validator("name", "value")
+    @classmethod
+    def _strip(cls, v: str | None) -> str | None:
+        return None if v is None else v.strip().lower().rstrip(".") or None
+
+    @field_validator("vm")
+    @classmethod
+    def _vm(cls, v: str | None) -> str | None:
+        v = (v or "").strip()
+        if v and not NAME_RE.match(v):
+            raise ValueError(f"not a machine name: {v!r}")
+        return v or None
+
+    @model_validator(mode="after")
+    def _check(self) -> DnsRecordOpts:
+        if not self.name:
+            raise ValueError("name: must not be empty")
+        if bool(self.value) == bool(self.vm):
+            raise ValueError("give exactly one target: value (an address or a host name) or vm (a machine)")
+        if self.vm:
+            if self.type:
+                raise ValueError("type: a record for a machine takes it from the machine's address")
+            if self.name != "@" and not DNS_NAME_RE.match(self.name):
+                raise ValueError(f"not a DNS name: {self.name!r}")
+        else:
+            self.record_spec()
+        return self
+
+    @property
+    def record_type(self) -> str | None:
+        """None: the machine's address decides."""
+        return self.type or (type_for(self.value) if self.value else None)
+
+    def record_spec(self) -> RecordSpec:
+        return RecordSpec.model_validate({"name": self.name, "type": self.record_type, "value": self.value,
+                                          "ttl": self.ttl})
+
+
+class DnsMachinesOpts(BaseModel):
+    """The options of a job step ``dns-machines``: a record for every machine in the step's host scope."""
+    model_config = ConfigDict(extra="forbid")
+    pattern: str = Field("{name}.{zone}", description="{name} = the machine's name, {zone} = the connection's zone")
+    ttl: int | None = Field(None, ge=1, le=604800)
+
+    @field_validator("pattern")
+    @classmethod
+    def _pattern(cls, v: str) -> str:
+        return check_pattern(v)
+
+    def rule(self, hosts: HostScope) -> MachineRecords:
+        return MachineRecords(enabled=True, hosts=hosts, pattern=self.pattern, ttl=self.ttl)
 
 
 class DnsConfig(BaseModel):

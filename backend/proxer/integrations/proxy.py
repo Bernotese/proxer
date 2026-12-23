@@ -38,7 +38,8 @@ def domain_key(domains: list[str] | tuple[str, ...] | frozenset[str]) -> str:
 
 
 class ProxyHostSpec(BaseModel):
-    """One proxy host Proxer wants on the connection (config.proxy_hosts)."""
+    """One proxy host Proxer wants: the options of a job step ``proxy-host``, or an entry of the connection
+    (config.proxy_hosts)."""
     model_config = ConfigDict(extra="forbid")
     domains: list[str] = Field(min_length=1, max_length=100)
     scheme: Literal["http", "https"] = "http"  # how the proxy talks to the target
@@ -143,8 +144,8 @@ class ProxyConfig(BaseModel):
     """The config of a proxy connection: the proxy hosts Proxer wants on it."""
     model_config = ConfigDict(extra="forbid")
     proxy_hosts: list[ProxyHostSpec] = Field(
-        default_factory=list, description="The proxy hosts Proxer manages on this proxy. Hosts that are not "
-                                          "listed here are never changed.")
+        default_factory=list, description="Proxy hosts Proxer manages on this proxy, besides the steps proxy-host of "
+                                          "jobs. A host that is in neither place is never changed.")
 
     @model_validator(mode="after")
     def _unique(self) -> ProxyConfig:

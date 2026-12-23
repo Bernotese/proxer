@@ -20,8 +20,10 @@ from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError, field_validator
 
 from . import auditlog
+from .engine.declared import home_job, save_all
 from .engine.modules import NFS_IN_CONTAINER
 from .engine.nas import (
+    SHARES,
     SHARES_JOB,
     Adopt,
     Look,
@@ -40,7 +42,7 @@ from .engine.offers import may_mount, nas_shares
 from .engine.service import Engine
 from .integrations import IntegrationError, parse_config, provider_class
 from .integrations.nas import PATH_RE, NasConfig, NasShareOpts
-from .models import VM, Integration, JobDef
+from .models import VM, Integration
 from .store import Change, Store
 
 log = logging.getLogger(__name__)
@@ -248,7 +250,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, get_integration: Cal
             with store.lock:  # what was saved while the NAS answered stays
                 integ, look.config = _nas(integration_id)
                 look.jobs = NasRunner(store, engine.address, actor(request)).jobs_of(integ.id)
-                _check_job()
+                home_job(store, SHARES)
                 new = with_share(look, integ.id, body.path, machines=list(dict.fromkeys(body.machines)))
                 if new.job is not None:
                     put_jobdef(new.job.id, new.job, request)
@@ -262,13 +264,6 @@ def register(app: FastAPI, *, store: Store, engine: Engine, get_integration: Cal
             raise HTTPException(409, str(e)) from None
         return get_nas(integration_id)
 
-    def _check_job() -> JobDef | None:
-        """The job new shares go to. One that does not load must not be written over."""
-        try:
-            return store.get_jobdef(SHARES_JOB)
-        except ValidationError:
-            raise HTTPException(409, f"jobs/{SHARES_JOB}.yaml does not load: repair it first") from None
-
     @app.post("/api/integrations/{integration_id}/nas/folder")
     def add_folder(integration_id: str, body: NasShareOpts, request: Request) -> dict:
         """Want one more folder on the NAS (the options of a step ``nas-share``): it becomes a step of the job
@@ -276,7 +271,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, get_integration: Cal
         integ, _ = _nas(integration_id)
         auditlog.note(f"{integration_id}: {body.path}")
         with store.lock:
-            jd = add_step(_check_job(), integ.id, body.model_dump(mode="json", exclude_defaults=True))
+            jd = add_step(home_job(store, SHARES), integ.id, body.model_dump(mode="json", exclude_defaults=True))
             put_jobdef(jd.id, jd, request)
         return get_nas(integration_id)
 
@@ -294,7 +289,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, get_integration: Cal
                 raise HTTPException(409, f"{', '.join(twice)}: in a job and in the connection, remove one of "
                                          "them first")
             try:
-                rest, jd, moved = move_to_job(cfg, _check_job(), integ.id)
+                rest, jd, moved = move_to_job(cfg, home_job(store, SHARES), integ.id)
             except ValidationError as e:
                 raise HTTPException(422, "; ".join(x["msg"] for x in e.errors())) from None
             if not moved or jd is None:
@@ -306,17 +301,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, get_integration: Cal
                 owned = Owned.load(state={"nas_owned": state}, host=str(state.get("host") or ""))
                 owned.note_shares({(k, s.key) for k, specs in (("nfs", cfg.nfs), ("smb", cfg.smb)) for s in specs})
                 store.update_integration_state(integ.id, nas_owned=owned.to_json())
-            was = store.get_jobdef(jd.id)
-            store.save_jobdef(jd, actor=actor(request))
-            try:
-                store.save_integration(integ.model_copy(update={"config": rest.model_dump(
-                    mode="json", exclude_defaults=True)}))
-            except OSError:
-                if was is not None:
-                    store.save_jobdef(was, actor=actor(request))
-                else:
-                    store.delete_jobdef(jd.id, actor=actor(request))
-                raise
+            save_all(store, [jd], integ.model_copy(update={"config": rest.model_dump(
+                mode="json", exclude_defaults=True)}), actor(request))
         return {**get_nas(integration_id), "job": jd.id, "moved": moved}
 
     @app.post("/api/integrations/{integration_id}/nas/adopt")
