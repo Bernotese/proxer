@@ -76,7 +76,7 @@ export function HubView({ onChanged }: { onChanged: () => void }) {
       <HubAppSets sets={hub.app_sets ?? []} query={query} onDone={done} />
       {hub.sets.length > 0 && (
         <section className="mod-group">
-          <h4 className="mod-group-head"><Icon name="layers" size={14} /> Module sets <span className="muted">{hub.sets.length}</span></h4>
+          <h3 className="mod-group-head"><Icon name="layers" size={14} /> Module sets <span className="muted">{hub.sets.length}</span></h3>
           <div className="mod-grid compact">
             {hub.sets.map((s) => {
               const total = s.modules.length + s.images.length
@@ -132,7 +132,7 @@ export function HubView({ onChanged }: { onChanged: () => void }) {
         const inGroup = shown.filter((m) => m.category === g).sort((x, y) => x.name.localeCompare(y.name))
         return (
           <section key={g} className="mod-group">
-            <h4 className="mod-group-head"><span className={`dot c-${color}`} /><Icon name={icon} size={14} /> {g} <span className="muted">{inGroup.length}</span></h4>
+            <h3 className="mod-group-head"><span className={`dot c-${color}`} /><Icon name={icon} size={14} /> {g} <span className="muted">{inGroup.length}</span></h3>
             <div className="mod-grid compact">{inGroup.map((m) => <HubCard key={m.id} m={m} onOpen={() => setOpen(m)} />)}</div>
           </section>
         )
@@ -269,7 +269,7 @@ export function HubModuleDialog({ id, version, versions = [], sources: given, on
             <p className="muted small">What the module does on a machine, in this order. Each step checks first and changes only what differs.</p>
             <StepTimeline steps={steps} />
             {handlers.length > 0 && <>
-              <h4 className="muted">Handlers <span className="small">(run once at the end, only when a step that notifies them changed something)</span></h4>
+              <h3 className="muted">Handlers <span className="small">(run once at the end, only when a step that notifies them changed something)</span></h3>
               <StepTimeline steps={handlers.map(([k, s]) => ({ ...s, label: `${k}: ${s.label}` }))} handler />
             </>}
           </>}

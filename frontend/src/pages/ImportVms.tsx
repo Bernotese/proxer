@@ -69,7 +69,7 @@ export default function ImportVms() {
             ? <Empty title="Nothing found">Proxmox shows no VM or container to Proxer’s API token.</Empty>
             : (
               <div className="table-wrap"><table className="table">
-                <thead><tr><th /><th>ID</th><th>Type</th><th>Name on Proxmox</th><th>Node</th><th>State</th><th>CPU / memory</th><th>Tags</th><th>In the spec</th></tr></thead>
+                <thead><tr><th><span className="sr-only">Select or open</span></th><th>ID</th><th>Type</th><th>Name on Proxmox</th><th>Node</th><th>State</th><th>CPU / memory</th><th>Tags</th><th>In the spec</th></tr></thead>
                 <tbody>
                   {rows.map((r) => (
                     <tr key={r.vmid} className={r.importable ? undefined : 'muted'}>
@@ -126,7 +126,7 @@ function Entry({ e, name, onRename, onApply, busy }: { e: ImportEntry; name: str
   return (
     <section className="card" aria-label={`${noun} ${e.vmid}`}>
       <header className="card-head">
-        <h3><span className="row gap center"><Led tone={bad ? 'bad' : 'ok'} /><span className="mono">#{e.vmid}</span> {e.proxmox_name || '(no name)'}</span></h3>
+        <h2><span className="row gap center"><Led tone={bad ? 'bad' : 'ok'} /><span className="mono">#{e.vmid}</span> {e.proxmox_name || '(no name)'}</span></h2>
         <div className="card-actions">{e.tagged ? <Badge tone="warn" title="Carries Proxer’s tag already: managed right after the import">managed after import</Badge> : <Badge>read-only after import</Badge>}</div>
       </header>
       {bad && <ul className="bad-text small" role="alert">{e.conflicts.map((c, i) => <li key={i}>{c}</li>)}</ul>}

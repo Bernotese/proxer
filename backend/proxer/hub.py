@@ -40,7 +40,7 @@ from urllib.parse import urljoin
 import yaml
 from pydantic import ValidationError
 
-from . import __version__
+from . import __version__, yamlcache
 from .engine import appsets
 from .engine.appsets import AppSetError, LoadedSet, load_set
 from .engine.modules import SEMVER_RE, Module, load_module, version_text, version_tuple
@@ -114,7 +114,7 @@ def read_lock(workspace: Path) -> dict[str, dict[str, dict[str, str]]]:
     if not path.exists():
         return out
     try:
-        data = yaml.safe_load(path.read_text()) or {}
+        data = yamlcache.load(path.read_text()) or {}
     except (yaml.YAMLError, OSError, UnicodeDecodeError) as e:
         log.warning("%s does not read and is ignored (%s)", LOCK_FILE, type(e).__name__)
         return out
@@ -682,7 +682,7 @@ class Hub:
 
     def _own_version(self, module_id: str) -> str:
         try:
-            data = yaml.safe_load((self._module_folder(module_id) / "module.yaml").read_text()) or {}
+            data = yamlcache.load((self._module_folder(module_id) / "module.yaml").read_text()) or {}
             return version_text(data.get("version", 1))
         except (yaml.YAMLError, OSError, UnicodeDecodeError, AttributeError):
             return "0.0.0"

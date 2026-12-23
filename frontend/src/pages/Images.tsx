@@ -1,5 +1,6 @@
 import { OsLogo } from '../components/looks'
 import { useEffect, useState } from 'react'
+import { seen } from '../answers'
 import { api } from '../api'
 import { Badge, Card, CodeBlock, Empty, ErrorBox, Field, Led, ListInput, Modal, ReadOnlyNote } from '../components/ui'
 import { Icon } from '../components/icons'
@@ -46,19 +47,20 @@ const cardId = (id: string) => `image-${id}`
 /** `focus`: the image the address names (#/images/<id>, a hit of the search); its card is scrolled to and marked. */
 export default function Images({ focus }: { focus?: string }) {
   const { canWrite, role } = useRole()
-  const [images, setImages] = useState<ImageOut[] | null>(null)
-  const [pveError, setPveError] = useState<string | null>(null)
+  const [images, setImages] = useState(() => seen<{ images: ImageOut[] }>('/api/images')?.images ?? null)
+  const [pveError, setPveError] = useState(() => seen<{ error: string | null }>('/api/images')?.error ?? null)
+  const [fresh, setFresh] = useState(false)  // an editor starts from what is in the workspace now, never from the last answer
   const [error, setError] = useState<string | null>(null)
   const [editing, setEditing] = useState<Image | null>(null)
   const [isNew, setIsNew] = useState(false)
   const [catalogOpen, setCatalogOpen] = useState(false)
-  const [vms, setVms] = useState<VMOut[]>([])
-  const [hub, setHub] = useState<HubCatalog | null>(null)
+  const [vms, setVms] = useState(() => seen<VMOut[]>('/api/vms') ?? [])
+  const [hub, setHub] = useState(() => seen<HubCatalog>('/api/hub'))
   const [updating, setUpdating] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
 
   const load = () => {
-    api.images().then((r) => { setImages(r.images); setPveError(r.error) }).catch((e) => setError(e.message))
+    api.images().then((r) => { setImages(r.images); setPveError(r.error); setFresh(true) }).catch((e) => setError(e.message))
     api.vms().then(setVms).catch(() => {})
     // only for the name of a hub in "from …": the label and the update hint come with each image (`hub`)
     api.hub().then(setHub).catch(() => setHub(null))
@@ -127,8 +129,8 @@ export default function Images({ focus }: { focus?: string }) {
             <>
               {h?.update && <button onClick={() => setUpdating(img.id)} title="Shows what changes in the definition before anything is written"><Icon name="download" />Update to {h.update}…</button>}
               <button title="Download the cloud image and build the template from it. An existing template is replaced once the new one is ready; machines made from it are not touched" onClick={() => build(img.id)}><Icon name="play" />Build now</button>
-              <button onClick={() => { setEditing(clean(img)); setIsNew(false) }}><Icon name="edit" />Edit</button>
-              <button onClick={() => startNew(img, '-custom')} title="A new image with these settings"><Icon name="copy" />Duplicate</button>
+              <button disabled={!fresh} onClick={() => { setEditing(clean(img)); setIsNew(false) }}><Icon name="edit" />Edit</button>
+              <button disabled={!fresh} onClick={() => startNew(img, '-custom')} title="A new image with these settings"><Icon name="copy" />Duplicate</button>
               <button className="danger" onClick={() => remove(img.id)}><Icon name="trash" />Remove</button>
             </>
           }>

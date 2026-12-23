@@ -1,55 +1,23 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError, sessionRestored, UNAUTHORIZED } from './api'
 import { areaPath, navFor } from './nav'
-import { go, useRoute } from './router'
+import { go, useRouting } from './router'
 import { dialogOpen, isTyping, searchKey } from './shortcuts'
+import { usePageFade } from './motion'
 import { useTheme } from './theme'
 import type { AuthStatus, Info, Job, Me, StatusReport } from './types'
 import { MeContext } from './me'
-import Users from './pages/Users'
-import Account from './pages/Account'
-import Notifications from './pages/Notifications'
 import { Icon } from './components/icons'
-import { Led, Modal } from './components/ui'
+import { Led, Modal, PageSkeleton } from './components/ui'
 import { AreaTabs, SideNav } from './components/Navigation'
 import CommandPalette, { type PaletteItem } from './components/CommandPalette'
 import Login from './pages/Login'
+import * as P from './lazyPages'
 import SessionExpired from './components/SessionExpired'
 import { PendingCommitBar } from './components/SaveNote'
 import OpenChangesBar from './components/OpenChangesBar'
 import { useOpenChangesWatch } from './openChanges'
-import Dashboard from './pages/Dashboard'
 import Setup from './components/Setup'
-import Apps, { AppPage } from './pages/Apps'
-import AppForm, { PickSet } from './pages/AppForm'
-import VmList from './pages/VmList'
-import VmEditor from './pages/VmEditor'
-import HostEditor from './pages/HostEditor'
-import CodeBrowser from './pages/CodeBrowser'
-import Jobs from './pages/Jobs'
-import History from './pages/History'
-import Logs from './pages/Logs'
-import SettingsPage from './pages/Settings'
-import Backups from './pages/Backups'
-import { RestoreReport } from './pages/RestoreTests'
-import DriftPage from './pages/Drift'
-import Runs from './pages/Runs'
-import Storage from './pages/Storage'
-import Images from './pages/Images'
-import Integrations from './pages/Integrations'
-import IntegrationEditor from './pages/IntegrationEditor'
-import Modules from './pages/Modules'
-import ModuleEditor from './pages/ModuleEditor'
-import Schedules from './pages/Schedules'
-import Updates from './pages/Updates'
-import Secrets from './pages/Secrets'
-import Variables from './pages/Variables'
-import RolloutPage from './pages/Rollout'
-import ImportVms from './pages/ImportVms'
-import Certificates from './pages/Certificates'
-import Subnets from './pages/Subnets'
-import Dns from './pages/Dns'
-import Proxy from './pages/Proxy'
 
 const POLL_MS = 15000
 /** What the side bar shows about the system: can Proxer reach Proxmox, and which runs are going. */
@@ -120,7 +88,7 @@ const SHORTCUTS: [string[], string][] = [
 function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
   authEnabled: boolean; minPassword: number; onLogout: () => Promise<void>; expired: boolean; onResumed: () => void
 }) {
-  const route = useRoute()
+  const { route, leaving } = useRouting()
   const [info, setInfo] = useState<Info | null>(null)
   const [me, setMe] = useState<Me | null>(null)
   const [node, setNode] = useState('')
@@ -128,6 +96,9 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
   const [help, setHelp] = useState(false)
   const [theme, toggleTheme] = useTheme()
   const { conn, runs } = useSystemStatus()
+  useEffect(P.loadAll, [])
+  const pageBox = useRef<HTMLDivElement>(null)
+  usePageFade(pageBox, route.slice(0, 2).join('/'))
   useOpenChangesWatch(runs.map((r) => r.id).join())
   const [logoutError, setLogoutError] = useState<string | null>(null)
   const [loggingOut, setLoggingOut] = useState(false)
@@ -171,53 +142,53 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     : conn?.ok ? `Connected to Proxmox${connNode ? `, node ${connNode}` : ''}` : conn?.error ?? connText
   const themeLabel = theme === 'dark' ? 'Switch to light (T)' : 'Switch to dark (T)'
 
-  const account = <Account authEnabled={authEnabled} minPassword={minPassword} />
+  const account = <P.Account authEnabled={authEnabled} minPassword={minPassword} />
   // an account limited to some machines finds its own login where the others find the settings (access.py)
   const at = me?.machines && route[0] === 'settings' ? ['account'] : route
   let page
   switch (route[0]) {
-    case 'vms': page = <VmEditor key={route[1]} name={route[1] === 'new' ? undefined : route[1]} />; break
+    case 'vms': page = <P.VmEditor key={route[1]} name={route[1] === 'new' ? undefined : route[1]} />; break
     case 'hosts':
-      page = route[1] ? <HostEditor key={route[1]} name={route[1] === 'new' ? undefined : route[1]} /> : <VmList key="hosts" kind="host" />
+      page = route[1] ? <P.HostEditor key={route[1]} name={route[1] === 'new' ? undefined : route[1]} /> : <P.VmList key="hosts" kind="host" />
       break
     case 'apps':
-      if (!route[1]) page = <Apps />
-      else if (route[1] === 'new') page = route[2] ? <AppForm key={`new-${route[2]}`} set={route[2]} /> : <PickSet />
-      else page = route[2] === 'edit' ? <AppForm key={`edit-${route[1]}`} id={route[1]} version={route[3]} /> : <AppPage key={route[1]} id={route[1]} />
+      if (!route[1]) page = <P.Apps />
+      else if (route[1] === 'new') page = route[2] ? <P.AppForm key={`new-${route[2]}`} set={route[2]} /> : <P.PickSet />
+      else page = route[2] === 'edit' ? <P.AppForm key={`edit-${route[1]}`} id={route[1]} version={route[3]} /> : <P.AppPage key={route[1]} id={route[1]} />
       break
-    case 'code': page = <CodeBrowser initial={route.slice(1).join('/')} />; break
-    case 'jobs': page = <Jobs route={route.slice(1)} />; break
-    case 'backups': page = route[1] === 'test' && route[2] ? <RestoreReport key={route[2]} id={route[2]} /> : <Backups />; break
-    case 'storage': page = <Storage only={route[1]} />; break
-    case 'images': page = <Images focus={route[1]} />; break
+    case 'code': page = <P.CodeBrowser initial={route.slice(1).join('/')} />; break
+    case 'jobs': page = <P.Jobs route={route.slice(1)} />; break
+    case 'backups': page = route[1] === 'test' && route[2] ? <P.RestoreReport key={route[2]} id={route[2]} /> : <P.Backups />; break
+    case 'storage': page = <P.Storage only={route[1]} />; break
+    case 'images': page = <P.Images focus={route[1]} />; break
     case 'integrations':
-      page = route[1] ? <IntegrationEditor key={route[1]} id={route[1] === 'new' ? undefined : route[1]} /> : <Integrations />
+      page = route[1] ? <P.IntegrationEditor key={route[1]} id={route[1] === 'new' ? undefined : route[1]} /> : <P.Integrations />
       break
-    case 'import': page = <ImportVms />; break
-    case 'rollout': page = <RolloutPage key={route[1] ?? ''} vm={route[1]} />; break
+    case 'import': page = <P.ImportVms />; break
+    case 'rollout': page = <P.RolloutPage key={route[1] ?? ''} vm={route[1]} />; break
     case 'modules':
-      if (route[1] === 'new') page = <ModuleEditor key={`new-${route[2] ?? ''}`} from={route[2]} />
-      else if (route[2] === 'edit') page = <ModuleEditor key={`edit-${route[1]}`} id={route[1]} />
-      else page = <Modules key={route[1] ?? ''} selected={route[1]} />
+      if (route[1] === 'new') page = <P.ModuleEditor key={`new-${route[2] ?? ''}`} from={route[2]} />
+      else if (route[2] === 'edit') page = <P.ModuleEditor key={`edit-${route[1]}`} id={route[1]} />
+      else page = <P.Modules key={route[1] ?? ''} selected={route[1]} />
       break
-    case 'runs': page = <Runs state={route[1]} />; break
-    case 'drift': page = <DriftPage only={route[1]} />; break
-    case 'schedules': page = <Schedules />; break
-    case 'certificates': page = <Certificates key={route[1] ?? ''} route={route.slice(1)} />; break
-    case 'dns': page = <Dns only={route[1]} />; break
-    case 'proxy': page = <Proxy only={route[1]} />; break
-    case 'subnets': page = <Subnets key={route[1] ?? ''} route={route.slice(1)} />; break
-    case 'variables': page = <Variables key={route[1] ?? ''} view={route[1]} />; break
-    case 'updates': page = <Updates />; break
-    case 'secrets': page = <Secrets selected={route.slice(1).join('/') || undefined} />; break
-    case 'history': page = <History open={route[1]} />; break
-    case 'logs': page = <Logs />; break
-    case 'users': page = <Users section={route[1]} />; break
-    case 'settings': page = me?.machines ? account : <SettingsPage section={route[1]} />; break
-    case 'notifications': page = <Notifications />; break
+    case 'runs': page = <P.Runs state={route[1]} />; break
+    case 'drift': page = <P.DriftPage only={route[1]} />; break
+    case 'schedules': page = <P.Schedules />; break
+    case 'certificates': page = <P.Certificates key={route[1] ?? ''} route={route.slice(1)} />; break
+    case 'dns': page = <P.Dns only={route[1]} />; break
+    case 'proxy': page = <P.Proxy only={route[1]} />; break
+    case 'subnets': page = <P.Subnets key={route[1] ?? ''} route={route.slice(1)} />; break
+    case 'variables': page = <P.Variables key={route[1] ?? ''} view={route[1]} />; break
+    case 'updates': page = <P.Updates />; break
+    case 'secrets': page = <P.Secrets selected={route.slice(1).join('/') || undefined} />; break
+    case 'history': page = <P.History open={route[1]} />; break
+    case 'logs': page = <P.Logs />; break
+    case 'users': page = <P.Users section={route[1]} />; break
+    case 'settings': page = me?.machines ? account : <P.SettingsPage section={route[1]} />; break
+    case 'notifications': page = <P.Notifications />; break
     case 'account': page = account; break
-    case 'machines': page = <VmList key="machines" />; break
-    default: page = <Dashboard />
+    case 'machines': page = <P.VmList key="machines" />; break
+    default: page = <P.Dashboard />
   }
 
   return (
@@ -250,7 +221,9 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
         <PendingCommitBar />
         <OpenChangesBar route={route} />
         <AreaTabs nav={nav} route={at} />
-        {page}
+        <div ref={pageBox} inert={leaving}>
+          <Suspense fallback={<PageSkeleton />}>{page}</Suspense>
+        </div>
       </main>
       <div id="overlays" />
       {me && <Setup />}
@@ -261,7 +234,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
             <span>Version <strong>{info?.version ?? '…'}</strong></span>
             <span className="row gap center"><Led tone={connTone} />{connText}</span>
           </div>
-          <h4 className="keys-title">Keyboard shortcuts</h4>
+          <h3 className="keys-title">Keyboard shortcuts</h3>
           <dl className="keys">
             {SHORTCUTS.map(([k, what]) => (
               <Fragment key={what}>

@@ -1,7 +1,7 @@
-import { act, useEffect } from 'react'
+import { act, Suspense, use, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { go, hasUnsavedChanges, setFlash, setLeaveGuard, takeFlash, useDirtyGuard, useRoute } from './router'
+import { go, hasUnsavedChanges, setFlash, setLeaveGuard, takeFlash, useDirtyGuard, useRoute, useRouting } from './router'
 
 let root: Root
 let route: string[]
@@ -39,6 +39,42 @@ describe('useRoute', () => {
     await render(false)
     await visit('/code/100%')
     expect(route).toEqual(['code', '100%'])
+  })
+})
+
+describe('a page whose file is still on its way', () => {
+  it('takes no edits meanwhile, and is guarded again when the user comes back to it', async () => {
+    let open!: () => void
+    const gate = new Promise<void>((r) => { open = r })
+    let ready = false
+    let leaving = false
+    const Slow = () => { if (!ready) use(gate); return null }
+    const Shell = () => {
+      const r = useRouting()
+      useEffect(() => { leaving = r.leaving; route = r.route })
+      return <Suspense>{r.route[0] === 'slow' ? <Slow /> : <Editor />}</Suspense>
+    }
+    const Editor = () => { useDirtyGuard(true, 'Leave?'); return null }
+    const confirm = vi.fn(() => true)
+    vi.stubGlobal('confirm', confirm)
+    await act(async () => root.render(<Shell />))
+    await visit('/slow')
+    expect(confirm).toHaveBeenCalledTimes(1)
+    await act(async () => { await new Promise((r) => setTimeout(r, 120)) })
+    expect(leaving).toBe(true)
+    expect(route).toEqual([])  // still the editor
+
+    await visit('/')
+    expect(leaving).toBe(false)
+    expect(hasUnsavedChanges()).toBe(true)
+
+    await visit('/slow')
+    expect(confirm).toHaveBeenCalledTimes(2)
+    ready = true
+    await act(async () => { open(); await gate })
+    expect(route).toEqual(['slow'])
+    expect(leaving).toBe(false)
+    expect(hasUnsavedChanges()).toBe(false)
   })
 })
 

@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
+import { seen } from '../answers'
 import { api } from '../api'
 import { copyText } from '../copy'
 import { Meter, fmtBytes, fmtUptime } from '../components/LiveStatus'
@@ -34,13 +35,13 @@ const keepText = (k: PbsKeep) => KEEP.filter(([n]) => k[n] > 0).map(([n, w]) => 
 
 export default function Backups() {
   const { canWrite, limited, can, role } = useRole()
-  const [data, setData] = useState<BackupOverview | null>(null)
+  const [data, setData] = useState(() => seen<BackupOverview>('/api/backups'))
   const [setup, setSetup] = useState<BackupSetup | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [open, setOpen] = useState<string | null>(null)
   const [form, setForm] = useState(false)
-  const [tests, setTests] = useState<RestoreTestList | null>(null)
+  const [tests, setTests] = useState(() => seen<RestoreTestList>('/api/restore-tests'))
   const [testing, setTesting] = useState<string | true | null>(null)
 
   const load = useCallback((fresh = false) => {
@@ -108,7 +109,7 @@ export default function Backups() {
           <Card title="Machines" actions={<span className="muted small">{bad ? `${bad} without a good backup` : count('ok') ? 'all backed up' : ''}</span>}>
             <div>
               <table className="table fold">
-                <thead><tr><th>Machine</th><th>State</th><th>Newest backup</th><th>Backups</th><th>Schedule</th><th>Restore test</th><th aria-label="Actions" /></tr></thead>
+                <thead><tr><th>Machine</th><th>State</th><th>Newest backup</th><th>Backups</th><th>Schedule</th><th>Restore test</th><th><span className="sr-only">Actions</span></th></tr></thead>
                 <tbody>
                   {machines.map((m) => (
                     <MachineRow key={m.name} m={m} open={open === m.name} onToggle={() => setOpen(open === m.name ? null : m.name)}

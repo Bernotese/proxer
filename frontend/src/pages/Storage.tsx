@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { seen } from '../answers'
 import { api } from '../api'
 import { Meter, fmtBytes } from '../components/LiveStatus'
 import { Card, Led } from '../components/ui'
@@ -31,7 +32,7 @@ const holds = (content?: string) => (content ?? '').split(',').filter(Boolean).m
 
 /** The storages of the default node. How full they are decides whether another machine fits. */
 function ProxmoxStorages() {
-  const [info, setInfo] = useState<NodesInfo | null>(null)
+  const [info, setInfo] = useState(() => seen<NodesInfo>('/api/nodes'))
   const [error, setError] = useState<string | null>(null)
   useEffect(() => { api.nodes().then(setInfo).catch((e) => setError((e as Error).message)) }, [])
   const problem = error ?? (info && !info.ok ? info.error ?? 'no answer' : null)

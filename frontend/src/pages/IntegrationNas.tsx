@@ -332,7 +332,7 @@ function Section({ title, kind, empty, head, rows, cells, editable, busy, onAdd,
         {shown.length === 0 ? <p className="muted">None managed by Proxer yet. {empty}</p> : (
           <div>
             <table className="table fold">
-              <thead><tr><th>State</th>{head.map((h) => <th key={h}>{h}</th>)}<th>Details</th><th aria-label="Actions" /></tr></thead>
+              <thead><tr><th>State</th>{head.map((h) => <th key={h}>{h}</th>)}<th>Details</th><th><span className="sr-only">Actions</span></th></tr></thead>
               <tbody>
                 {shown.map((r) => {
                   const it = r.item

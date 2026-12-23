@@ -237,7 +237,7 @@ function ByMachine({ data, keep, filtered }: { data: VarsData; keep: (i: VarInpu
           <section key={vm.name} className="card var-machine">
             <header className="var-machine-head">
               <Icon name={kindOf(vm) === 'host' ? 'host' : 'server'} size={18} />
-              <a href={varMachineHref(vm)}><h3>{vm.name}</h3></a>
+              <a href={varMachineHref(vm)}><h2>{vm.name}</h2></a>
               {vm.description && <span className="muted small ellipsis">{vm.description}</span>}
               <span className="grow" />
               {vm.baseline ? <span className="badge ok">baseline</span> : <span className="badge" title={vm.baseline_note}>no baseline · {vm.baseline_note}</span>}
@@ -345,7 +345,7 @@ function AllValues({ rows }: { rows: Row[] }) {
     <Card>
       <div className="var-scroll">
         <table className="table fold var-table">
-          <thead><tr><th>Scope</th><th>Where</th><th>Module</th><th>Key</th><th>Value</th><th>Source</th><th>Expression</th><th /></tr></thead>
+          <thead><tr><th>Scope</th><th>Where</th><th>Module</th><th>Key</th><th>Value</th><th>Source</th><th>Expression</th><th><span className="sr-only">Actions</span></th></tr></thead>
           <tbody>
             {rows.slice(0, limit).map((r, n) => (
               <tr key={n}>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { seen } from '../answers'
 import { api } from '../api'
 import { Badge, Card, ErrorBox } from '../components/ui'
 import { Icon } from '../components/icons'
@@ -9,7 +10,7 @@ import { describeCron, when } from './jobUtils'
 
 /** Every cron trigger in one place: job schedules, image rebuilds and the drift check. Edited where they live. */
 export default function Schedules() {
-  const [rows, setRows] = useState<ScheduleRow[]>([])
+  const [rows, setRows] = useState(() => seen<ScheduleRow[]>('/api/schedules') ?? [])
   const [error, setError] = useState<string | null>(null)
   const { canWrite } = useRole()
   useEffect(() => {

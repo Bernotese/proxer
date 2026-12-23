@@ -81,7 +81,7 @@ export default function HostAnalysis({ name, connected, saved, dirty, onImported
       )}
       {data && !busy && <>
         {data.error && <div className="error" role="alert"><Icon name="alert" /><span>{data.error}</span></div>}
-        <h4>Software Proxer has a module for</h4>
+        <h3>Software Proxer has a module for</h3>
         {data.modules.length === 0 ? <p className="muted small">None found.</p> : (
           <ul className="host-found">
             {data.modules.map((m) => (
@@ -96,7 +96,7 @@ export default function HostAnalysis({ name, connected, saved, dirty, onImported
             ))}
           </ul>
         )}
-        <h4>Docker Compose stacks</h4>
+        <h3>Docker Compose stacks</h3>
         {data.stacks.length > 0 && <NeedsModule id="compose-app" onInstalled={() => setComposeApp(true)}>An imported stack runs through the module compose-app.</NeedsModule>}
         {data.stacks.length === 0 ? <p className="muted small">None found.</p> : (
           <ul className="host-found">

@@ -22,6 +22,7 @@ from typing import Any
 
 import yaml
 
+from . import yamlcache
 from .backup import ENC_SUFFIX, archives, create_backup, default_dest
 from .models import OwnBackup
 from .nfs3 import NfsError, Share, split
@@ -45,7 +46,7 @@ def settings(workspace: Path) -> OwnBackup:
     """``own_backup`` of the workspace's settings. Read from the file: the nightly backup runs outside the service.
     Raises ValueError when it cannot be read."""
     try:
-        data = yaml.safe_load((workspace / "proxer.yaml").read_text())
+        data = yamlcache.load((workspace / "proxer.yaml").read_text())
     except FileNotFoundError:
         return OwnBackup()
     except (OSError, yaml.YAMLError) as e:

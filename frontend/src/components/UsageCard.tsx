@@ -30,7 +30,7 @@ export default function UsageCard({ kind, id, title = 'References', skip = [], r
 function Refs({ title, refs, none }: { title: string; refs: UsageRef[]; none: string }) {
   return (
     <div>
-      <h4 className="muted">{title}</h4>
+      <h3 className="muted">{title}</h3>
       {!refs.length && <p className="muted small">{none}</p>}
       <div className="chips">
         {refs.map((r) => {

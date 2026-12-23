@@ -43,7 +43,7 @@ export function UpdateCard() {
               </li>
             ))}
           </ul>
-          <h4>Changes</h4>
+          <h3>Changes</h3>
           {!st.changes.available
             ? <p className="muted small">Not available. {st.changes.reason}</p>
             : st.changes.releases.length === 0
@@ -63,7 +63,7 @@ export function UpdateCard() {
                   {st.changes.compare_url && <p className="small"><a href={st.changes.compare_url} target="_blank" rel="noreferrer">Every change in the repository</a></p>}
                 </>
               )}
-          <h4>How to update</h4>
+          <h3>How to update</h3>
           <p className="muted small">This page only checks. An update is run by root in a terminal; Proxer is offline for about a minute.</p>
           <ul className="checks">
             {st.procedure.steps.map((p) => (
