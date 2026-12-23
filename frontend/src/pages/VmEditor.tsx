@@ -28,6 +28,7 @@ export default function VmEditor({ name }: { name?: string }) {
   const isNew = !name
   const [vm, setVm] = useState<VM | null>(isNew ? emptyVM() : null)
   const [secretsSet, setSecretsSet] = useState<string[]>([])
+  const [warnings, setWarnings] = useState<string[]>([])  // about its modules, as it was saved
   const [settings, setSettings] = useState<Settings | null>(null)
   const [catalog, setCatalog] = useState<Module[]>([])
   const [images, setImages] = useState<ImageOut[]>([])
@@ -85,7 +86,7 @@ export default function VmEditor({ name }: { name?: string }) {
     }).catch(() => {})
     api.nodes().then(setNodes).catch(() => {})
     api.baseline().then((r) => setBaseline(r.baseline)).catch(() => {})
-    if (name) api.vm(name).then((r) => { setVm(r.vm); keepSizes(r.vm); setSecretsSet(r.secrets_set) }).catch(fail)
+    if (name) api.vm(name).then((r) => { setVm(r.vm); keepSizes(r.vm); setSecretsSet(r.secrets_set); setWarnings(r.module_warnings ?? []) }).catch(fail)
   }, [name])
 
   // The system templates come from Proxmox and take a moment: read them only once a container is edited.
@@ -167,6 +168,7 @@ export default function VmEditor({ name }: { name?: string }) {
       keepSizes(r.vm); setSecretsSet(r.secrets_set); setImpactTick((n) => n + 1)
       // Edited while the request was on its way: the draft is newer than what was saved. It stays as typed and
       // stays unsaved, so the button and the question before leaving the page still stand for it.
+      setWarnings(r.module_warnings ?? [])
       if (edits.current === sent) { setVm(r.vm); setSaved(true); setDirty(false) }
       if (isNew) { leave(); go(then === 'rollout' ? `/rollout/${encodeURIComponent(r.vm.name)}` : `/vms/${r.vm.name}`) }
     } catch (e) { setError((e as Error).message) } finally { busy.current = false; setSaving(false) }
@@ -251,6 +253,7 @@ export default function VmEditor({ name }: { name?: string }) {
       </header>
       <EditorKeys onForward={forward} onBlueprint={review ? undefined : () => setBlueprint((b) => !b)} />
       <ErrorBox error={error} />
+      {warnings.map((w) => <div key={w} className="warn small">{w}</div>)}
       {limited && canWrite && <p className="muted small">You can change the size, the disks, the image and the software. Name, VM ID, network, login and tags stay with somebody who has access to every machine.</p>}
       {planNow && impactState === 'unknown' && (
         <div className="warn stack-tight" role="alert" style={{ marginBottom: 14 }}>

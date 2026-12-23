@@ -36,6 +36,7 @@ from pydantic import BaseModel, Field, ValidationError
 from . import yamlcache
 from .engine import appsets
 from .engine.appsets import AppSetError, LoadedSet, load_set, secret_name
+from .engine.appupdate import replaced
 from .engine.modules import SECRET_REF, SEMVER_RE, Module, load_modules, version_tuple
 from .grants import Grants
 from .models import (
@@ -931,7 +932,7 @@ class Store:
     def save_app_running(self, app_id: str, data: dict[str, Any]) -> None:
         with self.lock:
             every: dict = self._json("apps-running.json", {})  # type: ignore[assignment]
-            self._save_json("apps-running.json", every | {app_id: data})
+            self._save_json("apps-running.json", every | {app_id: replaced(every.get(app_id) or {}, data)})
 
     def app_problems(self, machine: str) -> list[str]:
         """Why apps of a machine have no modules, or not all of them."""

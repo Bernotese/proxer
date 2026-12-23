@@ -421,3 +421,22 @@ def test_a_disk_that_stays_makes_no_room(c):
     c.pve.archives[c.old]["config"]["scsi0"] = "local-lvm:vm-101-disk-0,size=400G"
     j = restore(c)
     assert j["status"] == "failed" and "not enough space" in text(j) and not c.pve.paths("POST"), text(j)
+
+
+def test_an_app_updated_since_the_backup_is_in_its_old_version_again(c, monkeypatch):
+    from proxer.models import App
+
+    store, rec = c.main.store, {"set": "notes", "images": {}, "installed": 1.0}
+    app = App(id="one", set="notes", version="2.0.0", machine="web01")
+    monkeypatch.setattr(type(store), "list_apps", lambda self, machine=None: [app])
+    store.save_app_running("one", {**rec, "version": "1.0.0"})
+    updated = time.time() - 3600  # after the backup
+    store.save_app_running("one", {**rec, "version": "2.0.0"})
+    data = store.app_running("one")
+    data["earlier"][0]["until"] = updated
+    store.save_app_running("one", data)
+    j = restore(c)
+    assert j["status"] == "succeeded" and "runs in version 1.0.0 again" in text(j), text(j)
+    assert store.app_running("one")["version"] == "1.0.0"
+    j = restore(c, backup=result(j)["saved"], save=False)  # and back to what it was before
+    assert j["status"] == "succeeded" and store.app_running("one")["version"] == "2.0.0", text(j)

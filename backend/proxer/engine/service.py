@@ -719,10 +719,11 @@ class Engine:
             except Exception as e:  # noqa: BLE001 - a notification never fails a check
                 log.warning("notification about services failed: %s", type(e).__name__)
 
-    def ask_services(self, r: Reporter, name: str, wait: int = SERVICE_WAIT,
+    def ask_services(self, r: Reporter, name: str, wait: int | None = SERVICE_WAIT,
                      keep: Callable[[], bool] = lambda: True) -> list[dict] | None:
         """Ask a machine's service checks and save the answers; returns what changed (None: the machine is
-        left alone, or has none). ``keep``: asked at the end, False throws the answers away."""
+        left alone, or has none). ``wait``: seconds to ask again, None = as long as each check says.
+        ``keep``: asked at the end, False throws the answers away."""
         checks = self.service_state.checks(name)
         vm = self.store.try_machine(name)
         if not vm or not checks:

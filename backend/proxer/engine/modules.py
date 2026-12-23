@@ -586,6 +586,16 @@ def load_modules(workspace_dir: Path | None = None) -> ModuleMap:
     return mods
 
 
+NFS_IN_CONTAINER = ("an LXC container cannot mount NFS shares: Proxmox does not allow it in an unprivileged one. "
+                    "Use a VM for this")
+
+
+def place_warnings(selections: Iterable[tuple[str, dict[str, Any]]], container: bool) -> list[str]:
+    """Modules that cannot work on this machine. ``container``: one made by Proxer, which is always unprivileged."""
+    return [f"'{key}': {NFS_IN_CONTAINER}" for key, inputs in selections
+            if container and base_id(key) == "nfs" and inputs.get("mounts")]
+
+
 def order_modules(ids: list[str], mods: dict[str, Module]) -> tuple[list[str], list[str]]:
     """Run order: `requires` first, then `order`, then the order on the VM. Returns (order, warnings)."""
     warnings: list[str] = []
@@ -1133,6 +1143,7 @@ def _run_all(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mod
     name = res.vm
     given = dict(selections)
     order, warnings = order_modules([s[0] for s in selections], mods)
+    warnings += place_warnings(selections, vm.get("kind") == "container" and not vm.get("imported"))
     vm = _with_modules(vm, order)
     for w in [] if remove else warnings:
         report.log(f"! {name}: {w}")

@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any
 from ..models import VM
 from ..proxmox import ProxmoxClient, ProxmoxError
 from ..statefile import load_json
-from . import EngineError, Reporter, cancelled
+from . import EngineError, Reporter, appupdate, cancelled
 from .backups import VmBackup, connections
 from .pveconf import nic_mac, size_gb, tags_of
 from .restoretest import MIN_FREE, THICK, LostSight, disks, find_backup, follow_restore, left_out, parse_config, refusal
@@ -92,6 +92,7 @@ class Restore:
         self.now: dict[str, str] = {}  # its configuration before the restore
         self.note: dict[str, Any] | None = None  # what is on disk about this restore while it runs
         self.began = 0.0
+        self.apps_back: dict[str, str] = {}  # app -> the version it runs in again
 
     @property
     def base(self) -> str:
@@ -139,6 +140,7 @@ class Restore:
         self.engine.forget_host_key(vm.name, vm.vmid)  # the backup may hold an older one
         self.engine.open.restored(vm.name, vm.vmid or 0)
         self._tidy(cfg)
+        self._apps_then(float(backup["time"]))
         on = ran or vm.started
         if on:
             self._start()
@@ -151,6 +153,15 @@ class Restore:
             r.log(f"  what it was before is in the backup {saved} and can be restored the same way")
         r.event("vm-restore", vm=vm.name, status="succeeded", seconds=round(time.time() - self.began), note=note,
                 backup=backup["volid"], saved=saved)
+
+    def _apps_then(self, when: float) -> None:
+        """The apps of the machine run in the version of that time again. Without this the next run would not see an
+        update in going back to the version of the workspace, and make no backup before it."""
+        store = self.engine.store
+        for app in store.list_apps():
+            if app.machine == self.vm.name and (was := appupdate.at(store.app_running(app.id) or {}, when)):
+                store.save_app_running(app.id, was)
+                self.apps_back[app.id] = str(was["version"])
 
     # --- interrupted ------------------------------------------------------------------------------------
     @property
@@ -526,7 +537,8 @@ class Restore:
         engine, name = self.engine, self.vm.name
         if not engine.service_state.checks(name):
             return ""
-        engine._services_changed(engine.ask_services(self.r, name) or [])
+        self.r.log(f"… {name}: asking its service checks")
+        engine._services_changed(engine.ask_services(self.r, name, wait=None) or [])
         view = engine.service_state.view(name)
         bad = [x for x in view["checks"] if x["status"] != "ok"]
         return f"{len(bad)} of {len(view['checks'])} service checks do not answer" if bad else ""
@@ -554,7 +566,11 @@ class Restore:
             missing = "not completely compared with the workspace"
         entry = next((m for m in engine.open.report({name})["machines"] if m["name"] == name), None)
         for app in engine.store.list_apps():
-            if name in app.machines:
+            if name in app.machines and app.id in self.apps_back:
+                r.log(f"! the app '{app.id}' runs in version {self.apps_back[app.id]} again, as in the backup. The "
+                      f"workspace says {app.version}: save it with version {self.apps_back[app.id]} to stay there, or "
+                      "run app-install to update it again")
+            elif name in app.machines:
                 r.log(f"! the data of the app '{app.id}' is as old as the backup. If the app was updated since then, "
                       "save it with the version of that time before the next run")
         if not entry:

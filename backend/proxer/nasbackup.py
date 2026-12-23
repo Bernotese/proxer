@@ -197,7 +197,12 @@ def local(workspace: Path) -> dict[str, Any]:
 
 def is_source(archive: str) -> bool:
     """Whether ``proxer restore`` was given a file or folder on an NFS server instead of a local file."""
-    return ":/" in archive and not Path(archive).exists()
+    if ":/" not in archive:
+        return False
+    try:
+        return not Path(archive).exists()
+    except OSError:  # started in a folder the user proxer may not read, like /root: then it is no file for it either
+        return True
 
 
 def fetch(source: str, folder: Path) -> Path:

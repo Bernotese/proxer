@@ -3417,6 +3417,9 @@ of every connected NAS** above the field *Shares*:
 - **New share…** creates a share only this machine may mount, with its dataset when there is none. Root on the machine
   stays root on this share.
 
+**Not in an LXC container.** Proxmox does not let an unprivileged container mount NFS, and Proxer makes no others. The form
+and the page of the machine say so. Use a VM for what needs a share.
+
 The machine has to be saved and needs a known address. The machine itself changes with its next rollout. The share with the
 backups of Proxer is not in the list.
 
@@ -3558,8 +3561,9 @@ of the machine, and the run does the rest:
 4. It starts the machine, logs in and asks the [service checks](#service-checks-does-it-really-answer). A machine that was
    off, and that the spec wants off, stays off.
 5. It compares the machine with the workspace, which stays as it is. What is newer there than the backup shows up in the
-   open changes; the next run on the machine applies it. If an app was updated since the backup, save the app with the
-   version of that time first, or the next run updates it again.
+   open changes; the next run on the machine applies it. An app that was updated since the backup runs in its old version
+   again, and Proxer knows it: it stays there until `app-install` updates it, with a backup first. To keep the old version,
+   save the app with it.
 
 What was written to the machine after the backup is gone from it, and so are its snapshots in Proxmox. Data on a NAS is not
 part of a backup and stays.

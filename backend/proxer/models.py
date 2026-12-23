@@ -699,6 +699,11 @@ class VM(BaseModel):
         return self.type == "container"
 
     @property
+    def made_unprivileged(self) -> bool:
+        """A container made by Proxer. An imported one may have been set up with more rights."""
+        return self.is_container and not self.imported
+
+    @property
     def uses_default_layout(self) -> tuple[bool, bool]:
         """(boot disk size, data disks): True where the file or request this VM was read from named none."""
         if self.is_container:

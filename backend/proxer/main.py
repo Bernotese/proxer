@@ -70,6 +70,7 @@ from .engine.modules import (
     dump_module,
     load_module,
     order_modules,
+    place_warnings,
     plan_lines,
     resolve_inputs,
     same_copies,
@@ -1270,6 +1271,10 @@ def _vm_out(vm: VM, baseline: Baseline | None = None, mods: dict[str, Module] | 
     return VMOut(vm=vm, address=addr, **_machine_out(vm, baseline, mods))
 
 
+def _place_warnings(vm: Machine, sels: list[tuple[str, dict, str]]) -> list[str]:
+    return place_warnings([(m, i) for m, i, _ in sels], isinstance(vm, VM) and vm.made_unprivileged)
+
+
 def _machine_out(vm: Machine, baseline: Baseline | None = None, mods: dict[str, Module] | None = None) -> dict:
     """What the API says about a VM and a physical host alike."""
     drift = sum(1 for i in store.load_drift().get("items", []) if i.get("vm") == vm.name)
@@ -1284,7 +1289,7 @@ def _machine_out(vm: Machine, baseline: Baseline | None = None, mods: dict[str, 
                                "guest is not assigned (add it to the machine or to the baseline)" if have else
                     "the disk layout has partitions, but the module 'disks' that sets them up on the guest is "
                     "not installed (install it from the hub, then add it to the machine or to the baseline)"]
-    warnings = [*warnings, *store.app_problems(vm.name)]
+    warnings = [*warnings, *_place_warnings(vm, sels), *store.app_problems(vm.name)]
     return {"secrets_set": store.secret_keys(vm.name), "drift": drift, "modules_effective": eff,
             "module_warnings": warnings}
 
@@ -1444,7 +1449,7 @@ def _machine_preview(vm: Machine) -> dict[str, str]:
     sels = store.selections(vm)
     order, warnings = order_modules([i for i, _, _ in sels], mods)
     given = {i: (inp, src) for i, inp, src in sels}
-    lines += [f"! {w}" for w in warnings]
+    lines += [f"! {w}" for w in [*warnings, *_place_warnings(vm, sels)]]
     for mid in order:
         mod = mods[mid]
         inputs, src = given[mid]

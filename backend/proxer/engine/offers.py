@@ -129,9 +129,9 @@ def places(aset: AppSet, machines: list[Machine], survey: Survey) -> list[dict[s
 
 
 def storage(app_machine: str, address: str | None, survey: Survey,
-            shares: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            shares: list[dict[str, Any]], container: bool = False) -> list[dict[str, Any]]:
     """Answers for a question of type ``storage``. ``shares``: NFS shares of the NAS connections, each
-    {connection, path, clients, readonly, enabled}."""
+    {connection, path, clients, readonly, enabled}. ``container``: an unprivileged one, which cannot mount them."""
     out: list[dict[str, Any]] = [{"value": "", "label": "A folder of the app on the machine's disk", "ok": True,
                                   "notes": ["/opt/stacks/<app>/<question>"]}]
     for s in survey.get(app_machine, {}).get("storage", []):
@@ -144,7 +144,10 @@ def storage(app_machine: str, address: str | None, survey: Survey,
                     "notes": [f"{s['source']}. Name a folder below it, for example {s['mount'].rstrip('/')}/app"]})
     for s in shares:
         notes, ok = [], True
-        if not s["enabled"] or s["readonly"]:
+        if container:
+            ok = False
+            notes.append("An LXC container cannot mount a share")
+        elif not s["enabled"] or s["readonly"]:
             ok = False
             notes.append("The share is read-only" if s["enabled"] else "The share is switched off")
         elif not may_mount(address, s["clients"]):
