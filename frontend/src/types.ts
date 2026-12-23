@@ -522,7 +522,8 @@ export type JobFull = Job & { log: string[]; events: JobEvent[]; pipeline: Pipel
 
 // Job definitions (jobs/<id>.yaml)
 export type JobDefAction = 'configure' | 'check' | 'apply' | 'deploy' | 'plan' | 'drift' | 'updates' | 'upgrade'
-  | 'image-build' | 'power' | 'backup' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply'
+  | 'image-build' | 'power' | 'backup' | 'dns-check' | 'dns-apply' | 'dns-record' | 'dns-machines'
+  | 'proxy-check' | 'proxy-apply' | 'proxy-host' | 'nas-check' | 'nas-apply'
   | 'nas-share' | 'pbs-check' | 'pbs-apply' | 'vm-backup' | 'restore-test' | 'certificate' | 'service-check'
 export type HostScope = { all: boolean; names: string[]; tags: string[]; exclude: string[] }
 export type PipelineStep = {
@@ -665,6 +666,10 @@ export type Variables = {
 export type IntegrationCapability = 'dns' | 'txt' | 'proxy' | 'nas' | 'backup' | string
 export type DnsRecordType = 'A' | 'AAAA' | 'CNAME'
 export type DnsRecordSpec = { name: string; type: DnsRecordType; value: string; ttl?: number | null }
+/** the options of a job step `dns-record`: a value (an address or another name) or a machine whose address it follows */
+export type DnsRecordOpts = { name: string; value?: string | null; vm?: string | null; type?: DnsRecordType | null; ttl?: number | null }
+/** the options of a job step `dns-machines`; which machines is the host scope of the step */
+export type DnsMachinesOpts = { pattern?: string; ttl?: number | null }
 export type DnsMachines = { enabled: boolean; hosts: HostScope; pattern: string; ttl?: number | null }
 /** config of every DNS connection; providers add their own keys (unifi: site, api; cloudflare: zone_id, proxied) */
 export type DnsConfig = { zone: string; records: DnsRecordSpec[]; machines: DnsMachines } & Record<string, unknown>
@@ -681,7 +686,7 @@ export type DnsCounts = Record<DnsStatus, number>
 export type DnsItem = {
   name: string; type: DnsRecordType; status: DnsStatus
   want: string | null; want_ttl: number | null; have: string | null; have_ttl: number | null; have_type?: string
-  owned: boolean; source: string | null; note: string
+  owned: boolean; source: string | null; job?: string | null; note: string
 }
 export type DnsNote = { vm?: string; name?: string; note: string }
 export type DnsReport = {
@@ -698,8 +703,10 @@ export type IntegrationOut = Integration & {
 export type IntegrationDetail = IntegrationOut & {
   dns: DnsReport | null
   owned: { name: string; type: string; value: string }[]
-  desired: { name: string; type: DnsRecordType; value: string; ttl: number | null; source: string }[]
+  desired: { name: string; type: DnsRecordType; value: string; ttl: number | null; source: string; job?: string | null }[]
   notes: DnsNote[]
+  /** the job whose step wants a record for every machine */
+  machines_job?: string | null
 }
 export type IntegrationType = {
   type: string; label: string; capabilities: IntegrationCapability[]; products: string
@@ -717,6 +724,8 @@ export type ProxyHostSpec = {
   block_exploits: boolean; websockets: boolean; caching: boolean
   access_list?: string | null; advanced_config: string; enabled: boolean
 }
+/** the options of a job step `proxy-host`: what is left out has its default */
+export type ProxyHostOpts = Partial<ProxyHostSpec> & Pick<ProxyHostSpec, 'domains' | 'forward_port'>
 export type ProxyConfig = { proxy_hosts: ProxyHostSpec[] }
 export type ProxyStatus = 'ok' | 'create' | 'update' | 'conflict' | 'error' | 'delete' | 'foreign'
 export type ProxyCounts = Record<ProxyStatus, number>
@@ -724,7 +733,7 @@ export type ProxyChange = { field: string; have: unknown; want: unknown }
 export type ProxyItem = {
   key: string; domains: string[]; status: ProxyStatus; id: number | null; owned: boolean
   target: string; vm: string | null; certificate: string | null; enabled: boolean
-  changes: ProxyChange[]; note: string; unmapped: string[]
+  changes: ProxyChange[]; note: string; unmapped: string[]; app?: string | null; job?: string | null
 }
 export type ProxyCertItem = {
   secret: string | null; status: 'ok' | 'upload' | 'replace' | 'error' | 'remove'; id: number | null
@@ -736,7 +745,7 @@ export type ProxyReport = {
 }
 export type ProxyDetail = {
   id: string; report: ProxyReport | null
-  desired: (ProxyHostSpec & { key: string; address: string | null; error: string | null })[]
+  desired: (ProxyHostSpec & { key: string; address: string | null; error: string | null; app?: string | null; job?: string | null })[]
   owned: { id: number; domains: string[] }[]
   certificates: Record<string, { id: number; fingerprint: string; not_after: number }>
 }
@@ -745,7 +754,7 @@ export type ProxyOptions = {
   access_lists: string[]
 }
 export type ProxyImportEntry = {
-  id: number; key: string; domains: string[]; action: 'add' | 'update' | 'same' | 'conflict'
+  id: number; key: string; domains: string[]; action: 'add' | 'update' | 'same' | 'conflict'; job: string | null
   host: ProxyHostSpec | null; current: ProxyHostSpec | null; unmapped: string[]; conflicts: string[]
   owned: boolean; target: string; enabled: boolean; certificate: string | null
 }

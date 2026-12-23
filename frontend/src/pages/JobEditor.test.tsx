@@ -29,7 +29,8 @@ beforeEach(async () => {
   for (const k of Object.keys(calls)) delete calls[k]
   Object.assign(calls, {
     machines: async () => [{ name: 'web01', kind: 'vm', address: '10.0.0.5', tags: [] }],
-    integrations: async () => ({ integrations: [{ id: 'nas', name: 'NAS', label: 'TrueNAS', capabilities: ['nas'] }, { id: 'pbs', name: 'PBS', label: 'PBS', capabilities: ['backup'] }] }),
+    integrations: async () => ({ integrations: [{ id: 'nas', name: 'NAS', label: 'TrueNAS', capabilities: ['nas'] }, { id: 'pbs', name: 'PBS', label: 'PBS', capabilities: ['backup'] },
+      { id: 'lab', name: 'Lab', label: 'Pi-hole', capabilities: ['dns'], config: { zone: 'lab.example' } }, { id: 'npm', name: 'NPM', label: 'NPM', capabilities: ['proxy'] }] }),
     nas: async () => ({ id: 'nas', nfs: [], report: null }),
     saveJobDef: async (j: unknown) => { saved.push(j as JobDef); return { job: j } },
   })
@@ -66,4 +67,34 @@ it('sets how many backups stay in the step of one backup server', async () => {
   const step = saved[0].stages[0].steps[0]
   expect(step.options).toEqual({ keep: { last: 0, daily: 14, weekly: 4, monthly: 3, yearly: 0 } })
   expect(stepDetail(step)).toBe('keeps 14 days, 4 weeks, 3 months')
+})
+
+const saveJob = async () => {
+  await act(async () => { [...document.querySelectorAll('button')].find((b) => b.textContent!.startsWith('Save & commit'))!.click() })
+  return saved[0].stages[0].steps[0]
+}
+
+it('describes a DNS record that follows a machine', async () => {
+  await enter(label('Action').querySelector('select')!, 'dns-record')
+  await enter(label('Name').querySelector('input')!, 'files')  // the job's own name
+  const name = [...document.querySelectorAll<HTMLInputElement>('input')].find((i) => i.placeholder === 'nas')!
+  await enter(name, 'www')
+  await enter(label('Machine').querySelector('select')!, 'web01')
+  const step = await saveJob()
+  expect(step).toMatchObject({ action: 'dns-record', target: 'lab', options: { name: 'www', vm: 'web01' } })
+  expect(stepDetail(step)).toContain('www')
+})
+
+it('describes a proxy host without what has its default', async () => {
+  await enter(label('Action').querySelector('select')!, 'proxy-host')
+  const domains = [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')].find((i) => i.placeholder === 'git.example.com')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(domains), 'value')!.set!.call(domains, 'git.lab.example')
+    domains.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await enter(label('Machine').querySelector('select')!, 'web01')
+  await enter(label('Port').querySelector('input')!, '3000')
+  const step = await saveJob()
+  expect(step).toMatchObject({ action: 'proxy-host', target: 'npm' })
+  expect(step.options).toEqual({ domains: ['git.lab.example'], vm: 'web01', forward_port: 3000 })
 })

@@ -168,6 +168,7 @@ function JobDetail({ id }: { id: string }) {
 
   if (!out) return <ErrorBox error={error} />
   const j = out.job
+  const names = j.stages.some((s) => s.steps.some((x) => ['dns-record', 'dns-machines', 'proxy-host'].includes(x.action)))
   const hasParams = Object.keys(j.params).length > 0
   const run = async () => {
     if (hasParams) { setRunning(true); return }
@@ -192,7 +193,7 @@ function JobDetail({ id }: { id: string }) {
         </div>
         {writes && <div className="row gap">
           {canWrite && (confirmDelete
-            ? <><span className="muted small">Delete this job? Its runs stay.</span><button onClick={() => setConfirmDelete(false)}>Keep</button><button className="danger" onClick={remove}>Delete</button></>
+            ? <><span className="muted small">Delete this job? Its runs stay.{names && ' The DNS records and proxy hosts it describes go away with the next DNS or proxy apply.'}</span><button onClick={() => setConfirmDelete(false)}>Keep</button><button className="danger" onClick={remove}>Delete</button></>
             : <button onClick={() => setConfirmDelete(true)}>Delete</button>)}
           {canWrite && <button onClick={() => go(`/jobs/def/${id}/edit`)}>Edit</button>}
           <button className="primary" disabled={out.running} title={out.running ? 'A run of this job is in progress' : 'Start a run of this job now'} onClick={run}><Icon name="play" />Run</button>

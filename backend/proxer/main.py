@@ -2880,14 +2880,14 @@ def integration_types() -> list[dict]:
 def get_integration(integration_id: str) -> dict:
     """One connection with its last DNS check (``dns``), the records Proxer owns there (``owned``) and
     the records it wants right now (``desired``, worked out from the spec without asking the product; ``job``: the
-    job whose step wants it)."""
+    job whose step wants it). ``machines_job``: the job with the rule for machines."""
     from .integrations import parse_config, provider_class
     from .integrations.dns import DnsConfig
 
     integ = _get_integration(integration_id)
     st = store.integration_state(integ.id)
     out = {**_integration_out(integ, st), "dns": st.get("dns"), "owned": st.get("owned") or [], "desired": [],
-           "notes": []}
+           "notes": [], "machines_job": None}
     try:
         cfg = parse_config(provider_class(integ), integ.config)
         if isinstance(cfg, DnsConfig):
@@ -2895,6 +2895,7 @@ def get_integration(integration_id: str) -> dict:
             out["desired"] = [{"name": w.record.name, "type": w.record.type, "value": w.record.value,
                                "ttl": w.record.ttl, "source": w.source, "job": w.job} for w in wanted]
             out["notes"] = notes
+            out["machines_job"] = next((j for j, _ in dns_engine.job_dns(store, integ.id).rules), None)
     except IntegrationError as e:
         out["notes"] = [{"note": str(e)}]
     return out

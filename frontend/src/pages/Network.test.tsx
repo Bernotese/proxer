@@ -40,6 +40,7 @@ const type = (el: HTMLInputElement, value: string) => act(async () => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, value)
   el.dispatchEvent(new Event('input', { bubbles: true }))
 })
+const pick = (el: HTMLSelectElement, value: string) => act(async () => { el.value = value; el.dispatchEvent(new Event('change', { bubbles: true })) })
 const connections = (...list: IntegrationDetail[]) => {
   calls.integrations = async () => ({ integrations: list, broken: {} })
   calls.integration = async (id) => list.find((d) => d.id === id)
@@ -81,19 +82,51 @@ describe('DNS records', () => {
     await show(<Dns only="public" />)
     expect(box.querySelectorAll('.net-conn')).toHaveLength(1)
   })
-  it('adds a record to its connection and keeps the rest of the file', async () => {
+  it('makes a new record a step of a job: a value or a machine', async () => {
     connections(LAB)
-    const save = vi.fn(async (c: unknown) => ({ ...LAB, ...(c as object) })); calls.saveIntegration = save as never
+    calls.machines = async () => [{ name: 'web01', kind: 'vm', address: '192.0.2.21', tags: [] }]
+    const add = vi.fn(async () => LAB); calls.addDnsRecord = add as never
     await show(<Dns />)
     await click(button('New record'))
-    const [name, value] = [...document.querySelectorAll<HTMLInputElement>('[role=dialog] input.mono')]
-    await type(name, ' Printer '); await type(value, '192.0.2.5')
+    await type(document.querySelector<HTMLInputElement>('[role=dialog] input.mono')!, ' Printer ')
+    const [mode, machine] = [...document.querySelectorAll<HTMLSelectElement>('[role=dialog] select')]
+    await pick(machine, 'web01')
+    await pick(mode, 'value')
+    await type(document.querySelectorAll<HTMLInputElement>('[role=dialog] input.mono')[1], '192.0.2.5')
     await click([...document.querySelectorAll('button')].find((b) => b.textContent === 'Add record')!)
-    const sent = save.mock.calls[0][0] as { config: { zone: string; records: unknown[] } }
-    expect(sent.config.records).toHaveLength(4)
-    expect(sent.config.records[3]).toEqual({ name: 'printer', type: 'A', value: '192.0.2.5', ttl: null })
-    expect(Object.keys(sent).sort()).toEqual(['config', 'credentials', 'enabled', 'endpoint', 'id', 'name', 'tls', 'type'])
+    expect(add).toHaveBeenCalledWith('lab', { name: 'printer', value: '192.0.2.5' })
     expect(document.querySelector('[role=dialog]')).toBeNull()
+  })
+  it('changes and removes a record in the job that has it, and leaves the rest of the job alone', async () => {
+    const step = (options: object) => ({ action: 'dns-record', target: 'lab', options })
+    const mine = conn('lab', { config: { zone: 'lab.example', records: [] }, machines_job: 'names', desired: [{ ...want('nas.lab.example', '192.0.2.10', 'record'), job: 'names' }] })
+    connections(mine)
+    const job = { id: 'names', stages: [{ name: 's', steps: [step({ name: 'nas', value: '192.0.2.10' }), step({ name: 'tv', value: '192.0.2.12' })] }] }
+    calls.jobDef = async () => ({ job: structuredClone(job) })
+    const save = vi.fn(async (_j: unknown) => ({})); calls.saveJobDef = save as never
+    await show(<Dns />)
+    expect(row('nas.lab.example').textContent).toContain('job names')
+    expect(button('Move into a job…')).toBeUndefined()
+    expect(button('Add records for machines…')).toBeUndefined()
+    await click((await menu('nas.lab.example'))[0])
+    await type(document.querySelectorAll<HTMLInputElement>('[role=dialog] input.mono')[1], '192.0.2.11')
+    await click([...document.querySelectorAll('button')].find((b) => b.textContent === 'Save')!)
+    const steps = (n: number) => (save.mock.calls[n][0] as typeof job).stages[0].steps.map((s) => s.options)
+    expect(steps(0)).toEqual([{ name: 'nas', value: '192.0.2.11' }, { name: 'tv', value: '192.0.2.12' }])
+    const items = await menu('nas.lab.example')
+    await click(items[items.length - 1])
+    expect(steps(1)).toEqual([{ name: 'tv', value: '192.0.2.12' }])
+  })
+  it('moves what is written in a connection into a job and saves the connection without the answer around it', async () => {
+    connections(LAB)
+    calls.dnsToJob = async () => ({ ...conn('lab', { config: { zone: 'lab.example', records: [{ name: 'x', type: 'A', value: '192.0.2.1' }] }, desired: [want('x.lab.example', '192.0.2.1', 'record')] }), job: 'dns-records', moved: 3 })
+    const save = vi.fn(async (c: unknown) => ({ ...LAB, ...(c as object) })); calls.saveIntegration = save as never
+    await show(<Dns />)
+    await click(button('Move into a job…'))
+    expect(box.textContent).toContain('3 entries moved into the job')
+    const items = await menu('x.lab.example')
+    await click(items[items.length - 1])
+    expect(Object.keys(save.mock.calls[0][0] as object).sort()).toEqual(['config', 'credentials', 'enabled', 'endpoint', 'id', 'name', 'tls', 'type'])
   })
   it('offers what fits a record: take over, edit and remove, nothing for one of a machine', async () => {
     connections(LAB)
@@ -137,6 +170,32 @@ it('has the proxy hosts with their target and a menu, and starts the runs of tha
   expect((await menu('git.lab.example')).map((i) => i.textContent)).toEqual(['Edit', 'Remove…'])
   await click(button('Check'))
   expect(start).toHaveBeenCalledWith('proxy-check', 'npm')
+})
+
+it('lists the proxy hosts of jobs and apps, and changes only those of jobs', async () => {
+  const host = (d: string) => ({ domains: [d], scheme: 'http', vm: 'git', forward_port: 3000, enabled: true, certificate: null, key: d, address: '192.0.2.21', error: null })
+  connections(conn('npm', { type: 'npm', capabilities: ['proxy'], config: { proxy_hosts: [] } }))
+  calls.proxy = async () => ({ id: 'npm', report: null, desired: [{ ...host('git.lab.example'), job: 'web' }, { ...host('wiki.lab.example'), app: 'wiki' }], owned: [], certificates: {} })
+  calls.jobDef = async () => ({ job: { id: 'web', stages: [{ name: 's', steps: [{ action: 'proxy-host', target: 'npm', options: { domains: ['GIT.lab.example'], vm: 'git', forward_port: 3000 } }] }] } })
+  const gone = vi.fn(async () => ({})); calls.deleteJobDef = gone as never
+  await show(<Proxy />)
+  expect(row('wiki.lab.example').textContent).toContain('app wiki')
+  expect(row('wiki.lab.example').querySelector('.row-menu')).toBeNull()
+  expect(row('git.lab.example').textContent).toContain('job web')
+  await click((await menu('git.lab.example'))[1])
+  expect(gone).toHaveBeenCalledWith('web')  // its last step
+})
+
+it('stops changes when the page still has hosts that were moved', async () => {
+  const npm = conn('npm', { type: 'npm', capabilities: ['proxy'], config: { proxy_hosts: [{ domains: ['a.lab.example'], scheme: 'http', forward_host: 'x', forward_port: 80, enabled: true }] } })
+  connections(npm)
+  calls.proxy = async () => ({ id: 'npm', report: null, desired: [], owned: [], certificates: {} })
+  calls.proxyToJob = async () => ({ job: 'proxy-hosts', moved: 1 })
+  await show(<Proxy />)
+  calls.integration = async () => { throw new Error('offline') }
+  await click(button('Move into a job…'))
+  expect(box.textContent).toContain('Reload it before you change something')
+  expect(row('a.lab.example').querySelector('.row-menu')).toBeNull()
 })
 
 it('draws a subnet: areas and addresses where they lie', () => {

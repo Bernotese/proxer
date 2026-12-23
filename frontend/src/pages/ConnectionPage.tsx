@@ -1,9 +1,9 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { api } from '../api'
 import { Card, Empty, ErrorBox, Led } from '../components/ui'
 import { Icon } from '../components/icons'
 import { useRole } from '../me'
-import { go } from '../router'
+import { go, takeFlash } from '../router'
 import type { IntegrationDetail } from '../types'
 import type { useConnections } from './connections'
 import { connectionState } from './Integrations'
@@ -21,6 +21,7 @@ export default function ConnectionPage({ title, intro, path, only, data, kind, e
   empty: { title: string; text: string }; primary?: ReactNode; help: { check: string; apply: string }; before?: ReactNode; children: (d: IntegrationDetail) => ReactNode
 }) {
   const { canWrite } = useRole()
+  const [flash] = useState(takeFlash)
   const { list, error, setError } = data
   const shown = only ? (list ?? []).filter((d) => d.id === only) : list ?? []
   const run = async (action: Action, id: string) => {
@@ -34,6 +35,7 @@ export default function ConnectionPage({ title, intro, path, only, data, kind, e
         {canWrite && shown.length > 0 && primary}
       </header>
       <ErrorBox error={error} />
+      {flash && <p className="status-line" role="status"><Led tone="warn" /><span>{flash}</span></p>}
       {before}
       {list && list.length > 1 && (
         <div className="toolbar">

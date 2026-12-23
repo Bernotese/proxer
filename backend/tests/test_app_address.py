@@ -264,12 +264,13 @@ def test_what_is_refused(px):
 
 def test_an_address_and_the_steps_of_jobs(px):
     """The address of an app belongs to the app: no job can want the same name, and the other way round."""
-    c = px
+    c = px  # noqa: F811
 
     def job(domain, status):
-        steps = [{"name": "h", "action": "proxy-host", "target": "npm", "options": {
-                     "domains": [domain], "forward_host": "10.0.0.9", "forward_port": 80}},
-                 {"name": "r", "action": "dns-record", "target": "cf", "options": {"name": domain, "value": "10.0.0.9"}}]
+        host = {"domains": [domain], "forward_host": "10.0.0.9", "forward_port": 80}
+        steps = [{"name": "h", "action": "proxy-host", "target": "npm", "options": host},
+                 {"name": "r", "action": "dns-record", "target": "cf",
+                  "options": {"name": domain, "value": "10.0.0.9"}}]
         r = c.put("/api/job-defs/names", json={"id": "names", "stages": [{"name": "s", "steps": steps}]})
         assert r.status_code == status, r.text
         return r.json()
@@ -280,7 +281,7 @@ def test_an_address_and_the_steps_of_jobs(px):
     assert r.status_code == 422 and "the job 'names' has a proxy host" in r.text and "has a DNS record" in r.text
     job("other.example.com", 200)
     _put(c, _app(), new=True)
-    assert "the app notes has a" in job(name, 422)["detail"]
+    assert "the app one has a" in job(name, 422)["detail"]
 
 
 def test_the_address_is_asked_through_the_proxy(px):
