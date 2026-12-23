@@ -97,7 +97,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine,
         """Set where copies go. With ``nas`` and ``dataset`` the connection gets the dataset and an NFS share only
         this Proxer may mount (409 when the share exists and lets others in); a nas-apply run of that connection
         (``apply``: its id) then creates them, and POST /api/own-backup/run makes the first copy. With ``nfs``
-        only the setting changes. 422 while backups are not encrypted: the share is plain text. To stop copying, set ``own_backup.nfs`` to "" in the settings."""
+        only the setting changes. 422 while backups are not encrypted: the share is plain text.
+        To stop copying, set ``own_backup.nfs`` to "" in the settings."""
         if not config.BACKUP_PASSPHRASE_FILE.exists():
             raise HTTPException(422, "backups are not encrypted, and an archive holds every secret: run `proxer backup "
                                      "--set-passphrase` in the container first and keep the passphrase somewhere else")
