@@ -115,6 +115,7 @@ class Store:
         # Called after every commit, whichever way it was made (see _git): the git remote pushes then.
         # Must not block or raise.
         self.on_commit: Callable[[], None] | None = None
+        self.catching_up = False  # the commit being made is an earlier change's, not the caller's
         if vault is None:
             from . import config
 
@@ -1511,6 +1512,7 @@ class Store:
             return []
         left, made = list(todo), []
         for entry in todo:
+            self.catching_up = True
             try:
                 made.append(self._commit_paths([str(p) for p in entry["paths"]],
                                                str(entry.get("message") or "proxer: update"),
@@ -1518,6 +1520,8 @@ class Store:
             except (subprocess.CalledProcessError, OSError) as e:
                 log.warning("a saved change is still not committed (%s)", type(e).__name__)
                 break
+            finally:
+                self.catching_up = False
             left.remove(entry)
         if len(left) != len(todo):
             self._save_json(PENDING_COMMITS, left)

@@ -20,10 +20,11 @@ from pydantic import BaseModel, Field, ValidationError
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.requests import ClientDisconnect
 
-from . import __version__, logs
+from . import __version__, auditlog, logs
 from .access import Access, AccessDenied, Machines, changed_fields, check_request, need, run_machines
 from .access_api import register as register_access
 from .apps_api import register as register_apps
+from .audit_api import register as register_audit
 from .auth import (
     COOKIE,
     MAX_PASSWORD,
@@ -188,7 +189,17 @@ ipam = Ipam(store, lambda: status.client(store.load_settings()), engine.known_vm
 # The workspace's mirror in a private git repository: pushed in the background after every commit.
 gitsync = GitSync(WORKSPACE, GIT_SYNC_DIR, WORKSPACE / ".proxer" / "git-sync.json",
                   lambda: store.load_settings().git_remote)
-store.on_commit = gitsync.notify
+audit = auditlog.AuditLog(WORKSPACE / ".proxer" / auditlog.FILE_NAME)
+
+
+def _on_commit() -> None:
+    gitsync.notify()
+    # Made for a request: its line in the audit log names the commit.
+    if auditlog.origin.get() is not None and not store.catching_up:
+        auditlog.committed(store.head())
+
+
+store.on_commit = _on_commit
 trigger_tokens = TriggerTokens(WORKSPACE / ".proxer" / "job-tokens.json")
 hook_limiter = HookLimiter()
 
@@ -253,6 +264,7 @@ engine.on_new_findings = on_new_findings
 DISCORD_TRANSPORT = None  # tests put an httpx.MockTransport here
 runner = JobRunner(WORKSPACE, engine, after=after_job, notify=notify_job)
 runner.access = access.machines
+runner.on_started, runner.on_ended = audit.run_started, audit.run_ended
 scheduler = Scheduler(store, runner)
 hub = Hub(store)
 notifier = Notifier(store, vault, runs=runner.all, discord_transport=lambda: DISCORD_TRANSPORT)
@@ -339,6 +351,7 @@ async def lifespan(_: FastAPI):
     gitsync.start()
     for job in runner.interrupted:  # failed while nobody was there to say so
         notifier.run_ended(job, None, "failed")
+    audit.close_open(runner.jobs)
     log.info("ready: %d VMs, %d hosts, %d images, %d job definitions, %d saved runs", len(store.list_vms()),
              len(store.list_hosts()),
              len(store.list_images()), len(store.list_jobdefs()), len(runner.jobs))
@@ -382,8 +395,8 @@ def _admin_only(method: str, path: str) -> bool:
     """Endpoints that can hand out or redirect credentials: admins (role or token scope) only."""
     # .../manage puts a VM that Proxer did not build under its control (the `proxer` tag): from then on
     # it can be changed, stopped and destroyed through Proxer.
-    return path.startswith(("/api/tokens", "/api/users", "/api/logs", "/api/notifications", "/api/machine-groups",
-                            "/api/oidc")) or \
+    return path.startswith(("/api/tokens", "/api/users", "/api/logs", "/api/audit", "/api/notifications",
+                            "/api/machine-groups", "/api/oidc")) or \
         (path.startswith("/api/vms/") and path.endswith("/manage") and path.count("/") == 4) or \
         (path == "/api/settings" and method not in SAFE_METHODS) or \
         (path.startswith("/api/git-remote") and method not in SAFE_METHODS) or \
@@ -491,6 +504,26 @@ async def require_login(request: Request, call_next):
 
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
+    """The audit log's line for the request, around everything else that answers it (see auditlog.py)."""
+    outer = auditlog.origin.get()
+    if outer is not None and outer.via == "mcp":  # a tool call: the request of the MCP server's client
+        o = auditlog.Origin("mcp", outer.client)
+    else:
+        via = "hook" if request.url.path.startswith(HOOKS) else "api" if _bearer(request) is not None else "ui"
+        o = auditlog.Origin(via, request.client.host if request.client else None)
+    reset = auditlog.origin.set(o)
+    try:
+        response = await _logged(request, call_next)
+    finally:
+        auditlog.origin.reset(reset)
+    actor = getattr(request.state, "actor", None)
+    if actor is None and AUTH_DISABLED and _same_origin(request):
+        actor = f"user:{OWNER}"  # a reverse proxy did the login
+    audit.request(o, request.method, request.url.path, response.status_code, actor)
+    return response
+
+
+async def _logged(request: Request, call_next) -> Response:
     """One line per API request (outermost, so it also sees what the login guard refuses): who, what,
     status, how long. Never the query string, headers or bodies. Reads that succeed are debug (the UI
     polls a lot), changes are info, refusals and server errors are warnings or errors."""
@@ -615,10 +648,10 @@ async def _guard(request: Request, call_next):
             if not found:
                 return JSONResponse({"detail": "invalid or expired API token"}, status_code=401)
             name, scope = found
+            request.state.actor = f"token:{name}"  # known from here on, so a refusal has a name in the logs
             if not _scope_allows(scope, request.method, path):
                 return JSONResponse({"detail": f"the token '{name}' has scope '{scope}', which does not allow "
                                                f"{request.method} {path}"}, status_code=403)
-            request.state.actor = f"token:{name}"
             request.state.scope = scope
             request.state.user, request.state.role, request.state.token = None, None, name
             # no cookie involved, so no CSRF check needed
@@ -630,11 +663,11 @@ async def _guard(request: Request, call_next):
             role = auth.role(user)
             if not user or not role:
                 return JSONResponse({"detail": "login required"}, status_code=401)
+            request.state.actor = f"user:{user}"
             scope = ROLE_SCOPE[role]
             if not _scope_allows(scope, request.method, path, token=False):
                 return JSONResponse({"detail": f"your role '{role}' does not allow {request.method} {path}"},
                                     status_code=403)
-            request.state.actor = f"user:{user}"
             request.state.scope = scope
             request.state.user, request.state.role = user, role
             if (refused := _limit(request)) is not None:
@@ -738,6 +771,9 @@ async def login(body: LoginIn, request: Request, response: Response) -> dict:
 
     if not await asyncio.to_thread(check):
         log.warning("failed login for user %r from %s", user[:64], client)
+        # not what was typed when there is no such account: it may be a password in the wrong field
+        auditlog.note(actor=f"user:{user}" if auth.role(user) else "unknown", outcome="refused",
+                      detail="wrong user name or password")
         await asyncio.sleep(1)  # slow down guessing
         raise HTTPException(401, "Wrong user name or password.")
     try:
@@ -745,6 +781,7 @@ async def login(body: LoginIn, request: Request, response: Response) -> dict:
     except KeyError:  # the account was removed while its password was checked
         raise HTTPException(401, "Wrong user name or password.") from None
     log.info("login: user %s from %s", user, client)
+    auditlog.note(actor=f"user:{user}")
     return {"ok": True, "user": user}
 
 
@@ -793,6 +830,7 @@ def list_users() -> list[dict]:
 
 @app.post("/api/users")
 def create_user(body: UserIn, request: Request) -> dict:
+    auditlog.note(body.name, f"role {body.role or 'viewer'}")
     try:
         auth.create_user((body.name or "").strip(), body.password or "", body.role or "viewer",
                          body.display_name or "")
@@ -812,11 +850,16 @@ def update_user(name: str, body: UserIn, request: Request) -> dict:
         # A leaked admin token or a second admin must not be able to take over the owner account.
         raise HTTPException(403, "only the owner can change the owner's password (log in as 'admin' and use "
                                  "Settings, or run `proxer passwd` in the container)")
+    auditlog.note(detail=", ".join(filter(None, (
+        f"role {body.role}" if body.role else "", "new password" if body.password else "",
+        {True: "disabled", False: "enabled", None: ""}[body.disabled]))))
     try:
         if body.password:
             validate_password(body.password)  # before the role or anything else changes
         if name != OWNER or body.role not in (None, "admin") or body.disabled:
             auth.update_user(name, role=body.role, disabled=body.disabled, display_name=body.display_name)
+            if (body.role, body.disabled, body.display_name) != (None, None, None):
+                auditlog.changed()  # the password can still be refused
         if body.password:
             auth.set_password(body.password, name)
     except KeyError:
@@ -1322,6 +1365,7 @@ def _check_changes(request: Request, old: Machine | None, new: Machine) -> None:
 @app.post("/api/vms", status_code=201)
 def create_vm(vm: VM, request: Request) -> VMOut:
     """Create a new VM spec; 409 when one with this name exists (PUT would replace it)."""
+    auditlog.note(vm.name)
     if store.name_taken(vm.name):
         raise HTTPException(409, f"a machine named {vm.name} already exists")
     with ipam.lock:  # from picking a free address until it is saved
@@ -1480,6 +1524,7 @@ def adopt_drift(body: AdoptIn, request: Request) -> Any:
     """Make the spec match Proxmox for one drifted field (instead of reverting Proxmox). Proxmox is read
     again: when the value there is no longer ``expected`` (or the field no longer differs), the answer is
     409 with ``current`` (the value now) and nothing is written."""
+    auditlog.note(f"{body.vm}: {body.field}")
     need(_machines(request), [body.vm], "run")
     vm = store.try_vm(body.vm)
     if not vm:
@@ -1773,6 +1818,7 @@ def list_tokens() -> list[dict]:
 
 @app.post("/api/tokens")
 def create_token(body: TokenIn) -> dict:
+    auditlog.note(body.name, f"scope {body.scope}")
     try:
         return {"name": body.name, "scope": body.scope,
                 "token": tokens.create(body.name, body.scope, body.expires_days)}
@@ -2021,6 +2067,7 @@ def create_secret(body: SecretIn, request: Request) -> dict:
     with ``length``/``charset``. Needs write access to the environment."""
     if not body.name:
         raise HTTPException(422, "name is required")
+    auditlog.note(body.name)
     return _write_secret(body.name, body, request, create=True)
 
 
@@ -2251,6 +2298,7 @@ def approve_use(body: ApprovalIn, request: Request) -> dict:
     """Let a module use a secret in one place, for the ``version`` of the module you looked at (409 when it
     changed since). Needs read access to the secret; a computed name (``*``) needs an admin."""
     _approval(body, request)
+    auditlog.note(body.secret, f"for {body.module} in {body.place}")
     if not store.grants.approve(body.place, body.module, body.secret, _actor(request), body.version):
         raise HTTPException(409, "the module changed since the list was loaded; look at it again")
     return _approval(body, request)
@@ -2260,6 +2308,7 @@ def approve_use(body: ApprovalIn, request: Request) -> dict:
 def revoke_use(body: ApprovalIn, request: Request) -> dict:
     """Withdraw an approval: runs get no secret for it any more, until somebody approves it again."""
     _approval(body, request)
+    auditlog.note(body.secret, f"for {body.module} in {body.place}")
     store.grants.revoke(body.place, body.module, body.secret, _actor(request))
     return _approval(body, request)
 
@@ -2302,6 +2351,7 @@ def env_subjects() -> dict:
 def create_env(body: EnvIn, request: Request) -> dict:
     if not body.id:
         raise HTTPException(422, "id is required")
+    auditlog.note(body.id)
     return _vault_call(vault.save_env, body.id, name=body.name, description=body.description, color=body.color,
                        jobs=body.jobs, access=body.access, source=_actor(request), create=True)
 
@@ -2415,6 +2465,7 @@ def start_job(body: JobIn, request: Request) -> dict:
     (set an app up on its machine, or take it off again; target = app id).
     apply options: allow_destroy (+ destroy_vmids), allow_replace (+ replace_vms: the replacements of the
     reviewed plan; without the list a replace needs a target machine)."""
+    auditlog.note(f"{body.action} {body.target or ''}".strip())
     source = "api" if getattr(request.state, "token", None) else "ui"
     if body.action == "destroy" and not body.target and not body.options.get("all"):
         raise HTTPException(422, "destroy needs a target VM (or options.all = true to destroy every VM in the spec)")
@@ -2474,7 +2525,9 @@ async def stream_job(job_id: str, request: Request) -> StreamingResponse:
 def cancel_job(job_id: str, request: Request) -> dict:
     """Stop a running job at the next machine or step boundary (the current one finishes)."""
     if job_id in runner.jobs:
-        need(_machines(request), _run(request, job_id).machines or [], "run")
+        run = _run(request, job_id)
+        auditlog.note(f"{run.action} {run.target or ''}".strip(), run=job_id)
+        need(_machines(request), run.machines or [], "run")
     if not runner.cancel(job_id):
         raise HTTPException(409, "the job is not running")
     return {"ok": True}
@@ -2485,6 +2538,7 @@ def rerun_job(job_id: str, request: Request) -> dict:
     """Start the same run again: same action, target and options, or the job definition (as it is now)
     with the same params."""
     old = _run(request, job_id)
+    auditlog.note(f"{old.action} {old.target or ''}".strip(), run=job_id)
     try:
         if old.job_def:
             jd = store.get_jobdef(old.job_def)
@@ -2934,6 +2988,7 @@ def adopt_dns_record(integration_id: str, body: DnsAdoptIn, request: Request) ->
     from .engine.dns import adopt
 
     _get_integration(integration_id)
+    auditlog.note(f"{integration_id}: {body.name} {body.type}")
     try:
         adopt(store, engine.address, integration_id, body.name, body.type, body.expected, _actor(request))
     except IntegrationError as e:
@@ -2966,6 +3021,7 @@ def list_webhooks(request: Request) -> list[dict]:
 @app.post("/api/discord/webhooks")
 def put_webhook(body: WebhookIn, request: Request) -> dict:
     """Store a Discord webhook URL in the secret store (kind url)."""
+    auditlog.note(body.name)
     if not valid_name(body.name):
         raise HTTPException(422, "secret name: lowercase letters, digits and . _ / - (max 128)")
     try:
@@ -3010,6 +3066,9 @@ def test_webhook(body: NotifyTestIn, request: Request) -> dict:
 
 
 register_notifications(app, notifier=notifier, need=_need)
+
+
+register_audit(app, audit=audit)
 
 
 def _commit_author(request: Request) -> str | None:
@@ -3071,6 +3130,8 @@ async def mcp_endpoint(request: Request) -> Response:
         return JSONResponse(mcp_error(None, -32700, "parse error"), status_code=400)
     if isinstance(payload, list) and len(payload) > 50:
         return JSONResponse(mcp_error(None, -32600, "batch too large (max 50 requests)"), status_code=400)
+    if (o := auditlog.origin.get()) is not None:
+        o.via = "mcp"  # for the requests the tools make below
     scope, is_token = request.state.scope, bool(getattr(request.state, "token", None))
     headers = {k: v for k in ("authorization", "cookie") if (v := request.headers.get(k))}
 

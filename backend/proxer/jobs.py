@@ -210,6 +210,9 @@ class JobRunner:
         self.notify = notify  # called at the end of every run with its final status
         # The machines whoever starts a run is limited to (access.py); None: not limited.
         self.access: Callable[[str | None], Machines] = lambda actor: None
+        # For the audit log: a run was started; it ended with this status.
+        self.on_started: Callable[[Job], None] = lambda job: None
+        self.on_ended: Callable[[Job, str], None] = lambda job, status: None
         self.interrupted: list[Job] = []  # runs that load() marked failed
         self.jobs: dict[str, Job] = {}
         self._lock = threading.RLock()
@@ -279,6 +282,7 @@ class JobRunner:
                       machines=machines, limited_to=None if limit is None else set(machines or []))
             self.jobs[job.id] = job
         self._save(job)
+        self.on_started(job)
         log.info("job %s started: %s %s (source %s, by %s)", job.id, action, target or "-", source, actor or "-")
         t = threading.Thread(target=self._run, args=(job, jobdef), daemon=True)
         t.start()
@@ -435,6 +439,7 @@ class JobRunner:
                 except Exception as err:  # noqa: BLE001 - a notification never fails a run
                     job.log(f"! notification failed: {type(err).__name__}")
                     log.exception("job %s: notification failed", job.id)
+            self.on_ended(job, final)
             job.status = final  # type: ignore[assignment]
             self._save(job)
             last = job.lines[-1] if job.lines and final == "failed" else ""

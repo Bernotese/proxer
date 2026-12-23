@@ -8,6 +8,7 @@ import prometheus from '../assets/logos/prometheus.svg'
 import qemu from '../assets/logos/qemu.svg'
 import restic from '../assets/logos/restic.png'
 import zsh from '../assets/logos/zsh.svg'
+import type { AuditArea } from '../types'
 import { categoryLook, Icon } from './icons'
 
 export type Look = [icon: string, hue: string]
@@ -60,6 +61,12 @@ const RUN: Record<string, Look> = {
 const TARGET: Record<string, Look> = { dns: ['globe', 'purple'], proxy: ['router', 'purple'], nas: ['database', 'coral'], pbs: ['disc', 'coral'] }
 /** What a run did. */
 export const runLook = (action: string): Look => RUN[action] ?? TARGET[action.split('-')[0]] ?? ['activity', 'gray']
+
+/** What an entry of the audit log is about. */
+export const AUDIT_LOOK: Record<AuditArea, Look> = {
+  run: ['activity', 'pink'], job: ['jobs', 'pink'], machine: ['server', 'teal'], image: ['image', 'teal'], app: ['grid', 'blue'], module: ['modules', 'blue'], secret: ['key', 'blue'],
+  network: ['network', 'purple'], connection: ['plug', 'gray'], backup: ['disc', 'coral'], settings: ['settings', 'gray'], account: ['users', 'gray'], login: ['user', 'gray'],
+}
 
 /** What a connection is for. */
 export const connectionLook = (capabilities: string[]): Look =>

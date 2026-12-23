@@ -228,10 +228,10 @@ def test_git_failure_is_saved_locally_commit_pending_and_a_retry_creates_nothing
     st = c.main.store
     real, broken = st._git, {"on": True}
 
-    def flaky(*args):
+    def flaky(*args, **kw):
         if broken["on"] and args[0] == "commit":
             raise subprocess.CalledProcessError(128, ["git", "commit"], stderr="fatal: Unable to create index.lock")
-        return real(*args)
+        return real(*args, **kw)
 
     st._git = flaky
     try:

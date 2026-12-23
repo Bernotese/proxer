@@ -56,7 +56,8 @@ AGENTS.md             guide for people and AIs; rewritten on every start
                       restores/ (a restore that is under way),
                       schedules.json (trigger state), job-tokens.json
                       (hashes of the jobs' trigger tokens), vault.enc (secret store),
-                      vault-audit.jsonl, integrations.json (DNS records, proxy hosts and NAS items Proxer owns,
+                      vault-audit.jsonl, audit.jsonl (audit log),
+                      integrations.json (DNS records, proxy hosts and NAS items Proxer owns,
                       certificate uploads, last checks),
                       osv/ (advisory cache), ssh/, certificates.json (per certificate: last
                       attempt, result, error, expiry, pending deploy job), subnet-scans.json
@@ -109,7 +110,7 @@ Rules:
   `proxer`, and the installer writes inside `/etc/proxer` only as `proxer`.
 - **The Proxmox token is bound to one endpoint** (`PROXMOX_VE_ENDPOINT` in `secrets.env`) and the
   certificate is verified against the pinned cluster CA (`pve-ca.pem`); API tokens have scopes
-  (read, write, admin, secrets). Users, API tokens, the system log, notifications, machine groups, the
+  (read, write, admin, secrets). Users, API tokens, the system log, the audit log, notifications, machine groups, the
   login provider, writing settings and the git remote, handing over an imported VM, submitting an app set
   and managing secret environments need the admin role or an admin token. Revealing a vault value does not
   depend on the role alone: it needs read access to the entry's environment, for a user and for
@@ -617,6 +618,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/history/{hash}` | One commit: `files` (`path`, `status`, `added`, `deleted`, `binary`, a bounded `diff` with credentials masked, `truncated`), `hidden` (files on protected paths, not shown) and `runs` (the runs that started from it; a run carries `commit`). Read-only |
 | GET | `/api/history/pending` | Changes that are saved but that git could not commit yet (`message`, `author`, `paths`). Every route that saves to the workspace answers with the header `X-Proxer-Commit`: the short hash of the commit, `unchanged`, or `pending` |
 | GET | `/api/logs[?level=&after=&limit=&q=]` | The service log (admins): last 2000 lines in memory, redacted (`proxer/logs.py`); level from `log_level` in `proxer.yaml` or `PROXER_LOG_LEVEL` |
+| GET | `/api/audit[?limit=&before=&actor=&area=&via=&q=]` | The audit log (admins, `proxer/auditlog.py`): who changed or started what, newest first; `more`, `actors`. The outermost middleware records each request that changes something, `JobRunner` each run with its result. A new writing route needs a line in `auditlog.ACTIONS`, or in `NOT_RECORDED` with the reason (a test checks it) |
 | GET | `/api/open-changes` | What is saved but not rolled out yet, per machine (`proxer/openchanges.py`): the spec against the note of the last rollout in `.proxer/rolled-out.json`, which runs, plans and guest checks keep. Asks no machine |
 | GET | `/api/rollout[?vm=]` | Rollout preview by stage: spec commits since the last rollout, Proxmox plan, modules per guest, last drift check, and which stages each action runs |
 | GET | `/api/service-checks[?history=true]` | Service checks per machine: last result, reason, answer time, since when, modules whose checks start with the next configure run (`waiting`); with `history` the last 24 hours |

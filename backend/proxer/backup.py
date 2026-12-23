@@ -43,6 +43,7 @@ import logging
 import os
 import secrets
 import shutil
+import stat
 import struct
 import tarfile
 import tempfile
@@ -54,6 +55,9 @@ from typing import BinaryIO
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+
+from .auditlog import FILE_NAME as AUDIT_LOG
+from .auditlog import AuditLog
 
 log = logging.getLogger(__name__)
 
@@ -283,7 +287,17 @@ def create_backup(workspace: Path, config_dir: Path, dest: Path, keep: int = 14,
 
     def fill(tar: tarfile.TarFile) -> None:
         if workspace.exists():
-            tar.add(workspace, arcname="workspace")
+            state = workspace / ".proxer"
+            tar.add(workspace, arcname="workspace", filter=lambda i: None if i.name == "workspace/.proxer" else i)
+            if state.is_dir():
+                tar.add(state, arcname="workspace/.proxer", recursive=False)
+                # The audit log may move on to its next file while the archive is written.
+                for p in sorted(state.iterdir()):
+                    if p.name not in (AUDIT_LOG, f"{AUDIT_LOG}.1"):
+                        tar.add(p, arcname=f"workspace/.proxer/{p.name}")
+                for name, f in AuditLog(state / AUDIT_LOG).open_files():
+                    with f:
+                        tar.addfile(tar.gettarinfo(arcname=f"workspace/.proxer/{name}", fileobj=f), f)
         if config_dir.exists():
             tar.add(config_dir, arcname="config", filter=skip_cfg)
         if extra_key:
@@ -321,7 +335,11 @@ def unrestorable(root: Path) -> list[Path]:
     for dirpath, dirs, files in os.walk(root):
         for name in dirs + files:
             p = Path(dirpath) / name
-            if p.is_symlink() or not (p.is_dir() or p.is_file()):
+            try:
+                mode = p.lstat().st_mode
+            except FileNotFoundError:  # gone since the folder was listed
+                continue
+            if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
                 out.append(p)
     return sorted(out)
 

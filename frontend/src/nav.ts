@@ -37,6 +37,7 @@ const AREAS: NavArea[] = [
     page('rollout', 'Rollout', 'play'),
     page('drift', 'Drift', 'eye'),
     page('history', 'History', 'history'),
+    page('audit', 'Audit log', 'list'),
   ] },
   { id: 'blocks', label: 'Building blocks', icon: 'modules', pages: [
     page('modules', 'Modules', 'modules'),
@@ -55,7 +56,7 @@ const SETTINGS: NavArea = { id: 'settings', label: 'Settings', icon: 'settings',
 ] }
 
 /** Pages only admins can use. */
-const ADMIN_PAGES = new Set(['users', 'logs'])
+const ADMIN_PAGES = new Set(['users', 'logs', 'audit'])
 /** Pages about every machine at once: closed to somebody who is limited to some (access.py). */
 const WHOLE_PAGES = new Set(['variables', 'schedules', 'code', 'history', 'integrations', 'certificates', 'subnets', 'dns', 'proxy', 'storage', 'settings', 'notifications'])
 
