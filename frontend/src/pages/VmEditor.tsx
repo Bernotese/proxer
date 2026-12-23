@@ -253,7 +253,7 @@ export default function VmEditor({ name }: { name?: string }) {
       </header>
       <EditorKeys onForward={forward} onBlueprint={review ? undefined : () => setBlueprint((b) => !b)} />
       <ErrorBox error={error} />
-      {warnings.map((w) => <div key={w} className="warn small">{w}</div>)}
+      {warnings.map((w) => <div key={w} className="warn small" style={{ marginBottom: 14 }}>{w}</div>)}
       {limited && canWrite && <p className="muted small">You can change the size, the disks, the image and the software. Name, VM ID, network, login and tags stay with somebody who has access to every machine.</p>}
       {planNow && impactState === 'unknown' && (
         <div className="warn stack-tight" role="alert" style={{ marginBottom: 14 }}>
