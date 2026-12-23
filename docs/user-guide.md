@@ -95,7 +95,24 @@ The UI, the API and this guide use these words in one meaning each.
 
 - Proxmox VE **8.4 or newer**, or 9. Image builds need the `import` content type, which arrived in
   8.4. On 8.0 to 8.3 you can only clone existing templates.
-- Tested on a single node; `default_node` in Settings selects it. Multi-node clusters are not tested.
+- `default_node` in Settings selects the node, by default the one Proxer runs on. In a cluster see
+  [Proxmox cluster](#proxmox-cluster).
+
+### Proxmox cluster
+
+Proxer runs in a cluster, tested with two nodes on Proxmox VE 9.3. Install it on one node. Everything on that
+node works as on a single host. For a machine on another node, set **Node** on its page, and mind this:
+
+- **VMs need shared storage.** Image templates are on the default node, and Proxmox clones a template to another
+  node only from a storage both nodes have (NFS, Ceph). Choose it as the default storage and build the image again.
+- **Allow the storage.** The installer gives Proxer access only to the storages it knows. For one you added later,
+  on the host: `pveum acl modify /storage/<storage> --users proxer@pve --roles Proxer`, and the same with
+  `--tokens 'proxer@pve!proxer'` in place of `--users proxer@pve`.
+- **Containers need the template on that node.** Proxer's own storage exists on its node only. Load the template
+  once: `pveam download <storage> <file>`, on a storage Proxer may read. The error message names the file.
+- **Proxer does not move machines.** Move them in Proxmox, by hand or through high availability. Proxer finds the
+  machine on its new node and keeps configuring it. The plan shows the node as different: press **Adopt** on the
+  Drift page. Rolling it out instead would build the machine again, which needs the **Allow replacing** tick.
 - Internet access from the host and from the container: Debian and Ubuntu mirrors, cloud images,
   and nodejs.org for the one-time UI build.
 - Guests: Ubuntu or Debian (apt and systemd).
@@ -1942,6 +1959,7 @@ lists all runs under `/api/jobs` and the definitions under `/api/job-defs`.
 - **Stages** run in order. The **steps** of a stage run one after the other.
 - Each step is one **action** on a **host scope**: `configure`, `check`, `deploy`, `apply`, `plan`,
   `drift`, `service-check`, `updates`, `upgrade`, `power`, `image-build`, `backup` (Proxer's own files), `vm-backup` (the machines),
+  `vm-restore` ([puts one back to a backup](#restore-a-machine); never in a job),
   `restore-test` ([tests their backups](#restore-test-does-the-backup-really-work)),
   `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply`, `nas-check`, `nas-apply`, `pbs-check` or `pbs-apply` (the last
   eight work on a connection instead of machines, see [section 17](#17-integrations-dns-records-for-your-machines),
@@ -3466,7 +3484,8 @@ certificate as the CA, or its name must match a real one. The page Backups then 
   they run. Of a container's volumes only those with **Backup** switched on are part of it. A failed one does not stop
   the others; the run is then failed and the event *Backup failed* goes to your notification channels.
 - **The backup server itself is left out.** It cannot store its own frozen disk. Its data is on the NAS; when the VM is
-  lost, let Proxer create it again and it takes over the datastore with all backups.
+  lost, run the job **backup-setup** again: Proxer creates it anew and it takes over the datastore with all backups. It
+  has a new certificate then, so run the command for the Proxmox host from the page once more.
 - Physical hosts and folders on the NAS are not covered: use a module like `restic-backup` for the first, snapshots and
   replication of the NAS for the second. One copy in the same house is not enough for data you cannot lose.
 
@@ -3491,7 +3510,40 @@ numbers win.
 Proxer never removes a backup itself. The account Proxmox uses (`pve@pbs`) can write and read backups, but not remove
 them, so somebody who takes over the Proxmox host cannot delete them. Whoever controls Proxer can change the retention.
 
-**Restoring** is done in Proxmox: the storage > Backups > Restore.
+### Restore a machine
+
+*Restore...* in the menu of a machine on the **Backups** page puts it back to one of its backups. Choose the backup, type the name
+of the machine, and the run does the rest:
+
+1. It looks first. Whatever can be known to go wrong is refused while the machine still runs.
+2. It shuts the machine down and backs up its current state. That backup is in the list afterwards ("before a restore"), so
+   you can go back to it the same way. If it fails, nothing is overwritten and the machine starts again. Leave it out only
+   for a machine that is broken anyway.
+3. It restores the backup in place. The VM ID stays; name, network cards and hardware are those of the backup, because the
+   settings inside the machine go by them. From here on a cancel waits for the end.
+4. It starts the machine, logs in and asks the [service checks](#service-checks-does-it-really-answer). A machine that was
+   off, and that the spec wants off, stays off.
+5. It compares the machine with the workspace, which stays as it is. What is newer there than the backup shows up in the
+   open changes; the next run on the machine applies it. If an app was updated since the backup, save the app with the
+   version of that time first, or the next run updates it again.
+
+What was written to the machine after the backup is gone from it, and so are its snapshots in Proxmox. Data on a NAS is not
+part of a backup and stays.
+
+- **Disks that are not in the backup:** a VM keeps them, attached as before. Of a container Proxmox would delete such a
+  volume, so the restore is refused: include the volume in the backups first.
+- **After a restore that failed** (a broken backup, a full storage) the machine is off and incomplete, or gone if it is a
+  container. The run names the backup of the state before: restore that one, without backing up the current state.
+- **When Proxer itself stops in between** (an update, a restart, a crash), Proxmox goes on with the restore. Proxer's run is
+  then marked as interrupted, and the next start of Proxer begins a new one (source `resume`) that finishes the work.
+  When the restore had not begun yet, that run starts the machine again as it was.
+- **A machine that somebody deleted in Proxmox** is no longer in Proxer's pool, and Proxmox then shows its backups to root
+  only. Restore it there with the same VM ID (the storage > Backups > Restore) and put it into the pool again.
+- **Refused:** a machine with a device or folder of the host (only root may restore it: in Proxmox, the storage > Backups >
+  Restore), one that is protected in Proxmox or locked, the backup server itself, and a backup that did not pass the
+  verification.
+
+A limited account needs the right to delete on the machine. A job on a schedule can never restore.
 
 ### Restore test: does the backup really work?
 
@@ -3571,5 +3623,6 @@ curl -s -H "$H" $P/api/restore-tests/0123456789ab         # one report; .markdow
 curl -s -H "$H" -X POST $P/api/jobs -d '{"action": "restore-test", "target": "web01"}'
 curl -s -H "$H" $P/api/backups/servers/pbs                # space, deduplication, last and next runs
 curl -s -H "$H" -X POST $P/api/jobs -d '{"action": "vm-backup", "target": "web01"}'
+curl -s -H "$H" -X POST $P/api/jobs -d '{"action": "vm-restore", "target": "web01", "options": {"backup": "pbs:backup/vm/101/2026-12-20T01:00:00Z", "allow_overwrite": true}}'
 curl -s -H "$H" -X POST $P/api/jobs -d '{"action": "pbs-apply", "target": "pbs"}'
 ```

@@ -1205,11 +1205,13 @@ build_templates() {
 }
 
 # --- update of an existing Proxer container ---------------------------------------------------
-# Containers that look like a Proxer install: the installer tags them `proxer`.
+# Containers that look like a Proxer install: the installer tags them `proxer`. The containers Proxer
+# manages have that tag too, and `proxer-ct`; the copies of a restore test have `proxer-restore-test`.
 proxer_containers() {
-  local id
+  local id tags
   for id in $(pct list 2>/dev/null | awk 'NR>1 {print $1}'); do
-    if grep -qE '^tags:.*[ ;,]proxer($|[ ;,])' <<<"$(pct config "$id" 2>/dev/null)"; then echo "$id"; fi
+    tags="$(pct config "$id" 2>/dev/null | grep '^tags:' || true)"
+    if grep -qE '[ ;,]proxer($|[ ;,])' <<<"$tags" && ! grep -qE 'proxer-(ct|restore)' <<<"$tags"; then echo "$id"; fi
   done
 }
 

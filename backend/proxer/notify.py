@@ -9,6 +9,7 @@ run and never changes its status.
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -18,6 +19,7 @@ from .models import JobDef
 
 DISCORD_HOSTS = {"discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com"}
 TIMEOUT = 10.0
+MAX_WAIT = 30.0  # seconds a message waits for Discord's rate limit
 COLORS = {"succeeded": 0x2EA043, "failed": 0xD1242F, "cancelled": 0x8C959F}
 
 
@@ -145,15 +147,36 @@ def new_findings_payload(fresh: dict[str, list[dict]], min_severity: str, public
     return _message(embed, mention)
 
 
-def send_discord(url: str, payload: dict, transport: httpx.BaseTransport | None = None) -> None:
-    """POST the payload. Errors become NotifyError with a message that does not contain the URL."""
+def _retry_after(r: httpx.Response) -> float | None:
+    """How long Discord wants to be left alone after a 429, None for anything else or for longer than MAX_WAIT."""
+    if r.status_code != 429:
+        return None
+    try:
+        body = r.json()
+        wait = float(body["retry_after"] if isinstance(body, dict) and "retry_after" in body
+                     else r.headers["retry-after"])
+    except (ValueError, TypeError, KeyError):
+        wait = 2.0
+    return max(wait, 0.0) + 0.1 if wait <= MAX_WAIT else None
+
+
+def send_discord(url: str, payload: dict, transport: httpx.BaseTransport | None = None,
+                 sleep: Callable[[float], None] = time.sleep) -> None:
+    """POST the payload. Errors become NotifyError with a message that does not contain the URL. A webhook takes
+    five messages in two seconds; one too many is sent again when Discord says so."""
     url = check_webhook(url)
     try:
         with httpx.Client(timeout=TIMEOUT, follow_redirects=False, transport=transport) as c:
             r = c.post(url, json=payload)
+            for _ in range(3):
+                if (wait := _retry_after(r)) is None:
+                    break
+                sleep(wait)
+                r = c.post(url, json=payload)
     except httpx.TimeoutException as e:
         raise NotifyError("Discord did not answer within 10 s") from e
     except httpx.HTTPError as e:
         raise NotifyError(f"cannot reach Discord ({type(e).__name__})") from e
     if r.status_code >= 300:
-        raise NotifyError(f"Discord answered HTTP {r.status_code}")
+        why = {404: " (the webhook was deleted)", 429: " (too many messages)"}.get(r.status_code, "")
+        raise NotifyError(f"Discord answered HTTP {r.status_code}{why}")

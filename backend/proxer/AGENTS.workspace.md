@@ -341,6 +341,10 @@ files: `GET /api/backups/setup` lists the steps, `POST /api/backups/setup` with 
 dataset | nfs, schedule, keep}` writes everything, then run the job `backup-setup`. One step is a command a person runs as
 root on the Proxmox host. `GET /api/backups` says which machine has no good backup. Proxer never removes a backup.
 
+`vm-restore` overwrites a machine with one of its backups: target = machine, options `backup` (a `volid` of `GET /api/backups`)
+and `allow_overwrite: true` are required; `save: false` goes without a backup of the current state, `storage` puts the disks
+elsewhere. It is not an action of a job. Ask the user before every restore: what was written since the backup is gone.
+
 `restore-test` restores the newest backup of a machine as a copy on a network that leads nowhere, checks it, writes a report
 (`GET /api/restore-tests`) and deletes the copy; the machine is not touched. Options: `backup` (an older backup; only by hand), `storage`, `memory_mb`,
 `boot_min`, `hold_min` (keep the copy for a look; only by hand), `count` (in a job: only so many machines, longest untested first).

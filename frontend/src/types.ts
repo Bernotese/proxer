@@ -483,7 +483,7 @@ export type NodesInfo = { ok: boolean; error?: string; nodes?: Record<string, un
 
 export type JobAction = 'plan' | 'apply' | 'configure' | 'check' | 'deploy' | 'destroy' | 'drift' | 'image-build' | 'power'
   | 'updates' | 'upgrade' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply'
-  | 'pbs-check' | 'pbs-apply' | 'vm-backup' | 'restore-test' | 'certificate' | 'service-check' | 'module-remove'
+  | 'pbs-check' | 'pbs-apply' | 'vm-backup' | 'vm-restore' | 'restore-test' | 'certificate' | 'service-check' | 'module-remove'
   | 'app-install' | 'app-remove'
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 export type Job = {

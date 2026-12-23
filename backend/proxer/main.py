@@ -58,7 +58,7 @@ from .config import (
     proxer_public_key,
 )
 from .doctor import run_checks
-from .engine import EngineError, containers
+from .engine import EngineError, containers, restore
 from .engine.appsets import APP_SECRETS, AppSet, AppSetError
 from .engine.cron import validate as validate_cron
 from .engine.modules import (
@@ -295,6 +295,20 @@ def _apply_log_level() -> None:
         log.warning("cannot read the log level from the settings: %s", type(e).__name__)
 
 
+def _resume_restores() -> None:
+    """Finish the restores Proxmox went on with while Proxer was stopped, before anything else can run."""
+    for note in restore.interrupted(store.state_dir):
+        name, volid = note["machine"], note["backup"]["volid"]
+        if store.try_machine(name) is None:
+            log.warning("the interrupted restore of %s is not finished: it is not in the spec any more", name)
+            continue
+        try:
+            runner.submit("vm-restore", name, {"backup": volid, "allow_overwrite": True}, source=restore.RESUME)
+            log.warning("the restore of %s was interrupted by a restart: going on with it", name)
+        except (JobBusy, ValueError) as e:  # one at a time; the next one has its turn at the next start
+            log.warning("the interrupted restore of %s is not finished now: %s", name, e)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     if not logs.configured():  # started without `proxer serve` (uvicorn proxer.main:app, tests)
@@ -319,6 +333,7 @@ async def lifespan(_: FastAPI):
                          ("apps", store.broken_apps())):
         for name, why in broken.items():  # the name already carries its folder (vms/x.yaml)
             log.warning("%s: %s does not load and is ignored: %s", kind, name, str(why)[:300])
+    _resume_restores()
     scheduler.start()
     monitor.start()
     engine.restores.start()
@@ -2391,7 +2406,9 @@ def start_job(body: JobIn, request: Request) -> dict:
     certificate uploads that are no longer wanted), nas-check and nas-apply (datasets, volumes and shares of a
     NAS connection, the same way; nas-apply option delete = false keeps shares that are no longer wanted),
     pbs-check and pbs-apply (retention, garbage collection and verification of a backup connection), vm-backup
-    (back up one machine, or every one without a target; options storage and mode), restore-test (restore the newest
+    (back up one machine, or every one without a target; options storage and mode), vm-restore
+    (overwrite a machine with one of its backups; target = machine, options backup = volume ID, allow_overwrite = true,
+    save = false goes without a backup of the current state, storage), restore-test (restore the newest
     backup of a machine as a copy without a network, check it and delete it; target = machine, or options.count for
     those that have waited longest; the report is in GET /api/restore-tests), certificate (issue or
     renew; target = certificate id,
@@ -2479,6 +2496,8 @@ def rerun_job(job_id: str, request: Request) -> dict:
                 raise HTTPException(404, f"job definition '{old.job_def}' no longer exists")
             job = runner.submit_pipeline(jd, source="rerun", actor=_actor(request),
                                          params=resolve_params(jd, old.params), rerun_of=old.id)
+        elif old.action == "vm-restore":
+            raise ValueError("a restore overwrites the machine: start it again from the page Backups")
         else:
             job = runner.submit(old.action, old.target, old.options, source="rerun", actor=_actor(request),
                                 rerun_of=old.id)

@@ -163,6 +163,9 @@ ACTIONS: dict[str, tuple[str, str]] = {  # action -> (what target names, what it
                   "when it runs on a machine of the workspace. Removes no backup itself."),
     "vm-backup": ("a VM, or none for every one", "Back it up with Proxmox (vzdump) to the backup storage. The machine "
                   "of the backup server is left out. Result: list_backups."),
+    "vm-restore": ("a machine (required)", "Overwrite the machine with one of its backups: shut it down, back up the "
+                   "current state (save), restore in place, start, ask its services. Ask the user first: what was "
+                   "written since that backup is gone from the machine. backup = a volid of list_backups."),
     "restore-test": ("a machine, or none with options.count", "Restore the newest backup of a machine as a copy on a "
                      "network that leads nowhere, start it, ask its services and databases, write a report and delete "
                      "the copy. The machine itself is not touched. hold_min keeps the copy for a look. Result: "
@@ -188,7 +191,8 @@ def _actions(args: dict) -> Any:
             out.append({"action": name, "does": what, "target": target,
                         "options": model.model_json_schema() if model else "none"})
     return {"actions": out, "note": "options are strict: unknown keys and strings for booleans are refused. In a "
-                                    "job definition's step allow_destroy, destroy_vmids and allow_replace are refused."}
+                                    "job definition's step allow_destroy, destroy_vmids and allow_replace are refused, "
+                                    "and there is no vm-restore."}
 
 
 def _job_tail(data: Any, args: dict) -> Any:
@@ -200,7 +204,7 @@ def _job_tail(data: Any, args: dict) -> Any:
     out = {k: v for k, v in data.items() if k not in ("log", "events")}
     out["log_lines"] = len(log)
     out["log"] = log[-n:]
-    keep = ("plan", "change", "vm", "drift", "host", "upgrade", "vm-backup", "restore-test")
+    keep = ("plan", "change", "vm", "drift", "host", "upgrade", "vm-backup", "vm-restore", "restore-test")
     results = [e for e in data.get("events") or [] if e.get("type") in keep
                or (e.get("type") == "task" and e.get("status") != "ok")]
     out["results"] = results[-200:]
@@ -525,6 +529,8 @@ TOOLS: list[Tool] = [
                       "nas-check and nas-apply (datasets, volumes and shares of a NAS connection, the same way), "
                       "pbs-check and pbs-apply (retention and verification on a backup server, the same way), "
                       "vm-backup (back up one machine, target = its name, or every one without a target), "
+                      "vm-restore (overwrite a machine with one of its backups: options.backup = its volid from "
+                      "list_backups, allow_overwrite = true; only when the user asked for exactly this), "
                       "restore-test (restore the newest backup of a machine as an isolated copy, check it, delete it; "
                       "options.hold_min keeps it for look_at_restore_copy), "
                       "service-check (do the services answer; target = machine or none for all), "
@@ -546,7 +552,8 @@ TOOLS: list[Tool] = [
          {"action": {"type": "string", "enum": ["plan", "apply", "configure", "check", "deploy", "destroy", "drift",
                                                 "image-build", "power", "updates", "upgrade", "dns-check",
                                                 "dns-apply", "proxy-check", "proxy-apply", "nas-check",
-                                                "nas-apply", "pbs-check", "pbs-apply", "vm-backup", "restore-test",
+                                                "nas-apply", "pbs-check", "pbs-apply", "vm-backup", "vm-restore",
+                                                "restore-test",
                                                 "certificate", "service-check", "module-remove", "app-install",
                                                 "app-remove"]},
           "target": {"type": "string", "description": "VM name (image id; connection id for dns-*, proxy-*, "
@@ -565,7 +572,8 @@ TOOLS: list[Tool] = [
           "wait": {"type": "integer", "minimum": 0, "maximum": MAX_WAIT}},
          ["id"], post=_job_tail, sample="/api/jobs/x"),
     Tool("rerun_job", "Start the same run again: same action, target and options, or the job definition as it is now "
-                      "with the same params.", "POST", lambda a: f"/api/jobs/{_q(a['id'])}/rerun", {"id": S}, ["id"],
+                      "with the same params. Not for vm-restore.", "POST",
+         lambda a: f"/api/jobs/{_q(a['id'])}/rerun", {"id": S}, ["id"],
          body=lambda a: {}, sample="/api/jobs/x/rerun", read_only=False, destructive=True),
     Tool("list_actions", "The actions start_job and the steps of a job definition can run: what each does, what "
                          "`target` names and the JSON Schema of its options. action limits it to one.",

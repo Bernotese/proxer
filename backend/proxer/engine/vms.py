@@ -545,7 +545,9 @@ def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | No
         p.config = client.get(f"/nodes/{p.node}/{api_of(vm)}/{vmid}/config") or {}
         if p.node != node:
             p.changes.append(Change(vm.name, "replace", "node", p.node, node, vmid=vmid, destructive=True,
-                                    note="moving to another node recreates the VM; data on its disk is lost",
+                                    note=f"it runs on {p.node}, the spec says {node}. If Proxmox moved it, "
+                                         f"adopt the node (Drift page). Rolling this out builds the machine "
+                                         f"again on {node}; data on its disk is lost",
                                     loses=lost_disks(p.config), backup=backup_of(client, s, p.node, vmid)))
             continue
         p.actual = actual_state(p.config, p.status, vm.is_container)

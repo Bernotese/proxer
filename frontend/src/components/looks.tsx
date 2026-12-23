@@ -54,8 +54,8 @@ export const AREA_HUE: Record<string, string> = { overview: 'blue', apps: 'pink'
 
 const RUN: Record<string, Look> = {
   check: ['eye', 'purple'], drift: ['eye', 'purple'], 'service-check': ['activity', 'purple'], apply: ['server', 'blue'], deploy: ['play', 'blue'], configure: ['wrench', 'blue'],
+  'vm-backup': ['disc', 'coral'], 'vm-restore': ['disc', 'coral'], 'restore-test': ['disc', 'coral'], power: ['power', 'gray'], destroy: ['trash', 'gray'], 'module-remove': ['modules', 'gray'], 'app-remove': ['grid', 'gray'],
   pipeline: ['jobs', 'pink'], 'image-build': ['image', 'teal'], updates: ['updates', 'teal'], upgrade: ['updates', 'teal'], 'app-install': ['grid', 'pink'], certificate: ['shield', 'purple'],
-  'vm-backup': ['disc', 'coral'], 'restore-test': ['disc', 'coral'], power: ['power', 'gray'], destroy: ['trash', 'gray'], 'module-remove': ['modules', 'gray'], 'app-remove': ['grid', 'gray'],
 }
 const TARGET: Record<string, Look> = { dns: ['globe', 'purple'], proxy: ['router', 'purple'], nas: ['database', 'coral'], pbs: ['disc', 'coral'] }
 /** What a run did. */

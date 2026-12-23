@@ -111,6 +111,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          renewal, cleanup), apply, take over, import of existing hosts
     nas.py               Datasets, volumes, NFS and SMB shares on a NAS (TrueNAS): diff with ownership, apply, take over
     backups.py           Machine backups: a backup server's settings (check, apply), vzdump runs, overview per machine
+    restore.py           Restore a machine in place from one of its backups, after a backup of its current state
     restoretest.py       Restore test: a backup as an isolated copy, checked and deleted; restore-net.sh: its network
                          (install/proxer.sh carries a copy, a test compares them)
     updates.py           Pending apt/docker updates over SSH, the upgrade run
@@ -239,7 +240,8 @@ dependencies from `backend/requirements.lock` (hashes) and the UI's from `packag
   Proxer's own backups (`nasbackup.py`: files named exactly like its archives, in the folder set as `own_backup`).
   A backup is never removed by Proxer: thinning out is the backup server's own job. A restore test deletes only its own
   copy (VM ID 99000-99099, the test's id in the description, not in the spec) and never starts one whose network cards
-  are not all on `vmbrtest`.
+  are not all on `vmbrtest`. A restore (`vm-restore`) overwrites one named machine with one named backup, only with
+  `allow_overwrite` and never from a job definition; it refuses to delete a disk no backup holds.
 - **Modules:** check-then-fix, idempotent. Every `command` step needs `creates`, `unless` or
   `onlyif`; quote shell values with `| quote`. Proxer ships no modules: they live in the hub repository
   ([docs/hub.md](docs/hub.md)) and are installed into the workspace. `backend/tests/hub012/` holds fixtures only.
