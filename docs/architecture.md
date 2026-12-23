@@ -565,7 +565,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | POST | `/api/git-remote/sync` | Push now and wait; 502 with the reason when it fails, 422 without a remote (admin) |
 | POST | `/api/git-remote/key` | Replace the key pair (admin) |
 | DELETE | `/api/git-remote/host-keys` | Forget the stored host keys (admin) |
-| GET | `/api/modules`, `/api/modules/{id}` | Modules with inputs, steps as data, usage (`used_by`, `in_baseline`, `drift_on`) and where they came from (`hub`: state, version, source, update); one module with its YAML, spec and templates |
+| GET | `/api/modules`, `/api/modules/{id}` | Modules with inputs, steps as data, usage (`used_by`, `in_baseline`, `drift_on`) where they came from (`hub`: state, version, source, update), and `helper_for` for a module Proxer adds by itself, which the lists in the UI leave out; one module with its YAML, spec and templates |
 | PUT, DELETE | `/api/modules/{id}` | Create or replace a workspace module (`spec` or raw `yaml`, plus `templates`/`files`; files the editor cannot edit are kept, `GET` lists them as `kept_files`; `?create=true` answers 409 when the id exists); delete it (409 while a machine uses it) |
 | POST | `/api/modules/validate` | Lint a draft without saving: errors, warnings, normalized YAML (needs write access: not usable with the read scope or the viewer role) |
 | GET | `/api/step-types` | Step types with their parameters (drives the module editor) |

@@ -454,3 +454,17 @@ describe('setup step', () => {
     expect(calls.hub).not.toHaveBeenCalled()
   })
 })
+
+describe('modules Proxer adds by itself', () => {
+  it('are in the hub list only with an update', async () => {
+    const helper = { ...catalog.modules[0], id: 'postgresql-database', name: 'Database for an app', helper_for: ['postgresql'], installed: null, update: null }
+    calls.hub.mockResolvedValue({ ...catalog, modules: [...catalog.modules, helper] })
+    await show(<HubView onChanged={() => {}} />)
+    expect(cards()).toHaveLength(catalog.modules.length)
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    calls.hub.mockResolvedValue({ ...catalog, modules: [...catalog.modules, { ...helper, installed: { version: '1.0.0', state: 'hub' }, update: '1.1.0' }] })
+    await show(<HubView onChanged={() => {}} />)
+    expect(cards()).toContain('Database for an app')
+  })
+})

@@ -13,6 +13,9 @@ export const moduleLabel = (key: string, name: string | undefined) => {
   const [id, copy] = key.split('@')
   return copy ? `${name ?? id}: ${copy}` : name ?? id
 }
+/** The modules a person can choose: without those Proxer adds by itself for apps, unless one was chosen before. */
+export const pickable = (mods: Module[], chosen: Pick<ModuleSelection, 'id'>[] = []) =>
+  mods.filter((m) => !m.helper_for?.length || chosen.some((x) => x.id === m.id))
 /** Whether a secret input of this module is stored; `<module>_<key>` is the form of older versions. */
 export const isStored = (secretsSet: string[], m: Pick<ModuleSelection, 'id' | 'instance'>, key: string) =>
   secretsSet.includes(`${moduleKey(m)}/${key}`) || (!m.instance && secretsSet.includes(`${m.id.replace(/-/g, '_')}_${key}`))

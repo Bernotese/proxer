@@ -52,6 +52,14 @@ DB_PASSWORD = "database_password"  # the generated secret of an app with a datab
 DB_PORTS = {"postgresql": 5432, "mariadb": 3306, "mysql": 3306}
 # The module that gives an app its own database and user on a server.
 DB_MODULES = {"postgresql": "postgresql-database", "mariadb": "mysql-database", "mysql": "mysql-database"}
+
+
+def helper_info(module_id: str) -> dict[str, Any]:
+    """Proxer adds the modules above by itself, so nobody picks one. ``helper_for``: this is such a module, for these
+    servers. ``helper``: the one that belongs to this server."""
+    return {"helper_for": [server for server, mid in DB_MODULES.items() if mid == module_id],
+            "helper": DB_MODULES.get(module_id)}
+
 # A folder of the machine, or an NFS share of a NAS connection: nas:<connection>:<path on the NAS>
 STORAGE_PATTERN = r"/[A-Za-z0-9._/-]*|nas:[a-z0-9][a-z0-9.-]*:/[A-Za-z0-9._/-]+"
 

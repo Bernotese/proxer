@@ -259,7 +259,8 @@ All routes need a login; the ones that change the workspace need write access (`
                "homepage": "…", "os": ["ubuntu", "debian"], "requires": [], "conflicts": [],
                "latest": "1.1.0", "versions": ["1.1.0", "1.0.0"], "min_proxer": "0.13.0", "compatible": true,
                "source": "https://…/index.json",
-               "installed": {"version": "1.0.0", "state": "hub"}, "update": "1.1.0"}],
+               "installed": {"version": "1.0.0", "state": "hub"}, "update": "1.1.0",
+               "helper_for": [], "helper": null}],
   "images": [{"id": "ubuntu-24.04", "name": "…", "description": "…", "os": "ubuntu", "version": "1.0.0",
               "min_proxer": "0.13.0", "compatible": true, "source": "bundled", "image": {},
               "installed": null, "update": null}],
@@ -275,6 +276,9 @@ All routes need a login; the ones that change the workspace need write access (`
 ```
 
 - `sources[].bundled` is true when the snapshot stands in; `fetched_at` is Unix seconds or null.
+- `helper_for` lists the servers a module belongs to that Proxer adds by itself for apps (`postgresql-database`,
+  `mysql-database`), `helper` names it on such a server. Proxer knows them; the index has no such key. The UI leaves
+  them out of its lists unless one has an update.
 - `installed` is null or `{version, state}` with the state of section 4; a module of the workspace
   with the same id but no lock entry gives `{version: <its own>, state: "own"}`, and no `update`.
 - `latest`, `min_proxer` and `compatible` describe the newest version this Proxer can run;

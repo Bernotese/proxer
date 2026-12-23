@@ -3,7 +3,7 @@ import { api } from '../api'
 import { hubOf } from '../hub'
 import { InputField } from '../components/ModuleInputs'
 import { Icon } from '../components/icons'
-import { AddCopy, inputOf, isStored, moduleKey, moduleLabel } from '../modules'
+import { AddCopy, inputOf, isStored, moduleKey, moduleLabel, pickable } from '../modules'
 import { go } from '../router'
 import { ModIcon } from '../components/looks'
 import type { Baseline, Module, ModuleSelection } from '../types'
@@ -21,9 +21,9 @@ export default function ModuleSelector({ name, modules, getsBaseline, baseline, 
 }) {
   const byCategory = useMemo(() => {
     const m: Record<string, Module[]> = {}
-    catalog.forEach((a) => (m[a.category] ??= []).push(a))
+    pickable(catalog, modules).forEach((a) => (m[a.category] ??= []).push(a))
     return m
-  }, [catalog])
+  }, [catalog, modules])
   const excluded = !!baseline?.exclude.includes(name)
   const toggleModule = (id: string) => {
     const has = modules.some((a) => a.id === id)
