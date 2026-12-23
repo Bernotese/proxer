@@ -61,6 +61,9 @@ Secrets a person typed in are deleted. A removal that fails leaves the app in th
 the app with the new version, read the preview, then run `app-install`. Changing an image in a set of your own is an
 update too.
 
+- **An image can be ahead of the set.** `images: {ghcr.io/example/notes: v1.2.0}` in the app's file raises the version of
+  that image for this app. The [Updates page](user-guide.md#take-over-a-newer-image-version) writes it. An entry counts
+  only while it is newer than what the set says, so a set that caught up wins. Then it is an update like any other.
 - **A backup comes first.** The run backs up the app's machines with Proxmox, like `vm-backup`, the one with its database
   too. No backup, no update: without a backup storage, or when the backup fails, nothing changes. The option
   `backup: false` goes without one. A physical host needs it, because Proxmox cannot back that up.

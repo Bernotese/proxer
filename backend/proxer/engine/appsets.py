@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from .. import yamlcache
 from ..models import ID_RE, INSTANCE_RE, RESERVED_NAMES, App, AppNeeds, DatabaseChoice, DatabaseEngine, ModuleSelection
+from .imageversions import raise_tags, resolve_in
 from .modules import (
     SECRET_REF,
     SEMVER_RE,
@@ -611,6 +612,7 @@ def derive(aset: AppSet, folder: Path, app: App, stored: set[str] | None = None,
                 raise AppSetError(f"module '{m.id}', input '{key}': {e}") from None
             except (TypeError, ValueError, KeyError, ArithmeticError) as e:
                 raise AppSetError(f"module '{m.id}', input '{key}': {e}") from None
+        inputs = raise_tags(inputs, app.images)
         if m.shared:
             shared.append(Placed(app.machine, ModuleSelection(id=m.id, inputs=inputs)))
         else:
@@ -693,7 +695,7 @@ def compose_services(selections: list[ModuleSelection]) -> list[dict[str, Any]]:
             for name, s in services.items() if isinstance(services, dict) else []:
                 if not isinstance(s, dict):
                     continue
-                image = str(s.get("image") or "")
+                image = resolve_in(str(s.get("image") or ""), sel.inputs)
                 risks = []
                 if s.get("privileged") is True:
                     risks.append("runs with full rights on the machine (privileged)")

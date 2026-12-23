@@ -21,7 +21,7 @@ from ..proxmox import ProxmoxClient, ProxmoxError, StatusService
 from ..restoretests import RestoreTests
 from ..servicechecks import ServiceChecks
 from ..store import BASELINE_SECRETS, JOB_SECRETS, Store, input_secret_name
-from . import EngineError, Reporter, appupdate, cancelled, publish, space
+from . import EngineError, Reporter, appupdate, cancelled, imageversions, publish, space
 from .appsets import APP_SECRETS, AppSetError, Derived, with_requires
 from .containers import ensure_login
 from .images import ImageBuilder
@@ -66,6 +66,7 @@ class Engine:
         self.on_drift: Callable[[Reporter, dict, dict, bool, bool], None] | None = None
         # Called after an update check with the report of every checked machine; returns a log line.
         self.on_updates: Callable[[list[dict]], str | None] | None = None
+        self.registry = imageversions.Registry()  # tests give it an httpx.MockTransport
         self.template_http = None  # tests put an httpx.Client here (download of a container template)
         # The service checks of every machine and what they said last (proxer/servicechecks.py)
         self.service_state = ServiceChecks(store.state_dir / "service-checks")
@@ -530,7 +531,10 @@ class Engine:
             self.store.save_app_running(app_id, appupdate.record(app, found))
         elif update:
             r.log(f"! the update from {update.before} did not work. To go back: restore {' and '.join(app.machines)} "
-                  f"from the backup (page Backups), and save the app with version {update.before} again")
+                  f"from the backup (page Backups), and save the app "
+                  + (f"with version {update.before}" if update.before != app.version else "as it was") + " again"
+                  + ("; versions of its own are under `images` in its file, take the new ones out there"
+                     if app.images else ""))
         ok = ok and Publisher(self, r, _actor(r)).up(app) and self._ask_address(r, app, found.last)
         r.log(f"✔ app '{app_id}' runs on {app.machine}" if ok else
               f"! app '{app_id}' is not completely set up on {app.machine}; the run can be repeated")
@@ -938,6 +942,7 @@ class Engine:
             parts.append(f"apt: {rep.apt_error}")
         if rep.docker:
             parts.append(f"{sm['images_outdated']} of {len(rep.containers)} container image(s) outdated"
+                         + (f", {sm['images_newer']} with a newer version" if sm["images_newer"] else "")
                          + (f", {sm['images_unknown']} unknown" if sm["images_unknown"] else ""))
         if rep.reboot_required:
             parts.append("reboot required")
@@ -947,6 +952,8 @@ class Engine:
         for ct in rep.containers:
             if ct.status != "current":
                 r.log(f"    container {ct.name} ({ct.image}): {ct.status}" + (f", {ct.note}" if ct.note else ""))
+            if ct.newer:
+                r.log(f"    container {ct.name} ({ct.image}): newer version {' or '.join(n['tag'] for n in ct.newer)}")
         return data
 
     def _pkg_modules(self, vm: Machine) -> dict[str, list[str]]:
@@ -997,6 +1004,11 @@ class Engine:
                   + f"{kern}, {s['fixable']} fixable by an update")
         return rep
 
+    def _collect(self, r: Reporter, conn: Connection, name: str) -> UpdateReport:
+        rep = collect(conn, name)
+        imageversions.look(rep.containers, self.registry, lambda: cancelled(r))
+        return rep
+
     def updates_check(self, r: Reporter, names: list[str] | None = None, vulns: bool = True) -> list[dict]:
         """Collect pending apt and docker updates per VM; saved to .proxer/updates.json. With ``vulns``
         also the known vulnerabilities (.proxer/vulns.json)."""
@@ -1016,7 +1028,7 @@ class Engine:
                 break
             r.log(f"… {vm.name}: checking updates on {host}")
             conn = self.connect(vm, host)
-            data = self._record(r, collect(conn, vm.name))
+            data = self._record(r, self._collect(r, conn, vm.name))
             if vulns and not data.get("error"):
                 rep = self._vulns(r, conn, vm, data)
                 ids = set(rep.get("new") or []) if not rep.get("error_at") else set()
@@ -1085,7 +1097,7 @@ class Engine:
         r.log(f"… {vm.name}: updating ({what or 'nothing selected'}) on {host}")
         ok = upgrade(conn, vm.name, r, opts)
         r.log(f"… {vm.name}: checking again")
-        data = self._record(r, collect(conn, vm.name))
+        data = self._record(r, self._collect(r, conn, vm.name))
         problems = [] if ok else ["the update failed"]
         if data.get("error"):
             ok = False

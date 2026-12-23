@@ -244,7 +244,9 @@ UPDATES = """\
    packages = [names] to upgrade only these apt packages.
    Several machines: options.all: true, and options.pilot = a machine name stages it: that machine first, a
    health check (health_timeout seconds), then the others one by one; the first failure stops the run.
-4. start_job('updates') again to confirm.
+4. A container with a fixed version (`newer` in get_updates) is not touched by an upgrade: preview_image_update
+   says where the version is set, save_image_update writes it there, then start its `run`.
+5. start_job('updates') again to confirm.
 
 Proxer itself: proxer_update_check tells what an update would install and the commands root runs on the
 Proxmox host. The MCP server cannot start it. Hub modules and images: guide('software'), guide('images').

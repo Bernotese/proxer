@@ -341,8 +341,10 @@ class VmBackup:
         if isinstance(m, Host):
             raise EngineError("a physical host has no disk on Proxmox: use a module like restic-backup")
         if m.name == server:
-            return "the backup server cannot store a backup of itself; its data is on the NAS, and Proxer can " \
-                   "rebuild it"
+            why = "the backup server cannot store a backup of itself; its data is on the NAS, and Proxer can rebuild it"
+            if explicit:  # who names it wants a backup, and may go on only with one
+                raise EngineError(why)
+            return why
         if not m.vmid:
             if explicit:
                 raise EngineError("not on Proxmox yet")

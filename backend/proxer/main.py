@@ -23,6 +23,7 @@ from starlette.requests import ClientDisconnect
 from . import __version__, auditlog, logs
 from .access import Access, AccessDenied, Machines, changed_fields, check_request, need, run_machines
 from .access_api import register as register_access
+from .apps_api import AppIn
 from .apps_api import register as register_apps
 from .audit_api import register as register_audit
 from .auth import (
@@ -91,6 +92,7 @@ from .grants import ANY, names_in_inputs, secret_calls
 from .hosts_api import register as register_hosts
 from .hub import Hub
 from .hub_api import register as register_hub
+from .image_api import register as register_images
 from .import_api import register as register_import
 from .integrations import IntegrationError
 from .ipam import Ipam, IpamError
@@ -388,7 +390,7 @@ SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 # POSTs that change nothing: a read-only token may use them.
 READ_ONLY_POSTS = {"/api/preview", "/api/plan/preview", "/api/secrets/generate", "/api/job-defs/preview-hosts",
                    "/api/cron/preview", "/api/images/preview", "/api/hub/refresh", "/api/apps/preview",
-                   "/api/app-sets/check"}
+                   "/api/app-sets/check", "/api/image-updates/preview"}
 # Authenticated by the job's own trigger token, not a session (see hook_job).
 HOOKS = "/api/hooks/"
 # The UI's own security headers. Swagger UI (/api/docs) loads its JS and CSS from a CDN, so it gets none.
@@ -1596,10 +1598,11 @@ def _validate_host(request: Request, host: Host, old: Host | None) -> None:
     _check_secret_rights(request, _selection_secrets(host.modules), _selection_secrets(old.modules) if old else None)
 
 
-register_hosts(app, store=store, engine=engine, vault=vault, principal=_principal, proxer_key=proxer_public_key,
-               commit=_commit, actor=_actor, approvals=lambda *a, **kw: _approvals(*a, **kw),
-               describe=_machine_out, preview=_machine_preview, validate=_validate_host, sees=_sees,
-               forget=lambda name: access.forget(machine=name))
+put_host = register_hosts(
+    app, store=store, engine=engine, vault=vault, principal=_principal, proxer_key=proxer_public_key,
+    commit=_commit, actor=_actor, approvals=lambda *a, **kw: _approvals(*a, **kw),
+    describe=_machine_out, preview=_machine_preview, validate=_validate_host, sees=_sees,
+    forget=lambda name: access.forget(machine=name))
 
 
 register_oidc(app, oidc=oidc, auth=auth, set_session=_set_session, actor=_actor, audit=vault.audit,
@@ -3193,9 +3196,12 @@ def _commit_author(request: Request) -> str | None:
 
 
 register_hub(app, hub=hub, author=_commit_author, approvals=_approvals)
-register_apps(app, store=store, engine=engine, hub=hub, runs=runner.all, commit=_commit, actor=_actor,
+put_app = register_apps(app, store=store, engine=engine, hub=hub, runs=runner.all, commit=_commit, actor=_actor,
               author=_commit_author, machines=_machines, approvals=_approvals, check_rights=_check_secret_rights,
               secret_names=_selection_secrets, principal=_principal)
+register_images(app, store=store, lock=ipam.lock, machines=_machines, put_vm=put_vm, put_host=put_host,
+                put_jobdef=put_jobdef,
+                put_app=lambda spec, request: put_app(spec.id, AppIn(app=spec), request))
 
 
 def _install_for_setup(kind: str, name: str, request: Request) -> None:

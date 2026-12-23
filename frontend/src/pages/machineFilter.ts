@@ -19,7 +19,7 @@ export const isFiltered = (f: MachineFilter) => f.q.trim() !== '' || f.kind !== 
 /** Does this machine have something on the Updates page: packages, outdated images or a pending reboot. */
 export function hasUpdates(report: UpdateReport | undefined): boolean {
   const s = report?.summary
-  return !!s && (s.packages + s.images_outdated > 0 || s.reboot)
+  return !!s && (s.packages + s.images_outdated + (s.images_newer ?? 0) > 0 || s.reboot)
 }
 
 /**

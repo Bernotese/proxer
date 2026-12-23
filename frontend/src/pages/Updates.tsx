@@ -7,6 +7,7 @@ import { useRole } from '../me'
 import { machineHref } from '../machines'
 import { go } from '../router'
 import { Icon } from '../components/icons'
+import { ImageVersionDialog } from '../components/ImageVersions'
 import { HubStateBadge } from '../components/HubBits'
 import { plural, when as hubWhen } from '../hub'
 import type { ContainerStatus, HubUpdates, MachineRef, NasUpdate, UpdateContainer, UpdateReport, VulnReport } from '../types'
@@ -19,7 +20,7 @@ const STATUS_LABEL: Record<ContainerStatus, string> = {
   current: 'up to date', outdated: 'update available', recreate: 'newer image pulled', pinned: 'pinned',
   local: 'local build', unknown: 'unknown',
 }
-const pending = (r?: UpdateReport) => (r?.summary ? r.summary.packages + r.summary.images_outdated : 0)
+const pending = (r?: UpdateReport) => (r?.summary ? r.summary.packages + r.summary.images_outdated + (r.summary.images_newer ?? 0) : 0)
 
 /** Small badges for a machine card: "12 updates", "3 security", "reboot". Empty when nothing is pending. */
 export function UpdateBadges({ report }: { report?: UpdateReport }) {
@@ -30,7 +31,7 @@ export function UpdateBadges({ report }: { report?: UpdateReport }) {
   return (
     <div className="upd-card-row">
       {n > 0 && <a href="#/updates" className={`badge upd-badge ${s.security ? 'upd-security' : ''}`}
-        title={`${s.packages} package(s)${s.security ? `, ${s.security} security` : ''}, ${s.images_outdated} container image(s)`}>
+        title={`${s.packages} package(s)${s.security ? `, ${s.security} security` : ''}, ${s.images_outdated + (s.images_newer ?? 0)} container image(s)`}>
         ↑ {n} update{n === 1 ? '' : 's'}</a>}
       {s.reboot && <a href="#/updates" className="badge upd-reboot" title="The guest asks for a reboot">reboot</a>}
     </div>
@@ -88,6 +89,7 @@ export default function Updates() {
     ['Security updates', sum((r) => r.summary!.security), sum((r) => r.summary!.security) ? 'upd-tile-bad' : ''],
     ['Reboots needed', sum((r) => (r.summary!.reboot ? 1 : 0)), sum((r) => (r.summary!.reboot ? 1 : 0)) ? 'upd-tile-warn' : ''],
     ['Container images outdated', sum((r) => r.summary!.images_outdated), sum((r) => r.summary!.images_outdated) ? 'upd-tile-warn' : ''],
+    ['Newer image versions', sum((r) => r.summary!.images_newer ?? 0), sum((r) => r.summary!.images_newer ?? 0) ? 'upd-tile-warn' : ''],
   ]
 
   return (
@@ -140,6 +142,7 @@ export default function Updates() {
                                   : r.docker_error ? <span className="bad-text small">{r.docker_error}</span>
                                     : <span className="small">{(r.containers ?? []).length} running
                                         {s.images_outdated > 0 && <> · <span className="badge upd-avail">{s.images_outdated} outdated</span></>}
+                                        {(s.images_newer ?? 0) > 0 && <> · <span className="badge upd-avail">{plural(s.images_newer!, 'newer version')}</span></>}
                                         {s.images_unknown > 0 && <span className="muted"> · {s.images_unknown} unknown</span>}</span>}
                               </td>
                               <td>{s.reboot ? <span className="badge upd-reboot">required</span> : <span className="muted small">no</span>}</td>
@@ -152,7 +155,7 @@ export default function Updates() {
                         </div>}
                       </td>
                     </tr>
-                    {isOpen && r && <tr className="upd-detail"><td /><td colSpan={6}><Details r={r} /></td></tr>}
+                    {isOpen && r && <tr className="upd-detail"><td /><td colSpan={6}><Details r={r} host={vm.kind === 'host'} /></td></tr>}
                   </Fragment>
                 )
               })}
@@ -258,7 +261,10 @@ function HubUpdatesCard() {
   )
 }
 
-function Details({ r }: { r: UpdateReport }) {
+function Details({ r, host }: { r: UpdateReport; host: boolean }) {
+  const { can } = useRole()
+  const [taking, setTaking] = useState<UpdateContainer | null>(null)
+  const take = can(r.vm) ? setTaking : undefined
   const pkgs = r.packages ?? []
   const stacks = r.stacks ?? []
   const loose = (r.containers ?? []).filter((c) => !c.project)
@@ -295,30 +301,35 @@ function Details({ r }: { r: UpdateReport }) {
                 <span><strong>{st.name}</strong> <span className="muted small">{st.working_dir ?? ''}</span></span>
                 {st.outdated > 0 ? <span className="badge upd-avail">update available</span> : <span className="muted small">{st.status}</span>}
               </div>
-              <ContainerTable items={st.containers.map((n) => byName[n]).filter(Boolean)} />
+              <ContainerTable items={st.containers.map((n) => byName[n]).filter(Boolean)} onTake={take} />
             </div>
           ))}
           {loose.length > 0 && (
             <div className="upd-stack">
               <span><strong>Other containers</strong> <span className="muted small">not in a compose stack; update them by hand</span></span>
-              <ContainerTable items={loose} />
+              <ContainerTable items={loose} onTake={take} />
             </div>
           )}
         </div>
       )}
+      {taking && <ImageVersionDialog machine={r.vm} host={host} container={taking} onClose={() => setTaking(null)} />}
     </div>
   )
 }
 
-function ContainerTable({ items }: { items: UpdateContainer[] }) {
+function ContainerTable({ items, onTake }: { items: UpdateContainer[]; onTake?: (c: UpdateContainer) => void }) {
   return (
-    <table className="table upd-sub">
+    <table className="table upd-sub upd-cts">
       <tbody>
         {items.map((c) => (
           <tr key={c.name}>
-            <td><code>{c.name}</code></td>
-            <td className="mono small">{c.image}</td>
-            <td><ContainerBadge c={c} />{c.note && c.status !== 'current' && <div className="muted small">{c.note}</div>}</td>
+            <td><code>{c.name}</code><div className="mono small">{c.image}</div></td>
+            <td><ContainerBadge c={c} />{c.note && c.status !== 'current' && <div className="muted small">{c.note}</div>}
+              {!!c.newer?.length && <div className="upd-newer">
+                <span className="badge upd-avail" title="Higher versions than the fixed one in use">{c.newer.map((n) => (n.major ? `${n.tag} (major)` : n.tag)).join(', ')}</span>
+                {onTake && <button onClick={() => onTake(c)} aria-label={`Take over a newer version of ${c.name}`}>Take over…</button>}
+              </div>}
+              {c.version_note && <div className="muted small">Newer versions not known: {c.version_note}</div>}</td>
           </tr>
         ))}
       </tbody>

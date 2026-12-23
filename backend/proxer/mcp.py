@@ -500,7 +500,8 @@ TOOLS: list[Tool] = [
          read_only=False, destructive=True),
     # --- updates -----------------------------------------------------------------------------
     Tool("get_updates", "Last update check per VM: pending apt packages (security ones marked), reboot needed, "
-                        "Docker images and compose stacks with newer versions.",
+                        "Docker images and compose stacks with newer versions; `newer` of a container = higher "
+                        "versions than its fixed tag (preview_image_update).",
          "GET", lambda a: "/api/updates", sample="/api/updates"),
     Tool("get_service_checks", "Do the services answer? Per machine the last result of every service check its "
                                "modules brought: name, module, type, target, status (ok, failed, unknown = could not "
@@ -515,6 +516,22 @@ TOOLS: list[Tool] = [
                       "a space-check step. start_job('space-check') asks now; to be warned, save a job with a "
                       "space-check step (options.max_used = percent) and a schedule.",
          "GET", lambda a: "/api/space", sample="/api/space"),
+    Tool("preview_image_update", "What taking over a newer version of a container image would change: `place` (app, "
+                                 "machine or job, with the images and their versions), `run` that brings it to "
+                                 "the machine, `backup` whether that run backs up first. container and tag come "
+                                 "from get_updates (`newer` of a container; major = the first number changes).",
+         "POST", lambda a: "/api/image-updates/preview",
+         {"machine": S, "container": S, "tag": S}, ["machine", "container", "tag"],
+         body=lambda a: {k: a[k] for k in ("machine", "container", "tag")}, sample="/api/image-updates/preview"),
+    Tool("save_image_update", "Write the newer version to where the workspace has it (one commit). Then start `run` "
+                              "of the answer (start_job, or run_job_def for `job`). Unless `backup` is true nobody "
+                              "backs up before: "
+                              "start_job('vm-backup', name) for each of `back_up` first. Read the "
+                              "release notes of a major version and ask the user.",
+         "POST", lambda a: "/api/image-updates",
+         {"machine": S, "container": S, "tag": S}, ["machine", "container", "tag"],
+         body=lambda a: {k: a[k] for k in ("machine", "container", "tag")}, sample="/api/image-updates",
+         read_only=False),
     Tool("get_vulnerabilities", "Known vulnerabilities per VM from the last scan (runs with start_job('updates')): "
                                 "advisory, CVE, severity, package, installed and fixed version, and fix: fixable (an "
                                 "apt update fixes it; install with start_job('upgrade', target, {packages: [...]}), "

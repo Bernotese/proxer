@@ -44,8 +44,10 @@ def register(app: FastAPI, *, store: Store, engine: Engine, vault: Vault, princi
              approvals: Callable[..., AbstractContextManager[None]],
              describe: Callable[[Host], dict[str, Any]], preview: Callable[[Host], dict[str, str]],
              validate: Callable[[Request, Host, Host | None], None],
-             sees: Callable[[Request], Callable[[str], bool]], forget: Callable[[str], None]) -> None:
+             sees: Callable[[Request], Callable[[str], bool]],
+             forget: Callable[[str], None]) -> Callable[..., dict]:
     """``describe``: secrets, effective modules, warnings and drift of a machine (shared with the VMs);
+    Returns the handler that saves a host.
     ``approvals``: around a save, approves the uses of secrets it adds (grants.py); ``validate``: modules,
     inputs and the author's rights on referenced secrets; ``sees``: which machines a request may see;
     ``forget``: takes a deleted host out of the machine groups."""
@@ -322,3 +324,5 @@ def register(app: FastAPI, *, store: Store, engine: Engine, vault: Vault, princi
         if not env.get("jobs"):
             raise HTTPException(409, f"jobs may not use the secret environment '{DEFAULT_ENV}', so a run could not "
                                      "read the .env files there")
+
+    return put_host

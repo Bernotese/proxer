@@ -9,6 +9,7 @@ Two sources:
   compose project, and for each image tag whether the registry has a newer image. Nothing is
   pulled: the local ``RepoDigests`` are compared with the registry digest from
   ``docker buildx imagetools inspect`` (the buildx plugin ships with the docker module).
+  A fixed tag (``app:v4.0.1``) never gets a new digest: imageversions.py looks for higher tags.
   Registry errors (rate limits, private registries) make that one image "unknown".
 
 ``upgrade`` runs ``apt-get upgrade --with-new-pkgs`` (installs new dependencies, e.g. a new
@@ -63,6 +64,9 @@ class Container:
     # no registry digest) | unknown (registry not reachable, rate limit, ...)
     status: str = "unknown"
     note: str = ""
+    # higher versions than a fixed tag, [{tag, major}] (engine/imageversions.py), and why there is no answer
+    newer: list[dict[str, Any]] = field(default_factory=list)
+    version_note: str = ""
 
 
 @dataclass
@@ -98,6 +102,7 @@ class UpdateReport:
         return {"packages": len(self.packages), "security": sum(p.security for p in self.packages),
                 "reboot": self.reboot_required,
                 "images_outdated": sum(c.status in ("outdated", "recreate") for c in self.containers),
+                "images_newer": sum(bool(c.newer) for c in self.containers),
                 "images_unknown": sum(c.status == "unknown" for c in self.containers)}
 
     def to_dict(self) -> dict[str, Any]:

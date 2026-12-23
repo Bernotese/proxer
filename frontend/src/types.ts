@@ -449,9 +449,16 @@ export type ContainerStatus = 'current' | 'outdated' | 'recreate' | 'pinned' | '
 export type UpdateContainer = {
   name: string; image: string; image_id: string; project: string | null; service: string | null; state: string
   status: ContainerStatus; note: string
+  newer?: { tag: string; major: boolean }[]; version_note?: string  // higher versions than its fixed tag; why nobody knows
+}
+/** POST /api/image-updates (and /preview): where a newer version is written, and the run that brings it to the machine. */
+export type ImageUpdate = {
+  saved: boolean; backup: boolean; back_up: string[]
+  place: { kind: 'app' | 'machine' | 'job'; id: string; module: string; changes: { image: string; from: string; to: string }[]; also: string[] }
+  run: { action: 'app-install' | 'configure'; target: string } | { job: string }
 }
 export type UpdateStack = { name: string; status: string; working_dir: string | null; config_files: string[]; containers: string[]; outdated: number }
-export type UpdateSummary = { packages: number; security: number; reboot: boolean; images_outdated: number; images_unknown: number }
+export type UpdateSummary = { packages: number; security: number; reboot: boolean; images_outdated: number; images_unknown: number; images_newer?: number }
 export type UpdateReport = {
   vm: string; checked: number | null; host?: string | null; ok?: boolean; error?: string | null; os?: string
   apt_supported?: boolean; apt_error?: string | null; packages?: AptPackage[]; held?: string[]
@@ -944,11 +951,12 @@ export type AppAddress = { name: string; dns: string; proxy: string; target: str
 export type AppSpec = {
   id: string; name: string; set: string; version: string; machine: string; values: Record<string, unknown>
   needs: { database?: DatabaseChoice | null }; address: AppAddress
+  images?: Record<string, string>  // versions of its own, newer than those of the set
 }
 /** GET /api/apps. `running`: the version that is installed, null before the first app-install. `update`: a newer one in the workspace. */
 export type AppOut = {
   app: AppSpec; name: string; running: string | null; url: string; problem: string; modules: string[]; shared: string[]; update: string | null
-  secrets_set: string[]; status: 'ok' | 'failed' | 'unknown' | 'none'; checks: (ServiceCheck & { machine: string })[]
+  secrets_set: string[]; own_images?: string[]; status: 'ok' | 'failed' | 'unknown' | 'none'; checks: (ServiceCheck & { machine: string })[]
   last_run: { id: string; action: JobAction; status: JobStatus; created: number } | null
 }
 export type AppsReport = { apps: AppOut[]; broken: Record<string, string> }
