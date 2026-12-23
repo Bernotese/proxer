@@ -42,7 +42,7 @@ from pydantic import ValidationError
 
 from . import __version__, yamlcache
 from .engine import appsets
-from .engine.appsets import AppSetError, LoadedSet, load_set
+from .engine.appsets import AppSetError, LoadedSet, helper_info, load_set
 from .engine.modules import SEMVER_RE, Module, load_module, version_text, version_tuple
 from .models import HUB_INDEX, ID_RE, INSTANCE_RE, Image
 from .store import Store
@@ -747,7 +747,8 @@ class Hub:
             shown = best or rec["versions"][0]
             installed = self.module_state(mid, lock)
             modules.append({
-                "id": mid, "name": shown.get("name") or mid, "description": shown.get("description") or "",
+                "id": mid, **helper_info(mid),
+                "name": shown.get("name") or mid, "description": shown.get("description") or "",
                 "category": shown.get("category") or "Other", "icon": shown.get("icon") or "",
                 "homepage": shown.get("homepage") or "", "os": shown.get("os") or [],
                 "requires": shown.get("requires") or [], "conflicts": shown.get("conflicts") or [],

@@ -131,6 +131,8 @@ needs:
 
 The choice is fixed with the first save, because Proxer does not move data. The app gets a module of its own for it,
 `postgresql-database` or `mysql-database`, on the machine of the server; `app-install` runs that one first.
+Nobody has to pick these two: the lists of modules and the hub leave them out, and the pages of `postgresql`, `mariadb`
+and `mysql` say what they do.
 
 A server that answers on its own machine only has to listen on the network for the app. The preview says so. The server
 restarts once. PostgreSQL then lets the app's user in from the address of the app's machine only, or, when both are

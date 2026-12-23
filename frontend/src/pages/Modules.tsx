@@ -1,5 +1,5 @@
 import { ModIcon } from '../components/looks'
-import { useEffect, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import { seen } from '../answers'
 import { api } from '../api'
 import { Badge, Card, CodeBlock, Empty, ErrorBox, Led, Modal } from '../components/ui'
@@ -9,7 +9,7 @@ import { Icon, categoryLook, stepLook } from '../components/icons'
 import { InputField } from '../components/ModuleInputs'
 import UsageCard from '../components/UsageCard'
 import { machineHref } from '../machines'
-import { baseId, isStored, moduleKey, moduleLabel } from '../modules'
+import { baseId, isStored, moduleKey, moduleLabel, pickable } from '../modules'
 import { go } from '../router'
 import { useRole } from '../me'
 import type { Baseline, Module, ModuleDetail, ModuleSelection, StepInfo, Variables } from '../types'
@@ -48,11 +48,14 @@ function Overview({ mods, error, reload, editBaseline, hub }: { mods: Module[] |
   const [category, setCategory] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
   const [view, setView] = useState<View>('catalog')
-  const list = mods ?? []
+  const every = mods ?? []
+  // what Proxer adds by itself is no choice: a card only when there is something to do about it
+  const list = every.filter((m) => !m.helper_for?.length || m.errors.length > 0 || m.drift_on.length > 0 || !!hubOf(m).update)
   const categories = [...new Set(list.map((m) => m.category))].sort()
   const test = FILTERS.find(([f]) => f === filter)![2]
-  const shown = list.filter((m) => test(m) && (!category || m.category === category)
-    && (!query || `${m.name} ${m.id} ${m.description} ${m.category} ${Object.keys(m.inputs).join(' ')}`.toLowerCase().includes(query.toLowerCase())))
+  const matches = (m: Module) => test(m) && (!category || m.category === category)
+    && (!query || `${m.name} ${m.id} ${m.description} ${m.category} ${Object.keys(m.inputs).join(' ')}`.toLowerCase().includes(query.toLowerCase()))
+  const shown = list.filter(matches)
   const machines = new Set(list.flatMap((m) => m.used_by))
   const own = list.filter((m) => hubOf(m).state === 'own').length
   const updates = list.filter((m) => hubOf(m).update).length
@@ -134,8 +137,8 @@ function Overview({ mods, error, reload, editBaseline, hub }: { mods: Module[] |
           </section>
         )
       })}
-      {view === 'matrix' && <ModuleMatrix mods={shown} />}
-      {view === 'map' && shown.length > 0 && <Card><DependencyMap mods={shown} /></Card>}
+      {view === 'matrix' && <ModuleMatrix mods={every.filter(matches)} />}
+      {view === 'map' && shown.length > 0 && <Card><DependencyMap mods={every.filter(matches)} /></Card>}
       </>}
     </>
   )
@@ -417,7 +420,7 @@ function BaselineEditor({ initial, mods, secretsSet, onClose, onSaved }: {
         <label className="check"><input type="checkbox" checked={b.enabled} onChange={(e) => setB({ ...b, enabled: e.target.checked })} /> Baseline on</label>
         <h3 className="muted">Modules</h3>
         <div className="apps">
-          {mods.map((m) => {
+          {pickable(mods, initial.modules).map((m) => {
             const sel = b.modules.find((x) => x.id === m.id)
             const inputs = Object.entries(m.inputs)
             return (
@@ -530,6 +533,8 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
           <section id="mod-about" className="card">
             <p className="lead">{m.description}</p>
             {m.notes && m.notes.split(/\n\s*\n/).map((para, i) => <p key={i} className="muted">{para}</p>)}
+            {m.helper && <p className="muted">Databases for apps: when an app uses this server, Proxer creates a database and a user of its own for it. Removing the app keeps its data. Proxer does this with the module {all.some((x) => x.id === m.helper) ? <a className="accent" href={`#/modules/${m.helper}`}>{m.helper}</a> : m.helper}, which it adds by itself.</p>}
+            {!!m.helper_for?.length && <p className="muted">The lists of modules leave it out, because nobody has to pick it. It belongs to {m.helper_for.map((id, i) => <Fragment key={id}>{i > 0 && ', '}{all.some((x) => x.id === id) ? <a className="accent" href={`#/modules/${id}`}>{id}</a> : id}</Fragment>)}.</p>}
             {m.homepage && <p className="small"><Icon name="link" size={13} /> <a className="accent" href={m.homepage} target="_blank" rel="noreferrer">{m.homepage}</a></p>}
             <p className="muted small">{hub.state === 'hub' ? <>From the hub, unchanged. <em>Edit</em> changes your copy in the workspace; it then counts as modified, and an update asks which version to keep.</>
               : hub.state === 'modified' ? <>From the hub, changed in this workspace. An update asks whether to take the new version or keep yours.</>

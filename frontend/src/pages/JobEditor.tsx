@@ -3,7 +3,7 @@ import { api } from '../api'
 import { InputField } from '../components/ModuleInputs'
 import { Badge, Card, ErrorBox, Field, FormArea, ReadOnlyNote } from '../components/ui'
 import { WebhookPicker } from '../components/WebhookPicker'
-import { AddCopy, inputOf, isStored, moduleKey, moduleLabel } from '../modules'
+import { AddCopy, inputOf, isStored, moduleKey, moduleLabel, pickable } from '../modules'
 import { go, useDirtyGuard } from '../router'
 import { useRole } from '../me'
 import type { HostPreview, HostScope, ImageOut, IntegrationOut, JobDef, JobDefAction, MachineRef, Module, NotifyOn, PipelineStep, Stage } from '../types'
@@ -405,7 +405,7 @@ function ModulePicker({ step, mods, secretsSet, onChange }: { step: PipelineStep
           })}
           <select value="" onChange={(e) => e.target.value && onChange([...list, { id: e.target.value, inputs: {} }])}>
             <option value="">+ add module</option>
-            {mods.filter((m) => !list.some((s) => s.id === m.id)).map((m) => <option key={m.id} value={m.id}>{m.name} ({m.id})</option>)}
+            {pickable(mods).filter((m) => !list.some((s) => s.id === m.id)).map((m) => <option key={m.id} value={m.id}>{m.name} ({m.id})</option>)}
           </select>
         </>
       )}
