@@ -6,7 +6,7 @@ import os
 import pytest
 from fakenfs import FakeNfs
 from test_api import env, run  # noqa: F401 - env is a pytest fixture
-from test_truenas import c, items, nas, save, tls  # noqa: F401 - pytest fixtures
+from test_truenas import c, folders, items, nas, save, tls  # noqa: F401 - pytest fixtures
 
 from proxer import config, nasbackup, nfs3
 from proxer.models import OwnBackup
@@ -150,8 +150,8 @@ def test_set_up_on_the_nas_then_copy(own):
     r = own.post("/api/own-backup/target", json={"nas": "nas", "dataset": "tank/proxer", "keep": 2})
     assert r.status_code == 200, r.text
     assert r.json()["apply"] == "nas" and r.json()["target"] == {"nfs": SHARE, "keep": 2}
-    share = own.get("/api/integrations/nas").json()["config"]["nfs"][0]
-    assert (share["path"], share["clients"], share["access"]) == ("/mnt/tank/proxer", ["127.0.0.1"], "root")
+    share, = folders(own)
+    assert (share["path"], share["nfs"]) == ("/mnt/tank/proxer", {"clients": ["127.0.0.1"], "access": "root"})
     assert own.fake.nfs == {}  # nothing on the NAS before the run
     assert run(own, "nas-apply", "nas")["status"] == "succeeded"
     share = next(iter(own.fake.nfs.values()))
@@ -180,7 +180,7 @@ def test_the_share_of_the_backups_is_for_proxer_only(own, monkeypatch):
     # a new address takes the place of the old one
     monkeypatch.setattr(own_backup_api, "own_address", lambda host: "10.0.0.9")
     assert own.post("/api/own-backup/target", json=target).status_code == 200
-    assert own.get("/api/integrations/nas").json()["config"]["nfs"][0]["clients"] == ["10.0.0.9"]
+    assert folders(own)[0]["nfs"]["clients"] == ["10.0.0.9"]
     # a share that others may mount is not taken, and stays as it is
     r = own.post("/api/integrations/nas/nas/share", json={"path": "/mnt/tank/apps", "machines": ["web01"]})
     assert r.status_code == 200
@@ -298,10 +298,10 @@ def test_a_share_for_a_machine_with_its_dataset(c):  # noqa: F811
     assert {"tank/apps", "tank/apps/data"} <= set(c.fake.datasets)
     assert shares(c, "web01")["/mnt/tank/apps/data"]["open"] == "yes"
     # a second machine is added to the same share, and only that
-    before = c.get("/api/integrations/nas").json()["config"]
     assert share("/mnt/tank/apps/data", "web02", "web01").status_code == 200
-    after = c.get("/api/integrations/nas").json()["config"]
-    assert after["nfs"][0]["machines"] == ["web01", "web02"] and after["datasets"] == before["datasets"]
+    assert folders(c) == [{"path": "/mnt/tank/apps/data", "nfs": {"machines": ["web01", "web02"], "access": "root"}}]
+    cfg = c.get("/api/integrations/nas").json()["config"]
+    assert not cfg["nfs"] and not cfg["datasets"]  # nothing hidden in the connection
     assert share("/mnt/tank/x", "nobody").status_code == 404
     assert share("/mnt/tank/x", "dhcp01").status_code == 409
     assert share("/mnt/gone/x", "web01").status_code == 409

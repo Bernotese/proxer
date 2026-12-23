@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Integration, NasDetail, NasItem, NasOverview } from '../types'
+import type { Integration, NasDetail, NasFolder, NasItem, NasOverview } from '../types'
 import NasSection, { NasOverviewPanel } from './IntegrationNas'
 
 // Every call of the component. One that a test did not set never answers.
@@ -23,6 +23,7 @@ const dataset = { name: 'tank/media', kind: 'filesystem', comment: '', compressi
 let root: Root
 let box: HTMLElement
 const saved: Integration[] = []
+const added: NasFolder[] = []
 const text = () => document.body.textContent ?? ''
 const button = (label: string) => [...document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent) === label)
 const click = (label: string) => act(async () => { button(label)!.click() })
@@ -39,10 +40,11 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('confirm', vi.fn(() => true))
   for (const k of Object.keys(calls)) delete calls[k]
-  saved.length = 0
+  saved.length = 0; added.length = 0
   Object.assign(calls, {
     nas: async () => detail([item({})]),
     machines: async () => [{ name: 'web01', kind: 'vm', address: '10.0.0.5' }],
+    addNasFolder: async (_: unknown, f: unknown) => { added.push(f as NasFolder); return detail([item({})]) },
     saveIntegration: async (i: unknown) => { saved.push(i as Integration); return i },
   })
   box = document.body.appendChild(document.createElement('div'))
@@ -83,8 +85,10 @@ describe('datasets and shares', () => {
     await act(async () => { [...document.querySelectorAll('label')].find((l) => l.textContent!.includes('web01'))!.querySelector('input')!.click() })
     expect(button('Add NFS share')!.disabled).toBe(false)
     await click('Add NFS share')
-    expect(saved[0].config.nfs).toMatchObject([{ path: '/mnt/tank/media', machines: ['web01'], everyone: false }])
-    expect(saved[0].config.datasets).toEqual([dataset])
+    expect(added).toMatchObject([{ path: '/mnt/tank/media', dataset: false, nfs: { machines: ['web01'], everyone: false } }])
+    expect(added[0].nfs).not.toHaveProperty('path')
+    expect(saved).toEqual([])  // the connection stays as it is
+    expect(text()).toContain('is a step of the job nas-shares now')
   })
 
   it('creates the missing dataset of a new share too, unless it is unticked', async () => {
@@ -98,19 +102,44 @@ describe('datasets and shares', () => {
     }
     await render({ datasets: [dataset] })
     await add(false)
-    expect(saved[0].config.datasets).toMatchObject([dataset, { name: 'tank/photos', kind: 'filesystem' }])
     await add(true)
-    expect(saved[1].config.datasets).toEqual([dataset])
+    expect(added.map((f) => f.dataset)).toEqual([true, false])
   })
 
   it('keeps the dialog open with the reason when saving fails', async () => {
-    calls.saveIntegration = async () => { throw new Error('datasets: not allowed') }
+    calls.addNasFolder = async () => { throw new Error('datasets: not allowed') }
     await render()
     await click('New dataset or volume')
     await type(document.querySelector('input[placeholder="tank/media"]')!, 'tank/new')
     await click('Add dataset')
     expect(text()).toContain('datasets: not allowed')
     expect(button('Add dataset')).toBeTruthy()
+  })
+
+  it('shows what the jobs want, with the way to the job', async () => {
+    const share = item({ kind: 'nfs', key: '/mnt/tank/pbs', id: 3, job: 'backup-setup', clients: ['10.0.0.50'] })
+    calls.nas = async () => ({
+      ...detail([share, item({ key: 'tank/pbs', job: 'backup-setup' }), item({ key: 'tank/old', status: 'foreign', owned: false })]),
+      steps: [{ job: 'backup-setup', step: 'share', options: { path: '/mnt/tank/pbs', nfs: { machines: ['pbs'] } } },
+        { job: 'nas-shares', step: 'new', options: { path: '/mnt/tank/new', dataset: false, smb: { name: 'New' } } },
+        { job: 'nas-shares', step: 'old', options: { path: '/mnt/tank/old' } }],
+    })
+    await render()
+    expect(text()).toContain('from the job backup-setup')
+    const rows = [...document.querySelectorAll('tbody tr')].map((r) => r.textContent!)
+    expect(rows.length).toBe(3)
+    expect(rows.find((r) => r.includes('New'))).toContain('not checked')
+    expect((await menu('/mnt/tank/pbs')).map((e) => e.textContent)).toEqual(['Edit in the job backup-setup'])
+    expect(button('Move into a job…')).toBeUndefined()
+  })
+
+  it('moves the entries of the connection into a job', async () => {
+    const move = vi.fn(async () => ({ ...detail([]), job: 'nas-shares', moved: 1 }))
+    Object.assign(calls, { nasToJob: move, integration: async () => conn() })
+    await render({ datasets: [dataset] })
+    await click('Move into a job…')
+    expect(move).toHaveBeenCalledWith('nas')
+    expect(text()).toContain('One entry moved into the job nas-shares')
   })
 
   it('says that removing a dataset keeps its data', async () => {

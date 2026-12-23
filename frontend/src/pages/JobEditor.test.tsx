@@ -1,0 +1,66 @@
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { JobDef } from '../types'
+import JobEditor from './JobEditor'
+import { stepDetail } from './jobUtils'
+
+const calls = vi.hoisted(() => ({}) as Record<string, (...args: unknown[]) => Promise<unknown>>)
+vi.mock('../api', async (original) => ({
+  ...(await original<typeof import('../api')>()),
+  api: new Proxy({}, { get: (_, method: string) => (...args: unknown[]) => (calls[method] ? calls[method](...args) : new Promise(() => {})) }),
+}))
+
+let root: Root
+let box: HTMLElement
+const saved: JobDef[] = []
+const text = () => document.body.textContent ?? ''
+const label = (t: string) => [...document.querySelectorAll('label')].find((l) => l.textContent!.trim().startsWith(t))!
+const tick = (t: string) => act(async () => { label(t).querySelector('input')!.click() })
+const enter = (el: HTMLInputElement | HTMLSelectElement, value: string) => act(async () => {
+  const proto = el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype
+  Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, value)
+  el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }))
+})
+
+beforeEach(async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  saved.length = 0
+  for (const k of Object.keys(calls)) delete calls[k]
+  Object.assign(calls, {
+    machines: async () => [{ name: 'web01', kind: 'vm', address: '10.0.0.5', tags: [] }],
+    integrations: async () => ({ integrations: [{ id: 'nas', name: 'NAS', label: 'TrueNAS', capabilities: ['nas'] }, { id: 'pbs', name: 'PBS', label: 'PBS', capabilities: ['backup'] }] }),
+    nas: async () => ({ id: 'nas', nfs: [], report: null }),
+    saveJobDef: async (j: unknown) => { saved.push(j as JobDef); return { job: j } },
+  })
+  box = document.body.appendChild(document.createElement('div'))
+  root = createRoot(box)
+  await act(async () => { root.render(<JobEditor />) })
+  await enter(label('ID').querySelector('input')!, 'files')
+})
+afterEach(async () => { await act(async () => root.unmount()); box.remove(); vi.unstubAllGlobals() })
+
+it('describes a folder on the NAS and its shares in the step', async () => {
+  await enter(label('Action').querySelector('select')!, 'nas-share')
+  expect(label('NAS').querySelector('select')!.value).toBe('nas')  // the only one is picked
+  await enter(label('Path').querySelector('input')!, '/mnt/tank/media')
+  await tick('NFS share')
+  await tick('web01')
+  expect(text()).toContain('/mnt/tank/media on nas, NFS for web01')
+  await act(async () => { [...document.querySelectorAll('button')].find((b) => b.textContent!.startsWith('Save & commit'))!.click() })
+  const step = saved[0].stages[0].steps[0]
+  expect(step).toMatchObject({ action: 'nas-share', target: 'nas', options: { path: '/mnt/tank/media', nfs: { machines: ['web01'], access: 'squash' } } })
+  expect(step.options.nfs).not.toHaveProperty('path')
+})
+
+it('sets how many backups stay in the step of one backup server', async () => {
+  await enter(label('Action').querySelector('select')!, 'pbs-apply')
+  expect(text()).toContain('Pick one connection')
+  await enter(label('Connection').querySelector('select')!, 'pbs')
+  await tick('Set here how many')
+  await enter(label('Days').querySelector('input')!, '14')
+  await act(async () => { [...document.querySelectorAll('button')].find((b) => b.textContent!.startsWith('Save & commit'))!.click() })
+  const step = saved[0].stages[0].steps[0]
+  expect(step.options).toEqual({ keep: { last: 0, daily: 14, weekly: 4, monthly: 3, yearly: 0 } })
+  expect(stepDetail(step)).toBe('keeps 14 days, 4 weeks, 3 months')
+})

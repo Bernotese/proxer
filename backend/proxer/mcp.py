@@ -652,18 +652,18 @@ TOOLS: list[Tool] = [
          body=lambda a: {"host_ids": a["host_ids"], "confirm": True}, sample="/api/integrations/x/proxy/import",
          read_only=False),
     Tool("get_nas", "The datasets, volumes, NFS and SMB shares of a NAS connection (TrueNAS): the last check (items: "
-                    "ok, create, update, conflict, error, delete, foreign). The wanted ones are config.datasets, "
-                    "config.nfs and config.smb of the connection (save_integration); start a nas-check job for "
-                    "fresh data.", "GET",
+                    "ok, create, update, conflict, error, delete, foreign). The wanted ones are "
+                    "steps `nas-share` of jobs (`steps`, item.job) and config.datasets, config.nfs, config.smb of the "
+                    "connection; start a nas-check job for fresh data.", "GET",
          lambda a: f"/api/integrations/{_q(a['id'])}/nas", {"id": S}, ["id"], sample="/api/integrations/x/nas"),
     Tool("get_nas_overview", "The state of a NAS, read now: pools with capacity and health, disks with temperatures, "
                              "alerts, utilisation and whether an update is available.", "GET",
          lambda a: f"/api/integrations/{_q(a['id'])}/nas/overview", {"id": S}, ["id"],
          sample="/api/integrations/x/nas/overview"),
     Tool("adopt_nas_item", "Take over a dataset, volume or share on a NAS that is not Proxer's. A wanted one "
-                           "(conflict) may be changed by the next nas-apply; any other is written into the connection "
-                           "as it is. kind, key and share_id = what the check showed (kind, key, id). Changes "
-                           "nothing on the NAS; ask the user first.",
+                           "(conflict) may be changed by the next nas-apply; any other is written into the job "
+                           "nas-shares as it is. kind, key and share_id = what the check showed (kind, key, id). "
+                           "Changes nothing on the NAS; ask the user first.",
          "POST", lambda a: f"/api/integrations/{_q(a['id'])}/nas/adopt",
          {"id": S, "kind": {"type": "string", "enum": ["dataset", "nfs", "smb"]}, "key": S,
           "share_id": {"type": "integer"}}, ["id", "kind", "key"],
@@ -675,12 +675,29 @@ TOOLS: list[Tool] = [
          lambda a: "/api/nas-shares", {"machine": S},
          query=lambda a: {"machine": a["machine"]} if a.get("machine") else {}, sample="/api/nas-shares"),
     Tool("share_nas_folder", "Let machines mount an NFS share of a NAS connection: adds them to a share Proxer "
-                             "manages, or writes a new share, with its dataset when there is none. One commit; the NAS "
-                             "changes with the next nas-apply job.", "POST",
+                             "manages, or writes a new share into the job nas-shares, with its dataset when there is "
+                             "none. One commit; the NAS changes with the next nas-apply job.", "POST",
          lambda a: f"/api/integrations/{_q(a['id'])}/nas/share",
          {"id": S, "path": {"type": "string", "description": "on the NAS: /mnt/<pool>/<name>"},
           "machines": {"type": "array", "items": S}}, ["id", "path", "machines"], body=_pick("path", "machines"),
          sample="/api/integrations/x/nas/share", read_only=False),
+    Tool("add_nas_folder", "Want a folder on a NAS: its dataset and how it is shared (nfs and/or smb). It becomes a "
+                           "step nas-share of the job nas-shares; run_job_def('nas-shares') then creates it.", "POST",
+         lambda a: f"/api/integrations/{_q(a['id'])}/nas/folder",
+         {"id": S, "path": {"type": "string", "description": "on the NAS: /mnt/<pool>/<name>"},
+          "dataset": {"type": "boolean", "description": "create the dataset when there is none (default true); false: "
+                                                        "a plain folder in a dataset"},
+          "comment": S, "quota_gib": {"type": "integer"},
+          "nfs": {"type": "object", "description": "machines, clients, networks or everyone: true; readonly, access "
+                                                   "(squash, root, all with map_user)"},
+          "smb": {"type": "object", "description": "name; readonly, browsable, purpose"}}, ["id", "path"],
+         body=_pick("path", "dataset", "comment", "quota_gib", "nfs", "smb"),
+         sample="/api/integrations/x/nas/folder", read_only=False),
+    Tool("move_nas_to_job", "Move the datasets and shares that are written in a NAS connection into the job "
+                            "nas-shares, one step per folder. What is wanted stays the same; nothing changes on the "
+                            "NAS.", "POST",
+         lambda a: f"/api/integrations/{_q(a['id'])}/nas/to-job", {"id": S}, ["id"],
+         sample="/api/integrations/x/nas/to-job", read_only=False),
     Tool("list_nas_updates", "Whether there is an update for the NAS itself (TrueNAS), per connection. The user "
                              "installs it in TrueNAS; Proxer never does.", "GET",
          lambda a: "/api/nas-updates" + ("?fresh=true" if a.get("fresh") else ""), {"fresh": {"type": "boolean"}},
@@ -705,9 +722,10 @@ TOOLS: list[Tool] = [
                              "done, and what is still to do (action: a run to start, or a command the user runs on "
                              "the Proxmox host). nas: the NAS connections a new setup can use.", "GET",
          lambda a: "/api/backups/setup", sample="/api/backups/setup"),
-    Tool("create_backup_setup", "Write all a new Proxmox Backup Server needs into the workspace: machine, dataset "
-                                "and NFS share (nas + dataset) or an existing share (nfs), connection, secrets and two "
-                                "jobs. Starts nothing: run_job_def('backup-setup') then builds it. "
+    Tool("create_backup_setup", "Write all a new Proxmox Backup Server needs into the workspace: machine, "
+                                "connection, secrets and two jobs; with nas + dataset the job also creates the dataset "
+                                "and its NFS share, nfs names a share that exists. Starts nothing: "
+                                "run_job_def('backup-setup') then builds it. "
                                 "guide('backups') has the steps.",
          "POST", lambda a: "/api/backups/setup",
          {"machine": {"type": "object", "description": "name, address (free, fixed, with prefix length: "

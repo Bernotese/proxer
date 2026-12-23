@@ -1178,6 +1178,12 @@ class Engine:
 
         return NasRunner(self.store, self.address, _actor(r)).run(r, ids, apply, delete)
 
+    def nas_share(self, r: Reporter, connection: str, options: dict[str, Any]) -> bool:
+        """The job step ``nas-share``: one folder on the NAS and its shares."""
+        from .nas import NasRunner
+
+        return NasRunner(self.store, self.address, _actor(r)).share(r, connection, options)
+
     # --- backups of the machines -------------------------------------------------------
     def pbs(self, r: Reporter, ids: list[str] | None = None, apply: bool = False) -> bool:
         """Check (``apply`` false) or apply the settings of the datastores of the named backup connections, or of

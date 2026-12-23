@@ -1,10 +1,13 @@
 """Datasets, volumes and shares on a NAS (TrueNAS): what a nas connection should hold, how that differs
 from what it holds, the apply, and taking over what is there already.
 
-The desired state is in the connection (``integrations/<id>.yaml``: ``config.datasets``, ``config.nfs``,
-``config.smb``). An NFS share names its clients as addresses, networks or machines; a machine's address is
-looked up like the DNS records do (static address, else the address Proxer last saw; unknown = an error of
-that share, never a guess).
+The desired state has two places: job steps ``nas-share`` (``jobs/<id>.yaml``, one folder and its shares each), and
+the connection (``integrations/<id>.yaml``: ``config.datasets``, ``config.nfs``, ``config.smb``), where volumes are and
+where everything was before there were such steps. ``wanted`` joins the two; a step wins. A share that only a job
+wanted is not removed when the job goes: whoever deletes a finished setup job must not lose the share it made.
+
+An NFS share names its clients as addresses, networks or machines; a machine's address is looked up like the DNS
+records do (static address, else the address Proxer last saw; unknown = an error of that share, never a guess).
 
 Identity and ownership. A dataset or volume is its full name, an NFS share its path, an SMB share its name.
 Proxer changes only what it owns: what it created or took over, kept in ``.proxer/integrations.json``
@@ -35,13 +38,14 @@ from urllib.parse import urlsplit
 
 from pydantic import ValidationError
 
-from ..integrations import IntegrationError, open_provider, provider_class
+from ..integrations import IntegrationError, open_provider, parse_config, provider_class
 from ..integrations.nas import (
     GIB,
     Dataset,
     DatasetSpec,
     NasConfig,
     NasProvider,
+    NasShareOpts,
     NfsShare,
     NfsShareSpec,
     NfsWrite,
@@ -49,12 +53,14 @@ from ..integrations.nas import (
     SmbShare,
     SmbShareSpec,
 )
-from ..models import Integration, Machine
+from ..models import Integration, JobDef, Machine, PipelineStep, Stage
 from . import NullReporter, Reporter
 
 log = logging.getLogger(__name__)
 MAX_FOREIGN = 500  # foreign items kept in a report, per kind
 STATUSES = ("ok", "create", "update", "conflict", "error", "delete", "foreign")
+SHARE_STEP = "nas-share"
+SHARES_JOB = "nas-shares"  # where a share goes that is made on a page or in the form of a module
 KINDS = {"dataset": "dataset", "nfs": "NFS share", "smb": "SMB share", "service": "service"}
 
 
@@ -93,6 +99,111 @@ def desired_nfs(cfg: NasConfig, machines: list[Machine],
     return out
 
 
+@dataclass(frozen=True)
+class JobShare:
+    """A step ``nas-share`` of a job definition."""
+    job: str
+    step: str
+    opts: NasShareOpts
+
+    @property
+    def keys(self) -> set[tuple[str, str]]:
+        """The items of a report this step is about."""
+        smb = self.opts.smb_spec()
+        parts = self.opts.name.split("/")
+        return {*(("dataset", "/".join(parts[:n])) for n in range(2, len(parts) + 1) if self.opts.dataset),
+                *([("nfs", self.opts.path), ("service", "nfs")] if self.opts.nfs is not None else []),
+                *([("smb", smb.key), ("service", "smb")] if smb else [])}
+
+    @property
+    def shares(self) -> set[tuple[str, str]]:
+        return {k for k in self.keys if k[0] in ("nfs", "smb")}
+
+
+def shares_of(jd: JobDef, connection: str) -> list[JobShare]:
+    return [JobShare(jd.id, st.name, NasShareOpts.model_validate(st.options)) for stage in jd.stages
+            for st in stage.steps if st.action == SHARE_STEP and st.target == connection]
+
+
+def job_shares(store: Any, connection: str) -> list[JobShare]:
+    """The steps of every job that want something on this NAS."""
+    return [s for jd in sorted(store.list_jobdefs(), key=lambda j: j.id) for s in shares_of(jd, connection)]
+
+
+def share_clashes(store: Any, jd: JobDef) -> list[str]:
+    """Why the ``nas-share`` steps of a job to save cannot stand next to what is wanted already: two places that
+    describe one share would undo each other."""
+    out = []
+    for conn in sorted({st.target for stage in jd.stages for st in stage.steps
+                        if st.action == SHARE_STEP and st.target}):
+        integ = store.get_integration(conn)
+        try:
+            if integ is None or "nas" not in provider_class(integ).capabilities:
+                if integ is not None:
+                    out.append(f"connection '{conn}' is not a NAS connection")
+                continue
+            cfg = parse_config(provider_class(integ), integ.config)
+        except IntegrationError as e:
+            out.append(str(e))
+            continue
+        seen = {("nfs", s.key): f"the connection {conn}" for s in cfg.nfs}
+        seen |= {("smb", s.key): f"the connection {conn}" for s in cfg.smb}
+        seen |= {k: f"the job {s.job}" for s in job_shares(store, conn) if s.job != jd.id for k in s.shares}
+        for s in shares_of(jd, conn):
+            for k in sorted(s.shares):
+                if k in seen:
+                    out.append(f"{s.step}: the {KINDS[k[0]]} {k[1]} is in {seen[k]} already")
+                seen[k] = f"the step {s.step}"
+    return out
+
+
+@dataclass
+class Wanted:
+    """What Proxer wants on a NAS, from the connection and the jobs."""
+    config: NasConfig
+    steps: list[JobShare] = field(default_factory=list)
+    jobs: dict[tuple[str, str], str] = field(default_factory=dict)  # (kind, key) of a share -> the job it is from
+
+    def with_datasets(self, have: Actual, owned: Owned) -> tuple[NasConfig, dict[tuple[str, str], str]]:
+        """The config with the datasets the steps need: those that are missing, and Proxer's own. A dataset that is
+        there and not Proxer's stays as it is: a step wants a place for its share, not other settings on it."""
+        cfg, jobs = self.config.model_copy(deep=True), dict(self.jobs)
+        there = {d.name: d for d in have.datasets}
+        listed = {d.name for d in cfg.datasets}
+        shared = {s.path.rstrip("/") for s in [*have.nfs, *have.smb]}
+        for st in self.steps:
+            o = st.opts
+            if not o.dataset or (o.name not in there and o.path in shared):  # a plain folder that is shared already
+                continue
+            parts = o.name.split("/")
+            for n in range(2, len(parts) + 1):
+                name, leaf = "/".join(parts[:n]), n == len(parts)
+                have_it = there.get(name)
+                if name in listed or (have_it and not (leaf and owned.has(have_it))):
+                    continue
+                cfg.datasets.append(o.dataset_spec() if leaf else DatasetSpec(name=name))
+                listed.add(name)
+                jobs[("dataset", name)] = st.job
+        return cfg, jobs
+
+
+def wanted(store: Any, connection: str, cfg: NasConfig) -> Wanted:
+    """The connection's config with the shares of the job steps in it. A step wins over an entry of the connection,
+    the first step over a later one; saving a job refuses both, but a file can be written by hand."""
+    steps, jobs = job_shares(store, connection), {}
+    nfs, smb = {}, {}
+    for st in steps:
+        for kind, spec, into in (("nfs", st.opts.nfs_spec(), nfs), ("smb", st.opts.smb_spec(), smb)):
+            if spec is not None and spec.key not in into:
+                into[spec.key] = spec
+                jobs[(kind, spec.key)] = st.job
+    if not steps:
+        return Wanted(cfg)
+    return Wanted(cfg.model_copy(update={
+        "nfs": [*(s for s in cfg.nfs if s.key not in nfs), *nfs.values()],
+        "smb": [*(s for s in cfg.smb if s.key not in smb), *smb.values()]}), steps, jobs)
+
+
 class ShareError(ValueError):
     """An NFS share cannot be added or opened from here."""
 
@@ -105,6 +216,7 @@ class Look:
     datasets: list[Dataset]
     nfs: list[NfsShare]
     owned: set[int] = field(default_factory=set)  # ids of the shares that are Proxer's
+    jobs: dict[str, JobDef] = field(default_factory=dict)  # by id: those with shares on this NAS, and SHARES_JOB
 
 
 def share_source(integ: Integration, path: str) -> str:
@@ -113,22 +225,29 @@ def share_source(integ: Integration, path: str) -> str:
     return f"{f'[{host}]' if ':' in host else host}:{path.rstrip('/')}"
 
 
-def with_share(look: Look, path: str, *, machines: list[str] | None = None, clients: list[str] | None = None,
-               comment: str = "", access: str = "root", only: bool = False) -> dict[str, Any]:
-    """The connection's config with an NFS share of ``path`` that these machines and clients may mount. A share it
-    wants already gets them added and stays as it is otherwise; a new one also brings its dataset, and the ones
-    above it, when they are not on the NAS. ``access``: root of a new share's clients, root by default: a new
-    dataset belongs to root, so with ``squash`` nobody could write to it. ``only``: the share is for these clients
-    alone; one that lets others in is refused, a single other address counts as the client's former one."""
+@dataclass
+class Placed:
+    """Where a share was written: the changed connection config or the changed job."""
+    config: dict[str, Any] | None = None
+    job: JobDef | None = None
+
+
+def with_share(look: Look, connection: str, path: str, *, machines: list[str] | None = None,
+               clients: list[str] | None = None, comment: str = "", access: str = "root", only: bool = False) -> Placed:
+    """Let these machines and clients mount an NFS share of ``path``. A share that is wanted already, by a job or by
+    the connection, gets them added where it stands and stays as it is otherwise; a new one becomes a step of the
+    job ``nas-shares``. ``access``: root of a new share's clients, root by default: a new dataset belongs to root,
+    so with ``squash`` nobody could write to it. ``only``: the share is for these clients alone; one that lets
+    others in is refused, a single other address counts as the client's former one."""
     cfg = look.config.model_copy(deep=True)
     path = path.rstrip("/")
     who = {"machines": machines or [], "clients": clients or []}
-    spec = next((s for s in cfg.nfs if s.path == path), None)
     there = [s for s in look.nfs if s.path.rstrip("/") == path]
     if there and not any(s.id in look.owned for s in there):
         raise ShareError(f"the share {path} is on the NAS already and not managed by Proxer: take it over on the page "
                          "Storage first")
-    if spec is not None:
+
+    def let_in(spec: NfsShareSpec) -> None:
         if only:
             if spec.everyone or spec.machines or spec.networks or len(spec.clients) > 1:
                 raise ShareError(f"the share {path} is open to others as well: use another dataset, or remove them "
@@ -139,18 +258,84 @@ def with_share(look: Look, path: str, *, machines: list[str] | None = None, clie
         elif not spec.everyone:
             spec.machines += [m for m in who["machines"] if m not in spec.machines]
             spec.clients += [c for c in who["clients"] if c not in spec.clients]
-        return cfg.model_dump(mode="json", exclude_defaults=True)
-    if not any(d.mountpoint == path for d in look.datasets):
-        name = path.removeprefix("/mnt/")
-        there = {d.name for d in look.datasets} | {d.name for d in cfg.datasets} | set(look.pools)
-        if name.split("/")[0] not in look.pools:
-            raise ShareError(f"the NAS has no pool '{name.split('/')[0]}' (it has {', '.join(look.pools) or 'none'})")
-        parts = name.split("/")
-        for n in range(2, len(parts) + 1):
-            if (one := "/".join(parts[:n])) not in there:
-                cfg.datasets.append(DatasetSpec(name=one, comment=comment if n == len(parts) else ""))
-    cfg.nfs.append(NfsShareSpec(path=path, comment=comment, access=access, **who))
-    return cfg.model_dump(mode="json", exclude_defaults=True)
+
+    for found in look.jobs.values():
+        jd = found.model_copy(deep=True)
+        for st in (x for stage in jd.stages for x in stage.steps):
+            if st.action != SHARE_STEP or st.target != connection:
+                continue
+            opts = NasShareOpts.model_validate(st.options)
+            spec = opts.nfs_spec()
+            if opts.path == path and spec is not None:
+                let_in(spec)
+                st.options["nfs"] = spec.model_dump(mode="json", exclude_defaults=True, exclude={"path", "comment"})
+                return Placed(job=jd)
+    spec = next((s for s in cfg.nfs if s.path == path), None)
+    if spec is not None:
+        let_in(spec)
+        return Placed(config=cfg.model_dump(mode="json", exclude_defaults=True))
+    pool = path.removeprefix("/mnt/").split("/")[0]
+    if not any(d.mountpoint == path for d in look.datasets) and pool not in look.pools:
+        raise ShareError(f"the NAS has no pool '{pool}' (it has {', '.join(look.pools) or 'none'})")
+    spec = NfsShareSpec(path=path, comment=comment, access=access, **who)
+    nfs = spec.model_dump(mode="json", exclude_defaults=True, exclude={"path", "comment"})
+    return Placed(job=add_step(look.jobs.get(SHARES_JOB), connection, {
+        "path": path, **({"comment": comment} if comment else {}), "nfs": nfs}))
+
+
+def share_step(connection: str, options: dict[str, Any]) -> PipelineStep:
+    """A ``nas-share`` step for these options."""
+    opts = NasShareOpts.model_validate(options)
+    return PipelineStep(name=opts.path[-80:], action=SHARE_STEP, target=connection,
+                        options=opts.model_dump(mode="json", exclude_defaults=True))
+
+
+def add_step(jd: JobDef | None, connection: str, options: dict[str, Any]) -> JobDef:
+    """The job ``nas-shares`` (new when ``jd`` is None) with one more step: at the end of its last stage of shares."""
+    step = share_step(connection, options)
+    if jd is None:
+        return JobDef(id=SHARES_JOB, name="Shares on the NAS", description="One step per folder: its dataset and its "
+                      "shares. Can run again at any time.", stages=[Stage(name="Shares", steps=[step])])
+    jd = jd.model_copy(deep=True)
+    if (stage := next((s for s in reversed(jd.stages) if all(x.action == SHARE_STEP for x in s.steps)), None)):
+        stage.steps.append(step)
+    else:
+        jd.stages.append(Stage(name="Shares", steps=[step]))
+    return jd
+
+
+def move_to_job(cfg: NasConfig, jd: JobDef | None, connection: str) -> tuple[NasConfig, JobDef | None, int]:
+    """The datasets and shares of a connection as steps of the job ``nas-shares``: (what stays in the connection, the
+    job, how many entries moved). Volumes stay. A folder with one NFS and one SMB share becomes one step."""
+    sets = {f"/mnt/{d.name}": d for d in cfg.datasets if d.kind == "filesystem"}
+    rows: dict[str, dict[str, Any]] = {p: {} for p in sets}
+    extra: list[tuple[str, dict[str, Any]]] = []
+    for kind, specs in (("nfs", cfg.nfs), ("smb", cfg.smb)):
+        for s in specs:
+            share = s.model_dump(mode="json", exclude_defaults=True, exclude={"path", "comment"})
+            if kind == "smb":
+                share["purpose"] = s.purpose  # next to an NFS share it would default to another one
+            row = rows.setdefault(s.path, {})
+            comment = row.get("comment", s.comment)
+            if kind in row or (row and comment != s.comment):  # a step has one of each, and one comment
+                extra.append((s.path, {kind: share, "comment": s.comment}))
+            else:
+                row.update({kind: share, "comment": s.comment})
+    moved = len(sets) + len(cfg.nfs) + len(cfg.smb)
+    for path, row in sorted([*rows.items(), *extra], key=lambda r: (r[0], "nfs" not in r[1])):
+        d = sets.pop(path, None)
+        if d is not None and row and row["comment"] != d.comment:  # moving changes nothing on the NAS
+            jd = add_step(jd, connection, {"path": path, "comment": d.comment, "compression": d.compression,
+                                           "quota_gib": d.quota_gib, "preset": d.preset})
+            d = None
+        if d is not None:
+            row = {**row, "comment": d.comment, "compression": d.compression,
+                   "quota_gib": d.quota_gib, "preset": d.preset}
+        else:
+            row = {**row, "dataset": False}
+        jd = add_step(jd, connection, {"path": path, **row})
+    return cfg.model_copy(update={"datasets": [d for d in cfg.datasets if d.kind == "volume"], "nfs": [],
+                                  "smb": []}), jd, moved
 
 
 # --- ownership ---------------------------------------------------------------------------------------
@@ -161,6 +346,7 @@ class Owned:
     datasets: set[str] = field(default_factory=set)
     nfs: dict[int, str] = field(default_factory=dict)  # id -> path
     smb: dict[int, str] = field(default_factory=dict)  # id -> name in lower case
+    from_job: set[tuple[str, int]] = field(default_factory=set)  # (kind, id) of the shares a job wanted last
     moved: bool = False  # the state is about another NAS
 
     @classmethod
@@ -174,13 +360,24 @@ class Owned:
             return {e["id"]: str(e.get(name)) for e in entries or [] if isinstance(e, dict)
                     and isinstance(e.get("id"), int)}
 
+        jobs = {(kind, e["id"]) for kind in ("nfs", "smb") for e in raw.get(kind) or []
+                if isinstance(e, dict) and e.get("job") and isinstance(e.get("id"), int)}
         return cls(host=host, datasets={str(d) for d in raw.get("datasets") or []},
-                   nfs=ids(raw.get("nfs"), "path"), smb=ids(raw.get("smb"), "name"))
+                   nfs=ids(raw.get("nfs"), "path"), smb=ids(raw.get("smb"), "name"), from_job=jobs)
 
     def to_json(self) -> dict:
+        def job(kind: str, i: int) -> dict:
+            return {"job": True} if (kind, i) in self.from_job else {}
+
         return {"host": self.host, "datasets": sorted(self.datasets),
-                "nfs": [{"id": i, "path": p} for i, p in sorted(self.nfs.items())],
-                "smb": [{"id": i, "name": n} for i, n in sorted(self.smb.items())]}
+                "nfs": [{"id": i, "path": p, **job("nfs", i)} for i, p in sorted(self.nfs.items())],
+                "smb": [{"id": i, "name": n, **job("smb", i)} for i, n in sorted(self.smb.items())]}
+
+    def note_jobs(self, items: list[dict]) -> None:
+        """Remember which of the shares are there because a job wants them; one nobody wants keeps its mark."""
+        for it in items:
+            if it["kind"] in ("nfs", "smb") and it["id"] is not None and it["status"] not in ("foreign", "delete"):
+                (self.from_job.add if it["job"] else self.from_job.discard)((it["kind"], it["id"]))
 
     def has(self, have: Dataset | NfsShare | SmbShare) -> bool:
         """An id alone could be another share after the NAS was set up anew: the identity has to match too."""
@@ -298,8 +495,9 @@ class Diff:
     """Compares the wanted config with a NAS: ``items`` for the report, ``steps`` for an apply (datasets by
     depth, then shares, then services, then the removal of shares)."""
 
-    def __init__(self, cfg: NasConfig, nfs: list[WantedNfs], have: Actual, owned: Owned):
-        self.cfg, self.have, self.owned = cfg, have, owned
+    def __init__(self, cfg: NasConfig, nfs: list[WantedNfs], have: Actual, owned: Owned,
+                 jobs: dict[tuple[str, str], str] | None = None):
+        self.cfg, self.have, self.owned, self.jobs = cfg, have, owned, jobs or {}
         self.items: list[dict] = []
         self.steps: list[Step] = []
         self.deletes: list[Step] = []
@@ -315,7 +513,8 @@ class Diff:
 
     def _item(self, kind: str, key: str, status: str, have: Any = None, *, changes: list[dict] | None = None,
               note: str = "", info: dict | None = None) -> None:
-        self.items.append({"kind": kind, "key": key, "status": status, "id": getattr(have, "id", None),
+        job = None if status in ("foreign", "delete") else self.jobs.get((kind, key.lower() if kind == "smb" else key))
+        self.items.append({"kind": kind, "key": key, "status": status, "id": getattr(have, "id", None), "job": job,
                            "owned": have is not None and not isinstance(have, Service) and self.owned.has(have),
                            "changes": changes or [], "note": note,
                            "unmapped": list(getattr(have, "unmapped", [])), **(info or {})})
@@ -323,7 +522,10 @@ class Diff:
     def _foreign(self, kind: str, rest: list[Any], info: Callable[[Any], dict], key: Callable[[Any], str]) -> None:
         for h in rest[:MAX_FOREIGN]:
             mine = self.owned.has(h)
-            if mine and kind != "dataset":
+            if mine and (kind, getattr(h, "id", None)) in self.owned.from_job:
+                self._item(kind, key(h), "foreign", h, info=info(h),
+                           note="made by a job that no longer wants it. It stays until you remove it on the NAS")
+            elif mine and kind != "dataset":
                 self.deletes.append(Step(kind, "delete", key(h), old=h))
                 self._item(kind, key(h), "delete", h, note="no longer wanted; its files stay", info=info(h))
             else:
@@ -525,9 +727,30 @@ class NasRunner:
         p = self.open(integ)
         try:
             owned = Owned.load(self.store.integration_state(integ.id), p.nas_id())
-            return Look(p.config, p.list_pools(), p.list_datasets(), p.list_nfs(), set(owned.nfs))
+            return Look(p.config, p.list_pools(), p.list_datasets(), p.list_nfs(), set(owned.nfs),
+                        self.jobs_of(integ.id))
         finally:
             p.close()
+
+    def jobs_of(self, connection: str) -> dict[str, JobDef]:
+        """The jobs with shares on this NAS, and the one new shares go to."""
+        return {jd.id: jd for jd in self.store.list_jobdefs() if jd.id == SHARES_JOB or shares_of(jd, connection)}
+
+    def share(self, r: Reporter, connection: str, options: dict[str, Any]) -> bool:
+        """The job step ``nas-share``: this folder and its shares, nothing else on the NAS. Unlike ``nas-apply`` it
+        fails when something is in the way (a conflict): what comes after it in the job needs the share."""
+        opts = NasShareOpts.model_validate(options)
+        step = JobShare("", opts.path, opts)
+        try:
+            integ = self.targets([connection])[0]
+        except IntegrationError as e:
+            r.log(f"✘ {e}")
+            return False
+        have = {k for s in job_shares(self.store, connection) if s.opts == opts for k in s.keys}
+        if not step.keys <= have:
+            r.log(f"✘ {opts.path}: the job was changed while it was started; start it again")
+            return False
+        return self.one(r, integ, apply=True, delete=False, only=step)["ok"]
 
     @staticmethod
     def read(p: NasProvider) -> Actual:
@@ -536,36 +759,48 @@ class NasRunner:
     def _save(self, integration_id: str, owned: Owned) -> None:
         self.store.update_integration_state(integration_id, nas_owned=owned.to_json())
 
-    def one(self, r: Reporter, integ: Integration, apply: bool, delete: bool = True) -> dict:
+    def one(self, r: Reporter, integ: Integration, apply: bool, delete: bool = True,
+            only: JobShare | None = None) -> dict:
         """Check (and apply) one connection; the report is saved and returned. Never raises for a
-        problem of the connection: that is the report's ``error``."""
+        problem of the connection: that is the report's ``error``. ``only``: change what this step is about and
+        judge that alone (``ok`` of the answer); the saved report is about the whole NAS all the same."""
         report: dict[str, Any] = {"checked": time.time(), "mode": "apply" if apply else "check", "ok": False,
                                   "error": None, "items": [], "counts": _counts([]), "changed": 0, "failed": 0}
-        provider = None
+        provider, mine = None, None
+
+        def about(kind: str, key: str) -> bool:
+            return only is None or (kind, key.lower() if kind == "smb" else key) in only.keys
+
         try:
             r.log(f"── NAS {integ.id} ({provider_class(integ).label})")
             provider = self.open(integ)
-            cfg: NasConfig = provider.config
-            nfs = desired_nfs(cfg, self.store.list_machines(), self.address)
+            want = wanted(self.store, integ.id, provider.config)
+            nfs = desired_nfs(want.config, self.store.list_machines(), self.address)
             owned = Owned.load(self.store.integration_state(integ.id), provider.nas_id())
             if owned.moved:
                 r.log("  ! this is another NAS than the one Proxer managed under this connection: nothing on it "
                       "counts as Proxer's")
             have = self.read(provider)
-            diff = Diff(cfg, nfs, have, owned)
+            cfg, jobs = want.with_datasets(have, owned)
+            diff = Diff(cfg, nfs, have, owned, jobs)
             if apply:
-                self._apply(r, provider, diff.steps, owned, delete, report)
+                self._apply(r, provider, [s for s in diff.steps if about(s.kind, s.key)], owned, delete, report)
                 have = self.read(provider)  # the report shows what is there now
                 names = {d.name for d in have.datasets}
                 # a dataset of a pool that is not there (exported, offline) is still Proxer's
                 owned.datasets = {n for n in owned.datasets if n in names or n.split("/")[0] not in have.pools}
                 owned.nfs = {h.id: h.path for h in have.nfs if owned.has(h)}
                 owned.smb = {h.id: h.name.lower() for h in have.smb if owned.has(h)}
+                cfg, jobs = want.with_datasets(have, owned)
+                diff = Diff(cfg, nfs, have, owned, jobs)
+            before = set(owned.from_job)
+            owned.note_jobs(diff.items)
+            if apply or owned.from_job != before:
                 self._save(integ.id, owned)
-                diff = Diff(cfg, nfs, have, owned)
             report["items"] = diff.items
             report["counts"] = counts = _counts(diff.items)
-            self._log_items(r, diff.items, apply)
+            mine = [it for it in diff.items if about(it["kind"], it["key"])]
+            self._log_items(r, mine, apply)
             if report["failed"]:
                 report["error"] = f"{report['failed']} change(s) failed (see the run's log)"
             elif counts["error"]:
@@ -587,6 +822,9 @@ class NasRunner:
                     "message": report["error"] or _summary(report["counts"])})
         r.event("nas", integration=integ.id, mode=report["mode"], ok=report["ok"], error=report["error"],
                 counts=report["counts"], items=[it for it in report["items"] if it["status"] not in ("ok", "foreign")])
+        if only is not None:
+            open_ = [it for it in mine or [] if it["status"] not in ("ok", "foreign")]
+            return {**report, "ok": mine is not None and not report["failed"] and not open_}
         return report
 
     def _apply(self, r: Reporter, p: NasProvider, steps: list[Step], owned: Owned, delete: bool,
@@ -679,14 +917,15 @@ def to_spec(have: Dataset | NfsShare | SmbShare) -> DatasetSpec | NfsShareSpec |
 
 
 class Adopt:
-    """Take over a dataset or share that Proxer does not own. One the connection wants already (a conflict)
-    only becomes Proxer's; any other is also written into the desired state as it is. Nothing changes on the
-    NAS; the next apply may."""
+    """Take over a dataset or share that Proxer does not own. One that is wanted already (a conflict) only becomes
+    Proxer's; any other is also written into the desired state as it is: a step of the job ``nas-shares``, a volume
+    into the connection. Nothing changes on the NAS; the next apply may."""
 
     def __init__(self, store: Any, address: Callable[[Machine], str | None], integration_id: str, kind: str,
                  key: str, share_id: int | None, actor: str):
         self.store, self.runner, self.actor = store, NasRunner(store, address, actor), actor
         self.integ = self.runner.targets([integration_id])[0]
+        self.job: JobDef | None = None  # the job to save, when the desired state changes
         provider = self.runner.open(self.integ)
         try:
             self.host = provider.nas_id()
@@ -703,20 +942,35 @@ class Adopt:
         self.kind = kind
         self.new: Integration | None = None  # the connection to save, when the desired state changes
         specs: list = {"dataset": cfg.datasets, "nfs": cfg.nfs, "smb": cfg.smb}[kind]
-        wanted = {s.key.rstrip("/") for s in specs}
+        full = wanted(store, integration_id, cfg).config
+        there = {s.key.rstrip("/") for s in {"dataset": full.datasets, "nfs": full.nfs, "smb": full.smb}[kind]}
         ident = self.have.name if kind == "dataset" else self.have.path.rstrip("/") if kind == "nfs" \
             else self.have.name.lower()
-        if ident not in wanted:
-            specs.append(to_spec(self.have))
-            self.new = self.integ.model_copy(update={"config": cfg.model_dump(mode="json", exclude_none=True)})
+        if ident not in there:
+            spec = to_spec(self.have)
+            if isinstance(spec, DatasetSpec) and spec.kind == "volume":
+                specs.append(spec)
+                self.new = self.integ.model_copy(update={"config": cfg.model_dump(mode="json", exclude_none=True)})
+                return
+            # as it is: with every setting in the step, so that no default of a new share changes it
+            one = NasConfig(**{{"dataset": "datasets"}.get(kind, kind): [spec]})
+            try:
+                self.job = move_to_job(one, store.get_jobdef(SHARES_JOB), integration_id)[1]
+            except ValidationError as e:
+                raise IntegrationError("the job nas-shares does not load: " + "; ".join(
+                    x["msg"] for x in e.errors()), kind="config") from None
 
     def save(self) -> None:
-        """Save the connection (the caller commits) and record the ownership."""
+        """Save the job or the connection (the caller commits) and record the ownership."""
         with self.store.lock:
+            if self.job is not None:
+                self.store.save_jobdef(self.job, actor=self.actor)
             if self.new is not None:
                 self.store.save_integration(self.new)
             owned = Owned.load(self.store.integration_state(self.integ.id), self.host)
             owned.add(self.have)
+            if self.job is not None and self.kind != "dataset":
+                owned.from_job.add((self.kind, self.have.id))
             self.runner._save(self.integ.id, owned)
         log.info("connection %s: %s took over the %s %s", self.integ.id, self.actor, KINDS[self.kind],
                  getattr(self.have, "name", None) or self.have.path)

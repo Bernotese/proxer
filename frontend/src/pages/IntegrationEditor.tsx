@@ -5,8 +5,7 @@ import { SecretRefButton } from '../components/SecretRef'
 import { go, setFlash, useDirtyGuard } from '../router'
 import { useRole } from '../me'
 import type {
-  DnsConfig, HostScope, Integration, IntegrationDetail, IntegrationTest, IntegrationType, MachineRef,
-} from '../types'
+  DnsConfig, HostScope, Integration, IntegrationDetail, IntegrationTest, IntegrationType, MachineRef, JobDefOut } from '../types'
 import { KeepFields } from './Backups'
 import { connOf } from './connections'
 import { connectionState } from './Integrations'
@@ -31,6 +30,7 @@ export default function IntegrationEditor({ id }: { id?: string }) {
   const [detail, setDetail] = useState<IntegrationDetail | null>(null)
   const [draft, setDraft] = useState<Integration | null>(id ? null : blank())
   const [clean, setClean] = useState(() => JSON.stringify(draft))
+  const [jobs, setJobs] = useState<JobDefOut[]>([])
   const [vms, setVms] = useState<MachineRef[]>([])
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -45,6 +45,7 @@ export default function IntegrationEditor({ id }: { id?: string }) {
   useEffect(() => {
     api.integrationTypes().then(setTypes).catch((e) => setError(e.message))
     api.machines().then(setVms).catch(() => {})
+    if (id) api.jobDefs().then((r) => setJobs(r.jobs)).catch(() => {})
     if (id) api.integration(id).then(take).catch((e) => setError(e.message))
   }, [id])
 
@@ -53,6 +54,8 @@ export default function IntegrationEditor({ id }: { id?: string }) {
   const isProxy = !!type?.capabilities.includes('proxy')
   const isNas = !!type?.capabilities.includes('nas')
   const isBackup = !!type?.capabilities.includes('backup')
+  // the job whose step says how many backups stay; it wins over the numbers here
+  const rulesJob = jobs.find((o) => o.job.stages.some((s) => s.steps.some((x) => x.action === 'pbs-apply' && x.target === id && Object.keys(x.options).length > 0)))?.job.id
   if (!draft) return <><header className="page-head"><h1>Connection</h1></header><ErrorBox error={error} /></>
 
   const set = (patch: Partial<Integration>) => { setDraft({ ...draft, ...patch }); setTest(null) }
@@ -158,7 +161,7 @@ export default function IntegrationEditor({ id }: { id?: string }) {
             </Card>
             {type && !isDns && !isProxy && Object.keys(type.config_schema.properties ?? {}).length > 0 && (
               <Card title="Settings"><div className="form"><Extras type={type} config={draft.config} onChange={setCfg} skip={isBackup ? BACKUP_KEYS : NAS_KEYS} />
-                {isBackup && <KeepFields value={{ last: 0, daily: 7, weekly: 4, monthly: 3, yearly: 0, ...(draft.config.keep as object) }} onChange={(keep) => setCfg({ keep })} />}
+                {isBackup && (rulesJob ? <p className="muted small">How many backups stay is set in the job <a href={`#/jobs/def/${encodeURIComponent(rulesJob)}`}>{rulesJob}</a>.</p> : <KeepFields value={{ last: 0, daily: 7, weekly: 4, monthly: 3, yearly: 0, ...(draft.config.keep as object) }} onChange={(keep) => setCfg({ keep })} />)}
               </div></Card>
             )}
           </div>

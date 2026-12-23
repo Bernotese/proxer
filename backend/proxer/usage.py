@@ -118,6 +118,9 @@ class Usage:
             pilot = step.options.get("pilot")
             if isinstance(pilot, str) and "${" not in pilot:
                 self._machine(me, pilot, "pilot")
+            shared = step.options.get("nfs") if step.action == "nas-share" else None
+            for name in (shared or {}).get("machines") or []:
+                self._machine(me, str(name), "NFS share")
             if step.target:
                 kind = "image" if step.action == "image-build" else \
                     "integration" if step.action in INTEGRATION_ACTIONS else "certificate"

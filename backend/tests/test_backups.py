@@ -490,7 +490,8 @@ def steps(c):
 
 def test_setup_from_the_form_to_the_first_backup(ready):
     c = ready
-    assert c.get("/api/backups/setup").json() == {"setups": [], "nas": []}
+    assert c.get("/api/backups/setup").json() == {"setups": [], "nas": [], "place": {
+        "node": "pve", "storage": "local-lvm", "bridge": "vmbr0", "image": "debian-13", "image_ready": True}}
     r = c.post("/api/backups/setup", json=SETUP)
     assert r.status_code == 201, r.text
     assert r.json() == {"id": "pbs", "machine": "pbs", "job": "backup-setup", "schedule_job": "backup-machines"}
@@ -571,14 +572,20 @@ def test_setup_with_a_nas(ready):
     body = {"machine": SETUP["machine"], "nas": "nas", "dataset": "tank/pbs", "quota_gib": 500}
     r = c.post("/api/backups/setup", json=body)
     assert r.status_code == 201, r.text
-    cfg = c.main.store.get_integration("nas").config
-    assert [d["name"] for d in cfg["datasets"]] == ["tank/media", "tank/pbs"]
-    assert cfg["nfs"][0]["machines"] == ["pbs"] and cfg["nfs"][0]["access"] == "root"
+    cfg = c.main.store.get_integration("nas").config  # the job says what is built, not the connection
+    assert [d["name"] for d in cfg["datasets"]] == ["tank/media"] and not cfg["nfs"]
+    job = c.main.store.get_jobdef("backup-setup")
+    assert [s.name for s in job.stages] == ["NAS", "Machine", "Backup server"]
+    share, _, rules = [s for st in job.stages for s in st.steps]
+    assert (share.action, share.target, share.options) == ("nas-share", "nas", {
+        "path": "/mnt/tank/pbs", "comment": "Proxmox Backup Server", "quota_gib": 500,
+        "nfs": {"machines": ["pbs"], "access": "root"}})
+    assert rules.options == {"keep": {"last": 0, "daily": 7, "weekly": 4, "monthly": 3, "yearly": 0}}
     assert c.main.store.try_machine("pbs").modules[0].inputs["nfs"] == "10.0.0.9:/mnt/tank/pbs"
-    names = [s["name"] for s in c.get("/api/job-defs/backup-setup").json()["stages"]] \
-        if "stages" in c.get("/api/job-defs/backup-setup").json() else None
-    assert names in (None, ["NAS", "Machine", "Backup server"])
-    assert steps(c)[0]["nas"] == "todo"
+    states, s = steps(c)
+    assert states["nas"] == "todo" and s["steps"][0]["action"] == {"kind": "job", "job": "backup-setup"}
+    assert {"kind": "job", "id": "backup-setup"}.items() <= next(
+        x for x in c.get("/api/usage/machine/pbs").json()["used_by"] if x["id"] == "backup-setup").items()
     # a second one would overwrite the first
     r = c.post("/api/backups/setup", json=body)
     assert r.status_code == 409 and "a connection 'pbs'" in r.json()["detail"]
@@ -603,6 +610,26 @@ def test_setup_needs_the_right_to_write(ready):
     c.post("/api/users", json={"name": "vic", "password": "vic-password", "role": "viewer"})
     with _login(c, "vic", "vic-password") as vic:
         assert vic.post("/api/backups/setup", json=SETUP).status_code == 403
+
+
+def test_retention_in_a_job_wins_and_survives_the_job(ready):
+    c = ready
+    assert c.post("/api/backups/setup", json=SETUP).status_code == 201
+    store = c.main.store
+    want = {"last": 0, "daily": 14, "weekly": 4, "monthly": 3, "yearly": 0}
+    assert engine_backups.connections(store)[0][1].keep.model_dump() == want
+    # a second place for the same rules is refused
+    step = {"name": "rules", "action": "pbs-apply", "target": "pbs", "options": {"keep": {"daily": 1}}}
+    r = c.put("/api/job-defs/other", json={"id": "other", "stages": [{"name": "s", "steps": [step]}]})
+    assert r.status_code == 422 and "the job backup-setup" in r.json()["detail"]
+    for bad in ({"keep": {"daily": -1}}, {"prune_schedule": "no; rm"}, {"keep": "${n}"}, {"storage": "x"}):
+        step["options"] = bad
+        assert c.put("/api/job-defs/other", json={"id": "other", "stages": [
+            {"name": "s", "steps": [step]}]}).status_code == 422, bad
+    # who tidies up a finished setup job must not get another retention
+    assert c.delete("/api/job-defs/backup-setup").status_code == 200
+    assert store.get_integration("pbs").config["keep"] == want
+    assert engine_backups.connections(store)[0][1].keep.model_dump() == want
 
 
 def test_the_machine_is_in_use(fleet):

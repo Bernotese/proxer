@@ -15,7 +15,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from ..models import NAME_RE
 from . import Provider
@@ -245,6 +245,74 @@ class NasConfig(BaseModel):
                     raise ValueError(f"{label}: {s.key} is listed twice")
                 seen.add(s.key)
         return self
+
+
+class NasShareOpts(BaseModel):
+    """The options of a job step ``nas-share``: one folder on the NAS and how it is shared. The step is the desired
+    state, like an entry of the connection is; the connection only says where the NAS is."""
+    model_config = ConfigDict(extra="forbid")
+    path: str = Field(max_length=1000, description="the folder on the NAS, for example /mnt/tank/media")
+    dataset: bool = Field(True, description="create the dataset, and the ones above it, when there is none. One that "
+                                            "is there stays as it is, with its data. false: a folder in a dataset")
+    comment: str = Field("", max_length=200)
+    quota_gib: int | None = Field(None, ge=1, le=1024 * 1024, description="the most the dataset may take")
+    compression: Literal["inherit", "off", "lz4", "zstd"] = "inherit"
+    preset: Literal["generic", "nfs", "smb", "multiprotocol"] | None = Field(
+        None, description="the permission model of a new dataset; left out = what fits the shares")
+    nfs: dict[str, Any] | None = Field(None, description="an NFS share: machines, clients, networks or everyone, and "
+                                                         "readonly, access, map_user, map_group, enabled")
+    smb: dict[str, Any] | None = Field(None, description="an SMB share: name, and readonly, browsable, purpose, "
+                                                         "enabled")
+
+    @field_validator("path")
+    @classmethod
+    def _p(cls, v: str) -> str:
+        return _path(v)
+
+    @field_validator("comment")
+    @classmethod
+    def _comment(cls, v: str) -> str:
+        return _line(v)
+
+    @model_validator(mode="after")
+    def _check(self) -> NasShareOpts:
+        if self.dataset:
+            if not DATASET_RE.match(self.name):
+                raise ValueError("path: /mnt/pool/name without spaces, or dataset: false for a folder in a dataset")
+        elif self.quota_gib or self.compression != "inherit" or self.preset:
+            raise ValueError("quota_gib, compression and preset belong to a dataset, not to a folder in one")
+        elif self.nfs is None and self.smb is None:
+            raise ValueError("say what to do with the folder: nfs, smb, or dataset: true")
+        for kind, build in (("nfs", self.nfs_spec), ("smb", self.smb_spec)):
+            if {"path", "comment"} & set(getattr(self, kind) or {}):
+                raise ValueError(f"{kind}: path and comment belong to the step, not to the share")
+            try:
+                build()
+            except ValidationError as e:
+                raise ValueError("; ".join(f"{'.'.join([kind, *map(str, x['loc'])])}: {x['msg']}"
+                                           for x in e.errors())) from None
+        return self
+
+    @property
+    def name(self) -> str:
+        """The dataset at the path."""
+        return self.path.removeprefix("/mnt/")
+
+    def nfs_spec(self) -> NfsShareSpec | None:
+        return None if self.nfs is None else NfsShareSpec.model_validate(
+            {**self.nfs, "path": self.path, "comment": self.comment})
+
+    def smb_spec(self) -> SmbShareSpec | None:
+        if self.smb is None:
+            return None
+        both = {"purpose": "multiprotocol"} if self.nfs is not None else {}
+        return SmbShareSpec.model_validate({**both, **self.smb, "path": self.path, "comment": self.comment})
+
+    def dataset_spec(self) -> DatasetSpec:
+        preset = self.preset or ("multiprotocol" if self.nfs is not None and self.smb is not None
+                                 else "smb" if self.smb is not None else "generic")
+        return DatasetSpec(name=self.name, comment=self.comment, quota_gib=self.quota_gib,
+                           compression=self.compression, preset=preset)
 
 
 @dataclass

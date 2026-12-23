@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from . import auditlog, config, nasbackup
-from .engine.nas import NasRunner, ShareError, share_source, with_share
+from .engine.nas import NasRunner, ShareError, share_source, wanted, with_share
 from .engine.service import Engine
 from .integrations import IntegrationError, parse_config, provider_class
 from .integrations.nas import DATASET_RE, NasConfig
@@ -45,6 +45,7 @@ class TargetIn(BaseModel):
 def register(app: FastAPI, *, store: Store, engine: Engine,
              commit: Callable[[Request, str], AbstractContextManager[Change]], actor: Callable[[Request], str],
              error: Callable[[IntegrationError], HTTPException], put_integration: Callable[..., Any],
+             put_jobdef: Callable[..., Any],
              notifier: Notifier) -> None:
     running = threading.Lock()
 
@@ -55,7 +56,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine,
                 cfg = parse_config(provider_class(integ), integ.config)
             except IntegrationError:
                 continue
-            for s in cfg.nfs if isinstance(cfg, NasConfig) else []:
+            for s in wanted(store, integ.id, cfg).config.nfs if isinstance(cfg, NasConfig) else []:
                 if share_source(integ, s.path) == source:
                     return {"nas": integ.id, "dataset": s.path.removeprefix("/mnt/")}
         return None
@@ -94,10 +95,10 @@ def register(app: FastAPI, *, store: Store, engine: Engine,
 
     @app.post("/api/own-backup/target")
     def set_target(body: TargetIn, request: Request) -> dict:
-        """Set where copies go. With ``nas`` and ``dataset`` the connection gets the dataset and an NFS share only
-        this Proxer may mount (409 when the share exists and lets others in); a nas-apply run of that connection
-        (``apply``: its id) then creates them, and POST /api/own-backup/run makes the first copy. With ``nfs``
-        only the setting changes. 422 while backups are not encrypted: the share is plain text.
+        """Set where copies go. With ``nas`` and ``dataset`` the job ``nas-shares`` gets a step for an NFS share only
+        this Proxer may mount, with its dataset (409 when the share exists and lets others in); a nas-apply run
+        of that connection (``apply``: its id) then creates them, and POST /api/own-backup/run makes the first copy.
+        With ``nfs`` only the setting changes. 422 while backups are not encrypted: the share is plain text.
         To stop copying, set ``own_backup.nfs`` to "" in the settings."""
         if not config.BACKUP_PASSPHRASE_FILE.exists():
             raise HTTPException(422, "backups are not encrypted, and an archive holds every secret: run `proxer backup "
@@ -126,13 +127,17 @@ def register(app: FastAPI, *, store: Store, engine: Engine,
                 try:
                     nas = runner.targets([body.nas])[0]
                     look.config = parse_config(provider_class(nas), nas.config)
-                    wanted = with_share(look, f"/mnt/{body.dataset}", clients=[me], comment="Backups of Proxer",
-                                        only=True)
+                    look.jobs = runner.jobs_of(nas.id)
+                    new = with_share(look, nas.id, f"/mnt/{body.dataset}", clients=[me], comment="Backups of Proxer",
+                                     only=True)
                 except IntegrationError as e:
                     raise error(e) from None
                 except ShareError as e:
                     raise HTTPException(409, str(e)) from None
-                put_integration(nas.id, nas.model_copy(update={"config": wanted}), request)
+                if new.job is not None:
+                    put_jobdef(new.job.id, new.job, request)
+                else:
+                    put_integration(nas.id, nas.model_copy(update={"config": new.config}), request)
             with commit(request, "proxer: backups of Proxer go to the NAS as well"):
                 settings = store.load_settings()
                 settings.own_backup = target

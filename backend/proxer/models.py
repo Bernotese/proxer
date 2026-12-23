@@ -1119,6 +1119,28 @@ class NasApplyOpts(_Opts):
     delete: StrictBool = True  # also remove shares Proxer owns that are no longer wanted (their files stay)
 
 
+class PbsApplyOpts(_Opts):
+    """The rules of the backup server, in the job that sets them. One given here wins over the connection's own."""
+    # how many backups of each machine stay: last, daily, weekly, monthly, yearly
+    keep: dict[Literal["last", "daily", "weekly", "monthly", "yearly"], StrictInt] | None = None
+    # calendar events of Proxmox, "04:30" or "sat 05:30"
+    prune_schedule: StrictStr | None = None
+    gc_schedule: StrictStr | None = None
+    verify_schedule: StrictStr | None = None
+    verify_days: StrictInt | None = None
+    verify_new: StrictBool | None = None
+
+    @model_validator(mode="after")
+    def _rules(self) -> PbsApplyOpts:
+        from .integrations.pbs import PbsConfig  # it imports this module
+
+        try:
+            PbsConfig.model_validate(self.model_dump(exclude_none=True))
+        except ValidationError as e:
+            raise ValueError("; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors())) from None
+        return self
+
+
 class VmBackupOpts(_Opts):
     # the storage in Proxmox VE the backup goes to; left out = the one of the backup connection
     storage: StrictStr | None = None
@@ -1197,7 +1219,8 @@ class RestoreTestOpts(_Opts):
 OPTION_MODELS: dict[str, type[_Opts]] = {"restore-test": RestoreTestOpts,
                                          "vm-restore": VmRestoreOpts,
                                          "dns-apply": DnsApplyOpts, "proxy-apply": ProxyApplyOpts,
-                                         "nas-apply": NasApplyOpts, "vm-backup": VmBackupOpts,
+                                         "nas-apply": NasApplyOpts, "pbs-apply": PbsApplyOpts,
+                                         "vm-backup": VmBackupOpts,
                                          "certificate": CertificateOpts,
                                          "apply": ApplyOpts, "deploy": ApplyOpts, "destroy": DestroyOpts,
                                          "drift": DriftOpts, "power": PowerOpts, "upgrade": UpgradeOpts,
@@ -1208,7 +1231,9 @@ OPTION_MODELS: dict[str, type[_Opts]] = {"restore-test": RestoreTestOpts,
 def check_options(action: str, options: dict[str, Any] | None) -> dict[str, Any]:
     """The options of an action, validated strictly; only the keys that were given come back.
     Raises ValueError with a readable message."""
-    model = OPTION_MODELS.get(action, NoOpts)
+    model: type[BaseModel] = OPTION_MODELS.get(action, NoOpts)
+    if action == "nas-share":
+        from .integrations.nas import NasShareOpts as model  # it imports this module
     try:
         return model.model_validate(options or {}).model_dump(exclude_unset=True)
     except ValidationError as e:
@@ -1219,12 +1244,14 @@ def check_options(action: str, options: dict[str, Any] | None) -> dict[str, Any]
 # --- job definitions (pipelines) -----------------------------------------------------------------
 JobDefAction = Literal["configure", "check", "apply", "deploy", "plan", "drift", "updates", "upgrade",
                        "image-build", "power", "backup", "dns-check", "dns-apply", "proxy-check", "proxy-apply",
-                       "nas-check", "nas-apply", "pbs-check", "pbs-apply", "vm-backup", "restore-test", "certificate",
-                       "service-check"]
+                       "nas-check", "nas-apply", "nas-share", "pbs-check", "pbs-apply", "vm-backup", "restore-test",
+                       "certificate", "service-check"]
 # Actions whose `target` names a connection (integrations/<id>.yaml); empty = every enabled connection
 # with that capability (DNS for dns-*, proxy for proxy-*, nas for nas-*, backup for pbs-*).
-INTEGRATION_ACTIONS = ("dns-check", "dns-apply", "proxy-check", "proxy-apply", "nas-check", "nas-apply", "pbs-check",
-                       "pbs-apply")
+INTEGRATION_ACTIONS = ("dns-check", "dns-apply", "proxy-check", "proxy-apply", "nas-check", "nas-apply", "nas-share",
+                       "pbs-check", "pbs-apply")
+# Steps whose options are the desired state itself, read without a run: no ${param} in them.
+DECLARING = ("nas-share", "pbs-apply")
 # Names in the secret store (proxer/vault.py)
 VAULT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,127}$")
 PARAM_RE = re.compile(r"^[a-z_][a-z0-9_]{0,39}$")
@@ -1265,8 +1292,8 @@ class PipelineStep(BaseModel):
     ``modules`` (configure/check/deploy): null runs each VM's own modules incl. the baseline; a list
     runs exactly these modules with these inputs on every host (like a playbook against the inventory).
     ``target``: the image id for image-build (empty = every image), the connection id for dns-check,
-    dns-apply, proxy-check, proxy-apply, nas-check, nas-apply, pbs-check and pbs-apply (empty = every enabled
-    DNS, proxy, NAS or backup connection), the certificate id for certificate (empty = every enabled
+    dns-apply, proxy-check, proxy-apply, nas-check, nas-apply, nas-share (required), pbs-check and pbs-apply (empty =
+    every enabled DNS, proxy, NAS or backup connection), the certificate id for certificate (empty = every enabled
     certificate that is due).
     """
     name: str = Field(min_length=1, max_length=80)
@@ -1287,6 +1314,12 @@ class PipelineStep(BaseModel):
 
     @model_validator(mode="after")
     def _options(self) -> PipelineStep:
+        if self.action in DECLARING:
+            if "${" in repr(self.options):
+                raise ValueError(f"options: {self.action} describes what is wanted, so its values cannot come from a "
+                                 "param")
+            if not self.target and (self.action == "nas-share" or self.options):
+                raise ValueError(f"target: {self.action} needs the connection it is about")
         # Values with a ${param} are checked again at run time, once the param is filled in.
         fixed = {k: v for k, v in self.options.items() if not (isinstance(v, str) and "${" in v)}
         if self.action == "upgrade" and "pilot" in self.options and "pilot" not in fixed:

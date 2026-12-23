@@ -1,10 +1,10 @@
 """Routes of the machine backups (/api/backups): what is backed up when, the state of the backup server, and the
 guided setup. Registered by main.py.
 
-The setup only writes the workspace (secrets, datasets and share on a NAS connection, the machine, the backup
-connection, two jobs) with the same functions the single routes use, so the same checks and rights hold. The
-work is then done by the job ``backup-setup``, and ``GET /api/backups/setup`` looks after every step whether
-it is done.
+The setup only writes the workspace (secrets, the machine, the backup connection, two jobs) with the same functions
+the single routes use, so the same checks and rights hold. What is built stands in the job ``backup-setup``: the
+share on the NAS and the retention are options of its steps, not settings somewhere else. That job does the work, and
+``GET /api/backups/setup`` looks after every step whether it is done.
 """
 from __future__ import annotations
 
@@ -30,11 +30,14 @@ from .engine.backups import (
     host_command,
     overview,
     pbs_config,
+    rule_clashes,
+    rules_job,
 )
 from .engine.cron import Cron
+from .engine.nas import share_clashes, wanted
 from .engine.service import Engine
 from .integrations import IntegrationError
-from .integrations.nas import DATASET_RE, NasConfig
+from .integrations.nas import DATASET_RE, NasConfig, NasShareOpts
 from .integrations.pbs import Keep, PbsConfig
 from .models import (
     DNS_NAME_RE,
@@ -71,8 +74,8 @@ class SetupMachine(BaseModel):
 
 
 class SetupIn(BaseModel):
-    """Where the backups go is either a dataset on a NAS connection (``nas`` and ``dataset``), which Proxer creates and
-    shares, or an NFS share that is there already (``nfs``: server:/path)."""
+    """Where the backups go is either a dataset on a NAS connection (``nas`` and ``dataset``), which the job creates and
+    shares when it runs, or an NFS share that is there already (``nfs``: server:/path)."""
     model_config = ConfigDict(extra="forbid")
     id: str = "pbs"
     machine: SetupMachine
@@ -152,9 +155,10 @@ def register(app: FastAPI, *, store: Store, engine: Engine, machines: Callable[[
     def get_server(integration_id: str, request: Request) -> dict:
         """The state of a backup server, read now: version, load, the datastore's space, the last garbage
         collection with what deduplication saves, and the last and next run of its own jobs; plus the last
-        settings check (``report``). ``command`` is what adds it to Proxmox."""
+        settings check (``report``). ``keep`` is how many backups stay, ``rules_job`` the job that says so (null: the
+        connection does). ``command`` is what adds it to Proxmox."""
         integ = store.get_integration(integration_id)
-        cfg = pbs_config(integ) if integ else None
+        cfg = pbs_config(integ, store) if integ else None
         if integ is None or cfg is None:
             raise HTTPException(404, "no such backup connection")
 
@@ -175,20 +179,31 @@ def register(app: FastAPI, *, store: Store, engine: Engine, machines: Callable[[
             live = cached(f"server:{integ.model_dump_json()}", read)
         except IntegrationError as e:
             raise error(e) from None
-        return {**live, "report": store.integration_state(integ.id).get("pbs"),
+        rules = rules_job(store, integ.id)
+        return {**live, "keep": cfg.keep.model_dump(), "rules_job": rules.id if rules else None,
+                "report": store.integration_state(integ.id).get("pbs"),
                 "command": host_command(integ, cfg, token(), store.load_settings().proxmox_pool)}
 
     # --- the guided setup --------------------------------------------------------------------------
+    where = {"nas": "NAS", "machine": "Proxmox", "server": "Backup server", "proxmox": "Proxmox", "job": "Proxer",
+             "backup": "Proxmox"}
+
     def step(sid: str, title: str, state: str, note: str = "", **action: Any) -> dict:
-        return {"id": sid, "title": title, "state": state, "note": note, "action": action or None}
+        return {"id": sid, "where": where[sid], "title": title, "state": state, "note": note, "action": action or None}
 
     def check_nas(cfg: PbsConfig) -> dict | None:
         for integ in store.list_integrations():
-            shares = integ.config.get("nfs") if integ.type == "truenas" else None
-            mine = [s for s in shares or [] if isinstance(s, dict) and cfg.machine in (s.get("machines") or [])]
+            if integ.type != "truenas":
+                continue
+            try:
+                want = wanted(store, integ.id, NasConfig.model_validate(integ.config))
+            except ValidationError:
+                continue  # the connection's own page says what is wrong
+            mine = [s for s in want.config.nfs if cfg.machine in s.machines]
             if not mine:
                 continue
-            path = str(mine[0].get("path"))
+            path = mine[0].path
+            job = want.jobs.get(("nfs", path))
             title = f"Dataset and NFS share on {integ.name or integ.id}"
             items = (store.integration_state(integ.id).get("nas") or {}).get("items") or []
             hit = next((i for i in items if i.get("kind") == "nfs" and i.get("key") == path), None)
@@ -196,7 +211,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, machines: Callable[[
                 return step("nas", title, "done", path)
             bad = hit and hit["status"] in ("conflict", "error")
             note = (hit or {}).get("note") or f"{path} is not shared yet"
-            return step("nas", title, "error" if bad else "todo", note, kind="run", action="nas-apply", target=integ.id)
+            act = {"kind": "job", "job": job} if job else {"kind": "run", "action": "nas-apply", "target": integ.id}
+            return step("nas", title, "error" if bad else "todo", note, **act)
         return None
 
     def check_machine(cfg: PbsConfig) -> dict | None:
@@ -284,25 +300,28 @@ def register(app: FastAPI, *, store: Store, engine: Engine, machines: Callable[[
     @app.get("/api/backups/setup")
     def get_setup(request: Request) -> dict:
         """The setup of each backup connection, step by step, checked now: ``state`` done, todo, waiting (for an earlier
-        step) or error, with a note and what to do about it (``action``: a run to start, a command for the Proxmox
-        host, or a link). ``nas``: the NAS connections a new setup can use, with their pools."""
-        nas = []
+        step) or error, ``where`` it happens, a note and what to do about it (``action``: a run or a job to start, a
+        command for the Proxmox host, or a link). ``nas``: the NAS connections a new setup can use, with their pools.
+        ``place``: where a new machine goes when the request does not say, and whether its image is built."""
+        s, nas = store.load_settings(), []
         for i in store.list_integrations():
             if i.enabled and i.type == "truenas":
                 items = (store.integration_state(i.id).get("nas") or {}).get("items") or []
                 names = [str(x.get("key")) for x in items if x.get("kind") == "dataset"]
                 nas.append({"id": i.id, "name": i.name or i.id, "pools": sorted({n.split("/")[0] for n in names})})
-        return {"setups": [guide(i, c, actor(request)) for i, c in connections(store)], "nas": nas}
+        return {"setups": [guide(i, c, actor(request)) for i, c in connections(store)], "nas": nas,
+                "place": {"node": s.default_node, "storage": s.default_storage, "bridge": s.default_bridge,
+                          "image": IMAGE, "image_ready": has_image()}}
 
     @app.post("/api/backups/setup", status_code=201)
     def post_setup(body: SetupIn, request: Request) -> dict:
-        """Write everything a backup server needs into the workspace: its two passwords (generated), a dataset and NFS
-        share on the NAS connection, the machine with the module proxmox-backup-server, the backup connection,
-        the job ``backup-setup`` that builds it all and the job ``backup-machines`` with the schedule. Nothing is
+        """Write everything a backup server needs into the workspace: its two passwords (generated), the machine with
+        the module proxmox-backup-server, the backup connection, the job ``backup-setup`` that builds it all (its steps
+        hold the share on the NAS and the retention) and the job ``backup-machines`` with the schedule. Nothing is
         changed on Proxmox or the NAS until ``backup-setup`` runs (POST /api/job-defs/backup-setup/run)."""
         m = body.machine
         auditlog.note(m.name)
-        nas_new, source = None, body.nfs
+        share, source = None, body.nfs
         # look at everything first: a half-written setup helps nobody
         taken = [w for w, hit in ((f"a connection '{body.id}'", store.get_integration(body.id)),
                                   (f"a machine '{m.name}'", store.name_taken(m.name)),
@@ -318,17 +337,9 @@ def register(app: FastAPI, *, store: Store, engine: Engine, machines: Callable[[
             if nas is None or nas.type != "truenas":
                 raise HTTPException(422, f"nas: no TrueNAS connection '{body.nas}'")
             path = f"/mnt/{body.dataset}"
-            cfg = NasConfig.model_validate(nas.config).model_dump(mode="json", exclude_defaults=True)
-            if any(s.get("path") == path for s in cfg.get("nfs", [])):
-                raise HTTPException(409, f"{path} is shared by the connection '{body.nas}' already")
-            datasets = list(cfg.get("datasets", []))
-            if not any(d.get("name") == body.dataset for d in datasets):
-                datasets.append({"name": body.dataset, "comment": "Proxmox Backup Server",
-                                 **({"quota_gib": body.quota_gib} if body.quota_gib else {})})
             # root on the backup server creates the datastore and hands it to PBS's own account
-            share = {"path": path, "comment": "Proxmox Backup Server", "machines": [m.name], "access": "root"}
-            nas_new = nas.model_copy(update={"config": {**cfg, "datasets": datasets,
-                                                        "nfs": [*cfg.get("nfs", []), share]}})
+            share = NasShareOpts(path=path, comment="Proxmox Backup Server", quota_gib=body.quota_gib,
+                                 nfs={"machines": [m.name], "access": "root"})
             source = f"{urlsplit(nas.endpoint).hostname}:{path}"
         try:
             address = str(ipaddress.IPv4Interface(m.address).ip)
@@ -343,8 +354,10 @@ def register(app: FastAPI, *, store: Store, engine: Engine, machines: Callable[[
             conn = Integration.model_validate({
                 "id": body.id, "name": "Backup server", "type": "pbs", "endpoint": f"https://{address}:8007",
                 "credentials": {"secret": secrets["password"], "username": ADMIN_USER},
-                "config": PbsConfig(datastore="backup", storage=body.id, machine=m.name, keep=body.keep,
-                                    storage_secret=secrets["storage_password"]).model_dump(mode="json")})
+                "config": PbsConfig(datastore="backup", storage=body.id, machine=m.name,
+                                    storage_secret=secrets["storage_password"]).model_dump(
+                                        mode="json", exclude_defaults=True) | {"datastore": "backup",
+                                                                               "storage": body.id}})
         except ValidationError as e:
             raise HTTPException(422, "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}"
                                                for x in e.errors())) from None
@@ -352,20 +365,23 @@ def register(app: FastAPI, *, store: Store, engine: Engine, machines: Callable[[
             raise HTTPException(422, f"machine.address: {e}") from None
         stages = [{"name": "Image", "steps": [{"name": f"Build {IMAGE}", "action": "image-build", "target": IMAGE}]}] \
             if not has_image() else []
-        if nas_new is not None:
+        if share is not None:
             stages.append({"name": "NAS", "steps": [
-                {"name": "Dataset and share", "action": "nas-apply", "target": body.nas}]})
+                {"name": "Dataset and share", "action": "nas-share", "target": body.nas,
+                 "options": share.model_dump(mode="json", exclude_defaults=True)}]})
         stages += [
-            {"name": "Machine", "steps": [{"name": "Create and install", "action": "deploy",
+            {"name": "Machine", "steps": [{"name": f"Create {m.name} and install", "action": "deploy",
                                            "hosts": {"names": [m.name]}}]},
             {"name": "Backup server", "steps": [{"name": "Retention and checks", "action": "pbs-apply",
-                                                 "target": body.id}]}]
+                                                 "target": body.id, "options": {"keep": body.keep.model_dump()}}]}]
         setup = JobDef.model_validate({"id": SETUP_JOB, "name": "Set up the backup server", "stages": stages,
                                        "description": "Written by the backup setup. Can run again at any time."})
         nightly = JobDef.model_validate({
             "id": BACKUP_JOB, "name": "Back up all machines", "triggers": {"schedules": [body.schedule]},
             "stages": [{"name": "Backup", "steps": [{"name": "All machines", "action": "vm-backup",
                                                      "hosts": {"all": True}, "options": {"storage": body.id}}]}]})
+        if clashes := [*share_clashes(store, setup), *rule_clashes(store, setup)]:
+            raise HTTPException(409, "; ".join(clashes))
         if MODULE not in store.modules():
             install("module", MODULE, request)
         if store.get_image(IMAGE) is None:
@@ -375,8 +391,6 @@ def register(app: FastAPI, *, store: Store, engine: Engine, machines: Callable[[
             new_secret(request, name, what)
             auditlog.changed()
         create_vm(vm, request)
-        if nas_new is not None:
-            put_integration(nas_new.id, nas_new, request)
         put_integration(conn.id, conn, request)
         put_jobdef(setup.id, setup, request)
         put_jobdef(nightly.id, nightly, request)

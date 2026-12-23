@@ -1,14 +1,16 @@
 import { useEffect, useId, useMemo, useState } from 'react'
 import { api } from '../api'
 import { InputField } from '../components/ModuleInputs'
+import { FolderFields } from '../components/NasFolder'
 import { Badge, Card, ErrorBox, Field, FormArea, ReadOnlyNote } from '../components/ui'
 import { WebhookPicker } from '../components/WebhookPicker'
 import { AddCopy, inputOf, isStored, moduleKey, moduleLabel, pickable } from '../modules'
 import { go, useDirtyGuard } from '../router'
 import { useRole } from '../me'
-import type { HostPreview, HostScope, ImageOut, IntegrationOut, JobDef, JobDefAction, MachineRef, Module, NotifyOn, PipelineStep, Stage } from '../types'
+import type { HostPreview, HostScope, ImageOut, IntegrationOut, JobDef, JobDefAction, MachineRef, Module, NasFolder, NotifyOn, PbsKeep, PipelineStep, Stage } from '../types'
+import { KeepFields } from './Backups'
 import { PipelineGraph } from './JobParts'
-import { copy, curlFor, describeCron, graphFromDef, when } from './jobUtils'
+import { KEEP_DEFAULT, copy, curlFor, describeCron, graphFromDef, when } from './jobUtils'
 
 const ACTIONS: { id: JobDefAction; label: string; help: string }[] = [
   { id: 'configure', label: 'Configure', help: 'Run modules on the guests (check, then fix)' },
@@ -26,18 +28,19 @@ const ACTIONS: { id: JobDefAction; label: string; help: string }[] = [
   { id: 'dns-apply', label: 'DNS apply', help: 'DNS connections: create and update the records, remove Proxer’s own that are no longer wanted' },
   { id: 'proxy-check', label: 'Proxy check', help: 'Proxy connections (Nginx Proxy Manager): which proxy hosts are missing, different or in conflict, which certificates are to renew (read-only)' },
   { id: 'proxy-apply', label: 'Proxy apply', help: 'Proxy connections: create and update the proxy hosts, upload renewed certificates from the secret store, remove Proxer’s own hosts that are no longer wanted' },
+  { id: 'nas-share', label: 'NAS share', help: 'One folder on the NAS: creates its dataset and shares it over NFS or SMB. Data is never deleted' },
   { id: 'nas-check', label: 'NAS check', help: 'NAS connections (TrueNAS): which datasets, volumes and shares are missing, different or in conflict (read-only)' },
   { id: 'nas-apply', label: 'NAS apply', help: 'NAS connections: create and update datasets, volumes and shares, remove Proxer’s own shares that are no longer wanted. Data is never deleted' },
   { id: 'vm-backup', label: 'Machine backup', help: 'Back up the machines with Proxmox, one after the other (Backups page). The backup server itself is left out' },
   { id: 'restore-test', label: 'Restore test', help: 'Restore the newest backup of the machines as isolated copies, check them and delete them (Backups page)' },
   { id: 'pbs-check', label: 'Backup server check', help: 'Backup connections (Proxmox Backup Server): do retention and verification match the connection (read-only)' },
-  { id: 'pbs-apply', label: 'Backup server apply', help: 'Backup connections: set retention, garbage collection and verification. No backup is removed by this step itself' },
+  { id: 'pbs-apply', label: 'Backup server apply', help: 'Backup server: set how many backups stay, garbage collection and verification. No backup is removed by this step itself' },
   { id: 'certificate', label: 'Certificate', help: 'Issue or renew a Let’s Encrypt certificate (Certificates page)' },
   { id: 'backup', label: 'Proxer’s own backup', help: 'Back up the workspace and Proxer’s own configuration, not the machines' },
 ]
 /** Actions on connections: the capability a connection needs for them, and its word in the UI. */
 const CONNECTION: Partial<Record<JobDefAction, { capability: string; word: string }>> = Object.fromEntries(
-  ([['dns', 'dns', 'DNS'], ['proxy', 'proxy', 'proxy'], ['nas', 'nas', 'NAS'], ['pbs', 'backup', 'backup']] as const).flatMap(([prefix, capability, word]) => ['check', 'apply'].map((a) => [`${prefix}-${a}`, { capability, word }])),
+  ([['dns', 'dns', 'DNS'], ['proxy', 'proxy', 'proxy'], ['nas', 'nas', 'NAS'], ['pbs', 'backup', 'backup']] as const).flatMap(([prefix, capability, word]) => ['check', 'apply', ...(prefix === 'nas' ? ['share'] : [])].map((a) => [`${prefix}-${a}`, { capability, word }])),
 )
 const SCOPED: JobDefAction[] = ['configure', 'check', 'deploy', 'apply', 'updates', 'upgrade', 'power', 'service-check', 'vm-backup', 'restore-test']
 const MODULES: JobDefAction[] = ['configure', 'check', 'deploy']
@@ -175,6 +178,16 @@ function StepEditor({ step, index, count, vms, mods, images, connections, secret
   const lockedId = useId()
   const help = ACTIONS.find((a) => a.id === step.action)?.help
   const connection = CONNECTION[step.action]
+  const nasIds = connections.filter((i) => i.capabilities.includes('nas')).map((i) => i.id)
+  const isShare = step.action === 'nas-share'
+  // the datasets the NAS has, to pick a folder from
+  const [paths, setPaths] = useState<string[]>([])
+  useEffect(() => {
+    if (!isShare || !step.target) return
+    let gone = false
+    api.nas(step.target).then((d) => { if (!gone) setPaths((d.report?.items ?? []).filter((i) => i.kind === 'dataset' && i.type === 'filesystem' && i.path && i.status !== 'create').map((i) => i.path!)) }).catch(() => {})
+    return () => { gone = true }
+  }, [isShare, step.target])
   return (
     <div className="step-edit">
       <div className="row gap center between">
@@ -190,7 +203,7 @@ function StepEditor({ step, index, count, vms, mods, images, connections, secret
         <Field label="Action" hint={help}>
           <select value={step.action} onChange={(e) => {
             const a = e.target.value as JobDefAction
-            set({ action: a, modules: MODULES.includes(a) ? step.modules : null, target: a === step.action || (CONNECTION[a] && CONNECTION[a].capability === CONNECTION[step.action]?.capability) ? step.target : null, options: {} })
+            set({ action: a, modules: MODULES.includes(a) ? step.modules : null, target: a === 'nas-share' && !step.target ? nasIds[0] ?? null : a === step.action || (CONNECTION[a] && CONNECTION[a].capability === CONNECTION[step.action]?.capability) ? step.target : null, options: {} })
           }}>
             {ACTIONS.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
           </select>
@@ -209,13 +222,20 @@ function StepEditor({ step, index, count, vms, mods, images, connections, secret
         </Field>
       )}
       {connection && (
-        <Field label="Connection" hint="Set up under Settings > Connections.">
+        <Field label={isShare ? 'NAS' : 'Connection'} hint="Set up under Settings > Connections.">
           <select value={step.target ?? ''} onChange={(e) => set({ target: e.target.value || null })}>
-            <option value="">every enabled {connection.word} connection</option>
+            <option value="">{isShare ? 'choose…' : `every enabled ${connection.word} connection`}</option>
             {connections.filter((i) => i.capabilities.includes(connection.capability)).map((i) => <option key={i.id} value={i.id}>{i.name || i.id} ({i.label})</option>)}
           </select>
         </Field>
       )}
+      {isShare && <FolderFields folder={o as NasFolder} vms={vms} paths={paths} onChange={(f) => set({ options: { ...f } })} />}
+      {step.action === 'pbs-apply' && (step.target
+        ? <>
+          <label className="check"><input type="checkbox" checked={!!o.keep} onChange={(e) => { const { keep: _k, ...rest } = o; set({ options: e.target.checked ? { ...rest, keep: KEEP_DEFAULT } : rest }) }} /> <span>Set here how many backups stay. Otherwise the numbers of the connection count.</span></label>
+          {!!o.keep && <KeepFields value={{ ...KEEP_DEFAULT, ...(o.keep as Partial<PbsKeep>) }} onChange={(keep) => opt('keep', keep)} />}
+        </>
+        : <p className="muted small">Pick one connection to set here how many backups stay.</p>)}
       {step.action === 'proxy-apply' && (
         <label className="check"><input type="checkbox" checked={o.delete !== false} onChange={(e) => opt('delete', e.target.checked)} /> remove proxy hosts Proxer owns that are no longer wanted, and superseded certificate uploads</label>
       )}
