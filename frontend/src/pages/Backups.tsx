@@ -334,6 +334,7 @@ export function SetupForm({ nas, place, onCancel, onDone }: { nas: BackupSetup['
               </div>
               <div className="row gap wrap">
                 {names.length > 1 && <Field label="Proxmox node"><select value={node || place.node} onChange={(e) => { setNode(e.target.value === place.node ? '' : e.target.value); setStorage('') }}>{names.map((n) => <option key={n}>{n}</option>)}</select></Field>}
+                {!!node && node !== place.node && <Field label="Storage of its disk" hint={`On ${node}. Empty = ${place.storage}`}><input className="mono" value={storage} placeholder={place.storage} onChange={(e) => setStorage(e.target.value.trim())} /></Field>}
                 {disks.length > 1 && <Field label="Storage of its disk" hint="Only for the system. The backups go to the NAS."><select value={storage || place.storage} onChange={(e) => setStorage(e.target.value === place.storage ? '' : e.target.value)}>{[...new Set([place.storage, ...disks])].map((s) => <option key={s}>{s}</option>)}</select></Field>}
               </div>
             </section>

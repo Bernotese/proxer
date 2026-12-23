@@ -491,6 +491,7 @@ def test_something_in_the_way_fails_the_step(c):
     {}, {"path": "/etc"}, {"path": "/mnt/tank"}, {"path": "/mnt/tank/a b"}, {"path": "/mnt/tank/a", "nfs": {}},
     {"path": "/mnt/tank/a", "dataset": False}, {"path": "/mnt/tank/a", "nfs": {"machines": ["w"], "path": "/mnt/x/y"}},
     {"path": "/mnt/tank/a", "dataset": False, "quota_gib": 1, "nfs": {"everyone": True}},
+    {"path": "/mnt/tank/" + "a" * 196},
     {"path": "/mnt/tank/a", "comment": "${x}"}, {"path": "/mnt/tank/a", "smb": {"name": "a/b"}}, {"nope": 1}])
 def test_folders_that_are_refused(c, options):
     save(c)
@@ -509,6 +510,80 @@ def test_a_share_is_described_once(c):
     r = c.put("/api/job-defs/x", json={"id": "x", "stages": [{"name": "s", "steps": [
         {"name": "s", "action": "nas-share", "options": b}]}]})
     assert r.status_code == 422 and "needs the connection" in r.text
+
+
+def test_a_dataset_has_one_quota(c):
+    machine(c)
+    save(c, datasets=[{"name": "tank/c", "quota_gib": 1}])
+    job_with(c, {"path": "/mnt/tank/a", "nfs": {"machines": ["web01"]}}, job="plain")  # says nothing about the dataset
+    job_with(c, {"path": "/mnt/tank/a", "quota_gib": 2})
+    assert "another quota" in job_with(c, {"path": "/mnt/tank/a", "quota_gib": 3}, job="z", status=422)["detail"]
+    assert "the connection nas" in job_with(c, {"path": "/mnt/tank/c", "quota_gib": 3}, job="z", status=422)["detail"]
+    assert run_def(c, "plain")["status"] == "succeeded"
+    assert items(c)["dataset", "tank/a"]["quota"] == 2 << 30
+    # and the other way round: the connection cannot say what a job says already
+    for cfg in ({"nfs": [{"path": "/mnt/tank/a", "machines": ["web01"]}]}, {"datasets": [{"name": "tank/a"}]}):
+        r = c.put("/api/integrations/nas", json=conn(c.fake, config=cfg))
+        assert r.status_code == 422 and "in the job" in r.json()["detail"], r.text
+
+
+def test_a_step_leaves_the_datasets_above_alone(c):
+    save(c, datasets=[{"name": "tank/a", "comment": "old"}])
+    run(c, "nas-apply", "nas")
+    save(c, datasets=[{"name": "tank/a", "comment": "new"}])
+    job_with(c, {"path": "/mnt/tank/a/b"})
+    j = run_def(c)
+    assert j["status"] == "succeeded", text(j)
+    got = states(c)
+    assert got["dataset", "tank/a"] == "update" and got["dataset", "tank/a/b"] == "ok"
+
+
+def test_a_new_share_keeps_the_settings_of_its_dataset(c):
+    machine(c)
+    save(c)
+    job_with(c, {"path": "/mnt/tank/a", "quota_gib": 5})
+    run_def(c)
+    c.delete("/api/job-defs/shares")
+    r = c.post("/api/integrations/nas/nas/share", json={"path": "/mnt/tank/a", "machines": ["web01"]})
+    assert r.status_code == 200, r.text
+    assert run(c, "nas-apply", "nas")["status"] == "succeeded"
+    assert items(c)["dataset", "tank/a"]["quota"] == 5 << 30 and len(c.fake.nfs) == 1
+
+
+def test_a_share_is_a_jobs_from_the_moment_it_is_made(c, monkeypatch):
+    from proxer.engine.nas import NasRunner
+    from proxer.integrations import IntegrationError
+
+    machine(c)
+    save(c)
+    job_with(c, {"path": "/mnt/tank/a", "nfs": {"machines": ["web01"]}})
+    read, seen = NasRunner.read, []
+
+    def once(p):
+        seen.append(1)
+        if len(seen) > 1:
+            raise IntegrationError("gone", kind="connect")
+        return read(p)
+
+    monkeypatch.setattr(NasRunner, "read", staticmethod(once))
+    assert run_def(c)["status"] == "failed" and len(c.fake.nfs) == 1
+    assert [s["job"] for s in c.main.store.integration_state("nas")["nas_owned"]["nfs"]] == [True]
+
+
+def test_a_move_that_cannot_be_written_loses_nothing(c, monkeypatch):
+    machine(c)
+    save(c, nfs=[{"path": "/mnt/tank/a", "machines": ["web01"]}])
+
+    def full(*a, **k):
+        raise OSError("no space left")
+
+    for broken in ("save_jobdef", "save_integration"):
+        with monkeypatch.context() as m:
+            m.setattr(c.main.store, broken, full)
+            assert c.post("/api/integrations/nas/nas/to-job").status_code == 500
+        assert len(c.get("/api/integrations/nas").json()["config"]["nfs"]) == 1
+        assert c.get("/api/job-defs/nas-shares").status_code == 404
+    assert c.post("/api/integrations/nas/nas/to-job").status_code == 200
 
 
 def test_the_shares_of_a_connection_move_into_a_job(c):

@@ -3370,8 +3370,9 @@ start page. Proxer asks when somebody opens one of these pages and the last answ
 ### Datasets, volumes and shares
 
 Each folder is one step **NAS share** of a job: its dataset and how it is shared. The page **Storage** lists them all
-below the state of the NAS, with the job each comes from. **New dataset or volume**, **New NFS share** and **New SMB share** there add a step to the job
-**nas-shares** (made when there is none); the NAS gets it when that job runs, or with **Apply**. You can put such a step into any other job too, for example
+below the state of the NAS, with the job each comes from. A new dataset or share made there becomes a step of the job
+**nas-shares** (made when there is none); the NAS gets it when that job runs, or with **Apply**. A new volume is saved in the
+connection and needs **Apply**. You can put such a step into any other job too, for example
 before the step that installs the machine which needs the share:
 
 ```yaml
@@ -3401,7 +3402,7 @@ stages:
   other settings and is not Proxer's is a conflict: take it over first.
 - **The step never deletes.** When you delete it or its job, the dataset and the share stay on the NAS; the
   Storage page then lists the share as not managed. Remove it in TrueNAS if you do not want it any more.
-- A share can be wanted once only, by one job or by the connection. Parameters (`${name}`) are not possible in this step.
+- A share can be wanted once only, by one job or by the connection, and a dataset can have only one quota and compression. Parameters (`${name}`) are not possible in this step.
 
 **Datasets and shares in the connection.** Up to 0.17 they were kept in the connection. These go on working as they are.
 **Move into a job…** on the Storage page turns them into steps of the job `nas-shares`; nothing changes on the NAS.

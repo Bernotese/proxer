@@ -622,10 +622,13 @@ def test_retention_in_a_job_wins_and_survives_the_job(ready):
     step = {"name": "rules", "action": "pbs-apply", "target": "pbs", "options": {"keep": {"daily": 1}}}
     r = c.put("/api/job-defs/other", json={"id": "other", "stages": [{"name": "s", "steps": [step]}]})
     assert r.status_code == 422 and "the job backup-setup" in r.json()["detail"]
-    for bad in ({"keep": {"daily": -1}}, {"prune_schedule": "no; rm"}, {"keep": "${n}"}, {"storage": "x"}):
+    for bad in ({"keep": {"daily": -1}}, {"prune_schedule": "no; rm"}, {"keep": "${n}"}, {"storage": "x"},
+                {"verify_new": None}):
         step["options"] = bad
         assert c.put("/api/job-defs/other", json={"id": "other", "stages": [
             {"name": "s", "steps": [step]}]}).status_code == 422, bad
+    r = c.post("/api/jobs", json={"action": "pbs-apply", "target": "pbs", "options": {"keep": {"daily": 1}}})
+    assert r.status_code == 422 and "not for one run" in r.text
     # who tidies up a finished setup job must not get another retention
     assert c.delete("/api/job-defs/backup-setup").status_code == 200
     assert store.get_integration("pbs").config["keep"] == want

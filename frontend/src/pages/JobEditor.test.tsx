@@ -58,6 +58,9 @@ it('sets how many backups stay in the step of one backup server', async () => {
   expect(text()).toContain('Pick one connection')
   await enter(label('Connection').querySelector('select')!, 'pbs')
   await tick('Set here how many')
+  await enter(label('Connection').querySelector('select')!, '')  // every connection: the numbers go with it
+  await enter(label('Connection').querySelector('select')!, 'pbs')
+  await tick('Set here how many')
   await enter(label('Days').querySelector('input')!, '14')
   await act(async () => { [...document.querySelectorAll('button')].find((b) => b.textContent!.startsWith('Save & commit'))!.click() })
   const step = saved[0].stages[0].steps[0]

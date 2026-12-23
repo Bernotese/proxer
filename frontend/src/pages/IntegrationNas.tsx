@@ -202,12 +202,19 @@ export default function NasSection({ conn, said, canWrite, onSaved }: {
   const move = async () => {
     if (!window.confirm('Move the datasets and shares of this connection into the job nas-shares? What is wanted stays the same, so nothing changes on the NAS.')) return
     setBusy(true); setError(null)
+    let moved = false
     try {
       const r = await api.nasToJob(conn.id)
+      moved = true
       setDetail(r)
-      onSaved(await api.integration(conn.id))
       setDone(<>{r.moved === 1 ? 'One entry' : `${r.moved} entries`} moved into the job <a href={`#/jobs/def/${r.job}`}>{r.job}</a>. Nothing changed on the NAS.</>)
-    } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
+      onSaved(await api.integration(conn.id))
+      setBusy(false)
+    } catch (e) {
+      // moved, but the connection could not be read again: saving the old copy would bring the entries back
+      setError(moved ? `The entries are moved, but the page is out of date (${(e as Error).message}). Reload it before you change something.` : (e as Error).message)
+      if (!moved) setBusy(false)
+    }
   }
   const remove = async (r: Row) => {
     const what = r.kind === 'dataset'

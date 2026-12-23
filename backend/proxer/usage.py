@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import ValidationError
 
 from .engine.modules import base_id
+from .integrations.nas import NasShareOpts
 from .models import INTEGRATION_ACTIONS, Host, HostScope, JobDef, Machine
 from .pipelines import SCOPED, resolve_hosts
 
@@ -118,9 +119,9 @@ class Usage:
             pilot = step.options.get("pilot")
             if isinstance(pilot, str) and "${" not in pilot:
                 self._machine(me, pilot, "pilot")
-            shared = step.options.get("nfs") if step.action == "nas-share" else None
-            for name in (shared or {}).get("machines") or []:
-                self._machine(me, str(name), "NFS share")
+            shared = NasShareOpts.model_validate(step.options).nfs_spec() if step.action == "nas-share" else None
+            for name in shared.machines if shared else []:
+                self._machine(me, name, "NFS share")
             if step.target:
                 kind = "image" if step.action == "image-build" else \
                     "integration" if step.action in INTEGRATION_ACTIONS else "certificate"

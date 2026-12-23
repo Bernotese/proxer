@@ -299,17 +299,24 @@ def register(app: FastAPI, *, store: Store, engine: Engine, get_integration: Cal
                 raise HTTPException(422, "; ".join(x["msg"] for x in e.errors())) from None
             if not moved or jd is None:
                 raise HTTPException(409, "there is nothing to move: no dataset or share is in this connection")
-            store.save_integration(integ.model_copy(update={"config": rest.model_dump(mode="json",
-                                                                                      exclude_defaults=True)}))
-            store.save_jobdef(jd, actor=actor(request))
-            # from now on a job wants them: they stay on the NAS when that job is deleted
+            # The marks and the job come first: when a write fails, the entries are still in the connection.
+            # From now on a job wants them: they stay on the NAS when that job is deleted
             state = store.integration_state(integ.id).get("nas_owned")
             if isinstance(state, dict):
                 owned = Owned.load(state={"nas_owned": state}, host=str(state.get("host") or ""))
-                paths, names = {s.key for s in cfg.nfs}, {s.key for s in cfg.smb}
-                owned.from_job |= {("nfs", i) for i, p in owned.nfs.items() if p.rstrip("/") in paths}
-                owned.from_job |= {("smb", i) for i, n in owned.smb.items() if n in names}
+                owned.note_shares({(k, s.key) for k, specs in (("nfs", cfg.nfs), ("smb", cfg.smb)) for s in specs})
                 store.update_integration_state(integ.id, nas_owned=owned.to_json())
+            was = store.get_jobdef(jd.id)
+            store.save_jobdef(jd, actor=actor(request))
+            try:
+                store.save_integration(integ.model_copy(update={"config": rest.model_dump(
+                    mode="json", exclude_defaults=True)}))
+            except OSError:
+                if was is not None:
+                    store.save_jobdef(was, actor=actor(request))
+                else:
+                    store.delete_jobdef(jd.id, actor=actor(request))
+                raise
         return {**get_nas(integration_id), "job": jd.id, "moved": moved}
 
     @app.post("/api/integrations/{integration_id}/nas/adopt")

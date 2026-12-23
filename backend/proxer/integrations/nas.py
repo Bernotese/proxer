@@ -279,6 +279,10 @@ class NasShareOpts(BaseModel):
         if self.dataset:
             if not DATASET_RE.match(self.name):
                 raise ValueError("path: /mnt/pool/name without spaces, or dataset: false for a folder in a dataset")
+            try:
+                self.dataset_spec()
+            except ValidationError as e:
+                raise ValueError("; ".join(f"dataset: {x['msg']}" for x in e.errors())) from None
         elif self.quota_gib or self.compression != "inherit" or self.preset:
             raise ValueError("quota_gib, compression and preset belong to a dataset, not to a folder in one")
         elif self.nfs is None and self.smb is None:

@@ -77,7 +77,7 @@ from .engine.modules import (
     same_copies,
     vm_context,
 )
-from .engine.nas import share_clashes
+from .engine.nas import Owned, config_clashes, share_clashes, shares_of
 from .engine.service import Engine
 from .engine.steps import STEP_SCHEMA
 from .engine.vms import adopt, desired_state, spec_field
@@ -2684,28 +2684,45 @@ def put_jobdef(job_id: str, jd: JobDef, request: Request) -> dict:
     sels = [m for st in jd.stages for step in st.steps for m in step.modules or []]
     with _commit(request, f"proxer: {'add' if new else 'update'} job {job_id}"), \
             _approvals(request, JOB_SECRETS + job_id, sels):
+        _keep_what_jobs_set(store.get_jobdef(job_id), jd)  # first: a write that fails must not lose the rules
         store.save_jobdef(jd, actor=_actor(request))
-        _keep_backup_rules(was, jd)
     return get_jobdef(job_id, request)
 
 
-def _keep_backup_rules(was: JobDef | None, now: JobDef | None) -> None:
-    """How long backups stay must not change because a job went: rules a job no longer has go into the connection."""
+def _keep_what_jobs_set(was: JobDef | None, now: JobDef | None) -> None:
+    """A job that goes takes nothing with it. How long backups stay must not change: rules a job no longer has go
+    into the connection. Its shares are marked, so that no apply removes them from the NAS."""
+    for conn in sorted({st.target for stage in (was.stages if was else []) for st in stage.steps
+                        if st.action == "nas-share" and st.target}):
+        gone = {k for s in shares_of(was, conn) for k in s.shares}
+        state = store.integration_state(conn).get("nas_owned")
+        if gone and isinstance(state, dict):
+            owned = Owned.load({"nas_owned": state}, str(state.get("host") or ""))
+            owned.note_shares(gone)
+            store.update_integration_state(conn, nas_owned=owned.to_json())
     for conn in sorted({st.target for stage in (was.stages if was else []) for st in stage.steps
                         if st.action == "pbs-apply" and st.target}):
-        rules, integ = rules_of(was, conn), store.get_integration(conn)
-        if rules and integ and not (now and rules_of(now, conn)):
+        rules = rules_of(was, conn)
+        if not rules or (now and rules_of(now, conn)):
+            continue
+        try:
+            integ = store.get_integration(conn)
+        except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError) as e:
+            log.warning("the rules of job %s are not kept, connection %s does not load: %s", was.id, conn,
+                        type(e).__name__)
+            continue
+        if integ:
             store.save_integration(integ.model_copy(update={"config": {**integ.config, **rules}}))
 
 
 @app.delete("/api/job-defs/{job_id}")
 def delete_jobdef(job_id: str, request: Request) -> dict:
-    try:
-        was = store.get_jobdef(job_id)
-    except (ValidationError, ValueError):
-        was = None  # a broken file can be removed as well
     with _commit(request, f"proxer: remove job {job_id}"), _approvals(request, JOB_SECRETS + job_id):
-        _keep_backup_rules(was, None)
+        try:
+            was = store.get_jobdef(job_id)
+        except (ValidationError, ValueError):
+            was = None  # a broken file can be removed as well
+        _keep_what_jobs_set(was, None)
         if not store.delete_jobdef(job_id, actor=_actor(request)):
             raise HTTPException(404, "job definition not found")
     trigger_tokens.revoke(job_id)
@@ -2931,7 +2948,8 @@ def _proxy_certificate_rights(request: Request, integ: Integration, was: Integra
 def put_integration(integration_id: str, integ: Integration, request: Request, create: bool = False) -> dict:
     """Create or change a connection (integrations/<id>.yaml, one commit). ``config`` is checked by the
     provider. ``?create=true`` answers 409 when the id exists."""
-    from .integrations import check_integration
+    from .integrations import check_integration, parse_config, provider_class
+    from .integrations.nas import NasConfig
 
     if integ.id != integration_id:
         raise HTTPException(422, "the id in the body must match the URL")
@@ -2948,6 +2966,9 @@ def put_integration(integration_id: str, integ: Integration, request: Request, c
     _integration_secret_rights(request, integ, was)
     _proxy_certificate_rights(request, integ, was)
     with _commit(request, f"proxer: {'update' if was else 'add'} connection {integration_id}"):
+        cfg = parse_config(provider_class(integ), integ.config)
+        if isinstance(cfg, NasConfig) and (clashes := config_clashes(store, integration_id, cfg)):
+            raise HTTPException(422, "; ".join(clashes))
         store.save_integration(integ)
     return get_integration(integration_id)
 

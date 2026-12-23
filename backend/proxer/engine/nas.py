@@ -115,6 +115,17 @@ class JobShare:
                 *([("nfs", self.opts.path), ("service", "nfs")] if self.opts.nfs is not None else []),
                 *([("smb", smb.key), ("service", "smb")] if smb else [])}
 
+    def changes(self, kind: str, key: str, action: str) -> bool:
+        """Is this change part of the step? The datasets above its folder are only created, never changed."""
+        k = (kind, key.lower() if kind == "smb" else key)
+        return k in self.keys and (kind != "dataset" or key == self.opts.name or action == "create")
+
+    @property
+    def settings(self) -> tuple[Any, ...] | None:
+        """What the step says about its dataset, None when it only wants it to be there."""
+        said = (self.opts.quota_gib, self.opts.compression)
+        return said if self.opts.dataset and said != (None, "inherit") else None
+
     @property
     def shares(self) -> set[tuple[str, str]]:
         return {k for k in self.keys if k[0] in ("nfs", "smb")}
@@ -149,11 +160,30 @@ def share_clashes(store: Any, jd: JobDef) -> list[str]:
         seen = {("nfs", s.key): f"the connection {conn}" for s in cfg.nfs}
         seen |= {("smb", s.key): f"the connection {conn}" for s in cfg.smb}
         seen |= {k: f"the job {s.job}" for s in job_shares(store, conn) if s.job != jd.id for k in s.shares}
+        sets = {d.name: ((d.quota_gib, d.compression), f"the connection {conn}") for d in cfg.datasets}
+        for s in job_shares(store, conn):
+            if s.job != jd.id and s.settings:
+                sets.setdefault(s.opts.name, (s.settings, f"the job {s.job}"))
         for s in shares_of(jd, conn):
+            if s.settings:
+                there, where = sets.setdefault(s.opts.name, (s.settings, f"the step {s.step}"))
+                if there != s.settings:
+                    out.append(f"{s.step}: the dataset {s.opts.name} has another quota or compression in {where}")
             for k in sorted(s.shares):
                 if k in seen:
                     out.append(f"{s.step}: the {KINDS[k[0]]} {k[1]} is in {seen[k]} already")
                 seen[k] = f"the step {s.step}"
+    return out
+
+
+def config_clashes(store: Any, connection: str, cfg: NasConfig) -> list[str]:
+    """The same for a connection to save: what of it a job wants already."""
+    out = []
+    for s in job_shares(store, connection):
+        out += [f"the {KINDS[kind]} {x.key} is in the job {s.job} already" for kind, specs in
+                (("nfs", cfg.nfs), ("smb", cfg.smb)) for x in specs if (kind, x.key) in s.shares]
+        out += [f"the dataset {d.name} has another quota or compression in the job {s.job}" for d in cfg.datasets
+                if s.settings and d.name == s.opts.name and s.settings != (d.quota_gib, d.compression)]
     return out
 
 
@@ -171,7 +201,7 @@ class Wanted:
         there = {d.name: d for d in have.datasets}
         listed = {d.name for d in cfg.datasets}
         shared = {s.path.rstrip("/") for s in [*have.nfs, *have.smb]}
-        for st in self.steps:
+        for st in sorted(self.steps, key=lambda s: s.settings is None):  # one that says more about a dataset wins
             o = st.opts
             if not o.dataset or (o.name not in there and o.path in shared):  # a plain folder that is shared already
                 continue
@@ -275,12 +305,14 @@ def with_share(look: Look, connection: str, path: str, *, machines: list[str] | 
         let_in(spec)
         return Placed(config=cfg.model_dump(mode="json", exclude_defaults=True))
     pool = path.removeprefix("/mnt/").split("/")[0]
-    if not any(d.mountpoint == path for d in look.datasets) and pool not in look.pools:
+    there = any(d.mountpoint == path for d in look.datasets)
+    if not there and pool not in look.pools:
         raise ShareError(f"the NAS has no pool '{pool}' (it has {', '.join(look.pools) or 'none'})")
     spec = NfsShareSpec(path=path, comment=comment, access=access, **who)
     nfs = spec.model_dump(mode="json", exclude_defaults=True, exclude={"path", "comment"})
     return Placed(job=add_step(look.jobs.get(SHARES_JOB), connection, {
-        "path": path, **({"comment": comment} if comment else {}), "nfs": nfs}))
+        "path": path, **({"comment": comment} if comment else {}), "nfs": nfs,
+        **({"dataset": False} if there else {})}))  # it keeps its quota and the rest
 
 
 def share_step(connection: str, options: dict[str, Any]) -> PipelineStep:
@@ -378,6 +410,11 @@ class Owned:
         for it in items:
             if it["kind"] in ("nfs", "smb") and it["id"] is not None and it["status"] not in ("foreign", "delete"):
                 (self.from_job.add if it["job"] else self.from_job.discard)((it["kind"], it["id"]))
+
+    def note_shares(self, shares: set[tuple[str, str]]) -> None:
+        """Mark the shares with these (kind, key): a job wants or wanted them."""
+        self.from_job |= {("nfs", i) for i, p in self.nfs.items() if ("nfs", p.rstrip("/")) in shares}
+        self.from_job |= {("smb", i) for i, n in self.smb.items() if ("smb", n) in shares}
 
     def has(self, have: Dataset | NfsShare | SmbShare) -> bool:
         """An id alone could be another share after the NAS was set up anew: the identity has to match too."""
@@ -768,8 +805,8 @@ class NasRunner:
                                   "error": None, "items": [], "counts": _counts([]), "changed": 0, "failed": 0}
         provider, mine = None, None
 
-        def about(kind: str, key: str) -> bool:
-            return only is None or (kind, key.lower() if kind == "smb" else key) in only.keys
+        def about(kind: str, key: str, action: str) -> bool:
+            return only is None or only.changes(kind, key, action)
 
         try:
             r.log(f"── NAS {integ.id} ({provider_class(integ).label})")
@@ -784,7 +821,9 @@ class NasRunner:
             cfg, jobs = want.with_datasets(have, owned)
             diff = Diff(cfg, nfs, have, owned, jobs)
             if apply:
-                self._apply(r, provider, [s for s in diff.steps if about(s.kind, s.key)], owned, delete, report)
+                owned.note_jobs(diff.items)
+                self._apply(r, provider, [s for s in diff.steps if about(s.kind, s.key, s.action)], owned, delete,
+                            report, set(want.jobs))
                 have = self.read(provider)  # the report shows what is there now
                 names = {d.name for d in have.datasets}
                 # a dataset of a pool that is not there (exported, offline) is still Proxer's
@@ -799,7 +838,7 @@ class NasRunner:
                 self._save(integ.id, owned)
             report["items"] = diff.items
             report["counts"] = counts = _counts(diff.items)
-            mine = [it for it in diff.items if about(it["kind"], it["key"])]
+            mine = [it for it in diff.items if about(it["kind"], it["key"], it["status"])]
             self._log_items(r, mine, apply)
             if report["failed"]:
                 report["error"] = f"{report['failed']} change(s) failed (see the run's log)"
@@ -828,7 +867,7 @@ class NasRunner:
         return report
 
     def _apply(self, r: Reporter, p: NasProvider, steps: list[Step], owned: Owned, delete: bool,
-               report: dict) -> None:
+               report: dict, jobs: set[tuple[str, str]]) -> None:
         for s in steps:
             what = f"{KINDS[s.kind]} {s.key}"
             if s.action == "delete":
@@ -840,6 +879,7 @@ class NasRunner:
                     continue
             try:
                 self._step(p, s, owned)
+                owned.note_shares(jobs)  # at once: the job may be gone before the next look at the NAS
                 report["changed"] += 1
                 r.log({"create": f"  + {what} created", "delete": f"  - {what} removed, its files stay",
                        "update": f"  ~ {what} " + ("started" if s.kind == "service" else "changed")}[s.action])
@@ -942,7 +982,8 @@ class Adopt:
         self.kind = kind
         self.new: Integration | None = None  # the connection to save, when the desired state changes
         specs: list = {"dataset": cfg.datasets, "nfs": cfg.nfs, "smb": cfg.smb}[kind]
-        full = wanted(store, integration_id, cfg).config
+        want = wanted(store, integration_id, cfg)
+        full, self.jobs = want.config, set(want.jobs)
         there = {s.key.rstrip("/") for s in {"dataset": full.datasets, "nfs": full.nfs, "smb": full.smb}[kind]}
         ident = self.have.name if kind == "dataset" else self.have.path.rstrip("/") if kind == "nfs" \
             else self.have.name.lower()
@@ -969,6 +1010,7 @@ class Adopt:
                 self.store.save_integration(self.new)
             owned = Owned.load(self.store.integration_state(self.integ.id), self.host)
             owned.add(self.have)
+            owned.note_shares(self.jobs)
             if self.job is not None and self.kind != "dataset":
                 owned.from_job.add((self.kind, self.have.id))
             self.runner._save(self.integ.id, owned)

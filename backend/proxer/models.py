@@ -1134,6 +1134,8 @@ class PbsApplyOpts(_Opts):
     def _rules(self) -> PbsApplyOpts:
         from .integrations.pbs import PbsConfig  # it imports this module
 
+        if empty := sorted(k for k in self.model_fields_set if getattr(self, k) is None):
+            raise ValueError(f"{', '.join(empty)}: null is no rule, leave it out to use the connection's")
         try:
             PbsConfig.model_validate(self.model_dump(exclude_none=True))
         except ValidationError as e:

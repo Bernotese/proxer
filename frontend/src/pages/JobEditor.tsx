@@ -223,7 +223,7 @@ function StepEditor({ step, index, count, vms, mods, images, connections, secret
       )}
       {connection && (
         <Field label={isShare ? 'NAS' : 'Connection'} hint="Set up under Settings > Connections.">
-          <select value={step.target ?? ''} onChange={(e) => set({ target: e.target.value || null })}>
+          <select value={step.target ?? ''} onChange={(e) => set({ target: e.target.value || null, ...(!e.target.value && step.action === 'pbs-apply' && { options: {} }) })}>
             <option value="">{isShare ? 'choose…' : `every enabled ${connection.word} connection`}</option>
             {connections.filter((i) => i.capabilities.includes(connection.capability)).map((i) => <option key={i.id} value={i.id}>{i.name || i.id} ({i.label})</option>)}
           </select>

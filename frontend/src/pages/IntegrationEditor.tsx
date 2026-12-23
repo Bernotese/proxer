@@ -55,7 +55,7 @@ export default function IntegrationEditor({ id }: { id?: string }) {
   const isNas = !!type?.capabilities.includes('nas')
   const isBackup = !!type?.capabilities.includes('backup')
   // the job whose step says how many backups stay; it wins over the numbers here
-  const rulesJob = jobs.find((o) => o.job.stages.some((s) => s.steps.some((x) => x.action === 'pbs-apply' && x.target === id && Object.keys(x.options).length > 0)))?.job.id
+  const rulesJob = jobs.find((o) => o.job.stages.some((s) => s.steps.some((x) => x.action === 'pbs-apply' && x.target === id && !!x.options.keep)))?.job.id
   if (!draft) return <><header className="page-head"><h1>Connection</h1></header><ErrorBox error={error} /></>
 
   const set = (patch: Partial<Integration>) => { setDraft({ ...draft, ...patch }); setTest(null) }

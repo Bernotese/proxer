@@ -23,6 +23,6 @@ export function fromFolder(f: NasFolder): { dataset: NasDatasetSpec | null; nfs:
   return {
     dataset: f.dataset === false ? null : { ...BLANK.dataset, name: at.path.replace(/^\/mnt\//, ''), comment: at.comment, quota_gib: f.quota_gib ?? null, compression: f.compression ?? 'inherit' },
     nfs: f.nfs ? { ...BLANK.nfs, ...f.nfs, ...at } : null,
-    smb: f.smb ? { ...BLANK.smb, ...f.smb, ...at } : null,
+    smb: f.smb ? { ...BLANK.smb, purpose: f.nfs ? 'multiprotocol' : 'default', ...f.smb, ...at } : null,
   }
 }

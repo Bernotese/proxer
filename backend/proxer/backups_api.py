@@ -32,6 +32,7 @@ from .engine.backups import (
     pbs_config,
     rule_clashes,
     rules_job,
+    rules_of,
 )
 from .engine.cron import Cron
 from .engine.nas import share_clashes, wanted
@@ -180,6 +181,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, machines: Callable[[
         except IntegrationError as e:
             raise error(e) from None
         rules = rules_job(store, integ.id)
+        if rules and "keep" not in rules_of(rules, integ.id):
+            rules = None  # it sets other rules only
         return {**live, "keep": cfg.keep.model_dump(), "rules_job": rules.id if rules else None,
                 "report": store.integration_state(integ.id).get("pbs"),
                 "command": host_command(integ, cfg, token(), store.load_settings().proxmox_pool)}

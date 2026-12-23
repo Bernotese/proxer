@@ -93,7 +93,7 @@ export function NfsFields({ s, isNew = true, vms, paths, set }: { s: NasNfsSpec;
 
 export function SmbFields({ s, fixed = false, paths, set }: { s: NasSmbSpec; fixed?: boolean; paths?: string[]; set: (p: Partial<NasSmbSpec>) => void }) {
   return <>
-    <Field label="Name" hint="What people see on the network. Another name is another share: the old one is removed, its files stay."><input value={s.name} placeholder="Media" onChange={(e) => set({ name: e.target.value })} /></Field>
+    <Field label="Name" hint={`What people see on the network. Another name is another share: the old one ${paths ? 'is removed, its files stay' : 'stays on the NAS until you remove it there'}.`}><input value={s.name} placeholder="Media" onChange={(e) => set({ name: e.target.value })} /></Field>
     {paths && <>
       <PathField path={s.path} paths={paths} set={set} />
       <Field label="Comment (optional)"><input value={s.comment} maxLength={200} onChange={(e) => set({ comment: e.target.value })} /></Field>
