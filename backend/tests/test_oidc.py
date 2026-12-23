@@ -154,6 +154,19 @@ def test_roles_follow_the_groups_and_their_withdrawal(sso):
     assert login(browser(c), p) == "/?login=no_role" and len(c.get("/api/users").json()) == 2
 
 
+def test_logins_are_in_the_audit_log(sso):
+    c, p = sso
+    login(browser(c), p)
+    p.claims |= {"groups": [], "preferred_username": "typed-name"}
+    assert login(browser(c), p) == "/?login=no_role"
+    browser(c).get("/api/auth/oidc/callback?code=good&state=x")  # nobody started it
+    rows = c.get("/api/audit", params={"area": "login"}).json()["entries"]
+    got = [(r["actor"], r["outcome"], r.get("detail")) for r in rows if "provider" in r["what"]]
+    # refused ones: one line per minute, whoever it was
+    assert got == [("unknown", "refused", "no role in Proxer"), ("user:olga_k", "ok", None)]
+    assert "typed-name" not in str(rows)
+
+
 def test_an_admin_locks_an_account_out(sso):
     c, p = sso
     b = browser(c)

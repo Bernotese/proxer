@@ -282,6 +282,8 @@ def test_share_archive_and_submit(api, monkeypatch):  # noqa: F811
     up = {"file": ("x.tar.gz", data.content, "application/gzip")}
     assert c.post("/api/hub/upload", files=up).status_code == 409
     got = c.post("/api/hub/upload?replace=true", files=up).json()
+    row = c.get("/api/audit", params={"area": "app", "q": "uploaded"}).json()["entries"][0]
+    assert row["target"] == " ".join(got["installed"][0].values())
     assert got["kind"] == "app-set" and got["installed"] == [{"id": "umami", "version": "1.0.0"}]
     assert c.get("/api/app-sets/umami").json()["state"] == "own"
 

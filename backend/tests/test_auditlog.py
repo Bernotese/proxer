@@ -1,5 +1,7 @@
 """The audit log: who changed or started what, whichever way it came in."""
 import json
+import tarfile
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -194,3 +196,117 @@ def test_an_entry_is_one_line_of_json(tmp_path):
     a.write("Saved machine", "machine", "a\nb " + "x" * 500, actor="user:admin", via="ui", detail="d" * 900)
     line, = a.path.read_text().splitlines()
     assert len(json.loads(line)["target"]) == 200 and len(json.loads(line)["detail"]) == 300
+
+
+def test_a_cut_off_entry_takes_no_other_with_it(tmp_path):
+    a = AuditLog(tmp_path / "audit.jsonl")
+    a.write("Saved machine", "machine", "one", actor="user:admin", via="ui")
+    with a.path.open("a") as f:
+        f.write('{"id": "cut')
+    a.write("Saved machine", "machine", "two", actor="user:admin", via="ui")
+    assert [r["target"] for r in a.read()["entries"]] == ["two", "one"]
+
+
+def test_service_and_command_rotate_one_at_a_time(tmp_path, monkeypatch):
+    path = tmp_path / "audit.jsonl"
+    monkeypatch.setattr(auditlog, "MAX_BYTES", 2500)  # one rotation is enough for all entries: none may be lost
+
+    def write(log, who):
+        for i in range(12):
+            log.write("Saved machine", "machine", f"{who}{i}", actor="cli", via="cli")
+    both = [threading.Thread(target=write, args=(AuditLog(path), w)) for w in "ab"]
+    seen = []
+    for t in both:
+        t.start()
+    while any(t.is_alive() for t in both):
+        seen.append([r["id"] for r in AuditLog(path).read()["entries"]])
+    for t in both:
+        t.join()
+    assert len(AuditLog(path).read()["entries"]) == 24 and (tmp_path / "audit.jsonl.1").exists()
+    assert all(len(ids) == len(set(ids)) for ids in seen)
+
+
+def test_an_error_after_something_was_saved_is_an_entry(env, monkeypatch):  # noqa: F811
+    c = env
+    c.main.auth.sso_login("https://id.example.com", "1", "viewer", "bob", "Bob")
+    r = c.put("/api/users/bob", json={"password": "long-enough-password", "disabled": True})
+    assert r.status_code == 422
+    row = entries(c)[0]
+    assert (row["what"], row["target"], row["outcome"]) == ("Changed user", "bob", "failed")
+    n = len(entries(c))
+    assert c.put("/api/users/bob", json={"password": "long-enough-password"}).status_code == 422
+    assert len(entries(c)) == n  # nothing was saved this time
+
+
+def test_a_commit_that_was_late_is_not_the_next_ones(env, monkeypatch):  # noqa: F811
+    import subprocess
+    c, store = env, env.main.store
+    real = store._git
+
+    def broken(*a, **kw):
+        if a and a[0] == "commit":
+            raise subprocess.CalledProcessError(1, "git")
+        return real(*a, **kw)
+    monkeypatch.setattr(store, "_git", broken)
+    assert c.post("/api/vms", json=VM).status_code == 201
+    monkeypatch.setattr(store, "_git", real)
+    other = {"name": "web02", "networks": [{**VM["networks"][0], "address": "10.0.0.6/24"}]}
+    assert c.post("/api/vms", json=other).status_code == 201
+    second, first = entries(c, area="machine")
+    assert second["commits"] == [store.head()[:12]] and "commits" not in first
+
+
+def test_open_runs_get_their_end_at_the_next_start(tmp_path):
+    a = AuditLog(tmp_path / "audit.jsonl")
+    states = {"done": "succeeded", "cut": "failed", "going": "running", "gone": "", "told": "failed"}
+    runs = {i: SimpleNamespace(id=i, source="ui", action="deploy", target=i, options={}, actor="user:admin", status=s)
+            for i, s in states.items()}
+    for r in runs.values():
+        a.run_started(r)
+    a.run_ended(runs["told"], "cancelled")
+    del runs["gone"]
+    for _ in range(2):  # a second start adds nothing
+        a.close_open(runs)
+    assert {r["target"]: r["outcome"] for r in a.read()["entries"]} == {
+        "done": "ok", "cut": "failed", "going": "running", "gone": "unknown", "told": "cancelled"}
+    assert len(a.path.read_text().splitlines()) == 9
+
+
+def test_a_long_list_keeps_every_name(tmp_path):
+    a = AuditLog(tmp_path / "audit.jsonl")
+    o = auditlog.Origin("ui")
+    reset = auditlog.origin.set(o)
+    auditlog.note(names=[f"machine-{i:03}" for i in range(200)])
+    auditlog.origin.reset(reset)
+    a.request(o, "POST", "/api/import/vms", 200, "user:admin")
+    row, = a.read(q="machine-199")["entries"]
+    assert row["target"] == "machine-000, machine-001, machine-002, and 197 more" and len(row["names"]) == 200
+
+
+def test_the_backup_holds_both_files(tmp_path, monkeypatch):
+    from proxer.backup import create_backup
+    ws, cfg = tmp_path / "ws", tmp_path / "cfg"
+    (ws / ".proxer" / "jobs").mkdir(parents=True)
+    (ws / ".proxer" / "jobs" / "a.json").write_text("{}")
+    (ws / "proxer.yaml").write_text("")
+    cfg.mkdir()
+    monkeypatch.setattr(auditlog, "MAX_BYTES", 10)
+    a = AuditLog(ws / ".proxer" / "audit.jsonl")
+    for t in ("old", "new"):
+        a.write("Saved machine", "machine", t, actor="user:admin", via="ui")
+    with tarfile.open(create_backup(ws, cfg, tmp_path / "out")) as tar:
+        names = tar.getnames()
+        assert sorted(names) == sorted(set(names)) and "workspace/.proxer/jobs/a.json" in names
+        for name, target in (("audit.jsonl", b"new"), ("audit.jsonl.1", b"old")):
+            assert target in tar.extractfile(f"workspace/.proxer/{name}").read()
+
+
+def test_a_command_keeps_its_result_without_access_to_the_log(monkeypatch):
+    from pathlib import Path
+
+    from proxer import cli
+
+    def denied(self):
+        raise PermissionError(13, "denied")
+    monkeypatch.setattr(Path, "is_dir", denied)
+    assert cli._recorded(0, "settings", "Changed the setting") == 0

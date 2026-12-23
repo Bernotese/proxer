@@ -11,6 +11,8 @@ request is recorded under its path. A line holds names, never what was typed: no
 """
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import logging
 import os
@@ -22,7 +24,7 @@ from collections.abc import Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 log = logging.getLogger(__name__)
 
@@ -94,7 +96,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "POST /api/jobs": ("run", "Start run"),
     "POST /api/jobs/{job_id}/rerun": ("run", "Repeat run"),
     "POST /api/job-defs/{job_id}/run": ("run", "Start job"),
-    "POST /api/jobs/{job_id}/cancel": ("run", "Cancelled run"),
+    "POST /api/jobs/{job_id}/cancel": ("run", "Asked to stop run"),
     "PUT /api/subnets/{subnet_id}": ("network", "Saved subnet"),
     "DELETE /api/subnets/{subnet_id}": ("network", "Deleted subnet"),
     "POST /api/subnets/{subnet_id}/reservations": ("network", "Reserved an address in subnet"),
@@ -159,19 +161,33 @@ class Origin:
     outcome: str | None = None
     run: str | None = None
     commits: list[str] = field(default_factory=list)
+    area: str | None = None  # where the route alone does not say it
+    names: list[str] = field(default_factory=list)  # everything it is about, when the target is a summary
+    changed: bool = False  # something is saved already, so an error from here on is no longer "nothing happened"
 
 
 origin: ContextVar[Origin | None] = ContextVar("proxer_audit_origin", default=None)
 
 
 def note(target: str | None = None, detail: str = "", *, actor: str | None = None, outcome: str | None = None,
-         run: str | None = None) -> None:
+         run: str | None = None, area: str | None = None, names: list[str] | None = None) -> None:
     """Add to the line of the request that is being answered: what it is about when the path does not say,
-    and a few words of detail. Never a value somebody typed into a secret field."""
+    and a few words of detail. Never a value somebody typed into a secret field. ``names``: a list that may be
+    long; the target then says the first ones and how many more, the entry keeps all."""
     if (o := origin.get()) is None:
         return
+    if names:
+        o.names = names if len(names) > 5 else []
+        target = ", ".join(names if len(names) <= 5 else [*names[:3], f"and {len(names) - 3} more"])
     o.target, o.detail = target or o.target, detail or o.detail
     o.actor, o.outcome, o.run = actor or o.actor, outcome or o.outcome, run or o.run
+    o.area = area or o.area
+
+
+def changed() -> None:
+    """The current request saved something outside git (an account, a secret) and may still fail."""
+    if (o := origin.get()) is not None:
+        o.changed = True
 
 
 def committed(commit: str | None) -> None:
@@ -217,18 +233,50 @@ class AuditLog:
                       **{k: v[:300] if isinstance(v, str) else v for k, v in extra.items() if v}})
 
     def _append(self, row: dict[str, Any]) -> None:
-        line = json.dumps(row) + "\n"
+        line = (json.dumps(row) + "\n").encode()
         try:
-            with self._lock:
-                self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self._exclusive():
                 if self.path.exists() and self.path.stat().st_size > MAX_BYTES:
                     self.path.replace(self._older)
-                fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-                with os.fdopen(fd, "a") as f:
+                with os.fdopen(os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600), "ab") as f:
+                    if os.geteuid() == 0:  # a command run by root: the service has to be able to write it too
+                        folder = self.path.parent.stat()
+                        os.fchown(f.fileno(), folder.st_uid, folder.st_gid)
+                    size = os.fstat(f.fileno()).st_size
+                    if size and os.pread(f.fileno(), 1, size - 1) != b"\n":
+                        line = b"\n" + line  # the write before was cut off: only that entry is lost
                     f.write(line)
         except OSError as e:
             log.warning("audit log: an entry was not written (%s by %s): %s", row.get("what", "end of a run"),
                         row.get("actor", "-"), e)
+
+    @contextlib.contextmanager
+    def _exclusive(self) -> Iterator[None]:
+        """One at a time, also between the service and a command: a lock on the folder itself, which both can
+        open whoever created what in it. On a file system without locks only this process is covered."""
+        with self._lock:
+            fd = os.open(self.path.parent, os.O_RDONLY)
+            try:
+                with contextlib.suppress(OSError):
+                    fcntl.flock(fd, fcntl.LOCK_EX)
+                yield
+            finally:
+                os.close(fd)
+
+    def open_files(self) -> list[tuple[str, BinaryIO]]:
+        """Name and open file of each generation, the current one first, as they are at one moment: a rotation
+        afterwards does not change what is read from them. The caller closes them."""
+        out: list[tuple[str, BinaryIO]] = []
+        with contextlib.suppress(OSError), self._exclusive():  # no folder yet: no entries
+            for p in (self.path, self._older):
+                try:
+                    out.append((p.name, p.open("rb")))
+                except FileNotFoundError:
+                    continue
+                except OSError as e:
+                    log.warning("audit log: %s cannot be read: %s", p.name, e)
+        return out
 
     @property
     def _older(self) -> Path:
@@ -236,12 +284,14 @@ class AuditLog:
 
     def request(self, o: Origin, method: str, path: str, code: int, actor: str | None) -> None:
         """A request was answered with ``code``. Recorded: what went through, what was refused for lack of
-        rights, and what broke half-way. A request that was merely wrong (400, 404, 409, 422) changed nothing."""
+        rights, and what broke half-way. A request that was merely wrong (400, 404, 409, 422) changed nothing,
+        unless its handler had saved a part by then: that is a failure too."""
         route, named = match(method, path)
         if route in NOT_RECORDED or (route is None and method in ("GET", "HEAD", "OPTIONS")):
             return
         who = o.actor or actor
-        outcome = o.outcome or ("ok" if code < 400 else "refused" if code == 403 else "failed" if code >= 500 else None)
+        outcome = o.outcome or ("ok" if code < 400 else "failed" if code >= 500 or o.commits or o.changed else
+                                "refused" if code == 403 else None)
         if who is None or outcome is None or (outcome == "ok" and route in STARTS_RUN):
             return
         area, what = ACTIONS.get(route or "", ("settings", f"{method} {path}"))
@@ -253,8 +303,8 @@ class AuditLog:
                 if key in self._refused:
                     return
                 self._refused[key] = now
-        self.write(what, area, target, actor=who, via=o.via, outcome=outcome, detail=o.detail, client=o.client,
-                   run=o.run, commits=o.commits)
+        self.write(what, o.area or area, target, actor=who, via=o.via, outcome=outcome, detail=o.detail,
+                   client=o.client, run=o.run, commits=o.commits, names=o.names)
 
     @staticmethod
     def _recorded(job: Any) -> bool:
@@ -281,14 +331,26 @@ class AuditLog:
         if self._recorded(job):
             self._append({"end": job.id, "t": time.time(), "status": status})
 
+    def close_open(self, jobs: dict[str, Any]) -> None:
+        """At the start of the service: a run the log still calls running gets its end, from the saved runs.
+        One that is not among them any more is ``unknown``. ``jobs``: the runs, by id."""
+        ended: set[str] = set()
+        left: dict[str, str] = {}
+        for row in self._rows():
+            if "end" in row:
+                ended.add(str(row["end"]))
+            elif row.get("outcome") == "running" and (run := str(row.get("run"))) not in ended:
+                left[run] = jobs[run].status if run in jobs else "unknown"
+        for run, status in left.items():
+            if status not in ("queued", "running"):
+                self._append({"end": run, "t": time.time(), "status": status})
+
     # --- reading ----------------------------------------------------------------------------------
     def _rows(self) -> Iterator[dict[str, Any]]:
         """Newest first; the end of a run comes before its start."""
-        for p in (self.path, self._older):
-            try:
-                lines = p.read_text(errors="replace").splitlines()
-            except OSError:
-                continue
+        for _, f in self.open_files():
+            with f:
+                lines = f.read().decode(errors="replace").split("\n")
             for line in reversed(lines):
                 try:
                     row = json.loads(line)
@@ -309,7 +371,7 @@ class AuditLog:
         def matches(r: dict[str, Any]) -> bool:
             if any(want and r[k] != want for k, want in (("actor", actor), ("area", area), ("via", via))):
                 return False
-            text = f"{r['what']} {r['target']} {r['actor']} {r.get('detail', '')}".lower()
+            text = " ".join((r["what"], r["target"], r["actor"], r.get("detail", ""), *r.get("names", ()))).lower()
             return all(w in text for w in words)
 
         for row in self._rows():

@@ -2100,8 +2100,11 @@ Recorded are:
   groups, the login provider, secrets (created, changed, revealed);
 - every run and how it ended. A run on a schedule that only looks (drift, update and service checks, a plan) is
   left out: it would bury the rest. The Runs page has it;
-- logins, failed logins, and requests refused for lack of rights (**refused**: it did not happen);
+- logins, failed logins (also through the login provider), and requests refused for lack of rights (**refused**: it did not happen);
 - the commands `proxer passwd`, `user`, `token`, `set`, `trust` and `restore`.
+
+A request that saved a part and then met an error is **failed**. A run whose end nobody wrote down and that is no longer
+among the saved runs is **unknown**.
 
 Not recorded: what only reads or previews, a request that was wrong and changed nothing, files changed by hand
 in the workspace (History shows them) and each secret a run reads (the

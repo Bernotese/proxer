@@ -231,9 +231,12 @@ def _recorded(rc: int, area: str, what: str, target: str = "", detail: str = "")
     from .config import WORKSPACE
 
     path = WORKSPACE / ".proxer" / FILE_NAME
-    if rc == 0 and path.parent.is_dir():  # not there yet while Proxer is being installed
+    try:
+        there = path.parent.is_dir()  # not yet while Proxer is being installed
+    except OSError:  # no access: the command itself went through
+        there = False
+    if rc == 0 and there:
         AuditLog(path).write(what, area, target, actor="cli", via="cli", detail=detail)
-        _chown_like(path, path.parent)
     return rc
 
 

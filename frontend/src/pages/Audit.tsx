@@ -12,7 +12,7 @@ const AREA: Record<AuditArea, string> = {
 }
 const VIA: Record<AuditVia, string> = { ui: 'web UI', api: 'API', mcp: 'MCP', cli: '', hook: '', schedule: '', system: '' }
 const NOBODY: Record<string, string> = { scheduler: 'schedule', hook: 'trigger token', cli: 'command line', system: 'Proxer', unknown: 'unknown account' }
-const OUTCOME = { refused: 'warn', failed: 'bad', running: 'busy', cancelled: 'warn' } as const
+const OUTCOME = { refused: 'warn', failed: 'bad', running: 'busy', cancelled: 'warn', unknown: 'warn' } as const
 
 /** Who it was, in words: "user:ada" is ada, "token:ci" is token ci. */
 const who = (actor: string) => {
@@ -28,24 +28,26 @@ export default function Audit() {
   const [actor, setActor] = useState('')
   const [area, setArea] = useState<AuditArea | ''>('')
   const [loading, setLoading] = useState(false)
+  const [current, setCurrent] = useState(false)  // what is shown answers the filter that is set
   const asked = useRef(0)  // an answer to a filter that has changed since is dropped
 
   useEffect(() => {
     const mine = ++asked.current
+    setCurrent(false)
     const wait = setTimeout(() => {
-      api.audit({ q, actor, area }).then((r) => { if (mine === asked.current) { setData(r); setError(null) } }).catch((e) => { if (mine === asked.current) setError((e as Error).message) })
+      api.audit({ q, actor, area }).then((r) => { if (mine === asked.current) { setData(r); setCurrent(true); setError(null) } }).catch((e) => { if (mine === asked.current) setError((e as Error).message) })
     }, q ? 300 : 0)
     return () => clearTimeout(wait)
   }, [q, actor, area])
 
   const older = async () => {
-    if (!data || loading) return
+    if (!data || loading || !current) return
     const mine = asked.current
     setLoading(true)
     try {
       const r = await api.audit({ q, actor, area, before: data.entries[data.entries.length - 1]?.id })
       if (mine === asked.current) { setData({ entries: [...data.entries, ...r.entries], more: r.more, actors: r.actors }); setError(null) }
-    } catch (e) { setError((e as Error).message) } finally { setLoading(false) }
+    } catch (e) { if (mine === asked.current) setError((e as Error).message) } finally { setLoading(false) }
   }
 
   const filtered = !!(q || actor || area)
@@ -80,7 +82,7 @@ export default function Audit() {
           <ul className="run-list">{list.map((e) => <Row key={e.id} e={e} />)}</ul>
         </section>
       ))}
-      {data?.more && <button onClick={older} aria-disabled={loading}><Icon name="down" />{loading ? 'Loading…' : 'Show older entries'}</button>}
+      {data?.more && <button onClick={older} aria-disabled={loading || !current}><Icon name="down" />{loading ? 'Loading…' : 'Show older entries'}</button>}
     </>
   )
 }
@@ -93,7 +95,7 @@ function Row({ e }: { e: AuditEntry }) {
       <span className="run-time" title={at.toLocaleString()}>{at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
       <IconTile look={AUDIT_LOOK[e.area] ?? AUDIT_LOOK.settings} size={14} />
       <span className="run-what">
-        <strong>{e.what} {e.target}</strong>
+        <strong title={e.names?.join(', ')}>{e.what} {e.target}</strong>
         <span className="muted small" title={e.client ? `From ${e.client}` : undefined}>{from}</span>
       </span>
       <span className="run-state">{e.outcome !== 'ok' && <Badge tone={OUTCOME[e.outcome]}>{e.outcome}</Badge>}</span>

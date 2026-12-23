@@ -54,6 +54,29 @@ it('asks the server for a filter and for older entries', async () => {
   expect(box.querySelector('select')).not.toBeNull()  // the way back stays
 })
 
+it('waits with older entries until the new filter has answered, and drops errors of the old one', async () => {
+  await show(() => page([entry('new')], true))
+  const button = () => [...box.querySelectorAll('button')].find((b) => /older|Loading/.test(b.textContent!))!
+  const pick = async (area: string) => {
+    const sel = box.querySelector<HTMLSelectElement>('select[aria-label="About"]')!
+    await act(async () => { sel.value = area; sel.dispatchEvent(new Event('change', { bubbles: true })) }); await flush()
+  }
+  let fail = () => {}
+  let answer = (_: AuditPage) => {}
+  srv.answer = (f) => f.before ? new Promise((_, no) => { fail = () => no(new Error('too late')) }) : new Promise((ok) => { answer = ok })
+  await act(async () => button().click())
+  await pick('machine')
+  await act(async () => fail()); await flush()
+  expect(box.querySelector('.error')).toBeNull()
+  expect(button().getAttribute('aria-disabled')).toBe('true')
+  const n = srv.asked.length
+  await act(async () => button().click())
+  expect(srv.asked).toHaveLength(n)
+  await act(async () => answer(page([entry('m')], true))); await flush()
+  await act(async () => button().click())
+  expect(srv.asked.at(-1)).toMatchObject({ area: 'machine', before: 'm' })
+})
+
 it('says so when nothing is recorded, and when the log cannot be read', async () => {
   await show(() => page([]))
   expect(box.textContent).toContain('Nothing recorded yet')

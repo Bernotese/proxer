@@ -373,6 +373,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, machines: Callable[[
         for name, what in ((secrets["password"], "Proxmox Backup Server: Proxer's account (proxer@pbs)"),
                            (secrets["storage_password"], "Proxmox Backup Server: the account Proxmox uses (pve@pbs)")):
             new_secret(request, name, what)
+            auditlog.changed()
         create_vm(vm, request)
         if nas_new is not None:
             put_integration(nas_new.id, nas_new, request)

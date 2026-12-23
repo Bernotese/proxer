@@ -156,7 +156,8 @@ def register(app: FastAPI, *, hub: Hub, author: Callable[[Request], str | None],
         def upload() -> dict:
             with approvals(request):
                 out = hub.upload(data, replace, author(request))
-            auditlog.note(", ".join(f"{i['id']} {i.get('version', '')}".strip() for i in out.get("installed", [])))
+            auditlog.note(", ".join(f"{i['id']} {i.get('version', '')}".strip() for i in out.get("installed", [])),
+                          area="app" if out.get("kind") == "app-set" else None)
             return out
 
         return await run_in_threadpool(upload)

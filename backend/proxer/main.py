@@ -194,7 +194,8 @@ audit = auditlog.AuditLog(WORKSPACE / ".proxer" / auditlog.FILE_NAME)
 
 def _on_commit() -> None:
     gitsync.notify()
-    if auditlog.origin.get() is not None:  # made for a request: its line in the audit log names the commit
+    # Made for a request: its line in the audit log names the commit.
+    if auditlog.origin.get() is not None and not store.catching_up:
         auditlog.committed(store.head())
 
 
@@ -349,8 +350,8 @@ async def lifespan(_: FastAPI):
     engine.restores.start()
     gitsync.start()
     for job in runner.interrupted:  # failed while nobody was there to say so
-        audit.run_ended(job, "failed")
         notifier.run_ended(job, None, "failed")
+    audit.close_open(runner.jobs)
     log.info("ready: %d VMs, %d hosts, %d images, %d job definitions, %d saved runs", len(store.list_vms()),
              len(store.list_hosts()),
              len(store.list_images()), len(store.list_jobdefs()), len(runner.jobs))
@@ -849,20 +850,22 @@ def update_user(name: str, body: UserIn, request: Request) -> dict:
         # A leaked admin token or a second admin must not be able to take over the owner account.
         raise HTTPException(403, "only the owner can change the owner's password (log in as 'admin' and use "
                                  "Settings, or run `proxer passwd` in the container)")
+    auditlog.note(detail=", ".join(filter(None, (
+        f"role {body.role}" if body.role else "", "new password" if body.password else "",
+        {True: "disabled", False: "enabled", None: ""}[body.disabled]))))
     try:
         if body.password:
             validate_password(body.password)  # before the role or anything else changes
         if name != OWNER or body.role not in (None, "admin") or body.disabled:
             auth.update_user(name, role=body.role, disabled=body.disabled, display_name=body.display_name)
+            if (body.role, body.disabled, body.display_name) != (None, None, None):
+                auditlog.changed()  # the password can still be refused
         if body.password:
             auth.set_password(body.password, name)
     except KeyError:
         raise HTTPException(404, "user not found") from None
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
-    auditlog.note(detail=", ".join(filter(None, (
-        f"role {body.role}" if body.role else "", "new password" if body.password else "",
-        {True: "disabled", False: "enabled", None: ""}[body.disabled]))))
     vault.audit("user-update", f"user:{name}", _actor(request),
                 **{k: v for k, v in {"role": body.role, "disabled": body.disabled,
                                      "password": "changed" if body.password else None}.items() if v is not None})

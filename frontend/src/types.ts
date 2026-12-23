@@ -291,8 +291,10 @@ export type AuditVia = 'ui' | 'api' | 'mcp' | 'cli' | 'hook' | 'schedule' | 'sys
 /** One line of the audit log: `what` and `target` together are a sentence. `actor`: user:<name>, token:<name>, scheduler, hook, cli, unknown */
 export interface AuditEntry {
   id: string; t: number; actor: string; via: AuditVia; area: AuditArea; what: string; target: string
-  outcome: 'ok' | 'refused' | 'failed' | 'running' | 'cancelled'
+  outcome: 'ok' | 'refused' | 'failed' | 'running' | 'cancelled' | 'unknown'
   detail?: string; client?: string; run?: string; commits?: string[]
+  /** all of them, when the target only says how many */
+  names?: string[]
 }
 /** `actors`: everybody in the log, whatever the filter says */
 export interface AuditPage { entries: AuditEntry[]; more: boolean; actors: string[] }

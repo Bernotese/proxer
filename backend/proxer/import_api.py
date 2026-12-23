@@ -91,7 +91,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, proxer_key: Callable
                 vms = [VM(**e["vm"]) for e in entries]
                 names = ", ".join(vm.name for vm in vms)
                 change.message = f"proxer: import {names} from Proxmox"
-                auditlog.note(names)
+                auditlog.note(names=[vm.name for vm in vms])
                 for vm in vms:
                     store.save_vm(vm, actor=actor(request))
                     store.record_address(vm.name, vm.vmid or 0, [])

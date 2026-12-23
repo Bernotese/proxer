@@ -15,7 +15,8 @@ def register(app: FastAPI, *, audit: AuditLog) -> None:
                   q: str = Query("", max_length=200)) -> dict:
         """Who changed or started what, newest first (admins only). ``entries``: t, actor (user:<name>, token:<name>,
         scheduler, hook, cli), via (ui, api, mcp, cli, hook, schedule, system), area, what, target,
-        outcome (ok, refused, failed, running, cancelled) and, where there is one, detail, client, run and commits.
+        outcome (ok, refused, failed, running, cancelled, unknown) and, where there is one, detail, client, run, commits
+        and names (all of them, when target only counts them).
         ``before`` = the id of the last entry you have gives older ones while ``more`` is true. Filters: ``actor``,
         ``area``, ``via``, ``q`` (words that all have to occur). Never values, secrets or parameters."""
         return audit.read(limit, before, actor, area, via, q)
