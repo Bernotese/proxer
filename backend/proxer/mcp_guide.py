@@ -298,14 +298,25 @@ Proxer changes and deletes only what it owns (created, imported or taken over). 
 not Proxer's is a `conflict` and is never overwritten. Taking it over is the user's decision:
 adopt_dns_record, adopt_proxy_host, adopt_nas_item; they change nothing until the next apply.
 Existing proxy hosts: list_proxy_import, preview_proxy_import(host_ids), import_proxy_hosts(host_ids).
-On a NAS only shares are ever removed and a volume only grows; no tool deletes data there.
+On a NAS only shares are ever removed and a volume only grows; no tool deletes data there. The one exception: the
+oldest copies of Proxer's own backups.
 options.delete: false on an apply keeps what is no longer wanted.
 
 What is wanted
 DNS records follow from the machines (name, addresses, dns_names) and the connection's zone. Proxy hosts are
 config.proxy_hosts of the connection (get_proxy_options lists the proxy's certificates and access lists).
 Datasets and shares are config.datasets, config.nfs and config.smb. get_nas_overview reads pools, disks and
-alerts live.
+alerts live. list_nas_updates tells about updates of the NAS itself; they are installed there, not by Proxer.
+
+A share on a machine
+list_nas_shares(machine) gives `source` for a line of the module nfs ("<source> <mount point>") and `open`. When
+that is `no`, or for a new share: share_nas_folder, then start_job('nas-apply', id, options={"delete": false}).
+
+Backups of Proxer itself on the NAS
+get_own_backup shows them. Backups have to be encrypted first.
+On a NAS connection: set_own_backup_target(nas, dataset), start_job('nas-apply', <apply of the answer>,
+options={"delete": false}), wait for it, run_own_backup.
+On a share that is there already: set_own_backup_target(nfs), run_own_backup. No nas-apply: `apply` is null.
 
 Certificates (Let's Encrypt, DNS-01 through a DNS connection)
 get_schema('certificate'), save_certificate(id, certificate) with staging: true first, then

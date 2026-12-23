@@ -3,7 +3,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api'
 import type { Job } from '../types'
-import Updates from './Updates'
+import { attention } from './dashboardUtils'
+import Updates, { NasUpdatesCard } from './Updates'
 
 // Every call of the page and of the components inside it. One that a test did not set never answers.
 const calls = vi.hoisted(() => ({}) as Record<string, (...args: unknown[]) => Promise<unknown>>)
@@ -207,5 +208,26 @@ describe('staged update of all machines', () => {
     expect(dialog()!.querySelector('[role="alert"]')!.textContent).toContain('another run is in progress')
     expect(inDialog('Update app01 first').disabled).toBe(false)
     expect(window.location.hash).toBe('')
+  })
+})
+
+describe('updates of the NAS', () => {
+  const nas = { id: 'nas', name: 'NAS', version: 'TrueNAS-25.10.1', available: '25.10.2', url: 'https://example.org/notes', error: null, checked: 1_800_000_000 }
+
+  it('shows them, asks again on demand, and has nothing to install them', async () => {
+    const fresh: unknown[] = []
+    calls.nasUpdates = async (f) => { fresh.push(f); return { nas: [nas] } }
+    await act(async () => root.render(<NasUpdatesCard />))
+    expect(box.textContent).toContain('25.10.1')
+    expect(box.textContent).toContain('25.10.2')
+    expect([...box.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Check the NAS'])
+    await act(async () => { button('Check the NAS').click() })
+    expect(fresh).toEqual([false, true])
+  })
+
+  it('is on the start page only when there is one', () => {
+    const base = { live: null, vms: [], hosts: [], jobs: [], updates: {}, drift: null, certificates: [], schedules: [], services: [], broken: {} }
+    expect(attention({ ...base, nas: [{ ...nas, available: null }] }, 0)).toEqual([])
+    expect(attention({ ...base, nas: [nas] }, 0).map((i) => [i.key, i.href])).toEqual([['nas-update', '#/updates']])
   })
 })

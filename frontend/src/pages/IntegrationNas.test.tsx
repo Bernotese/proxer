@@ -87,6 +87,22 @@ describe('datasets and shares', () => {
     expect(saved[0].config.datasets).toEqual([dataset])
   })
 
+  it('creates the missing dataset of a new share too, unless it is unticked', async () => {
+    const add = async (untick: boolean) => {
+      await click('New NFS share')
+      await type(document.querySelector('input[placeholder="/mnt/tank/media"]')!, '/mnt/tank/photos')
+      const box = (label: string) => [...document.querySelectorAll('label')].find((l) => l.textContent!.includes(label))!.querySelector('input')!
+      await act(async () => { box('web01').click() })
+      if (untick) await act(async () => { box('Create the dataset').click() })
+      await click('Add NFS share')
+    }
+    await render({ datasets: [dataset] })
+    await add(false)
+    expect(saved[0].config.datasets).toMatchObject([dataset, { name: 'tank/photos', kind: 'filesystem' }])
+    await add(true)
+    expect(saved[1].config.datasets).toEqual([dataset])
+  })
+
   it('keeps the dialog open with the reason when saving fails', async () => {
     calls.saveIntegration = async () => { throw new Error('datasets: not allowed') }
     await render()

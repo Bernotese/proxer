@@ -23,7 +23,7 @@ tools at `POST /api/mcp` (with an API token): the tool `guide` explains the work
 | `subnets/<id>.yaml` | Networks and the address ranges Proxer assigns from, see below; `/api/schema/subnet` | yes (or `PUT /api/subnets/<id>`) |
 | `apps/<id>.yaml` | Apps: an app set on a machine (`set`, `version`, `machine`, `values`), see below; `/api/schema/app` | yes (or `POST/PUT /api/apps`) |
 | `sets/<id>/<version>/` | App sets: `set.yaml` and its files; `/api/schema/app-set`. From the hub: `POST /api/hub/app-sets/<id>/install` | yes (or `PUT /api/app-sets/<id>`; give a changed set a higher version) |
-| `.proxer/` | Runtime (git-ignored): `integrations.json` (DNS records, proxy hosts and NAS items Proxer owns per connection, uploaded certificates, last checks), `certificates.json` (last attempt and expiry per certificate), runs (`jobs/`), drift report, update status (`updates.json`), vulnerability scan (`vulns.json`), service checks and their results (`service-checks/`), addresses, the encrypted secret store (`vault.enc`) and its audit log, the general audit log (`audit.jsonl`), SSH known hosts | **no** |
+| `.proxer/` | Runtime (git-ignored): `integrations.json` (DNS records, proxy hosts and NAS items Proxer owns per connection, uploaded certificates, last checks), `certificates.json` (last attempt and expiry per certificate), runs (`jobs/`), drift report, how the last copy of Proxer's own backup went (`own-backup.json`), update status (`updates.json`), vulnerability scan (`vulns.json`), service checks and their results (`service-checks/`), addresses, the encrypted secret store (`vault.enc`) and its audit log, the general audit log (`audit.jsonl`), SSH known hosts | **no** |
 
 ## Notification channels (`proxer.yaml`, `notifications`)
 
@@ -304,6 +304,16 @@ connection. Item states as for proxy hosts. A dataset or share that is not Proxe
 alone until `POST /api/integrations/<id>/nas/adopt {kind: dataset|nfs|smb, key, id}` (ask the user first); the same call
 on a `foreign` item writes it into the connection as it is. `GET /api/integrations/<id>/nas/overview` reads pools,
 disks, alerts and utilisation. Pools, users, permissions, snapshots and deleting data: only in TrueNAS itself.
+
+To mount a share on a machine: `GET /api/nas-shares?machine=<name>` gives `source` for a line of the module `nfs`
+(`<source> <mount point>`) and `open`. When it is `no`, or for a new share: `POST /api/integrations/<id>/nas/share {path,
+machines}`, then the run `nas-apply` with `options.delete: false`. `GET /api/nas-updates`: updates of TrueNAS itself, shown only.
+
+Copies of Proxer's own backups go to `own_backup: {nfs: "server:/path", keep: 30}` in `proxer.yaml` (`nfs: ""` = none, `keep:
+0` = all). Set it with `POST /api/own-backup/target` (admin): `{nas, dataset}` only writes the wanted dataset and share, so
+run `nas-apply` for the connection in the answer's `apply` with `options.delete: false` and wait for it; `{nfs}` names a share
+that is there (`apply` is null: no run). Then `POST /api/own-backup/run` makes the first copy. `GET /api/own-backup` says how
+the last copy went. The share is for one Proxer alone. Only encrypted archives are copied.
 
 ### Backup connection (`type: pbs`, Proxmox Backup Server 4)
 

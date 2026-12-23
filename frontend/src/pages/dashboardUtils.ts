@@ -1,7 +1,7 @@
 import { liveState } from '../components/LiveStatus'
 import { machineHref } from '../machines'
 import { appHref, appState, waitingVersion } from '../apps'
-import type { AppOut, BackupOverview, CertificateOut, Drift, HostOut, Job, ScheduleRow, ServiceMachine, StatusReport, UpdateReport, VMOut } from '../types'
+import type { AppOut, BackupOverview, CertificateOut, Drift, HostOut, Job, NasUpdate, ScheduleRow, ServiceMachine, StatusReport, UpdateReport, VMOut } from '../types'
 import { runTitle } from './jobUtils'
 
 /** Pending package and container image updates of one machine. */
@@ -84,6 +84,8 @@ export type DashboardData = {
   certificates: CertificateOut[]
   schedules: ScheduleRow[]
   backups?: BackupOverview | null
+  /** updates of the NAS itself */
+  nas?: NasUpdate[]
   apps?: AppOut[]
   /** workspace files Proxer cannot read: kind → file → error */
   broken: Record<string, Record<string, string>>
@@ -166,6 +168,8 @@ export function attention(d: DashboardData, now: number): AttentionItem[] {
     const total = other.reduce((n, r) => n + pendingUpdates(r), 0)
     items.push({ key: 'updates', tone: 'warn', text: `${plural(total, 'update')} pending`, detail: names(other.map((r) => r.vm)), href: '#/updates', action: 'Review the updates' })
   }
+  const nas = (d.nas ?? []).filter((n) => n.available)
+  if (nas.length) items.push({ key: 'nas-update', tone: 'warn', text: `Update for ${names(nas.map((n) => n.name))}`, detail: names(nas.map((n) => n.available!)), href: '#/updates', action: 'See the update' })
   for (const s of d.schedules) {
     if (s.enabled && s.error) items.push({ key: `schedule-${s.id}`, tone: 'warn', text: `Schedule ${s.name || s.id} cannot run`, detail: s.error, href: '#/schedules', action: 'See the schedules' })
   }

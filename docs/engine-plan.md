@@ -322,7 +322,8 @@ live with a VM as stand-in for a physical host and with the import of an untagge
 a real mail provider are not tested.
 
 Done after 0.13: TrueNAS as a connection (`nas-check` / `nas-apply`): state of pools and disks, datasets, volumes, NFS
-and SMB shares. Tested live against TrueNAS in a VM. LXC containers as machines (`type: container`), with
+and SMB shares. Tested live against TrueNAS in a VM. Later added: NFS shares offered in the module `nfs`, updates of TrueNAS
+(shown only), copies of Proxer's own backup on the NAS. LXC containers as machines (`type: container`), with
 system templates, volumes and import.
 Backups of the machines on a Proxmox Backup Server (`vm-backup`, `pbs-check` / `pbs-apply`, page Backups with a guided
 setup). Restore tests (`restore-test`): the newest backup as an isolated copy, checked and deleted again. A restore

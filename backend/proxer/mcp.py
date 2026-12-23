@@ -669,6 +669,34 @@ TOOLS: list[Tool] = [
           "share_id": {"type": "integer"}}, ["id", "kind", "key"],
          body=lambda a: {"kind": a["kind"], "key": a["key"], "id": a.get("share_id")},
          sample="/api/integrations/x/nas/adopt", read_only=False),
+    Tool("list_nas_shares", "The NFS shares of every NAS connection with their source (server:/path, a line of the "
+                            "input `mounts` of the module nfs is `source /mount/point`). With machine: whether it may "
+                            "mount each (open: yes, pending = after the next nas-apply, no, unknown).", "GET",
+         lambda a: "/api/nas-shares", {"machine": S},
+         query=lambda a: {"machine": a["machine"]} if a.get("machine") else {}, sample="/api/nas-shares"),
+    Tool("share_nas_folder", "Let machines mount an NFS share of a NAS connection: adds them to a share Proxer "
+                             "manages, or writes a new share, with its dataset when there is none. One commit; the NAS "
+                             "changes with the next nas-apply job.", "POST",
+         lambda a: f"/api/integrations/{_q(a['id'])}/nas/share",
+         {"id": S, "path": {"type": "string", "description": "on the NAS: /mnt/<pool>/<name>"},
+          "machines": {"type": "array", "items": S}}, ["id", "path", "machines"], body=_pick("path", "machines"),
+         sample="/api/integrations/x/nas/share", read_only=False),
+    Tool("list_nas_updates", "Whether there is an update for the NAS itself (TrueNAS), per connection. The user "
+                             "installs it in TrueNAS; Proxer never does.", "GET",
+         lambda a: "/api/nas-updates" + ("?fresh=true" if a.get("fresh") else ""), {"fresh": {"type": "boolean"}},
+         sample="/api/nas-updates"),
+    Tool("get_own_backup", "The backups of Proxer itself (not of the machines): the archives in its container, the NFS "
+                           "share they are copied to, and how the last copy went.", "GET",
+         lambda a: "/api/own-backup", sample="/api/own-backup"),
+    Tool("run_own_backup", "Back up Proxer itself now, and copy the archive to the share when one is set.", "POST",
+         lambda a: "/api/own-backup/run", sample="/api/own-backup/run", read_only=False),
+    Tool("set_own_backup_target", "Copy every backup of Proxer itself to the NAS as well: nas (a TrueNAS connection) "
+                                  "with dataset (pool/name, created and shared for Proxer alone; run nas-apply for "
+                                  "that connection, then run_own_backup), or nfs (server:/path of a share).",
+         "POST", lambda a: "/api/own-backup/target",
+         {"nas": S, "dataset": S, "nfs": S,
+          "keep": {"type": "integer", "description": "copies that stay on the share, default 30, 0 = all"}},
+         body=_pick("nas", "dataset", "nfs", "keep"), sample="/api/own-backup/target", read_only=False),
     Tool("list_backups", "Every machine with its backups on Proxmox (time, storage, whether the backup server "
                          "verified it) and a state: ok, overdue, failed, missing, unknown, none; plus the jobs that "
                          "back it up. Start a vm-backup job to make one now.", "GET",

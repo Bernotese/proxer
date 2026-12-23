@@ -1464,6 +1464,7 @@ button.starting .icon { animation: led-pulse 1.4s ease-in-out infinite; }
 .net-conn .stack > p.warn { margin: 0; }
 .nas-alerts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .nas-alerts li { display: flex; gap: 10px; align-items: baseline; overflow-wrap: anywhere; }
+.nfs-shares { border: 1px solid var(--rule); border-radius: var(--r-2); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 .nas-machines { border: 1px solid var(--rule); border-radius: var(--r-2); margin: 0; padding: 8px 12px; display: flex; flex-wrap: wrap; gap: 4px 18px; max-height: 180px; overflow-y: auto; }
 
 /* --- service checks ------------------------------------------------------------------------------ */

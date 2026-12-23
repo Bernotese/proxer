@@ -186,10 +186,11 @@ export default function NasSection({ conn, said, canWrite, onSaved }: {
   useEffect(() => { load() }, [load, conn.config])
   useEffect(() => { api.machines().then(setVms).catch(() => {}) }, [])
 
-  const save = async (kind: NasShareKind, next: Spec[], key: string) => {
+  const save = async (kind: NasShareKind, next: Spec[], key: string, dataset?: string) => {
     setBusy(true); setError(null)
     try {
-      onSaved(await api.saveIntegration({ ...conn, config: { ...conn.config, [FIELD[kind]]: next } }))
+      const more = dataset ? { datasets: [...lists.datasets, { ...BLANK.dataset, name: dataset }] } : {}
+      onSaved(await api.saveIntegration({ ...conn, config: { ...conn.config, ...more, [FIELD[kind]]: next } }))
       setTouched((t) => new Set(t).add(`${kind}/${key.toLowerCase()}`))
       return null
     } catch (e) { return (e as Error).message } finally { setBusy(false) }
@@ -293,12 +294,12 @@ export default function NasSection({ conn, said, canWrite, onSaved }: {
         })}
       {editing && (
         <Editor
-          kind={editing.kind} spec={editing.spec} isNew={editing.index < 0} exists={editing.exists} vms={vms} paths={paths}
+          kind={editing.kind} spec={editing.spec} isNew={editing.index < 0} exists={editing.exists} vms={vms} paths={paths} known={!!rep && !rep.error}
           taken={(lists[FIELD[editing.kind]] as Spec[]).filter((_, i) => i !== editing.index).map((s) => nameOf(editing.kind, s))}
           onClose={() => setEditing(null)}
-          onSave={async (spec) => {
+          onSave={async (spec, dataset) => {
             const list = lists[FIELD[editing.kind]] as Spec[]
-            const problem = await save(editing.kind, editing.index < 0 ? [...list, spec] : list.map((s, i) => (i === editing.index ? spec : s)), nameOf(editing.kind, spec))
+            const problem = await save(editing.kind, editing.index < 0 ? [...list, spec] : list.map((s, i) => (i === editing.index ? spec : s)), nameOf(editing.kind, spec), dataset)
             if (!problem) setEditing(null)
             return problem
           }}
@@ -363,9 +364,9 @@ function Section({ title, kind, empty, head, rows, cells, editable, busy, onAdd,
 }
 
 // --- editors ----------------------------------------------------------------------------------------------
-function Editor({ kind, spec, isNew, exists, vms, paths, taken, onClose, onSave }: {
-  kind: NasShareKind; spec: Spec; isNew: boolean; exists: boolean; vms: MachineRef[]; paths: string[]; taken: string[]
-  onClose: () => void; onSave: (s: Spec) => Promise<string | null>
+function Editor({ kind, spec, isNew, exists, vms, paths, known, taken, onClose, onSave }: {
+  kind: NasShareKind; spec: Spec; isNew: boolean; exists: boolean; vms: MachineRef[]; paths: string[]; known: boolean; taken: string[]
+  onClose: () => void; onSave: (s: Spec, dataset?: string) => Promise<string | null>
 }) {
   const [start] = useState<Spec>(() => ({ ...BLANK[kind], ...spec }))
   const [value, setValue] = useState<Spec>(start)
@@ -382,10 +383,14 @@ function Editor({ kind, spec, isNew, exists, vms, paths, taken, onClose, onSave 
   const complete = kind === 'dataset' ? name.includes('/') && (ds.kind === 'filesystem' || !!ds.size_gib)
     : kind === 'smb' ? !!name && !!(value as NasSmbSpec).path
       : !!name && (nfs.everyone || nfs.machines.length + nfs.clients.length + nfs.networks.length > 0) && (nfs.access !== 'all' || !!nfs.map_user)
+  // a share for a folder that is no dataset yet: most of the time the dataset is what is missing
+  const path = kind === 'dataset' ? '' : (value as NasNfsSpec | NasSmbSpec).path.trim().replace(/\/+$/, '')
+  const missing = isNew && known && !paths.includes(path) ? /^\/mnt\/([^/\s]+(?:\/[^/\s]+)+)$/.exec(path)?.[1] : undefined
+  const [withDataset, setWithDataset] = useState(true)
   const submit = async () => {
     setSaving(true)
     leave()
-    const problem = await onSave(value)
+    const problem = await onSave(value, withDataset ? missing : undefined)
     if (problem) { setError(problem); setSaving(false) }
   }
   const what = kind === 'dataset' ? (ds.kind === 'volume' ? 'volume' : 'dataset') : KIND[kind]
@@ -396,6 +401,7 @@ function Editor({ kind, spec, isNew, exists, vms, paths, taken, onClose, onSave 
         {kind === 'dataset' && <DatasetFields d={ds} isNew={isNew} fixed={!isNew && exists} set={patch} />}
         {kind === 'nfs' && <NfsFields s={nfs} isNew={isNew} vms={vms} paths={paths} set={patch} />}
         {kind === 'smb' && <SmbFields s={value as NasSmbSpec} fixed={!isNew && exists} paths={paths} set={patch} />}
+        {missing && <label className="check"><input type="checkbox" checked={withDataset} onChange={(e) => setWithDataset(e.target.checked)} /> <span>Create the dataset <code>{missing}</code> too: the NAS has none there. Untick it when this is a folder inside another dataset.</span></label>}
         {twice && <p className="bad-text small" role="status">{name} is in the list already.</p>}
         <div className="row gap center modal-foot">
           <button className="primary" disabled={!complete || twice || saving || (!isNew && !dirty)} onClick={submit}>{saving ? 'Saving…' : isNew ? `Add ${what}` : 'Save'}</button>

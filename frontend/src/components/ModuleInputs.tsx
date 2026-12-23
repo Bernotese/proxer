@@ -1,9 +1,11 @@
 import { Field, ListInput } from './ui'
 import { SecretRefButton } from './SecretRef'
+import NfsShares from './NfsShares'
 import type { ModuleInput } from '../types'
 
-/** One module input as a form field, by its type. Secrets show whether a value is stored. */
-export function InputField({ name, spec, value, isSet, onChange }: { name: string; spec: ModuleInput; value: unknown; isSet: boolean; onChange: (v: unknown) => void }) {
+/** One module input as a form field, by its type. Secrets show whether a value is stored.
+ *  `module` and `machine`: whose input it is, for suggestions from what is connected (the NFS shares of a NAS). */
+export function InputField({ name, spec, value, isSet, module, machine, onChange }: { name: string; spec: ModuleInput; value: unknown; isSet: boolean; module?: string; machine?: string; onChange: (v: unknown) => void }) {
   const current = value ?? spec.default
   const label = (spec.label || name) + (spec.required ? ' *' : '')
   switch (spec.type) {
@@ -13,12 +15,17 @@ export function InputField({ name, spec, value, isSet, onChange }: { name: strin
       return <Field label={label} hint={spec.help || 'One per line'}><ListInput rows={3} value={current} onChange={onChange} /></Field>
     case 'text': {
       const text = String(current ?? '')
-      return <Field label={label} hint={spec.help}>
-        <div className="with-ref">
-          <textarea className="mono" rows={8} value={text} onChange={(e) => onChange(e.target.value)} />
-          <SecretRefButton multiline onInsert={(r) => onChange(text && !text.endsWith('\n') ? `${text}\n${r}\n` : `${text}${r}\n`)} />
-        </div>
-      </Field>
+      const add = (line: string) => onChange(`${text}${text && !text.endsWith('\n') ? '\n' : ''}${line}\n`)
+      const shares = module === 'nfs' && name === 'mounts'
+      return <>
+        {shares && <NfsShares text={text} machine={machine} onAdd={add} />}
+        <Field label={label} hint={spec.help}>
+          <div className="with-ref">
+            <textarea className="mono" rows={shares ? 4 : 8} value={text} placeholder={shares ? spec.placeholder : undefined} onChange={(e) => onChange(e.target.value)} />
+            <SecretRefButton multiline onInsert={add} />
+          </div>
+        </Field>
+      </>
     }
     case 'int':
       return <Field label={label} hint={spec.help}><input type="number" value={Number(current ?? 0)} onChange={(e) => onChange(Number(e.target.value))} /></Field>

@@ -46,7 +46,7 @@ def main(argv: list[str] | None = None) -> int:
     bk.add_argument("--stdin", action="store_true", help="with --set-passphrase: read your own passphrase from stdin")
     bk.add_argument("--force", action="store_true", help="with --set-passphrase: replace an existing passphrase file")
     rs = sub.add_parser("restore", help="restore a `proxer backup` archive (stop the service first)")
-    rs.add_argument("archive")
+    rs.add_argument("archive", help="a file, or a copy on the NAS: server:/share (the newest) or server:/share/FILE")
     rs.add_argument("--force", action="store_true", help="overwrite a non-empty workspace")
     rs.add_argument("--passphrase-file", help="file with the passphrase of an encrypted archive (default: "
                     "$PROXER_BACKUP_PASSPHRASE_FILE or /etc/proxer/backup.pass if it exists, else you are asked)")
@@ -769,18 +769,33 @@ def _doctor() -> int:
 def _backup(dest: str | None, keep: int) -> int:
     from pathlib import Path
 
-    from .backup import ENC_SUFFIX, create_backup, default_dest
+    from .backup import ENC_SUFFIX, create_backup
     from .config import BACKUP_PASSPHRASE_FILE, CONFIG_DIR, VAULT_KEY_FILE, WORKSPACE
+    from .nasbackup import CopyError, back_up
 
+    copy = None
     try:
-        out = create_backup(WORKSPACE, CONFIG_DIR, Path(dest) if dest else default_dest(WORKSPACE), keep,
-                            vault_key=VAULT_KEY_FILE, passphrase_file=BACKUP_PASSPHRASE_FILE)
+        if dest:  # an extra backup in a place of its own: no copy
+            out = create_backup(WORKSPACE, CONFIG_DIR, Path(dest), keep, vault_key=VAULT_KEY_FILE,
+                                passphrase_file=BACKUP_PASSPHRASE_FILE)
+        else:
+            out, copy = back_up(WORKSPACE, CONFIG_DIR, keep, vault_key=VAULT_KEY_FILE,
+                                passphrase_file=BACKUP_PASSPHRASE_FILE)
+    except CopyError as e:
+        print(e.archive)
+        print(e, file=sys.stderr)
+        if not sys.stderr.isatty():
+            _tell_backup_failed(e)
+        return 1
     except (OSError, ValueError) as e:
         print(e, file=sys.stderr)
         if not sys.stderr.isatty():  # the nightly timer: nobody is there to read it
             _tell_backup_failed(e)
         return 1
     print(out)
+    if copy:
+        print(f"Copied to {copy['target']}" + (f": {copy['error']}" if copy["error"] else f" ({copy['copies']} there)"),
+              file=sys.stderr)
     if out.name.endswith(ENC_SUFFIX):
         print(f"Encrypted with the passphrase in {BACKUP_PASSPHRASE_FILE}. That file is not in the archive: "
               "without the passphrase the archive cannot be restored.", file=sys.stderr)
@@ -793,13 +808,15 @@ def _backup(dest: str | None, keep: int) -> int:
 def _tell_backup_failed(e: Exception) -> None:
     """The channels that subscribed to ``backup_failed``. The service is not asked: it may be down too."""
     from .config import VAULT_KEY_FILE, WORKSPACE
+    from .nasbackup import CopyError
     from .notifications import Message, Notifier
     from .store import Store
     from .vault import Vault
 
     try:
         notifier = Notifier(Store(WORKSPACE), Vault(WORKSPACE / ".proxer" / "vault.enc", VAULT_KEY_FILE))
-        reason = (e.strerror if isinstance(e, OSError) else None) or type(e).__name__
+        reason = str(e) if isinstance(e, CopyError) else \
+            (e.strerror if isinstance(e, OSError) else None) or type(e).__name__
         msg = Message("Backup failed: Proxer itself", [f"Reason: {reason}", "Details: journalctl -u proxer-backup"],
                       "settings", data={"backup": "proxer", "reason": reason})
         if told := notifier.emit("backup_failed", msg):
@@ -872,6 +889,30 @@ def _unreadable(e: PermissionError, given: list[str | None]) -> str:
 
 
 def _restore(archive: str, force: bool, passphrase_file: str | None = None, backup_token: bool = False) -> int:
+    from .backup import is_encrypted
+    from .config import WORKSPACE
+    from .nasbackup import fetch, is_source
+
+    if not is_source(archive):
+        return _restore_file(archive, force, passphrase_file, backup_token)
+    try:
+        WORKSPACE.parent.mkdir(parents=True, exist_ok=True)
+        fetched = fetch(archive, WORKSPACE.parent)
+    except (OSError, ValueError) as e:
+        print(e, file=sys.stderr)
+        return 1
+    try:
+        if not is_encrypted(fetched):  # only the passphrase proves that it is from Proxer
+            print(f"{archive} is not an encrypted backup. From a share only encrypted ones are restored; copy the file "
+                  "here yourself if you know where it is from.", file=sys.stderr)
+            return 1
+        print(f"Fetched {fetched.name.split('-', 2)[-1]} from {archive}", file=sys.stderr)
+        return _restore_file(str(fetched), force, passphrase_file, backup_token)
+    finally:
+        fetched.unlink(missing_ok=True)
+
+
+def _restore_file(archive: str, force: bool, passphrase_file: str | None, backup_token: bool) -> int:
     from pathlib import Path
 
     from .backup import PassphraseRequired, WrongPassphrase, is_encrypted, restore_backup

@@ -62,7 +62,8 @@ AGENTS.md             guide for people and AIs; rewritten on every start
                       osv/ (advisory cache), ssh/, certificates.json (per certificate: last
                       attempt, result, error, expiry, pending deploy job), subnet-scans.json
                       (addresses that answered the last scan), hub/ (cached indexes), restore-tests/ (reports),
-                      apps.json (published addresses), survey.json, analysis.json, git-sync.json, notify.json
+                      apps.json (published addresses), survey.json, analysis.json, git-sync.json, notify.json,
+                      own-backup.json (how the last copy on the NAS went)
 ```
 
 Next to the workspace, `/var/lib/proxer/acme/{production,staging,server-<host>-<hash>}/{config,work,logs}`
@@ -353,6 +354,18 @@ Identities are the full dataset name, the path of an NFS share and the name of a
 every step and is void when the NAS reports another host id. The overview is read live and cached for ten seconds; a part
 that fails is null and named in `notes`.
 
+`GET /api/nas-shares` joins the shares on the NAS with the wanted ones and says per machine whether its address is let in;
+the form of the module `nfs` builds its choices from it. `POST .../nas/share` only changes the connection, a `nas-apply` run
+does the rest. `GET /api/nas-updates` keeps its answer in the connection's state for six hours.
+
+**Copies of Proxer's own backup (`nasbackup.py`, `nfs3.py`, `own_backup_api.py`).** An unprivileged container cannot mount
+NFS, so `nfs3.py` is a small NFSv3 client: portmap, mountd and nfsd over TCP, `AUTH_SYS` as root, from a source port below
+1024 (servers demand one), which is why the services and the `proxer` command keep `CAP_NET_BIND_SERVICE`. A copy is written
+as `<name>.part`, read back, compared by SHA-256 and renamed; then the oldest beyond `keep` go, matched by the strict name of
+an archive. A plain archive is never sent, and none is restored from a share. A lock
+(`.proxer/own-backup.lock`) keeps service and command apart, the file `.proxer-owner` on the share two installations. The result is in `.proxer/own-backup.json`. Faked in `tests/fakenfs.py` with real
+sockets.
+
 **Backups (`integrations/pbs.py`, `engine/backups.py`, `backups_api.py`).**
 Capability `backup`; the provider `pbs` speaks the REST API of Proxmox Backup Server 4 (ticket login or API token). It has
 no method that removes a backup or a datastore. Faked in `tests/fakepbs.py`.
@@ -636,6 +649,12 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/integrations/{id}/nas` | NAS connection, without asking the NAS: the last check or apply (`report`: `items`, `counts`) and the wanted NFS shares with their machines resolved (`nfs`) |
 | GET | `/api/integrations/{id}/nas/overview` | Read from the NAS now (at most ten seconds old): `system`, `pools`, `disks`, `alerts`, `load`, `update`; null parts are explained in `notes` |
 | POST | `/api/integrations/{id}/nas/adopt` | Take over a dataset or share `{kind, key, id}`: a conflict becomes Proxer's, anything else is also written into the connection (one commit). 409 when it is gone, 422 when an entry cannot hold its settings. Changes nothing on the NAS |
+| GET | `/api/nas-shares[?machine=NAME]` | NFS shares of every enabled NAS: `source`, `state`, `managed`, and with `machine` whether it may mount it (`open`: yes, pending, no, unknown). `nas`: the connections, with `error` when one did not answer |
+| POST | `/api/integrations/{id}/nas/share` | `{path, machines}`: let machines mount a share, or want a new one with its dataset. One commit, nothing on the NAS before `nas-apply`. 409 for a share that is not Proxer's or a machine without address |
+| GET | `/api/nas-updates[?fresh=true]` | Per NAS: installed version, available update, release notes. Asked at most every six hours; Proxer never installs one |
+| GET | `/api/own-backup` | Backups of Proxer itself: `local`, `encrypted`, `target`, how the `last` copy went |
+| POST | `/api/own-backup/run` | Back up now and copy. 502 when only the copy failed |
+| POST | `/api/own-backup/target` | Admin: `{nas, dataset}` or `{nfs}`, and `keep`. With a NAS, the answer's `apply` is the connection to run `nas-apply` for |
 | GET | `/api/backups[?fresh=true]` | Machines with `state` (ok, overdue, failed, missing, unknown, none), newest backups and covering jobs; backup storages and connections. At most ten seconds old. Limited accounts see their machines only |
 | GET | `/api/backups/servers/{id}` | A backup server, read now: `version`, `node`, `datastore` (space, `dedup`), `runs` (gc, prune, verify), last `report`, the `command` for the Proxmox host |
 | GET | `/api/restore-tests[?machine=]` | Restore tests, newest first; `network`: what is missing before one can run, with the `command` for the Proxmox host |

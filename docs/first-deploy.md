@@ -182,7 +182,8 @@ every VM next to your keys, so Proxer can log in even when a machine has its own
 - **Backups**: `proxer backup` writes `/var/lib/proxer/backups/proxer-<date>.tar.gz.enc` with the
   workspace (git history, module secrets, job logs) and `/etc/proxer` (API token, SSH key,
   login), encrypted with the passphrase in `/etc/proxer/backup.pass`. A systemd timer runs it
-  daily and keeps 14. Copy them off the host, or back up the whole container with vzdump.
+  daily and keeps 14. Let Proxer copy them to a NAS as well (page **Backups**, card *Proxer itself*,
+  [user guide](user-guide.md#copies-on-the-nas)), or back up the whole container with vzdump.
   Without the passphrase file (an install from before 0.8) the archive is a plain `.tar.gz` and
   `proxer doctor` warns; `proxer backup --set-passphrase` turns encryption on.
 - **Restore** into a fresh container: copy the archive to a place the `proxer` user can read, then

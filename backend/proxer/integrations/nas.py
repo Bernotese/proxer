@@ -326,6 +326,10 @@ class NasProvider(Provider):
         ``load``. A part the credentials may not read, or that fails, is None and named in ``notes``."""
         raise NotImplementedError
 
+    def update_status(self) -> dict[str, Any]:
+        """``version`` and ``update`` (available, url, error) alone, as in the overview."""
+        raise NotImplementedError
+
     def list_pools(self) -> list[str]:
         raise NotImplementedError
 

@@ -11,6 +11,7 @@ import { useRole } from '../me'
 import { go } from '../router'
 import type { BackupGuide, BackupMachine, BackupOverview, BackupServer, BackupSetup, BackupSetupIn, BackupState, BackupStep, JobAction, PbsKeep, PbsRun, RestoreTestBrief, RestoreTestList } from '../types'
 import { ago, describeCron, when } from './jobUtils'
+import OwnBackupCard from './OwnBackup'
 import { RestoreDialog } from './RestoreDialog'
 import { LastTest, RestoreTestsCard, TestDialog } from './RestoreTests'
 
@@ -42,6 +43,7 @@ export default function Backups() {
   const [loading, setLoading] = useState(true)
   const [open, setOpen] = useState<string | null>(null)
   const [form, setForm] = useState(false)
+  const [asked, setAsked] = useState(0)
   const [tests, setTests] = useState(() => seen<RestoreTestList>('/api/restore-tests'))
   const [restoring, setRestoring] = useState<{ machine: BackupMachine; backup?: string } | null>(null)
   const [testing, setTesting] = useState<string | true | null>(null)
@@ -90,7 +92,7 @@ export default function Backups() {
           <p>Backups of whole machines, made by Proxmox and kept on a Proxmox Backup Server. The backup server stores equal blocks once, so many backups need little space, and thins out old ones itself.</p>
         </div>
         <div className="row gap">
-          <button disabled={loading} onClick={() => { setLoading(true); void load(true) }}>{loading ? 'Reading…' : 'Refresh'}</button>
+          <button disabled={loading} onClick={() => { setLoading(true); setAsked((n) => n + 1); void load(true) }}>{loading ? 'Reading…' : 'Refresh'}</button>
           {canWrite && connected && !unfinished && <button className="primary" title="Back up every machine now, one after the other" onClick={() => run('vm-backup')}><Icon name="play" />Back up all now</button>}
         </div>
       </header>
@@ -141,6 +143,7 @@ export default function Backups() {
         {restoring && <RestoreDialog {...restoring} onClose={() => setRestoring(null)} />}
         {testing && <TestDialog machines={testable} machine={testing === true ? undefined : testing} onClose={() => setTesting(null)} />}
         {data && !limited && data.connections.map((c) => <Server key={c.id} {...c} onRun={canWrite ? (action) => run(action, c.id) : undefined} />)}
+        {!limited && <OwnBackupCard refresh={asked} />}
         {data && data.storages.some((s) => !data.connections.some((c) => c.storage === s.storage)) && (
           <Card title="Other backup storages in Proxmox">
             <ul className="nas-alerts">

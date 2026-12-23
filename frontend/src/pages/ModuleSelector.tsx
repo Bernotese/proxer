@@ -93,7 +93,7 @@ export default function ModuleSelector({ name, modules, getsBaseline, baseline, 
                         </div>
                       )}
                       {inputs.map(([key]) => (
-                        <InputField key={key} name={key} spec={inputOf(mod, s, key)} value={s.inputs[key]} isSet={isStored(secretsSet, s, key)}
+                        <InputField key={key} name={key} module={mod.id} machine={name} spec={inputOf(mod, s, key)} value={s.inputs[key]} isSet={isStored(secretsSet, s, key)}
                           onChange={(val) => setInput(s, key, val)} />
                       ))}
                       {removable && (

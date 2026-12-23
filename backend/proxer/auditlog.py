@@ -109,6 +109,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "POST /api/integrations/{integration_id}/proxy/adopt": ("connection", "Took over a proxy host on"),
     "POST /api/integrations/{integration_id}/proxy/import": ("connection", "Imported proxy hosts of"),
     "POST /api/integrations/{integration_id}/nas/adopt": ("connection", "Took over a NAS item on"),
+    "POST /api/integrations/{integration_id}/nas/share": ("connection", "Opened an NFS share to machines on"),
     "POST /api/secrets": ("secret", "Created secret"),
     "PUT /api/secrets/{name:path}": ("secret", "Saved secret"),
     "DELETE /api/secrets/{name:path}": ("secret", "Deleted secret"),
@@ -120,6 +121,8 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "DELETE /api/secret-envs/{env_id}": ("secret", "Deleted secret environment"),
     "POST /api/discord/webhooks": ("secret", "Stored Discord webhook"),
     "POST /api/backups/setup": ("backup", "Set up the backup server"),
+    "POST /api/own-backup/run": ("backup", "Backed up Proxer itself"),
+    "POST /api/own-backup/target": ("backup", "Set where the backups of Proxer itself are copied to"),
     "POST /api/restore-tests/{test_id}/notes": ("backup", "Added a note to restore test"),
     "POST /api/restore-tests/{test_id}/finish": ("backup", "Closed restore test"),
 }
