@@ -757,7 +757,8 @@ def test_api_catalog_install_update_remove(api):
     assert set(cat) == {"sources", "modules", "images", "sets", "app_sets", "updates"} and cat["updates"] == 0
     hello = next(m for m in cat["modules"] if m["id"] == "hello")
     assert set(hello) == {"id", "name", "description", "category", "icon", "homepage", "os", "requires", "conflicts",
-                          "latest", "versions", "min_proxer", "compatible", "source", "installed", "update"}
+                          "latest", "versions", "min_proxer", "compatible", "source", "installed", "update",
+                          "helper_for", "helper"}
     assert set(cat["images"][0]) == {"id", "name", "description", "os", "version", "min_proxer", "compatible",
                                      "source", "image", "installed", "update"}
     pv = c.get("/api/hub/modules/hello-web").json()
@@ -775,6 +776,7 @@ def test_api_catalog_install_update_remove(api):
 
     # GET /api/modules gains the hub field; modules inside Proxer are not from a hub
     mods = {m["id"]: m for m in c.get("/api/modules").json()}
+    assert mods["hello"]["helper_for"] == [] and mods["mariadb"]["helper"] == "mysql-database"
     assert mods["hello"]["hub"] == {"state": "hub", "version": "1.0.0", "source": URL, "update": None}
     assert mods["docker"]["hub"] == {"state": "own", "version": None, "source": None, "update": None}
     assert c.get("/api/modules/hello").json()["hub"]["state"] == "hub"

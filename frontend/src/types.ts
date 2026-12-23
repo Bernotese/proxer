@@ -31,7 +31,9 @@ export type Module = {
   used_by: string[]; in_baseline: boolean; drift_on: string[]; overrides: boolean
   /** Where the module comes from and whether the hub has a newer version (docs/hub.md). */
   hub?: ModuleHub
-}
+} & Helper
+/** Modules Proxer adds to a database server for an app. `helper_for`: this is one, for these servers; `helper`: the one of this server. */
+export type Helper = { helper_for?: string[]; helper?: string | null }
 /** `hub`: from the hub, unchanged. `modified`: from the hub, changed here. `own`: written here. */
 export type HubState = 'hub' | 'modified' | 'own'
 export type ModuleHub = { state: HubState; version: string | null; source: string | null; update: string | null }
@@ -390,7 +392,7 @@ export type HubModule = {
   installed: HubInstalled | null
   /** the version an update would install */
   update: string | null
-}
+} & Helper
 export type HubImage = {
   id: string; name: string; description: string; os: string; version: string; min_proxer: string; compatible: boolean
   source: string; image: Image; installed: HubInstalled | null; update: string | null

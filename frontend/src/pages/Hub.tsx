@@ -55,7 +55,8 @@ export function HubView({ onChanged }: { onChanged: () => void }) {
   const done = (msg: string) => { setOpen(null); setOpenSet(null); setUpload(false); setNote(msg); load(); onChanged() }
 
   if (!hub) return <><ErrorBox error={error} />{!error && <p className="muted">Reading the hub…</p>}</>
-  const list = hub.modules
+  // what Proxer adds by itself is no choice: shown only when it has an update
+  const list = hub.modules.filter((m) => !m.helper_for?.length || !!m.update)
   const categories = [...new Set(list.map((m) => m.category))].sort()
   const test = HUB_FILTERS.find(([f]) => f === filter)![2]
   const q = query.trim().toLowerCase()

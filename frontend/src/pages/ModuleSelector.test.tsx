@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Module, ModuleSelection } from '../types'
 import { workspaceModule } from './hubFixtures'
+import { pickable } from '../modules'
 import ModuleSelector from './ModuleSelector'
 
 const calls = vi.hoisted(() => ({ startJob: vi.fn() }))
@@ -43,6 +44,14 @@ afterEach(async () => {
   await act(async () => root.unmount())
   box.remove()
   vi.unstubAllGlobals()
+})
+
+describe('modules Proxer adds by itself', () => {
+  it('are no choice, unless one was chosen before', () => {
+    const helper = { ...plain, id: 'postgresql-database', helper_for: ['postgresql'] } as Module
+    expect(pickable([plain, helper]).map((m) => m.id)).toEqual(['motd'])
+    expect(pickable([plain, helper], [{ id: 'postgresql-database' }]).map((m) => m.id)).toEqual(['motd', 'postgresql-database'])
+  })
 })
 
 describe('several copies of a module', () => {

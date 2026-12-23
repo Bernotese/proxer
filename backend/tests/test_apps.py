@@ -424,6 +424,11 @@ def test_a_restored_machine_brings_the_version_of_that_time_back(monkeypatch):
     assert back["version"] == "1" and appupdate.at(back, 1990)["version"] == "2"
 
 
+def test_modules_proxer_adds_for_a_database():
+    assert appsets.helper_info("mysql-database") == {"helper_for": ["mariadb", "mysql"], "helper": None}
+    assert appsets.helper_info("postgresql") == {"helper_for": [], "helper": "postgresql-database"}
+
+
 def test_the_first_run_is_remembered_whoever_does_it(c, monkeypatch):  # noqa: F811
     e = c.main.engine
     for v, db in (("4.0.0", "postgres:17"), ("6.0.0", "postgres:18")):

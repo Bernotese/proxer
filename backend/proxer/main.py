@@ -60,7 +60,7 @@ from .config import (
 )
 from .doctor import run_checks
 from .engine import EngineError, containers, restore
-from .engine.appsets import APP_SECRETS, AppSet, AppSetError
+from .engine.appsets import APP_SECRETS, AppSet, AppSetError, helper_info
 from .engine.cron import validate as validate_cron
 from .engine.modules import (
     Module,
@@ -976,7 +976,7 @@ NOT_FROM_HUB = {"state": "own", "version": None, "source": None, "update": None}
 def _module_out(m: Module, used: dict, base_ids: set, drift: dict, from_hub: dict[str, dict] | None = None) -> dict:
     if from_hub is None:
         from_hub = hub.modules_info()
-    return {**m.public(), "used_by": used.get(m.id, []), "in_baseline": m.id in base_ids,
+    return {**m.public(), **helper_info(m.id), "used_by": used.get(m.id, []), "in_baseline": m.id in base_ids,
             "drift_on": drift.get(m.id, []),
             "overrides": False,  # up to 0.12: a workspace copy of a module that shipped inside Proxer
             "hub": from_hub.get(m.id) or NOT_FROM_HUB}  # where the module came from (docs/hub.md)
