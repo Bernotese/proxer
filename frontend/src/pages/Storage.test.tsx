@@ -70,8 +70,8 @@ describe('storage', () => {
   })
 
   const space = (over: Partial<SpaceReport> = {}): SpaceReport => ({ storages: null, jobs: [], machines: [
-    { name: 'db', checked: Date.now() / 1000, error: 'not reachable over SSH', disks: [] },
-    { name: 'web', checked: Date.now() / 1000, error: null, disks: [
+    { name: 'db', checked: Date.now() / 1000, read: Date.now() / 1000, error: 'not reachable over SSH', disks: [] },
+    { name: 'web', checked: Date.now() / 1000, read: Date.now() / 1000, error: null, disks: [
       { name: '/', type: 'ext4', size: 10 * 2 ** 30, used: 9 * 2 ** 30, free: 2 ** 30, percent: 90, limit: 85, low: true }] }], ...over })
 
   it('shows the disks of the machines, and creates the job that warns', async () => {
@@ -84,9 +84,17 @@ describe('storage', () => {
     expect(rows[0].querySelector('.led-warn')).not.toBeNull()
     expect(rows[1].textContent).toMatch(/db.*not reachable over SSH/)
     await act(async () => { button('Warn me')!.click() })
-    expect(calls.saveJobDef).toHaveBeenCalledWith(expect.objectContaining({ id: 'disk-space', triggers: { schedules: ['0 * * * *'], api: false } }))
+    expect(calls.saveJobDef).toHaveBeenCalledWith(expect.objectContaining({ id: 'disk-space', triggers: { schedules: ['0 * * * *'], api: false } }), true)
     expect(button('Warn me')).toBeUndefined()
     expect(box.textContent).toContain('Watched by Disk space (every hour at :00)')
+  })
+
+  it('says when a check failed without a finding, with its run', async () => {
+    calls.space = async () => space({ machines: [] })
+    calls.startJob = async () => ({ id: '0a1b2c', status: 'failed' })
+    await show()
+    await act(async () => { button('Check now')!.click() })
+    expect(box.querySelector('[role="alert"] a')!.getAttribute('href')).toBe('#/jobs/0a1b2c')
   })
 
   it('a viewer sees the disks but starts nothing', async () => {

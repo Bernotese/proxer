@@ -177,6 +177,7 @@ class Engine:
                 # Also after a replace: the rebuilt guest has a new host key and maybe a new address.
                 self.forget_host_key(name, vmid)
                 self.service_state.forget(name)  # nothing of what was checked is installed there yet
+                self.space_state.forget(name)
                 self.open.created(name, vmid)
                 self.store.record_address(name, vmid, [])
                 self.store.set_vmid(name, vmid)
@@ -211,6 +212,7 @@ class Engine:
                     for name, vmid in applier.destroyed:
                         self.forget_host_key(name, vmid)
                         self.service_state.forget(name)
+                        self.space_state.forget(name)
                         self.open.orphan_gone(name, vmid)
                         if (out.get(name) or {}).get("vm_id") in (vmid, str(vmid)):
                             out.pop(name, None)
@@ -278,6 +280,7 @@ class Engine:
                     applier.destroy(vp.vmid or 0, vp.node, vp.vm.name, container=vp.vm.is_container)
                     self.forget_host_key(vp.vm.name, vp.vmid)
                     self.service_state.forget(vp.vm.name)
+                    self.space_state.forget(vp.vm.name)
                     self.open.destroyed(vp.vm.name)
                     out = self.store.load_outputs()
                     out.pop(vp.vm.name, None)

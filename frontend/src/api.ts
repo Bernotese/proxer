@@ -252,7 +252,7 @@ export const api = {
   jobDefs: () => req<{ jobs: JobDefOut[]; broken: Record<string, string> }>('GET', '/api/job-defs'),
   usage: (kind: UsageKind, id: string) => req<Usage>('GET', `/api/usage/${kind}/${encodeURIComponent(id)}`),
   jobDef: (id: string) => req<JobDefOut>('GET', `/api/job-defs/${encodeURIComponent(id)}`),
-  saveJobDef: (jd: JobDef) => req<JobDefOut>('PUT', `/api/job-defs/${encodeURIComponent(jd.id)}`, jd),
+  saveJobDef: (jd: JobDef, create = false) => req<JobDefOut>('PUT', `/api/job-defs/${encodeURIComponent(jd.id)}${create ? '?create=true' : ''}`, jd),
   deleteJobDef: (id: string) => req<{ ok: boolean }>('DELETE', `/api/job-defs/${encodeURIComponent(id)}`),
   runJobDef: (id: string, params: Record<string, unknown> = {}) => req<Job>('POST', `/api/job-defs/${encodeURIComponent(id)}/run`, { params }),
   previewHosts: (scope: HostScope) => req<HostPreview>('POST', '/api/job-defs/preview-hosts', scope),

@@ -232,13 +232,14 @@ def run_events(job: Any, final: str) -> dict[str, list[str]]:
         out["certificate_issued"] = list(dict.fromkeys(issued))
     if final == "succeeded" and (job.action == "pipeline" or job.action not in LOOKING):
         out["run_succeeded"] = []
+    # also of a cancelled run: the next check knows these disks already and does not report them again
+    if low := [f"{e.get('vm') or 'storage'} {e['disk']} ({e.get('percent')}%)" for e in list(job.events)
+               if e.get("type") == "space" and e.get("status") == "full" and e.get("new")]:
+        out["space_low"] = low
     if final == "cancelled":
         return out
     if final == "failed":
         out["run_failed"] = []
-    if low := [f"{e.get('vm') or 'storage'} {e['disk']} ({e.get('percent')}%)" for e in list(job.events)
-               if e.get("type") == "space" and e.get("status") == "full" and e.get("new")]:
-        out["space_low"] = low
     by_action = {"image-build": "image_failed", "certificate": "certificate_failed", "backup": "backup_failed",
                  "vm-backup": "backup_failed", "restore-test": "restore_failed"}
     for stage in (job.pipeline or {}).get("stages", []):
@@ -360,11 +361,18 @@ def _space_as_before(job: Any) -> bool:
     """A scheduled run in which nothing failed but space checks, and those found only what they found before."""
     if job.source != "schedule" or job.action != "pipeline":
         return False
+    found = [e for e in list(job.events) if e.get("type") == "space"]
+    if any(e.get("new") for e in found):
+        return False
+    bad = {e.get("vm") for e in found if e.get("status") in ("full", "error")}  # None: the storages of Proxmox
     failed = [st for stage in (job.pipeline or {}).get("stages", []) for st in stage.get("steps", [])
               if st.get("status") == "failed"]
-    return bool(failed) and all(st.get("action") == "space-check" for st in failed) \
-        and not any(e.get("type") == "space" and e.get("new") for e in list(job.events)) \
-        and any(e.get("type") == "space" and e.get("status") in ("full", "error") for e in list(job.events))
+    for st in failed:
+        # a failure no finding explains, such as a machine that is gone, is news
+        hosts = {h for h, s in (st.get("host_status") or {}).items() if s == "failed"}
+        if st.get("action") != "space-check" or not (hosts <= bad if hosts else None in bad):
+            return False
+    return bool(failed)
 
 
 # --- the notifier ----------------------------------------------------------------------------------

@@ -7,7 +7,7 @@ from test_api import env  # noqa: F401
 from proxer.engine import space
 from proxer.engine.ssh import LocalConnection, Result
 from proxer.models import JobDef, check_options
-from proxer.notifications import run_events
+from proxer.notifications import _space_as_before, run_events
 
 DF = """Filesystem                1024-blocks      Used Available Capacity Mounted on
 /dev/sda1                    10000000   {used}   {free}      91% /
@@ -47,6 +47,9 @@ def test_df():
     # datasets of one pool share its space: the one that uses most stands for it
     zfs = "rpool/a zfs 1000 100 900 10% /a\nrpool/b zfs 1900 1000 900 53% /b\ntank/x zfs 1000 500 500 50% /x"
     assert [d["name"] for d in space.parse_df(zfs)] == ["/b", "/x"]
+    assert [d["id"] for d in space.parse_df(zfs)] == ["zfs:rpool", "zfs:tank"]
+    quota = space.parse_df(zfs + "\nrpool/q zfs 100 90 10 90% /q")
+    assert {d["name"]: d["id"] for d in quota} == {"/b": "zfs:rpool", "/q": "zfs:rpool:/q", "/x": "zfs:tank"}
     # reserved blocks: full for everybody but root
     assert space.parse_df("/dev/sda1 ext4 1000 950 -50 100% /")[0]["percent"] == 100
     assert space.percent(849, 151) == 84 and space.percent(0, 0) == 0
@@ -92,6 +95,20 @@ def test_a_problem_is_new_once(tmp_path):
     assert s.load()["machines"] == {}
 
 
+def test_two_limits_and_a_pool_with_another_dataset_in_front(tmp_path):
+    s = space.SpaceState(tmp_path / "space.json")
+
+    def at(limit, percent=90, name="/a"):
+        d = s.record("web", [{"id": "zfs:rpool", "name": name, "percent": percent}], None, limit)["disks"][0]
+        return d["new"], d["low"], d["limit"]
+
+    assert at(85) == (True, True, 85)
+    assert at(95) == (False, True, 85)  # the other job does not take the alarm back
+    assert at(85, name="/b") == (False, True, 85)
+    assert at(95, 84) == (False, True, 85) and at(95, 83) == (False, False, 95)
+    assert at(85) == (True, True, 85)
+
+
 def test_options():
     assert check_options("space-check", {"max_used": 90, "storages": False}) == {"max_used": 90, "storages": False}
     for bad in ({"max_used": 100}, {"max_used": "90"}, {"limit": 3}):
@@ -125,6 +142,14 @@ def save_job(c, options, hosts=None):
         {"name": "space", "action": "space-check", "hosts": hosts or {"all": True}, "options": options}]}],
         "triggers": {"schedules": ["0 * * * *"]}})
     assert r.status_code == 200, r.text
+
+
+def test_create_only(app):
+    save_job(app, {})
+    jd = app.get("/api/job-defs/disk-space").json()["job"]
+    r = app.put("/api/job-defs/disk-space?create=true", json=jd | {"name": "other"})
+    assert r.status_code == 409 and app.get("/api/job-defs/disk-space").json()["job"]["name"] != "other"
+    assert app.put("/api/job-defs/two?create=true", json=jd | {"id": "two"}).status_code == 200
 
 
 def test_run_by_hand(app):
@@ -187,12 +212,17 @@ def test_one_message_until_there_is_space_again(app):
 
     run = scheduled()
     assert run.status == "failed" and len(run_events(run, "failed")["space_low"]) == 2
+    assert list(run_events(run, "cancelled")) == ["space_low"]
     assert [n for n, _ in told] == ["new", "old"]
     assert told[0][1].title.startswith("Disk almost full: ") and "web / (91%)" in told[0][1].title
     assert scheduled().status == "failed" and told == []
     c.guest.res = Result(255, "", "gone")
     assert scheduled().status == "failed" and [n for n, _ in told] == ["new", "old"]
     assert scheduled().status == "failed" and told == []
+    # a failure that no finding explains is told
+    run = scheduled()
+    run.pipeline["stages"][0]["steps"][0]["host_status"]["gone"] = "failed"
+    assert not _space_as_before(run)
     c.guest.res = Result(0, df(1_000_000, 9_000_000), "")
     assert scheduled().status == "succeeded" and told == []
     c.guest.res = Result(0, df(), "")

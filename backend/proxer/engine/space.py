@@ -8,7 +8,8 @@ A check only reads: ``df`` on a machine, the resource list of Proxmox for the st
      "storages": {"checked": ..., "error": null, "disks": [{"name": "local-lvm", ...}]}}
 
 A problem is ``new`` when the check before did not have it, so a job that looks every hour reports it once. A disk
-counts as solved only MARGIN points below the limit: one that moves around the limit is not news every time.
+counts as solved only MARGIN points below the limit it was reported for: one that moves around the limit is not news
+every time, nor one that two jobs watch with different limits.
 """
 from __future__ import annotations
 
@@ -56,9 +57,18 @@ def parse_df(text: str) -> list[dict[str, Any]]:
         free = max(0, int(m[5])) * 1024
         row = {"name": mount, "type": kind, "size": size, "used": used, "free": free, "percent": percent(used, free)}
         key = (device.split("/")[0], free) if kind == "zfs" else (device,)
+        row["id"] = f"zfs:{key[0]}:{mount}" if kind == "zfs" else mount
         old = found.get(key)
         if old is None or (used > old["used"] if kind == "zfs" else len(mount) < len(old["name"])):
             found[key] = row
+    # Which dataset stands for a pool changes with what they use; the pool is the same disk all the time. A dataset
+    # with a quota has free space of its own and stays a disk of its own.
+    pools: dict[str, dict[str, Any]] = {}
+    for (device, *_), row in found.items():
+        if row["type"] == "zfs" and row["free"] >= pools.get(device, row)["free"]:
+            pools[device] = row
+    for device, row in pools.items():
+        row["id"] = f"zfs:{device}"
     return sorted(found.values(), key=lambda d: d["name"])
 
 
@@ -93,9 +103,10 @@ def storages(resources: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], lis
 
 
 class SpaceState:
+    _lock = threading.Lock()  # one for all: the store forgets a machine through an object of its own
+
     def __init__(self, path: Path):
         self.path = path
-        self._lock = threading.Lock()
 
     def load(self) -> dict[str, Any]:
         data = load_json(self.path, {})
@@ -120,15 +131,18 @@ class SpaceState:
         with self._lock:
             data = self.load()
             old = (data["machines"].get(machine) if machine is not None else data["storages"]) or {}
-            before = {d["name"]: d for d in old.get("disks") or []}
+            before = {d.get("id", d["name"]): d for d in old.get("disks") or []}
             rows, new = [], []
             for d in disks:
-                known = bool((before.get(d["name"]) or {}).get("low"))
-                full = d["percent"] >= limit
-                rows.append({**d, "limit": limit, "low": full or (known and d["percent"] > limit - MARGIN)})
+                was = before.get(d.get("id", d["name"])) or {}
+                known, full = bool(was.get("low")), d["percent"] >= limit
+                told = int(was.get("limit") or limit)  # the limit it was reported for
+                low = full or (known and d["percent"] > told - MARGIN)
+                rows.append({**d, "limit": min(told, limit) if known and low else limit, "low": low})
                 if full and not known:
                     new.append(d["name"])
-            entry = {"checked": time.time(), "error": error,
+            now = time.time()
+            entry = {"checked": now, "read": now if error is None else old.get("read"), "error": error,
                      "disks": rows if error is None else list(old.get("disks") or [])}
             if machine is None:
                 data["storages"] = entry

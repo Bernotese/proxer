@@ -59,6 +59,10 @@ def test_a_limited_account_sees_its_machines_only(team):
         {"vm": n, "level": "guest", "module": "timezone"} for n in ("test01", "prod01")]})
     for n in ("test01", "prod01"):
         c.main.store.save_update(n, {"vm": n})
+        c.main.engine.space_state.record(n, [{"name": "/", "percent": 90}], None)
+    step = {"name": "space", "action": "space-check"}
+    jd = {"id": "watch", "name": "about prod01", "stages": [{"name": "s", "steps": [step]}]}
+    assert c.put("/api/job-defs/watch", json=jd).status_code == 200
     hidden = done(c, start(c, "deploy", "prod01"))
     c.post("/api/secrets", json={"name": "prod/key", "value": "example"})
     group(c, ["test01"], "read")
@@ -69,6 +73,7 @@ def test_a_limited_account_sees_its_machines_only(team):
         r = olga.get(f"/api/{path}")
         assert r.status_code == 200, (path, r.text)
         assert "prod01" not in r.text, path
+    assert [m["name"] for m in olga.get("/api/space").json()["machines"]] == ["test01"]
     assert "test01" in olga.get("/api/plan").text and "test01" in olga.get("/api/modules/timezone").text
     # what lists every machine, or what happened to them, is closed
     for path in ("vms/prod01", "vms/prod01/status", "vms/prod01/updates", "files", "files/content?path=vms/prod01.yaml",

@@ -496,7 +496,7 @@ export type Connection = { pinned_endpoint: string | null; tls: 'ca' | 'system' 
 export type ProxmoxStorage = { storage: string; content?: string; node?: string; status?: string; plugintype?: string; shared?: number; disk?: number; maxdisk?: number }
 /** GET /api/space: what the last space check found. `low`: over the limit of that check. */
 export type SpaceDisk = { name: string; type: string; size: number; used: number; free: number; percent: number; limit: number; low: boolean }
-export type SpaceFound = { checked: number; error: string | null; disks: SpaceDisk[] }
+export type SpaceFound = { checked: number; read: number | null; error: string | null; disks: SpaceDisk[] }
 export type SpaceReport = {
   machines: ({ name: string } & SpaceFound)[]; storages: SpaceFound | null
   jobs: { id: string; name: string; enabled: boolean; schedules: string[] }[]

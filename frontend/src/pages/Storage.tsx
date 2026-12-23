@@ -77,7 +77,9 @@ export function MachineDisks() {
   useEffect(() => { load().catch((e) => setError((e as Error).message)) }, [load])
   const during = async (what: 'ask' | 'watch', work: () => Promise<unknown>) => {
     setBusy(what); setError(null)
-    try { await work(); await load() } catch (e) { setError((e as Error).message) } finally { setBusy(null) }
+    try { await work() } catch (e) { setError((e as Error).message) }
+    try { await load() } catch (e) { setError((e as Error).message) }
+    setBusy(null)
   }
   const ask = () => during('ask', async () => {
     let job = await api.startJob('space-check')
@@ -85,12 +87,16 @@ export function MachineDisks() {
       await new Promise((r) => setTimeout(r, 1000))
       job = await api.job(job.id)
     }
+    // a full disk or a machine that does not answer fails the run too, but the list says so itself
+    const found = job.status === 'failed' ? await api.space() : null
+    if (job.status === 'cancelled') throw new Error(`The check was cancelled. [run ${job.id}]`)
+    if (found && ![...found.machines, ...(found.storages ? [found.storages] : [])].some((m) => m.error || m.disks.some((d) => d.low))) throw new Error(`The check failed. [run ${job.id}]`)
   })
   const watch = () => during('watch', () => api.saveJobDef({
     id: WATCH_JOB, name: 'Disk space', description: 'Warns when a machine or a storage of Proxmox runs out of space.', enabled: true,
     stages: [{ name: 'check', steps: [{ name: 'space', action: 'space-check', hosts: { all: true, names: [], tags: [], exclude: [] }, modules: null, target: null, options: { max_used: 85 }, continue_on_error: false }] }],
     triggers: { schedules: ['0 * * * *'], api: false }, notify: { discord: null, channels: [] }, params: {},
-  }))
+  }, true))
   if (!report) return error ? <Card title="Disks of the machines"><ErrorBox error={error} /></Card> : null
   const { machines, jobs } = report
   const watching = jobs.filter((j) => j.enabled && j.schedules.length > 0)
@@ -119,7 +125,7 @@ export function MachineDisks() {
             <li key={`${m.name}:${d.name}`}>
               <Led tone={d.low ? 'warn' : 'ok'} label={d.low ? 'almost full' : 'enough space'} />
               <IconTile look={['disc', 'coral']} size={14} />
-              <div className="store-name"><strong>{m.name}</strong> <span className="mono small">{d.name}</span><div className="muted small">{d.type}, read {ago(m.checked)}</div></div>
+              <div className="store-name"><strong>{m.name}</strong> <span className="mono small">{d.name}</span><div className="muted small">{d.type}{m.read ? `, read ${ago(m.read)}` : ''}</div></div>
               <Meter label={`${fmtBytes(d.free)} free`} value={d.percent} text={`${fmtBytes(d.used)} of ${fmtBytes(d.size)}`} title={`${m.name} ${d.name}: ${d.percent}% used, limit ${d.limit}%`} />
             </li>
           ) : (

@@ -1645,14 +1645,14 @@ def get_service_checks(request: Request, history: bool = False) -> dict:
 @app.get("/api/space")
 def get_space(request: Request) -> dict:
     """How full the disks of the machines and the storages of Proxmox were at the last space check: per disk name,
-    type, size, used, free, percent, limit and low. ``jobs``: the jobs that check it (step ``space-check``). The
-    action ``space-check`` asks now."""
+    type, size, used, free, percent, limit and low; ``read``: when, ``checked``: when it was last tried. ``jobs``: the
+    jobs that check it (step ``space-check``). The action ``space-check`` asks now."""
     data, sees = engine.space_state.load(), _sees(request)
     names = [m.name for m in store.list_machines() if m.name in data["machines"] and sees(m.name)]
     return {"machines": [{"name": n, **data["machines"][n]} for n in names], "storages": data["storages"],
             "jobs": [{"id": j.id, "name": j.name or j.id, "enabled": j.enabled, "schedules": j.triggers.schedules}
                      for j in store.list_jobdefs()
-                     if any(st.action == "space-check" for s in j.stages for st in s.steps)]}
+                     if any(st.action == "space-check" for s in j.stages for st in s.steps) and _shows_def(request, j)]}
 
 
 @app.get("/api/vulns")
@@ -2713,10 +2713,13 @@ def _save_jobdef(jd: JobDef, request: Request) -> None:
 
 
 @app.put("/api/job-defs/{job_id}")
-def put_jobdef(job_id: str, jd: JobDef, request: Request) -> dict:
+def put_jobdef(job_id: str, jd: JobDef, request: Request, create: bool = False) -> dict:
+    """Create or replace a job definition. ``?create=true``: 409 when there is one with this id."""
     if jd.id != job_id:
         raise HTTPException(422, "the id in the body must match the URL")
     with store.lock:  # what the checks saw must still be true when the file is written
+        if create and store.get_jobdef(job_id) is not None:
+            raise HTTPException(409, f"a job with the id '{job_id}' already exists")
         _save_jobdef(jd, request)
     return get_jobdef(job_id, request)
 
