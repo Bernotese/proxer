@@ -68,7 +68,8 @@ update too.
   says so in the log.
 - **The backup holds whole machines.** Restoring one also takes back everything else on it. Data on a NAS is not part of
   it; the preview names it.
-- **When the update fails**, the log says how to go back. Proxer does not restore anything by itself. Repeating the run
+- **When the update fails**, the log says how to go back ([restore](user-guide.md#restore-a-machine) the machines, save the app
+  with the version before). Proxer does not restore anything by itself. Repeating the run
   within a day keeps the backup from before the update and makes no second one.
 - **The database keeps its major version.** An update that would start PostgreSQL 18 on data of PostgreSQL 17 is refused:
   the server could not read it. The same holds for MariaDB, MySQL and MongoDB, up and down. Proxer reads the version

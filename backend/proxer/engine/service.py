@@ -526,7 +526,7 @@ class Engine:
             self.store.save_app_running(app_id, appupdate.record(app, found))
         elif update:
             r.log(f"! the update from {update.before} did not work. To go back: restore {' and '.join(app.machines)} "
-                  f"from the backup in Proxmox, and save the app with version {update.before} again")
+                  f"from the backup (page Backups), and save the app with version {update.before} again")
         ok = ok and Publisher(self, r, _actor(r)).up(app) and self._ask_address(r, app, found.last)
         r.log(f"✔ app '{app_id}' runs on {app.machine}" if ok else
               f"! app '{app_id}' is not completely set up on {app.machine}; the run can be repeated")
@@ -1192,6 +1192,16 @@ class Engine:
         from .backups import VmBackup
 
         return VmBackup(self, _actor(r)).run(r, names, opts or {}, picked)
+
+    def vm_restore(self, r: Reporter, name: str, opts: dict[str, Any]) -> bool:
+        """Put a machine back to the state of one of its backups. What it was until then is overwritten."""
+        from .restore import Restore
+
+        vm = self.store.try_machine(name)
+        if vm is None or isinstance(vm, Host):
+            raise EngineError(f"{name} is a physical host: Proxmox has no backup of it" if vm else
+                              f"no machine named {name} in the spec")
+        return Restore(self, r, _actor(r), vm, opts).run()
 
     def restore_test(self, r: Reporter, name: str, opts: dict[str, Any] | None = None) -> bool:
         """Restore the machine's newest backup as a copy without a network, check it and delete it again."""

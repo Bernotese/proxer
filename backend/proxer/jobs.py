@@ -28,7 +28,7 @@ log = logging.getLogger(__name__)
 
 Action = Literal["plan", "apply", "configure", "check", "deploy", "destroy", "drift", "image-build", "power",
                  "updates", "upgrade", "dns-check", "dns-apply", "proxy-check", "proxy-apply", "nas-check", "nas-apply",
-                 "pbs-check", "pbs-apply", "vm-backup", "restore-test", "certificate", "service-check",
+                 "pbs-check", "pbs-apply", "vm-backup", "vm-restore", "restore-test", "certificate", "service-check",
                  "module-remove", "app-install", "app-remove"]
 Status = Literal["queued", "running", "succeeded", "failed", "cancelled"]
 DONE = ("succeeded", "failed", "cancelled")
@@ -41,7 +41,8 @@ class Job:
     action: str  # an Action, or "pipeline" for a run of a job definition
     target: str | None = None
     options: dict[str, Any] = field(default_factory=dict)
-    source: str = "ui"  # ui | api | schedule | hook | cli | rerun | certificate (a renewed certificate's deploy job)
+    source: str = "ui"  # ui | api | schedule | hook | cli | rerun | resume (an interrupted restore) |
+    # certificate (a renewed certificate's deploy job)
     status: Status = "queued"
     created: float = field(default_factory=time.time)
     finished: float | None = None
@@ -389,6 +390,10 @@ class JobRunner:
                 ok = e.pbs(job, names, apply=job.action == "pbs-apply")
             elif job.action == "vm-backup":
                 ok = e.vm_backup(job, names, o)
+            elif job.action == "vm-restore":
+                if not job.target:
+                    raise JobFailed("vm-restore needs a target machine")
+                ok = e.vm_restore(job, job.target, o)
             elif job.action == "restore-test":
                 if not job.target and not o.get("count"):
                     raise JobFailed("restore-test needs a target machine, or options.count for the machines that have "

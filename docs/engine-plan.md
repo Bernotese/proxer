@@ -325,13 +325,13 @@ Done after 0.13: TrueNAS as a connection (`nas-check` / `nas-apply`): state of p
 and SMB shares. Tested live against TrueNAS in a VM. LXC containers as machines (`type: container`), with
 system templates, volumes and import.
 Backups of the machines on a Proxmox Backup Server (`vm-backup`, `pbs-check` / `pbs-apply`, page Backups with a guided
-setup). Restore tests (`restore-test`): the newest backup as an isolated copy, checked and deleted again.
+setup). Restore tests (`restore-test`): the newest backup as an isolated copy, checked and deleted again. A restore
+in place (`vm-restore`), after a backup of the current state.
 Also since then, from the earlier open list: a git mirror of the workspace, service checks of modules, IP address
 management (subnets), the caddy module in the hub, signed release manifests, and app sets with their apps and the pages for them.
 
 Open, in no fixed order:
 
-- Restore of a backup in place of a broken machine, with one button.
 - A change log in the UI (who did what through UI, API or token), beyond git authors and the secret store's audit trail.
 - NFS shares of a connected NAS offered for choice in module inputs.
 - Pending TrueNAS updates shown in the UI.

@@ -41,7 +41,7 @@ Machines = dict[str, set[str]] | None
 
 # The runs a limited account may start: they work on the machines they name and on nothing else.
 MACHINE_ACTIONS = {"apply", "deploy", "configure", "check", "updates", "upgrade", "power", "destroy",
-                   "service-check", "vm-backup", "restore-test", "module-remove"}
+                   "service-check", "vm-backup", "vm-restore", "restore-test", "module-remove"}
 
 APP_ACTIONS = {"app-install", "app-remove"}  # on the machine of the app they name
 
@@ -164,7 +164,7 @@ def check_run(machines: Machines, action: str, options: dict[str, Any], names: l
     if not names:
         raise AccessDenied("this run matches no machine you have access to")
     need(machines, names, "run")
-    if action == "destroy" or options.get("allow_destroy") or options.get("allow_replace"):
+    if action in ("destroy", "vm-restore") or options.get("allow_destroy") or options.get("allow_replace"):
         need(machines, names, "delete")
 
 

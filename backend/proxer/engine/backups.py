@@ -320,7 +320,8 @@ class VmBackup:
             return "not on Proxmox yet"
         return None
 
-    def one(self, r: Reporter, c: ProxmoxClient, m: Machine, row: dict | None, storage: str, mode: str) -> None:
+    def one(self, r: Reporter, c: ProxmoxClient, m: Machine, row: dict | None, storage: str, mode: str,
+            note: str = "{{guestname}}") -> None:
         # Same ownership rule as power(): the VM ID in the spec alone could point at any VM on the cluster.
         kind = "container" if m.is_container else "VM"
         if row is None or row.get("type", "qemu") != api_of(m):
@@ -333,7 +334,7 @@ class VmBackup:
         started = time.time()
         # remove=0: thinning out is the backup server's job, vzdump must not do it with other numbers
         upid = c.post(f"/nodes/{node}/vzdump", vmid=m.vmid, storage=storage, mode=mode, remove=0,
-                      **{"notes-template": "{{guestname}}"})
+                      **{"notes-template": note})
         tail = self.follow(r, c, node, str(upid), m.name)
         for line in tail:
             r.log(f"    {line}")

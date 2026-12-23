@@ -120,6 +120,10 @@ class OpenChanges:
         """A new or rebuilt machine: nothing of the guest's software is there, and the apply is still going."""
         self._edit(lambda d: d.__setitem__(name, {"vmid": vmid, "guest": {}}))
 
+    def restored(self, name: str, vmid: int) -> None:
+        """A machine that came out of a backup: nobody knows what of the workspace was in it until it is compared."""
+        self.created(name, vmid)
+
     def destroyed(self, name: str) -> None:
         self._edit(lambda d: d.__setitem__(name, {"exists": False, "guest": {}}))
 
