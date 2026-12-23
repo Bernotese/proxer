@@ -261,6 +261,28 @@ def test_parallel_logins_are_bounded_per_client_and_in_total(client, mod, monkey
     assert login("10.0.0.3", PW).status_code == 200  # nobody stays locked out by the busy client
 
 
+def test_a_new_owner_password_lifts_the_lockout(client, mod, monkeypatch):
+    from proxer.auth import Auth
+
+    monkeypatch.setattr(mod.asyncio, "sleep", _no_sleep)
+
+    def login(password):
+        return client.post("/api/auth/login", json={"password": password}).status_code
+
+    assert [login("wrong-password") for _ in range(6)] == [401] * 5 + [429]
+    assert login(PW) == 429  # the lock also holds for the right password
+    # what `proxer passwd` does: another process, the same files
+    Auth(mod.auth.password_file, mod.auth.key_file).set_password("a new password")
+    assert login(PW) == 401
+    assert login("a new password") == 200
+    # it is lifted once, not for good
+    assert [login("wrong-password") for _ in range(6)] == [401] * 5 + [429]
+
+
+async def _no_sleep(_seconds):
+    return None
+
+
 def test_a_failing_check_gives_its_slot_back(client, mod, monkeypatch):
     def boom(password, user="admin"):
         raise OSError("disk gone")

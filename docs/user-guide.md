@@ -266,7 +266,8 @@ and Images → From the hub. It never shows in a workspace that already has a mo
 - **Lockout:** After 5 wrong passwords from one address, that address is locked for 15 minutes.
   Logins sent at the same time count too: an address gets two password checks at once, all
   addresses together eight; one more is answered with "try again in a moment" (HTTP 429).
-  Restarting the service (`systemctl restart proxer`) also lifts the lockout.
+  Setting the password of `admin` (`proxer passwd`) or restarting the service (`systemctl restart proxer`)
+  lifts the lockout.
 - **Session:** A login is valid for 12 hours. "Log out" is at the foot of the side bar (on a phone: under **More**).
   When the session ends while you work (after 12 hours, a password change, a logout in another
   tab), a **Session expired** dialog opens on top of the page instead of the login page: sign in
