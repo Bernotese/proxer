@@ -156,7 +156,7 @@ set its password inside the container with `proxer passwd` (or
 
 | Role | May |
 |---|---|
-| admin | everything, including users, API tokens, settings, secret environments and the system log |
+| admin | everything, including users, API tokens, settings, secret environments, the system log and the audit log |
 | operator | change the spec and start runs (machines, images, modules, jobs, rollouts, updates) |
 | viewer | read only; the UI shows its pages without the write actions |
 

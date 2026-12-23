@@ -23,7 +23,7 @@ tools at `POST /api/mcp` (with an API token): the tool `guide` explains the work
 | `subnets/<id>.yaml` | Networks and the address ranges Proxer assigns from, see below; `/api/schema/subnet` | yes (or `PUT /api/subnets/<id>`) |
 | `apps/<id>.yaml` | Apps: an app set on a machine (`set`, `version`, `machine`, `values`), see below; `/api/schema/app` | yes (or `POST/PUT /api/apps`) |
 | `sets/<id>/<version>/` | App sets: `set.yaml` and its files; `/api/schema/app-set`. From the hub: `POST /api/hub/app-sets/<id>/install` | yes (or `PUT /api/app-sets/<id>`; give a changed set a higher version) |
-| `.proxer/` | Runtime (git-ignored): `integrations.json` (DNS records, proxy hosts and NAS items Proxer owns per connection, uploaded certificates, last checks), `certificates.json` (last attempt and expiry per certificate), runs (`jobs/`), drift report, how the last copy of Proxer's own backup went (`own-backup.json`), update status (`updates.json`), vulnerability scan (`vulns.json`), service checks and their results (`service-checks/`), addresses, the encrypted secret store (`vault.enc`) and its audit log, SSH known hosts | **no** |
+| `.proxer/` | Runtime (git-ignored): `integrations.json` (DNS records, proxy hosts and NAS items Proxer owns per connection, uploaded certificates, last checks), `certificates.json` (last attempt and expiry per certificate), runs (`jobs/`), drift report, how the last copy of Proxer's own backup went (`own-backup.json`), update status (`updates.json`), vulnerability scan (`vulns.json`), service checks and their results (`service-checks/`), addresses, the encrypted secret store (`vault.enc`) and its audit log, the general audit log (`audit.jsonl`), SSH known hosts | **no** |
 
 ## Notification channels (`proxer.yaml`, `notifications`)
 
@@ -491,7 +491,7 @@ module `ssl` with the inputs `certificate: ${secret:certs/web}`,
   and the VM stays read-only (plan: `unmanaged`) until `POST /api/vms/<name>/manage
   {"vmid": N, "confirm": true}` adds the `proxer` tag. That step needs an admin token and is the user's decision.
 - **Tokens have scopes.** A `write` token (the usual one for agents) cannot manage users or
-  tokens, read the system log or change settings; a `read` token only reads (it cannot use
+  tokens, read the system log or the audit log or change settings; a `read` token only reads (it cannot use
   `POST /api/modules/validate` either: linting a draft needs `write`). Ask the user for more
   instead of working around it.
 - **Words.** A *job* is a job definition (`jobs/<id>.yaml`, `/api/job-defs`); a *run* is one
@@ -583,6 +583,7 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET /api/jobs`, `GET /api/jobs/{id}`, `GET /api/jobs/{id}/stream`, `POST /api/jobs/{id}/cancel\|rerun` | runs (SSE stream; `pipeline` = stage/step/host status) |
 | `GET /api/files`, `GET /api/history` | workspace files, git log |
 | `GET /api/history/{hash}` | one commit: its files with a bounded diff (credentials masked) and the runs that started from it |
+| `GET /api/audit` | who changed or started what, newest first (admin token; filters `actor`, `area`, `via`, `q`) |
 | `GET /api/history/pending` | changes that are saved but not committed yet (git failed); a save answers with the header `X-Proxer-Commit`: the commit's short hash, `unchanged` or `pending` |
 
 Only one run is in progress at a time; a second `POST /api/jobs` (or job run) answers 409 until the first

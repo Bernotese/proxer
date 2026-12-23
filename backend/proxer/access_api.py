@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from . import auditlog
 from .access import Access
 
 
@@ -65,6 +66,7 @@ def register(app: FastAPI, *, access: Access, known: Callable[[str], bool], acto
     def set_limit(body: LimitIn, request: Request) -> dict:
         """Limit an account to its groups, or (``limited: false``) give it every machine again."""
         _known(body.subject)
+        auditlog.note(body.subject, "only its machine groups" if body.limited else "every machine")
         call(access.limit, body.subject, body.limited)
         audit("machine-access", body.subject, actor(request), limited=body.limited)
         return call(access.overview)

@@ -2,7 +2,7 @@ import { age, forget, keep, kept, shared } from './answers'
 import type { AppOffers, AppOut, AppPreview, AppSetDetail, AppSetOut, AppSpec, AppsReport } from './types'
 import type { MachineAccess, MachineGroup, OidcConfig, OidcStatus, SecretApproval, Usage, UsageKind } from './types'
 import { noteSave } from './saveState'
-import type { ChannelStatus, CommitDetail, NotifyChannel, NotifyEventInfo, PendingCommit, UpdateStatus,
+import type { AuditArea, AuditPage, ChannelStatus, CommitDetail, NotifyChannel, NotifyEventInfo, PendingCommit, UpdateStatus,
   ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, ContainerTemplates, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job, LogLevel, Logs,
   ImportCandidate, ImportEntry, PlanPreview, JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
   ModuleDetail, ModuleSpec, NodesInfo, Rollout, VulnReport, ScheduleRow, ServiceReport, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMOut,
@@ -240,6 +240,8 @@ export const api = {
   historyPending: () => req<PendingCommit[]>('GET', '/api/history/pending'),
   logs: (level: LogLevel, after = 0, q = '') =>
     req<Logs>('GET', `/api/logs?level=${level}&after=${after}&limit=2000${q ? `&q=${encodeURIComponent(q)}` : ''}`),
+  audit: (f: { q?: string; actor?: string; area?: AuditArea | ''; before?: string } = {}) =>
+    req<AuditPage>('GET', `/api/audit?${new URLSearchParams(Object.entries({ limit: '100', ...f }).filter(([, v]) => v))}`),
   jobs: () => req<Job[]>('GET', '/api/jobs'),
   job: (id: string) => req<JobFull>('GET', `/api/jobs/${id}`),
   startJob: (action: JobAction, target?: string | null, options?: Record<string, unknown>) =>

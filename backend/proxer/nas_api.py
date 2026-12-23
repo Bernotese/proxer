@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError, field_validator
 
+from . import auditlog
 from .engine.nas import Adopt, Look, NasRunner, ShareError, desired_nfs, with_share
 from .engine.offers import may_mount, nas_shares
 from .engine.service import Engine
@@ -210,6 +211,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, get_integration: Cal
         NAS changes with the next nas-apply run. 409: a share that is on the NAS already but not managed by Proxer
         (take it over first), no such pool, or a machine without a known address."""
         integ, _ = _nas(integration_id)
+        auditlog.note(f"{integration_id}: {body.path}", f"for {', '.join(body.machines)}")
         for name in body.machines:
             m = store.try_machine(name)
             if m is None:
@@ -236,6 +238,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, get_integration: Cal
         is not there any more, 422 when it has settings Proxer cannot manage. Returns the NAS side with the
         new check."""
         _nas(integration_id)
+        auditlog.note(f"{integration_id}: {body.kind} {body.key}")
         try:
             with commit(request, f"proxer: manage {body.kind} {body.key} on connection {integration_id}"):
                 item = Adopt(store, engine.address, integration_id, body.kind, body.key, body.id, actor(request))

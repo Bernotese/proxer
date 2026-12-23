@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from . import config, nasbackup
+from . import auditlog, config, nasbackup
 from .engine.nas import NasRunner, ShareError, with_share
 from .engine.service import Engine
 from .integrations import IntegrationError
@@ -100,6 +100,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine,
         try:
             target = OwnBackup(nfs=source or "", keep=body.keep)
             split(target.nfs)
+            auditlog.note(target.nfs)
         except ValueError:
             raise HTTPException(422, "nfs: a share like nas.lab:/mnt/tank/proxer") from None
         if body.nas:

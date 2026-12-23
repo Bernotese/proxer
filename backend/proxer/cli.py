@@ -171,12 +171,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "hub":
         return _hub(args)
     if args.cmd == "token":
-        return _token(args.token_cmd, getattr(args, "name", None), getattr(args, "scope", "write"),
-                      getattr(args, "expires_days", None))
+        rc = _token(args.token_cmd, getattr(args, "name", None), getattr(args, "scope", "write"),
+                    getattr(args, "expires_days", None))
+        if args.token_cmd == "create":
+            return _recorded(rc, "account", "Created API token", args.name, f"scope {args.scope}")
+        return _recorded(rc, "account", "Revoked API token", args.name) if args.token_cmd == "revoke" else rc
     if args.cmd == "set":
-        return _set(args.key, args.value)
+        return _recorded(_set(args.key, args.value), "settings", "Changed the setting", args.key)
     if args.cmd == "trust":
-        return _trust(args.endpoint, args.ca, args.yes)
+        return _recorded(_trust(args.endpoint, args.ca, args.yes), "settings", "Bound the Proxmox token to",
+                         args.endpoint or "its endpoint")
     if args.cmd in ("plan", "apply", "deploy", "configure", "drift", "services", "image", "dns", "proxy", "nas", "pbs",
                     "vm-backup", "cert", "app"):
         return _job(args)
@@ -185,17 +189,22 @@ def main(argv: list[str] | None = None) -> int:
         print(__version__)
         return 0
     if args.cmd == "passwd":
-        return _passwd(args.stdin, args.user)
+        return _recorded(_passwd(args.stdin, args.user), "account", "Set the password of user", args.user)
     if args.cmd == "user":
-        return _user(args)
+        rc = _user(args)
+        if args.user_cmd == "add":
+            return _recorded(rc, "account", "Created user", args.name, f"role {args.role}")
+        return _recorded(rc, "account", "Deleted user", args.name) if args.user_cmd == "remove" else rc
     if args.cmd == "doctor":
         return _doctor()
     if args.cmd == "backup":
         if args.set_passphrase:
-            return _set_backup_passphrase(args.stdin, args.force)
+            return _recorded(_set_backup_passphrase(args.stdin, args.force), "backup",
+                             "Set the passphrase of Proxer's backups")
         return _backup(args.dest, args.keep)
     if args.cmd == "restore":
-        return _restore(args.archive, args.force, args.passphrase_file, args.backup_token)
+        return _recorded(_restore(args.archive, args.force, args.passphrase_file, args.backup_token), "backup",
+                         "Restored Proxer from the backup", os.path.basename(args.archive))
 
     import uvicorn
 
@@ -214,6 +223,21 @@ def main(argv: list[str] | None = None) -> int:
                 ssl_certfile=cert if tls else None, ssl_keyfile=key if tls else None,
                 log_config=None, access_log=False)  # logs.setup() owns logging; main.py logs the requests
     return 0
+
+
+def _recorded(rc: int, area: str, what: str, target: str = "", detail: str = "") -> int:
+    """A line in the audit log for a command that worked on the files itself; the others go through the API."""
+    from .auditlog import FILE_NAME, AuditLog
+    from .config import WORKSPACE
+
+    path = WORKSPACE / ".proxer" / FILE_NAME
+    try:
+        there = path.parent.is_dir()  # not yet while Proxer is being installed
+    except OSError:  # no access: the command itself went through
+        there = False
+    if rc == 0 and there:
+        AuditLog(path).write(what, area, target, actor="cli", via="cli", detail=detail)
+    return rc
 
 
 def _http_redirect(host: str, port: int, https_port: int) -> None:

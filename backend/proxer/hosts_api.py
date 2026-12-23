@@ -13,6 +13,7 @@ import yaml
 from fastapi import FastAPI, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
+from . import auditlog
 from .engine import EngineError
 from .engine import analyze as engine_analyze
 from .engine import hosts as engine_hosts
@@ -102,6 +103,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, vault: Vault, princi
     def create_host(host: Host, request: Request) -> dict:
         """Add a host to the inventory (hosts/<name>.yaml). Nothing happens on the machine: the next steps
         are its bootstrap package and the connection check."""
+        auditlog.note(host.name)
         if taken := store.name_taken(host.name):
             raise HTTPException(409, f"a {'VM' if taken == 'vm' else 'host'} named {host.name} already exists")
         return _save(host, request, None)

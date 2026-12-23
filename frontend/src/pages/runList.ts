@@ -16,12 +16,15 @@ export function matchesRun(j: Job, filter: RunFilter, q: string): boolean {
 const DAY: Intl.DateTimeFormatOptions = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }
 
 /** The runs under the day they started, in the order they come in. */
-export function runsByDay(runs: Job[], now = new Date()): [string, Job[]][] {
+export const runsByDay = (runs: Job[], now = new Date()) => byDay(runs, (j) => j.started ?? j.created, now)
+
+/** Things under the day they happened (`time`: seconds), in the order they come in. */
+export function byDay<T>(items: T[], time: (item: T) => number, now = new Date()): [string, T[]][] {
   const today = now.toDateString()
   const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).toDateString()
-  const out: [string, Job[]][] = []
-  for (const j of runs) {
-    const d = new Date((j.started ?? j.created) * 1000)
+  const out: [string, T[]][] = []
+  for (const j of items) {
+    const d = new Date(time(j) * 1000)
     const name = d.toDateString() === today ? 'Today' : d.toDateString() === yesterday ? 'Yesterday' : d.toLocaleDateString(undefined, DAY)
     const last = out[out.length - 1]
     if (last?.[0] === name) last[1].push(j)

@@ -11,6 +11,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import ValidationError
 
+from . import auditlog
 from .auth import Auth
 from .oidc import STATE_COOKIE, STATE_TTL, LoginFailed, Oidc, OidcConfig, explain
 
@@ -62,6 +63,7 @@ def register(app: FastAPI, *, oidc: Oidc, auth: Auth, set_session: Callable[[Res
             who = oidc.finish(request.cookies.get(STATE_COOKIE), dict(request.query_params))
         except LoginFailed as e:
             log.warning("login through the provider failed for %s: %s", client, e)
+            auditlog.note(actor="unknown", outcome="refused", detail=f"login provider: {e.code}")
             return back(e.code)
         role = config.role(who.groups)
         try:
@@ -71,11 +73,16 @@ def register(app: FastAPI, *, oidc: Oidc, auth: Auth, set_session: Callable[[Res
         except PermissionError as e:
             log.warning("login through the provider refused for %r from %s: %s", who.username[:64], client,
                         "none of the groups has a role in Proxer" if str(e) == "no_role" else "disabled in Proxer")
+            # which account the provider named stays in the system log, as with a wrong password
+            auditlog.note(actor="unknown", outcome="refused", detail="no role in Proxer" if str(e) == "no_role"
+                          else "disabled in Proxer")
             return back(str(e))
         except KeyError:  # deleted in this moment
+            auditlog.note(actor="unknown", outcome="refused")
             return back("failed")
         if change:
             audit("user-create" if change == "created" else "user-update", f"user:{name}", "oidc", role=role)
+        auditlog.note(actor=f"user:{name}")
         log.info("login: user %s from %s through the provider", name, client)
         return r
 

@@ -2087,6 +2087,35 @@ the same in the `X-Proxer-Commit` header of a save's answer (the short hash, `un
 
 ---
 
+### Audit log
+
+**Activity > Audit log** (admins only) says who changed or started what, newest first. Each line names the person or
+API token, the way it came (web UI, API, MCP, command line, trigger token, schedule), what was done and to what.
+A change in the workspace links to its commit, a run to its page. Filter by person and by area, or search; the search
+covers the whole log.
+
+Recorded are:
+
+- everything that is saved, removed, taken over or approved, also what is not in git: users, API tokens, machine
+  groups, the login provider, secrets (created, changed, revealed);
+- every run and how it ended. A run on a schedule that only looks (drift, update and service checks, a plan) is
+  left out: it would bury the rest. The Runs page has it;
+- logins, failed logins (also through the login provider), and requests refused for lack of rights (**refused**: it did not happen);
+- the commands `proxer passwd`, `user`, `token`, `set`, `trust` and `restore`.
+
+A request that saved a part and then met an error is **failed**. A run whose end nobody wrote down and that is no longer
+among the saved runs is **unknown**.
+
+Not recorded: what only reads or previews, a request that was wrong and changed nothing, files changed by hand
+in the workspace (History shows them) and each secret a run reads (the
+secret store has its own trail). The log holds names, never values. A failed login for an account that does not exist is
+listed as **unknown account**, without what was typed.
+
+The log is `workspace/.proxer/audit.jsonl`, one JSON object per line, readable for the service only. At 8 MiB it moves to
+`audit.jsonl.1`, which replaces the one before. It is part of Proxer's own backup, so a restore puts the backup's log
+back. Scripts read it with `GET /api/audit?actor=token:ci&area=machine&limit=100` and an admin token.
+Whoever is root in the container can change the file.
+
 ## 10. Schedules
 
 The **Schedules** page lists every cron trigger, next run first, with its last run and result
@@ -2239,8 +2268,8 @@ Every token has a **scope** and can **expire**:
 
 | Scope | May |
 |---|---|
-| `read` | `GET` everything except what is for admins (users, tokens, the system log, notification tests, machine groups, the login provider), plus the POSTs that change nothing: `/api/preview`, `/api/images/preview`, `/api/job-defs/preview-hosts`, `/api/cron/preview`, `/api/hub/refresh`, `/api/apps/preview`, `/api/app-sets/check` and `/api/secrets/generate`. `POST /api/modules/validate` is **not** among them: validating a module draft needs `write`. |
-| `write` (default) | Everything a deploy needs: VMs, images, modules, jobs, runs. Not users, tokens, the system log or `PUT /api/settings` |
+| `read` | `GET` everything except what is for admins (users, tokens, the system log, the audit log, notification tests, machine groups, the login provider), plus the POSTs that change nothing: `/api/preview`, `/api/images/preview`, `/api/job-defs/preview-hosts`, `/api/cron/preview`, `/api/hub/refresh`, `/api/apps/preview`, `/api/app-sets/check` and `/api/secrets/generate`. `POST /api/modules/validate` is **not** among them: validating a module draft needs `write`. |
+| `write` (default) | Everything a deploy needs: VMs, images, modules, jobs, runs. Not users, tokens, the system log, the audit log or `PUT /api/settings` |
 | `admin` | Everything |
 | `secrets` | Only the secret store (`/api/secrets*`, `/api/secret-envs`, `/api/secret-approvals`), within the environments the token is granted; for agents and CI that only fetch secrets |
 
@@ -2298,7 +2327,7 @@ route of the API that is not on the short list below.
 | Certificates | `list_certificates`, `get_certificate`, `save_certificate`, `delete_certificate` |
 | Secret store | `list_secrets`, `get_secret`, `reveal_secret`, `put_secret`, `delete_secret`, `generate_secret`, `list_secret_envs`, `secrets_usage`, `secrets_audit`, `list_secret_approvals`, `approve_secret_use`, `revoke_secret_approval`, `list_discord_webhooks`, `test_discord_webhook` |
 | Workspace and history | `list_files`, `read_file`, `history`, `get_commit`, `pending_commits`, `get_git_remote`, `get_settings` |
-| Admin token only | `save_settings`, `list_notification_events`, `get_logs`, `test_git_remote`, `sync_git_remote`, `new_git_remote_key`, `forget_git_remote_host_keys` |
+| Admin token only | `save_settings`, `list_notification_events`, `get_logs`, `get_audit_log`, `test_git_remote`, `sync_git_remote`, `new_git_remote_key`, `forget_git_remote_host_keys` |
 
 **How an agent learns to use it.** It needs no knowledge of Proxer in advance:
 

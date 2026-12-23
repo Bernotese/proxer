@@ -84,6 +84,9 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          pbs check|pbs apply|vm-backup|app list|install|remove|image build|cert issue|renew|list|
                          hub list|install|update|remove|refresh|backup|restore|version` (+ `acme-hook`, called by Certbot)
   proxer/logs.py         Logging setup: levels, redaction of secrets, in-memory buffer for /api/logs
+  proxer/auditlog.py     Audit log (.proxer/audit.jsonl): who changed or started what. A new writing route needs a line in
+                         ACTIONS or, when it changes nothing, in NOT_RECORDED (a test checks it); what the path does not
+                         name, the handler adds with `auditlog.note(...)`, never a value; audit_api.py: its route
   proxer/doctor.py, backup.py, config.py
   proxer/statefile.py    The small JSON state files (users, tokens, ...): a corrupt one is moved aside and not read; the caller gets the default, so e.g. no API token works until it is recovered
   proxer/AGENTS.workspace.md  Copied to the workspace as AGENTS.md on every start
@@ -146,7 +149,7 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), VmList (`#/machines`: VMs, containers and hosts), VmEditor, HostEditor (+ Host*), Rollout,
                          Images, Updates + Vulns, Jobs + JobEditor, ImportVms, Apps (`#/apps`: list and the page of an app) + AppForm (add and change; the helpers and the chain are in src/apps.ts), the network area (Subnets = Addresses, Dns, Proxy, Certificates; ConnectionPage), Storage (Proxmox storages, NAS) + Backups + RestoreTests, Runs, Drift, Schedules, Modules + ModuleEditor + Hub, Secrets,
                          Integrations (= Connections) + IntegrationEditor, Variables, CodeBrowser,
-                         History, Logs, Users, Account, Settings + Notifications (one file, settingsDraft.ts), Login
+                         History, Audit, Logs, Users, Account, Settings + Notifications (one file, settingsDraft.ts), Login
   src/components/        Shared UI (ui.tsx, icons.tsx, ModuleInputs, PlanTable, RunButtons, LiveStatus,
                          SecretRef, CommandPalette, SessionExpired; looks.tsx: the one map of things to icon, hue and logo)
 install/                 Bash installers in the style of the Proxmox community scripts

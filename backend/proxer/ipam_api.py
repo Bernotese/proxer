@@ -9,6 +9,7 @@ from ipaddress import IPv4Address
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from . import auditlog
 from .ipam import MAX_NEXT, Ipam, IpamError
 from .models import AddressRange, Subnet
 from .store import Change, Store
@@ -87,6 +88,7 @@ def register(app: FastAPI, *, store: Store, ipam: Ipam,
                 address = ipam.reserve(subnet, body.note, body.address)
             except ValueError as e:  # not an address, or outside the network
                 raise HTTPException(422, _reason(e)) from None
+            auditlog.note(f"{subnet_id}: {address}")
             with commit(request, f"proxer: reserve {address} in subnet {subnet_id}"):
                 store.save_subnet(subnet)
         return {"address": address, "note": body.note, "netmask": str(subnet.network.netmask),

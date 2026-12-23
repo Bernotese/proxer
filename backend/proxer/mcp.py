@@ -31,6 +31,7 @@ from urllib.parse import quote
 import httpx
 
 from . import mcp_guide
+from .auditlog import AREAS, VIAS
 from .engine.restoretest import LOOK_LINES, LOOKS
 from .models import OPTION_MODELS
 
@@ -800,6 +801,14 @@ TOOLS: list[Tool] = [
          {"limit": {"type": "integer", "minimum": 1, "maximum": 2000},
           "level": {"type": "string", "enum": ["debug", "info", "warning", "error"]}, "after": INT, "q": S},
          query=_pick("limit", "level", "after", "q"), sample="/api/logs"),
+    Tool("get_audit_log", "Who changed or started what, newest first (admin token only): person or token, the way it "
+                          "came (via), what, target, outcome, run id and commits. Filters: actor (user:<name>, "
+                          "token:<name>, scheduler, hook, cli), area, via, q (words). before = the id of the last "
+                          "entry you have, for older ones. Never values.",
+         "GET", lambda a: "/api/audit",
+         {"limit": {"type": "integer", "minimum": 1, "maximum": 500}, "before": S, "actor": S,
+          "area": {"type": "string", "enum": list(AREAS)}, "via": {"type": "string", "enum": list(VIAS)}, "q": S},
+         query=_pick("limit", "before", "actor", "area", "via", "q"), sample="/api/audit"),
     Tool("get_variables", "Every input value in one place: settings, baseline inputs, the effective module inputs "
                           "per machine with their source, and what templates can read. Secrets only as set/unset.",
          "GET", lambda a: "/api/variables", sample="/api/variables"),
