@@ -30,6 +30,10 @@ const ran: unknown[][] = []
 const text = () => document.body.textContent ?? ''
 const button = (label: string) => [...document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent) === label)
 const click = (label: string) => act(async () => { button(label)!.click() })
+const pick = async (machine: string, label: string) => {
+  await click(`Actions for ${machine}`)
+  await act(async () => { [...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find((b) => b.textContent?.startsWith(label))!.click() })
+}
 const field = (label: string) => [...document.querySelectorAll('label')].find((l) => l.textContent?.startsWith(label))!.querySelector('input')!
 const type = (label: string, value: string) => act(async () => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(label), value)
@@ -59,7 +63,7 @@ describe('restore', () => {
     const old = backup({ time: NOW - 90000, volid: 'pbs:backup/vm/101/0', notes: 'web01: before a restore' })
     calls.backups = async () => overview([machine({ count: 3, backups: [backup({ volid: 'pbs:backup/vm/101/2', verified: 'failed' }), backup(), old] })])
     await show()
-    await click('Restore web01')
+    await pick('web01', 'Restore…')
     const select = document.querySelector<HTMLSelectElement>('.modal select')!
     expect([...select.options].map((o) => o.value)).toEqual(['pbs:backup/vm/101/1', 'pbs:backup/vm/101/0'])
     expect(text()).toContain('before a restore')
@@ -67,14 +71,18 @@ describe('restore', () => {
     await type('Type web01', 'web0')
     expect(button('Restore')!.disabled).toBe(true)
     await type('Type web01', 'web01')
+    calls.startJob = (...a: unknown[]) => { ran.push(a); return new Promise(() => {}) }
     await click('Restore')
+    await click('Starting…')  // no second run while the first one starts
     expect(ran).toEqual([['vm-restore', 'web01', { backup: 'pbs:backup/vm/101/1', save: true, allow_overwrite: true }]])
   })
 
   it('is not there without the right to delete, a backup, or for the backup server', async () => {
     calls.backups = async () => overview([machine({}), machine({ name: 'db', backups: [], count: 0, last: null, state: 'missing' }), machine({ name: 'pbs', server: true })])
     await show({ scope: 'write', machines: { web01: ['read', 'run'], db: ['read', 'run', 'delete'], pbs: ['read', 'run', 'delete'] } } as Partial<Me>)
-    expect(document.querySelectorAll('[aria-label^="Restore "]').length).toBe(0)
+    await click('Actions for web01')
+    expect(text()).toContain('Back up now')
+    expect(text()).not.toContain('Restore…')
   })
 })
 
@@ -86,8 +94,8 @@ describe('machines', () => {
     expect(text()).toContain('2 h ago, 4.0 GB · verified')
     expect(text()).toContain('1 without a good backup')
     expect(text()).toContain('the backup server itself')
-    expect(button('Back up pbs now')).toBeUndefined()
-    await click('Back up db now')
+    expect(button('Actions for pbs')).toBeUndefined()
+    await pick('db', 'Back up now')
     expect(ran).toEqual([['vm-backup', 'db']])
     await click('1 backup ▾')
     expect(document.querySelectorAll('.backup-list li').length).toBe(1)
@@ -99,10 +107,12 @@ describe('machines', () => {
     calls.restoreTests = async () => ({ network: null, command: null, tests })
     await show()
     expect(document.querySelector('td a[href="#/backups/test/a"]')!.textContent).toBe('failed')
-    expect(button('Test the backup of web01')).toBeDefined()
+    await click('Actions for web01')
+    expect(text()).toContain('Test the backup…')
     calls.restoreTests = async () => ({ network: 'no bridge', command: 'x', tests })
     await click('Refresh')
-    expect(button('Test the backup of web01')).toBeUndefined()
+    expect(text()).toContain('Back up now')
+    expect(text()).not.toContain('Test the backup…')
   })
 
   it('puts what needs somebody first and says which job backs up what', async () => {
@@ -133,7 +143,8 @@ describe('machines', () => {
     calls.backups = async () => overview([machine({})], { connections: [], storages: [] })
     await show({ scope: 'write', admin: false, machines: { web01: ['read', 'run'] } } as Partial<Me>)
     expect(asked).not.toHaveBeenCalled()
-    expect(button('Back up web01 now')).toBeTruthy()
+    await click('Actions for web01')
+    expect(text()).toContain('Back up now')
     expect(button('Back up all now')).toBeUndefined()
   })
 })

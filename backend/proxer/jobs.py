@@ -41,7 +41,8 @@ class Job:
     action: str  # an Action, or "pipeline" for a run of a job definition
     target: str | None = None
     options: dict[str, Any] = field(default_factory=dict)
-    source: str = "ui"  # ui | api | schedule | hook | cli | rerun | certificate (a renewed certificate's deploy job)
+    source: str = "ui"  # ui | api | schedule | hook | cli | rerun | resume (an interrupted restore) |
+    # certificate (a renewed certificate's deploy job)
     status: Status = "queued"
     created: float = field(default_factory=time.time)
     finished: float | None = None

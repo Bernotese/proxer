@@ -1,6 +1,7 @@
 """The run vm-restore: a machine goes back to one of its backups, and nothing is lost that no backup holds."""
 from __future__ import annotations
 
+import re
 import time
 
 import pytest
@@ -9,7 +10,9 @@ from test_access import vm as machine
 from test_api import env, run_any  # noqa: F401 - env is a pytest fixture
 from test_security import _login
 
+from proxer.engine import restore as engine_restore
 from proxer.engine import restoretest
+from proxer.engine.pveconf import nic_mac
 from proxer.engine.servicechecks import MARK, normalize
 from proxer.engine.ssh import Result
 
@@ -18,24 +21,31 @@ class Guest:
     host = "10.0.0.21"
     port = 22
 
-    def __init__(self, world):
-        self.world = world
+    def __init__(self, world, vmid):
+        self.world, self.vmid = world, vmid
 
     def run(self, script, timeout=900):
         if not self.world.login:
             return Result(255, "", "Permission denied (publickey)")
+        if "/sys/class/net" in script:
+            return Result(0, f"00:00:00:00:00:00\n{self.world.mac(self.vmid)}\n".lower(), "")
         return Result(0, f"{MARK} {self.world.service}\n" if MARK in script else "", "")
 
 
 class World:
     login = True
     service = "ok 3 "
+    pve = None
+
+    def mac(self, vmid):
+        return nic_mac(str(self.pve.vms[vmid]["config"].get("net0", ""))) or ""
 
 
 @pytest.fixture
 def c(env, monkeypatch):  # noqa: F811
     env.world = World()
-    env.main.engine.connect = lambda vm, host: Guest(env.world)
+    env.world.pve = env.pve
+    env.main.engine.connect = lambda vm, host: Guest(env.world, vm.vmid)
     env.main.engine.health_sleep = lambda s: None
     monkeypatch.setattr(restoretest, "POLL", 0.01)
     assert env.put("/api/vms/web01", json=machine("web01", 21, vmid=101)).status_code == 200
@@ -253,6 +263,8 @@ def test_it_has_to_be_asked_for(c):
     assert post(backup=c.old).status_code == 422
     assert post(backup=c.old, allow_overwrite=False).status_code == 422
     assert post(allow_overwrite=True).status_code == 422
+    for almost in (1, 1.0, "true"):
+        assert post(backup=c.old, allow_overwrite=almost).status_code == 422
     j = restore(c)
     assert c.post(f"/api/jobs/{j['id']}/rerun").status_code == 422
     job = {"id": "x", "stages": [{"name": "s", "steps": [
@@ -268,3 +280,144 @@ def test_a_limited_account_needs_the_right_to_delete(c):
         assert olga.post("/api/jobs", json=body).status_code == 403
         group(c, ["web01"], "read", "run", "delete")
         assert olga.post("/api/jobs", json=body).status_code == 200
+
+
+# --- interrupted, or changed by somebody meanwhile ----------------------------------------------------------
+class Stopped(BaseException):
+    """The process ends here: no handler of the run gets to do anything."""
+
+
+def interrupt(c, monkeypatch, where, **options):
+    """A restore that Proxer's own end cuts off at the method ``where``; then Proxer starts again."""
+    def stop(*a, **k):
+        raise Stopped
+
+    notes = engine_restore.notes_dir(c.main.store.state_dir)
+    with monkeypatch.context() as m:
+        m.setattr(engine_restore.Restore, where, stop)
+        m.setattr(engine_restore.Path, "unlink", lambda *a, **k: None)
+        with pytest.raises(Stopped):
+            c.main.engine.vm_restore(Quiet(), "web01", {"backup": c.old, "save": True, "allow_overwrite": True})
+    assert [p.name for p in notes.glob("*.json")] == ["web01.json"]
+    return notes
+
+
+class Quiet:
+    def log(self, line):
+        pass
+
+    def event(self, kind, **data):
+        pass
+
+
+def started_again(c):
+    c.main._resume_restores()
+    for _ in range(300):
+        j = c.get("/api/jobs").json()[0]
+        if j["status"] not in ("queued", "running"):
+            break
+        time.sleep(0.02)
+    return c.get(f"/api/jobs/{j['id']}").json()
+
+
+@pytest.mark.parametrize("where", ["_follow", "_tidy", "_start"])
+def test_proxer_stops_during_the_restore(c, monkeypatch, where):
+    c.pve.archives[c.old]["config"]["tags"] = "old"
+    c.pve.vms[101]["config"]["scsi10"] = "local-lvm:vm-101-disk-5,backup=0,size=50G"
+    notes = interrupt(c, monkeypatch, where)
+    assert c.pve.vms[101]["status"] == "stopped"
+    j = started_again(c)
+    assert j["status"] == "succeeded" and j["source"] == "resume", text(j)
+    vm = c.pve.vms[101]
+    assert vm["status"] == "running" and "proxer" in vm["config"]["tags"] and "disk-5" in vm["config"]["scsi10"]
+    assert result(j)["saved"] in text(j) and result(j)["saved"] != c.old
+    assert len(restored(c)) == 1 and not list(notes.iterdir())
+
+
+def test_proxer_stops_while_the_restore_is_asked_for(c, monkeypatch):
+    interrupt(c, monkeypatch, "_follow")
+    path = engine_restore.notes_dir(c.main.store.state_dir) / "web01.json"
+    path.write_text(re.sub(r'"upid": "[^"]+"', '"upid": null', path.read_text()))
+    assert started_again(c)["status"] == "succeeded" and len(restored(c)) == 1
+
+
+def test_proxer_stops_before_anything_is_overwritten(c, monkeypatch):
+    notes = interrupt(c, monkeypatch, "_same_disks")
+    assert c.pve.vms[101]["status"] == "stopped"
+    j = started_again(c)
+    assert j["status"] == "failed" and "Nothing was overwritten" in text(j), text(j)
+    assert c.pve.vms[101]["status"] == "running" and not restored(c) and not list(notes.iterdir())
+
+
+def test_the_vm_id_belongs_to_another_machine_by_now(c, monkeypatch):
+    interrupt(c, monkeypatch, "_tidy")
+    c.pve.vms[101]["config"] = {"name": "other", "net0": "virtio=AA:BB:CC:00:00:99,bridge=vmbr0"}
+    j = started_again(c)
+    assert j["status"] == "failed" and "left alone" in text(j), text(j)
+    assert "tags" not in c.pve.vms[101]["config"] and c.pve.vms[101]["status"] == "stopped"
+
+
+def test_another_restore_after_an_interrupted_one(c, monkeypatch):
+    c.pve.archives[c.old]["config"]["tags"] = "old"  # without clearing up it would not be Proxer's any more
+    interrupt(c, monkeypatch, "_tidy")
+    j = restore(c)
+    assert j["status"] == "succeeded" and len(restored(c)) == 2 and c.pve.vms[101]["status"] == "running", text(j)
+
+
+def test_proxmox_does_not_answer_during_the_restore(c, monkeypatch):
+    real, gone = engine_restore.ProxmoxClient.get, [40]
+
+    def get(self, path, **params):
+        if "qmrestore" in path and gone[0]:
+            gone[0] -= 1
+            raise engine_restore.ProxmoxError("cannot reach Proxmox: timed out")
+        return real(self, path, **params)
+
+    monkeypatch.setattr(engine_restore.ProxmoxClient, "get", get)
+    j = restore(c)
+    assert j["status"] == "succeeded" and "may still run" in text(j), text(j)
+
+
+def test_a_disk_that_came_in_during_the_backup(c, monkeypatch):
+    real = engine_restore.VmBackup.one
+
+    def one(self, *a, **k):
+        real(self, *a, **k)
+        c.pve.vms[101]["config"]["scsi1"] = "local-lvm:vm-101-disk-7,size=4G"
+
+    monkeypatch.setattr(engine_restore.VmBackup, "one", one)
+    j = restore(c)
+    assert j["status"] == "failed" and "changed scsi1" in text(j) and "Nothing was overwritten" in text(j)
+    assert not restored(c) and c.pve.vms[101]["status"] == "running"
+
+
+def test_another_machine_at_the_address(c):
+    for vm in (c.pve.vms[101], c.pve.archives[c.old]):
+        vm["config"]["net0"] = "virtio=AA:BB:CC:00:00:01,bridge=vmbr0"
+    c.world.mac = lambda vmid: "AA:BB:CC:00:00:02"
+    j = restore(c)
+    assert j["status"] == "failed" and "another machine answers" in text(j), text(j)
+
+
+def test_a_check_that_fails_is_not_called_the_same(c, monkeypatch):
+    monkeypatch.setattr(c.main.engine, "plan", lambda *a: (_ for _ in ()).throw(engine_restore.EngineError("no")))
+    j = restore(c)
+    assert j["status"] == "succeeded" and "not completely compared" in result(j)["note"], text(j)
+
+
+def test_a_container_backup_without_sizes_is_refused_before_the_shutdown(c):
+    old = container(c)
+    c.pve.archives[old]["config"]["rootfs"] = "local-lvm:vm-131-disk-0"
+    j = restore(c, "ct01", old)
+    assert j["status"] == "failed" and "how large" in text(j) and not c.pve.paths("POST"), text(j)
+
+
+def test_a_disk_that_stays_makes_no_room(c):
+    """What the restore does not delete cannot be counted as free afterwards."""
+    c.pve.vms[101]["config"]["scsi1"] = "local-lvm:vm-101-disk-7,size=900G"
+    for s in c.pve.storages:
+        if s["storage"] == "local-lvm":
+            s.update(type="lvm", avail=1 << 20, total=1000 << 30)
+    c.pve.archives[c.old]["config"]["scsi0"] = "local-lvm:vm-101-disk-0,size=400G"
+    j = restore(c)
+    assert j["status"] == "failed" and "not enough space" in text(j) and not c.pve.paths("POST"), text(j)

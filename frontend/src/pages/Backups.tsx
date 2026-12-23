@@ -3,6 +3,7 @@ import { seen } from '../answers'
 import { api } from '../api'
 import { copyText } from '../copy'
 import { Meter, fmtBytes, fmtUptime } from '../components/LiveStatus'
+import RowMenu, { type MenuEntry } from '../components/RowMenu'
 import { Badge, Card, Empty, ErrorBox, Field, Led, ReadOnlyNote, type Tone } from '../components/ui'
 import { Icon } from '../components/icons'
 import { machineHref } from '../machines'
@@ -115,7 +116,7 @@ export default function Backups() {
                   {machines.map((m) => (
                     <MachineRow key={m.name} m={m} open={open === m.name} onToggle={() => setOpen(open === m.name ? null : m.name)}
                       test={lastTest(m.name)} onTest={testable.includes(m.name) ? () => setTesting(m.name) : undefined}
-                      onRestore={can(m.name, 'delete') && !m.server && m.backups.some((b) => b.verified !== 'failed') ? (backup) => setRestoring({ machine: m, backup }) : undefined}
+                      onRestore={can(m.name) && can(m.name, 'delete') && !m.server && m.backups.some((b) => b.verified !== 'failed') ? (backup) => setRestoring({ machine: m, backup }) : undefined}
                       onRun={can(m.name) && !m.server && m.vmid && data.storages.length + data.connections.length + (limited ? 1 : 0) > 0 ? () => run('vm-backup', m.name) : undefined} />
                   ))}
                 </tbody>
@@ -168,6 +169,11 @@ function plansOf(machines: BackupMachine[]) {
 
 function MachineRow({ m, open, test, onToggle, onRun, onTest, onRestore }: { m: BackupMachine; open: boolean; test?: RestoreTestBrief; onToggle: () => void; onRun?: () => void; onTest?: () => void; onRestore?: (backup?: string) => void }) {
   const st = STATE[m.state]
+  const entries: MenuEntry[] = [
+    ...(onRun ? [{ label: 'Back up now', icon: 'play', note: 'Makes a new backup of this machine.', onPick: onRun }] : []),
+    ...(onTest ? [{ label: 'Test the backup…', icon: 'check', note: 'Restores it as a copy without network, checks it and deletes it.', onPick: onTest }] : []),
+    ...(onRestore ? [{ label: 'Restore…', icon: 'disc', note: 'Puts the machine back to one of its backups.', onPick: () => onRestore() }] : []),
+  ]
   return (
     <Fragment>
       <tr>
@@ -178,7 +184,7 @@ function MachineRow({ m, open, test, onToggle, onRun, onTest, onRestore }: { m: 
         <td>{m.count > 0 && <button type="button" className="small" aria-expanded={open} onClick={onToggle}>{m.count} {m.count === 1 ? 'backup' : 'backups'}{open ? ' ▴' : ' ▾'}</button>}</td>
         <td className="small">{m.jobs.length ? m.jobs.map((j) => <div key={j.id}><a href={`#/jobs/def/${encodeURIComponent(j.id)}`}>{j.schedules.map(describeCron).join(', ')}</a></div>) : m.state === 'none' ? null : <span className="warn-text">no job</span>}</td>
         <td>{(m.count > 0 || test) && <LastTest test={test} />}</td>
-        <td className="fold-end">{onTest && <><button type="button" className="small" aria-label={`Test the backup of ${m.name}`} onClick={onTest}>Test…</button>{' '}</>}{onRestore && <><button type="button" className="small" aria-label={`Restore ${m.name}`} onClick={() => onRestore()}>Restore…</button>{' '}</>}{onRun && <button type="button" className="small" aria-label={`Back up ${m.name} now`} onClick={onRun}>Back up now</button>}</td>
+        <td className="fold-menu">{entries.length > 0 && <RowMenu of={m.name} entries={entries} />}</td>
       </tr>
       {open && m.backups.length > 0 && (
         <tr className="backup-more">

@@ -3454,14 +3454,15 @@ them, so somebody who takes over the Proxmox host cannot delete them. Whoever co
 
 ### Restore a machine
 
-*Restore...* next to a machine on the **Backups** page puts it back to one of its backups. Choose the backup, type the name
+*Restore...* in the menu of a machine on the **Backups** page puts it back to one of its backups. Choose the backup, type the name
 of the machine, and the run does the rest:
 
 1. It looks first. Whatever can be known to go wrong is refused while the machine still runs.
 2. It shuts the machine down and backs up its current state. That backup is in the list afterwards ("before a restore"), so
    you can go back to it the same way. If it fails, nothing is overwritten and the machine starts again. Leave it out only
    for a machine that is broken anyway.
-3. It restores the backup in place. VM ID, name and MAC addresses stay. From here on a cancel waits for the end.
+3. It restores the backup in place. The VM ID stays; name, network cards and hardware are those of the backup, because the
+   settings inside the machine go by them. From here on a cancel waits for the end.
 4. It starts the machine, logs in and asks the [service checks](#service-checks-does-it-really-answer). A machine that was
    off, and that the spec wants off, stays off.
 5. It compares the machine with the workspace, which stays as it is. What is newer there than the backup shows up in the
@@ -3475,6 +3476,9 @@ part of a backup and stays.
   volume, so the restore is refused: include the volume in the backups first.
 - **After a restore that failed** (a broken backup, a full storage) the machine is off and incomplete, or gone if it is a
   container. The run names the backup of the state before: restore that one, without backing up the current state.
+- **When Proxer itself stops in between** (an update, a restart, a crash), Proxmox goes on with the restore. Proxer's run is
+  then marked as interrupted, and the next start of Proxer begins a new one (source `resume`) that finishes the work.
+  When the restore had not begun yet, that run starts the machine again as it was.
 - **A machine that somebody deleted in Proxmox** is no longer in Proxer's pool, and Proxmox then shows its backups to root
   only. Restore it there with the same VM ID (the storage > Backups > Restore) and put it into the pool again.
 - **Refused:** a machine with a device or folder of the host (only root may restore it: in Proxmox, the storage > Backups >

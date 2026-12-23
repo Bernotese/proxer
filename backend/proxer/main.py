@@ -58,7 +58,7 @@ from .config import (
     proxer_public_key,
 )
 from .doctor import run_checks
-from .engine import EngineError, containers
+from .engine import EngineError, containers, restore
 from .engine.appsets import APP_SECRETS, AppSet, AppSetError
 from .engine.cron import validate as validate_cron
 from .engine.modules import (
@@ -294,6 +294,20 @@ def _apply_log_level() -> None:
         log.warning("cannot read the log level from the settings: %s", type(e).__name__)
 
 
+def _resume_restores() -> None:
+    """Finish the restores Proxmox went on with while Proxer was stopped, before anything else can run."""
+    for note in restore.interrupted(store.state_dir):
+        name, volid = note["machine"], note["backup"]["volid"]
+        if store.try_machine(name) is None:
+            log.warning("the interrupted restore of %s is not finished: it is not in the spec any more", name)
+            continue
+        try:
+            runner.submit("vm-restore", name, {"backup": volid, "allow_overwrite": True}, source=restore.RESUME)
+            log.warning("the restore of %s was interrupted by a restart: going on with it", name)
+        except (JobBusy, ValueError) as e:  # one at a time; the next one has its turn at the next start
+            log.warning("the interrupted restore of %s is not finished now: %s", name, e)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     if not logs.configured():  # started without `proxer serve` (uvicorn proxer.main:app, tests)
@@ -318,6 +332,7 @@ async def lifespan(_: FastAPI):
                          ("apps", store.broken_apps())):
         for name, why in broken.items():  # the name already carries its folder (vms/x.yaml)
             log.warning("%s: %s does not load and is ignored: %s", kind, name, str(why)[:300])
+    _resume_restores()
     scheduler.start()
     monitor.start()
     engine.restores.start()

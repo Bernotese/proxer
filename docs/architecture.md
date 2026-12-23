@@ -53,6 +53,7 @@ hub.lock.yaml         what was installed from the hub: version, source, checksum
 AGENTS.md             guide for people and AIs; rewritten on every start
 .proxer/              runtime, git-ignored: jobs/ (runs), drift.json, updates.json, vulns.json, service-checks/,
                       outputs.json (addresses), rolled-out.json (what of the spec is rolled out),
+                      restores/ (a restore that is under way),
                       schedules.json (trigger state), job-tokens.json
                       (hashes of the jobs' trigger tokens), vault.enc (secret store),
                       vault-audit.jsonl, integrations.json (DNS records, proxy hosts and NAS items Proxer owns,
@@ -372,15 +373,18 @@ no method that removes a backup or a datastore. Faked in `tests/fakepbs.py`.
  vm-restore (machine, options.backup, allow_overwrite, save = true, storage):
    prepare    tag proxer, no lock, no protection → backup → extractconfig; refuse what reaches into the host, a disk
               no backup holds and Proxmox would delete, a missing or full storage
-   save       shutdown → vzdump → its volume ID; on a failure or a cancel: start again, nothing overwritten
+   save       shutdown → vzdump → its volume ID; on a failure or a cancel: start again, nothing overwritten;
+              the same when its disks changed meanwhile
    overwrite  POST qemu {archive, force=1} | lxc {ostemplate, restore=1, force=1}; no cancel from here on
    tidy       Proxer's tags; disks of the VM the backup does not hold: unused → attached again
-   run again  forget the host key → start → log in → service checks → plan and check → open changes
+   run again  forget the host key → start → log in (the guest has to have the machine's MAC address) → service checks → plan and check → open changes
 ```
 
 Proxmox frees a VM's old disk before it writes the new one, so a restore that breaks off leaves an incomplete machine. The
 error then names the backup of the state before. The workspace is never changed by a restore, and a job definition has no
-such step.
+such step. Proxmox restores on when Proxer stops or loses contact, so a note in `.proxer/restores/<machine>.json` holds the
+task's ID and everything `tidy` needs. On the next start Proxer submits a run with the source `resume` that waits for the
+task and does the rest.
 
 **Restore tests (`engine/restoretest.py`, `restoretests.py`, `restore_api.py`).**
 

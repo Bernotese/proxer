@@ -16,7 +16,9 @@ export function RestoreDialog({ machine, backup, onClose }: { machine: BackupMac
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const chosen = usable.find((b) => b.volid === volid)
+  const ready = !!volid && typed.trim() === machine.name
   const start = async () => {
+    if (busy || !ready) return  // Enter in the field gets here too
     setBusy(true); setError(null)
     try {
       const job = await api.startJob('vm-restore', machine.name, { backup: volid, save, allow_overwrite: true })
@@ -38,7 +40,12 @@ export function RestoreDialog({ machine, backup, onClose }: { machine: BackupMac
         </div>
         <Field label={`Type ${machine.name} to confirm`}><input value={typed} autoComplete="off" spellCheck={false} onChange={(e) => setTyped(e.target.value)} /></Field>
         <ErrorBox error={error} />
-        <div className="row gap modal-foot"><button type="button" onClick={onClose}>Cancel</button><button className="danger" disabled={busy || !volid || typed.trim() !== machine.name}><Icon name="disc" />Restore</button></div>
+        <div className="row gap modal-foot"><button type="button" onClick={onClose}>Cancel</button>
+          {/* aria-disabled while starting, not disabled: a disabled button drops the keyboard focus */}
+          <button className={busy ? 'danger starting' : 'danger'} disabled={!busy && !ready} aria-disabled={busy || undefined}>
+            <span className="swap-label" data-other={busy ? 'Restore' : 'Starting…'}><span><Icon name="disc" />{busy ? 'Starting…' : 'Restore'}</span></span>
+          </button>
+        </div>
       </form>
     </Modal>
   )

@@ -67,6 +67,10 @@ class NotCarriedOut(EngineError):
     """The test could not be done. That says nothing about the backup."""
 
 
+class LostSight(NotCarriedOut):
+    """Proxmox does not answer any more: nobody knows how its task ended."""
+
+
 class NotTheCopy(EngineError):
     """The guest with the copy's VM ID is another one: Proxer never deletes it, so there is nothing to try again."""
     final = True
@@ -152,9 +156,10 @@ def find_backup(c: ProxmoxClient, node: str, vm: VM, want: str | None, storages:
     return max(found, key=lambda b: b["time"])
 
 
-def follow_restore(c: ProxmoxClient, node: str, upid: str, r: Reporter, stop: Callable[[], str | None]) -> None:
+def follow_restore(c: ProxmoxClient, node: str, upid: str, r: Reporter, stop: Callable[[], str | None] | None) -> None:
     """Wait for the task of a restore, with a progress line now and then. ``stop``: asked every few seconds, a
-    reason ends the task. Raises when the restore did not work."""
+    reason ends the task. None: the task is never ended, and while Proxmox does not answer this waits on until the run
+    is cancelled. Raises when the restore did not work."""
     path = f"/nodes/{node}/tasks/{upid}"
     began = shown = time.monotonic()
     misses = 0
@@ -165,12 +170,15 @@ def follow_restore(c: ProxmoxClient, node: str, upid: str, r: Reporter, stop: Ca
         except ProxmoxError as e:
             misses += 1
             if misses >= 30:
-                raise NotCarriedOut(f"lost sight of the restore: {e}") from None
+                if stop or cancelled(r) or not str(e).startswith("cannot reach"):
+                    raise LostSight(f"lost sight of the restore: {e}") from None
+                if misses == 30:
+                    r.log(f"! {e}. The restore may still run there: waiting (a cancel ends the waiting only)")
             state = {}
         if state.get("status") == "stopped":
             break
         now = time.monotonic()
-        why = "it took more than a day" if now - began > RESTORE_TIMEOUT else stop()
+        why = None if stop is None else "it took more than a day" if now - began > RESTORE_TIMEOUT else stop()
         if why:
             c.delete(path)
             raise NotCarriedOut(f"the restore was stopped: {why}" if why != "cancelled" else why)

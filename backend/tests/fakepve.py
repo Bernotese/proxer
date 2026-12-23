@@ -157,7 +157,8 @@ class FakePVE:
     def _upid(self, kind: str, vmid: int | str = "") -> str:
         n = next(self._task)
         upid = f"UPID:{self.node}:0000{n:04X}:00000000:00000000:{kind}:{vmid}:proxer@pve!proxer:"
-        self.tasks[upid] = {"type": kind, "exitstatus": "ERROR: failed" if kind in self.fail_tasks else "OK"}
+        self.tasks[upid] = {"type": kind, "id": str(vmid), "starttime": time.time(),
+                            "exitstatus": "ERROR: failed" if kind in self.fail_tasks else "OK"}
         return upid
 
     def _vzdump(self, data: dict) -> str:
@@ -240,6 +241,10 @@ class FakePVE:
             return self.permissions
         if method == "POST" and path == f"/nodes/{n}/vzdump":
             return self._vzdump(data)
+        if method == "GET" and path == f"/nodes/{n}/tasks":
+            return [{"upid": u, "starttime": t["starttime"]} for u, t in self.tasks.items()
+                    if t["type"] == params["typefilter"] and t["id"] == str(params["vmid"])
+                    and t["starttime"] >= int(params["since"])]
         m = re.fullmatch(rf"/nodes/{n}/tasks/(UPID:[^/]+)", path)
         if m and method == "DELETE":
             self.tasks[m.group(1)].update(status="stopped", exitstatus="interrupted by signal")

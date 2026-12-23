@@ -1,7 +1,8 @@
 """Restore: put a machine back to the state of one of its backups, in its own place.
 
-The machine keeps its VM ID, name and MAC addresses, so everything that points at it stays right. What it was until now
-is overwritten, and that shapes the order here:
+The machine keeps its VM ID. Name, network cards and hardware are those of the backup, because the settings inside the
+guest go by them; where the workspace says something else, the open changes show it. What the machine was until now is
+overwritten, and that shapes the order here:
 
 1. Look first (``_prepare``): whatever can be known to go wrong is refused while the machine still runs. That includes
    a disk or volume that no backup holds and that Proxmox would delete on the way.
@@ -11,22 +12,28 @@ is overwritten, and that shapes the order here:
 4. Attach the disks again that the backup does not hold, start the machine, log in, ask its services.
 5. Compare it with the workspace. The spec stays what it is: where the backup is older, the open changes say so.
 
+Proxmox restores on by itself when Proxer stops or loses contact. So a note of each restore lies in
+``.proxer/restores`` while it runs, and ``_resume`` finishes it when Proxer starts again.
+
 Proxmox replaces a VM's disk only when the backup holds one in the same place, and detaches the others. Of a container
 it deletes every volume, after the new ones are there. Snapshots of the machine are gone afterwards in both cases.
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..models import VM
 from ..proxmox import ProxmoxClient, ProxmoxError
+from ..statefile import load_json
 from . import EngineError, Reporter, cancelled
 from .backups import VmBackup, connections
-from .pveconf import size_gb, tags_of
-from .restoretest import MIN_FREE, THICK, disks, find_backup, follow_restore, left_out, parse_config, refusal
+from .pveconf import nic_mac, size_gb, tags_of
+from .restoretest import MIN_FREE, THICK, LostSight, disks, find_backup, follow_restore, left_out, parse_config, refusal
 from .vms import api_of, needed_tags, row_managed
 
 if TYPE_CHECKING:
@@ -36,6 +43,24 @@ log = logging.getLogger(__name__)
 LOGIN_WAIT = 600  # seconds a restored machine gets until somebody can log in
 LEFT_OUT = re.compile(r"^(scsi|virtio|sata|ide)\d+: \S+,(.*,)?backup=(0|no|off)\b")
 NOTE = "{{guestname}}: before a restore"
+
+
+RESUME = "resume"  # the source of a run that finishes an interrupted restore
+
+
+def notes_dir(state_dir: Path) -> Path:
+    return state_dir / "restores"
+
+
+def interrupted(state_dir: Path) -> list[dict[str, Any]]:
+    """The restores that were under way when Proxer stopped."""
+    folder = notes_dir(state_dir)
+    return [n for p in (sorted(folder.glob("*.json")) if folder.is_dir() else ())
+            if (n := load_json(p, {}, kind=dict)) and n.get("machine") == p.stem]
+
+
+def _macs(cfg: dict[str, str]) -> set[str]:
+    return {m for k, v in cfg.items() if re.match(r"net\d+$", k) and (m := nic_mac(v))}
 
 
 def _source(kv: dict[str, str]) -> str:
@@ -65,6 +90,8 @@ class Restore:
         self.c: ProxmoxClient = None  # type: ignore[assignment]
         self.row: dict | None = None  # the machine on Proxmox; None: it is gone there
         self.now: dict[str, str] = {}  # its configuration before the restore
+        self.note: dict[str, Any] | None = None  # what is on disk about this restore while it runs
+        self.began = 0.0
 
     @property
     def base(self) -> str:
@@ -73,34 +100,153 @@ class Restore:
     def run(self) -> bool:
         r, vm = self.r, self.vm
         r.event("vm-restore", vm=vm.name, status="running")
-        began = time.time()
+        self.began = time.time()
         self.c = self.engine.client()
+        keep = False
         try:
+            left = self._read_note()
+            if getattr(r, "source", "") == RESUME:
+                if left is None:
+                    raise EngineError("there is no interrupted restore of it")
+                self._resume(left)
+                return True
+            if left:
+                self._clear_up(left)
             backup, cfg = self._prepare()
-            ran = bool(self.row) and self.row.get("status") == "running"
+            ran = bool(self.row and self.row.get("status") == "running") or bool(left and left["ran"])
+            self.note = {"machine": vm.name, "vmid": vm.vmid, "node": self.node, "began": self.began, "phase": "save",
+                         "upid": None, "ran": ran, "saved": None, "backup": backup, "cfg": cfg, "now": self.now}
+            self._write_note()
             saved = self._save(ran, backup)
             self._overwrite(backup, cfg, ran, saved)
-            self.engine.forget_host_key(vm.name, vm.vmid)  # the backup may hold an older one
-            self.engine.open.restored(vm.name, vm.vmid or 0)
-            self._tidy(cfg)
-            note = ""
-            if ran or vm.started:
-                note = self._start()
-            else:
-                r.log(f"– {vm.name}: it was off, so it stays off")
-            r.log(f"✔ {vm.name}: back to the state of {_day(backup['time'])}{f'. {note}' if note else ''}")
-            if saved:
-                r.log(f"  what it was before is in the backup {saved} and can be restored the same way")
-            r.event("vm-restore", vm=vm.name, status="succeeded", seconds=round(time.time() - began), note=note,
-                    backup=backup["volid"], saved=saved)
+            self._finish(backup, cfg, ran, saved)
             return True
         except (EngineError, ProxmoxError) as e:
+            # what Proxmox does by itself now is finished later (``_resume``)
+            keep = isinstance(e, LostSight) or "cannot reach Proxmox" in str(e)
             r.log(f"✘ {vm.name}: {e}")
             r.event("vm-restore", vm=vm.name, status="failed", error=str(e))
             return False
         finally:
+            if self.note and not keep:
+                self._path.unlink(missing_ok=True)
             self.engine.status.clear()
             self.c.close()
+
+    def _finish(self, backup: dict[str, Any], cfg: dict[str, str], ran: bool, saved: str | None) -> None:
+        """Everything after Proxmox's part: until here the machine is off."""
+        r, vm = self.r, self.vm
+        self.engine.forget_host_key(vm.name, vm.vmid)  # the backup may hold an older one
+        self.engine.open.restored(vm.name, vm.vmid or 0)
+        self._tidy(cfg)
+        on = ran or vm.started
+        if on:
+            self._start()
+        else:
+            r.log(f"– {vm.name}: it was off, so it stays off")
+        # A machine the spec wants off is one no check goes to, so there is nothing to ask in it.
+        note = ", ".join(x for x in (self._services() if vm.started else "", self._compare(on)) if x)
+        r.log(f"✔ {vm.name}: back to the state of {_day(backup['time'])}{f'. {note}' if note else ''}")
+        if saved:
+            r.log(f"  what it was before is in the backup {saved} and can be restored the same way")
+        r.event("vm-restore", vm=vm.name, status="succeeded", seconds=round(time.time() - self.began), note=note,
+                backup=backup["volid"], saved=saved)
+
+    # --- interrupted ------------------------------------------------------------------------------------
+    @property
+    def _path(self) -> Path:
+        return notes_dir(self.engine.store.state_dir) / f"{self.vm.name}.json"
+
+    def _write_note(self, **change: Any) -> None:
+        """What is needed to finish this without the process that began it: Proxmox restores on by itself when Proxer
+        stops."""
+        assert self.note is not None
+        self.note.update(change)
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self._path.with_suffix(".tmp")
+        tmp.touch(mode=0o600)
+        tmp.write_text(json.dumps(self.note))
+        tmp.replace(self._path)
+
+    def _read_note(self) -> dict[str, Any] | None:
+        note = load_json(self._path, {}, kind=dict)
+        if not note or note.get("vmid") != self.vm.vmid:
+            return None
+        return note
+
+    def _task(self, kind: str, since: float) -> str | None:
+        """The newest task of this kind for the machine. Waits while Proxmox does not answer."""
+        told = False
+        while True:
+            try:
+                rows = self.c.get(f"/nodes/{self.node}/tasks", vmid=self.vm.vmid, typefilter=kind, source="all",
+                                  since=int(since) - 60) or []
+                return max(rows, key=lambda x: x.get("starttime") or 0)["upid"] if rows else None
+            except ProxmoxError as e:
+                if cancelled(self.r) or not str(e).startswith("cannot reach"):
+                    raise LostSight(f"{e}. {self._later()}") from None
+                if not told:
+                    self.r.log(f"! {e}: waiting")
+                    told = True
+                self.engine.health_sleep(5)
+
+    @staticmethod
+    def _later() -> str:
+        return "Proxmox may still be at work on the machine. Proxer finishes this when it starts the next time, or " \
+               "with the next restore of this machine"
+
+    def _pick_up(self, left: dict[str, Any]) -> bool:
+        """Wait for what Proxmox still does for an interrupted restore. True: it did overwrite the machine."""
+        self.note, self.node = left, left["node"]
+        self.now = left["now"]
+        if left["phase"] == "restore":
+            upid = left["upid"] or self._task("vzrestore" if self.vm.is_container else "qmrestore", left["began"])
+            if upid:
+                self._follow(upid, left["cfg"], left["saved"])
+                if not self._is_it(left["cfg"]):
+                    raise EngineError(f"the VM ID {self.vm.vmid} is another machine by now: it is left alone")
+                return True
+        elif upid := self._task("vzdump", left["began"]):
+            try:
+                follow_restore(self.c, self.node, upid, self.r, None)
+            except LostSight:
+                raise
+            except EngineError as e:
+                self.r.log(f"! {self.vm.name}: the backup of the current state did not work: {e}")
+        return False
+
+    def _resume(self, left: dict[str, Any]) -> None:
+        r, vm = self.r, self.vm
+        r.log(f"… {vm.name}: Proxer was stopped during the restore of {_day(left['began'])}, going on with it")
+        if self._pick_up(left):
+            self._finish(left["backup"], left["cfg"], left["ran"], left["saved"])
+            return
+        if left["ran"]:
+            self._again()
+        raise EngineError("Proxer was stopped before the restore began. Nothing was overwritten")
+
+    def _clear_up(self, left: dict[str, Any]) -> None:
+        """Before another restore: what the interrupted one left has to be Proxer's again, with all its disks."""
+        self.r.log(f"… {self.vm.name}: the restore of {_day(left['began'])} was interrupted, clearing up first")
+        try:
+            if self._pick_up(left):
+                self._tidy(left["cfg"])
+        except LostSight:
+            raise
+        except (EngineError, ProxmoxError) as e:
+            if "cannot reach Proxmox" in str(e):
+                raise
+            self.r.log(f"! {self.vm.name}: {e}")
+        self._path.unlink(missing_ok=True)
+        self.note = None
+
+    def _is_it(self, cfg: dict[str, str]) -> bool:
+        """Whether the machine with this VM ID is the one that came out of the backup, and no later one."""
+        new = {k: str(v) for k, v in (self.c.get(f"{self.base}/config") or {}).items()}
+        if old := _macs(cfg):
+            return bool(old & _macs(new))
+        key = "hostname" if self.vm.is_container else "name"
+        return new.get(key) == cfg.get(key)
 
     # --- look -------------------------------------------------------------------------------------------
     def _prepare(self) -> tuple[dict[str, Any], dict[str, str]]:
@@ -141,6 +287,8 @@ class Restore:
                 raise EngineError(f"only root on the Proxmox host can restore this machine: {why}")
         self._losses(cfg)
         self._room(storages, cfg)
+        if vm.is_container:
+            self._volumes(cfg)  # refuses a backup that does not say how large they are
         self.r.log(f"… {vm.name}: the backup is from {_day(backup['time'])} ({backup['volid']})")
         return backup, cfg
 
@@ -173,10 +321,11 @@ class Restore:
     def _room(self, storages: dict[str, dict], cfg: dict[str, str]) -> None:
         ct = self.vm.is_container
         need: dict[str, int] = {}
-        # Of a VM the old disks go first, of a container only when the new volumes are there.
+        held = self._held(cfg)
+        # Of a VM the old disks the backup replaces go first, of a container only when the new volumes are there.
         for rows, sign in ((disks(cfg, ct), 1), *([] if ct else [(disks(self.now, ct), -1)])):
             for key, kv in rows.items():
-                if key in left_out(cfg if sign > 0 else self.now, ct, keys=True):
+                if key not in held:
                     continue
                 name = (self.opts.get("storage") if sign > 0 else None) or _source(kv).partition(":")[0]
                 need[name] = need.get(name, 0) + sign * (size_gb("x,size=" + kv.get("size", "0G")) << 30)
@@ -223,6 +372,7 @@ class Restore:
                 saved = new["volid"]
             else:
                 r.log(f"! {vm.name}: the current state is not saved, as asked")
+            self._same_disks()
             self._stop_asked()
             return saved
         except (EngineError, ProxmoxError) as e:
@@ -230,6 +380,16 @@ class Restore:
                 self._again()
             text = str(e).removesuffix(", nothing was overwritten")
             raise EngineError(f"{text}. Nothing was overwritten") from None
+
+    def _same_disks(self) -> None:
+        """The backup took its time. A disk that came in meanwhile is one nobody looked at (``_losses``)."""
+        def of(cfg: dict[str, Any]) -> dict[str, Any]:
+            cfg = {k: str(v) for k, v in cfg.items()}
+            return {**disks(cfg, self.vm.is_container), **{k: v for k, v in cfg.items() if k.startswith("unused")}}
+
+        old, new = of(self.now), of(self.c.get(f"{self.base}/config") or {})
+        if changed := sorted(k for k in old.keys() | new.keys() if old.get(k) != new.get(k)):
+            raise EngineError(f"somebody changed {', '.join(changed)} of the machine in the meantime: start again")
 
     # --- overwrite --------------------------------------------------------------------------------------
     def _again(self) -> None:
@@ -251,16 +411,27 @@ class Restore:
             data |= {"ostemplate": backup["volid"], "restore": 1, **self._volumes(cfg)}
         else:
             data |= {"archive": backup["volid"], "storage": self.opts.get("storage")}
+        self._write_note(phase="restore", saved=saved)
+        asked, upid = time.time(), None
         try:
             upid = str(c.post(f"/nodes/{self.node}/{self.api}", **data))
         except ProxmoxError as e:
             if str(e).startswith("cannot reach"):  # nobody knows whether it got there
-                raise EngineError(f"{e}. Look in Proxmox whether the restore runs. {self._way_back(saved)}") from None
-            if ran:
-                self._again()
-            raise EngineError(f"{e}. Nothing was overwritten") from None
+                self.r.log(f"! {vm.name}: {e}: looking whether the restore began")
+                self.engine.health_sleep(5)
+                upid = self._task("vzrestore" if vm.is_container else "qmrestore", asked)
+            if not upid:
+                if ran:
+                    self._again()
+                raise EngineError(f"{e}. Nothing was overwritten") from None
+        self._write_note(upid=upid)
+        self._follow(upid, cfg, saved)
+
+    def _follow(self, upid: str, cfg: dict[str, str], saved: str | None) -> None:
         try:
-            follow_restore(c, self.node, upid, self.r, lambda: None)
+            follow_restore(self.c, self.node, upid, self.r, None)
+        except LostSight as e:
+            raise LostSight(f"{e}. {self._later()}. {self._way_back(saved)}") from None
         except (EngineError, ProxmoxError) as e:
             self._mark(cfg)
             raise EngineError(f"{e}. The machine is off and may be incomplete. {self._way_back(saved)}") from None
@@ -271,6 +442,8 @@ class Restore:
         if self.vm.is_container:
             return
         try:
+            if (self.c.get(f"{self.base}/config") or {}).get("name"):
+                return  # Proxmox gave up before it touched the machine, or this is another one by now
             self._tidy(cfg)
             self.c.put(f"{self.base}/config", name=self.vm.name)
         except (EngineError, ProxmoxError) as e:
@@ -320,28 +493,34 @@ class Restore:
                                   f"again, so the machine was not started: {e}") from None
 
     # --- run again --------------------------------------------------------------------------------------
-    def _start(self) -> str:
-        """Start, log in, ask the services, compare with the workspace. Returns what is not as it should be."""
+    def _start(self) -> None:
+        """Start, and wait until somebody can log in to the machine that was restored and to no other one."""
         r, vm, c, engine = self.r, self.vm, self.c, self.engine
         r.log(f"… {vm.name}: starting")
         try:
-            c.wait_task(self.node, c.post(f"{self.base}/status/start"), timeout=300)
+            if (c.get(f"{self.base}/status/current") or {}).get("status") != "running":
+                c.wait_task(self.node, c.post(f"{self.base}/status/start"), timeout=300)
         except ProxmoxError as e:
             raise EngineError(f"the machine is restored, but does not start: {e}") from None
+        macs = _macs({k: str(v) for k, v in (c.get(f"{self.base}/config") or {}).items()})
         waited, began, why = 0.0, time.time(), "no address"
         while True:
             if host := engine.address(vm, c):
-                res = engine.connect(vm, host).run("true", timeout=30)
-                if res.ok:
+                res = engine.connect(vm, host).run("cat /sys/class/net/*/address 2>/dev/null; true", timeout=30)
+                if res.ok and (not macs or macs & set(res.out.upper().split())):
                     break
-                why = (res.err.strip().splitlines() or ["no answer"])[-1][:200]
+                if res.ok:
+                    # the old machine may have had another address, which is somebody else's by now
+                    why = f"another machine answers at {host}"
+                    engine.forget_host_key(vm.name, vm.vmid)
+                else:
+                    why = (res.err.strip().splitlines() or ["no answer"])[-1][:200]
             if cancelled(r):
                 raise EngineError("the machine is restored and started; cancelled before anybody could log in")
             if max(waited, time.time() - began) > LOGIN_WAIT:
                 raise EngineError(f"the machine is restored and started, but Proxer cannot log in to it: {why}")
             engine.health_sleep(5)
             waited += 5
-        return ", ".join(x for x in (self._services(), self._compare()) if x)
 
     def _services(self) -> str:
         engine, name = self.engine, self.vm.name
@@ -352,28 +531,34 @@ class Restore:
         bad = [x for x in view["checks"] if x["status"] != "ok"]
         return f"{len(bad)} of {len(view['checks'])} service checks do not answer" if bad else ""
 
-    def _compare(self) -> str:
+    def _compare(self, on: bool) -> str:
         """What the workspace says and the older state does not: it is for a person to decide what to do about it."""
         engine, r, name = self.engine, self.r, self.vm.name
         r.log(f"… {name}: comparing it with the workspace")
-        for _ in range(15):  # the list of the machines, which a plan reads, is a few seconds behind
+        missing = ""
+        for _ in range(15 if on else 0):  # the list of the machines, which a plan reads, is a few seconds behind
             row = next((x for x in self.c.get("/cluster/resources", type="vm") or []
                         if str(x.get("vmid")) == str(self.vm.vmid)), {})
             if row.get("status") == "running":
                 break
             engine.health_sleep(2)
         try:
-            engine.plan(self.c)
-            engine.configure(r, [name], check_only=True, addresses=False)
+            bad = [x.note for x in engine.plan(self.c).errors if x.vm == name]
+            if self.vm.started:
+                bad += [x.error or "a check failed" for x in
+                        engine.configure(r, [name], check_only=True, addresses=False) if x.failed]
         except (EngineError, ProxmoxError) as e:
-            r.log(f"! {name}: not compared: {e}")
-            return ""
+            bad = [str(e)]
+        if bad:
+            r.log(f"! {name}: not completely compared: {bad[0]}")
+            missing = "not completely compared with the workspace"
         entry = next((m for m in engine.open.report({name})["machines"] if m["name"] == name), None)
         for app in engine.store.list_apps():
             if name in app.machines:
                 r.log(f"! the data of the app '{app.id}' is as old as the backup. If the app was updated since then, "
                       "save it with the version of that time before the next run")
         if not entry:
-            return ""
+            return missing
         n = len(entry["changes"])
-        return f"{n} setting{' of the workspace is' if n == 1 else 's of the workspace are'} not on it (open changes)"
+        text = f"{n} setting{' of the workspace is' if n == 1 else 's of the workspace are'} not on it (open changes)"
+        return f"{missing}, {text}" if missing else text

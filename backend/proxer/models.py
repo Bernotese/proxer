@@ -1154,7 +1154,14 @@ class VmRestoreOpts(_Opts):
     # the storage of the disks; left out = where they were
     storage: StrictStr | None = None
     # required: the machine as it is now is overwritten
-    allow_overwrite: Literal[True]
+    allow_overwrite: StrictBool
+
+    @field_validator("allow_overwrite")
+    @classmethod
+    def _asked(cls, v: bool) -> bool:
+        if not v:
+            raise ValueError("a restore overwrites the machine: it needs allow_overwrite: true")
+        return v
 
     @field_validator("storage")
     @classmethod
