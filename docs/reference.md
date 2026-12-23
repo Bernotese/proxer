@@ -167,7 +167,7 @@ Everyone changes their own password under Settings > Your account. The scrypt ha
 `/etc/proxer/session.key` (all mode 600). Changing a password logs out that user's sessions
 (changing the owner's logs out everyone). Deleting a user ends their sessions for good: a new
 account with the same name is a different account, and an old session is not valid for it. After 5 wrong passwords from one address, login is
-locked for that address for 15 minutes.
+locked for that address for 15 minutes; `proxer passwd` for `admin` lifts that.
 
 People can also sign in through an OpenID Connect provider
 ([user guide](user-guide.md#login-provider)); the owner's password keeps working.

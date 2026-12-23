@@ -749,6 +749,7 @@ async def login(body: LoginIn, request: Request, response: Response) -> dict:
     if not auth.configured:
         raise HTTPException(409, "No admin password set yet. Run `proxer passwd` inside the container.")
     client = request.client.host if request.client else "?"
+    limiter.new_password(auth.password_mark())
     try:
         slot = limiter.reserve(client)
     except LoginRefused as e:

@@ -205,4 +205,4 @@ every VM next to your keys, so Proxer can log in even when a machine has its own
 | `Host key verification failed` after recreating a VM outside Proxer | Delete `workspace/.proxer/ssh/known_hosts/<name>-<vmid>` (inside the container). |
 | 403 from Proxmox | The token lacks a privilege, or the VM or storage is outside the pool and paths the role is granted on. Run `proxer.sh --fix-permissions <CTID>` on the host. |
 | `VM <id> exists but is not managed by Proxer` | The VM ID in the spec belongs to a VM without the `proxer` tag. Pick another ID or tag it. |
-| Login locked | 5 wrong passwords lock that address for 15 min. `proxer passwd` resets the password. |
+| Login locked | 5 wrong passwords lock that address for 15 min. `proxer passwd` sets a new password for `admin` and lifts the lock. |
