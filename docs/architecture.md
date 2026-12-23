@@ -274,7 +274,8 @@ its own failure.
    actual  = provider.list_records(zone)
    owned   = .proxer/integrations.json  ∪  records with the marker in their comment
    diff    ─▶ ok · create · update · conflict · delete · foreign ─▶ apply: delete, update, create
- dns-record, dns-machines (one job step): the same with its own names only, removes nothing, fails on a conflict
+ dns-record, dns-machines (one job step): the same with its own records only, fails on a conflict; removes nothing but
+   Proxer's own record that a CNAME cannot stand next to
 ```
 
 **Where the wish is kept** (`engine/declared.py`, for DNS, proxy and NAS alike). A record, a proxy host or a folder is a step of
@@ -325,7 +326,8 @@ multipart `upload`, `/api/nginx/access-lists`), faked in `tests/fakenpm.py`.
    owned   = proxy_hosts in .proxer/integrations.json (id + domains)  ∪  hosts with the marker in meta
    diff    → ok | create | update | conflict | error | delete | foreign      (identity = set of domains)
    certs   → ok | upload | replace (store fingerprint ≠ proxy_certs[secret].fingerprint) | remove
- proxy-host (one job step): the same with its own host and certificate only, removes nothing, fails on a conflict
+ proxy-host (one job step): the same with its own host and certificate only, removes nothing, fails on a conflict and when a
+   domain would have to come from another host (merged or split hosts need a proxy-apply)
 ```
 
 A proxy host's identity is its set of domain names; the product's id is a handle that only counts
@@ -696,6 +698,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/stream` | Runs, one run with log, events and pipeline state, live SSE |
 | POST | `/api/jobs/{id}/cancel`, `/api/jobs/{id}/rerun` | Cooperative cancel; run again |
 | GET/PUT/DELETE | `/api/job-defs`, `/api/job-defs/{id}` | Job definitions with last runs, next run, token state |
+| POST | `/api/job-defs/{id}/step` `{step, options}` | Change the options of one declaring step (`step`: as it is now), or remove it (`options: null`), without touching the rest; 409 when the job does not have it any more |
 | POST | `/api/job-defs/{id}/run` `{params}` | Start a run (operator or admin, or a write token) |
 | POST/DELETE | `/api/job-defs/{id}/token` | Create/rotate (shown once) or revoke the job's trigger token |
 | POST | `/api/hooks/jobs/{id}` | Start a run with `X-Proxer-Token` (or `?token=`); no session; rate-limited |

@@ -103,7 +103,7 @@ describe('DNS records', () => {
     connections(mine)
     const job = { id: 'names', stages: [{ name: 's', steps: [step({ name: 'nas', value: '192.0.2.10' }), step({ name: 'tv', value: '192.0.2.12' })] }] }
     calls.jobDef = async () => ({ job: structuredClone(job) })
-    const save = vi.fn(async (_j: unknown) => ({})); calls.saveJobDef = save as never
+    const change = vi.fn(async () => ({})); calls.changeJobStep = change as never
     await show(<Dns />)
     expect(row('nas.lab.example').textContent).toContain('job names')
     expect(button('Move into a job…')).toBeUndefined()
@@ -111,11 +111,19 @@ describe('DNS records', () => {
     await click((await menu('nas.lab.example'))[0])
     await type(document.querySelectorAll<HTMLInputElement>('[role=dialog] input.mono')[1], '192.0.2.11')
     await click([...document.querySelectorAll('button')].find((b) => b.textContent === 'Save')!)
-    const steps = (n: number) => (save.mock.calls[n][0] as typeof job).stages[0].steps.map((s) => s.options)
-    expect(steps(0)).toEqual([{ name: 'nas', value: '192.0.2.11' }, { name: 'tv', value: '192.0.2.12' }])
+    expect(change).toHaveBeenLastCalledWith('names', job.stages[0].steps[0], { name: 'nas', value: '192.0.2.11' })
     const items = await menu('nas.lab.example')
     await click(items[items.length - 1])
-    expect(steps(1)).toEqual([{ name: 'tv', value: '192.0.2.12' }])
+    expect(change).toHaveBeenLastCalledWith('names', job.stages[0].steps[0], null)
+  })
+  it('keeps a type that is written down when only the TTL changes', async () => {
+    connections(conn('lab', { config: { zone: 'lab.example', records: [{ name: 'alias', type: 'CNAME', value: '123' }] }, desired: [{ ...want('alias.lab.example', '123', 'record'), type: 'CNAME' }] }))
+    const save = vi.fn(async (_c: unknown) => LAB); calls.saveIntegration = save as never
+    await show(<Dns />)
+    await click((await menu('alias.lab.example'))[0])
+    await type(document.querySelector<HTMLInputElement>('[role=dialog] input.num')!, '60')
+    await click([...document.querySelectorAll('button')].find((b) => b.textContent === 'Save')!)
+    expect((save.mock.calls[0][0] as { config: { records: unknown[] } }).config.records).toEqual([{ name: 'alias', type: 'CNAME', value: '123', ttl: 60 }])
   })
   it('moves what is written in a connection into a job and saves the connection without the answer around it', async () => {
     connections(LAB)
@@ -177,13 +185,19 @@ it('lists the proxy hosts of jobs and apps, and changes only those of jobs', asy
   connections(conn('npm', { type: 'npm', capabilities: ['proxy'], config: { proxy_hosts: [] } }))
   calls.proxy = async () => ({ id: 'npm', report: null, desired: [{ ...host('git.lab.example'), job: 'web' }, { ...host('wiki.lab.example'), app: 'wiki' }], owned: [], certificates: {} })
   calls.jobDef = async () => ({ job: { id: 'web', stages: [{ name: 's', steps: [{ action: 'proxy-host', target: 'npm', options: { domains: ['GIT.lab.example'], vm: 'git', forward_port: 3000 } }] }] } })
-  const gone = vi.fn(async () => ({})); calls.deleteJobDef = gone as never
+  const change = vi.fn(async () => ({})); calls.changeJobStep = change as never
   await show(<Proxy />)
   expect(row('wiki.lab.example').textContent).toContain('app wiki')
   expect(row('wiki.lab.example').querySelector('.row-menu')).toBeNull()
   expect(row('git.lab.example').textContent).toContain('job web')
+  const again = calls.proxy
+  calls.proxy = async () => { throw new Error('offline') }
   await click((await menu('git.lab.example'))[1])
-  expect(gone).toHaveBeenCalledWith('web')  // its last step
+  expect(change).toHaveBeenCalledWith('web', expect.objectContaining({ action: 'proxy-host' }), null)
+  // saved, but the page shows what was before: nothing can be changed on top of it
+  expect(box.textContent).toContain('It is saved')
+  expect(row('git.lab.example').querySelector('.row-menu')).toBeNull()
+  calls.proxy = again
 })
 
 it('stops changes when the page still has hosts that were moved', async () => {

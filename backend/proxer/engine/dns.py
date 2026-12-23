@@ -44,7 +44,7 @@ from ..integrations.dns import (
     norm_name,
     type_for,
 )
-from ..models import Host, HostScope, Integration, JobDef, Machine, PipelineStep
+from ..models import App, Host, HostScope, Integration, JobDef, Machine, PipelineStep
 from . import Reporter, publish
 from .declared import Found, Home, is_there, job_steps, steps_of, targets
 
@@ -61,6 +61,7 @@ class Wanted:
     record: Record
     source: str  # "record" (explicit), "vm:<name>" or "app:<id>"
     job: str | None = None  # the job whose step wants it; None: the connection or an app
+    opts: DnsRecordOpts | None = None  # what that step says, for a step `dns-record`
 
 
 def full_name(name: str, zone: str) -> str:
@@ -140,7 +141,26 @@ def step_clashes(store: Any, jd: JobDef) -> list[str]:
                 ("another step of this job" if len(mine.rules) > 1 else None)
             if where:
                 out.append(f"the records for machines on {conn} are in {where} already")
+            for rule in mine.rules:
+                names = rule_names(store, cfg, rule[1])
+                out += [f"{a.address.name} is the address of the app {a.id}, and the machine {names[a.address.name]} "
+                        "would get the same name: leave that machine out" for a in store.list_apps()
+                        if a.address.dns == conn and other_place(a, names)]
     return out
+
+
+def rule_names(store: Any, cfg: DnsConfig, rule: MachineRecords) -> dict[str, str]:
+    """The names a rule gives to the machines there are now: {full name: machine}."""
+    from ..pipelines import resolve_hosts
+
+    vms = {v.name: v for v in store.list_machines()}
+    return {n: m for m in resolve_hosts(rule.hosts, list(vms.values())) for n in vm_names(vms[m], cfg, rule.pattern)}
+
+
+def other_place(app: App, names: dict[str, str]) -> bool:
+    """Whether one of these names of machines is the app's, and would point somewhere else than the app does."""
+    a = app.address
+    return a.name in names and bool(names[a.name] != app.machine or a.proxy or a.target)
 
 
 def job_dns_of(jd: JobDef, connection: str) -> JobDns:
@@ -228,7 +248,7 @@ def desired_records(cfg: DnsConfig, vms: list[Machine],
             return "", f"its address is a name ({ip}), not an IP address: no record"
         return ip, ""
 
-    def add(rec: Record, source: str, job: str | None = None) -> None:
+    def add(rec: Record, source: str, job: str | None = None, opts: DnsRecordOpts | None = None) -> None:
         rec = rec.normalized()
         if err := check_record(rec.name, rec.type, rec.value):
             notes.append({"name": rec.name, "note": err})
@@ -241,7 +261,7 @@ def desired_records(cfg: DnsConfig, vms: list[Machine],
                                                             f"{o.type} {o.value} ({_src(other.source)}) already "
                                                             "uses this name"})
                 return
-        wanted.append(Wanted(rec, source, job))
+        wanted.append(Wanted(rec, source, job, opts))
 
     for j in jobs.records:
         o, name = j.opts, full_name(j.opts.name, zone)
@@ -252,7 +272,7 @@ def desired_records(cfg: DnsConfig, vms: list[Machine],
         if why:
             notes.append({"name": name, "keep": True, "note": f"job {j.job}: {o.vm}: {why}"})
         else:
-            add(Record(name, o.record_type or type_for(value), value, o.ttl), "record", j.job)
+            add(Record(name, o.record_type or type_for(value), value, o.ttl), "record", j.job, o)
     for r in cfg.records:
         add(Record(full_name(r.name, zone), r.type, r.value, r.ttl), "record")
     job, rule = jobs.rules[0] if jobs.rules else (None, cfg.machines)
@@ -438,13 +458,18 @@ class DnsRunner:
             return False
         wanted, notes = wanted_records(self.store, integ.id, cfg, self.address)
         if step.action == RECORD_STEP:
-            name = full_name(DnsRecordOpts.model_validate(step.options).name, cfg.zone)
-            mine = [w for w in wanted if w.job and w.source == "record" and w.record.name == name]
+            opts = DnsRecordOpts.model_validate(step.options)
+            name = full_name(opts.name, cfg.zone)
+            mine = [w for w in wanted if w.opts == opts]  # not what another step wants for this name
             if not mine:
                 why = next((n["note"] for n in notes if n.get("name") == name), "it is not wanted on this connection")
                 r.log(f"✘ {name}: {why}")
                 return False
         else:
+            rule = DnsMachinesOpts.model_validate(step.options).rule(step.hosts)
+            if job_dns(self.store, integ.id).rules[0][1] != rule:
+                r.log(f"✘ {step.name}: another job has the records for machines on this connection")
+                return False
             mine = [w for w in wanted if w.job and w.source.startswith("vm:")]
             for n in notes:
                 if n.get("vm"):
@@ -452,7 +477,7 @@ class DnsRunner:
             if not mine:
                 r.log("No machine in the host scope has a known address")
                 return True
-        report = self.one(r, integ, apply=True, only={w.record.name for w in mine})
+        report = self.one(r, integ, apply=True, keys={w.record.key for w in mine})
         found = {(it["name"], it["type"]): it for it in report["items"] if it["want"] is not None}
         bad = [w.record for w in mine if (found.get(w.record.key) or {}).get("status") != "ok"]
         for rec in bad if report["error"] is None else []:
@@ -460,10 +485,11 @@ class DnsRunner:
         return report["error"] is None and not bad
 
     def one(self, r: Reporter, integ: Integration, apply: bool, delete: bool = True, only: set[str] | None = None,
-            without: str = "") -> dict:
+            without: str = "", keys: set[tuple[str, str]] | None = None) -> dict:
         """Check (and apply) one connection; the report is saved and returned. Never raises for a
         problem of the connection: that is the report's ``error``. ``only``: change nothing but the records with
-        these names; ``without``: as if this app had no address."""
+        these names; ``keys``: nothing but these records (name, type), and remove only what is in their way;
+        ``without``: as if this app had no address."""
         report: dict[str, Any] = {"checked": time.time(), "mode": "apply" if apply else "check", "ok": False,
                                   "error": None, "zone": None, "items": [], "notes": [], "counts": _counts([]),
                                   "changed": 0, "failed": 0}
@@ -471,7 +497,21 @@ class DnsRunner:
 
         def about(items: list[dict]) -> list[dict]:
             # the log and the event of a step are about its names; the saved report has everything
-            return [it for it in items if only is None or it["name"] in only]
+            return [it for it in items if (only is None or it["name"] in only)
+                    and (keys is None or (it["name"], it["type"]) in keys)]
+
+        def about_note(n: dict) -> bool:
+            return (only is None or n.get("name") in only) and (
+                keys is None or n.get("name") in {name for name, _ in keys})
+
+        def covers(s: Step) -> bool:
+            rec = s.new or s.old
+            if rec is None or only is not None and rec.name not in only:
+                return False
+            if keys is None or s.kind != "delete":
+                return keys is None or rec.key in keys
+            # nothing can stand next to a CNAME: Proxer's own old record makes room for the new one
+            return not broken and any(n == rec.name and t != rec.type and "CNAME" in (t, rec.type) for n, t in keys)
 
         try:
             cls = provider_class(integ)
@@ -483,8 +523,7 @@ class DnsRunner:
             report["zone"] = cfg.zone
             wanted, notes = wanted_records(self.store, integ.id, cfg, self.address, without)
             report["notes"] = notes
-            said = [n for n in notes if only is None or n.get("name") in only]
-            for n in said:
+            for n in filter(about_note, notes):
                 r.log(f"  ! {n.get('vm') or n.get('name')}: {n['note']}")
             keep = {n["name"] for n in notes if n.get("keep")}
             if broken := [*self.store.broken_apps(), *self.store.broken_jobdefs()]:
@@ -494,8 +533,9 @@ class DnsRunner:
             actual = provider.list_records(cfg.zone)
             items, steps = diff(wanted, actual, owned, provider.ttl_types)
             if apply:
-                steps = [s for s in steps if (rec := s.new or s.old) and (only is None or rec.name in only)
-                         and not (s.kind == "delete" and (rec.name in keep or broken and only is None))]
+                # `only` with a delete is an app that goes: its name is its own, whatever else does not load
+                steps = [s for s in steps if covers(s) and not (
+                    s.kind == "delete" and s.old and (s.old.name in keep or broken and only is None))]
                 changed, failed = self._apply(r, provider, steps, owned, delete)
                 # records with the wanted value that carry the marker are Proxer's: remember them, and
                 # forget what is gone
@@ -527,7 +567,7 @@ class DnsRunner:
                     "message": report["error"] or _summary(report["counts"])})
         r.event("dns", integration=integ.id, mode=report["mode"], ok=report["ok"], error=report["error"],
                 zone=report["zone"], counts=_counts(about(report["items"])),
-                notes=[n for n in report["notes"] if only is None or n.get("name") in only],
+                notes=[n for n in report["notes"] if about_note(n)],
                 items=[it for it in about(report["items"]) if it["status"] not in ("ok", "foreign")])
         return report
 

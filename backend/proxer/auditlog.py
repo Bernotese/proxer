@@ -90,6 +90,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "POST /api/app-sets/{set_id}/submit": ("app", "Proposed app set to the public hub:"),
     "POST /api/hub/app-sets/{set_id}/install": ("app", "Installed app set from the hub:"),
     "PUT /api/job-defs/{job_id}": ("job", "Saved job"),
+    "POST /api/job-defs/{job_id}/step": ("job", "Changed one step of job"),
     "DELETE /api/job-defs/{job_id}": ("job", "Deleted job"),
     "POST /api/job-defs/{job_id}/token": ("job", "Created a trigger token for job"),
     "DELETE /api/job-defs/{job_id}/token": ("job", "Revoked the trigger token of job"),

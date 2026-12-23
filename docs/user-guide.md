@@ -2320,7 +2320,7 @@ route of the API that is not on the short list below.
 | Hub | `hub_list`, `hub_refresh`, `hub_updates`, `hub_preview`, `hub_install`, `hub_update`, `hub_remove`, `hub_install_set`, `hub_app_set_preview`, `hub_install_app_set`, `hub_image_preview`, `hub_add_image`, `hub_update_image` |
 | Images | `list_images`, `image_catalog`, `preview_image`, `save_image`, `delete_image` |
 | Runs | `start_job`, `get_job`, `list_jobs`, `cancel_job`, `rerun_job` |
-| Job definitions and schedules | `list_job_defs`, `get_job_def`, `save_job_def`, `delete_job_def`, `run_job_def`, `preview_hosts`, `list_schedules`, `cron_preview` |
+| Job definitions and schedules | `list_job_defs`, `get_job_def`, `save_job_def`, `change_job_step`, `delete_job_def`, `run_job_def`, `preview_hosts`, `list_schedules`, `cron_preview` |
 | Updates and services | `get_updates`, `get_vm_updates`, `get_vulnerabilities`, `get_service_checks` |
 | Connections | `list_integrations`, `list_integration_types`, `get_integration`, `save_integration`, `delete_integration`, `test_integration`, `add_dns_record`, `add_dns_machines`, `move_dns_to_job`, `adopt_dns_record`, `get_proxy`, `get_proxy_options`, `add_proxy_host`, `move_proxy_to_job`, `adopt_proxy_host`, `list_proxy_import`, `preview_proxy_import`, `import_proxy_hosts`, `get_nas`, `get_nas_overview`, `adopt_nas_item`, `list_nas_shares`, `share_nas_folder`, `add_nas_folder`, `move_nas_to_job`, `list_nas_updates` |
 | Backups of Proxer itself | `get_own_backup`, `run_own_backup`, `set_own_backup_target` |
@@ -3179,7 +3179,7 @@ installs the machine:
 ```
 
 - **The step sets its own host only**, with the certificate it needs. It fails when the host is in conflict or cannot be
-  worked out. When you delete the step or its job, the check shows the host as *to remove*, and the next **Apply** removes it
+  worked out. Splitting one host into two, or making one of two, needs an **Apply**: a step takes no domain from another host. When you delete the step or its job, the check shows the host as *to remove*, and the next **Apply** removes it
   if it is Proxer's.
 - A domain can be wanted in one place only: one job, the connection, or an app. Parameters (`${name}`) are not possible in
   this step.

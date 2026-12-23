@@ -67,6 +67,7 @@ from .engine import proxy as proxy_engine
 from .engine.appsets import APP_SECRETS, AppSet, AppSetError, helper_info
 from .engine.backups import rule_clashes, rules_of
 from .engine.cron import validate as validate_cron
+from .engine.declared import change_step
 from .engine.modules import (
     Module,
     base_id,
@@ -98,6 +99,7 @@ from .jobs import DONE, Action, Job, JobBusy, JobRunner
 from .mcp import McpServer, asgi_call
 from .mcp import _error as mcp_error
 from .models import (
+    DECLARING,
     DEFAULT_CONTAINER_TEMPLATE,
     ID_RE,
     INTEGRATION_ACTIONS,
@@ -114,6 +116,7 @@ from .models import (
     JobDef,
     Machine,
     ModuleSelection,
+    PipelineStep,
     Settings,
     Subnet,
 )
@@ -2670,10 +2673,8 @@ def _validate_jobdef(jd: JobDef) -> None:
         raise HTTPException(422, "; ".join(errors))
 
 
-@app.put("/api/job-defs/{job_id}")
-def put_jobdef(job_id: str, jd: JobDef, request: Request) -> dict:
-    if jd.id != job_id:
-        raise HTTPException(422, "the id in the body must match the URL")
+def _save_jobdef(jd: JobDef, request: Request) -> None:
+    job_id = jd.id
     _validate_jobdef(jd)
     was = store.get_jobdef(job_id)
     new = was is None
@@ -2694,7 +2695,43 @@ def put_jobdef(job_id: str, jd: JobDef, request: Request) -> dict:
             _approvals(request, JOB_SECRETS + job_id, sels):
         _keep_what_jobs_set(store.get_jobdef(job_id), jd)  # first: a write that fails must not lose the rules
         store.save_jobdef(jd, actor=_actor(request))
+
+
+@app.put("/api/job-defs/{job_id}")
+def put_jobdef(job_id: str, jd: JobDef, request: Request) -> dict:
+    if jd.id != job_id:
+        raise HTTPException(422, "the id in the body must match the URL")
+    with store.lock:  # what the checks saw must still be true when the file is written
+        _save_jobdef(jd, request)
     return get_jobdef(job_id, request)
+
+
+class StepChangeIn(BaseModel):
+    step: PipelineStep  # as it is now
+    options: dict[str, Any] | None = None  # what it should say instead; null removes the step
+
+
+@app.post("/api/job-defs/{job_id}/step")
+def change_job_step(job_id: str, body: StepChangeIn, request: Request) -> dict:
+    """Change the options of one declaring step (dns-record, dns-machines, proxy-host, nas-share) or remove it, and
+    leave the rest of the job as it is. 409 when the job does not have the step any more. A stage without steps goes,
+    and so does a job without stages (``job``: null)."""
+    if body.step.action not in DECLARING:
+        raise HTTPException(422, f"only the steps {', '.join(sorted(DECLARING))} can be changed on their own")
+    auditlog.note(f"{job_id}: {body.step.name}")
+    with store.lock:
+        jd = store.get_jobdef(job_id)
+        try:
+            now = change_step(jd, body.step, body.options) if jd else None
+        except KeyError:
+            jd = None
+        if jd is None:
+            raise HTTPException(409, f"the job {job_id} was changed meanwhile and does not have this step any more; "
+                                     "reload the page")
+        if now is None:
+            delete_jobdef(job_id, request)
+            return {"job": None}
+        return {"job": put_jobdef(job_id, JobDef.model_validate(now.model_dump()), request)["job"]}
 
 
 def _keep_what_jobs_set(was: JobDef | None, now: JobDef | None) -> None:
@@ -2979,25 +3016,26 @@ def put_integration(integration_id: str, integ: Integration, request: Request, c
 
     if integ.id != integration_id:
         raise HTTPException(422, "the id in the body must match the URL")
-    try:
-        was = store.get_integration(integration_id)
-    except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError):
-        was = None  # a file that does not load is replaced
-    if create and (was is not None or (store.integrations_dir / f"{integration_id}.yaml").exists()):
-        raise HTTPException(409, f"a connection '{integration_id}' exists already")
-    try:
-        integ = check_integration(integ)
-    except IntegrationError as e:
-        raise HTTPException(422, str(e)) from None
-    _integration_secret_rights(request, integ, was)
-    _proxy_certificate_rights(request, integ, was)
-    with _commit(request, f"proxer: {'update' if was else 'add'} connection {integration_id}"):
-        cfg = parse_config(provider_class(integ), integ.config)
-        for kind, clashes in ((NasConfig, nas_engine.config_clashes), (DnsConfig, dns_engine.config_clashes),
-                              (ProxyConfig, proxy_engine.config_clashes)):
-            if isinstance(cfg, kind) and (found := clashes(store, integration_id, cfg)):
-                raise HTTPException(422, "; ".join(found))
-        store.save_integration(integ)
+    with store.lock:  # what the checks saw must still be true when the file is written
+        try:
+            was = store.get_integration(integration_id)
+        except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError):
+            was = None  # a file that does not load is replaced
+        if create and (was is not None or (store.integrations_dir / f"{integration_id}.yaml").exists()):
+            raise HTTPException(409, f"a connection '{integration_id}' exists already")
+        try:
+            integ = check_integration(integ)
+        except IntegrationError as e:
+            raise HTTPException(422, str(e)) from None
+        _integration_secret_rights(request, integ, was)
+        _proxy_certificate_rights(request, integ, was)
+        with _commit(request, f"proxer: {'update' if was else 'add'} connection {integration_id}"):
+            cfg = parse_config(provider_class(integ), integ.config)
+            for kind, clashes in ((NasConfig, nas_engine.config_clashes), (DnsConfig, dns_engine.config_clashes),
+                                  (ProxyConfig, proxy_engine.config_clashes)):
+                if isinstance(cfg, kind) and (found := clashes(store, integration_id, cfg)):
+                    raise HTTPException(422, "; ".join(found))
+            store.save_integration(integ)
     return get_integration(integration_id)
 
 

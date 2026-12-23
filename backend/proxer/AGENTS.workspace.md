@@ -628,6 +628,7 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET /api/auth/me` | who this token is and its scope |
 | `GET /api/schedules` | every cron trigger (jobs, image rebuilds, drift) with next/last run; read-only, a schedule is a `triggers.schedules` entry of a job (there is no `schedules.yaml` any more: Proxer moves an old one into `jobs/` on start and removes it) |
 | `GET/PUT/DELETE /api/job-defs/{id}`, `POST /api/job-defs/{id}/run` | job definitions and runs (`{"params": {...}}`) |
+| `POST /api/job-defs/{id}/step` | change or remove one step like `dns-record` or `proxy-host`: `{step, options}`, `step` as it is now, `options: null` removes it |
 | `POST/DELETE /api/job-defs/{id}/token` | the job's trigger token (shown once) for `POST /api/hooks/jobs/{id}` |
 | `POST /api/job-defs/preview-hosts`, `POST /api/cron/preview` | which hosts a scope matches; next cron runs |
 | `GET/POST /api/discord/webhooks`, `POST /api/discord/test` | Discord webhook URLs in the vault (names only) |

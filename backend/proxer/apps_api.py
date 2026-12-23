@@ -39,7 +39,7 @@ from .engine.appsets import (
     secret_name,
     set_files,
 )
-from .engine.dns import full_name, job_dns
+from .engine.dns import full_name, job_dns, other_place, rule_names
 from .engine.modules import (
     NFS_IN_CONTAINER,
     SECRET_REF,
@@ -363,6 +363,12 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         if a.dns in zones and (job := next((r.job for r in job_dns(store, a.dns).records
                                             if full_name(r.opts.name, zones[a.dns]) == a.name), None)):
             out.errors.append(f"address.name: the job '{job}' has a DNS record for {a.name}")
+        elif a.dns in zones and (rules := job_dns(store, a.dns).rules):
+            cfg = next(c for i, c in publish.configs(store, DnsConfig) if i.id == a.dns)
+            names = rule_names(store, cfg, rules[0][1])
+            if other_place(spec, names):
+                out.errors.append(f"address.name: the job '{rules[0][0]}' gives {a.name} to the machine "
+                                  f"{names[a.name]}")
         if a.certificate == NEW_CERTIFICATE:
             txt = [c for c in ([a.dns] if a.dns else []) + sorted(zones, key=lambda c: -len(zones[c]))
                    if c in zones and in_zone(a.name, zones[c]) and "txt" in integrations.capabilities_of(store, c)]

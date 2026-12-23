@@ -87,7 +87,10 @@ export default function ProxySection({ conn, said, canWrite, onSaved }: {
     try {
       if (row?.job) {
         await changeStep(row.job, (s) => s.action === 'proxy-host' && s.target === conn.id && keyOf((s.options as ProxyHostOpts).domains ?? []) === row.key, host)
-        await load()
+        try { setDetail(await api.proxy(conn.id)) } catch (e) {
+          setStale(true)
+          setError(`It is saved, but this page could not be brought up to date (${(e as Error).message}). Reload it before you change something.`)
+        }
       } else if (host) setDetail(await api.addProxyHost(conn.id, host))
       return true
     } catch (e) { setError((e as Error).message); return false } finally { setBusy(false) }

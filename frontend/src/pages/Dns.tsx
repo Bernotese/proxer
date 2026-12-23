@@ -68,7 +68,7 @@ export default function Dns({ only }: { only?: string }) {
     if (start.job === undefined) replace(await api.addDnsRecord(d.id, out))
     else if (start.job === null) {
       const value = out.value ?? ''
-      await saveRecords(d, recordsOf(d).map((x, i) => (i === start.index ? { name: out.name, type: typeFor(value), value, ttl: out.ttl ?? null } : x)))
+      await saveRecords(d, recordsOf(d).map((x, i) => (i === start.index ? { name: out.name, type: out.type ?? typeFor(value), value, ttl: out.ttl ?? null } : x)))
     } else {
       const was = JSON.stringify(start.record)
       await changeStep(start.job, (s) => s.action === 'dns-record' && s.target === d.id && JSON.stringify(s.options) === was, out)

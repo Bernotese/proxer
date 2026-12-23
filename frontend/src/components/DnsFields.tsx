@@ -9,11 +9,14 @@ const seconds = (v: string) => (v ? Math.max(1, Math.round(Number(v))) : null)
 export function DnsRecordFields({ record: r, zone, vms, autoFocus, onChange }: {
   record: DnsRecordOpts; zone: string; vms?: MachineRef[]; autoFocus?: boolean; onChange: (r: DnsRecordOpts) => void
 }) {
-  const [mode, setMode] = useState<'vm' | 'value'>(vms && (r.vm || !r.value && !r.name) ? 'vm' : 'value')
-  // the type follows from the value: it is not said twice
+  const [picked, setMode] = useState<'vm' | 'value'>(vms && (r.vm || !r.value && !r.name) ? 'vm' : 'value')
+  // where it points decides; what was picked counts only while that is empty
+  const mode = r.vm ? 'vm' : r.value ? 'value' : picked
+  // the type follows from the value; one that is written down stays until the value changes
   const set = (patch: Partial<DnsRecordOpts>) => {
-    const { type: _t, ...n } = { ...r, ...patch }
-    onChange({ name: n.name ?? '', ...(n.vm ? { vm: n.vm } : n.value ? { value: n.value } : {}), ...(n.ttl ? { ttl: n.ttl } : {}) })
+    const n = { ...r, ...patch }
+    const type = 'value' in patch ? null : n.type
+    onChange({ name: n.name ?? '', ...(n.vm ? { vm: n.vm } : n.value ? { value: n.value, ...(type ? { type } : {}) } : {}), ...(n.ttl ? { ttl: n.ttl } : {}) })
   }
   const name = r.name ?? '', at = zone || 'the zone'
   return (
@@ -38,8 +41,8 @@ export function DnsRecordFields({ record: r, zone, vms, autoFocus, onChange }: {
           </select>
         </Field>
       ) : (
-        <Field label="Address or name" hint={r.value?.trim() ? { A: 'An A record: an IPv4 address.', AAAA: 'An AAAA record: an IPv6 address.', CNAME: 'A CNAME record: another name.' }[typeFor(r.value)] : 'An IPv4 or IPv6 address, or the full name this one stands for.'}>
-          <input className="mono" value={r.value ?? ''} placeholder="192.168.1.20" onChange={(e) => set({ value: e.target.value, vm: null })} />
+        <Field label="Address or name" hint={r.value?.trim() ? { A: 'An A record: an IPv4 address.', AAAA: 'An AAAA record: an IPv6 address.', CNAME: 'A CNAME record: another name.' }[r.type ?? typeFor(r.value)] : 'An IPv4 or IPv6 address, or the full name this one stands for.'}>
+          <input className="mono" value={r.value ?? ''} placeholder="192.168.1.20" onChange={(e) => { setMode('value'); set({ value: e.target.value, vm: null }) }} />
         </Field>
       )}
       <Field label="TTL in seconds (optional)" hint="Empty: the server’s default."><input className="num" type="number" min={1} value={r.ttl ?? ''} onChange={(e) => set({ ttl: seconds(e.target.value) })} /></Field>

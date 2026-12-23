@@ -1020,6 +1020,13 @@ TOOLS: list[Tool] = [
                          "Its schedule starts runs on its own from then on.", "PUT",
          lambda a: f"/api/job-defs/{_q(a['job'].get('id', ''))}", {"job": _obj("the whole job definition")},
          ["job"], body=lambda a: a["job"], sample="/api/job-defs/x", read_only=False, destructive=True),
+    Tool("change_job_step", "Change the options of one step dns-record, dns-machines, proxy-host, nas-share or "
+                            "pbs-apply, or remove it (without options), and leave the rest of the job as it is. `step` "
+                            "is the step as get_job_def shows it. Its last step takes the job with it. Changes nothing "
+                            "outside Proxer.",
+         "POST", lambda a: f"/api/job-defs/{_q(a['id'])}/step",
+         {"id": S, "step": _obj("the step as it is now"), "options": OBJ}, ["id", "step"],
+         body=_pick("step", "options"), sample="/api/job-defs/x/step", read_only=False, destructive=True),
     Tool("delete_job_def", "Remove a job definition. Its past runs stay.", "DELETE",
          lambda a: f"/api/job-defs/{_q(a['id'])}", {"id": S}, ["id"], sample="/api/job-defs/x", read_only=False,
          destructive=True),

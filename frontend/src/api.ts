@@ -1,6 +1,6 @@
 import { age, forget, keep, kept, shared } from './answers'
 import type { AppOffers, AppOut, AppPreview, AppSetDetail, AppSetOut, AppSpec, AppsReport } from './types'
-import type { DnsMachinesOpts, DnsRecordOpts, ProxyHostOpts } from './types'
+import type { DnsMachinesOpts, DnsRecordOpts, PipelineStep, ProxyHostOpts } from './types'
 import type { MachineAccess, MachineGroup, OidcConfig, OidcStatus, SecretApproval, Usage, UsageKind } from './types'
 import { noteSave } from './saveState'
 import type { AuditArea, AuditPage, ChannelStatus, CommitDetail, NotifyChannel, NotifyEventInfo, PendingCommit, UpdateStatus,
@@ -288,6 +288,7 @@ export const api = {
     req<IntegrationTest>('POST', `/api/integrations/${encodeURIComponent(id)}/test`, draft),
   adoptDnsRecord: (id: string, body: { name: string; type: string; expected: string }) =>
     req<IntegrationDetail>('POST', `/api/integrations/${encodeURIComponent(id)}/dns/adopt`, body),
+  changeJobStep: (id: string, step: PipelineStep, options: Record<string, unknown> | null) => req<{ job: JobDef | null }>('POST', `/api/job-defs/${encodeURIComponent(id)}/step`, { step, options }),
   addDnsRecord: (id: string, record: DnsRecordOpts) => req<IntegrationDetail>('POST', `/api/integrations/${encodeURIComponent(id)}/dns/records`, record),
   addDnsMachines: (id: string, body: DnsMachinesOpts & { hosts: HostScope }) => req<IntegrationDetail>('POST', `/api/integrations/${encodeURIComponent(id)}/dns/machines`, body),
   dnsToJob: (id: string) => req<IntegrationDetail & { job: string; moved: number }>('POST', `/api/integrations/${encodeURIComponent(id)}/dns/to-job`),

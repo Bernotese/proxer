@@ -6,6 +6,7 @@ write into.
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any
 
@@ -15,6 +16,7 @@ from pydantic import ValidationError
 
 from ..models import Integration, JobDef, PipelineStep, Stage
 
+log = logging.getLogger(__name__)
 Found = tuple[str, PipelineStep]  # the id of the job and its step
 
 
@@ -72,6 +74,20 @@ def replace_options(jd: JobDef, step: PipelineStep, options: dict[str, Any]) -> 
     return jd
 
 
+def change_step(jd: JobDef, step: PipelineStep, options: dict[str, Any] | None) -> JobDef | None:
+    """The job with other options in this step, or without it (None). A stage without steps goes; None: so does the
+    job, it has nothing left to do. KeyError when the job does not have the step."""
+    if not any(st == step for stage in jd.stages for st in stage.steps):
+        raise KeyError(step.name)
+    if options is not None:
+        return replace_options(jd, step, options)
+    jd = jd.model_copy(deep=True)
+    for stage in jd.stages:
+        stage.steps = [st for st in stage.steps if st != step]
+    jd.stages = [s for s in jd.stages if s.steps]
+    return jd if jd.stages else None
+
+
 def home_job(store: Any, home: Home) -> JobDef | None:
     """The saved job a page writes into, None when there is none yet. HTTPException 409 for one that does not load:
     it must not be written over."""
@@ -92,9 +108,12 @@ def save_all(store: Any, jobs: list[JobDef], integ: Integration | None, actor: s
         if integ is not None:
             store.save_integration(integ)
     except OSError:
-        for job_id, was in done:
-            if was is not None:
-                store.save_jobdef(was, actor=actor)
-            else:
-                store.delete_jobdef(job_id, actor=actor)
+        for job_id, was in reversed(done):
+            try:  # each on its own: a full disk still lets a new file go
+                if was is not None:
+                    store.save_jobdef(was, actor=actor)
+                else:
+                    store.delete_jobdef(job_id, actor=actor)
+            except OSError as e:
+                log.error("jobs/%s.yaml could not be put back after a failed write: %s", job_id, type(e).__name__)
         raise

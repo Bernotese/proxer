@@ -23,8 +23,9 @@ export function HostPicker({ scope, vms, about, onChange }: { scope: HostScope; 
   const tags = useMemo(() => [...new Set(vms.flatMap((v) => v.tags))].sort(), [vms])
   const key = JSON.stringify(scope)
   useEffect(() => {
-    const t = window.setTimeout(() => api.previewHosts(scope).then(setPreview).catch(() => setPreview(null)), 250)
-    return () => window.clearTimeout(t)
+    let old = false  // an answer about an earlier choice comes too late
+    const t = window.setTimeout(() => api.previewHosts(scope).then((p) => { if (!old) setPreview(p) }).catch(() => { if (!old) setPreview(null) }), 250)
+    return () => { old = true; window.clearTimeout(t) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])
   return (

@@ -284,6 +284,24 @@ def test_an_address_and_the_steps_of_jobs(px):
     assert "the app one has a" in job(name, 422)["detail"]
 
 
+def test_an_address_and_the_names_of_machines(px):
+    c = px  # noqa: F811
+
+    def rule(status, **hosts):
+        step = {"name": "m", "action": "dns-machines", "target": "cf", "hosts": hosts, "options": {}}
+        r = c.put("/api/job-defs/machines", json={"id": "machines", "stages": [{"name": "s", "steps": [step]}]})
+        assert r.status_code == status, r.text
+        return r.text
+
+    app = _app(name="web.example.com")  # its machine is web, but the name points to the proxy
+    rule(200, all=True)
+    r = c.post("/api/apps", json={"app": app})
+    assert r.status_code == 422 and "gives web.example.com to the machine web" in r.text
+    rule(200, all=True, exclude=["web"])
+    _put(c, app, new=True)
+    assert "leave that machine out" in rule(422, all=True)
+
+
 def test_the_address_is_asked_through_the_proxy(px):
     c = px  # noqa: F811
     _put(c, _app(), new=True)

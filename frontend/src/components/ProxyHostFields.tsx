@@ -10,7 +10,9 @@ export function ProxyHostFields({ conn, host, vms, taken, onChange }: {
   conn?: string | null; host: ProxyHostOpts; vms: MachineRef[]; taken?: string; onChange: (h: ProxyHostOpts) => void
 }) {
   const h: ProxyHostSpec = { ...blankHost(), ...host }
-  const [mode, setMode] = useState<'vm' | 'host'>(host.forward_host || !vms.length && !host.vm ? 'host' : 'vm')
+  const [picked, setMode] = useState<'vm' | 'host'>(host.forward_host || !vms.length && !host.vm ? 'host' : 'vm')
+  // where it leads decides; what was picked counts only while that is empty
+  const mode = host.vm ? 'vm' : host.forward_host ? 'host' : picked
   const [options, setOptions] = useState<ProxyOptions | null>(null)
   const [optError, setOptError] = useState<string | null>(null)
   const [secrets, setSecrets] = useState<SecretMeta[]>([])
@@ -57,7 +59,7 @@ export function ProxyHostFields({ conn, host, vms, taken, onChange }: {
             </select>
           </Field>
         ) : (
-          <Field label="Host" hint="Without scheme, port or path."><input className="mono" value={h.forward_host ?? ''} placeholder="192.168.1.20" onChange={(e) => set({ forward_host: e.target.value })} /></Field>
+          <Field label="Host" hint="Without scheme, port or path."><input className="mono" value={h.forward_host ?? ''} placeholder="192.168.1.20" onChange={(e) => { setMode('host'); set({ forward_host: e.target.value }) }} /></Field>
         )}
         <Field label="Port"><input className="num" type="number" min={1} max={65535} value={h.forward_port || ''} onChange={(e) => set({ forward_port: Number(e.target.value) })} /></Field>
       </div>

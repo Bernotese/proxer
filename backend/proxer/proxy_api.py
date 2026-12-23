@@ -207,7 +207,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, get_integration: Cal
                 if bad:
                     return JSONResponse({"detail": f"{len(bad)} proxy host(s) cannot be imported; nothing was "
                                                    "written", "hosts": entries}, status_code=409)
-                home_job(store, HOSTS)
+                if any(e["job"] == HOSTS_JOB for e in entries):
+                    home_job(store, HOSTS)
                 new, jobs = imp.merge(integ, cfg, entries)
                 check_rights(request, new, was)  # a certificate reference is a use of that secret
                 for jd in jobs:

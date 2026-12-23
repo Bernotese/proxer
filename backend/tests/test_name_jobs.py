@@ -329,3 +329,130 @@ def test_an_import_changes_an_entry_where_it_stands(both):
     assert options(c, "names")[0][1]["forward_host"] == options(c, "proxy-hosts")[0][1]["forward_host"] == "10.0.0.77"
     assert run(c, "proxy-check", "npm")["status"] == "succeeded"
     assert {(i["status"], i["owned"]) for i in proxy_items(c).values()} == {("ok", True)}
+
+
+# --- a step takes nothing from another one ------------------------------------------------------------------
+def hosts(c):
+    return sorted(",".join(sorted(h["domain_names"])) for h in c.npm.hosts.values())
+
+
+def test_a_step_leaves_another_type_of_its_name_alone(both):
+    c = both
+    put(c, dns())
+    c.cf.records.append({"id": "x1", "name": "nas.example.com", "type": "AAAA", "content": "fd00::1", "ttl": 1,
+                         "proxied": False, "comment": None})
+    job_with(c, rec("nas", "fd00::9"), job="six")
+    job_with(c, rec("nas", "10.0.0.9"))
+    j = run_def(c, "names")  # the conflict is about the other step's record
+    assert j["status"] == "succeeded", text(j)
+    assert run_def(c, "six")["status"] == "failed"
+    assert records(c) == {("nas.example.com", "A", "10.0.0.9"), ("nas.example.com", "AAAA", "fd00::1")}
+
+
+def test_a_step_removes_only_what_a_cname_cannot_stand_next_to(both):
+    c = both
+    put(c, dns())
+    job_with(c, rec("nas", "10.0.0.9"))
+    run_def(c, "names")
+    job_with(c, rec("nas", "fd00::9"))
+    assert run_def(c, "names")["status"] == "succeeded"
+    assert {r[1] for r in records(c)} == {"A", "AAAA"}  # the old one waits for an apply
+    job_with(c, rec("nas", "files.example.com"))
+    assert run_def(c, "names")["status"] == "succeeded"
+    assert records(c) == {("nas.example.com", "CNAME", "files.example.com")}
+
+
+def test_hosts_that_are_split_or_merged_need_an_apply(both):
+    c = both
+    put(c, npm())
+    job_with(c, web("a.example.com", "b.example.com"))
+    assert run_def(c, "names")["status"] == "succeeded"
+    job_with(c, web("b.example.com"), job="more", status=422)
+    job_with(c, web("a.example.com"))
+    job_with(c, web("b.example.com"), job="more")
+    for job in ("names", "more"):
+        j = run_def(c, job)
+        assert j["status"] == "failed" and "run Apply" in text(j)
+        assert hosts(c) == ["a.example.com,b.example.com"]
+    assert run(c, "proxy-apply", "npm")["status"] == "succeeded"
+    assert hosts(c) == ["a.example.com", "b.example.com"]
+    assert run_def(c, "names")["status"] == run_def(c, "more")["status"] == "succeeded"
+    c.delete("/api/job-defs/more")
+    job_with(c, web("a.example.com", "b.example.com"))
+    j = run_def(c, "names")
+    assert j["status"] == "failed" and "b.example.com is still on another host" in text(j)
+    assert hosts(c) == ["a.example.com", "b.example.com"]
+    # a domain nobody else wants just goes
+    run(c, "proxy-apply", "npm")
+    job_with(c, web("a.example.com"))
+    assert run_def(c, "names")["status"] == "succeeded" and hosts(c) == ["a.example.com"]
+
+
+def test_a_host_keeps_its_domains_while_a_job_does_not_load(both):
+    c = both
+    put(c, npm())
+    job_with(c, web("a.example.com", "b.example.com"), job="broken")
+    assert run_def(c, "broken")["status"] == "succeeded"
+    (c.ws / "jobs" / "broken.yaml").write_text("id: [")
+    job_with(c, web("a.example.com"))
+    assert run_def(c, "names")["status"] == "failed"
+    run(c, "proxy-apply", "npm")
+    assert hosts(c) == ["a.example.com,b.example.com"]
+
+
+def test_a_step_that_lost_its_name_fails(both):
+    """Files can be written by hand: the first job wins, and the other one must not claim that it did its part."""
+    c = both
+    put(c, dns())
+    put(c, npm())
+    job_with(c, rec("nas", "10.0.0.1"), web("a.example.com"), job="aaa")
+    text_ = (c.ws / "jobs" / "aaa.yaml").read_text()
+    for name, old, new in (("bbb", "10.0.0.1", "10.0.0.2"), ("ccc", "forward_port: ", "forward_port: 1")):
+        (c.ws / "jobs" / f"{name}.yaml").write_text(text_.replace("id: aaa", f"id: {name}").replace(old, new))
+    assert "already" in text(j := run_def(c, "bbb")) and j["status"] == "failed"
+    assert "another job" in text(j := run_def(c, "ccc")) and j["status"] == "failed"
+
+
+def test_one_step_is_changed_and_the_rest_stays(both):
+    c = both
+    put(c, dns())
+    job_with(c, rec("nas", "10.0.0.9"), rec("tv", "10.0.0.8"))
+    first, second = c.get("/api/job-defs/names").json()["job"]["stages"][0]["steps"]
+
+    def change(step, opts, status=200):
+        r = c.post("/api/job-defs/names/step", json={"step": step, "options": opts})
+        assert r.status_code == status, r.text
+        return r.json()
+
+    change(first, {"name": "nas", "value": "10.0.0.10"})
+    change(first, {"name": "nas", "value": "10.0.0.11"}, 409)  # another tab was faster
+    change(second, {"name": "nas", "value": "10.0.0.8"}, 422)
+    now = options(c, "names")
+    assert [o for _, o in now] == [{"name": "nas", "value": "10.0.0.10"}, {"name": "tv", "value": "10.0.0.8"}]
+    change({**second, "action": "configure", "options": {}, "target": None}, None, 422)
+    change(second, None)
+    left = c.get("/api/job-defs/names").json()["job"]["stages"][0]["steps"][0]
+    assert change(left, None) == {"job": None}
+    assert c.get("/api/job-defs/names").status_code == 404
+
+
+def test_a_failed_write_puts_back_what_it_can(both, monkeypatch):
+    from proxer.engine.declared import save_all
+    from proxer.models import JobDef
+
+    store = both.main.store
+    job_with(both, ("plan", None, {}, {}), job="old")
+    real, calls = store.save_jobdef, []
+
+    def full(jd, **k):
+        calls.append(jd.id)
+        if calls.count("old") > 1:
+            raise OSError("disk full")
+        return real(jd, **k)
+
+    monkeypatch.setattr(store, "save_jobdef", full)
+    monkeypatch.setattr(store, "save_integration", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+    new = JobDef(id="fresh", name="x", stages=[{"name": "s", "steps": [{"name": "p", "action": "plan"}]}])
+    with pytest.raises(OSError):
+        save_all(store, [store.get_jobdef("old"), new], object(), "t")
+    assert store.get_jobdef("fresh") is None

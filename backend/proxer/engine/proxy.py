@@ -533,6 +533,11 @@ def _domains(s: Step) -> set[str]:
     return {*(s.write.domains if s.write else []), *(s.old.domains if s.old else [])}
 
 
+def _loses(s: Step) -> set[str]:
+    """The domains a host on the proxy does not have any more after this update."""
+    return set(s.old.domains) - set(s.write.domains) if s.write and s.old else set()
+
+
 def _counts(items: list[dict]) -> dict[str, int]:
     out = dict.fromkeys(STATUSES, 0)
     for it in items:
@@ -645,7 +650,15 @@ class ProxyRunner:
             r.log(f"✘ {step.name}: the job was changed while it was started; start it again")
             return False
         spec = ProxyHostSpec.model_validate(step.options)
-        report = self.one(r, integ, apply=True, only=set(spec.domains))
+        try:
+            wanted = wanted_hosts(self.store, integ.id, parse_config(provider_class(integ), integ.config), self.address)
+        except IntegrationError as e:
+            r.log(f"✘ {e}")
+            return False
+        if not any(w.job and w.spec == spec for w in wanted):
+            r.log(f"✘ {spec.key}: another job has a proxy host for one of these domains")
+            return False
+        report = self.one(r, integ, apply=True, only=set(spec.domains), step=True)
         item = next((i for i in report["items"] if i["key"] == spec.key and i.get("job")), None)
         # an error of another host on this proxy is not this step's
         if item is not None and item["status"] == "ok" and not report["failed"]:
@@ -657,10 +670,11 @@ class ProxyRunner:
         return False
 
     def one(self, r: Reporter, integ: Integration, apply: bool, delete: bool = True, only: set[str] | None = None,
-            without: str = "") -> dict:
+            without: str = "", step: bool = False) -> dict:
         """Check (and apply) one connection; the report is saved and returned. Never raises for a
         problem of the connection: that is the report's ``error``. ``only``: change nothing but the hosts with one of
-        these domains; ``without``: as if this app had no address."""
+        these domains; ``step``: these are the domains of one host, and nothing is done for it that takes something
+        from another; ``without``: as if this app had no address."""
         report: dict[str, Any] = {"checked": time.time(), "mode": "apply" if apply else "check", "ok": False,
                                   "error": None, "items": [], "certificates": [], "counts": _counts([]),
                                   "changed": 0, "failed": 0}
@@ -691,8 +705,13 @@ class ProxyRunner:
                     w.spec.store_certificate for w in wanted if only & set(w.spec.domains)})
             items, steps = diff(wanted, hosts, owned, look)
             if apply:
-                steps = [s for s in steps if (only is None or only & _domains(s))
-                         and not (s.kind == "delete" and broken and only is None)]
+                if step and only:
+                    steps = self._alone(r, steps, only, wanted, hosts, bool(broken))
+                else:
+                    # `only` without `step` is the address of an app: its name is its own, whatever does not load
+                    steps = [s for s in steps if only is None or only & _domains(s)]
+                    if broken and only is None:
+                        steps = [s for s in steps if s.kind != "delete" and not _loses(s)]
                 done, bad = self._apply(r, provider, steps, owned, delete)
                 changed, failed = changed + done, failed + bad
                 first = look.cert_plans
@@ -744,6 +763,26 @@ class ProxyRunner:
                 counts=_counts(about(report["items"])), certificates=about_certs(report["certificates"]),
                 items=[it for it in about(report["items"]) if it["status"] not in ("ok", "foreign")])
         return report
+
+    @staticmethod
+    def _alone(r: Reporter, steps: list[Step], domains: set[str], wanted: list[Wanted], hosts: list[ProxyHost],
+               broken: bool) -> list[Step]:
+        """The change that makes the one host with exactly these domains, or none when it would take a domain from
+        another host. That needs the whole picture: a proxy-apply."""
+        mine = next((s for s in steps if s.write is not None and set(s.write.domains) == domains), None)
+        if mine is None:
+            return []
+        old = mine.old.id if mine.old else None
+        held = {d: h.key for h in hosts if h.id != old for d in h.domains if d in domains}
+        elsewhere = {d for w in wanted for d in w.spec.domains} - domains
+        lost = _loses(mine)
+        if held or lost & elsewhere or lost and broken:
+            what = f"{', '.join(sorted(held))} is still on another host" if held else \
+                f"its host on the proxy also has {', '.join(sorted(lost))}"
+            r.log(f"  ! {domain_key(list(domains))}: {what}, which this step does not change; run Apply on the "
+                  "Proxy page")
+            return []
+        return [mine]
 
     def _upload(self, r: Reporter, p: ProxyProvider, look: Lookups, only: set[str | None] | None = None) -> int:
         """Upload the store certificates the proxy does not have in their current version. A plan that
