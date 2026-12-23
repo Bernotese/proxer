@@ -176,6 +176,7 @@ from .vault import (
     generate_ssh_key,
     valid_name,
 )
+from .whatruns import WhatRuns
 
 log = logging.getLogger(__name__)
 
@@ -1656,6 +1657,16 @@ def get_space(request: Request) -> dict:
             "jobs": [{"id": j.id, "name": j.name or j.id, "enabled": j.enabled, "schedules": j.triggers.schedules}
                      for j in store.list_jobdefs()
                      if any(st.action == "space-check" for s in j.stages for st in s.steps) and _shows_def(request, j)]}
+
+
+@app.get("/api/what-runs")
+def get_what_runs(request: Request) -> dict:
+    """What runs where, as the workspace wants it; nothing outside is asked. Per machine: ``apps``, ``modules``, ``dns``
+    (records that lead to it), ``proxy`` (hosts that forward to it), ``nas`` (folders it may mount) and ``jobs`` (that
+    work on it, with their actions). ``by`` = where an entry is written down: {kind: job, app, connection, machine or
+    baseline, id, name}. ``elsewhere``: records, proxy hosts and folders that lead to no machine of the workspace.
+    Limited accounts see their machines only."""
+    return WhatRuns(store).report(_sees(request), lambda j: _shows_def(request, j), _machines(request) is not None)
 
 
 @app.get("/api/vulns")

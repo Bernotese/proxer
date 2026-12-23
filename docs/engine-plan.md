@@ -328,6 +328,7 @@ system templates, volumes and import.
 Backups of the machines on a Proxmox Backup Server (`vm-backup`, `pbs-check` / `pbs-apply`, page Backups with a guided
 setup). Folders and shares on a NAS (`nas-share`), DNS records (`dns-record`, `dns-machines`) and proxy hosts (`proxy-host`) as steps of jobs, and the retention of the backup server in its job. Restore tests (`restore-test`): the newest backup as an isolated copy, checked and deleted again. A restore
 in place (`vm-restore`), after a backup of the current state. Steps of your own in a job (`command`, `http`, `wait`).
+A page that shows what runs where and which job is behind it.
 Also since then, from the earlier open list: a git mirror of the workspace, service checks of modules, IP address
 management (subnets), the caddy module in the hub, signed release manifests, and app sets with their apps and the pages for them.
 

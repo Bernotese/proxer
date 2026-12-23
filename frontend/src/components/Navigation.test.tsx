@@ -21,12 +21,12 @@ describe('navigation', () => {
     const { home, areas, settings } = navFor({ admin: true, limited: false })
     const paths = [home, ...areas, settings].flatMap((a) => a.pages.map((p) => p.path))
     expect([...paths].sort()).toEqual(['', 'account', 'apps', 'audit', 'backups', 'certificates', 'code', 'dns', 'drift', 'history', 'images', 'integrations', 'jobs', 'logs', 'machines',
-      'modules', 'notifications', 'proxy', 'rollout', 'runs', 'schedules', 'secrets', 'settings', 'storage', 'subnets', 'updates', 'users', 'variables'])
+      'modules', 'notifications', 'proxy', 'rollout', 'runs', 'schedules', 'secrets', 'settings', 'storage', 'subnets', 'updates', 'users', 'variables', 'what-runs'])
   })
 
   it('shows the pages of the open area as tabs and marks both', async () => {
     await show(['updates'])
-    expect(tabs()).toEqual(['Machines', 'Updates', 'Images'])
+    expect(tabs()).toEqual(['Machines', 'What runs where', 'Updates', 'Images'])
     expect(host.querySelector('.area-tabs [aria-current="page"]')?.textContent).toBe('Updates')
     expect(marked()?.textContent).toBe('Machines')
     expect(marked()?.getAttribute('aria-current')).toBe('true')

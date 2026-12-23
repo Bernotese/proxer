@@ -41,8 +41,9 @@ How every change works
 5. Verify: get_service_checks (do the services answer), status, get_drift, get_job results.
 
 First calls in a new session: whoami (what your token may do), proxer_info, doctor (is the installation
-healthy), list_vms and status. With an admin token get_logs reads Proxer's own log when something fails
-outside a run, and get_audit_log says who changed or started what.
+healthy), list_vms and status; get_what_runs: what is on which machine and which job brings it.
+With an admin token get_logs reads Proxer's own log when something fails outside a run, and get_audit_log says
+who changed or started what.
 
 More: guide(topic) with machines, addresses, software, images, runs, updates, import, connections, backups,
 restore-tests, jobs, secrets, safety, files, limits.

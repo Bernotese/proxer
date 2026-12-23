@@ -13,6 +13,7 @@ const files = {
   Apps: () => import('./pages/Apps'),
   AppForm: () => import('./pages/AppForm'),
   VmList: () => import('./pages/VmList'),
+  WhatRuns: () => import('./pages/WhatRuns'),
   VmEditor: () => import('./pages/VmEditor'),
   HostEditor: () => import('./pages/HostEditor'),
   CodeBrowser: () => import('./pages/CodeBrowser'),
@@ -76,6 +77,7 @@ export const AppPage = page(files.Apps, (m) => m.AppPage)
 export const AppForm = page(files.AppForm, (m) => m.default)
 export const PickSet = page(files.AppForm, (m) => m.PickSet)
 export const VmList = page(files.VmList, (m) => m.default)
+export const WhatRuns = page(files.WhatRuns, (m) => m.default)
 export const VmEditor = page(files.VmEditor, (m) => m.default)
 export const HostEditor = page(files.HostEditor, (m) => m.default)
 export const CodeBrowser = page(files.CodeBrowser, (m) => m.default)

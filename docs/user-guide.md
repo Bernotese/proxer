@@ -1066,6 +1066,28 @@ SSH key on it. Importing the same VM again is refused: it is already in the spec
 imported machine from the spec leaves the VM on Proxmox; if it carries the `proxer` tag by then,
 the plan lists it as `destroy` like any other VM that left the spec.
 
+### What runs where
+
+**Machines > What runs where** shows every machine with all that Proxer puts on it or points at it, and where each part is
+written down, so you know which job to open when you want to change it:
+
+| Part | What is listed | Where it can come from |
+| --- | --- | --- |
+| Apps | apps on the machine, also those that only have their database there | the app |
+| Software | modules, and the jobs that apply them | the machine, the baseline, an app, or a job with its own module list |
+| DNS records | names that lead to the machine, aliases included | a job, an app, or the DNS connection |
+| Proxy hosts | domains a reverse proxy forwards to it | a job, an app, or the proxy connection |
+| NAS folders | NFS shares the machine may mount | a job, or the NAS connection |
+| Backup | the newest backup and the jobs that make one | jobs with a `vm-backup` step |
+| Other jobs | everything else that works on it, such as updates | jobs |
+
+**Not about a machine** below holds records, proxy hosts and folders that lead to something Proxer has no machine for, such as
+a printer. The search looks at everything: a domain, an app, a module or a job.
+
+The page shows what the workspace wants. Whether it is so already is on the page of each part (Rollout, DNS records, Proxy,
+Storage); only the time of the newest backup is read from Proxmox. A machine is found by its address, so an entry with an address Proxer does not know
+stands below. The same list is `GET /api/what-runs`.
+
 ### What depends on a machine, module or job
 
 The pages of a machine, a module and a job have a card **References** with two linked lists. **Used by**:
@@ -2419,7 +2441,7 @@ route of the API that is not on the short list below.
 | Area | Tools |
 |---|---|
 | Orientation | `guide`, `whoami`, `proxer_info`, `doctor`, `proxmox_check`, `get_proxmox_connection`, `proxer_update_check`, `get_schema`, `list_actions` |
-| Machines | `list_vms`, `get_vm`, `status`, `get_vm_status`, `save_vm`, `preview_vm`, `plan_vm`, `delete_vm`, `open_changes`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `list_nodes`, `list_container_templates` |
+| Machines | `get_what_runs`, `list_vms`, `get_vm`, `status`, `get_vm_status`, `save_vm`, `preview_vm`, `plan_vm`, `delete_vm`, `open_changes`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `list_nodes`, `list_container_templates` |
 | Physical hosts | `list_hosts`, `get_host`, `save_host`, `preview_host`, `delete_host`, `get_host_bootstrap`, `check_host`, `forget_host_key`, `get_host_analysis`, `analyze_host`, `import_host_apps` |
 | Subnets and addresses | `list_subnets`, `get_subnet`, `save_subnet`, `delete_subnet`, `next_free_address`, `reserve_address`, `release_address`, `scan_subnet` |
 | Import of Proxmox VMs | `import_candidates`, `import_preview`, `import_vms`, `manage_imported_vm` |

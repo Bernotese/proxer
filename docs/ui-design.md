@@ -123,7 +123,7 @@ everything.
 ## Layout
 
 ```
- Proxer                Machines  Updates  Images
+ Proxer                Machines  What runs where  Updates  Images
  [ Search   Ctrl K ]   -------------------------------------------------------------------
    Overview            Machines   4 machines  3 running    [Add hardware] [New machine]
  > Machines            [ All 4 | Virtual machines 3 | Hardware 1 ]  [ Search            ]
