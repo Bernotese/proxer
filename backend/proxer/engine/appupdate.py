@@ -12,6 +12,7 @@ from typing import Any, NamedTuple
 
 from ..models import App
 from .appsets import Derived, compose_services
+from .imageversions import parse_ref
 
 BACKUP_AGE = 24 * 3600
 EARLIER = 20  # versions that ran before, per app: a restored backup may bring one of them back
@@ -51,7 +52,11 @@ def compare(running: dict[str, Any] | None, app: App, found: Derived) -> Update 
     """What changes about an app that runs. None: it does not run yet, or nothing of this changes."""
     if not running or running.get("set") != app.set:
         return None
-    was, now = running.get("images") or {}, images_of(found)
+    was, now = dict(running.get("images") or {}), images_of(found)
+    for k, image in was.items():  # a record from before variables were filled in: a/web:${VERSION}
+        ref = parse_ref(now.get(k, ""))
+        if "$" in image and ref and ref.name not in app.images:
+            was[k] = now[k]
     images = [(k.rpartition("/")[2], was.get(k, ""), now.get(k, "")) for k in dict.fromkeys([*was, *now])
               if was.get(k) != now.get(k)]
     if not images and running.get("version") == app.version:

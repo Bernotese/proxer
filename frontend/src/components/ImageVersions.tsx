@@ -17,6 +17,8 @@ export function ImageVersionDialog({ machine, host, container, onClose }: { mach
   const [error, setError] = useState<string | null>(null)
   const [backup, setBackup] = useState(!host)
   const [busy, setBusy] = useState('')
+  const [saved, setSaved] = useState<ImageUpdate['run'] | null>(null)  // the run can be started again without saving twice
+  const backs = plan?.back_up.join(', ') || machine
   const major = versions.find((v) => v.tag === tag)?.major
 
   useEffect(() => {
@@ -28,23 +30,28 @@ export function ImageVersionDialog({ machine, host, container, onClose }: { mach
 
   const start = async () => {
     if (!plan) return
+    let run = saved
     setError(null)
     const app = plan.place.kind === 'app'
     try {
       // an app-install backs up by itself; for the others the backup comes before anything is saved
-      if (backup && !app) { setBusy(`Backing up ${machine}…`); await jobEnd((await api.startJob('vm-backup', machine)).id) }
-      setBusy('Saving…')
-      const { run } = await api.saveImageUpdate(machine, container.name, tag)
+      if (!run) {
+        for (const name of backup && !app ? plan.back_up : []) { setBusy(`Backing up ${name}…`); await jobEnd((await api.startJob('vm-backup', name)).id) }
+        setBusy('Saving…')
+        run = (await api.saveImageUpdate(machine, container.name, tag, plan.place)).run
+        setSaved(run)
+      }
+      setBusy('Starting…')
       const j = 'job' in run ? await api.runJobDef(run.job) : await api.startJob(run.action, run.target, app && !backup ? { backup: false } : {})
       go(`/jobs/${j.id}`)
     } catch (e) { setError((e as Error).message); setBusy('') }
   }
 
   return (
-    <Modal className="upd-modal" title={`Newer version of ${container.name}`} onClose={onClose}>
+    <Modal className="upd-modal" title={`Newer version of ${container.name}`} onClose={() => { if (!busy) onClose() }}>
       <ErrorBox error={error} />
       <div className="stack">
-        <fieldset className="plain-set" disabled={!!busy}>
+        <fieldset className="plain-set" disabled={!!busy || !!saved}>
           <legend className="field-label">Version</legend>
           {versions.map((v) => (
             <label key={v.tag} className="check">
@@ -66,14 +73,15 @@ export function ImageVersionDialog({ machine, host, container, onClose }: { mach
             ? 'A new major version can need changes you have to make by hand. Read its release notes first.'
             : 'Read the release notes first: some versions need more than a new image.'}
             {plan.place.kind === 'app' && ' The app set was made for the version it names. When the set catches up, its version counts again.'}</p>
-          {host ? <p className="muted small">A physical host cannot be backed up by Proxmox: back it up yourself first.</p>
-            : <label className="check"><input type="checkbox" checked={backup} disabled={!!busy} onChange={(e) => setBackup(e.target.checked)} />
-                <span>Back up {machine} first <span className="muted small">{backup ? '(when the backup fails, nothing is updated)' : '(without one there is no way back when the new version changes the data)'}</span></span></label>}
+          {!plan.back_up.length ? <p className="muted small">A physical host cannot be backed up by Proxmox: back it up yourself first.</p>
+            : <label className="check"><input type="checkbox" checked={backup} disabled={!!busy || !!saved} onChange={(e) => setBackup(e.target.checked)} />
+                <span>Back up {backs} first <span className="muted small">{backup ? '(when the backup fails, nothing is updated)' : '(without one there is no way back when the new version changes the data)'}</span></span></label>}
         </>}
       </div>
+      {saved && !busy && <p className="small" role="status">The version is saved in the workspace. Only its run is missing.</p>}
       {busy && <p className="muted small" role="status">{busy} Keep this window open.</p>}
       <div className="row gap modal-foot"><span className="grow" /><button onClick={onClose} disabled={!!busy}>Cancel</button>
-        <button className="primary" disabled={!plan || !!busy} onClick={start}>Update to {tag}</button></div>
+        <button className="primary" disabled={!plan || !!busy} onClick={start}>{saved ? 'Start the run again' : `Update to ${tag}`}</button></div>
     </Modal>
   )
 }

@@ -27,7 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from .. import yamlcache
 from ..models import ID_RE, INSTANCE_RE, RESERVED_NAMES, App, AppNeeds, DatabaseChoice, DatabaseEngine, ModuleSelection
-from .imageversions import raise_tags
+from .imageversions import raise_tags, resolve_in
 from .modules import (
     SECRET_REF,
     SEMVER_RE,
@@ -695,7 +695,7 @@ def compose_services(selections: list[ModuleSelection]) -> list[dict[str, Any]]:
             for name, s in services.items() if isinstance(services, dict) else []:
                 if not isinstance(s, dict):
                     continue
-                image = str(s.get("image") or "")
+                image = resolve_in(str(s.get("image") or ""), sel.inputs)
                 risks = []
                 if s.get("privileged") is True:
                     risks.append("runs with full rights on the machine (privileged)")

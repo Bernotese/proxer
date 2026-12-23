@@ -540,6 +540,9 @@ class Notifier:
             images |= {f"version {c['image']} {n['tag']}" for c in rep.get("containers") or []
                        for n in (c.get("newer") or [])[:1]}
             before = set(known.get(rep["vm"]) or [])
+            # a registry that does not answer today: what it said before is still known
+            images |= {k for k in before for c in rep.get("containers") or []
+                       if c.get("version_note") and k.startswith(f"version {c['image']} ")}
             fresh = [p for k, p in packages.items() if k not in before]
             new_images = images - before
             known[rep["vm"]] = sorted(packages.keys() | images)

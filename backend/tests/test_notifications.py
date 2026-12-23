@@ -692,6 +692,18 @@ def test_new_updates(env):  # noqa: F811
     assert check(("curl", "2"), images=["nginx:latest"]) == ["web01: 1 package, 1 container image"]
     assert c.main.store.load_notify_state()["updates_known"] == {"web01": ["curl 2", "image nginx:latest"]}
 
+    def versions(*tags, note=""):
+        got.clear()
+        n.updates_checked([{"vm": "web01", "error": None, "packages": [], "containers": [
+            {"image": "a/b:1", "status": "current", "version_note": note, "newer": [{"tag": t} for t in tags]}]}])
+        n.flush()
+        return [b["message"] for _, _, b in got]
+
+    assert versions("2") == ["web01: 1 container image"]
+    # a registry that does not answer once is no reason to tell it again
+    assert versions(note="registry did not answer in time") == [] and versions("2") == []
+    assert versions("3") == ["web01: 1 container image"]
+
 
 def test_failed_nightly_backup(env, monkeypatch, capsys):  # noqa: F811
     from proxer import cli, nasbackup, notifications

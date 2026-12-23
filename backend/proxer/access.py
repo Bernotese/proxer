@@ -79,6 +79,7 @@ _OPEN_PATHS: list[tuple[str, re.Pattern[str]]] = [(m, re.compile(f"^/api/{p}$"))
     ("POST", f"jobs(/{_NAME}/(cancel|rerun))?"),
     ("GET", f"job-defs(/{_NAME})?"),
     ("POST", f"job-defs/{_NAME}/run"),
+    ("POST", "image-updates(/preview)?"),
     ("GET", "secret-(envs|approvals)"),
     ("POST", "secret-approvals/(approve|revoke)"),
     ("GET", f"restore-tests(/{_NAME})?"),

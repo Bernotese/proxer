@@ -2,7 +2,9 @@
 import httpx
 import pytest
 import yaml
+from test_access import group
 from test_api import env  # noqa: F401
+from test_security import _login
 
 from proxer.engine import imageversions
 from proxer.engine.imageversions import Registry, RegistryError, images_in, newer, parse_ref, raise_tags, rewrite
@@ -85,7 +87,7 @@ def test_registry_token_stays_with_its_registry():
     (httpx.Response(401, headers={"www-authenticate": "Basic realm=x"}), "no access"),
     (httpx.Response(403), "no access"), (httpx.Response(404), "does not have this image"),
     (httpx.Response(429), "rate limit"), (httpx.Response(500), "HTTP 500"),
-    (httpx.Response(200, text="<html>"), "not readable"),
+    (httpx.Response(200, text="<html>"), "not readable"), (httpx.Response(200, json={"tags": 1}), "not readable"),
     (httpx.Response(302, headers={"location": "http://reg.example.com/x"}), "without HTTPS"),
     (httpx.Response(200, json={"tags": []}, headers={"link": '<https://other.example.com/x>; rel="next"'}),
      "somewhere else"),
@@ -106,6 +108,37 @@ def test_look_asks_only_for_fixed_versions():
     assert cts[0].newer == [{"tag": "1.1", "major": False}] and cts[0].version_note == ""
     assert cts[1].newer == [] and "does not have" in cts[1].version_note
     assert len(r.asked) == 2 and not cts[2].version_note and not cts[3].version_note
+
+
+def test_which_addresses_are_asked():
+    at = {"reg.lab.example": "10.0.0.5", "pub.example.com": "93.184.216.34", "inside.lab.example": "10.0.0.6",
+          "self.example.com": "127.0.0.1", "meta.example.com": "169.254.169.254",
+          "mapped.example.com": "::ffff:127.0.0.1"}
+    asked = []
+
+    def handler(q):
+        asked.append((q.url.host, q.headers["host"], q.extensions.get("sni_hostname")))
+        if q.headers["host"] == "pub.example.com":
+            return httpx.Response(307, headers={"location": "https://inside.lab.example/x"})
+        return httpx.Response(200, json={"tags": ["2"]})
+    r = Registry(httpx.MockTransport(handler), lambda host, port: [at[host]])
+    # a registry of the lab is fine; one that sends Proxer into the lab, or to itself, is not
+    assert r.tags(parse_ref("reg.lab.example/a/b:1")) == ["2"]
+    assert asked == [("10.0.0.5", "reg.lab.example", "reg.lab.example")]
+    for name in ("pub.example.com", "self.example.com", "meta.example.com", "mapped.example.com"):
+        with pytest.raises(RegistryError, match="does not ask"):
+            r.tags(parse_ref(f"{name}/a/b:1"))
+    assert [a[0] for a in asked[1:]] == ["93.184.216.34"]
+
+
+def test_a_slow_registry_and_a_cancelled_run(monkeypatch):
+    r = _registry(lambda q: httpx.Response(200, json={"tags": ["2"]}))
+    with pytest.raises(RegistryError, match="cancelled"):
+        r.tags(parse_ref("reg.example.com/a/b:1"), lambda: True)
+    monkeypatch.setattr(imageversions, "LOOK_FOR", -1)
+    with pytest.raises(RegistryError, match="in time"):
+        r.tags(parse_ref("reg.example.com/a/b:1"))
+    assert r.asked == []
 
 
 # --- writing ---------------------------------------------------------------------------------------------
@@ -130,6 +163,44 @@ def test_rewrite_changes_only_the_tag():
     assert dotenv == "# the version\nVERSION=1.1\nKEY=abc\n"
     assert images_in(text, dotenv) == ["a/web:1.1", "a/worker:1.1", "a/more:1.1", "b/other:1.0"]
     assert rewrite(COMPOSE, "VERSION=0.9\n", {"a/worker": ("1.0", "1.1")}) == (COMPOSE, "VERSION=0.9\n")
+
+
+@pytest.mark.parametrize("image, dotenv, new, want, env_after", [
+    ("a/web:v${V:-1.0}-alpine", "", "v1.1-alpine", "a/web:v${V:-1.1}-alpine", ""),
+    ("a/web:v$V-alpine", "V=1.0", "v1.1-alpine", "a/web:v$V-alpine", "V=1.1"),
+    ("a/web:${V1:-1}", "V2=0.9", "2", "a/web:${V1:-2}", "V2=0.9"),  # not the name of the variable
+    ("a/web:${A}.${B}", "A=1\nB=0", "1.1", "a/web:1.1", "A=1\nB=0"),
+    ("a/web:${V}", "V=1.0\nURL=x/${V}", "1.1", "a/web:1.1", "V=1.0\nURL=x/${V}"),
+])
+def test_rewrite_a_tag_with_variables(image, dotenv, new, want, env_after):
+    text = f"services:\n  web:\n    image: {image}\n"
+    old = parse_ref(images_in(text, dotenv)[0]).tag
+    assert rewrite(text, dotenv, {"a/web": (old, new)}) == (text.replace(image, want), env_after)
+
+
+def test_a_variable_of_another_image_stays():
+    text = "services:\n  a:\n    image: a/web:${V}\n  b:\n    image: b/other:${V}\n"
+    assert rewrite(text, "V=1.0", {"a/web": ("1.0", "1.1")}) == (text.replace("a/web:${V}", "a/web:1.1"), "V=1.0")
+    both = {"a/web": ("1.0", "1.1"), "b/other": ("1.0", "1.1")}
+    assert rewrite(text, "V=1.0", both) == (text, "V=1.1")
+
+
+def test_a_version_in_the_env_file_is_an_update_of_the_app():
+    from proxer.engine import appupdate
+    from proxer.engine.appsets import Derived, Placed
+    from proxer.models import App, ModuleSelection
+
+    def found(version):
+        inputs = {"compose": "services:\n  web:\n    image: a/web:${V}\n", "env": f"V={version}"}
+        return Derived([Placed("web", ModuleSelection(id="compose-app@x", inputs=inputs))], [], [])
+    app = App(id="x", set="x", version="1.0.0", machine="web")
+    record = appupdate.record(app, found("1.0"))
+    assert appupdate.compare(record, app, found("1.0")) is None
+    assert appupdate.compare(record, app, found("1.1")).images == [("web", "a/web:1.0", "a/web:1.1")]
+    # a record of an earlier Proxer has the variable in it: that alone is no update
+    record["images"] = {k: "a/web:${V}" for k in record["images"]}
+    assert appupdate.compare(record, app, found("1.0")) is None
+    assert appupdate.compare(record, app.model_copy(update={"images": {"a/web": "1.1"}}), found("1.1"))
 
 
 def test_raise_tags_of_an_app():
@@ -232,8 +303,42 @@ def test_take_over_in_a_job(c):
     _report(c, "pics")
     r = _post(c, "cache", "8.1")
     assert r.status_code == 200, r.text
+    assert r.json()["back_up"] == ["web", "db"]  # the job changes both
     assert r.json()["place"]["also"] == ["db"] and r.json()["run"] == {"job": "pics"}
     assert "valkey:8.1" in c.main.store.get_jobdef("pics").stages[0].steps[0].modules[0].inputs["compose"]
+
+
+def test_a_job_that_only_checks_brings_no_version(c):
+    step = {"name": "Look", "action": "check", "hosts": {"names": ["web"]},
+            "modules": [{"id": "compose-app", "inputs": {"name": "pics", "compose": STACK}}]}
+    r = c.put("/api/job-defs/look", json={"id": "look", "name": "x", "stages": [{"name": "s", "steps": [step]}]})
+    assert r.status_code == 200, r.text
+    _report(c, "pics")
+    assert _post(c, preview=True).status_code == 409
+
+
+def test_a_limited_account_and_a_changed_place(c):
+    vm = c.get("/api/vms/web").json()["vm"]
+    vm["modules"] = [{"id": "compose-app", "inputs": {"name": "pics", "compose": STACK}}]
+    assert c.put("/api/vms/web", json=vm).status_code == 200
+    assert c.post("/api/vms", json=vm | {"name": "db", "vmid": 121, "networks": [
+        vm["networks"][0] | {"address": "10.0.0.6/24"}]}).status_code == 201
+    for name in ("web", "db"):
+        _report(c, "pics", name)
+    c.post("/api/users", json={"name": "olga", "password": "olga-password", "role": "operator"})
+    group(c, ["web"], "read", "run")
+    with _login(c, "olga", "olga-password") as olga:
+        assert _post(olga, machine="db").status_code == 403
+        seen = _post(olga, preview=True).json()["place"]
+        body = {"machine": "web", "container": "server", "tag": "v1.1.0"}
+        r = olga.post("/api/image-updates", json=body | {"place": seen | {"module": "another"}})
+        assert r.status_code == 409 and "look again" in r.json()["detail"]
+        assert olga.post("/api/image-updates", json=body | {"place": seen}).status_code == 200
+        step = {"name": "Stack", "action": "configure", "hosts": {"names": ["web"]},
+                "modules": [{"id": "compose-app", "inputs": {"name": "more", "compose": STACK}}]}
+        c.put("/api/job-defs/more", json={"id": "more", "name": "x", "stages": [{"name": "s", "steps": [step]}]})
+        assert _post(olga, "cache", "8.1").status_code in (200, 403)
+        assert "valkey:8.0" in str(c.main.store.get_jobdef("more").stages[0].steps[0].modules[0].inputs)
 
 
 def test_what_cannot_be_taken_over(c):
@@ -255,7 +360,7 @@ def test_an_app_file_takes_only_versions():
 
     from proxer.models import App
     ok = {"id": "a", "set": "s", "version": "1.0.0", "machine": "web", "values": {}}
-    assert App(**ok, images={"ghcr.io/a/b": "v1.2"}).images
-    for bad in ({"a/b": "x y"}, {"a/b": "1\nprivileged: true"}, {"a/b": ""}):
+    assert App(**ok, images={"ghcr.io/a/b": "v1.2", "reg.example:5000/a/b": "1", "nginx": "1"}).images
+    for bad in ({"a/b": "x y"}, {"a/b": "1\nprivileged: true"}, {"a/b": ""}, {"ghcr.io/a/b:1.0": "1.1"}):
         with pytest.raises(ValidationError):
             App(**ok, images=bad)

@@ -492,13 +492,14 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
 
     def describe(spec: App) -> dict[str, Any]:
         found = store.get_set(spec.set, spec.version)
-        problem, own, shared = "", [], []
+        problem, own, shared, images = "", [], [], set()
         if lost := [name for name in spec.machines if store.try_machine(name) is None]:
             problem = f"the machine '{lost[0]}' is not in the spec"
         try:
             found_modules = store.app_modules(spec)
             own = [m.module.key for m in found_modules.own]
             shared = [m.module.id for m in found_modules.shared]
+            images = {s["image"] for s in compose_services([m.module for m in found_modules.own])}
         except AppSetError as e:
             problem = problem or str(e)
         mark = f"app '{spec.id}': "
@@ -519,6 +520,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
                 "running": running.get("version") if running.get("installed") else None,
                 "url": address_out(spec)["url"], "problem": problem, "modules": own, "shared": shared, "update": update,
                 "secrets_set": sorted(stored_keys(spec.id)),
+                # an entry the set has caught up with no longer counts
+                "own_images": [f"{i}:{t}" for i, t in spec.images.items() if f"{i}:{t}" in images],
                 "status": "failed" if "failed" in states else "unknown" if "unknown" in states else
                 "ok" if states else "none", "checks": checks,
                 "last_run": {"id": last.id, "action": last.action, "status": last.status, "created": last.created}

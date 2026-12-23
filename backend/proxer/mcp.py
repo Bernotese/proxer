@@ -523,10 +523,11 @@ TOOLS: list[Tool] = [
          "POST", lambda a: "/api/image-updates/preview",
          {"machine": S, "container": S, "tag": S}, ["machine", "container", "tag"],
          body=lambda a: {k: a[k] for k in ("machine", "container", "tag")}, sample="/api/image-updates/preview"),
-    Tool("save_image_update", "Write the newer version to where the workspace has it (one commit). Then start `run` of "
-                              "the answer (start_job or run_job). Unless `backup` is true nobody backs up before: "
-                              "start_job('vm-backup', machine) first. Read the release notes of a major version and "
-                              "ask the user.",
+    Tool("save_image_update", "Write the newer version to where the workspace has it (one commit). Then start `run` "
+                              "of the answer (start_job, or run_job_def for `job`). Unless `backup` is true nobody "
+                              "backs up before: "
+                              "start_job('vm-backup', name) for each of `back_up` first. Read the "
+                              "release notes of a major version and ask the user.",
          "POST", lambda a: "/api/image-updates",
          {"machine": S, "container": S, "tag": S}, ["machine", "container", "tag"],
          body=lambda a: {k: a[k] for k in ("machine", "container", "tag")}, sample="/api/image-updates",

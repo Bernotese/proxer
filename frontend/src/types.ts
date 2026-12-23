@@ -453,7 +453,7 @@ export type UpdateContainer = {
 }
 /** POST /api/image-updates (and /preview): where a newer version is written, and the run that brings it to the machine. */
 export type ImageUpdate = {
-  saved: boolean; backup: boolean
+  saved: boolean; backup: boolean; back_up: string[]
   place: { kind: 'app' | 'machine' | 'job'; id: string; module: string; changes: { image: string; from: string; to: string }[]; also: string[] }
   run: { action: 'app-install' | 'configure'; target: string } | { job: string }
 }
@@ -956,7 +956,7 @@ export type AppSpec = {
 /** GET /api/apps. `running`: the version that is installed, null before the first app-install. `update`: a newer one in the workspace. */
 export type AppOut = {
   app: AppSpec; name: string; running: string | null; url: string; problem: string; modules: string[]; shared: string[]; update: string | null
-  secrets_set: string[]; status: 'ok' | 'failed' | 'unknown' | 'none'; checks: (ServiceCheck & { machine: string })[]
+  secrets_set: string[]; own_images?: string[]; status: 'ok' | 'failed' | 'unknown' | 'none'; checks: (ServiceCheck & { machine: string })[]
   last_run: { id: string; action: JobAction; status: JobStatus; created: number } | null
 }
 export type AppsReport = { apps: AppOut[]; broken: Record<string, string> }

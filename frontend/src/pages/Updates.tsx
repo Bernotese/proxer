@@ -262,9 +262,9 @@ function HubUpdatesCard() {
 }
 
 function Details({ r, host }: { r: UpdateReport; host: boolean }) {
-  const { canWrite, limited } = useRole()
+  const { can } = useRole()
   const [taking, setTaking] = useState<UpdateContainer | null>(null)
-  const take = canWrite && !limited ? setTaking : undefined
+  const take = can(r.vm) ? setTaking : undefined
   const pkgs = r.packages ?? []
   const stacks = r.stacks ?? []
   const loose = (r.containers ?? []).filter((c) => !c.project)

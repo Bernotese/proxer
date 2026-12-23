@@ -1154,7 +1154,7 @@ from.
 | --- | --- | --- |
 | an app | `images` in `apps/<id>.yaml`, a version of its own for this app; it counts until the app set has the same or a higher one | installs the app again |
 | a module of the machine (compose file, its `.env`, or an image field) | only the tag in that input; comments and everything else stay | configures the machine |
-| a job step | the same, in the job | runs the job, on every machine it is for |
+| a job step | the same, in the job | runs the job, on every machine it is for; the backup covers all of them |
 
 Images of the same stack that come from the same publisher in the same version, such as the server
 and the machine learning part of Immich, move together. **Back up … first** is ticked: when the backup
@@ -1164,7 +1164,8 @@ you start, above all for a major version: Proxer does not know them.
 Not offered: a new major version of a database (PostgreSQL, MariaDB, MySQL, MongoDB; its data has to
 be moved), images pinned by digest, and tags without a version such as `latest`. A version set in the
 baseline is changed on the Baseline page, because every machine gets it. Proxer asks the registries
-itself, without a login, over HTTPS, at most every six hours per image. For an image of a private registry the
+itself, without a login, over HTTPS, at most every six hours per image. The registry may be in your own network, but it
+cannot send Proxer to another address in there. For an image of a private registry the
 page says that newer versions are not known.
 
 #### Staged updates

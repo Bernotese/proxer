@@ -573,6 +573,7 @@ class AppAddress(BaseModel):
         return self
 
 
+IMAGE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*(:\d{1,5}(?=/))?(/[a-z0-9._-]+)*$")  # without a tag
 IMAGE_TAG_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$")
 
 
@@ -599,7 +600,7 @@ class App(BaseModel):
     @classmethod
     def _images(cls, v: dict[str, str]) -> dict[str, str]:
         for image, tag in v.items():
-            if not re.match(r"^[a-z0-9][a-z0-9._:/-]{0,254}$", image) or not IMAGE_TAG_RE.match(tag):
+            if len(image) > 255 or not IMAGE_NAME_RE.match(image) or not IMAGE_TAG_RE.match(tag):
                 raise ValueError("an image without its tag, and the tag: {ghcr.io/owner/app: v1.2.3}")
         return v
 

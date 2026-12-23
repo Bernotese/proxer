@@ -379,7 +379,7 @@ export const api = {
   containerTemplates: (node?: string | null) => req<ContainerTemplates>('GET', `/api/container-templates${node ? `?node=${encodeURIComponent(node)}` : ''}`),
   updates: () => req<{ vms: Record<string, UpdateReport> }>('GET', '/api/updates'),
   previewImageUpdate: (machine: string, container: string, tag: string) => req<ImageUpdate>('POST', '/api/image-updates/preview', { machine, container, tag }),
-  saveImageUpdate: (machine: string, container: string, tag: string) => req<ImageUpdate>('POST', '/api/image-updates', { machine, container, tag }),
+  saveImageUpdate: (machine: string, container: string, tag: string, place: ImageUpdate['place']) => req<ImageUpdate>('POST', '/api/image-updates', { machine, container, tag, place }),
   vulns: () => req<{ vms: Record<string, VulnReport> }>('GET', '/api/vulns'),
   secrets: () => req<SecretMeta[]>('GET', '/api/secrets'),
   secretApprovals: () => req<SecretApproval[]>('GET', '/api/secret-approvals'),

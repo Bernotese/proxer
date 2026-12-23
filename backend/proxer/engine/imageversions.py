@@ -9,9 +9,11 @@ input that is the image itself), or, for an app, as an entry of ``images`` in it
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import re
+import socket
 import time
 from collections.abc import Callable, Iterable
 from typing import Any, NamedTuple
@@ -28,6 +30,7 @@ NUMBER = re.compile(r"\d+")
 MAX_PAGES = 60
 MAX_BYTES = 8 * 2**20  # one page
 CACHE_FOR = 6 * 3600
+LOOK_FOR = 60  # seconds for all of one repository's answers
 CALVER = 1900  # a tag like 20260101 is no higher version of 3
 DATABASES = re.compile(r"postgres|pgvector|postgis|timescale|mariadb|mysql|mongo|percona")
 PG = re.compile(r"\bpg(\d+)")
@@ -114,21 +117,46 @@ def has_version(image: str) -> bool:
 
 
 # --- the registry --------------------------------------------------------------------------------------
-class Registry:
-    """Reads the tags of a repository (OCI distribution API), anonymously and over HTTPS only."""
+def _addresses(host: str, port: int) -> list[str]:
+    try:
+        return list(dict.fromkeys(str(i[4][0]) for i in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)))
+    except (OSError, UnicodeError):
+        raise RegistryError("registry not found") from None
 
-    def __init__(self, transport: httpx.BaseTransport | None = None):
+
+class _Call:
+    """The requests for one repository, with one time limit for all of them."""
+
+    def __init__(self, client: httpx.Client, registry: str, stop: Callable[[], bool]):
+        self.client, self.registry, self.stop = client, registry, stop
+        self.ends = time.monotonic() + LOOK_FOR
+
+    def check(self) -> None:
+        if self.stop():
+            raise RegistryError("cancelled")
+        if time.monotonic() > self.ends:
+            raise RegistryError("registry did not answer in time")
+
+
+class Registry:
+    """Reads the tags of a repository (OCI distribution API), anonymously and over HTTPS only. The name of the registry
+    comes from a machine, and where it sends Proxer from the registry: ``_where`` says which addresses may be asked.
+    ``addresses``: looks up a host name; a transport of a test needs none."""
+
+    def __init__(self, transport: httpx.BaseTransport | None = None,
+                 addresses: Callable[[str, int], list[str]] | None = None):
         self.transport = transport
+        self.addresses = addresses or (_addresses if transport is None else None)
         self._cache: dict[tuple[str, str], tuple[float, list[str]]] = {}
 
-    def tags(self, ref: Ref) -> list[str]:
+    def tags(self, ref: Ref, stop: Callable[[], bool] = lambda: False) -> list[str]:
         key = (ref.registry, ref.repo)
         if (hit := self._cache.get(key)) and time.time() - hit[0] < CACHE_FOR:
             return hit[1]
         try:
             with httpx.Client(transport=self.transport, timeout=httpx.Timeout(20, connect=8), follow_redirects=False,
                               headers={"User-Agent": "proxer-image-versions"}) as c:
-                tags = self._read(c, ref)
+                tags = self._read(_Call(c, urlsplit(f"https://{ref.registry}").netloc, stop), ref)
         except httpx.TimeoutException:
             raise RegistryError("registry did not answer in time") from None
         except (httpx.HTTPError, httpx.InvalidURL, ValueError) as e:
@@ -136,26 +164,48 @@ class Registry:
         self._cache[key] = (time.time(), tags)
         return tags
 
-    def _get(self, c: httpx.Client, url: str, token: str | None) -> tuple[int, httpx.Headers, bytes]:
+    def _where(self, url: str, call: _Call) -> tuple[str, dict[str, Any]]:
+        """(the URL with the address to ask, what the request needs for it). The registry an image names may be in the
+        private network; where it sends Proxer on another host has to be public. Never this container or a link-local
+        address. The address looked at is the one that is asked."""
+        u = httpx.URL(url)
+        if self.addresses is None:
+            return url, {}
+        for a in (found := self.addresses(u.host, u.port or 443)):
+            ip = ipaddress.ip_address(a.partition("%")[0])
+            ip = getattr(ip, "ipv4_mapped", None) or ip
+            if ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast or \
+                    (not ip.is_global and u.netloc.decode() != call.registry):
+                raise RegistryError("the registry leads to an address Proxer does not ask")
+        if not found:
+            raise RegistryError("registry not found")
+        return str(u.copy_with(host=found[0])), {"headers": {"Host": u.netloc.decode()},
+                                                 "extensions": {"sni_hostname": u.host}}
+
+    def _get(self, call: _Call, url: str, token: str | None) -> tuple[int, httpx.Headers, bytes]:
         """One answer of limited size. Redirects are followed over HTTPS, and the token stays with its registry."""
         first = urlsplit(url).netloc
         for _ in range(4):
             if urlsplit(url).scheme != "https":
                 raise RegistryError("registry without HTTPS")
+            call.check()
+            target, more = self._where(url, call)
             head = {"Authorization": f"Bearer {token}"} if token and urlsplit(url).netloc == first else {}
-            with c.stream("GET", url, headers=head) as r:
+            with call.client.stream("GET", target, headers=head | more.get("headers", {}),
+                                    extensions=more.get("extensions")) as r:
                 if r.is_redirect and r.headers.get("location"):
                     url = urljoin(url, r.headers["location"])
                     continue
                 body = b""
                 for chunk in r.iter_bytes():
+                    call.check()
                     body += chunk
                     if len(body) > MAX_BYTES:
                         raise RegistryError("the registry's answer is too large")
                 return r.status_code, r.headers, body
         raise RegistryError("too many redirects")
 
-    def _token(self, c: httpx.Client, challenge: str, ref: Ref) -> str | None:
+    def _token(self, c: _Call, challenge: str, ref: Ref) -> str | None:
         kind, _, rest = challenge.partition(" ")
         fields = dict(re.findall(r'(\w+)="([^"]*)"', rest))
         if kind.lower() != "bearer" or not fields.get("realm"):
@@ -167,7 +217,7 @@ class Registry:
         data = _object(body) if status == 200 else {}
         return str(data.get("token") or data.get("access_token") or "") or None
 
-    def _read(self, c: httpx.Client, ref: Ref) -> list[str]:
+    def _read(self, c: _Call, ref: Ref) -> list[str]:
         base = f"https://{ref.registry}"
         url = f"{base}/v2/{ref.repo}/tags/list?n=1000"
         token, tags = None, []
@@ -186,7 +236,10 @@ class Registry:
                 raise RegistryError("registry rate limit reached")
             if status != 200:
                 raise RegistryError(f"the registry answered HTTP {status}")
-            tags += [t for t in _object(body).get("tags") or [] if isinstance(t, str) and TAG_RE.match(t)]
+            listed = _object(body).get("tags") or []
+            if not isinstance(listed, list):
+                raise RegistryError("the registry's list is not readable")
+            tags += [t for t in listed if isinstance(t, str) and TAG_RE.match(t)]
             more = re.search(r'<([^>]+)>\s*;\s*rel="?next"?', head.get("link", ""))
             if not more:
                 break
@@ -215,7 +268,7 @@ def look(containers: list[Any], registry: Registry, stop: Callable[[], bool] = l
             ref = parse_ref(c.image)
             assert ref is not None
             try:
-                done[c.image] = newer(c.image, registry.tags(ref)), ""
+                done[c.image] = newer(c.image, registry.tags(ref, stop)), ""
             except RegistryError as e:
                 done[c.image] = [], str(e)
         c.newer, c.version_note = done[c.image]
@@ -240,6 +293,12 @@ def resolve(image: str, env: dict[str, str]) -> str:
     return VAR.sub(lambda m: env.get(m[1] or m[3]) or m[2] or "", image)
 
 
+def resolve_in(image: str, inputs: dict[str, Any]) -> str:
+    """The image of a compose file with the variables of its .env filled in; as it is while one has no value."""
+    env = _env(inputs["env"]) if isinstance(inputs.get("env"), str) else {}
+    return image if any(not env.get(m[1] or m[3]) and not m[2] for m in VAR.finditer(image)) else resolve(image, env)
+
+
 def _same_tag(image: str, wanted: dict[str, tuple[str, str]]) -> str | None:
     """The new tag when this image (its variables filled in) is one that is to be raised."""
     ref = parse_ref(image)
@@ -253,30 +312,53 @@ def images_in(text: str, env: str = "") -> list[str]:
     return [resolve(m["image"], known) for line in text.splitlines() if (m := IMAGE_LINE.match(line))]
 
 
+def _raise_line(image: str, new: str, known: dict[str, str]) -> tuple[str, str, str]:
+    """(the image with this tag, a variable of the .env to change instead, its value). A tag can be text, a variable,
+    or both: v${VERSION}-alpine."""
+    raw = image.rsplit("/", 1)[-1].partition(":")[2]
+    if not raw:
+        return image, "", ""
+    front = image[:-len(raw)]
+    found = list(VAR.finditer(raw))
+    if len(found) == 1:
+        m = found[0]
+        before, after = raw[:m.start()], raw[m.end():]
+        value = new[len(before):len(new) - len(after)]
+        if value and before + value + after == new:
+            name = m[1] or m[3]
+            if known.get(name):
+                return image, name, value
+            if m[2]:
+                return front + raw[:m.start(2)] + value + raw[m.end(2):], "", ""
+    return front + new, "", ""
+
+
 def rewrite(text: str, env: str, wanted: dict[str, tuple[str, str]]) -> tuple[str, str]:
     """(compose file, .env) with these images ({name: (old tag, new tag)}) raised. Only their tags change; comments
-    and everything else stay. A tag that is a variable changes where its value is: in the .env, else its default."""
-    known, out = _env(env), []
-    for line in text.splitlines(keepends=True):
-        bare = line.rstrip("\r\n")
-        m = IMAGE_LINE.match(bare)
-        new = _same_tag(resolve(m["image"], known), wanted) if m else None
-        if m and new:
-            image = m["image"]
-            last = image.rsplit("/", 1)[-1]
-            raw = last.partition(":")[2]
-            var = VAR.fullmatch(raw)
-            if var and known.get(var[1] or var[3]):
-                name = var[1] or var[3]
-                env = re.sub(rf"(?m)^(\s*(?:export\s+)?{re.escape(name)}\s*=\s*)([\"']?)[^\r\n\"']*\2[ \t]*$",
-                             lambda x, new=new: f"{x[1]}{x[2]}{new}{x[2]}", env)
-            elif var and var[2]:
-                image = image[:-len(raw)] + raw.replace(var[2], new)
-            elif raw and "$" not in raw:
-                image = image[:-len(raw)] + new
-            line = f"{m['head']}{m['q']}{image}{m['q']}{m['tail']}{line[len(bare):]}"
-        out.append(line)
-    return "".join(out), env
+    and everything else stay. A tag that is a variable changes where its value is: in the .env, else its default. When
+    something else uses the variable too, the image gets the tag itself."""
+    known, lines = _env(env), text.splitlines(keepends=True)
+    plan: dict[int, tuple[re.Match[str], str, tuple[str, str, str]]] = {}
+    for n, line in enumerate(lines):
+        m = IMAGE_LINE.match(line.rstrip("\r\n"))
+        if m and (new := _same_tag(resolve(m["image"], known), wanted)):
+            plan[n] = m, new, _raise_line(m["image"], new, known)
+
+    def alone(name: str, value: str) -> bool:
+        uses = re.compile(rf"\$\{{?{re.escape(name)}(?!\w)")
+        return not uses.search(env) and all(
+            n in plan and plan[n][2][1:] == (name, value) and len(uses.findall(line)) == 1
+            for n, line in enumerate(lines) if uses.search(line) and not line.lstrip().startswith("#"))
+
+    for n, (m, new, (image, name, value)) in plan.items():
+        if name and alone(name, value):
+            env = re.sub(rf"(?m)^(\s*(?:export\s+)?{re.escape(name)}\s*=\s*)([\"']?)[^\r\n\"']*\2[ \t]*$",
+                         lambda x, value=value: f"{x[1]}{x[2]}{value}{x[2]}", env)
+        elif name:
+            image = image[:-len(image.rsplit("/", 1)[-1].partition(":")[2])] + new
+        end = lines[n][len(lines[n].rstrip("\r\n")):]
+        lines[n] = f"{m['head']}{m['q']}{image}{m['q']}{m['tail']}{end}"
+    return "".join(lines), env
 
 
 def raise_inputs(inputs: dict[str, Any], wanted: dict[str, tuple[str, str]]) -> tuple[dict[str, Any], list[dict]]:

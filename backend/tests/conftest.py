@@ -47,7 +47,8 @@ def quiet_network(monkeypatch):
 
     init = imageversions.Registry.__init__
     monkeypatch.setattr(imageversions.Registry, "__init__",
-                        lambda self, transport=None: init(self, transport or httpx.MockTransport(offline)))
+                        lambda self, transport=None, addresses=None: init(
+                            self, transport or httpx.MockTransport(offline), addresses))
 
     alive: set = set()
     monkeypatch.setattr(ipam, "answering", lambda addresses: {ip for ip in addresses if ip in alive})

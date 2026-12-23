@@ -531,7 +531,10 @@ class Engine:
             self.store.save_app_running(app_id, appupdate.record(app, found))
         elif update:
             r.log(f"! the update from {update.before} did not work. To go back: restore {' and '.join(app.machines)} "
-                  f"from the backup (page Backups), and save the app with version {update.before} again")
+                  f"from the backup (page Backups), and save the app "
+                  + (f"with version {update.before}" if update.before != app.version else "as it was") + " again"
+                  + ("; versions of its own are under `images` in its file, take the new ones out there"
+                     if app.images else ""))
         ok = ok and Publisher(self, r, _actor(r)).up(app) and self._ask_address(r, app, found.last)
         r.log(f"✔ app '{app_id}' runs on {app.machine}" if ok else
               f"! app '{app_id}' is not completely set up on {app.machine}; the run can be repeated")

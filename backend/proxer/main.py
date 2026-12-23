@@ -390,7 +390,7 @@ SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 # POSTs that change nothing: a read-only token may use them.
 READ_ONLY_POSTS = {"/api/preview", "/api/plan/preview", "/api/secrets/generate", "/api/job-defs/preview-hosts",
                    "/api/cron/preview", "/api/images/preview", "/api/hub/refresh", "/api/apps/preview",
-                   "/api/app-sets/check"}
+                   "/api/app-sets/check", "/api/image-updates/preview"}
 # Authenticated by the job's own trigger token, not a session (see hook_job).
 HOOKS = "/api/hooks/"
 # The UI's own security headers. Swagger UI (/api/docs) loads its JS and CSS from a CDN, so it gets none.
@@ -3199,7 +3199,8 @@ register_hub(app, hub=hub, author=_commit_author, approvals=_approvals)
 put_app = register_apps(app, store=store, engine=engine, hub=hub, runs=runner.all, commit=_commit, actor=_actor,
               author=_commit_author, machines=_machines, approvals=_approvals, check_rights=_check_secret_rights,
               secret_names=_selection_secrets, principal=_principal)
-register_images(app, store=store, put_vm=put_vm, put_host=put_host, put_jobdef=put_jobdef,
+register_images(app, store=store, lock=ipam.lock, machines=_machines, put_vm=put_vm, put_host=put_host,
+                put_jobdef=put_jobdef,
                 put_app=lambda spec, request: put_app(spec.id, AppIn(app=spec), request))
 
 

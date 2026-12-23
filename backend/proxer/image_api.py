@@ -4,6 +4,7 @@ or a step of a job. The run that brings it to the machine is started afterwards 
 answer)."""
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from typing import Any
 
@@ -11,19 +12,13 @@ from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import auditlog
+from .access import Machines, need
 from .engine.imageversions import images_in, parse_ref, raise_inputs
 from .models import App, Host, JobDef, Machine
 from .pipelines import resolve_hosts
 from .store import Store
 
 Wanted = dict[str, tuple[str, str]]  # image -> (its tag now, the new one)
-
-
-class ImageUpdateIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    machine: str
-    container: str = Field(description="Name of a container of the last update check (GET /api/updates)")
-    tag: str = Field(max_length=128, description="One of the versions in `newer` of that container")
 
 
 class Place(BaseModel):
@@ -33,6 +28,15 @@ class Place(BaseModel):
     module: str
     changes: list[dict[str, str]]
     also: list[str] = Field(default_factory=list)  # other machines the job sets this up on
+
+
+class ImageUpdateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    machine: str
+    container: str = Field(description="Name of a container of the last update check (GET /api/updates)")
+    tag: str = Field(max_length=128, description="One of the versions in `newer` of that container")
+    place: Place | None = Field(None, description="`place` of the preview: 409 when the version would be written "
+                                                  "somewhere else by now")
 
 
 def _family(image: str) -> tuple[str, str] | None:
@@ -86,7 +90,8 @@ def find(store: Store, vm: Machine, project: str | None, wanted: Wanted) -> tupl
     for jd in store.list_jobdefs():
         steps = [(st, resolve_hosts(st.hosts, machines)) for stage in jd.stages for st in stage.steps if st.modules]
         for step, on in steps:
-            for m in (step.modules or []) if vm.name in on else []:
+            # a check changes nothing on the machine
+            for m in (step.modules or []) if vm.name in on and step.action != "check" else []:
                 # ``write`` raises the module in every step of the job that has it
                 also = {n for st, names in steps if any(x.key == m.key for x in st.modules or []) for n in names}
                 look("job", jd.id, m.key, m.inputs, sorted(also - {vm.name}))
@@ -101,25 +106,32 @@ def raised(module: Any, wanted: Wanted) -> Any:
     return module.model_copy(update={"inputs": raise_inputs(module.inputs, wanted)[0]})
 
 
-def register(app: FastAPI, *, store: Store, put_app: Callable[[App, Request], Any],
+def register(app: FastAPI, *, store: Store, lock: threading.RLock, machines: Callable[[Request], Machines],
+             put_app: Callable[[App, Request], Any],
              put_vm: Callable[..., Any], put_host: Callable[..., Any], put_jobdef: Callable[..., Any]) -> None:
 
     @app.post("/api/image-updates/preview")
-    def preview_image_update(body: ImageUpdateIn) -> dict:
+    def preview_image_update(body: ImageUpdateIn, request: Request) -> dict:
         """What POST /api/image-updates would change, and where. Saves nothing."""
-        return answer(body, None)
+        return answer(body, request, save=False)
 
     @app.post("/api/image-updates")
     def image_update(body: ImageUpdateIn, request: Request) -> dict:
         """Take over a newer version of a container's image, as the last update check found it. It is written to where
         the workspace has the image (``place``: an app, a module of the machine or a step of a job; one commit),
         together with the images of the same stack that are released with it. Nothing happens on the machine before the
-        run in ``run`` is started: app-install backs up first, configure and a job do not."""
+        run in ``run`` is started: app-install backs up first (``backup``), configure and a job do not. ``back_up``: the
+        machines the version changes on that Proxmox can back up."""
         auditlog.note(f"{body.machine}: {body.container}", body.tag)
-        return answer(body, request)
+        return answer(body, request, save=True)
 
-    def answer(body: ImageUpdateIn, request: Request | None) -> dict:
-        """``request``: the one that saves; without it nothing is saved."""
+    def answer(body: ImageUpdateIn, request: Request, save: bool) -> dict:
+        need(machines(request), [body.machine], "run")
+        # ipam's lock comes before the store's (ipam.py), and saving a machine takes both
+        with lock, store.lock:
+            return locked(body, request, save)
+
+    def locked(body: ImageUpdateIn, request: Request, save: bool) -> dict:
         vm = store.try_machine(body.machine)
         containers = (store.load_updates().get(body.machine) or {}).get("containers") or []
         c = next((x for x in containers if x.get("name") == body.container), None)
@@ -128,15 +140,20 @@ def register(app: FastAPI, *, store: Store, put_app: Callable[[App, Request], An
         if body.tag not in [n["tag"] for n in c.get("newer") or []]:
             raise HTTPException(422, "tag: not one of the newer versions the last update check found")
         wanted = wanted_of(containers, c, body.tag)
-        with store.lock:
-            place, why = find(store, vm, c.get("project"), wanted)
-            if place is None:
-                raise HTTPException(409, why)
-            if request is not None:
-                write(vm, place, wanted, request)
+        place, why = find(store, vm, c.get("project"), wanted)
+        if place is None:
+            raise HTTPException(409, why)
+        if place.kind == "job" and machines(request) is not None:
+            raise HTTPException(403, "the version is in a job: only somebody with access to every machine changes jobs")
+        if body.place is not None and body.place != place:
+            raise HTTPException(409, "the workspace has changed since the preview: look again")
+        if save:
+            write(vm, place, wanted, request)
         run = {"app": {"action": "app-install", "target": place.id},
                "machine": {"action": "configure", "target": vm.name}}.get(place.kind, {"job": place.id})
-        return {"saved": request is not None, "place": place.model_dump(), "run": run,
+        on = store.get_app(place.id).machines if place.kind == "app" else [vm.name, *place.also]
+        return {"saved": save, "place": place.model_dump(), "run": run,
+                "back_up": [n for n in on if (m := store.try_machine(n)) and not isinstance(m, Host)],
                 "backup": place.kind == "app" and not isinstance(vm, Host)}
 
     def write(vm: Machine, place: Place, wanted: Wanted, request: Request) -> None:

@@ -7,7 +7,7 @@ import { ImageVersionDialog } from './ImageVersions'
 
 const container = { name: 'web', image: 'a/web:v1.0', newer: [{ tag: 'v1.1', major: false }, { tag: 'v2.0', major: true }] } as UpdateContainer
 const plan = (over: Partial<ImageUpdate> = {}): ImageUpdate => ({
-  saved: false, backup: false, run: { action: 'configure', target: 'web01' },
+  saved: false, backup: false, back_up: ['web01'], run: { action: 'configure', target: 'web01' },
   place: { kind: 'machine', id: 'web01', module: 'compose-app', also: [], changes: [{ image: 'a/web', from: 'v1.0', to: 'v1.1' }] }, ...over,
 })
 const run = (id: string, status = 'succeeded') => ({ id, status }) as JobFull
@@ -66,7 +66,21 @@ describe('taking over a newer image version', () => {
     expect(button('Update to v2.0').disabled).toBe(false)
   })
 
+  it('backs up every machine of a job, and starts a run that is left over without saving again', async () => {
+    const job = plan({ back_up: ['web01', 'web02'], run: { job: 'pics' }, place: { ...plan().place, kind: 'job', id: 'pics', also: ['web02'] } })
+    vi.spyOn(api, 'previewImageUpdate').mockResolvedValue(job)
+    vi.spyOn(api, 'saveImageUpdate').mockImplementation(async (_m, _c, tag, place) => { order.push(`save ${tag} ${place.id}`); return job })
+    vi.spyOn(api, 'runJobDef').mockRejectedValueOnce(new Error('another job is still running')).mockImplementation(async (id) => { order.push(`run ${id}`); return run('r1') })
+    await show()
+    await press('Update to v1.1')
+    expect(order).toEqual(['vm-backup web01 {}', 'vm-backup web02 {}', 'save v1.1 pics'])
+    expect(text()).toContain('Only its run is missing')
+    await press('Start the run again')
+    expect(order.slice(3)).toEqual(['run pics'])
+  })
+
   it('offers no backup for a physical host', async () => {
+    vi.spyOn(api, 'previewImageUpdate').mockResolvedValue(plan({ back_up: [] }))
     await show(true)
     expect(document.querySelector('input[type="checkbox"]')).toBeNull()
     await press('Update to v1.1')
