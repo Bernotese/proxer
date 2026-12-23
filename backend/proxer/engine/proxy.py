@@ -665,6 +665,15 @@ class ProxyRunner:
                                   "error": None, "items": [], "certificates": [], "counts": _counts([]),
                                   "changed": 0, "failed": 0}
         provider = None
+
+        # the log and the event of a step are about its host; the saved report has everything
+        def about(items: list[dict]) -> list[dict]:
+            return [it for it in items if only is None or only & set(it["domains"])]
+
+        def about_certs(certs: list[dict]) -> list[dict]:
+            used = {it["certificate"] for it in about(report["items"])}
+            return [c for c in certs if only is None or c["status"] != "remove" and c["secret"] in used]
+
         try:
             cls = provider_class(integ)
             r.log(f"── Proxy {integ.id} ({cls.label})")
@@ -710,7 +719,7 @@ class ProxyRunner:
                 for c in superseded(look.certs, look.cert_plans, wanted, hosts, look)]
             report["counts"] = _counts(items)
             report.update(changed=changed, failed=failed)
-            self._log_items(r, items, report["certificates"], apply)
+            self._log_items(r, about(items), about_certs(report["certificates"]), apply)
             errors = report["counts"].get("error", 0)
             if failed:
                 report["error"] = f"{failed} change(s) failed (see the run's log)"
@@ -732,8 +741,8 @@ class ProxyRunner:
             status={"ok": report["ok"], "checked": report["checked"],
                     "message": report["error"] or _summary(report["counts"])})
         r.event("proxy", integration=integ.id, mode=report["mode"], ok=report["ok"], error=report["error"],
-                counts=report["counts"], certificates=report["certificates"],
-                items=[it for it in report["items"] if it["status"] not in ("ok", "foreign")])
+                counts=_counts(about(report["items"])), certificates=about_certs(report["certificates"]),
+                items=[it for it in about(report["items"]) if it["status"] not in ("ok", "foreign")])
         return report
 
     def _upload(self, r: Reporter, p: ProxyProvider, look: Lookups, only: set[str | None] | None = None) -> int:

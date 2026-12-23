@@ -125,10 +125,13 @@ def test_something_in_the_way_fails_the_step(both):
     job_with(c, rec("nas", "10.0.0.9"))
     j = run_def(c, "names")
     assert j["status"] == "failed" and "conflict" in text(j)
+    job_with(c, rec("tv", "10.0.0.8"), job="other")  # its log is not about the conflict of another job
+    j = run_def(c, "other")
+    assert j["status"] == "succeeded" and "nas.example.com" not in text(j) and "1 as wanted after" in text(j)
     job_with(c, web("git.example.com"))
     j = run_def(c, "names")
     assert j["status"] == "failed" and "does not manage" in text(j)
-    assert records(c) == {("nas.example.com", "A", "10.9.9.9")}
+    assert records(c) == {("nas.example.com", "A", "10.9.9.9"), ("tv.example.com", "A", "10.0.0.8")}
 
 
 def test_the_rule_for_machines(both):
@@ -188,6 +191,7 @@ def test_a_step_makes_its_proxy_host_and_nothing_else(both):
     job_with(c, web("web.example.com", vm="web01", certificate="certs/web", ssl_forced=True, advanced_config=nginx))
     j = run_def(c, "names")
     assert j["status"] == "succeeded", text(j)  # the broken host of the connection is not this job's
+    assert "broken.example.com" not in text(j) and "old.example.com" not in text(j)
     assert domains(c) == ["web.example.com"]
     made = next(iter(c.npm.hosts.values()))
     assert (made["forward_host"], made["advanced_config"]) == ("10.0.0.5", nginx) and made["certificate_id"]

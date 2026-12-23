@@ -236,7 +236,7 @@ config:                     # checked by the provider; DNS providers share these
 
 `POST /api/integrations/<id>/dns/records` with the options of `dns-record`, `POST .../dns/machines` with `{hosts, pattern, ttl}`
 add the step to the job `dns-records`; run the job then. `POST .../dns/to-job` moves the entries of the connection there. The
-step sets only its own records and fails on a conflict or an unknown address. Without the step the next `dns-apply` removes
+step sets only its own records and fails on a conflict (`dns-record` also on an unknown address; `dns-machines` leaves such a machine out). Without the step the next `dns-apply` removes
 the record, if it is Proxer's. A name may be wanted in one place only (job, connection or app). No `${param}` in it.
 
 The address of a VM's records is the first card's static address, else the address Proxer last saw;

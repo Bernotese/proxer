@@ -3023,7 +3023,7 @@ stages:
 ```
 
 - **The step sets its own records only** and leaves everything else in the zone to **Apply**. It fails when a record is in
-  conflict or a machine has no known address.
+  conflict, and `dns-record` also when its machine has no known address. `dns-machines` leaves such a machine out and says so in the log.
 - **When you delete the step or its job**, nothing wants the record any more: the check shows it as *to remove*, and the next
   **Apply** removes it if it is Proxer's.
 - A name can be wanted in one place only: one job, the connection, or an app. A connection has one rule for machines.

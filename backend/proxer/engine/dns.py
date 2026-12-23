@@ -446,6 +446,9 @@ class DnsRunner:
                 return False
         else:
             mine = [w for w in wanted if w.job and w.source.startswith("vm:")]
+            for n in notes:
+                if n.get("vm"):
+                    r.log(f"  ! {n['vm']}: {n['note']}")
             if not mine:
                 r.log("No machine in the host scope has a known address")
                 return True
@@ -465,6 +468,11 @@ class DnsRunner:
                                   "error": None, "zone": None, "items": [], "notes": [], "counts": _counts([]),
                                   "changed": 0, "failed": 0}
         provider = None
+
+        def about(items: list[dict]) -> list[dict]:
+            # the log and the event of a step are about its names; the saved report has everything
+            return [it for it in items if only is None or it["name"] in only]
+
         try:
             cls = provider_class(integ)
             r.log(f"── DNS {integ.id} ({cls.label})")
@@ -475,7 +483,8 @@ class DnsRunner:
             report["zone"] = cfg.zone
             wanted, notes = wanted_records(self.store, integ.id, cfg, self.address, without)
             report["notes"] = notes
-            for n in notes:
+            said = [n for n in notes if only is None or n.get("name") in only]
+            for n in said:
                 r.log(f"  ! {n.get('vm') or n.get('name')}: {n['note']}")
             keep = {n["name"] for n in notes if n.get("keep")}
             if broken := [*self.store.broken_apps(), *self.store.broken_jobdefs()]:
@@ -500,7 +509,7 @@ class DnsRunner:
                     report["error"] = f"{failed} record(s) could not be changed (see the run's log)"
             report["items"] = items
             report["counts"] = _counts(items)
-            self._log_items(r, items, apply)
+            self._log_items(r, about(items), apply)
             report["ok"] = report["error"] is None
         except IntegrationError as e:
             report["error"] = str(e)
@@ -517,8 +526,9 @@ class DnsRunner:
             status={"ok": report["ok"], "checked": report["checked"],
                     "message": report["error"] or _summary(report["counts"])})
         r.event("dns", integration=integ.id, mode=report["mode"], ok=report["ok"], error=report["error"],
-                zone=report["zone"], counts=report["counts"], notes=report["notes"],
-                items=[it for it in report["items"] if it["status"] not in ("ok", "foreign")])
+                zone=report["zone"], counts=_counts(about(report["items"])),
+                notes=[n for n in report["notes"] if only is None or n.get("name") in only],
+                items=[it for it in about(report["items"]) if it["status"] not in ("ok", "foreign")])
         return report
 
     def _apply(self, r: Reporter, p: DnsProvider, steps: list[Step], owned: set[tuple[str, str, str]],
