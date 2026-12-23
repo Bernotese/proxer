@@ -326,7 +326,7 @@ and SMB shares. Tested live against TrueNAS in a VM. Later added: NFS shares off
 (shown only), copies of Proxer's own backup on the NAS. LXC containers as machines (`type: container`), with
 system templates, volumes and import.
 Backups of the machines on a Proxmox Backup Server (`vm-backup`, `pbs-check` / `pbs-apply`, page Backups with a guided
-setup). Restore tests (`restore-test`): the newest backup as an isolated copy, checked and deleted again. A restore
+setup). Folders and shares on a NAS as steps of jobs (`nas-share`), and the retention of the backup server in its job. Restore tests (`restore-test`): the newest backup as an isolated copy, checked and deleted again. A restore
 in place (`vm-restore`), after a backup of the current state.
 Also since then, from the earlier open list: a git mirror of the workspace, service checks of modules, IP address
 management (subnets), the caddy module in the hub, signed release manifests, and app sets with their apps and the pages for them.

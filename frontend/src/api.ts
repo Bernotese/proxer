@@ -10,7 +10,7 @@ import type { AuditArea, AuditPage, ChannelStatus, CommitDetail, NotifyChannel, 
   Certificate, CertificateOut, NextAddress, Subnet, SubnetList, SubnetOut, EnvIn, EnvSubjects, Me, SecretEnv, User, UserRole,
   Integration, IntegrationDetail, IntegrationOut, IntegrationTest, IntegrationType,
   Host, HostAnalysis, HostImport, HostList, HostOut, MachineRef,
-  BackupOverview, BackupServer, BackupSetup, BackupSetupIn, NasDetail, NasOverview, NasShareOffers, NasUpdate, OwnBackup, RestoreLook, RestoreTest, RestoreTestList, NasShareKind, ProxyDetail, ProxyImportEntry, ProxyNotImported, ProxyOptions,
+  BackupOverview, BackupServer, BackupSetup, BackupSetupIn, NasDetail, NasFolder, NasOverview, NasShareOffers, NasUpdate, OwnBackup, RestoreLook, RestoreTest, RestoreTestList, NasShareKind, ProxyDetail, ProxyImportEntry, ProxyNotImported, ProxyOptions,
   HubAppSetPreview, HubCatalog, HubImageAdded, HubImageDetail, HubInstallResult, HubPreview, HubUpdateResult, HubUpdates,
 } from './types'
 import type { GitRemoteStatus, GitRemoteTest, OpenChanges } from './types'
@@ -327,6 +327,8 @@ export const api = {
   ownBackup: () => req<OwnBackup>('GET', '/api/own-backup'),
   runOwnBackup: () => req<OwnBackup>('POST', '/api/own-backup/run'),
   setOwnBackupTarget: (body: { nas?: string; dataset?: string; nfs?: string; keep: number }) => req<OwnBackup & { apply: string | null }>('POST', '/api/own-backup/target', body),
+  addNasFolder: (id: string, folder: NasFolder) => req<NasDetail>('POST', `/api/integrations/${encodeURIComponent(id)}/nas/folder`, folder),
+  nasToJob: (id: string) => req<NasDetail & { job: string; moved: number }>('POST', `/api/integrations/${encodeURIComponent(id)}/nas/to-job`),
   adoptNasItem: (id: string, body: { kind: NasShareKind; key: string; id: number | null }) =>
     req<NasDetail>('POST', `/api/integrations/${encodeURIComponent(id)}/nas/adopt`, body),
   proxyImport: (id: string, host_ids: number[]) =>

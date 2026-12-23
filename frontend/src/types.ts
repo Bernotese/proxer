@@ -523,7 +523,7 @@ export type JobFull = Job & { log: string[]; events: JobEvent[]; pipeline: Pipel
 // Job definitions (jobs/<id>.yaml)
 export type JobDefAction = 'configure' | 'check' | 'apply' | 'deploy' | 'plan' | 'drift' | 'updates' | 'upgrade'
   | 'image-build' | 'power' | 'backup' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply'
-  | 'pbs-check' | 'pbs-apply' | 'vm-backup' | 'restore-test' | 'certificate' | 'service-check'
+  | 'nas-share' | 'pbs-check' | 'pbs-apply' | 'vm-backup' | 'restore-test' | 'certificate' | 'service-check'
 export type HostScope = { all: boolean; names: string[]; tags: string[]; exclude: string[] }
 export type PipelineStep = {
   name: string; action: JobDefAction; hosts: HostScope; modules: ModuleSelection[] | null
@@ -770,6 +770,8 @@ export type NasStatus = ProxyStatus
 export type NasCounts = Record<NasStatus, number>
 export type NasItem = {
   kind: NasShareKind | 'service'; key: string; status: NasStatus; id: number | null; owned: boolean
+  /** The job whose step `nas-share` wants it; null: the connection does. */
+  job?: string | null
   changes: ProxyChange[]; note: string; unmapped: string[]
   path?: string | null; comment?: string; readonly?: boolean; enabled?: boolean; clients?: string[]; access?: string
   type?: 'filesystem' | 'volume'; size?: number | null; quota?: number | null; used?: number; available?: number
@@ -779,7 +781,15 @@ export type NasReport = {
   checked: number; mode: 'check' | 'apply'; ok: boolean; error: string | null
   items: NasItem[]; counts: NasCounts; changed: number; failed: number
 }
-export type NasDetail = { id: string; report: NasReport | null; nfs: { path: string; hosts: string[]; error: string | null }[] }
+/** The options of a job step `nas-share`: one folder on the NAS and how it is shared. */
+export type NasFolder = {
+  path: string; dataset?: boolean; comment?: string; quota_gib?: number | null; compression?: NasDatasetSpec['compression']; preset?: NasDatasetSpec['preset'] | null
+  nfs?: Partial<Omit<NasNfsSpec, 'path' | 'comment'>> | null; smb?: Partial<Omit<NasSmbSpec, 'path' | 'comment'>> | null
+}
+export type NasDetail = {
+  id: string; report: NasReport | null; nfs: { path: string; hosts: string[]; error: string | null }[]
+  steps?: { job: string; step: string; options: NasFolder }[]
+}
 export type NasPool = {
   name: string; status: string | null; healthy: boolean; warning: boolean; detail: string | null
   used: number | null; available: number | null; raw_size: number | null; raw_allocated: number | null; fragmentation: number
@@ -850,17 +860,23 @@ export type PbsRun = { state: string | null; ended: number | null; next: number 
 /** GET /api/backups/servers/{id}; dedup: how many times the stored size the backups would need without deduplication. */
 export type BackupServer = {
   read: number; version: string; command: string; report: PbsReport | null
+  /** How many backups stay, and the job that says so (null: the connection does). */
+  keep: PbsKeep; rules_job: string | null
   node: { cpu?: number; memory?: { total: number; used: number }; uptime?: number }
   runs: Record<'gc' | 'prune' | 'verify', PbsRun | null>
   datastore: { name: string; total: number | null; used: number | null; available: number | null; stored: number; data: number; dedup: number | null }
 }
 export type BackupStep = {
-  id: string; title: string; state: 'done' | 'todo' | 'waiting' | 'error'; note: string
-  action: { kind: 'run'; action: JobAction; target: string | null } | { kind: 'command'; command: string; secret: string | null } | { kind: 'link'; href: string } | null
+  id: string; where: string; title: string; state: 'done' | 'todo' | 'waiting' | 'error'; note: string
+  action: { kind: 'job'; job: string } | { kind: 'run'; action: JobAction; target: string | null } | { kind: 'command'; command: string; secret: string | null } | { kind: 'link'; href: string } | null
 }
 export type BackupGuide = { id: string; name: string; steps: BackupStep[]; job: string | null; done: boolean }
 /** GET /api/backups/setup */
-export type BackupSetup = { setups: BackupGuide[]; nas: { id: string; name: string; pools: string[] }[] }
+export type BackupSetup = {
+  setups: BackupGuide[]; nas: { id: string; name: string; pools: string[] }[]
+  /** Where a new machine goes when nothing else is said, and whether its image is built. */
+  place: { node: string; storage: string; bridge: string; image: string; image_ready: boolean }
+}
 export type BackupSetupIn = {
   machine: { name: string; address: string; gateway: string | null; bridge?: string | null; vlan?: number | null; node?: string | null; storage?: string | null }
   nas?: string; dataset?: string; quota_gib?: number | null; nfs?: string; schedule: string; keep: PbsKeep

@@ -161,7 +161,7 @@ stages:                     # run in order; the steps of a stage one after the o
     steps:
       - name: web servers
         action: configure     # configure|check|deploy|apply|plan|drift|updates|upgrade|power|image-build|certificate|
-                              #   service-check|dns-check|dns-apply|proxy-check|proxy-apply|nas-check|nas-apply|
+                              #   service-check|dns-check|dns-apply|proxy-check|proxy-apply|nas-check|nas-apply|nas-share|
                               #   pbs-check|pbs-apply|vm-backup|restore-test|backup (Proxer's own backup)
         hosts: {all: false, names: [], tags: [web], exclude: []}
         modules: null         # null = each VM's own modules (+ baseline); a list = exactly these, on every host:
@@ -173,7 +173,7 @@ stages:                     # run in order; the steps of a stage one after the o
                               #   pilot, health_timeout} (pilot: that machine first, the others only after
                               #   its health check; the first machine that fails stops the step),
                               #   updates {vulns}, drift {guests}, power {action},
-                              #   certificate {force};
+                              #   certificate {force}, nas-share {path, ...} and pbs-apply {keep, ...} (see below);
                               #   booleans are true/false. allow_destroy, destroy_vmids and allow_replace
                               #   are refused here (apply/deploy take no options)
         continue_on_error: false
@@ -298,11 +298,30 @@ config:
   manage_services: true                     # start NFS/SMB when a share needs it; never stopped
 ```
 
+**New folders and shares belong into a job**, one step per folder; the entries above still work, but only volumes have to
+be there:
+
+```yaml
+- name: Films and music
+  action: nas-share
+  target: nas                     # the connection, required
+  options:
+    path: /mnt/tank/media
+    dataset: true                 # create the dataset when missing (default); an existing one stays as it is
+    comment: Films and music      # also: quota_gib, compression, preset (new datasets only)
+    nfs: {machines: [web01], access: root}   # keys as above without path and comment; or left out
+    smb: {name: Media}
+```
+
+`POST /api/integrations/<id>/nas/folder` with these options adds the step to the job `nas-shares`; run the job then. The step
+never deletes: without it, dataset and share stay on the NAS. A share may be wanted in one place only. No `${param}` in it.
+`POST /api/integrations/<id>/nas/to-job` moves the entries of the connection into that job.
+
 Runs: `nas-check` (changes nothing) and `nas-apply` (creates and updates; removes **shares** Proxer owns that are no longer
 wanted, unless `options.delete: false`; their files stay); `target` = connection id, empty = every enabled NAS
 connection. Item states as for proxy hosts. A dataset or share that is not Proxer's and differs is a **conflict**, left
 alone until `POST /api/integrations/<id>/nas/adopt {kind: dataset|nfs|smb, key, id}` (ask the user first); the same call
-on a `foreign` item writes it into the connection as it is. `GET /api/integrations/<id>/nas/overview` reads pools,
+on a `foreign` item writes it into the job `nas-shares` as it is (a volume into the connection). `GET /api/integrations/<id>/nas/overview` reads pools,
 disks, alerts and utilisation. Pools, users, permissions, snapshots and deleting data: only in TrueNAS itself.
 
 To mount a share on a machine: `GET /api/nas-shares?machine=<name>` gives `source` for a line of the module `nfs`
@@ -328,7 +347,7 @@ config:
   storage: pbs                              # its name as a storage in Proxmox VE
   storage_user: pve@pbs                     # what Proxmox logs in with; storage_secret: NAME of its password
   machine: pbs                              # the machine it runs on (never backed up itself), or left out
-  keep: {last: 0, daily: 7, weekly: 4, monthly: 3, yearly: 0}
+  keep: {last: 0, daily: 7, weekly: 4, monthly: 3, yearly: 0}   # see below: a job may set this and the schedules
   prune_schedule: "04:30"                   # calendar events of Proxmox, not cron
   gc_schedule: "sat 05:30"
   verify_schedule: "sun 06:30"
@@ -336,6 +355,10 @@ config:
   verify_new: true
   warn_hours: 48                            # older = overdue
 ```
+
+A step `pbs-apply` of a job may set `keep`, `prune_schedule`, `gc_schedule`, `verify_schedule`, `verify_days` and `verify_new` in
+its `options`; they win over the connection (one job per connection). The guided setup writes `keep` into the job
+`backup-setup`: change it there, then run the job.
 
 Runs: `pbs-check` (changes nothing), `pbs-apply` (sets this on the server), `vm-backup` (backs up one machine, or every one;
 options `storage`, `mode`: snapshot|suspend|stop). For a new backup server use the guided setup instead of writing the
@@ -578,6 +601,7 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET /api/status`, `GET /api/vms/{name}/status`, `GET /api/nodes` | live status |
 | `GET /api/doctor` | readiness checks |
 | `GET /api/integrations/{id}/nas`, `GET .../nas/overview`, `POST .../nas/adopt` | NAS connection: last check (`report.items`); live state (pools, disks, alerts, load); take over a dataset or share |
+| `POST .../nas/folder`, `POST .../nas/to-job` | a folder as a new step of the job `nas-shares`; move the entries of the connection there |
 | `GET/POST /api/apps`, `GET/PUT/DELETE /api/apps/{id}`, `POST /api/apps/preview`, `GET /api/app-sets`, `GET/PUT/DELETE /api/app-sets/{id}`, `POST /api/app-sets/check`, `/api/app-sets/draft` (a set from a compose file or a running app) | apps and app sets |
 | `GET /api/backups`, `GET /api/backups/servers/{id}`, `GET/POST /api/backups/setup` | backups per machine with a state; a backup server read now; the guided setup |
 | `GET /api/restore-tests`, `GET /api/restore-tests/{id}`, `POST .../look`, `.../notes`, `.../finish` | restore tests with their reports; a kept copy: look (read-only), note, delete |

@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react'
 import { seen } from '../answers'
 import { api } from '../api'
 import { copyText } from '../copy'
@@ -9,8 +9,8 @@ import { Icon } from '../components/icons'
 import { machineHref } from '../machines'
 import { useRole } from '../me'
 import { go } from '../router'
-import type { BackupGuide, BackupMachine, BackupOverview, BackupServer, BackupSetup, BackupSetupIn, BackupState, BackupStep, JobAction, PbsKeep, PbsRun, RestoreTestBrief, RestoreTestList } from '../types'
-import { ago, describeCron, when } from './jobUtils'
+import type { BackupGuide, BackupMachine, BackupOverview, BackupServer, BackupSetup, BackupSetupIn, BackupState, BackupStep, JobAction, NodesInfo, PbsKeep, PbsRun, RestoreTestBrief, RestoreTestList } from '../types'
+import { KEEP, KEEP_DEFAULT, ago, describeCron, keepText, when } from './jobUtils'
 import OwnBackupCard from './OwnBackup'
 import { RestoreDialog } from './RestoreDialog'
 import { LastTest, RestoreTestsCard, TestDialog } from './RestoreTests'
@@ -28,12 +28,9 @@ const STEP: Record<BackupStep['state'], { tone: Tone | 'none'; word: string }> =
   done: { tone: 'ok', word: 'done' }, todo: { tone: 'warn', word: 'to do' }, waiting: { tone: 'none', word: 'waiting' }, error: { tone: 'bad', word: 'problem' },
 }
 const RUN_LABEL: Partial<Record<JobAction, string>> = { 'nas-apply': 'Create on the NAS', deploy: 'Create the machine', 'pbs-apply': 'Set it up', 'vm-backup': 'Back up all machines now' }
-const KEEP: [keyof PbsKeep, string][] = [['last', 'newest'], ['daily', 'days'], ['weekly', 'weeks'], ['monthly', 'months'], ['yearly', 'years']]
-const KEEP_DEFAULT: PbsKeep = { last: 0, daily: 7, weekly: 4, monthly: 3, yearly: 0 }
 const POLL_MS = 15000
 /** What needs somebody comes first. */
 const ORDER: BackupState[] = ['failed', 'missing', 'overdue', 'unknown', 'ok', 'none']
-const keepText = (k: PbsKeep) => KEEP.filter(([n]) => k[n] > 0).map(([n, w]) => `${k[n]} ${w}`).join(', ')
 
 export default function Backups() {
   const { canWrite, limited, can, role } = useRole()
@@ -100,11 +97,11 @@ export default function Backups() {
       {data?.error && <p className="status-line warn-text"><Led tone="warn" />Proxmox unavailable, the backups are unknown: {data.error}</p>}
       <div className="stack">
         {nothing && setup && (form
-          ? <SetupForm nas={setup.nas} onCancel={() => setForm(false)} onDone={(job) => runJob(job)} />
+          ? <SetupForm nas={setup.nas} place={setup.place} onCancel={() => setForm(false)} onDone={(job, start) => { if (start) void runJob(job); else go(`/jobs/def/${encodeURIComponent(job)}`) }} />
           : (
             <Card>
               <Empty title="No backup server yet" action={canWrite ? <button className="primary" onClick={() => setForm(true)}>Set up a backup server…</button> : <ReadOnlyNote role={role} />}>
-                Proxer creates a small machine with Proxmox Backup Server, a dataset for it on your NAS, the retention and a nightly job. Runs already? <a href="#/integrations/new">Connect it</a> instead.
+                Proxer creates a small virtual machine on Proxmox and installs Proxmox Backup Server on it. The backups themselves lie on your NAS. You see everything it will do before it starts. Runs already? <a href="#/integrations/new">Connect it</a> instead.
               </Empty>
             </Card>
           ))}
@@ -213,18 +210,21 @@ function Guide({ guide, canWrite, onRun, onJob }: { guide: BackupGuide; canWrite
   const next = guide.steps.find((s) => s.state !== 'done')
   return (
     <Card title={`Setup of ${guide.name}`} actions={canWrite && guide.job && auto.length > 0 && <button className="primary" title="Runs the job that builds everything Proxer can build itself. It can run again at any time." onClick={() => onJob(guide.job!)}><Icon name="play" />Build it</button>}>
-      <p className="muted small">Every step is checked again every {POLL_MS / 1000} seconds. The first run takes a while: a new datastore starts with 65536 folders, which can take up to an hour on hard disks.</p>
+      <p className="muted small">{guide.job && <>What Proxer builds is in the job <a href={`#/jobs/def/${encodeURIComponent(guide.job)}`}>{guide.job}</a>. </>}Every step is checked again every {POLL_MS / 1000} seconds. The first run takes a while: a new datastore starts with 65536 folders, which can take up to an hour on hard disks.</p>
       <ol className="guide">
         {guide.steps.map((s) => (
           <li key={s.id}>
             <Led tone={STEP[s.state].tone} label={STEP[s.state].word} />
             <div className="grow">
-              <strong>{s.title}</strong> <span className="muted small">{STEP[s.state].word}</span>
+              <strong>{s.title}</strong> <Badge>{s.where}</Badge> <span className="muted small">{STEP[s.state].word}</span>
               {s.note && <div className={s.state === 'error' ? 'small bad-text' : 'small muted'}>{s.note}</div>}
               {s.action?.kind === 'command' && s.state !== 'done' && <HostCommand command={s.action.command} secret={s.action.secret} canWrite={canWrite} />}
             </div>
             {canWrite && s.action?.kind === 'run' && s.state !== 'done' && (s === next || s.state === 'error') && !(guide.job && auto.includes(s) && s.state === 'todo') && (
               <button type="button" className={s.id === 'backup' ? 'small primary' : 'small'} onClick={() => { if (s.action?.kind === 'run') onRun(s.action.action, s.action.target) }}>{RUN_LABEL[s.action.action] ?? s.action.action}</button>
+            )}
+            {canWrite && s.action?.kind === 'job' && s.state !== 'done' && (s.state === 'error' || !guide.job) && (
+              <button type="button" className="small" onClick={() => { if (s.action?.kind === 'job') onJob(s.action.job) }}>Run the job {s.action.job}</button>
             )}
             {s.action?.kind === 'link' && s.state !== 'done' && <a className="small accent" href={s.action.href}>Open</a>}
           </li>
@@ -257,7 +257,11 @@ function HostCommand({ command, secret, canWrite }: { command: string; secret: s
 }
 
 const CIDR = /^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$/
-export function SetupForm({ nas, onCancel, onDone }: { nas: BackupSetup['nas']; onCancel: () => void; onDone: (job: string) => void }) {
+const MACHINE = { cores: 2, memory: 4, disk: 32 }  // SetupMachine in backups_api.py
+
+/** The guided setup. It asks along the way of a backup (where it lies, which machine takes it, when it is made), and
+ *  shows next to it what will happen where before anything does. `onDone`: the job, and whether to start it now. */
+export function SetupForm({ nas, place, onCancel, onDone }: { nas: BackupSetup['nas']; place: BackupSetup['place']; onCancel: () => void; onDone: (job: string, start: boolean) => void }) {
   const [where, setWhere] = useState<'nas' | 'nfs'>(nas.length ? 'nas' : 'nfs')
   const [conn, setConn] = useState(nas[0]?.id ?? '')
   const [dataset, setDataset] = useState(nas[0]?.pools[0] ? `${nas[0].pools[0]}/pbs` : '')
@@ -266,60 +270,114 @@ export function SetupForm({ nas, onCancel, onDone }: { nas: BackupSetup['nas']; 
   const [name, setName] = useState('pbs')
   const [address, setAddress] = useState('')
   const [gateway, setGateway] = useState('')
+  const [node, setNode] = useState('')
+  const [storage, setStorage] = useState('')
   const [schedule, setSchedule] = useState('0 2 * * *')
   const [keep, setKeep] = useState<PbsKeep>(KEEP_DEFAULT)
-  const [saving, setSaving] = useState(false)
+  const [saving, setSaving] = useState<'build' | 'save' | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [nodes, setNodes] = useState<NodesInfo | null>(null)
+  useEffect(() => { api.nodes().then(setNodes).catch(() => {}) }, [])  // without them the defaults are used
   const ready = !!name && CIDR.test(address) && !!schedule && (where === 'nas' ? !!conn && /^[^/\s]+\/\S+$/.test(dataset) : /^[^\s:]+:\/\S+$/.test(nfs)) && KEEP.some(([k]) => keep[k] > 0)
   const pickNas = (id: string) => {
     const n = nas.find((x) => x.id === id)
     setConn(id)
     if (n?.pools[0]) setDataset(`${n.pools[0]}/pbs`)
   }
-  const save = async () => {
-    setSaving(true); setError(null)
+  const save = async (start: boolean) => {
+    if (!ready || saving) return
+    setSaving(start ? 'build' : 'save'); setError(null)
     const body: BackupSetupIn = {
-      machine: { name, address, gateway: gateway || null }, schedule, keep,
+      machine: { name, address, gateway: gateway || null, ...(node && { node }), ...(storage && { storage }) }, schedule, keep,
       ...(where === 'nas' ? { nas: conn, dataset, quota_gib: quota ? Number(quota) : null } : { nfs }),
     }
-    try { onDone((await api.createBackupSetup(body)).job) } catch (e) { setError((e as Error).message); setSaving(false) }
+    try { onDone((await api.createBackupSetup(body)).job, start) } catch (e) { setError((e as Error).message); setSaving(null) }
   }
+  const names = (nodes?.nodes ?? []).map((n) => String(n.node ?? '')).filter(Boolean).sort()
+  // Proxmox tells the storages of the default node only
+  const disks = !node || node === place.node ? (nodes?.storages ?? []).filter((s) => String(s.content ?? '').includes('images')).map((s) => s.storage) : []
+  const nasName = nas.find((n) => n.id === conn)?.name ?? conn
+  const ip = address.split('/')[0]
+  const share = where === 'nas' ? `/mnt/${dataset || '…'}` : nfs || '…'
   return (
     <Card title="Set up a backup server">
-      <form className="form" onSubmit={(e) => { e.preventDefault(); if (ready && !saving) void save() }}>
+      <form className="form setup-form" onSubmit={(e) => { e.preventDefault(); void save(true) }}>
         <ErrorBox error={error} />
-        <fieldset className="hub-choice plain">
-          <legend>Where the backups are stored</legend>
-          <label className="check"><input type="radio" name="where" checked={where === 'nas'} disabled={!nas.length} onChange={() => setWhere('nas')} /> <span>On TrueNAS: Proxer creates the dataset and the NFS share{!nas.length && <> (<a href="#/integrations/new">connect TrueNAS</a> first)</>}</span></label>
-          <label className="check"><input type="radio" name="where" checked={where === 'nfs'} onChange={() => setWhere('nfs')} /> An NFS share that is there already</label>
-        </fieldset>
-        {where === 'nas' ? (
-          <div className="row gap wrap">
-            <Field label="NAS"><select value={conn} onChange={(e) => pickNas(e.target.value)}>{nas.map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}</select></Field>
-            <Field label="Dataset" hint="Pool and name. A new, empty one, or the one of an earlier backup server: its backups are taken over."><input className="mono" value={dataset} placeholder="tank/pbs" onChange={(e) => setDataset(e.target.value.trim())} /></Field>
-            <Field label="At most (GiB)" hint="Empty = as much as the pool has"><input className="num" type="number" min={10} value={quota} onChange={(e) => setQuota(e.target.value)} /></Field>
+        <p className="muted">Two things work together: your <strong>NAS</strong> only holds the files. The <strong>backup server</strong> is a new virtual machine on Proxmox that takes the backups and writes them there.</p>
+        <div className="setup-cols">
+          <div className="stack">
+            <section className="stack tight" aria-labelledby="setup-1">
+              <h3 id="setup-1">1. On the NAS: a share for the backups</h3>
+              <label className="setup-choice"><input type="radio" name="where" checked={where === 'nas'} disabled={!nas.length} onChange={() => setWhere('nas')} />
+                <span><strong>Create a new share on TrueNAS</strong><span className="muted small">It does not have to exist. Proxer creates the dataset and the NFS share, and lets only the backup server in.{!nas.length && <> For this, <a href="#/integrations/new">connect TrueNAS</a> first.</>}</span></span></label>
+              <label className="setup-choice"><input type="radio" name="where" checked={where === 'nfs'} onChange={() => setWhere('nfs')} />
+                <span><strong>Use an NFS share that exists</strong><span className="muted small">You have created it on the NAS already. Proxer changes nothing there.</span></span></label>
+              {where === 'nas' ? (
+                <div className="row gap wrap">
+                  {nas.length > 1 && <Field label="NAS"><select value={conn} onChange={(e) => pickNas(e.target.value)}>{nas.map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}</select></Field>}
+                  <Field label="Name of the new dataset" hint="Pool and name. The dataset of an earlier backup server works too: its backups are taken over."><input className="mono" value={dataset} placeholder="tank/pbs" onChange={(e) => setDataset(e.target.value.trim())} /></Field>
+                  <Field label="At most (GiB)" hint="Empty = as much as the pool has"><input className="num" type="number" min={10} value={quota} onChange={(e) => setQuota(e.target.value)} /></Field>
+                </div>
+              ) : (
+                <Field label="Address of the share" hint="Server and path. It has to be empty and let root of the backup server write (no root squash).">
+                  <input className="mono" value={nfs} placeholder="nas.lab:/mnt/tank/pbs" onChange={(e) => setNfs(e.target.value.trim())} />
+                </Field>
+              )}
+            </section>
+            <section className="stack tight" aria-labelledby="setup-2">
+              <h3 id="setup-2">2. On Proxmox: the machine of the backup server</h3>
+              <p className="muted small">Proxer creates it: {MACHINE.cores} cores, {MACHINE.memory} GB memory, {MACHINE.disk} GB disk, Debian 13 with Proxmox Backup Server.</p>
+              <div className="row gap wrap">
+                <Field label="Name"><input className="mono" value={name} onChange={(e) => setName(e.target.value.trim().toLowerCase())} /></Field>
+                <Field label="Fixed address" hint="A free one, with the prefix length"><input className="mono" value={address} placeholder="192.168.1.50/24" onChange={(e) => setAddress(e.target.value.trim())} /></Field>
+                <Field label="Gateway"><input className="mono" value={gateway} placeholder="192.168.1.1" onChange={(e) => setGateway(e.target.value.trim())} /></Field>
+              </div>
+              <div className="row gap wrap">
+                {names.length > 1 && <Field label="Proxmox node"><select value={node || place.node} onChange={(e) => { setNode(e.target.value === place.node ? '' : e.target.value); setStorage('') }}>{names.map((n) => <option key={n}>{n}</option>)}</select></Field>}
+                {!!node && node !== place.node && <Field label="Storage of its disk" hint={`On ${node}. Empty = ${place.storage}`}><input className="mono" value={storage} placeholder={place.storage} onChange={(e) => setStorage(e.target.value.trim())} /></Field>}
+                {disks.length > 1 && <Field label="Storage of its disk" hint="Only for the system. The backups go to the NAS."><select value={storage || place.storage} onChange={(e) => setStorage(e.target.value === place.storage ? '' : e.target.value)}>{[...new Set([place.storage, ...disks])].map((s) => <option key={s}>{s}</option>)}</select></Field>}
+              </div>
+            </section>
+            <section className="stack tight" aria-labelledby="setup-3">
+              <h3 id="setup-3">3. The backups</h3>
+              <Field label="When all machines are backed up" hint={`Cron: ${describeCron(schedule)}`}><input className="mono" value={schedule} onChange={(e) => setSchedule(e.target.value)} /></Field>
+              <KeepFields value={keep} onChange={setKeep} />
+            </section>
           </div>
-        ) : (
-          <Field label="NFS share" hint="It has to be empty and let root on the backup server write (no root squash).">
-            <input className="mono" value={nfs} placeholder="nas.lab:/mnt/tank/pbs" onChange={(e) => setNfs(e.target.value.trim())} />
-          </Field>
-        )}
-        <div className="row gap wrap">
-          <Field label="Name of the machine" hint="A new machine: 2 cores, 4 GB, 32 GB disk, Debian 13"><input className="mono" value={name} onChange={(e) => setName(e.target.value.trim().toLowerCase())} /></Field>
-          <Field label="Fixed address" hint="With the prefix length. The NAS lets only this address in."><input className="mono" value={address} placeholder="192.168.1.50/24" onChange={(e) => setAddress(e.target.value.trim())} /></Field>
-          <Field label="Gateway"><input className="mono" value={gateway} placeholder="192.168.1.1" onChange={(e) => setGateway(e.target.value.trim())} /></Field>
+          <aside className="setup-plan" aria-labelledby="setup-plan">
+            <h3 id="setup-plan">What will happen</h3>
+            <PlanPart title="Job backup-setup" when="once, when you start it">
+              {!place.image_ready && <PlanLine where="Proxmox">Builds the template Debian 13</PlanLine>}
+              {where === 'nas'
+                ? <PlanLine where="NAS">Creates <code>{share}</code> on {nasName} with an NFS share only {ip || name} may mount</PlanLine>
+                : <PlanLine where="NAS">Nothing. <code>{share}</code> has to be there</PlanLine>}
+              <PlanLine where="Proxmox">Creates the VM <strong>{name || '…'}</strong> on the node {node || place.node}, disk on {storage || place.storage}</PlanLine>
+              <PlanLine where={name || 'pbs'}>Installs Proxmox Backup Server and mounts the share</PlanLine>
+              <PlanLine where={name || 'pbs'}>Keeps {keepText(keep) || 'nothing yet'} per machine</PlanLine>
+            </PlanPart>
+            <PlanPart title="You" when="once, after that">
+              <PlanLine where="Proxmox">One command as root in the shell of the host. This page shows it when it is time</PlanLine>
+            </PlanPart>
+            <PlanPart title="Job backup-machines" when={describeCron(schedule)}>
+              <PlanLine where="Proxmox">Backs up all machines to {name || 'pbs'}</PlanLine>
+            </PlanPart>
+            <p className="muted small">Both jobs are under Jobs afterwards. The share and the numbers above are in them: change them there and run the job again.</p>
+          </aside>
         </div>
-        <Field label="Back up all machines" hint={`Cron: ${describeCron(schedule)}`}><input className="mono" value={schedule} onChange={(e) => setSchedule(e.target.value)} /></Field>
-        <KeepFields value={keep} onChange={setKeep} />
-        <p className="muted small">This writes the machine, the share, the connection and two jobs into the workspace and starts the first of them. One step stays for you: a command on the Proxmox host, which this page shows when it is time.</p>
-        <div className="row gap">
-          <button className="primary" disabled={!ready || saving}>{saving ? 'Starting…' : 'Set up'}</button>
+        <div className="row gap wrap center">
+          <button className="primary" disabled={!ready || !!saving}>{saving === 'build' ? 'Starting…' : 'Create and start now'}</button>
+          <button type="button" disabled={!ready || !!saving} title="Writes the jobs and shows them. Nothing is created on Proxmox or the NAS until you run the job." onClick={() => save(false)}>{saving === 'save' ? 'Saving…' : 'Create the jobs only'}</button>
           <button type="button" onClick={onCancel}>Cancel</button>
         </div>
       </form>
     </Card>
   )
 }
+
+function PlanPart({ title, when: at, children }: { title: string; when: string; children: ReactNode }) {
+  return <div><div><strong>{title}</strong> <span className="muted small">{at}</span></div><ol>{children}</ol></div>
+}
+const PlanLine = ({ where, children }: { where: string; children: ReactNode }) => <li><Badge>{where}</Badge><span>{children}</span></li>
 
 /** How many backups of each machine stay: of the newest, and one per day, week, month and year. */
 export function KeepFields({ value, onChange }: { value: PbsKeep; onChange: (k: PbsKeep) => void }) {
@@ -342,11 +400,11 @@ const runTone = (r: PbsRun | null): Tone | 'none' => (!r || !r.state ? 'none' : 
 
 function Server({ id, name, endpoint, machine, onRun }: BackupOverview['connections'][number] & { onRun?: (action: 'pbs-check' | 'pbs-apply') => void }) {
   const [data, setData] = useState<BackupServer | null>(null)
-  const [conn, setConn] = useState<{ enabled: boolean; keep: PbsKeep } | null>(null)
+  const [conn, setConn] = useState<{ enabled: boolean } | null>(null)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
     api.backupServer(id).then(setData).catch((e) => setError((e as Error).message))
-    api.integration(id).then((d) => setConn({ enabled: d.enabled, keep: { ...KEEP_DEFAULT, ...(d.config.keep as Partial<PbsKeep> | undefined) } })).catch(() => {})
+    api.integration(id).then((d) => setConn({ enabled: d.enabled })).catch(() => {})
   }, [id])
   const ds = data?.datastore
   const pct = ds?.total && ds.used != null ? Math.round((ds.used / ds.total) * 100) : null
@@ -365,7 +423,7 @@ function Server({ id, name, endpoint, machine, onRun }: BackupOverview['connecti
           <p className="muted small">Proxmox Backup Server {data.version}{machine && <> on <a href={machineHref(machine)}>{machine}</a></>}{data.node.uptime ? ` · up ${fmtUptime(data.node.uptime)}` : ''}</p>
           {pct != null && <Meter label={`Datastore ${ds.name}`} value={pct} text={`${fmtBytes(ds.used!)} of ${fmtBytes(ds.total!)} (${pct}%)`} />}
           <dl className="facts wide">
-            {conn && <><dt>Kept per machine</dt><dd>{keepText(conn.keep)}</dd></>}
+            <dt>Kept per machine</dt><dd>{keepText(data.keep)} <span className="muted small">set in {data.rules_job ? <>the job <a href={`#/jobs/def/${encodeURIComponent(data.rules_job)}`}>{data.rules_job}</a></> : <>the <a href={`#/integrations/${encodeURIComponent(id)}`}>connection</a></>}</span></dd>
             <dt>Deduplication</dt><dd>{ds.dedup ? `${ds.dedup.toFixed(1)}×: ${fmtBytes(ds.data)} of backups in ${fmtBytes(ds.stored)}` : 'known after the first garbage collection'}</dd>
             {([['prune', 'Retention'], ['gc', 'Garbage collection'], ['verify', 'Verification']] as const).map(([k, label]) => (
               <Fragment key={k}><dt>{label}</dt><dd className="row gap center"><Led tone={runTone(data.runs[k])} /><span>{runText(data.runs[k])}</span></dd></Fragment>

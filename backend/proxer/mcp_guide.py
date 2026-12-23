@@ -305,8 +305,12 @@ options.delete: false on an apply keeps what is no longer wanted.
 What is wanted
 DNS records follow from the machines (name, addresses, dns_names) and the connection's zone. Proxy hosts are
 config.proxy_hosts of the connection (get_proxy_options lists the proxy's certificates and access lists).
-Datasets and shares are config.datasets, config.nfs and config.smb. get_nas_overview reads pools, disks and
-alerts live. list_nas_updates tells about updates of the NAS itself; they are installed there, not by Proxer.
+Folders on a NAS and their shares are steps of jobs: action nas-share, target = the connection, options path, comment,
+quota_gib, nfs {machines, networks, clients, access}, smb {name}. add_nas_folder writes one into the job nas-shares,
+which then creates it (run_job_def). Volumes, and shares from before, are config.datasets, config.nfs and config.smb
+of the connection; move_nas_to_job moves them. A share is described in one place only.
+get_nas_overview reads pools, disks and alerts live.
+list_nas_updates tells about updates of the NAS itself; they are installed there, not by Proxer.
 
 A share on a machine
 list_nas_shares(machine) gives `source` for a line of the module nfs ("<source> <mount point>") and `open`. When
@@ -347,9 +351,10 @@ Set up a backup server
    around this step.
 5. start_job('vm-backup'), then list_backups.
 
-Rules: retention is config.keep of the connection (save_integration, then start_job('pbs-apply', id)); smaller numbers
-make the server remove old backups, so ask the user first. No tool removes a backup. The machine of the backup
-server is never backed up itself. Whether a backup can be restored is what a
+Rules: retention is options.keep of the step pbs-apply in the job backup-setup (get_job_def, save_job_def, then run it),
+or config.keep of the connection when no job has it (get_backup_server: keep, rules_job). Smaller numbers make the
+server remove old backups, so ask the user first. No tool removes a backup. The machine of the backup server is never
+backed up itself. Whether a backup can be restored is what a
 restore test answers: guide('restore-tests').
 
 Restore a machine (overwrites it; only when the user asked for it)

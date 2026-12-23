@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api } from '../api'
+import { NfsFields, SmbFields } from '../components/NasFolder'
 import { Icon } from '../components/icons'
 import RowMenu, { type MenuEntry } from '../components/RowMenu'
 import { Meter, fmtBytes, fmtUptime } from '../components/LiveStatus'
-import { Badge, Card, Empty, ErrorBox, Field, Led, ListInput, Modal, type Tone } from '../components/ui'
-import { useDirtyGuard } from '../router'
+import { Badge, Card, Empty, ErrorBox, Field, Led, Modal, type Tone } from '../components/ui'
+import { BLANK, fromFolder, toFolder } from '../nasFolders'
+import { go, useDirtyGuard } from '../router'
 import type {
   Integration, IntegrationDetail, MachineRef, NasConfig, NasCounts, NasDatasetSpec, NasDetail, NasItem, NasNfsSpec, NasOverview, NasPool,
   NasShareKind, NasSmbSpec, NasStatus,
@@ -24,7 +26,6 @@ const STATUS: Record<RowStatus, { tone: Tone | 'none'; word: string; help: strin
   foreign: { tone: 'off', word: 'foreign', help: 'Not managed by Proxer, which never touches it.' },
 }
 const ORDER: RowStatus[] = ['conflict', 'error', 'create', 'update', 'delete', 'unchecked', 'ok', 'foreign']
-const PURPOSE = { default: 'General', multiprotocol: 'Together with an NFS share', timemachine: 'Time Machine backups' }
 
 const show = (v: unknown) => (v == null || v === '' ? '—' : Array.isArray(v) ? v.join(', ') || 'everyone' : typeof v === 'boolean' ? (v ? 'on' : 'off') : String(v))
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
@@ -151,18 +152,12 @@ export function NasOverviewPanel({ id, said }: { id: string; said?: string }) {
 
 // --- datasets and shares ------------------------------------------------------------------------------
 type Spec = NasDatasetSpec | NasNfsSpec | NasSmbSpec
-type Row = { kind: NasShareKind; key: string; status: RowStatus; index: number; spec: Spec | null; item: NasItem | null; problem: string | null }
+type Row = { kind: NasShareKind; key: string; status: RowStatus; index: number; spec: Spec | null; item: NasItem | null; problem: string | null; job: string | null }
 type Lists = { datasets: NasDatasetSpec[]; nfs: NasNfsSpec[]; smb: NasSmbSpec[] }
 const FIELD: Record<NasShareKind, keyof Lists> = { dataset: 'datasets', nfs: 'nfs', smb: 'smb' }
 const KIND: Record<NasShareKind, string> = { dataset: 'dataset', nfs: 'NFS share', smb: 'SMB share' }
 const nameOf = (kind: NasShareKind, s: Spec) => (kind === 'nfs' ? (s as NasNfsSpec).path : (s as NasDatasetSpec | NasSmbSpec).name)
 const same = (kind: NasShareKind, a: string, b: string) => (kind === 'smb' ? a.toLowerCase() === b.toLowerCase() : a === b)
-
-const BLANK: { dataset: NasDatasetSpec; nfs: NasNfsSpec; smb: NasSmbSpec } = {
-  dataset: { name: '', kind: 'filesystem', comment: '', compression: 'inherit', quota_gib: null, size_gib: null, sparse: true, preset: 'generic' },
-  nfs: { path: '', comment: '', machines: [], clients: [], networks: [], everyone: false, readonly: false, access: 'squash', map_user: null, map_group: null, enabled: true },
-  smb: { name: '', path: '', comment: '', readonly: false, browsable: true, purpose: 'default', enabled: true },
-}
 
 /** The wanted datasets, volumes and shares with the state of the last check, their editors, and taking over
  *  what the NAS holds already. Saved with the connection; check and apply are runs, started by the page.
@@ -177,6 +172,7 @@ export default function NasSection({ conn, said, canWrite, onSaved }: {
   const [editing, setEditing] = useState<{ kind: NasShareKind; index: number; spec: Spec; exists: boolean } | null>(null)
   // entries saved here after the last check: its verdict on them is old
   const [touched, setTouched] = useState<Set<string>>(new Set())
+  const [done, setDone] = useState<ReactNode>(null)
   const lists = useMemo<Lists>(() => {
     const c = conn.config as Partial<NasConfig>
     return { datasets: c.datasets ?? [], nfs: c.nfs ?? [], smb: c.smb ?? [] }
@@ -186,14 +182,39 @@ export default function NasSection({ conn, said, canWrite, onSaved }: {
   useEffect(() => { load() }, [load, conn.config])
   useEffect(() => { api.machines().then(setVms).catch(() => {}) }, [])
 
-  const save = async (kind: NasShareKind, next: Spec[], key: string, dataset?: string) => {
+  const save = async (kind: NasShareKind, next: Spec[], key: string) => {
     setBusy(true); setError(null)
     try {
-      const more = dataset ? { datasets: [...lists.datasets, { ...BLANK.dataset, name: dataset }] } : {}
-      onSaved(await api.saveIntegration({ ...conn, config: { ...conn.config, ...more, [FIELD[kind]]: next } }))
+      onSaved(await api.saveIntegration({ ...conn, config: { ...conn.config, [FIELD[kind]]: next } }))
       setTouched((t) => new Set(t).add(`${kind}/${key.toLowerCase()}`))
       return null
     } catch (e) { return (e as Error).message } finally { setBusy(false) }
+  }
+  /** A new dataset or share is a step of the job `nas-shares`: there it is seen, changed and run like everything else. */
+  const add = async (kind: NasShareKind, spec: Spec, dataset?: string) => {
+    setBusy(true); setError(null)
+    try {
+      setDetail(await api.addNasFolder(conn.id, toFolder(kind, spec, !!dataset)))
+      setDone(<><strong>{nameOf(kind, spec)}</strong> is a step of the job <a href="#/jobs/def/nas-shares">nas-shares</a> now. The NAS gets it when that job runs.</>)
+      return null
+    } catch (e) { return (e as Error).message } finally { setBusy(false) }
+  }
+  const move = async () => {
+    if (!window.confirm('Move the datasets and shares of this connection into the job nas-shares? What is wanted stays the same, so nothing changes on the NAS.')) return
+    setBusy(true); setError(null)
+    let moved = false
+    try {
+      const r = await api.nasToJob(conn.id)
+      moved = true
+      setDetail(r)
+      setDone(<>{r.moved === 1 ? 'One entry' : `${r.moved} entries`} moved into the job <a href={`#/jobs/def/${r.job}`}>{r.job}</a>. Nothing changed on the NAS.</>)
+      onSaved(await api.integration(conn.id))
+      setBusy(false)
+    } catch (e) {
+      // moved, but the connection could not be read again: saving the old copy would bring the entries back
+      setError(moved ? `The entries are moved, but the page is out of date (${(e as Error).message}). Reload it before you change something.` : (e as Error).message)
+      if (!moved) setBusy(false)
+    }
   }
   const remove = async (r: Row) => {
     const what = r.kind === 'dataset'
@@ -207,7 +228,7 @@ export default function NasSection({ conn, said, canWrite, onSaved }: {
     if (!it) return
     const then = it.status === 'conflict'
       ? `Proxer may change it from then on: the next apply sets ${it.changes.map((c) => c.field).join(', ')}.`
-      : 'It is written into this connection as it is now.'
+      : r.kind === 'dataset' && it.type === 'volume' ? 'It is written into this connection as it is now.' : 'It becomes a step of the job nas-shares as it is now.'
     if (!window.confirm(`Manage ${it.key} with Proxer? ${then} Nothing changes on the NAS right now.`)) return
     setBusy(true); setError(null)
     try {
@@ -225,10 +246,23 @@ export default function NasSection({ conn, said, canWrite, onSaved }: {
       const item = items.find((i) => !['delete', 'foreign'].includes(i.status) && same(kind, i.key, key)) ?? null
       const problem = kind === 'nfs' ? detail?.nfs.find((n) => n.path === key)?.error ?? null : null
       const old = touched.has(`${kind}/${key.toLowerCase()}`)
-      return { kind, key, index, spec, item: old ? null : item, problem, status: problem ? 'error' : item && !old ? item.status : 'unchecked' }
+      return { kind, key, index, spec, job: null, item: old ? null : item, problem, status: problem ? 'error' : item && !old ? item.status : 'unchecked' }
     })
+    for (const st of detail?.steps ?? []) {
+      const spec = fromFolder(st.options)[kind]
+      if (!spec) continue
+      const key = nameOf(kind, spec)
+      const item = items.find((i) => i.status !== 'delete' && same(kind, i.key, key)) ?? null
+      // a dataset that was there before stays as it is: it is listed with those Proxer does not manage
+      if ((kind === 'dataset' && item?.status === 'foreign') || out.some((r) => same(kind, r.key, key))) continue
+      const mine = item?.status === 'foreign' ? null : item
+      const problem = kind === 'nfs' ? detail?.nfs.find((n) => n.path === key)?.error ?? null : null
+      out.push({ kind, key, index: -1, spec, job: st.job, item: mine, problem, status: problem ? 'error' : mine ? mine.status : 'unchecked' })
+    }
     for (const it of items) {
-      if (['delete', 'foreign'].includes(it.status)) out.push({ kind, key: it.key, index: -1, spec: null, item: it, problem: null, status: it.status })
+      if (!out.some((r) => r.spec && same(kind, r.key, it.key) && (r.item === it || (r.status === 'unchecked' && r.job)))) {
+        if (['delete', 'foreign'].includes(it.status) || it.job) out.push({ kind, key: it.key, index: -1, spec: null, item: it, problem: null, job: it.job ?? null, status: it.status })
+      }
     }
     return out.sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || a.key.localeCompare(b.key))
   }
@@ -238,6 +272,8 @@ export default function NasSection({ conn, said, canWrite, onSaved }: {
     ...(rep?.items ?? []).filter((i) => i.kind === 'dataset' && i.type === 'filesystem' && i.path).map((i) => i.path!),
     ...lists.datasets.filter((d) => d.kind === 'filesystem').map((d) => `/mnt/${d.name}`),
   ])].sort()
+
+  const here = lists.nfs.length + lists.smb.length + lists.datasets.filter((d) => d.kind === 'filesystem').length
 
   const section = (kind: NasShareKind, title: string, empty: string, head: string[], cells: (r: Row) => ReactNode) => (
     <Section
@@ -257,6 +293,11 @@ export default function NasSection({ conn, said, canWrite, onSaved }: {
         {rep && <span className="muted small">last {rep.mode} {when(rep.checked)}</span>}
         {!rep && <span className="muted small">Check reads what the NAS holds and changes nothing.</span>}
       </div>
+      {done && <p className="status-line" role="status"><Led tone="ok" /><span>{done}</span></p>}
+      {canWrite && here > 0 && (
+        <p className="needs-module"><Led tone="none" /><span className="grow">{here === 1 ? 'One dataset or share is' : `${here} datasets and shares are`} written in this connection, not in a job. They keep working. In a job you see them next to everything else that is rolled out.</span>
+          <button className="small" disabled={busy} onClick={move}>Move into a job…</button></p>
+      )}
       {services.map((s) => (
         <p key={s.key} className="warn" role="status">The {s.key.toUpperCase()} service: {s.status === 'update' ? 'not running, or not started at boot. An apply starts it.' : s.note}</p>
       ))}
@@ -295,11 +336,12 @@ export default function NasSection({ conn, said, canWrite, onSaved }: {
       {editing && (
         <Editor
           kind={editing.kind} spec={editing.spec} isNew={editing.index < 0} exists={editing.exists} vms={vms} paths={paths} known={!!rep && !rep.error}
-          taken={(lists[FIELD[editing.kind]] as Spec[]).filter((_, i) => i !== editing.index).map((s) => nameOf(editing.kind, s))}
+          taken={rows(editing.kind).filter((r) => r.spec && (editing.index < 0 || r.index !== editing.index)).map((r) => r.key)}
           onClose={() => setEditing(null)}
           onSave={async (spec, dataset) => {
             const list = lists[FIELD[editing.kind]] as Spec[]
-            const problem = await save(editing.kind, editing.index < 0 ? [...list, spec] : list.map((s, i) => (i === editing.index ? spec : s)), nameOf(editing.kind, spec), dataset)
+            const inJob = editing.index < 0 && !(editing.kind === 'dataset' && (spec as NasDatasetSpec).kind === 'volume')
+            const problem = inJob ? await add(editing.kind, spec, dataset) : await save(editing.kind, editing.index < 0 ? [...list, spec] : list.map((s, i) => (i === editing.index ? spec : s)), nameOf(editing.kind, spec))
             if (!problem) setEditing(null)
             return problem
           }}
@@ -323,7 +365,8 @@ function Section({ title, kind, empty, head, rows, cells, editable, busy, onAdd,
     const theirs = !!it && (['conflict', 'foreign'].includes(it.status) || (it.status === 'ok' && !it.owned))
     return [
       ...(theirs ? [{ label: 'Take over…', icon: 'lock', note: 'Manage it with Proxer. Nothing changes on the NAS right now.', disabled: busy, onPick: () => onAdopt(r) }] : []),
-      ...(r.spec ? [{ label: 'Edit', icon: 'edit', disabled: busy, onPick: () => onEdit(r) }, { label: 'Remove…', icon: 'trash', note: kind === 'dataset' ? 'Only from this list: it stays on the NAS with its data.' : undefined, disabled: busy, onPick: () => onRemove(r) }] : []),
+      ...(r.job ? [{ label: `Edit in the job ${r.job}`, icon: 'edit', onPick: () => go(`/jobs/def/${encodeURIComponent(r.job!)}/edit`) }] : []),
+      ...(r.spec && !r.job ? [{ label: 'Edit', icon: 'edit', disabled: busy, onPick: () => onEdit(r) }, { label: 'Remove…', icon: 'trash', note: kind === 'dataset' ? 'Only from this list: it stays on the NAS with its data.' : undefined, disabled: busy, onPick: () => onRemove(r) }] : []),
     ]
   }
   return (
@@ -342,6 +385,7 @@ function Section({ title, kind, empty, head, rows, cells, editable, busy, onAdd,
                       <td title={STATUS[r.status].help}><span className="row gap center nowrap"><Led tone={STATUS[r.status].tone} /> {STATUS[r.status].word}</span></td>
                       {cells(r)}
                       <td className="small fold-mid">
+                        {r.job && <div className="muted">from the job <a href={`#/jobs/def/${encodeURIComponent(r.job)}`}>{r.job}</a></div>}
                         {r.problem ? <div className="bad-text">{r.problem}</div> : it?.note && <div className={['error', 'conflict'].includes(it.status) ? 'bad-text' : 'muted'}>{it.note}</div>}
                         {it && it.changes.length > 0 && <ul className="integ-notes">{it.changes.map((c) => <li key={c.field}><span className="mono">{c.field}</span>: is {show(c.have)}, wanted {show(c.want)}</li>)}</ul>}
                         {it && it.unmapped.length > 0 && <div className="muted" title="Settings on the NAS that Proxer does not manage. They stay as they are.">not managed: {it.unmapped.join('; ')}</div>}
@@ -406,7 +450,7 @@ function Editor({ kind, spec, isNew, exists, vms, paths, known, taken, onClose, 
         <div className="row gap center modal-foot">
           <button className="primary" disabled={!complete || twice || saving || (!isNew && !dirty)} onClick={submit}>{saving ? 'Saving…' : isNew ? `Add ${what}` : 'Save'}</button>
           <button onClick={close}>Cancel</button>
-          <span className="muted small">Saved into the connection (one commit). The NAS changes with the next apply.</span>
+          <span className="muted small">{isNew && !(kind === 'dataset' && ds.kind === 'volume') ? 'Becomes a step of the job nas-shares (one commit). The NAS gets it when the job runs.' : 'Saved into the connection (one commit). The NAS changes with the next apply.'}</span>
         </div>
       </div>
     </Modal>
@@ -445,69 +489,5 @@ function DatasetFields({ d, isNew, fixed, set }: { d: NasDatasetSpec; isNew: boo
       )}
     </div>
     {volume && <label className="check"><input type="checkbox" checked={d.sparse} disabled={fixed} onChange={(e) => set({ sparse: e.target.checked })} /> Thin: take space when it is written, not in advance (only when it is created)</label>}
-  </>
-}
-
-function PathField({ path, paths, set, disabled }: { path: string; paths: string[]; set: (p: { path: string }) => void; disabled?: boolean }) {
-  return (
-    <Field label="Path" hint={disabled ? 'Fixed: another path is another share.' : 'A dataset, or a folder in it that exists.'}>
-      <input className="mono" list="nas-paths" value={path} disabled={disabled} placeholder="/mnt/tank/media" onChange={(e) => set({ path: e.target.value })} />
-      <datalist id="nas-paths">{paths.map((p) => <option key={p} value={p} />)}</datalist>
-    </Field>
-  )
-}
-
-function NfsFields({ s, isNew, vms, paths, set }: { s: NasNfsSpec; isNew: boolean; vms: MachineRef[]; paths: string[]; set: (p: Partial<NasNfsSpec>) => void }) {
-  const names = [...new Set([...vms.map((v) => v.name), ...s.machines])]
-  return <>
-    <PathField path={s.path} paths={paths} set={set} disabled={!isNew} />
-    <Field label="Comment (optional)"><input value={s.comment} maxLength={200} onChange={(e) => set({ comment: e.target.value })} /></Field>
-    <label className="check"><input type="checkbox" checked={s.everyone} onChange={(e) => set(e.target.checked ? { everyone: true, machines: [], clients: [], networks: [] } : { everyone: false })} /> Everyone who reaches the NAS may mount it</label>
-    {!s.everyone && <>
-      <fieldset className="nas-machines">
-        <legend>Machines of Proxer <span className="muted small">(their current addresses are used)</span></legend>
-        {names.length === 0 && <span className="muted small">None yet.</span>}
-        {names.map((n) => {
-          const vm = vms.find((v) => v.name === n)
-          return <label key={n} className="check"><input type="checkbox" checked={s.machines.includes(n)} onChange={(e) => set({ machines: e.target.checked ? [...s.machines, n] : s.machines.filter((m) => m !== n) })} /> {n}{!vm ? <span className="bad-text small">not in the workspace</span> : !vm.address && <span className="muted small">no address yet</span>}</label>
-        })}
-      </fieldset>
-      <div className="row gap wrap">
-        <Field label="Networks" hint="One per line."><ListInput className="mono" value={s.networks} placeholder="192.168.1.0/24" onChange={(networks) => set({ networks })} /></Field>
-        <Field label="Other clients" hint="Addresses or host names, one per line."><ListInput className="mono" value={s.clients} placeholder="192.168.1.50" onChange={(clients) => set({ clients })} /></Field>
-      </div>
-    </>}
-    <Field label="Rights of the clients" hint={{ squash: 'Users keep their numeric ids; root of a client becomes nobody.', root: 'Root of a client is root on the share. Containers and backups often need it; only for clients you trust.', all: 'Whoever writes, the files belong to this user of the NAS.' }[s.access]}>
-      <select value={s.access} onChange={(e) => set({ access: e.target.value as NasNfsSpec['access'], ...(e.target.value !== 'all' && { map_user: null, map_group: null }) })}>
-        <option value="squash">Normal (root has no special rights)</option><option value="root">Root stays root</option><option value="all">Everyone acts as one user</option>
-      </select>
-    </Field>
-    {s.access === 'all' && <div className="row gap wrap">
-      <Field label="User on the NAS"><input className="mono" value={s.map_user ?? ''} onChange={(e) => set({ map_user: e.target.value.trim() || null })} /></Field>
-      <Field label="Group (optional)"><input className="mono" value={s.map_group ?? ''} onChange={(e) => set({ map_group: e.target.value.trim() || null })} /></Field>
-    </div>}
-    <div className="row gap wrap">
-      <label className="check"><input type="checkbox" checked={s.readonly} onChange={(e) => set({ readonly: e.target.checked })} /> Read only</label>
-      <label className="check"><input type="checkbox" checked={s.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> Enabled</label>
-    </div>
-  </>
-}
-
-function SmbFields({ s, fixed, paths, set }: { s: NasSmbSpec; fixed: boolean; paths: string[]; set: (p: Partial<NasSmbSpec>) => void }) {
-  return <>
-    <Field label="Name" hint="What people see on the network. Another name is another share: the old one is removed, its files stay."><input value={s.name} placeholder="Media" onChange={(e) => set({ name: e.target.value })} /></Field>
-    <PathField path={s.path} paths={paths} set={set} />
-    <Field label="Comment (optional)"><input value={s.comment} maxLength={200} onChange={(e) => set({ comment: e.target.value })} /></Field>
-    <Field label="Purpose" hint={fixed ? 'Only counts when the share is created.' : undefined}>
-      <select value={s.purpose} disabled={fixed} onChange={(e) => set({ purpose: e.target.value as NasSmbSpec['purpose'] })}>
-        {Object.entries(PURPOSE).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-      </select>
-    </Field>
-    <div className="row gap wrap">
-      <label className="check"><input type="checkbox" checked={s.readonly} onChange={(e) => set({ readonly: e.target.checked })} /> Read only</label>
-      <label className="check"><input type="checkbox" checked={s.browsable} onChange={(e) => set({ browsable: e.target.checked })} /> Listed when people browse the NAS</label>
-      <label className="check"><input type="checkbox" checked={s.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> Enabled</label>
-    </div>
-    <p className="muted small">Who may open it: the users and permissions on the NAS. Set them in the TrueNAS web interface.</p>
   </>
 }

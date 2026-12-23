@@ -21,8 +21,9 @@ const overview = (machines: BackupMachine[], over: Partial<BackupOverview> = {})
   checked: NOW, error: null, warn_hours: 48, machines, storages: [{ storage: 'pbs', node: 'pve', type: 'pbs', enabled: true, active: true, total: 1, used: 0, error: null }],
   connections: [{ id: 'pbs', name: 'Backup server', storage: 'pbs', datastore: 'backup', machine: 'pbs', endpoint: 'https://10.0.0.50:8007' }], ...over,
 })
-const step = (id: string, state: BackupStep['state'], action: BackupStep['action'] = null): BackupStep => ({ id, title: `Step ${id}`, state, note: '', action })
-const setup = (steps: BackupStep[]): BackupSetup => ({ nas: [], setups: [{ id: 'pbs', name: 'Backup server', job: 'backup-setup', steps, done: steps.every((s) => s.state === 'done') }] })
+const step = (id: string, state: BackupStep['state'], action: BackupStep['action'] = null): BackupStep => ({ id, where: 'NAS', title: `Step ${id}`, state, note: '', action })
+const place = { node: 'pve', storage: 'local-lvm', bridge: 'vmbr0', image: 'debian-13', image_ready: false }
+const setup = (steps: BackupStep[]): BackupSetup => ({ place, nas: [], setups: [{ id: 'pbs', name: 'Backup server', job: 'backup-setup', steps, done: steps.every((s) => s.state === 'done') }] })
 
 let root: Root
 let box: HTMLElement
@@ -126,10 +127,10 @@ describe('machines', () => {
   })
 
   it('checks and applies the settings of the backup server', async () => {
-    calls.integration = async () => ({ id: 'pbs', enabled: true, config: { keep: { daily: 14 } } })
-    calls.backupServer = async () => ({ version: '4.2', runs: { prune: null, gc: null, verify: null }, node: {}, report: null, datastore: { name: 'backup', total: 10, used: 5, dedup: null } })
+    calls.integration = async () => ({ id: 'pbs', enabled: true, config: {} })
+    calls.backupServer = async () => ({ keep: { last: 0, daily: 14, weekly: 4, monthly: 3, yearly: 0 }, rules_job: 'backup-setup', version: '4.2', runs: { prune: null, gc: null, verify: null }, node: {}, report: null, datastore: { name: 'backup', total: 10, used: 5, dedup: null } })
     await show()
-    expect(text()).toContain('14 days, 4 weeks, 3 months')
+    expect(text()).toContain('14 days, 4 weeks, 3 months set in the job backup-setup')
     await click('Check')
     await click('Apply')
     expect(ran).toEqual([['pbs-check', 'pbs'], ['pbs-apply', 'pbs']])
@@ -153,17 +154,35 @@ describe('setup', () => {
   it('goes from the form to the first run', async () => {
     const sent: unknown[] = []
     calls.backups = async () => overview([], { connections: [], storages: [] })
-    calls.backupSetup = async () => ({ setups: [], nas: [{ id: 'nas', name: 'NAS', pools: ['tank'] }] })
+    calls.backupSetup = async () => ({ setups: [], place, nas: [{ id: 'nas', name: 'NAS', pools: ['tank'] }] })
     calls.createBackupSetup = async (b) => { sent.push(b); return { id: 'pbs', machine: 'pbs', job: 'backup-setup', schedule_job: 'backup-machines' } }
     await show()
     await click('Set up a backup server…')
-    expect(button('Set up')!.disabled).toBe(true)
+    calls.nodes = async () => ({ ok: true })
+    expect(button('Create and start now')!.disabled).toBe(true)
     await type('Fixed address', '10.0.0.50/24')
     await type('Days', '14')
-    expect(button('Set up')!.disabled).toBe(false)
-    await click('Set up')
+    const plan = document.querySelector('.setup-plan')!.textContent!
+    for (const line of ['Builds the template Debian 13', 'Creates /mnt/tank/pbs on NAS with an NFS share only 10.0.0.50 may mount', 'Creates the VM pbs on the node pve, disk on local-lvm', 'Keeps 14 days, 4 weeks, 3 months', 'One command as root', 'daily at 02:00']) expect(plan).toContain(line)
+    await click('Create and start now')
     expect(sent).toEqual([{ machine: { name: 'pbs', address: '10.0.0.50/24', gateway: null }, schedule: '0 2 * * *', keep: { last: 0, daily: 14, weekly: 4, monthly: 3, yearly: 0 }, nas: 'nas', dataset: 'tank/pbs', quota_gib: null }])
     expect(ran).toEqual([['job', 'backup-setup']])
+  })
+
+  it('says that an existing share has to be there, and can stop at the jobs', async () => {
+    calls.backups = async () => overview([], { connections: [], storages: [] })
+    calls.backupSetup = async () => ({ setups: [], place: { ...place, image_ready: true }, nas: [] })
+    calls.createBackupSetup = async () => ({ id: 'pbs', machine: 'pbs', job: 'backup-setup', schedule_job: 'backup-machines' })
+    await show()
+    await click('Set up a backup server…')
+    await type('Address of the share', 'nas:/mnt/tank/pbs')
+    await type('Fixed address', '10.0.0.50/24')
+    const plan = document.querySelector('.setup-plan')!.textContent!
+    expect(plan).toContain('Nothing. nas:/mnt/tank/pbs has to be there')
+    expect(plan).not.toContain('template')
+    await click('Create the jobs only')
+    expect(ran).toEqual([])
+    expect(window.location.hash).toBe('#/jobs/def/backup-setup')
   })
 
   it('builds what Proxer can build in one run', async () => {

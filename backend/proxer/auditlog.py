@@ -109,6 +109,8 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "POST /api/integrations/{integration_id}/proxy/adopt": ("connection", "Took over a proxy host on"),
     "POST /api/integrations/{integration_id}/proxy/import": ("connection", "Imported proxy hosts of"),
     "POST /api/integrations/{integration_id}/nas/adopt": ("connection", "Took over a NAS item on"),
+    "POST /api/integrations/{integration_id}/nas/folder": ("connection", "Added a folder on the NAS to a job, for"),
+    "POST /api/integrations/{integration_id}/nas/to-job": ("connection", "Moved the shares into a job from"),
     "POST /api/integrations/{integration_id}/nas/share": ("connection", "Opened an NFS share to machines on"),
     "POST /api/secrets": ("secret", "Created secret"),
     "PUT /api/secrets/{name:path}": ("secret", "Saved secret"),

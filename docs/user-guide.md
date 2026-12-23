@@ -1962,8 +1962,8 @@ lists all runs under `/api/jobs` and the definitions under `/api/job-defs`.
   `drift`, `service-check`, `updates`, `upgrade`, `power`, `image-build`, `backup` (Proxer's own files), `vm-backup` (the machines),
   `vm-restore` ([puts one back to a backup](#restore-a-machine); never in a job),
   `restore-test` ([tests their backups](#restore-test-does-the-backup-really-work)),
-  `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply`, `nas-check`, `nas-apply`, `pbs-check` or `pbs-apply` (the last
-  eight work on a connection instead of machines, see [section 17](#17-integrations-dns-records-for-your-machines),
+  `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply`, `nas-check`, `nas-apply`, `nas-share` (one folder on a NAS), `pbs-check` or `pbs-apply` (the last
+  nine work on a connection instead of machines, see [section 17](#17-integrations-dns-records-for-your-machines),
   [section 18](#18-integrations-nginx-proxy-manager), [section 20](#20-integrations-truenas) and
   [section 21](#21-backups-of-the-machines)) or `certificate` (issues or renews certificates,
   see [Certificates](#certificates)).
@@ -2321,7 +2321,7 @@ route of the API that is not on the short list below.
 | Runs | `start_job`, `get_job`, `list_jobs`, `cancel_job`, `rerun_job` |
 | Job definitions and schedules | `list_job_defs`, `get_job_def`, `save_job_def`, `delete_job_def`, `run_job_def`, `preview_hosts`, `list_schedules`, `cron_preview` |
 | Updates and services | `get_updates`, `get_vm_updates`, `get_vulnerabilities`, `get_service_checks` |
-| Connections | `list_integrations`, `list_integration_types`, `get_integration`, `save_integration`, `delete_integration`, `test_integration`, `adopt_dns_record`, `get_proxy`, `get_proxy_options`, `adopt_proxy_host`, `list_proxy_import`, `preview_proxy_import`, `import_proxy_hosts`, `get_nas`, `get_nas_overview`, `adopt_nas_item`, `list_nas_shares`, `share_nas_folder`, `list_nas_updates` |
+| Connections | `list_integrations`, `list_integration_types`, `get_integration`, `save_integration`, `delete_integration`, `test_integration`, `adopt_dns_record`, `get_proxy`, `get_proxy_options`, `adopt_proxy_host`, `list_proxy_import`, `preview_proxy_import`, `import_proxy_hosts`, `get_nas`, `get_nas_overview`, `adopt_nas_item`, `list_nas_shares`, `share_nas_folder`, `add_nas_folder`, `move_nas_to_job`, `list_nas_updates` |
 | Backups of Proxer itself | `get_own_backup`, `run_own_backup`, `set_own_backup_target` |
 | Backups | `list_backups`, `get_backup_server`, `get_backup_setup`, `create_backup_setup` |
 | Restore tests | `list_restore_tests`, `get_restore_test`, `look_at_restore_copy`, `add_restore_note`, `finish_restore_test` |
@@ -3324,8 +3324,8 @@ press the button: adding a host, the bootstrap, connection checks, updates and s
 ## 20. Integrations: TrueNAS
 
 Proxer can show the state of a **TrueNAS** next to your Proxmox and manage the storage your machines use on it:
-datasets, volumes (zvols), NFS and SMB shares. What Proxer wants there is part of the connection
-(`integrations/<id>.yaml`, committed); the NAS is read live.
+datasets, volumes (zvols), NFS and SMB shares. The connection says where the NAS is. The folders and shares Proxer wants
+there are steps of jobs, so you see under **Jobs** what is set up, like for everything else. The NAS is read live.
 
 Supported: **TrueNAS 25.10 or newer**. Proxer uses TrueNAS' WebSocket API; the REST API of older versions is not
 used.
@@ -3369,8 +3369,44 @@ start page. Proxer asks when somebody opens one of these pages and the last answ
 
 ### Datasets, volumes and shares
 
-Below the state of the NAS on the page **Storage**. The menu of a row edits it, removes it from the list or takes it
-over. Or in the file:
+Each folder is one step **NAS share** of a job: its dataset and how it is shared. The page **Storage** lists them all
+below the state of the NAS, with the job each comes from. A new dataset or share made there becomes a step of the job
+**nas-shares** (made when there is none); the NAS gets it when that job runs, or with **Apply**. A new volume is saved in the
+connection and needs **Apply**. You can put such a step into any other job too, for example
+before the step that installs the machine which needs the share:
+
+```yaml
+id: media
+name: Media server
+stages:
+  - name: NAS
+    steps:
+      - name: Films and music
+        action: nas-share
+        target: nas                 # the connection
+        options:
+          path: /mnt/tank/media
+          dataset: true             # create the dataset when there is none (default); false = a folder in a dataset
+          comment: Films and music
+          quota_gib: 500
+          nfs: {machines: [web01], access: root}
+          smb: {name: Media}
+  - name: Machine
+    steps:
+      - {name: Install, action: deploy, hosts: {names: [web01]}}
+```
+
+- The step creates what is missing and changes the share to what it says. Run it as often as you like: nothing happens
+  when all is there. The run fails when it cannot do its part.
+- **A dataset that exists stays as it is**, with its data and settings; only the share is added. A share that exists with
+  other settings and is not Proxer's is a conflict: take it over first.
+- **The step never deletes.** When you delete it or its job, the dataset and the share stay on the NAS; the
+  Storage page then lists the share as not managed. Remove it in TrueNAS if you do not want it any more.
+- A share can be wanted once only, by one job or by the connection, and a dataset can have only one quota and compression. Parameters (`${name}`) are not possible in this step.
+
+**Datasets and shares in the connection.** Up to 0.17 they were kept in the connection. These go on working as they are.
+**Move into a job…** on the Storage page turns them into steps of the job `nas-shares`; nothing changes on the NAS.
+Volumes (block devices) always stay in the connection. In its file:
 
 ```yaml
 config:
@@ -3414,9 +3450,9 @@ of every connected NAS** above the field *Shares*:
 
 - **Add** writes the line (`nas.lab:/mnt/tank/media /mnt/media`). Change the mount point in the field if you want another.
 - **Open to web01 and add**: the share does not let this machine in yet. Proxer adds the machine to the share in the
-  connection and applies it on the NAS at once. A share Proxer does not manage has to be taken over first.
-- **New share…** creates a share only this machine may mount, with its dataset when there is none. Root on the machine
-  stays root on this share.
+  job or connection that describes it and applies it on the NAS at once. A share Proxer does not manage has to be taken over first.
+- **New share…** creates a share only this machine may mount, with its dataset when there is none, as a step of the job
+  `nas-shares`. Root on the machine stays root on this share.
 
 **Not in an LXC container.** Proxmox does not let an unprivileged container mount NFS, and Proxer makes no others. The form
 and the page of the machine say so. Use a VM for what needs a share.
@@ -3428,7 +3464,7 @@ backups of Proxer is not in the list.
 
 **Check** and **Apply** are runs: buttons on the page, **NAS check** and **NAS apply** in job definitions,
 `proxer nas check|apply` in the CLI, `nas-check` / `nas-apply` in the API (target = the connection, empty = every
-enabled NAS connection). The check changes nothing.
+enabled NAS connection). They cover all folders of a NAS, those from jobs and those from the connection. The check changes nothing.
 
 | State | Meaning | Apply |
 |---|---|---|
@@ -3437,14 +3473,14 @@ enabled NAS connection). The check changes nothing.
 | different | Proxer's, with other settings; or a service that a share needs does not run. | changes only these settings |
 | conflict | It exists with other settings and is **not** Proxer's. | leaves it alone |
 | error | Not possible: no such pool or parent, a volume that would shrink, a machine without address. | leaves it alone; the run fails |
-| to remove | A **share** Proxer owns that is no longer wanted. | removes the share, its files stay (not with `--keep` / `delete: false`) |
+| to remove | A **share** from the connection that Proxer owns and that is no longer wanted there. | removes the share, its files stay (not with `--keep` / `delete: false`) |
 | foreign | Everything else. | never touched |
 
 Applying twice changes nothing the second time. When something in a run fails, no share is removed in that run: its
 replacement may be what failed.
 
 **What is there already.** Click **Show … not managed by Proxer** and pick **Take over…** in the menu of a row: the dataset or share is written into
-the connection as it is (one commit) and is Proxer's from then on; nothing changes on the NAS. Settings Proxer does
+the job `nas-shares` as it is (one commit; a volume into the connection) and is Proxer's from then on; nothing changes on the NAS. Settings Proxer does
 not know stay as they are and are listed. Something with settings an entry cannot hold (another compression, say)
 cannot be taken over.
 
@@ -3463,6 +3499,9 @@ curl -s -H "$H" $P/api/integrations/nas/nas               # last check: report.i
 curl -s -H "$H" -X POST $P/api/integrations/nas/nas/adopt -d '{"kind": "dataset", "key": "tank/media"}'
 curl -s -H "$H" "$P/api/nas-shares?machine=web01"         # the NFS shares of every NAS, and whether web01 may mount them
 curl -s -H "$H" -X POST $P/api/integrations/nas/nas/share -d '{"path": "/mnt/tank/media", "machines": ["web01"]}'
+curl -s -H "$H" -X POST $P/api/integrations/nas/nas/folder \
+  -d '{"path": "/mnt/tank/media", "nfs": {"machines": ["web01"]}}'    # a new step of the job nas-shares
+curl -s -H "$H" -X POST $P/api/integrations/nas/nas/to-job            # move what is in the connection into that job
 curl -s -H "$H" $P/api/nas-updates                        # is there an update for TrueNAS itself
 ```
 
@@ -3486,16 +3525,25 @@ deduplication of ZFS on the NAS **off**: it finds nothing more in this data and 
 
 ### Set it up
 
-You need a free fixed address for the backup server and a place for the data:
+Two things work together. The **NAS** only holds the files. The **backup server** is a new VM on Proxmox that Proxer creates
+and installs. You need a free fixed address for that VM and a place for the data:
 
-- a **TrueNAS** connection ([section 20](#20-integrations-truenas)): Proxer creates the dataset and an NFS share that lets
-  only the backup server in, or
-- any **NFS share** that is there already. It has to be empty and allow root of the backup server (`no_root_squash`,
+- **a new share on TrueNAS** ([section 20](#20-integrations-truenas)). It does not have to exist: Proxer creates the dataset
+  and an NFS share that lets only the backup server in. Or
+- **an NFS share that exists**, on any NAS. Proxer changes nothing there. It has to be empty and allow root of the backup server (`no_root_squash`,
   on TrueNAS "maproot user: root"): the server hands the folder to its own account.
 
 **Backups > Set up a backup server…** asks for these, for the time of the nightly backup and for how many backups to
-keep. It writes a machine with the hub module `proxmox-backup-server`, the share, a connection of the type *Proxmox
-Backup Server* and two jobs, then starts the first one, **backup-setup**. The page lists every step and checks it again
+keep. Next to the form you read what will happen, where and in which job. **Create and start now** writes a machine with
+the hub module `proxmox-backup-server`, a connection of the type *Proxmox Backup Server* and two jobs, then starts the
+first one, **backup-setup**. **Create the jobs only** starts nothing: you look at the job first and run it yourself.
+
+| Job | When | Steps |
+|---|---|---|
+| `backup-setup` | once; again whenever you change something in it | the template (when missing), the share on the NAS, the VM with its software, the rules of the backup server |
+| `backup-machines` | every night | the backup of all machines |
+
+The page lists every step and checks it again
 every few seconds:
 
 1. **Dataset and share** on the NAS.
@@ -3539,9 +3587,13 @@ With a backup connection, machines without a recent backup also show up on the o
 
 ### Retention, and who can delete backups
 
-The connection holds how many backups of each machine stay (default: 7 daily, 4 weekly, 3 monthly) and when the server
-thins out, frees space and verifies. The page Backups shows both with the state of the server. **Check** there compares
-the connection with the server, **Apply** sets it. Proxer changes only its
+How many backups of each machine stay (default: 7 daily, 4 weekly, 3 monthly) is set in the step **Backup server apply** of the
+job `backup-setup`: change it there and run the job. A setup made with 0.17 or older, or a backup server you
+connected yourself, has the numbers in the connection; they count as long as no job sets them. When you
+delete the job, its numbers go back into the connection, so the retention stays the same. The connection also holds when the server
+thins out, frees space and verifies; the step can set these too (`prune_schedule`, `gc_schedule`, `verify_schedule`,
+`verify_days`, `verify_new`). The page Backups shows both with the state of the server. **Check** there compares
+these rules with the server, **Apply** sets it. Proxer changes only its
 own two jobs there (`proxer-<datastore>`); another retention job on the same datastore is reported, because the smaller
 numbers win.
 

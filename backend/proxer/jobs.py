@@ -271,6 +271,9 @@ class JobRunner:
                jobdef: JobDef | None = None, params: dict | None = None, rerun_of: str | None = None) -> Job:
         if action != "pipeline":
             options = check_options(action, options)  # ValueError for loose or unknown options
+            if action == "pbs-apply" and options:
+                raise ValueError("options: the rules of a backup server are set in a step of a job or in the "
+                                 "connection, not for one run")
         machines = run_machines(action, target, jobdef, self.engine.store.list_machines, self._app_machines)
         limit = self.access(actor)
         check_run(limit, action, options or {}, machines)  # AccessDenied before anything is touched

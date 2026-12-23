@@ -82,6 +82,12 @@ def states(c):
     return {k: i["status"] for k, i in items(c).items()}
 
 
+def folders(c, job="nas-shares"):
+    """The options of the nas-share steps of a job."""
+    return [s["options"] for st in c.get(f"/api/job-defs/{job}").json()["job"]["stages"] for s in st["steps"]
+            if s["action"] == "nas-share"]
+
+
 def text(j):
     return "\n".join(j["log"]) if isinstance(j["log"], list) else j["log"]
 
@@ -327,8 +333,10 @@ def test_taking_over_writes_what_is_there_into_the_workspace(c):
         assert c.post("/api/integrations/nas/nas/adopt", json=body).status_code == 200
     assert "manage nfs /mnt/tank/v2" in git(c.ws, "log", "-1", "--format=%s")
     cfg = c.get("/api/integrations/nas").json()["config"]
-    assert cfg["datasets"][0]["size_gib"] == 3 and cfg["datasets"][0]["compression"] == "lz4"
-    assert cfg["nfs"][0]["clients"] == ["10.0.0.9"] and cfg["nfs"][0]["access"] == "root"
+    assert cfg["datasets"][0]["size_gib"] == 3 and cfg["datasets"][0]["compression"] == "lz4"  # volumes stay here
+    assert "nfs" not in cfg or cfg["nfs"] == []
+    assert folders(c) == [{"path": "/mnt/tank/v2", "dataset": False, "comment": "by hand",
+                           "nfs": {"clients": ["10.0.0.9"], "access": "root"}}]
     got = states(c)
     assert got["dataset", "tank/v"] == got["nfs", "/mnt/tank/v2"] == "ok"  # taking over plans no change
     r = c.post("/api/integrations/nas/nas/adopt", json={"kind": "dataset", "key": "tank/odd"})
@@ -393,3 +401,228 @@ def test_the_key_appears_nowhere(c, caplog):
     j = run(c, "nas-apply", "nas")
     state = (c.ws / ".proxer" / "integrations.json").read_text()
     assert c.fake.KEY not in text(j) + state + caplog.text + git(c.ws, "log", "-p")
+
+
+# --- folders in jobs ----------------------------------------------------------------------------------------
+def job_with(c, *options, job="shares", status=200):
+    """Save a job with one nas-share step per folder."""
+    r = c.put(f"/api/job-defs/{job}", json={"id": job, "stages": [{"name": "NAS", "steps": [
+        {"name": o.get("path", "x"), "action": "nas-share", "target": "nas", "options": o} for o in options]}]})
+    assert r.status_code == status, r.text
+    return r.json()
+
+
+def run_def(c, job="shares"):
+    r = c.post(f"/api/job-defs/{job}/run", json={})
+    assert r.status_code == 200, r.text
+    for _ in range(400):
+        j = c.get(f"/api/jobs/{r.json()['id']}").json()
+        if j["status"] in ("succeeded", "failed"):
+            return j
+        time.sleep(0.02)
+    raise AssertionError("job did not finish")
+
+
+def test_a_job_makes_its_folder_and_nothing_else(c):
+    machine(c)
+    save(c, datasets=[{"name": "tank/other"}])
+    job_with(c, {"path": "/mnt/tank/a/b", "comment": "Files", "quota_gib": 5, "nfs": {"machines": ["web01"]},
+                 "smb": {"name": "Files"}})
+    assert c.fake.datasets.keys() == {"tank"}
+    j = run_def(c)
+    assert j["status"] == "succeeded", text(j)
+    assert {"tank/a", "tank/a/b"} <= c.fake.datasets.keys() and "tank/other" not in c.fake.datasets
+    assert [s["hosts"] for s in c.fake.nfs.values()] == [["10.0.0.20"]] and len(c.fake.smb) == 1
+    got = items(c)
+    assert got["nfs", "/mnt/tank/a/b"]["job"] == got["dataset", "tank/a/b"]["job"] == "shares"
+    assert got["dataset", "tank/other"]["status"] == "create" and got["dataset", "tank/other"]["job"] is None
+    assert "nothing to do" not in text(run_def(c)) and set(states(c).values()) <= {"ok", "create", "foreign"}
+    # the whole connection knows them too: a change in the job shows as a difference, an apply makes it
+    job_with(c, {"path": "/mnt/tank/a/b", "comment": "Files", "quota_gib": 9, "nfs": {"machines": ["web01"],
+                                                                                     "readonly": True}})
+    run(c, "nas-check", "nas")
+    got = states(c)
+    assert got["nfs", "/mnt/tank/a/b"] == got["dataset", "tank/a/b"] == "update"
+    assert run(c, "nas-apply", "nas")["status"] == "succeeded"
+    assert next(iter(c.fake.nfs.values()))["ro"] is True and "tank/other" in c.fake.datasets
+
+
+def test_a_share_outlives_its_job(c):
+    machine(c)
+    save(c)
+    job_with(c, {"path": "/mnt/tank/a", "nfs": {"machines": ["web01"]}})
+    assert run_def(c)["status"] == "succeeded"
+    assert c.delete("/api/job-defs/shares").status_code == 200
+    assert run(c, "nas-apply", "nas")["status"] == "succeeded"
+    assert len(c.fake.nfs) == 1
+    it = items(c)["nfs", "/mnt/tank/a"]
+    assert it["status"] == "foreign" and "made by a job" in it["note"]
+    # one the connection wanted is still removed, as before
+    save(c, nfs=[{"path": "/mnt/tank/a", "machines": ["web01"]}])
+    run(c, "nas-apply", "nas")
+    save(c)
+    run(c, "nas-apply", "nas")
+    assert c.fake.nfs == {}
+
+
+def test_something_in_the_way_fails_the_step(c):
+    machine(c)
+    save(c)
+    c.fake.add("tank/a", comments="mine")
+    c.fake.do_sharing_nfs_create({"path": "/mnt/tank/a", "comment": "", "hosts": [], "networks": [], "ro": False,
+                                  "enabled": True})
+    job_with(c, {"path": "/mnt/tank/a", "comment": "x", "quota_gib": 3, "nfs": {"machines": ["web01"]}})
+    j = run_def(c)
+    assert j["status"] == "failed" and "take it over" in text(j)
+    assert next(iter(c.fake.nfs.values()))["hosts"] == []
+    # a dataset that was there keeps its settings: the step wants a place, not other settings
+    c.fake.nfs.clear()
+    j = run_def(c)
+    assert j["status"] == "succeeded", text(j)
+    assert states(c)["dataset", "tank/a"] == "foreign"
+    # a machine without an address, a pool that is not there
+    c.post("/api/vms", json={"name": "dhcp01"})
+    for o in ({"path": "/mnt/tank/b", "nfs": {"machines": ["dhcp01"]}}, {"path": "/mnt/gone/b"}):
+        job_with(c, o)
+        assert run_def(c)["status"] == "failed", o
+
+
+@pytest.mark.parametrize("options", [
+    {}, {"path": "/etc"}, {"path": "/mnt/tank"}, {"path": "/mnt/tank/a b"}, {"path": "/mnt/tank/a", "nfs": {}},
+    {"path": "/mnt/tank/a", "dataset": False}, {"path": "/mnt/tank/a", "nfs": {"machines": ["w"], "path": "/mnt/x/y"}},
+    {"path": "/mnt/tank/a", "dataset": False, "quota_gib": 1, "nfs": {"everyone": True}},
+    {"path": "/mnt/tank/" + "a" * 196},
+    {"path": "/mnt/tank/a", "comment": "${x}"}, {"path": "/mnt/tank/a", "smb": {"name": "a/b"}}, {"nope": 1}])
+def test_folders_that_are_refused(c, options):
+    save(c)
+    job_with(c, options, status=422)
+
+
+def test_a_share_is_described_once(c):
+    machine(c)
+    save(c, nfs=[{"path": "/mnt/tank/a", "machines": ["web01"]}])
+    a, b = ({"path": f"/mnt/tank/{n}", "nfs": {"machines": ["web01"]}} for n in "ab")
+    assert "in the connection nas already" in job_with(c, a, status=422)["detail"]
+    job_with(c, b)
+    job_with(c, b)  # saving it again is fine
+    assert "in the job shares already" in job_with(c, b, job="second", status=422)["detail"]
+    assert "in the step" in job_with(c, b, b, status=422)["detail"]
+    r = c.put("/api/job-defs/x", json={"id": "x", "stages": [{"name": "s", "steps": [
+        {"name": "s", "action": "nas-share", "options": b}]}]})
+    assert r.status_code == 422 and "needs the connection" in r.text
+
+
+def test_a_dataset_has_one_quota(c):
+    machine(c)
+    save(c, datasets=[{"name": "tank/c", "quota_gib": 1}])
+    job_with(c, {"path": "/mnt/tank/a", "nfs": {"machines": ["web01"]}}, job="plain")  # says nothing about the dataset
+    job_with(c, {"path": "/mnt/tank/a", "quota_gib": 2})
+    assert "another quota" in job_with(c, {"path": "/mnt/tank/a", "quota_gib": 3}, job="z", status=422)["detail"]
+    assert "the connection nas" in job_with(c, {"path": "/mnt/tank/c", "quota_gib": 3}, job="z", status=422)["detail"]
+    assert run_def(c, "plain")["status"] == "succeeded"
+    assert items(c)["dataset", "tank/a"]["quota"] == 2 << 30
+    # and the other way round: the connection cannot say what a job says already
+    for cfg in ({"nfs": [{"path": "/mnt/tank/a", "machines": ["web01"]}]}, {"datasets": [{"name": "tank/a"}]}):
+        r = c.put("/api/integrations/nas", json=conn(c.fake, config=cfg))
+        assert r.status_code == 422 and "in the job" in r.json()["detail"], r.text
+
+
+def test_a_step_leaves_the_datasets_above_alone(c):
+    save(c, datasets=[{"name": "tank/a", "comment": "old"}])
+    run(c, "nas-apply", "nas")
+    save(c, datasets=[{"name": "tank/a", "comment": "new"}])
+    job_with(c, {"path": "/mnt/tank/a/b"})
+    j = run_def(c)
+    assert j["status"] == "succeeded", text(j)
+    got = states(c)
+    assert got["dataset", "tank/a"] == "update" and got["dataset", "tank/a/b"] == "ok"
+
+
+def test_a_new_share_keeps_the_settings_of_its_dataset(c):
+    machine(c)
+    save(c)
+    job_with(c, {"path": "/mnt/tank/a", "quota_gib": 5})
+    run_def(c)
+    c.delete("/api/job-defs/shares")
+    r = c.post("/api/integrations/nas/nas/share", json={"path": "/mnt/tank/a", "machines": ["web01"]})
+    assert r.status_code == 200, r.text
+    assert run(c, "nas-apply", "nas")["status"] == "succeeded"
+    assert items(c)["dataset", "tank/a"]["quota"] == 5 << 30 and len(c.fake.nfs) == 1
+
+
+def test_a_share_is_a_jobs_from_the_moment_it_is_made(c, monkeypatch):
+    from proxer.engine.nas import NasRunner
+    from proxer.integrations import IntegrationError
+
+    machine(c)
+    save(c)
+    job_with(c, {"path": "/mnt/tank/a", "nfs": {"machines": ["web01"]}})
+    read, seen = NasRunner.read, []
+
+    def once(p):
+        seen.append(1)
+        if len(seen) > 1:
+            raise IntegrationError("gone", kind="connect")
+        return read(p)
+
+    monkeypatch.setattr(NasRunner, "read", staticmethod(once))
+    assert run_def(c)["status"] == "failed" and len(c.fake.nfs) == 1
+    assert [s["job"] for s in c.main.store.integration_state("nas")["nas_owned"]["nfs"]] == [True]
+
+
+def test_a_move_that_cannot_be_written_loses_nothing(c, monkeypatch):
+    machine(c)
+    save(c, nfs=[{"path": "/mnt/tank/a", "machines": ["web01"]}])
+
+    def full(*a, **k):
+        raise OSError("no space left")
+
+    for broken in ("save_jobdef", "save_integration"):
+        with monkeypatch.context() as m:
+            m.setattr(c.main.store, broken, full)
+            assert c.post("/api/integrations/nas/nas/to-job").status_code == 500
+        assert len(c.get("/api/integrations/nas").json()["config"]["nfs"]) == 1
+        assert c.get("/api/job-defs/nas-shares").status_code == 404
+    assert c.post("/api/integrations/nas/nas/to-job").status_code == 200
+
+
+def test_the_shares_of_a_connection_move_into_a_job(c):
+    machine(c)
+    save(c, datasets=[{"name": "tank/a", "comment": "A", "quota_gib": 4, "compression": "zstd"}, {"name": "tank/b"},
+                      {"name": "tank/v", "kind": "volume", "size_gib": 1}],
+         nfs=[{"path": "/mnt/tank/a", "comment": "A", "machines": ["web01"], "access": "root"},
+              {"path": "/mnt/tank/b", "comment": "other", "everyone": True}],
+         smb=[{"name": "A", "path": "/mnt/tank/a", "comment": "A"}, {"name": "A2", "path": "/mnt/tank/a"}])
+    assert run(c, "nas-apply", "nas")["status"] == "succeeded"
+    before = states(c)
+    calls = len(c.fake.nfs), len(c.fake.smb), len(c.fake.datasets)
+    r = c.post("/api/integrations/nas/nas/to-job")
+    assert r.status_code == 200, r.text
+    assert (r.json()["job"], r.json()["moved"]) == ("nas-shares", 6)
+    cfg = c.get("/api/integrations/nas").json()["config"]
+    assert [d["name"] for d in cfg["datasets"]] == ["tank/v"] and not cfg.get("nfs") and not cfg.get("smb")
+    assert folders(c)[0] == {"path": "/mnt/tank/a", "comment": "A", "quota_gib": 4, "compression": "zstd",
+                             "preset": "generic", "nfs": {"machines": ["web01"], "access": "root"},
+                             "smb": {"name": "A", "purpose": "default"}}
+    run(c, "nas-check", "nas")
+    assert states(c) == before  # what is wanted is the same
+    # and it stays when the job is deleted right away
+    assert c.post("/api/integrations/nas/nas/to-job").status_code == 409
+    c.delete("/api/job-defs/nas-shares")
+    run(c, "nas-apply", "nas")
+    assert (len(c.fake.nfs), len(c.fake.smb), len(c.fake.datasets)) == calls
+
+
+def test_a_folder_from_the_storage_page(c):
+    machine(c)
+    save(c)
+    url = "/api/integrations/nas/nas/folder"
+    for n in "ab":
+        r = c.post(url, json={"path": f"/mnt/tank/{n}", "nfs": {"machines": ["web01"]}})
+        assert r.status_code == 200, r.text
+    assert [s["job"] for s in r.json()["steps"]] == ["nas-shares"] * 2
+    assert c.post(url, json={"path": "/mnt/tank/a", "nfs": {"everyone": True}}).status_code == 422
+    assert run_def(c, "nas-shares")["status"] == "succeeded" and len(c.fake.nfs) == 2
+    # a file somebody broke is not written over
+    (c.ws / "jobs" / "nas-shares.yaml").write_text("stages: []\n")
+    assert c.post(url, json={"path": "/mnt/tank/c"}).status_code == 409

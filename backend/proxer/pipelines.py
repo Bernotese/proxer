@@ -290,6 +290,8 @@ def _run_step(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list
                 st, ok = "failed", False
             rep.job.event("step_host", stage=rep.stage, step=rep.step, host=img, status=st)
         return ok
+    if a == "nas-share":
+        return engine.nas_share(rep, str(step.target), opts)
     if a in ("pbs-check", "pbs-apply"):
         return engine.pbs(rep, [step.target] if step.target else None, apply=a == "pbs-apply")
     if a in INTEGRATION_ACTIONS:

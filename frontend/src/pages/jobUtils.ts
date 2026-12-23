@@ -1,5 +1,5 @@
 import { moduleKey } from '../modules'
-import type { HostScope, Job, JobDef, JobEvent, PipelineState, PipelineStep } from '../types'
+import type { HostScope, Job, JobDef, JobEvent, PipelineState, PipelineStep, NasFolder, PbsKeep } from '../types'
 
 // --- status helpers --------------------------------------------------------------------------------
 /** Run, stage, step and host states in the status language of docs/ui-design.md (lamp + word). */
@@ -58,12 +58,25 @@ export function scopeText(h: HostScope): string {
   return h.exclude.length ? `${base} except ${h.exclude.join(', ')}` : base
 }
 
+/** The retention numbers in the order and words of the UI. */
+export const KEEP: [keyof PbsKeep, string][] = [['last', 'newest'], ['daily', 'days'], ['weekly', 'weeks'], ['monthly', 'months'], ['yearly', 'years']]
+export const KEEP_DEFAULT: PbsKeep = { last: 0, daily: 7, weekly: 4, monthly: 3, yearly: 0 }
+export const keepText = (k: Partial<PbsKeep>) => KEEP.filter(([n]) => (k[n] ?? 0) > 0).map(([n, w]) => `${k[n]} ${w}`).join(', ')
+
+/** A folder on the NAS in one line: "/mnt/tank/media on nas, NFS for web01, SMB as Media". */
+export function folderText(f: NasFolder, nas?: string | null): string {
+  const who = f.nfs && (f.nfs.everyone ? ['everyone'] : [...f.nfs.machines ?? [], ...f.nfs.clients ?? [], ...f.nfs.networks ?? []])
+  return [`${f.path || 'no folder yet'}${nas ? ` on ${nas}` : ''}`, who && `NFS for ${who.join(', ') || 'nobody yet'}`, f.smb && `SMB as ${f.smb.name || '?'}`].filter(Boolean).join(', ')
+}
+
 const SCOPED = new Set(['configure', 'check', 'updates', 'upgrade', 'power', 'apply', 'deploy', 'service-check', 'vm-backup', 'restore-test'])
 export function stepDetail(s: PipelineStep): string {
   const bits: string[] = []
   if (SCOPED.has(s.action)) bits.push(scopeText(s.hosts))
   if (s.action === 'vm-backup' && s.options?.storage) bits.push(`to ${String(s.options.storage)}`)
   if (s.action === 'restore-test' && s.options?.count) bits.push(`${String(s.options.count)} at a time`)
+  if (s.action === 'nas-share') bits.push(folderText(s.options as NasFolder, s.target))
+  if (s.action === 'pbs-apply' && s.options?.keep) bits.push(`keeps ${keepText(s.options.keep as Partial<PbsKeep>)}`)
   if (s.action === 'image-build') bits.push(s.target || 'every image')
   if (s.action === 'certificate') bits.push(s.target || 'every certificate that is due')
   if (s.modules) bits.push(s.modules.length ? `modules: ${s.modules.map(moduleKey).join(', ')}` : 'no modules')

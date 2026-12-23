@@ -50,18 +50,47 @@ RESULT = re.compile(r"^INFO: (backup was done incrementally.*|transferred .*|Fin
 
 
 # --- the backup connections ---------------------------------------------------------------------------
-def pbs_config(integ: Integration) -> PbsConfig | None:
-    """The settings of a backup connection, None for any other (or a broken) one."""
+def rules_of(jd: JobDef, connection: str) -> dict[str, Any]:
+    """The rules a job sets for a backup server: the options of its first ``pbs-apply`` step that has some."""
+    return next((st.options for stage in jd.stages for st in stage.steps
+                 if st.action == "pbs-apply" and st.target == connection and st.options), {})
+
+
+def rules_job(store: Any, connection: str) -> JobDef | None:
+    """The job that holds the rules of a backup server."""
+    return next((jd for jd in sorted(store.list_jobdefs(), key=lambda j: j.id) if rules_of(jd, connection)), None)
+
+
+def rule_clashes(store: Any, jd: JobDef) -> list[str]:
+    """Rules in two places would undo each other."""
+    steps = [st for stage in jd.stages for st in stage.steps if st.action == "pbs-apply" and st.target and st.options]
+    out = []
+    for conn in sorted({str(st.target) for st in steps}):
+        other = next((j.id for j in store.list_jobdefs() if j.id != jd.id and rules_of(j, conn)), None)
+        if other or sum(st.target == conn for st in steps) > 1:
+            out.append(f"the rules of the backup server {conn} are in "
+                       + (f"the job {other}" if other else "another step of this job") + " already")
+    return out
+
+
+def pbs_config(integ: Integration, store: Any = None) -> PbsConfig | None:
+    """The settings of a backup connection, None for any other (or a broken) one. With ``store`` the rules of a job
+    step ``pbs-apply`` are in it, which win over the connection's own."""
     try:
         cfg = parse_config(provider_class(integ), integ.config)
     except IntegrationError:
         return None
-    return cfg if isinstance(cfg, PbsConfig) else None
+    if not isinstance(cfg, PbsConfig):
+        return None
+    jd = rules_job(store, integ.id) if store is not None else None
+    if jd is not None:
+        cfg = PbsConfig.model_validate({**cfg.model_dump(), **rules_of(jd, integ.id)})
+    return cfg
 
 
 def connections(store: Any) -> list[tuple[Integration, PbsConfig]]:
     """Every enabled backup connection."""
-    return [(i, c) for i in store.list_integrations() if i.enabled and (c := pbs_config(i)) is not None]
+    return [(i, c) for i in store.list_integrations() if i.enabled and (c := pbs_config(i, store)) is not None]
 
 
 def fingerprint(pem: str | None) -> str | None:
@@ -210,7 +239,7 @@ class PbsRunner:
         r.log(f"── Backup server {integ.id}")
         p: ProxmoxBackupServer | None = None
         try:
-            cfg = pbs_config(integ)
+            cfg = pbs_config(integ, self.store)
             assert cfg is not None  # checked by run()
             if apply:
                 integ = self.learn_certificate(r, integ, cfg)
