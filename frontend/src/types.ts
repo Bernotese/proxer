@@ -801,7 +801,7 @@ export type NasShareOffer = {
   connection: string; nas: string; path: string; source: string; readonly: boolean; managed: boolean; comment: string
   state: 'shared' | 'planned' | 'disabled'; open: 'yes' | 'pending' | 'no' | 'unknown' | null
 }
-export type NasShareOffers = { nas: { id: string; name: string; pools: string[]; error: string | null }[]; shares: NasShareOffer[] }
+export type NasShareOffers = { nas: { id: string; name: string; pools: string[]; error: string | null }[]; shares: NasShareOffer[]; problem?: string | null }
 /** GET /api/nas-updates: updates of the NAS itself, which are installed on the NAS */
 export type NasUpdate = { id: string; name: string; version: string | null; available: string | null; url: string | null; error: string | null; checked: number | null }
 

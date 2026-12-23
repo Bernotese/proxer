@@ -242,6 +242,15 @@ def test_restore_from_the_share(own, monkeypatch, tmp_path, capsys):
     assert "not open" in capsys.readouterr().err
 
 
+def test_a_share_is_recognised_in_a_folder_the_user_may_not_read(monkeypatch):
+    """`proxer restore nas:/share` typed in /root: the command runs as the user proxer, who cannot look there."""
+    def refused(self, **k):
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(nasbackup.Path, "exists", refused)
+    assert nasbackup.is_source(SHARE) and not nasbackup.is_source("/root/x.tar.gz.enc")
+
+
 # --- NFS shares and updates of the NAS --------------------------------------------------------------------
 def shares(c, machine=None):  # noqa: F811
     r = c.get("/api/nas-shares", params={"machine": machine} if machine else {})
@@ -265,6 +274,14 @@ def test_shares_for_a_machine(c):  # noqa: F811
     assert got["/mnt/tank/media"]["source"] == "127.0.0.1:/mnt/tank/media"
     assert {s["open"] for s in shares(c, "dhcp01").values()} == {"unknown"}
     assert {s["open"] for s in shares(c).values()} == {None}
+    # an unprivileged container cannot mount any of them, and that is said before it is tried
+    ct = {"type": "container", "networks": [{"mode": "static", "address": "192.168.1.7/24"}],
+          "modules": [{"id": "nfs", "inputs": {"mounts": "nas:/a /mnt/a"}}]}
+    assert c.post("/api/vms", json={"name": "ct01", **ct}).status_code == 201
+    assert "cannot mount NFS" in c.get("/api/nas-shares?machine=ct01").json()["problem"]
+    assert c.get("/api/nas-shares?machine=web01").json()["problem"] is None
+    told = c.get("/api/vms/ct01").json()["module_warnings"]
+    assert any("cannot mount NFS" in w for w in told)
 
 
 def test_a_share_for_a_machine_with_its_dataset(c):  # noqa: F811

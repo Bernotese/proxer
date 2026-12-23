@@ -405,6 +405,25 @@ def test_update_backs_up_first_and_keeps_the_database_version(c, monkeypatch):  
     assert p["ok"] and any("may still be there" in w for w in p["warnings"])
 
 
+def test_a_restored_machine_brings_the_version_of_that_time_back(monkeypatch):
+    from proxer.engine import appupdate
+
+    clock = iter((1000.0, 2000.0))
+    monkeypatch.setattr(appupdate.time, "time", lambda: next(clock))
+
+    def rec(v, **k):
+        return {"set": "notes", "version": v, "images": {"app": v}, "installed": 1.0, **k}
+
+    now = appupdate.replaced(rec("1"), rec("2"))
+    assert [e["version"] for e in now["earlier"]] == ["1"]
+    assert appupdate.replaced(now, rec("2", installed=9.0))["earlier"] == now["earlier"]  # the same again
+    was = appupdate.at(now, 990)
+    assert was == rec("1") and appupdate.at(now, 1010) is None and appupdate.at(rec("1"), 0) is None
+    # after the restore, the state from before it can come back the same way
+    back = appupdate.replaced(now, was)
+    assert back["version"] == "1" and appupdate.at(back, 1990)["version"] == "2"
+
+
 def test_modules_proxer_adds_for_a_database():
     assert appsets.helper_info("mysql-database") == {"helper_for": ["mariadb", "mysql"], "helper": None}
     assert appsets.helper_info("postgresql") == {"helper_for": [], "helper": "postgresql-database"}

@@ -14,6 +14,7 @@ from ..models import App
 from .appsets import Derived, compose_services
 
 BACKUP_AGE = 24 * 3600
+EARLIER = 20  # versions that ran before, per app: a restored backup may bring one of them back
 DATABASES = {"postgres": "PostgreSQL", "mariadb": "MariaDB", "mysql": "MySQL", "mongo": "MongoDB"}
 
 
@@ -70,6 +71,24 @@ def jump_error(update: Update) -> str:
 
 def record(app: App, found: Derived, done: bool = True) -> dict[str, Any]:
     return {"set": app.set, "version": app.version, "images": images_of(found), "installed": time.time() if done else 0}
+
+
+def same(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    return all(a.get(k) == b.get(k) for k in ("set", "version", "images"))
+
+
+def replaced(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
+    """The new record, with what ran before in ``earlier`` (oldest first, ``until`` when)."""
+    earlier = list(new.get("earlier", old.get("earlier")) or [])
+    if old.get("installed") and not same(old, new):
+        earlier.append({k: old.get(k) for k in ("set", "version", "images", "installed")} | {"until": time.time()})
+    return {**new, "earlier": earlier[-EARLIER:]} if earlier else new
+
+
+def at(running: dict[str, Any], when: float) -> dict[str, Any] | None:
+    """The record of what ran at that time, when it is another one than now."""
+    was = min((e for e in running.get("earlier") or [] if e["until"] > when), key=lambda e: e["until"], default=None)
+    return None if was is None or same(was, running) else {k: v for k, v in was.items() if k != "until"}
 
 
 def backed_up(running: dict[str, Any], app: App, update: Update) -> dict[str, Any]:

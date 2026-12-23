@@ -40,6 +40,7 @@ from .engine.appsets import (
     set_files,
 )
 from .engine.modules import (
+    NFS_IN_CONTAINER,
     SECRET_REF,
     VAULT_REF,
     base_id,
@@ -69,7 +70,7 @@ from .engine.setdraft import DraftError
 from .hub import Hub
 from .integrations.dns import DnsConfig, in_zone
 from .integrations.proxy import ProxyConfig
-from .models import NAME_RE, NEW_CERTIFICATE, App, AppAddress, AppNeeds, Certificate, Host, ModuleSelection
+from .models import NAME_RE, NEW_CERTIFICATE, VM, App, AppAddress, AppNeeds, Certificate, Host, ModuleSelection
 from .store import Change, Store
 from .vault import Principal
 
@@ -227,6 +228,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
                     if key == m.key and origin != "baseline":
                         whose = f" (app {origin[4:]})" if origin.startswith("app:") else " in its module list"
                         out.errors.append(f"{name} has '{key}' already{whose}")
+            if isinstance(vm, VM) and vm.made_unprivileged and any(m.id == "nfs" for m in mine):
+                out.errors.append(f"{name}: {NFS_IN_CONTAINER}")
             every[name] = [*((k, i) for k, i, _ in have), *((m.key, m.inputs) for m in mine)]
         new = [p.module for p in [*out.add, *out.own]]
         lacking = list(dict.fromkeys(m.id for m in new if m.id not in mods))
@@ -692,13 +695,15 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         # whole connections, not machines: only for accounts that see everything
         shares = nas_shares(store.load_integration_state()) if machines(request) is None else []
         db = found.spec.needs.database
+        there = store.try_machine(where) if where else None
         name = body.name.strip().lower().rstrip(".")
         addresses = publish.offers(store, name, engine.address, actor(request)) \
             if found.spec.publish and machines(request) is None else None
         return {"set": {"id": found.id, "version": found.version}, "machine": where, "machines": ranked,
                 "new_machine": found.spec.machine.model_dump() if found.spec.machine else None,
                 "needs": {"database": databases(db, where, mine, survey, store.list_apps())} if db else {},
-                "storage": {k: storage(where, store.address_of(where) if where else None, survey, shares)
+                "storage": {k: storage(where, store.address_of(where) if where else None, survey, shares,
+                                       isinstance(there, VM) and there.made_unprivileged)
                             for k, q in found.spec.ask.items() if q.type == "storage"},
                 "address": addresses}
 

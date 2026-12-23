@@ -52,6 +52,13 @@ beforeEach(() => {
 })
 afterEach(async () => { await act(async () => root.unmount()); box.remove(); vi.unstubAllGlobals() })
 
+it('says why a container gets no share', async () => {
+  calls.nasShares = async () => ({ nas: [{ id: 'nas', name: 'NAS', pools: ['tank'], error: null }], shares: [share('/mnt/tank/media')], problem: 'an LXC container cannot mount NFS shares' })
+  await show()
+  expect(text()).toContain('An LXC container cannot mount NFS shares.')
+  expect(button('Add /mnt/tank/media')).toBeUndefined()
+})
+
 it('writes the line of a share and never uses a mount point twice', async () => {
   await show('nas.lab:/mnt/old/media /mnt/media')
   await click('Add /mnt/tank/media')

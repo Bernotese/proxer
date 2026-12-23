@@ -34,6 +34,7 @@ export default function NfsShares({ text, machine, onAdd }: { text: string; mach
   const latest = useRef(add)
   useEffect(() => { latest.current = add })
   if (!data?.nas.length) return null
+  if (data.problem) return <p className="warn-text small">{data.problem[0].toUpperCase() + data.problem.slice(1)}.</p>
   /** Lets the machine in, applies it on the NAS and adds the line once the NAS says so: a run can succeed and leave a
       conflict alone. Shares that nothing wants any more stay (delete: false). */
   const share = async (nas: string, path: string) => {

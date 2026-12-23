@@ -19,12 +19,13 @@ from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError, field_validator
 
 from . import auditlog
+from .engine.modules import NFS_IN_CONTAINER
 from .engine.nas import Adopt, Look, NasRunner, ShareError, desired_nfs, share_source, with_share
 from .engine.offers import may_mount, nas_shares
 from .engine.service import Engine
 from .integrations import IntegrationError, parse_config, provider_class
 from .integrations.nas import PATH_RE, NasConfig
-from .models import Integration
+from .models import VM, Integration
 from .store import Change, Store
 
 log = logging.getLogger(__name__)
@@ -159,7 +160,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, get_integration: Cal
         disabled), ``readonly``, ``managed`` (Proxer's connection wants it) and, with ``machine``, ``open``: yes,
         pending (after the next nas-apply), no, or unknown (it is not saved, or its address is not
         known). ``nas``: the connections with their pools; ``error`` when one did not answer, its shares are then
-        those of the last check. The share with the backups of Proxer itself is left out: it is for Proxer only."""
+        those of the last check. ``problem``: why this machine cannot mount any of them.
+        The share with the backups of Proxer itself is left out: it is for Proxer only."""
         own = store.load_settings().own_backup.nfs.rstrip("/")
         m = store.try_machine(machine) if machine else None
         address = engine.address(m) if m is not None else None
@@ -200,7 +202,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, get_integration: Cal
                     "managed": w is not None, "comment": w.spec.comment if w else "",
                     "open": None if not machine else "yes" if now else "pending" if will
                     else "no" if address else "unknown"})
-        return {"nas": nas, "shares": sorted(shares, key=lambda s: (s["nas"], s["path"]))}
+        problem = NFS_IN_CONTAINER if isinstance(m, VM) and m.made_unprivileged else None
+        return {"nas": nas, "problem": problem, "shares": sorted(shares, key=lambda s: (s["nas"], s["path"]))}
 
     @app.post("/api/integrations/{integration_id}/nas/share")
     def share_with_machines(integration_id: str, body: NfsShareIn, request: Request) -> dict:
