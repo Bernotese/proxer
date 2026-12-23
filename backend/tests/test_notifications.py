@@ -710,3 +710,27 @@ def test_failed_nightly_backup(env, monkeypatch, capsys):  # noqa: F811
     token, msg = sent[0]
     assert token == TOKEN and msg.title == "Backup failed: Proxer itself"
     assert msg.lines[0] == "Reason: No space left on device" and len(sent) == 1
+
+
+def test_a_message_waits_for_discords_rate_limit():
+    from proxer.notify import send_discord
+
+    url = "https://discord.com/api/webhooks/1/abc"
+    answers = [httpx.Response(429, json={"message": "You are being rate limited.", "retry_after": 0.5}),
+               httpx.Response(429, headers={"Retry-After": "2"}), httpx.Response(204)]
+    naps: list[float] = []
+    send_discord(url, {}, httpx.MockTransport(lambda r: answers.pop(0)), sleep=naps.append)
+    assert not answers and naps == [0.6, 2.1]
+    # it gives up in the end, and at once when Discord wants a long pause
+    naps.clear()
+    with pytest.raises(NotifyError, match=r"HTTP 429 \(too many messages\)"):
+        send_discord(url, {}, httpx.MockTransport(lambda r: httpx.Response(429, json={"retry_after": 1})),
+                     sleep=naps.append)
+    assert len(naps) == 3
+    naps.clear()
+    with pytest.raises(NotifyError, match="429"):
+        send_discord(url, {}, httpx.MockTransport(lambda r: httpx.Response(429, json={"retry_after": 900})),
+                     sleep=naps.append)
+    assert not naps
+    with pytest.raises(NotifyError, match="the webhook was deleted"):
+        send_discord(url, {}, httpx.MockTransport(lambda r: httpx.Response(404)))

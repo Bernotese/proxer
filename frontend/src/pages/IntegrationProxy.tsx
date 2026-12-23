@@ -374,7 +374,7 @@ function ImportDialog({ conn, onClose, onDone }: { conn: Integration; onClose: (
           {rows.length === 0 ? <p className="muted">The proxy has no proxy hosts.</p> : (
             <div className="table-wrap">
               <table className="table integ-records">
-                <thead><tr><th /><th>Domains</th><th>Target</th><th>Certificate</th><th>Import</th></tr></thead>
+                <thead><tr><th><span className="sr-only">Select or open</span></th><th>Domains</th><th>Target</th><th>Certificate</th><th>Import</th></tr></thead>
                 <tbody>
                   {rows.map((r) => (
                     <tr key={r.id} className={r.action === 'conflict' ? 'muted-row' : undefined}>
@@ -406,7 +406,7 @@ function ImportDialog({ conn, onClose, onDone }: { conn: Integration; onClose: (
           {preview.map((e) => (
             <section key={e.id} className="card" aria-label={`Proxy host ${e.key}`}>
               <header className="card-head">
-                <h3><span className="row gap center"><Led tone={e.conflicts.length ? 'bad' : 'ok'} /><span className="mono">{e.key || `#${e.id}`}</span></span></h3>
+                <h2><span className="row gap center"><Led tone={e.conflicts.length ? 'bad' : 'ok'} /><span className="mono">{e.key || `#${e.id}`}</span></span></h2>
                 <div className="card-actions"><Badge tone={e.action === 'conflict' ? 'bad' : e.action === 'same' ? 'ok' : 'warn'}>{word[e.action]}</Badge></div>
               </header>
               {e.conflicts.length > 0 && <ul className="bad-text small" role="alert">{e.conflicts.map((c, i) => <li key={i}>{c}</li>)}</ul>}

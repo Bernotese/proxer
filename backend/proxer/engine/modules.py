@@ -20,6 +20,7 @@ docs/modules.md for the full reference.
 from __future__ import annotations
 
 import copy
+import hashlib
 import ipaddress
 import json
 import logging
@@ -35,10 +36,11 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined, TemplateError
 from jinja2.sandbox import ImmutableSandboxedEnvironment, SecurityError
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
+from .. import yamlcache
 from ..models import Host
 from . import Reporter, cancelled
 from .servicechecks import CheckError, ask_all, check_label, lint_checks, normalize
-from .ssh import Connection
+from .ssh import Connection, Result
 from .steps import COMMON_KEYS, STEP_SCHEMA, STEP_TYPES, Step, StepError, q
 
 log = logging.getLogger(__name__)
@@ -53,6 +55,9 @@ MAX_PATTERN = 300
 NESTED_QUANTIFIER_RE = re.compile(r"\((?:[^()\\]|\\.)*(?:[+*|]|\{\d*,\})(?:[^()\\]|\\.)*\)(?:[+*]|\{\d*,\})")
 MAX_MATCH_CHARS = 4000  # longer values never match a pattern
 MATCH_TIMEOUT = 2.0
+# Answers of the child process: starting one takes longer than everything else a page asks for. A value can be a secret,
+# so only its hash is kept. One that took too long is asked again: the machine may have been busy.
+_slow_matches: dict[tuple[str, bytes], bool] = {}
 
 
 def base_id(key: str) -> str:
@@ -72,14 +77,25 @@ def pattern_matches(pattern: str, text: str) -> bool:
     import subprocess
     import sys
 
-    code = "import re,sys; p,t=sys.stdin.read().split('\\0',1); sys.exit(0 if re.fullmatch(p,t) else 1)"
+    key = (pattern, hashlib.sha256(text.encode("utf-8", "surrogatepass")).digest())
+    if (known := _slow_matches.get(key)) is not None:
+        return known
+    script = "import re,sys; p,t=sys.stdin.read().split('\\0',1); sys.exit(0 if re.fullmatch(p,t) else 1)"
     try:
-        return subprocess.run([sys.executable, "-I", "-c", code], input=f"{pattern}\0{text}", text=True,
-                              capture_output=True, timeout=MATCH_TIMEOUT).returncode == 0
+        code = subprocess.run([sys.executable, "-I", "-c", script], input=f"{pattern}\0{text}", text=True,
+                            capture_output=True, timeout=MATCH_TIMEOUT).returncode
     except (subprocess.TimeoutExpired, OSError, ValueError):
         log.warning("pattern %r took longer than %.0f s on a value of %d characters: counted as no match",
                     pattern[:80], MATCH_TIMEOUT, len(text))
         return False
+    if code not in (0, 1):  # killed: no answer about the value, so the next call asks again
+        return False
+    if len(_slow_matches) >= 2000:
+        _slow_matches.clear()
+    _slow_matches[key] = code == 0
+    return code == 0
+
+
 # ${secret:NAME}, ${secret:NAME#field}, ${secret:NAME|generate,length=24,charset=symbols,env=apps}: in any
 # input value (and so in job params, container environments, ...). Resolved when a job runs; with
 # ``generate`` a missing entry is created first (password, token or ssh-key).
@@ -506,7 +522,7 @@ def check_inputs(mod: Module, given: dict[str, Any], secrets_set: set[str] | Non
 def load_module(folder: Path, source: str) -> Module:
     meta = folder / "module.yaml"
     try:
-        data = yaml.safe_load(meta.read_text()) or {}
+        data = yamlcache.load(meta.read_text()) or {}
         data.setdefault("id", folder.name)
         data.setdefault("name", folder.name)
         mod = Module(**data, source=source, path=str(folder))
@@ -965,8 +981,28 @@ def parse_interfaces(text: str) -> list[dict]:
     return out
 
 
-def gather_facts(conn: Connection) -> dict[str, Any]:
+# How long a run waits for the SSH server of a machine that is still starting. The guest agent reports the
+# address of a new VM in the same second in which sshd starts, sometimes before it.
+SSH_START_WAIT = 90
+_STARTING = ("connection refused", "connection reset", "connection closed", "booting up")
+
+
+def _still_starting(r: Result) -> bool:
+    """The machine is there, but nobody can log in yet. 255 is OpenSSH's own failure, not the script's."""
+    return r.rc == 255 and any(s in r.err.lower() for s in _STARTING)
+
+
+def gather_facts(conn: Connection, sleep: Callable[[float], None] = time.sleep,
+                 on_wait: Callable[[], None] | None = None) -> dict[str, Any]:
+    """``on_wait``: wait for an SSH server that is still starting, and call this once before."""
     r = conn.run(FACTS_SCRIPT, timeout=960)
+    for i in range(SSH_START_WAIT // 3 if on_wait else 0):
+        if not _still_starting(r):
+            break
+        if i == 0 and on_wait:
+            on_wait()
+        sleep(3)
+        r = conn.run(FACTS_SCRIPT, timeout=960)
     if not r.ok:
         if "host key verification failed" in r.err.lower():
             raise StepError(f"cannot reach {conn.host}: its SSH host key is not the one Proxer remembers. Either "
@@ -1077,7 +1113,7 @@ def run_modules(conn: Connection, vm: dict, selections: list[tuple[str, dict]], 
     res = RunResult(vm=vm.get("name", conn.host))
     try:
         _run_all(conn, vm, selections, mods, secrets, masker, check_only, access, res, stored or {}, remove,
-                 stop)
+                 stop, sleep)
         if not check_only and not remove and not res.error:
             _service_checks(conn, vm, selections, mods, res, masker, sleep)
     except Exception as e:  # noqa: BLE001 - anything unexpected: never let a secret out in the message
@@ -1093,7 +1129,7 @@ def run_modules(conn: Connection, vm: dict, selections: list[tuple[str, dict]], 
 def _run_all(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mods: dict[str, Module],
              secrets: dict[str, dict[str, Any]], report: MaskingReporter, check_only: bool, access: SecretAccess,
              res: RunResult, stored: dict[str, list[str]], remove: bool = False,
-             stop: bool = False) -> None:
+             stop: bool = False, sleep: Callable[[float], None] = time.sleep) -> None:
     name = res.vm
     given = dict(selections)
     order, warnings = order_modules([s[0] for s in selections], mods)
@@ -1101,7 +1137,9 @@ def _run_all(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mod
     for w in [] if remove else warnings:
         report.log(f"! {name}: {w}")
     try:
-        res.facts = gather_facts(conn)
+        # a run that only looks says at once that nobody can log in
+        res.facts = gather_facts(conn, sleep, None if check_only else
+                                 lambda: report.log(f"… {name}: waiting for its SSH server"))
     except StepError as e:
         res.error = str(e)
         report.log(f"✘ {name}: {e}")

@@ -187,8 +187,10 @@ def _newer(t: SystemTemplate) -> list[int]:
 
 
 def _template_storages(client: ProxmoxClient, node: str) -> list[str]:
+    # In a cluster Proxmox also lists storages that are limited to other nodes, as not enabled.
     return sorted(str(x["storage"]) for x in client.get(f"/nodes/{node}/storage") or []
-                  if x.get("storage") and "vztmpl" in str(x.get("content") or "").split(","))
+                  if x.get("storage") and "vztmpl" in str(x.get("content") or "").split(",")
+                  and x.get("enabled", 1) not in (0, "0"))
 
 
 def system_templates(client: ProxmoxClient, node: str) -> list[SystemTemplate]:
@@ -253,6 +255,10 @@ def fetch_template(client: ProxmoxClient, s: Settings, node: str, t: SystemTempl
         except ProxmoxError as e:
             refused = f" ({st}: {e})"
             log.info("container template %s not downloaded to %s by Proxmox: %s", t.file, st, e)
+    if node != s.default_node:  # another node of a cluster: Proxer's own storage is on its own node only
+        raise EngineError(f"container template {t.file} is not on node {node}. Load it once by hand there: pveam "
+                          f"download <storage> {t.file}, on a storage Proxer may read. Proxer could not load it "
+                          f"itself{refused}")
     raise EngineError(f"container template {t.file} is not on this node and Proxer has no place to put it{refused}. "
                       f"Run the host installer (proxer.sh) again: it lets the storage '{s.proxer_storage}' hold "
                       f"container templates. Or load it by hand on the host: pveam download <storage> {t.file}, on a "

@@ -79,7 +79,8 @@ def fingerprint(pem: str | None) -> str | None:
 def host_command(integ: Integration, cfg: PbsConfig, token: str | None, pool: str | None) -> str:
     """The one step only root on the Proxmox host can do: add the backup server as a storage, and let Proxer's
     token back up the machines of its pool and write to this storage. It asks for the password, so the command
-    itself can be copied and read by anyone."""
+    itself can be copied and read by anyone. A storage that is there already only learns the certificate: a backup
+    server that was built again has a new one."""
     u = urlsplit(integ.endpoint)
     user = (token or "proxer@pve!proxer").split("=", 1)[0]
     # A privilege-separated token has what both its user and the token itself are granted.
@@ -94,7 +95,12 @@ def host_command(integ: Integration, cfg: PbsConfig, token: str | None, pool: st
     role = f"{ROLE} --privs VM.Backup,Datastore.AllocateSpace,Datastore.Audit"
     grants = [f"pveum acl modify {shlex.quote(p)} {w} --roles {ROLE}"
               for p in (machines, f"/storage/{cfg.storage}") for w in who]
-    return "\n".join([f"pveum role add {role} 2>/dev/null || pveum role modify {role}", *grants, " ".join(add)])
+    last = " ".join(add)
+    if fp:
+        there = shlex.quote(f"pbs: {cfg.storage}")
+        last = (f"if grep -qxF {there} /etc/pve/storage.cfg; then pvesm set {st} --fingerprint {fp}; "
+                f"else {last}; fi")
+    return "\n".join([f"pveum role add {role} 2>/dev/null || pveum role modify {role}", *grants, last])
 
 
 # --- settings of the datastore --------------------------------------------------------------------------

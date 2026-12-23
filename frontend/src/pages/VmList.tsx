@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { seen } from '../answers'
 import { api } from '../api'
 import { ErrorBox, ErrorText, Led, Modal } from '../components/ui'
 import { Icon } from '../components/icons'
@@ -24,15 +25,18 @@ const KIND: Record<MachineKind, { label: string; one: string }> = {
   host: { label: 'Hardware', one: 'Physical host' },
 }
 
+const byId = (list: Module[] | null) => Object.fromEntries((list ?? []).map((m) => [m.id, m]))
+
 /** Every machine in one list: VMs and containers by Proxmox node, then the physical hosts. `kind`: opened for one kind (#/hosts). */
 export default function VmList({ kind }: { kind?: MachineKind }) {
-  const [vms, setVms] = useState<VMOut[] | null>(null)
-  const [hosts, setHosts] = useState<HostList | null>(null)
-  const [nodes, setNodes] = useState<NodesInfo | null>(null)
-  const [backups, setBackups] = useState<BackupOverview | null>(null)
-  const [mods, setMods] = useState<Record<string, Module>>({})
+  const [vms, setVms] = useState(() => seen<VMOut[]>('/api/vms'))
+  const [fresh, setFresh] = useState(false)  // the power dialog can save the spec it was opened with: never one from the last answer
+  const [hosts, setHosts] = useState(() => seen<HostList>('/api/hosts'))
+  const [nodes, setNodes] = useState(() => seen<NodesInfo>('/api/nodes'))
+  const [backups, setBackups] = useState(() => seen<BackupOverview>('/api/backups'))
+  const [mods, setMods] = useState<Record<string, Module>>(() => byId(seen<Module[]>('/api/modules')))
   const [error, setError] = useState<string | null>(null)
-  const [updates, setUpdates] = useState<Record<string, UpdateReport>>({})
+  const [updates, setUpdates] = useState(() => seen<{ vms: Record<string, UpdateReport> }>('/api/updates')?.vms ?? {})
   const [power, setPower] = useState<{ vm: VM; action: PowerAction } | null>(null)
   const [checking, setChecking] = useState<string | null>(null)
   const [flash] = useState(takeFlash)
@@ -43,12 +47,12 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
   const setFilter = (f: MachineFilter) => { setFilterState(f); saveFilter(f) }
 
   const load = () => {
-    api.vms().then(setVms).catch((e) => setError(e.message))
+    api.vms().then((v) => { setVms(v); setFresh(true) }).catch((e) => setError(e.message))
     api.hosts().then(setHosts).catch((e) => setError(e.message))
   }
   useEffect(() => {
     load()
-    api.modules().then((c) => setMods(Object.fromEntries(c.map((a) => [a.id, a])))).catch(() => {})
+    api.modules().then((c) => setMods(byId(c))).catch(() => {})
     api.updates().then((u) => setUpdates(u.vms)).catch(() => {})
     api.nodes().then(setNodes).catch(() => {})
     api.backups().then(setBackups).catch(() => {})
@@ -100,9 +104,9 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
     const vm = m.vm?.vm
     if (vm && m.st?.found) {
       if (m.st.status === 'running') {
-        out.push({ label: 'Reboot…', icon: 'reboot', onPick: () => setPower({ vm, action: 'reboot' }) },
-          { label: 'Shut down…', icon: 'power', onPick: () => setPower({ vm, action: 'shutdown' }) })
-      } else out.push({ label: vm.started ? 'Start' : 'Start…', icon: 'power', onPick: () => (vm.started ? job('power', vm.name, { action: 'start' }) : setPower({ vm, action: 'start' })) })
+        out.push({ label: 'Reboot…', icon: 'reboot', disabled: !fresh, onPick: () => setPower({ vm, action: 'reboot' }) },
+          { label: 'Shut down…', icon: 'power', disabled: !fresh, onPick: () => setPower({ vm, action: 'shutdown' }) })
+      } else out.push({ label: vm.started ? 'Start' : 'Start…', icon: 'power', disabled: !fresh, onPick: () => (vm.started ? job('power', vm.name, { action: 'start' }) : setPower({ vm, action: 'start' })) })
     }
     return out
   }
@@ -150,7 +154,7 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
       {total > 0 && shown.length === 0 && !noHosts && (
         <section className="card stack-gap" aria-label="No machine matches">
           <div className="empty">
-            <h3>No machine matches the filter</h3>
+            <h2>No machine matches the filter</h2>
             <p className="muted">None of the {count(total)} fits {describe(filter)}. “Reset filter” above shows all again.</p>
           </div>
         </section>
@@ -159,7 +163,7 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
       {loaded && total === 0 && !limited && !noHosts && (
         <section className="card" aria-label="No machines yet">
           <div className="empty">
-            <h3>Create the first machine</h3>
+            <h2>Create the first machine</h2>
             <p className="muted">Build an OS image under Images, then create a machine: size it, pick an image and the modules to install.</p>
             <Readiness />
             <div className="row gap">

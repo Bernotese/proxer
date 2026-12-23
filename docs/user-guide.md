@@ -95,7 +95,24 @@ The UI, the API and this guide use these words in one meaning each.
 
 - Proxmox VE **8.4 or newer**, or 9. Image builds need the `import` content type, which arrived in
   8.4. On 8.0 to 8.3 you can only clone existing templates.
-- Tested on a single node; `default_node` in Settings selects it. Multi-node clusters are not tested.
+- `default_node` in Settings selects the node, by default the one Proxer runs on. In a cluster see
+  [Proxmox cluster](#proxmox-cluster).
+
+### Proxmox cluster
+
+Proxer runs in a cluster, tested with two nodes on Proxmox VE 9.3. Install it on one node. Everything on that
+node works as on a single host. For a machine on another node, set **Node** on its page, and mind this:
+
+- **VMs need shared storage.** Image templates are on the default node, and Proxmox clones a template to another
+  node only from a storage both nodes have (NFS, Ceph). Choose it as the default storage and build the image again.
+- **Allow the storage.** The installer gives Proxer access only to the storages it knows. For one you added later,
+  on the host: `pveum acl modify /storage/<storage> --users proxer@pve --roles Proxer`, and the same with
+  `--tokens 'proxer@pve!proxer'` in place of `--users proxer@pve`.
+- **Containers need the template on that node.** Proxer's own storage exists on its node only. Load the template
+  once: `pveam download <storage> <file>`, on a storage Proxer may read. The error message names the file.
+- **Proxer does not move machines.** Move them in Proxmox, by hand or through high availability. Proxer finds the
+  machine on its new node and keeps configuring it. The plan shows the node as different: press **Adopt** on the
+  Drift page. Rolling it out instead would build the machine again, which needs the **Allow replacing** tick.
 - Internet access from the host and from the container: Debian and Ubuntu mirrors, cloud images,
   and nodejs.org for the one-time UI build.
 - Guests: Ubuntu or Debian (apt and systemd).
@@ -3409,7 +3426,8 @@ certificate as the CA, or its name must match a real one. The page Backups then 
   they run. Of a container's volumes only those with **Backup** switched on are part of it. A failed one does not stop
   the others; the run is then failed and the event *Backup failed* goes to your notification channels.
 - **The backup server itself is left out.** It cannot store its own frozen disk. Its data is on the NAS; when the VM is
-  lost, let Proxer create it again and it takes over the datastore with all backups.
+  lost, run the job **backup-setup** again: Proxer creates it anew and it takes over the datastore with all backups. It
+  has a new certificate then, so run the command for the Proxmox host from the page once more.
 - Physical hosts and folders on the NAS are not covered: use a module like `restic-backup` for the first, snapshots and
   replication of the NAS for the second. One copy in the same house is not enough for data you cannot lose.
 

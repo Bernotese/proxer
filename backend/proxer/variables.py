@@ -11,6 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from . import yamlcache
 from .engine.appsets import APP_SECRETS
 from .engine.modules import Module, check_inputs, order_modules
 from .models import Baseline, Host, Machine, ModuleSelection, Settings
@@ -96,7 +97,7 @@ def yaml_strings(text: str) -> list[str]:
         return []
 
     try:
-        return walk(yaml.safe_load(text))
+        return walk(yamlcache.load(text))
     except yaml.YAMLError:
         return [text]
 

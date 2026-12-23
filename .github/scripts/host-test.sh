@@ -78,6 +78,21 @@ conf() { # conf LINE...: a container as the installer made it until 0.12.0, plus
 ENTRY="lxc.mount.entry: /var/lib/proxer-storage mnt/proxer-storage none bind,create=dir 0 0"
 MP0="mp0: /var/lib/proxer-storage,mp=/mnt/proxer-storage"
 
+echo "Which container is Proxer's own"
+out="$(
+  pct() {
+    case "$1 ${2:-}" in
+      "list ") printf 'VMID Status Lock Name\n101 running web\n150 running proxer\n160 running other\n99000 running copy\n' ;;
+      "config 101") echo "tags: proxer;proxer-ct;proxer-from-debian-13-standard" ;;
+      "config 150") echo "tags: proxer" ;;
+      "config 99000") echo "tags: proxer-ct;proxer-restore-test" ;;
+      *) echo "hostname: other" ;;
+    esac
+  }
+  proxer_containers
+)"
+check "not the containers it manages" 150 "$out"
+
 echo "A new container: the storage is an lxc.mount.entry line"
 conf
 STORAGE_PATH=/var/lib/proxer-storage

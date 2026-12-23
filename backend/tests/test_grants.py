@@ -214,7 +214,7 @@ def test_runs_by_hand_and_by_schedule_ask_the_same(team, monkeypatch):
     c, olga = team
     monkeypatch.setattr(main.engine, "connect", lambda vm, host: LocalConnection())
     monkeypatch.setattr(main.engine, "address", lambda vm, c=None: "10.0.0.9")
-    monkeypatch.setattr("proxer.engine.modules.gather_facts", lambda conn: {
+    monkeypatch.setattr("proxer.engine.modules.gather_facts", lambda conn, *a, **k: {
         "os_id": "debian", "os_version": "13", "arch": "amd64", "interfaces": []})
     seen: list[str] = []
     real = main.vault.get_entry

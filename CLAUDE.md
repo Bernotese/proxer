@@ -28,6 +28,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/models.py       Pydantic models for every workspace file (VM, Host, Image, Baseline, JobDef, Integration,
                          Certificate, Subnet, Settings)
                          and the strict option models per action (check_options)
+  proxer/yamlcache.py    YAML reading for the workspace: a text that was read before is not parsed again (no secrets)
   proxer/store.py        Workspace git repo: read/write YAML, commit, migrations of old workspaces
   proxer/gitsync.py      Mirror of the workspace in a private git repository: own SSH key, push after every commit
                          (background thread), status; gitsync_api.py: its routes (/api/git-remote)
@@ -128,6 +129,9 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
                          src/types.ts mirrors the Pydantic models
   src/nav.ts             The areas of the side bar and their pages (tabs); components/Navigation.tsx draws them. A new page
                          = a line there
+  src/lazyPages.tsx      Every page is a file of its own, loaded when it is opened or when the browser is idle. A new page = a line there
+  src/answers.ts         The last answers of the lists: `seen(url)` is what a page starts with, forgotten with every write
+  src/motion.ts          The sliding marker of tabs and side bar, the fade of a new page
   src/router.ts          Tiny hash router (no react-router), useDirtyGuard for unsaved changes
   src/hub.ts             Hub helpers (state of a module, version compare, useHub); the hub UI is pages/Hub.tsx
                          (catalog view, preview/update/remove/upload dialogs) and components/Setup.tsx (first login)
@@ -256,6 +260,9 @@ dependencies from `backend/requirements.lock` (hashes) and the UI's from `packag
 
 - **Work through pull requests.** Branch from `main` (`feature/…`, `fix/…`, `docs/…`), commit,
   push and open a pull request. It is merged once the checks are green.
+- **Larger feature pull requests get a CodeRabbit review.** Comment `@coderabbitai review` under the pull request and
+  wait for it. Check each remark, fix the ones that are right, say why when one is not, then merge. Small fixes, docs
+  and release pull requests need none.
 - `main` stays green. Never push directly to `main`, never force-push `main`.
 - **On a real Proxmox host, touch only test VMs.** Do not stop, change, destroy or reconfigure
   other VMs/CTs, their storage or the host network. Test VMs must carry the `proxer` tag and be

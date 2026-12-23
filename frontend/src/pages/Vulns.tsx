@@ -155,7 +155,7 @@ export default function Vulnerabilities({ reports, busy, onStarted }: { reports:
       }>
         {rows.length === 0 ? <p className="muted">Nothing matches.</p> : (
           <div className="table-wrap"><table className="table vul-table">
-            <thead><tr><th /><th>Package</th><th>Where</th><th>Installed</th><th>Advisories</th><th>Fix</th></tr></thead>
+            <thead><tr><th><span className="sr-only">Select or open</span></th><th>Package</th><th>Where</th><th>Installed</th><th>Advisories</th><th>Fix</th></tr></thead>
             <tbody>
               {rows.slice(0, limit).map(([k, fs]) => {
                 const f0 = fs[0]
