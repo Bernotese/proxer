@@ -7,7 +7,7 @@ import { Badge, Card, ErrorBox } from './ui'
 const STATE: Record<SecretApproval['state'], { text: string; tone: 'ok' | 'bad' | 'busy'; why: string }> = {
   approved: { text: 'approved', tone: 'ok', why: '' },
   missing: { text: 'not approved', tone: 'bad', why: 'Added by somebody who may not read this secret, or by a hand edit in the workspace.' },
-  changed: { text: 'module changed', tone: 'busy', why: 'The files of the module are not the ones that were approved. Look at the module first.' },
+  changed: { text: 'changed', tone: 'busy', why: 'The module or the step is not the one that was approved. Look at it first.' },
   revoked: { text: 'withdrawn', tone: 'bad', why: 'Somebody took the approval back.' },
 }
 const key = (a: SecretApproval) => `${a.place} ${a.module} ${a.secret}`
@@ -50,7 +50,7 @@ export function SecretApprovals({ onOpen }: { onOpen: (count: number) => void })
       </div>
     }>
       <ErrorBox error={error} />
-      <p className="muted small">A run gives a module a secret only while that use is approved, for one place and one version of the module. Saving a machine, the baseline or a job approves what you add, as far as you may read the secret yourself. Runs with an open row fail at that module.</p>
+      <p className="muted small">A run gives a module a secret only while that use is approved, for one place and one version of the module. The steps “Own commands” and “Call a URL” of a job are treated like a module. Saving a machine, the baseline or a job approves what you add, as far as you may read the secret yourself. Runs with an open row fail at that module.</p>
       {rows === null ? !error && <p className="muted">Loading…</p> : shown.length === 0 ? <p className="muted">{all ? 'No module uses a secret yet.' : 'Every use of a secret is approved.'}</p> : (
         <div className="table-wrap">
           <table className="table">
@@ -59,7 +59,7 @@ export function SecretApprovals({ onOpen }: { onOpen: (count: number) => void })
               {shown.map((a) => (
                 <tr key={key(a)}>
                   <td>{a.secret === '*' ? <span title="The module computes the name">any secret jobs may use</span> : <a className="mono" href={`#/secrets/${a.secret}`}>{a.secret}</a>}</td>
-                  <td><a href={`#/modules/${a.module}`}>{a.module}</a></td>
+                  <td>{a.module.startsWith('step:') ? <span title="A step of the job uses it itself, without a module">step {a.module.slice(5)}</span> : <a href={`#/modules/${a.module}`}>{a.module}</a>}</td>
                   <td><Place {...a} /></td>
                   <td><Badge tone={STATE[a.state].tone} title={a.by ? `By ${a.by}` : undefined}>{STATE[a.state].text}</Badge>
                     {STATE[a.state].why && <div className="muted small">{STATE[a.state].why}</div>}</td>

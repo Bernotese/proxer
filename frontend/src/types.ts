@@ -538,7 +538,7 @@ export type JobFull = Job & { log: string[]; events: JobEvent[]; pipeline: Pipel
 export type JobDefAction = 'configure' | 'check' | 'apply' | 'deploy' | 'plan' | 'drift' | 'updates' | 'upgrade'
   | 'image-build' | 'power' | 'backup' | 'dns-check' | 'dns-apply' | 'dns-record' | 'dns-machines'
   | 'proxy-check' | 'proxy-apply' | 'proxy-host' | 'nas-check' | 'nas-apply'
-  | 'nas-share' | 'pbs-check' | 'pbs-apply' | 'vm-backup' | 'restore-test' | 'certificate' | 'service-check' | 'space-check'
+  | 'nas-share' | 'pbs-check' | 'pbs-apply' | 'vm-backup' | 'restore-test' | 'certificate' | 'service-check' | 'space-check' | 'command' | 'http' | 'wait'
 export type HostScope = { all: boolean; names: string[]; tags: string[]; exclude: string[] }
 export type PipelineStep = {
   name: string; action: JobDefAction; hosts: HostScope; modules: ModuleSelection[] | null
@@ -680,6 +680,13 @@ export type Variables = {
 export type IntegrationCapability = 'dns' | 'txt' | 'proxy' | 'nas' | 'backup' | string
 export type DnsRecordType = 'A' | 'AAAA' | 'CNAME'
 export type DnsRecordSpec = { name: string; type: DnsRecordType; value: string; ttl?: number | null }
+/** the options of the free job steps `command`, `http` and `wait` */
+export type CommandOpts = { run?: string; env?: Record<string, string>; timeout?: number }
+export type HttpOpts = {
+  url?: string; method?: 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; headers?: Record<string, string>; body?: string
+  expect?: (number | string)[]; contains?: string; verify?: boolean; timeout?: number
+}
+export type WaitOpts = { url?: string; host?: string; port?: number; expect?: (number | string)[]; verify?: boolean; timeout?: number; interval?: number }
 /** the options of a job step `dns-record`: a value (an address or another name) or a machine whose address it follows */
 export type DnsRecordOpts = { name: string; value?: string | null; vm?: string | null; type?: DnsRecordType | null; ttl?: number | null }
 /** the options of a job step `dns-machines`; which machines is the host scope of the step */

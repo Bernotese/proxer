@@ -182,6 +182,9 @@ schedule, a webhook or the CLI alike. An approval is bound to
   checks the hash of that copy, so a save in the middle of a run changes nothing. Approvals from when
   modules were part of Proxer (version `builtin`) move to the copies the hub migration makes.
 
+A job step that uses secrets itself (`command`, `http`) is treated like a module called `step:<step name>` in the place
+`_job.<id>`. Its version is a hash of its action, options and host scope, so a changed step needs a new approval.
+
 ```
 save (API) ──▶ Grants.saving: uses before / after ──▶ added + author may read it ─▶ approved
                                                   └─▶ otherwise: open row on Secrets › Approvals
@@ -210,6 +213,7 @@ the workspace holds at that moment, so existing jobs keep running.
 | `images.py` | Cloud image → Proxer downloads and verifies it into `<storage>/import/` (Proxmox `download-url` only as a fallback) → build VM with `import-from` → one boot with vendor data → template `<id with dashes>`; one per image, a rebuild replaces it. |
 | `updates.py` | Pending updates over SSH (apt simulation, reboot-required, docker images vs. registry digests) and the upgrade (apt or single packages, compose stacks, reboot). |
 | `imageversions.py` | Newer versions of images with a fixed tag: compares tags of the same shape, reads them from the registry (anonymous, HTTPS, kept 6 hours), rewrites only the tag in a compose file, its `.env` or an image input. |
+| `freesteps.py` | Job steps for what no other action does: `command` (over SSH), `http` and `wait` (sent by Proxer). Params become environment variables, or are encoded in a URL and escaped in a JSON body; the address of a host is looked up and checked once (no loopback, no link-local) and that one is asked. |
 | `vulns.py` | Vulnerability scan: package inventory of the guest and of running images, OSV.dev matching (querybatch + cached advisories), dpkg version compare, CVSS v3 score, fix state. |
 | `dns.py` | DNS records on connections: wanted records from the spec, diff with ownership, apply, take over (see Integrations). |
 | `proxy.py` | Proxy hosts on a proxy connection (Nginx Proxy Manager): wanted hosts, diff with ownership, certificates from the secret store, apply, take over, import (see Integrations). |

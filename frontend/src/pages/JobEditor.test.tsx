@@ -1,7 +1,8 @@
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { JobDef } from '../types'
+import type { CommandOpts, JobDef, WaitOpts } from '../types'
+import { CommandFields, WaitFields } from '../components/FreeStepFields'
 import JobEditor from './JobEditor'
 import { stepDetail } from './jobUtils'
 
@@ -97,4 +98,60 @@ it('describes a proxy host without what has its default', async () => {
   const step = await saveJob()
   expect(step).toMatchObject({ action: 'proxy-host', target: 'npm' })
   expect(step.options).toEqual({ domains: ['git.lab.example'], vm: 'web01', forward_port: 3000 })
+})
+
+const type = async (el: HTMLInputElement | HTMLTextAreaElement, text: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')!.set!.call(el, text)
+  el.dispatchEvent(new Event('input', { bubbles: true }))
+})
+
+it('takes own commands with their variables', async () => {
+  await enter(label('Action').querySelector('select')!, 'command')
+  await type(label('Commands').querySelector('textarea')!, 'systemctl stop app\necho "$TOKEN"')
+  const env = () => label('More variables').querySelector('textarea')!
+  await type(env(), 'TOKEN=${secret:app/token}\nA=b=c\noops')
+  expect(env().value).toContain('oops')
+  expect(label('More variables').textContent).toContain('Not saved, no “=” in it: oops')
+  const step = await saveJob()
+  expect(step.options).toEqual({ run: 'systemctl stop app\necho "$TOKEN"', env: { TOKEN: '${secret:app/token}', A: 'b=c' } })
+  expect(stepDetail(step)).toContain('systemctl stop app')
+})
+
+it('calls a URL and waits for a port', async () => {
+  await enter(label('Action').querySelector('select')!, 'http')
+  await type(label('URL').querySelector('input')!, 'https://example.com/x')
+  await enter(label('Method').querySelector('select')!, 'POST')
+  await type(label('Headers').querySelector('textarea')!, 'Accept: text/plain')
+  await type(label('Good answers').querySelector('input')!, '200, 3XX')
+  const step = await saveJob()
+  expect(step.options).toEqual({ url: 'https://example.com/x', method: 'POST', headers: { Accept: 'text/plain' }, expect: [200, '3xx'] })
+  expect(stepDetail(step)).toBe('POST https://example.com/x')
+  await enter(label('Action').querySelector('select')!, 'wait')
+  await type(label('Machine or address').querySelector('input')!, 'db01')
+  await type(label('Port').querySelector('input')!, '5432')
+  await act(async () => { [...document.querySelectorAll('button')].find((b) => b.textContent!.startsWith('Save & commit'))!.click() })
+  const second = saved[1].stages[0].steps[0]
+  expect(second.options).toEqual({ host: 'db01', port: 5432 })
+  expect(stepDetail(second)).toBe('until db01, port 5432 answers')
+})
+
+it('keeps a variable of several lines while others change, and the URL mode while the URL is empty', async () => {
+  const seen: unknown[] = []
+  function Both() {
+    const [c, setC] = useState<CommandOpts>({ run: 'x', env: { MESSAGE: 'first\nsecond', A: '1' } })
+    const [w, setW] = useState<WaitOpts>({ url: 'https://a.example' })
+    return <><CommandFields o={c} params={[]} onChange={(o) => { seen.push(o.env); setC(o) }} /><WaitFields o={w} vms={[]} onChange={setW} /></>
+  }
+  await act(async () => { root.render(<Both />) })
+  const env = () => label('More variables').querySelector('textarea')!
+  expect(env().value).toBe('A=1')
+  await type(env(), 'A=1\nOTHER=x')
+  expect(seen.at(-1)).toEqual({ MESSAGE: 'first\nsecond', A: '1', OTHER: 'x' })
+  await act(async () => { [...document.querySelectorAll('button')].find((b) => b.textContent === 'Remove MESSAGE')!.click() })
+  expect(seen.at(-1)).toEqual({ A: '1', OTHER: 'x' })
+  const url = label('URL').querySelector('input')!
+  await type(url, '')
+  expect(label('URL').querySelector('input')).toBe(url)
+  await type(url, 'https://b.example')
+  expect(url.value).toBe('https://b.example')
 })

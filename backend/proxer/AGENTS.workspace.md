@@ -163,7 +163,8 @@ stages:                     # run in order; the steps of a stage one after the o
         action: configure     # configure|check|deploy|apply|plan|drift|updates|upgrade|power|image-build|certificate|
                               #   service-check|space-check|dns-check|dns-apply|dns-record|dns-machines|proxy-check|proxy-apply|proxy-host|
                               #   nas-check|nas-apply|nas-share|
-                              #   pbs-check|pbs-apply|vm-backup|restore-test|backup (Proxer's own backup)
+                              #   pbs-check|pbs-apply|vm-backup|restore-test|backup (Proxer's own backup)|
+                              #   command|http|wait (free steps, see below)
         hosts: {all: false, names: [], tags: [web], exclude: []}
         modules: null         # null = each VM's own modules (+ baseline); a list = exactly these, on every host:
                               #   [{id: nginx, inputs: {server_name: "${domain}"}}]  (secret inputs via the API only)
@@ -188,6 +189,31 @@ notify:
 params:                      # variables a run may set; used as ${name} in module inputs and options
   domain: {description: "", default: web.lab}
 ```
+
+**Free steps**, for what no other action does. In jobs only, not as a single run:
+
+```yaml
+- name: Copy
+  action: command                 # bash, as root, on every machine of the host scope; stops at the first failure
+  hosts: {names: [media01]}
+  options:
+    run: 'rsync -a "/srv/$domain/" /mnt/nas/'   # job params are environment variables: "$domain", quoted; never ${secret:...} here
+    env: {TOKEN: "${secret:app/token}"}         # optional: more variables, with ${secret:name} and ${param}
+    timeout: 300                                # optional, seconds per machine
+- name: Tell
+  action: http                    # one request, sent by Proxer; redirects are not followed, the answer is not shown
+  options: {url: "https://example.com/x/${domain}", method: POST, headers: {Authorization: "Bearer ${secret:app/token}"},
+            body: '{"site": "${domain}"}', expect: [2xx], contains: ok, verify: true, timeout: 30}   # only url is needed
+- name: Is it back
+  action: wait                    # until it answers, else the step fails
+  options: {host: media01, port: 8080, timeout: 300, interval: 5}   # or {url: ..., expect: [200], verify: true}
+```
+
+A command runs every time: for the state a machine should have, write a module instead. The host of a URL is written out (no
+`${param}` in it); a param is encoded in a URL and escaped in a JSON body. Proxer's own addresses (also localhost) and link-local ones
+are refused. What a command leaves running in the background is ended with it.
+A secret in a step needs an approval for `step:<step name>` in the place `_job.<id>`; changing the step ends it
+(a save through the API by somebody who may read the secret renews it).
 
 ## Connection file (`integrations/<id>.yaml`)
 

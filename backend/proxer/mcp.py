@@ -1088,7 +1088,8 @@ TOOLS: list[Tool] = [
                             "generate=true, which never shows it.", "POST", lambda a: "/api/secrets/generate",
          {"length": {"type": "integer", "minimum": 8, "maximum": 256}, "charset": S, "kind": S},
          body=_pick("length", "charset", "kind"), sample="/api/secrets/generate"),
-    Tool("list_secret_approvals", "Every use of a secret by a module: place (machine, _baseline, _job.<id>), module, "
+    Tool("list_secret_approvals", "Every use of a secret by a module or a job step (module = step:<step name>): place "
+                                  "(machine, _baseline, _job.<id>), module, "
                                   "its version, secret and state: approved, missing, changed or revoked. A run gets "
                                   "a secret only while its use is approved.", "GET",
          lambda a: "/api/secret-approvals", sample="/api/secret-approvals"),
