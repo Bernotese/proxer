@@ -210,8 +210,10 @@ params:                      # variables a run may set; used as ${name} in modul
 ```
 
 A command runs every time: for the state a machine should have, write a module instead. The host of a URL is written out (no
-`${param}` in it); a param is encoded in a URL and escaped in a JSON body. Localhost and link-local addresses are refused.
-A secret in a step needs an approval for `step:<step name>` in the place `_job.<id>`; changing the step ends it.
+`${param}` in it); a param is encoded in a URL and escaped in a JSON body. Proxer's own addresses (also localhost) and link-local ones
+are refused. What a command leaves running in the background is ended with it.
+A secret in a step needs an approval for `step:<step name>` in the place `_job.<id>`; changing the step ends it
+(a save through the API by somebody who may read the secret renews it).
 
 ## Connection file (`integrations/<id>.yaml`)
 

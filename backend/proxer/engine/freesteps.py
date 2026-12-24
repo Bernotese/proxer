@@ -60,10 +60,12 @@ Ref = Callable[[str, str | None, dict[str, str]], str]
 
 
 def fill(text: str, params: dict[str, Any], ref: Ref, encode: Callable[[Any], str] = lambda v: _text(v)) -> str:
-    """``${secret:...}`` and ``${param}`` in one pass, so that no value is read as a reference again."""
+    """``${secret:...}`` and ``${param}`` in one pass, so that no value is read as a reference again.
+    A secret goes in as it is, except in JSON: a quote in it must not end the text it stands in."""
     def one(m: re.Match) -> str:
         if m[4] is None:
-            return ref(m[1], m[2], parse_ref_options(m[3]))
+            value = ref(m[1], m[2], parse_ref_options(m[3]))
+            return _json(value) if encode is _json else value
         return encode(params[m[4]]) if m[4] in params else m[0]
     return PLACEHOLDER.sub(one, text)
 
@@ -98,10 +100,14 @@ class Filler:
 
 # --- command ------------------------------------------------------------------------------------------------
 def command_script(run: str, env: dict[str, str], timeout: int) -> str:
-    """bash stops at the first command that fails. The commands get no input, and end with the time limit."""
+    """bash stops at the first command that fails. The commands get no input, and end with the time limit.
+    What they left running in the background ends with them (``timeout`` leads a process group of its own): it would
+    hold the output open and go on without anybody looking."""
     sets = "".join(f"export {k}={q(v)}\n" for k, v in env.items())
     return (f"{sets}cd / || exit 1\n"
-            f"timeout -k 5 {timeout} bash -eo pipefail -c {q(run)} </dev/null 2>&1 | tail -c 200000\n"
+            f"{{ timeout -k 5 {timeout} bash -eo pipefail -c {q(run)} </dev/null 2>&1 & g=$!; wait $g; rc=$?\n"
+            "  kill -TERM -- -$g 2>/dev/null && { sleep 1; kill -KILL -- -$g 2>/dev/null; }\n"
+            "  exit $rc; } | tail -c 200000\n"
             f'printf "\\n{END} %s\\n" "${{PIPESTATUS[0]}}"\n')
 
 
@@ -152,10 +158,20 @@ def addresses(host: str, port: int) -> list[str]:
     for a in found:
         ip = ipaddress.ip_address(a.partition("%")[0])
         ip = getattr(ip, "ipv4_mapped", None) or ip
-        if ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+        if ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast or _own(ip):
             raise EngineError(f"{host} is an address of Proxer's own container or a link-local one, which steps may "
                               "not ask")
     return found
+
+
+def _own(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Whether a network card of this container has the address: only then a socket can be bound to it."""
+    try:
+        with socket.socket(socket.AF_INET if ip.version == 4 else socket.AF_INET6, socket.SOCK_DGRAM) as s:
+            s.bind((str(ip), 0))
+    except OSError:
+        return False
+    return True
 
 
 def expected(status: int, expect: Any, default: list[Any]) -> bool:
@@ -239,17 +255,18 @@ def wait(engine: Engine, rep: Any, opts: dict[str, Any], filled: Filler) -> bool
     started = time.monotonic()
     vm = engine.store.try_machine(host) if host else None
     while True:
+        left = max(0.1, limit - (time.monotonic() - started))
         try:
             if url:
-                status, _ = ask(url, verify=opts.get("verify") is not False, timeout=min(10, limit))
-                if expected(status, opts.get("expect"), ["2xx", "3xx"]):
-                    break
-                why = f"HTTP {status}"
+                status, _ = ask(url, verify=opts.get("verify") is not False, timeout=min(10, left))
+                good, why = expected(status, opts.get("expect"), ["2xx", "3xx"]), f"HTTP {status}"
             else:
-                _connect(_address_of(engine, vm) if vm else host, port)
-                break
+                _connect(_address_of(engine, vm) if vm else host, port, min(5, left))
+                good, why = True, "too late"
         except OSError as e:
-            why = str(e)
+            good, why = False, str(e)
+        if good and time.monotonic() - started <= limit:
+            break
         if time.monotonic() - started + pause > limit:
             rep.log(f"✘ {what} did not answer within {limit} seconds ({why})")
             return False
@@ -275,10 +292,10 @@ def _address_of(engine: Engine, vm: Any) -> str:
     return str(address)
 
 
-def _connect(host: str, port: int) -> None:
+def _connect(host: str, port: int, timeout: float) -> None:
     target = addresses(host, port)[0]
     try:
-        socket.create_connection((target, port), timeout=5).close()
+        socket.create_connection((target, port), timeout=timeout).close()
     except TimeoutError:
         raise OSError("no answer") from None
     except ConnectionRefusedError:

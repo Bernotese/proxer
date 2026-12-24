@@ -1641,7 +1641,7 @@ every run, also scheduled ones. Usually you notice nothing:
 - Updating a module from the hub keeps its approvals.
 - After the update to the first version with approvals, everything that is set up is approved.
 - The steps `command` and `http` of a job use secrets themselves. Such a step is treated like a module: its approval ends when
-  the step changes.
+  the step changes, and is renewed when the person who saves the change may read the secret.
 
 What is left shows as a number on the tab **Approvals** of the Secrets page: *not approved* (added by
 somebody without access to the secret, or by editing the workspace files by hand), *changed* (the module or the step)
@@ -2064,6 +2064,7 @@ stages:
 
 - **Commands** stop at the first one that fails, and the step fails then. They get no input, so nothing can ask a question.
   Their output is in the log of the run once they are done (the last 400 lines). When the time is over they are stopped.
+  What they left running in the background is ended with them: start a service for something that should stay.
   A machine that is switched off or not started in the spec is handled as in a `configure` step.
 - **Commands run every time.** Unlike a module, a command does not look first whether there is something to do. For the state a
   machine should *have*, write a [module](modules.md); a command is for something that should *happen*.
@@ -2072,9 +2073,10 @@ stages:
 - **Secrets** go into `env` (*More variables* in the editor) for commands: `TOKEN: ${secret:name}`, used as `"$TOKEN"`. For a
   request they may be in the URL, the headers and the body. They are masked in the log. Each use needs an
   [approval](#secrets-the-secret-store), which you give by saving the job if you may read the secret. Changing the step, also its machines,
-  asks for it again.
+  ends it: your save renews it if you may read the secret, otherwise somebody who may has to approve it.
+  A URL that is a secret can go on behind it with a path: `${secret:hooks/base}/${folder}`.
 - **A request** never follows a redirect, and what the server answers is not shown: the log has the status code only. *Text in the answer*
-  makes the step fail when the text is missing. Proxer's own container (`localhost`) and link-local addresses are refused.
+  makes the step fail when the text is missing. Proxer's own container (`localhost` and its own addresses) and link-local addresses are refused.
 - **Waiting** for a URL accepts 2xx and 3xx unless `expect` says otherwise. When the time is over the step fails.
 
 ### The Runs page

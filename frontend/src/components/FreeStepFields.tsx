@@ -15,16 +15,22 @@ function Pairs({ label, hint, sep, value, placeholder, onChange }: {
     const i = l.indexOf(sep), v = l.slice(i + 1)
     return [l.slice(0, i).trim(), sep === ':' ? v.trim() : v]
   }))
+  // a value of several lines has no place in the text: it stays as it is, and can be taken out
+  const several = Object.entries(value ?? {}).filter(([, v]) => v.includes('\n'))
+  const single = Object.fromEntries(Object.entries(value ?? {}).filter(([, v]) => !v.includes('\n')))
   // what was typed counts while it says the same as the step: another step can take this place (moved up or down)
-  const text = JSON.stringify(parse(typed)) === JSON.stringify(value ?? {}) ? typed : Object.entries(value ?? {}).map(([k, v]) => `${k}${sep}${sep === ':' ? ' ' : ''}${v}`).join('\n')
+  const text = JSON.stringify(parse(typed)) === JSON.stringify(single) ? typed : Object.entries(single).map(([k, v]) => `${k}${sep}${sep === ':' ? ' ' : ''}${v}`).join('\n')
   const lines = text.split('\n').filter((l) => l.trim())
   const bad = lines.filter((l) => l.indexOf(sep) < 1)
   return (
     <Field label={label} hint={hint}>
       <textarea className="mono" rows={Math.max(2, Math.min(8, lines.length + 1))} spellCheck={false} value={text} placeholder={placeholder} onChange={(e) => {
         setText(e.target.value)
-        onChange(parse(e.target.value))
+        onChange({ ...Object.fromEntries(several), ...parse(e.target.value) })
       }} />
+      {several.map(([k]) => (
+        <span key={k} className="muted small"><code>{k}</code> has several lines and is kept as it is. <button type="button" className="link" onClick={() => onChange(Object.fromEntries(Object.entries(value ?? {}).filter(([n]) => n !== k)))}>Remove {k}</button></span>
+      ))}
       {bad.length > 0 && <span className="warn-text small" role="alert">Not saved, no “{sep}” in it: {bad.join(', ')}</span>}
     </Field>
   )
@@ -98,7 +104,7 @@ export function HttpFields({ o, onChange }: { o: HttpOpts; onChange: (o: HttpOpt
 
 /** The options of a job step `wait`. */
 export function WaitFields({ o, vms, onChange }: { o: WaitOpts; vms: MachineRef[]; onChange: (o: WaitOpts) => void }) {
-  const [picked, setByUrl] = useState(false)
+  const [picked, setByUrl] = useState(Boolean(o.url))
   const byUrl = o.url ? true : o.host || o.port ? false : picked
   const set = (patch: Partial<WaitOpts>) => onChange(clean({ ...o, ...patch }))
   return (
@@ -108,13 +114,13 @@ export function WaitFields({ o, vms, onChange }: { o: WaitOpts; vms: MachineRef[
         <label className="check"><input type="radio" checked={byUrl} onChange={() => { setByUrl(true); set({ host: undefined, port: undefined }) }} /> a URL that answers</label>
       </div>
       {byUrl ? <>
-        <Field label="URL" hint="Asked by Proxer"><input className="mono" value={o.url ?? ''} placeholder="https://cloud.example.com/status" onChange={(e) => set({ url: e.target.value.trim() })} /></Field>
+        <Field label="URL" hint="Asked by Proxer"><input className="mono" value={o.url ?? ''} placeholder="https://cloud.example.com/status" onChange={(e) => { setByUrl(true); set({ url: e.target.value.trim() }) }} /></Field>
         <Expect value={o.expect} fallback="2xx, 3xx" onChange={(expect) => set({ expect })} />
         <Verify value={o.verify} onChange={(verify) => set({ verify })} />
       </> : (
         <div className="row gap">
           <Field label="Machine or address" hint="A machine by its name, a host name or an address">
-            <input className="mono" list="wait-machines" value={o.host ?? ''} placeholder="db01" onChange={(e) => set({ host: e.target.value.trim() })} />
+            <input className="mono" list="wait-machines" value={o.host ?? ''} placeholder="db01" onChange={(e) => { setByUrl(false); set({ host: e.target.value.trim() }) }} />
             <datalist id="wait-machines">{vms.map((v) => <option key={v.name} value={v.name} />)}</datalist>
           </Field>
           <Field label="Port"><input type="number" min={1} max={65535} value={o.port ?? ''} placeholder="5432" onChange={(e) => set({ port: whole(e.target.value) })} /></Field>

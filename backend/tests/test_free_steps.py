@@ -1,6 +1,8 @@
 """Free job steps: own commands, a URL, waiting for a service. Params and secrets in them, and the approvals."""
+import ipaddress
 import json
 import socket
+import subprocess
 import time
 
 import httpx
@@ -21,6 +23,7 @@ from proxer.models import check_options
     ("command", {"run": "x", "timeout": 0}, "timeout"),
     ("http", {"url": "ftp://x/"}, "url"), ("http", {"url": "https://${host}/x"}, "url"),
     ("http", {"url": "https://user:pw@x.example/"}, "url"), ("http", {"url": "https://a.example${x}/"}, "url"),
+    ("http", {"url": "${secret:a/b}${x}"}, "url"), ("http", {"url": "${secret:a/b}.evil.example/"}, "url"),
     ("http", {"url": "https://x.example/a b"}, "url"), ("http", {"url": "x", "method": "TRACE"}, "method"),
     ("http", {"url": "https://x.example", "headers": {"Host": "y"}}, "Host"),
     ("http", {"url": "https://x.example", "headers": {"X": "a\nb"}}, "one line"),
@@ -36,6 +39,7 @@ def test_options_that_are_refused(action, options, error):
 def test_options():
     assert check_options("http", {"url": "https://x.example/${id}?t=${secret:a/b}", "expect": [200, "3xx"]})
     assert check_options("http", {"url": "${secret:hooks/ping}"})
+    assert check_options("http", {"url": "${secret:hooks/base}/${id}"})
     assert check_options("wait", {"host": "${machine}", "port": 22})
 
 
@@ -49,11 +53,37 @@ def test_fill_reads_no_value_as_a_reference():
     assert got == "${secret:y} ${b} ${other}" and seen == ["x"]
 
 
+def test_a_secret_in_json_ends_no_text():
+    secret = 'a"b\\c\nd'
+    got = freesteps.fill('{"t": "${secret:x}"}', {}, lambda *_: secret, freesteps._json)
+    assert json.loads(got) == {"t": secret}
+    assert freesteps.fill("${secret:x}", {}, lambda *_: "https://a.example/?b", freesteps._url) == "https://a.example/?b"
+
+
 def test_addresses_of_proxer_itself(monkeypatch):
     for host in ("127.0.0.1", "::1", "::ffff:127.0.0.1", "0.0.0.0", "169.254.169.254", "localhost"):
         with pytest.raises(freesteps.EngineError):
             freesteps.addresses(host, 80)
     assert freesteps.addresses("192.0.2.7", 80) == ["192.0.2.7"]
+    # the address of one of its network cards
+    monkeypatch.setattr(freesteps, "_own", lambda ip: str(ip) == "192.0.2.7")
+    with pytest.raises(freesteps.EngineError):
+        freesteps.addresses("192.0.2.7", 80)
+
+
+def test_own_address():
+    assert freesteps._own(ipaddress.ip_address("127.0.0.1"))
+    assert not freesteps._own(ipaddress.ip_address("192.0.2.7"))
+
+
+@pytest.mark.parametrize("run", ["sleep 47.11 & echo done", "(trap '' TERM; sleep 47.11; sleep 47.11) & echo done"])
+def test_nothing_goes_on_in_the_background(run):
+    started = time.monotonic()
+    res = LocalConnection().run(freesteps.command_script(run, {}, 20), timeout=30)
+    assert "done" in res.out and res.out.rstrip().endswith(f"{freesteps.END} 0")
+    assert time.monotonic() - started < 10
+    left = subprocess.run(["pgrep", "-fx", "sleep 47.11"], capture_output=True, text=True).stdout
+    assert left == ""
 
 
 @pytest.fixture
@@ -194,6 +224,20 @@ def test_wait_for_a_service(app, monkeypatch):
     assert status == "failed" and "did not answer within 1 seconds (HTTP 503)" in log
     c.answer = httpx.Response(302)
     assert run(c)[0] == "succeeded"
+
+
+def test_wait_ends_at_its_limit(app, monkeypatch):
+    c, given = app, []
+
+    def connect(address, timeout):
+        given.append(timeout)
+        time.sleep(1.2)
+        return socket.socket()
+    monkeypatch.setattr(freesteps.socket, "create_connection", connect)
+    save(c, "wait", {"host": "db", "port": 5432, "interval": 1, "timeout": 1})
+    status, log, _ = run(c)
+    assert status == "failed" and "did not answer within 1 seconds (too late)" in log
+    assert len(given) == 1 and given[0] <= 1
 
 
 def test_only_in_a_job(app):

@@ -1184,7 +1184,7 @@ STEP_ENV_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 HEADER_RE = re.compile(r"^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,100}$")
 # Behind the host anything goes; the host itself is written out, so that no param decides where a secret is sent.
 STEP_URL_RE = re.compile(r"^https?://[^\s/?#@$\\]+([/?#][^\s]*)?$")
-SECRET_URL_RE = re.compile(r"^\$\{secret:[^}\s]+\}[^\s]*$")
+SECRET_URL_RE = re.compile(r"^\$\{secret:[^}\s]+\}([/?#][^\s]*)?$")
 StatusCode = StrictInt | Literal["1xx", "2xx", "3xx", "4xx", "5xx"]
 
 
@@ -1249,7 +1249,7 @@ class HttpOpts(_Opts):
     def _url(cls, v: str) -> str:
         if not STEP_URL_RE.match(v) and not SECRET_URL_RE.match(v):
             raise ValueError("a URL like https://example.com/path, without a login and with the host written out, or "
-                             "one from the secret store: ${secret:name}")
+                             "one from the secret store: ${secret:name}, or ${secret:name}/path")
         _references("url", v)
         return v
 
