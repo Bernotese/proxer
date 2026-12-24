@@ -17,6 +17,7 @@ const AREAS: NavArea[] = [
   { id: 'apps', label: 'Apps', icon: 'grid', pages: [page('apps', 'Apps', 'grid')] },
   { id: 'machines', label: 'Machines', icon: 'machines', pages: [
     page('machines', 'Machines', 'machines'),
+    page('what-runs', 'What runs where', 'map'),
     page('updates', 'Updates', 'updates'),
     page('images', 'Images', 'image'),
   ] },

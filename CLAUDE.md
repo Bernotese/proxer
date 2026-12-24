@@ -54,6 +54,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/ipam.py         Subnets: who uses which address, the next free one (probed), `subnet` of a network card ->
                          address; ipam_api.py: its routes (/api/subnets)
   proxer/usage.py        What uses what: direct references of machines, modules and jobs (GET /api/usage/{kind}/{id})
+  proxer/whatruns.py     What runs where: per machine its apps, modules, DNS records, proxy hosts, NAS folders and jobs, each
+                         with where it is written down (GET /api/what-runs)
   proxer/updatecheck.py  Read-only check before an update of Proxer itself (GET /api/update); it starts nothing
   proxer/integrations/   Connections to external applications: registry + Provider/DnsProvider/TxtProvider
                          (__init__.py, dns.py), ProxyProvider (proxy.py), NasProvider (nas.py), the shared HTTP client
@@ -152,7 +154,7 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/login.ts           useLoginForm(): state of the login page and of the "session expired" dialog
   src/me.ts              Who is logged in; useRole() gives canWrite / admin / can(machine, right) for hiding
                          write actions
-  src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), VmList (`#/machines`: VMs, containers and hosts), VmEditor, HostEditor (+ Host*), Rollout,
+  src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), VmList (`#/machines`: VMs, containers and hosts), WhatRuns, VmEditor, HostEditor (+ Host*), Rollout,
                          Images, Updates + Vulns, Jobs + JobEditor, ImportVms, Apps (`#/apps`: list and the page of an app) + AppForm (add and change; the helpers and the chain are in src/apps.ts), the network area (Subnets = Addresses, Dns, Proxy, Certificates; ConnectionPage), Storage (Proxmox storages, NAS) + Backups + RestoreTests, Runs, Drift, Schedules, Modules + ModuleEditor + Hub, Secrets,
                          Integrations (= Connections) + IntegrationEditor, Variables, CodeBrowser,
                          History, Audit, Logs, Users, Account, Settings + Notifications (one file, settingsDraft.ts), Login

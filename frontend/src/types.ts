@@ -508,6 +508,21 @@ export type SpaceReport = {
   machines: ({ name: string } & SpaceFound)[]; storages: SpaceFound | null
   jobs: { id: string; name: string; enabled: boolean; schedules: string[] }[]
 }
+/** Where an entry of the page "What runs where" is written down. Without an id: not for this account. */
+export type RunsBy = { kind: 'job' | 'app' | 'connection' | 'machine' | 'baseline'; id: string; name: string }
+export type RunsRecord = { name: string; type: string; value: string; connection?: string; by: RunsBy }
+export type RunsProxy = { domains: string[]; target: string; connection?: string; by: RunsBy }
+export type RunsFolder = { path: string; kind: 'nfs' | 'smb' | 'folder' | 'volume'; share?: string; readonly?: boolean; open_to: string[]; connection?: string; by: RunsBy }
+export type RunsJob = { id: string; name: string; actions: string[]; enabled: boolean; schedules: string[] }
+export type RunsMachine = {
+  name: string; kind: 'vm' | 'container' | 'host'; address: string | null; started: boolean; tags: string[]
+  apps: { id: string; name: string; set: string; part: 'app' | 'database' }[]; modules: { id: string; name: string; by: RunsBy }[]
+  dns: RunsRecord[]; proxy: RunsProxy[]; nas: RunsFolder[]; jobs: RunsJob[]
+}
+export type WhatRuns = {
+  machines: RunsMachine[]; elsewhere: { dns: RunsRecord[]; proxy: RunsProxy[]; nas: RunsFolder[] }
+  unread: { id: string; name: string; error: string }[]
+}
 export type NodesInfo = { ok: boolean; error?: string; nodes?: Record<string, unknown>[]; storages?: ProxmoxStorage[]; bridges?: string[] }
 
 export type JobAction = 'plan' | 'apply' | 'configure' | 'check' | 'deploy' | 'destroy' | 'drift' | 'image-build' | 'power'

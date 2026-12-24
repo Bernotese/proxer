@@ -616,6 +616,7 @@ curl -s -H "$H" $P/api/hub                                   # modules, images a
 curl -s -H "$H" $P/api/hub/modules/docker                    # preview: inputs, shell lines, diff against the workspace
 curl -s -H "$H" -X POST $P/api/hub/modules/docker/install    # into modules/docker/ (with its requirements), one commit
 curl -s -H "$H" -H "$J" -X POST $P/api/hub/modules/docker/update -d '{"mode":"keep"}'   # mode only for a module changed here: keep | replace
+curl -s -H "$H" $P/api/what-runs                               # per machine: apps, modules, DNS records, proxy hosts, NAS folders, jobs; `by` = the file each is written in (apps and jobs: their `id`); ?machine=<name> for one
 curl -s -H "$H" $P/api/usage/machine/web01                   # what refers to it and what it refers to (also module/, job/): look before you remove or rename
 curl -s -H "$H" $P/api/variables                             # every input value per VM and where it comes from
 curl -s -H "$H" -H "$J" -X POST $P/api/drift/adopt -d '{"vm":"web01","field":"memory","expected":4096}'   # expected = the item's `current`; 409 if Proxmox changed

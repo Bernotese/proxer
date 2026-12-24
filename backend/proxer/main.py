@@ -176,6 +176,7 @@ from .vault import (
     generate_ssh_key,
     valid_name,
 )
+from .whatruns import WhatRuns
 
 log = logging.getLogger(__name__)
 
@@ -1656,6 +1657,21 @@ def get_space(request: Request) -> dict:
             "jobs": [{"id": j.id, "name": j.name or j.id, "enabled": j.enabled, "schedules": j.triggers.schedules}
                      for j in store.list_jobdefs()
                      if any(st.action == "space-check" for s in j.stages for st in s.steps) and _shows_def(request, j)]}
+
+
+@app.get("/api/what-runs")
+def get_what_runs(request: Request, machine: str | None = None) -> dict:
+    """What runs where, as the workspace wants it; nothing outside is asked. Per machine: ``apps``, ``modules``, ``dns``
+    (records that lead to it), ``proxy`` (hosts that forward to it), ``nas`` (folders it may mount) and ``jobs`` (that
+    work on it, with their actions). ``by`` = where an entry is written down: {kind: job, app, connection, machine or
+    baseline, id, name}. ``elsewhere``: records, proxy hosts and folders that lead to no machine of the workspace.
+    ``machine``: only this one, and nothing under ``elsewhere``. Limited accounts see their machines only."""
+    out = WhatRuns(store).report(_sees(request), lambda j: _shows_def(request, j), _machines(request) is not None)
+    if machine is None:
+        return out
+    if not (row := [m for m in out["machines"] if m["name"] == machine]):
+        raise HTTPException(404, "machine not found")
+    return {**out, "machines": row, "elsewhere": {k: [] for k in out["elsewhere"]}}
 
 
 @app.get("/api/vulns")

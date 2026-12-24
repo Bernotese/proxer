@@ -519,6 +519,15 @@ a.mrow-label:hover { color: var(--accent-ink); text-decoration: underline; text-
 .mrow-net { grid-area: net; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .mrow-load { grid-area: load; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
 .mrow-actions { grid-area: act; justify-self: end; }
+.wr-row { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 14px 24px; padding: 18px 16px; position: relative; }
+.wr-row + .wr-row { border-top: 1px solid var(--rule); }
+.wr-who { display: flex; gap: 12px; min-width: 0; } .wr-who > div { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.wr-cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(208px, 1fr)); gap: 18px 24px; align-items: start; }
+.wr-cells.wide { padding: 8px 16px 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
+.wr-cell { min-width: 0; font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.wr-cell h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: var(--fs-sm); }
+.wr-cell p { margin: 0; } .wr-cell ul { margin: 0; padding: 0; list-style: none; } .wr-cell li + li { margin-top: 2px; }
+.wr-group + .wr-group, .wr-group + p { margin-top: 8px; }
 .sub-line { font-size: var(--fs-xs); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sub-line > a { display: inline-block; padding-block: 3px; }
 .sub-line.wrap { white-space: normal; overflow-wrap: anywhere; }
@@ -531,6 +540,7 @@ a.mrow-label:hover { color: var(--accent-ink); text-decoration: underline; text-
   .mrow { align-items: start; grid-template-columns: 32px fit-content(55%) minmax(0, 1fr) 40px; grid-template-areas: 'kind id id act' '. state state state' '. net hw hw' '. load load load'; }
   .mlist-head, .mem { padding-left: 10px; padding-right: 10px; }
   .mrow { padding: 14px 10px; }
+  .wr-row { grid-template-columns: minmax(0, 1fr); padding: 16px 10px; } .wr-cells { grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); } .wr-cells.wide { padding: 8px 10px 12px; }
 }
 
 /* the actions of a row behind three dots (components/RowMenu.tsx) */
