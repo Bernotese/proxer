@@ -1,7 +1,7 @@
 import { liveState } from '../components/LiveStatus'
 import { machineHref } from '../machines'
 import { appHref, appState, waitingVersion } from '../apps'
-import type { AppOut, BackupOverview, CertificateOut, Drift, HostOut, Job, NasUpdate, ScheduleRow, ServiceMachine, StatusReport, UpdateReport, VMOut } from '../types'
+import type { AppOut, BackupOverview, CertificateOut, Drift, HostOut, Job, NasUpdate, ScheduleRow, ServiceMachine, SpaceReport, StatusReport, UpdateReport, VMOut } from '../types'
 import { runTitle } from './jobUtils'
 
 /** Pending package and container image updates of one machine. */
@@ -87,6 +87,8 @@ export type DashboardData = {
   /** updates of the NAS itself */
   nas?: NasUpdate[]
   apps?: AppOut[]
+  /** what the last space check found */
+  space?: SpaceReport | null
   /** workspace files Proxer cannot read: kind → file → error */
   broken: Record<string, Record<string, string>>
 }
@@ -108,7 +110,12 @@ export function attention(d: DashboardData, now: number): AttentionItem[] {
     const list = Object.keys(files)
     if (list.length) items.push({ key: `broken-${kind}`, tone: 'bad', text: `${plural(list.length, 'file')} in ${kind}/ cannot be read`, detail: names(list), href: '#/code', action: 'Open the code' })
   }
+  const full = [...(d.space?.machines ?? []).flatMap((m) => m.disks.filter((x) => x.low).map((x) => `${m.name} ${x.name} (${x.percent}%)`)),
+    ...(d.space?.storages?.disks ?? []).filter((x) => x.low).map((x) => `storage ${x.name} (${x.percent}%)`)]
+  if (full.length) items.push({ key: 'space', tone: 'warn', text: full.length === 1 ? 'A disk is almost full' : `${full.length} disks are almost full`, detail: names(full), href: '#/storage', action: 'See the storage' })
+  const unread = [...(d.space?.machines ?? []), d.space?.storages].some((x) => x?.error)
   for (const j of failedRuns(d.jobs, now)) {
+    if (j.action === 'space-check' && full.length && !unread) continue  // told with the disks
     if (j.action.startsWith('app-') && d.apps?.some((a) => a.last_run?.id === j.id && appState(a).tone === 'bad')) continue  // told by the app
     items.push({ key: `run-${j.id}`, tone: 'bad', text: `Run failed: ${runTitle(j)}`, href: `#/jobs/${j.id}`, action: 'See the run' })
   }

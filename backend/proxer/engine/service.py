@@ -31,7 +31,16 @@ from .servicechecks import ask_all, normalize
 from .ssh import Connection, SSHConnection
 from .steps import StepError
 from .survey import survey
-from .updates import UpdateReport, UpgradeOptions, collect, health, upgrade, wait_healthy
+from .updates import (
+    RUNNING_IMAGES,
+    UpdateReport,
+    UpgradeOptions,
+    collect,
+    health,
+    images_moved,
+    upgrade,
+    wait_healthy,
+)
 from .vms import (
     ApplyOptions,
     Plan,
@@ -415,6 +424,8 @@ class Engine:
                     if not res.failed and not cancelled(r):
                         for app, found in new_apps:
                             self.store.save_app_running(app.id, appupdate.record(app, found))
+                if not check_only and res.counts().get("changed"):
+                    self._images_now(vm, conn)
                 if was:
                     self.open.configured(vm.name, was, self.open.guest_of(vm, mods, baseline), res, check_only)
                 counts = ", ".join(f"{n} {k}" for k, n in sorted(res.counts().items())) or "nothing to do"
@@ -530,7 +541,7 @@ class Engine:
         if ok:
             self.store.save_app_running(app_id, appupdate.record(app, found))
         elif update:
-            r.log(f"! the update from {update.before} did not work. To go back: restore {' and '.join(app.machines)} "
+            r.log(f"! the update{_moves(app, update)} did not work. To go back: restore {' and '.join(app.machines)} "
                   f"from the backup (page Backups), and save the app "
                   + (f"with version {update.before}" if update.before != app.version else "as it was") + " again"
                   + ("; versions of its own are under `images` in its file, take the new ones out there"
@@ -548,7 +559,7 @@ class Engine:
 
     def _before_update(self, r: Reporter, app: App, update: appupdate.Update, running: dict, backup: bool) -> bool:
         """The backup an update starts with. Repeating an update that failed keeps the one from before it."""
-        r.log(f"… update of '{app.id}' from {update.before} to {app.version}"
+        r.log(f"… update of '{app.id}'{_moves(app, update)}"
               + (f" ({update.text})" if update.text else ""))
         if appupdate.has_backup(running, app, update):
             r.log("… the backup from before this update is there already")
@@ -582,8 +593,8 @@ class Engine:
             running = self.store.app_running(app.id)
             if update := appupdate.compare(running, app, found):
                 waiting |= {m.key for m in found.on(vm.name)}
-                r.log(f"! {vm.name}: the app '{app.id}' stays as it is. Its update from {update.before} to "
-                      f"{app.version} needs a backup first: run app-install")
+                r.log(f"! {vm.name}: the app '{app.id}' stays as it is. Its update{_moves(app, update)} "
+                      "needs a backup first: run app-install")
             elif app.machine == vm.name and (not running or running.get("set") != app.set
                                              or not running.get("installed") or running.get("removed")):
                 self._app_starts(app, found)
@@ -928,6 +939,20 @@ class Engine:
         except ProxmoxError as e:
             log.warning("no Proxmox client (%s): going on with the recorded addresses", e)
             return None
+
+    def _images_now(self, vm: Machine, conn: Connection) -> None:
+        """After a run that changed something: a version that was taken over is no news any more."""
+        if not any(c.get("newer") for c in (self.store.load_updates().get(vm.name) or {}).get("containers") or []):
+            return
+        try:
+            res = conn.run(RUNNING_IMAGES, timeout=60)
+        except Exception as e:  # noqa: BLE001 - only the list of the last check stays as it was
+            log.warning("%s: running images not read: %s", vm.name, type(e).__name__)
+            return
+        with self.store.lock:
+            report = self.store.load_updates().get(vm.name)
+            if res.rc == 0 and report and images_moved(report, res.out):
+                self.store.save_update(vm.name, report)
 
     def _record(self, r: Reporter, rep: UpdateReport) -> dict:
         data = rep.to_dict()
@@ -1385,6 +1410,11 @@ def _actor(r: Reporter) -> str:
     """Who reads or creates vault entries during a run: job:<id> (the reporter is the job)."""
     jid = getattr(r, "id", None)
     return f"job:{jid}" if isinstance(jid, str) and jid else "job"
+
+
+def _moves(app: App, update: appupdate.Update) -> str:
+    """Said of an update: from which version of the set to which. Nothing when only an image is another one."""
+    return f" from {update.before} to {app.version}" if update.before != app.version else ""
 
 
 def _short(v: object) -> str:

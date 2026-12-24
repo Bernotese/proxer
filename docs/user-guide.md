@@ -299,7 +299,7 @@ many there are. The page changes nothing itself; every part opens the page behin
 
 - **What needs you**, the worst first: Proxmox unreachable or without a token, machines that are not as specified,
   failed runs of the last 24 hours, hardware whose last connection check failed, services that do not answer, security
-  updates, pending reboots, certificates that failed or expire, missing or damaged backups, schedules that cannot run,
+  updates, pending reboots, disks that are almost full, certificates that failed or expire, missing or damaged backups, schedules that cannot run,
   drift, and workspace files that do not load. A failed run is gone from here once a later run of the same job on the
   same target has succeeded. Without anything to show the list is not there.
 - **Apps:** every [app](#apps-finished-applications): whether it answers, its last 24 hours, its machine and the last
@@ -1183,6 +1183,8 @@ Images of the same stack that come from the same publisher in the same version, 
 and the machine learning part of Immich, move together. **Back up … first** is ticked: when the backup
 fails, nothing is updated. Proxmox cannot back up a physical host, so do that yourself. Read the release notes before
 you start, above all for a major version: Proxer does not know them.
+
+After the run the version is gone from the list; the registries are asked again with the next check for updates.
 
 Not offered: a new major version of a database (PostgreSQL, MariaDB, MySQL, MongoDB; its data has to
 be moved), images pinned by digest, and tags without a version such as `latest`. A version set in the

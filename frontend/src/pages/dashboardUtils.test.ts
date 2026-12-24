@@ -57,6 +57,15 @@ describe('attention', () => {
     const d = data({ live: live({ a: st('running') }), vms: [vm('a')], jobs: [job('1', 'succeeded')], hosts: [host('nas', true)], updates: { a: report('a', {}) } })
     expect(attention(d, NOW)).toEqual([])
   })
+  it('names the disks that are almost full instead of the check that found them', () => {
+    const disk = (name: string, percent: number) => ({ name, type: 'ext4', size: 100, used: percent, free: 100 - percent, percent, limit: 85, low: percent >= 85 })
+    const found = (error: string | null, ...disks: ReturnType<typeof disk>[]) => ({ checked: NOW, read: NOW, error, disks })
+    const failed = job('1', 'failed', { action: 'space-check', target: null })
+    const d = data({ jobs: [failed], space: { machines: [{ name: 'db', ...found(null, disk('/', 92), disk('/srv', 10)) }], storages: found(null, disk('local', 87)), jobs: [] } })
+    expect(attention(d, NOW)).toEqual([expect.objectContaining({ key: 'space', tone: 'warn', text: '2 disks are almost full', detail: 'db / (92%), storage local (87%)' })])
+    d.space!.machines[0].error = 'not reachable'
+    expect(attention(d, NOW).map((i) => i.key)).toEqual(['run-1', 'space'])
+  })
   it('says that the token is missing, and does not blame the machines for it', () => {
     const d = data({ live: { configured: false, ok: false, error: 'no token', checked: NOW, vms: {} }, vms: [vm('a')] })
     expect(attention(d, NOW)).toEqual([expect.objectContaining({ key: 'proxmox', tone: 'warn', href: '#/settings/proxmox' })])
