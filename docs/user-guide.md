@@ -1086,7 +1086,8 @@ a printer. The search looks at everything: a domain, an app, a module or a job.
 
 The page shows what the workspace wants. Whether it is so already is on the page of each part (Rollout, DNS records, Proxy,
 Storage); only the time of the newest backup is read from Proxmox. A machine is found by its address, so an entry with an address Proxer does not know
-stands below. The same list is `GET /api/what-runs`.
+stands below. The same list is `GET /api/what-runs` (`?machine=` for one of them); the backups come from
+`GET /api/backups`.
 
 ### What depends on a machine, module or job
 

@@ -520,8 +520,9 @@ TOOLS: list[Tool] = [
                           "modules, the DNS records and proxy hosts that lead to it, the NAS folders it may mount and "
                           "the jobs that work on it (vm-backup among their actions = its backup). by = where an entry "
                           "is written down: job, app, connection, machine or baseline. elsewhere = what leads to no "
-                          "machine here.",
-         "GET", lambda a: "/api/what-runs", sample="/api/what-runs"),
+                          "machine here. machine = only this one: use it when there are many machines.",
+         "GET", lambda a: "/api/what-runs", {"machine": S},
+         query=lambda a: {"machine": a["machine"]} if a.get("machine") else {}, sample="/api/what-runs"),
     Tool("preview_image_update", "What taking over a newer version of a container image would change: `place` (app, "
                                  "machine or job, with the images and their versions), `run` that brings it to "
                                  "the machine, `backup` whether that run backs up first. container and tag come "

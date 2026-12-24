@@ -4,6 +4,8 @@ from __future__ import annotations
 from test_access import group, team, vm  # noqa: F401
 from test_api import env  # noqa: F401
 
+from proxer.whatruns import WhatRuns
+
 
 def save(c, path: str, body: dict) -> None:
     r = c.put(f"/api/{path}", json=body)
@@ -89,6 +91,41 @@ def test_a_connection_that_does_not_load_is_named(team):  # noqa: F811
     path.write_text(path.read_text().replace("zone: lab.example", "zone: 'not a zone'"))
     m, whole = runs(c)
     assert [u["id"] for u in whole["unread"]] == ["dns"] and m["test01"]["proxy"]
+    path.write_text("id: dns\nname: DNS\n")  # the file itself is broken
+    assert [u["id"] for u in runs(c)[1]["unread"]] == ["dns"]
+
+
+def test_one_name_with_two_addresses(team):  # noqa: F811
+    c, _ = team
+    connection(c, "dns", "pihole", {"zone": "lab.example", "records": [
+        {"name": "web", "type": "A", "value": "10.0.0.11"}, {"name": "web", "type": "AAAA", "value": "2001:db8::99"},
+        {"name": "alias", "type": "CNAME", "value": "web.lab.example"}]})
+    m, whole = runs(c)
+    assert [(d["name"], d["type"]) for d in m["test01"]["dns"]] == [
+        ("web.lab.example", "A"), ("alias.lab.example", "CNAME")]
+    assert [d["type"] for d in whole["elsewhere"]["dns"]] == ["AAAA"]
+
+
+def test_one_machine(team):  # noqa: F811
+    c, olga = team
+    lab(c)
+    group(c, ["test01"], "read")
+    r = c.get("/api/what-runs?machine=test02").json()
+    assert [x["name"] for x in r["machines"]] == ["test02"] and r["elsewhere"] == {"dns": [], "proxy": [], "nas": []}
+    assert c.get("/api/what-runs?machine=nope").status_code == 404
+    assert olga.get("/api/what-runs?machine=test02").status_code == 404
+
+
+def test_names_and_addresses_of_others_are_cut(team):  # noqa: F811
+    c, _ = team
+    what = WhatRuns(c.main.store)
+    row = what.rows["test01"]
+    by = {"kind": "app", "id": "secret-app", "name": "Secret"}
+    row["modules"] = [{"id": "postgresql-database@secret-app", "name": "Database", "by": by}]
+    row["dns"] = [{"name": "a.lab.example", "type": "A", "value": v, "by": by} for v in ("10.0.0.11", "10.0.0.12")]
+    got = what.report(lambda n: n == "test01", lambda j: False, True)["machines"][0]
+    assert got["modules"][0]["id"] == "postgresql-database" and "secret" not in str(got).lower()
+    assert [d["value"] for d in got["dns"]] == ["10.0.0.11", ""]
 
 
 def test_a_limited_account_sees_its_machines_and_nothing_about_others(team):  # noqa: F811

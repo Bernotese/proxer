@@ -6,8 +6,9 @@ import type { RunsMachine, WhatRuns as Report } from '../types'
 import WhatRuns from './WhatRuns'
 
 const api = vi.hoisted(() => ({ whatRuns: vi.fn(), backups: vi.fn() }))
+const role = vi.hoisted(() => ({ limited: false }))
 vi.mock('../api', () => ({ api }))
-vi.mock('../me', () => ({ useRole: () => ({ limited: false }) }))
+vi.mock('../me', () => ({ useRole: () => role }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 const job = { kind: 'job', id: 'names', name: 'Names' } as const
@@ -31,6 +32,7 @@ const row = (name: string) => document.querySelector(`article[aria-label="${name
 const cell = (name: string, title: string) => [...row(name)!.querySelectorAll('.wr-cell')].find((c) => c.querySelector('h3')!.textContent === title)
 
 beforeEach(async () => {
+  role.limited = false
   api.whatRuns.mockResolvedValue(report); api.backups.mockRejectedValue(new Error('offline'))
   const box = document.body.appendChild(document.createElement('div'))
   root = createRoot(box)
@@ -42,7 +44,7 @@ it('shows each part of a machine with where it comes from', () => {
   const dns = cell('web01', 'DNS records')!
   expect(dns.querySelectorAll('li')).toHaveLength(2)
   expect(dns.querySelectorAll('a[href="#/jobs/def/names"]')).toHaveLength(1)  // said once for both
-  expect(cell('web01', 'Software')!.textContent).toBe('SoftwareCompose app: picsapp Pictures1 from the baselineDockerapplied by Nightly (without a schedule)')
+  expect(cell('web01', 'Software')!.textContent).toBe('SoftwareCompose app: picsapp Pictures1 from the baselineDockerbaseline of every machineapplied by Nightly (without a schedule)')
   expect(cell('web01', 'Backup')!.textContent).toBe('Backupjob Save (switched off)')
   expect(cell('web01', 'Other jobs')!.textContent).toContain('updates')
   expect(cell('web01', 'Proxy hosts')).toBeUndefined()
@@ -64,4 +66,15 @@ it('finds a machine by anything that is on it', async () => {
   expect(document.body.textContent).toContain('printer.lab.example')
   await type('nothing like it')
   expect(document.body.textContent).toContain('Nothing here contains')
+})
+
+it('does not claim that no job exists when some can be hidden', async () => {
+  const m = machine('db01', { modules: [{ id: 'docker', name: 'Docker', by: { kind: 'machine', id: '', name: '' } }] })
+  api.whatRuns.mockResolvedValue({ ...report, machines: [m] })
+  const show = async () => { await act(async () => root.render(<WhatRuns key={String(role.limited)} />)); return row('db01')!.textContent }
+  await act(async () => root.render(null))
+  expect(await show()).toContain('No job backs it up')
+  role.limited = true
+  const text = await show()
+  expect(text).toContain('No job you can see backs it up'); expect(text).toContain('by no job you can see')
 })

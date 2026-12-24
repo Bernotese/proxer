@@ -64,8 +64,9 @@ const folder = (f: RunsFolder) => <>
   <span className="muted small"> {[{ nfs: 'NFS', smb: `SMB as ${f.share}`, folder: 'no share', volume: 'volume' }[f.kind], f.readonly && 'read-only', f.open_to.length > 0 && `for ${f.open_to.join(', ')}`].filter(Boolean).join(', ')}</span>
 </>
 
-function Machine({ m, backups }: { m: RunsMachine; backups: BackupOverview | null }) {
+function Machine({ m, backups, limited }: { m: RunsMachine; backups: BackupOverview | null; limited: boolean }) {
   const applied = m.jobs.filter((j) => j.actions.some((a) => SOFTWARE.includes(a)))
+  // a job that also works on other machines is not in the list of a limited account
   const backed = m.jobs.filter((j) => j.actions.includes('vm-backup'))
   const others = m.jobs.map((j) => ({ ...j, actions: j.actions.filter((a) => a !== 'vm-backup' && !SOFTWARE.includes(a)) })).filter((j) => j.actions.length > 0)
   const base = m.modules.filter((x) => x.by.kind === 'baseline')
@@ -95,16 +96,16 @@ function Machine({ m, backups }: { m: RunsMachine; backups: BackupOverview | nul
             </div>
           ))}
           {/* the same on almost every machine: there when somebody asks for it */}
-          {base.length > 0 && <details className="wr-group"><summary>{base.length} from the baseline</summary><p>{names(base)}</p></details>}
-          {m.modules.length > 0 && <p className="sub-line wrap">{applied.length > 0 ? <>applied by <Jobs jobs={applied} /></> : 'applied by hand, by no job'}</p>}
+          {base.length > 0 && <details className="wr-group"><summary>{base.length} from the baseline</summary><p>{names(base)}</p><p className="sub-line wrap"><By by={base[0].by} /></p></details>}
+          {m.modules.length > 0 && <p className="sub-line wrap">{applied.length > 0 ? <>applied by <Jobs jobs={applied} /></> : limited ? 'by no job you can see' : 'applied by hand, by no job'}</p>}
         </Cell>
-        <Entries look={LOOK.dns} title="DNS records" entries={m.dns} render={(d) => <><span className="mono">{d.name}</span>{d.type === 'CNAME' && <span className="muted small"> alias of {d.value}</span>}</>} />
+        <Entries look={LOOK.dns} title="DNS records" entries={m.dns} render={(d) => <><span className="mono">{d.name}</span>{d.type === 'CNAME' && <span className="muted small"> alias{d.value && ` of ${d.value}`}</span>}</>} />
         <Entries look={LOOK.proxy} title="Proxy hosts" entries={m.proxy} render={(p) => <><span className="mono">{p.domains.join(', ')}</span><span className="muted small"> to port {p.target.split(':').pop()}</span></>} />
         <Entries look={LOOK.nas} title="NAS folders" entries={m.nas} render={folder} />
         {m.kind !== 'host' && (
           <Cell look={LOOK.backup} title="Backup">
             {last.text && <p className={last.tone ? `${last.tone}-text` : undefined}>{last.text}</p>}
-            <p className="sub-line wrap">{backed.length > 0 ? <>job <Jobs jobs={backed} /></> : 'No job backs it up'}</p>
+            <p className="sub-line wrap">{backed.length > 0 ? <>job <Jobs jobs={backed} /></> : limited ? 'No job you can see backs it up' : 'No job backs it up'}</p>
           </Cell>
         )}
         {others.length > 0 && (
@@ -155,7 +156,7 @@ export default function WhatRuns() {
       )}
       {data.machines.length === 0 && <p className="muted">{limited ? 'No machine group gives you access to a machine yet.' : <>There is no machine yet. <a href="#/vms/new">Create the first one</a></>}</p>}
       {text && machines.length === 0 && !more && <p className="muted">Nothing here contains “{q.trim()}”.</p>}
-      {machines.length > 0 && <section className="mlist" aria-label="Machines">{machines.map((m) => <Machine key={m.name} m={m} backups={backups} />)}</section>}
+      {machines.length > 0 && <section className="mlist" aria-label="Machines">{machines.map((m) => <Machine key={m.name} m={m} backups={backups} limited={limited} />)}</section>}
       {more && (
         <section className="mlist" aria-label="Not about a machine">
           <div className="mlist-head"><h2>Not about a machine</h2><span>Leads to something Proxer has no machine for, or is open to more than its machines</span></div>

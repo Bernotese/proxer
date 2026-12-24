@@ -2,16 +2,18 @@
 proxy hosts that lead to it, the NAS folders it may mount, and the jobs that work on it, its backup among them.
 
 Worked out from the workspace on every call. It is what is *wanted*: nothing is asked, neither Proxmox nor a connection,
-so it also answers while one of them is down. Every entry has ``by``, where it is written down: a job, an app, the
-connection, the machine or the baseline.
+so it also answers while one of them is down. A module, record, proxy host or folder has ``by``, where it is written
+down: a job, an app, the connection, the machine or the baseline. Apps and jobs are such places themselves.
 """
 from __future__ import annotations
 
 import ipaddress
 from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .engine import dns, nas, proxy
+from .engine.modules import base_id
 from .integrations import IntegrationError, parse_config, provider_class
 from .integrations.dns import DnsConfig
 from .integrations.nas import NasConfig
@@ -49,6 +51,8 @@ class WhatRuns:
                                          "part": "app" if name == app.machine else "database"})
         for jd in self.jobs.values():
             self._job(jd)
+        for file, error in store.broken_integrations().items():
+            self.unread.append({"id": Path(file).stem, "name": Path(file).stem, "error": error})
         for integ in store.list_integrations():
             if integ.enabled:
                 self._connection(integ)
@@ -83,7 +87,7 @@ class WhatRuns:
             for key, _, origin in self.store.selections(m, baseline):
                 app = origin.removeprefix("app:") if origin.startswith("app:") else ""
                 by = _by("app", app, self._app_name(app)) if app else _by("machine" if origin == "vm" else origin)
-                self._put("modules", m.name, {"id": key, "name": name.get(key.split("@")[0], key), "by": by})
+                self._put("modules", m.name, {"id": key, "name": name.get(base_id(key), base_id(key)), "by": by})
         # modules a job brings along itself: they run on the machine without being in its file
         for jd in self.jobs.values():
             for step in (s for stage in jd.stages for s in stage.steps if s.modules and s.action != "check"):
@@ -121,19 +125,25 @@ class WhatRuns:
 
     def _dns(self, integ: Integration, cfg: DnsConfig) -> None:
         wanted, _ = dns.wanted_records(self.store, integ.id, cfg, self.store.vm_address)
-        machine: dict[str, str | None] = {}  # the machine a name leads to
-        for w in wanted:
+
+        def leads_to(w: Any) -> str | None:
             kind, _, ident = w.source.partition(":")
             app = self.apps.get(ident) if kind == "app" else None
-            machine[w.record.name] = ident if kind == "vm" else app.machine if app else \
+            return ident if kind == "vm" else app.machine if app else \
                 w.opts.vm if w.opts and w.opts.vm else self.at.get(w.record.value)
+
+        machine: dict[str, str] = {}  # the machine a name leads to; one name can have an A and an AAAA record
+        for w in wanted:
+            if there := leads_to(w):
+                machine.setdefault(w.record.name, there)
         names = {w.record.name: w.record.value for w in wanted if w.record.type == "CNAME"}
         for w in wanted:
             kind, _, ident = w.source.partition(":")
-            name, hops = w.record.name, 0
-            while not machine.get(name) and name in names and hops < 8:  # an alias leads where its target leads
+            name, hops, there = w.record.name, 0, leads_to(w)
+            # an alias leads where its target leads
+            while w.record.type == "CNAME" and not machine.get(name) and name in names and hops < 8:
                 name, hops = names[name].rstrip("."), hops + 1
-            self._put("dns", machine.get(name), {
+            self._put("dns", machine.get(name) if w.record.type == "CNAME" else there, {
                 "name": w.record.name, "type": w.record.type, "value": w.record.value,
                 "connection": integ.id, "by": self._of(w.job, ident if kind == "app" else None, integ)})
 
@@ -186,7 +196,8 @@ class WhatRuns:
     def report(self, sees: Callable[[str | None], bool], shows_job: Callable[[JobDef], bool],
                limited: bool) -> dict[str, Any]:
         """For one account. One that is limited to some machines gets their rows only, without the names of
-        connections, jobs and apps that reach further than it does."""
+        connections, of jobs that reach further than it does and of apps on other machines, and without addresses that
+        are not one of its machines (an app can be published through a proxy elsewhere)."""
         rows = [r for n, r in self.rows.items() if sees(n)]
         if not limited:
             return {"machines": rows, "elsewhere": self.elsewhere, "unread": self.unread}
@@ -197,7 +208,13 @@ class WhatRuns:
             by, out = e.get("by"), {k: v for k, v in e.items() if k != "connection"}
             hidden = by and (by["kind"] == "connection" or (by["kind"] == "job" and by["id"] not in jobs)
                              or (by["kind"] == "app" and by["id"] not in apps))
-            return {**out, "by": _by(by["kind"])} if hidden else out
+            if "value" in out and not sees(self.at.get(out["value"]) or None):
+                out["value"] = ""
+            if not hidden:
+                return out
+            if by["kind"] == "app" and "id" in out:  # the copy of a module has the name of its app
+                out["id"] = base_id(out["id"])
+            return {**out, "by": _by(by["kind"])}
 
         return {"machines": [{**r, "apps": [a for a in r["apps"] if a["id"] in apps],
                               "jobs": [j for j in r["jobs"] if j["id"] in jobs],

@@ -523,7 +523,7 @@ a.mrow-label:hover { color: var(--accent-ink); text-decoration: underline; text-
 .wr-row + .wr-row { border-top: 1px solid var(--rule); }
 .wr-who { display: flex; gap: 12px; min-width: 0; } .wr-who > div { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .wr-cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(208px, 1fr)); gap: 18px 24px; align-items: start; }
-.wr-cells.wide { padding: 8px 16px 14px; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+.wr-cells.wide { padding: 8px 16px 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
 .wr-cell { min-width: 0; font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .wr-cell h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: var(--fs-sm); }
 .wr-cell p { margin: 0; } .wr-cell ul { margin: 0; padding: 0; list-style: none; } .wr-cell li + li { margin-top: 2px; }

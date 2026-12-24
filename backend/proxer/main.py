@@ -1660,13 +1660,18 @@ def get_space(request: Request) -> dict:
 
 
 @app.get("/api/what-runs")
-def get_what_runs(request: Request) -> dict:
+def get_what_runs(request: Request, machine: str | None = None) -> dict:
     """What runs where, as the workspace wants it; nothing outside is asked. Per machine: ``apps``, ``modules``, ``dns``
     (records that lead to it), ``proxy`` (hosts that forward to it), ``nas`` (folders it may mount) and ``jobs`` (that
     work on it, with their actions). ``by`` = where an entry is written down: {kind: job, app, connection, machine or
     baseline, id, name}. ``elsewhere``: records, proxy hosts and folders that lead to no machine of the workspace.
-    Limited accounts see their machines only."""
-    return WhatRuns(store).report(_sees(request), lambda j: _shows_def(request, j), _machines(request) is not None)
+    ``machine``: only this one, and nothing under ``elsewhere``. Limited accounts see their machines only."""
+    out = WhatRuns(store).report(_sees(request), lambda j: _shows_def(request, j), _machines(request) is not None)
+    if machine is None:
+        return out
+    if not (row := [m for m in out["machines"] if m["name"] == machine]):
+        raise HTTPException(404, "machine not found")
+    return {**out, "machines": row, "elsewhere": {k: [] for k in out["elsewhere"]}}
 
 
 @app.get("/api/vulns")
