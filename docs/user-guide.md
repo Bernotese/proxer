@@ -1184,6 +1184,8 @@ and the machine learning part of Immich, move together. **Back up … first** is
 fails, nothing is updated. Proxmox cannot back up a physical host, so do that yourself. Read the release notes before
 you start, above all for a major version: Proxer does not know them.
 
+After the run the version is gone from the list; the registries are asked again with the next check for updates.
+
 Not offered: a new major version of a database (PostgreSQL, MariaDB, MySQL, MongoDB; its data has to
 be moved), images pinned by digest, and tags without a version such as `latest`. A version set in the
 baseline is changed on the Baseline page, because every machine gets it. Proxer asks the registries

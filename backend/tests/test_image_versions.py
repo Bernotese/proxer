@@ -364,3 +364,48 @@ def test_an_app_file_takes_only_versions():
     for bad in ({"a/b": "x y"}, {"a/b": "1\nprivileged: true"}, {"a/b": ""}, {"ghcr.io/a/b:1.0": "1.1"}):
         with pytest.raises(ValidationError):
             App(**ok, images=bad)
+
+
+def test_what_was_taken_over_is_no_news_after_the_run(c, monkeypatch):
+    """The run that brings the version updates the list of the last check, and one that changes nothing does not ask."""
+    from proxer.engine import NullReporter, service
+    from proxer.engine.modules import RunResult, StepResult
+    from proxer.engine.ssh import Result
+
+    vm = c.get("/api/vms/web").json()["vm"]
+    vm["modules"] = [{"id": "compose-app", "inputs": {"name": "pics", "compose": STACK}}]
+    assert c.put("/api/vms/web", json=vm).status_code == 200
+    _report(c, "pics")
+    report = c.main.store.load_updates()["web"]
+    c.main.store.save_update("web", {**report, "summary": {"images_newer": 3, "images_outdated": 0}})
+    status, asked = ["ok"], []
+
+    class Guest:
+        def run(self, script, timeout=0):
+            asked.append(script)
+            return Result(0, "server|ghcr.io/pics/server:v1.1.0\nml|ghcr.io/pics/ml:v1.1.0\ncache|1a2b3c\n", "")
+    monkeypatch.setattr(c.main.engine, "guest", lambda *a, **k: Guest())
+    monkeypatch.setattr(c.main.engine, "_not_now", lambda *a: (None, None))
+    monkeypatch.setattr(service, "run_modules", lambda *a, **k: RunResult(
+        vm="web", results=[StepResult("compose-app", "compose.yaml", status[0])]))
+
+    def after():
+        c.main.engine.configure(NullReporter(), ["web"])
+        data = c.main.store.load_updates()["web"]
+        return data["summary"]["images_newer"], {x["name"]: [n["tag"] for n in x["newer"]] for x in data["containers"]}
+    assert after()[0] == 3 and asked == []
+    status[0] = "changed"
+    # the image of the last one cannot be told from what docker says: it stays as it was
+    assert after() == (2, {"server": ["v2.0.0"], "ml": [], "cache": ["8.1"]})
+
+
+def test_a_version_waiting_for_its_run_names_its_own_stack(c):
+    vm = c.get("/api/vms/web").json()["vm"]
+    vm["modules"] = [{"id": "compose-app", "inputs": {"name": "other", "compose": STACK.replace("v1.0.0", "v1.1.0")}}]
+    assert c.put("/api/vms/web", json=vm).status_code == 200
+    job = {"name": "Stack", "action": "configure", "hosts": {"names": ["web"]},
+           "modules": [{"id": "compose-app", "inputs": {"name": "pics", "compose": STACK.replace("v1.0.0", "v1.1.0")}}]}
+    r = c.put("/api/job-defs/pics", json={"id": "pics", "name": "Pics", "stages": [{"name": "s", "steps": [job]}]})
+    assert r.status_code in (200, 201), r.text
+    _report(c, "pics")
+    assert "already saved (job)" in _post(c, preview=True).json()["detail"]

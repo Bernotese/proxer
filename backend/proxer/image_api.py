@@ -66,22 +66,22 @@ def find(store: Store, vm: Machine, project: str | None, wanted: Wanted) -> tupl
     spots: list[tuple[bool, Place]] = []
     why = "Proxer does not manage this container's version: it is not in a compose file or image field of the " \
           "workspace. Change it where the container was set up."
-    ahead = set()
+    ahead: set[tuple[bool, str]] = set()
 
     def look(kind: str, ident: str, key: str, inputs: dict[str, Any], also: list[str]) -> None:
         nonlocal why
         _, changes = raise_inputs(inputs, wanted)
+        mine = project is not None and (inputs.get("name") == project or key.partition("@")[2] == project)
         if changes and kind == "baseline":
             why = f"The version is in the baseline (module {key}), which every machine gets. " \
                   "Change it on the Baseline page."
         elif changes:
-            mine = project is not None and (inputs.get("name") == project or key.partition("@")[2] == project)
             spots.append((mine, Place(kind=kind, id=ident, module=key, changes=changes, also=also)))
         for v in inputs.values():
             for image in images_in(v, str(inputs.get("env") or "")) if isinstance(v, str) and "services:" in v else []:
                 ref = parse_ref(image)
                 if ref and ref.name in wanted and ref.tag == wanted[ref.name][1]:
-                    ahead.add(f"app {ident}" if kind == "app" else vm.name if kind == "machine" else kind)
+                    ahead.add((mine, f"app {ident}" if kind == "app" else vm.name if kind == "machine" else kind))
 
     for key, inputs, origin in store.selections(vm):
         kind, _, ident = origin.partition(":")
@@ -97,7 +97,8 @@ def find(store: Store, vm: Machine, project: str | None, wanted: Wanted) -> tupl
                 look("job", jd.id, m.key, m.inputs, sorted(also - {vm.name}))
     if not spots:
         if ahead:
-            why = f"This version is already saved ({', '.join(sorted(ahead))}) and waits for its run."
+            own = [name for mine, name in sorted(ahead) if mine or not any(m for m, _ in ahead)]
+            why = f"This version is already saved ({', '.join(own)}) and waits for its run."
         return None, why
     return max(spots, key=lambda s: s[0])[1], ""
 

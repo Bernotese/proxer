@@ -32,6 +32,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from . import Reporter
+from .imageversions import has_version, newer, parse_ref
 from .servicechecks import ask_all
 from .ssh import Connection, Result
 from .steps import APT_ENV
@@ -506,6 +507,29 @@ def wait_back(conn: Connection, sleep: Callable[[float], None] = time.sleep, lim
         sleep(10)
         waited += 10
     return False
+
+
+# --- after a run that took over a newer version ----------------------------------------------------
+RUNNING_IMAGES = "docker ps --format '{{.Names}}|{{.Image}}' 2>/dev/null"
+
+
+def images_moved(report: dict[str, Any], out: str) -> bool:
+    """Bring the containers of the last check up to date with the images that run now (``RUNNING_IMAGES``): of the newer
+    versions stay those that are newer still. The registries are not asked again. True when something is different."""
+    now = dict(line.split("|", 1) for line in out.splitlines() if "|" in line)
+    moved = False
+    for c in report.get("containers") or []:
+        image = now.get(c["name"], c["image"])
+        old, new = parse_ref(c["image"]), parse_ref(image)
+        if image == c["image"] or not old or not new or new.name != old.name or not has_version(image):
+            continue
+        c.update(image=image, status="current", note="", newer=newer(image, [n["tag"] for n in c.get("newer") or []]))
+        moved = True
+    if moved and report.get("summary"):
+        states = [c["status"] for c in report["containers"]]
+        report["summary"] |= {"images_newer": sum(bool(c.get("newer")) for c in report["containers"]),
+                              "images_outdated": sum(s in ("outdated", "recreate") for s in states)}
+    return moved
 
 
 # --- health check (staged updates) ---------------------------------------------------------------
