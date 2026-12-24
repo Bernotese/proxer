@@ -299,7 +299,7 @@ many there are. The page changes nothing itself; every part opens the page behin
 
 - **What needs you**, the worst first: Proxmox unreachable or without a token, machines that are not as specified,
   failed runs of the last 24 hours, hardware whose last connection check failed, services that do not answer, security
-  updates, pending reboots, certificates that failed or expire, missing or damaged backups, schedules that cannot run,
+  updates, pending reboots, disks that are almost full, certificates that failed or expire, missing or damaged backups, schedules that cannot run,
   drift, and workspace files that do not load. A failed run is gone from here once a later run of the same job on the
   same target has succeeded. Without anything to show the list is not there.
 - **Apps:** every [app](#apps-finished-applications): whether it answers, its last 24 hours, its machine and the last
