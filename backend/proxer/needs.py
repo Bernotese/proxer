@@ -214,10 +214,10 @@ def state_of(needs: list[dict[str, Any]], used: bool) -> str:
 
 @dataclass
 class Live:
-    """What Proxmox said. ``error``: it did not answer, then the rest is empty."""
+    """What Proxmox said. ``error``: a question it did not answer; what was not asked after it is None or empty."""
     error: str = ""
     storages: list[dict] | None = None
-    may_backup: bool = False
+    may_backup: bool | None = None
     templates: bool = False
     test_network: str | None = None
     built: list[str] | None = None
@@ -230,7 +230,7 @@ def ask_proxmox(engine: Engine) -> Live:
         try:
             live.storages = backup_storages(c)
             perms = c.get("/access/permissions") or {}
-            live.may_backup = any((v or {}).get("VM.Backup") for k, v in perms.items()
+            live.may_backup = any("VM.Backup" in (v or {}) for k, v in perms.items()
                                   if k in ("/", "/vms", f"/pool/{s.proxmox_pool}"))
             live.templates = any("vztmpl" in str(x.get("content") or "").split(",")
                                  for x in c.get(f"/nodes/{s.default_node}/storage") or [])
@@ -240,7 +240,7 @@ def ask_proxmox(engine: Engine) -> Live:
         live.built = sorted(i for i, versions in engine.image_versions().items() if versions)
     except (ProxmoxError, EngineError) as e:
         log.debug("needs: Proxmox did not answer: %s", type(e).__name__)
-        return Live(error=str(e))
+        live.error = str(e)  # what it said before that still counts
     return live
 
 
@@ -339,6 +339,8 @@ class Checker:
                 return say(False, f"the storage {name} is not in Proxmox yet", "Finish the setup")
             if not any(s["enabled"] and s["active"] for s in rows):
                 return say(False, f"Proxmox cannot use the storage {name} right now")
+        if self.live.may_backup is None:
+            return say(None, f"Proxmox did not say: {self.live.error}")
         if not self.live.may_backup:
             return say(False, "Proxer's account on Proxmox may not back up machines yet", "Finish the setup")
         return say(True, ", ".join(names))

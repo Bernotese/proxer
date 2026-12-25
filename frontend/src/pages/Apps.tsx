@@ -210,12 +210,14 @@ function UpdateDialog({ a, version, machines, host, onClose, onStart }: { a: App
   const [wanted, setBackup] = useState(true)
   const backup = wanted && !host
   const { features } = useNeeds()
-  const gap = backup ? blocker(features?.find((f) => f.id === 'app_updates')) : undefined
+  const gap = backup && !a.backed_up ? blocker(features?.find((f) => f.id === 'app_updates')) : undefined
+  const others = machines.filter((m) => m !== host).join(' and ')
   const [busy, setBusy] = useState(false)
   return (
     <Modal title={`Update ${a.name} from ${a.running} to ${version}`} onClose={onClose}>
       <label className="check"><input type="checkbox" checked={backup} disabled={!!host} onChange={(e) => setBackup(e.target.checked)} /> Back up {machines.join(' and ')} first</label>
-      <p className="muted small">{host ? `${host} is a physical host, which Proxmox cannot back up. Back it up yourself before you start.`
+      <p className="muted small">{host ? `${host} is a physical host, which Proxmox cannot back up. Back it up yourself before you start.${others && ` The update makes no backup of ${others} either: start one on the page Backups first.`}`
+        : backup && a.backed_up ? 'The backup from an earlier try of this update is less than a day old and is used.'
         : backup ? 'When the backup fails, nothing is updated. It holds the whole machine, but not data on a NAS.' : 'Without a backup there is no way back when the new version changes the data.'}</p>
       {gap && <NoBackupPlace need={gap} />}
       <div className="row gap modal-foot"><Badge>{a.running} → {version}</Badge><span className="grow" /><button onClick={onClose}>Cancel</button>

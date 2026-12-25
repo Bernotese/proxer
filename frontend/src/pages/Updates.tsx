@@ -108,7 +108,7 @@ export default function Updates() {
         </div>
       </header>
       <ErrorBox error={error} />
-      <GoodToKnow ids={['updates', 'image_updates']} warn />
+      <GoodToKnow ids={['updates', 'image_updates']} warn after={reports} />
       <div className="upd-tiles">
         {tiles.map(([label, value, cls]) => (
           <div key={label} className={`upd-tile ${cls}`}><span className="upd-tile-value">{value}</span><span className="muted small">{label}</span></div>

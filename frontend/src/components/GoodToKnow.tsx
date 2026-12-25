@@ -35,10 +35,10 @@ export function FeatureFacts({ f }: { f: Feature }) {
 /**
  * One line under the head of a page that opens to what its functions need and what to know before relying on them.
  * `warn`: also say it above, without a click, when a function is in use and something it needs is missing. A page
- * that shows this itself leaves it out.
+ * that shows this itself leaves it out. `after`: ask again when this changes, for what a run finds.
  */
-export default function GoodToKnow({ ids, warn }: { ids: string[]; warn?: boolean }) {
-  const { features, error } = useNeeds()
+export default function GoodToKnow({ ids, warn, after }: { ids: string[]; warn?: boolean; after?: unknown }) {
+  const { features, error } = useNeeds(after)
   const mine = ids.map((id) => features?.find((f) => f.id === id)).filter((f) => f !== undefined)
   // an account limited to some machines does not get every function
   if (error || (features && !mine.length)) return null

@@ -982,10 +982,11 @@ export type AppSpec = {
   needs: { database?: DatabaseChoice | null }; address: AppAddress
   images?: Record<string, string>  // versions of its own, newer than those of the set
 }
-/** GET /api/apps. `running`: the version that is installed, null before the first app-install. `update`: a newer one in the workspace. */
+/** GET /api/apps. `running`: the version that is installed, null before the first app-install. `update`: a newer one in the workspace.
+ * `backed_up`: an earlier try of the update that waits made its backup, the next one uses it. */
 export type AppOut = {
   app: AppSpec; name: string; running: string | null; url: string; problem: string; modules: string[]; shared: string[]; update: string | null
-  secrets_set: string[]; own_images?: string[]; status: 'ok' | 'failed' | 'unknown' | 'none'; checks: (ServiceCheck & { machine: string })[]
+  backed_up?: boolean; secrets_set: string[]; own_images?: string[]; status: 'ok' | 'failed' | 'unknown' | 'none'; checks: (ServiceCheck & { machine: string })[]
   last_run: { id: string; action: JobAction; status: JobStatus; created: number } | null
 }
 export type AppsReport = { apps: AppOut[]; broken: Record<string, string> }

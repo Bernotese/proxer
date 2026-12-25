@@ -20,7 +20,11 @@ export function seen<T>(url: string): T | null {
 }
 
 /** After every write; a login and a logout are writes too. */
-export function forget() { last.clear(); asking.clear(); writes++ }
+export function forget() { last.clear(); asking.clear(); writes++; written.forEach((f) => f()) }
+
+const written = new Set<() => void>()
+/** Calls `f` after every write, until the returned function is called. */
+export function onWrite(f: () => void) { written.add(f); return () => { written.delete(f) } }
 
 /** Changes with every write: an answer asked for before one is not kept. */
 export const age = () => writes

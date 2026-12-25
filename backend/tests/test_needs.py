@@ -13,6 +13,7 @@ from test_api import env  # noqa: F401
 from proxer.engine import restoretest
 from proxer.models import App
 from proxer.needs import DOCS, FEATURES, LIMITED, Checker, need, state_of
+from proxer.proxmox import ProxmoxError
 
 GUIDE = Path(__file__).parents[2] / "docs" / "user-guide.md"
 CHANNEL = {"type": "ntfy", "name": "Phone", "url": "https://ntfy.example", "topic": "proxer"}
@@ -131,6 +132,17 @@ def test_without_proxmox_nothing_is_called_missing(lab):
     assert found["app_updates"]["state"] == "unknown"
     assert one(found["restore_tests"], "The isolated")["state"] == "unknown"
     assert one(found["machines"], "Proxmox answers")["state"] == "missing"
+
+
+def test_a_known_gap_stays_when_a_later_question_fails(lab, monkeypatch):
+    def broken():
+        raise ProxmoxError("timeout")
+
+    connection(lab, "pbs", "pbs", datastore="backup", storage="pbs")
+    monkeypatch.setattr(lab.main.engine, "image_versions", broken)
+    found = features(lab)
+    assert found["app_updates"]["needs"][0]["detail"] == "the storage pbs is not in Proxmox yet"
+    assert one(found["machines"], "Proxmox")["state"] == "missing"
 
 
 def test_backups_of_the_machines(lab):

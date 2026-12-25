@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ImageVersionDialog } from '../components/ImageVersions'
 import GoodToKnow from '../components/GoodToKnow'
+import { forget } from '../answers'
 import type { Feature, Need, UpdateContainer } from '../types'
 import Requirements from './Requirements'
 
@@ -45,6 +46,14 @@ it('says on a page what is missing, only where asked to and without a link to th
   window.location.hash = '#/backups'
   await show(<GoodToKnow key="again" ids={['app_updates']} />)
   expect(box.querySelector('.need-go')).toBeNull()
+})
+
+it('asks again after a write', async () => {
+  api.needs.mockResolvedValue({ features: [feature('dns', 'unused', [need('B', 'missing')])] })
+  await show(<GoodToKnow ids={['dns']} />)
+  api.needs.mockResolvedValue({ features: [feature('dns', 'ready', [need('B', 'ok')])] })
+  await act(async () => forget())
+  expect(box.querySelector('summary')!.textContent).toBe('Good to know')
 })
 
 it('shows nothing for a function the account does not get, or when it cannot be read', async () => {

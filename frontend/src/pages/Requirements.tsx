@@ -3,6 +3,7 @@ import { api } from '../api'
 import { FeatureFacts } from '../components/GoodToKnow'
 import { Card, ErrorBox, Led, PageSkeleton, type Tone } from '../components/ui'
 import { missing, useNeeds } from '../needs'
+import { useRole } from '../me'
 import type { Feature } from '../types'
 
 const GROUPS: { state: Feature['state']; title: string; tone: Tone | 'none'; about: string }[] = [
@@ -15,6 +16,7 @@ const GROUPS: { state: Feature['state']; title: string; tone: Tone | 'none'; abo
 
 /** Every function with what it needs, so that it is clear what is still missing and what rests on what. */
 export default function Requirements() {
+  const { limited } = useRole()
   const known = useNeeds()
   const [asked, setAsked] = useState<Feature[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -30,7 +32,7 @@ export default function Requirements() {
       <header className="page-head">
         <div>
           <h1>Requirements</h1>
-          <p>What each function of Proxer needs, what is still missing, and what to know before you rely on it. Whether Proxer itself is ready for the first machine is under <a href="#/settings/ready">Ready to deploy?</a></p>
+          <p>What each function of Proxer needs, what is still missing, and what to know before you rely on it.{!limited && <> Whether Proxer itself is ready for the first machine is under <a href="#/settings/ready">Ready to deploy?</a></>}</p>
         </div>
         <button disabled={busy} onClick={again}>{busy ? 'Checking…' : 'Check again'}</button>
       </header>

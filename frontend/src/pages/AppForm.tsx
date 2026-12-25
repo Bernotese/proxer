@@ -283,7 +283,7 @@ export default function AppForm({ set: setId, id, version }: { set?: string; id?
                 </select></Field>}
                 {!net.dns.length && <p className="muted small">No DNS connection covers this name, so you set the record yourself. <a href="#/integrations/new">Add a connection</a></p>}
                 {!net.proxy.length && <p className="muted small">No proxy is connected: the port of the app stays in the address, and there is no certificate. <a href="#/integrations/new">Add a connection</a></p>}
-                {a.proxy && !net.certificates.length && !net.new_certificate.length && <p className="muted small">No certificate covers this name. A new one needs a DNS connection that can set TXT records, such as Cloudflare or Technitium.</p>}
+                {a.proxy && !net.certificates.some((c) => !c.proxy || c.proxy === a.proxy) && !net.new_certificate.length && <p className="muted small">No certificate covers this name. A new one needs a DNS connection that can set TXT records, such as Cloudflare or Technitium.</p>}
                 {[...net.dns, ...net.proxy].filter((x) => x.error).map((x) => <p key={x.connection} className="warn-text small">{x.connection} cannot be read: {x.error}</p>)}
                 <details className="more-fields"><summary>More</summary><div className="form">
                   <Field label="Record points to" hint="Empty: to the proxy, or to the machine without one."><input className="mono" value={a.target} onChange={(e) => address({ target: e.target.value.trim() })} /></Field>

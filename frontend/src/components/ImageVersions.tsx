@@ -22,7 +22,9 @@ export function ImageVersionDialog({ machine, host, container, onClose }: { mach
   const [saved, setSaved] = useState<ImageUpdate['run'] | null>(null)  // the run can be started again without saving twice
   const backs = plan?.back_up.join(', ') || machine
   const { features } = useNeeds()
-  const gap = backup && !saved && plan?.back_up.length ? blocker(features?.find((f) => f.id === 'image_updates')) : undefined
+  const app = plan?.place.kind === 'app'
+  const done = !!saved && !app  // its backup was made before it was saved; an app-install makes it in its run
+  const gap = backup && !done && plan?.back_up.length ? blocker(features?.find((f) => f.id === 'image_updates')) : undefined
   const major = versions.find((v) => v.tag === tag)?.major
 
   useEffect(() => {
@@ -36,7 +38,6 @@ export function ImageVersionDialog({ machine, host, container, onClose }: { mach
     if (!plan) return
     let run = saved
     setError(null)
-    const app = plan.place.kind === 'app'
     try {
       // an app-install backs up by itself; for the others the backup comes before anything is saved
       if (!run) {
@@ -78,7 +79,7 @@ export function ImageVersionDialog({ machine, host, container, onClose }: { mach
             : 'Read the release notes first: some versions need more than a new image.'}
             {plan.place.kind === 'app' && ' The app set was made for the version it names. When the set catches up, its version counts again.'}</p>
           {!plan.back_up.length ? <p className="muted small">A physical host cannot be backed up by Proxmox: back it up yourself first.</p>
-            : <label className="check"><input type="checkbox" checked={backup} disabled={!!busy || !!saved} onChange={(e) => setBackup(e.target.checked)} />
+            : <label className="check"><input type="checkbox" checked={backup} disabled={!!busy || done} onChange={(e) => setBackup(e.target.checked)} />
                 <span>Back up {backs} first <span className="muted small">{backup ? '(when the backup fails, nothing is updated)' : '(without one there is no way back when the new version changes the data)'}</span></span></label>}
           {gap && <NoBackupPlace need={gap} />}
         </>}
