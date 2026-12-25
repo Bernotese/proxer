@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import hashlib
+import lzma
+import shutil
 from pathlib import Path
 
 import httpx
@@ -10,8 +12,9 @@ from . import EngineError, Reporter
 
 
 def fetch(url: str, dest: Path, algo: str, digest: str, label: str, report: Reporter,
-          http: httpx.Client | None = None, https_only: bool = True) -> None:
-    """Stream the file into the shared storage and check it before Proxmox ever sees it."""
+          http: httpx.Client | None = None, https_only: bool = True, unpack: bool = False) -> None:
+    """Stream the file into the shared storage and check it before Proxmox ever sees it. ``unpack``: the file is a
+    qcow2 disk packed with xz; it is unpacked after the check (the checksum is that of the packed file)."""
     report.log(f"… {label}: downloading {url}")
     part = dest.with_name(f".{dest.name}.part")  # hidden, and with another ending: Proxmox ignores it
     h = hashlib.new(algo)
@@ -41,6 +44,29 @@ def fetch(url: str, dest: Path, algo: str, digest: str, label: str, report: Repo
         part.unlink(missing_ok=True)
         raise EngineError(f"{label}: checksum mismatch for {url} ({algo} {h.hexdigest()[:16]}… instead of "
                           f"{digest[:16]}…); the download was deleted")
+    if unpack:
+        report.log(f"… {label}: verified, unpacking")
+        part = unpack_disk(part, dest.with_name(f".{dest.name}.raw.part"), label)
     part.chmod(0o644)
     part.replace(dest)
     report.log(f"✔ {label}: downloaded and verified ({size // 2**20} MiB, {algo})")
+
+
+def unpack_disk(packed: Path, raw: Path, label: str) -> Path:
+    """The qcow2 disk out of an .xz file. The packed file is deleted, whatever comes of it."""
+    try:
+        with lzma.open(packed) as src, raw.open("wb") as out:
+            head = src.read(4)
+            if head != b"QFI\xfb":
+                raise EngineError(f"{label}: the downloaded .xz file holds no qcow2 disk")
+            out.write(head)
+            shutil.copyfileobj(src, out, 2**20)
+    except (lzma.LZMAError, EOFError, OSError) as e:
+        raw.unlink(missing_ok=True)
+        raise EngineError(f"{label}: cannot unpack the download: {e}") from e
+    except EngineError:
+        raw.unlink(missing_ok=True)
+        raise
+    finally:
+        packed.unlink(missing_ok=True)
+    return raw

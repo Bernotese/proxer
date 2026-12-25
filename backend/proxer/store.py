@@ -31,7 +31,7 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import yaml
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from . import yamlcache
 from .engine import appsets
@@ -51,10 +51,12 @@ from .models import (
     App,
     Baseline,
     Certificate,
+    Disk,
     DiskLayout,
     Host,
     HostScope,
     Image,
+    ImageVMDefaults,
     Integration,
     JobDef,
     Machine,
@@ -84,6 +86,7 @@ COMMIT_RE = re.compile(r"^[0-9a-f]{4,40}$")  # a commit hash, short or full: the
 DIFF_MAX_FILES, DIFF_MAX_LINES, DIFF_MAX_BYTES = 50, 400, 256 * 1024
 PENDING_COMMITS = "pending-commits.json"  # in .proxer/: changes that are saved but not committed yet
 log = logging.getLogger(__name__)
+_BOOL = TypeAdapter(bool)
 FILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 
 
@@ -425,7 +428,9 @@ class Store:
     def selections(self, vm: Machine, baseline: Baseline | None = None) -> list[tuple[str, dict, str]]:
         """The modules that run on a VM: (key, inputs, 'baseline'|'vm'|'app:<id>'), baseline ones first, those of
         its apps last. The key is the module's id, or ``<id>@<instance>`` for one of several copies. An app that
-        does not work out (app_problems) has no modules here."""
+        does not work out (app_problems) has no modules here. An appliance has none at all."""
+        if vm.appliance:
+            return []
         b = baseline if baseline is not None else self.load_baseline()
         own = [(m.key, m.inputs, "vm") for m in vm.modules]
         taken = {m.key for m in vm.modules}
@@ -682,11 +687,38 @@ class Store:
             vm.image = self.default_image()
             if not vm.image:
                 raise ValueError("no image: the file names none and no default image is set (Settings)")
+        self.settle_appliance(vm)
         if any(vm.uses_default_layout):
             vm.with_layout(self.default_layout())
         for i, n in enumerate(vm.networks):
             if n.subnet and not n.address:  # silently DHCP would be worse
                 raise ValueError(f"network card {i}: `subnet` only works in API requests; a file holds the address")
+        return vm
+
+    def settle_appliance(self, vm: VM) -> VM:
+        """Whether the VM is an appliance is up to its image (in place; returns ``vm``). What the file or request says
+        counts for an imported VM, and while the image is not there. Size that was left out comes from the image too:
+        such a system has a disk of its own size, which the default layout does not know."""
+        image_id = self.default_image() if vm.uses_default_image else vm.image
+        if vm.is_container or vm.imported or not ID_RE.match(image_id or ""):
+            return vm
+        try:  # every read of a machine comes by here: only the two keys, not the whole image
+            data = yamlcache.load((self.images_dir / f"{image_id}.yaml").read_text())
+        except (yaml.YAMLError, OSError, ValueError):
+            return vm
+        if not isinstance(data, dict):
+            return vm
+        try:  # read as the model reads them: "true" in a file somebody wrote is true there as well
+            vm.appliance = _BOOL.validate_python(data.get("appliance", False)) or None
+            start = ImageVMDefaults.model_validate(data.get("vm_defaults") or {})
+        except ValidationError:  # the image does not load either
+            return vm
+        if vm.appliance:
+            for key in ("cores", "memory_mb"):
+                if key not in vm.model_fields_set and getattr(start, key):
+                    setattr(vm, key, getattr(start, key))
+            if "disk" not in vm.model_fields_set and start.disk_gb:
+                vm.disk = Disk(size_gb=start.disk_gb)
         return vm
 
     def default_layout(self) -> DiskLayout:

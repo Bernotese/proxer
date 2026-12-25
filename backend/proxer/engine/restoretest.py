@@ -775,7 +775,7 @@ def pick(engine: Engine, names: list[str], count: int | None) -> list[str]:
 
     servers = {cfg.machine for _, cfg in connections(engine.store) if cfg.machine}
     machines = [m for m in engine.store.list_machines() if m.name in names and not isinstance(m, Host) and m.vmid
-                and m.name not in servers]
+                and m.name not in servers and not m.appliance]
     last: dict[str, float] = {}
     for t in engine.restores.all():
         last.setdefault(t["machine"], t["started"])

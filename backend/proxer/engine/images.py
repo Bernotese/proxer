@@ -10,6 +10,9 @@
    ``proxer-image`` and ``img-<image>``. The template of the build before is renamed ``<image>-old``
    first and deleted once the new one is ready, so there is one template per image. Machines are full
    clones and do not depend on the template they came from.
+
+An appliance (``appliance: true``, e.g. Home Assistant OS) is a finished system: steps 3 and 4 shrink to the import
+of its disk. There is no cloud-init drive and no first boot, so the template is exactly what was published.
 """
 from __future__ import annotations
 
@@ -19,6 +22,7 @@ import re
 import shlex
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 import yaml
@@ -136,7 +140,11 @@ def build_vm_name(image_id: str) -> str:
 def _download_name(image_id: str, partial: bool = False) -> re.Pattern[str]:
     """File name of a verified download of this image (``partial``: of an unfinished one)."""
     return re.compile((r"\." if partial else "") + rf"proxer-{re.escape(image_id)}-[0-9a-f]{{12}}\.qcow2"
-                      + (r"\.part" if partial else ""))
+                      + (r"(\.raw)?\.part" if partial else ""))
+
+
+def is_packed(url: str) -> bool:
+    return urlsplit(url).path.endswith(".xz")
 
 
 class ImageBuilder:
@@ -193,12 +201,14 @@ class ImageBuilder:
         algo, digest = fetch_checksum(img, self.http)
         self.r.log(f"… {img.id}: source checksum {algo}:{digest[:16]}…")
         filename = f"proxer-{img.id}-{digest[:12]}.qcow2"
+        packed = is_packed(img.url)
         volid = f"{s.proxer_storage}:import/{filename}"
 
         local, snippet = self.snippet_path(img)
         try:
-            local.parent.mkdir(parents=True, exist_ok=True)
-            local.write_text(vendor_data(img))
+            if not img.appliance:
+                local.parent.mkdir(parents=True, exist_ok=True)
+                local.write_text(vendor_data(img))
         except OSError as e:
             raise EngineError(f"cannot write the cloud-init snippet to {local} ({e}). Is the '{s.proxer_storage}' "
                               f"storage mounted into the container? See docs/first-deploy.md.") from e
@@ -213,6 +223,10 @@ class ImageBuilder:
         elif own:
             self.download(img, import_dir / filename, algo, digest)
             self.r.event("image", image=img.id, step="download", status="done")
+        elif packed:
+            raise EngineError(f"image {img.id} is packed (.xz) and Proxer has to unpack it, but it cannot write to "
+                              f"{import_dir}. Is the '{s.proxer_storage}' storage mounted into the container? See "
+                              f"docs/first-deploy.md.")
         else:
             self.r.log(f"… {img.id}: Proxmox is downloading {img.url}")
             upid = self.c.post(f"/nodes/{node}/storage/{s.proxer_storage}/download-url", content="import",
@@ -228,14 +242,17 @@ class ImageBuilder:
         self.r.log(f"… {img.id}: creating build VM {vmid}")
         firmware = {"bios": "ovmf", "efidisk0": f"{storage}:1,efitype=4m,pre-enrolled-keys=0"} \
             if img.bios == "ovmf" else {}
+        # An appliance keeps the screen: its console tells the address and takes the first commands.
+        first_boot = {} if img.appliance else {
+            "scsi1": f"{storage}:cloudinit", "vga": "serial0", "ipconfig0": "ip=dhcp", "ciuser": s.ssh_user,
+            "cicustom": f"vendor={snippet}"}
         upid = self.c.post(
-            f"/nodes/{node}/qemu", vmid=vmid, name=build_vm_name(img.id), **firmware,
+            f"/nodes/{node}/qemu", vmid=vmid, name=build_vm_name(img.id), **firmware, **first_boot,
             ostype="l26", machine=img.machine, cpu=img.cpu, cores=img.cores, memory=img.memory_mb,
             scsihw="virtio-scsi-single",
-            scsi0=f"{storage}:0,import-from={volid},discard=on,ssd=1", scsi1=f"{storage}:cloudinit",
-            boot="order=scsi0", serial0="socket", vga="serial0", agent="enabled=1",
-            net0=f"virtio,bridge={s.default_bridge}", ipconfig0="ip=dhcp", ciuser=s.ssh_user,
-            cicustom=f"vendor={snippet}", pool=s.proxmox_pool or None,
+            scsi0=f"{storage}:0,import-from={volid},discard=on,ssd=1",
+            boot="order=scsi0", serial0="socket", agent="enabled=1",
+            net0=f"virtio,bridge={s.default_bridge}", pool=s.proxmox_pool or None,
             description=f"Proxer image build {img.id} from {img.url} ({algo}:{digest})",
         )
         self.c.wait_task(node, upid, timeout=1800, poll=2)
@@ -245,22 +262,8 @@ class ImageBuilder:
         self.c.wait_task(node, self.c.post(f"{base}/config",
                                            tags=";".join([IMAGE_TAG, image_tag(img.id), *img.tags])))
         try:
-            self.grow_disk(node, vmid, img.build_disk_gb)
-            self.c.wait_task(node, self.c.post(f"{base}/status/start"), timeout=300)
-            self.r.log(f"… {img.id}: first boot (installing {', '.join(img.packages) or 'nothing'}"
-                       f"{', upgrading' if img.upgrade else ''}); the VM powers off when done")
-            deadline = time.monotonic() + self.build_timeout
-            while (self.c.get(f"{base}/status/current") or {}).get("status") != "stopped":
-                if cancelled(self.r):
-                    raise EngineError(f"build of {img.id} cancelled while build VM {vmid} was installing")
-                if time.monotonic() > deadline:
-                    raise EngineError(f"build VM {vmid} did not power off within {int(self.build_timeout)}s: "
-                                      f"a package was not installed (mirrors unreachable, disk full), one of "
-                                      f"the image's commands failed ({BUILD_FAILED} exists), or the "
-                                      f"boot hangs. Open its console in Proxmox to see why (it is kept for "
-                                      f"debugging, /var/log/cloud-init.log)")
-                time.sleep(self.poll)
-            self.c.wait_task(node, self.c.post(f"{base}/config", delete="cicustom"))
+            if not img.appliance:
+                self.first_boot(img, node, vmid)
             self.c.wait_task(node, self.c.post(f"{base}/template"), timeout=600)
             # Only now the name: a build that fails before this point leaves a VM that still looks like a
             # build VM (name, description), which the next build removes.
@@ -287,11 +290,32 @@ class ImageBuilder:
                     self.r.log(f"… {img.id}: removed the older download {old.name}")
         return vmid
 
+    def first_boot(self, img: Image, node: str, vmid: int) -> None:
+        """Boot the build VM once and wait until its cloud-init is done and has switched it off."""
+        base = f"/nodes/{node}/qemu/{vmid}"
+        self.grow_disk(node, vmid, img.build_disk_gb)
+        self.c.wait_task(node, self.c.post(f"{base}/status/start"), timeout=300)
+        self.r.log(f"… {img.id}: first boot (installing {', '.join(img.packages) or 'nothing'}"
+                   f"{', upgrading' if img.upgrade else ''}); the VM powers off when done")
+        deadline = time.monotonic() + self.build_timeout
+        while (self.c.get(f"{base}/status/current") or {}).get("status") != "stopped":
+            if cancelled(self.r):
+                raise EngineError(f"build of {img.id} cancelled while build VM {vmid} was installing")
+            if time.monotonic() > deadline:
+                raise EngineError(f"build VM {vmid} did not power off within {int(self.build_timeout)}s: "
+                                  f"a package was not installed (mirrors unreachable, disk full), one of "
+                                  f"the image's commands failed ({BUILD_FAILED} exists), or the "
+                                  f"boot hangs. Open its console in Proxmox to see why (it is kept for "
+                                  f"debugging, /var/log/cloud-init.log)")
+            time.sleep(self.poll)
+        self.c.wait_task(node, self.c.post(f"{base}/config", delete="cicustom"))
+
     def clean_partial(self, img: Image, import_dir: Path) -> None:
-        """Remove half-written downloads of this image (``.proxer-<id>-<digest>.qcow2.part``) that an
-        interrupted build left behind. Jobs run one at a time, so none is in use when a build starts."""
+        """Remove half-written downloads of this image (``.proxer-<id>-<digest>.qcow2.part``, or ``.raw.part``
+        while it was unpacked) that an interrupted build left behind. Jobs run one at a time, so none is in use
+        when a build starts."""
         pattern = _download_name(img.id, partial=True)
-        for old in import_dir.glob(".proxer-*.qcow2.part"):
+        for old in import_dir.glob(".proxer-*.part"):
             if not pattern.fullmatch(old.name) or not old.is_file() or old.is_symlink():
                 continue
             try:
@@ -332,7 +356,7 @@ class ImageBuilder:
 
     def download(self, img: Image, dest: Path, algo: str, digest: str) -> None:
         """Stream the image into the shared storage and check it before Proxmox ever sees it."""
-        fetch(img.url, dest, algo, digest, img.id, self.r, self.http)
+        fetch(img.url, dest, algo, digest, img.id, self.r, self.http, unpack=is_packed(img.url))
 
     def grow_disk(self, node: str, vmid: int, size_gb: int) -> None:
         """Give the first boot room for the upgrade; never shrinks a larger image."""

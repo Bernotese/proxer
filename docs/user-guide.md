@@ -610,7 +610,8 @@ template. New VMs are always cloned from the **newest** template of their image.
 
 Proxer itself brings no image definitions. They come from the [hub](hub.md) (**From the hub**, see
 below), or you write your own (**Own image**). The official hub offers `ubuntu-26.04`, `ubuntu-24.04`,
-`ubuntu-22.04`, `debian-13` and `debian-12` (all amd64).
+`ubuntu-22.04`, `debian-13` and `debian-12` (all amd64), and `home-assistant-os`, which is an
+[appliance](#appliances-home-assistant-os).
 
 ### Build an image
 
@@ -647,7 +648,9 @@ The Images page shows the built template (VM ID and name) for every image.
 |---|---|
 | ID | Lowercase letters, digits, dots and dashes. VMs refer to it as `image: <id>`. |
 | Name | Display name |
-| Image URL | A cloud image (`.img` or `.qcow2`) |
+| Image URL | A cloud image (`.img` or `.qcow2`), also a `.qcow2` packed with xz (`.qcow2.xz`): Proxer checks the packed file, then unpacks it |
+| Appliance | `appliance`: a finished system that is not configured from outside, see [Appliances](#appliances-home-assistant-os) |
+| Web interface | `web`, e.g. `http://{address}:8123`. The page of a machine links there once its address is known. |
 | Checksum file URL | `SHA256SUMS` or `SHA512SUMS` next to the image. Proxer finds the line for the file name. |
 | …or fixed checksum | `sha256:<hex>`, if there is no checksum file |
 | OS | `ubuntu`, `debian` or `other` |
@@ -666,6 +669,42 @@ The Images page shows the built template (VM ID and name) for every image.
 | Files | Path, mode, owner and content, written into the template |
 | Extra cloud-config | Further cloud-init keys as JSON (e.g. `{"ntp": {"enabled": true}}`). `runcmd`, `packages` and `write_files` there are added to Proxer's own. |
 | New machines | vCPUs, memory, disk and modules a new machine starts with in the editor when it picks this image |
+
+### Appliances (Home Assistant OS)
+
+An *appliance* is a finished system you set up in its own web interface, for example Home Assistant OS. Proxer creates
+its VM and looks after it as a VM: size, network card, start, stop, backup, restore, delete. It leaves the system in it
+alone. The image says so (`appliance: true`), and every machine made from it is one.
+
+To get Home Assistant:
+
+1. **Images > From the hub**: add *Home Assistant OS*, then **Build now**. Proxer downloads the disk from the Home
+   Assistant project (about 500 MB), checks it against the published checksum, unpacks it and makes the template. There
+   is no first boot, so this takes a few minutes at most on a normal connection. The Proxer storage needs about 1.5 GB
+   of free space for it.
+2. **Machines > New machine**: pick the image. It starts with 2 vCPU, 4 GB of memory and a 32 GB disk, UEFI without
+   Secure Boot, machine type q35: what the Proxmox community script for Home Assistant uses as well.
+3. Save, then **Deploy** (or apply). When the VM has an address, its page shows the link **Web interface**
+   (`http://<address>:8123`). The first start takes some minutes, until then Home Assistant shows that it is preparing.
+   Current versions send the browser on from there to port 80.
+
+What is different from other machines:
+
+- There is no user, no SSH key and no cloud-init. Modules, the baseline and apps are not offered, and updates, the
+  vulnerability scan, the space check, service checks and restore tests leave it out. A job for "all machines" skips
+  it; its machines can still be backed up by the same job.
+- The address comes from DHCP. For a fixed one reserve it in the router, or set it in Home Assistant itself. Proxer
+  reads the address from the guest agent the system brings, so DNS records and proxy hosts work.
+- Updates of Home Assistant are made in Home Assistant. A newer version of the image only changes what new machines
+  start with.
+- No data disks: make the boot disk larger, the system uses the space after its next start.
+- USB sticks (Zigbee, Z-Wave) are passed through in Proxmox itself (VM > Hardware > Add > USB Device). Proxer keeps
+  what you add there.
+
+A Home Assistant VM that is there already can be [imported](#import-vms-that-already-exist-on-proxmox). Tick **Appliance** on
+its page, then Proxer does not try to log in to it.
+
+### Images from the hub
 
 **From the hub** lists the images of the [hub](hub.md), each with the version of its definition.
 **Add** writes one to `images/` as it is; **Customise a copy** starts your own image from it

@@ -458,3 +458,94 @@ describe('a container', () => {
     expect(box.querySelector<HTMLInputElement>('[aria-label="Size of volume 1 in GB"]')!.value).toBe('10')
   })
 })
+
+describe('an appliance (Home Assistant OS)', () => {
+  const IMAGES = [
+    { id: 'debian-13', name: 'Debian 13', versions: [{ vmid: 9000, name: 'debian-13', node: 'pve' }] },
+    { id: 'haos', name: 'Home Assistant OS', appliance: true, web: 'http://{address}:8123', versions: [], vm_defaults: { cores: 2, memory_mb: 4096, disk_gb: 32, modules: [] } },
+  ]
+  const pick = async (label: string, value: string) => {
+    const select = [...box.querySelectorAll('.field-label')].find((s) => s.textContent === label)!.closest('.field')!.querySelector('select')!
+    await act(async () => { select.value = value; select.dispatchEvent(new Event('change', { bubbles: true })) })
+  }
+
+  it('has no modules, no login and no fixed address, and is saved without them', async () => {
+    calls.settings = async () => ({ ...SETTINGS, default_layout: { root_gb: 20, disks: [{ size_gb: 10, partitions: [] }] } })
+    calls.images = async () => ({ images: IMAGES })
+    const createVm = vi.fn(async (vm: VM) => out(vm))
+    calls.createVm = createVm as never
+    await render()
+    expect(box.textContent).toContain('Data disks')
+    await pick('Image', 'haos')
+    await type(field('Name'), 'home')
+    expect(box.textContent).not.toContain('Further disks next to the boot disk')
+    expect([...box.querySelectorAll('.step')].map((s) => s.textContent)).toEqual(['1Basics', '2Network & access', '3Review & roll out'])
+    await click(button('Next: Network'))
+    expect(box.textContent).not.toContain('SSH public keys')
+    expect(button('Static IP')).toBeUndefined()
+    await click(button('Next: Review'))
+    await click(button('Save & commit'))
+    expect(createVm.mock.calls[0][0]).toMatchObject({ image: 'haos', memory_mb: 4096, disk: { size_gb: 32 }, disks: [], modules: [] })
+  })
+
+  it('gives the default data disks back when another image is picked', async () => {
+    calls.settings = async () => ({ ...SETTINGS, default_layout: { root_gb: 20, disks: [{ size_gb: 10, partitions: [] }] } })
+    calls.images = async () => ({ images: IMAGES })
+    const preview = vi.fn(async (_vm: VM) => ({}))
+    calls.preview = preview as never
+    await render()
+    await pick('Image', 'haos')
+    await pick('Image', 'debian-13')
+    await settle()
+    expect(preview.mock.lastCall![0].disks).toHaveLength(1)
+    expect(box.querySelectorAll('.step')).toHaveLength(4)
+  })
+
+  it('gives an existing machine its modules, disks and address back when the choice is undone', async () => {
+    calls.settings = async () => ({ ...SETTINGS, templates: { golden: { label: 'Golden', vmid: 900 } } })
+    calls.images = async () => ({ images: IMAGES })
+    const mine = { ...web01(), image: 'debian-13', modules: [{ id: 'docker', inputs: {} }], disks: [{ size_gb: 10, partitions: [] }], networks: [{ mode: 'static' as const, address: '10.0.0.5/24', gateway: '10.0.0.1' }] }
+    calls.vm = async () => out(mine as never)
+    const preview = vi.fn(async (_vm: VM) => ({}))
+    calls.preview = preview as never
+    await render('web01')
+    await pick('Image', 'haos')
+    await settle()
+    expect(preview.mock.lastCall![0]).toMatchObject({ disks: [], modules: [], networks: [{ mode: 'dhcp', address: null }] })
+    await pick('Image', 'debian-13')
+    await settle()
+    expect(preview.mock.lastCall![0]).toMatchObject({ disks: mine.disks, modules: mine.modules, networks: mine.networks })
+  })
+
+  it('is none any more with a template from Settings', async () => {
+    calls.settings = async () => ({ ...SETTINGS, templates: { golden: { label: 'Golden', vmid: 900 } } })
+    calls.images = async () => ({ images: IMAGES })
+    calls.vm = async () => out({ ...web01(), image: 'haos', appliance: true })
+    await render('web01')
+    expect(box.textContent).toContain('An appliance:')
+    await pick('Image', 'golden')
+    expect(box.textContent).not.toContain('An appliance:')
+  })
+
+  it('leaves the modules step when the images arrive later than the click', async () => {
+    let arrive = (_: unknown) => {}
+    calls.settings = async () => ({ ...SETTINGS, default_image: 'haos' })
+    calls.images = () => new Promise((r) => { arrive = r })
+    await render()
+    await type(field('Name'), 'home')
+    await click(button('Next: Network'))
+    await click(button('Next: Modules'))
+    await act(async () => { arrive({ images: IMAGES }) })
+    expect(box.textContent).toContain('Step 2 of 3')
+  })
+
+  it('links to its web interface at the address Proxer knows it by', async () => {
+    calls.images = async () => ({ images: IMAGES })
+    calls.vm = async () => ({ ...out({ ...web01(), image: 'haos', appliance: true }), address: '192.168.1.40' })
+    calls.vmStatus = async () => ({ configured: true, ok: true, error: null, checked: 1, vms: { web01: {
+      found: true, vmid: 100, node: 'pve', status: 'running', uptime: 60, cpu: 0, cpus: 2, mem: 1, maxmem: 2, maxdisk: 0, netin: 0, netout: 0, lock: null,
+      ipv4: ['172.30.32.1', '192.168.1.40'] } } })
+    await render('web01')
+    expect(box.querySelector('.live-facts a')?.getAttribute('href')).toBe('http://192.168.1.40:8123')
+  })
+})

@@ -1315,7 +1315,8 @@ def list_vms(request: Request) -> list[VMOut]:
 
 
 @app.get("/api/vms/{name}")
-def get_vm(name: str) -> VMOut:
+def get_vm(name: str, live: bool = False) -> VMOut:
+    """`live`: ask Proxmox for the address first, instead of the one that was recorded last."""
     try:
         vm = store.get_vm(name)
     except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError) as e:
@@ -1323,6 +1324,11 @@ def get_vm(name: str) -> VMOut:
         raise HTTPException(422, f"vms/{name}.yaml does not load: {str(e).splitlines()[0][:300]}") from None
     if not vm:
         raise HTTPException(404, "VM not found")
+    if live and (c := engine._client_or_none()):
+        try:
+            engine.address(vm, c)  # records what it finds
+        finally:
+            c.close()
     return _vm_out(vm)
 
 
@@ -1336,7 +1342,7 @@ def _validate_vm(name: str, vm: VM) -> None:
         if not s.default_image:
             raise HTTPException(422, "image: the machine names no image and no default image is set (Settings)")
         vm.image = s.default_image
-    vm.with_layout(s.default_layout)  # the default layout, written into the spec
+    store.settle_appliance(vm).with_layout(s.default_layout)  # the default layout, written into the spec
     old = store.try_vm(name)
     if old and old.vmid and old.type != vm.type:
         raise HTTPException(422, f"type: {name} exists as a {old.type}; a machine cannot change between VM and "
@@ -1347,6 +1353,9 @@ def _validate_vm(name: str, vm: VM) -> None:
                                      f"debian-13-standard, see GET /api/container-templates)")
     elif not vm.imported and not store.get_image(vm.image) and vm.image not in s.templates:
         raise HTTPException(422, f"unknown image '{vm.image}' (add it under Images or as a static template)")
+    if vm.appliance:
+        _validate_appliance(vm)
+
     def statics(v: VM) -> list[str]:
         return [n.address.split("/")[0] for n in v.networks if n.mode == "static" and n.address]
 
@@ -1372,6 +1381,20 @@ def _validate_vm(name: str, vm: VM) -> None:
         clash = set(macs) & {n.mac for n in other.networks if n.mac}
         if clash:
             raise HTTPException(422, f"MAC address {sorted(clash)[0]} is already used by {other.name}")
+
+
+def _validate_appliance(vm: VM) -> None:
+    """What would have no effect in a finished system is refused, not silently ignored."""
+    if vm.modules:
+        raise HTTPException(422, f"modules: {vm.name} is an appliance, Proxer does not configure it")
+    if vm.imported:
+        return  # its disks and addresses are what Proxmox and its owner made them
+    if vm.disks:
+        raise HTTPException(422, f"disks: {vm.name} is an appliance, Proxer cannot set up data disks in it. Make the "
+                                 "boot disk larger instead")
+    if any(n.mode == "static" for n in vm.networks):
+        raise HTTPException(422, f"networks: {vm.name} is an appliance, Proxer cannot give it a fixed address. Use "
+                                 "DHCP, and set the address in the system itself or in your router")
 
 
 def _check_changes(request: Request, old: Machine | None, new: Machine) -> None:
@@ -1403,6 +1426,7 @@ def create_vm(vm: VM, request: Request) -> VMOut:
 @app.put("/api/vms/{name}")
 def put_vm(name: str, vm: VM, request: Request) -> VMOut:
     old = store.try_vm(name)  # a file that does not load is replaced by this save
+    store.settle_appliance(vm)
     _check_changes(request, old, vm)
     with ipam.lock:  # from picking a free address until it is saved
         ipam.fill(vm, old)
@@ -1444,7 +1468,7 @@ def preview(vm: VM, request: Request) -> dict[str, str]:
     s = store.load_settings()
     if vm.uses_default_image:
         vm.image = s.default_image
-    vm.with_layout(s.default_layout)
+    store.settle_appliance(vm).with_layout(s.default_layout)
     want = desired_state(vm, s, proxer_public_key())
     pve = dict(want)
     if "sshkeys" in want:
@@ -1585,6 +1609,7 @@ def _may_preview(request: Request, vm: VM) -> None:
     """The plan names what is on Proxmox: a limited account asks for its machines, and as they are there.
     Cards that name a subnet get their address, as the save would give it."""
     old = store.try_vm(vm.name)
+    store.settle_appliance(vm)
     if _machines(request) is not None:
         need(_machines(request), [vm.name], "read")
         _check_changes(request, old, vm)
@@ -1744,6 +1769,8 @@ def image_preview(img: Image) -> dict:
     """The cloud-init vendor data a build of this image would use (nothing is saved)."""
     from .engine.images import vendor_data
 
+    if img.appliance:
+        return {"vendor_data": ""}
     return {"vendor_data": vendor_data(img)}
 
 

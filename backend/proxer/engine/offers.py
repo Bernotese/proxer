@@ -70,6 +70,8 @@ def databases(need: DatabaseNeed, app_machine: str, machines: list[Machine], sur
                             "ok": not why, "notes": [why] if why else database_notes(db, m.name, app_machine)})
     if "new" in need.options:
         for m in machines:
+            if m.appliance:
+                continue
             # MariaDB and MySQL use the same port and files, so one of them keeps the other away
             family = {DB_MODULES[d["engine"]] for d in survey.get(m.name, {}).get("databases", [])
                       if not d["container"]}
@@ -103,6 +105,8 @@ def places(aset: AppSet, machines: list[Machine], survey: Survey) -> list[dict[s
     room = 0.75
     out = []
     for m in machines:
+        if m.appliance:
+            continue
         s = survey.get(m.name, {})
         kind = "host" if isinstance(m, Host) else "container" if m.is_container else "vm"
         have, notes, fits = s.get("docker"), [], True

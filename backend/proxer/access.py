@@ -48,7 +48,7 @@ APP_ACTIONS = {"app-install", "app-remove"}  # on the machine of the app they na
 # What a limited account may change on a machine. Its name, VM ID, network, login and tags say which machine
 # this is and which jobs reach it: with them a spec could be pointed at somebody else's machine.
 FREE_FIELDS = {"description", "cores", "memory_mb", "disk", "disks", "container", "image", "started", "on_boot",
-               "enabled", "modules", "guest_drift", "baseline"}
+               "enabled", "modules", "guest_drift", "baseline", "appliance"}
 
 _NAME = r"[^/]+"
 # Requests that name a machine in their path: the right they need.

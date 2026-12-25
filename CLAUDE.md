@@ -245,7 +245,8 @@ dependencies from `backend/requirements.lock` (hashes) and the UI's from `packag
   `replace` need `allow_destroy` / `allow_replace`; imported VMs (`imported: true`) are never replaced
   and stay untouched until they carry the tag; a job definition can never destroy or replace
   VMs (`allow_destroy` / `destroy_vmids` / `allow_replace` are refused in job steps); disks only grow; templates are
-  tagged `proxer-image` + `img-<id>`. A physical host is left alone until its first successful connection
+  tagged `proxer-image` + `img-<id>`. An appliance (`VM.appliance`, from its image) is never logged in to: whatever
+  connects to a guest asks `Engine.hands_off()` first. A physical host is left alone until its first successful connection
   check, and nothing but a person's own call starts its application analysis. On DNS connections Proxer changes and
   deletes only records it
   owns (created or taken over); a foreign record is a conflict, never overwritten. The same holds for

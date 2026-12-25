@@ -515,6 +515,18 @@ class Restore:
             raise EngineError(f"the machine is restored, but does not start: {e}") from None
         macs = _macs({k: str(v) for k, v in (c.get(f"{self.base}/config") or {}).items()})
         waited, began, why = 0.0, time.time(), "no address"
+        while vm.appliance:  # nobody logs in to it: that its guest agent answers is all there is to see
+            for mac in sorted(macs) or [None]:
+                if ips := c.guest_ipv4(self.node, vm.vmid or 0, mac):
+                    engine.store.record_address(vm.name, vm.vmid or 0, ips)
+                    return
+            if cancelled(r):
+                raise EngineError("the machine is restored and started; cancelled before it reported its address")
+            if max(waited, time.time() - began) > LOGIN_WAIT:
+                r.log(f"! {vm.name}: it is started, but has not reported an address: look at its console in Proxmox")
+                return
+            engine.health_sleep(5)
+            waited += 5
         while True:
             if host := engine.address(vm, c):
                 res = engine.connect(vm, host).run("cat /sys/class/net/*/address 2>/dev/null; true", timeout=30)

@@ -61,6 +61,9 @@ MAX_INDEX = 16 * 1024 * 1024
 MAX_ENTRIES = 2000
 ALLOWED_TOP = {"module.yaml", "README.md", "templates", "files"}
 LOCK_KINDS = ("modules", "images", "app_sets")  # an app set is locked per version, as <id>/<version>
+# Fields images did not have from the start: left out of the hash while they are unset, so an image that was installed
+# before they came still counts as unchanged.
+LATER_IMAGE_FIELDS = ("appliance", "web")
 LOCAL_IMAGE_FIELDS = ("node", "storage", "schedule")  # belong to an installation, never to the hub
 Fetch = Callable[[str, int], bytes]
 
@@ -95,7 +98,9 @@ def tree_hash(folder: Path) -> str:
 def definition_hash(definition: dict | Image) -> str:
     """The definition hash of an image (docs/hub.md, section 4)."""
     img = definition if isinstance(definition, Image) else Image(**definition)
-    text = json.dumps(img.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+    data = img.model_dump(mode="json")
+    data = {k: v for k, v in data.items() if k not in LATER_IMAGE_FIELDS or v}
+    text = json.dumps(data, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode()).hexdigest()
 
 

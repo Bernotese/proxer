@@ -18,7 +18,7 @@ from datetime import datetime
 from typing import Any
 
 from .engine.modules import order_modules, plan_lines, resolve_inputs, vm_context
-from .engine.service import NOT_CONNECTED
+from .engine.service import APPLIANCE, NOT_CONNECTED
 from .models import Host
 from .proxmox import ProxmoxError
 
@@ -137,6 +137,8 @@ def rollout_preview(engine: Any, store: Any, jobs: list[Any], target: str | None
             runs, reason = False, NOT_CONNECTED
         elif any(c.kind == "unmanaged" for c in (vp.changes if vp else [])):
             runs, reason = False, "imported and not managed yet (no 'proxer' tag on Proxmox)"
+        elif vm.appliance:
+            runs, reason = False, APPLIANCE
         elif not modules:
             runs, reason = False, "no modules"
         elif not vm.started:
