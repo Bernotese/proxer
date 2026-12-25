@@ -1,6 +1,6 @@
 # Proxer user guide
 
-This guide covers day-to-day use of Proxer 0.16: installing it, connecting it to Proxmox, building
+This guide covers day-to-day use of Proxer: installing it, connecting it to Proxmox, building
 images, creating and changing VMs, configuring them with modules, handling drift, and keeping
 Proxer itself backed up and up to date.
 
@@ -314,6 +314,54 @@ many there are. The page changes nothing itself; every part opens the page behin
 Each part loads on its own, so the page also works without a Proxmox token or while one source
 fails; it then says what is missing. The live state is read every 5 seconds, the rest every 30. The
 list of all machines is the **Machines** page (`#/machines`).
+
+### What needs what
+
+Many functions rest on another part: an app update makes a backup first, a certificate needs a DNS connection. The page
+**Overview > Requirements** (`#/requirements`) lists every function with what it needs, whether that is there, and the way
+to set up what is missing.
+
+| Group | Meaning |
+|---|---|
+| Something is missing | You use the function, but it cannot work until the missing part is there. The overview counts these |
+| Could not be checked | Proxmox did not answer |
+| Works, with something left to set up | Only optional parts are missing |
+| Not set up | Nothing waits for it. Set up what you want to use |
+| Ready | Everything is there |
+
+The pages say it too: **Good to know** below the title opens what the functions of that page need and what to know before
+you rely on them. When something you use lacks a part that is set up on another page, a line says so without a click.
+
+| Function | Needs | Without it |
+|---|---|---|
+| [New virtual machines](#create-a-machine) | Proxmox connected, an image that is built or a static template | A rollout stops: there is nothing to create the machine from. |
+| [New LXC containers](#containers-lxc) | Proxmox connected, a storage that holds container templates (the installer sets it up) | A new container cannot be created. Existing ones are not affected. |
+| [App updates](#apps-finished-applications) | One connected backup server that Proxmox can use | The update stops before it changes anything, unless you take the tick at the backup away. |
+| [Addresses for apps](#apps-finished-applications) | Nothing. Optional: a DNS connection for the name, a proxy connection for an address without a port, both for a certificate | The app is reached at the address and port of its machine. |
+| [Update and vulnerability checks](#updates-packages-and-containers) | Nothing. Optional: a check on a schedule, a notification channel | Works, with less: see the optional parts. |
+| [Newer versions of container images](#take-over-a-newer-image-version) | One connected backup server that Proxmox can use | The update stops before anything changes on the machine, unless you take the tick at the backup away. |
+| [DNS records](#17-integrations-dns-records-for-your-machines) | A connection to your DNS server | Proxer sets no records. |
+| [Proxy hosts](#18-integrations-nginx-proxy-manager) | A connection to Nginx Proxy Manager. Optional: a DNS connection for the names | Proxer sets up no proxy hosts. |
+| [Certificates](#certificates) | A DNS connection that can set TXT records (Cloudflare, Technitium). Optional: the module `ssl`, a notification channel | No certificate can be issued or renewed. |
+| [Free addresses](#subnets-and-addresses) | A subnet with a range for Proxer | You type static addresses yourself, or machines use DHCP. |
+| [Backups of the machines](#21-backups-of-the-machines) | A backup server that Proxmox can use, a job on a schedule. Optional: a notification channel | Your machines have no backup from Proxer, and app updates stop before they begin. |
+| [Restore tests](#restore-test-does-the-backup-really-work) | A storage in Proxmox that holds backups, the isolated test network on Proxmox. Optional: a job on a schedule | No restore test can run. The backups themselves are not affected. |
+| [Backups of Proxer itself](#13-backups-and-restore) | Nothing. Optional: a passphrase, a copy on another machine, a notification channel | Works, with less: see the optional parts. |
+| [Folders and shares on the NAS](#20-integrations-truenas) | A connection to TrueNAS 25.10 or newer. Optional: the module `nfs` to mount shares | Proxer creates no folders or shares. Machines can still mount shares you made yourself. |
+| [Warning before a disk is full](#space-check-warn-before-a-disk-is-full) | A job on a schedule (**Warn me** on the page Storage). Optional: a notification channel | Nobody is warned when a disk runs full. |
+| [Notifications](#notifications) | A channel. Optional: the public URL, for links in the messages | Failures are only visible in Proxer. |
+| [Drift checks](#8-drift-adopt-revert-fix) | A check on a schedule (on by default). Optional: a notification channel | Changes made by hand are found only when you start a check yourself. |
+| [Service checks](#service-checks-does-it-really-answer) | A check every few minutes (on by default). Optional: software that brings checks, a notification channel | Services are asked only during runs, so a failure in between goes unnoticed. |
+| [Mirror of the workspace](#mirror-the-workspace-in-a-private-git-repository) | A private repository that knows Proxer's SSH key | The history of the workspace is only on this machine and in Proxer's own backups. |
+
+- **Two backup servers:** a backup in front of an update names no storage. With more than one connected backup server it cannot
+  choose and the update stops. Switch off all connections but one. A job can name the storage in its backup step.
+- **A connection counts** when it is switched on and its last check, apply or test did not fail. Proxer does not ask the other
+  application when you open the page.
+- An account limited to some machines sees the functions for its machines, without the names of storages and jobs.
+
+Over the API it is `GET /api/needs` (`?fresh=true` asks Proxmox again), for agents the tool `get_needs`. Whether Proxer itself
+is ready for the first machine is a different question: [Ready to deploy?](#ready-to-deploy).
 
 ### Users and roles
 
@@ -1181,7 +1229,8 @@ from.
 
 Images of the same stack that come from the same publisher in the same version, such as the server
 and the machine learning part of Immich, move together. **Back up … first** is ticked: when the backup
-fails, nothing is updated. Proxmox cannot back up a physical host, so do that yourself. Read the release notes before
+fails, nothing is updated. It needs a [backup server](#21-backups-of-the-machines); the dialog says when there is none.
+Proxmox cannot back up a physical host, so do that yourself. Read the release notes before
 you start, above all for a major version: Proxer does not know them.
 
 After the run the version is gone from the list; the registries are asked again with the next check for updates.
@@ -1875,7 +1924,9 @@ an app that is down. Below it are the service checks, the last runs and what the
 - **Change** opens the form again. What you save is on the machine only after the next install.
 - **Update to ...** appears when the workspace has a newer version of the set. Saving it changes nothing on the machine
   yet; **Install ...** then backs up the machine and updates the app. Without a backup it stops, unless you take the tick
-  away.
+  away. So it needs a [backup server](#21-backups-of-the-machines). When there is none, or Proxmox cannot use it, the dialog
+  says so before you start. An app on a physical host is updated without a backup, because Proxmox cannot make one: back it up
+  yourself first.
 - **Set up again** checks every part and repairs what differs.
 - **Remove** takes the app off its machine with its DNS record and proxy host. Folders, volumes, the database and the
   generated passwords stay.
@@ -2444,7 +2495,7 @@ route of the API that is not on the short list below.
 | Area | Tools |
 |---|---|
 | Orientation | `guide`, `whoami`, `proxer_info`, `doctor`, `proxmox_check`, `get_proxmox_connection`, `proxer_update_check`, `get_schema`, `list_actions` |
-| Machines | `get_what_runs`, `list_vms`, `get_vm`, `status`, `get_vm_status`, `save_vm`, `preview_vm`, `plan_vm`, `delete_vm`, `open_changes`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `list_nodes`, `list_container_templates` |
+| Machines | `get_what_runs`, `get_needs`, `list_vms`, `get_vm`, `status`, `get_vm_status`, `save_vm`, `preview_vm`, `plan_vm`, `delete_vm`, `open_changes`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `list_nodes`, `list_container_templates` |
 | Physical hosts | `list_hosts`, `get_host`, `save_host`, `preview_host`, `delete_host`, `get_host_bootstrap`, `check_host`, `forget_host_key`, `get_host_analysis`, `analyze_host`, `import_host_apps` |
 | Subnets and addresses | `list_subnets`, `get_subnet`, `save_subnet`, `delete_subnet`, `next_free_address`, `reserve_address`, `release_address`, `scan_subnet` |
 | Import of Proxmox VMs | `import_candidates`, `import_preview`, `import_vms`, `manage_imported_vm` |
@@ -3765,6 +3816,9 @@ certificate as the CA, or its name must match a real one. The page Backups then 
 | unknown | a storage could not be read, or there is none |
 
 With a backup connection, machines without a recent backup also show up on the overview.
+
+Updates of [apps](#apps-finished-applications) and of [container images](#take-over-a-newer-image-version) make a backup first,
+so they wait for this setup too.
 
 ### Retention, and who can delete backups
 

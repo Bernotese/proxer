@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { seen } from '../answers'
 import { api } from '../api'
+import GoodToKnow from '../components/GoodToKnow'
 import { ErrorBox, ErrorText, Led, Modal } from '../components/ui'
 import { Icon } from '../components/icons'
 import { IconTile, KIND_LOOK, ModIcon, OsLogo } from '../components/looks'
@@ -136,6 +137,7 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
         )}
       </header>
       <ErrorBox error={error} />
+      <GoodToKnow ids={['machines', 'containers', 'service_checks']} warn />
       {flash && <p className="warn" role="status"><Icon name="alert" size={14} /> <span>{flash}</span></p>}
       {Object.entries(hosts?.broken ?? {}).map(([file, why]) => <div key={file} className="error" role="alert"><Icon name="alert" /><span><code>{file}</code> does not load and is ignored: {why}</span></div>)}
       {live && !live.ok && <p className="status-line warn-text" role="status">Live status unavailable: {live.error}</p>}

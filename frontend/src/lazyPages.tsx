@@ -10,6 +10,7 @@ const files = {
   Account: () => import('./pages/Account'),
   Notifications: () => import('./pages/Notifications'),
   Dashboard: () => import('./pages/Dashboard'),
+  Requirements: () => import('./pages/Requirements'),
   Apps: () => import('./pages/Apps'),
   AppForm: () => import('./pages/AppForm'),
   VmList: () => import('./pages/VmList'),
@@ -72,6 +73,7 @@ export const Users = page(files.Users, (m) => m.default)
 export const Account = page(files.Account, (m) => m.default)
 export const Notifications = page(files.Notifications, (m) => m.default)
 export const Dashboard = page(files.Dashboard, (m) => m.default)
+export const Requirements = page(files.Requirements, (m) => m.default)
 export const Apps = page(files.Apps, (m) => m.default)
 export const AppPage = page(files.Apps, (m) => m.AppPage)
 export const AppForm = page(files.AppForm, (m) => m.default)

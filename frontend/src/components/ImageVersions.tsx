@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { jobEnd } from '../followJob'
+import { blocker, useNeeds } from '../needs'
 import { go } from '../router'
 import type { ImageUpdate, UpdateContainer } from '../types'
+import { NoBackupPlace } from './GoodToKnow'
 import { ErrorBox, Modal } from './ui'
 
 const PLACE = { app: 'the app', machine: 'the machine', job: 'the job' } as const
@@ -19,6 +21,8 @@ export function ImageVersionDialog({ machine, host, container, onClose }: { mach
   const [busy, setBusy] = useState('')
   const [saved, setSaved] = useState<ImageUpdate['run'] | null>(null)  // the run can be started again without saving twice
   const backs = plan?.back_up.join(', ') || machine
+  const { features } = useNeeds()
+  const gap = backup && !saved && plan?.back_up.length ? blocker(features?.find((f) => f.id === 'image_updates')) : undefined
   const major = versions.find((v) => v.tag === tag)?.major
 
   useEffect(() => {
@@ -76,12 +80,13 @@ export function ImageVersionDialog({ machine, host, container, onClose }: { mach
           {!plan.back_up.length ? <p className="muted small">A physical host cannot be backed up by Proxmox: back it up yourself first.</p>
             : <label className="check"><input type="checkbox" checked={backup} disabled={!!busy || !!saved} onChange={(e) => setBackup(e.target.checked)} />
                 <span>Back up {backs} first <span className="muted small">{backup ? '(when the backup fails, nothing is updated)' : '(without one there is no way back when the new version changes the data)'}</span></span></label>}
+          {gap && <NoBackupPlace need={gap} />}
         </>}
       </div>
       {saved && !busy && <p className="small" role="status">The version is saved in the workspace. Only its run is missing.</p>}
       {busy && <p className="muted small" role="status">{busy} Keep this window open.</p>}
       <div className="row gap modal-foot"><span className="grow" /><button onClick={onClose} disabled={!!busy}>Cancel</button>
-        <button className="primary" disabled={!plan || !!busy} onClick={start}>{saved ? 'Start the run again' : `Update to ${tag}`}</button></div>
+        <button className="primary" disabled={!plan || !!busy || !!gap} onClick={start}>{saved ? 'Start the run again' : `Update to ${tag}`}</button></div>
     </Modal>
   )
 }

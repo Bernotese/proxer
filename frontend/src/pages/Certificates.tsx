@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import NeedsModule from '../components/NeedsModule'
 import { seen } from '../answers'
 import { api } from '../api'
+import GoodToKnow from '../components/GoodToKnow'
 import { Badge, Card, Empty, ErrorBox, Field, FormArea, Led, ListInput, ReadOnlyNote, type Tone } from '../components/ui'
 import { Icon } from '../components/icons'
 import RowMenu, { type MenuEntry } from '../components/RowMenu'
@@ -72,6 +73,7 @@ function List() {
         ) : <ReadOnlyNote role={role} />}
       </header>
       <ErrorBox error={error} />
+      <GoodToKnow ids={['certificates']} warn />
       {Object.entries(broken).map(([f, why]) => <p key={f} className="status-line warn-text"><Led tone="warn" /><code>{f}</code> does not load and is skipped: {why}</p>)}
       {rows && rows.length === 0 && (
         <Card>

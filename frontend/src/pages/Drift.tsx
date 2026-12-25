@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { seen } from '../answers'
 import { api, type ApiError } from '../api'
+import GoodToKnow from '../components/GoodToKnow'
 import { show } from '../components/PlanTable'
 import RunButtons from '../components/RunButtons'
 import { Badge, Card, ErrorBox, Led } from '../components/ui'
@@ -50,6 +51,7 @@ export default function DriftPage({ only }: { only?: string }) {
         <RunButtons />
       </header>
       <ErrorBox error={error ?? (!drift || drift.ok ? null : drift.error ?? 'Drift check failed')} />
+      <GoodToKnow ids={['drift']} />
       {drift && (
         <p className="status-line">
           <Led tone={drift.items.length ? 'drift' : drift.checked && drift.ok ? 'ok' : 'none'} />

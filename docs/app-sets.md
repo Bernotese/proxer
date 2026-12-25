@@ -66,7 +66,9 @@ update too.
   only while it is newer than what the set says, so a set that caught up wins. Then it is an update like any other.
 - **A backup comes first.** The run backs up the app's machines with Proxmox, like `vm-backup`, the one with its database
   too. No backup, no update: without a backup storage, or when the backup fails, nothing changes. The option
-  `backup: false` goes without one. A physical host needs it, because Proxmox cannot back that up.
+  `backup: false` goes without one. A physical host needs it, because Proxmox cannot back that up. The backup goes to the
+  storage of the one connected backup server; with two of them the run cannot choose and stops
+  ([what needs what](user-guide.md#what-needs-what)).
 - **Only `app-install` updates.** A rollout or `configure` of the machine leaves an app whose update waits as it is and
   says so in the log.
 - **The backup holds whole machines.** Restoring one also takes back everything else on it. Data on a NAS is not part of

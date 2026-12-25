@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from 'react'
 import { seen } from '../answers'
 import { api } from '../api'
+import GoodToKnow from '../components/GoodToKnow'
 import { Badge, Card, ErrorBox, Field, Modal } from '../components/ui'
 import { followJob } from '../followJob'
 import { useRole } from '../me'
@@ -107,6 +108,7 @@ export default function Updates() {
         </div>
       </header>
       <ErrorBox error={error} />
+      <GoodToKnow ids={['updates', 'image_updates']} warn />
       <div className="upd-tiles">
         {tiles.map(([label, value, cls]) => (
           <div key={label} className={`upd-tile ${cls}`}><span className="upd-tile-value">{value}</span><span className="muted small">{label}</span></div>

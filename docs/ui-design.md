@@ -262,3 +262,9 @@ Reuse the shared classes: `page-head`, `card` (or `<Card>`), `stack`, `split`, `
 trap; a dialog that is not a `<Modal>` uses `useDialogFocus()` for the same), `<ListInput>` for list fields (keeps trailing commas and new lines while typing), `button.primary` for the one main action of
 a view (`<RunButtons quiet>` where a save button is that action), `button.danger` for removals. Put page CSS in its own section at the end of `index.css` and
 use tokens, never raw colours.
+
+**Say what a function needs.** A function that rests on another part (a connection, a module, a backup server) gets an entry
+in `backend/proxer/needs.py` and a row in the table of the user guide; a test compares them. Its page shows
+`<GoodToKnow ids={[…]} />` below the header. With `warn` it also shows a line without a click when the function is in use and
+something from another page is missing. A dialog that cannot succeed says so before its button is pressed
+(`<NoBackupPlace>`), not only in the log of the run.

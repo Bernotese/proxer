@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { seen } from '../answers'
 import { api } from '../api'
+import GoodToKnow from '../components/GoodToKnow'
 import { Icon } from '../components/icons'
 import { Card, Empty, ErrorBox, Field, FormArea, Led, ListInput, Modal, ReadOnlyNote } from '../components/ui'
 import { useRole } from '../me'
@@ -42,6 +43,7 @@ function List() {
         {canWrite ? add : <ReadOnlyNote role={role} />}
       </header>
       <ErrorBox error={error} />
+      <GoodToKnow ids={['subnets']} />
       {Object.entries(data?.broken ?? {}).map(([f, why]) => <p key={f} className="status-line warn-text"><Led tone="warn" /><code>{f}</code> does not load and is skipped: {why}</p>)}
       {data && !data.proxmox.ok && <p className="status-line warn-text"><Led tone="warn" />Proxmox does not answer, so addresses of guests outside Proxer may be missing: {data.proxmox.error}</p>}
       <div className="stack">

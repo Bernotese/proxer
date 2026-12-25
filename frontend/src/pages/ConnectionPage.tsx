@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { api } from '../api'
+import GoodToKnow from '../components/GoodToKnow'
 import { Card, Empty, ErrorBox, Led } from '../components/ui'
 import { Icon } from '../components/icons'
 import { useRole } from '../me'
@@ -9,6 +10,7 @@ import type { useConnections } from './connections'
 import { connectionState } from './Integrations'
 import { when } from './jobUtils'
 
+const ABOUT = { dns: ['dns'], proxy: ['proxy'], nas: ['space', 'nas'] }
 type Action = 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply'
 
 /**
@@ -35,6 +37,7 @@ export default function ConnectionPage({ title, intro, path, only, data, kind, e
         {canWrite && shown.length > 0 && primary}
       </header>
       <ErrorBox error={error} />
+      <GoodToKnow ids={ABOUT[kind]} />
       {flash && <p className="status-line" role="status"><Led tone="warn" /><span>{flash}</span></p>}
       {before}
       {list && list.length > 1 && (

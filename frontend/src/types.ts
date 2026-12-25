@@ -523,6 +523,13 @@ export type WhatRuns = {
   machines: RunsMachine[]; elsewhere: { dns: RunsRecord[]; proxy: RunsProxy[]; nas: RunsFolder[] }
   unread: { id: string; name: string; error: string }[]
 }
+/** What a function of Proxer needs (GET /api/needs). `missing`: in use and cannot work; `unused`: not set up, nothing waits for it. */
+export type Need = { text: string; state: 'ok' | 'missing' | 'unknown'; required: boolean; detail: string; href: string; action: string }
+export type Feature = {
+  id: string; title: string; area: string; text: string; href: string; state: 'ready' | 'partly' | 'missing' | 'unused' | 'unknown'; used: boolean
+  needs: Need[]; without: string; notes: string[]; doc: string
+}
+export type NeedsReport = { features: Feature[] }
 export type NodesInfo = { ok: boolean; error?: string; nodes?: Record<string, unknown>[]; storages?: ProxmoxStorage[]; bridges?: string[] }
 
 export type JobAction = 'plan' | 'apply' | 'configure' | 'check' | 'deploy' | 'destroy' | 'drift' | 'image-build' | 'power'
