@@ -895,7 +895,8 @@ create_container() {
   [[ -n "$GW" ]] && net+=",gw=$GW"
   [[ -n "$VLAN" ]] && net+=",tag=$VLAN"
   msg_info "Creating LXC $CTID ($CT_HOSTNAME)"
-  pct create "$CTID" "$TEMPLATE_STORAGE:vztmpl/$TEMPLATE" \
+  local out
+  if ! out="$(pct create "$CTID" "$TEMPLATE_STORAGE:vztmpl/$TEMPLATE" \
     --hostname "$CT_HOSTNAME" \
     --cores "$CORES" --memory "$RAM" --swap 512 \
     --rootfs "$STORAGE:$DISK" \
@@ -904,7 +905,13 @@ create_container() {
     --onboot 1 --tags proxer \
     --ostype debian \
     --description "Proxer — the homelab brain for this Proxmox. Update with: pct exec $CTID -- proxer-update" \
-    >/dev/null
+    2>&1 >/dev/null)"; then
+    # Proxmox VE 8.4 as it is on the installation medium knows Debian up to 13.0 only
+    [[ "$out" != *"unsupported debian version"* ]] ||
+      die "This Proxmox VE (${PVE_VERSION:-unknown}) is too old for containers with a current Debian. Update the host (apt update && apt full-upgrade, with a package source of Proxmox set up), then run this again."
+    die "Could not create the container: $out"
+  fi
+  [[ -z "$out" ]] || echo "$out" >&2
   CT_CREATED=yes
   attach_storage
   pct start "$CTID"
@@ -1479,6 +1486,16 @@ finish() {
   printf '   image under Images, then click together your first VM (Plan, then Deploy).\n\n'
 }
 
+# A host that was just installed has no package lists yet. Without a subscription `apt-get update` fails for the
+# enterprise repositories, but still fetches the lists of Debian, where jq is.
+install_jq() {
+  msg_info "Installing jq"
+  apt-get install -y -qq jq >/dev/null 2>&1 && return 0
+  apt-get update -qq >/dev/null 2>&1 || true
+  apt-get install -y -qq jq >/dev/null ||
+    die "Could not install jq. Check the package sources of this host (apt-get update), then run this again."
+}
+
 main() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -1501,7 +1518,7 @@ main() {
   [[ "$UNATTENDED" == yes || -n "$FIX_CTID" ]] || header
   if [[ -n "$FIX_CTID" ]]; then UNATTENDED=yes; fi
   preflight
-  command -v jq >/dev/null || { msg_info "Installing jq"; apt-get install -y -qq jq >/dev/null; }
+  command -v jq >/dev/null || install_jq
   if [[ -n "$FIX_CTID" ]]; then
     CTID="$FIX_CTID"
     BRIDGE="${PROXER_BRIDGE:-vmbr0}"
