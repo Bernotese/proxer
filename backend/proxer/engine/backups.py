@@ -212,6 +212,9 @@ class PbsRunner:
         if not cfg.machine:
             return integ
         vm = self.store.try_machine(cfg.machine)
+        if vm and vm.appliance:
+            r.log(f"  {cfg.machine} is an appliance: Proxer does not log in to it to read its certificate")
+            return integ
         host = self.engine.address(vm, self.engine._client_or_none()) if vm else None
         if vm is None or not host:
             raise IntegrationError(f"the backup server's machine {cfg.machine} "

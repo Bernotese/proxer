@@ -1315,7 +1315,8 @@ def list_vms(request: Request) -> list[VMOut]:
 
 
 @app.get("/api/vms/{name}")
-def get_vm(name: str) -> VMOut:
+def get_vm(name: str, live: bool = False) -> VMOut:
+    """`live`: ask Proxmox for the address first, instead of the one that was recorded last."""
     try:
         vm = store.get_vm(name)
     except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError) as e:
@@ -1323,6 +1324,11 @@ def get_vm(name: str) -> VMOut:
         raise HTTPException(422, f"vms/{name}.yaml does not load: {str(e).splitlines()[0][:300]}") from None
     if not vm:
         raise HTTPException(404, "VM not found")
+    if live and (c := engine._client_or_none()):
+        try:
+            engine.address(vm, c)  # records what it finds
+        finally:
+            c.close()
     return _vm_out(vm)
 
 

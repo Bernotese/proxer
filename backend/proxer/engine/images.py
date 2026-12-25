@@ -22,6 +22,7 @@ import re
 import shlex
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 import yaml
@@ -142,6 +143,10 @@ def _download_name(image_id: str, partial: bool = False) -> re.Pattern[str]:
                       + (r"(\.raw)?\.part" if partial else ""))
 
 
+def is_packed(url: str) -> bool:
+    return urlsplit(url).path.endswith(".xz")
+
+
 class ImageBuilder:
     def __init__(self, client: ProxmoxClient, s: Settings, report: Reporter, http: httpx.Client | None = None,
                  poll: float = 10.0, build_timeout: float = 2400):
@@ -196,7 +201,7 @@ class ImageBuilder:
         algo, digest = fetch_checksum(img, self.http)
         self.r.log(f"… {img.id}: source checksum {algo}:{digest[:16]}…")
         filename = f"proxer-{img.id}-{digest[:12]}.qcow2"
-        packed = img.url.endswith(".xz")
+        packed = is_packed(img.url)
         volid = f"{s.proxer_storage}:import/{filename}"
 
         local, snippet = self.snippet_path(img)
@@ -351,7 +356,7 @@ class ImageBuilder:
 
     def download(self, img: Image, dest: Path, algo: str, digest: str) -> None:
         """Stream the image into the shared storage and check it before Proxmox ever sees it."""
-        fetch(img.url, dest, algo, digest, img.id, self.r, self.http, unpack=img.url.endswith(".xz"))
+        fetch(img.url, dest, algo, digest, img.id, self.r, self.http, unpack=is_packed(img.url))
 
     def grow_disk(self, node: str, vmid: int, size_gb: int) -> None:
         """Give the first boot room for the upgrade; never shrinks a larger image."""

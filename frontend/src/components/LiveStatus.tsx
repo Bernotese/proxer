@@ -90,8 +90,8 @@ export function MiniUsage({ st, vm }: { st?: VMStatus; vm: boolean }) {
 /** Full live panel for the VM editor. `web`: where the image says its web interface is (http://{address}:8123). */
 export function LivePanel({ vm, report, web, address }: { vm: VM; report: StatusReport | null; web?: string | null; address?: string | null }) {
   const st = report?.vms[vm.name]
-  // the guest may have more addresses (bridges of its containers): the one Proxer knows it by comes first
-  const at = st?.status === 'running' && (address && st.ipv4.includes(address) ? address : st.ipv4[0])
+  // the guest may have more addresses (bridges of its containers): only the one Proxer knows it by, or its only one
+  const at = st?.status === 'running' && (address && st.ipv4.includes(address) ? address : st.ipv4.length === 1 && st.ipv4[0])
   return (
     <div className="live">
       <div className="row between">

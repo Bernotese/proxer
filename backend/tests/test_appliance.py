@@ -2,6 +2,7 @@
 import hashlib
 import json
 import lzma
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -11,8 +12,8 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from proxer.engine import EngineError, NullReporter
-from proxer.engine.images import ImageBuilder
-from proxer.engine.offers import places
+from proxer.engine.images import ImageBuilder, is_packed
+from proxer.engine.offers import databases, places
 from proxer.engine.restoretest import pick
 from proxer.engine.vms import ApplyOptions, VMApplier, desired_state, plan
 from proxer.hub import definition_hash
@@ -94,6 +95,7 @@ def test_a_packed_image_needs_the_mount(pve, client, tmp_path):
 
 
 def test_image_model():
+    assert is_packed(URL) and is_packed(URL + "?download=1") and not is_packed("https://e.org/x.qcow2?f=.xz")
     img = Image(**HAOS)
     assert img.packages == [] and img.upgrade is False
     for extra in ({"commands": ["true"]}, {"timezone": "Europe/Berlin"}, {"vm_defaults": {"modules": ["docker"]}}):
@@ -216,6 +218,40 @@ def test_runs_do_not_log_in_to_it(api, monkeypatch):
     assert engine.survey(["home"])["home"]["error"].startswith("an appliance")
     assert pick(engine, ["home"], None) == []
     assert places(type("Set", (), {"modules": [], "machine": None}), store.list_machines(), {}) == []
+    from proxer.engine.appsets import DatabaseNeed
+
+    need = DatabaseNeed(engine=["postgresql"], options=["new"])
+    assert databases(need, "home", store.list_machines(), {}, []) == []
+
+
+def test_a_backup_server_that_is_one_is_not_asked_for_its_certificate(api, monkeypatch):
+    from proxer.engine.backups import PbsRunner
+
+    engine = api.main.engine
+    api.post("/api/vms", json={"name": "home", "image": "haos", "vmid": 120})
+    monkeypatch.setattr(engine, "connect", lambda *_: pytest.fail("connected to an appliance"))
+    r, integ = NullReporter(), object()
+    assert PbsRunner(engine, "test").learn_certificate(r, integ, SimpleNamespace(machine="home")) is integ
+    assert "appliance" in r.lines[-1]
+
+
+def test_a_hand_written_image_counts_as_the_model_reads_it(api):
+    store = api.main.store
+    path = store.images_dir / "haos.yaml"
+    raw = yaml.safe_load(path.read_text())
+    raw |= {"appliance": "true", "vm_defaults": {"cores": "3", "memory_mb": "8192", "disk_gb": "64"}}
+    path.write_text(yaml.safe_dump(raw))
+    vm = store.settle_appliance(VM(name="home", image="haos"))
+    assert (vm.appliance, vm.cores, vm.memory_mb, vm.disk.size_gb) == (True, 3, 8192, 64)
+
+
+def test_the_live_address_follows_dhcp(api, pve, client, monkeypatch):
+    api.post("/api/vms", json={"name": "home", "image": "haos", "vmid": 120})
+    monkeypatch.setattr(api.main.engine, "_client_or_none", lambda: client)
+    monkeypatch.setattr(client, "guest_ipv4", lambda *_a, **_k: ["10.0.0.8", "172.30.32.1"])
+    assert api.get("/api/vms/home").json()["address"] is None
+    assert api.get("/api/vms/home?live=true").json()["address"] == "10.0.0.8"
+    assert api.get("/api/vms/home").json()["address"] == "10.0.0.8"
 
 
 def test_an_imported_machine_can_be_one(api):

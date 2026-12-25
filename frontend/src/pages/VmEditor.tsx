@@ -35,7 +35,7 @@ export default function VmEditor({ name }: { name?: string }) {
   const [images, setImages] = useState<ImageOut[]>([])
   const [nodes, setNodes] = useState<NodesInfo | null>(null)
   const [baseline, setBaseline] = useState<Baseline | null>(null)
-  const [step, setStep] = useState<Step>('basics')
+  const [picked, setStep] = useState<Step>('basics')
   const [reached, setReached] = useState(0)  // a new machine: the furthest step opened so far
   const [blueprint, setBlueprint] = useState(false)
   const [customSize, setCustomSize] = useState(false)
@@ -94,6 +94,20 @@ export default function VmEditor({ name }: { name?: string }) {
     api.baseline().then((r) => setBaseline(r.baseline)).catch(() => {})
     if (name) api.vm(name).then((r) => { setVm(r.vm); setAddress(r.address); keepSizes(r.vm); setSecretsSet(r.secrets_set); setWarnings(r.module_warnings ?? []) }).catch(fail)
   }, [name])
+
+  // the images may arrive after the step was opened, and an appliance has no modules
+  const step: Step = picked === 'modules' && vm && isAppliance(vm, images) ? 'network' : picked
+  const beforeAppliance = useRef<VM | null>(null)
+
+  // DHCP may have given it another address since the page was opened: ask again which one is the machine's
+  const ips = name ? live?.vms[name]?.ipv4 ?? [] : []
+  const ipsKey = ips.join(' ')
+  useEffect(() => {
+    if (!name || !ipsKey) return
+    let current = true
+    api.vm(name, true).then((r) => { if (current) setAddress(r.address) }).catch(() => {})
+    return () => { current = false }
+  }, [name, ipsKey])
 
   // The system templates come from Proxmox and take a moment: read them only once a container is edited.
   const ct = !!vm && isContainer(vm)
@@ -226,6 +240,10 @@ export default function VmEditor({ name }: { name?: string }) {
   const open = (i: number) => { setStep(steps[i][0]); setReached((r) => Math.max(r, i)); window.scrollTo({ top: 0 }) }
   const next = () => { if (!(isNew && nameError)) open(Math.min(at + 1, steps.length - 1)) }
   const review = step === 'review'
+  const pickImage = (id: string) => {
+    if (!appliance) beforeAppliance.current = vm
+    set(withImage(vm, id, images, settings, isNew, beforeAppliance.current))
+  }
   const forward = () => { if (!canWrite) return; if (isNew && !review) next(); else if (!saving) save() }
   const size = customSize ? undefined : sizeOf(vm)
   const imageName = ct ? vm.image : images.find((i) => i.id === vm.image)?.name ?? settings.templates[vm.image]?.label ?? (vm.image || 'no image yet')
@@ -360,7 +378,7 @@ export default function VmEditor({ name }: { name?: string }) {
                 ? 'Changing the image of an existing VM replaces it: the VM is destroyed and built again from the new image (only with “Allow replacing”), and the data on its disk is lost.'
                 : noImage ? 'There is no image yet. Add and build one under Images first.'
                   : 'New machines are cloned from the newest template of this image. Build images under Images.'}>
-                <select value={vm.image} disabled={!!vm.imported} onChange={(e) => set(withImage(vm, e.target.value, images, settings, isNew))}>
+                <select value={vm.image} disabled={!!vm.imported} onChange={(e) => pickImage(e.target.value)}>
                   {images.map((i) => (
                     <option key={i.id} value={i.id}>{i.name}{i.versions.length ? ` (template #${i.versions[0].vmid})` : ' (not built yet)'}</option>
                   ))}

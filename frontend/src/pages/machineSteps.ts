@@ -11,8 +11,9 @@ export const isAppliance = (vm: VM, images: Image[]) =>
 export const stepsFor = (appliance: boolean) => (appliance ? STEPS.filter(([id]) => id !== 'modules') : STEPS)
 
 /** The machine with this image. A new one takes the image's defaults (CPU, memory, disk, modules); an existing one keeps
- * its own. What an appliance cannot have is taken out, and a new machine gets it back with the next image. */
-export function withImage(vm: VM, id: string, images: Image[], settings: Settings, isNew: boolean): VM {
+ * its own. What an appliance cannot have is taken out; the next image gives it back, from the machine as it was `before`
+ * the appliance was picked. */
+export function withImage(vm: VM, id: string, images: Image[], settings: Settings, isNew: boolean, before?: VM | null): VM {
   const from = images.find((i) => i.id === id)
   const d = isNew ? from?.vm_defaults : undefined
   const next: VM = {
@@ -21,7 +22,10 @@ export function withImage(vm: VM, id: string, images: Image[], settings: Setting
     modules: [...vm.modules, ...(d?.modules ?? []).filter((m) => !vm.modules.some((x) => x.id === m)).map((m) => ({ id: m, inputs: {} }))],
   }
   if (from?.appliance) return { ...next, disks: [], modules: [], networks: vm.networks.map((n) => ({ ...n, mode: 'dhcp', address: null, gateway: null })) }
-  return isNew && isAppliance(vm, images) ? { ...next, disks: structuredClone(settings.default_layout?.disks ?? []) } : next
+  if (settings.templates[id]) next.appliance = null  // a template from Settings: nothing says it is one
+  if (!isAppliance(vm, images)) return next
+  if (before) return { ...next, disks: before.disks, modules: before.modules, networks: before.networks }
+  return isNew ? { ...next, disks: structuredClone(settings.default_layout?.disks ?? []) } : next
 }
 
 /** What the API accepts as a machine name (models.py: NAME_RE). */

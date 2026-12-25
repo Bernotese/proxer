@@ -31,7 +31,7 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import yaml
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from . import yamlcache
 from .engine import appsets
@@ -56,6 +56,7 @@ from .models import (
     Host,
     HostScope,
     Image,
+    ImageVMDefaults,
     Integration,
     JobDef,
     Machine,
@@ -85,6 +86,7 @@ COMMIT_RE = re.compile(r"^[0-9a-f]{4,40}$")  # a commit hash, short or full: the
 DIFF_MAX_FILES, DIFF_MAX_LINES, DIFF_MAX_BYTES = 50, 400, 256 * 1024
 PENDING_COMMITS = "pending-commits.json"  # in .proxer/: changes that are saved but not committed yet
 log = logging.getLogger(__name__)
+_BOOL = TypeAdapter(bool)
 FILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 
 
@@ -706,14 +708,17 @@ class Store:
             return vm
         if not isinstance(data, dict):
             return vm
-        vm.appliance = True if data.get("appliance") is True else None
-        start = data.get("vm_defaults")
-        if vm.appliance and isinstance(start, dict):
+        try:  # read as the model reads them: "true" in a file somebody wrote is true there as well
+            vm.appliance = _BOOL.validate_python(data.get("appliance", False)) or None
+            start = ImageVMDefaults.model_validate(data.get("vm_defaults") or {})
+        except ValidationError:  # the image does not load either
+            return vm
+        if vm.appliance:
             for key in ("cores", "memory_mb"):
-                if key not in vm.model_fields_set and isinstance(start.get(key), int):
-                    setattr(vm, key, start[key])
-            if "disk" not in vm.model_fields_set and isinstance(start.get("disk_gb"), int):
-                vm.disk = Disk(size_gb=start["disk_gb"])
+                if key not in vm.model_fields_set and getattr(start, key):
+                    setattr(vm, key, getattr(start, key))
+            if "disk" not in vm.model_fields_set and start.disk_gb:
+                vm.disk = Disk(size_gb=start.disk_gb)
         return vm
 
     def default_layout(self) -> DiskLayout:

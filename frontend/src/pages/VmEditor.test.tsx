@@ -501,6 +501,44 @@ describe('an appliance (Home Assistant OS)', () => {
     expect(box.querySelectorAll('.step')).toHaveLength(4)
   })
 
+  it('gives an existing machine its modules, disks and address back when the choice is undone', async () => {
+    calls.settings = async () => ({ ...SETTINGS, templates: { golden: { label: 'Golden', vmid: 900 } } })
+    calls.images = async () => ({ images: IMAGES })
+    const mine = { ...web01(), image: 'debian-13', modules: [{ id: 'docker', inputs: {} }], disks: [{ size_gb: 10, partitions: [] }], networks: [{ mode: 'static' as const, address: '10.0.0.5/24', gateway: '10.0.0.1' }] }
+    calls.vm = async () => out(mine as never)
+    const preview = vi.fn(async (_vm: VM) => ({}))
+    calls.preview = preview as never
+    await render('web01')
+    await pick('Image', 'haos')
+    await settle()
+    expect(preview.mock.lastCall![0]).toMatchObject({ disks: [], modules: [], networks: [{ mode: 'dhcp', address: null }] })
+    await pick('Image', 'debian-13')
+    await settle()
+    expect(preview.mock.lastCall![0]).toMatchObject({ disks: mine.disks, modules: mine.modules, networks: mine.networks })
+  })
+
+  it('is none any more with a template from Settings', async () => {
+    calls.settings = async () => ({ ...SETTINGS, templates: { golden: { label: 'Golden', vmid: 900 } } })
+    calls.images = async () => ({ images: IMAGES })
+    calls.vm = async () => out({ ...web01(), image: 'haos', appliance: true })
+    await render('web01')
+    expect(box.textContent).toContain('An appliance:')
+    await pick('Image', 'golden')
+    expect(box.textContent).not.toContain('An appliance:')
+  })
+
+  it('leaves the modules step when the images arrive later than the click', async () => {
+    let arrive = (_: unknown) => {}
+    calls.settings = async () => ({ ...SETTINGS, default_image: 'haos' })
+    calls.images = () => new Promise((r) => { arrive = r })
+    await render()
+    await type(field('Name'), 'home')
+    await click(button('Next: Network'))
+    await click(button('Next: Modules'))
+    await act(async () => { arrive({ images: IMAGES }) })
+    expect(box.textContent).toContain('Step 2 of 3')
+  })
+
   it('links to its web interface at the address Proxer knows it by', async () => {
     calls.images = async () => ({ images: IMAGES })
     calls.vm = async () => ({ ...out({ ...web01(), image: 'haos', appliance: true }), address: '192.168.1.40' })

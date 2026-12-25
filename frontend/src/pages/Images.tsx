@@ -35,7 +35,7 @@ function custom(img: Image): string[] {
   if (img.appliance) out.push('Appliance')
   if (img.bios === 'ovmf') out.push('UEFI')
   if (img.machine === 'pc') out.push('i440fx')
-  if (!img.appliance && (img.cores ?? 2) !== 2 || (img.memory_mb ?? 2048) !== 2048) out.push(`build ${img.cores ?? 2} vCPU / ${((img.memory_mb ?? 2048) / 1024).toFixed(1).replace('.0', '')} GB`)
+  if (!img.appliance && ((img.cores ?? 2) !== 2 || (img.memory_mb ?? 2048) !== 2048)) out.push(`build ${img.cores ?? 2} vCPU / ${((img.memory_mb ?? 2048) / 1024).toFixed(1).replace('.0', '')} GB`)
   if (img.timezone) out.push(img.timezone)
   if (img.locale) out.push(img.locale)
   if (img.commands?.length) out.push(`${img.commands.length} command${img.commands.length > 1 ? 's' : ''}`)

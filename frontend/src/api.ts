@@ -199,7 +199,7 @@ export const api = {
   settings: () => req<Settings>('GET', '/api/settings'),
   saveSettings: (s: Settings) => req<Settings>('PUT', '/api/settings', s),
   vms: () => req<VMOut[]>('GET', '/api/vms'),
-  vm: (name: string) => req<VMOut>('GET', `/api/vms/${encodeURIComponent(name)}`),
+  vm: (name: string, live = false) => req<VMOut>('GET', `/api/vms/${encodeURIComponent(name)}${live ? '?live=true' : ''}`),
   saveVm: (vm: VM) => req<VMOut>('PUT', `/api/vms/${encodeURIComponent(vm.name)}`, vm),
   /** create only: 409 when a machine with that name exists */
   createVm: (vm: VM) => req<VMOut>('POST', '/api/vms', vm),
