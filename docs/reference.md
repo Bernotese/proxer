@@ -19,7 +19,7 @@ roles, the API, the environment variables and the CLI. Step by step for a first 
   `mysql-database`, `postgresql-database`,
   `database-dumps`, `restic-backup`, `nfs`, `ssl`, `proxmox-backup-server`, the router modules (`router`, `dhcp-server`, `dns-forwarder`,
   `router-firewall`, `port-forward`), `node-exporter`, `postgres-exporter`, `mysql-exporter`, `cadvisor`,
-  `prometheus`, `grafana`, the coding agents (`claude-code`, `codex`, `docker-sandboxes`, `hermes-agent`), and your own in a
+  `prometheus`, `grafana`, the coding agents (`claude-code`, `codex`, `docker-sandboxes`, `hermes-agent`), `gitlab-ce`, `gitlab-runner`, and your own in a
   few lines of YAML ([modules.md](modules.md)).
 - **Rollout page.** One place that shows what a change does, stage by stage (spec, Proxmox,
   guests, drift check), before you run it.
