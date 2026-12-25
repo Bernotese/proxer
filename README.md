@@ -115,6 +115,7 @@ flowchart LR
   environment variables, CLI
 - [Modules](docs/modules.md): the module format and how to write your own
 - [App sets](docs/app-sets.md): finished applications, and how to make your own
+- [Hermes Agent](docs/hermes.md): let an AI agent run the homelab through Proxer, with the right permissions
 - [The hub](docs/hub.md): where modules and images are installed from, versions and updates
 - [Architecture](docs/architecture.md) and [plan and roadmap](docs/engine-plan.md)
 - [Development](docs/development.md), [CI](docs/ci.md) and [UI design](docs/ui-design.md)

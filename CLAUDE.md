@@ -15,7 +15,8 @@ Read first: [docs/architecture.md](docs/architecture.md) (design, data flow, API
 [docs/engine-plan.md](docs/engine-plan.md) (plan and roadmap, section 13 = next milestones),
 [docs/modules.md](docs/modules.md) (module format), [docs/hub.md](docs/hub.md) (the hub: contract of index, lock file,
 API and migration),
-[docs/app-sets.md](docs/app-sets.md) (app sets and apps), [docs/user-guide.md](docs/user-guide.md),
+[docs/app-sets.md](docs/app-sets.md) (app sets and apps), [docs/hermes.md](docs/hermes.md) (Hermes Agent on the MCP server;
+a new writing tool may need a rule there, a test checks it), [docs/user-guide.md](docs/user-guide.md),
 [docs/first-deploy.md](docs/first-deploy.md), [docs/reference.md](docs/reference.md) (installer, paths,
 environment variables, CLI), [docs/development.md](docs/development.md), [docs/ci.md](docs/ci.md).
 The README is the short overview with screenshots; details belong in `docs/`.
