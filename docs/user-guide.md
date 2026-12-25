@@ -1567,6 +1567,10 @@ them into `modules/` once, unchanged. These are the modules of the official hub:
 | `motd` | Removes the vendor login message and installs a fast, colourful status screen (system, storage, network, updates, reboot, Docker, last login, Proxer modules) | `banner`, `banner_text`, `colors`, `accent`, `compact`, `message`, `show_docker` |
 | `users` | Login users with SSH keys, groups and optional sudo; deletes the accounts you list as removed (their home directories stay) | `users`, `ssh_keys`, `sudo`, `groups`, `shell`, `absent` |
 | `zsh` | zsh with autosuggestions, syntax highlighting, fzf and a fast git-aware prompt for every user; good for the baseline | `users`, `prompt`, `fzf`, `starship`, `history_size`, `aliases`, `extra_aliases`, `extra` |
+| `claude-code` | Claude Code from Anthropic's apt repository; every user signs in once with `claude` | `channel`, `settings` (managed settings, JSON) |
+| `codex` | OpenAI's Codex for every user of the machine, with daily updates; every user signs in once with `codex login --device-auth` | `version`, `auto_update`, `config` (TOML) |
+| `docker-sandboxes` | Docker Sandboxes (`sbx`): coding agents each in a microVM of its own. Ubuntu 24.04 or newer in a VM with the CPU type `host` (nested virtualization), not in a container. A sandbox stops when its last session ends; `sbx run -d` keeps it running. | `user`, `docker_id`, `docker_token`, `network` |
+| `hermes-agent` | Hermes Agent as a service, with its web app on port 9120 (local, or with a password on the network). Needs 4 GB of memory. | `webapp`, `port`, `webapp_user`, `webapp_password`, `public_url`, `trusted_proxies`, `auto_update` |
 
 Modules run in this order: `requires` first, then `order` (the base setup 0 to 2, ssh 3, firewall 5,
 docker 10, the router modules 20 to 24, most others 50, the exporters for databases and containers 60,
