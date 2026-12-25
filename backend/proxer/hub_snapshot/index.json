@@ -119,6 +119,30 @@
       "os": "debian",
       "version": "1.0.0"
     },
+    "home-assistant-os": {
+      "description": "The official Home Assistant OS disk for VMs, amd64. An appliance; you set it up in its own web interface.",
+      "image": {
+        "appliance": true,
+        "bios": "ovmf",
+        "checksum_url": "https://github.com/home-assistant/operating-system/releases/download/18.4/SHA256SUMS",
+        "description": "The official Home Assistant OS disk for VMs, amd64. An appliance; you set it up in its own web interface.",
+        "id": "home-assistant-os",
+        "machine": "q35",
+        "name": "Home Assistant OS",
+        "os": "other",
+        "url": "https://github.com/home-assistant/operating-system/releases/download/18.4/haos_ova-18.4.qcow2.xz",
+        "vm_defaults": {
+          "cores": 2,
+          "disk_gb": 32,
+          "memory_mb": 4096
+        },
+        "web": "http://{address}:8123"
+      },
+      "min_proxer": "0.21.0",
+      "name": "Home Assistant OS",
+      "os": "other",
+      "version": "1.0.0"
+    },
     "ubuntu-22.04": {
       "description": "The official Ubuntu Server cloud image, amd64. Supported by Canonical until 2027.",
       "image": {
@@ -288,6 +312,52 @@
         }
       ]
     },
+    "claude-code": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/claude-code/claude-code-1.0.0.tar.gz",
+          "category": "AI",
+          "conflicts": [],
+          "description": "Anthropic's coding agent for the terminal, from Anthropic's signed apt repository.",
+          "homepage": "https://code.claude.com/docs/en/setup",
+          "icon": "terminal",
+          "min_proxer": "0.13.0",
+          "name": "Claude Code",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "6927452edd4e96d6967a4d2415ee3cc392ecc03661ab0aee4a781a047ac9e926",
+          "size": 1889,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "codex": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/codex/codex-1.0.0.tar.gz",
+          "category": "AI",
+          "conflicts": [],
+          "description": "OpenAI's coding agent for the terminal, from OpenAI's own installer, with automatic updates.",
+          "homepage": "https://developers.openai.com/codex/cli",
+          "icon": "code",
+          "min_proxer": "0.13.0",
+          "name": "Codex",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "9bf2b24521476a79c375c0a35531e555c291ea1073aa22ef8a213ba184557f51",
+          "size": 3008,
+          "version": "1.0.0"
+        }
+      ]
+    },
     "compose-app": {
       "latest": "1.2.0",
       "versions": [
@@ -453,6 +523,28 @@
         }
       ]
     },
+    "docker-sandboxes": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/docker-sandboxes/docker-sandboxes-1.0.0.tar.gz",
+          "category": "AI",
+          "conflicts": [],
+          "description": "Docker's sbx, which runs coding agents (Claude Code, Codex and others) each in a small virtual machine of its own.",
+          "homepage": "https://docs.docker.com/sandboxes/",
+          "icon": "layers",
+          "min_proxer": "0.13.0",
+          "name": "Docker Sandboxes",
+          "os": [
+            "ubuntu"
+          ],
+          "requires": [],
+          "sha256": "631c635c43bba3958187e1b0d2455ab39298b102033472ab7c3cf5f6397c20be",
+          "size": 2864,
+          "version": "1.0.0"
+        }
+      ]
+    },
     "firewall": {
       "latest": "1.1.0",
       "versions": [
@@ -496,6 +588,29 @@
           "sha256": "1dc943a06ba20cc6151f346bb1169e8e26e13812341a2a73fa3799fbc269c520",
           "size": 2657,
           "version": "1.1.0"
+        }
+      ]
+    },
+    "hermes-agent": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/hermes-agent/hermes-agent-1.0.0.tar.gz",
+          "category": "AI",
+          "conflicts": [],
+          "description": "Nous Research's self-hosted AI agent with memory, projects and a web app, for models of many providers and local ones.",
+          "homepage": "https://hermes-agent.nousresearch.com/docs/",
+          "icon": "globe",
+          "min_proxer": "0.13.0",
+          "name": "Hermes Agent",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "494b7f87587bd9875d94fa9ad1c0aa462425db964ae92e69a0ae85f34a74a90f",
+          "size": 4643,
+          "version": "1.0.0"
         }
       ]
     },
