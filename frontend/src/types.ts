@@ -137,6 +137,8 @@ export type VM = {
   baseline?: boolean
   /** taken over from Proxmox, not built by Proxer: image unused, never replaced, hands off until tagged `proxer` */
   imported?: boolean
+  /** a finished system that Proxer runs but does not configure; its image decides, by hand only for an imported VM */
+  appliance?: boolean | null
   /** further DNS names next to the one a DNS connection builds from its pattern */
   dns_names?: string[]
 }
@@ -376,6 +378,10 @@ export type Image = {
   // customising the template
   timezone?: string | null; locale?: string | null; remove_packages?: string[]; files?: ImageFile[]; commands?: string[]
   cloud_config?: Record<string, unknown>; tags?: string[]; vm_defaults?: ImageVMDefaults
+  /** a finished system: its disk becomes the template as it is, and its machines are not configured */
+  appliance?: boolean
+  /** where its machines have their web interface: http://{address}:8123 */
+  web?: string | null
 }
 /** `hub`: where the image comes from and whether the hub has a newer definition, as for modules. */
 export type ImageOut = Image & { versions: ImageVersion[]; hub?: ModuleHub }

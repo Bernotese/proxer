@@ -22,11 +22,12 @@ import SubnetPick from '../components/SubnetPick'
 import { VolumesEditor } from '../components/VolumesEditor'
 import { describeDisk, describeVolume } from '../diskLayout'
 import { emptyVM, MAX_NICS, type Baseline, type ContainerTemplates, type ImageOut, type Module, type ModuleSelection, type Network, type NodesInfo, type PlanPreview, type Settings, type VM } from '../types'
-import { emptyContainer, gb, isContainer, NAME_OK, nounOf, sizeOf, sizesFor, STEPS, type Step } from './machineSteps'
+import { emptyContainer, gb, isContainer, NAME_OK, isAppliance, nounOf, sizeOf, sizesFor, STEPS, stepsFor, withImage, type Step } from './machineSteps'
 
 export default function VmEditor({ name }: { name?: string }) {
   const isNew = !name
   const [vm, setVm] = useState<VM | null>(isNew ? emptyVM() : null)
+  const [address, setAddress] = useState<string | null>(null)
   const [secretsSet, setSecretsSet] = useState<string[]>([])
   const [warnings, setWarnings] = useState<string[]>([])  // about its modules, as it was saved
   const [settings, setSettings] = useState<Settings | null>(null)
@@ -76,17 +77,22 @@ export default function VmEditor({ name }: { name?: string }) {
         ...v, user: v.user === 'proxer' ? st.ssh_user || v.user : v.user, image: v.image || st.default_image,
         disk: { ...v.disk, size_gb: st.default_layout?.root_gb ?? v.disk.size_gb }, disks: structuredClone(st.default_layout?.disks ?? []),
       } : v))
+      return st
     }).catch(fail)
     api.modules().then(setCatalog).catch((e) => setError(e.message))
     api.images().then(async (r) => {
       setImages(r.images)
-      await loaded
+      const st = await loaded
       // without a default image a new machine starts with one that exists: the first built one, else the first one
-      if (!name) setVm((v) => (v && !v.image ? { ...v, image: (r.images.find((i) => i.versions.length > 0) ?? r.images[0])?.id ?? '' } : v))
+      if (!name && st) setVm((v) => {
+        if (!v) return v
+        const id = v.image || ((r.images.find((i) => i.versions.length > 0) ?? r.images[0])?.id ?? '')
+        return r.images.find((i) => i.id === id)?.appliance ? withImage(v, id, r.images, st, true) : { ...v, image: id }
+      })
     }).catch(() => {})
     api.nodes().then(setNodes).catch(() => {})
     api.baseline().then((r) => setBaseline(r.baseline)).catch(() => {})
-    if (name) api.vm(name).then((r) => { setVm(r.vm); keepSizes(r.vm); setSecretsSet(r.secrets_set); setWarnings(r.module_warnings ?? []) }).catch(fail)
+    if (name) api.vm(name).then((r) => { setVm(r.vm); setAddress(r.address); keepSizes(r.vm); setSecretsSet(r.secrets_set); setWarnings(r.module_warnings ?? []) }).catch(fail)
   }, [name])
 
   // The system templates come from Proxmox and take a moment: read them only once a container is edited.
@@ -146,6 +152,8 @@ export default function VmEditor({ name }: { name?: string }) {
   const bridges = nodes?.bridges ?? []
 
   const noun = nounOf(vm)
+  const appliance = isAppliance(vm, images)
+  const steps = stepsFor(appliance)
   const source = ct ? 'template' : 'image'
   const replaceText = (cs: PlanPreview['replace']) => cs.map((c) => `${c.spec_field ?? c.field} ${show(c.current)} → ${show(c.desired)}`).join(', ')
   const save = async (then?: 'rollout') => {
@@ -200,10 +208,12 @@ export default function VmEditor({ name }: { name?: string }) {
       set({ type, container: emptyContainer(), image: templates?.default || 'debian-13-standard', disks: [], cores: small.cores, memory_mb: small.memory_mb, disk: { size_gb: small.disk_gb } })
     } else {
       const fresh = emptyVM()
-      set({
-        type, container: null, image: settings.default_image || (images.find((i) => i.versions.length > 0) ?? images[0])?.id || '', cores: fresh.cores, memory_mb: fresh.memory_mb,
+      const image = settings.default_image || (images.find((i) => i.versions.length > 0) ?? images[0])?.id || ''
+      const next: VM = {
+        ...vm, type, container: null, image, cores: fresh.cores, memory_mb: fresh.memory_mb,
         disk: { size_gb: settings.default_layout?.root_gb ?? fresh.disk.size_gb }, disks: structuredClone(settings.default_layout?.disks ?? []),
-      })
+      }
+      set(images.find((i) => i.id === image)?.appliance ? withImage(next, image, images, settings, true) : next)
     }
   }
   const options = vm.container ?? emptyContainer()
@@ -211,15 +221,15 @@ export default function VmEditor({ name }: { name?: string }) {
   const noImage = images.length === 0 && Object.keys(settings.templates).length === 0
 
   const files = Object.keys(preview)
-  const at = STEPS.findIndex(([id]) => id === step)
+  const at = steps.findIndex(([id]) => id === step)
   const nameError = !vm.name ? 'Give the machine a name first.' : NAME_OK.test(vm.name) ? null : 'Lowercase letters, digits and hyphens; starts with a letter, ends with a letter or digit.'
-  const open = (i: number) => { setStep(STEPS[i][0]); setReached((r) => Math.max(r, i)); window.scrollTo({ top: 0 }) }
-  const next = () => { if (!(isNew && nameError)) open(Math.min(at + 1, STEPS.length - 1)) }
+  const open = (i: number) => { setStep(steps[i][0]); setReached((r) => Math.max(r, i)); window.scrollTo({ top: 0 }) }
+  const next = () => { if (!(isNew && nameError)) open(Math.min(at + 1, steps.length - 1)) }
   const review = step === 'review'
   const forward = () => { if (!canWrite) return; if (isNew && !review) next(); else if (!saving) save() }
   const size = customSize ? undefined : sizeOf(vm)
   const imageName = ct ? vm.image : images.find((i) => i.id === vm.image)?.name ?? settings.templates[vm.image]?.label ?? (vm.image || 'no image yet')
-  const baselineOn = !!baseline?.enabled && baseline.modules.length > 0 && vm.baseline !== false && !baseline.exclude.includes(vm.name)
+  const baselineOn = !appliance && !!baseline?.enabled && baseline.modules.length > 0 && vm.baseline !== false && !baseline.exclude.includes(vm.name)
   const moduleName = (m: ModuleSelection) => moduleLabel(moduleKey(m), catalog.find((x) => x.id === m.id)?.name)
   const changes = impact?.changes ?? []
 
@@ -239,7 +249,7 @@ export default function VmEditor({ name }: { name?: string }) {
           <a className="muted small" href="#/machines">← Machines</a>
           <div className="title-row">
             <h1>{isNew ? 'New machine' : vm.name}</h1>
-            {isNew && <span className="page-facts">Step {at + 1} of {STEPS.length}: {STEPS[at][1]}</span>}
+            {isNew && <span className="page-facts">Step {at + 1} of {steps.length}: {steps[at][1]}</span>}
           </div>
         </div>
         <div className="row gap wrap">
@@ -287,12 +297,13 @@ export default function VmEditor({ name }: { name?: string }) {
           )}
         </div>
       )}
-      {!isNew && <div className="stack-gap"><Card className={live ? undefined : 'live-wait'}><LivePanel vm={vm} report={live} /></Card></div>}
+      {!isNew && <div className="stack-gap"><Card className={live ? undefined : 'live-wait'}><LivePanel vm={vm} report={live} address={address}
+        web={vm.imported ? null : images.find((i) => i.id === vm.image)?.web} /></Card></div>}
       {name && <div className="stack-gap"><ServiceChecks name={name} /></div>}
 
       {isNew ? (
         <ol className="steps" aria-label="Steps">
-          {STEPS.map(([id, label], i) => {
+          {steps.map(([id, label], i) => {
             const done = i < at || (i <= reached && i !== at)
             return (
               <li key={id}>
@@ -305,7 +316,7 @@ export default function VmEditor({ name }: { name?: string }) {
           })}
         </ol>
       ) : (
-        <GlideTabs active={step} onSelect={setStep} tabs={STEPS.map(([id, label]) => ({
+        <GlideTabs active={step} onSelect={setStep} tabs={steps.map(([id, label]) => ({
           id, label: <>{label}{id === 'modules' && vm.modules.length ? <span className="tab-count">{vm.modules.length}</span> : null}</>,
         }))} />
       )}
@@ -349,16 +360,7 @@ export default function VmEditor({ name }: { name?: string }) {
                 ? 'Changing the image of an existing VM replaces it: the VM is destroyed and built again from the new image (only with “Allow replacing”), and the data on its disk is lost.'
                 : noImage ? 'There is no image yet. Add and build one under Images first.'
                   : 'New machines are cloned from the newest template of this image. Build images under Images.'}>
-                <select value={vm.image} disabled={!!vm.imported} onChange={(e) => {
-                  // a new machine takes the image's defaults (CPU, memory, disk, modules); an existing one keeps its own
-                  const d = isNew ? images.find((i) => i.id === e.target.value)?.vm_defaults : undefined
-                  set({
-                    image: e.target.value,
-                    ...(d?.cores ? { cores: d.cores } : {}), ...(d?.memory_mb ? { memory_mb: d.memory_mb } : {}),
-                    ...(d?.disk_gb ? { disk: { ...vm.disk, size_gb: d.disk_gb } } : {}),
-                    ...(d?.modules?.length ? { modules: [...vm.modules, ...d.modules.filter((m) => !vm.modules.some((x) => x.id === m)).map((id) => ({ id, inputs: {} }))] } : {}),
-                  })
-                }}>
+                <select value={vm.image} disabled={!!vm.imported} onChange={(e) => set(withImage(vm, e.target.value, images, settings, isNew))}>
                   {images.map((i) => (
                     <option key={i.id} value={i.id}>{i.name}{i.versions.length ? ` (template #${i.versions[0].vmid})` : ' (not built yet)'}</option>
                   ))}
@@ -366,6 +368,13 @@ export default function VmEditor({ name }: { name?: string }) {
                   {!images.some((i) => i.id === vm.image) && !(vm.image in settings.templates) && <option value={vm.image}>{vm.image ? `${vm.image} (unknown)` : '(no image yet)'}</option>}
                 </select>
               </Field>}
+              {!ct && vm.imported && (
+                <label className="check"><input type="checkbox" checked={!!vm.appliance} onChange={(e) => set({ appliance: e.target.checked || null, ...(e.target.checked ? { modules: [] } : {}) })} />
+                  <span>Appliance <span className="muted small">a finished system such as Home Assistant OS: Proxer runs and backs it up, but never logs in to it. No modules, no updates from Proxer</span></span></label>
+              )}
+              {appliance && !vm.imported && (
+                <p className="muted small" role="note"><strong>An appliance:</strong> Proxer creates, starts, stops, backs up and deletes this VM, and leaves the system in it alone. There is no login, no modules and no updates from Proxer; you set it up in its own web interface.</p>
+              )}
 
               <div className="field">
                 <span className="field-label" id="size-label">Size</span>
@@ -414,7 +423,7 @@ export default function VmEditor({ name }: { name?: string }) {
                   <label className="check"><input type="checkbox" checked={options.nesting} onChange={(e) => setOptions({ nesting: e.target.checked })} /> <span>Nesting <span className="muted small">needed by Docker and by the systemd of current Debian and Ubuntu; a change takes effect with the next restart</span></span></label>
                 </>
               )}
-              {!ct && !vm.imported && (
+              {!ct && !vm.imported && !appliance && (
                 <div className="field">
                   <span className="field-label">Data disks</span>
                   <span className="field-hint">
@@ -448,11 +457,11 @@ export default function VmEditor({ name }: { name?: string }) {
           {step === 'network' && (
             <div className="form">
               <h2>Network</h2>
-              <NetworkCards nets={vm.networks} bridges={bridges} defaultBridge={settings.default_bridge} container={ct} onChange={(networks) => set({ networks })} />
+              <NetworkCards nets={vm.networks} bridges={bridges} defaultBridge={settings.default_bridge} container={ct} dhcpOnly={appliance && !vm.imported} onChange={(networks) => set({ networks })} />
               <Field label="Further DNS names" hint="Comma separated, next to the name a DNS connection builds (name.zone). “git” becomes git.<zone> on every DNS connection that covers this machine; a full name like git.lab.example is used by the connection with that zone. See Network > DNS.">
                 <ListInput className="mono" value={vm.dns_names ?? []} placeholder="git, shop.lab.example" onChange={(dns_names) => set({ dns_names })} />
               </Field>
-              <h2 className="form-section">Access</h2>
+              {!appliance && <><h2 className="form-section">Access</h2>
               <div className="row gap">
                 <Field label="User" hint={ct ? 'Created by Proxer over SSH after the first start; Proxer connects as this user. A later change is not applied to an existing container.' : 'Created by cloud-init; Proxer connects as this user over SSH.'}>
                   <input value={vm.user} onChange={(e) => set({ user: e.target.value })} />
@@ -463,7 +472,7 @@ export default function VmEditor({ name }: { name?: string }) {
               </div>
               <Field label="SSH public keys" hint={`${settings.default_ssh_keys.length ? 'Empty = keys from Settings.' : 'One per line. Proxer’s own key is always added.'}${ct ? ' Set when the container is created; a later change is not applied to it.' : ''}`}>
                 <SshKeysInput value={vm.ssh_keys} onChange={(ssh_keys) => set({ ssh_keys })} />
-              </Field>
+              </Field></>}
             </div>
           )}
 
@@ -494,7 +503,8 @@ export default function VmEditor({ name }: { name?: string }) {
                 <p className="review-mods">
                   {baselineOn && baseline!.modules.map((b) => <span key={`b-${moduleKey(b)}`} className="chip">{moduleName(b)} <span className="muted">baseline</span></span>)}
                   {vm.modules.map((m) => <span key={moduleKey(m)} className="chip">{moduleName(m)}</span>)}
-                  {!baselineOn && vm.modules.length === 0 && <span className="muted">No modules: the machine is created and left as the {source} made it.</span>}
+                  {appliance && <span className="muted">Nothing: an appliance is started as its {vm.imported ? 'owner' : 'image'} made it. You set it up in its own interface.</span>}
+                  {!appliance && !baselineOn && vm.modules.length === 0 && <span className="muted">No modules: the machine is created and left as the {source} made it.</span>}
                 </p>
               </div>
               {blueprintCard}
@@ -512,7 +522,7 @@ export default function VmEditor({ name }: { name?: string }) {
                   <button className="primary" disabled={saving || !!nameError} onClick={() => save()}>{saving ? 'Saving…' : 'Save & commit'} <kbd>Ctrl ↵</kbd></button>
                 </>
               ) : (
-                <button className="primary" disabled={!!nameError} title={nameError ?? undefined} onClick={next}>Next: {STEPS[at + 1][1]} <kbd>Ctrl ↵</kbd></button>
+                <button className="primary" disabled={!!nameError} title={nameError ?? undefined} onClick={next}>Next: {steps[at + 1][1]} <kbd>Ctrl ↵</kbd></button>
               )}
             </div>
           )}
@@ -533,9 +543,9 @@ export default function VmEditor({ name }: { name?: string }) {
                   <div key={i}>{n.mode === 'dhcp' ? 'DHCP' : <span className="mono">{n.address || 'no address yet'}</span>} on {n.bridge ?? settings.default_bridge}{n.vlan ? `, VLAN ${n.vlan}` : ''}</div>
                 ))}
               </dd>
-              <dt>Access</dt><dd>{vm.user}, port {vm.ssh_port ?? 22}{vm.ssh_keys.length ? `, ${vm.ssh_keys.length} own key${vm.ssh_keys.length === 1 ? '' : 's'}` : ''}</dd>
+              {!appliance && <><dt>Access</dt><dd>{vm.user}, port {vm.ssh_port ?? 22}{vm.ssh_keys.length ? `, ${vm.ssh_keys.length} own key${vm.ssh_keys.length === 1 ? '' : 's'}` : ''}</dd></>}
               <dt>Modules</dt>
-              <dd>{vm.modules.length ? vm.modules.map(moduleName).join(', ') : 'none of its own'}{baselineOn ? ' + baseline' : ''}</dd>
+              <dd>{appliance ? 'none, it is an appliance' : vm.modules.length ? vm.modules.map(moduleName).join(', ') : 'none of its own'}{baselineOn ? ' + baseline' : ''}</dd>
               <dt>State</dt><dd>{vm.started ? 'running' : 'stopped'}{vm.on_boot ? ', starts with the host' : ''}</dd>
             </dl>
             {!review && (
@@ -628,7 +638,7 @@ function SshKeysInput({ value, onChange }: { value: string[]; onChange: (v: stri
 const NIC_ROLE = (i: number) => (i === 0 ? 'primary: default route, Proxer connects here' : 'extra card')
 
 /** The machine's network cards: net0 … net7. Order matters: card N is netN on Proxmox (and its MAC stays with the slot). */
-function NetworkCards({ nets, bridges, defaultBridge, container, onChange }: { nets: Network[]; bridges: string[]; defaultBridge: string; container: boolean; onChange: (n: Network[]) => void }) {
+function NetworkCards({ nets, bridges, defaultBridge, container, dhcpOnly, onChange }: { nets: Network[]; bridges: string[]; defaultBridge: string; container: boolean; dhcpOnly?: boolean; onChange: (n: Network[]) => void }) {
   const put = (i: number, patch: Partial<Network>) => onChange(nets.map((n, j) => (j === i ? { ...n, ...patch } : n)))
   const move = (i: number, d: number) => {
     const j = i + d
@@ -662,13 +672,13 @@ function NetworkCards({ nets, bridges, defaultBridge, container, onChange }: { n
               <input type="number" min={1} max={4094} value={n.vlan ?? ''} onChange={(e) => put(i, { vlan: e.target.value ? Number(e.target.value) : null })} />
             </Field>
           </div>
-          <div className="segmented">
+          {dhcpOnly ? <p className="muted small">The address comes from DHCP. For a fixed one reserve it in your router, or set it in the system itself.</p> : <div className="segmented">
             {(['dhcp', 'static'] as const).map((m) => (
               <button key={m} className={n.mode === m ? 'active' : ''}
                 // switching to DHCP drops the hidden static values, so they cannot block saving
                 onClick={() => put(i, m === 'dhcp' ? { mode: m, address: null, gateway: null } : { mode: m })}>{m === 'dhcp' ? 'DHCP' : 'Static IP'}</button>
             ))}
-          </div>
+          </div>}
           {n.mode === 'static' && <SubnetPick nets={nets} index={i} onPick={(patch) => put(i, patch)} />}
           {n.mode === 'static' && (
             <div className="row gap">
@@ -694,7 +704,7 @@ function NetworkCards({ nets, bridges, defaultBridge, container, onChange }: { n
         </div>
       ))}
       <div className="row gap center">
-        <button disabled={nets.length >= MAX_NICS} onClick={() => onChange([...nets, { bridge: bridges.find((b) => b !== defaultBridge) ?? null, mode: 'static' }])}>Add network card</button>
+        <button disabled={nets.length >= MAX_NICS} onClick={() => onChange([...nets, { bridge: bridges.find((b) => b !== defaultBridge) ?? null, mode: dhcpOnly ? 'dhcp' : 'static' }])}>Add network card</button>
         <span className="muted small">{nets.length} of {MAX_NICS}. A router needs two: net0 to your network, net1 to an internal bridge (module Router).</span>
       </div>
       {nets[0]?.mode === 'dhcp' && <p className="muted small">With DHCP on net0 the address is read from {container ? 'Proxmox once the container runs.' : 'the QEMU guest agent after deploy, so the template needs the agent installed.'}</p>}

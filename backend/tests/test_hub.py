@@ -567,8 +567,10 @@ def test_images_add_state_and_update(lab):
     assert img.url == "https://images.test/tiny.qcow2" and img.os == "debian"
     entry = read_lock(lab.store.root)["images"]["tiny"]
     assert entry == {"source": URL, "version": "1.0.0", "sha256": definition_hash(cat[0]["image"])}
-    assert entry["sha256"] == hashlib.sha256(json.dumps(Image(**cat[0]["image"]).model_dump(mode="json"),
-                                                        sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    # without the fields that came later and are not set (docs/hub.md, section 4)
+    data = Image(**cat[0]["image"]).model_dump(mode="json", exclude={"appliance", "web"})
+    assert entry["sha256"] == hashlib.sha256(
+        json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     assert lab.image_state("tiny") == {"version": "1.0.0", "state": "hub"}
     assert lab.image_catalog()[0]["added"] is True and lab.image_catalog()[0]["build_disk_gb"] == 6
     with pytest.raises(HubError, match="already") as e:

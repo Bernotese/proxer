@@ -87,9 +87,11 @@ export function MiniUsage({ st, vm }: { st?: VMStatus; vm: boolean }) {
   )
 }
 
-/** Full live panel for the VM editor. */
-export function LivePanel({ vm, report }: { vm: VM; report: StatusReport | null }) {
+/** Full live panel for the VM editor. `web`: where the image says its web interface is (http://{address}:8123). */
+export function LivePanel({ vm, report, web, address }: { vm: VM; report: StatusReport | null; web?: string | null; address?: string | null }) {
   const st = report?.vms[vm.name]
+  // the guest may have more addresses (bridges of its containers): the one Proxer knows it by comes first
+  const at = st?.status === 'running' && (address && st.ipv4.includes(address) ? address : st.ipv4[0])
   return (
     <div className="live">
       <div className="row between">
@@ -110,6 +112,7 @@ export function LivePanel({ vm, report }: { vm: VM; report: StatusReport | null 
             <span><span className="muted">Node</span> {st.node}</span>
             <span><span className="muted">Uptime</span> {fmtUptime(st.uptime)}</span>
             <span><span className="muted">IP</span> {st.ipv4.length ? st.ipv4.join(', ') : st.status === 'running' ? (vm.type === 'container' ? 'no address yet' : 'no guest agent') : '–'}</span>
+            {web && at && <span><span className="muted">Web interface</span> <a className="text-link" href={web.replace('{address}', at)} target="_blank" rel="noreferrer">{web.replace('{address}', at)}</a></span>}
             <span><span className="muted">Net</span> ↓{fmtBytes(st.netin)} ↑{fmtBytes(st.netout)}</span>
           </div>
           {st.status === 'running' && (

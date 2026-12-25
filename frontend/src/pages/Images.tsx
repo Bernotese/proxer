@@ -17,21 +17,25 @@ const ID_RE = /^[a-z0-9]([a-z0-9.-]{0,40}[a-z0-9])?$/
 type Tab = 'source' | 'build' | 'customize' | 'machines' | 'preview'
 const TABS: [Tab, string][] = [['source', 'Source'], ['build', 'Build VM'], ['customize', 'Customise'], ['machines', 'New machines'], ['preview', 'cloud-init']]
 
+/** An appliance is taken as it is: nothing to customise and no cloud-init. */
+const tabsFor = (img: Image) => (img.appliance ? TABS.filter(([t]) => t !== 'customize' && t !== 'preview') : TABS)
+
 /** What the API wants: empty strings as null, the read-only fields gone. */
 function clean(img: Image): Image {
   const { versions: _v, added: _a, ...rest } = img as Image & { versions?: unknown; added?: unknown }
   return {
     ...rest, schedule: rest.schedule || null, checksum_url: rest.checksum_url || null, checksum: rest.checksum || null,
-    node: rest.node || null, storage: rest.storage || null, timezone: rest.timezone || null, locale: rest.locale || null,
+    node: rest.node || null, storage: rest.storage || null, timezone: rest.timezone || null, locale: rest.locale || null, web: rest.web || null,
   }
 }
 
 /** Short facts about the customisation, for the card. */
 function custom(img: Image): string[] {
   const out: string[] = []
+  if (img.appliance) out.push('Appliance')
   if (img.bios === 'ovmf') out.push('UEFI')
   if (img.machine === 'pc') out.push('i440fx')
-  if ((img.cores ?? 2) !== 2 || (img.memory_mb ?? 2048) !== 2048) out.push(`build ${img.cores ?? 2} vCPU / ${((img.memory_mb ?? 2048) / 1024).toFixed(1).replace('.0', '')} GB`)
+  if (!img.appliance && (img.cores ?? 2) !== 2 || (img.memory_mb ?? 2048) !== 2048) out.push(`build ${img.cores ?? 2} vCPU / ${((img.memory_mb ?? 2048) / 1024).toFixed(1).replace('.0', '')} GB`)
   if (img.timezone) out.push(img.timezone)
   if (img.locale) out.push(img.locale)
   if (img.commands?.length) out.push(`${img.commands.length} command${img.commands.length > 1 ? 's' : ''}`)
@@ -140,7 +144,8 @@ export default function Images({ focus }: { focus?: string }) {
               {h && h.state !== 'own' && h.version && <div><dt>Hub version</dt><dd>{h.version} <span className="muted">from {sourceLabel(h.source, hub?.sources)}</span></dd></div>}
               <div><dt>OS</dt><dd>{img.os}</dd></div>
               <div><dt>Rebuild</dt><dd>{img.schedule || 'manual only'}</dd></div>
-              <div><dt>Packages baked in</dt><dd>{img.packages.join(', ') || 'none'}</dd></div>
+              {img.appliance ? <div><dt>Configuration</dt><dd>none by Proxer, in its own web interface</dd></div>
+                : <div><dt>Packages baked in</dt><dd>{img.packages.join(', ') || 'none'}</dd></div>}
               {(img.node || img.storage) && <div><dt>Placement</dt><dd>{img.node ?? 'default node'} / {img.storage ?? 'default storage'}</dd></div>}
               <div><dt>Used by</dt><dd>{usedBy(img.id).join(', ') || 'no machine'}</dd></div>
             </dl>
@@ -309,7 +314,7 @@ function ImageEditor({ image, isNew, taken, onClose, onSaved }: { image: Image; 
     <Modal title={isNew ? 'New image' : `Edit ${img.id}`} onClose={onClose} className="wide">
       <ErrorBox error={error} />
       <div className="tabs">
-        {TABS.map(([t, l]) => <button key={t} className={tab === t ? 'tab active' : 'tab'} onClick={() => openTab(t)}>{l}</button>)}
+        {tabsFor(img).map(([t, l]) => <button key={t} className={tab === t ? 'tab active' : 'tab'} onClick={() => openTab(t)}>{l}</button>)}
       </div>
       <div className="form">
         {tab === 'source' && (
@@ -324,9 +329,15 @@ function ImageEditor({ image, isNew, taken, onClose, onSaved }: { image: Image; 
               </Field>
             </div>
             <Field label="Description" hint="Shown here and in the template's notes on Proxmox."><input value={img.description ?? ''} onChange={(e) => set({ description: e.target.value })} /></Field>
-            <Field label="Image URL" hint="A cloud image (qcow2 / .img), https only"><input className="mono" value={img.url} onChange={(e) => set({ url: e.target.value })} /></Field>
+            <Field label="Image URL" hint="A cloud image (qcow2, .img or .qcow2.xz), https only"><input className="mono" value={img.url} onChange={(e) => set({ url: e.target.value })} /></Field>
             <Field label="Checksum file URL" hint="SHA256SUMS or SHA512SUMS next to the image"><input className="mono" value={img.checksum_url ?? ''} onChange={(e) => set({ checksum_url: e.target.value })} /></Field>
             <Field label="…or fixed checksum" hint="sha256:<hex>"><input className="mono" value={img.checksum ?? ''} onChange={(e) => set({ checksum: e.target.value })} /></Field>
+            <label className="check"><input type="checkbox" checked={!!img.appliance} onChange={(e) => {
+              if (!e.target.checked) { set({ appliance: false, packages: ['qemu-guest-agent'], upgrade: true }); return }
+              setCloudText(''); setCloudError(null)
+              set({ appliance: true, timezone: null, locale: null, remove_packages: [], files: [], commands: [], cloud_config: {}, vm_defaults: { ...d, modules: [] } })
+            }} /> <span>Appliance <span className="muted small">a finished system such as Home Assistant OS: the disk becomes the template as it is. No first boot, no cloud-init, and its machines get no modules and no login from Proxer</span></span></label>
+            <Field label="Web interface" hint="Optional, e.g. http://{address}:8123. The page of a machine then links to it."><input className="mono" value={img.web ?? ''} placeholder="http://{address}:8123" onChange={(e) => set({ web: e.target.value })} /></Field>
             <div className="row gap">
               <Field label="Rebuild schedule (cron)" hint="e.g. 0 4 * * 0 = Sundays 04:00. Empty = manual only."><input className="mono" value={img.schedule ?? ''} onChange={(e) => set({ schedule: e.target.value })} /></Field>
             </div>
@@ -334,12 +345,12 @@ function ImageEditor({ image, isNew, taken, onClose, onSaved }: { image: Image; 
         )}
         {tab === 'build' && (
           <>
-            <p className="muted small">The VM that boots once to build the template. Clones keep the machine type and firmware; CPU, memory and disk of each machine are set in its own spec.</p>
-            <div className="row gap">
+            <p className="muted small">{img.appliance ? 'The template is made without a first boot.' : 'The VM that boots once to build the template.'} Clones keep the machine type and firmware; CPU, memory and disk of each machine are set in its own spec.</p>
+            {!img.appliance && <div className="row gap">
               <Field label="vCPUs"><input type="number" min={1} max={64} value={img.cores ?? 2} onChange={(e) => set({ cores: Number(e.target.value) })} /></Field>
               <Field label="Memory (MB)"><input type="number" min={512} step={512} value={img.memory_mb ?? 2048} onChange={(e) => set({ memory_mb: Number(e.target.value) })} /></Field>
               <Field label="Build disk (GB)" hint="Room for the first upgrade. VMs grow it further."><input type="number" min={2} max={1024} value={img.build_disk_gb ?? 6} onChange={(e) => set({ build_disk_gb: Number(e.target.value) })} /></Field>
-            </div>
+            </div>}
             <div className="row gap">
               <Field label="CPU type" hint="x86-64-v2-AES works on every host; host is fastest but ties VMs to this CPU."><input className="mono" value={img.cpu ?? 'x86-64-v2-AES'} onChange={(e) => set({ cpu: e.target.value })} /></Field>
               <Field label="Machine">
@@ -399,14 +410,14 @@ function ImageEditor({ image, isNew, taken, onClose, onSaved }: { image: Image; 
               <Field label="Memory (MB)"><input type="number" min={128} step={512} value={d.memory_mb ?? ''} placeholder="2048" onChange={(e) => setD({ memory_mb: e.target.value ? Number(e.target.value) : null })} /></Field>
               <Field label="Disk (GB)"><input type="number" min={1} value={d.disk_gb ?? ''} placeholder="32" onChange={(e) => setD({ disk_gb: e.target.value ? Number(e.target.value) : null })} /></Field>
             </div>
-            <span className="field-label">Modules preselected</span>
-            <div className="chips">
+            {!img.appliance && <span className="field-label">Modules preselected</span>}
+            {!img.appliance && <div className="chips">
               {modules.map((m) => {
                 const on = d.modules.includes(m.id)
                 return <button key={m.id} type="button" className={on ? 'chip tag' : 'chip'} aria-pressed={on}
                   onClick={() => setD({ modules: on ? d.modules.filter((x) => x !== m.id) : [...d.modules, m.id] })}>{on && <Icon name="check" size={12} />}{m.name}</button>
               })}
-            </div>
+            </div>}
           </>
         )}
         {tab === 'preview' && (

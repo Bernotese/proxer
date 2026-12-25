@@ -103,6 +103,8 @@ def places(aset: AppSet, machines: list[Machine], survey: Survey) -> list[dict[s
     room = 0.75
     out = []
     for m in machines:
+        if m.appliance:
+            continue
         s = survey.get(m.name, {})
         kind = "host" if isinstance(m, Host) else "container" if m.is_container else "vm"
         have, notes, fits = s.get("docker"), [], True

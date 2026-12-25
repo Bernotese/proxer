@@ -156,6 +156,7 @@ def _stopped(job: Any) -> bool:
 def _structure(jd: JobDef, vms: list[Machine]) -> list[dict]:
     started = {v.name for v in vms if v.started}
     physical = {v.name for v in vms if isinstance(v, Host)}
+    appliances = {v.name for v in vms if v.appliance}
     stages = []
     for stage in jd.stages:
         steps = []
@@ -166,6 +167,8 @@ def _structure(jd: JobDef, vms: list[Machine]) -> list[dict]:
                 hosts = resolve_hosts(st.hosts, vms)
                 if st.action in ON_PROXMOX:  # nothing for a physical host; one named explicitly fails
                     hosts = [h for h in hosts if h not in physical or h in st.hosts.names]
+                if st.action in PER_HOST - (ON_PROXMOX - {"restore-test"}):  # these log in to the machine
+                    hosts = [h for h in hosts if h not in appliances or h in st.hosts.names]
                 if st.action in PER_HOST and st.action not in ON_PROXMOX:
                     # Machines that are off in the spec are skipped, unless named explicitly.
                     skipped = [h for h in hosts if h not in started and h not in st.hosts.names]

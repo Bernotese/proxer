@@ -1,8 +1,28 @@
-import type { ContainerOptions, VM } from '../types'
+import type { ContainerOptions, Image, Settings, VM } from '../types'
 
 /** The four areas of a machine: the steps of a new one, free tabs of an existing one. */
 export type Step = 'basics' | 'network' | 'modules' | 'review'
 export const STEPS: [Step, string][] = [['basics', 'Basics'], ['network', 'Network & access'], ['modules', 'Modules'], ['review', 'Review & roll out']]
+
+/** Whether nothing inside the machine is configured. Its image decides; without one (imported, unknown) the machine says so. */
+export const isAppliance = (vm: VM, images: Image[]) =>
+  !isContainer(vm) && !!((vm.imported ? undefined : images.find((i) => i.id === vm.image)) ?? vm).appliance
+/** An appliance has no modules to pick. */
+export const stepsFor = (appliance: boolean) => (appliance ? STEPS.filter(([id]) => id !== 'modules') : STEPS)
+
+/** The machine with this image. A new one takes the image's defaults (CPU, memory, disk, modules); an existing one keeps
+ * its own. What an appliance cannot have is taken out, and a new machine gets it back with the next image. */
+export function withImage(vm: VM, id: string, images: Image[], settings: Settings, isNew: boolean): VM {
+  const from = images.find((i) => i.id === id)
+  const d = isNew ? from?.vm_defaults : undefined
+  const next: VM = {
+    ...vm, image: id, cores: d?.cores || vm.cores, memory_mb: d?.memory_mb || vm.memory_mb,
+    disk: d?.disk_gb ? { ...vm.disk, size_gb: d.disk_gb } : vm.disk,
+    modules: [...vm.modules, ...(d?.modules ?? []).filter((m) => !vm.modules.some((x) => x.id === m)).map((m) => ({ id: m, inputs: {} }))],
+  }
+  if (from?.appliance) return { ...next, disks: [], modules: [], networks: vm.networks.map((n) => ({ ...n, mode: 'dhcp', address: null, gateway: null })) }
+  return isNew && isAppliance(vm, images) ? { ...next, disks: structuredClone(settings.default_layout?.disks ?? []) } : next
+}
 
 /** What the API accepts as a machine name (models.py: NAME_RE). */
 export const NAME_OK = /^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/

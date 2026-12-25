@@ -203,6 +203,11 @@ class Engine:
 
             def on_address(name: str, vmid: int, ips: list[str]) -> None:
                 self.store.record_address(name, vmid, ips)
+                vm = self.store.try_vm(name) if name in created else None
+                img = self.store.get_image(vm.image) if vm and not vm.imported else None
+                if img and img.web:
+                    r.log(f"✔ {name}: web interface {img.web.replace('{address}', ips[0])} (the first start may take "
+                          f"some minutes)")
 
             def on_login(vm: VM, host: str) -> None:
                 # The container exists whatever comes of this; the next run on it tries again.
@@ -889,12 +894,13 @@ class Engine:
     def hands_off(self, vm: Machine, c: ProxmoxClient | None) -> str | None:
         """Why runs leave this machine alone, or None. An imported VM: guest included, until it carries the
         ``proxer`` tag on Proxmox (also when Proxmox cannot be asked). A physical host: until its first
-        successful connection check, the moment somebody handed it over on purpose."""
+        successful connection check, the moment somebody handed it over on purpose. An appliance: always, there is
+        no login to it."""
         if isinstance(vm, Host):
             return None if self.store.host_connected(vm) else NOT_CONNECTED
-        if not vm.imported:
-            return None
-        return None if is_managed(self._pve_config(c, vm).get("tags"), vm.is_container) else HANDS_OFF
+        if vm.imported and not is_managed(self._pve_config(c, vm).get("tags"), vm.is_container):
+            return HANDS_OFF
+        return APPLIANCE if vm.appliance else None
 
     def _pve_config(self, c: ProxmoxClient | None, vm: Machine) -> dict:
         """The VM's Proxmox config (for the MAC addresses of its cards); empty when unknown."""
@@ -1395,6 +1401,7 @@ class Engine:
 
 
 NOT_CONNECTED = "not connected yet (run its bootstrap package, then the connection check)"
+APPLIANCE = "an appliance: Proxer creates and runs it, but does not log in to it or configure it"
 HANDS_OFF = "imported and not managed yet (no 'proxer' tag on Proxmox)"
 
 

@@ -231,7 +231,8 @@ def desired_state(vm: VM, s: Settings, proxer_key: str | None) -> dict[str, Any]
     nics: dict[str, Any] = {}
     for i, n in enumerate(vm.networks):
         nics[f"net{i}"] = net_spec(n, s)
-        nics[f"ipconfig{i}"] = ipconfig(n)
+        if not vm.appliance:
+            nics[f"ipconfig{i}"] = ipconfig(n)
     return {
         "name": vm.name,
         "cores": vm.cores,
@@ -239,8 +240,9 @@ def desired_state(vm: VM, s: Settings, proxer_key: str | None) -> dict[str, Any]
         "disk_gb": vm.disk.size_gb,
         **{f"disk{i + 1}_gb": d.size_gb for i, d in enumerate(vm.disks or [])},
         **nics,
-        # A container has no cloud-init: its login is set up over SSH (containers.ensure_login).
-        **(ct.desired(vm) if vm.is_container else
+        # A container has no cloud-init: its login is set up over SSH (containers.ensure_login). An appliance has
+        # neither: nothing of Proxer's gets into it.
+        **(ct.desired(vm) if vm.is_container else {} if vm.appliance else
            {"ciuser": vm.user, "sshkeys": ssh_keys_for(vm, s, proxer_key)}),
         "tags": sorted({*own_tags(vm), *vm.tags}),
         "description": vm.description.strip(),
@@ -666,6 +668,8 @@ def diff(vm: VM, vmid: int, want: dict, have: dict) -> list[Change]:
         i = nic_index(key)
         if i is None or key in want or current is None:
             continue
+        if vm.appliance and key.startswith("ipconfig"):
+            continue
         if key.startswith("ipconfig") and f"net{i}" in have and f"net{i}" not in want:
             continue  # goes together with its card
         out.append(Change(vm.name, "update", key, current, None, vmid=vmid,
@@ -1068,11 +1072,13 @@ class VMApplier:
         data = {
             "cores": want["cores"], "sockets": 1, "memory": want["memory"], "description": want["description"] or None,
             "tags": ";".join(want["tags"]), "onboot": want["onboot"], "agent": "enabled=1",
-            "ciuser": want["ciuser"], "sshkeys": encode_keys(want["sshkeys"]),
         }
+        if not vm.appliance:
+            data |= {"ciuser": want["ciuser"], "sshkeys": encode_keys(want["sshkeys"])}
         for i in range(len(vm.networks)):
             data[f"net{i}"] = net_value(config.get(f"net{i}", ""), want[f"net{i}"])
-            data[f"ipconfig{i}"] = want[f"ipconfig{i}"]
+            if not vm.appliance:
+                data[f"ipconfig{i}"] = want[f"ipconfig{i}"]
         # Cards the template has beyond the spec's.
         extra = sorted(k for k in config if (m := NIC_KEY.match(k)) and int(m.group(2)) >= len(vm.networks))
         delete = list(extra)
@@ -1082,7 +1088,7 @@ class VMApplier:
             delete.append("description")
         if delete:
             data["delete"] = ",".join(delete)
-        if not any("cloudinit" in str(v) for k, v in config.items() if DISK_KEYS.match(k)):
+        if not vm.appliance and not any("cloudinit" in str(v) for k, v in config.items() if DISK_KEYS.match(k)):
             # On virtio-scsi, not IDE: on q35 an IDE drive sits on AHCI, which the Debian 12 cloud kernel lacks.
             data["scsi1"] = f"{storage}:cloudinit"
         for i, d in enumerate(vm.disks or []):

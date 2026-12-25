@@ -202,6 +202,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         spec = settle_address(out, spec, old)
         vms = {name: store.try_machine(name) for name in spec.machines}
         out.errors += [f"machine: there is no machine '{name}'" for name, vm in vms.items() if vm is None]
+        out.errors += [f"machine: {name} is an appliance, Proxer sets nothing up on it" for name, vm in vms.items()
+                       if vm is not None and vm.appliance]
         if out.errors:
             return out
         if not hub.compatible(found.spec.min_proxer):
@@ -687,7 +689,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
     def make_survey(body: SurveyIn, request: Request) -> dict:
         """Look at the machines now. Reads only, over SSH; may take some seconds. A physical host has to be named."""
         if body.machines is None:
-            names = [m.name for m in in_reach(request, "run") if m.started and not isinstance(m, Host)]
+            names = [m.name for m in in_reach(request, "run") if m.started and not isinstance(m, Host)
+                     and not m.appliance]
         else:
             names = body.machines
             need(machines(request), names, "run")

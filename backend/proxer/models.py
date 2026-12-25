@@ -666,6 +666,10 @@ class VM(BaseModel):
     # Taken over from Proxmox (Import from Proxmox), not built by Proxer: `image` is not used, the VM is
     # never replaced, and Proxer leaves it alone until the VM carries the `proxer` tag.
     imported: bool = False
+    # A finished system Proxer runs but does not configure (Home Assistant OS): no cloud-init, no login, no
+    # modules, no updates. The image decides (Image.appliance) and the store fills it in; an imported VM has no
+    # image, there it is set by hand. Left out = false.
+    appliance: bool | None = None
     # Further DNS names of this machine, next to the one a DNS connection builds from its pattern
     # (integrations/*.yaml, config.machines). A single label ("git") gets the connection's zone; a full
     # name ("git.lab.example") is used by the connection whose zone it lies in.
@@ -707,6 +711,7 @@ class VM(BaseModel):
                 self.__dict__["image"] = DEFAULT_CONTAINER_TEMPLATE
         elif self.container is not None:
             raise ValueError("container: only with type: container")
+        self.__dict__["appliance"] = True if self.appliance and not self.is_container else None
         return self
 
     @property
@@ -731,7 +736,7 @@ class VM(BaseModel):
         if root and not self.imported:
             self.disk = Disk(size_gb=layout.root_gb)
         if data:
-            self.disks = [] if self.imported else [d.model_copy(deep=True) for d in layout.disks]
+            self.disks = [] if self.imported or self.appliance else [d.model_copy(deep=True) for d in layout.disks]
         return self
 
     @property
@@ -794,6 +799,7 @@ class Host(BaseModel):
     vmid: ClassVar[None] = None
     node: ClassVar[None] = None
     imported: ClassVar[bool] = False
+    appliance: ClassVar[None] = None
 
     @property
     def started(self) -> bool:
@@ -910,6 +916,9 @@ class ImageFile(BaseModel):
         return v.strip()
 
 
+WEB_RE = re.compile(r"^https?://\{address\}(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$")
+
+
 class ImageVMDefaults(BaseModel):
     """What a new machine from this image starts with in the editor (each one can still change it)."""
     cores: int | None = Field(None, ge=1, le=512)
@@ -927,6 +936,11 @@ class Image(BaseModel):
     checksum_url: str | None = None  # SHA256SUMS / SHA512SUMS next to the image
     checksum: str | None = None  # or a fixed checksum, "sha256:<hex>"
     os: Literal["ubuntu", "debian", "other"] = "other"
+    # A finished system that is not set up from outside (Home Assistant OS): the disk becomes the template as it
+    # is, without a first boot, and Proxer only creates, starts, stops, backs up and deletes its machines.
+    appliance: bool = False
+    # Where its machines have their web interface, e.g. "http://{address}:8123"; the machine page links there.
+    web: str | None = None
     packages: list[str] = Field(default_factory=lambda: ["qemu-guest-agent"])
     upgrade: bool = True
     # The build VM's disk. Cloud images ship nearly full (Ubuntu: 3.5 GiB), so the first upgrade
@@ -1007,6 +1021,22 @@ class Image(BaseModel):
         if {"proxer", "proxer-image"} & set(tags) or any(t.startswith("img-") for t in tags):
             raise ValueError("proxer, proxer-image and img-* are set by Proxer")
         return tags
+
+    @field_validator("web")
+    @classmethod
+    def _web(cls, v: str | None) -> str | None:
+        return _match(WEB_RE, "web interface (like http://{address}:8123)", v) if v else None
+
+    @model_validator(mode="after")
+    def _finished(self) -> Image:
+        if self.appliance:
+            for key in ("timezone", "locale", "remove_packages", "files", "commands", "cloud_config"):
+                if getattr(self, key):
+                    raise ValueError(f"{key}: an appliance is taken as it is, nothing is set up in it")
+            if self.vm_defaults.modules:
+                raise ValueError("vm_defaults.modules: an appliance runs no modules")
+            self.__dict__.update(packages=[], upgrade=False)
+        return self
 
     # Proxmox (url) and Proxer (checksum_url) fetch these; plain http or other schemes would let anyone
     # who can edit an image reach internal services (security review #20).
