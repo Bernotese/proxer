@@ -18,7 +18,7 @@ from the hub ([hub.md](hub.md)) or written by you. The official hub has the base
 `chrony`, `postgresql`, `mariadb`, `mysql`, `postgresql-database`, `mysql-database`, `database-dumps`, `proxmox-backup-server`, `restic-backup`, `node-exporter`,
 `postgres-exporter`, `mysql-exporter`, `cadvisor`, `prometheus`, `grafana`, the router modules (`router`,
 `dhcp-server`, `dns-forwarder`, `router-firewall`, `port-forward`), `nfs`, `ssl`, `motd`, `zsh`, the coding agents
-(`claude-code`, `codex`, `docker-sandboxes`, `hermes-agent`) (the user
+(`claude-code`, `codex`, `docker-sandboxes`, `hermes-agent`), `gitlab-ce`, `gitlab-runner` (the user
 guide's "Modules of the hub" table says what each does). The easiest way to write or change one is the
 module editor in the UI (Modules → New module, or Edit); it writes the same files. A module from the
 hub that you change stays yours: the hub shows it as modified and asks before an update replaces it.

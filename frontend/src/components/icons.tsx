@@ -99,6 +99,7 @@ const CATEGORY: Record<string, [string, string]> = {
   system: ['server', 'blue'], containers: ['box', 'teal'], web: ['globe', 'amber'], databases: ['database', 'purple'],
   monitoring: ['activity', 'green'], security: ['shield', 'red'], network: ['network', 'teal'],
   backup: ['disc', 'green'], documents: ['file', 'blue'], media: ['photo', 'purple'], ai: ['terminal', 'purple'],
+  development: ['code', 'amber'],
 }
 export const categoryLook = (category: string, icon?: string): [string, string] => {
   const [i, c] = CATEGORY[category.toLowerCase()] ?? ['puzzle', 'gray']
