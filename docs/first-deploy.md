@@ -198,6 +198,7 @@ every VM next to your keys, so Proxer can log in even when a machine has its own
 
 | Symptom | Cause / fix |
 |---|---|
+| Installer: "too old for containers with a current Debian", or `unsupported debian version` | Proxmox VE 8.4 without its updates. Set up a package source of Proxmox on the host (without a subscription: `pve-no-subscription`), then `apt update && apt full-upgrade`, and run the installer again. |
 | Image build: `cannot write the cloud-init snippet` | `/mnt/proxer-storage/snippets` is missing or not writable. Check `pct config <CTID>` for the `lxc.mount.entry` line (`mp0` in older installs) and fix the owner (step 1). |
 | Image build: `download-url` 400 / "wrong content type" | Storage `proxer` lacks `import` content (`pvesm set proxer --content snippets,import,vztmpl`) or PVE is older than 8.4. |
 | Image build: "did not power off" | The build VM could not reach the package mirrors (bridge/VLAN/DHCP). Open its console; it is kept for debugging. |

@@ -95,6 +95,8 @@ The UI, the API and this guide use these words in one meaning each.
 
 - Proxmox VE **8.4 or newer**, or 9. Image builds need the `import` content type, which arrived in
   8.4. On 8.0 to 8.3 you can only clone existing templates.
+- A current 8.4: install the updates of the host first. 8.4.0 as it is on the installation medium does not know the
+  Debian 13 of Proxer's container, and the installer says so. Tested with 8.4.21 and 9.3.
 - `default_node` in Settings selects the node, by default the one Proxer runs on. In a cluster see
   [Proxmox cluster](#proxmox-cluster).
 
