@@ -224,7 +224,9 @@ the workspace holds at that moment, so existing jobs keep running.
 | `cron.py` | Five-field cron plus `@hourly/@daily/@weekly/@monthly`. |
 | `service.py` | The `Engine` object that jobs, the scheduler and the API call. |
 
-`jobs.py` runs one run at a time and keeps the last 200 runs (log and events) across restarts. A run
+`jobs.py` runs one run at a time and keeps the last 200 runs (log and events) across restarts; of the runs a
+schedule started that succeeded, only the newest 10 per schedule, so a check every few minutes does not push the
+last rollout out. A run
 (`/api/jobs`, a "job" in the API) is an ad-hoc action or a run of a job definition
 (`action: pipeline`); it ends as `succeeded`, `failed` or `cancelled`. Options are validated per
 action with strict models (`models.check_options`); a skipped replacement, plan errors, a failed

@@ -133,10 +133,14 @@ def register(app: FastAPI, *, store: Store, engine: Engine, proxer_key: Callable
         """The Proxmox plan for one VM as given (unsaved): ``changes`` like GET /api/plan, ``replace`` = the
         ones that destroy and rebuild it, ``unmanaged`` = imported and not handed over. Read-only."""
         may_preview(request, vm)
+        s = store.load_settings()
+        if vm.uses_default_image:  # as a save would write it into the spec
+            vm.image = s.default_image
+        store.settle_appliance(vm).with_layout(s.default_layout)
         try:
             c = engine.client()
             try:
-                p = plan_vms(c, store.load_settings(), [vm], proxer_key(), engine.known_vmids())
+                p = plan_vms(c, s, [vm], proxer_key(), engine.known_vmids())
             finally:
                 c.close()
         except ProxmoxError as e:
