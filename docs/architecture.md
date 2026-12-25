@@ -210,7 +210,7 @@ the workspace holds at that moment, so existing jobs keep running.
 | `importer.py` | First import of existing Proxmox VMs: candidates, mapping to a spec with notes and conflicts, the hand-over (tag). |
 | `modules.py` | Loads and lints modules, orders them (`requires`, `order`), runs check/fix, handlers, facts. |
 | `steps.py` | Step types: `package`, `apt_repo`, `file`, `template`, `directory`, `line`, `download`, `service`, `user`, `command`. |
-| `images.py` | Cloud image → Proxer downloads and verifies it into `<storage>/import/` (Proxmox `download-url` only as a fallback) → build VM with `import-from` → one boot with vendor data → template `<id with dashes>`; one per image, a rebuild replaces it. |
+| `images.py` | Cloud image → Proxer downloads and verifies it into `<storage>/import/` (Proxmox `download-url` only as a fallback) → build VM with `import-from` → one boot with vendor data → template `<id with dashes>`; one per image, a rebuild replaces it. An appliance (`appliance: true`) becomes the template without boot and cloud-init; `.qcow2.xz` is unpacked after the check. |
 | `updates.py` | Pending updates over SSH (apt simulation, reboot-required, docker images vs. registry digests) and the upgrade (apt or single packages, compose stacks, reboot). |
 | `imageversions.py` | Newer versions of images with a fixed tag: compares tags of the same shape, reads them from the registry (anonymous, HTTPS, kept 6 hours), rewrites only the tag in a compose file, its `.env` or an image input. |
 | `freesteps.py` | Job steps for what no other action does: `command` (over SSH), `http` and `wait` (sent by Proxer). Params become environment variables, or are encoded in a URL and escaped in a JSON body; the address of a host is looked up and checked once (no loopback, no link-local) and that one is asked. |
@@ -565,7 +565,7 @@ The host installer creates the directory storage `proxer` (`/var/lib/proxer-stor
 `snippets,import,vztmpl`) and bind-mounts it at `/mnt/proxer-storage`. Proxmox cannot upload snippets
 through the API, so Proxer writes the cloud-init vendor data for build VMs there. Proxer ships no
 images: they are added from the hub ([hub.md](hub.md)), which offers Ubuntu 26.04, 24.04 and 22.04 and
-Debian 13 and 12, or defined in the workspace. A VM's `image` clones the newest
+Debian 13 and 12 and Home Assistant OS, or defined in the workspace. A VM's `image` clones the newest
 template of that image; static templates in Settings (`templates:`) still work.
 
 ## API (all JSON; cookie session or `Authorization: Bearer pxr_…`)
@@ -653,7 +653,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | POST | `/api/hub/modules/{id}/install`, `.../update`, `/api/hub/sets/{id}/install`, `/api/hub/images/{id}/add`, `.../update`, `/api/hub/upload` | Install (with requirements), update (`mode: replace` or `keep` for a module changed here), a whole set, an image, an uploaded archive. Checksum and archive rules apply; each action is one commit and updates `hub.lock.yaml` |
 | GET, POST | `/api/hub/app-sets/{id}[?version=]`, `.../install` | Preview an app set of the hub before installing; write a version of it into the workspace |
 | DELETE | `/api/hub/modules/{id}` | Remove a hub module; 409 with `used_by` while a machine, host, the baseline, a job definition or an image's defaults names it |
-| POST | `/api/images/preview` | The cloud-init vendor data a build of the posted image would use |
+| POST | `/api/images/preview` | The cloud-init vendor data a build of the posted image would use (empty for an appliance) |
 | GET | `/api/docs`, `/api/openapi.json` | Swagger UI and the OpenAPI schema (login required) |
 | GET | `/api/files`, `/api/files/content?path=`, `/api/history` | Workspace files and git log |
 | GET | `/api/history/{hash}` | One commit: `files` (`path`, `status`, `added`, `deleted`, `binary`, a bounded `diff` with credentials masked, `truncated`), `hidden` (files on protected paths, not shown) and `runs` (the runs that started from it; a run carries `commit`). Read-only |

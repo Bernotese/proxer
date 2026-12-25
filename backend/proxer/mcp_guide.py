@@ -200,6 +200,11 @@ verifies the checksum and makes a Proxmox template. There is one template per im
 3. Build: start_job('image-build', image id), get_job(id, wait=50). A build takes minutes.
 4. A VM uses it through its `image` field. Changing the image of an existing VM is a replace (guide('safety')).
 
+An image with `appliance: true` (home-assistant-os in the hub) is a finished system: its template is the published
+disk as it is. A VM from it has DHCP and no modules, disks or login, and runs that log in to machines leave it out.
+Leave cores, memory_mb and disk out of save_vm to get the size the image suggests. `web` of the image tells where the
+web interface is; the user sets the system up there, not Proxer.
+
 `schedule` (cron) in the image rebuilds it regularly; list_schedules shows every trigger.
 hub_update_image(id) takes a newer definition from the hub. delete_image(id) removes the definition.
 """

@@ -190,6 +190,8 @@ and times do not count.
 
 **Definition hash** of an image: SHA-256 of
 `json.dumps(Image(**definition).model_dump(mode="json"), sort_keys=True, separators=(",", ":"))`.
+Fields that came after the first images (`appliance`, `web`) are left out of it while they are not set, so an image
+installed before that keeps its hash.
 
 **State** of a module `modules/<id>/` or image `images/<id>.yaml` in the workspace:
 
