@@ -11,7 +11,10 @@ export type NavAccess = { admin: boolean; limited: boolean }
 
 const page = (path: string, label: string, icon: string): NavPage => ({ path, label, icon })
 
-const HOME: NavArea = { id: 'overview', label: 'Overview', icon: 'dashboard', pages: [page('', 'Overview', 'dashboard')] }
+const HOME: NavArea = { id: 'overview', label: 'Overview', icon: 'dashboard', pages: [
+  page('', 'Overview', 'dashboard'),
+  page('requirements', 'Requirements', 'list'),
+] }
 /** The digit keys 1, 2, ... jump to these, in this order. */
 const AREAS: NavArea[] = [
   { id: 'apps', label: 'Apps', icon: 'grid', pages: [page('apps', 'Apps', 'grid')] },

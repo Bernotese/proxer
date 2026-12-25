@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react'
 import { seen } from '../answers'
 import { api } from '../api'
+import GoodToKnow from '../components/GoodToKnow'
 import { copyText } from '../copy'
 import { Meter, fmtBytes, fmtUptime } from '../components/LiveStatus'
 import RowMenu, { type MenuEntry } from '../components/RowMenu'
@@ -94,6 +95,7 @@ export default function Backups() {
         </div>
       </header>
       <ErrorBox error={error} />
+      <GoodToKnow ids={['machine_backups', 'restore_tests', 'own_backup']} />
       {data?.error && <p className="status-line warn-text"><Led tone="warn" />Proxmox unavailable, the backups are unknown: {data.error}</p>}
       <div className="stack">
         {nothing && setup && (form
@@ -101,7 +103,7 @@ export default function Backups() {
           : (
             <Card>
               <Empty title="No backup server yet" action={canWrite ? <button className="primary" onClick={() => setForm(true)}>Set up a backup server…</button> : <ReadOnlyNote role={role} />}>
-                Proxer creates a small virtual machine on Proxmox and installs Proxmox Backup Server on it. The backups themselves lie on your NAS. You see everything it will do before it starts. Runs already? <a href="#/integrations/new">Connect it</a> instead.
+                Proxer creates a small virtual machine on Proxmox and installs Proxmox Backup Server on it. The backups themselves lie on your NAS. Updates of apps wait for this: they make a backup first. You see everything it will do before it starts. Runs already? <a href="#/integrations/new">Connect it</a> instead.
               </Empty>
             </Card>
           ))}

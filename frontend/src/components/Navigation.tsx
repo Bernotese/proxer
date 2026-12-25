@@ -86,7 +86,7 @@ export function SideNav({ nav, route, onSearch, status, foot }: { nav: Nav; rout
 /** The pages of the open area as tabs. Nothing for an area with one page, and on a page about one single thing. */
 export function AreaTabs({ nav, route }: { nav: Nav; route: string[] }) {
   const here = pageOf(route)
-  const area = [...nav.areas, nav.settings].find((a) => a.pages.some((p) => p.path === here))
+  const area = [nav.home, ...nav.areas, nav.settings].find((a) => a.pages.some((p) => p.path === here))
   if (!area || area.pages.length < 2 || isDetail(route)) return null
   return <TabRow key={area.id} area={area} here={here} />
 }

@@ -4,7 +4,7 @@
  * draw. Nothing is kept over a write: what is on the screen after a save is always asked after it.
  */
 const KEPT = new Set(['status', 'vms', 'hosts', 'nodes', 'jobs', 'job-defs', 'updates', 'vulns', 'drift', 'certificates',
-  'service-checks?history=true', 'space', 'what-runs', 'schedules', 'backups', 'restore-tests', 'apps', 'app-sets', 'modules', 'images', 'hub',
+  'service-checks?history=true', 'space', 'what-runs', 'needs', 'schedules', 'backups', 'restore-tests', 'apps', 'app-sets', 'modules', 'images', 'hub',
   'secrets', 'secret-envs', 'integrations', 'subnets', 'history'].map((u) => `/api/${u}`))
 const KEPT_FOR = 10 * 60_000
 const last = new Map<string, { text: string; data: unknown; at: number }>()
@@ -20,7 +20,11 @@ export function seen<T>(url: string): T | null {
 }
 
 /** After every write; a login and a logout are writes too. */
-export function forget() { last.clear(); asking.clear(); writes++ }
+export function forget() { last.clear(); asking.clear(); writes++; written.forEach((f) => f()) }
+
+const written = new Set<() => void>()
+/** Calls `f` after every write, until the returned function is called. */
+export function onWrite(f: () => void) { written.add(f); return () => { written.delete(f) } }
 
 /** Changes with every write: an answer asked for before one is not kept. */
 export const age = () => writes

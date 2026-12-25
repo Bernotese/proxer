@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
+import GoodToKnow from '../components/GoodToKnow'
 import { NotificationsCard } from '../components/NotificationsCard'
 import { SettingsSave } from '../components/SettingsSave'
 import { Card, ErrorBox, Field, FormArea } from '../components/ui'
@@ -21,6 +22,7 @@ export default function Notifications() {
         <SettingsSave draft={draft} />
       </header>
       <ErrorBox error={error} />
+      <GoodToKnow ids={['notifications']} />
       {s && <div className="stack">
         <NotificationsCard channels={s.notifications} hooks={hooks.map((h) => h.name)} publicUrl={s.public_url} admin={admin} onHook={loadHooks} onChange={(notifications) => set({ notifications })} />
         <Card id="s-alerts" title="Checks and alerts">

@@ -67,6 +67,7 @@ const readSpace = () => api.space()
 const readNasUpdates = () => api.nasUpdates()
 const NONE: never[] = []
 const readSets = () => api.appSets()
+const readNeeds = () => api.needs()
 const readTests = () => api.restoreTests()
 const clock = (t: number) => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
@@ -88,6 +89,7 @@ export default function Dashboard() {
   const apps = usePolled(api.apps, 'apps')
   const sets = usePolled(readSets, 'app-sets', 5 * 60_000)
   const tests = usePolled(readTests, 'restore-tests', 5 * 60_000)
+  const needed = usePolled(readNeeds, 'needs', 5 * 60_000)
   const { canWrite, limited } = useRole()
   const settled = useSettled([vms, hosts, jobs, apps, updates, drift, nodes, certs, services, schedules, backups].every((p) => p.data || p.error) && !!live)
   const now = useNow()
@@ -112,6 +114,7 @@ export default function Dashboard() {
   const failing = parts.filter(([, p], i) => p.error && (!limited || i < 4))
   const firstRun = !limited && vms.data?.length === 0 && hosts.data?.hosts.length === 0
   const virtual = machines.filter((m) => m.kind !== 'host')
+  const blocked = needed.data?.features.filter((f) => f.state === 'missing').length ?? 0
   const going = data.jobs.filter((j) => j.status === 'running' || j.status === 'queued').length
 
   if (!settled) return <PageSkeleton title="Overview" />
@@ -124,6 +127,7 @@ export default function Dashboard() {
             {live?.ok && virtual.length > 0 && <a className="fact" href="#/machines"><strong>{virtual.filter((m) => m.st?.status === 'running').length}</strong> of {virtual.length} machines run</a>}
             {going > 0 && <a className="fact" href="#/runs/going"><Led tone="busy" /><strong>{going}</strong> {going === 1 ? 'run' : 'runs'} going</a>}
             {drift.data && machines.length > 0 && <a className="fact" href="#/drift">{drift.data.checked ? `drift checked ${ago(drift.data.checked)}` : 'drift not checked yet'}</a>}
+            {blocked > 0 && <a className="fact" href="#/requirements"><Led tone="warn" /><strong>{blocked}</strong> {blocked === 1 ? 'function lacks' : 'functions lack'} something</a>}
             {live?.ok && <span className="fact">live, {clock(live.checked)}</span>}
           </div>
         </div>
@@ -137,7 +141,7 @@ export default function Dashboard() {
         <section className="card stack-gap" aria-label="Getting started">
           <div className="empty">
             <h2>Create the first machine</h2>
-            <p className="muted">Build an OS image, then create the first machine. A server that already runs is added as hardware.</p>
+            <p className="muted">Build an OS image, then create the first machine. A server that already runs is added as hardware. <a href="#/requirements">Requirements</a> shows what each function needs and what is not set up yet.</p>
             <div className="row gap wrap">
               {canWrite && <button className="primary" onClick={() => go('/vms/new')}><Icon name="plus" />Create a machine</button>}
               <button onClick={() => go('/images')}>Go to images</button>

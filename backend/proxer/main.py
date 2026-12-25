@@ -123,6 +123,7 @@ from .models import (
     Subnet,
 )
 from .nas_api import register as register_nas
+from .needs import Needs
 from .notifications import Notifier, channel_secrets
 from .notifications_api import check_channels, check_removed
 from .notifications_api import register as register_notifications
@@ -198,6 +199,7 @@ access = Access(MACHINE_GROUPS_FILE, _is_admin)
 oidc = Oidc(OIDC_FILE, auth._sign)
 auth.sso_issuer = oidc.issuer
 engine = Engine(store, status, SSH_KEY, proxer_public_key)
+needs = Needs(engine, BACKUP_PASSPHRASE_FILE)
 ipam = Ipam(store, lambda: status.client(store.load_settings()), engine.known_vmids)
 # The workspace's mirror in a private git repository: pushed in the background after every commit.
 gitsync = GitSync(WORKSPACE, GIT_SYNC_DIR, WORKSPACE / ".proxer" / "git-sync.json",
@@ -1672,6 +1674,17 @@ def get_what_runs(request: Request, machine: str | None = None) -> dict:
     if not (row := [m for m in out["machines"] if m["name"] == machine]):
         raise HTTPException(404, "machine not found")
     return {**out, "machines": row, "elsewhere": {k: [] for k in out["elsewhere"]}}
+
+
+@app.get("/api/needs")
+def get_needs(request: Request, fresh: bool = False) -> dict:
+    """What each function of Proxer needs before it works. Per function: ``needs`` (``state`` ok, missing or unknown;
+    ``required`` false = it works without, but less well; ``href`` and ``action`` = where to set it up in the UI),
+    ``without`` (what happens while a required one is missing), ``notes`` (good to know) and ``doc``. ``state``: ready,
+    partly (something optional is missing), missing (it is in use and cannot work), unused (not set up, nothing waits
+    for it) or unknown (Proxmox did not answer). Proxmox' part is at most 15 seconds old; ``fresh`` asks again. Limited
+    accounts see the functions they can use, without names."""
+    return {"features": needs.report(_sees(request), _machines(request) is not None, fresh)}
 
 
 @app.get("/api/vulns")

@@ -523,6 +523,12 @@ TOOLS: list[Tool] = [
                           "machine here. machine = only this one: use it when there are many machines.",
          "GET", lambda a: "/api/what-runs", {"machine": S},
          query=lambda a: {"machine": a["machine"]} if a.get("machine") else {}, sample="/api/what-runs"),
+    Tool("get_needs", "What each function of Proxer needs before it works (app updates, backups, DNS, certificates, "
+                      "NAS, notifications ...) and what is missing: per function state (ready; partly = something "
+                      "optional is missing; missing = in use and cannot work; unused = not set up; unknown), needs "
+                      "with their state, without = what happens until then, notes = good to know. Ask it before you "
+                      "promise or start something that rests on another part, and when somebody asks what is missing.",
+         "GET", lambda a: "/api/needs", sample="/api/needs"),
     Tool("preview_image_update", "What taking over a newer version of a container image would change: `place` (app, "
                                  "machine or job, with the images and their versions), `run` that brings it to "
                                  "the machine, `backup` whether that run backs up first. container and tag come "

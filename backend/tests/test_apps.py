@@ -379,13 +379,16 @@ def test_update_backs_up_first_and_keeps_the_database_version(c, monkeypatch):  
 
     # an update that fails after its backup: the next try keeps that one
     works[0], backups[:] = True, []
+    assert c.get("/api/apps/one").json()["backed_up"] is False
     real = e._app_run
     monkeypatch.setattr(e, "_app_run", lambda *a, **k: False)
     j = _job(c, "app-install", "one")
     assert j["status"] == "failed" and "save the app with version 4.0.0 again" in "\n".join(j["log"])
     monkeypatch.setattr(e, "_app_run", real)
+    assert c.get("/api/apps/one").json()["backed_up"] is True
     assert _job(c, "app-install", "one")["status"] == "succeeded" and backups == [["web"]]
     assert (c.dir / "one").read_text().strip() == "v5" and c.get("/api/apps/one").json()["running"] == "5.0.0"
+    assert c.get("/api/apps/one").json()["backed_up"] is False
 
     # another major version of the database is refused when it is saved, and by the run
     r = save("6.0.0")

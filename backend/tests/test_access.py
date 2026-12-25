@@ -362,7 +362,7 @@ def test_every_route_is_open_filtered_or_closed_on_purpose(env):  # noqa: F811
         GET vms/{name}|PUT vms/{name}|DELETE vms/{name}|GET vms/{name}/status|GET vms/{name}/updates|GET hosts
         GET hosts/{name}|PUT hosts/{name}|DELETE hosts/{name}|GET hosts/{name}/analysis|POST hosts/{name}/preview
         POST hosts/{name}/check|POST hosts/{name}/analyze|GET status|GET plan|GET rollout|GET open-changes|GET drift
-        GET updates|GET vulns|GET service-checks|GET space|GET what-runs|GET backups|GET restore-tests
+        GET updates|GET vulns|GET service-checks|GET space|GET what-runs|GET needs|GET backups|GET restore-tests
         GET restore-tests/{test_id}
         POST restore-tests/{test_id}/finish|POST restore-tests/{test_id}/notes|POST restore-tests/{test_id}/look
         POST image-updates|POST image-updates/preview|POST preview|POST plan/preview|POST images/preview

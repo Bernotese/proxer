@@ -493,6 +493,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
     def describe(spec: App) -> dict[str, Any]:
         found = store.get_set(spec.set, spec.version)
         problem, own, shared, images = "", [], [], set()
+        running, backed_up = store.app_running(spec.id) or {}, False
         if lost := [name for name in spec.machines if store.try_machine(name) is None]:
             problem = f"the machine '{lost[0]}' is not in the spec"
         try:
@@ -500,6 +501,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
             own = [m.module.key for m in found_modules.own]
             shared = [m.module.id for m in found_modules.shared]
             images = {s["image"] for s in compose_services([m.module for m in found_modules.own])}
+            change = appupdate.compare(running, spec, found_modules)
+            backed_up = change is not None and appupdate.has_backup(running, spec, change)
         except AppSetError as e:
             problem = problem or str(e)
         mark = f"app '{spec.id}': "
@@ -514,11 +517,12 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         newest = store.get_set(spec.set)
         update = newest.version if newest and newest.spec and not newest.errors and found and \
             version_tuple(newest.version) > version_tuple(found.version) else None
-        running = store.app_running(spec.id) or {}
         return {"app": spec.model_dump(mode="json"), "name": spec.name or (found.spec.name if found and found.spec
                                                                          else spec.id),
                 "running": running.get("version") if running.get("installed") else None,
                 "url": address_out(spec)["url"], "problem": problem, "modules": own, "shared": shared, "update": update,
+                # an earlier try of the update that waits made its backup: the next one uses it
+                "backed_up": backed_up,
                 "secrets_set": sorted(stored_keys(spec.id)),
                 # an entry the set has caught up with no longer counts
                 "own_images": [f"{i}:{t}" for i, t in spec.images.items() if f"{i}:{t}" in images],

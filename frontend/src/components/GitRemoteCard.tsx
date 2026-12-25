@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
+import GoodToKnow from './GoodToKnow'
 import type { GitRemote, GitRemoteStatus } from '../types'
 import { CopyCode } from './CopyCode'
 import { remoteState, remoteUnsaved, remoteUrlProblem } from './gitRemote'
@@ -52,6 +53,7 @@ export function GitRemoteCard({ remote, onChange, admin, savedEpoch }: {
   const state = st ? remoteState(st) : null
   return (
     <Card id="s-git" title="Git remote" actions={state && <span className="row gap center small"><Led tone={state.tone} /> {state.label}</span>}>
+      <GoodToKnow ids={['git_remote']} />
       <ErrorBox error={error} />
       <div className="form">
         <p className="muted small">

@@ -639,6 +639,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | PUT, DELETE | `/api/users/{name}` | Role, display name, disabled, new password; delete (admin) |
 | GET | `/api/auth/me` | Who the request is: user and role, or token and scope, and the machines it is limited to (`machines`, null = every machine) |
 | GET | `/api/what-runs` | Per machine: `apps`, `modules`, `dns`, `proxy`, `nas`, `jobs`, each entry with `by` (the job, app, connection, machine or baseline it is written in; apps and jobs have their own `id` instead); `elsewhere` for what leads to no machine. From the workspace alone. `?machine=` = this one only |
+| GET | `/api/needs` | What each function needs (`needs.py`): `state` (ready, partly, missing, unused, unknown), `needs` with their state and where to set them up, `without`, `notes`, `doc`. From the workspace and one look at Proxmox, kept for 15 seconds (`?fresh=true` asks again); other applications are not asked |
 | GET | `/api/usage/{kind}/{id}` | What refers to a `machine`, `module` or `job` (`used_by`) and what it refers to (`uses`): `{kind, id, how, missing}`. Worked out on every call; hidden machines, jobs and connections are left out, secrets appear by name only |
 | GET | `/api/machine-groups` | Machine groups and the accounts and tokens they limit (admin) |
 | PUT, DELETE | `/api/machine-groups/{id}` | Save a group `{name, machines, access: [{subject, rights}]}`, or delete it (admin) |

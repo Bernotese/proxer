@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { seen } from '../answers'
 import { api } from '../api'
+import GoodToKnow, { NoBackupPlace } from '../components/GoodToKnow'
 import { appBackup, appState, chain, waitingVersion } from '../apps'
 import { AppIcon, AppTable, Chain } from '../components/AppParts'
 import { Icon } from '../components/icons'
@@ -10,6 +11,7 @@ import RowMenu, { type MenuEntry } from '../components/RowMenu'
 import ServiceChecks from '../components/ServiceChecks'
 import { Badge, Card, Empty, ErrorBox, ErrorText, Led, Modal } from '../components/ui'
 import { useRole } from '../me'
+import { blocker, useNeeds } from '../needs'
 import { go, setFlash, takeFlash } from '../router'
 import type { AppOut, AppPreview, AppSetOut, AppsReport, BackupOverview, Job, RestoreTestList, ServiceReport } from '../types'
 import { ago, runTitle, tone as runTone } from './jobUtils'
@@ -65,6 +67,7 @@ export default function Apps() {
       </header>
       {flash && <p className="ok-text" role="status">{flash}</p>}
       <ErrorBox error={error} />
+      <GoodToKnow ids={['app_updates', 'app_address']} warn />
       {Object.entries(broken).map(([id, why]) => <p key={id} className="bad-text small" role="alert"><Led tone="bad" /> <a href={`#/code/apps/${id}.yaml`}>apps/{id}.yaml</a> cannot be read: {why}</p>)}
       {apps?.length === 0 && <Card><Empty title="No apps yet"
         action={writes ? <button className="primary" onClick={() => go('/apps/new')}><Icon name="plus" />Add the first app</button> : undefined}>
@@ -172,7 +175,7 @@ export function AppPage({ id }: { id: string }) {
           </Card>
         </div>
       </div>
-      {dialog === 'update' && <UpdateDialog a={a} version={waiting!} onClose={() => setDialog(null)} onStart={(backupFirst) => start('app-install', backupFirst ? {} : { backup: false })} />}
+      {dialog === 'update' && <UpdateDialog a={a} version={waiting!} machines={machines} host={machines.find((m) => hosts.includes(m))} onClose={() => setDialog(null)} onStart={(backupFirst) => start('app-install', backupFirst ? {} : { backup: false })} />}
       {dialog === 'remove' && (
         <Confirm title={`Remove ${a.name}?`} action="Remove the app" onClose={() => setDialog(null)} onConfirm={() => start('app-remove')}>
           <p>Proxer stops the app on {spec.machine} and takes away what it set up{spec.address.name ? `, with the DNS record and the proxy host of ${spec.address.name}` : ''}.</p>
@@ -202,15 +205,23 @@ function Confirm({ title, action, children, onClose, onConfirm }: { title: strin
   )
 }
 
-function UpdateDialog({ a, version, onClose, onStart }: { a: AppOut; version: string; onClose: () => void; onStart: (backupFirst: boolean) => Promise<void> }) {
-  const [backup, setBackup] = useState(true)
+/** `host`: a physical machine of the app, which Proxmox cannot back up. */
+function UpdateDialog({ a, version, machines, host, onClose, onStart }: { a: AppOut; version: string; machines: string[]; host?: string; onClose: () => void; onStart: (backupFirst: boolean) => Promise<void> }) {
+  const [wanted, setBackup] = useState(true)
+  const backup = wanted && !host
+  const { features } = useNeeds()
+  const gap = backup && !a.backed_up ? blocker(features?.find((f) => f.id === 'app_updates')) : undefined
+  const others = machines.filter((m) => m !== host).join(' and ')
   const [busy, setBusy] = useState(false)
   return (
     <Modal title={`Update ${a.name} from ${a.running} to ${version}`} onClose={onClose}>
-      <label className="check"><input type="checkbox" checked={backup} onChange={(e) => setBackup(e.target.checked)} /> Back up {a.app.machine} first</label>
-      <p className="muted small">{backup ? 'When the backup fails, nothing is updated. A physical host cannot be backed up by Proxmox: do that yourself and take the tick away.' : 'Without a backup there is no way back when the new version changes the data.'}</p>
+      <label className="check"><input type="checkbox" checked={backup} disabled={!!host} onChange={(e) => setBackup(e.target.checked)} /> Back up {machines.join(' and ')} first</label>
+      <p className="muted small">{host ? `${host} is a physical host, which Proxmox cannot back up. Back it up yourself before you start.${others && ` The update makes no backup of ${others} either: start one on the page Backups first.`}`
+        : backup && a.backed_up ? 'The backup from an earlier try of this update is less than a day old and is used.'
+        : backup ? 'When the backup fails, nothing is updated. It holds the whole machine, but not data on a NAS.' : 'Without a backup there is no way back when the new version changes the data.'}</p>
+      {gap && <NoBackupPlace need={gap} />}
       <div className="row gap modal-foot"><Badge>{a.running} → {version}</Badge><span className="grow" /><button onClick={onClose}>Cancel</button>
-        <button className="primary" disabled={busy} onClick={() => { setBusy(true); void onStart(backup) }}>Update</button></div>
+        <button className="primary" disabled={busy || !!gap} onClick={() => { setBusy(true); void onStart(backup) }}>Update</button></div>
     </Modal>
   )
 }

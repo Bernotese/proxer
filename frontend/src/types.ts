@@ -523,6 +523,13 @@ export type WhatRuns = {
   machines: RunsMachine[]; elsewhere: { dns: RunsRecord[]; proxy: RunsProxy[]; nas: RunsFolder[] }
   unread: { id: string; name: string; error: string }[]
 }
+/** What a function of Proxer needs (GET /api/needs). `missing`: in use and cannot work; `unused`: not set up, nothing waits for it. */
+export type Need = { text: string; state: 'ok' | 'missing' | 'unknown'; required: boolean; detail: string; href: string; action: string }
+export type Feature = {
+  id: string; title: string; area: string; text: string; href: string; state: 'ready' | 'partly' | 'missing' | 'unused' | 'unknown'; used: boolean
+  needs: Need[]; without: string; notes: string[]; doc: string
+}
+export type NeedsReport = { features: Feature[] }
 export type NodesInfo = { ok: boolean; error?: string; nodes?: Record<string, unknown>[]; storages?: ProxmoxStorage[]; bridges?: string[] }
 
 export type JobAction = 'plan' | 'apply' | 'configure' | 'check' | 'deploy' | 'destroy' | 'drift' | 'image-build' | 'power'
@@ -975,10 +982,11 @@ export type AppSpec = {
   needs: { database?: DatabaseChoice | null }; address: AppAddress
   images?: Record<string, string>  // versions of its own, newer than those of the set
 }
-/** GET /api/apps. `running`: the version that is installed, null before the first app-install. `update`: a newer one in the workspace. */
+/** GET /api/apps. `running`: the version that is installed, null before the first app-install. `update`: a newer one in the workspace.
+ * `backed_up`: an earlier try of the update that waits made its backup, the next one uses it. */
 export type AppOut = {
   app: AppSpec; name: string; running: string | null; url: string; problem: string; modules: string[]; shared: string[]; update: string | null
-  secrets_set: string[]; own_images?: string[]; status: 'ok' | 'failed' | 'unknown' | 'none'; checks: (ServiceCheck & { machine: string })[]
+  backed_up?: boolean; secrets_set: string[]; own_images?: string[]; status: 'ok' | 'failed' | 'unknown' | 'none'; checks: (ServiceCheck & { machine: string })[]
   last_run: { id: string; action: JobAction; status: JobStatus; created: number } | null
 }
 export type AppsReport = { apps: AppOut[]; broken: Record<string, string> }

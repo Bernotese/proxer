@@ -157,6 +157,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
       else page = route[2] === 'edit' ? <P.AppForm key={`edit-${route[1]}`} id={route[1]} version={route[3]} /> : <P.AppPage key={route[1]} id={route[1]} />
       break
     case 'what-runs': page = <P.WhatRuns />; break
+    case 'requirements': page = <P.Requirements />; break
     case 'code': page = <P.CodeBrowser initial={route.slice(1).join('/')} />; break
     case 'jobs': page = <P.Jobs route={route.slice(1)} />; break
     case 'backups': page = route[1] === 'test' && route[2] ? <P.RestoreReport key={route[2]} id={route[2]} /> : <P.Backups />; break
