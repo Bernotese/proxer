@@ -2533,8 +2533,9 @@ claude mcp add --transport http proxer https://192.168.1.20:8443/api/mcp \
 ```
 
 Any other client takes the same two values: the URL, and the header `Authorization: Bearer pxr_…`.
+A complete setup with Hermes Agent, its permissions and how to look for errors with it: [hermes.md](hermes.md).
 
-**What an agent can do.** Everything the UI can, except managing accounts: the 166 tools cover every
+**What an agent can do.** Everything the UI can, except managing accounts: the 186 tools cover every
 route of the API that is not on the short list below.
 
 | Area | Tools |
