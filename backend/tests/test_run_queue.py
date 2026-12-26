@@ -205,6 +205,35 @@ def test_the_machines_are_those_of_the_start(held, monkeypatch):
     assert b.status == "failed" and any("not started" in line for line in b.lines)
 
 
+def test_what_changes_right_after_the_check_stays_out(env, monkeypatch):  # noqa: F811
+    """The scope is read once more when the work begins: nothing is done or shown that was not checked."""
+    from types import SimpleNamespace
+
+    from proxer.engine import EngineError
+    from proxer.jobs import Job
+    from proxer.pipelines import run_pipeline
+
+    c = env
+    for name in ("web01", "web02"):
+        assert c.put(f"/api/vms/{name}", json={"name": name}).status_code == 200
+    jd = {"id": "all", "stages": [{"name": "s", "steps": [{"name": "c", "action": "check", "hosts": {"all": True}}]}]}
+    assert c.put("/api/job-defs/all?create=true", json=jd).status_code == 200
+    e = c.main.engine
+    monkeypatch.setattr(e, "configure", lambda *a, **kw: [])
+    j = Job(id="late", action="pipeline", target="all", machines=["web01"])  # web02 came after the check
+    seen = []
+    monkeypatch.setattr(j, "event", lambda *a, **kw: seen.append(list(j.machines)))
+    assert run_pipeline(j, e, c.main.store.get_jobdef("all"), {})
+    assert seen[0] == ["web01", "web02"]
+
+    app = SimpleNamespace(id="shop", machines=["web02"])
+    monkeypatch.setattr(e, "_app", lambda app_id: (app, None))
+    j.limited_to = {"web01"}
+    for work in (e.install_app, e.remove_app):
+        with pytest.raises(EngineError, match="changed while the run was started"):
+            work(j, "shop")
+
+
 def test_a_changed_job_waits_beside_its_older_self(held):
     c = held
     jd = {"id": "one", "stages": [{"name": "s", "steps": [{"name": "p", "action": "plan"}]}]}

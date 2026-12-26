@@ -22,6 +22,7 @@ from collections import defaultdict, deque
 from pathlib import Path
 from typing import Any
 
+from .access import run_machines
 from .engine import EngineError, cancelled, freesteps
 from .engine.service import Engine
 from .engine.vms import ApplyOptions
@@ -193,6 +194,8 @@ def run_pipeline(job: Any, engine: Engine, jd: JobDef, params: dict[str, Any]) -
     limit = getattr(job, "limited_to", None)
     if limit is not None and any({*st["hosts"], *st["skipped_hosts"]} - limit for s in struct for st in s["steps"]):
         raise EngineError("the machines of this job changed while it was started; start it again")
+    # exactly the machines this run works on, before it says anything: who sees it depends on them
+    job.machines = run_machines("pipeline", jd.id, jd, lambda: vms)
     job.event("pipeline", job=jd.id, name=jd.name or jd.id, stages=struct, params=params)
     job.log(f"▶ {jd.name or jd.id}: {len(jd.stages)} stage(s)" +
             (f", params {json.dumps(params)}" if params else ""))

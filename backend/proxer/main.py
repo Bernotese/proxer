@@ -2637,10 +2637,10 @@ async def stream_job(job_id: str, request: Request) -> StreamingResponse:
         while True:
             if not _shows_run(request, job):  # it waited, and works on other machines now than when it was asked for
                 return
-            while sent < len(job.lines):
+            while sent < len(job.lines) and _shows_run(request, job):
                 yield _sse_data(job.lines[sent])
                 sent += 1
-            while evs < len(job.events):
+            while evs < len(job.events) and _shows_run(request, job):
                 yield f"event: ev\ndata: {json.dumps(job.events[evs])}\n\n"
                 evs += 1
             if job.status in DONE and sent >= len(job.lines) and evs >= len(job.events):
