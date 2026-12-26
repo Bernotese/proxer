@@ -451,7 +451,8 @@ def _duration(s: float) -> str:
 
 # --- what is backed up when --------------------------------------------------------------------------------
 def backup_storages(c: ProxmoxClient) -> list[dict]:
-    """The storages Proxer sees that can hold backups, on every node: a shared one once."""
+    """The storages Proxer sees that can hold backups, on every node: a shared one once. ``nodes``: where it can be
+    used right now."""
     out: dict[str, dict] = {}
     for n in c.get("/nodes") or []:
         node = str(n.get("node"))
@@ -460,10 +461,16 @@ def backup_storages(c: ProxmoxClient) -> list[dict]:
         for s in c.get(f"/nodes/{node}/storage") or []:
             if "backup" not in str(s.get("content") or "").split(","):
                 continue
+            usable = s.get("enabled", 1) not in (0, "0") and s.get("active", 1) not in (0, "0")
             key = str(s["storage"]) if s.get("shared") else f"{node}/{s['storage']}"
             row = {"storage": str(s["storage"]), "node": node, "type": s.get("type"),
                    "enabled": s.get("enabled", 1) not in (0, "0"), "active": s.get("active", 1) not in (0, "0"),
-                   "total": s.get("total") or None, "used": s.get("used"), "error": None}
+                   "total": s.get("total") or None, "used": s.get("used"), "error": None,
+                   "nodes": [*out[key]["nodes"]] if key in out else []}
+            if usable:
+                row["nodes"].append(node)
+                if key in out:
+                    out[key]["nodes"].append(node)
             if key not in out or (row["active"] and not out[key]["active"]):
                 out[key] = row
     return list(out.values())
@@ -515,12 +522,14 @@ def overview(engine: Engine, may_see: Callable[[str], bool], now: float | None =
     servers = {c.machine for _, c in conns if c.machine}
     machines = store.list_machines()
     jobs = covering_jobs(store.list_jobdefs(), machines)
-    error, storages, backups = None, [], []
+    error, storages, backups, places = None, [], [], {}
     try:
         c = engine.client()
         try:
             storages = backup_storages(c)
             backups = list_backups(c, storages)
+            places = {str(x.get("vmid")): str(x["node"]) for x in c.get("/cluster/resources", type="vm") or []
+                      if x.get("node")}
         finally:
             c.close()
     except ProxmoxError as e:
@@ -540,7 +549,8 @@ def overview(engine: Engine, may_see: Callable[[str], bool], now: float | None =
             state = "failed"
         else:
             state = "overdue" if now - last["time"] > limit * 3600 else "ok"
-        rows.append({"name": m.name, "vmid": m.vmid, "state": state, "server": m.name in servers, "last": last,
+        rows.append({"name": m.name, "vmid": m.vmid, "node": places.get(str(m.vmid)), "state": state,
+                     "server": m.name in servers, "last": last,
                      "count": len(own), "backups": own[:50], "jobs": jobs.get(m.name, [])})
     return {"checked": now, "error": error, "warn_hours": limit, "machines": rows, "storages": storages,
             "connections": [{"id": i.id, "name": i.name or i.id, "storage": cfg.storage, "datastore": cfg.datastore,

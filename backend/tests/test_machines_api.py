@@ -206,6 +206,110 @@ def test_a_rename_that_was_cut_off_is_finished(shop, monkeypatch, broken):
     assert not git(c, "status", "--porcelain").strip()
 
 
+def test_nothing_else_happens_while_a_rename_is_cut_off(shop, monkeypatch):
+    """A new machine could take one of the two names, and going on would write over its file."""
+    c = shop
+    m = c.main
+    with monkeypatch.context() as patch:
+        patch.setattr(m.renamer, "_workspace", lambda *a: (_ for _ in ()).throw(OSError("disk full")))
+        rename(c, "web01", "shop01", 500)
+        m._resume_rename()  # the next start fails as well
+    monkeypatch.undo()
+    for r in (c.put("/api/vms/shop01", json=vm("shop01", 60)), c.delete("/api/vms/db01"), start(c, "plan"),
+              c.post("/api/hooks/jobs/check-web")):
+        assert r.status_code == 409 and "web01 to shop01 once more" in r.json()["detail"], r.text
+    with pytest.raises(ValueError, match="was cut off"):
+        m.runner.submit("plan", source="schedule")
+    assert c.get("/api/vms").status_code == 200
+    assert finished(c, rename(c, "web01", "shop01"))["status"] == "succeeded"
+    assert start(c, "plan").status_code == 200
+
+
+def test_the_run_of_a_rename_is_not_lost(shop, monkeypatch):
+    c = shop
+    m = c.main
+
+    class Stop(BaseException):
+        """Proxer is killed between the commit and the run."""
+
+    def kill(*a, **k):
+        raise Stop
+
+    with monkeypatch.context() as patch:
+        patch.setattr(m.runner, "submit", kill)
+        with pytest.raises(Stop):
+            m.renamer.rename("web01", "shop01", "user:admin", lambda msg: m._commit(None, msg))
+    monkeypatch.undo()
+    assert (c.ws / ".proxer/rename.json").exists()
+    m._resume_rename()
+    job = next(j for j in m.runner.all() if j.action == "vm-rename")
+    assert finished(c, {"run": {"id": job.id}})["status"] == "succeeded"
+    assert ("shop01.example.com", "A", "10.0.0.11") in records(c) and not (c.ws / ".proxer/rename.json").exists()
+
+
+def test_an_unreadable_state_file_stops_a_rename_before_it_begins(shop):
+    c = shop
+    group(c, ["web01"], "read")
+    path = c.main.access.path
+    good = path.read_text()
+    path.write_text("{")
+    assert "nothing was renamed" in rename(c, "web01", "shop01", 500)["detail"]
+    assert (c.ws / "vms/web01.yaml").exists() and not (c.ws / ".proxer/rename.json").exists()
+    path.write_text(good)
+    rename(c, "web01", "shop01", run=False)
+
+
+def test_a_foreign_record_keeps_the_old_name_alive(shop):
+    c = shop
+    c.cf.records.append({"id": "f1", "name": "shop01.example.com", "type": "A", "content": "10.0.0.99", "ttl": 1,
+                         "comment": "by hand"})
+    job = finished(c, rename(c, "web01", "shop01"))
+    assert job["status"] == "failed" and "not Proxer's is in the way" in "\n".join(job["log"])
+    assert {("web01.example.com", "A", "10.0.0.11"), ("shop01.example.com", "A", "10.0.0.99")} <= records(c)
+    c.cf.records = [r for r in c.cf.records if r["id"] != "f1"]
+    again = c.post(f"/api/jobs/{job['id']}/rerun").json()
+    assert finished(c, {"run": again})["status"] == "succeeded"
+    assert "web01.example.com" not in {n for n, _, _ in records(c)}
+
+
+def test_a_failed_cloud_init_drive_is_made_by_the_next_run(shop, monkeypatch):
+    c = shop
+    m = c.main
+    vmid = m.store.get_vm("web01").vmid
+    from proxer.proxmox import ProxmoxClient, ProxmoxError
+    real, seen = ProxmoxClient.put, []
+
+    def put_(self, path, **kw):
+        if path.endswith("/cloudinit"):
+            seen.append(path)
+            if len(seen) == 1:
+                raise ProxmoxError("storage is full")
+        return real(self, path, **kw)
+
+    monkeypatch.setattr(ProxmoxClient, "put", put_)
+    job = finished(c, rename(c, "web01", "shop01"))
+    assert job["status"] == "failed" and c.pve.vms[vmid]["config"]["name"] == "shop01"
+    again = finished(c, {"run": c.post(f"/api/jobs/{job['id']}/rerun").json()})
+    assert again["status"] == "succeeded" and len(seen) == 2, again["log"]
+    third = finished(c, {"run": c.post(f"/api/jobs/{job['id']}/rerun").json()})
+    assert "has its name on Proxmox" in "\n".join(third["log"]) and len(seen) == 2
+
+
+def test_an_old_run_once_more_means_the_same_machine(shop):
+    c = shop
+    one = run(c, "check", "web01")
+    two = run(c, "power", action="start", machines=["db01", "web01"])
+    rename(c, "web01", "tmp01", run=False)
+    rename(c, "tmp01", "shop01", run=False)
+    add(c, vm("web01", 61))  # another machine has the name now
+    c.main.runner.jobs.clear()
+    c.main.runner.load()  # and it survives a restart
+    r = c.post(f"/api/jobs/{one['id']}/rerun").json()
+    assert r["target"] == "shop01"
+    finished(c, {"run": r})
+    assert c.post(f"/api/jobs/{two['id']}/rerun").json()["options"]["machines"] == ["db01", "shop01"]
+
+
 def test_what_a_rename_refuses(shop):
     c = shop
     head = git(c, "rev-parse", "HEAD")
@@ -237,6 +341,12 @@ def test_a_new_name_brings_no_rights_of_an_older_machine(shop):
     group(c, ["shop01"], "read", "run")
     rename(c, "web01", "shop01", run=False)
     assert c.get("/api/machine-groups").json()["groups"][0]["machines"] == []
+
+
+def test_a_machine_nobody_can_look_up_keeps_its_name(env, monkeypatch):  # noqa: F811
+    add(env, vm("web01", 11))
+    monkeypatch.setattr(env.main.engine, "_client_or_none", lambda: None)
+    assert "Repair the connection first" in rename(env, "web01", "shop01", 409)["detail"]
 
 
 def test_a_machine_known_by_its_name_only_is_not_built_twice(env):  # noqa: F811
@@ -350,7 +460,7 @@ def test_one_run_for_several_machines(three):
     run(c, "updates", machines=["prod01"], vulns=False)
     assert set(c.guests) == {"prod01"}
     entry = next(e for e in c.get("/api/audit").json()["entries"] if e.get("run") == j["id"])
-    assert "test02, prod01" in entry["detail"]
+    assert "test02, prod01" in entry["detail"] and entry["names"] == ["test02", "prod01"]
 
 
 def test_what_several_machines_refuse(three):

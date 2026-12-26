@@ -227,8 +227,8 @@ class ServiceMonitor:
                 log.warning("service checks failed: %s", type(e).__name__, exc_info=True)
 
     def worked_on(self, name: str) -> bool:
-        """Whether a run is changing this machine (or may be: a run that names no machines)."""
-        return any(j.status in ("queued", "running") and j.action not in READ_ONLY
+        """Whether a run is changing this machine (or may be: a run that names no machines). One that waits is not."""
+        return any(j.status in ("queued", "running") and not getattr(j, "waiting", False) and j.action not in READ_ONLY
                    and (j.machines is None or name in j.machines) for j in self.runner.all())
 
     def run_due(self, now: float | None = None) -> list[str]:

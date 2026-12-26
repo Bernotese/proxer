@@ -278,6 +278,14 @@ describe('Machines: several at once', () => {
     expect(window.location.hash).toBe('#/jobs/r1')
   })
 
+  it('does not promise an update check that the run would leave out', async () => {
+    vi.spyOn(api, 'vms').mockResolvedValue([FLEET[1], { ...FLEET[3], vm: { ...FLEET[3].vm, started: false } }])
+    await render()
+    await tick('web-01'); await tick('db-01')
+    await press('Check for updates…')
+    expect(dialog().textContent).toContain('db-01: its spec says stopped')
+  })
+
   it('never reaches a ticked machine that a filter hides', async () => {
     const start = vi.spyOn(api, 'startJob').mockResolvedValue({ id: 'r1' } as Job)
     await render()

@@ -51,6 +51,21 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
+describe('what does not fit', () => {
+  it('is named per machine and does not lock the run', async () => {
+    const r = plan([change('web01', 'create')])
+    r.proxmox.warnings = [
+      { vm: 'web01', kind: 'disk', unknown: false, text: 'it needs 61 GB more on local-lvm, 60 GB are free' },
+      { vm: 'db01', kind: 'memory', unknown: true, text: 'whether the machine fits is unknown' },
+    ]
+    rollout.mockResolvedValueOnce(r)
+    await render()
+    const rows = [...host.querySelectorAll('.fit-warnings li')].map((x) => x.textContent)
+    expect(rows).toEqual(['web01 Disk: it needs 61 GB more on local-lvm, 60 GB are free', 'db01 Memory: whether the machine fits is unknown'])
+    expect(button('Deploy')!.disabled).toBe(false)
+  })
+})
+
 describe('approvals of a plan that is read again', () => {
   it('drops the ticks at once and locks deploy until a new plan is here', async () => {
     rollout.mockResolvedValueOnce(plan([change('old01', 'destroy', 101), change('web01', 'replace', 102)]))

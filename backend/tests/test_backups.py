@@ -261,6 +261,11 @@ def test_a_plain_storage_needs_no_backup_server(env):  # noqa: F811
     lines = cmds["nas-dir"].splitlines()
     assert "VM.Backup" in lines[0] and "pvesm" not in cmds["nas-dir"]
     assert any(x.startswith("pveum acl modify /storage/nas-dir --tokens") for x in lines)
+    # Proxmox hides a storage from Proxer that it may not use: its command is there for the asking
+    more = env.get("/api/backups/setup?storage=hidden").json()["storage_commands"]
+    assert "/storage/hidden " in more["hidden"] and "nas-dir" in more
+    assert env.get("/api/backups/setup", params={"storage": "x; reboot"}).status_code == 422
+    assert env.get("/api/backups?fresh=true").json()["storages"][0]["nodes"] == ["pve"]
 
 
 def test_host_command():

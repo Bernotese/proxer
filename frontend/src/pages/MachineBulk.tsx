@@ -26,6 +26,9 @@ function unfit(m: MachineItem, action: BulkAction): string | null {
   }
   if (m.vm?.vm.appliance) return 'an appliance, Proxer does not log in to it'
   if (!reachable(m)) return m.kind === 'host' ? 'not connected' : 'does not run, or its state is unknown'
+  // a run over machines leaves these alone, whatever their state is
+  if (action === 'updates' && m.vm && !m.vm.vm.started) return 'its spec says stopped'
+  if (action === 'updates' && m.host && !m.host.host.enabled) return 'disabled'
   if (action === 'configure' && m.modules.length + m.baseline.length === 0) return 'has no modules'
   return null
 }

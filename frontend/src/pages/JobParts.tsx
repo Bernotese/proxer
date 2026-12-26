@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { Badge, Led } from '../components/ui'
 import type { Job } from '../types'
-import { duration, tone, when, type GraphStage, type Sel } from './jobUtils'
+import { duration, stateWord, tone, when, type GraphStage, type Sel } from './jobUtils'
 
 /** A run state as lamp + word. */
 export function StatusPill({ status, children }: { status?: string; children?: ReactNode }) {
@@ -16,8 +16,8 @@ export function RunStrip({ runs, max = 10 }: { runs: Job[]; max?: number }) {
     <span className="run-strip" role="group" aria-label="last runs">
       {Array.from({ length: max - list.length }).map((_, i) => <span key={`e${i}`} className="run-dot slot" />)}
       {list.map((r) => (
-        <a key={r.id} href={`#/jobs/${r.id}`} className={`run-dot rt-${tone(r.status)}`}
-          title={`${r.status} · ${when(r.created)} · ${r.source}`} />
+        <a key={r.id} href={`#/jobs/${r.id}`} className={`run-dot rt-${tone(stateWord(r))}`}
+          title={`${stateWord(r)} · ${when(r.created)} · ${r.source}`} />
       ))}
     </span>
   )

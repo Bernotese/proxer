@@ -342,7 +342,7 @@ class AuditLog:
         if job.action == "vm-restore":  # overwrites the machine: from which backup
             given.insert(0, str(job.options.get("backup", "")))
         self.write(what, "run", job.target or "", actor=job.actor or "system", via=via, outcome="running", run=job.id,
-                   detail=", ".join(given), client=o.client if o else None)
+                   detail=", ".join(given), client=o.client if o else None, names=several)
 
     def run_ended(self, job: Any, status: str) -> None:
         """A second line; reading puts the result into the entry of the start."""

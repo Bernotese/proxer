@@ -140,13 +140,27 @@ class OpenChanges:
                                json.dumps(d))
                 d.clear()
                 d.update(json.loads(notes))
-        self._edit(change)
+        with self._lock:  # unlike the notes of a run, this one has to be written
+            data = self._load()
+            before = json.dumps(data, sort_keys=True)
+            change(data)
+            if json.dumps(data, sort_keys=True) != before:
+                self._save(data)
+
+    def drive_due(self, name: str) -> bool:
+        """Whether Proxmox has the new name of the machine, but not its cloud-init drive."""
+        with self._lock:
+            return bool((self._load().get(name) or {}).get("drive_due"))
+
+    def drive_failed(self, name: str) -> None:
+        self._edit(lambda d: d.setdefault(name, {"guest": {}}).__setitem__("drive_due", True))
 
     def name_applied(self, name: str, s: Settings) -> None:
         """Proxmox has the machine's name now; whatever else is open stays open."""
         vm = self.store.try_vm(name)
 
         def change(d: dict[str, dict]) -> None:
+            d.get(name, {}).pop("drive_due", None)
             if vm and "infra" in d.get(name, {}):
                 d[name]["infra"]["name"] = infra_of(vm, s, self.proxer_key())["name"]
         self._edit(change)

@@ -72,6 +72,18 @@ export class ApiError extends Error {
 const DRY = /^\/api\/(preview|(images|cron|plan|apps|import\/vms|hosts\/[^/]+|integrations\/[^/]+\/proxy\/import)\/preview|apps\/offers)$/
 const isDry = (method: string, url: string) => method === 'POST' && DRY.test(url)
 
+/** Starts that have no answer yet, by address and body. */
+const starting = new Map<string, Promise<Job>>()
+/** Starts a run. A second press of the button before the answer is the same start, not a second run in the queue. */
+function start(url: string, body: unknown): Promise<Job> {
+  const key = `${url} ${JSON.stringify(body)}`
+  const going = starting.get(key)
+  if (going) return going
+  const job = req<Job>('POST', url, body).finally(() => starting.delete(key))
+  starting.set(key, job)
+  return job
+}
+
 /** Several parts of a page asking for the same list at once share one request. */
 async function req<T>(method: string, url: string, body?: unknown, blob = false): Promise<T> {
   if (method !== 'GET') {
@@ -250,16 +262,18 @@ export const api = {
     req<AuditPage>('GET', `/api/audit?${new URLSearchParams(Object.entries({ limit: '100', ...f }).filter(([, v]) => v))}`),
   jobs: () => req<Job[]>('GET', '/api/jobs'),
   job: (id: string) => req<JobFull>('GET', `/api/jobs/${id}`),
+  /** The starts from a button: while another run is going the new one waits (`waiting`), it is not refused. 409 only when the queue is full. */
   startJob: (action: JobAction, target?: string | null, options?: Record<string, unknown>) =>
-    req<Job>('POST', '/api/jobs', { action, target: target ?? null, options: options ?? {} }),
-  cancelJob: (id: string) => req<{ ok: boolean }>('POST', `/api/jobs/${id}/cancel`, {}),
-  rerunJob: (id: string) => req<Job>('POST', `/api/jobs/${id}/rerun`, {}),
+    start('/api/jobs', { action, target: target ?? null, options: options ?? {}, queue: true }),
+  /** `waiting`: only take it out of the queue; 409 when it has started meanwhile. */
+  cancelJob: (id: string, waiting = false) => req<{ ok: boolean }>('POST', `/api/jobs/${id}/cancel`, { waiting }),
+  rerunJob: (id: string) => start(`/api/jobs/${id}/rerun`, { queue: true }),
   jobDefs: () => req<{ jobs: JobDefOut[]; broken: Record<string, string> }>('GET', '/api/job-defs'),
   usage: (kind: UsageKind, id: string) => req<Usage>('GET', `/api/usage/${kind}/${encodeURIComponent(id)}`),
   jobDef: (id: string) => req<JobDefOut>('GET', `/api/job-defs/${encodeURIComponent(id)}`),
   saveJobDef: (jd: JobDef, create = false) => req<JobDefOut>('PUT', `/api/job-defs/${encodeURIComponent(jd.id)}${create ? '?create=true' : ''}`, jd),
   deleteJobDef: (id: string) => req<{ ok: boolean }>('DELETE', `/api/job-defs/${encodeURIComponent(id)}`),
-  runJobDef: (id: string, params: Record<string, unknown> = {}) => req<Job>('POST', `/api/job-defs/${encodeURIComponent(id)}/run`, { params }),
+  runJobDef: (id: string, params: Record<string, unknown> = {}) => start(`/api/job-defs/${encodeURIComponent(id)}/run`, { params, queue: true }),
   previewHosts: (scope: HostScope) => req<HostPreview>('POST', '/api/job-defs/preview-hosts', scope),
   rotateJobToken: (id: string) => req<{ token: string; created: number }>('POST', `/api/job-defs/${encodeURIComponent(id)}/token`, {}),
   revokeJobToken: (id: string) => req<{ ok: boolean }>('DELETE', `/api/job-defs/${encodeURIComponent(id)}/token`),
@@ -322,6 +336,8 @@ export const api = {
   survey: (machines: string[] | null) => req<{ machines: Record<string, unknown> }>('POST', '/api/survey', { machines }),
   backups: (fresh = false) => req<BackupOverview>('GET', `/api/backups${fresh ? '?fresh=true' : ''}`),
   backupServer: (id: string) => req<BackupServer>('GET', `/api/backups/servers/${encodeURIComponent(id)}`),
+  /** What lets Proxer back up to a storage of Proxmox that it cannot see yet. */
+  storageCommand: async (storage: string) => (await req<BackupSetup>('GET', `/api/backups/setup?storage=${encodeURIComponent(storage)}`)).storage_commands?.[storage] ?? '',
   backupSetup: () => req<BackupSetup>('GET', '/api/backups/setup'),
   createBackupSetup: (body: BackupSetupIn) =>
     req<{ id: string; machine: string; job: string; schedule_job: string }>('POST', '/api/backups/setup', body),

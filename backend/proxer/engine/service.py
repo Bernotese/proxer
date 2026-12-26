@@ -63,6 +63,13 @@ SERVICE_WAIT = 10  # seconds a service check is asked again before it counts as 
 SSH_KEY = re.compile(r"^(ssh-|ecdsa-|sk-)\S+ AAAA\S+")
 
 
+def _within_limit(r: Reporter, app: App) -> None:
+    """A limited account started this run: the app may not have moved to a machine its rights were not checked for."""
+    limit = getattr(r, "limited_to", None)
+    if limit is not None and not limit.issuperset(app.machines):
+        raise EngineError(f"the machines of the app '{app.id}' changed while the run was started; start it again")
+
+
 class Engine:
     def __init__(self, store: Store, status: StatusService, ssh_key: Path, proxer_key: callable):  # type: ignore[valid-type]
         self.store, self.status, self.ssh_key = store, status, ssh_key
@@ -330,7 +337,8 @@ class Engine:
                 return True
             # Only what stands in the way of the name; whatever else is open stays open.
             vp.changes = [ch for ch in vp.changes if ch.kind in ("unmanaged", "error") and ch.field is None]
-            if not vp.changes and (now := vp.actual.get("name")) != name:
+            # A run before this one may have changed the name and failed at the cloud-init drive: do it once more.
+            if not vp.changes and ((now := vp.actual.get("name")) != name or self.open.drive_due(name)):
                 vp.changes = [Change(name, "update", "name", now, name, vmid=vp.vmid,
                                      note="the guest takes its new host name after a reboot")]
             if not vp.changes:
@@ -343,6 +351,8 @@ class Engine:
                 self.expect_new_host_key(name, vp.vmid)
             if applier.done:
                 self.open.name_applied(name, s)
+            elif vp.new_cloudinit:
+                self.open.drive_failed(name)
             return ok
         finally:
             self.status.clear()
@@ -362,7 +372,7 @@ class Engine:
                 ok = False
                 continue
             if names:
-                report = dns.one(r, integ, apply=True, only=names)
+                report = dns.one(r, integ, apply=True, only=names, whole=True)
                 ok = ok and not report["error"] and not report["failed"]
         return ok
 
@@ -599,6 +609,7 @@ class Engine:
         they need, then its address. The other modules of the machine do not run. A database on another machine comes
         first. An update (another version of the set or of an image) starts with a backup of its machines."""
         app, found = self._app(app_id)
+        _within_limit(r, app)
         running = self.store.app_running(app_id)
         update = appupdate.compare(running, app, found)
         if update and update.jumps and not (running or {}).get("removed"):
@@ -729,6 +740,7 @@ class Engine:
         """Take an app off its machine: the `remove` steps of its own modules, then its file, the secrets that were
         typed in and what Proxer remembers about it. Shared modules, its data and the generated secrets stay."""
         app, found = self._app(app_id)
+        _within_limit(r, app)
         mods = self.store.modules()
         for name, own in found.own:
             mod = mods.get(own.key)

@@ -194,6 +194,11 @@ class Access:
             raise ValueError("not a list of machine groups")
         return data
 
+    def check(self) -> None:
+        """Raises ValueError when the groups cannot be read."""
+        with self._lock:
+            self._load()
+
     def _save(self, data: dict[str, Any]) -> None:
         _write_private(self.path, json.dumps(data, indent=2))
 
@@ -271,11 +276,7 @@ class Access:
     def rename(self, old: str, new: str) -> None:
         """A machine with another name stays in its groups."""
         with self._lock:
-            try:
-                data = self._load()
-            except ValueError as e:
-                log.warning("%s cannot be read (%s): %s stays in it", self.path, e, old)
-                return
+            data = self._load()  # raises: the rename is not finished while a group has the old name
             if not any(old in g["machines"] for g in data["groups"].values()):
                 return
             for g in data["groups"].values():

@@ -148,6 +148,16 @@ def mentions(rel: str, data: Any, name: str) -> list[str]:
 class Renamer:
     def __init__(self, store: Store, engine: Engine, runner: JobRunner, access: Access):
         self.store, self.engine, self.runner, self.access = store, engine, runner, access
+        self._cut_off: tuple[str, str] | None = None  # a rename that began and stopped, until it is finished
+
+    def blocked(self) -> str | None:
+        """Why nothing may be changed and no run may start now: with half of a rename done, a new machine could take
+        one of the two names, and its file would be overwritten."""
+        if not self._cut_off:
+            return None
+        old, new = self._cut_off
+        return (f"the rename of {old} to {new} was cut off: rename {old} to {new} once more, or restart Proxer. Until "
+                "it is finished nothing else can be changed")
 
     @property
     def journal(self) -> Path:
@@ -167,26 +177,48 @@ class Renamer:
 
     # --- what a person asks for -----------------------------------------------------------------------
     def rename(self, old: str, new: str, actor: str,
-               commit: Callable[[str], AbstractContextManager[Any]]) -> dict[str, Any]:
-        """Returns {name, files, mentions}. Raises RenameError with nothing changed; any other exception means the
-        rename has begun and is finished by calling this again (or by the next start)."""
+               commit: Callable[[str], AbstractContextManager[Any]], run: bool = True,
+               source: str = "ui") -> dict[str, Any]:
+        """Returns {name, files, mentions, job} (the run ``vm-rename``, None without ``run``). Raises RenameError with
+        nothing changed; any other exception means the rename has begun and is finished by calling this again (or by
+        the next start)."""
         with self.store.lock:
             cut_off = self.pending()
             if cut_off and (cut_off["old"], cut_off["new"]) != (old, new):
-                self._forward(cut_off, commit)
+                self._finish(cut_off, commit)
                 cut_off = None
             if cut_off is None:
-                cut_off = self._begin(old, new, actor)
-            return self._forward(cut_off, commit)
+                cut_off = self._begin(old, new, actor, run, source)
+            return self._finish(cut_off, commit)
 
     def resume(self) -> None:
         """At the start of Proxer, before anything reads the workspace: finish what was cut off."""
         with self.store.lock:
             if j := self.pending():
                 log.warning("the rename of %s to %s was interrupted: going on with it", j["old"], j["new"])
-                self._forward(j, None)
+                self._finish(j, None)
 
-    def _begin(self, old: str, new: str, actor: str) -> dict[str, Any]:
+    def _finish(self, j: dict[str, Any], commit: Callable[[str], AbstractContextManager[Any]] | None
+                ) -> dict[str, Any]:
+        """The journal stays until the run is there, so that neither gets lost."""
+        self._cut_off = (j["old"], j["new"])
+        out = self._forward(j, commit)
+        self._cut_off = None  # the names are settled, whatever becomes of the run
+        job = None
+        if j.get("run"):
+            try:
+                job = self.runner.submit("vm-rename", j["new"], {"old": j["old"]}, source=str(j.get("source") or "ui"),
+                                         actor=j.get("actor"))
+            except Exception as e:  # noqa: BLE001 - an apply and a dns-apply do the same
+                log.warning("the run for the new name %s did not start: %s", j["new"], e)
+                if commit is not None:  # somebody is there to be told
+                    self.journal.unlink(missing_ok=True)
+                    raise RenameError(f"{j['old']} is named {j['new']} now, but the run for Proxmox and DNS did not "
+                                      f"start ({e}): roll the machine out instead", 409) from e
+        self.journal.unlink(missing_ok=True)
+        return {**out, "job": job}
+
+    def _begin(self, old: str, new: str, actor: str, run: bool, source: str) -> dict[str, Any]:
         kind = self.store.name_taken(old)
         if kind is None:
             raise RenameError(f"no machine named {old}", 404)
@@ -224,12 +256,23 @@ class Renamer:
             files.append(rel)
             if rel.startswith("jobs/") and (moved := self._step_versions(before, after)):
                 versions[JOB_SECRETS + path.stem] = moved
+        self._readable()
         # What is left of an earlier machine with the new name must not become this one's.
         self._forget(new)
         j = {"kind": kind, "old": old, "new": new, "actor": actor, "vmid": getattr(machine, "vmid", None),
-             "files": [*files, f"{kind}s/{new}.yaml"], "versions": versions}
+             "run": run, "source": source, "files": [*files, f"{kind}s/{new}.yaml"], "versions": versions}
         self.store._save_json(JOURNAL, j)
         return j
+
+    def _readable(self) -> None:
+        """The state files are read forgivingly everywhere, and one that cannot be read counts as empty. Here that
+        would leave the old name in it, so look first."""
+        try:
+            self.access.check()
+            for p in self.store.state_dir.glob("*.json"):
+                p.read_text()
+        except (OSError, ValueError) as e:
+            raise RenameError(f"a state file of Proxer cannot be read ({e}): nothing was renamed", 500) from None
 
     def _know_vmid(self, vm: Machine) -> None:
         """A machine whose VM ID is written down nowhere is found on Proxmox by its name: under another name it
@@ -238,7 +281,8 @@ class Renamer:
             return
         c = self.engine._client_or_none()
         if c is None:
-            return
+            raise RenameError(f"Proxmox cannot be asked now, and the VM ID of {vm.name} is not known yet: under "
+                              "another name it could be built a second time. Repair the connection first", 409)
         try:
             row = find_row(vm, c.get("/cluster/resources", type="vm") or [])
         except ProxmoxError as e:
@@ -276,7 +320,6 @@ class Renamer:
             log.warning("%r is saved but not committed yet: %s", message, type(e).__name__)
         self.access.rename(old, new)
         self.runner.renamed(old, new)
-        self.journal.unlink(missing_ok=True)
         log.info("machine %s is now named %s (%d files)", old, new, len(j["files"]))
         return {"name": new, "files": sorted(set(j["files"]) - {f"{kind}s/{old}.yaml"}), "mentions": left}
 
@@ -343,6 +386,8 @@ class Renamer:
 
     def _state(self, old: str, new: str, vmid: int | None) -> None:
         store = self.store
+        for p in store.state_dir.glob("*.json"):
+            p.read_text()  # raises, see _readable
 
         def own(v: Any) -> Any:
             """Entries say whose they are."""

@@ -36,7 +36,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/vault.py        Secret store: .proxer/vault.enc (AES-256-GCM), environments, access levels, audit
   proxer/grants.py       Approvals: which module (in which version) may use which secret where; asked by every run
   proxer/proxmox.py      httpx client for the Proxmox REST API
-  proxer/jobs.py         JobRunner: one run at a time, log + structured events, last 200 kept (successful scheduled runs: 10 per schedule), SSE
+  proxer/jobs.py         JobRunner: one run at a time, a queue for those that wait (`queue`), log + structured events, last 200 kept (successful scheduled runs: 10 per schedule), SSE
   proxer/pipelines.py    Runs a job definition (stages, steps, host scopes, params), trigger tokens, hook limiter
   proxer/certificates_api.py  Routes of the certificate definitions (/api/certificates)
   proxer/import_api.py   Routes of the Proxmox import (/api/import/..., /api/vms/{name}/manage, /api/plan/preview)
@@ -46,6 +46,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          rolled forward. A new state file or field that holds a machine's name = a line there
   proxer/hosts_api.py    Routes of the physical hosts (/api/hosts): inventory, bootstrap package, check, import
   proxer/rollout.py      Rollout preview by stage (spec, Proxmox, guests, verify) for GET /api/rollout
+  proxer/capacity.py     What of a plan does not fit on Proxmox (memory, cores, disk, a taken address): warnings for
+                         /api/plan/preview and /api/rollout, they stop nothing
   proxer/openchanges.py  What is saved but not rolled out (GET /api/open-changes, the bar on every page): the note
                          .proxer/rolled-out.json, kept by runs, plans and guest checks
   proxer/servicechecks.py  Results and 24 h history of the modules' service checks, and the thread that asks them again

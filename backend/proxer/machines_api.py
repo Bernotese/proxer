@@ -77,10 +77,9 @@ def register(app: FastAPI, *, store: Store, engine: Engine, runner: JobRunner, a
         auditlog.note(f"{name} to {new}")
         try:
             with store.lock, runner.quiet():
-                out = renamer.rename(name, new, actor(request), lambda message: commit(request, message))
-                source = "api" if getattr(request.state, "token", None) else "ui"
-                job = runner.submit("vm-rename", new, {"old": name}, source=source, actor=actor(request)) \
-                    if body.run else None
+                out = renamer.rename(name, new, actor(request), lambda message: commit(request, message), body.run,
+                                     "api" if getattr(request.state, "token", None) else "ui")
+                job = out.pop("job")
         except RenameError as e:
             raise HTTPException(e.status, str(e)) from None
         except JobBusy:
@@ -101,7 +100,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, runner: JobRunner, a
         vm = store.try_vm(name)
         if vm is None:
             raise HTTPException(404, "VM not found")
-        return {"vm": _draft(vm), "notes": _notes(vm)}
+        draft = _draft(vm)
+        return {"vm": draft, "notes": _notes(vm, draft["name"])}
 
     def _draft(vm: VM) -> dict[str, Any]:
         out = vm.model_dump(mode="json", exclude_none=True)
@@ -121,7 +121,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, runner: JobRunner, a
                 card["subnet"] = s.id
         return out
 
-    def _notes(vm: VM) -> list[str]:
+    def _notes(vm: VM, name: str) -> list[str]:
         out = ["The copy starts with empty disks: it gets the settings of the machine, not its data."]
         if vm.imported:
             out.append("The machine was imported from Proxmox: choose the image the copy is made from.")
@@ -140,7 +140,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, runner: JobRunner, a
             out.append(f"Apps are not copied: {', '.join(apps)}.")
         if vm.name in store.load_baseline().exclude:
             out.append(f"{vm.name} is left out of the baseline by name; the copy gets it.")
-        by_name, by_tag = _jobs(vm)
+        by_name, by_tag = _jobs(vm, name)
         if by_tag:
             out.append(f"These jobs run on the copy too, because of its tags or because they run on every machine: "
                        f"{', '.join(by_tag)}.")
@@ -148,9 +148,9 @@ def register(app: FastAPI, *, store: Store, engine: Engine, runner: JobRunner, a
             out.append(f"These jobs name {vm.name} and do not run on the copy: {', '.join(by_name)}.")
         return out
 
-    def _jobs(vm: Machine) -> tuple[list[str], list[str]]:
+    def _jobs(vm: Machine, name: str) -> tuple[list[str], list[str]]:
         """(jobs that reach the machine by its name only, jobs that would reach one like it)."""
-        twin = vm.model_copy(update={"name": "a-copy"})
+        twin = vm.model_copy(update={"name": name or "a-copy"})
         named, reached = [], []
         for jd in store.list_jobdefs():
             scopes = [s.hosts for stage in jd.stages for s in stage.steps

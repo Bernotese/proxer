@@ -93,6 +93,8 @@ class RestoreTests:
 
     def rename(self, old: str, new: str) -> None:
         with self._lock:
+            for p in self.folder.glob("*.json"):
+                p.read_text()  # raises, where the list only leaves out what it cannot read
             for rep in [r for r in self.all() if r["machine"] == old]:
                 self.save({**rep, "machine": new})
 

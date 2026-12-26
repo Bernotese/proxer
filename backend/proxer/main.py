@@ -42,6 +42,7 @@ from .auth import (
 )
 from .backup import lock_workspace
 from .backups_api import register as register_backups
+from .capacity import Capacity
 from .certificates_api import register as register_certificates
 from .config import (
     AUTH_DISABLED,
@@ -202,6 +203,7 @@ auth.sso_issuer = oidc.issuer
 engine = Engine(store, status, SSH_KEY, proxer_public_key)
 needs = Needs(engine, BACKUP_PASSPHRASE_FILE)
 ipam = Ipam(store, lambda: status.client(store.load_settings()), engine.known_vmids)
+capacity = Capacity(store, engine, ipam)
 # The workspace's mirror in a private git repository: pushed in the background after every commit.
 gitsync = GitSync(WORKSPACE, GIT_SYNC_DIR, WORKSPACE / ".proxer" / "git-sync.json",
                   lambda: store.load_settings().git_remote)
@@ -280,6 +282,7 @@ engine.on_new_findings = on_new_findings
 DISCORD_TRANSPORT = None  # tests put an httpx.MockTransport here
 runner = JobRunner(WORKSPACE, engine, after=after_job, notify=notify_job)
 runner.access = access.machines
+runner.allowed = lambda actor: _may_start_runs(actor)
 runner.on_started, runner.on_ended = audit.run_started, audit.run_ended
 scheduler = Scheduler(store, runner)
 hub = Hub(store)
@@ -300,7 +303,13 @@ def _certificate_deploys() -> None:
     start_pending_deploys(store, runner)
 
 
-runner.idle = _certificate_deploys
+def _runner_free() -> None:
+    """A run has ended: what follows from it, then a schedule that waits longer than the runs in the queue."""
+    _certificate_deploys()
+    scheduler.run_ended()
+
+
+runner.idle = _runner_free
 scheduler.idle_hooks.append(_certificate_deploys)
 scheduler.idle_hooks.append(lambda: hub.refresh_if_due())  # the hub indexes, every hub.refresh_hours
 
@@ -326,8 +335,8 @@ def _resume_rename() -> None:
     """Finish a rename that was cut off, before anything reads the workspace or can run."""
     try:
         renamer.resume()
-    except Exception:  # noqa: BLE001 - Proxer must start; the same rename sent again goes on with it
-        log.exception("the interrupted rename of a machine is not finished: send the same rename again")
+    except Exception:  # noqa: BLE001 - Proxer must start: until it is finished it only reads (renamer.blocked)
+        log.exception("the interrupted rename of a machine is not finished: %s", renamer.blocked())
 
 
 def _resume_restores() -> None:
@@ -360,7 +369,8 @@ async def lifespan(_: FastAPI):
         log.warning("no admin password set yet: run `proxer passwd`")
     runner.load()
     _resume_rename()
-    store.commit("proxer: update workspace")
+    if not renamer.blocked():  # half of a rename is no state to keep
+        store.commit("proxer: update workspace")
     _pin_endpoint()
     for kind, broken in (("vms", store.broken_vms()), ("hosts", store.broken_hosts()),
                          ("images", store.broken_images()),
@@ -455,6 +465,20 @@ def _scope_allows(scope: str, method: str, path: str, token: bool = True) -> boo
     return scope == "write" or method in SAFE_METHODS or path in READ_ONLY_POSTS
 
 
+def _may_start_runs(actor: str | None) -> bool:
+    """Whether an account exists and may start runs now, by the rule for its requests. Anything that is not an
+    account (a schedule, a trigger token) was let in by its own rule."""
+    kind, _, name = (actor or "").partition(":")
+    if AUTH_DISABLED or kind not in ("user", "token"):
+        return True
+    if kind == "user":
+        role = auth.role(name)
+        return role is not None and _scope_allows(ROLE_SCOPE[role], "POST", "/api/jobs", token=False)
+    found = next((t for t in tokens.list() if t["name"] == name), None)
+    return found is not None and not (found["expires"] and float(found["expires"]) < time.time()) \
+        and _scope_allows(found["scope"], "POST", "/api/jobs")
+
+
 def _same_origin(request: Request) -> bool:
     """Reject cross-site writes (CSRF). Browsers always send Origin on POST/PUT/DELETE."""
     origin = request.headers.get("origin")
@@ -505,6 +529,16 @@ def _shows_run(request: Request, job: Job) -> bool:
     """A run is visible to whoever may see every machine it works on."""
     machines = _machines(request)
     return machines is None or (job.machines is not None and all(n in machines for n in job.machines))
+
+
+def _run_out(request: Request, job: Job, full: bool = False) -> dict:
+    """A run as the API shows it. While it waits: its ``position`` in the queue (1 = next) and ``waits_for``, the
+    run right in front of it (None when this account may not see that one)."""
+    place = runner.place(job)
+    front = place[1] if place else None
+    return {**(job.to_json() if full else job.summary()), "position": place[0] if place else None,
+            "waits_for": {"id": front.id, "action": front.action, "target": front.target}
+            if front and _shows_run(request, front) else None}
 
 
 def _run(request: Request, job_id: str) -> Job:
@@ -659,12 +693,18 @@ app.add_middleware(Compress, minimum_size=1000, compresslevel=5)
 app.add_middleware(BodyLimit)  # added last = outermost: it also covers what the login guard refuses
 
 
+RENAME_PATH = re.compile(r"/api/machines/[^/]+/rename")
+
+
 async def _guard(request: Request, call_next):
     path = request.url.path
     request.state.actor = None
     request.state.scope = "admin"
     request.state.user, request.state.role, request.state.token = OWNER, "admin", None
     request.state.machines = None
+    if request.method not in ("GET", "HEAD", "OPTIONS") and path.startswith("/api/") and path != "/api/mcp" \
+            and not path.startswith("/api/auth/") and not RENAME_PATH.fullmatch(path) and (why := renamer.blocked()):
+        return JSONResponse({"detail": why}, status_code=409)
     if path.startswith(HOOKS):
         return await call_next(request)  # the endpoint checks the job's trigger token itself
     if path.startswith("/api/"):
@@ -1541,7 +1581,8 @@ def get_rollout(request: Request, vm: str | None = None) -> dict:
         if not store.try_machine(vm):
             raise HTTPException(404, "VM not found")
     return rollout_preview(engine, store, [j for j in runner.all() if _shows_run(request, j)], vm,
-                           only=_machines(request))
+                           only=_machines(request),
+                           fits=lambda p, shown: capacity.check(p, shown, _sees(request)))
 
 
 @app.get("/api/open-changes")
@@ -1627,7 +1668,8 @@ def _may_preview(request: Request, vm: VM) -> None:
 
 
 register_import(app, store=store, engine=engine, proxer_key=proxer_public_key, commit=_commit, actor=_actor,
-                clear_status=status.clear, may_preview=_may_preview)
+                clear_status=status.clear, may_preview=_may_preview,
+                warnings=lambda request, p: capacity.check(p, names=_sees(request)))
 
 
 def _validate_host(request: Request, host: Host, old: Host | None) -> None:
@@ -1645,6 +1687,7 @@ put_host = register_hosts(
 
 renamer = register_machines(app, store=store, engine=engine, runner=runner, access=access, commit=_commit,
                             actor=_actor)
+runner.blocked = renamer.blocked
 register_oidc(app, oidc=oidc, auth=auth, set_session=_set_session, actor=_actor, audit=vault.audit,
               off=AUTH_DISABLED)
 register_access(app, access=access, actor=_actor, audit=lambda *a, **kw: vault.audit(*a, **kw),
@@ -2539,6 +2582,7 @@ class JobIn(BaseModel):
     action: Action
     target: str | None = None
     options: dict[str, Any] = Field(default_factory=dict)
+    queue: bool = False  # wait for the run that is going instead of being refused with 409
 
 
 @app.post("/api/jobs")
@@ -2572,13 +2616,17 @@ def start_job(body: JobIn, request: Request) -> dict:
     machine to Proxmox and the DNS servers; target = the new name, options.old; the rename itself starts it).
     configure, check, power and updates take several machines as options.machines = [names] instead of a target.
     apply options: allow_destroy (+ destroy_vmids), allow_replace (+ replace_vms: the replacements of the
-    reviewed plan; without the list a replace needs a target machine)."""
+    reviewed plan; without the list a replace needs a target machine).
+    One run goes at a time. While another one is going the answer is 409, or with ``queue: true`` the run waits:
+    status ``queued``, ``waiting: true``, ``position`` and ``waits_for`` (id, action, target of the run in front).
+    A waiting run that does the same is returned instead of a second one; a full queue answers 409."""
     auditlog.note(f"{body.action} {body.target or ''}".strip())
     source = "api" if getattr(request.state, "token", None) else "ui"
     if body.action == "destroy" and not body.target and not body.options.get("all"):
         raise HTTPException(422, "destroy needs a target VM (or options.all = true to destroy every VM in the spec)")
     try:
-        return runner.submit(body.action, body.target, body.options, source=source, actor=_actor(request)).summary()
+        return _run_out(request, runner.submit(body.action, body.target, body.options, source=source,
+                                               actor=_actor(request), queue=body.queue))
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     except JobBusy:
@@ -2589,12 +2637,14 @@ def start_job(body: JobIn, request: Request) -> dict:
 
 @app.get("/api/jobs")
 def list_jobs(request: Request) -> list[dict]:
-    return sorted((j.summary() for j in runner.all() if _shows_run(request, j)), key=lambda j: -j["created"])
+    return sorted((_run_out(request, j) for j in runner.all() if _shows_run(request, j)), key=lambda j: -j["created"])
 
 
 @app.get("/api/jobs/{job_id}")
 def get_job(job_id: str, request: Request) -> dict:
-    return _run(request, job_id).to_json()
+    out = _run_out(request, _run(request, job_id), full=True)
+    _run(request, job_id)  # again: a run that starts just now may work on other machines than it was asked for
+    return out
 
 
 def _sse_data(line: str) -> str:
@@ -2613,10 +2663,12 @@ async def stream_job(job_id: str, request: Request) -> StreamingResponse:
         sent = evs = 0
         last = time.monotonic()
         while True:
-            while sent < len(job.lines):
+            if not _shows_run(request, job):  # it waited, and works on other machines now than when it was asked for
+                return
+            while sent < len(job.lines) and _shows_run(request, job):
                 yield _sse_data(job.lines[sent])
                 sent += 1
-            while evs < len(job.events):
+            while evs < len(job.events) and _shows_run(request, job):
                 yield f"event: ev\ndata: {json.dumps(job.events[evs])}\n\n"
                 evs += 1
             if job.status in DONE and sent >= len(job.lines) and evs >= len(job.events):
@@ -2629,22 +2681,35 @@ async def stream_job(job_id: str, request: Request) -> StreamingResponse:
 
     return StreamingResponse(events(), media_type="text/event-stream")
 
+
+class CancelIn(BaseModel):
+    waiting: bool = False  # only take it out of the queue
+
+
 @app.post("/api/jobs/{job_id}/cancel")
-def cancel_job(job_id: str, request: Request) -> dict:
-    """Stop a running job at the next machine or step boundary (the current one finishes)."""
+def cancel_job(job_id: str, request: Request, body: CancelIn | None = None) -> dict:
+    """Stop a running job at the next machine or step boundary (the current one finishes). A run that waits in the
+    queue is taken back: it never starts. With ``waiting: true`` only that: 409 when it has started meanwhile."""
+    waiting = bool(body and body.waiting)
     if job_id in runner.jobs:
         run = _run(request, job_id)
         auditlog.note(f"{run.action} {run.target or ''}".strip(), run=job_id)
         need(_machines(request), run.machines or [], "run")
-    if not runner.cancel(job_id):
-        raise HTTPException(409, "the job is not running")
+    if not runner.cancel(job_id, waiting):
+        raise HTTPException(409, "this run does not wait any more: it has started or ended" if waiting
+                            else "the job is not running")
     return {"ok": True}
 
 
+class RerunIn(BaseModel):
+    queue: bool = False  # as in POST /api/jobs
+
+
 @app.post("/api/jobs/{job_id}/rerun")
-def rerun_job(job_id: str, request: Request) -> dict:
+def rerun_job(job_id: str, request: Request, body: RerunIn | None = None) -> dict:
     """Start the same run again: same action, target and options, or the job definition (as it is now)
-    with the same params."""
+    with the same params. ``queue: true`` as in POST /api/jobs."""
+    queue = bool(body and body.queue)
     old = _run(request, job_id)
     auditlog.note(f"{old.action} {old.target or ''}".strip(), run=job_id)
     try:
@@ -2653,19 +2718,20 @@ def rerun_job(job_id: str, request: Request) -> dict:
             if not jd:
                 raise HTTPException(404, f"job definition '{old.job_def}' no longer exists")
             job = runner.submit_pipeline(jd, source="rerun", actor=_actor(request),
-                                         params=resolve_params(jd, old.params), rerun_of=old.id)
+                                         params=resolve_params(jd, old.params), rerun_of=old.id, queue=queue)
         elif old.action == "vm-restore":
             raise ValueError("a restore overwrites the machine: start it again from the page Backups")
         else:
-            job = runner.submit(old.action, old.target, old.options, source="rerun", actor=_actor(request),
-                                rerun_of=old.id)
+            target, options = old.again()  # a machine that was renamed since is still meant
+            job = runner.submit(old.action, target, options, source="rerun", actor=_actor(request),
+                                rerun_of=old.id, queue=queue)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     except JobBusy:
         raise  # answered by _job_busy: 409 with the running job
     except RuntimeError as e:
         raise HTTPException(409, str(e)) from e
-    return job.summary()
+    return _run_out(request, job)
 
 
 # --- job definitions (pipelines) ---------------------------------------------------
@@ -2674,7 +2740,8 @@ def _jobdef_out(jd: JobDef) -> dict:
     return {"job": jd.model_dump(mode="json"), "runs": [r.summary() for r in runs[:10]],
             "next": scheduler.next_for(jd.id) if jd.enabled else None,
             "token": trigger_tokens.info(jd.id), "secrets_set": store.secret_keys(JOB_SECRETS + jd.id),
-            "running": any(r.status in ("queued", "running") for r in runs)}
+            "running": any(r.status in ("queued", "running") and not r.waiting for r in runs),
+            "waiting": any(r.waiting for r in runs)}
 
 
 def _shows_def(request: Request, jd: JobDef) -> bool:
@@ -2887,15 +2954,16 @@ def cron_preview(body: CronIn) -> dict:
 
 class RunIn(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
+    queue: bool = False  # as in POST /api/jobs
 
 
-def _start_def(jd: JobDef, params: dict | None, source: str, actor: str) -> dict:
+def _start_def(jd: JobDef, params: dict | None, source: str, actor: str, queue: bool = False) -> Job:
     try:
         resolved = resolve_params(jd, params)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     try:
-        return runner.submit_pipeline(jd, source=source, actor=actor, params=resolved).summary()
+        return runner.submit_pipeline(jd, source=source, actor=actor, params=resolved, queue=queue)
     except JobBusy:
         raise  # answered by _job_busy: 409 with the running job
     except RuntimeError as e:
@@ -2904,10 +2972,12 @@ def _start_def(jd: JobDef, params: dict | None, source: str, actor: str) -> dict
 
 @app.post("/api/job-defs/{job_id}/run")
 def run_jobdef(job_id: str, request: Request, body: RunIn | None = None) -> dict:
-    """Start a run of a job definition (session or a write token). Body: ``{"params": {...}}``."""
+    """Start a run of a job definition (session or a write token). Body: ``{"params": {...}}``;
+    ``queue: true`` as in POST /api/jobs."""
     jd = _get_jobdef(job_id, request)
     source = "api" if getattr(request.state, "token", None) else "ui"
-    return _start_def(jd, (body or RunIn()).params, source, _actor(request))
+    body = body or RunIn()
+    return _run_out(request, _start_def(jd, body.params, source, _actor(request), body.queue))
 
 
 @app.post("/api/job-defs/{job_id}/token")
@@ -2949,7 +3019,7 @@ async def hook_job(job_id: str, request: Request) -> dict:
         if not isinstance(data, dict) or not isinstance(data.get("params", {}), dict):
             raise HTTPException(422, "the body must be JSON: {\"params\": {...}}")
         params = data.get("params") or {}
-    return _start_def(jd, params, "hook", "hook")
+    return _start_def(jd, params, "hook", "hook").summary()
 
 
 # --- integrations (connections to external applications) -----------------------------------------
