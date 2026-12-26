@@ -326,7 +326,7 @@ export type Change = {
   backup?: ReplaceBackup | null
 }
 /** What of a plan does not fit on Proxmox (proxer/capacity.py). `unknown`: Proxmox does not say whether it does. It stops nothing. */
-export type FitWarning = { vm: string; kind: 'memory' | 'disk' | 'cores' | 'address'; unknown: boolean; text: string }
+export type FitWarning = { vm: string; kind: 'memory' | 'disk' | 'cores' | 'address'; unknown: boolean; text: string; together?: string | null }
 // GET /api/rollout (proxer/rollout.py): a deploy stage by stage
 export type RolloutStage = 'spec' | 'proxmox' | 'guests' | 'verify'
 export type RunRef = { id: string; action: string; target: string | null; finished: number; actor: string | null }
