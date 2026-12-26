@@ -78,12 +78,6 @@ export default function History({ open }: { open?: string }) {
 
   return (
     <>
-      <header className="page-head">
-        <div>
-          <h1>History</h1>
-          <p>Every change made in the UI, through the API or by hand becomes a git commit in the workspace. Open a commit to see its files and what changed in them.</p>
-        </div>
-      </header>
       <ErrorBox error={error} />
       {pending.length > 0 && (
         <div className="warn pending-commit" role="status">
