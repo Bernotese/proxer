@@ -4,8 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { JobFull } from '../types'
 
 const job = vi.fn<(id: string) => Promise<JobFull>>()
-const cancelJob = vi.fn<(id: string) => Promise<{ ok: boolean }>>()
-vi.mock('../api', () => ({ api: { job: (id: string) => job(id), cancelJob: (id: string) => cancelJob(id) } }))
+const cancelJob = vi.fn<(id: string, waiting?: boolean) => Promise<{ ok: boolean }>>()
+vi.mock('../api', () => ({ api: { job: (id: string) => job(id), cancelJob: (id: string, waiting?: boolean) => cancelJob(id, waiting) } }))
 
 const { default: Jobs } = await import('./Jobs')
 
@@ -87,8 +87,8 @@ describe('the state of a run that was just started', () => {
 
     cancelJob.mockResolvedValue({ ok: true })
     await act(async () => button('Take back')!.click())
-    expect(cancelJob).toHaveBeenCalledExactlyOnceWith('j1')
-    job.mockResolvedValue({ ...run('cancelled'), finished: 9 })
+    expect(cancelJob).toHaveBeenCalledExactlyOnceWith('j1', true)
+    job.mockResolvedValue({ ...run('cancelled'), finished: 9, never_started: true })
     await act(async () => { Stream.last.dispatchEvent(new MessageEvent('done', { data: 'cancelled' })) })
     expect(pill()).toBe('cancelled')
     expect(host.textContent).toContain('not started')

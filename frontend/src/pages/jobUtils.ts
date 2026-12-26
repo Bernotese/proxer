@@ -23,8 +23,8 @@ export const duration = (a?: number | null, b?: number | null) => {
 }
 /** The word for a run's state: one in the queue is `waiting`, not started yet. */
 export const stateWord = (j: Job) => (j.waiting ? 'waiting' : j.status)
-/** It was taken back while it waited, or still waits: there is no start and no duration to show. */
-export const neverStarted = (j: Job) => !!j.waiting || (j.status === 'cancelled' && !j.started)
+/** It waits, or ended while it waited: there is no start and no duration to show. */
+export const neverStarted = (j: Job) => !!j.waiting || !!j.never_started
 export const waitText = (j: Job) => `waits for ${j.waits_for ? runTitle(j.waits_for) : 'another run'}`
 export const runTitle = (j: Pick<Job, 'action' | 'target'> & { job_def?: string | null }) =>
   j.action === 'pipeline' ? (j.job_def ?? j.target ?? 'pipeline') : `${j.action}${j.target ? ` ${j.target}` : ''}`

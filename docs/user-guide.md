@@ -2226,8 +2226,8 @@ a machine, a job or a person. Click a run to open it.
 
 Only one run happens at a time. When you start a second one, it waits: its page and the **Runs** page
 say **waiting** and for which run, and it starts by itself when its turn comes, first come, first
-served. It works with what is saved then, not with what was saved when you pressed the button (a
-job runs with the steps it had then). **Take back** removes it from the queue; nothing of it was
+served. It works with the machines and settings that are saved when it starts. Only the steps of a job
+are those it had when you pressed the button; an edit counts for the next run. **Take back** removes it from the queue; nothing of it was
 done. Pressing the same button twice does not make it wait twice. Up to 20 runs can wait; one more
 is refused with "Another job is still running" and a link to the run that is going. A schedule that
 was due before the waiting runs goes before them. The queue does not survive a restart of Proxer: a run that
@@ -2618,7 +2618,7 @@ agent its own token so you can revoke it alone.
 | `GET /api/open-changes` | What is saved but not rolled out yet, per machine |
 | `GET /api/rollout[?vm=]` | Rollout preview by stage (spec, Proxmox, guests, verify) |
 | `POST /api/mcp` | MCP server (JSON-RPC) for AI agents, see above |
-| `POST /api/jobs` | Start an ad-hoc run: `{"action": "deploy", "target": "web01", "options": {}}`. 409 while another run is in progress; the body names it (`job: {id, action, target}`). With `"queue": true` the run waits instead (`waiting`, `position`, `waits_for`) |
+| `POST /api/jobs` | Start an ad-hoc run: `{"action": "deploy", "target": "web01", "options": {}}`. 409 while another run is in progress; the body names it (`job: {id, action, target}`). With `"queue": true` the run waits instead (`waiting`, `position`, `waits_for`); 409 then only when 20 runs wait already |
 | `GET /api/jobs/{id}`, `GET /api/jobs/{id}/stream` | Result of a run (`status`: `queued`, `running`, `succeeded`, `failed`, `cancelled`), live log (Server-Sent Events) |
 | `POST /api/jobs/{id}/cancel`, `POST /api/jobs/{id}/rerun` | Cancel a run (it stops after the current machine or step; a waiting one never starts); start it again |
 | `GET /api/job-defs`, `PUT /api/job-defs/{id}`, `POST /api/job-defs/{id}/run` | Job definitions; create or change one; start a run of it |
@@ -3178,7 +3178,7 @@ written. The log of a single run (what a job did on which machine) is on the run
 | Configure: "cannot reach …" | SSH failed. Check that the VM's user matches, that Proxer's key is in the VM, and the firewall. Test with `sudo -u proxer ssh -i /etc/proxer/ssh/id_ed25519 proxer@<ip>` in the container. |
 | `Host key verification failed` after recreating a VM | Proxer forgets the key itself when it creates, replaces or destroys a VM. For a VM rebuilt outside Proxer, delete `workspace/.proxer/ssh/known_hosts/<name>-<vmid>` in the container. |
 | Plan: "not managed: tag missing" | An imported VM that Proxer may not touch yet. Open the machine and choose **Let Proxer manage this VM…**, or leave it read-only. |
-| "another job is still running" | Only one run at a time. In the UI a new run waits, so this means that 20 runs wait already; over the API send `"queue": true` to wait. The message links to the run that is in the way: wait for it or cancel it. |
+| "another job is still running" | Only one run at a time. In the UI a new run waits, so this means that 20 runs wait already; over the API send `"queue": true` to wait, and with a full queue try again later or take a waiting run back. The message links to the run that is in the way: wait for it or cancel it. |
 | A run shows "interrupted" | Proxer restarted during the run. Open the Rollout page (or run `proxer plan`) to see where things stand, then start it again. |
 | A page shows an internal error after a hand edit | A YAML file in the workspace is invalid. Check `git -C /var/lib/proxer/workspace diff` and fix or revert it. |
 | Login locked | Wait 15 minutes, or run `systemctl restart proxer` in the container. `proxer passwd` sets a new password. |

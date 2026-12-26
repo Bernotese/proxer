@@ -684,4 +684,5 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 
 Only one run is in progress at a time; a second `POST /api/jobs` (or job run, or rerun) answers 409 until the first
 finishes. With `"queue": true` in the body it waits for its turn instead (status `queued`, `waiting: true`, `position`,
-`waits_for`); `POST /api/jobs/{id}/cancel` takes it out of the queue. The 409 body names the run in the way: `{"detail": "another job is still running", "job": {"id", "action", "target"}}`.
+`waits_for`); `POST /api/jobs/{id}/cancel` takes it out of the queue. A full queue (20 runs)
+still answers 409: try again later. The 409 body names the run in the way: `{"detail": "another job is still running", "job": {"id", "action", "target"}}`.

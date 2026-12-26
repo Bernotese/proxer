@@ -31,7 +31,8 @@ export default function Runs({ state }: { state?: string }) {
   }, [])
   const takeBack = async (id: string) => {
     setError(null)
-    try { await api.cancelJob(id); setRuns(await api.jobs()) } catch (e) { setError((e as Error).message) }
+    try { await api.cancelJob(id, true) } catch (e) { setError((e as Error).message) }
+    api.jobs().then(setRuns).catch(() => {})  // also when it had started meanwhile: the row says so
   }
   const filter: RunFilter = RUN_FILTERS.find((f) => f === state) ?? 'all'
   const all = runs ?? []

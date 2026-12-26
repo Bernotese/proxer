@@ -194,14 +194,15 @@ class Scheduler:
         """A run has ended and others wait in the runner's queue: a trigger that was due before the first of them
         goes first. Without this the queue would leave no gap for a tick to find, and schedules would be missed."""
         waiting = self.runner.waiting()
-        if waiting and self.pending and min(self.pending.values()) <= waiting[0].created:
-            self.run_due(datetime.now())
+        if waiting:
+            self.run_due(datetime.now(), before=waiting[0].created)
 
-    def run_due(self, now: datetime) -> list[str]:
+    def run_due(self, now: datetime, before: float | None = None) -> list[str]:
+        """Start what is due. ``before``: only what was due by then."""
         with self._lock:
-            return self._run_due(now)
+            return self._run_due(now, before)
 
-    def _run_due(self, now: datetime) -> list[str]:
+    def _run_due(self, now: datetime, before: float | None) -> list[str]:
         state = self.store.load_schedule_state()
         if not self._loaded:  # waiting triggers from before a restart
             self._loaded = True
@@ -224,7 +225,7 @@ class Scheduler:
                 self.pending[sc.id] = minute
                 state[sc.id] = {"due": minute, "status": "pending", "at": now.timestamp()}
         by_id = {t.id: t for t in triggers}
-        for sid, due in list(self.pending.items()):
+        for sid, due in sorted(self.pending.items(), key=lambda p: p[1]):
             if sid not in self.pending:  # started together with another cron line of the same job
                 continue
             sc = by_id.get(sid)
@@ -243,7 +244,7 @@ class Scheduler:
                                f"Another run was busy for more than {LATE_LIMIT // 60} min")
                 self.pending.pop(sid)
                 continue
-            if self.runner.busy():
+            if self.runner.busy() or before is not None and due > before:
                 continue
             try:
                 if sc.job_def:

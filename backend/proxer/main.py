@@ -279,6 +279,7 @@ engine.on_new_findings = on_new_findings
 DISCORD_TRANSPORT = None  # tests put an httpx.MockTransport here
 runner = JobRunner(WORKSPACE, engine, after=after_job, notify=notify_job)
 runner.access = access.machines
+runner.allowed = lambda actor: _may_start_runs(actor)
 runner.on_started, runner.on_ended = audit.run_started, audit.run_ended
 scheduler = Scheduler(store, runner)
 hub = Hub(store)
@@ -449,6 +450,20 @@ def _scope_allows(scope: str, method: str, path: str, token: bool = True) -> boo
     if path.startswith("/api/integrations/") and "/proxy/" in path:  # they log in at the proxy and read it
         return scope == "write"
     return scope == "write" or method in SAFE_METHODS or path in READ_ONLY_POSTS
+
+
+def _may_start_runs(actor: str | None) -> bool:
+    """Whether an account exists and may start runs now, by the rule for its requests. Anything that is not an
+    account (a schedule, a trigger token) was let in by its own rule."""
+    kind, _, name = (actor or "").partition(":")
+    if AUTH_DISABLED or kind not in ("user", "token"):
+        return True
+    if kind == "user":
+        role = auth.role(name)
+        return role is not None and _scope_allows(ROLE_SCOPE[role], "POST", "/api/jobs", token=False)
+    found = next((t for t in tokens.list() if t["name"] == name), None)
+    return found is not None and not (found["expires"] and float(found["expires"]) < time.time()) \
+        and _scope_allows(found["scope"], "POST", "/api/jobs")
 
 
 def _same_origin(request: Request) -> bool:
@@ -2620,6 +2635,8 @@ async def stream_job(job_id: str, request: Request) -> StreamingResponse:
         sent = evs = 0
         last = time.monotonic()
         while True:
+            if not _shows_run(request, job):  # it waited, and works on other machines now than when it was asked for
+                return
             while sent < len(job.lines):
                 yield _sse_data(job.lines[sent])
                 sent += 1
@@ -2636,16 +2653,23 @@ async def stream_job(job_id: str, request: Request) -> StreamingResponse:
 
     return StreamingResponse(events(), media_type="text/event-stream")
 
+
+class CancelIn(BaseModel):
+    waiting: bool = False  # only take it out of the queue
+
+
 @app.post("/api/jobs/{job_id}/cancel")
-def cancel_job(job_id: str, request: Request) -> dict:
+def cancel_job(job_id: str, request: Request, body: CancelIn | None = None) -> dict:
     """Stop a running job at the next machine or step boundary (the current one finishes). A run that waits in the
-    queue is taken back: it never starts."""
+    queue is taken back: it never starts. With ``waiting: true`` only that: 409 when it has started meanwhile."""
+    waiting = bool(body and body.waiting)
     if job_id in runner.jobs:
         run = _run(request, job_id)
         auditlog.note(f"{run.action} {run.target or ''}".strip(), run=job_id)
         need(_machines(request), run.machines or [], "run")
-    if not runner.cancel(job_id):
-        raise HTTPException(409, "the job is not running")
+    if not runner.cancel(job_id, waiting):
+        raise HTTPException(409, "this run does not wait any more: it has started or ended" if waiting
+                            else "the job is not running")
     return {"ok": True}
 
 
@@ -2687,7 +2711,8 @@ def _jobdef_out(jd: JobDef) -> dict:
     return {"job": jd.model_dump(mode="json"), "runs": [r.summary() for r in runs[:10]],
             "next": scheduler.next_for(jd.id) if jd.enabled else None,
             "token": trigger_tokens.info(jd.id), "secrets_set": store.secret_keys(JOB_SECRETS + jd.id),
-            "running": any(r.status in ("queued", "running") for r in runs)}
+            "running": any(r.status in ("queued", "running") and not r.waiting for r in runs),
+            "waiting": any(r.waiting for r in runs)}
 
 
 def _shows_def(request: Request, jd: JobDef) -> bool:

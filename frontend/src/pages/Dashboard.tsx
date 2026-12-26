@@ -127,7 +127,7 @@ export default function Dashboard() {
           <h1>{loading ? 'Overview' : firstRun && !needs.length ? 'Nothing here yet' : failing.length && !needs.length ? 'Not everything could be read' : headline(needs)}</h1>
           <div className="page-facts over-facts" role="status">
             {live?.ok && virtual.length > 0 && <a className="fact" href="#/machines"><strong>{virtual.filter((m) => m.st?.status === 'running').length}</strong> of {virtual.length} machines run</a>}
-            {going > 0 && <a className="fact" href="#/runs/going"><Led tone="busy" /><strong>{going}</strong> {going === 1 ? 'run' : 'runs'} going{waiting > 0 && `, ${waiting} waiting`}</a>}
+            {going + waiting > 0 && <a className="fact" href="#/runs/going"><Led tone={going ? 'busy' : 'off'} />{going > 0 && <><strong>{going}</strong> {going === 1 ? 'run' : 'runs'} going</>}{waiting > 0 && `${going ? ', ' : ''}${waiting} waiting`}</a>}
             {drift.data && machines.length > 0 && <a className="fact" href="#/drift">{drift.data.checked ? `drift checked ${ago(drift.data.checked)}` : 'drift not checked yet'}</a>}
             {blocked > 0 && <a className="fact" href="#/requirements"><Led tone="warn" /><strong>{blocked}</strong> {blocked === 1 ? 'function lacks' : 'functions lack'} something</a>}
             {live?.ok && <span className="fact">live, {clock(live.checked)}</span>}
@@ -320,7 +320,7 @@ function Today({ jobs, schedules, now }: { jobs: Job[] | null; schedules: Schedu
             <li key={j.id}><a className="dash-row over-line" href={`#/jobs/${j.id}`}>
               <Led tone={runTone(word)} label={word} />
               <IconTile look={runLook(j.action)} size={12} /><span className="dash-row-main"><span>{runTitle(j)}{times > 1 && <> <Badge title={`${times} runs today that ended like this; the link opens the last one`}>{times} times</Badge></>}</span></span>
-              <span className="over-when">{j.status !== 'succeeded' && <span className={`status-${word}`}>{word}</span>} {going ? `for ${duration(j.started ?? j.created)}` : clock(j.finished ?? j.created)}</span>
+              <span className="over-when">{j.status !== 'succeeded' && <span className={`status-${word}`}>{word}</span>} {j.waiting ? '' : going ? `for ${duration(j.started ?? j.created)}` : clock(j.finished ?? j.created)}</span>
             </a></li>
           )
         })}

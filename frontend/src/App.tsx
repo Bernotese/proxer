@@ -204,7 +204,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
           <a className="side-line" href="#/settings/proxmox" title={connTitle}><Led tone={connTone} /><span>{connText}</span></a>
           {runs.length > 0 && (
             <a className="side-line" href={`#/jobs/${(going[0] ?? runs[0]).id}`} title="Open the run that is going">
-              <Led tone="busy" /><span>{going.length} {going.length === 1 ? 'run' : 'runs'} going{waiting > 0 && `, ${waiting} waiting`}</span>
+              <Led tone={going.length ? 'busy' : 'off'} /><span>{going.length > 0 && `${going.length} ${going.length === 1 ? 'run' : 'runs'} going`}{waiting > 0 && `${going.length ? ', ' : ''}${waiting} waiting`}</span>
             </a>
           )}
         </>

@@ -169,6 +169,83 @@ def test_rights_are_asked_again_when_a_waiting_run_starts(held, monkeypatch):
     assert job(c, a["id"])["status"] == "failed" and "web01" not in c.order
 
 
+def test_an_account_that_is_gone_starts_nothing(held):
+    c = held
+    token = c.post("/api/tokens", json={"name": "bot", "scope": "write"}).json()["token"]
+    start(c, "plan")
+    bot = {"Authorization": f"Bearer {token}"}
+    a = c.post("/api/jobs", json={"action": "check", "target": "web01", "queue": True}, headers=bot).json()
+    mine = start(c, "check", "web02")
+    assert a["waiting"] and a["actor"] == "token:bot"
+    assert c.delete("/api/tokens/bot").status_code == 200
+    c.go.set()
+    until(lambda: job(c, mine["id"])["status"] in DONE)
+    assert job(c, a["id"])["status"] == "failed" and "may not start runs any more" in "\n".join(job(c, a["id"])["log"])
+    assert c.order == ["plan", "web02"] and job(c, mine["id"])["status"] == "succeeded"
+
+
+def test_the_machines_are_those_of_the_start(held, monkeypatch):
+    """A machine that joins the scope while the run waits: the rights are checked for it, and who sees the run too."""
+    c = held
+    runner = c.main.runner
+    assert c.put("/api/vms/web01", json={"name": "web01"}).status_code == 200
+    jd = {"id": "all", "stages": [{"name": "s", "steps": [{"name": "c", "action": "check", "hosts": {"all": True}}]}]}
+    assert c.put("/api/job-defs/all?create=true", json=jd).status_code == 200
+    start(c, "plan")
+    a = c.post("/api/job-defs/all/run", json={"queue": True}).json()
+    limited = c.main.store.get_jobdef("all").model_copy(update={"name": "limited"})
+    monkeypatch.setattr(runner, "access", lambda actor: {"web01": {"run", "read"}} if actor == "user:eve" else None)
+    monkeypatch.setattr(runner, "allowed", lambda actor: True)
+    b = runner.submit_pipeline(limited, actor="user:eve", queue=True)
+    assert a["machines"] == b.machines == ["web01"]
+    assert c.put("/api/vms/web02", json={"name": "web02"}).status_code == 200
+    c.go.set()
+    until(lambda: b.status in DONE)
+    assert job(c, a["id"])["machines"] == ["web01", "web02"] and c.order == ["plan", "web01", "web02"]
+    assert b.status == "failed" and any("not started" in line for line in b.lines)
+
+
+def test_a_changed_job_waits_beside_its_older_self(held):
+    c = held
+    jd = {"id": "one", "stages": [{"name": "s", "steps": [{"name": "p", "action": "plan"}]}]}
+    assert c.put("/api/job-defs/one?create=true", json=jd).status_code == 200
+    start(c, "plan")
+
+    def press():
+        return c.post("/api/job-defs/one/run", json={"queue": True}).json()["id"]
+
+    a = press()
+    assert press() == a
+    jd["stages"][0]["steps"][0]["name"] = "other"
+    assert c.put("/api/job-defs/one", json=jd).status_code == 200
+    assert press() != a
+    out = next(o for o in c.get("/api/job-defs").json()["jobs"] if o["job"]["id"] == "one")
+    assert out["waiting"] and not out["running"]
+
+
+def test_take_back_does_not_stop_a_run_that_has_started(held):
+    c = held
+    first = start(c, "plan")
+    until(lambda: job(c, first["id"])["status"] == "running")
+    assert c.post(f"/api/jobs/{first['id']}/cancel", json={"waiting": True}).status_code == 409
+    assert not job(c, first["id"])["cancel_requested"]
+    a = start(c, "check", "web01")
+    assert c.post(f"/api/jobs/{a['id']}/cancel", json={"waiting": True}).status_code == 200
+    assert job(c, a["id"])["never_started"]
+
+
+def test_what_runs_or_waits_is_never_pruned(held, monkeypatch):
+    c = held
+    monkeypatch.setattr(jobs, "KEEP_JOBS", 2)
+    first, a = start(c, "plan"), start(c, "check", "web01")
+    for n in range(4):
+        j = start(c, "check", f"m{n}")
+        assert c.post(f"/api/jobs/{j['id']}/cancel").status_code == 200
+    ids = {j["id"] for j in c.get("/api/jobs").json()}
+    assert {first["id"], a["id"]} <= ids and c.main.runner.busy()
+    assert {first["id"], a["id"]} <= {p.stem for p in c.main.runner.jobs_dir.glob("*.json")}
+
+
 def test_a_restart_ends_what_waited(held):
     c = held
     first = start(c, "plan")
@@ -198,6 +275,44 @@ def test_a_schedule_that_was_due_first_goes_first(held):
     until(lambda: job(c, a["id"])["status"] in DONE)
     assert c.order == ["plan", "web09", "web01"] and sched.pending == {}
     assert [j.source for j in runner.all() if j.job_def == "nightly"] == ["schedule"]
+
+
+def test_a_schedule_no_tick_has_seen_yet_goes_first(held):
+    c = held
+    s = c.get("/api/settings").json()
+    assert c.put("/api/settings", json={**s, "drift_interval_min": 0}).status_code == 200
+    jd = {"id": "minutely", "stages": [{"name": "s", "steps": [
+        {"name": "c", "action": "check", "hosts": {"names": ["web09"]}}]}], "triggers": {"schedules": ["* * * * *"]}}
+    assert c.put("/api/vms/web09", json={"name": "web09"}).status_code == 200
+    assert c.put("/api/job-defs/minutely?create=true", json=jd).status_code == 200
+    start(c, "plan")
+    a = start(c, "check", "web01")
+    c.main.runner.jobs[a["id"]].created += 90  # so that a minute that ends during the test changes nothing
+    assert c.main.scheduler.pending == {}
+    c.go.set()
+    until(lambda: job(c, a["id"])["status"] in DONE)
+    assert c.order[:3] == ["plan", "web09", "web01"]
+
+
+def test_a_follow_up_that_ends_at_once_does_not_let_the_queue_pass_a_schedule(held, monkeypatch):
+    """What `idle` starts passes the runner on itself: its own `idle` comes before the waiting run."""
+    c = held
+    runner, turns = c.main.runner, []
+
+    def idle():
+        turns.append(1)
+        if len(turns) == 1:
+            j = runner.submit("check", "follow")
+            until(lambda: j.status in DONE)
+        elif len(turns) == 2:
+            runner.submit("check", "due")
+
+    monkeypatch.setattr(runner, "idle", idle)
+    start(c, "plan")
+    a = start(c, "check", "web01")
+    c.go.set()
+    until(lambda: job(c, a["id"])["status"] in DONE)
+    assert c.order == ["plan", "follow", "due", "web01"]
 
 
 def test_many_starts_at_once_never_run_together(env, monkeypatch):  # noqa: F811

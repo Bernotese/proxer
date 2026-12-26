@@ -14,7 +14,6 @@ import {
   applyEvent, ago, curlFor, describeCron, duration, graphFromDef, graphFromState, neverStarted, runTitle, stagedUpdates, stateWord, tone, when,
   type Sel, type StagedState,
 } from './jobUtils'
-import { isGoing } from './runList'
 
 /** #/jobs, #/jobs/new, #/jobs/def/<id>, #/jobs/def/<id>/edit, #/jobs/<run id> */
 export default function Jobs({ route }: { route: string[] }) {
@@ -99,7 +98,7 @@ function JobsHome() {
                     <div className="row gap center">
                       <strong>{o.job.name || o.job.id}</strong>
                       {!o.job.enabled && <Badge>disabled</Badge>}
-                      {o.running && (o.runs.some((r) => isGoing(r) && !r.waiting) ? <Badge tone="busy">running</Badge> : <Badge tone="off">waiting</Badge>)}
+                      {o.running ? <Badge tone="busy">running</Badge> : o.waiting && <Badge tone="off">waiting</Badge>}
                     </div>
                     <div className="muted small">
                       <code>{o.job.id}</code> · {o.job.stages.length} stage(s), {o.job.stages.reduce((n, s) => n + s.steps.length, 0)} step(s)
@@ -345,7 +344,7 @@ function RunView({ id }: { id: string }) {
   const sections = useMemo(() => events.filter((e) => e.type === 'section') as unknown as Section[], [events])
   const running = status === 'running' || status === 'queued'
   const waiting = status === 'queued' && !!job?.waiting
-  const cancel = async () => { try { await api.cancelJob(id) } catch (e) { setError((e as Error).message) } }
+  const cancel = async () => { try { await api.cancelJob(id, waiting) } catch (e) { setError((e as Error).message) } }
   const rerun = async () => { try { const r = await api.rerunJob(id); go(`/jobs/${r.id}`) } catch (e) { setError((e as Error).message) } }
   const title = job ? (job.job_def ? pipeline?.name || job.job_def : runTitle(job)) : `Run ${id}`
 
@@ -375,7 +374,7 @@ function RunView({ id }: { id: string }) {
       {waiting && job && (
         <p className="status-line" role="status"><Led tone="off" /><span>
           Waits for {job.waits_for ? <a href={`#/jobs/${job.waits_for.id}`}>{runTitle(job.waits_for)}</a> : 'another run'}
-          {(job.position ?? 1) > 1 ? `, number ${job.position} in the queue` : ', it is the next one'}. It starts by itself and works with what is saved then.
+          {(job.position ?? 1) > 1 ? `, number ${job.position} in the queue` : ', it is the next one'}. It starts by itself{job.job_def ? ', with the steps the job had when it was started' : ' and works with what is saved then'}.
         </span></p>
       )}
       <div className="stack">

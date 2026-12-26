@@ -625,8 +625,9 @@ TOOLS: list[Tool] = [
          local=_actions),
     Tool("cancel_job", "Ask a running job to stop after its current step. A run that waits in the queue never "
                        "starts.", "POST",
-         lambda a: f"/api/jobs/{_q(a['id'])}/cancel", {"id": S}, ["id"], body=lambda a: {},
-         sample="/api/jobs/x/cancel", read_only=False),
+         lambda a: f"/api/jobs/{_q(a['id'])}/cancel", {"id": S, "waiting": {
+             "type": "boolean", "description": "only take it out of the queue; HTTP 409 when it has started"}},
+         ["id"], body=lambda a: {"waiting": bool(a.get("waiting"))}, sample="/api/jobs/x/cancel", read_only=False),
     Tool("list_job_defs", "Job definitions (pipelines of stages and steps) with their last runs.", "GET",
          lambda a: "/api/job-defs", sample="/api/job-defs"),
     Tool("run_job_def", "Run a job definition (pipeline) now, with optional params.", "POST",

@@ -530,7 +530,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
                 "own_images": [f"{i}:{t}" for i, t in spec.images.items() if f"{i}:{t}" in images],
                 "status": "failed" if "failed" in states else "unknown" if "unknown" in states else
                 "ok" if states else "none", "checks": checks,
-                "last_run": {"id": last.id, "action": last.action, "status": last.status, "created": last.created}
+                "last_run": {"id": last.id, "action": last.action, "status": last.status, "created": last.created,
+                             "waiting": last.waiting}
                 if last else None}
 
     # --- apps ----------------------------------------------------------------------------------------
