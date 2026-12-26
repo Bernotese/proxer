@@ -213,3 +213,19 @@ describe('hub calls', () => {
       '{"images":false,"baseline":true}', '{}', '{"default":true}'])
   })
 })
+
+describe('starting a run', () => {
+  it('is one start for a double press, and a new one after the answer', async () => {
+    fetchMock.mockImplementation(async () => json({ id: 'j1' }))
+    const [a, b] = await Promise.all([mod.api.runJobDef('nightly'), mod.api.runJobDef('nightly')])
+    expect(a).toBe(b)
+    expect(requests()).toEqual(['POST /api/job-defs/nightly/run'])
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]!.body))).toEqual({ params: {}, queue: true })
+    await Promise.all([mod.api.runJobDef('nightly'), mod.api.startJob('plan'), mod.api.startJob('drift')])
+    expect(requests().length).toBe(4)
+    fetchMock.mockImplementation(async () => json({ detail: 'busy' }, 409))
+    await expect(mod.api.startJob('plan')).rejects.toThrow('busy')
+    await expect(mod.api.startJob('plan')).rejects.toThrow('busy')
+    expect(requests().length).toBe(6)
+  })
+})

@@ -554,6 +554,12 @@ export type Job = {
   commit?: string | null
   /** The machines it works on; null: not (only) about machines it names. */
   machines?: string[] | null
+  /** In the queue, not started yet: at `position` (1 = next), behind the run `waits_for` (null when this account may not see that one). */
+  waiting?: boolean
+  /** It ended while it waited: taken back, or Proxer stopped. */
+  never_started?: boolean
+  position?: number | null
+  waits_for?: { id: string; action: JobAction | 'pipeline'; target: string | null } | null
 }
 export type JobEvent = { type: string; kind?: string; t: number; [k: string]: unknown }
 export type PipelineStepState = {
@@ -587,7 +593,7 @@ export type JobDef = {
 }
 export type JobDefOut = {
   job: JobDef; runs: Job[]; next: number | null; token: { created: number; last_used: number | null } | null
-  secrets_set: string[]; running: boolean; schedules?: { cron: string; error: string | null; next: number[] }[]
+  secrets_set: string[]; running: boolean; waiting?: boolean; schedules?: { cron: string; error: string | null; next: number[] }[]
 }
 export type HostPreview = { hosts: string[]; unknown: string[]; not_started: string[]; not_connected: string[] }
 export type Info = {
@@ -995,7 +1001,7 @@ export type AppSpec = {
 export type AppOut = {
   app: AppSpec; name: string; running: string | null; url: string; problem: string; modules: string[]; shared: string[]; update: string | null
   backed_up?: boolean; secrets_set: string[]; own_images?: string[]; status: 'ok' | 'failed' | 'unknown' | 'none'; checks: (ServiceCheck & { machine: string })[]
-  last_run: { id: string; action: JobAction; status: JobStatus; created: number } | null
+  last_run: { id: string; action: JobAction; status: JobStatus; created: number; waiting?: boolean } | null
 }
 export type AppsReport = { apps: AppOut[]; broken: Record<string, string> }
 /** GET /api/app-sets: one version of a set in the workspace. */

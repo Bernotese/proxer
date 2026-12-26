@@ -26,7 +26,7 @@ const app = (over: Partial<AppOut> = {}): AppOut => ({
   app: spec(), name: 'Paperless', running: '1.0.0', url: 'https://docs.example.com', problem: '', modules: ['compose-app@docs'], shared: ['docker'], update: null, secrets_set: [],
   status: 'ok', checks: [check('Page'), check('Address')], last_run: null, ...over,
 })
-const run = (status: 'running' | 'failed' | 'succeeded', action: 'app-install' | 'app-remove' = 'app-install') => ({ id: 'r1', action, status, created: NOW })
+const run = (status: 'queued' | 'running' | 'failed' | 'succeeded', action: 'app-install' | 'app-remove' = 'app-install') => ({ id: 'r1', action, status, created: NOW })
 const live = { configured: true, ok: true, error: null, checked: NOW, vms: { docker01: { found: true, status: 'running', node: 'pve' } } } as unknown as StatusReport
 const backups = { checked: NOW, error: null, warn_hours: 48, storages: [], connections: [{}], machines: [{ name: 'docker01', state: 'ok', last: { time: NOW - 3600, storage: 'pbs' } }] } as unknown as BackupOverview
 const around = { live, nodes: { pve: true }, backups, look: { url: '', name: '', dns: { status: 'ok' }, proxy: { status: 'ok' } }, hosts: [] }
@@ -37,6 +37,7 @@ describe('how an app is', () => {
     expect(appState(app())).toMatchObject({ tone: 'ok', text: 'answers in 12 ms' })
     expect(appState(app({ last_run: run('running') }))).toMatchObject({ tone: 'busy', text: 'being installed' })
     expect(appState(app({ last_run: run('running', 'app-remove') })).text).toBe('being removed')
+    expect(appState(app({ last_run: { ...run('queued'), waiting: true } }))).toMatchObject({ tone: 'off', text: 'installation waits for another run' })
     expect(appState(app({ problem: 'no set' }))).toMatchObject({ tone: 'bad', detail: 'no set' })
     expect(appState(app({ running: null, status: 'none', checks: [] }))).toMatchObject({ tone: 'warn', text: 'not installed yet' })
     expect(appState(app({ running: null, status: 'none', checks: [], last_run: run('failed') }))).toMatchObject({ tone: 'bad', text: 'installation failed' })

@@ -87,6 +87,7 @@ export function MachineDisks() {
       await new Promise((r) => setTimeout(r, 1000))
       job = await api.job(job.id)
     }
+    if (job.never_started && job.status === 'failed') throw new Error(`The check did not run: Proxer was restarted while it waited. [run ${job.id}]`)
     // a full disk or a machine that does not answer fails the run too, but the list says so itself
     const found = job.status === 'failed' ? await api.space() : null
     if (job.status === 'cancelled') throw new Error(`The check was cancelled. [run ${job.id}]`)
