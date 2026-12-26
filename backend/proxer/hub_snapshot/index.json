@@ -568,6 +568,52 @@
         }
       ]
     },
+    "gitlab-ce": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/gitlab-ce/gitlab-ce-1.0.0.tar.gz",
+          "category": "Development",
+          "conflicts": [],
+          "description": "GitLab Community Edition from GitLab's own repository - git, issues, merge requests, CI/CD and an optional container registry.",
+          "homepage": "https://docs.gitlab.com/install/package/",
+          "icon": "code",
+          "min_proxer": "0.13.0",
+          "name": "GitLab CE",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "26bd81a77aba770550a31b2da300f8f72faa23ebc5b4aec27fb663227ba4e848",
+          "size": 7754,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "gitlab-runner": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/gitlab-runner/gitlab-runner-1.0.0.tar.gz",
+          "category": "Development",
+          "conflicts": [],
+          "description": "Runs the CI/CD jobs of a GitLab - in Docker containers or a shell. Next to the module gitlab-ce it registers itself.",
+          "homepage": "https://docs.gitlab.com/runner/",
+          "icon": "activity",
+          "min_proxer": "0.13.0",
+          "name": "GitLab Runner",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "05fbd0907f0801709eebaa660818d2f4428d4c111ba6c5c3a40f66b9f5ed7ca7",
+          "size": 6140,
+          "version": "1.0.0"
+        }
+      ]
+    },
     "grafana": {
       "latest": "1.1.0",
       "versions": [
@@ -1334,6 +1380,16 @@
         "journald"
       ],
       "name": "Base setup"
+    },
+    "gitlab": {
+      "description": "GitLab with a runner of its own on one machine - GitLab CE, Docker and a runner that registers itself. Needs 8 GB of memory (4 GB at least) and 40 GB of disk.",
+      "images": [],
+      "modules": [
+        "docker",
+        "gitlab-ce",
+        "gitlab-runner"
+      ],
+      "name": "GitLab"
     },
     "router": {
       "description": "Turns a machine with two network cards into a router - NAT, a firewall, port forwarding, DHCP and DNS for the network behind it.",
