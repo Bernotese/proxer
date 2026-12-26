@@ -13,7 +13,8 @@ def call(c, h, tool, **args):
 
 
 def token(c, name, scope):
-    return {"Authorization": f"Bearer {c.post('/api/tokens', json={'name': name, 'scope': scope}).json()['token']}"}
+    r = c.post("/api/tokens", json={"name": name, "scope": scope, "approve_deletes": False})
+    return {"Authorization": f"Bearer {r.json()['token']}"}
 
 
 def test_mcp_handshake_and_tools(env):  # noqa: F811

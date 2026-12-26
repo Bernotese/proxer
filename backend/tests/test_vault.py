@@ -216,7 +216,7 @@ def test_secret_in_templates_is_generated_and_masked(tmp_path):
 
 
 def _token(c, scope):
-    r = c.post("/api/tokens", json={"name": f"t-{scope}", "scope": scope})
+    r = c.post("/api/tokens", json={"name": f"t-{scope}", "scope": scope, "approve_deletes": False})
     assert r.status_code == 200, r.text
     return {"Authorization": f"Bearer {r.json()['token']}"}
 

@@ -63,7 +63,8 @@ AGENTS.md             guide for people and AIs; rewritten on every start
                       attempt, result, error, expiry, pending deploy job), subnet-scans.json
                       (addresses that answered the last scan), hub/ (cached indexes), restore-tests/ (reports),
                       apps.json (published addresses), survey.json, analysis.json, git-sync.json, notify.json,
-                      own-backup.json (how the last copy on the NAS went)
+                      own-backup.json (how the last copy on the NAS went), deletions.json (deletions that wait
+                      for a person, and the last 100 decided ones; the stored request is encrypted)
 ```
 
 Next to the workspace, `/var/lib/proxer/acme/{production,staging,server-<host>-<hash>}/{config,work,logs}`
@@ -663,7 +664,9 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/status`, `/api/vms/{name}/status`, `/api/nodes` | Live status, node usage, storages, bridges |
 | GET | `/api/container-templates` | System templates for containers, read live (`?node=`): `id` (a container's `image`), version, `downloaded` |
 | GET | `/api/doctor`, `/api/proxmox/check` | Readiness checks |
-| GET/POST/DELETE | `/api/tokens`, `/api/tokens/{name}` | API tokens with `scope` (read, write, admin, secrets) and `expires_days` (admin role or admin token) |
+| GET/POST/PUT/DELETE | `/api/tokens`, `/api/tokens/{name}` | API tokens with `scope` (read, write, admin, secrets), `expires_days` and `approve_deletes` (PUT changes only this one) (admin role or admin token) |
+| GET | `/api/deletions`, `/api/deletions/{id}` | What tokens with `approve_deletes` asked to delete: `title`, `lines`, `notes`, `status`, `run`, `can_decide`. A token sees its own requests |
+| POST | `/api/deletions/{id}/approve`, `/reject` | Decide (a login with the rights for it, never a token) |
 | GET, POST | `/api/secrets` | Vault entries as metadata (`?prefix=`, `?kind=`); create one (`value`/`fields`, or `generate: true` with `length`, `charset`) |
 | GET, PUT, DELETE | `/api/secrets/{name}` | One entry's metadata; create or change it (no `value` = metadata only); delete it |
 | POST | `/api/secrets/{name}/reveal` | Value and fields (read access to the entry's environment; audited) |
@@ -677,7 +680,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/secret-envs/subjects` | Users, roles and tokens an environment can grant access to |
 | GET, POST | `/api/users` | Logins and roles (admin) |
 | PUT, DELETE | `/api/users/{name}` | Role, display name, disabled, new password; delete (admin) |
-| GET | `/api/auth/me` | Who the request is: user and role, or token and scope, and the machines it is limited to (`machines`, null = every machine) |
+| GET | `/api/auth/me` | Who the request is: user and role, or token and scope, and the machines it is limited to (`machines`, null = every machine); `approve_deletes` of a token |
 | GET | `/api/what-runs` | Per machine: `apps`, `modules`, `dns`, `proxy`, `nas`, `jobs`, each entry with `by` (the job, app, connection, machine or baseline it is written in; apps and jobs have their own `id` instead); `elsewhere` for what leads to no machine. From the workspace alone. `?machine=` = this one only |
 | GET | `/api/needs` | What each function needs (`needs.py`): `state` (ready, partly, missing, unused, unknown), `needs` with their state and where to set them up, `without`, `notes`, `doc`. From the workspace and one look at Proxmox, kept for 15 seconds (`?fresh=true` asks again); other applications are not asked |
 | GET | `/api/usage/{kind}/{id}` | What refers to a `machine`, `module` or `job` (`used_by`) and what it refers to (`uses`): `{kind, id, how, missing}`. Worked out on every call; hidden machines, jobs and connections are left out, secrets appear by name only |
@@ -811,6 +814,15 @@ not touch the admin-only routes (see *Rules* above), `admin` tokens may do every
 Swagger UI loads from a CDN). Writes with a foreign `Origin` header are refused
 (CSRF), and five failed logins lock that client out for 15 minutes or until the owner's password is set anew. `PROXER_AUTH=off` hands
 login to a reverse proxy.
+
+**Deletions that need approval** (`deletions.py`, `deletions_api.py`): a token with `approve_deletes` is stopped in the login
+guard, after scope and machine group and before the route, so REST and MCP behave alike. `Judge` says whether the request
+deletes and describes it; the answer is 202 and the request is stored with its body encrypted by the key of the secret store.
+An approval looks again, compares the fingerprint of what would go, and sends the stored request once in-process under the token's
+identity, so its scope and groups of that moment apply. Every writing route is in one table (`DELETES`,
+`MAY_DELETE`, `KEEPS`, `ACCOUNTS`) and every action in `RUN_DELETES`, `RUN_MAY_DELETE` or `RUN_KEEPS`; a test checks that none
+is missing, and a route in no table is refused. When nobody can say what would be deleted (Proxmox does not answer), the call
+fails with 503 and nothing is stored. A restart during an approved request marks it failed; it is never sent again.
 
 ## Next milestones
 

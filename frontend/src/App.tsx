@@ -185,6 +185,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     case 'updates': page = <P.Updates />; break
     case 'secrets': page = <P.Secrets selected={route.slice(1).join('/') || undefined} />; break
     case 'history': page = <P.History open={route[1]} />; break
+    case 'deletions': page = <P.Deletions />; break
     case 'audit': page = <P.Audit />; break
     case 'logs': page = <P.Logs />; break
     case 'users': page = <P.Users section={route[1]} />; break
