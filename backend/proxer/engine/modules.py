@@ -26,7 +26,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -39,6 +39,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 from .. import yamlcache
 from ..models import Host
 from . import Reporter, cancelled
+from .bundle import Bundle
 from .servicechecks import CheckError, ask_all, check_label, lint_checks, normalize
 from .ssh import Connection, Result
 from .steps import COMMON_KEYS, STEP_SCHEMA, STEP_TYPES, Step, StepError, q
@@ -1200,6 +1201,14 @@ def _run_all(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mod
         _run_module(conn, vm, mod, inputs, f, res, report, check_only, mine.secret, remove)
 
 
+class _NotYet(Exception):
+    """A step that reads a secret by itself is not built before it is its turn."""
+
+
+def _not_yet(*_: Any, **__: Any) -> str:
+    raise _NotYet
+
+
 def _with_modules(vm: dict, order: list[str]) -> dict:
     """The machine as its modules see it: which modules run with them, whatever the number of copies."""
     ids = _ids(order)
@@ -1215,21 +1224,60 @@ def _run_module(conn: Connection, vm: dict, mod: Module, inputs: dict, facts: di
                            **NicResolver(vm, facts).helpers()}
     notified: list[str] = []
     name = vm.get("name", conn.host)
+    steps = mod.remove if remove else mod.steps
+    now: Step | None = None  # the step that is being checked
+    rest: list[Any] = []  # the items of its loop that follow
+    at = len(steps)  # its place in the module; a handler has none
+
+    def built(raw: dict, env: Environment, item: Any) -> Step | None:
+        """The step for this item, None when its condition does not hold."""
+        local = {**ctx, "item": item}
+        cond = raw.get("when", True)
+        if not (cond if isinstance(cond, bool) else env.compile_expression(str(cond))(**local)):
+            return None
+        return build_step(raw, env, local, folder)
+
+    def items_of(raw: dict, env: Environment) -> list[Any]:
+        loop = raw["loop"]
+        return list((render_value(env, loop, ctx) if isinstance(loop, str) else loop) or [])
+
+    def ahead() -> Iterator[Step | None]:
+        """The step that is being checked and the ones that follow, for the checks that go to the guest together.
+        Only a guess: when it is their turn they are built again. It reads no secret and generates none, and
+        says nothing about a step that depends on what an earlier one did."""
+        yield now
+        guess = make_env(folder, _not_yet)
+        for i in range(at, len(steps)):
+            raw = steps[i]
+            if "registered" in str(raw):
+                yield None
+                continue
+            try:
+                items = rest if i == at else items_of(raw, guess) if raw.get("loop") is not None else [None]
+                for item in items:
+                    try:
+                        if step := built(raw, guess, item):
+                            yield step
+                    except _NotYet:
+                        yield None
+            except _NotYet:
+                yield None
+            except Exception:  # noqa: BLE001 - it fails when it is its turn, and nothing follows
+                return
+
+    asks = Bundle(conn, ahead, check_only)
 
     def one(raw: dict, label: str, item: Any = None) -> bool:
-        local = {**ctx, "item": item}
+        nonlocal now
         try:
-            if "when" in raw:
-                cond = raw["when"]
-                ok = cond if isinstance(cond, bool) else env.compile_expression(str(cond))(**local)
-                if not ok:
-                    return True
-            step = build_step(raw, env, local, folder)
+            step = now = built(raw, env, item)
+            if step is None:
+                return True
         except (TemplateError, UndefinedError, SecurityError, KeyError, OSError, TypeError, ValueError) as e:
             _record(res, report, name, mod.id, label, "failed", f"cannot render: {e}")
             return False
         try:
-            diff = step.check(conn)
+            diff = step.check(asks)
             if diff is None:
                 _record(res, report, name, mod.id, label, "ok")
                 return True
@@ -1237,6 +1285,7 @@ def _run_module(conn: Connection, vm: dict, mod: Module, inputs: dict, facts: di
                 if not step.unguarded:
                     _record(res, report, name, mod.id, label, "drift", diff)
                 return True
+            asks.changed()
             detail = step.fix(conn)
             _record(res, report, name, mod.id, label, "changed", detail if diff == "runs every time" else
                     f"{diff.splitlines()[0]} → {detail}")
@@ -1255,22 +1304,27 @@ def _run_module(conn: Connection, vm: dict, mod: Module, inputs: dict, facts: di
             _record(res, report, name, mod.id, label, "failed", f"{type(e).__name__}: {e}")
             return False
 
-    for raw in mod.remove if remove else mod.steps:
+    for at, raw in enumerate(steps):  # noqa: B007 - ahead() looks at it
         label = describe_step(raw)
-        loop = raw.get("loop")
-        if loop is not None:
+        rest = []
+        if raw.get("loop") is not None:
             try:
-                items = list((render_value(env, loop, ctx) if isinstance(loop, str) else loop) or [])
+                items = items_of(raw, env)
             except (TemplateError, UndefinedError, SecurityError, KeyError, TypeError, ValueError) as e:
                 _record(res, report, name, mod.id, label, "failed", f"cannot render loop: {e}")
                 report.log(f"✘ {name} · {mod.id}: stopped after a failed step")
                 return
-            ok = all(one(raw, f"{label} ({_item_label(it)})", it) for it in items)
+            ok = True
+            for n, it in enumerate(items, 1):
+                rest = items[n:]
+                if not (ok := one(raw, f"{label} ({_item_label(it)})", it)):
+                    break
         else:
             ok = one(raw, label)
         if not ok:
             report.log(f"✘ {name} · {mod.id}: stopped after a failed step")
             return
+    at, rest = len(steps), []
     for h in notified:
         one(mod.handlers[h], f"handler {h}")
 
