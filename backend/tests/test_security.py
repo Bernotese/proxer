@@ -362,7 +362,7 @@ def test_body_limit_counts_the_bytes_that_arrive(env, monkeypatch):  # noqa: F81
     c = env
     limit = 64 * 1024
     monkeypatch.setattr(c.main, "MAX_BODY", limit)
-    tok = c.post("/api/tokens", json={"name": "adm", "scope": "admin"}).json()["token"]
+    tok = c.post("/api/tokens", json={"name": "adm", "scope": "admin", "approve_deletes": False}).json()["token"]
     auth = [(b"authorization", f"Bearer {tok}".encode())]
 
     def body(name, size):  # valid JSON of exactly ``size`` bytes (padded with spaces)
