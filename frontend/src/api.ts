@@ -14,7 +14,7 @@ import type { AuditArea, AuditPage, ChannelStatus, CommitDetail, NotifyChannel, 
   BackupOverview, BackupServer, BackupSetup, BackupSetupIn, NasDetail, NasFolder, NasOverview, NasShareOffers, NasUpdate, OwnBackup, RestoreLook, RestoreTest, RestoreTestList, NasShareKind, ProxyDetail, ProxyImportEntry, ProxyNotImported, ProxyOptions,
   HubAppSetPreview, HubCatalog, HubImageAdded, HubImageDetail, HubInstallResult, HubPreview, HubUpdateResult, HubUpdates,
 } from './types'
-import type { GitRemoteStatus, GitRemoteTest, OpenChanges } from './types'
+import type { Deletion, GitRemoteStatus, GitRemoteTest, OpenChanges } from './types'
 
 export type ModuleBody = { spec?: ModuleSpec; yaml?: string; templates?: Record<string, string>; files?: Record<string, string> }
 
@@ -362,8 +362,11 @@ export const api = {
   deleteImage: (id: string) => req<{ ok: boolean; note?: string }>('DELETE', `/api/images/${encodeURIComponent(id)}`),
   schedules: () => req<ScheduleRow[]>('GET', '/api/schedules'),
   tokens: () => req<ApiToken[]>('GET', '/api/tokens'),
-  createToken: (name: string, scope: TokenScope = 'write', expires_days: number | null = null) =>
-    req<{ name: string; token: string; scope: TokenScope }>('POST', '/api/tokens', { name, scope, expires_days }),
+  createToken: (name: string, scope: TokenScope, expires_days: number | null, approve_deletes: boolean) =>
+    req<{ name: string; token: string; scope: TokenScope }>('POST', '/api/tokens', { name, scope, expires_days, approve_deletes }),
+  changeToken: (name: string, approve_deletes: boolean) => req<{ ok: boolean }>('PUT', `/api/tokens/${encodeURIComponent(name)}`, { approve_deletes }),
+  deletions: () => req<Deletion[]>('GET', '/api/deletions'),
+  decideDeletion: (what: 'approve' | 'reject', id: string) => req<Deletion>('POST', `/api/deletions/${encodeURIComponent(id)}/${what}`),
   notificationEvents: () => req<NotifyEventInfo[]>('GET', '/api/notifications/events'),
   notificationStatus: () => req<Record<string, ChannelStatus>>('GET', '/api/notifications/status'),
   testNotification: (channel: NotifyChannel) => req<{ ok: boolean }>('POST', '/api/notifications/test', { channel }),

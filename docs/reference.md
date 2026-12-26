@@ -259,7 +259,7 @@ default the CLI keeps its own in `$PROXER_CONFIG_DIR/cli.token`).
 | `proxer serve [--host H] [--port P]` | run the web UI and API (default) |
 | `proxer passwd [--stdin] [--user NAME]` | set the password of `admin` (or of NAME) |
 | `proxer user add NAME [--role R] [--stdin]`, `proxer user list`, `proxer user remove NAME` | further logins with a role |
-| `proxer token create NAME [--scope read\|write\|admin\|secrets] [--expires-days N]`, `proxer token list`, `proxer token revoke NAME` | API tokens |
+| `proxer token create NAME [--scope read\|write\|admin\|secrets] [--expires-days N] [--deletes ask\|alone]`, `proxer token set NAME --deletes ask\|alone`, `proxer token list`, `proxer token revoke NAME` | API tokens. `--deletes ask`: what the token deletes [waits for a person's approval](user-guide.md#deletions-that-need-your-approval) (default of a new token, except with the scope `read`) |
 | `proxer doctor` | readiness checks |
 | `proxer trust [--endpoint URL] [--ca FILE] [-y]` | bind the Proxmox token to an endpoint and pin its certificate |
 | `proxer set KEY VALUE` | change one setting in `proxer.yaml` (validated and committed) |

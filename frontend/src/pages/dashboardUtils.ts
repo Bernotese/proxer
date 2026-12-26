@@ -1,7 +1,7 @@
 import { liveState } from '../components/LiveStatus'
 import { machineHref } from '../machines'
 import { appHref, appState, waitingVersion } from '../apps'
-import type { AppOut, BackupOverview, CertificateOut, Drift, HostOut, Job, NasUpdate, ScheduleRow, ServiceMachine, SpaceReport, StatusReport, UpdateReport, VMOut } from '../types'
+import type { AppOut, BackupOverview, CertificateOut, Deletion, Drift, HostOut, Job, NasUpdate, ScheduleRow, ServiceMachine, SpaceReport, StatusReport, UpdateReport, VMOut } from '../types'
 import { runTitle } from './jobUtils'
 
 /** Pending package and container image updates of one machine. */
@@ -87,6 +87,8 @@ export type DashboardData = {
   /** updates of the NAS itself */
   nas?: NasUpdate[]
   apps?: AppOut[]
+  /** what tokens want to delete */
+  deletions?: Deletion[]
   /** what the last space check found */
   space?: SpaceReport | null
   /** workspace files Proxer cannot read: kind → file → error */
@@ -101,6 +103,8 @@ const ORDER: Record<AttentionTone, number> = { bad: 0, warn: 1, drift: 2 }
 export function attention(d: DashboardData, now: number): AttentionItem[] {
   const items: AttentionItem[] = []
   const { live } = d
+  const asked = (d.deletions ?? []).filter((x) => x.can_decide)
+  if (asked.length) items.push({ key: 'deletions', tone: 'warn', text: asked.length === 1 ? `Waits for you: ${asked[0].title}` : `${asked.length} deletions wait for your approval`, detail: asked.length === 1 ? `asked for by the token ${asked[0].token}` : names(asked.map((x) => x.title), 2), href: '#/deletions', action: 'Decide' })
   if (live && !live.ok) {
     items.push(live.configured
       ? { key: 'proxmox', tone: 'bad', text: 'Proxmox is unreachable', detail: live.error ?? undefined, href: '#/settings/proxmox', action: 'Check the connection' }

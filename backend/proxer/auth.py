@@ -521,7 +521,9 @@ class TokenStore:
     def _save(self, data: dict) -> None:
         _write_private(self.path, json.dumps(data, indent=2))
 
-    def create(self, name: str, scope: str = "write", expires_days: float | None = None) -> str:
+    def create(self, name: str, scope: str = "write", expires_days: float | None = None,
+               approve_deletes: bool = False) -> str:
+        """``approve_deletes``: what deletes waits for a person's approval (deletions.py)."""
         if not name or len(name) > 64 or not all(c.isalnum() or c in "-_." for c in name):
             raise ValueError("token name: letters, digits, - _ . (max 64)")
         if scope not in self.SCOPES:
@@ -535,14 +537,30 @@ class TokenStore:
             token = self.PREFIX + secrets.token_urlsafe(32)
             now = time.time()
             data[name] = {"sha256": hashlib.sha256(token.encode()).hexdigest(), "created": now, "last_used": None,
-                          "scope": scope, "expires": now + expires_days * 86400 if expires_days else None}
+                          "scope": scope, "expires": now + expires_days * 86400 if expires_days else None,
+                          "approve_deletes": approve_deletes}
             self._save(data)
         return token
 
     def list(self) -> list[dict]:
         return [{"name": k, "created": v.get("created"), "last_used": v.get("last_used"),
-                 "scope": v.get("scope") or "write", "expires": v.get("expires")}
+                 "scope": v.get("scope") or "write", "expires": v.get("expires"),
+                 "approve_deletes": bool(v.get("approve_deletes"))}
                 for k, v in sorted(self._load().items())]
+
+    def get(self, name: str) -> dict | None:
+        """The entry of ``list``, None when there is none or it has expired."""
+        t = next((t for t in self.list() if t["name"] == name), None)
+        return None if t is None or (t["expires"] and float(t["expires"]) < time.time()) else t
+
+    def set_approve_deletes(self, name: str, on: bool) -> bool:
+        with self._lock:
+            data = self._load()
+            if name not in data:
+                return False
+            data[name]["approve_deletes"] = on
+            self._save(data)
+        return True
 
     def revoke(self, name: str) -> bool:
         with self._lock:

@@ -491,6 +491,17 @@ The engine enforces these; a tool that would break one answers with an error.
 Creating a machine, changing its software and starting check, plan, drift or updates runs need no further
 consent once the user gave you the task. Show the preview first when they asked to see it.
 
+Deletions may need a person's approval in Proxer (whoami: approve_deletes = true)
+- A call that deletes then answers `status: waiting_for_approval` with an id and the page. Nothing was deleted yet.
+  Tell the user what waits, why, and where to approve it. get_deletion(id, wait=50) has the decision; when it is done,
+  follow the run it started with get_job. Do not send it again, and do not look for another way to delete it.
+- It holds for the delete_*, release_* and forget_* tools, hub_remove, revoke_secret_approval, a replace of your own
+  changes from the hub, and these runs: destroy, vm-restore, module-remove, app-remove, pbs-apply, apply and deploy with
+  allow_destroy or allow_replace, and dns-apply, proxy-apply and nas-apply unless options.delete = false.
+  Also for a job with such steps: running it, and saving it with a schedule.
+- To create or change only, leave these options out and give delete = false: then nothing waits.
+- status changed: things were different by the time it was approved. Read again, then ask again if it still makes sense.
+
 Ask the user before
 - anything that destroys or replaces a VM, or stops one that serves something (power stop/shutdown/reset),
 - manage_imported_vm, the adopt_* tools, import_host_apps, analyze_host, forget_host_key,

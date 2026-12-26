@@ -41,7 +41,7 @@ terminal on the same installation could read the Proxer token.
 | Step | Token | What the agent can do |
 |---|---|---|
 | 1. Start here | `read` | Look at everything, preview, explain. It cannot start a run, not even a check |
-| 2. Daily work | `write` | Also create and change machines, apps, modules and jobs, and start every run. Proxer lets it delete too; the question comes from Hermes |
+| 2. Daily work | `write` | Also create and change machines, apps, modules and jobs, and start every run. The question before it deletes comes from Hermes, and [from the next version on from Proxer](#let-proxer-ask-from-the-version-after-0200) |
 | Never | `admin` | Also settings, the system log and taking over existing Proxmox VMs. Do these yourself |
 
 - **Give each agent its own token with an expiry date**, so you can revoke it alone.
@@ -75,6 +75,35 @@ these lines to the rules of step 4:
     "mcp__proxer__save_job_def": ask
     "mcp__proxer__run_job_def": ask
 ```
+
+### Let Proxer ask (from the version after 0.20.0)
+
+> [!NOTE]
+> Up to Proxer 0.20.0 this does not exist, and the rules of [step 4](#4-connection-and-rules) are what asks you. Your version
+> has it when **Activity > Deletions** is there.
+
+Proxer can hold back deletions itself: a token whose
+[deletions need approval](user-guide.md#deletions-that-need-your-approval) creates and changes on its own, and what it deletes waits
+in Proxer until you approve it there. This is stronger than a rule in Hermes: the agent cannot get around it by changing its own
+machine, it covers jobs with deleting steps, you see what is lost, and the request can wait 24 hours, also one from a
+scheduled task. A shell command in a module or job step still gets past both.
+
+A token created with this version has it on. For one you already use:
+
+```bash
+pct exec <CTID> -- proxer token set homelab --deletes ask
+```
+
+**So that you are not asked twice**, then delete every line with `ask` in step 4 and keep the two with `deny`. Check
+first that `whoami` says `approve_deletes: true`; without it nothing would ask any more. In step 6, replace the line
+"Deleting is my decision" with:
+
+```markdown
+- Deleting is my decision, and Proxer asks me. Tell me what goes and which data is lost, make the call, and give me the link.
+  Then wait with get_deletion. If I reject it, leave it.
+```
+
+Turn on *Deletion waits for approval* in a [notification channel](user-guide.md#notifications) to hear of it on your phone.
 
 ## Setup
 

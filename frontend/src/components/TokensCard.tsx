@@ -10,13 +10,19 @@ export function TokensCard({ onChanged }: { onChanged: () => void }) {
   const [name, setName] = useState('')
   const [scope, setScope] = useState<TokenScope>('write')
   const [days, setDays] = useState('')
+  const [asks, setAsks] = useState(true)
   const [created, setCreated] = useState<{ name: string; token: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const load = () => api.tokens().then(setTokens).catch((e) => setError(e.message))
   useEffect(() => { load() }, [])
   const create = async () => {
     setError(null)
-    try { setCreated(await api.createToken(name, scope, days ? Number(days) : null)); setName(''); setDays(''); load(); onChanged() } catch (e) { setError((e as Error).message) }
+    try { setCreated(await api.createToken(name, scope, days ? Number(days) : null, scope !== 'read' && asks)); setName(''); setDays(''); load(); onChanged() } catch (e) { setError((e as Error).message) }
+  }
+  const change = async (t: ApiToken) => {
+    if (t.approve_deletes && !confirm(`Let ${t.name} delete on its own? Nobody is asked any more before it destroys a machine or removes something.`)) return
+    setError(null)
+    try { await api.changeToken(t.name, !t.approve_deletes); await load() } catch (e) { setError((e as Error).message) }
   }
   const revoke = async (n: string) => {
     if (!confirm(`Revoke token ${n}? Scripts using it stop working.`)) return
@@ -39,7 +45,10 @@ export function TokensCard({ onChanged }: { onChanged: () => void }) {
               ? t.envs.map((g) => <span key={g.env} className="chip" title={`${g.level} in ${g.name}`}><Icon name="key" size={12} />{g.name}: {g.level}</span>)
               : <span className="muted small">no secrets · </span>)}
             {' '}<span className="muted small">created {new Date(t.created * 1000).toLocaleDateString()} · {t.expires ? `expires ${new Date(t.expires * 1000).toLocaleDateString()}` : 'no expiry'} · {t.last_used ? `last used ${new Date(t.last_used * 1000).toLocaleString()}` : 'never used'}</span></span>
-          <button onClick={() => revoke(t.name)}>Revoke</button>
+          <span className="row gap center">
+            {t.scope !== 'read' && <label className="check small"><input type="checkbox" checked={t.approve_deletes} onChange={() => change(t)} aria-label={`Deletions of ${t.name} need approval`} />Deletions need approval</label>}
+            <button onClick={() => revoke(t.name)}>Revoke</button>
+          </span>
         </div>
       ))}
       <div className="row gap wrap" style={{ marginTop: 12 }}>
@@ -50,6 +59,12 @@ export function TokensCard({ onChanged }: { onChanged: () => void }) {
         <input className="num" type="number" min={1} placeholder="days" aria-label="Expires after days" title="Expires after this many days (empty = never)" value={days} onChange={(e) => setDays(e.target.value)} />
         <button disabled={!name} onClick={create}>Create token</button>
       </div>
+      {scope !== 'read' && (
+        <label className="check small" style={{ marginTop: 8 }}>
+          <input type="checkbox" checked={asks} onChange={(e) => setAsks(e.target.checked)} />
+          <span>Deletions need approval <span className="muted">(what the new token deletes waits under <a href="#/deletions">Deletions</a> until a person approves it. Switch it off for scripts that nobody watches.)</span></span>
+        </label>
+      )}
     </Card>
   )
 }

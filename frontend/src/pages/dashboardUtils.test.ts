@@ -66,6 +66,12 @@ describe('attention', () => {
     d.space!.machines[0].error = 'not reachable'
     expect(attention(d, NOW).map((i) => i.key)).toEqual(['run-1', 'space'])
   })
+  it('asks for the deletions this account may decide on, and only for those', () => {
+    const del = (id: string, can_decide = true) => ({ id, status: 'waiting' as const, title: `Destroy ${id} on Proxmox`, lines: [], notes: [], request: '', token: 'agent', created: NOW, expires: NOW + 60, decided: null, decided_by: null, run: null, error: null, can_decide })
+    expect(attention(data({ deletions: [del('web'), del('db', false)] }), NOW)).toEqual([expect.objectContaining({ key: 'deletions', text: 'Waits for you: Destroy web on Proxmox', href: '#/deletions' })])
+    expect(attention(data({ deletions: [del('web'), del('db')] }), NOW)[0].text).toBe('2 deletions wait for your approval')
+    expect(attention(data({ deletions: [del('db', false)] }), NOW)).toEqual([])
+  })
   it('says that the token is missing, and does not blame the machines for it', () => {
     const d = data({ live: { configured: false, ok: false, error: 'no token', checked: NOW, vms: {} }, vms: [vm('a')] })
     expect(attention(d, NOW)).toEqual([expect.objectContaining({ key: 'proxmox', tone: 'warn', href: '#/settings/proxmox' })])

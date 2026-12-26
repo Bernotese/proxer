@@ -370,6 +370,7 @@ def test_every_route_is_open_filtered_or_closed_on_purpose(env):  # noqa: F811
         GET jobs/{job_id}/stream|POST jobs|POST jobs/{job_id}/cancel|POST jobs/{job_id}/rerun|GET job-defs
         GET job-defs/{job_id}|POST job-defs/{job_id}/run|GET secret-envs|GET secret-approvals
         POST secret-approvals/approve|POST secret-approvals/revoke|GET secrets|POST secrets|GET secrets/audit
+        GET deletions|GET deletions/{deletion_id}
         GET usage/{kind}/{ident}|GET apps|POST apps|POST apps/preview|POST apps/offers|GET survey
         POST survey|GET apps/{app_id}|PUT apps/{app_id}
         DELETE apps/{app_id}|GET app-sets|GET app-sets/{set_id}

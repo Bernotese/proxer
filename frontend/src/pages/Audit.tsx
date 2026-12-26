@@ -12,7 +12,7 @@ const AREA: Record<AuditArea, string> = {
 }
 const VIA: Record<AuditVia, string> = { ui: 'web UI', api: 'API', mcp: 'MCP', cli: '', hook: '', schedule: '', system: '' }
 const NOBODY: Record<string, string> = { scheduler: 'schedule', hook: 'trigger token', cli: 'command line', system: 'Proxer', unknown: 'unknown account' }
-const OUTCOME = { refused: 'warn', failed: 'bad', running: 'busy', cancelled: 'warn', unknown: 'warn' } as const
+const OUTCOME = { refused: 'warn', failed: 'bad', running: 'busy', cancelled: 'warn', waiting: 'warn', unknown: 'warn' } as const
 
 /** Who it was, in words: "user:ada" is ada, "token:ci" is token ci. */
 const who = (actor: string) => {

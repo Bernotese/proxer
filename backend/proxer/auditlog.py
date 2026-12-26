@@ -50,6 +50,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "DELETE /api/tokens/{name}": ("account", "Revoked API token"),
     "PUT /api/machine-groups/{group_id}": ("account", "Saved machine group"),
     "DELETE /api/machine-groups/{group_id}": ("account", "Deleted machine group"),
+    "PUT /api/tokens/{name}": ("account", "Changed API token"),
     "POST /api/machine-groups/limit": ("account", "Changed the machine access of"),
     "PUT /api/oidc": ("account", "Saved the login provider"),
     "DELETE /api/oidc": ("account", "Removed the login provider"),
@@ -97,6 +98,8 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "POST /api/jobs": ("run", "Start run"),
     "POST /api/jobs/{job_id}/rerun": ("run", "Repeat run"),
     "POST /api/job-defs/{job_id}/run": ("run", "Start job"),
+    "POST /api/deletions/{deletion_id}/approve": ("run", "Approved:"),
+    "POST /api/deletions/{deletion_id}/reject": ("run", "Rejected:"),
     "POST /api/jobs/{job_id}/cancel": ("run", "Asked to stop run"),
     "PUT /api/subnets/{subnet_id}": ("network", "Saved subnet"),
     "DELETE /api/subnets/{subnet_id}": ("network", "Deleted subnet"),
@@ -177,6 +180,7 @@ class Origin:
     commits: list[str] = field(default_factory=list)
     area: str | None = None  # where the route alone does not say it
     names: list[str] = field(default_factory=list)  # everything it is about, when the target is a summary
+    approved: str = ""  # a deletion somebody approved (deletions.py): who did
     changed: bool = False  # something is saved already, so an error from here on is no longer "nothing happened"
 
 
@@ -221,12 +225,18 @@ def _pattern(route: str) -> re.Pattern[str]:
 _ROUTES = [(r, _pattern(r)) for r in (*NOT_RECORDED, *ACTIONS)]
 
 
-def match(method: str, path: str) -> tuple[str | None, str]:
-    """The route of a request (None: in neither table) and what its path names."""
+def find(method: str, path: str) -> tuple[str | None, tuple[str, ...]]:
+    """The route of a request (None: in neither table) and the parts its path names."""
     for route, pattern in _ROUTES:
         if hit := pattern.fullmatch(f"{method} {path}"):
-            return route, " ".join(hit.groups())
-    return None, ""
+            return route, hit.groups()
+    return None, ()
+
+
+def match(method: str, path: str) -> tuple[str | None, str]:
+    """The same with the parts as one text."""
+    route, parts = find(method, path)
+    return route, " ".join(parts)
 
 
 class AuditLog:
@@ -306,9 +316,11 @@ class AuditLog:
         who = o.actor or actor
         outcome = o.outcome or ("ok" if code < 400 else "failed" if code >= 500 or o.commits or o.changed else
                                 "refused" if code == 403 else None)
-        if who is None or outcome is None or (outcome == "ok" and route in STARTS_RUN):
+        if who is None or outcome in (None, "known") or (outcome == "ok" and route in STARTS_RUN):
             return
         area, what = ACTIONS.get(route or "", ("settings", f"{method} {path}"))
+        if outcome == "waiting":  # nothing happened yet (deletions.py)
+            what = "Asked for approval:"
         target = o.target or named
         if outcome == "refused":
             key, now = (who, route or path, target), time.time()
@@ -317,7 +329,8 @@ class AuditLog:
                 if key in self._refused:
                     return
                 self._refused[key] = now
-        self.write(what, o.area or area, target, actor=who, via=o.via, outcome=outcome, detail=o.detail,
+        detail = ", ".join(x for x in (o.detail, o.approved) if x)
+        self.write(what, o.area or area, target, actor=who, via=o.via, outcome=outcome, detail=detail,
                    client=o.client, run=o.run, commits=o.commits, names=o.names)
 
     @staticmethod
@@ -337,6 +350,8 @@ class AuditLog:
             given.insert(0, f"module {job.options['module']}")
         if job.action == "vm-restore":  # overwrites the machine: from which backup
             given.insert(0, str(job.options.get("backup", "")))
+        if o and o.approved:
+            given.append(o.approved)
         self.write(what, "run", job.target or "", actor=job.actor or "system", via=via, outcome="running", run=job.id,
                    detail=", ".join(given), client=o.client if o else None)
 
