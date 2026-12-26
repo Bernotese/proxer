@@ -165,6 +165,8 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/router.ts          Tiny hash router (no react-router), useDirtyGuard for unsaved changes
   src/hub.ts             Hub helpers (state of a module, version compare, useHub); the hub UI is pages/Hub.tsx
                          (catalog view, preview/update/remove/upload dialogs) and components/Setup.tsx (first login)
+  src/jobActions.json    The actions of a job step in groups, one line each; src/jobTemplates.json: the templates of "New job"
+                         (backend/tests/test_job_templates.py saves each through the API). A new action = a line in the first
   src/openChanges.ts     The changes that are not rolled out, one answer for the whole app; components/OpenChangesBar.tsx
   src/login.ts           useLoginForm(): state of the login page and of the "session expired" dialog
   src/me.ts              Who is logged in; useRole() gives canWrite / admin / can(machine, right) for hiding

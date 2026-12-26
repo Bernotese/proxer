@@ -240,8 +240,8 @@ export const api = {
   machines: async (): Promise<MachineRef[]> => {
     const [vms, { hosts }] = await Promise.all([api.vms(), api.hosts()])
     return [
-      ...vms.map(({ vm, address }) => ({ kind: 'vm' as const, name: vm.name, tags: vm.tags, address })),
-      ...hosts.map(({ host }) => ({ kind: 'host' as const, name: host.name, tags: host.tags, address: host.address })),
+      ...vms.map(({ vm, address, modules_effective: m }) => ({ kind: 'vm' as const, name: vm.name, tags: vm.tags, address, modules: m?.map((x) => x.id), on_proxmox: !!vm.vmid })),
+      ...hosts.map(({ host, modules_effective: m }) => ({ kind: 'host' as const, name: host.name, tags: host.tags, address: host.address, modules: m?.map((x) => x.id) })),
     ]
   },
   status: () => req<StatusReport>('GET', '/api/status'),

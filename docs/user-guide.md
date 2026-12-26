@@ -2236,6 +2236,31 @@ lists all runs under `/api/jobs` and the definitions under `/api/job-defs`.
   Jobs from before 0.10 that had `allow_replace` lose the option when Proxer starts (a commit in the
   workspace); a file that gets it by hand later is listed on the Jobs page as not loading.
 
+### Start from a template
+
+**New job** starts with an empty job or with a template. A template fills in the editor and saves nothing: change what you
+like, then save it like any other job.
+
+| Template | Steps | Runs |
+|---|---|---|
+| Nightly update check | `updates` on all machines | every day at 05:00 |
+| Weekly upgrade with a pilot machine | `space-check` (machines only, 85%), then `upgrade` of all machines with a pilot ([staged](#staged-updates)), no reboot | Sundays at 06:00 |
+| Backup of all machines with a restore test | `vm-backup` of all machines, then `restore-test` of the one that has waited longest | every day at 01:00 |
+| Renew certificates and roll them out | `certificate` (all that are due), then `configure` on the machines with the module `ssl` and `proxy-apply` | every day at 03:15 |
+| Disk space | `space-check` of all machines and the storages of Proxmox, 85% | every hour |
+
+The card **Still open** lists what the job lacks in your workspace. Without a pilot machine (or your decision to go without
+one), or without machines for the certificate, it cannot be saved. The rest are hints: no notification channel that tells you
+about it, no place for backups, a job that does the same already.
+
+- The certificate template picks the machines that have `ssl` in their spec or through the baseline when you choose it. A
+  machine that gets the module later has to be added. `configure` runs all modules of these machines, so it also rolls
+  out other saved changes to them. The step for the reverse proxy is left out without a proxy connection.
+- The message about new updates comes from a channel with the event **New updates** ([Notifications](#notifications)). A
+  channel picked in the job only says how the run ended.
+
+The actions of a step are grouped in the list: Machines, Software, Updates, Network, Storage and backups, Own steps.
+
 ### Steps of your own: commands, a URL, waiting
 
 Three actions are for what no other one does. They exist in jobs only, not as a single run.
