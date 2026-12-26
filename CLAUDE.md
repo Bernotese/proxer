@@ -52,7 +52,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          .proxer/rolled-out.json, kept by runs, plans and guest checks
   proxer/servicechecks.py  Results and 24 h history of the modules' service checks, and the thread that asks them again
   proxer/scheduler.py    Starts due triggers (job schedules, image `schedule:`, drift interval, certificate renewal)
-  proxer/notify.py       Discord message at the end of a run of a job definition
+  proxer/notify.py       Sending to a Discord webhook, and the summary of new findings
   proxer/notifications.py  Global channels (Discord, ntfy, SMTP, webhook) and their events, sent by one worker thread; a new
                          event = an entry in models.NOTIFY_EVENTS + `notifier.emit(...)`;
                          notifications_api.py: status, test message, checks of the channels' secrets
@@ -142,6 +142,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
     dnscheck.py          Minimal DNS client: is a TXT record on the zone's authoritative name servers
     space.py             Space check: disks of the machines (df) and storages of Proxmox, the last result
     servicechecks.py     Service checks of a module (http, tcp, service, command): lint, script, asking
+    parallel.py          Several machines at once (`each`), only for what reads; `Settings.parallel_machines`
     ssh.py               OpenSSH client wrapper, one shared connection per guest (LocalConnection for tests)
     cron.py              Cron parser; service.py: the Engine object used by API, jobs and scheduler
   tests/                 pytest; fakepve.py = in-memory Proxmox VE 9 API via httpx.MockTransport;

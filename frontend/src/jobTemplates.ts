@@ -50,7 +50,7 @@ export function jobFrom(t: JobTemplate, known: Known = {}): JobDef {
         return noMachines(step.hosts) ? { ...step, hosts: { ...step.hosts, names: (known.machines ?? []).filter(uses).map((m) => m.name) } } : step
       }),
     })).filter((s) => s.steps.length > 0),
-    triggers: { schedules: [...t.job.triggers.schedules], api: false }, notify: { discord: null, channels: [] }, params: {},
+    triggers: { schedules: [...t.job.triggers.schedules], api: false }, notify: { channels: [] }, params: {},
   }
 }
 
@@ -89,7 +89,7 @@ export function openPoints(t: JobTemplate, jd: JobDef, known: Known): OpenPoint[
   const same = known.jobs?.find((j) => j.job.enabled && j.job.triggers.schedules.length > 0 && j.job.stages.some((s) => s.steps.some((x) => x.action === t.main)))
   if (same) out.push({ text: `The job ${same.job.name || same.job.id} already has the step ${actionInfo(t.main)?.label} on a schedule.`, href: `#/jobs/def/${same.job.id}`, action: 'Open the job' })
   // a message of the job itself says how the run ended, not which updates there are
-  const own = t.main !== 'updates' && (!!jd.notify.discord || jd.notify.channels.length > 0)
+  const own = t.main !== 'updates' && jd.notify.channels.length > 0
   if (known.settings && !own && !known.settings.notifications.some((c) => c.events.some((e) => t.told_by.includes(e)))) {
     out.push(known.settings.notifications.length === 0
       ? { text: 'Nobody gets a message yet: there is no notification channel.', href: '#/notifications', action: 'Add a channel' }

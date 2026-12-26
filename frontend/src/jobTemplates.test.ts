@@ -52,7 +52,7 @@ it('says who hears of it', () => {
   expect(texts('updates', { settings: settings(['updates'], 24) })).toEqual([expect.stringContaining('every 24 hours')])
   const known = { settings: settings(['updates']) }, job = jobFrom(template('space-check'))
   expect(texts('space-check', known, job)).toEqual([expect.stringContaining('Pick one below')])
-  expect(texts('space-check', known, { ...job, notify: { discord: null, channels: [{ channel: 'phone', on: ['failure'] }] } })).toEqual([])
+  expect(texts('space-check', known, { ...job, notify: { channels: [{ channel: 'phone', on: ['failure'] }] } })).toEqual([])
 })
 
 it('names what a step needs, and a job that does the same', () => {

@@ -215,6 +215,7 @@ the workspace holds at that moment, so existing jobs keep running.
 | `updates.py` | Pending updates over SSH (apt simulation, reboot-required, docker images vs. registry digests) and the upgrade (apt or single packages, compose stacks, reboot). |
 | `imageversions.py` | Newer versions of images with a fixed tag: compares tags of the same shape, reads them from the registry (anonymous, HTTPS, kept 6 hours), rewrites only the tag in a compose file, its `.env` or an image input. |
 | `freesteps.py` | Job steps for what no other action does: `command` (over SSH), `http` and `wait` (sent by Proxer). Params become environment variables, or are encoded in a URL and escaped in a JSON body; the address of a host is looked up and checked once (no loopback, no link-local) and that one is asked. |
+| `parallel.py` | Several machines at once for what only reads: the thread pool, and the buffer that keeps each machine's log in one piece. |
 | `vulns.py` | Vulnerability scan: package inventory of the guest and of running images, OSV.dev matching (querybatch + cached advisories), dpkg version compare, CVSS v3 score, fix state. |
 | `dns.py` | DNS records on connections: wanted records from the spec, diff with ownership, apply, take over (see Integrations). |
 | `proxy.py` | Proxy hosts on a proxy connection (Nginx Proxy Manager): wanted hosts, diff with ownership, certificates from the secret store, apply, take over, import (see Integrations). |
@@ -251,6 +252,17 @@ queue. When a run ends, `JobRunner.idle` has its turn before the next waiting ru
 certificate goes first, and so does a schedule that was due before the first waiting run was started. Without that the
 queue would leave the scheduler no gap.
 
+Inside a run, what only reads takes several machines at once (`engine/parallel.py`, `parallel_machines` in proxer.yaml,
+default 4): the loops of `Engine.updates_check`, `space`, `services` and `configure(check_only=True)` (so `drift` too)
+and the per-machine steps `check`, `updates`, `space-check` and `service-check` of a job. Each machine has a thread and
+talks to a `Buffer` instead of the run; the run's own thread writes the buffer to the log in one block when the machine
+is done, with the events at the time they happened. Only `step_host: running` is said at once. Results keep the order
+of the machines. A machine that raises does not stop the others, its error is raised at the end, after the notifications. What the threads
+share is locked: the state files, the vault, the notes of `openchanges.py`, the callbacks for notifications
+(`Engine._telling`), one question per repository to a registry, six per moment to OSV.dev. A new check that is to run
+this way must not write anything the machines share without such a lock. Everything that changes something passes a
+limit of 1.
+
 `pipelines.py` runs a job definition. A job definition can never destroy or replace VMs: the
 options `allow_destroy`, `destroy_vmids` and `allow_replace` are refused in job steps, and the runner
 never passes them on. It emits a `pipeline` event with the structure (stages, steps, resolved hosts), then `stage`, `step` and `step_host` events with a status each, and a `section`
@@ -258,8 +270,8 @@ event (stage, step, host, line index) whenever the log switches to another box, 
 the graph and show one box's log. Events from the engine inside a step carry `ctx: {stage, step,
 host}`. It also holds the host-scope resolution, the per-job trigger tokens
 (`.proxer/job-tokens.json`, SHA-256 only) and the rate limiter of `POST /api/hooks/jobs/{id}`.
-`notify.py` posts a Discord embed at the end of a run (webhook URL from the vault, Discord hosts
-only, 10 s timeout, no redirects, URL never logged).
+`notify.py` sends to a Discord webhook (URL from the vault, Discord hosts only, 10 s timeout, no
+redirects, URL never logged).
 
 `notifications.py` holds the global channels (`notifications` in `proxer.yaml`: Discord, ntfy over
 its JSON API, SMTP, a webhook that takes JSON) and decides who hears about what. `JobRunner` calls it at the end of every run
@@ -268,8 +280,10 @@ findings. One worker thread sends with 10 s timeouts, so a run only queues its m
 retry, the result goes to the system log and to `GET /api/notifications/status`. Messages are built
 from names, statuses and counts, never from log lines. New drift is what is not in `drift_known`
 (`.proxer/notify.json`); items a check could not compare (Proxmox or a machine not reachable, a
-cancelled run) stay known. A Discord channel is skipped when the job's own notification, or
-`alerts`, already posts to the same webhook.
+cancelled run) stay known. A Discord channel is skipped when a channel the job names already posts to the
+same webhook. `notify.discord` of a job and `alerts.discord_webhook_secret` are deprecated:
+`Store.migrate_discord()` makes channels of them at every start, until then the notifier treats each as a
+channel without a name in the settings.
 
 The events are listed once, in `models.NOTIFY_EVENTS` (label, hint, on in a new channel or not); the
 model, the JSON Schema and the UI follow from it. To add one: an entry there, and
@@ -563,7 +577,8 @@ result go to the notification event `service`. The checks are kept per source: t
 - **Infrastructure:** a plan without applying. Each difference is an item with spec value and
   Proxmox value. Default every 15 minutes (`drift_interval_min`).
   The update and vulnerability check can run on its own interval too (`updates_interval_hours`), and
-  `alerts` sends one Discord message per check for findings the last scan did not have.
+  channels with the event `vulns` get one message per check for findings the last scan did not have, from
+  `alerts.min_severity` on.
 - **Guests:** modules in check mode over SSH for VMs with `guest_drift: true`. Commands without
   a guard (`creates`/`unless`/`onlyif`) and restarts are not counted as drift.
 - Each infrastructure item can be **reverted** (an apply puts the spec value back; the UI sends

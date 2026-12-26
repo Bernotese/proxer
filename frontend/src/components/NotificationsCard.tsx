@@ -5,7 +5,7 @@ import { CHANNEL_LOOK, IconTile } from './looks'
 import { SecretRefButton } from './SecretRef'
 import { Card, Empty, Field, FormArea, Led, ListInput } from './ui'
 import { WebhookPicker } from './WebhookPicker'
-import type { ChannelStatus, ChannelTLS, NotifyChannel, NotifyEventInfo } from '../types'
+import type { ChannelStatus, ChannelTLS, JobDef, NotifyChannel, NotifyEventInfo } from '../types'
 
 const TYPE_LABEL: Record<NotifyChannel['type'], string> = { discord: 'Discord', ntfy: 'ntfy', smtp: 'E-mail', webhook: 'Webhook' }
 const TLS: ChannelTLS = { verify: true, ca: null }
@@ -20,8 +20,8 @@ function fresh(type: NotifyChannel['type'], name: string, events: string[]): Not
 const where = (c: NotifyChannel) => c.type === 'discord' || c.type === 'webhook' ? c.secret : c.type === 'ntfy' ? `${c.url}/${c.topic || '•••'}` : c.host && `${c.to.join(', ')} via ${c.host}`
 
 /** Global notification channels: part of the settings, saved with the page's "Save & commit". */
-export function NotificationsCard({ channels, hooks, publicUrl, admin, onChange, onHook }: {
-  channels: NotifyChannel[]; hooks: string[]; publicUrl?: string | null; admin: boolean; onChange: (c: NotifyChannel[]) => void
+export function NotificationsCard({ channels, hooks, jobs, publicUrl, admin, onChange, onHook }: {
+  channels: NotifyChannel[]; hooks: string[]; jobs?: JobDef[] | null; publicUrl?: string | null; admin: boolean; onChange: (c: NotifyChannel[]) => void
   onHook: () => unknown  // a webhook was stored: load the names again
 }) {
   const [open, setOpen] = useState<number | null>(null)
@@ -56,6 +56,7 @@ export function NotificationsCard({ channels, hooks, publicUrl, admin, onChange,
       {channels.length > 0 && !publicUrl && <p className="warn-text small">Set the <a href="#/settings/engine">Public URL</a> to get links in the messages.</p>}
       {channels.map((c, i) => {
         const t = tests[i], last = status[c.name]
+        const by = jobs?.filter((j) => j.notify.channels.some((x) => x.channel === c.name)).map((j) => j.name || j.id)
         return (
           <div key={i}>
             <div className="list-row channel-row">
@@ -63,7 +64,8 @@ export function NotificationsCard({ channels, hooks, publicUrl, admin, onChange,
                 {last && <span title={`Last message ${new Date(last.at * 1000).toLocaleString()}${last.error ? `: ${last.error}` : ''}`}><Led tone={last.ok ? 'ok' : 'bad'} label={last.ok ? 'last message sent' : 'last message failed'} /></span>}
                 <IconTile look={CHANNEL_LOOK[c.type]} size={14} /><strong>{c.name || '(no name)'}</strong><span className="chip tag">{TYPE_LABEL[c.type]}</span>
                 <span className="muted small break">{where(c)}</span>
-                <span className="muted small">{c.events.length === events.length ? 'all events' : c.events.length === 0 ? 'only jobs that name it' : `${c.events.length} event${c.events.length === 1 ? '' : 's'}`}</span>
+                <span className="muted small">{c.events.length === events.length ? 'all events' : c.events.length === 0 ? (by?.length ? 'nothing but' : 'no events') : `${c.events.length} event${c.events.length === 1 ? '' : 's'}`}{by && by.length > 0 && ` ${c.events.length === 0 ? '' : '+ '}the job${by.length === 1 ? '' : 's'} ${by.join(', ')}`}</span>
+                {by?.length === 0 && c.events.length === 0 && <span className="warn-text small">and no job names it: nothing is sent there</span>}
               </span>
               {admin && <span className="row gap">
                 <button disabled={t === 'running'} onClick={() => test(i)}>{t === 'running' ? 'Sending…' : 'Send test'}</button>
@@ -77,6 +79,9 @@ export function NotificationsCard({ channels, hooks, publicUrl, admin, onChange,
           </div>
         )
       })}
+      {Object.entries(status).filter(([name, l]) => name.startsWith('(Discord of ') && l.error).map(([name, l]) => (
+        <p key={name} className="bad-text small">Last message to the old webhook {name} failed: {l.error}</p>
+      ))}
       {admin && <div className="row gap center wrap" style={{ marginTop: 12 }}>
         <span className="muted small">Add a channel:</span>
         {(['discord', 'ntfy', 'smtp', 'webhook'] as const).map((t) => <button key={t} disabled={events.length === 0} onClick={() => add(t)}>+ {TYPE_LABEL[t]}</button>)}

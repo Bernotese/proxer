@@ -387,7 +387,7 @@ class Checker:
         alerts = self.settings.alerts.discord_webhook_secret
         told = self.told("vulns", "updates", jobs=jobs, what="about new vulnerabilities or updates")
         if alerts and told["state"] != "ok":
-            told.update(state="ok", detail="Discord, under Checks and alerts")
+            told.update(state="ok", detail="Discord")
         return [need(bool(every or jobs), "A check on a schedule",
                      f"every {every} hours" if every else ", ".join(j.name or j.id for j in jobs),
                      "#/notifications", optional=True, action="Switch it on"), told], bool(self.machines)

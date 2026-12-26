@@ -7,14 +7,13 @@ import { InputField } from '../components/ModuleInputs'
 import { FolderFields } from '../components/NasFolder'
 import { ProxyHostFields } from '../components/ProxyHostFields'
 import { Badge, Card, ErrorBox, Field, FormArea, Led, ReadOnlyNote } from '../components/ui'
-import { WebhookPicker } from '../components/WebhookPicker'
 import { ACTION_GROUPS, CONNECTION, actionInfo, newStep } from '../jobActions'
 import { JOB_TEMPLATES, jobFrom, openPoints, type JobTemplate, type Known } from '../jobTemplates'
 import { AddCopy, inputOf, isStored, moduleKey, moduleLabel, pickable } from '../modules'
 import { go, useDirtyGuard } from '../router'
 import { useRole } from '../me'
 import { useNeeds } from '../needs'
-import type { CommandOpts, DnsMachinesOpts, DnsRecordOpts, HttpOpts, ImageOut, IntegrationOut, JobDef, JobDefAction, MachineRef, Module, NasFolder, NotifyOn, PbsKeep, PipelineStep, ProxyHostOpts, Stage, WaitOpts } from '../types'
+import type { CommandOpts, DnsMachinesOpts, DnsRecordOpts, HttpOpts, ImageOut, IntegrationOut, JobDef, JobDefAction, MachineRef, Module, NasFolder, NotifyChannel, NotifyOn, PbsKeep, PipelineStep, ProxyHostOpts, Stage, WaitOpts } from '../types'
 import { KeepFields } from './Backups'
 import { PipelineGraph } from './JobParts'
 import { KEEP_DEFAULT, copy, curlFor, describeCron, graphFromDef, when } from './jobUtils'
@@ -26,7 +25,7 @@ const MODULES: JobDefAction[] = ['configure', 'check', 'deploy']
 
 const emptyJob = (): JobDef => ({
   id: '', name: '', description: '', enabled: true, stages: [{ name: 'configure', steps: [newStep()] }],
-  triggers: { schedules: [], api: false }, notify: { discord: null, channels: [] }, params: {},
+  triggers: { schedules: [], api: false }, notify: { channels: [] }, params: {},
 })
 
 function move<T>(list: T[], i: number, d: number): T[] {
@@ -520,51 +519,35 @@ function NotifyOnChecks({ on, onChange }: { on: NotifyOn[]; onChange: (on: Notif
   ))
 }
 
-function NotifyCard({ jd, set }: CardProps) {
-  const d = jd.notify.discord
+/** Which channels tell about a run of this job: those it names, and those that hear of every run by their events. */
+export function NotifyCard({ jd, set }: CardProps) {
+  const old = jd.notify.discord
   const picked = jd.notify.channels
-  const [hooks, setHooks] = useState<{ name: string; description: string }[]>([])
-  const [channels, setChannels] = useState<string[]>([])
-  const [msg, setMsg] = useState<string | null>(null)
+  const [channels, setChannels] = useState<NotifyChannel[]>([])
   const [error, setError] = useState<string | null>(null)
-  const load = () => api.webhooks().then(setHooks).catch(() => {})
-  useEffect(() => { load(); api.settings().then((s) => setChannels(s.notifications.map((c) => c.name))).catch(() => {}) }, [])
-  const put = (patch: Partial<NonNullable<typeof d>> | null) =>
-    set({ notify: { ...jd.notify, discord: patch === null ? null : { webhook_secret: '', on: ['failure'], mention: null, ...(d ?? {}), ...patch } } })
+  useEffect(() => { api.settings().then((s) => setChannels(s.notifications)).catch((e) => setError((e as Error).message)) }, [])
   const putChannel = (channel: string, on: NotifyOn[] | null) =>
     set({ notify: { ...jd.notify, channels: on === null ? picked.filter((c) => c.channel !== channel) : picked.some((c) => c.channel === channel) ? picked.map((c) => (c.channel === channel ? { ...c, on } : c)) : [...picked, { channel, on }] } })
-  const test = async () => {
-    setError(null); setMsg(null)
-    try { await api.testWebhook(d!.webhook_secret, d!.mention); setMsg('Test message sent ✓') } catch (e) { setError((e as Error).message) }
-  }
-  const names = [...channels, ...picked.map((c) => c.channel).filter((n) => !channels.includes(n))]
+  const names = [...channels.map((c) => c.name), ...picked.map((c) => c.channel).filter((n) => !channels.some((c) => c.name === n))]
   return (
     <Card title="Notifications">
       <ErrorBox error={error} />
-      <p className="muted small">Where the end of a run of this job is told.</p>
-      {names.length === 0 && <p className="muted small">The channels from <a href="#/notifications">Notifications</a> (Discord, ntfy, e-mail, webhook) appear here once there is one.</p>}
+      <p className="muted small">Which <a href="#/notifications">channels</a> are told when a run of this job ends. A channel gets one message per run, whatever the reasons.</p>
+      {names.length === 0 && !error && <p className="muted small">There is no channel yet. Discord, ntfy, e-mail and webhooks are added under <a href="#/notifications">Notifications</a>.</p>}
       {names.map((n) => {
         const c = picked.find((x) => x.channel === n)
+        const events = channels.find((x) => x.name === n)?.events
+        const anyway = [events?.includes('run_failed') && 'failed', events?.includes('run_succeeded') && 'successful'].filter(Boolean)
         return (
           <div key={n} className="row gap center wrap">
             <label className="check"><input type="checkbox" checked={!!c} onChange={(e) => putChannel(n, e.target.checked ? ['failure'] : null)} /> <strong>{n}</strong></label>
             {c && <NotifyOnChecks on={c.on} onChange={(on) => putChannel(n, on)} />}
-            {channels.length > 0 && !channels.includes(n) && <span className="bad-text small">no longer in the settings</span>}
+            {anyway.length > 0 && <span className="muted small">hears of {anyway.join(' and ')} runs of every job anyway</span>}
+            {channels.length > 0 && !events && <span className="bad-text small">no longer in the settings</span>}
           </div>
         )
       })}
-      <label className="check"><input type="checkbox" checked={!!d} onChange={(e) => put(e.target.checked ? {} : null)} /> A Discord webhook just for this job</label>
-      {d && (
-        <div className="stack tight" style={{ marginTop: 10 }}>
-          <WebhookPicker kind="discord" value={d.webhook_secret} hooks={hooks.map((h) => h.name)} suggest={jd.id || 'alerts'} onStored={load} onChange={(webhook_secret) => put({ webhook_secret })} />
-          <div className="row gap center wrap">
-            <span className="field-label">Notify on</span>
-            <NotifyOnChecks on={d.on} onChange={(on) => put({ on })} />
-          </div>
-          <Field label="Mention (optional)" hint="@here, @everyone, <@user id> or <@&role id>"><input value={d.mention ?? ''} onChange={(e) => put({ mention: e.target.value || null })} /></Field>
-          <div className="row gap center"><button className="small" disabled={!d.webhook_secret} onClick={test}>Send test notification</button>{msg && <span className="ok-text small">{msg}</span>}</div>
-        </div>
-      )}
+      {old && <p className="warn-text small">This job still names the Discord webhook <code>{old.webhook_secret}</code> in the old way (<code>notify.discord</code>). It is used, and becomes a channel at the next start of Proxer. <button type="button" className="small" onClick={() => set({ notify: { ...jd.notify, discord: null } })}>Remove it</button></p>}
     </Card>
   )
 }

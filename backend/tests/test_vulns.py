@@ -319,19 +319,19 @@ def test_interval_and_alert_on_new_findings(env):  # noqa: F811
     assert any(row["id"] == "updates" for row in c.get("/api/schedules").json())
 
     j = run(c, "updates")
-    assert j["status"] == "succeeded" and any("Discord notified about new findings" in x for x in j["log"]), j["log"]
-    assert len(sent) == 1
+    assert j["status"] == "succeeded" and any("new findings, notifying" in x for x in j["log"]), j["log"]
+    assert c.main.notifier.flush() and len(sent) == 1
     e = sent[0]["embeds"][0]
     # high and worse: the critical and the high one, not the medium one in the image
     assert e["title"] == "2 new known vulnerabilities on 1 machine" and e["url"] == "https://proxer.lab/#/updates"
-    assert e["fields"][0]["name"] == "web01" and "1 critical, 1 high" in e["fields"][0]["value"]
-    assert "CVE-2024-1 (openssl)" in e["fields"][0]["value"] and sent[0]["content"] == "@here"
+    assert "web01: 1 critical, 1 high" in e["description"]
+    assert "CVE-2024-1 (openssl)" in e["description"] and sent[0]["content"] == "@here"
     assert "abc" not in json.dumps(sent[0]) and "abc" not in "\n".join(j["log"])
     assert len(c.get("/api/vulns").json()["vms"]["web01"]["new"]) == 3
 
     # the same findings again: nothing new, no message
     assert run(c, "updates")["status"] == "succeeded"
-    assert len(sent) == 1 and c.get("/api/vulns").json()["vms"]["web01"]["new"] == []
+    assert c.main.notifier.flush() and len(sent) == 1 and c.get("/api/vulns").json()["vms"]["web01"]["new"] == []
 
     # Discord down: the check still succeeds and says so
     import shutil
@@ -339,7 +339,8 @@ def test_interval_and_alert_on_new_findings(env):  # noqa: F811
     shutil.rmtree(c.main.store.state_dir / "osv", ignore_errors=True)
     c.main.DISCORD_TRANSPORT = httpx.MockTransport(lambda req: httpx.Response(500))
     j = run(c, "updates")
-    assert j["status"] == "succeeded" and any("alert on new findings failed" in x for x in j["log"]), j["log"]
+    assert j["status"] == "succeeded" and c.main.notifier.flush()
+    assert not c.main.notifier.last["(Discord of alerts)"]["ok"]
 
 
 def test_update_interval_as_cron():
@@ -358,13 +359,13 @@ def test_update_interval_as_cron():
 
 
 def test_alert_leaves_out_kernel_advisories_without_a_fix():
-    from proxer.notify import new_findings_payload
+    from proxer.notify import findings_summary
 
     def f(vid, fix, kernel=True):
         return {"id": vid, "cve": vid, "severity": "critical", "score": 9.0, "package": "linux", "fix": fix,
                 **({"kernel": "6.8.0-45-generic"} if kernel else {})}
 
-    assert new_findings_payload({"web01": [f("CVE-1", "none")]}, "high", None, None) is None
-    got = new_findings_payload({"web01": [f("CVE-1", "none"), f("CVE-2", "fixable"), f("CVE-3", "none", False)]},
-                               "high", None, None)
-    assert got["embeds"][0]["title"].startswith("2 new") and "CVE-1" not in got["embeds"][0]["fields"][0]["value"]
+    assert findings_summary({"web01": [f("CVE-1", "none")]}, "high") is None
+    title, fields, _ = findings_summary(
+        {"web01": [f("CVE-1", "none"), f("CVE-2", "fixable"), f("CVE-3", "none", False)]}, "high")
+    assert title.startswith("2 new") and "CVE-1" not in fields[0]["value"]

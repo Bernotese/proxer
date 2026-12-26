@@ -1165,7 +1165,8 @@ TOOLS: list[Tool] = [
          {"id": S, "wait": {"type": "integer", "minimum": 0, "maximum": MAX_WAIT}}, ["id"], sample="/api/deletions/x"),
     Tool("list_discord_webhooks", "Secret-store entries that can serve as a Discord webhook (kind url). Names only.",
          "GET", lambda a: "/api/discord/webhooks", sample="/api/discord/webhooks"),
-    Tool("test_discord_webhook", "Send a test message to the Discord webhook stored under this secret name.", "POST",
+    Tool("test_discord_webhook", "Send a test message to the Discord webhook stored under this secret name, "
+                                 "before a channel uses it.", "POST",
          lambda a: "/api/discord/test", {"webhook_secret": S, "mention": S}, ["webhook_secret"],
          body=_pick("webhook_secret", "mention"), sample="/api/discord/test", read_only=False),
 ]

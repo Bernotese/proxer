@@ -93,6 +93,12 @@ def channel_secrets(ch: NotifyChannel) -> list[str]:
     return [n for n in (ch.secret, getattr(ch, "topic_secret", None), getattr(ch, "token_secret", None)) if n]
 
 
+def _own_webhook(name: str, secret: str, mention: str | None) -> NotifyChannel:
+    """The deprecated ``notify.discord`` of a job or ``alerts.discord_webhook_secret`` as a channel, until the next
+    start makes one of it (Store.migrate_discord). No channel in the settings can have such a name."""
+    return DiscordChannel.model_construct(type="discord", name=name, events=[], secret=secret, mention=mention)
+
+
 # --- senders -------------------------------------------------------------------------------------
 def _ssl_context(tls: IntegrationTLS) -> ssl.SSLContext:
     if tls.ca:
@@ -424,16 +430,19 @@ class Notifier:
             raise NotifyError(f"no secret named '{name}' in the secret store")
         return value
 
-    def _enqueue(self, ch: NotifyChannel, msg: Message) -> None:
+    def _enqueue(self, ch: NotifyChannel, msg: Message) -> bool:
+        """Hand over to the worker. False when too many wait: the channel then shows it as a failed delivery."""
         try:
             self._queue.put_nowait((ch, msg))
         except queue.Full:
             log.warning("notification dropped, too many are waiting: channel %r", ch.name)
-            return
+            self.last[ch.name] = {"at": time.time(), "ok": False, "error": "too many notifications are waiting"}
+            return False
         with self._lock:
             if self._worker is None or not self._worker.is_alive():
                 self._worker = threading.Thread(target=self._work, daemon=True, name="proxer-notify")
                 self._worker.start()
+        return True
 
     def _work(self) -> None:
         while True:
@@ -468,8 +477,7 @@ class Notifier:
         try:
             msg.event = event
             for ch in self.store.load_settings().notifications:
-                if event in ch.events:
-                    self._enqueue(ch, msg)
+                if event in ch.events and self._enqueue(ch, msg):
                     told.append(ch.name)
         except Exception as e:  # noqa: BLE001 - a notification never touches what it reports
             log.warning("notification about %s not prepared: %s", event, type(e).__name__)
@@ -571,17 +579,29 @@ class Notifier:
             events = {} if final == "failed" and self._repeats(job) else run_events(job, final)
             failures = {e: v for e, v in events.items() if e.endswith("_failed") or e == "space_low"}
             s = self.store.load_settings()
-            own = jd.notify.discord if jd and jd.notify.discord and should_notify(jd.notify.discord.on, final) else None
-            named = {c.channel for c in jd.notify.channels if should_notify(c.on, final)} if jd else set()
-            told = []
-            for ch in s.notifications:
-                wanted = {e: v for e, v in events.items() if e in ch.events}
-                if not (wanted or ch.name in named) or (own and self._same_webhook(ch, own.webhook_secret)):
+            there = {ch.name: ch for ch in s.notifications}
+            own_hook: list[NotifyChannel] = []
+            if jd and (own := jd.notify.discord) and should_notify(own.on, final):
+                own_hook.append(_own_webhook(f"(Discord of {jd.id})", own.webhook_secret, own.mention))
+            named = [*own_hook]
+            for c in jd.notify.channels if jd else []:
+                if not should_notify(c.on, final):
                     continue
-                self._enqueue(ch, run_message(job, jd, final, failures | wanted))
-                told.append(ch.name)
-            for name in sorted(named - {ch.name for ch in s.notifications}):
-                job.log(f"! no notification channel named '{name}' in the settings")
+                if c.channel in there:
+                    named.append(there[c.channel])
+                else:
+                    job.log(f"! no notification channel named '{c.channel}' in the settings")
+            told: list[str] = []
+            for ch in [*named, *(c for c in s.notifications if c not in named)]:
+                wanted = {e: v for e, v in events.items() if e in ch.events}
+                mine = ch in named
+                # what the job names comes first: another channel on the same webhook stays silent. Two that the job
+                # names both get their message (each has its mention), except next to its deprecated own webhook.
+                first = [x for x in (own_hook if mine else named) if x is not ch]
+                if not (wanted or mine) or self._reached(ch, first):
+                    continue
+                if self._enqueue(ch, run_message(job, jd, final, failures | wanted)):
+                    told.append(ch.name)
             if told:
                 job.log(f"… notifying {', '.join(told)}")
         except Exception as e:  # noqa: BLE001 - a notification never touches the run
@@ -596,11 +616,10 @@ class Notifier:
                   and j.status in ("succeeded", "failed")]
         return bool(before) and max(before, key=lambda j: j.created).status == "failed"
 
-    def _same_webhook(self, ch: NotifyChannel, secret: str) -> bool:
-        """Whether a message to the webhook in ``secret`` already reaches this channel."""
-        if not isinstance(ch, DiscordChannel):
-            return False
-        return ch.secret == secret or (self.vault.get(ch.secret) or "-") == self.vault.get(secret)
+    def _reached(self, ch: NotifyChannel, sent: list[NotifyChannel]) -> bool:
+        """Whether a message to one of ``sent`` already arrives at this channel's Discord webhook."""
+        return isinstance(ch, DiscordChannel) and any(
+            isinstance(x, DiscordChannel) and self.store.same_webhook(ch.secret, x.secret) for x in sent)
 
     def drift_checked(self, r: Any, before: dict, report: dict, guests: bool, partial: bool) -> None:
         state = self.store.load_notify_state()
@@ -627,11 +646,10 @@ class Notifier:
         title, machines, worst = found
         lines = [f"{m['name']}: " + m["value"].replace("\n", "; ") for m in machines]
         told = []
-        for ch in s.notifications:
-            if "vulns" not in ch.events or (s.alerts.discord_webhook_secret
-                                            and self._same_webhook(ch, s.alerts.discord_webhook_secret)):
-                continue
-            self._enqueue(ch, Message(title, lines, "updates", "bad" if worst in ("critical", "high") else "warn",
-                                      "vulns", {"machines": [m["name"] for m in machines], "worst": worst}))
-            told.append(ch.name)
+        own = [_own_webhook("(Discord of alerts)", s.alerts.discord_webhook_secret, s.alerts.mention)] \
+            if s.alerts.discord_webhook_secret else []
+        for ch in [*own, *(c for c in s.notifications if "vulns" in c.events and not self._reached(c, own))]:
+            if self._enqueue(ch, Message(title, lines, "updates", "bad" if worst in ("critical", "high") else "warn",
+                                         "vulns", {"machines": [m["name"] for m in machines], "worst": worst})):
+                told.append(ch.name)
         return f"… new findings, notifying {', '.join(told)}" if told else None

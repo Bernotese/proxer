@@ -224,6 +224,8 @@ export type Settings = {
   drift_interval_min: number
   /** how often the service checks of the modules are asked; 0 = only in runs */
   service_check_interval_min: number
+  /** on how many machines a run that only reads works at once, 1 to 16; 1 = one after the other */
+  parallel_machines: number
   /** before a replace: look for the VM's newest backup. warn = say it, block = no replace without a current one */
   replace_backup: 'off' | 'warn' | 'block'
   replace_backup_max_age_hours: number
@@ -273,6 +275,7 @@ export type GitRemoteStatus = {
 export type GitRemoteTest = { ok: boolean; kind: GitRemoteErrorKind | null; message: string; status: GitRemoteStatus }
 
 /** Discord message when an update check finds vulnerabilities the last scan did not have */
+/** The webhook and the mention are the old way (a channel with the event `vulns` replaced them). */
 export type Alerts = { discord_webhook_secret?: string | null; mention?: string | null; min_severity: 'critical' | 'high' | 'medium' | 'low' }
 
 /** id of an event a channel can subscribe to; the list comes from GET /api/notifications/events */
@@ -585,13 +588,14 @@ export type PipelineStep = {
 }
 export type Stage = { name: string; steps: PipelineStep[] }
 export type NotifyOn = 'failure' | 'success' | 'always'
+/** The old way, still read: a job names channels now. */
 export type DiscordNotify = { webhook_secret: string; on: NotifyOn[]; mention?: string | null }
 /** the end of a run on a global channel (Settings.notifications), by its name */
 export type ChannelNotify = { channel: string; on: NotifyOn[] }
 export type JobParam = { description: string; default: string | number | boolean | null }
 export type JobDef = {
   id: string; name: string; description: string; enabled: boolean; stages: Stage[]
-  triggers: { schedules: string[]; api: boolean }; notify: { discord: DiscordNotify | null; channels: ChannelNotify[] }
+  triggers: { schedules: string[]; api: boolean }; notify: { discord?: DiscordNotify | null; channels: ChannelNotify[] }
   params: Record<string, JobParam>
 }
 export type JobDefOut = {

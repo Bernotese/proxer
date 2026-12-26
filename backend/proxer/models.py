@@ -1567,6 +1567,8 @@ class Triggers(BaseModel):
 
 
 class DiscordNotify(BaseModel):
+    """Deprecated since 0.21: a Discord webhook of the job's own. Store.migrate_discord() makes a channel of it at
+    the next start; until then it is read (notifications.Notifier.run_ended)."""
     webhook_secret: str  # name of a secret-store entry (kind url) that holds the webhook URL
     on: list[Literal["failure", "success", "always"]] = Field(default_factory=lambda: ["failure"])
     mention: str | None = None  # @here, @everyone, <@user id> or <@&role id>
@@ -1585,6 +1587,9 @@ class DiscordNotify(BaseModel):
         return v or None
 
 
+MAX_CHANNELS = 20
+
+
 class ChannelNotify(BaseModel):
     """The end of a run on one of the global channels (Settings.notifications), whatever its type."""
     channel: str = Field(min_length=1, max_length=40)  # its name
@@ -1592,8 +1597,8 @@ class ChannelNotify(BaseModel):
 
 
 class Notify(BaseModel):
-    discord: DiscordNotify | None = None
-    channels: list[ChannelNotify] = Field(default_factory=list, max_length=20)
+    discord: DiscordNotify | None = Field(None, json_schema_extra={"deprecated": True})  # use `channels`
+    channels: list[ChannelNotify] = Field(default_factory=list, max_length=MAX_CHANNELS)
 
     @field_validator("channels")
     @classmethod
@@ -1915,10 +1920,12 @@ class GitRemote(BaseModel):
 
 
 class Alerts(BaseModel):
-    """Global notifications (proxer.yaml ``alerts``): a Discord message when an update check finds
-    vulnerabilities that the last scan of that machine did not have."""
-    discord_webhook_secret: str | None = None  # name of a secret-store entry (kind url); unset = off
-    mention: str | None = None  # @here, @everyone, <@user id> or <@&role id>
+    """From which severity on new vulnerabilities are told to the channels with the event ``vulns``
+    (proxer.yaml ``alerts``)."""
+    # Deprecated since 0.21, with ``mention``: a Discord webhook only for this. Store.migrate_discord() makes a
+    # channel of it at the next start; until then it is read (notifications.Notifier.new_findings).
+    discord_webhook_secret: str | None = Field(None, json_schema_extra={"deprecated": True})
+    mention: str | None = Field(None, json_schema_extra={"deprecated": True})
     min_severity: Literal["critical", "high", "medium", "low"] = "high"
 
     @field_validator("discord_webhook_secret")
@@ -1962,7 +1969,8 @@ NOTIFY_EVENTS: dict[str, EventInfo] = {
     "space_low": EventInfo("Disk almost full", "A space check found a machine or a storage of Proxmox over the limit "
                            "of its job. Told once, until there is space again"),
     "drift": EventInfo("New drift", "Only what the last drift check did not have"),
-    "vulns": EventInfo("New vulnerabilities", "From the severity set under Checks and alerts"),
+    "vulns": EventInfo("New vulnerabilities", "What the last update check did not have, from the severity set on this "
+                       "page"),
     "updates": EventInfo("New updates", "Packages and container images the last update check did not have", False),
     "machine_changed": EventInfo("Machine created, replaced or deleted", "On Proxmox, by a run", False),
     "certificate_issued": EventInfo("Certificate issued or renewed", "Successful issues and renewals", False),
@@ -2191,6 +2199,9 @@ class Settings(BaseModel):
     drift_interval_min: int = Field(15, ge=0)  # 0 = off
     # Ask the service checks of the modules on every machine again every N minutes. 0 = only in runs.
     service_check_interval_min: int = Field(5, ge=0, le=1440)
+    # On how many machines a run that only reads (check, drift, updates, service and space check) works at the same
+    # time. 1 = one after the other. Runs that change something always take one machine after the other.
+    parallel_machines: int = Field(4, ge=1, le=16)
     # Before a VM is replaced (destroyed and built again) Proxer looks for its newest backup on the backup
     # storages of Proxmox. "warn": plan and run say what was found; "block": without a backup that is at
     # most replace_backup_max_age_hours old the VM is not replaced (also when the storages cannot be
@@ -2201,7 +2212,7 @@ class Settings(BaseModel):
     updates_interval_hours: int = Field(0, ge=0, le=720)
     alerts: Alerts = Field(default_factory=Alerts)
     # Global notifications: channels and what each one is told about. Empty = nothing is sent.
-    notifications: list[NotifyChannel] = Field(default_factory=list, max_length=20)
+    notifications: list[NotifyChannel] = Field(default_factory=list, max_length=MAX_CHANNELS)
     # ACME account contact for certificates that name none (optional: Let's Encrypt sends no expiry mails).
     acme_email: str | None = None
     # The image of a machine that names none: preselected for a new machine in the UI and used for a
