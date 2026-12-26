@@ -20,6 +20,7 @@ from .vault import VaultError
 
 log = logging.getLogger(__name__)
 PAGE = "deletions"
+WHERE = "Activity > Deletions"
 
 
 def register(app: FastAPI, *, deletions: Deletions, judge: Judge, tokens: Any, notifier: Notifier, store: Any,
@@ -83,10 +84,12 @@ def register(app: FastAPI, *, deletions: Deletions, judge: Judge, tokens: Any, n
                 data={"id": d["id"], "token": token["name"], "title": d["title"]}))
         else:
             auditlog.note(outcome="known")
+        # only the address from the settings: what the request says about itself (its Host) could be anything
         base = (store.load_settings().public_url or "").rstrip("/")
         return JSONResponse({
-            "status": "waiting_for_approval", "id": d["id"], "page": f"{base}/#/{PAGE}", "deletion": public(d),
-            "detail": "Nothing was deleted yet. A person has to approve this in Proxer's web UI, Activity > Deletions. "
+            "status": "waiting_for_approval", "id": d["id"], "page": f"{base}/#/{PAGE}" if base else WHERE,
+            "deletion": public(d),
+            "detail": "Nothing was deleted yet. A person has to approve this in Proxer's web UI, " + WHERE + ". "
                       "Tell the user what waits and why, then ask GET /api/deletions/<id> (MCP: get_deletion) for the "
                       "decision. Do not look for another way to delete it."}, status_code=202)
 
