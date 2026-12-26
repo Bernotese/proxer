@@ -73,12 +73,12 @@ describe('the state of a run that was just started', () => {
   })
 
   it('says what a waiting run waits for, asks again after a failed question, and takes the run back', async () => {
-    const waits = (position: number, over = {}) => ({ ...run('queued'), waiting: true, position, waits_for: { id: 'a1', action: 'deploy', target: 'web01' }, ...over }) as JobFull
-    job.mockResolvedValueOnce(waits(2)).mockRejectedValueOnce(new Error('no network')).mockResolvedValue(waits(1, { waits_for: null }))
+    const waits = (position: number, over = {}) => ({ ...run('queued'), waiting: true, position, waits_for: { id: 'a1', action: 'deploy', target: 'web01' }, waits_why: 'both work on web01', ...over }) as JobFull
+    job.mockResolvedValueOnce(waits(2)).mockRejectedValueOnce(new Error('no network')).mockResolvedValue(waits(1, { waits_for: null, waits_why: null }))
     await act(async () => root.render(<Jobs route={['j1']} />))
     const line = () => host.querySelector('[role="status"]')?.textContent
     expect(pill()).toBe('waiting')
-    expect(line()).toContain('Waits for deploy web01, number 2 in the queue')
+    expect(line()).toContain('Waits for deploy web01 (both work on web01), number 2 in the queue')
     expect(host.querySelector('[role="status"] a')!.getAttribute('href')).toBe('#/jobs/a1')
     expect(host.textContent).toContain('not started')
     expect(button('Cancel')).toBeUndefined()

@@ -300,7 +300,8 @@ and make a job with `service-check` and `space-check`.
 Hermes asks only in the last row. `delete_vm` takes the machine out of the workspace; the VM itself goes with
 `start_job` (`destroy`).
 
-Proxer does one run at a time. If yours is in the way, the agent waits for it.
+A run that changes a machine never goes at the same time as another one that changes it or looks at it. If yours is in
+the way, the agent waits for it.
 
 ## When something fails
 

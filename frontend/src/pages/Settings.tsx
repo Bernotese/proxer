@@ -129,6 +129,7 @@ export default function SettingsPage({ section }: { section?: string }) {
               <Field label="Template VM IDs from"><input type="number" value={s.template_vmid_min} onChange={(e) => set({ template_vmid_min: Number(e.target.value) })} /></Field>
               <Field label="to"><input type="number" value={s.template_vmid_max} onChange={(e) => set({ template_vmid_max: Number(e.target.value) })} /></Field>
               <Field label="Machines checked at once" hint="For runs that only read: checks, drift, updates, space. 1 = one after the other"><input type="number" min={1} max={16} value={s.parallel_machines} onChange={(e) => set({ parallel_machines: Number(e.target.value) })} /></Field>
+              <Field label="Runs at the same time" hint="Only runs that cannot get in each other's way. 1 = one at a time"><input type="number" min={1} max={8} value={s.parallel_runs} onChange={(e) => set({ parallel_runs: Number(e.target.value) })} /></Field>
             </div>
             <p className="muted small">How often Proxer checks for drift and asks the services is set under <a href="#/checks">Checks</a>.</p>
             <div className="row gap">

@@ -226,6 +226,8 @@ export type Settings = {
   service_check_interval_min: number
   /** on how many machines a run that only reads works at once, 1 to 16; 1 = one after the other */
   parallel_machines: number
+  /** How many runs go at once when they cannot meet; 1 = one at a time. */
+  parallel_runs: number
   /** before a replace: look for the VM's newest backup. warn = say it, block = no replace without a current one */
   replace_backup: 'off' | 'warn' | 'block'
   replace_backup_max_age_hours: number
@@ -569,12 +571,13 @@ export type Job = {
   commit?: string | null
   /** The machines it works on; null: not (only) about machines it names. */
   machines?: string[] | null
-  /** In the queue, not started yet: at `position` (1 = next), behind the run `waits_for` (null when this account may not see that one). */
+  /** In the queue, not started yet: at `position` (1 = first), and waits for the run `waits_for`, `waits_why` says why (both null when this account may not see that one; only `waits_for` null: it waits for a free slot). */
   waiting?: boolean
   /** It ended while it waited: taken back, or Proxer stopped. */
   never_started?: boolean
   position?: number | null
   waits_for?: { id: string; action: JobAction | 'pipeline'; target: string | null } | null
+  waits_why?: string | null
 }
 export type JobEvent = { type: string; kind?: string; t: number; [k: string]: unknown }
 export type PipelineStepState = {

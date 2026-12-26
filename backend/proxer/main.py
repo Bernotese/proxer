@@ -72,6 +72,7 @@ from .engine import nas as nas_engine
 from .engine import proxy as proxy_engine
 from .engine.appsets import APP_SECRETS, AppSet, AppSetError, helper_info
 from .engine.backups import rule_clashes, rules_of
+from .engine.certs import deploy_again, start_pending_deploys
 from .engine.cron import validate as validate_cron
 from .engine.declared import change_step
 from .engine.modules import (
@@ -248,8 +249,6 @@ gitsync.on_failure = notifier.git_failed
 
 def _certificate_deploys() -> None:
     """The deploy job of certificates that were issued or renewed (engine/certs.py)."""
-    from .engine.certs import start_pending_deploys
-
     start_pending_deploys(store, runner)
 
 
@@ -260,7 +259,9 @@ def _runner_free() -> None:
 
 
 runner.idle = _runner_free
+runner.still_due = scheduler.still_due
 scheduler.idle_hooks.append(_certificate_deploys)
+scheduler.idle_hooks.append(runner.look_again)  # the limit in the settings may be higher by now
 scheduler.idle_hooks.append(lambda: hub.refresh_if_due())  # the hub indexes, every hub.refresh_hours
 
 
@@ -330,12 +331,16 @@ async def lifespan(_: FastAPI):
         for name, why in broken.items():  # the name already carries its folder (vms/x.yaml)
             log.warning("%s: %s does not load and is ignored: %s", kind, name, str(why)[:300])
     _resume_restores()
+    for job in runner.all():  # by the run the certificate waits for, whoever started that first
+        if job.interrupted_in_queue:
+            deploy_again(store, job)
     scheduler.start()
     monitor.start()
     engine.restores.start()
     gitsync.start()
     for job in runner.interrupted:  # failed while nobody was there to say so
-        notifier.run_ended(job, None, "failed")
+        if not (job.never_started and job.source in ("schedule", "certificate")):  # those start again
+            notifier.run_ended(job, None, "failed")
     audit.close_open(runner.jobs)
     deletions.start()
     log.info("ready: %d VMs, %d hosts, %d images, %d job definitions, %d saved runs", len(store.list_vms()),
@@ -485,13 +490,14 @@ def _shows_run(request: Request, job: Job) -> bool:
 
 
 def _run_out(request: Request, job: Job, full: bool = False) -> dict:
-    """A run as the API shows it. While it waits: its ``position`` in the queue (1 = next) and ``waits_for``, the
-    run right in front of it (None when this account may not see that one)."""
+    """A run as the API shows it. While it waits: its ``position`` in the queue (1 = first), ``waits_for``, the run it
+    waits for (None: only for room), and ``waits_why`` (both None when this account may not see that run)."""
     place = runner.place(job)
     front = place[1] if place else None
     return {**(job.to_json() if full else job.summary()), "position": place[0] if place else None,
             "waits_for": {"id": front.id, "action": front.action, "target": front.target}
-            if front and _shows_run(request, front) else None}
+            if front and _shows_run(request, front) else None,
+            "waits_why": place[2] if place and (front is None or _shows_run(request, front)) else None}
 
 
 def _run(request: Request, job_id: str) -> Job:
@@ -2616,8 +2622,10 @@ def start_job(body: JobIn, request: Request) -> dict:
     configure, check, power and updates take several machines as options.machines = [names] instead of a target.
     apply options: allow_destroy (+ destroy_vmids), allow_replace (+ replace_vms: the replacements of the
     reviewed plan; without the list a replace needs a target machine).
-    One run goes at a time. While another one is going the answer is 409, or with ``queue: true`` the run waits:
-    status ``queued``, ``waiting: true``, ``position`` and ``waits_for`` (id, action, target of the run in front).
+    Runs go at the same time when they cannot get in each other's way: those that only read, and changes to different
+    machines, up to ``parallel_runs`` of the settings. A run that cannot start now is answered with 409, or with
+    ``queue: true`` it waits: status ``queued``, ``waiting: true``, ``position``, ``waits_for`` (id, action, target of
+    the run it waits for) and ``waits_why``.
     A waiting run that does the same is returned instead of a second one; a full queue answers 409."""
     auditlog.note(f"{body.action} {body.target or ''}".strip())
     source = "api" if getattr(request.state, "token", None) else "ui"

@@ -204,7 +204,7 @@ def test_an_approved_run_does_not_queue(built, monkeypatch):
     c = built
     i = waits(client(c).post("/api/jobs", json={"action": "destroy", "target": "web01", "options": {}, "queue": True}))
     with monkeypatch.context() as m:
-        m.setattr(c.main.runner, "busy", lambda: True)
+        m.setattr(c.main.runner, "_ready", lambda new=None: [])
         assert c.post(f"/api/deletions/{i}/approve").status_code == 409
     assert c.main.runner.waiting() == [] and 100 in c.pve.vms
     assert c.get(f"/api/deletions/{i}").json()["status"] == "waiting"

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import time
 from collections.abc import Callable, Container
 from dataclasses import asdict, dataclass, field
@@ -761,6 +762,8 @@ class ApplyOptions:
 
 
 MAX_ORPHAN_DESTROY = 3
+# Between asking Proxmox for a free VM ID and the request that takes it: two runs would get the same one.
+_NEW_VMID = threading.Lock()
 
 
 def confirmed_values(changes: list[dict]) -> set[tuple]:
@@ -1034,11 +1037,13 @@ class VMApplier:
         vm, s, node = vp.vm, self.s, vp.node
         assert vp.template
         template = ct.fetch_template(self.c, s, node, vp.template, self.r, self.http)
-        vmid = vm.vmid or vp.vmid or int(self.c.get("/cluster/nextid"))
-        self.r.log(f"… {vm.name}: creating container {vmid} on {node} from {template.file}")
         want = desired_state(vm, s, self.key)
-        self.c.wait_task(node, self.c.post(f"/nodes/{node}/lxc", **ct.create_payload(
-            vm, s, vmid, template, want, ssh_keys_for(vm, s, self.key))), timeout=self.opts.task_timeout)
+        with _NEW_VMID:
+            vmid = vm.vmid or vp.vmid or int(self.c.get("/cluster/nextid"))
+            self.r.log(f"… {vm.name}: creating container {vmid} on {node} from {template.file}")
+            task = self.c.post(f"/nodes/{node}/lxc", **ct.create_payload(vm, s, vmid, template, want,
+                                                                         ssh_keys_for(vm, s, self.key)))
+        self.c.wait_task(node, task, timeout=self.opts.task_timeout)
         self.on_vmid(vm.name, vmid)
         # In a call of its own: Proxmox checks the right to set tags on the container itself, not on the pool,
         # so the token gets it once the container is in the pool.
@@ -1060,14 +1065,14 @@ class VMApplier:
             return
         assert vp.source
         src_vmid, src_node = vp.source
-        vmid = vm.vmid or vp.vmid or int(self.c.get("/cluster/nextid"))
         node = vm.node or s.default_node
         storage = vm.disk.storage or s.default_storage
-        self.r.log(f"… {vm.name}: cloning template {src_vmid} to VM {vmid} on {node}")
-        self.c.wait_task(src_node, self.c.post(f"/nodes/{src_node}/qemu/{src_vmid}/clone", newid=vmid,
-                                               name=vm.name, full=True, target=node, storage=storage,
-                                               pool=s.proxmox_pool or None),
-                         timeout=self.opts.task_timeout)
+        with _NEW_VMID:
+            vmid = vm.vmid or vp.vmid or int(self.c.get("/cluster/nextid"))
+            self.r.log(f"… {vm.name}: cloning template {src_vmid} to VM {vmid} on {node}")
+            task = self.c.post(f"/nodes/{src_node}/qemu/{src_vmid}/clone", newid=vmid, name=vm.name, full=True,
+                               target=node, storage=storage, pool=s.proxmox_pool or None)
+        self.c.wait_task(src_node, task, timeout=self.opts.task_timeout)
         self.on_vmid(vm.name, vmid)
         base = f"/nodes/{node}/qemu/{vmid}"
         want = desired_state(vm, s, self.key)

@@ -181,6 +181,7 @@ class OpenChanges:
         def change(d: dict[str, dict]) -> None:
             for vp in vps:
                 e = d.setdefault(vp.vm.name, {"guest": {}})
+                e.pop("exists", None)  # the plan of a run beside this one may have looked before it was created
                 e["infra"] = infra_of(vp.vm, s, self.proxer_key())
         self._edit(change)
 
@@ -223,7 +224,9 @@ class OpenChanges:
         kinds = {c.kind for c in vp.changes}
         if not vp.exists:
             if "create" in kinds:
-                d[vp.vm.name] = {"exists": False, "guest": {}}
+                # The VM ID stays: the plan of a run beside another one may have looked before that one created it.
+                old = {k: v for k, v in (d.get(vp.vm.name) or {}).items() if k == "vmid"}
+                d[vp.vm.name] = {**old, "exists": False, "guest": {}}
             return
         e = d.setdefault(vp.vm.name, {"guest": {}})
         e.pop("exists", None)
@@ -278,8 +281,8 @@ class OpenChanges:
         vmids = {m.vmid for m in machines if m.vmid}
         broken = {Path(f).stem for f in (*self.store.broken_vms(), *self.store.broken_hosts())}
         for name, e in sorted(known.items()):
-            if e.get("vmid") and name not in names | broken and e["vmid"] not in vmids and \
-                    not e.get("unmanaged") and (only is None or name in only):
+            if e.get("vmid") and e.get("exists") is not False and name not in names | broken and \
+                    e["vmid"] not in vmids and not e.get("unmanaged") and (only is None or name in only):
                 out.append({"name": name, "kind": "removed", "type": "vm", "changes": []})
         return {"count": sum(len(m["changes"]) or 1 for m in out), "machines": out}
 

@@ -20,6 +20,7 @@ import logging
 import os
 import re
 import shlex
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -232,11 +233,29 @@ def resolve_template(client: ProxmoxClient, name: str, node: str) -> SystemTempl
             f"no container template '{name}': Proxmox shows none on {node}. Run 'pveam update' on the host once")
 
 
+_LOADING = threading.Lock()  # two runs that need the same template would write the same file
+
+
 def fetch_template(client: ProxmoxClient, s: Settings, node: str, t: SystemTemplate, r: Reporter,
                    http: Any = None) -> SystemTemplate:
     """The template with its file on a storage of the node; downloads and verifies it when it is not."""
     if t.volid:
         return t
+    waited = False
+    if not _LOADING.acquire(blocking=False):
+        r.log(f"… {t.id}: another run is downloading a container template, waiting for it")
+        _LOADING.acquire()
+        waited = True
+    try:
+        if waited:
+            t = next((x for x in system_templates(client, node) if x.file == t.file and x.volid), t)
+        return t if t.volid else _load_template(client, s, node, t, r, http)
+    finally:
+        _LOADING.release()
+
+
+def _load_template(client: ProxmoxClient, s: Settings, node: str, t: SystemTemplate, r: Reporter,
+                   http: Any) -> SystemTemplate:
     storages = _template_storages(client, node)
     folder = Path(s.storage_mount) / "template" / "cache"
     if s.proxer_storage in storages and folder.is_dir() and os.access(folder, os.W_OK):

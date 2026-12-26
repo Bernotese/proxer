@@ -1,4 +1,5 @@
-"""The queue: a run that cannot start waits for the ones before it, when whoever starts it asks for that."""
+"""The queue: a run that cannot start waits for the ones before it, when whoever starts it asks for that. Here with one
+run at a time (``parallel_runs: 1``); test_parallel_runs.py has several."""
 import threading
 import time
 from datetime import datetime
@@ -12,10 +13,11 @@ from proxer.jobs import DONE, JobBusy, JobRunner
 from proxer.scheduler import all_schedules
 
 
-def no_schedules(c):
+def no_schedules(c, parallel_runs=1):
     """The drift check is due every 15 minutes of the real clock, and would then take its turn between these runs."""
     s = c.get("/api/settings").json()
-    assert c.put("/api/settings", json={**s, "drift_interval_min": 0}).status_code == 200
+    s |= {"drift_interval_min": 0, "parallel_runs": parallel_runs}
+    assert c.put("/api/settings", json=s).status_code == 200
     assert not [t for t in all_schedules(c.main.store) if t.enabled]
 
 

@@ -376,7 +376,7 @@ function RunView({ id }: { id: string }) {
       <ErrorBox error={error} />
       {waiting && job && (
         <p className="status-line" role="status"><Led tone="off" /><span>
-          Waits for {job.waits_for ? <a href={`#/jobs/${job.waits_for.id}`}>{runTitle(job.waits_for)}</a> : 'another run'}
+          Waits for {job.waits_for ? <a href={`#/jobs/${job.waits_for.id}`}>{runTitle(job.waits_for)}</a> : job.waits_why ? 'a free slot' : 'another run'}{job.waits_why ? ` (${job.waits_why})` : ''}
           {(job.position ?? 1) > 1 ? `, number ${job.position} in the queue` : ', it is the next one'}. It starts by itself{job.job_def ? ', with the steps the job had when it was started' : ' and works with what is saved then'}.
         </span></p>
       )}

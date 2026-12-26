@@ -59,13 +59,13 @@ describe('the list of runs', () => {
   })
 
   it('shows a run that waits with what it waits for, and takes it back', async () => {
-    const waits = run('w', { status: 'queued', finished: null, waiting: true, position: 1, waits_for: { id: 'a', action: 'pipeline', target: 'nightly' } })
+    const waits = run('w', { status: 'queued', finished: null, waiting: true, position: 1, waits_for: { id: 'a', action: 'pipeline', target: 'nightly' }, waits_why: 'one of the two goes alone' })
     const said: unknown[] = []
     calls.jobs = async () => (said.length ? [run('w', { status: 'cancelled', never_started: true })] : [waits, run('a', { status: 'running', finished: null })])
     calls.cancelJob = async (...a) => { said.push(a); return { ok: true } }
     await show(<Runs />)
     const row = box.querySelector('.run-list li')!
-    expect(row.textContent).toContain('waits for nightly')
+    expect(row.textContent).toContain('waits for nightly (one of the two goes alone)')
     expect(row.querySelector('.run-state')!.textContent).toBe('waiting')
     expect(row.querySelector('.run-took')!.textContent).toBe('')
     expect([...box.querySelectorAll('.run-list button')].length).toBe(1)
