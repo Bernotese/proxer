@@ -303,7 +303,8 @@ class Osv:
                     break
                 body = {"queries": [{"package": {"name": n, "ecosystem": eco}, "version": v,
                                      **({"page_token": t} if t else {})} for n, v, t in pending]}
-                r = self.client.post("/querybatch", json=body)
+                with self._asking:
+                    r = self.client.post("/querybatch", json=body)
                 r.raise_for_status()
                 more: list[tuple[str, str, str | None]] = []
                 for (n, v, _t), res in zip(pending, r.json().get("results") or [], strict=False):

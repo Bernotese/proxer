@@ -256,7 +256,7 @@ default 4): the loops of `Engine.updates_check`, `space`, `services` and `config
 and the per-machine steps `check`, `updates`, `space-check` and `service-check` of a job. Each machine has a thread and
 talks to a `Buffer` instead of the run; the run's own thread writes the buffer to the log in one block when the machine
 is done, with the events at the time they happened. Only `step_host: running` is said at once. Results keep the order
-of the machines. A machine that raises does not stop the others, its error is raised at the end. What the threads
+of the machines. A machine that raises does not stop the others, its error is raised at the end, after the notifications. What the threads
 share is locked: the state files, the vault, the notes of `openchanges.py`, the callbacks for notifications
 (`Engine._telling`), one question per repository to a registry, six per moment to OSV.dev. A new check that is to run
 this way must not write anything the machines share without such a lock. Everything that changes something passes a

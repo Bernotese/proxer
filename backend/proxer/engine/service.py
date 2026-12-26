@@ -454,8 +454,9 @@ class Engine:
 
         try:
             # Only a run that looks and changes nothing takes several machines at once.
-            done, _ = each(r, vms, self.at_once() if check_only else 1, one, name=lambda vm: vm.name)
-            return [res for res in done if res is not None]
+            done = each(r, vms, self.at_once() if check_only else 1, one, name=lambda vm: vm.name)
+            done.check()
+            return [res for res in done.results if res is not None]
         finally:
             copies.cleanup()
             if c:
@@ -820,7 +821,9 @@ class Engine:
             view = self.service_state.view(name)
             return not view["error"] and all(x["status"] == "ok" for x in view["checks"])
 
-        return all(each(r, targets, self.at_once(), one)[0])
+        done = each(r, targets, self.at_once(), one)
+        done.check()
+        return all(done.results)
 
     # --- space ------------------------------------------------------------------------
     def space(self, r: Reporter, names: list[str] | None = None, opts: dict[str, Any] | None = None) -> bool:
@@ -848,13 +851,14 @@ class Engine:
             return self._space_found(r, name, disks, down, opts)
 
         try:
-            found, left = each(r, names if names is not None else list(machines), self.at_once(), one)
+            done = each(r, names if names is not None else list(machines), self.at_once(), one)
         finally:
             if c:
                 c.close()
-        if left:
+        done.check()
+        if done.left:
             return False
-        ok = all(found)
+        ok = all(done.results)
         if names is None and opts.get("storages") is not False:
             ok = self.space_storages(r, opts) and ok
         return ok
@@ -1086,9 +1090,9 @@ class Engine:
                 new = [f for f in rep.get("findings") or [] if finding_key(f) in ids]
             return data, new
 
-        done, _ = each(r, targets, self.at_once(), one, name=lambda t: t[0].name)
-        out = [data for data, _ in done]
-        fresh = {data["vm"]: new for data, new in done if new}
+        done = each(r, targets, self.at_once(), one, name=lambda t: t[0].name)
+        out = [data for data, _ in done.results]
+        fresh = {data["vm"]: new for data, new in done.results if new}
         if fresh and self.on_new_findings:
             try:
                 with self._telling:
@@ -1106,6 +1110,7 @@ class Engine:
                     r.log(note)
             except Exception as e:  # noqa: BLE001 - a notification never fails the check
                 log.warning("notification about updates failed: %s", type(e).__name__)
+        done.check()  # not earlier: what the others found is saved, so the next check does not call it new any more
         return out
 
     def update(self, r: Reporter, names: list[str] | None, options: dict,

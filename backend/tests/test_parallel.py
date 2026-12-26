@@ -12,10 +12,10 @@ from test_updates import CHECK_SCRIPT, check_output
 
 from proxer.engine import NullReporter, cancelled
 from proxer.engine.imageversions import Registry, parse_ref
-from proxer.engine.parallel import LEFT, Buffer, each
+from proxer.engine.parallel import LEFT, Buffer, Done, each
 from proxer.engine.servicechecks import normalize
 from proxer.engine.ssh import Result
-from proxer.engine.vulns import Osv
+from proxer.engine.vulns import Osv, finding_key
 
 NAMES = ["web01", "web02", "web03", "web04"]
 READS = ["updates", "check", "drift", "space-check", "service-check"]
@@ -50,7 +50,7 @@ def test_blocks_and_order():
             second_done.set()
 
     got = each(r, ["a", "b"], 2, work, end=end)
-    assert got == (["A", "B"], [])  # the order of the items, whoever was first
+    assert got == Done(["A", "B"])  # the order of the items, whoever was first
     assert r.lines[1:] == ["b starts", "b ends", "a starts", "a ends"]  # the log: who was first, in one piece
     assert [e["item"] for e in r.events] == ["b", "a"]
 
@@ -67,7 +67,7 @@ def test_one_after_the_other():
         busy.remove(item)
         return item
 
-    assert each(r, [1, 2, 3], 1, work) == ([1, 2, 3], [])
+    assert each(r, [1, 2, 3], 1, work) == Done([1, 2, 3])
     assert r.lines == [1, 2, 3]
 
 
@@ -81,9 +81,9 @@ def test_cancel_starts_nothing_more(limit):
         r.stop = True
         return item
 
-    done, left = each(r, list("abcdef"), limit, work)
-    assert sorted(done) == sorted(seen) == list("abcdef")[:limit]  # those in work finished
-    assert left == list("abcdef")[limit:] and r.stopped and r.lines[-1] == LEFT
+    done = each(r, list("abcdef"), limit, work)
+    assert sorted(done.results) == sorted(seen) == list("abcdef")[:limit]  # those in work finished
+    assert done.left == list("abcdef")[limit:] and r.stopped and r.lines[-1] == LEFT
 
 
 def test_cancel_when_all_have_started_leaves_nothing_out():
@@ -94,8 +94,8 @@ def test_cancel_when_all_have_started_leaves_nothing_out():
         return item
 
     both = threading.Barrier(2)
-    done, left = each(r, ["a", "b"], 2, lambda x, i: (both.wait(10), work(x, i))[1])
-    assert (done, left, r.stopped) == (["a", "b"], [], False)
+    done = each(r, ["a", "b"], 2, lambda x, i: (both.wait(10), work(x, i))[1])
+    assert done == Done(["a", "b"]) and not r.stopped
 
 
 def test_an_error_does_not_stop_the_others():
@@ -107,8 +107,10 @@ def test_an_error_does_not_stop_the_others():
             raise RuntimeError(item)
         seen.append(item)
 
+    done = each(r, list("abcd"), 3, work)
+    assert done.broken == ["b", "d"] and done.results == [None, None]
     with pytest.raises(RuntimeError, match="b"):  # the first one in their order
-        each(r, list("abcd"), 3, work)
+        done.check()
     assert sorted(seen) == ["a", "c"]
     assert r.lines[r.lines.index("b was here") + 1] == "✘ b: ended by an error (RuntimeError)"
 
@@ -136,7 +138,7 @@ def test_one_asks_a_registry_for_all():
 
     reg = Registry(httpx.MockTransport(answer))
     ref = parse_ref("ghcr.io/a/b:1.2.3")
-    got = each(Run(), [1, 2, 3], 3, lambda r, i: reg.tags(ref))[0]
+    got = each(Run(), [1, 2, 3], 3, lambda r, i: reg.tags(ref)).results
     assert got == [["1.2.3", "1.2.4"]] * 3 and len(asked) == 1
 
 
@@ -151,17 +153,20 @@ def test_osv_is_asked_by_a_few_at_once(tmp_path):
         time.sleep(0.01)
         with lock:
             now[0] -= 1
+        if req.method == "POST":
+            return httpx.Response(200, json={"results": []})
         return httpx.Response(200, json={"id": req.url.path.rsplit("/", 1)[-1], "affected": []})
 
     def scan(r, n):
         osv = Osv(tmp_path / "osv", transport=httpx.MockTransport(answer))
         try:
+            osv.query("Debian:12", [("bash", str(n))])
             return sorted(osv.details({f"CVE-{n}-{i}" for i in range(10)}))
         finally:
             osv.close()
 
-    got = each(Run(), [1, 2, 3, 4], 4, scan)[0]
-    assert [len(g) for g in got] == [10] * 4 and len(asked) == 40 and most[0] <= 6
+    got = each(Run(), list(range(12)), 12, scan).results
+    assert [len(g) for g in got] == [10] * 12 and len(asked) == 132 and most[0] <= 6
 
 
 # --- runs ----------------------------------------------------------------------------------------------------
@@ -291,6 +296,26 @@ def test_told_once(four):
     assert told == [NAMES]
 
 
+def test_an_error_does_not_swallow_what_the_others_found(four, monkeypatch):
+    """What a scan saved is not new for the next one, so it has to be told although another machine failed."""
+    c, e, told = four, four.main.engine, []
+    finding = {"id": "CVE-1", "package": "openssl", "fix": "fixable"}
+    monkeypatch.setattr(e, "_vulns", lambda r, conn, vm, data: {"new": [finding_key(finding)], "findings": [finding]})
+    save = c.main.store.save_update
+
+    def save_update(name, report):
+        if name == "web01":
+            raise OSError("disk full")
+        save(name, report)
+
+    monkeypatch.setattr(c.main.store, "save_update", save_update)
+    e.on_new_findings = lambda fresh: told.append(sorted(fresh))
+    e.on_updates = lambda reports: told.append([x["vm"] for x in reports])
+    with pytest.raises(OSError, match="disk full"):
+        e.updates_check(NullReporter())
+    assert told == [NAMES[1:], NAMES[1:]]
+
+
 def scoped(action, **step):
     return jobdef(stages=[{"name": "look", "steps": [
         {"name": "all", "action": action, "hosts": {"tags": ["web"]}, **step}]}])
@@ -333,3 +358,25 @@ def test_cancel_a_job_step(four):
     assert j["status"] == "cancelled" and LEFT in j["log"]
     hosts = j["pipeline"]["stages"][0]["steps"][0]["host_status"]
     assert hosts == {"web01": "succeeded", "web02": "succeeded", "web03": "cancelled", "web04": "cancelled"}
+
+
+def test_a_job_step_with_an_error_and_a_cancel_says_what_became_of_each_machine(four, monkeypatch):
+    c = four
+    settings(c, parallel_machines=2)
+    both = threading.Barrier(2)
+
+    def services(r, names):
+        both.wait(20)
+        for j in c.main.runner.all():
+            if j.status == "running":
+                c.main.runner.cancel(j.id)
+        if names == ["web01"]:
+            raise OSError("disk full")
+        return True
+
+    monkeypatch.setattr(c.main.engine, "services", services)
+    assert c.put("/api/job-defs/nightly", json=scoped("service-check")).status_code == 200
+    j = start(c)
+    assert j["pipeline"]["stages"][0]["steps"][0]["host_status"] == {
+        "web01": "failed", "web02": "succeeded", "web03": "cancelled", "web04": "cancelled"}
+    assert any("disk full" in x for x in j["log"])

@@ -9,7 +9,8 @@ import logging
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any, TypeVar
+from dataclasses import dataclass, field
+from typing import Any, Generic, TypeVar
 
 from . import Reporter, cancelled
 
@@ -44,30 +45,47 @@ class Buffer:
                 self._inner.event(what, **data)
 
 
+@dataclass
+class Done(Generic[T, R]):
+    results: list[R] = field(default_factory=list)  # in the order of the items
+    left: list[T] = field(default_factory=list)  # what a cancel left out
+    broken: list[T] = field(default_factory=list)  # what raised
+    error: Exception | None = None  # the first of those errors, in the order of the items
+
+    def check(self) -> None:
+        """Raise the error. For the end: what the other machines brought is to be used first."""
+        if self.error is not None:
+            raise self.error
+
+
 def _nothing(*_: Any) -> None:
     pass
 
 
 def each(r: Reporter, items: Sequence[T], limit: int, work: Callable[[Reporter, T], R], *,
                begin: Callable[[T], None] = _nothing, block: Callable[[T | None], None] = _nothing,
-               end: Callable[[T, R], None] = _nothing, name: Callable[[T], str] = str) -> tuple[list[R], list[T]]:
-    """``work(reporter, item)`` for every item, up to ``limit`` of them at once: (the results in the order of the
-    items, the items a cancel left out). A cancel starts no further item; those in work finish.
+               end: Callable[[T, R], None] = _nothing, name: Callable[[T], str] = str) -> Done[T, R]:
+    """``work(reporter, item)`` for every item, up to ``limit`` of them at once. A cancel starts no further
+    item; those in work finish.
 
     ``begin``: the item starts, said at once (from its thread). ``block``: what is logged from now on belongs to this
-    item (None: to none). ``end``: it is done and logged. An item that raises does not stop the others; the first
-    error in their order is raised at the end. With one at a time everything is written live, and an error ends it."""
+    item (None: to none). ``end``: it is done and logged. An item that raises does not stop the others, and
+    nothing is raised here: the caller looks at ``Done`` and calls ``check``. With one at a time everything is written
+    live, and an error ends it."""
     results: dict[int, R] = {}
     if limit < 2 or len(items) < 2:
         for i, item in enumerate(items):
             if cancelled(r):
                 r.log(LEFT)
-                return list(results.values()), list(items[i:])
+                return Done(list(results.values()), list(items[i:]))
             block(item)
             begin(item)
-            results[i] = work(r, item)
+            try:
+                results[i] = work(r, item)
+            except Exception as e:  # noqa: BLE001 - raised by the caller
+                return Done(list(results.values()), [], [item], e)
             end(item, results[i])
-        return list(results.values()), []
+        return Done(list(results.values()))
 
     def one(i: int) -> tuple[Buffer, list[R], Exception | None] | None:
         if cancelled(r):
@@ -76,7 +94,7 @@ def each(r: Reporter, items: Sequence[T], limit: int, work: Callable[[Reporter, 
         out = Buffer(r)
         try:
             return out, [work(out, items[i])], None
-        except Exception as e:  # noqa: BLE001 - raised below, when the others are done
+        except Exception as e:  # noqa: BLE001 - raised by the caller, when the others are done
             return out, [], e
 
     errors: dict[int, Exception] = {}
@@ -103,6 +121,5 @@ def each(r: Reporter, items: Sequence[T], limit: int, work: Callable[[Reporter, 
     if left:
         block(None)
         r.log(LEFT)
-    if errors:
-        raise errors[min(errors)]
-    return [results[i] for i in sorted(results)], [items[i] for i in sorted(left)]
+    return Done([results[i] for i in sorted(results)], [items[i] for i in sorted(left)],
+                [items[i] for i in sorted(errors)], errors[min(errors)] if errors else None)

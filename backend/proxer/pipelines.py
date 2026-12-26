@@ -453,11 +453,14 @@ def _per_host(rep: StepReporter, engine: Engine, a: str, hosts: list[str], opts:
         return status
 
     # what only reads takes several machines at once; ``begin`` comes from the machine's own thread
-    done, left = each(rep, hosts, engine.at_once() if a in READS else 1, one, begin=lambda h: host_event(h, "running"),
-                      block=rep.at, end=host_event)
-    for h in left:
+    done = each(rep, hosts, engine.at_once() if a in READS else 1, one, begin=lambda h: host_event(h, "running"),
+                block=rep.at, end=host_event)
+    for h in done.broken:
+        host_event(h, "failed")
+    for h in done.left:
         host_event(h, "cancelled")
-    return not left and "failed" not in done
+    done.check()
+    return not done.left and "failed" not in done.results
 
 
 def _staged_upgrade(rep: StepReporter, engine: Engine, hosts: list[str], opts: dict) -> bool:
