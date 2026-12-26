@@ -2821,6 +2821,10 @@ def _save_jobdef(jd: JobDef, request: Request) -> None:
     was = store.get_jobdef(job_id)
     new = was is None
 
+    # A channel without events is there only for the jobs that name it: naming it takes the right to read its secrets,
+    # as a webhook written into the job did.
+    private = {c.name: channel_secrets(c) for c in store.load_settings().notifications if not c.events}
+
     def names(d: JobDef) -> dict[str, dict]:
         out = _secret_names(d.model_dump(mode="json"))
         defaults = {k: p.default for k, p in d.params.items()}
@@ -2828,6 +2832,8 @@ def _save_jobdef(jd: JobDef, request: Request) -> None:
                                    for st in d.stages for step in st.steps for m in step.modules or []]) | out
         if d.notify.discord:
             out.setdefault(d.notify.discord.webhook_secret, {"generate": False, "env": None})
+        for secret in [s for c in d.notify.channels for s in private.get(c.channel, [])]:
+            out.setdefault(secret, {"generate": False, "env": None})
         return out
 
     if jd.notify.discord:

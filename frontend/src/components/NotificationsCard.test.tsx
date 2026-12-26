@@ -7,7 +7,7 @@ import { freeName } from './WebhookPicker'
 
 const calls = vi.hoisted(() => ({ webhooks: [] as unknown[][], secrets: [] as unknown[] }))
 vi.mock('../api', () => ({ api: {
-  notificationStatus: () => Promise.resolve({}),
+  notificationStatus: () => Promise.resolve({ '(Discord of nightly)': { at: 1, ok: false, error: 'HTTP 404' }, gone: { at: 1, ok: false, error: 'HTTP 500' } }),
   notificationEvents: () => Promise.resolve([
     { id: 'run_failed', label: 'Any run failed', hint: '', default: true },
     { id: 'run_succeeded', label: 'Run succeeded', hint: '', default: false }]),
@@ -70,4 +70,9 @@ it('says which jobs a channel without events is for, and when there is none', as
   expect(rows[1]).toContain('1 event + the job Nightly')
   expect(rows[2]).toContain('no events')
   expect(rows[2]).toContain('nothing is sent there')
+})
+
+it('shows a failed message to a webhook that is no channel yet', () => {
+  expect(document.body.textContent).toContain('old webhook (Discord of nightly) failed: HTTP 404')
+  expect(document.body.textContent).not.toContain('HTTP 500')
 })

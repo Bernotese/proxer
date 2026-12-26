@@ -2376,7 +2376,7 @@ The *Notifications* card of a job adds messages about this job alone:
 
 The card also says which channels hear of the runs of every job anyway, through their events. For a Discord
 channel that is only about this job, add a channel on the Notifications page, untick all its events, and name it
-here. The mention (`@here`, `<@&role id>`) belongs to the channel.
+here. Whoever names a channel without events in a job needs read access to its secret. The mention (`@here`, `<@&role id>`) belongs to the channel.
 
 The message has the job name, status, duration, trigger, the failed steps and machines and, if
 **Public URL** is set in Settings, a link to the run. If it cannot be sent, the channel shows it and the run's
@@ -2385,9 +2385,14 @@ status does not change.
 **Coming from 0.20 or older.** A job could have a Discord webhook of its own (`notify.discord`), and *Checks and
 alerts* one for new vulnerabilities (`alerts.discord_webhook_secret`). The first start of 0.21 makes channels of
 them, in one commit: with the same webhook, the same mention, and told about the same things as before. Jobs with
-the same webhook and mention share a channel, and a channel you already have for that webhook is used. The old
+the same secret and mention share a channel, and a channel you already have for that secret is used. Two secrets that
+hold the same URL stay two channels; if both are told about the same thing, untick it on one of them. The old
 fields are deprecated: 0.21 still reads them when a file or an API request brings them back, and turns them into
 channels at its next start; the version after it ignores them.
+
+There can be 20 channels. If all are taken and none fits, the old field stays, still works, and the system log names
+it at every start. Then remove a channel you do not need, restart Proxer, and look on the Notifications page whether
+the new channel is there **before** you update to the version after 0.21.
 
 ### Space check: warn before a disk is full
 

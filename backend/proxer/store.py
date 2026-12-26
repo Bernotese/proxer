@@ -1278,9 +1278,11 @@ class Store:
         """Up to 0.20 a job could carry a Discord webhook of its own (``notify.discord``) and the settings one for
         new vulnerabilities (``alerts.discord_webhook_secret``). Each becomes a Discord channel in
         ``notifications``: a job then names its channel in ``notify.channels`` (with the results it had), the one for
-        vulnerabilities subscribes to ``vulns``. A webhook with the same mention gets one channel, an existing one
-        when there is one. Runs on every start, because the old fields can still be written by hand or by an old
-        client; until then they are read as they are (notifications.py). Returns the changed job ids."""
+        vulnerabilities subscribes to ``vulns``. The same secret with the same mention gets one channel, an existing
+        one when there is one. Only the names of the secrets are compared: two entries that hold the same URL today
+        have their own access rights and can be changed one by one, so each keeps its own channel. Runs on every
+        start, because the old fields can still be written by hand or by an old client; until then they are read as
+        they are (notifications.py). Returns the changed job ids."""
         p = self.root / "proxer.yaml"
         with self.lock:
             jobs: list[tuple[Path, dict, JobDef]] = []
@@ -1305,8 +1307,7 @@ class Store:
 
             def channel(secret: str, mention: str | None) -> DiscordChannel | None:
                 for ch in channels:
-                    if isinstance(ch, DiscordChannel) and ch.mention == mention \
-                            and self.same_webhook(ch.secret, secret):
+                    if isinstance(ch, DiscordChannel) and ch.mention == mention and ch.secret == secret:
                         return ch
                 if len(channels) >= MAX_CHANNELS:
                     return None
@@ -1318,14 +1319,17 @@ class Store:
                                                      mention=mention))
                 return ch
 
+            def results(on: list[str]) -> set[str]:
+                return {"failure", "success"} if "always" in on else set(on)
+
             left = []
             if alert:
                 if ch := channel(alert, s.alerts.mention):
-                    # The alert went out instead of the message of every other channel on the same webhook.
+                    # The alert went out instead of the message of every other channel with this secret.
                     for other in channels:
                         if other is ch:
                             other.events = [*dict.fromkeys([*other.events, "vulns"])]
-                        elif isinstance(other, DiscordChannel) and self.same_webhook(other.secret, alert):
+                        elif isinstance(other, DiscordChannel) and other.secret == alert:
                             other.events = [e for e in other.events if e != "vulns"]
                     raw["alerts"] = {k: v for k, v in raw["alerts"].items()
                                      if k not in ("discord_webhook_secret", "mention")}
@@ -1334,14 +1338,21 @@ class Store:
             changed = []
             for f, data, jd in jobs:
                 own = jd.notify.discord
-                named = {c.channel: list(c.on) for c in jd.notify.channels}
-                ch = channel(own.webhook_secret, own.mention) if own else None
-                if own is None or ch is None or (ch.name not in named and len(named) >= MAX_CHANNELS):
+                if own is None:
+                    continue
+                named = {c.channel: results(c.on) for c in jd.notify.channels}
+                before = len(channels)
+                ch = channel(own.webhook_secret, own.mention)
+                if ch is None or (ch.name not in named and len(named) >= MAX_CHANNELS):
+                    del channels[before:]  # a channel made for this job alone
                     left.append(jd.id)
                     continue
-                on = [*dict.fromkeys([*own.on, *named.pop(ch.name, [])])]
-                # first: with two channels on one webhook the first one named gets the message
-                rows = {ch.name: ["always"] if "always" in on else on, **named}
+                # For its results the webhook went out instead of the message of every other channel with this secret.
+                silent = {c.name for c in channels
+                          if c is not ch and isinstance(c, DiscordChannel) and c.secret == own.webhook_secret}
+                rows = {ch.name: results(own.on) | named.pop(ch.name, set())}
+                rows |= {k: on - results(own.on) if k in silent else on for k, on in named.items()}
+                rows = {k: ["always"] if len(on) == 2 else sorted(on) for k, on in rows.items() if on}
                 notify = {k: v for k, v in data["notify"].items() if k not in ("discord", "channels")}
                 data["notify"] = {**notify, "channels": [{"channel": k, "on": v} for k, v in rows.items()]}
                 changed.append((f, data))
@@ -1354,7 +1365,8 @@ class Store:
                 _write_yaml(f, data)
             if left:
                 log.warning("Discord webhook of %s not moved into a channel: there are %d already. It is still used, "
-                            "but a later version will not read it", ", ".join(left), MAX_CHANNELS)
+                            "but a later version will not read it: remove a channel and restart Proxer",
+                            ", ".join(left), MAX_CHANNELS)
             if changed or alert_moved:
                 self.commit("proxer: Discord webhooks as notification channels"
                             + (f" ({', '.join(ids)})" if ids else ""))

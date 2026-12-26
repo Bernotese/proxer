@@ -79,6 +79,9 @@ export function NotificationsCard({ channels, hooks, jobs, publicUrl, admin, onC
           </div>
         )
       })}
+      {Object.entries(status).filter(([name, l]) => name.startsWith('(Discord of ') && l.error).map(([name, l]) => (
+        <p key={name} className="bad-text small">Last message to the old webhook {name} failed: {l.error}</p>
+      ))}
       {admin && <div className="row gap center wrap" style={{ marginTop: 12 }}>
         <span className="muted small">Add a channel:</span>
         {(['discord', 'ntfy', 'smtp', 'webhook'] as const).map((t) => <button key={t} disabled={events.length === 0} onClick={() => add(t)}>+ {TYPE_LABEL[t]}</button>)}
