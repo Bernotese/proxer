@@ -675,6 +675,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET, POST | `/api/hosts/{name}/analysis`, `/analyze`, `/import` | Application analysis, started by a person only: no run or schedule calls it. The import writes modules, the host file and secrets, all or nothing |
 | GET | `/api/certificates`, `/api/certificates/{id}` | Certificate definitions with `status` (`state`: valid, expiring, expired, failed, never; expiry, last attempt, result, error, next renewal); `broken` lists files that do not load |
 | PUT, DELETE | `/api/certificates/{id}` | Create or change a definition (`?create=true`: 409 when it exists; the DNS connection must be able to set TXT records, the deploy job must exist, the author needs write access to the target secret's environment and jobs must be allowed there); remove it (the secret stays). Issuing is the job action `certificate` |
+| GET | `/api/checks` | Every check that repeats (drift, updates, service checks, disk space, certificates, backups, restore tests): on or off, where that is set, last result, channels that are told (`checks.py`; stores nothing) |
 | GET | `/api/schedules` | All cron triggers (jobs, images, drift) with next and last run (read-only: schedules are triggers of job definitions) |
 | GET | `/api/status`, `/api/vms/{name}/status`, `/api/nodes` | Live status, node usage, storages, bridges |
 | GET | `/api/container-templates` | System templates for containers, read live (`?node=`): `id` (a container's `image`), version, `downloaded` |

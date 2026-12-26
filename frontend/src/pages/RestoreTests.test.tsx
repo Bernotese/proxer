@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MeContext } from '../me'
-import type { JobDef, Me, RestoreTest, RestoreTestBrief, RestoreTestList } from '../types'
+import type { Me, RestoreTest, RestoreTestBrief, RestoreTestList } from '../types'
 import { RestoreReport, RestoreTestsCard, TestDialog } from './RestoreTests'
 
 const calls = vi.hoisted(() => ({}) as Record<string, (...args: unknown[]) => Promise<unknown>>)
@@ -48,31 +48,19 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); box.remove(); vi.unstubAllGlobals() })
 
 describe('the card', () => {
-  const card = (data = list(), canWrite = true, limited = false) => <RestoreTestsCard data={data} canWrite={canWrite} limited={limited} onTest={() => said.push(['test'])} />
+  const card = (data = list(), limited = false) => <RestoreTestsCard data={data} limited={limited} onTest={() => said.push(['test'])} />
 
-  it('is off by default and makes a job when it is switched on', async () => {
+  it('says whether tests run by themselves, and leads to the switch', async () => {
     await show(card())
-    const sw = document.querySelector<HTMLInputElement>('input[type=checkbox]')!
-    expect(sw.checked).toBe(false)
-    await act(async () => sw.click())
-    const jd = said[0][1] as JobDef
-    expect(jd).toMatchObject({ id: 'restore-test', enabled: true, triggers: { schedules: ['0 4 * * 0'] } })
-    expect(jd.stages[0].steps[0]).toMatchObject({ action: 'restore-test', options: { count: 2 } })
-  })
-
-  it('switches a job off without changing what it does', async () => {
+    expect(text()).toContain('No backup is tested by itself yet')
+    expect(document.querySelector('a[href="#/checks"]')).toBeTruthy()
     const job = { id: 'mine', name: 'My tests', enabled: true, stages: [{ name: 's', steps: [{ action: 'restore-test' }] }], triggers: { schedules: ['0 3 * * *'], api: false } }
-    calls.jobDefs = async () => ({ jobs: [{ job }], broken: {} })
+    calls.jobDefs = async () => ({ jobs: [{ job }, { job: { ...job, id: 'off', name: 'Other', enabled: false } }], broken: {} })
+    await act(async () => root.unmount())
+    root = createRoot(box)
     await show(card())
     expect(text()).toContain('My tests daily at 03:00')
-    await act(async () => document.querySelector<HTMLInputElement>('input[type=checkbox]')!.click())
-    expect(said).toEqual([['saveJobDef', { ...job, enabled: false }]])
-  })
-
-  it('leaves a job alone that only has the same id', async () => {
-    calls.jobDefs = async () => ({ jobs: [{ job: { id: 'restore-test', name: '', enabled: true, stages: [], triggers: { schedules: [], api: false } } }], broken: {} })
-    await show(card())
-    expect(document.querySelector<HTMLInputElement>('input[type=checkbox]')!.disabled).toBe(true)
+    expect(text()).not.toContain('Other')
   })
 
   it('gives the command while the network is missing, and starts nothing', async () => {
@@ -84,8 +72,8 @@ describe('the card', () => {
   })
 
   it('has no schedule for an account limited to some machines', async () => {
-    await show(card(list(), false, true))
-    expect(document.querySelector('input[type=checkbox]')).toBeNull()
+    await show(card(list(), true))
+    expect(document.querySelector('a[href="#/checks"]')).toBeNull()
     expect(text()).toContain('passed')
     expect(text()).toContain('1m 35s')
   })

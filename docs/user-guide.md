@@ -19,7 +19,7 @@ enough. The module format is described in [modules.md](modules.md), and the inte
 7. [Modules](#7-modules)
 8. [Drift: adopt, revert, fix](#8-drift-adopt-revert-fix)
 9. [Jobs: pipelines, runs and history](#9-jobs-pipelines-runs-and-history)
-10. [Schedules](#10-schedules)
+10. [Checks and schedules](#10-checks-and-schedules)
 11. [The workspace and the Code page](#11-the-workspace-and-the-code-page)
 12. [API, tokens and CLI](#12-api-tokens-and-cli)
 13. [Backups and restore](#13-backups-and-restore)
@@ -351,7 +351,7 @@ you rely on them. When something you use lacks a part that is set up on another 
 | [Restore tests](#restore-test-does-the-backup-really-work) | A storage in Proxmox that holds backups, the isolated test network on Proxmox. Optional: a job on a schedule | No restore test can run. The backups themselves are not affected. |
 | [Backups of Proxer itself](#13-backups-and-restore) | Nothing. Optional: a passphrase, a copy on another machine, a notification channel | Works, with less: see the optional parts. |
 | [Folders and shares on the NAS](#20-integrations-truenas) | A connection to TrueNAS 25.10 or newer. Optional: the module `nfs` to mount shares | Proxer creates no folders or shares. Machines can still mount shares you made yourself. |
-| [Warning before a disk is full](#space-check-warn-before-a-disk-is-full) | A job on a schedule (**Warn me** on the page Storage). Optional: a notification channel | Nobody is warned when a disk runs full. |
+| [Warning before a disk is full](#space-check-warn-before-a-disk-is-full) | A job on a schedule (**Switch on** on the page [Checks](#10-checks-and-schedules)). Optional: a notification channel | Nobody is warned when a disk runs full. |
 | [Notifications](#notifications) | A channel. Optional: the public URL, for links in the messages | Failures are only visible in Proxer. |
 | [Drift checks](#8-drift-adopt-revert-fix) | A check on a schedule (on by default). Optional: a notification channel | Changes made by hand are found only when you start a check yourself. |
 | [Service checks](#service-checks-does-it-really-answer) | A check every few minutes (on by default). Optional: software that brings checks, a notification channel | Services are asked only during runs, so a failure in between goes unnoticed. |
@@ -525,8 +525,6 @@ Proxer can configure the guest. Add your own key here too, so that you can log i
 | Mounted in the container at | `/mnt/proxer-storage` | Where that storage is mounted inside the LXC |
 | Proxmox pool | `proxer` (set by the installer) | The pool new VMs and templates are put in (`proxmox_pool`); Proxer's role is granted on it |
 | Template VM IDs from / to | 9000–9999 | Range for image build VMs and templates |
-| Drift check every (min) | 15 | `0` turns the automatic drift check off |
-| Service checks every (min) | 5 | How often the [service checks](#service-checks-does-it-really-answer) are asked (`service_check_interval_min`, at most 1440); `0`: only in runs |
 | Machines checked at once | 4 | On how many machines a run that only reads works at the same time (`parallel_machines`, 1 to 16), see [Runs](#several-machines-at-once); `1`: one after the other |
 | Backup before a VM is replaced | Show the last backup and warn | What Proxer does about backups before it replaces a VM (`replace_backup`: `warn`, `block`, `off`), see [the last backup before a replace](#the-last-backup-before-a-replace) |
 | Current means at most (hours) | 24 | How old the newest backup may be to count (`replace_backup_max_age_hours`) |
@@ -571,7 +569,7 @@ only their names. For a self-signed certificate paste its CA under **TLS certifi
 | Service does not answer | A [service check](#service-checks-does-it-really-answer) that was good fails, or its machine cannot be reached any more; one more message when it answers again |
 | Disk almost full | A [space check](#space-check-warn-before-a-disk-is-full) found a machine or a storage of Proxmox over the limit. Told once, until there is space again |
 | New drift | A drift check found something the check before did not have. The same drift is not repeated; drift that was gone and comes back is new. VMs and physical hosts count alike; a machine that cannot be reached is not drift |
-| New vulnerabilities | An update check found something new, from the severity set on this page under *Checks and alerts* |
+| New vulnerabilities | An update check found something new, from the severity set on this page under *New vulnerabilities* |
 | New updates * | An update check found packages or container images the check before did not have |
 | Machine created, replaced or deleted * | A run did that on Proxmox, whatever the run ended with |
 | Certificate issued or renewed * | It worked |
@@ -1344,8 +1342,8 @@ listed as skipped with the reason. The result is kept in `.proxer/updates.json` 
 This starts an `upgrade` run, which checks the machine again at the end. To update on a
 schedule, create a job with an `upgrade` step and a cron schedule (see
 [section 9](#9-jobs-pipelines-runs-and-history)); the Schedules page only lists schedules. An
-automatic update check is off by default: switch it on under **Settings > Notifications > Checks and
-alerts** (see [below](#known-vulnerabilities)) or schedule a job with an `updates` step.
+automatic update check is off by default: switch it on under **Activity > [Checks](#10-checks-and-schedules)**
+(see [below](#known-vulnerabilities)) or schedule a job with an `updates` step.
 
 #### Take over a newer image version
 
@@ -1442,9 +1440,10 @@ package gets a warning, because it never receives a new kernel by itself. The Up
 the kernel in its own collapsed card per machine, so its long advisory list does not bury the
 other findings; `summary.kernel` in the API is the number of kernel findings.
 
-**Automatic checks and alerts.** *Settings › Notifications › Checks and alerts* sets how often Proxer runs the
+**Automatic checks and alerts.** *Activity › Checks* sets how often Proxer runs the
 update and vulnerability check by itself (`updates_interval_hours`, off by default; it shows up
-under Schedules) and from which severity on new findings are told (`alerts.min_severity`). After a check, one
+under Schedules), *Settings › Notifications › New vulnerabilities* from which severity on new findings are
+told (`alerts.min_severity`). After a check, one
 message to every [channel](#notifications) with the event **New vulnerabilities** lists per machine the findings at the chosen severity or worse that the last scan of that
 machine did not have (`new` in the report); kernel advisories without a fix are left out of the
 message. The first scan of a machine reports everything it
@@ -2100,7 +2099,7 @@ command that must succeed ([format](modules.md#service-checks)). The module's pa
 - **At the end of every run** that applies modules, Proxer asks them on the machine. A service may take a while to
   start, so a check is asked again for a minute (or as long as the module says). If there is still no answer, the
   module and the run fail, with the reason in the log.
-- **Every 5 minutes** after that (*Settings › Engine › Service checks every (min)*). Machines a run is working on
+- **Every 5 minutes** after that (*Activity › Checks*, `service_check_interval_min`; off: only in runs). Machines a run is working on
   are left out. These checks do not show up as runs.
 - **When you want:** **Check now** on the machine, `proxer services [MACHINE]`, or a **Service check** step in a job.
   A run like this fails when a service does not answer.
@@ -2168,7 +2167,7 @@ A drift check compares two things:
   modules run in check mode, so a changed config file or a stopped service shows up. Steps without
   a real check (plain commands without `creates`/`unless`/`onlyif`, and restarts) are left out.
 
-It runs every 15 minutes (Settings > Drift check every) and on **Check drift**. Results appear in
+It runs every 15 minutes (change it under Activity > Checks) and on **Check drift**. Results appear in
 the page **Activity > Drift** and as a badge on each machine, which leads to its differences (`#/drift/<name>`).
 
 For each item you can:
@@ -2383,7 +2382,7 @@ The message has the job name, status, duration, trigger, the failed steps and ma
 status does not change.
 
 **Coming from 0.20 or older.** A job could have a Discord webhook of its own (`notify.discord`), and *Checks and
-alerts* one for new vulnerabilities (`alerts.discord_webhook_secret`). The first start of 0.21 makes channels of
+alerts* on the page Notifications one for new vulnerabilities (`alerts.discord_webhook_secret`). The first start of 0.21 makes channels of
 them, in one commit: with the same webhook, the same mention, and told about the same things as before. Jobs with
 the same secret and mention share a channel, and a channel you already have for that secret is used. Two secrets that
 hold the same URL stay two channels; if both are told about the same thing, untick it on one of them. The old
@@ -2396,8 +2395,9 @@ the new channel is there **before** you update to the version after 0.21.
 
 ### Space check: warn before a disk is full
 
-The page **Storage** shows how full the disks of your machines are. **Warn me** there creates the job `disk-space`: every
-hour it looks at every machine and at every storage of Proxmox, and fails when one is at least 85% full. Nothing is
+The page **Storage** shows how full the disks of your machines are. To be warned, press
+**Switch on** in the row *Disk space* of the page [Checks](#10-checks-and-schedules). That creates the job
+`disk-space`: every hour it looks at every machine and at every storage of Proxmox, and fails when one is at least 85% full. Nothing is
 installed on the machines, and nothing is changed there.
 
 The job is an ordinary one with the step **Space check** (`space-check`). In its editor you choose the machines, the
@@ -2471,18 +2471,45 @@ The log is `workspace/.proxer/audit.jsonl`, one JSON object per line, readable f
 back. Scripts read it with `GET /api/audit?actor=token:ci&area=machine&limit=100` and an admin token.
 Whoever is root in the container can change the file.
 
-## 10. Schedules
+## 10. Checks and schedules
 
-The **Schedules** page lists every cron trigger, next run first, with its last run and result
-(and, for a run that failed to start or was missed, the reason). The page is a read-only list;
+### Checks
+
+**Activity > Checks** is the one place for what Proxer looks at again and again: whether it is on, how often, when it
+last ran, what it found, and which notification channels are told. A change there is saved at once, with a commit.
+
+| Check | Switched by | At first |
+|---|---|---|
+| Drift | The interval (`drift_interval_min`) | every 15 minutes |
+| Updates and vulnerabilities | The interval (`updates_interval_hours`) | off |
+| Service checks | The interval (`service_check_interval_min`) | every 5 minutes |
+| Disk space | A job with the step *Space check*. **Switch on** creates `disk-space` | off |
+| Certificates | Nothing: it runs every night while there is a certificate that renews itself | automatic |
+| Backups | A job with the step *Backup*. The [setup](#21-backups-of-the-machines) creates it | off |
+| Restore tests | A job with the step *Restore test*. **Switch on** creates `restore-test` | off |
+
+- An interval is a setting, so only an admin can change it. Whoever may edit jobs can switch a job on and off.
+- A job may do more than the check. The page says so, and switching it off stops all of it.
+- A job with the step for a check counts too: a nightly job with *Drift check* is in the row Drift.
+- **Who is told** are the channels with an event for this check, and those the job names. *nobody* in amber means:
+  it is on, but you only see the result here. For disk space, certificates, backups and restore tests a channel with
+  *Any run failed* counts as well, because a finding fails the run.
+- Accounts limited to some machines do not see the page.
+
+Scripts read it with `GET /api/checks`. Everything is stored where it always was: in the settings and in the jobs.
+
+### Schedules
+
+The **Schedules** page is the timetable of all runs that start by themselves, jobs and image rebuilds
+included. It lists every cron trigger, next run first, with its last run and result (and, for a run that failed to start or was missed, the reason). The page is a read-only list;
 schedules are edited where they belong:
 
 - the schedules of your jobs (edit them in the job),
 - image rebuilds (`image:<id>`, from each image's *schedule* on the Images page),
-- the drift check (`drift`, from Settings; an interval that does not fit a cron, like 90 minutes,
+- the drift check (`drift`, from the page Checks; an interval that does not fit a cron, like 90 minutes,
   runs as a true interval),
 - the automatic update and vulnerability check (`updates`, when it is switched on under
-  *Notifications*),
+  *Checks*),
 - the nightly certificate renewal (`certificates`, 03:43; present while a certificate with
   automatic renewal exists, see [Certificates](#certificates)).
 
@@ -2726,7 +2753,7 @@ route of the API that is not on the short list below.
 | Images | `list_images`, `image_catalog`, `preview_image`, `save_image`, `delete_image` |
 | Runs | `start_job`, `get_job`, `list_jobs`, `cancel_job`, `rerun_job` |
 | Deletions that wait for a person | `list_deletions`, `get_deletion` |
-| Job definitions and schedules | `list_job_defs`, `get_job_def`, `save_job_def`, `change_job_step`, `delete_job_def`, `run_job_def`, `preview_hosts`, `list_schedules`, `cron_preview` |
+| Job definitions and schedules | `list_job_defs`, `get_job_def`, `save_job_def`, `change_job_step`, `delete_job_def`, `run_job_def`, `preview_hosts`, `list_checks`, `list_schedules`, `cron_preview` |
 | Updates and services | `get_updates`, `get_vm_updates`, `preview_image_update`, `save_image_update`, `get_vulnerabilities`, `get_service_checks`, `get_space` |
 | Connections | `list_integrations`, `list_integration_types`, `get_integration`, `save_integration`, `delete_integration`, `test_integration`, `add_dns_record`, `add_dns_machines`, `move_dns_to_job`, `adopt_dns_record`, `get_proxy`, `get_proxy_options`, `add_proxy_host`, `move_proxy_to_job`, `adopt_proxy_host`, `list_proxy_import`, `preview_proxy_import`, `import_proxy_hosts`, `get_nas`, `get_nas_overview`, `adopt_nas_item`, `list_nas_shares`, `share_nas_folder`, `add_nas_folder`, `move_nas_to_job`, `list_nas_updates` |
 | Backups of Proxer itself | `get_own_backup`, `run_own_backup`, `set_own_backup_target` |
@@ -4164,7 +4191,8 @@ the default storage and free memory for the machine (`memory_mb` gives the copy 
 
 The reports are on the same page, under **Restore tests**. A report can be copied as Markdown.
 
-**On a schedule** it is off until you tick *Test backups on a schedule* on the Backups page. That makes an ordinary job,
+**On a schedule** it is off until you press **Switch on** in the row *Restore tests* of the page
+[Checks](#10-checks-and-schedules). That makes an ordinary job,
 which you can change: two machines every Sunday, those that have waited longest. As a file it looks like this:
 
 ```yaml

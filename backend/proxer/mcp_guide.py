@@ -434,7 +434,8 @@ A job (jobs/<id>.yaml) is stages of steps; each step is an action on a host scop
 2. preview_hosts(scope) shows which machines a scope matches now. cron_preview(cron) validates a schedule and
    gives its next runs.
 3. save_job_def(job), then run_job_def(id, params) and get_job(run id, wait=50).
-4. list_schedules: every cron trigger (jobs, image rebuilds, the drift interval) with next and last run.
+4. list_checks: is a check (drift, updates, disk space, backups, ...) on, what did the last one find, who is told.
+5. list_schedules: every cron trigger (jobs, image rebuilds, the drift interval) with next and last run.
 
 Things to know
 - Prefer an existing action or a module. For what neither can do: `command` (own commands as root on every machine of

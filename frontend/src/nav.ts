@@ -37,6 +37,7 @@ const AREAS: NavArea[] = [
   { id: 'activity', label: 'Activity', icon: 'activity', pages: [
     page('runs', 'Runs', 'activity'),
     page('jobs', 'Jobs', 'jobs'),
+    page('checks', 'Checks', 'check'),
     page('schedules', 'Schedules', 'clock'),
     page('deletions', 'Deletions', 'trash'),
     page('rollout', 'Rollout', 'play'),
@@ -63,7 +64,7 @@ const SETTINGS: NavArea = { id: 'settings', label: 'Settings', icon: 'settings',
 /** Pages only admins can use. */
 const ADMIN_PAGES = new Set(['users', 'logs', 'audit'])
 /** Pages about every machine at once: closed to somebody who is limited to some (access.py). */
-const WHOLE_PAGES = new Set(['deletions', 'variables', 'schedules', 'code', 'history', 'integrations', 'certificates', 'subnets', 'dns', 'proxy', 'storage', 'settings', 'notifications'])
+const WHOLE_PAGES = new Set(['deletions', 'variables', 'checks', 'schedules', 'code', 'history', 'integrations', 'certificates', 'subnets', 'dns', 'proxy', 'storage', 'settings', 'notifications'])
 
 /** What this account sees: pages it cannot use are left out, and an area without a page as well. */
 export function navFor({ admin, limited }: NavAccess): { home: NavArea; areas: NavArea[]; settings: NavArea } {
