@@ -289,10 +289,22 @@ def _run_step(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list
         if a in PER_HOST and not hosts:
             rep.log("No machine matches the host scope")
             return True
-        if a == "deploy" and not _apply(rep, engine, step, hosts):
-            return False
-        return _per_host(rep, engine, a, [h for h in hosts if h not in (skip or [])], opts, modules, job_secrets,
-                         step.hosts.names)
+        applied, left = True, set()
+        if a == "deploy":
+            from .jobs import left_out
+
+            failed: list[str] = []
+            applied = _apply(rep, engine, step, hosts, failed)
+            if not applied:  # the machines the Proxmox part worked for still get their software
+                out = left_out(rep, failed, [])
+                if out is None:
+                    return False
+                left = out
+                for h in (h for h in hosts if h in left):
+                    rep.job.event("step_host", stage=rep.stage, step=rep.step, host=h, status="failed",
+                                  note="the Proxmox part failed")
+        rest = [h for h in hosts if h not in (skip or []) and h not in left]
+        return _per_host(rep, engine, a, rest, opts, modules, job_secrets, step.hosts.names) and applied
     if a == "apply":
         return _apply(rep, engine, step, hosts)
     if a == "plan":
@@ -351,7 +363,9 @@ def _run_step(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list
     raise EngineError(f"unknown action {a}")
 
 
-def _apply(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list[str]) -> bool:
+def _apply(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list[str],
+           failed: list[str] | None = None) -> bool:
+    """``failed``: filled with what did not work (see Engine.apply), and the machines that were not replaced."""
     if not step.hosts.all and not hosts:
         rep.log("No machine matches the host scope")
         return True
@@ -366,8 +380,11 @@ def _apply(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list[st
     ok = engine.apply(rep, ApplyOptions(
         allow_destroy=False,
         allow_replace=False,
-        only=None if step.hosts.all and not step.hosts.exclude else set(hosts)))
-    return ok and not skipped_replacements(rep, rep.job.events[mark:], in_job=True)
+        only=None if step.hosts.all and not step.hosts.exclude else set(hosts)), failed)
+    not_replaced = skipped_replacements(rep, rep.job.events[mark:], in_job=True)
+    if failed is not None:
+        failed.extend(not_replaced)
+    return ok and not not_replaced
 
 
 def _per_host(rep: StepReporter, engine: Engine, a: str, hosts: list[str], opts: dict,

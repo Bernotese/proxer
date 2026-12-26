@@ -1020,7 +1020,9 @@ It shows how a change travels, in four stages:
 
 Below the diagram you pick what to run; the stages it touches light up:
 
-- **Full rollout** (`deploy`): stage 2, then stage 3. The button you use most.
+- **Full rollout** (`deploy`): stage 2, then stage 3. The button you use most. When stage 2 fails for one
+  machine (it cannot be created, say), the others still get their software; the run counts as failed and names the
+  machines it left out.
 - **Infrastructure only** (`apply`): stage 2. Nothing runs inside the guests.
 - **Software only** (`configure`): stage 3 on the running guests. The VMs stay as they are.
 - **Dry run on guests** (`check`): stage 3 in check mode, changes nothing.
@@ -2224,7 +2226,8 @@ a machine, a job or a person. Click a run to open it.
 Only one run happens at a time. Starting a second one fails with "another job is still running";
 the UI names the run that is in the way and links to it (the API answers 409 with that run as
 `job`). A run ends as `succeeded`, `failed` or `cancelled` (**Cancel** was used; what was done up
-to then stays done). Runs are kept in `workspace/.proxer/jobs/` (the last 200) and survive
+to then stays done). Runs are kept in `workspace/.proxer/jobs/` (the last 200; of the successful
+runs of one schedule, such as the drift check, the newest 10) and survive
 restarts; a run that was going when Proxer stopped is shown as failed. A run only counts as succeeded when everything in
 it did: a skipped replacement, a plan with errors, a drift check that could not reach Proxmox or
 a failed git commit afterwards all fail it.

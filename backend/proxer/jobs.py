@@ -34,6 +34,9 @@ Action = Literal["plan", "apply", "configure", "check", "deploy", "destroy", "dr
 Status = Literal["queued", "running", "succeeded", "failed", "cancelled"]
 DONE = ("succeeded", "failed", "cancelled")
 KEEP_JOBS = 200
+# Of the runs a schedule started that succeeded, this many per schedule (same action, target and job) are kept: a
+# check every 15 minutes is 96 runs a day and must not push the last rollout out of the list.
+KEEP_ROUTINE = 10
 
 
 @dataclass
@@ -183,6 +186,23 @@ def skipped_replacements(r: Any, events: list[dict], in_job: bool = False) -> li
     return names
 
 
+# Marks of the applier that are about the whole run, not about one machine: after them a deploy configures nothing.
+APPLY_STOPS = {"replace", "cancelled"}
+
+
+def left_out(r: Any, failed: list[str], not_replaced: list[str]) -> set[str] | None:
+    """After the Proxmox part of a deploy that did not fully work: the machines its software part leaves out, or
+    None when it must not run at all (the plan was not the confirmed one, or the run was cancelled). One machine
+    that cannot be created does not keep the software from the others; the run still counts as failed."""
+    if APPLY_STOPS.intersection(failed):
+        r.log("! the Proxmox part did not run to its end: no software is configured in this run")
+        return None
+    out = {Path(name).stem for name in failed if name != "destroy"} | set(not_replaced)
+    if out:
+        r.log(f"! not configured in this run, the Proxmox part failed for them: {', '.join(sorted(out))}")
+    return out
+
+
 def _mtime(p: Path) -> float:
     try:
         return p.stat().st_mtime
@@ -249,12 +269,24 @@ class JobRunner:
             tmp.write_text(json.dumps(job.to_json()))
             tmp.replace(self.jobs_dir / f"{job.id}.json")
             with self._lock:  # other threads iterate snapshots of self.jobs taken under the same lock
+                for gone in self._routine():
+                    (self.jobs_dir / f"{gone}.json").unlink(missing_ok=True)
+                    self.jobs.pop(gone, None)
                 old = sorted(self.jobs_dir.glob("*.json"), key=_mtime)[:-KEEP_JOBS]
                 for p in old:
                     p.unlink(missing_ok=True)
                     self.jobs.pop(p.stem, None)
         except OSError as err:  # the log is still in memory; never fail a run over this
             log.warning("cannot save job %s to %s: %s", job.id, self.jobs_dir, err)
+
+    def _routine(self) -> list[str]:
+        """The runs that go first: what a schedule started and what succeeded, beyond the newest KEEP_ROUTINE of
+        the same schedule. A failed or cancelled one stays, and so does every run a person started."""
+        same: dict[tuple, list[Job]] = {}
+        for j in sorted(self.jobs.values(), key=lambda j: j.created):
+            if j.source == "schedule" and j.status == "succeeded":
+                same.setdefault((j.action, j.target, j.job_def), []).append(j)
+        return [j.id for runs in same.values() for j in runs[:-KEEP_ROUTINE]]
 
     def all(self) -> list[Job]:
         """A snapshot of the known jobs: safe to iterate while jobs start, end and are pruned."""
@@ -346,14 +378,19 @@ class JobRunner:
                 ids = o.get("destroy_vmids")
                 seen = o.get("replace_vms")
                 mark = len(job.events)
+                failed: list[str] = []
                 ok = e.apply(job, ApplyOptions(allow_destroy=bool(o.get("allow_destroy")),
                                                allow_replace=bool(o.get("allow_replace")),
                                                only=set(names) if names else None,
                                                destroy_vmids={int(x) for x in ids} if isinstance(ids, list) else None,
-                                               replace=confirmed_replaces(seen) if isinstance(seen, list) else None))
-                ok = ok and not skipped_replacements(job, job.events[mark:])
-                if job.action == "deploy" and ok:
-                    ok = not any(r.failed for r in e.configure(job, names))
+                                               replace=confirmed_replaces(seen) if isinstance(seen, list) else None),
+                             failed)
+                not_replaced = skipped_replacements(job, job.events[mark:])
+                ok = ok and not not_replaced
+                if job.action == "deploy":
+                    skip = set() if ok else left_out(job, failed, not_replaced)
+                    if skip is not None and not (names and skip.issuperset(names)):
+                        ok = not any(r.failed for r in e.configure(job, names, skip=skip)) and ok
             elif job.action in ("configure", "check"):
                 ok = not any(r.failed for r in e.configure(job, names, check_only=job.action == "check"))
             elif job.action == "destroy":

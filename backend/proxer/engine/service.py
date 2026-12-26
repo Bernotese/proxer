@@ -176,7 +176,9 @@ class Engine:
             if own:
                 c.close()
 
-    def apply(self, r: Reporter, opts: ApplyOptions) -> bool:
+    def apply(self, r: Reporter, opts: ApplyOptions, failed: list[str] | None = None) -> bool:
+        """``failed``: filled with what did not work, the names of machines and the applier's own marks
+        (``replace``, ``cancelled``, ``destroy``), for a deploy that goes on with the other machines."""
         c = self.client()
         try:
             p = self.plan(c)
@@ -216,6 +218,8 @@ class Engine:
             s = self.store.load_settings()
             applier = VMApplier(c, s, self.proxer_key(), r, on_vmid, on_address, opts, on_login, self.template_http)
             ok = applier.run(p)
+            if failed is not None:
+                failed.extend(applier.failed)
             self.open.applied(applier.done, s)
             for vp in p.vms:
                 if vp.exists and not vp.vm.is_container and vp.vm.name not in applier.failed and any(
@@ -344,7 +348,7 @@ class Engine:
     def configure(self, r: Reporter, names: list[str] | None = None, check_only: bool = False,
                   modules: list[ModuleSelection] | None = None, secrets: dict | None = None,
                   place: str | None = None, remove: bool = False, only: set[str] | None = None,
-                  stop: bool = False, addresses: bool = True) -> list[RunResult]:
+                  stop: bool = False, addresses: bool = True, skip: set[str] | None = None) -> list[RunResult]:
         """Run modules on guests. ``modules=None``: each VM's own modules (baseline first). A list: exactly
         these modules with these inputs on every VM in ``names`` (a job's own module list); ``secrets``
         then holds the stored secret inputs of that list and wins over the VM's own;
@@ -352,10 +356,11 @@ class Engine:
         there (grants.py), whoever or whatever started the run. ``only``: of the machines' modules just these
         (keys); ``remove``: run their `remove` steps instead (see remove_module);
         ``stop``: after a module that failed, the others of that machine do not run; ``addresses``: ask the addresses
-        of the machine's apps too (app-install does it itself, after it has set them up)."""
+        of the machine's apps too (app-install does it itself, after it has set them up); ``skip``: machines that are
+        left out whatever ``names`` says (a deploy whose Proxmox part failed for them)."""
         baseline = self.store.load_baseline()
         vms = [v for v in self.store.list_machines() if (names is None or v.name in names)
-               and (modules is not None or self.store.selections(v, baseline))]
+               and v.name not in (skip or ()) and (modules is not None or self.store.selections(v, baseline))]
         if names is None:
             vms = [v for v in vms if v.started]
         if not vms or modules == []:
