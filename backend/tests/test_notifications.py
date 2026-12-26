@@ -575,6 +575,8 @@ def test_missed_schedule(env):  # noqa: F811
     secret(c)
     got = ntfy_sink(c)
     save(c, NTFY)
+    s = c.get("/api/settings").json()
+    c.put("/api/settings", json={**s, "parallel_runs": 1})  # with several a due schedule queues
     c.put("/api/job-defs/nightly", json=jobdef(triggers={"schedules": ["0 3 * * *"]}))
     sched, busy = c.main.scheduler, c.main.runner.busy
     c.main.runner.busy = lambda: True

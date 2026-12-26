@@ -532,7 +532,7 @@ class _Runner:
     def busy(self):
         return self.is_busy
 
-    def submit_pipeline(self, jd, source="ui", actor=None, params=None):
+    def submit_pipeline(self, jd, source="ui", actor=None, params=None, queue=False):
         from proxer.jobs import Job
 
         self.n += 1
@@ -540,7 +540,7 @@ class _Runner:
         self.jobs[j.id] = j
         return j
 
-    def submit(self, action, target=None, options=None, source="ui", actor=None):
+    def submit(self, action, target=None, options=None, source="ui", actor=None, queue=False):
         from proxer.jobs import Job
 
         self.n += 1

@@ -98,7 +98,7 @@ class Engine:
         self.on_services: Callable[[list[dict]], None] | None = None
         self.certbot = None  # tests put a fake runner here (engine/certs.py: Runner)
         self.health_sleep: Callable[[float], None] = time.sleep  # the pause of a staged update's health check
-        # The callbacks above read and write state of their own, and machines can be checked side by side
+        # The callbacks above read and write state of their own, and machines and runs can go side by side
         self._telling = threading.Lock()
 
     # --- plumbing -------------------------------------------------------------
@@ -252,6 +252,8 @@ class Engine:
                     self.store.save_outputs(out)
             self.status.clear()
             for name, entry in list(self.store.load_outputs().items()):
+                if opts.only is not None and name not in opts.only:
+                    continue  # another run may be creating it right now
                 vm = self.store.try_vm(name)  # a broken file is reported by the plan, not fatal here
                 if vm and vm.vmid and isinstance(entry, dict) and entry.get("vm_id") != vm.vmid:
                     self.store.record_address(name, vm.vmid, [])
@@ -315,9 +317,10 @@ class Engine:
                     self.service_state.forget(vp.vm.name)
                     self.space_state.forget(vp.vm.name)
                     self.open.destroyed(vp.vm.name)
-                    out = self.store.load_outputs()
-                    out.pop(vp.vm.name, None)
-                    self.store.save_outputs(out)
+                    with self.store.lock:
+                        out = self.store.load_outputs()
+                        out.pop(vp.vm.name, None)
+                        self.store.save_outputs(out)
                 except ProxmoxError as e:
                     r.log(f"✘ {vp.vm.name}: {e}")
                     ok = False
@@ -1366,7 +1369,8 @@ class Engine:
             r.log(f"  ≠ {it['vm']} {what}: {it.get('note') or ''}".rstrip(": "))
         if self.on_drift:
             try:
-                self.on_drift(r, before, report, guests, cancelled(r))
+                with self._telling:
+                    self.on_drift(r, before, report, guests, cancelled(r))
             except Exception as e:  # noqa: BLE001 - a notification never fails the check
                 log.warning("notification about drift failed: %s", type(e).__name__)
         return report

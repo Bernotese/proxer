@@ -1,8 +1,9 @@
 """Runs schedules: cron triggers of job definitions (jobs/<id>.yaml), image `schedule:` fields and the
 drift interval.
 
-A due trigger starts a job. If another job is running, it waits and starts as soon as the runner is
-free (up to 30 minutes late); after that the run is recorded as missed. Waiting triggers are kept in
+A due trigger starts a job. If another one is in the way, it waits in the runner's queue. With one run
+at a time it waits here and starts as soon as the runner is free (up to 30 minutes late); after that the
+run is recorded as missed. Waiting triggers are kept in
 ``.proxer/schedules.json`` (status ``pending``), so a restart does not lose them, and the state of a
 started trigger is updated with the run's final status once it ends.
 """
@@ -209,6 +210,11 @@ class Scheduler:
             for sid, st in state.items():
                 if isinstance(st, dict) and st.get("status") == "pending" and st.get("due"):
                     self.pending.setdefault(sid, float(st["due"]))
+                elif isinstance(st, dict) and st.get("status") == "started" and st.get("due"):
+                    job = getattr(self.runner, "jobs", {}).get(st.get("job"))
+                    if job in getattr(self.runner, "interrupted", []) and job.never_started:  # it was in the queue
+                        self.pending.setdefault(sid, float(st["due"]))
+                        st["status"] = "pending"
         self._record_results(state)
         minute = now.replace(second=0, microsecond=0).timestamp()
         started = []
@@ -244,7 +250,9 @@ class Scheduler:
                                f"Another run was busy for more than {LATE_LIMIT // 60} min")
                 self.pending.pop(sid)
                 continue
-            if self.runner.busy() or before is not None and due > before:
+            # With several runs at once there may never be a moment without one: it queues like any other run.
+            queue = getattr(self.runner, "several", False)
+            if not queue and self.runner.busy() or before is not None and due > before:
                 continue
             try:
                 if sc.job_def:
@@ -255,10 +263,11 @@ class Scheduler:
                     from .pipelines import resolve_params
 
                     job = self.runner.submit_pipeline(jd, source="schedule", actor="scheduler",
-                                                      params=resolve_params(jd, {}))
+                                                      params=resolve_params(jd, {}), queue=queue)
                 else:
                     opts = {"guests": True, **sc.options} if sc.action == "drift" else dict(sc.options)
-                    job = self.runner.submit(sc.action, sc.target, opts, source="schedule", actor="scheduler")
+                    job = self.runner.submit(sc.action, sc.target, opts, source="schedule", actor="scheduler",
+                                             queue=queue)
             except RuntimeError:
                 continue  # busy after all: try again on the next tick
             except ValueError as e:

@@ -226,7 +226,7 @@ the workspace holds at that moment, so existing jobs keep running.
 | `cron.py` | Five-field cron plus `@hourly/@daily/@weekly/@monthly`. |
 | `service.py` | The `Engine` object that jobs, the scheduler and the API call. |
 
-`jobs.py` runs one run at a time and keeps the last 200 runs (log and events) across restarts; of the runs a
+`jobs.py` starts the runs (which go together: [below](#runs-at-the-same-time)) and keeps the last 200 runs (log and events) across restarts; of the runs a
 schedule started that succeeded, only the newest 10 per schedule, so a check every few minutes does not push the
 last rollout out. A run
 (`/api/jobs`, a "job" in the API) is an ad-hoc action or a run of a job definition
@@ -234,11 +234,12 @@ last rollout out. A run
 action with strict models (`models.check_options`); a skipped replacement, plan errors, a failed
 drift check or a failed git commit afterwards fail the run. Cancel is cooperative (between
 machines and steps, and before every further VM a run would destroy; the destroy that already
-started is finished). Starting a run while another is running or waiting answers 409 with
+started is finished). Starting a run while another one is in the way answers 409 with
 `{"detail": "another job is still running", "job": {id, action, target}}`.
 
 With `queue: true` (what every button of the UI sends) that run waits instead: status `queued`, `waiting: true`,
-`position` (1 = next) and `waits_for`, the run right in front of it (null when the account may not see that one).
+`position` (1 = first), `waits_for`, the run it waits for, and `waits_why` (both null when the account may not see that
+one; no reason with one run at a time, where it is always the run right in front).
 The queue is first in, first out and holds 20 runs (`MAX_WAITING`); one more gets the 409. A run that does the
 same as one that waits is answered with the waiting one, whoever started that, unless another run on the same target
 waits in between or the job definition was changed. When the turn of a run comes, the account has to exist and to have
@@ -247,10 +248,39 @@ what decides who sees the run. A job definition runs as it was
 when the run was started, and not at all when it was deleted meanwhile. Everything else is read when the run starts, as
 always. Cancel takes a waiting run out of the queue; with `waiting: true` it does only that and answers 409 when the run
 has started meanwhile. The queue does not survive a restart: its runs end as failed, with
-a line that says they had not started. The scheduler, the certificates' deploy jobs and the trigger tokens do not
-queue. When a run ends, `JobRunner.idle` has its turn before the next waiting run: the deploy job of a changed
+a line that says they had not started. Those a schedule or a changed certificate had started are due again. Trigger tokens
+do not queue. With one run at a time the scheduler and the certificates' deploy jobs do not either: when a run ends, `JobRunner.idle` has its turn before the next waiting run: the deploy job of a changed
 certificate goes first, and so does a schedule that was due before the first waiting run was started. Without that the
-queue would leave the scheduler no gap.
+queue would leave the scheduler no gap. With several runs at once there may never be a moment without a run, so both queue
+like everybody else.
+
+#### Runs at the same time
+
+`parallel_runs` in proxer.yaml (default 2, 1 to 8) says how many runs go at once; `1` is one after the other. `claims.py`
+works out what a run has for itself (`Claim`), and two runs go together only when it is certain that they do not meet:
+
+| Run | Goes together with |
+|---|---|
+| reads: `plan`, `check`, `drift`, `updates`, `service-check`, `space-check`, `dns-`, `proxy-`, `nas-`, `pbs-check`, the step `wait` | everything that reads, and changes to machines it does not look at. Without a target, or when it is about a connection, it looks at all of them. Two drift checks do not go together (one report), nor two update checks of one machine (apt locks its lists) |
+| changes named machines: `configure`, `apply`, `deploy`, `power`, `upgrade`, the step `command` | changes to other machines |
+| `vm-backup` of named machines | what reads other machines. Not with a change: the backup storage may be on the machine that is changed |
+| everything else | nothing |
+
+Alone go therefore: every action not named here (`destroy`, `*-apply`, restore, restore test, image build, certificates,
+rename, apps, module removal, the steps `http` and `backup`), a change without a target or with `allow_destroy` /
+`allow_replace`, a change to a physical host or to the machine behind a connection, and an `apply` or `deploy` step on all
+machines. The other machine of an app, and one whose name or address is in the module inputs, count as looked at. What
+cannot be worked out goes alone, and so does a new action until it is in a table.
+
+The queue keeps its order between runs that meet: a run starts when there is room and it is in conflict neither with one
+that is going nor with an earlier one that waits. So a run that needs everything is not passed for ever by small ones. A
+claim is worked out when a run is about to start and holds until it ends; a job definition whose machines are others by the
+time it begins stops with an error.
+
+What runs share has a lock: the state files and the git commits (`Store.lock`), the notes of `openchanges.py`, the
+notifications (`Engine._telling`), a free VM ID from the question to the request that takes it (`vms._NEW_VMID`), the
+download of a container template. A rename still needs a moment without any run (`JobRunner.quiet`). The commit at the end
+of a run takes everything that differs, so it may hold a file another run has just written.
 
 Inside a run, what only reads takes several machines at once (`engine/parallel.py`, `parallel_machines` in proxer.yaml,
 default 4): the loops of `Engine.updates_check`, `space`, `services` and `configure(check_only=True)` (so `drift` too)
@@ -761,8 +791,8 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET, PUT, DELETE | `/api/app-sets`, `/api/app-sets/{id}`; POST `/api/app-sets/check` | The app sets of the workspace, one folder per version |
 | POST | `/api/app-sets/running`, `/api/app-sets/draft` | What runs in Docker on a machine; a set made from it or from a compose file, saved nowhere and without its passwords |
 | GET, POST | `/api/app-sets/{id}/share`, `.../archive`, `.../submit` | What others would get, the archive for another Proxer, the pull request to the hub (admins) |
-| POST | `/api/jobs` `{action, target, options, queue}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `service-check`, `space-check` (options `max_used`, `storages`), `module-remove` (target = machine, `options.module`), `app-install` (`options.backup`), `app-remove` (target = app id), `image-build`, `power`, `updates`, `upgrade`, `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply`, `nas-check`, `nas-apply`, `pbs-check`, `pbs-apply` (target = connection id), `vm-backup` (target = machine or none = every one, `options.storage`, `options.mode`), `vm-restore` (target = machine; `options.backup`, `options.allow_overwrite`), `certificate` (target = certificate id or none = every enabled one, `options.force`). 409 with the running `job` when another run is in progress. `configure`, `check`, `power` and `updates` take several machines as `options.machines` instead of a target; `vm-rename` (target = the new name, `options.old`) is started by the rename |
-| GET | `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/stream` | Runs, one run with log, events and pipeline state, live SSE. A waiting run has `position` and `waits_for` |
+| POST | `/api/jobs` `{action, target, options, queue}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `service-check`, `space-check` (options `max_used`, `storages`), `module-remove` (target = machine, `options.module`), `app-install` (`options.backup`), `app-remove` (target = app id), `image-build`, `power`, `updates`, `upgrade`, `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply`, `nas-check`, `nas-apply`, `pbs-check`, `pbs-apply` (target = connection id), `vm-backup` (target = machine or none = every one, `options.storage`, `options.mode`), `vm-restore` (target = machine; `options.backup`, `options.allow_overwrite`), `certificate` (target = certificate id or none = every enabled one, `options.force`). 409 with the `job` that is in the way when it cannot start now. `configure`, `check`, `power` and `updates` take several machines as `options.machines` instead of a target; `vm-rename` (target = the new name, `options.old`) is started by the rename |
+| GET | `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/stream` | Runs, one run with log, events and pipeline state, live SSE. A waiting run has `position`, `waits_for` and `waits_why` |
 | POST | `/api/jobs/{id}/cancel`, `/api/jobs/{id}/rerun` | Cooperative cancel, or take a waiting run out of the queue (`{waiting}`: only that); run again (`{queue}`) |
 | GET/PUT/DELETE | `/api/job-defs`, `/api/job-defs/{id}` | Job definitions with last runs, next run, token state |
 | POST | `/api/job-defs/{id}/step` `{step, options}` | Change the options of one declaring step (`step`: as it is now), or remove it (`options: null`), without touching the rest; 409 when the job does not have it any more |

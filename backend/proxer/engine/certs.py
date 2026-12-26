@@ -412,11 +412,20 @@ def run(engine: Any, r: Reporter, target: str | None = None, force: bool = False
 
 
 # --- the rollout hook ---------------------------------------------------------------------------
+_STARTING = threading.Lock()  # the end of a run and a tick of the scheduler must not both start one
+
+
 def start_pending_deploys(store: Store, runner: Any) -> str | None:
     """Start the ``deploy`` job of certificates that changed, one job at a time, when no run is in
     progress. Called when a run ends and on every scheduler tick, so nothing is lost when the runner
     is busy or Proxer restarts. Returns the id of the run it started."""
-    if runner.busy():
+    with _STARTING:
+        return _start_pending_deploys(store, runner)
+
+
+def _start_pending_deploys(store: Store, runner: Any) -> str | None:
+    queue = getattr(runner, "several", False)  # as in the scheduler: there may never be a moment without a run
+    if not queue and runner.busy():
         return None
     pending = {cid: st["deploy_pending"] for cid, st in store.load_certificate_state().items()
                if isinstance(st, dict) and st.get("deploy_pending")}
@@ -433,7 +442,7 @@ def start_pending_deploys(store: Store, runner: Any) -> str | None:
         from ..pipelines import resolve_params
 
         job = runner.submit_pipeline(jd, source="certificate", actor="certificate:" + ",".join(ids),
-                                     params=resolve_params(jd, {}))
+                                     params=resolve_params(jd, {}), queue=queue)
         started = job.id
         values.update(deploy_job=job.id, deploy_error="")
         log.info("certificate(s) %s changed: started job %s (run %s)", ", ".join(ids), job_id, job.id)
@@ -445,6 +454,13 @@ def start_pending_deploys(store: Store, runner: Any) -> str | None:
     for cid in ids:
         _update_state(store, cid, **values)
     return started
+
+
+def deploy_again(store: Store, job: Any) -> None:
+    """The deploy job of a certificate waited for its turn when Proxer stopped: it is due again."""
+    for cid, st in list(store.load_certificate_state().items()):
+        if isinstance(st, dict) and st.get("deploy_job") == job.id and not st.get("deploy_pending"):
+            _update_state(store, cid, deploy_pending=job.job_def)
 
 
 # --- the Certbot hooks (proxer acme-hook auth|cleanup) -----------------------------------------

@@ -93,7 +93,7 @@ class Tool:
 
 S = {"type": "string"}
 OBJ = {"type": "object"}
-QUEUE = {"type": "boolean", "description": "while another run is in progress: wait for it instead of HTTP 409"}
+QUEUE = {"type": "boolean", "description": "when another run is in the way: wait for it instead of HTTP 409"}
 B = {"type": "boolean"}
 INT = {"type": "integer"}
 CREATE = {"type": "boolean", "description": "true: refuse (409) when one with this name or id exists, instead of "
@@ -612,7 +612,7 @@ TOOLS: list[Tool] = [
                       "the run stops before it changes anything when its own plan replaces something else. "
                       "Only here: the steps of a job definition refuse both. list_actions has the option "
                       "schema of every action. Returns the run at once; follow it with get_job(id, wait=50). "
-                      "HTTP 409 = another run is in progress (the answer names it); with queue = true the run "
+                      "HTTP 409 = another run is in the way (the answer names it); with queue = true the run "
                       "waits for it instead.",
          "POST", lambda a: "/api/jobs",
          {"action": {"type": "string", "enum": ["plan", "apply", "configure", "check", "deploy", "destroy", "drift",
@@ -635,7 +635,7 @@ TOOLS: list[Tool] = [
     Tool("get_job", "One run: status (queued, running, succeeded, failed, cancelled), stages, structured results "
                     "and the last log lines. wait = seconds to wait for the run to end before answering (at most "
                     f"{MAX_WAIT}); call it again while the status is queued or running. waiting = it is in the queue, "
-                    "at `position`, behind the run in `waits_for`.", "GET",
+                    "at `position`, and waits for the run in `waits_for`; `waits_why` has the reason.", "GET",
          lambda a: f"/api/jobs/{_q(a['id'])}",
          {"id": S, "tail": {"type": "integer", "minimum": 1, "maximum": 5000, "description": "log lines, default 200"},
           "wait": {"type": "integer", "minimum": 0, "maximum": MAX_WAIT}},

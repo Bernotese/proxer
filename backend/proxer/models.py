@@ -2202,6 +2202,9 @@ class Settings(BaseModel):
     # On how many machines a run that only reads (check, drift, updates, service and space check) works at the same
     # time. 1 = one after the other. Runs that change something always take one machine after the other.
     parallel_machines: int = Field(4, ge=1, le=16)
+    # How many runs may go at the same time. Only runs that cannot get in each other's way do (proxer/claims.py):
+    # those that only read, and changes to different machines. 1 = one run at a time.
+    parallel_runs: int = Field(2, ge=1, le=8)
     # Before a VM is replaced (destroyed and built again) Proxer looks for its newest backup on the backup
     # storages of Proxmox. "warn": plan and run say what was found; "block": without a backup that is at
     # most replace_backup_max_age_hours old the VM is not replaced (also when the storages cannot be

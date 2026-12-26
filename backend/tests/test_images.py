@@ -218,14 +218,14 @@ class FakeRunner:
     def busy(self):
         return self.is_busy
 
-    def submit(self, action, target=None, options=None, source="ui", actor=None):
+    def submit(self, action, target=None, options=None, source="ui", actor=None, queue=False):
         self.submitted.append((action, target, source))
 
         class J:
             id = f"job{len(self.submitted)}"
         return J()
 
-    def submit_pipeline(self, jd, source="ui", actor=None, params=None):
+    def submit_pipeline(self, jd, source="ui", actor=None, params=None, queue=False):
         return self.submit("pipeline", jd.id, None, source)
 
 

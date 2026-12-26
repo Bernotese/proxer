@@ -644,7 +644,7 @@ class OneRunner:
     def busy(self):
         return False
 
-    def submit_pipeline(self, jd, source="ui", actor=None, params=None):
+    def submit_pipeline(self, jd, source="ui", actor=None, params=None, queue=False):
         self.submitted.append(jd.id)
         return SimpleNamespace(id=f"job{len(self.submitted)}")
 

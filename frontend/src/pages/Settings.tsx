@@ -131,6 +131,7 @@ export default function SettingsPage({ section }: { section?: string }) {
               <Field label="Drift check every (min)" hint="0 = off"><input type="number" min={0} value={s.drift_interval_min} onChange={(e) => set({ drift_interval_min: Number(e.target.value) })} /></Field>
               <Field label="Service checks every (min)" hint="Do the services answer? 0 = only in runs"><input type="number" min={0} max={1440} value={s.service_check_interval_min} onChange={(e) => set({ service_check_interval_min: Number(e.target.value) })} /></Field>
               <Field label="Machines checked at once" hint="For runs that only read: checks, drift, updates, space. 1 = one after the other"><input type="number" min={1} max={16} value={s.parallel_machines} onChange={(e) => set({ parallel_machines: Number(e.target.value) })} /></Field>
+              <Field label="Runs at the same time" hint="Only runs that cannot get in each other's way. 1 = one at a time"><input type="number" min={1} max={8} value={s.parallel_runs} onChange={(e) => set({ parallel_runs: Number(e.target.value) })} /></Field>
             </div>
             <div className="row gap">
               <Field label="Backup before a VM is replaced" hint="A replace deletes the VM with its disks. Proxer looks for its newest backup on Proxmox's backup storages; if they cannot be read, the answer is “unknown”.">

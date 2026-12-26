@@ -9,7 +9,7 @@ import Settings from './Settings'
 const SETTINGS = {
   proxmox_endpoint: 'https://pve.example:8006/', proxmox_insecure: false, default_node: 'pve', default_storage: 'local-lvm',
   default_bridge: 'vmbr0', ssh_user: 'proxer', default_ssh_keys: [], proxer_storage: 'proxer', storage_mount: '/mnt/proxer-storage',
-  proxmox_pool: null, template_vmid_min: 9000, template_vmid_max: 9999, drift_interval_min: 15, parallel_machines: 4, updates_interval_hours: 0,
+  proxmox_pool: null, template_vmid_min: 9000, template_vmid_max: 9999, drift_interval_min: 15, parallel_machines: 4, parallel_runs: 2, updates_interval_hours: 0,
   alerts: { discord_webhook_secret: null, mention: null, min_severity: 'high' }, notifications: [], acme_email: null,
   default_image: '', default_layout: { root_gb: 32, disks: [] }, public_url: null, log_level: null, templates: {}, git_remote: { url: null, branch: 'main' },
   hub: { sources: ['https://hub.example/index.json', 'https://mirror.example/index.json'], refresh_hours: 6 },

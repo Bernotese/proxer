@@ -50,7 +50,7 @@ match.
 | **Deploy** | Apply, then configure. This is the one you use most. |
 | **Check** | Runs the modules in check mode. It reports what would change and changes nothing. |
 | **Drift** | Differences between the spec and reality, for example when someone changed a VM by hand in Proxmox. |
-| **Run** | One execution of an action (plan, apply, deploy, configure, check, drift, image build, power, updates, upgrade) or of a job definition, with a live log. Only one run is in progress at a time. |
+| **Run** | One execution of an action (plan, apply, deploy, configure, check, drift, image build, power, updates, upgrade) or of a job definition, with a live log. Runs that [cannot get in each other's way](#several-runs-at-once) go at the same time. |
 | **Job** | A job definition: a saved pipeline in `jobs/<id>.yaml` that you run by hand, on a schedule or from a webhook. |
 
 The full list of terms is in the [glossary](#glossary) below.
@@ -70,7 +70,7 @@ The UI, the API and this guide use these words in one meaning each.
 | Word | Meaning |
 |---|---|
 | **Job** (job definition) | A saved pipeline, `jobs/<id>.yaml`: stages of steps, with triggers. Listed under Activity > Jobs, in the card **Job definitions**. API: `/api/job-defs`. |
-| **Run** | One execution with a log and a status (`queued`, `running`, `succeeded`, `failed`, `cancelled`). One run goes at a time; one that is started meanwhile waits for it (**waiting**). Either a run of a job definition or an **ad-hoc run** of a single action started from a page, the CLI or the API. API: `/api/jobs` (the API calls a run a "job" for historical reasons). |
+| **Run** | One execution with a log and a status (`queued`, `running`, `succeeded`, `failed`, `cancelled`). Runs that cannot get in each other's way go at the same time; any other waits for its turn (**waiting**). Either a run of a job definition or an **ad-hoc run** of a single action started from a page, the CLI or the API. API: `/api/jobs` (the API calls a run a "job" for historical reasons). |
 | **Plan** | What an apply would change on Proxmox, computed without changing anything. Shown as stage 2 of the Rollout page; also `proxer plan` and `GET /api/plan`. There is no separate Plan button. |
 | **Apply** | Carry out the plan on Proxmox. Rollout page: "Infrastructure only". |
 | **Configure** | Run the modules inside the guests (check each step, fix what differs). Rollout page: "Software only". On a machine or host the button is **Apply software**. |
@@ -528,6 +528,7 @@ Proxer can configure the guest. Add your own key here too, so that you can log i
 | Drift check every (min) | 15 | `0` turns the automatic drift check off |
 | Service checks every (min) | 5 | How often the [service checks](#service-checks-does-it-really-answer) are asked (`service_check_interval_min`, at most 1440); `0`: only in runs |
 | Machines checked at once | 4 | On how many machines a run that only reads works at the same time (`parallel_machines`, 1 to 16), see [Runs](#several-machines-at-once); `1`: one after the other |
+| Runs at the same time | 2 | How many runs go at once when they cannot get in each other's way (`parallel_runs`, 1 to 8), see [Runs](#several-runs-at-once); `1`: one run at a time |
 | Backup before a VM is replaced | Show the last backup and warn | What Proxer does about backups before it replaces a VM (`replace_backup`: `warn`, `block`, `off`), see [the last backup before a replace](#the-last-backup-before-a-replace) |
 | Current means at most (hours) | 24 | How old the newest backup may be to count (`replace_backup_max_age_hours`) |
 | Public URL | empty | How people reach Proxer (e.g. `https://proxer.lab:8443`); links in notifications |
@@ -564,7 +565,7 @@ only their names. For a self-signed certificate paste its CA under **TLS certifi
 | Any run failed | Every failed run: started by hand, by a schedule, over the API, as a job, or cut short by a restart of Proxer. Cancelled runs are not reported. A drift or update check that keeps failing on its schedule is reported once, until it worked again |
 | Image build failed, Certificate renewal failed, Backup failed | The same for this kind of work only, also when a job lets the step fail and goes on. *Backup failed* covers Proxer's own nightly backup too |
 | Restore test failed | A [restore test](#restore-test-does-the-backup-really-work) found something wrong, or could not be carried out |
-| Schedule missed | A scheduled job waited more than 30 minutes for another run, or could not start. The same schedule is reported at most every 12 hours; a drift check that had to wait is not reported |
+| Schedule missed | A scheduled job waited more than 30 minutes for another run (only with one run at a time or a full queue), or could not start. The same schedule is reported at most every 12 hours; a drift check that had to wait is not reported |
 | Git mirror failed | The first background push to the [git remote](#git-remote) that fails, until one works again |
 | Login locked | An address was locked out after five failed logins; at most one message in 15 minutes |
 | Deletion waits for approval | An API token asked to delete something and [a person has to decide](#deletions-that-need-your-approval). Sent once per request |
@@ -1157,8 +1158,8 @@ start (too many runs wait already), the dialog stays open and says so: "Spec sav
 already shows the new desired state. **Shut down again** then starts only the run; the spec is
 not saved a second time.
 
-While another run is in progress, a new one waits for it (see [The Jobs page](#the-jobs-page)). Only when 20 runs
-wait already it cannot start; the message then names the run in progress and links to it
+When another run is in the way, a new one waits for it (see [The Jobs page](#the-jobs-page)). Only when 20 runs
+wait already it cannot start; the message then names the run in the way and links to it
 ("Another job is still running: drift. Open that run").
 
 **Configure** without a target (from the CLI or a schedule) only runs on VMs that are marked
@@ -2313,14 +2314,13 @@ a machine, a job or a person. Click a run to open it.
   stops the run after the machines in work or the current step; **Rerun** starts it again (a job definition
   as it is now, with the same parameters).
 
-Only one run happens at a time. When you start a second one, it waits: its page and the **Runs** page
-say **waiting** and for which run, and it starts by itself when its turn comes, first come, first
-served. It works with the machines and settings that are saved when it starts. Only the steps of a job
+Up to two runs go at the same time, but only when they [cannot get in each other's way](#several-runs-at-once). Any
+other run waits: its page and the **Runs** page say **waiting**, for which run and why, and it starts by itself when its
+turn comes, first come, first served. It works with the machines and settings that are saved when it starts. Only the steps of a job
 are those it had when you pressed the button; an edit counts for the next run. **Take back** removes it from the queue; nothing of it was
 done. Pressing the same button twice does not make it wait twice. Up to 20 runs can wait; one more
-is refused with "Another job is still running" and a link to the run that is going. A schedule that
-was due before the waiting runs goes before them. The queue does not survive a restart of Proxer: a run that
-still waited then is shown as failed, and its log says that it had not started. Over the API a run waits
+is refused with "Another job is still running" and a link to the run that is in the way. The queue does not survive a restart of Proxer: a run that
+still waited then is shown as failed, and its log says that it had not started; one from a schedule starts again. Over the API a run waits
 only with `"queue": true`; without it the answer is 409 with the run in the way as `job`, and a job's trigger
 token always gets that answer.
 
@@ -2330,6 +2330,22 @@ runs of one schedule, such as the drift check, the newest 10) and survive
 restarts; a run that was going when Proxer stopped is shown as failed. A run only counts as succeeded when everything in
 it did: a skipped replacement, a plan with errors, a drift check that could not reach Proxmox or
 a failed git commit afterwards all fail it.
+
+#### Several runs at once
+
+| These go at the same time | These wait for each other |
+|---|---|
+| Runs that only read: plan, check, drift, updates, space, service checks | A change and a run that looks at the same machine, or at all of them |
+| Changes to different machines: apply software, rollout, power, updates | Two changes to the same machine |
+| A backup of one machine and a check of another | A backup and any change |
+
+Everything else goes alone: destroying, replacing or restoring a machine, image builds, certificates, renames, apps, DNS
+records, proxy hosts and NAS shares, a rollout of all machines, and changes to a physical host or to a machine others rely
+on (the one behind a connection, such as your DNS server). When Proxer is not sure, a run goes alone. A machine that is
+named in the settings of another one's software is not changed while that one is.
+
+*Settings › Engine › Runs at the same time* changes the number (1 to 8); `1` is one run after the other. Nobody jumps
+the queue: a new run does not start before one that waits already and works on the same machines.
 
 #### Several machines at once
 
@@ -2486,9 +2502,11 @@ schedules are edited where they belong:
 - the nightly certificate renewal (`certificates`, 03:43; present while a certificate with
   automatic renewal exists, see [Certificates](#certificates)).
 
-A due trigger that cannot start because another run is busy waits up to 30 minutes, also across a
-restart of Proxer; after that it is recorded as *missed*. A job that is disabled while it waits is
-not started.
+A due trigger that cannot start because another run is in the way waits in the queue like any other run; after a
+restart of Proxer it starts again when it was due less than 30 minutes ago. With one run at a time (*Runs at the same
+time* is `1`), or when the queue is full, it waits outside of it for up to 30 minutes and goes before the runs that were
+started after it was due; after that it is recorded as *missed*. A job that is disabled while it waits like this is not
+started.
 
 **From Proxer 0.3:** the entries of `schedules.yaml` are moved into job definitions on the first
 start (one job per entry, one step, the cron as its schedule). An entry with options that are not
@@ -2657,7 +2675,7 @@ shows what goes, which disks or data are lost, which token asked and when the re
 - **Reject** drops it. Without an answer it ends after 24 hours.
 - Before it runs, Proxer looks again. If it would delete something else by now, for example because the machine has
   another disk, nothing happens and the request is dropped.
-- While another run is in progress, the request keeps waiting; approve it again later. An approved run never goes into the
+- While another run is in the way, the request keeps waiting; approve it again later. An approved run never goes into the
   queue: the runs before it could change what it deletes.
 - You can decide what you could delete yourself: admins and operators, and for a secret whoever may write in its
   environment. Who may not list that environment does not see the request. Accounts limited to
@@ -2785,7 +2803,7 @@ agent its own token so you can revoke it alone.
 | `GET /api/open-changes` | What is saved but not rolled out yet, per machine |
 | `GET /api/rollout[?vm=]` | Rollout preview by stage (spec, Proxmox, guests, verify) |
 | `POST /api/mcp` | MCP server (JSON-RPC) for AI agents, see above |
-| `POST /api/jobs` | Start an ad-hoc run: `{"action": "deploy", "target": "web01", "options": {}}`. 409 while another run is in progress; the body names it (`job: {id, action, target}`). With `"queue": true` the run waits instead (`waiting`, `position`, `waits_for`); 409 then only when 20 runs wait already |
+| `POST /api/jobs` | Start an ad-hoc run: `{"action": "deploy", "target": "web01", "options": {}}`. 409 when another run is in the way; the body names it (`job: {id, action, target}`). With `"queue": true` the run waits instead (`waiting`, `position`, `waits_for`, `waits_why`); 409 then only when 20 runs wait already |
 | `GET /api/jobs/{id}`, `GET /api/jobs/{id}/stream` | Result of a run (`status`: `queued`, `running`, `succeeded`, `failed`, `cancelled`), live log (Server-Sent Events) |
 | `POST /api/jobs/{id}/cancel`, `POST /api/jobs/{id}/rerun` | Cancel a run (it stops after the current machine or step; a waiting one never starts); start it again |
 | `GET /api/job-defs`, `PUT /api/job-defs/{id}`, `POST /api/job-defs/{id}/run` | Job definitions; create or change one; start a run of it |
@@ -3347,7 +3365,7 @@ written. The log of a single run (what a job did on which machine) is on the run
 | Configure: "cannot reach …" | SSH failed. Check that the VM's user matches, that Proxer's key is in the VM, and the firewall. Test with `sudo -u proxer ssh -i /etc/proxer/ssh/id_ed25519 proxer@<ip>` in the container. |
 | `Host key verification failed` after recreating a VM | Proxer forgets the key itself when it creates, replaces or destroys a VM. For a VM rebuilt outside Proxer, delete `workspace/.proxer/ssh/known_hosts/<name>-<vmid>` in the container. |
 | Plan: "not managed: tag missing" | An imported VM that Proxer may not touch yet. Open the machine and choose **Let Proxer manage this VM…**, or leave it read-only. |
-| "another job is still running" | Only one run at a time. In the UI a new run waits, so this means that 20 runs wait already; over the API send `"queue": true` to wait, and with a full queue try again later or take a waiting run back. The message links to the run that is in the way: wait for it or cancel it. |
+| "another job is still running" | The new run cannot go [at the same time](#several-runs-at-once) as one that is going or waiting. In the UI a new run waits, so this means that 20 runs wait already; over the API send `"queue": true` to wait, and with a full queue try again later or take a waiting run back. The message links to the run that is in the way: wait for it or cancel it. |
 | A run shows "interrupted" | Proxer restarted during the run. Open the Rollout page (or run `proxer plan`) to see where things stand, then start it again. |
 | A page shows an internal error after a hand edit | A YAML file in the workspace is invalid. Check `git -C /var/lib/proxer/workspace diff` and fix or revert it. |
 | Login locked | Wait 15 minutes, or run `systemctl restart proxer` in the container. `proxer passwd` sets a new password. |

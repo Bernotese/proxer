@@ -1,6 +1,6 @@
 """Job definitions (jobs/<id>.yaml) as pipelines: stages of steps, each an engine action on a host set.
 
-A run is an ordinary Job (one at a time, see jobs.py). It reports its structure first (``pipeline``
+A run is an ordinary Job (see jobs.py). It reports its structure first (``pipeline``
 event) and then ``stage``, ``step`` and ``step_host`` events with a status each, and a ``section``
 event whenever the log switches to another stage/step/host, so the UI can draw the pipeline and
 show the log of one box. Stages run in order, steps of a stage one after the other. A failed step
@@ -22,6 +22,7 @@ from collections import defaultdict, deque
 from pathlib import Path
 from typing import Any
 
+from . import claims
 from .access import run_machines
 from .engine import EngineError, cancelled, freesteps
 from .engine.parallel import each
@@ -195,6 +196,9 @@ def run_pipeline(job: Any, engine: Engine, jd: JobDef, params: dict[str, Any]) -
     struct = _structure(jd, vms)
     limit = getattr(job, "limited_to", None)
     if limit is not None and any({*st["hosts"], *st["skipped_hosts"]} - limit for s in struct for st in s["steps"]):
+        raise EngineError("the machines of this job changed while it was started; start it again")
+    claim = getattr(job, "claim", claims.ALONE)  # next to other runs: only what they were compared with
+    if not claim.alone and not claim.covers(claims.of_job(engine.store, jd, params, vms)):
         raise EngineError("the machines of this job changed while it was started; start it again")
     # exactly the machines this run works on, before it says anything: who sees it depends on them
     job.machines = run_machines("pipeline", jd.id, jd, lambda: vms)

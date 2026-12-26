@@ -192,7 +192,7 @@ def register(app: FastAPI, *, deletions: Deletions, judge: Judge, tokens: Any, n
             code, answer = 500, None
         detail = answer.get("detail") if isinstance(answer, dict) else None
         if code == 409 and isinstance(answer, dict) and "job" in answer:
-            raise back(409, "another run is in progress; approve it again when that has ended")
+            raise back(409, "another run is in the way; approve it again when that has ended")
         if code >= 400:
             auditlog.note(outcome="failed")
             return end(status="failed", error=str(detail or f"HTTP {code}")[:500])

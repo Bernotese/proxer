@@ -181,6 +181,7 @@ class OpenChanges:
         def change(d: dict[str, dict]) -> None:
             for vp in vps:
                 e = d.setdefault(vp.vm.name, {"guest": {}})
+                e.pop("exists", None)  # the plan of a run beside this one may have looked before it was created
                 e["infra"] = infra_of(vp.vm, s, self.proxer_key())
         self._edit(change)
 

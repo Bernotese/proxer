@@ -23,7 +23,7 @@ Words
 - module: software or configuration for a guest (docker, nginx, ...): YAML steps that check first and fix only
   what differs. Modules come from the hub or are written in the workspace.
 - baseline: the modules every machine gets before its own.
-- run: one execution of an action (plan, apply, configure, deploy, ...). One run at a time.
+- run: one execution of an action (plan, apply, configure, deploy, ...).
 - job: a job definition, a saved pipeline of stages and steps with schedules and triggers. A run of a job is
   still a run.
 - connection: a link to another application (DNS server, Nginx Proxy Manager, TrueNAS,
@@ -225,11 +225,12 @@ start_job(action, target, options) starts a run and returns it at once. list_act
 what `target` means and the JSON Schema of its options. Options are strict: unknown keys and "false" as a
 string are refused.
 
-One run at a time. While another run is in progress start_job answers HTTP 409 and names it. Either call it again
-with queue=true (also rerun_job and run_job_def): the run then waits for its turn, `position` and `waits_for` say where
-it is, and get_job(id, wait=50) follows it. It plans when it starts, not when it was queued. HTTP 409 with queue=true
-means that 20 runs wait already. Or wait for the other run with get_job(its id, wait=50) and decide then; that is
-better when your next step depends on what it finds. cancel_job only when the user wants a run stopped, or (with
+Runs that only read, and changes to different machines, go at the same time (at most `parallel_runs` of the settings).
+Everything else waits for its turn. When another run is in the way start_job answers HTTP 409 and names it. Either call
+it again with queue=true (also rerun_job and run_job_def): the run then waits, `position`, `waits_for` and `waits_why`
+say for what, and get_job(id, wait=50) follows it. It plans when it starts, not when it was queued. HTTP 409 with
+queue=true means that 20 runs wait already. Or wait for the other run with get_job(its id, wait=50) and decide then;
+that is better when your next step depends on what it finds. cancel_job only when the user wants a run stopped, or (with
 waiting=true) to take back one of yours that still waits.
 
 Follow a run
