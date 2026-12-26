@@ -4110,16 +4110,16 @@ a folder on a disk, an NFS or an SMB share. While no backup server is connected,
 1. **Allow backups on a storage.** In Proxmox under **Datacenter > Storage**, edit a storage of the type Directory, NFS
    or SMB/CIFS and add **Backup** to its content. Best take one that is not on the disk the machines are on.
 2. **Give Proxer the right.** Proxmox hides a storage from Proxer that it may not use, so enter the ID of the storage on the
-   card. It shows a command: run it once as root on the Proxmox host. It creates the role `ProxerBackup` and gives it to
-   Proxer for the machines in its pool and this one storage. When no pool is set under **Settings**, it covers every
-   machine on Proxmox, and the card says so.
+   card (under **Another storage?** when it lists one already). It shows a command: run it once as root on the Proxmox
+   host. It creates the role `ProxerBackup` and gives it to Proxer for the machines in its pool and this one storage.
+   When no pool is set under **Settings**, it covers every machine on Proxmox, and the card says so.
 3. **Back up all now**, or **Back up now** in the menu of a machine. With several storages you choose one on the card. In a
    cluster a machine can only go to a storage that its node has.
 4. **On a schedule:** create a job with the step **Machine backup** and enter the storage there (option `storage`).
 
 What is different from a backup server:
 
-- Every backup is a whole archive, so it needs a multiple of the space.
+- Every backup is a whole archive (compressed with zstd), so it needs a multiple of the space.
 - Nothing verifies the backups. The [restore test](#restore-test-does-the-backup-really-work) works here too.
 - **Nothing thins them out.** Proxer never deletes a backup, and a full storage makes the next one fail. Do it in Proxmox, for
   example with `pvesm prune-backups <storage> --keep-last 7` as a cron job of root on the host. This covers every

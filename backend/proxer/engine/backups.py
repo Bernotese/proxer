@@ -373,13 +373,29 @@ class VmBackup:
         r.event("vm-backup", vm=m.name, status="running")
         started = time.time()
         # remove=0: thinning out is the backup server's job, vzdump must not do it with other numbers
-        upid = c.post(f"/nodes/{node}/vzdump", vmid=m.vmid, storage=storage, mode=mode, remove=0,
-                      **{"notes-template": note})
+        try:
+            upid = c.post(f"/nodes/{node}/vzdump", vmid=m.vmid, storage=storage, mode=mode, remove=0,
+                          **self._packed(c, node, storage), **{"notes-template": note})
+        except ProxmoxError as e:
+            if "Permission check failed" in str(e):  # this one is refused before there is a task
+                raise EngineError(_explain(f"no right to write to {storage}", ["Permission check failed"])) from e
+            raise
         tail = self.follow(r, c, node, str(upid), m.name)
         for line in tail:
             r.log(f"    {line}")
         r.log(f"✔ {m.name}: backed up in {_duration(time.time() - started)}")
         r.event("vm-backup", vm=m.name, status="succeeded", seconds=round(time.time() - started))
+
+    @staticmethod
+    def _packed(c: ProxmoxClient, node: str, storage: str) -> dict[str, str]:
+        """Proxmox writes archives uncompressed unless it is told otherwise. A backup server packs by itself."""
+        try:
+            rows = c.get(f"/nodes/{node}/storage") or []
+        except ProxmoxError as e:
+            log.debug("the type of storage %s is not known: %s", storage, e)
+            return {}
+        kind = next((s.get("type") for s in rows if s.get("storage") == storage), None)
+        return {"compress": "zstd"} if kind and kind != "pbs" else {}
 
     def follow(self, r: Reporter, c: ProxmoxClient, node: str, upid: str, name: str) -> list[str]:
         """Wait for a vzdump task with a progress line now and then; returns its result lines. A cancelled run
