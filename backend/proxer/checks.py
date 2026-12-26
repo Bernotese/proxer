@@ -7,13 +7,14 @@ machine is asked. Not here: runs that change something, image rebuilds and other
 """
 from __future__ import annotations
 
+import time
 from collections.abc import Iterable
 from typing import Any, NamedTuple
 
 from .engine import certs
 from .engine.service import Engine
 from .jobs import DONE
-from .models import JobDef
+from .models import Host, JobDef, Machine
 from .notifications import NOT_COMPARED
 from .store import Store
 
@@ -23,7 +24,7 @@ class Info(NamedTuple):
     text: str
     href: str  # the page that shows what it found
     actions: tuple[str, ...]  # a job with one of these steps does it too
-    events: tuple[str, ...]  # of a channel (models.NOTIFY_EVENTS)
+    events: tuple[str, ...]  # of a channel (models.NOTIFY_EVENTS): those that tell of a finding
     setting: tuple[str, str, int] | None = None  # (key in proxer.yaml, unit, highest value); 0 = off
 
 
@@ -38,7 +39,7 @@ CHECKS: dict[str, Info] = {
     "space": Info("Disk space", "How full the disks of the machines and the storages of Proxmox are", "#/storage",
                   ("space-check",), ("space_low", "run_failed")),
     "certificates": Info("Certificates", "Renews certificates in time", "#/certificates", ("certificate",),
-                         ("certificate_failed", "certificate_issued", "run_failed")),
+                         ("certificate_failed", "run_failed")),
     "backups": Info("Backups", "Backs up the machines and says when one fails", "#/backups", ("vm-backup",),
                     ("backup_failed", "run_failed")),
     "restore-tests": Info("Restore tests", "Does a backup really work? Restores one as an isolated copy, checks it "
@@ -65,7 +66,8 @@ class Checks:
         self.settings = store.load_settings()
         self.jobs = store.list_jobdefs()
         self.runs = sorted((r for r in runs if r.status in DONE), key=lambda r: -r.created)
-        self.machines = {m.name for m in store.list_machines()}
+        self.specs = store.list_machines()
+        self.machines = {m.name for m in self.specs}
 
     def report(self) -> list[dict[str, Any]]:
         return [self._row(ident, info) for ident, info in CHECKS.items()]
@@ -77,37 +79,60 @@ class Checks:
         automatic = ident == "certificates"
         on = bool(every or timed) or (automatic and any(s["id"] == ident for s in self.schedules))
         checked, result = getattr(self, "_" + ident.replace("-", "_"))()
-        run = next((r for r in self.runs if r.action in info.actions or r.job_def in {j.id for j in jobs}), None)
+        run, status = next(((r, s) for r in self.runs if (s := self._status(r, info.actions))), (None, None))
         due = {j.id for j in timed}
         nxt = [s["next"] for s in self.schedules
                if s["next"] and (s["job_def"] in due if s["job_def"] else s["id"] == ident)]
         ended = (run.finished or run.created) if run else 0
         # a result can be newer than the last run: service checks are asked without one
-        last = {"at": ended, "run": run.id, "status": run.status} if run and ended >= (checked or 0) else \
+        last = {"at": ended, "run": run.id, "status": status} if run and ended >= (checked or 0) else \
             {"at": checked, "run": None, "status": None} if checked else None
-        if ident == "services" and every and checked:
-            nxt.append(checked + every * 60)
+        if ident == "services" and every:  # each machine has its own time (ServiceMonitor.run_due)
+            views = [self.engine.service_state.view(n) for n in self.machines]
+            nxt += [max((v["checked"] or 0) + every * 60, time.time()) for v in views if v["checks"]]
         return {
             "id": ident, "title": info.title, "text": info.text, "href": info.href, "on": on, "automatic": automatic,
             "setting": {"key": info.setting[0], "value": every, "unit": info.setting[1], "max": info.setting[2]}
             if info.setting else None,
             "jobs": [{"id": j.id, "name": j.name or j.id, "enabled": j.enabled, "schedules": j.triggers.schedules,
                       "also": sorted(self._steps(j) - {*info.actions})} for j in jobs],
+            "actions": [*info.actions],
             "next": min(nxt) if nxt else None,
             "last": last,
             "result": result, "events": [*info.events], "channels": self._told(info.events, timed),
         }
 
     @staticmethod
+    def _status(run: Any, actions: tuple[str, ...]) -> str | None:
+        """How the check went in this run, None when it was not part of it: the steps the run had count, not those its
+        job has today, and not what else the job did."""
+        if run.action in actions:
+            return run.status
+        got = [st.get("status") for stage in (run.pipeline or {}).get("stages", []) for st in stage.get("steps", [])
+               if st.get("action") in actions and (st.get("status") in ("succeeded", "failed") or st.get("started"))]
+        return next((s for s in ("failed", "cancelled") if s in got), "succeeded") if got else None
+
+    def _checkable(self, m: Machine) -> bool:
+        """Whether an update check logs in to the machine at all, as far as the workspace knows."""
+        if isinstance(m, Host):
+            return m.enabled and self.store.host_connected(m)
+        return bool(m.vmid and m.started and not m.appliance)
+
+    @staticmethod
     def _steps(jd: JobDef) -> set[str]:
         return {st.action for stage in jd.stages for st in stage.steps}
 
     def _told(self, events: tuple[str, ...], jobs: list[JobDef]) -> list[str]:
-        """The channels that hear of a finding: through their events, or because a job of the check names them. The
-        webhooks of before 0.21 count until the next start makes channels of them."""
-        named = {c.channel for j in jobs for c in j.notify.channels if c.on}
+        """The channels that hear of a finding: through their events, or because a job of the check names them
+        for a run that failed (one named for success alone says nothing of a finding). The webhooks of before 0.21
+        count until the next start makes channels of them."""
+        def fails(on: list[str]) -> bool:
+            return "failure" in on or "always" in on
+
+        named = {c.channel for j in jobs for c in j.notify.channels if fails(c.on)}
         out = [c.name for c in self.settings.notifications if {*events} & {*c.events} or c.name in named]
-        old = any(j.notify.discord for j in jobs) or ("vulns" in events and self.settings.alerts.discord_webhook_secret)
+        old = any(j.notify.discord and fails(j.notify.discord.on) for j in jobs) or \
+            ("vulns" in events and self.settings.alerts.discord_webhook_secret)
         return [*out, *(["Discord"] if old else [])]
 
     # --- what the last one found: (when, result) -----------------------------------------------------
@@ -137,8 +162,10 @@ class Checks:
         sums = [r.get("summary") or {} for r in reps if not r.get("error")]
         waiting = [s.get("packages", 0) + s.get("images_outdated", 0) + s.get("images_newer", 0) for s in sums]
         # not checked at all, or only in part: neither may read "up to date"
-        failed = {n for n, r in reports.items() if r.get("error") or r.get("apt_error") or r.get("docker_error")} | \
-            {n for n, r in scans.items() if r.get("error")}
+        failed = {n for n, r in reports.items() if r.get("error") or r.get("apt_error") or r.get("docker_error")
+                  or (r.get("summary") or {}).get("images_unknown") or n not in scans}
+        failed |= {n for n, r in scans.items() if r.get("error") or any(i.get("error") for i in r.get("images") or [])}
+        never = [m.name for m in self.specs if m.name not in reports and self._checkable(m)]
         severe = sum(v.get("critical", 0) + v.get("high", 0) for v in vulns)
         text = []
         if sum(waiting):
@@ -148,6 +175,8 @@ class Checks:
                         + (f" ({severe} high or critical)" if severe else ""))
         if failed:
             text.append(f"{_n(len(failed), 'machine')} not fully checked")
+        if never:
+            text.append(f"{_n(len(never), 'machine')} not checked yet")
         return when, _result("warn", ", ".join(text)) if text else _result("ok", "Everything is up to date")
 
     def _services(self) -> tuple[float | None, dict | None]:
@@ -166,6 +195,8 @@ class Checks:
     def _space(self) -> tuple[float | None, dict | None]:
         data = self.engine.space_state.load()
         rows = [r for n, r in data["machines"].items() if n in self.machines]
+        where = " and ".join([*([_n(len(rows), "machine")] if rows else []),
+                              *(["the storages of Proxmox"] if data["storages"] else [])])
         rows += [data["storages"]] if data["storages"] else []
         if not rows:
             return None, None
@@ -175,7 +206,7 @@ class Checks:
         if failed:
             text.append(f"{failed} not read")
         return _newest(r.get("checked") for r in rows), \
-            _result("warn", ", ".join(text)) if text else _result("ok", "Enough space")
+            _result("warn", ", ".join(text)) if text else _result("ok", f"Enough space on {where}")
 
     def _certificates(self) -> tuple[float | None, dict | None]:
         state = self.store.load_certificate_state()
@@ -193,12 +224,19 @@ class Checks:
 
     def _backups(self) -> tuple[float | None, dict | None]:
         for r in self.runs:
+            status = self._status(r, CHECKS["backups"].actions)
+            if not status:
+                continue
             ends = {e["vm"]: e["status"] for e in list(r.events)
                     if e.get("type") == "vm-backup" and e.get("status") in ("succeeded", "failed")}
+            failed = sorted(n for n, s in ends.items() if s == "failed")
+            when = r.finished or r.created
+            if failed:
+                return when, _result("bad", f"Failed: {', '.join(failed)}")
+            if status == "failed":  # before the first machine, e.g. Proxmox did not answer
+                return when, _result("bad", "The last backup failed")
             if ends:
-                failed = sorted(n for n, s in ends.items() if s == "failed")
-                return r.finished or r.created, _result("bad", f"Failed: {', '.join(failed)}") if failed else \
-                    _result("ok", f"{_n(len(ends), 'machine')} backed up")
+                return when, _result("ok", f"{_n(len(ends), 'machine')} backed up")
         return None, None
 
     def _restore_tests(self) -> tuple[float | None, dict | None]:

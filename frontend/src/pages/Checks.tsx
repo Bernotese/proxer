@@ -36,21 +36,22 @@ export function everyText(n: number, unit: 'minutes' | 'hours'): string {
 export default function Checks() {
   const { admin, canWrite } = useRole()
   const [rows, setRows] = useState(() => seen<{ checks: CheckRow[] }>('/api/checks')?.checks ?? null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)  // of a change
+  const [loading, setLoading] = useState<string | null>(null)  // of the list, gone with the next answer
   const [busy, setBusy] = useState<string | null>(null)
   const [said, setSaid] = useState<string | null>(null)
-  const load = useCallback(() => api.checks().then((r) => setRows(r.checks)), [])
+  const load = useCallback(() => api.checks().then((r) => { setRows(r.checks); setLoading(null) }), [])
   useEffect(() => {
-    const get = () => { load().catch((e) => setError((e as Error).message)) }
+    const get = () => { load().catch((e) => setLoading((e as Error).message)) }
     get()
     const t = window.setInterval(get, 15000)
     return () => window.clearInterval(t)
   }, [load])
   const change = async (c: CheckRow, work: () => Promise<unknown>) => {
     setBusy(c.id); setError(null); setSaid(null)
-    try { await work(); await load(); setSaid(`${c.title}: saved`) } catch (e) { setError((e as Error).message) } finally { setBusy(null) }
+    try { await work(); await load(); setSaid(`${c.title}: saved`) } catch (e) { setError((e as Error).message); load().catch(() => {}) } finally { setBusy(null) }
   }
-  if (!rows) return error ? <ErrorBox error={error} /> : <PageSkeleton title="Checks" />
+  if (!rows) return loading ? <ErrorBox error={loading} /> : <PageSkeleton title="Checks" />
   return (
     <>
       <header className="page-head">
@@ -59,7 +60,7 @@ export default function Checks() {
           <p className="muted">What Proxer looks at by itself, again and again. A change here is saved at once, with a commit. When runs start is under <a href="#/schedules">Schedules</a>, who is told under <a href="#/notifications">Notifications</a>.</p>
         </div>
       </header>
-      <ErrorBox error={error} />
+      <ErrorBox error={error ?? loading} />
       {said && <p className="status-line" role="status"><Led tone="ok" />{said}</p>}
       <Card>
         <table className="table fold">
@@ -83,25 +84,43 @@ export default function Checks() {
   )
 }
 
+const same = (a: string[], b: string[]) => a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n')
+
 function HowOften({ c, admin, canWrite, busy, change }: { c: CheckRow; admin: boolean; canWrite: boolean; busy: boolean; change: (work: () => Promise<unknown>) => void }) {
   const s = c.setting
   const start = STARTERS[c.id]
+  const [own, setOwn] = useState<string | null>(null)  // an interval that is not in the list, while it is typed
   const setEvery = (value: number) => change(async () => {
     const now = await api.settings()  // on top of what is stored: another page may have saved meanwhile
     return api.saveSettings({ ...now, [s!.key]: value } as Settings)
   })
-  const setJob = (id: string, enabled: boolean) => change(async () => api.saveJobDef({ ...(await api.jobDef(id)).job, enabled }))
+  const setJob = (row: CheckRow['jobs'][number], enabled: boolean) => change(async () => {
+    const { job } = await api.jobDef(row.id)
+    // the job as this row shows it, or nothing: somebody may have changed or replaced it meanwhile
+    const steps = new Set<string>(job.stages.flatMap((x) => x.steps.map((y) => y.action)))
+    const also = [...steps].filter((a) => !c.actions.includes(a))
+    if (job.enabled !== row.enabled || also.length === steps.size || !same(also, row.also) || !same(job.triggers.schedules, row.schedules))
+      throw new Error(`The job ${row.name} was changed meanwhile. Nothing was saved: look at the row again.`)
+    return api.saveJobDef({ ...job, enabled })
+  })
   return (
     <div className="stack tight">
       {s && (admin
-        ? <select aria-label={`${c.title}: how often`} value={s.value} disabled={busy} onChange={(e) => setEvery(Number(e.target.value))}>
+        ? own === null ? <select aria-label={`${c.title}: how often`} value={s.value} disabled={busy} onChange={(e) => e.target.value === 'own' ? setOwn(String(s.value || '')) : setEvery(Number(e.target.value))}>
           {[...new Set([...CHOICES[s.unit], s.value])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{everyText(n, s.unit)}</option>)}
+          <option value="own">another interval…</option>
         </select>
+          : <form className="row gap center" onSubmit={(e) => { e.preventDefault(); setOwn(null); setEvery(Number(own)) }}>
+            <input type="number" className="narrow" aria-label={`${c.title}: every how many ${s.unit}`} min={1} max={s.max} step={1} required autoFocus value={own} onChange={(e) => setOwn(e.target.value)} />
+            <span className="muted small">{s.unit}</span>
+            <button type="submit" className="small" disabled={busy}>Save</button>
+            <button type="button" className="small" onClick={() => setOwn(null)}>Cancel</button>
+          </form>
         : <span>{everyText(s.value, s.unit)}</span>)}
       {c.automatic && <span>{c.on ? 'automatic, every night' : 'automatic, once there is a certificate'}</span>}
       {c.jobs.map((j) => (
         <div key={j.id} className="small">
-          <label className="check"><input type="checkbox" aria-label={`Job ${j.name}`} checked={j.enabled} disabled={!canWrite || busy} onChange={(e) => setJob(j.id, e.target.checked)} /> <span>{j.schedules.length > 0 ? j.schedules.map(describeCron).join(', ') : 'without a schedule'}</span></label>
+          <label className="check"><input type="checkbox" aria-label={`Job ${j.name}`} checked={j.enabled} disabled={!canWrite || busy} onChange={(e) => setJob(j, e.target.checked)} /> <span>{j.schedules.length > 0 ? j.schedules.map(describeCron).join(', ') : 'without a schedule'}</span></label>
           <div className="muted">job <a href={`#/jobs/def/${encodeURIComponent(j.id)}`}>{j.name}</a>{j.also.length > 0 && `, which also does ${j.also.join(', ')}`}</div>
         </div>
       ))}

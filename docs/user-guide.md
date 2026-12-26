@@ -2489,10 +2489,13 @@ last ran, what it found, and which notification channels are told. A change ther
 | Backups | A job with the step *Backup*. The [setup](#21-backups-of-the-machines) creates it | off |
 | Restore tests | A job with the step *Restore test*. **Switch on** creates `restore-test` | off |
 
-- An interval is a setting, so only an admin can change it. Whoever may edit jobs can switch a job on and off.
+- *another interval…* in the list takes any number. An interval is a setting, so only an admin can change it. Whoever may edit jobs can switch a job on and off.
 - A job may do more than the check. The page says so, and switching it off stops all of it.
 - A job with the step for a check counts too: a nightly job with *Drift check* is in the row Drift.
-- **Who is told** are the channels with an event for this check, and those the job names. *nobody* in amber means:
+- **Last result** says when it covers only a part: machines that were never checked, or an image whose registry did
+  not answer, are named and the lamp is amber.
+- **Who is told** are the channels with an event for this check, and those the job names for a failure (a channel
+  named for *success* alone does not count). *nobody* in amber means:
   it is on, but you only see the result here. For disk space, certificates, backups and restore tests a channel with
   *Any run failed* counts as well, because a finding fails the run.
 - Accounts limited to some machines do not see the page.

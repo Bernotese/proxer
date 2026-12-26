@@ -4,6 +4,7 @@ import time
 from test_api import WEB, env, run  # noqa: F401 - pytest fixture
 
 from proxer.checks import CHECKS
+from proxer.jobs import Job
 from proxer.models import NOTIFY_EVENTS, Settings
 
 
@@ -118,10 +119,68 @@ def test_a_check_that_saw_only_a_part_is_not_up_to_date(env):  # noqa: F811
     c, store = env, env.main.store
     c.put("/api/vms/web01", json=WEB)
     now, clean = time.time(), {"packages": 0}
-    for update, scan, state in (({}, {}, "ok"), ({"apt_error": "no network"}, {}, "warn"),
+    unknown = {"summary": {"packages": 0, "images_unknown": 1}}
+    for update, scan, state in (({}, {}, "ok"), (unknown, {}, "warn"),
+                                ({}, {"images": [{"error": "its OS is not covered"}]}, "warn"),
+                                ({"apt_error": "no network"}, {}, "warn"),
                                 ({"docker_error": "not running"}, {}, "warn"), ({}, {"error": "failed"}, "warn")):
         store._save_json("updates.json", {"web01": {"checked": now, "summary": clean, **update}})
         store._save_json("vulns.json", {"web01": {"checked": now, **scan}})
         got = rows(c)["updates"]["result"]
         assert got["state"] == state
         assert got["text"] == ("Everything is up to date" if state == "ok" else "1 machine not fully checked")
+
+    # no scan at all, and a machine that was never asked
+    store._save_json("vulns.json", {})
+    assert rows(c)["updates"]["result"]["text"] == "1 machine not fully checked"
+    store._save_json("vulns.json", {"web01": {"checked": now}})
+    c.put("/api/vms/web02", json={**WEB, "name": "web02", "vmid": 122})
+    c.put("/api/vms/off", json={**WEB, "name": "off", "vmid": 123, "started": False})
+    assert rows(c)["updates"]["result"] == {"state": "warn", "text": "1 machine not checked yet"}
+
+
+def past(c, ident, age, steps, status="succeeded", events=()):
+    """A run of a job that is over, with the steps it had."""
+    j = Job(id=f"{ident}-{age}", action="pipeline", target=ident, job_def=ident, status=status,
+            created=time.time() - age, finished=time.time() - age + 1, events=[*events])
+    j.pipeline = {"name": ident, "stages": [{"name": "s", "status": status, "steps": [
+        {"name": a, "action": a, "status": s} for a, s in steps]}]}
+    c.main.runner.jobs[j.id] = j
+    return j
+
+
+def test_a_run_counts_for_the_steps_it_had(env):  # noqa: F811
+    c = env
+    job(c, "nightly", "upgrade", more=("vm-backup",))
+    past(c, "nightly", 50, [("upgrade", "succeeded")])
+    assert rows(c)["backups"]["last"] is None and rows(c)["backups"]["result"] is None  # the backup step is newer
+    past(c, "nightly", 40, [("vm-backup", "succeeded"), ("upgrade", "failed")], "failed",
+         [{"type": "vm-backup", "vm": "web01", "status": "succeeded"}])
+    got = rows(c)["backups"]
+    assert got["last"]["status"] == "succeeded" and got["result"] == {"state": "ok", "text": "1 machine backed up"}
+    past(c, "nightly", 35, [("upgrade", "failed"), ("vm-backup", "skipped")], "failed")
+    assert rows(c)["backups"]["last"]["run"] == "nightly-40"
+    # it ended before the first machine: an older success is no answer
+    past(c, "nightly", 30, [("vm-backup", "failed")], "failed")
+    got = rows(c)["backups"]
+    assert got["last"]["status"] == "failed" and got["result"] == {"state": "bad", "text": "The last backup failed"}
+
+
+def test_a_channel_for_success_alone_hears_of_no_finding(env):  # noqa: F811
+    c = env
+    c.post("/api/secrets", json={"name": "hooks/a", "value": "http://10.0.0.9/x", "kind": "url"})
+    settings(c, notifications=[{"type": "webhook", "secret": "hooks/a", "name": "jobs", "events": []}])
+    for on, told in (("success", []), ("always", ["jobs"])):
+        job(c, "disk", "space-check", notify={"channels": [{"channel": "jobs", "on": [on]}]})
+        assert rows(c)["space"]["channels"] == told
+
+
+def test_the_next_service_check_is_that_of_the_machine_that_waits_longest(env):  # noqa: F811
+    c, now = env, time.time()
+    for n, vmid, ago in (("web01", 121, 200), ("web02", 122, 10)):
+        c.put(f"/api/vms/{n}", json={**WEB, "name": n, "vmid": vmid})
+        c.main.engine.service_state.add(n, "web", {"name": "w", "type": "tcp", "target": "80", "status": "ok",
+                                                   "reason": "", "ms": 1, "checked": now - ago})
+        data = c.main.engine.service_state.load(n)
+        c.main.engine.service_state._save(n, {**data, "checked": now - ago})
+    assert abs(rows(c)["services"]["next"] - (now - 200 + 300)) < 2

@@ -452,6 +452,7 @@ export type CheckRow = {
   id: string; title: string; text: string; href: string; on: boolean; automatic: boolean
   setting: { key: string; value: number; unit: 'minutes' | 'hours'; max: number } | null  // in the settings; 0 = off
   jobs: { id: string; name: string; enabled: boolean; schedules: string[]; also: string[] }[]
+  actions: string[]  // a job with one of these steps does the check
   next: number | null; last: { at: number | null; run: string | null; status: string | null } | null
   result: { state: 'ok' | 'warn' | 'bad'; text: string } | null; events: string[]; channels: string[]
 }
