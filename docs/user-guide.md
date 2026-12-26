@@ -527,6 +527,7 @@ Proxer can configure the guest. Add your own key here too, so that you can log i
 | Template VM IDs from / to | 9000–9999 | Range for image build VMs and templates |
 | Drift check every (min) | 15 | `0` turns the automatic drift check off |
 | Service checks every (min) | 5 | How often the [service checks](#service-checks-does-it-really-answer) are asked (`service_check_interval_min`, at most 1440); `0`: only in runs |
+| Machines checked at once | 4 | On how many machines a run that only reads works at the same time (`parallel_machines`, 1 to 16), see [Runs](#several-machines-at-once); `1`: one after the other |
 | Backup before a VM is replaced | Show the last backup and warn | What Proxer does about backups before it replaces a VM (`replace_backup`: `warn`, `block`, `off`), see [the last backup before a replace](#the-last-backup-before-a-replace) |
 | Current means at most (hours) | 24 | How old the newest backup may be to count (`replace_backup_max_age_hours`) |
 | Public URL | empty | How people reach Proxer (e.g. `https://proxer.lab:8443`); links in notifications |
@@ -2309,7 +2310,7 @@ a machine, a job or a person. Click a run to open it.
 - **Run view:** the pipeline with a lamp per stage, step and machine, updated live. Click a step
   or a machine to see only its part of the log. The log is split into collapsible sections per
   step and machine (successful long sections start collapsed) and has a filter box. **Cancel**
-  stops the run after the current machine or step; **Rerun** starts it again (a job definition
+  stops the run after the machines in work or the current step; **Rerun** starts it again (a job definition
   as it is now, with the same parameters).
 
 Only one run happens at a time. When you start a second one, it waits: its page and the **Runs** page
@@ -2329,6 +2330,15 @@ runs of one schedule, such as the drift check, the newest 10) and survive
 restarts; a run that was going when Proxer stopped is shown as failed. A run only counts as succeeded when everything in
 it did: a skipped replacement, a plan with errors, a drift check that could not reach Proxmox or
 a failed git commit afterwards all fail it.
+
+#### Several machines at once
+
+A run that only reads works on up to four machines at the same time: check, drift check, update check (with the
+vulnerability scan), space check and service check, also as a step of a job. *Settings › Engine › Machines checked at
+once* changes the number; `1` takes one after the other. Then the log of a machine appears in one piece when that
+machine is done, so the order is the one in which they finish. After **Cancel** no further machine starts, and those in
+work are finished. A run that changes something (configure, deploy, upgrade, backup, restore) always takes one machine
+after the other.
 
 ### Triggers
 

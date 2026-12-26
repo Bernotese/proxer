@@ -142,6 +142,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
     dnscheck.py          Minimal DNS client: is a TXT record on the zone's authoritative name servers
     space.py             Space check: disks of the machines (df) and storages of Proxmox, the last result
     servicechecks.py     Service checks of a module (http, tcp, service, command): lint, script, asking
+    parallel.py          Several machines at once (`each`), only for what reads; `Settings.parallel_machines`
     ssh.py               OpenSSH client wrapper, one shared connection per guest (LocalConnection for tests)
     cron.py              Cron parser; service.py: the Engine object used by API, jobs and scheduler
   tests/                 pytest; fakepve.py = in-memory Proxmox VE 9 API via httpx.MockTransport;
