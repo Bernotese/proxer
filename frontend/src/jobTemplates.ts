@@ -82,7 +82,7 @@ export function openPoints(t: JobTemplate, jd: JobDef, known: Known): OpenPoint[
   }
   for (const s of steps) {
     const n = blocker(known.features?.find((f) => f.id === featureOf(s)))
-    if (n) out.push({ text: `Step “${s.name}” fails until this is there: ${n.text}${n.detail && ` (${n.detail})`}.`, href: n.href, action: n.action })
+    if (n) out.push({ text: `Step “${s.name}” fails until this is there: ${n.text}${n.detail && ` (${n.detail})`}.${s.action === 'vm-backup' ? ' Or name a storage of Proxmox in the step.' : ''}`, href: n.href, action: n.action })
   }
   const hours = t.main === 'updates' ? known.settings?.updates_interval_hours : 0
   if (hours) out.push({ text: `Proxer already looks for updates every ${hours} hours by itself. One of the two is enough.`, href: '#/notifications', action: 'Open Notifications' })
