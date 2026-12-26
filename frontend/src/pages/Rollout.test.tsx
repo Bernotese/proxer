@@ -13,7 +13,7 @@ vi.mock('../api', () => ({
     vms: () => vms(), hosts: () => hosts(),
   },
 }))
-const role = { me: null, canWrite: true, can: (..._: unknown[]): boolean => true, limited: false, admin: true, role: 'admin' }
+const role = { me: null, canWrite: true, can: (() => true) as (machine?: unknown) => boolean, limited: false, admin: true, role: 'admin' }
 const ADMIN = { ...role }
 vi.mock('../me', () => ({ useRole: () => role }))
 
