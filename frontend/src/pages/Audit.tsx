@@ -53,12 +53,6 @@ export default function Audit() {
   const filtered = !!(q || actor || area)
   return (
     <>
-      <header className="page-head">
-        <div>
-          <h1>Audit log</h1>
-          <p>Who changed or started what, newest first: in the web UI, over the API or MCP, on the command line or on a schedule. What a change looked like is in the commit it links to.</p>
-        </div>
-      </header>
       <ErrorBox error={error} />
       {(filtered || !!data?.entries.length) && (
         <div className="toolbar audit-tools">

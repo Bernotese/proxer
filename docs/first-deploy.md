@@ -148,7 +148,7 @@ on the image (e.g. `0 4 * * 0`, Sundays 04:00) to rebuild it weekly.
    the Proxmox settings and the module steps.
 3. **Review rollout** opens the Rollout page. Stage 2 is the plan: it lists the changes
    (`create web01`). Nothing is changed yet.
-4. **Full rollout** (the `deploy` action; button **Deploy web01**) clones the template, sets CPU/RAM/network/cloud-init, grows the disk, starts the
+4. **Roll out web01** (the `deploy` action) clones the template, sets CPU/RAM/network/cloud-init, grows the disk, starts the
    VM, waits for the guest agent to report an address, writes the VM ID back into the spec,
    then runs the modules over SSH (after cloud-init has finished).
 
