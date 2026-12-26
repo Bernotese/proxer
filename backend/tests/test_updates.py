@@ -357,7 +357,7 @@ def test_upgrade_schedule_runs_for_all(env):  # noqa: F811
     row = next(x for x in r.json() if x["id"] == "job:weekly-upgrade:0")
     assert row["action"] == "pipeline" and row["job_def"] == "weekly-upgrade"
     started = c.main.scheduler.run_due(datetime(2026, 12, 13, 4, 0))  # a Sunday
-    assert started == ["job:weekly-upgrade:0"]
+    assert started == ["job:weekly-upgrade:0", "drift"]  # the drift check is due as well, and queues when it has to
     job = c.main.runner.jobs[c.main.store.load_schedule_state()["job:weekly-upgrade:0"]["job"]]
     assert job.action == "pipeline" and job.job_def == "weekly-upgrade" and job.source == "schedule"
     step = c.main.store.get_jobdef("weekly-upgrade").stages[0].steps[0]
