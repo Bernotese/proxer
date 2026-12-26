@@ -1,0 +1,45 @@
+[
+  {"group": "Machines", "actions": [
+    {"id": "plan", "label": "Plan", "line": "What an apply would change (read-only)"},
+    {"id": "apply", "label": "Apply", "line": "Create and change the VMs on Proxmox"},
+    {"id": "deploy", "label": "Deploy", "line": "Apply on Proxmox, then configure the guests"},
+    {"id": "power", "label": "Power", "line": "Start, stop, shut down or reboot the machines"},
+    {"id": "image-build", "label": "Image build", "line": "Build a new template version of an image"},
+    {"id": "drift", "label": "Drift check", "line": "Compare Proxmox and the guests with the spec (read-only)"}
+  ]},
+  {"group": "Software", "actions": [
+    {"id": "configure", "label": "Configure", "line": "Run modules on the guests (check, then fix)"},
+    {"id": "check", "label": "Check", "line": "What the modules would change (read-only)"},
+    {"id": "service-check", "label": "Service check", "line": "Do the services of the modules answer? (read-only)"}
+  ]},
+  {"group": "Updates", "actions": [
+    {"id": "updates", "label": "Update check", "line": "Look for pending packages and container images (read-only)"},
+    {"id": "upgrade", "label": "Upgrade", "line": "Install packages and container images, reboot if wanted"}
+  ]},
+  {"group": "Network", "actions": [
+    {"id": "dns-record", "label": "DNS record", "line": "One name for a machine, an address or another name"},
+    {"id": "dns-machines", "label": "DNS records of machines", "line": "A name for every machine you pick"},
+    {"id": "dns-check", "label": "DNS check", "line": "Compare the records on the DNS server (read-only)", "more": "Which records are missing, different or in conflict"},
+    {"id": "dns-apply", "label": "DNS apply", "line": "Create and update the records on the DNS server", "more": "Also removes Proxer’s own records that are no longer wanted"},
+    {"id": "proxy-host", "label": "Proxy host", "line": "One domain that leads to a machine or an address", "more": "With its certificate"},
+    {"id": "proxy-check", "label": "Proxy check", "line": "Compare the proxy hosts and certificates (read-only)", "more": "Nginx Proxy Manager: which proxy hosts are missing, different or in conflict, which certificates are to renew"},
+    {"id": "proxy-apply", "label": "Proxy apply", "line": "Create and update proxy hosts, upload certificates", "more": "Uploads renewed certificates from the secret store and removes Proxer’s own hosts that are no longer wanted"},
+    {"id": "certificate", "label": "Certificate", "line": "Issue or renew Let’s Encrypt certificates", "more": "The certificates are defined on the Certificates page"}
+  ]},
+  {"group": "Storage and backups", "actions": [
+    {"id": "space-check", "label": "Space check", "line": "How full are the disks and storages? (read-only)", "more": "The disks of the machines and the storages of Proxmox. Fails when one is over the limit"},
+    {"id": "vm-backup", "label": "Machine backup", "line": "Back up the machines with Proxmox", "more": "One after the other. The backup server itself is left out"},
+    {"id": "restore-test", "label": "Restore test", "line": "Does the newest backup of a machine work?", "more": "Restores it as an isolated copy, checks the copy and deletes it"},
+    {"id": "pbs-check", "label": "Backup server check", "line": "Compare retention and verification (read-only)", "more": "Proxmox Backup Server: do they match the connection"},
+    {"id": "pbs-apply", "label": "Backup server apply", "line": "Set retention, garbage collection and verification", "more": "No backup is removed by this step itself"},
+    {"id": "nas-share", "label": "NAS share", "line": "One folder on the NAS, shared over NFS or SMB", "more": "Creates its dataset and the shares. Data is never deleted"},
+    {"id": "nas-check", "label": "NAS check", "line": "Compare datasets, volumes and shares (read-only)", "more": "TrueNAS: which are missing, different or in conflict"},
+    {"id": "nas-apply", "label": "NAS apply", "line": "Create and update datasets, volumes and shares", "more": "Also removes Proxer’s own shares that are no longer wanted. Data is never deleted"},
+    {"id": "backup", "label": "Proxer’s own backup", "line": "Back up the workspace and Proxer’s configuration", "more": "Not the machines"}
+  ]},
+  {"group": "Own steps", "actions": [
+    {"id": "command", "label": "Own commands", "line": "Run your own commands on the machines", "more": "For what no other action does"},
+    {"id": "http", "label": "Call a URL", "line": "Send one request and check the answer", "more": "For example to a webhook"},
+    {"id": "wait", "label": "Wait for a service", "line": "Go on when a port or a URL answers"}
+  ]}
+]

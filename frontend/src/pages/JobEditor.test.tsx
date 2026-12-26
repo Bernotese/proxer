@@ -42,6 +42,41 @@ beforeEach(async () => {
 })
 afterEach(async () => { await act(async () => root.unmount()); box.remove(); vi.unstubAllGlobals() })
 
+const button = (t: string) => [...document.querySelectorAll('button')].find((b) => b.textContent!.startsWith(t))!
+
+it('offers the actions in groups, each with a line', () => {
+  const select = label('Action').querySelector('select')!
+  expect([...select.querySelectorAll('optgroup')].map((g) => g.label)).toEqual(['Machines', 'Software', 'Updates', 'Network', 'Storage and backups', 'Own steps'])
+  expect(select.selectedOptions[0].textContent).toBe('Configure: Run modules on the guests (check, then fix)')
+})
+
+it('starts from a template, which can be changed, and goes back to an empty job', async () => {
+  const ask = vi.fn(() => false)
+  vi.stubGlobal('confirm', ask)
+  await tick('Weekly upgrade')  // the id typed above would be lost
+  expect(ask).toHaveBeenCalledTimes(1)
+  expect(label('ID').querySelector('input')!.value).toBe('files')
+  ask.mockReturnValue(true)
+  await tick('Weekly upgrade')
+  expect(label('ID').querySelector('input')!.value).toBe('weekly-upgrade')
+  expect(text()).toContain('name the pilot machine')
+  expect(button('Save & commit').disabled).toBe(true)
+  await enter(label('Pilot machine').querySelector('input')!, 'web01')
+  expect(text()).not.toContain('name the pilot machine')
+  await act(async () => { button('Save & commit').click() })
+  expect(saved[0]).toMatchObject({ id: 'weekly-upgrade', triggers: { schedules: ['0 6 * * 0'] } })
+  expect(saved[0].stages[1].steps[0].options).toMatchObject({ pilot: 'web01', health_timeout: 120, prune: true })
+  await tick('Empty job')
+  expect(label('ID').querySelector('input')!.value).toBe('')
+})
+
+it('never writes over a job that has the same id', async () => {
+  const save = vi.fn(async (j: unknown) => ({ job: j }))
+  calls.saveJobDef = save
+  await act(async () => { button('Save & commit').click() })
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ id: 'files' }), true)
+})
+
 it('describes a folder on the NAS and its shares in the step', async () => {
   await enter(label('Action').querySelector('select')!, 'nas-share')
   expect(label('NAS').querySelector('select')!.value).toBe('nas')  // the only one is picked

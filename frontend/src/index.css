@@ -1354,6 +1354,7 @@ input[aria-invalid='true'] { border-color: var(--led-crit); }
 .choice:hover { border-color: var(--rule-strong); }
 .choice.picked { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--panel)); }
 .choice:has(input:disabled) { cursor: default; }
+@media (min-width: 900px) { .job-templates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } .job-templates legend { grid-column: 1 / -1; } }
 .choice-note { display: block; font-size: var(--fs-xs); color: var(--muted); }
 .choice-note.warn-text { color: var(--warn-ink); }
 .app-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 16px; }

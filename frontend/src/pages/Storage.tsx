@@ -4,6 +4,7 @@ import { api } from '../api'
 import { Meter, fmtBytes } from '../components/LiveStatus'
 import { Card, ErrorBox, Led } from '../components/ui'
 import { IconTile } from '../components/looks'
+import { JOB_TEMPLATES, jobFrom } from '../jobTemplates'
 import { useRole } from '../me'
 import type { NodesInfo, ProxmoxStorage, SpaceReport } from '../types'
 import ConnectionPage from './ConnectionPage'
@@ -63,7 +64,7 @@ function StorageRow({ s }: { s: ProxmoxStorage }) {
   )
 }
 
-const WATCH_JOB = 'disk-space'
+const WATCH = JOB_TEMPLATES.find((t) => t.main === 'space-check')!
 const SHOWN = 8 // disks before "Show all"; full ones are always shown
 
 /** The disks inside the machines, as the last space check read them, and the job that warns when one runs full. */
@@ -92,11 +93,7 @@ export function MachineDisks() {
     if (job.status === 'cancelled') throw new Error(`The check was cancelled. [run ${job.id}]`)
     if (found && ![...found.machines, ...(found.storages ? [found.storages] : [])].some((m) => m.error || m.disks.some((d) => d.low))) throw new Error(`The check failed. [run ${job.id}]`)
   })
-  const watch = () => during('watch', () => api.saveJobDef({
-    id: WATCH_JOB, name: 'Disk space', description: 'Warns when a machine or a storage of Proxmox runs out of space.', enabled: true,
-    stages: [{ name: 'check', steps: [{ name: 'space', action: 'space-check', hosts: { all: true, names: [], tags: [], exclude: [] }, modules: null, target: null, options: { max_used: 85 }, continue_on_error: false }] }],
-    triggers: { schedules: ['0 * * * *'], api: false }, notify: { discord: null, channels: [] }, params: {},
-  }, true))
+  const watch = () => during('watch', () => api.saveJobDef(jobFrom(WATCH), true))
   if (!report) return error ? <Card title="Disks of the machines"><ErrorBox error={error} /></Card> : null
   const { machines, jobs } = report
   const watching = jobs.filter((j) => j.enabled && j.schedules.length > 0)
@@ -115,7 +112,7 @@ export function MachineDisks() {
           ? <p className="muted small">The job <a href={`#/jobs/def/${jobs[0].id}`}>{jobs[0].name}</a> checks this, but it has no schedule or is switched off.</p>
           : canWrite && (
             <div className="row gap center between wrap">
-              <p className="muted small">Nobody is warned yet when a disk runs full. This creates the job <code>{WATCH_JOB}</code>, which checks every machine and storage each hour and warns from 85%.</p>
+              <p className="muted small">Nobody is warned yet when a disk runs full. This creates the job <code>{WATCH.job.id}</code>, which checks every machine and storage each hour and warns from 85%.</p>
               <button className="primary" disabled={!!busy} onClick={watch}>{busy === 'watch' ? 'Creating…' : 'Warn me'}</button>
             </div>
           )}

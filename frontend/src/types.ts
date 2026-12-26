@@ -150,7 +150,8 @@ export type VMOut = {
 }
 
 /** One target of modules, updates and job scopes: a VM or a physical host (names are unique across both). */
-export type MachineRef = { kind: 'vm' | 'host'; name: string; tags: string[]; address: string | null }
+/** modules: the ids of what runs on it, baseline included */
+export type MachineRef = { kind: 'vm' | 'host'; name: string; tags: string[]; address: string | null; modules?: string[] }
 
 // --- physical hosts (models.Host, hosts_api.py) ---
 export type Host = {
