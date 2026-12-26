@@ -9,6 +9,14 @@ from test_api import env, run  # noqa: F401 - pytest fixture
 from proxer import jobs
 from proxer.access import AccessDenied
 from proxer.jobs import DONE, JobBusy, JobRunner
+from proxer.scheduler import all_schedules
+
+
+def no_schedules(c):
+    """The drift check is due every 15 minutes of the real clock, and would then take its turn between these runs."""
+    s = c.get("/api/settings").json()
+    assert c.put("/api/settings", json={**s, "drift_interval_min": 0}).status_code == 200
+    assert not [t for t in all_schedules(c.main.store) if t.enabled]
 
 
 @pytest.fixture
@@ -28,6 +36,7 @@ def held(env, monkeypatch):  # noqa: F811
         c.order.append(names[0] if names else "all")
         return []
 
+    no_schedules(c)
     monkeypatch.setattr(e, "plan", plan)
     monkeypatch.setattr(e, "configure", configure)
     yield c
@@ -289,8 +298,6 @@ def test_a_restart_ends_what_waited(held):
 
 def test_a_schedule_that_was_due_first_goes_first(held):
     c = held
-    s = c.get("/api/settings").json()
-    assert c.put("/api/settings", json={**s, "drift_interval_min": 0}).status_code == 200
     jd = {"id": "nightly", "stages": [{"name": "s", "steps": [
         {"name": "c", "action": "check", "hosts": {"names": ["web09"]}}]}], "triggers": {"schedules": ["0 3 1 1 *"]}}
     assert c.put("/api/vms/web09", json={"name": "web09"}).status_code == 200
@@ -308,8 +315,6 @@ def test_a_schedule_that_was_due_first_goes_first(held):
 
 def test_a_schedule_no_tick_has_seen_yet_goes_first(held):
     c = held
-    s = c.get("/api/settings").json()
-    assert c.put("/api/settings", json={**s, "drift_interval_min": 0}).status_code == 200
     jd = {"id": "minutely", "stages": [{"name": "s", "steps": [
         {"name": "c", "action": "check", "hosts": {"names": ["web09"]}}]}], "triggers": {"schedules": ["* * * * *"]}}
     assert c.put("/api/vms/web09", json={"name": "web09"}).status_code == 200
@@ -346,6 +351,7 @@ def test_a_follow_up_that_ends_at_once_does_not_let_the_queue_pass_a_schedule(he
 
 def test_many_starts_at_once_never_run_together(env, monkeypatch):  # noqa: F811
     c = env
+    no_schedules(c)
     going, most, lock = 0, 0, threading.Lock()
 
     def configure(r, names=None, **kw):
