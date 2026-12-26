@@ -6,7 +6,7 @@ import { noteSave } from './saveState'
 import type { AuditArea, AuditPage, ChannelStatus, CommitDetail, NotifyChannel, NotifyEventInfo, PendingCommit, UpdateStatus,
   ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, ContainerTemplates, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job, LogLevel, Logs,
   ImportCandidate, ImportEntry, PlanPreview, JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
-  ModuleDetail, ModuleSpec, NodesInfo, Rollout, VulnReport, ScheduleRow, ServiceReport, SpaceReport, NeedsReport, WhatRuns, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMOut,
+  ModuleDetail, ModuleSpec, NodesInfo, Rollout, VulnReport, ScheduleRow, ServiceReport, SpaceReport, NeedsReport, WhatRuns, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMDraft, VMOut, RenameResult,
   SecretAudit, SecretIn, SecretKind, SecretMeta, SecretValue,
   Certificate, CertificateOut, NextAddress, Subnet, SubnetList, SubnetOut, EnvIn, EnvSubjects, Me, SecretEnv, User, UserRole,
   Integration, IntegrationDetail, IntegrationOut, IntegrationTest, IntegrationType,
@@ -215,6 +215,11 @@ export const api = {
   saveVm: (vm: VM) => req<VMOut>('PUT', `/api/vms/${encodeURIComponent(vm.name)}`, vm),
   /** create only: 409 when a machine with that name exists */
   createVm: (vm: VM) => req<VMOut>('POST', '/api/vms', vm),
+  /** A draft for another machine like this one, and what it leaves out. Saves nothing. */
+  copyVm: (name: string) => req<{ vm: VMDraft; notes: string[] }>('GET', `/api/vms/${encodeURIComponent(name)}/copy`),
+  /** Also for physical hosts. The run brings the name to Proxmox and the DNS servers. */
+  renameMachine: (name: string, to: string) => req<RenameResult>('POST', `/api/machines/${encodeURIComponent(name)}/rename`, { name: to }),
+  tagMachines: (machines: string[], add: string[], remove: string[]) => req<{ changed: string[] }>('POST', '/api/machines/tags', { machines, add, remove }),
   deleteVm: (name: string) => req<{ ok: boolean; note?: string }>('DELETE', `/api/vms/${encodeURIComponent(name)}`),
   hosts: () => req<HostList>('GET', '/api/hosts'),
   host: (name: string) => req<HostOut>('GET', `/api/hosts/${encodeURIComponent(name)}`),
@@ -331,6 +336,8 @@ export const api = {
   survey: (machines: string[] | null) => req<{ machines: Record<string, unknown> }>('POST', '/api/survey', { machines }),
   backups: (fresh = false) => req<BackupOverview>('GET', `/api/backups${fresh ? '?fresh=true' : ''}`),
   backupServer: (id: string) => req<BackupServer>('GET', `/api/backups/servers/${encodeURIComponent(id)}`),
+  /** What lets Proxer back up to a storage of Proxmox that it cannot see yet. */
+  storageCommand: async (storage: string) => (await req<BackupSetup>('GET', `/api/backups/setup?storage=${encodeURIComponent(storage)}`)).storage_commands?.[storage] ?? '',
   backupSetup: () => req<BackupSetup>('GET', '/api/backups/setup'),
   createBackupSetup: (body: BackupSetupIn) =>
     req<{ id: string; machine: string; job: string; schedule_job: string }>('POST', '/api/backups/setup', body),

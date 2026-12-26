@@ -7,14 +7,17 @@ import { Icon } from '../components/icons'
 import { IconTile, KIND_LOOK, ModIcon, OsLogo } from '../components/looks'
 import { NodeMemory } from '../components/NodeMemory'
 import RowMenu, { type MenuEntry } from '../components/RowMenu'
+import RenameMachine from '../components/RenameMachine'
 import { MiniUsage, fmtUptime, useLiveStatus } from '../components/LiveStatus'
 import { moduleLabel } from '../modules'
+import { proxmoxLinks } from '../proxmoxLinks'
 import { useOpenChanges } from '../openChanges'
 import { go, takeFlash } from '../router'
 import { useRole } from '../me'
 import type { BackupOverview, Check, HostList, Module, NodesInfo, UpdateReport, VM, VMOut } from '../types'
 import { nodeUsage } from './dashboardUtils'
 import HostIntro from './HostIntro'
+import { BulkBar } from './MachineBulk'
 import { UpdateBadges } from './Updates'
 import { nounOf } from './machineSteps'
 import { NO_FILTER, isFiltered, loadFilter, matches, saveFilter, type MachineFilter, type MachineKind } from './machineFilter'
@@ -39,6 +42,9 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
   const [error, setError] = useState<string | null>(null)
   const [updates, setUpdates] = useState(() => seen<{ vms: Record<string, UpdateReport> }>('/api/updates')?.vms ?? {})
   const [power, setPower] = useState<{ vm: VM; action: PowerAction } | null>(null)
+  const [renaming, setRenaming] = useState<MachineItem | null>(null)
+  const [ticked, setTicked] = useState<string[]>([])
+  const [proxmox, setProxmox] = useState('')  // the address of Proxmox, for the links to its own pages
   const [checking, setChecking] = useState<string | null>(null)
   const [flash] = useState(takeFlash)
   const [filter, setFilterState] = useState<MachineFilter>(() => (kind ? { ...NO_FILTER, kind } : loadFilter()))
@@ -57,6 +63,7 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
     api.updates().then((u) => setUpdates(u.vms)).catch(() => {})
     api.nodes().then(setNodes).catch(() => {})
     api.backups().then(setBackups).catch(() => {})
+    api.settings().then((s) => setProxmox(s.proxmox_endpoint)).catch(() => {})
   }, [])
 
   const job = async (action: 'power' | 'configure' | 'check', target: string, options: Record<string, unknown> = {}) => {
@@ -83,6 +90,9 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
   const shown = filtered ? items.filter((m) => matches(m, filter)) : items
   const groups = byNode(shown.filter((m) => m.kind !== 'host'))
   const hardware = shown.filter((m) => m.kind === 'host')
+  // only what is in sight: a filter must not hide a machine that an action would reach
+  const tickable = shown.filter((m) => can(m.name))
+  const picked = tickable.filter((m) => ticked.includes(m.name))
   const usage = nodeUsage(nodes?.nodes ?? [])
   // the only thing in the way is the kind, and there is nothing of that kind at all
   const noHosts = filter.kind === 'host' && hosts?.hosts.length === 0
@@ -92,7 +102,10 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
     const may = can(m.name)
     const out: MenuEntry[] = [{ label: may ? 'Edit' : 'Open', icon: may ? 'edit' : 'eye', href: m.href }]
     if (open?.machines.some((x) => x.name === m.name)) out.push({ label: 'Review rollout', icon: 'play', note: 'The plan of its open changes. Starts nothing.', href: `#/rollout/${encodeURIComponent(m.name)}` })
-    if (!may) return out
+    const links = proxmoxLinks(proxmox, m.st, { type: m.kind === 'container' ? 'container' : 'vm', name: m.name })
+    const inProxmox: MenuEntry[] = links ? [{ label: 'Open in Proxmox', icon: 'link', note: 'Its page in the web interface of Proxmox.', href: links.page, external: true },
+      { label: 'Console', icon: 'terminal', note: 'The console in Proxmox, which asks for its own login.', href: links.console, external: true }] : []
+    if (!may) return [...out, ...inProxmox]
     const hasModules = m.modules.length + m.baseline.length > 0
     const reachable = m.host ? m.host.connection.connected && m.state === 'up' : !!m.st?.found
     if (reachable && hasModules) {
@@ -109,11 +122,16 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
           { label: 'Shut down…', icon: 'power', disabled: !fresh, onPick: () => setPower({ vm, action: 'shutdown' }) })
       } else out.push({ label: vm.started ? 'Start' : 'Start…', icon: 'power', disabled: !fresh, onPick: () => (vm.started ? job('power', vm.name, { action: 'start' }) : setPower({ vm, action: 'start' })) })
     }
-    return out
+    if (canWrite) {
+      if (vm) out.push({ label: 'Duplicate…', icon: 'copy', note: 'A new machine with the same settings, without its data.', href: `#/vms/new/${encodeURIComponent(m.name)}` })
+      out.push({ label: 'Rename…', icon: 'edit', onPick: () => setRenaming(m) })
+    }
+    return [...out, ...inProxmox]
   }
   const rows = (list: MachineItem[]) => (
     <div className="mlist-rows">
-      {list.map((m) => <MachineRow key={m.name} m={m} mods={mods} backups={backups} checking={checking === m.name} entries={actions(m)} />)}
+      {list.map((m) => <MachineRow key={m.name} m={m} mods={mods} backups={backups} checking={checking === m.name} entries={actions(m)}
+        ticked={ticked.includes(m.name)} onTick={can(m.name) ? (on) => setTicked((t) => (on ? [...t, m.name] : t.filter((n) => n !== m.name))) : undefined} />)}
     </div>
   )
   const count = (n: number) => `${n} ${n === 1 ? 'machine' : 'machines'}`
@@ -150,8 +168,13 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
             <span className="muted small" role="status">Showing {shown.length} of {count(total)}.</span>
             <button className="small" onClick={() => setFilter(NO_FILTER)}><Icon name="x" />Reset filter</button>
           </>}
+          {tickable.length > 1 && (
+            <label className="check small"><input type="checkbox" checked={picked.length === tickable.length} onChange={(e) => setTicked(e.target.checked ? tickable.map((m) => m.name) : [])} />
+              <span>Select all{filtered ? ' shown' : ''}</span></label>
+          )}
         </div>
       )}
+      {picked.length > 0 && <BulkBar picked={picked} tags={canWrite} onClear={() => setTicked([])} onTagged={load} />}
       {loaded && noHosts && <div className="stack"><HostIntro support={hosts.support} /></div>}
       {total > 0 && shown.length === 0 && !noHosts && (
         <section className="card stack-gap" aria-label="No machine matches">
@@ -190,17 +213,21 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
         </section>
       )}
       {power && <PowerDialog vm={power.vm} action={power.action} onClose={() => setPower(null)} onSpecChange={load} />}
+      {renaming && <RenameMachine name={renaming.name} kind={renaming.kind} onClose={() => setRenaming(null)} onRenamed={load} />}
     </>
   )
 }
 
-function MachineRow({ m, mods, backups, checking, entries }: { m: MachineItem; mods: Record<string, Module>; backups: BackupOverview | null; checking: boolean; entries: MenuEntry[] }) {
+function MachineRow({ m, mods, backups, checking, entries, ticked, onTick }: {
+  m: MachineItem; mods: Record<string, Module>; backups: BackupOverview | null; checking: boolean; entries: MenuEntry[]; ticked: boolean; onTick?: (on: boolean) => void
+}) {
   const names = (ids: string[]) => ids.map((k) => moduleLabel(k, mods[k.split('@')[0]]?.name)).join(', ')
   const backup = backupText(backups?.machines.find((b) => b.name === m.name), backups)
   const n = m.modules.length + m.baseline.length
   const marks = [...new Set(m.modules.map((k) => mods[k.split('@')[0]]))].filter((x) => !!x).slice(0, 5)
   return (
-    <article className="mrow" aria-label={m.name}>
+    <article className={onTick ? 'mrow tickable' : 'mrow'} aria-label={m.name}>
+      {onTick && <label className="mrow-tick"><input type="checkbox" aria-label={`Select ${m.name}`} checked={ticked} onChange={(e) => onTick(e.target.checked)} /></label>}
       <span className="mrow-kind" title={KIND[m.kind].one}><IconTile look={KIND_LOOK[m.kind]} size={16} /><span className="sr-only">{KIND[m.kind].one}</span></span>
       <div className="mrow-id">
         <a className="mrow-label" href={m.href}>{m.name}</a>

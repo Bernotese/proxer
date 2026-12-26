@@ -134,7 +134,9 @@ FEATURES: dict[str, Feature] = {
          "snapshots of the NAS.",
          "The backup server is not backed up itself. Proxer can build it again, its data is on the NAS.",
          "A container's volume is only in the backup when its Backup switch is on.",
-         "Proxer never deletes a backup. The backup server thins them out by the retention you set."),
+         "Proxer never deletes a backup. The backup server thins them out by the retention you set.",
+         "It works without a backup server too: a job step can name a Proxmox storage that may hold backups. App "
+         "updates need the backup server."),
         "21-backups-of-the-machines"),
     "restore_tests": Feature(
         "Restore tests", "Storage and backups", "Restores a backup as an isolated copy and checks that it works.",

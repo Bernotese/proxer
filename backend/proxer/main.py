@@ -102,6 +102,7 @@ from .integrations import IntegrationError
 from .ipam import Ipam, IpamError
 from .ipam_api import register as register_ipam
 from .jobs import DONE, Action, Job, JobBusy, JobRunner
+from .machines_api import register as register_machines
 from .mcp import McpServer, asgi_call
 from .mcp import _error as mcp_error
 from .models import (
@@ -333,6 +334,14 @@ def _apply_log_level() -> None:
         log.warning("cannot read the log level from the settings: %s", type(e).__name__)
 
 
+def _resume_rename() -> None:
+    """Finish a rename that was cut off, before anything reads the workspace or can run."""
+    try:
+        renamer.resume()
+    except Exception:  # noqa: BLE001 - Proxer must start: until it is finished it only reads (renamer.blocked)
+        log.exception("the interrupted rename of a machine is not finished: %s", renamer.blocked())
+
+
 def _resume_restores() -> None:
     """Finish the restores Proxmox went on with while Proxer was stopped, before anything else can run."""
     for note in restore.interrupted(store.state_dir):
@@ -361,9 +370,11 @@ async def lifespan(_: FastAPI):
                     "reverse proxy that does the login.")
     if not auth.configured and not AUTH_DISABLED:
         log.warning("no admin password set yet: run `proxer passwd`")
-    store.commit("proxer: update workspace")
-    _pin_endpoint()
     runner.load()
+    _resume_rename()
+    if not renamer.blocked():  # half of a rename is no state to keep
+        store.commit("proxer: update workspace")
+    _pin_endpoint()
     for kind, broken in (("vms", store.broken_vms()), ("hosts", store.broken_hosts()),
                          ("images", store.broken_images()),
                          ("jobs", store.broken_jobdefs()), ("integrations", store.broken_integrations()),
@@ -690,12 +701,18 @@ app.add_middleware(Compress, minimum_size=1000, compresslevel=5)
 app.add_middleware(BodyLimit)  # added last = outermost: it also covers what the login guard refuses
 
 
+RENAME_PATH = re.compile(r"/api/machines/[^/]+/rename")
+
+
 async def _guard(request: Request, call_next):
     path = request.url.path
     request.state.actor = None
     request.state.scope = "admin"
     request.state.user, request.state.role, request.state.token = OWNER, "admin", None
     request.state.machines = None
+    if request.method not in ("GET", "HEAD", "OPTIONS") and path.startswith("/api/") and path != "/api/mcp" \
+            and not path.startswith("/api/auth/") and not RENAME_PATH.fullmatch(path) and (why := renamer.blocked()):
+        return JSONResponse({"detail": why}, status_code=409)
     if path.startswith(HOOKS):
         return await call_next(request)  # the endpoint checks the job's trigger token itself
     if path.startswith("/api/") and (sent := approved.get()) is not None:
@@ -1691,6 +1708,9 @@ put_host = register_hosts(
     forget=lambda name: access.forget(machine=name))
 
 
+renamer = register_machines(app, store=store, engine=engine, runner=runner, access=access, commit=_commit,
+                            actor=_actor)
+runner.blocked = renamer.blocked
 register_oidc(app, oidc=oidc, auth=auth, set_session=_set_session, actor=_actor, audit=vault.audit,
               off=AUTH_DISABLED)
 register_access(app, access=access, actor=_actor, audit=lambda *a, **kw: vault.audit(*a, **kw),
@@ -2632,7 +2652,9 @@ def start_job(body: JobIn, request: Request) -> dict:
     Proxmox; options max_used = percent, storages; the answers are in GET /api/space),
     module-remove (take a module off a machine: run its `remove` steps, then drop it from the spec; target =
     machine, options.module = its id, or <id>@<instance> for one of several copies), app-install and app-remove
-    (set an app up on its machine, or take it off again; target = app id).
+    (set an app up on its machine, or take it off again; target = app id), vm-rename (bring the name of a renamed
+    machine to Proxmox and the DNS servers; target = the new name, options.old; the rename itself starts it).
+    configure, check, power and updates take several machines as options.machines = [names] instead of a target.
     apply options: allow_destroy (+ destroy_vmids), allow_replace (+ replace_vms: the replacements of the
     reviewed plan; without the list a replace needs a target machine).
     One run goes at a time. While another one is going the answer is 409, or with ``queue: true`` the run waits:
@@ -2740,7 +2762,8 @@ def rerun_job(job_id: str, request: Request, body: RerunIn | None = None) -> dic
         elif old.action == "vm-restore":
             raise ValueError("a restore overwrites the machine: start it again from the page Backups")
         else:
-            job = runner.submit(old.action, old.target, old.options, source="rerun", actor=_actor(request),
+            target, options = old.again()  # a machine that was renamed since is still meant
+            job = runner.submit(old.action, target, options, source="rerun", actor=_actor(request),
                                 rerun_of=old.id, queue=queue)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
@@ -3371,7 +3394,8 @@ def _check_deletion(request: Request, method: str, path: str, raw: bytes) -> Non
     elif route == "POST /api/jobs/{job_id}/rerun":
         old = _run(request, parts[0])
         jd = _get_jobdef(old.job_def, request) if old.job_def else None
-        run(old.action, old.target, old.options, jd)
+        target, options = old.again()
+        run(old.action, target, options, jd)
     elif route == "DELETE /api/apps/{app_id}":
         names = runner._app_machines(parts[0])
         if not names or any(n not in limit for n in names):

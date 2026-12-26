@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api'
 import { MeContext } from '../me'
-import { emptyVM, type BackupOverview, type HostOut, type Me, type StatusReport, type UpdateReport, type VMOut } from '../types'
+import { emptyVM, type BackupOverview, type HostOut, type Job, type Me, type Settings, type StatusReport, type UpdateReport, type VMOut } from '../types'
 import VmList from './VmList'
 
 const NOW = Date.now() / 1000
@@ -48,6 +48,7 @@ beforeEach(() => {
   vi.spyOn(api, 'nodes').mockResolvedValue({ ok: true, nodes: [] })
   vi.spyOn(api, 'backups').mockRejectedValue(new Error('no backups'))
   vi.spyOn(api, 'doctor').mockResolvedValue([])
+  vi.spyOn(api, 'settings').mockResolvedValue({ proxmox_endpoint: 'https://pve.lab:8006/' } as Settings)
   box = document.createElement('div')
   document.body.appendChild(box)
   root = createRoot(box)
@@ -187,14 +188,14 @@ describe('Machines: one list for everything', () => {
     vi.spyOn(api, 'vms').mockResolvedValue([{ ...FLEET[0], modules_effective: [{ id: 'nginx', source: 'baseline' }] } as VMOut, FLEET[2], vm('new', 0)])
     withHosts(host('pi', true), host('nas', false))
     await render()
-    expect(labels(await menu('gateway'))).toEqual(['Edit', 'Check software', 'Apply software', 'Reboot…', 'Shut down…'])
-    expect(labels(await menu('web-02'))).toEqual(['Edit', 'Start…'])
-    expect(labels(await menu('new'))).toEqual(['Edit'])
-    expect(labels(await menu('pi'))).toEqual(['Edit', 'Check software', 'Apply software'])
-    expect(labels(await menu('nas'))).toEqual(['Edit', 'Check connection'])
+    expect(labels(await menu('gateway'))).toEqual(['Edit', 'Check software', 'Apply software', 'Reboot…', 'Shut down…', 'Duplicate…', 'Rename…', 'Open in Proxmox', 'Console'])
+    expect(labels(await menu('web-02'))).toEqual(['Edit', 'Start…', 'Duplicate…', 'Rename…', 'Open in Proxmox', 'Console'])
+    expect(labels(await menu('new'))).toEqual(['Edit', 'Duplicate…', 'Rename…'])
+    expect(labels(await menu('pi'))).toEqual(['Edit', 'Check software', 'Apply software', 'Rename…'])
+    expect(labels(await menu('nas'))).toEqual(['Edit', 'Check connection', 'Rename…'])
     await act(async () => root.unmount()); root = createRoot(box)
     await render(viewer)
-    expect(labels(await menu('gateway'))).toEqual(['Open'])
+    expect(labels(await menu('gateway'))).toEqual(['Open', 'Open in Proxmox', 'Console'])
   })
 
   it('starts the run that the entry names, and checks a connection in place', async () => {
@@ -251,5 +252,113 @@ describe('Machines: one list for everything', () => {
     await remount()
     expect(link('web-01').textContent).toBe('no backup')
     expect(link('web-01').className).not.toContain('warn-text')
+  })
+})
+
+const tick = (name: string) => click(box.querySelector<HTMLInputElement>(`[aria-label="Select ${name}"]`)!)
+const press = (label: string, within: ParentNode = document) => click([...within.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === label)!)
+const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')!
+const menu = async (name: string) => {
+  await click(box.querySelector<HTMLButtonElement>(`[aria-label="Actions for ${name}"]`)!)
+  return [...box.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+}
+
+describe('Machines: several at once', () => {
+  it('runs an action on the ticked machines it fits, and says which are left out', async () => {
+    const start = vi.spyOn(api, 'startJob').mockResolvedValue({ id: 'r1' } as Job)
+    await render()
+    expect(box.querySelector('.bulk-bar')).toBeNull()
+    await tick('web-01'); await tick('web-02')
+    expect(box.querySelector('.bulk-bar')!.textContent).toContain('2 selected')
+    await press('Shut down…')
+    expect(dialog().textContent).toContain('web-02: does not run')
+    expect(dialog().textContent).toContain('started: true')  // the spec says something else afterwards
+    await press('Shut down', dialog())
+    expect(start).toHaveBeenCalledWith('power', null, { machines: ['web-01'], action: 'shutdown' })
+    expect(window.location.hash).toBe('#/jobs/r1')
+  })
+
+  it('does not promise an update check that the run would leave out', async () => {
+    vi.spyOn(api, 'vms').mockResolvedValue([FLEET[1], { ...FLEET[3], vm: { ...FLEET[3].vm, started: false } }])
+    await render()
+    await tick('web-01'); await tick('db-01')
+    await press('Check for updates…')
+    expect(dialog().textContent).toContain('db-01: its spec says stopped')
+  })
+
+  it('never reaches a ticked machine that a filter hides', async () => {
+    const start = vi.spyOn(api, 'startJob').mockResolvedValue({ id: 'r1' } as Job)
+    await render()
+    await click([...box.querySelectorAll('label')].find((l) => l.textContent === 'Select all')!.querySelector('input')!)
+    await type('web')
+    expect(box.querySelector('.bulk-bar')!.textContent).toContain('2 selected')
+    await press('Check for updates…'); await press('Check for updates', dialog())
+    expect(start).toHaveBeenCalledWith('updates', null, { machines: ['web-01'] })
+  })
+
+  it('adds and removes tags in one call', async () => {
+    const tag = vi.spyOn(api, 'tagMachines').mockResolvedValue({ changed: ['web-01'] })
+    await render()
+    await tick('web-01'); await tick('db-01')
+    await press('Tags…')
+    expect(dialog().textContent).toContain('#db on 1 of 2')
+    await click(dialog().querySelector<HTMLInputElement>('input[type="checkbox"]')!)
+    const add = dialog().querySelector<HTMLInputElement>('input:not([type="checkbox"])')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(add, 'nightly')
+      add.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await press('Save & commit', dialog())
+    expect(tag).toHaveBeenCalledWith(['web-01', 'db-01'], ['nightly'], ['db'])
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+  })
+
+  it('offers a limited account only its machines, and no tags, copy or rename', async () => {
+    await render({ kind: 'user', name: 'kim', role: 'operator', scope: 'write', admin: false, machines: { 'web-01': ['read', 'run'], 'db-01': ['read'] } } as Me)
+    expect([...box.querySelectorAll('.mrow-tick input')].map((i) => i.getAttribute('aria-label'))).toEqual(['Select web-01'])
+    await tick('web-01')
+    expect(box.querySelector('.bulk-bar')!.textContent).not.toContain('Tags')
+    const labels = (await menu('web-01')).map((e) => e.textContent!)
+    expect(labels.some((l) => l.startsWith('Duplicate') || l.startsWith('Rename'))).toBe(false)
+  })
+
+  it('shows a viewer no boxes', async () => {
+    await render(viewer)
+    expect(box.querySelector('.mrow-tick')).toBeNull()
+  })
+})
+
+describe('Machines: the menu of a row', () => {
+  it('links to the machine and its console in Proxmox, in a new tab', async () => {
+    await render()
+    const [page, console] = (await menu('web-01')).slice(-2) as HTMLAnchorElement[]
+    expect(page.getAttribute('href')).toBe('https://pve.lab:8006/#v1:0:=qemu%2F103:4:::::::')
+    expect(console.getAttribute('href')).toBe('https://pve.lab:8006/?console=kvm&novnc=1&vmid=103&vmname=web-01&node=pve&resize=off')
+    expect([page.target, page.rel]).toEqual(['_blank', 'noreferrer'])
+  })
+
+  it('duplicates into the editor', async () => {
+    await render()
+    const entry = (await menu('web-01')).find((e) => e.textContent!.startsWith('Duplicate'))!
+    expect(entry.getAttribute('href')).toBe('#/vms/new/web-01')
+  })
+
+  it('renames, shows where the old name is left, then opens the run', async () => {
+    const rename = vi.spyOn(api, 'renameMachine').mockResolvedValue({ files: [], mentions: ['jobs/a.yaml: url'], run: { id: 'r9' } as Job })
+    await render()
+    await click((await menu('web-01')).find((e) => e.textContent!.startsWith('Rename'))!)
+    const input = dialog().querySelector('input')!
+    const submit = () => [...dialog().querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Rename')!
+    const name = (v: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, v)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(submit().disabled).toBe(true)
+    await name('-no'); expect(submit().disabled).toBe(true)
+    await name('shop'); await click(submit())
+    expect(rename).toHaveBeenCalledWith('web-01', 'shop')
+    expect(dialog().textContent).toContain('jobs/a.yaml: url')
+    await press('Open the run', dialog())
+    expect(window.location.hash).toBe('#/jobs/r9')
   })
 })

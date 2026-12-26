@@ -10,15 +10,17 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import os
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from .access import AccessDenied, Machines, check_run, run_machines
+from .access import MACHINE_ACTIONS, AccessDenied, Machines, check_run, run_machines
 from .engine import EngineError
 from .engine.service import Engine
 from .engine.vms import ApplyOptions, confirmed_values
@@ -30,7 +32,7 @@ log = logging.getLogger(__name__)
 Action = Literal["plan", "apply", "configure", "check", "deploy", "destroy", "drift", "image-build", "power",
                  "updates", "upgrade", "dns-check", "dns-apply", "proxy-check", "proxy-apply", "nas-check", "nas-apply",
                  "pbs-check", "pbs-apply", "vm-backup", "vm-restore", "restore-test", "certificate", "service-check",
-                 "space-check",
+                 "space-check", "vm-rename",
                  "module-remove", "app-install", "app-remove"]
 Status = Literal["queued", "running", "succeeded", "failed", "cancelled"]
 DONE = ("succeeded", "failed", "cancelled")
@@ -67,11 +69,22 @@ class Job:
     # The machines the run works on, fixed when it starts; None: not (only) about machines it names (see
     # access.run_machines). Who may see only some machines sees a run when all of its machines are among them.
     machines: list[str] | None = None
+    renamed: dict[str, str] = field(default_factory=dict)  # a machine's name in this run -> its name now
     # Set for a run that a limited account started: a job definition resolves its hosts again when it runs,
     # and must not reach any other machine then.
     limited_to: set[str] | None = field(default=None, repr=False)
     pipeline: dict | None = None  # stages -> steps -> status (+ per-host status) of a pipeline run
     cond: threading.Condition = field(default_factory=threading.Condition, repr=False)
+
+    def again(self) -> tuple[str | None, dict[str, Any]]:
+        """Target and options for the same run once more: on the same machines, whatever they are named now."""
+        if self.action not in {*MACHINE_ACTIONS, "vm-rename"} or not self.renamed:
+            return self.target, self.options
+        now = self.renamed
+        options = dict(self.options)
+        if options.get("machines"):
+            options["machines"] = [now.get(n, n) for n in options["machines"]]
+        return now.get(self.target or "", self.target), options
 
     # Reporter protocol
     def log(self, line: str) -> None:
@@ -124,7 +137,8 @@ class Job:
 
     def to_json(self) -> dict:
         with self.cond:  # a snapshot: the job thread adds lines, events and pipeline keys meanwhile
-            return {**self.summary(), "log": list(self.lines), "events": list(self.events),
+            return {**self.summary(), **({"renamed": self.renamed} if self.renamed else {}),
+                    "log": list(self.lines), "events": list(self.events),
                     "pipeline": copy.deepcopy(self.pipeline)}
 
     @classmethod
@@ -134,7 +148,8 @@ class Job:
                   created=data["created"], finished=data.get("finished"), job_def=data.get("job_def"),
                   actor=data.get("actor"), params=data.get("params") or {}, rerun_of=data.get("rerun_of"),
                   started=data.get("started"), pipeline=data.get("pipeline"), commit=data.get("commit"),
-                  waiting=bool(data.get("waiting")), never_started=bool(data.get("never_started")))
+                  waiting=bool(data.get("waiting")), never_started=bool(data.get("never_started")),
+                  renamed=data.get("renamed") or {})
         # saved before runs knew their machines: an ad-hoc run names its one, a pipeline counts as unknown
         job.machines = data["machines"] if "machines" in data else run_machines(job.action, job.target)
         job.lines = list(data.get("log") or [])
@@ -244,6 +259,8 @@ class JobRunner:
         # For the audit log: a run was started; it ended with this status.
         self.on_started: Callable[[Job], None] = lambda job: None
         self.on_ended: Callable[[Job, str], None] = lambda job, status: None
+        # Why no run may start now (a rename that is not finished), or None.
+        self.blocked: Callable[[], str | None] = lambda: None
         self.interrupted: list[Job] = []  # runs that load() marked failed
         self.jobs: dict[str, Job] = {}
         self._queue: list[tuple[Job, JobDef | None]] = []  # the runs that wait, first in, first out
@@ -278,12 +295,15 @@ class JobRunner:
                 self.interrupted.append(job)
             self.jobs[job.id] = job
 
+    def _write(self, job_id: str, data: dict) -> None:
+        self.jobs_dir.mkdir(parents=True, exist_ok=True)
+        tmp = self.jobs_dir / f".{job_id}.tmp"
+        tmp.write_text(json.dumps(data))
+        tmp.replace(self.jobs_dir / f"{job_id}.json")
+
     def _save(self, job: Job) -> None:
         try:
-            self.jobs_dir.mkdir(parents=True, exist_ok=True)
-            tmp = self.jobs_dir / f".{job.id}.tmp"
-            tmp.write_text(json.dumps(job.to_json()))
-            tmp.replace(self.jobs_dir / f"{job.id}.json")
+            self._write(job.id, job.to_json())
             with self._lock:  # other threads iterate snapshots of self.jobs taken under the same lock
                 for gone in self._routine():
                     (self.jobs_dir / f"{gone}.json").unlink(missing_ok=True)
@@ -350,6 +370,33 @@ class JobRunner:
                 return None
         return None
 
+    @contextmanager
+    def quiet(self) -> Iterator[None]:
+        """No run is going and none starts inside the block; JobBusy when one is (or waits). Take the store's lock
+        first when both are needed."""
+        with self._lock:
+            if active := next((j for j in self.jobs.values() if j.status not in DONE), None):
+                raise JobBusy(active)
+            yield
+
+    def renamed(self, old: str, new: str) -> None:
+        """The runs of a machine stay with it: who may see them goes by its name. Their targets and logs keep the
+        name it had, and ``Job.renamed`` says which machine that is now. Raises when one cannot be written."""
+        with self._lock:
+            for job in list(self.jobs.values()):
+                if old not in (job.machines or []) and not (job.action == "vm-rename" and
+                                                            old in (job.target, *job.renamed.values())):
+                    continue
+                machines = job.machines and [new if m == old else m for m in job.machines]
+                names = {k: new if v == old else v for k, v in job.renamed.items()}
+                names.setdefault(old, new)
+                path = self.jobs_dir / f"{job.id}.json"
+                at = _mtime(path)
+                self._write(job.id, {**job.to_json(), "machines": machines, "renamed": names})
+                job.machines, job.renamed = machines, names  # only now: a second try finds what is left
+                if at:
+                    os.utime(path, (at, at))  # the oldest runs go first, by this time
+
     def runs_of(self, job_id: str) -> list[Job]:
         return sorted((j for j in self.all() if j.job_def == job_id), key=lambda j: -j.created)
 
@@ -364,9 +411,15 @@ class JobRunner:
             if action == "pbs-apply" and options:
                 raise ValueError("options: the rules of a backup server are set in a step of a job or in the "
                                  "connection, not for one run")
-        machines = run_machines(action, target, jobdef, self.engine.store.list_machines, self._app_machines)
+        if why := self.blocked():
+            raise ValueError(why)
+        machines = run_machines(action, target, jobdef, self.engine.store.list_machines, self._app_machines, options)
         limit = self.access(actor)
         check_run(limit, action, options or {}, machines)  # AccessDenied before anything is touched
+        if several := (options or {}).get("machines"):
+            if target:
+                raise ValueError("options.machines: name one machine as the target, or several here, not both")
+            self._all_there(several)
         reach = None if limit is None else set(machines or [])
         with self._lock:
             waits = self.busy()
@@ -400,6 +453,11 @@ class JobRunner:
         if wait:
             t.join()
         return job
+
+    def _all_there(self, names: list[str]) -> None:
+        known = {m.name for m in self.engine.store.list_machines()}
+        if gone := [n for n in names if n not in known]:
+            raise ValueError(f"no machine named {', '.join(gone)} in the spec")
 
     def _app_machines(self, app_id: str) -> list[str] | None:
         app = self.engine.store.try_app(app_id)
@@ -456,11 +514,16 @@ class JobRunner:
         whether its job still exists. Its machines are what it works on now: who sees the run depends on them."""
         if not self.allowed(job.actor):
             raise JobFailed("not started: the account that asked for this run may not start runs any more")
-        machines = run_machines(job.action, job.target, jobdef, self.engine.store.list_machines, self._app_machines)
+        machines = run_machines(job.action, job.target, jobdef, self.engine.store.list_machines, self._app_machines,
+                                job.options)
         limit = self.access(job.actor)
         try:
             check_run(limit, job.action, job.options, machines)
         except AccessDenied as err:
+            raise JobFailed(f"not started: {err}") from err
+        try:
+            self._all_there(job.options.get("machines") or [])
+        except ValueError as err:
             raise JobFailed(f"not started: {err}") from err
         job.machines, job.limited_to = machines, None if limit is None else set(machines or [])
         if jobdef is not None and self.engine.store.get_jobdef(jobdef.id) is None:
@@ -476,7 +539,7 @@ class JobRunner:
         except Exception as err:  # noqa: BLE001 - only a link; never a reason not to run
             log.debug("job %s: the workspace commit is unknown: %s", job.id, type(err).__name__)
         o = job.options
-        names = [job.target] if job.target else None
+        names = [job.target] if job.target else o.get("machines")  # several machines named: only those
         physical = bool(job.target) and job.action != "pipeline" and e.store.try_host(job.target) is not None
         try:
             ok = True
@@ -526,9 +589,9 @@ class JobRunner:
                     raise JobFailed("image-build needs a target image")
                 e.build_image(job, job.target)
             elif job.action == "power":
-                if not job.target:
-                    raise JobFailed("power needs a target VM")
-                e.power(job, job.target, str(o.get("action", "start")))
+                if not names:
+                    raise JobFailed("power needs a target VM, or options.machines")
+                ok = e.power_all(job, names, str(o.get("action", "start")))
             elif job.action == "updates":
                 reps = e.updates_check(job, names, vulns=o.get("vulns", True) is not False)
                 ok = not any(rep.get("error") for rep in reps)
@@ -559,6 +622,10 @@ class JobRunner:
                 ok = e.pbs(job, names, apply=job.action == "pbs-apply")
             elif job.action == "vm-backup":
                 ok = e.vm_backup(job, names, o)
+            elif job.action == "vm-rename":
+                if not job.target:
+                    raise JobFailed("vm-rename needs a target machine")
+                ok = e.renamed(job, job.target, str(o.get("old") or ""))
             elif job.action == "vm-restore":
                 if not job.target:
                     raise JobFailed("vm-restore needs a target machine")

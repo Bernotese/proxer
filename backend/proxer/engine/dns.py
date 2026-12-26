@@ -157,6 +157,19 @@ def rule_names(store: Any, cfg: DnsConfig, rule: MachineRecords) -> dict[str, st
     return {n: m for m in resolve_hosts(rule.hosts, list(vms.values())) for n in vm_names(vms[m], cfg, rule.pattern)}
 
 
+def names_after_rename(store: Any, integ: Integration, vm: Machine, old: str) -> set[str]:
+    """The names a connection's rules make from the name of this machine, now and when it was named ``old``."""
+    from ..pipelines import resolve_hosts
+
+    cfg = parse_config(provider_class(integ), integ.config)
+    if not isinstance(cfg, DnsConfig):
+        return set()
+    rules = ([cfg.machines] if cfg.machines.enabled else []) + [rule for _, rule in job_dns(store, integ.id).rules]
+    machines = store.list_machines()
+    return {vm_names(m, cfg, rule.pattern)[0] for rule in rules if vm.name in resolve_hosts(rule.hosts, machines)
+            for m in ([vm, vm.model_copy(update={"name": old})] if old else [vm])}
+
+
 def other_place(app: App, names: dict[str, str]) -> bool:
     """Whether one of these names of machines is the app's, and would point somewhere else than the app does."""
     a = app.address
@@ -485,11 +498,12 @@ class DnsRunner:
         return report["error"] is None and not bad
 
     def one(self, r: Reporter, integ: Integration, apply: bool, delete: bool = True, only: set[str] | None = None,
-            without: str = "", keys: set[tuple[str, str]] | None = None) -> dict:
+            without: str = "", keys: set[tuple[str, str]] | None = None, whole: bool = False) -> dict:
         """Check (and apply) one connection; the report is saved and returned. Never raises for a
         problem of the connection: that is the report's ``error``. ``only``: change nothing but the records with
         these names; ``keys``: nothing but these records (name, type), and remove only what is in their way;
-        ``without``: as if this app had no address."""
+        ``without``: as if this app had no address; ``whole``: change nothing when a foreign record is in the way of
+        one of them, so that a renamed machine keeps its old name until the new one can be had."""
         report: dict[str, Any] = {"checked": time.time(), "mode": "apply" if apply else "check", "ok": False,
                                   "error": None, "zone": None, "items": [], "notes": [], "counts": _counts([]),
                                   "changed": 0, "failed": 0}
@@ -536,6 +550,9 @@ class DnsRunner:
                 # `only` with a delete is an app that goes: its name is its own, whatever else does not load
                 steps = [s for s in steps if covers(s) and not (
                     s.kind == "delete" and s.old and (s.old.name in keep or broken and only is None))]
+                taken = [it["name"] for it in about(items) if it["status"] == "conflict"] if whole else []
+                if taken:
+                    steps = []
                 changed, failed = self._apply(r, provider, steps, owned, delete)
                 # records with the wanted value that carry the marker are Proxer's: remember them, and
                 # forget what is gone
@@ -545,6 +562,10 @@ class DnsRunner:
                 self.store.update_integration_state(integ.id, owned=_owned_list(owned))
                 items, steps = diff(wanted, actual, owned, provider.ttl_types)
                 report.update(changed=changed, failed=failed)
+                if taken:
+                    report["error"] = (f"{', '.join(taken)}: a record that is not Proxer's is in the way, "
+                                       "nothing changed")
+                    r.log(f"  ✘ {report['error']}")
                 if failed:
                     report["error"] = f"{failed} record(s) could not be changed (see the run's log)"
             report["items"] = items

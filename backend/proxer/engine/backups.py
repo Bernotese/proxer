@@ -111,25 +111,31 @@ def host_command(integ: Integration, cfg: PbsConfig, token: str | None, pool: st
     itself can be copied and read by anyone. A storage that is there already only learns the certificate: a backup
     server that was built again has a new one."""
     u = urlsplit(integ.endpoint)
-    user = (token or "proxer@pve!proxer").split("=", 1)[0]
-    # A privilege-separated token has what both its user and the token itself are granted.
-    who = [f"--users {shlex.quote(user.split('!')[0])}", f"--tokens {shlex.quote(user)}"]
-    machines = f"/pool/{pool}" if pool else "/vms"
     st = shlex.quote(cfg.storage)
     fp = fingerprint(integ.tls.ca)
     add = ["pvesm", "add", "pbs", st, "--server", shlex.quote(u.hostname or ""),
            *(["--port", str(u.port)] if u.port and u.port != 8007 else []),
            "--datastore", shlex.quote(cfg.datastore), "--username", shlex.quote(cfg.storage_user),
            *(["--fingerprint", fp] if fp else []), "--content", "backup", "--password"]
-    role = f"{ROLE} --privs VM.Backup,Datastore.AllocateSpace,Datastore.Audit"
-    grants = [f"pveum acl modify {shlex.quote(p)} {w} --roles {ROLE}"
-              for p in (machines, f"/storage/{cfg.storage}") for w in who]
     last = " ".join(add)
     if fp:
         there = shlex.quote(f"pbs: {cfg.storage}")
         last = (f"if grep -qxF {there} /etc/pve/storage.cfg; then pvesm set {st} --fingerprint {fp}; "
                 f"else {last}; fi")
-    return "\n".join([f"pveum role add {role} 2>/dev/null || pveum role modify {role}", *grants, last])
+    return f"{grant_command(cfg.storage, token, pool)}\n{last}"
+
+
+def grant_command(storage: str, token: str | None, pool: str | None) -> str:
+    """Let Proxer's token back up the machines of its pool and write to this storage. Without a backup server this
+    is all the Proxmox host needs."""
+    user = (token or "proxer@pve!proxer").split("=", 1)[0]
+    # A privilege-separated token has what both its user and the token itself are granted.
+    who = [f"--users {shlex.quote(user.split('!')[0])}", f"--tokens {shlex.quote(user)}"]
+    machines = f"/pool/{pool}" if pool else "/vms"
+    role = f"{ROLE} --privs VM.Backup,Datastore.AllocateSpace,Datastore.Audit"
+    return "\n".join([f"pveum role add {role} 2>/dev/null || pveum role modify {role}",
+                      *(f"pveum acl modify {shlex.quote(p)} {w} --roles {ROLE}"
+                        for p in (machines, f"/storage/{storage}") for w in who)])
 
 
 # --- settings of the datastore --------------------------------------------------------------------------
@@ -445,7 +451,8 @@ def _duration(s: float) -> str:
 
 # --- what is backed up when --------------------------------------------------------------------------------
 def backup_storages(c: ProxmoxClient) -> list[dict]:
-    """The storages Proxer sees that can hold backups, on every node: a shared one once."""
+    """The storages Proxer sees that can hold backups, on every node: a shared one once. ``nodes``: where it can be
+    used right now."""
     out: dict[str, dict] = {}
     for n in c.get("/nodes") or []:
         node = str(n.get("node"))
@@ -454,10 +461,16 @@ def backup_storages(c: ProxmoxClient) -> list[dict]:
         for s in c.get(f"/nodes/{node}/storage") or []:
             if "backup" not in str(s.get("content") or "").split(","):
                 continue
+            usable = s.get("enabled", 1) not in (0, "0") and s.get("active", 1) not in (0, "0")
             key = str(s["storage"]) if s.get("shared") else f"{node}/{s['storage']}"
             row = {"storage": str(s["storage"]), "node": node, "type": s.get("type"),
                    "enabled": s.get("enabled", 1) not in (0, "0"), "active": s.get("active", 1) not in (0, "0"),
-                   "total": s.get("total") or None, "used": s.get("used"), "error": None}
+                   "total": s.get("total") or None, "used": s.get("used"), "error": None,
+                   "nodes": [*out[key]["nodes"]] if key in out else []}
+            if usable:
+                row["nodes"].append(node)
+                if key in out:
+                    out[key]["nodes"].append(node)
             if key not in out or (row["active"] and not out[key]["active"]):
                 out[key] = row
     return list(out.values())
@@ -509,12 +522,14 @@ def overview(engine: Engine, may_see: Callable[[str], bool], now: float | None =
     servers = {c.machine for _, c in conns if c.machine}
     machines = store.list_machines()
     jobs = covering_jobs(store.list_jobdefs(), machines)
-    error, storages, backups = None, [], []
+    error, storages, backups, places = None, [], [], {}
     try:
         c = engine.client()
         try:
             storages = backup_storages(c)
             backups = list_backups(c, storages)
+            places = {str(x.get("vmid")): str(x["node"]) for x in c.get("/cluster/resources", type="vm") or []
+                      if x.get("node")}
         finally:
             c.close()
     except ProxmoxError as e:
@@ -534,7 +549,8 @@ def overview(engine: Engine, may_see: Callable[[str], bool], now: float | None =
             state = "failed"
         else:
             state = "overdue" if now - last["time"] > limit * 3600 else "ok"
-        rows.append({"name": m.name, "vmid": m.vmid, "state": state, "server": m.name in servers, "last": last,
+        rows.append({"name": m.name, "vmid": m.vmid, "node": places.get(str(m.vmid)), "state": state,
+                     "server": m.name in servers, "last": last,
                      "count": len(own), "backups": own[:50], "jobs": jobs.get(m.name, [])})
     return {"checked": now, "error": error, "warn_hours": limit, "machines": rows, "storages": storages,
             "connections": [{"id": i.id, "name": i.name or i.id, "storage": cfg.storage, "datastore": cfg.datastore,

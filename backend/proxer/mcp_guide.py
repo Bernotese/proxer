@@ -81,6 +81,15 @@ Only software changed: start_job('configure', name) is enough. start_job('check'
 read-only and reports what would change.
 
 Power: start_job('power', name, {action: start|stop|shutdown|reboot|reset}).
+Several machines in one run: leave the target out and give options.machines = [names]; works for power, updates,
+configure and check. Tags of several: tag_machines.
+
+Another machine like this one: copy_vm(name) returns a draft and notes. Go through the notes with the user, change
+the draft, then as for a new VM from step 3.
+
+Another name: rename_machine(name, new_name) changes the workspace in one commit and starts the run that brings it to
+Proxmox and DNS; follow that run with get_job. Go through `mentions` afterwards: those texts still have the old name.
+The guest takes its new host name after a reboot. If the run failed, start_job('vm-rename', new name, {old: old name}).
 
 Remove a VM
 delete_vm(name) only removes the file; the VM keeps running. The plan then shows `destroy`. It is destroyed by

@@ -102,6 +102,7 @@ KEEPS = {
     "POST /api/auth/login", "POST /api/auth/logout", "PUT /api/settings", "PUT /api/baseline",
     "POST /api/git-remote/sync", "POST /api/git-remote/key",
     "POST /api/vms", "PUT /api/vms/{name}", "POST /api/vms/{name}/manage", "POST /api/import/vms",
+    "POST /api/machines/{name}/rename", "POST /api/machines/tags",
     "POST /api/drift/adopt", "POST /api/hosts", "PUT /api/hosts/{name}", "POST /api/hosts/{name}/check",
     "POST /api/hosts/{name}/analyze", "POST /api/hosts/{name}/import", "PUT /api/modules/{module_id}",
     "POST /api/hub/modules/{module_id}/install", "POST /api/hub/sets/{set_id}/install", "PUT /api/images/{image_id}",
@@ -128,7 +129,7 @@ RUN_MAY_DELETE = {"apply", "deploy", "dns-apply", "proxy-apply", "nas-apply"}
 RUN_KEEPS = {"plan", "configure", "check", "drift", "image-build", "power", "updates", "upgrade", "backup",
              "dns-check", "dns-record", "dns-machines", "proxy-check", "proxy-host", "nas-check", "nas-share",
              "pbs-check", "vm-backup", "restore-test", "certificate", "service-check", "space-check", "app-install",
-             "command", "http", "wait"}
+             "vm-rename", "command", "http", "wait"}
 _REMOVES = {"dns-apply": "DNS records", "proxy-apply": "proxy hosts", "nas-apply": "shares"}
 
 
@@ -416,7 +417,7 @@ class Judge:
         if old.job_def:
             jd = self._job(old.job_def)
             return self.job(jd) if jd else None
-        return self.run(old.action, old.target, old.options)
+        return self.run(old.action, *old.again())  # under the name the machine has now, as the route does
 
     def _alone(self, jd: JobDef) -> list[str]:
         """What starts this job without anybody asking again."""

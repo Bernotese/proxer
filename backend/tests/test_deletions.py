@@ -505,3 +505,22 @@ def test_the_command_line(env, capsys, monkeypatch):  # noqa: F811
     assert cli.main(["token", "set", "bot", "--deletes", "alone"]) == 0
     assert cli.main(["token", "set", "nobody", "--deletes", "ask"]) == 1
     assert {t["name"]: t["approve_deletes"] for t in env.main.tokens.list()} == {"bot": False, "nightly": False}
+
+
+def test_a_rename_between_the_question_and_the_answer(built):
+    """What waits names the machine as it was then: it must not hit another one, and a run started again says which
+    machine it means now."""
+    c, api = built, client(built)
+    old = start(c, "destroy", "web01").json()["id"]
+    assert ended(c, old)["status"] == "succeeded"
+    assert ended(c, start(c, "apply").json()["id"])["status"] == "succeeded"
+    i = waits(api.delete("/api/vms/web01"))
+    r = api.post("/api/machines/web01/rename", json={"name": "web02"})  # a rename deletes nothing
+    assert r.status_code == 200, r.text
+    ended(c, r.json()["run"]["id"])
+    c.put("/api/vms/web01", json={"name": "web01", "networks": [{"mode": "dhcp"}]})  # another machine with that name
+    assert c.post(f"/api/deletions/{i}/approve").json()["status"] == "changed"
+    assert {v["vm"]["name"] for v in c.get("/api/vms").json()} == {"web01", "web02"}
+    j = waits(api.post(f"/api/jobs/{old}/rerun"))
+    d = next(x for x in c.get("/api/deletions").json() if x["id"] == j)
+    assert d["title"] == "Destroy web02 on Proxmox" and "VM " in d["lines"][0]
