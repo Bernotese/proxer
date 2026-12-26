@@ -503,6 +503,12 @@ a.chip:hover { border-color: var(--accent); }
 .mrow:hover { background: var(--row-hover); }
 .mrow:hover::before, .mrow:hover + .mrow::before { border-color: transparent; }
 .mrow-kind { grid-area: kind; display: flex; }
+/* the box to tick a row stands in the left padding, so the columns stay where they are */
+.mrow.tickable { padding-left: 44px; }
+.mrow-tick { position: absolute; left: 0; top: 0; bottom: 0; width: 44px; display: grid; place-items: center; cursor: pointer; }
+.bulk-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 16px; margin-bottom: 16px; position: sticky; top: var(--sticky-top); z-index: 15; background: var(--pop); border-radius: var(--r-box); box-shadow: var(--shadow-pop); }
+.bulk-tags { border: none; padding: 0; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.plain-list { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
 .mod-stack { display: inline-flex; gap: 3px; }
 .os-logo { height: 1.1em; width: auto; vertical-align: -.18em; margin-right: 5px; }
 .os-logo { padding: 1px; border-radius: 3px; background: light-dark(transparent, #fff); }
@@ -539,7 +545,7 @@ a.mrow-label:hover { color: var(--accent-ink); text-decoration: underline; text-
 @media (max-width: 720px) {
   .mrow { align-items: start; grid-template-columns: 32px fit-content(55%) minmax(0, 1fr) 40px; grid-template-areas: 'kind id id act' '. state state state' '. net hw hw' '. load load load'; }
   .mlist-head, .mem { padding-left: 10px; padding-right: 10px; }
-  .mrow { padding: 14px 10px; }
+  .mrow { padding: 14px 10px; } .mrow.tickable { padding-left: 40px; } .mrow-tick { width: 40px; place-items: start center; padding-top: 20px; }
   .wr-row { grid-template-columns: minmax(0, 1fr); padding: 16px 10px; } .wr-cells { grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); } .wr-cells.wide { padding: 8px 10px 12px; }
 }
 

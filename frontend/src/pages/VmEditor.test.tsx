@@ -549,3 +549,25 @@ describe('an appliance (Home Assistant OS)', () => {
     expect(box.querySelector('.live-facts a')?.getAttribute('href')).toBe('http://192.168.1.40:8123')
   })
 })
+
+describe('a copy', () => {
+  it('starts from the draft, takes a free address of the subnet and is saved as a new machine', async () => {
+    const draft = { ...web01(), name: 'web02', cores: 6, networks: [{ mode: 'static', bridge: 'vmbr1', gateway: '10.0.0.1', subnet: 'lan' }] }
+    calls.copyVm = async () => ({ vm: draft, notes: ['Apps are not copied: shop.'] })
+    calls.nextAddress = async () => ({ addresses: ['10.0.0.23/24'], gateway: '10.0.0.1', bridge: 'vmbr1', vlan: null, answered: [] })
+    // a default layout is for new machines, the copy keeps the disks of the original
+    calls.settings = async () => ({ ...SETTINGS, default_layout: { root_gb: 99, disks: [] } })
+    await act(async () => root.render(<VmEditor from="web01" />)); await flush(); await flush()
+    expect(box.textContent).toContain('Copy of web01')
+    expect(box.textContent).toContain('Apps are not copied: shop.')
+    expect(field('Name').value).toBe('web02')
+    const create = vi.fn(async (v: unknown) => out(v as VM))
+    calls.createVm = create
+    await click([...box.querySelectorAll<HTMLButtonElement>('.step')].at(-1)!)
+    await click(button('Save & commit') ?? button('Create'))
+    expect(create).toHaveBeenCalledTimes(1)
+    const sent = create.mock.calls[0][0] as VM
+    expect(sent).toMatchObject({ name: 'web02', cores: 6, disk: { size_gb: 32 } })
+    expect(sent.networks).toEqual([{ mode: 'static', bridge: 'vmbr1', gateway: '10.0.0.1', address: '10.0.0.23/24' }])
+  })
+})

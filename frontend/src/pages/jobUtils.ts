@@ -21,8 +21,12 @@ export const duration = (a?: number | null, b?: number | null) => {
   const s = Math.max(0, Math.round((b ?? Date.now() / 1000) - a))
   return s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`
 }
-export const runTitle = (j: Job) =>
-  j.action === 'pipeline' ? (j.job_def ?? j.target ?? 'pipeline') : `${j.action}${j.target ? ` ${j.target}` : ''}`
+export const runTitle = (j: Job) => {
+  if (j.action === 'pipeline') return j.job_def ?? j.target ?? 'pipeline'
+  const several = Array.isArray(j.options?.machines) ? j.options.machines.map(String) : []
+  const on = j.target ?? (several.length > 3 ? `${several.length} machines` : several.join(', '))
+  return `${j.action}${on ? ` ${on}` : ''}`
+}
 
 // --- cron ------------------------------------------------------------------------------------------
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']

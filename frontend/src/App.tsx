@@ -147,7 +147,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
   const at = me?.machines && route[0] === 'settings' ? ['account'] : route
   let page
   switch (route[0]) {
-    case 'vms': page = <P.VmEditor key={route[1]} name={route[1] === 'new' ? undefined : route[1]} />; break
+    case 'vms': page = <P.VmEditor key={route[1] === 'new' ? `new-${route[2] ?? ''}` : route[1]} name={route[1] === 'new' ? undefined : route[1]} from={route[1] === 'new' ? route[2] : undefined} />; break
     case 'hosts':
       page = route[1] ? <P.HostEditor key={route[1]} name={route[1] === 'new' ? undefined : route[1]} /> : <P.VmList key="hosts" kind="host" />
       break

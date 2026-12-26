@@ -44,6 +44,7 @@ export default function Backups() {
   const [asked, setAsked] = useState(0)
   const [tests, setTests] = useState(() => seen<RestoreTestList>('/api/restore-tests'))
   const [restoring, setRestoring] = useState<{ machine: BackupMachine; backup?: string } | null>(null)
+  const [chosen, setChosen] = useState('')
   const [testing, setTesting] = useState<string | true | null>(null)
 
   const load = useCallback((fresh = false) => {
@@ -61,15 +62,19 @@ export default function Backups() {
     return () => window.clearInterval(t)
   }, [unfinished, load])
 
-  const run = async (action: JobAction, target?: string | null) => {
+  const run = async (action: JobAction, target?: string | null, options?: Record<string, unknown>) => {
     setError(null)
-    try { const job = await api.startJob(action, target); go(`/jobs/${job.id}`) } catch (e) { setError((e as Error).message) }
+    try { const job = await (options ? api.startJob(action, target, options) : api.startJob(action, target)); go(`/jobs/${job.id}`) } catch (e) { setError((e as Error).message) }
   }
   const runJob = async (id: string) => {
     setError(null)
     try { const job = await api.runJobDef(id); go(`/jobs/${job.id}`) } catch (e) { setError((e as Error).message) }
   }
   const connected = !!data?.connections.length
+  // without a backup server a backup has to say where it goes
+  const plain = connected || limited ? [] : usableStorages(data)
+  const place = plain.includes(chosen) ? chosen : plain[0]
+  const backUp = (machine: string | null) => run('vm-backup', machine, connected || !place ? undefined : { storage: place })
   const machines = [...(data?.machines ?? [])].sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || a.name.localeCompare(b.name))
   const plans = plansOf(machines)
   const count = (s: BackupState) => machines.filter((m) => m.state === s).length
@@ -87,11 +92,11 @@ export default function Backups() {
       <header className="page-head">
         <div>
           <h1>Backups</h1>
-          <p>Backups of whole machines, made by Proxmox and kept on a Proxmox Backup Server. The backup server stores equal blocks once, so many backups need little space, and thins out old ones itself.</p>
+          <p>Backups of whole machines, made by Proxmox and best kept on a Proxmox Backup Server. The backup server stores equal blocks once, so many backups need little space, and thins out old ones itself. A plain storage works too.</p>
         </div>
         <div className="row gap">
           <button disabled={loading} onClick={() => { setLoading(true); setAsked((n) => n + 1); void load(true) }}>{loading ? 'Reading…' : 'Refresh'}</button>
-          {canWrite && connected && !unfinished && <button className="primary" title="Back up every machine now, one after the other" onClick={() => run('vm-backup')}><Icon name="play" />Back up all now</button>}
+          {canWrite && connected && !unfinished && <button className="primary" title="Back up every machine now, one after the other" onClick={() => backUp(null)}><Icon name="play" />Back up all now</button>}
         </div>
       </header>
       <ErrorBox error={error} />
@@ -107,6 +112,9 @@ export default function Backups() {
               </Empty>
             </Card>
           ))}
+        {data && !data.error && setup && !connected && !form && (
+          <PlainStorages names={plain} place={place} commands={setup.storage_commands ?? {}} onPlace={setChosen} onRun={canWrite && machines.some((m) => m.vmid) ? () => backUp(null) : undefined} />
+        )}
         {setup?.setups.filter((s) => !s.done).map((s) => <Guide key={s.id} guide={s} canWrite={canWrite} onRun={run} onJob={runJob} />)}
         {data && machines.length > 0 && (
           <Card title="Machines" actions={<span className="muted small">{bad ? `${bad} without a good backup` : count('ok') ? 'all backed up' : ''}</span>}>
@@ -118,7 +126,7 @@ export default function Backups() {
                     <MachineRow key={m.name} m={m} open={open === m.name} onToggle={() => setOpen(open === m.name ? null : m.name)}
                       test={lastTest(m.name)} onTest={testable.includes(m.name) ? () => setTesting(m.name) : undefined}
                       onRestore={can(m.name) && can(m.name, 'delete') && !m.server && m.backups.some((b) => b.verified !== 'failed') ? (backup) => setRestoring({ machine: m, backup }) : undefined}
-                      onRun={can(m.name) && !m.server && m.vmid && data.storages.length + data.connections.length + (limited ? 1 : 0) > 0 ? () => run('vm-backup', m.name) : undefined} />
+                      onRun={can(m.name) && !m.server && m.vmid && (connected || limited || place) ? () => backUp(m.name) : undefined} />
                   ))}
                 </tbody>
               </table>
@@ -155,6 +163,33 @@ export default function Backups() {
         )}
       </div>
     </>
+  )
+}
+
+/** The storages of Proxmox a backup can go to right now. */
+const usableStorages = (data: BackupOverview | null) => [...new Set((data?.storages ?? []).filter((s) => s.enabled && s.active && !s.error).map((s) => s.storage))]
+
+/** The way without a backup server: Proxmox writes whole archives to one of its storages. */
+function PlainStorages({ names, place, commands, onPlace, onRun }: { names: string[]; place?: string; commands: Record<string, string>; onPlace: (s: string) => void; onRun?: () => void }) {
+  const command = place ? commands[place] : undefined
+  return (
+    <Card title="Without a backup server" actions={onRun && place && <button title={`Back up every machine to ${place} now, one after the other`} onClick={onRun}><Icon name="play" />Back up all now</button>}>
+      <div className="stack">
+        <p>Proxmox can also write backups to one of its own storages, such as a folder on a disk or an NFS share. Every backup is then a whole archive: it needs more space than on a backup server, nothing verifies it, and app updates still wait for a backup server.</p>
+        {place ? <>
+          {names.length > 1
+            ? <Field label="Storage" hint="Where “Back up all now” and “Back up now” on this page write to"><select value={place} onChange={(e) => onPlace(e.target.value)}>{names.map((n) => <option key={n}>{n}</option>)}</select></Field>
+            : <p>The storage <strong>{place}</strong> may hold backups. “Back up all now” and “Back up now” on this page write there.</p>}
+          {command && <details><summary>Proxmox refuses the backup?</summary><p className="muted small">Proxer needs the right to make backups and to write to {place}. Run this once as root on the Proxmox host:</p><pre className="code">{command}</pre></details>}
+          <ul className="plain-list">
+            <li><strong>On a schedule:</strong> <a href="#/jobs/new">create a job</a> with the step “Machine backup”, <strong>{place}</strong> as its storage in Proxmox, and a time.</li>
+            <li><strong>Old backups:</strong> Proxer deletes none, and a full storage stops the next backup. Thin them out in Proxmox, for example with <code>pvesm prune-backups {place} --keep-last 7</code> as a cron job of root on the Proxmox host. It covers every backup on this storage, also those of machines Proxer does not manage.</li>
+          </ul>
+        </> : (
+          <p>No storage Proxer sees may hold backups yet. In Proxmox, open Datacenter, Storage, choose a storage of the type Directory, NFS or SMB/CIFS, and add <strong>Backup</strong> to its content. Then press Refresh here.</p>
+        )}
+      </div>
+    </Card>
   )
 }
 

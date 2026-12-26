@@ -111,25 +111,31 @@ def host_command(integ: Integration, cfg: PbsConfig, token: str | None, pool: st
     itself can be copied and read by anyone. A storage that is there already only learns the certificate: a backup
     server that was built again has a new one."""
     u = urlsplit(integ.endpoint)
-    user = (token or "proxer@pve!proxer").split("=", 1)[0]
-    # A privilege-separated token has what both its user and the token itself are granted.
-    who = [f"--users {shlex.quote(user.split('!')[0])}", f"--tokens {shlex.quote(user)}"]
-    machines = f"/pool/{pool}" if pool else "/vms"
     st = shlex.quote(cfg.storage)
     fp = fingerprint(integ.tls.ca)
     add = ["pvesm", "add", "pbs", st, "--server", shlex.quote(u.hostname or ""),
            *(["--port", str(u.port)] if u.port and u.port != 8007 else []),
            "--datastore", shlex.quote(cfg.datastore), "--username", shlex.quote(cfg.storage_user),
            *(["--fingerprint", fp] if fp else []), "--content", "backup", "--password"]
-    role = f"{ROLE} --privs VM.Backup,Datastore.AllocateSpace,Datastore.Audit"
-    grants = [f"pveum acl modify {shlex.quote(p)} {w} --roles {ROLE}"
-              for p in (machines, f"/storage/{cfg.storage}") for w in who]
     last = " ".join(add)
     if fp:
         there = shlex.quote(f"pbs: {cfg.storage}")
         last = (f"if grep -qxF {there} /etc/pve/storage.cfg; then pvesm set {st} --fingerprint {fp}; "
                 f"else {last}; fi")
-    return "\n".join([f"pveum role add {role} 2>/dev/null || pveum role modify {role}", *grants, last])
+    return f"{grant_command(cfg.storage, token, pool)}\n{last}"
+
+
+def grant_command(storage: str, token: str | None, pool: str | None) -> str:
+    """Let Proxer's token back up the machines of its pool and write to this storage. Without a backup server this
+    is all the Proxmox host needs."""
+    user = (token or "proxer@pve!proxer").split("=", 1)[0]
+    # A privilege-separated token has what both its user and the token itself are granted.
+    who = [f"--users {shlex.quote(user.split('!')[0])}", f"--tokens {shlex.quote(user)}"]
+    machines = f"/pool/{pool}" if pool else "/vms"
+    role = f"{ROLE} --privs VM.Backup,Datastore.AllocateSpace,Datastore.Audit"
+    return "\n".join([f"pveum role add {role} 2>/dev/null || pveum role modify {role}",
+                      *(f"pveum acl modify {shlex.quote(p)} {w} --roles {ROLE}"
+                        for p in (machines, f"/storage/{storage}") for w in who)])
 
 
 # --- settings of the datastore --------------------------------------------------------------------------

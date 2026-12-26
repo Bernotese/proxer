@@ -1,8 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Icon } from './icons'
 
-/** One entry: a link (`href`) or something to do (`onPick`). `note` says what it does, for entries where the label is not enough. */
-export type MenuEntry = { label: string; icon: string; note?: string; disabled?: boolean } & ({ href: string } | { onPick: () => void })
+/** One entry: a link (`href`, `external`: to another application, in a new tab) or something to do (`onPick`). `note` says what it does, for entries where the label is not enough. */
+export type MenuEntry = { label: string; icon: string; note?: string; disabled?: boolean } & ({ href: string; external?: boolean } | { onPick: () => void })
 
 /**
  * The actions of one row behind a button with three dots. Arrow keys, Home and End move, Escape closes and gives the focus back,
@@ -51,7 +51,7 @@ export default function RowMenu({ of, entries }: { of: string; entries: MenuEntr
           {entries.map((e) => {
             const inner = <><Icon name={e.icon} /><span><span>{e.label}</span>{e.note && <span className="row-menu-note">{e.note}</span>}</span></>
             return 'href' in e
-              ? <a key={e.label} role="menuitem" tabIndex={-1} href={e.href}>{inner}</a>
+              ? <a key={e.label} role="menuitem" tabIndex={-1} href={e.href} {...(e.external ? { target: '_blank', rel: 'noreferrer' } : {})}>{inner}</a>
               // aria-disabled instead of disabled: the note says why, and it stays readable
               : <button key={e.label} type="button" role="menuitem" tabIndex={-1} aria-disabled={e.disabled || undefined}
                   onClick={() => { if (!e.disabled) { close(); e.onPick() } }}>{inner}</button>

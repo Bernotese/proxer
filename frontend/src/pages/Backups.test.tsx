@@ -211,3 +211,28 @@ it('the dashboard speaks up only once there is a backup server', () => {
   expect(attention({ ...base, backups: overview(none, { connections: [] }) }, NOW)).toEqual([])
   expect(attention({ ...base, backups: overview(none) }, NOW).map((i) => [i.tone, i.key])).toEqual([['bad', 'backup-failed'], ['warn', 'backup-missing']])
 })
+
+describe('without a backup server', () => {
+  const none = (over: Partial<BackupOverview> = {}) => overview([machine({ state: 'missing', last: null, count: 0, backups: [], jobs: [] })], { connections: [], ...over })
+  const dir = (storage: string, active = true) => ({ storage, node: 'pve', type: 'dir', enabled: true, active, total: 1, used: 0, error: null })
+  beforeEach(() => { calls.backupSetup = async () => ({ place, nas: [], setups: [], storage_commands: { nas: 'pveum acl modify /storage/nas' } }) })
+
+  it('backs up to a storage of Proxmox that may hold backups', async () => {
+    calls.backups = async () => none({ storages: [dir('old', false), dir('local'), dir('nas')] })
+    await show()
+    const select = [...document.querySelectorAll('label')].find((l) => l.textContent?.startsWith('Storage'))!.querySelector('select')!
+    expect([...select.options].map((o) => o.value)).toEqual(['local', 'nas'])
+    await act(async () => { select.value = 'nas'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+    expect(text()).toContain('pveum acl modify /storage/nas')
+    await click('Back up all now')
+    await pick('web01', 'Back up now')
+    expect(ran).toEqual([['vm-backup', null, { storage: 'nas' }], ['vm-backup', 'web01', { storage: 'nas' }]])
+  })
+
+  it('says how to allow backups on a storage when there is none', async () => {
+    calls.backups = async () => none({ storages: [] })
+    await show()
+    expect(text()).toContain('No storage Proxer sees may hold backups yet')
+    expect(button('Back up all now')).toBeUndefined()
+  })
+})

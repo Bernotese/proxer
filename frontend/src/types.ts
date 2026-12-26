@@ -541,7 +541,7 @@ export type NodesInfo = { ok: boolean; error?: string; nodes?: Record<string, un
 export type JobAction = 'plan' | 'apply' | 'configure' | 'check' | 'deploy' | 'destroy' | 'drift' | 'image-build' | 'power'
   | 'updates' | 'upgrade' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply'
   | 'pbs-check' | 'pbs-apply' | 'vm-backup' | 'vm-restore' | 'restore-test' | 'certificate' | 'service-check' | 'space-check' | 'module-remove'
-  | 'app-install' | 'app-remove'
+  | 'app-install' | 'app-remove' | 'vm-rename'
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 export type Job = {
   id: string; action: JobAction | 'pipeline'; target: string | null; options: Record<string, unknown>; source: string
@@ -628,6 +628,11 @@ export const emptyVM = (): VM => ({
   disk: { size_gb: 32 }, disks: [], networks: [{ mode: 'dhcp' }], user: 'proxer', ssh_port: 22, ssh_keys: [], tags: [],
   started: true, on_boot: true, guest_drift: false, baseline: true, imported: false, modules: [],
 })
+
+/** The draft of a copy (GET /api/vms/{name}/copy): a card with `subnet` still has to get its address there. */
+export type VMDraft = Omit<VM, 'networks'> & { networks: (Network & { subnet?: string })[] }
+/** `files`: what changed; `mentions`: where a free text still has the old name, as "file: field". */
+export type RenameResult = { files: string[]; mentions: string[]; run: Job | null }
 
 export const emptyHost = (): Host => ({
   name: '', description: '', address: '', ssh_port: 22, user: 'proxer', tags: [], enabled: true,
@@ -934,6 +939,8 @@ export type BackupSetup = {
   setups: BackupGuide[]; nas: { id: string; name: string; pools: string[] }[]
   /** Where a new machine goes when nothing else is said, and whether its image is built. */
   place: { node: string; storage: string; bridge: string; image: string; image_ready: boolean }
+  /** Without a backup server: per storage of Proxmox that may hold backups, what lets Proxer write them there. */
+  storage_commands?: Record<string, string>
 }
 export type BackupSetupIn = {
   machine: { name: string; address: string; gateway: string | null; bridge?: string | null; vlan?: number | null; node?: string | null; storage?: string | null }
