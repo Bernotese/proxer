@@ -233,8 +233,23 @@ last rollout out. A run
 action with strict models (`models.check_options`); a skipped replacement, plan errors, a failed
 drift check or a failed git commit afterwards fail the run. Cancel is cooperative (between
 machines and steps, and before every further VM a run would destroy; the destroy that already
-started is finished). Starting a run while another is queued or running answers 409 with
+started is finished). Starting a run while another is running or waiting answers 409 with
 `{"detail": "another job is still running", "job": {id, action, target}}`.
+
+With `queue: true` (what every button of the UI sends) that run waits instead: status `queued`, `waiting: true`,
+`position` (1 = next) and `waits_for`, the run right in front of it (null when the account may not see that one).
+The queue is first in, first out and holds 20 runs (`MAX_WAITING`); one more gets the 409. A run that does the
+same as one that waits is answered with the waiting one, whoever started that, unless another run on the same target
+waits in between or the job definition was changed. When the turn of a run comes, the account has to exist and to have
+its rights still, and the machines of the run are worked out again: they are what the rights are checked against and
+what decides who sees the run. A job definition runs as it was
+when the run was started, and not at all when it was deleted meanwhile. Everything else is read when the run starts, as
+always. Cancel takes a waiting run out of the queue; with `waiting: true` it does only that and answers 409 when the run
+has started meanwhile. The queue does not survive a restart: its runs end as failed, with
+a line that says they had not started. The scheduler, the certificates' deploy jobs and the trigger tokens do not
+queue. When a run ends, `JobRunner.idle` has its turn before the next waiting run: the deploy job of a changed
+certificate goes first, and so does a schedule that was due before the first waiting run was started. Without that the
+queue would leave the scheduler no gap.
 
 `pipelines.py` runs a job definition. A job definition can never destroy or replace VMs: the
 options `allow_destroy`, `destroy_vmids` and `allow_replace` are refused in job steps, and the runner
@@ -708,12 +723,12 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET, PUT, DELETE | `/api/app-sets`, `/api/app-sets/{id}`; POST `/api/app-sets/check` | The app sets of the workspace, one folder per version |
 | POST | `/api/app-sets/running`, `/api/app-sets/draft` | What runs in Docker on a machine; a set made from it or from a compose file, saved nowhere and without its passwords |
 | GET, POST | `/api/app-sets/{id}/share`, `.../archive`, `.../submit` | What others would get, the archive for another Proxer, the pull request to the hub (admins) |
-| POST | `/api/jobs` `{action, target, options}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `service-check`, `space-check` (options `max_used`, `storages`), `module-remove` (target = machine, `options.module`), `app-install` (`options.backup`), `app-remove` (target = app id), `image-build`, `power`, `updates`, `upgrade`, `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply`, `nas-check`, `nas-apply`, `pbs-check`, `pbs-apply` (target = connection id), `vm-backup` (target = machine or none = every one, `options.storage`, `options.mode`), `vm-restore` (target = machine; `options.backup`, `options.allow_overwrite`), `certificate` (target = certificate id or none = every enabled one, `options.force`). 409 with the running `job` when another run is in progress |
-| GET | `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/stream` | Runs, one run with log, events and pipeline state, live SSE |
-| POST | `/api/jobs/{id}/cancel`, `/api/jobs/{id}/rerun` | Cooperative cancel; run again |
+| POST | `/api/jobs` `{action, target, options, queue}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `service-check`, `space-check` (options `max_used`, `storages`), `module-remove` (target = machine, `options.module`), `app-install` (`options.backup`), `app-remove` (target = app id), `image-build`, `power`, `updates`, `upgrade`, `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply`, `nas-check`, `nas-apply`, `pbs-check`, `pbs-apply` (target = connection id), `vm-backup` (target = machine or none = every one, `options.storage`, `options.mode`), `vm-restore` (target = machine; `options.backup`, `options.allow_overwrite`), `certificate` (target = certificate id or none = every enabled one, `options.force`). 409 with the running `job` when another run is in progress |
+| GET | `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/stream` | Runs, one run with log, events and pipeline state, live SSE. A waiting run has `position` and `waits_for` |
+| POST | `/api/jobs/{id}/cancel`, `/api/jobs/{id}/rerun` | Cooperative cancel, or take a waiting run out of the queue (`{waiting}`: only that); run again (`{queue}`) |
 | GET/PUT/DELETE | `/api/job-defs`, `/api/job-defs/{id}` | Job definitions with last runs, next run, token state |
 | POST | `/api/job-defs/{id}/step` `{step, options}` | Change the options of one declaring step (`step`: as it is now), or remove it (`options: null`), without touching the rest; 409 when the job does not have it any more |
-| POST | `/api/job-defs/{id}/run` `{params}` | Start a run (operator or admin, or a write token) |
+| POST | `/api/job-defs/{id}/run` `{params, queue}` | Start a run (operator or admin, or a write token) |
 | POST/DELETE | `/api/job-defs/{id}/token` | Create/rotate (shown once) or revoke the job's trigger token |
 | POST | `/api/hooks/jobs/{id}` | Start a run with `X-Proxer-Token` (or `?token=`); no session; rate-limited |
 | POST | `/api/job-defs/preview-hosts`, `/api/cron/preview` | Which machines a scope matches; a cron's next runs (read-only) |

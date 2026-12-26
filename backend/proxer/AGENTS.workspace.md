@@ -690,5 +690,7 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET /api/audit` | who changed or started what, newest first (admin token; filters `actor`, `area`, `via`, `q`) |
 | `GET /api/history/pending` | changes that are saved but not committed yet (git failed); a save answers with the header `X-Proxer-Commit`: the commit's short hash, `unchanged` or `pending` |
 
-Only one run is in progress at a time; a second `POST /api/jobs` (or job run) answers 409 until the first
-finishes. The 409 body names the run in the way: `{"detail": "another job is still running", "job": {"id", "action", "target"}}`.
+Only one run is in progress at a time; a second `POST /api/jobs` (or job run, or rerun) answers 409 until the first
+finishes. With `"queue": true` in the body it waits for its turn instead (status `queued`, `waiting: true`, `position`,
+`waits_for`); `POST /api/jobs/{id}/cancel` takes it out of the queue. A full queue (20 runs)
+still answers 409: try again later. The 409 body names the run in the way: `{"detail": "another job is still running", "job": {"id", "action", "target"}}`.
