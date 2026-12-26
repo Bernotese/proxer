@@ -2,8 +2,9 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { hasUnsavedChanges, setLeaveGuard } from '../router'
+import { setOpenChanges } from '../openChanges'
 import { setLastSave } from '../saveState'
-import { emptyVM, type PlanPreview, type Settings, type VM, type VMOut } from '../types'
+import { emptyVM, type OpenMachine, type PlanPreview, type Settings, type VM, type VMOut } from '../types'
 import VmEditor from './VmEditor'
 
 // Every call of the editor and of the components inside it. One that a test did not set never answers.
@@ -67,6 +68,7 @@ afterEach(async () => {
   box.remove()
   setLeaveGuard(null)
   setLastSave(null)
+  setOpenChanges(null)
   vi.unstubAllGlobals()
 })
 
@@ -235,7 +237,8 @@ describe('the plan of the machine as edited', () => {
     await render('web01')
     await settle()
     expect(box.textContent).toContain('Effect unknown')
-    await click(tab('Review'))
+    await type(field('Description'), 'second')  // the plan is there for an edit, a saved machine has one line
+    await click(tab('Preview'))
     await settle()
     expect(box.textContent).toContain('The plan could not be read from Proxmox')
     expect(box.textContent).not.toContain('Proxmox already matches this spec.')
@@ -290,7 +293,7 @@ describe('the plan of the machine as edited', () => {
     await settle()
     expect(planPreview).toHaveBeenCalledTimes(3)
     expect(planPreview.mock.calls[2][0].cores).toBeGreaterThan(2)
-    await click(tab('Review'))
+    await click(tab('Preview'))
     await settle()
     expect(planPreview).toHaveBeenCalledTimes(4)
   })
@@ -425,6 +428,87 @@ describe('tabs of an existing machine', () => {
   })
 })
 
+describe('the preview', () => {
+  const CORES = { vm: 'web01', kind: 'update', field: 'cores', spec_field: 'cores', current: 2, desired: 4, note: '', destructive: false, vmid: 100 }
+  const web: OpenMachine = { name: 'web01', kind: 'changed', type: 'vm', changes: [{ area: 'proxmox', field: 'cores', from: 2, to: 4 }] }
+  const db: OpenMachine = { name: 'db01', kind: 'new', type: 'vm', changes: [] }
+  const show = async (machines: OpenMachine[], plan: Partial<PlanPreview> = {}) => {
+    calls.planPreview = async () => ({ ...NO_CHANGE, ...plan })
+    setOpenChanges({ count: machines.length, machines })
+    await render('web01')
+    await click(tab('Preview'))
+    await settle()
+  }
+  const line = () => box.querySelector('.saved-state [role=status]')?.textContent
+
+  it('shows the plan of an edit, and one line instead once it is saved', async () => {
+    calls.saveVm = async (vm) => out(vm as VM)
+    await show([], { changes: [CORES] as PlanPreview['changes'] })
+    await click(tab('Basics'))
+    await type(field('Description'), 'second')
+    await click(tab('Preview'))
+    await settle()
+    expect(line()).toBeUndefined()
+    expect(box.textContent).toContain('What happens on Proxmox')
+    expect(box.querySelector('.form table')!.textContent).toContain('cores')
+    await act(async () => setOpenChanges({ count: 2, machines: [web, db] }))
+    await click(button('Save & commit'))
+    await settle()
+    expect(box.querySelector('.form table')).toBeNull()
+    expect(line()).toBe('Saved, not rolled out yet: cores 2 → 4.')
+    await click(button('Open the rollout'))
+    expect(window.location.hash).toBe('#/rollout/web01')
+  })
+
+  it('leaves it to the bar when only this machine has open changes', async () => {
+    await show([web], { changes: [CORES] as PlanPreview['changes'] })
+    expect(line()).toBe('Saved, not rolled out yet. The bar at the top says what is open.')
+    expect(button('Open the rollout')).toBeUndefined()
+  })
+
+  it('says that nothing is left, also when another machine has open changes', async () => {
+    await show([db])
+    expect(line()).toBe('Nothing is left to roll out.')
+    expect(button('Open the rollout')).toBeDefined()
+  })
+
+  it('does not call it done when Proxmox differs, has an error or did not answer', async () => {
+    await show([], { changes: [CORES] as PlanPreview['changes'] })
+    expect(line()).toContain('Proxmox differs from it now')
+    await act(async () => root.unmount()); root = createRoot(box)
+    await show([web], { changes: [{ ...CORES, kind: 'error', note: 'the disk would shrink' }] as PlanPreview['changes'] })
+    expect(line()).toBe('The plan has an error: the disk would shrink')
+    expect(button('Open the rollout')).toBeDefined()
+    await act(async () => root.unmount()); root = createRoot(box)
+    calls.planPreview = async () => { throw new Error('502') }
+    setOpenChanges({ count: 0, machines: [] })
+    await render('web01'); await click(tab('Preview')); await settle()
+    expect(line()).toBe('Whether something is left to roll out is not known.')
+  })
+
+  it('offers no rollout for a machine that was not handed over', async () => {
+    await show([], { unmanaged: true })
+    expect(line()).toContain('Proxer only reads this machine')
+    expect(button('Open the rollout')).toBeUndefined()
+  })
+
+  it('keeps the warning of a replace that is saved', async () => {
+    await show([web], { replace: [REPLACE] as PlanPreview['replace'] })
+    expect(box.textContent).toContain('This machine is waiting to be replaced')
+  })
+
+  it('of a new machine is the plan, with the way to the rollout beside the save', async () => {
+    calls.planPreview = async () => ({ ...NO_CHANGE, exists: false, changes: [{ ...CORES, vm: 'new01', kind: 'create', field: null }] as PlanPreview['changes'] })
+    await render()
+    await type(field('Name'), 'new01')
+    for (let i = 0; i < 3; i++) await ctrlEnter()
+    await settle()
+    expect(line()).toBeUndefined()
+    expect(box.querySelector('.form table')!.textContent).toContain('new01')
+    expect(button('Save & review rollout')).toBeDefined()
+  })
+})
+
 describe('a container', () => {
   const TEMPLATES = {
     ok: true, default: 'debian-13-standard',
@@ -501,11 +585,11 @@ describe('an appliance (Home Assistant OS)', () => {
     await pick('Image', 'haos')
     await type(field('Name'), 'home')
     expect(box.textContent).not.toContain('Further disks next to the boot disk')
-    expect([...box.querySelectorAll('.step')].map((s) => s.textContent)).toEqual(['1Basics', '2Network & access', '3Review & roll out'])
+    expect([...box.querySelectorAll('.step')].map((s) => s.textContent)).toEqual(['1Basics', '2Network & access', '3Preview'])
     await click(button('Next: Network'))
     expect(box.textContent).not.toContain('SSH public keys')
     expect(button('Static IP')).toBeUndefined()
-    await click(button('Next: Review'))
+    await click(button('Next: Preview'))
     await click(button('Save & commit'))
     expect(createVm.mock.calls[0][0]).toMatchObject({ image: 'haos', memory_mb: 4096, disk: { size_gb: 32 }, disks: [], modules: [] })
   })

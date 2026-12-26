@@ -172,7 +172,7 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), Requirements, VmList (`#/machines`: VMs, containers and hosts), WhatRuns, VmEditor, HostEditor (+ Host*), Rollout, Checks + Schedules,
                          Images, Updates + Vulns, Jobs + JobEditor, ImportVms, Apps (`#/apps`: list and the page of an app) + AppForm (add and change; the helpers and the chain are in src/apps.ts), the network area (Subnets = Addresses, Dns, Proxy, Certificates; ConnectionPage), Storage (Proxmox storages, NAS) + Backups + RestoreTests, Runs, Drift, Modules + ModuleEditor + Hub, Secrets,
                          Integrations (= Connections) + IntegrationEditor, Variables, CodeBrowser,
-                         History, Audit, Logs, Users, Account, Settings + Notifications (one file, settingsDraft.ts), Login
+                         HistoryPage (the switch over History and Audit), Logs, Users, Account, Settings + Notifications (one file, settingsDraft.ts), Login
   src/components/        Shared UI (ui.tsx, icons.tsx, ModuleInputs, PlanTable, RunButtons, LiveStatus,
                          SecretRef, CommandPalette, SessionExpired; looks.tsx: the one map of things to icon, hue and logo)
 install/                 Bash installers in the style of the Proxmox community scripts

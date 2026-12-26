@@ -72,13 +72,13 @@ The UI, the API and this guide use these words in one meaning each.
 | **Job** (job definition) | A saved pipeline, `jobs/<id>.yaml`: stages of steps, with triggers. Listed under Activity > Jobs, in the card **Job definitions**. API: `/api/job-defs`. |
 | **Run** | One execution with a log and a status (`queued`, `running`, `succeeded`, `failed`, `cancelled`). One run goes at a time; one that is started meanwhile waits for it (**waiting**). Either a run of a job definition or an **ad-hoc run** of a single action started from a page, the CLI or the API. API: `/api/jobs` (the API calls a run a "job" for historical reasons). |
 | **Plan** | What an apply would change on Proxmox, computed without changing anything. Shown as stage 2 of the Rollout page; also `proxer plan` and `GET /api/plan`. There is no separate Plan button. |
-| **Apply** | Carry out the plan on Proxmox. Rollout page: "Infrastructure only". |
-| **Configure** | Run the modules inside the guests (check each step, fix what differs). Rollout page: "Software only". On a machine or host the button is **Apply software**. |
-| **Deploy** | Apply, then configure. Rollout page: "Full rollout". |
+| **Apply** | Carry out the plan on Proxmox. Rollout page: **More options**, "Infrastructure only". |
+| **Configure** | Run the modules inside the guests (check each step, fix what differs). Rollout page: **More options**, "Software only". On a machine or host the button is **Apply software**. |
+| **Deploy** | Apply, then configure. Rollout page: the button **Roll out**. |
 | **Rollout** | Getting a change from the spec onto Proxmox and into the guests; the **Rollout page** shows it stage by stage and starts an apply, configure or deploy. **Review and roll out** in the [bar with open changes](#changes-not-rolled-out) opens that page; opening it changes nothing. |
-| **Check** | A configure in check mode: logs in and reports what the modules would change, changes nothing. Rollout page: "Dry run on guests"; on a machine or host the button is **Check software**. Not the same as the *update check* (Updates page) or the *readiness checks* (Settings, `proxer doctor`). |
+| **Check** | A configure in check mode: logs in and reports what the modules would change, changes nothing. Rollout page: **Check without changing** with "Software on the machines"; on a machine or host the button is **Check software**. Not the same as the *update check* (Updates page) or the *readiness checks* (Settings, `proxer doctor`). |
 | **Drift** | A difference between the spec and reality, on Proxmox (infrastructure) or in a guest. |
-| **Drift check** | The read-only run that finds drift: a plan plus a check on the guests that opted in. "Check drift" starts one; stage 4 "Verify" of the Rollout page shows the last one. |
+| **Drift check** | The read-only run that finds drift: a plan plus a check on the guests that opted in. "Check drift" starts one, and so does **Check without changing** with "Proxmox and software" on the Rollout page; stage 4 "Verify" of the Rollout page shows the last one. |
 | **Revert** | Resolve infrastructure drift by putting the spec's value back on Proxmox (an apply; you review it on the Rollout page first). |
 | **Adopt** | Resolve infrastructure drift the other way: write Proxmox's value into the spec (a commit). |
 | **Fix** | Resolve guest drift: a configure run on that machine. |
@@ -780,14 +780,18 @@ the filter is too narrow; an empty inventory shows "Create the first machine" in
 ### Create a machine
 
 **+ New machine** leads through four steps: **Basics** (name, image, size), **Network & access**,
-**Modules** and **Review & roll out**. **Next** (or `Ctrl+Enter`) goes on, a step you have been to
+**Modules** and **Preview**. **Next** (or `Ctrl+Enter`) goes on, a step you have been to
 can be opened again from the row of steps. The card **Your machine** on the right sums up what you
 have chosen. **Show blueprint** there (key `B`) opens the live preview of what saving would mean:
 the YAML file, the Proxmox settings, and the module steps in run order. The last step shows the
 blueprint together with the plan: what a rollout would do on Proxmox. **Save & commit** (or
 `Ctrl+Enter`) writes the file, **Save & review rollout** also opens the Rollout page for the machine.
 
-An existing machine shows the same four areas as tabs, in any order.
+An existing machine shows the same four areas as tabs, in any order. There **Preview** shows the plan only while you have
+edits that are not saved: what they would do on Proxmox, together with what is saved and not rolled out yet. Once the
+machine is saved it is one line, whether something is left to roll out, with the way to the
+[Rollout page](#rollout-plan-apply-configure-deploy), which has the plan. When only this machine has open changes, the
+[bar at the top](#changes-not-rolled-out) already names them.
 
 **Basics**
 
@@ -1014,7 +1018,7 @@ yet ("cores 2 → 4"), a module that is new or has new settings, a new version o
 opens the rollout: of that machine when it is the only one, otherwise of all.
 
 Without the bar there is nothing to roll out, and the buttons for it are gone as well. The Rollout page stays
-reachable under **Activity**.
+reachable under **Machines > Rollout**.
 
 - A run on one machine takes only the changes of that machine off the list, an apply only those on Proxmox, a
   configure only the modules. What failed stays.
@@ -1033,7 +1037,7 @@ reachable under **Activity**.
 ### Rollout: plan, apply, configure, deploy
 
 **Review and roll out** in the bar with open changes, or **Review rollout** in the editor of one machine, opens the
-**Rollout** page (always there under **Activity** in the navigation; the list at its top picks one machine or all).
+**Rollout** page (always there under **Machines** in the navigation; the list at its top picks one machine or all).
 It shows how a change travels, in four stages:
 
 | Stage | What it is | Run by |
@@ -1043,19 +1047,28 @@ It shows how a change travels, in four stages:
 | **3 Guests** | Software: per machine the modules that would run, in order, baseline first. Each step checks first and fixes only what differs. | configure, check, deploy |
 | **4 Verify** | The last drift check: does Proxmox and every guest still match the spec? | drift |
 
-Below the diagram you pick what to run; the stages it touches light up:
+Below the diagram is the button **Roll out** (`deploy`): stage 2, then stage 3. It is the one you use
+most. When stage 2 fails for one machine (it cannot be created, say), the others still get their software; the run counts
+as failed and names the machines it left out.
 
-- **Full rollout** (`deploy`): stage 2, then stage 3. The button you use most. When stage 2 fails for one
-  machine (it cannot be created, say), the others still get their software; the run counts as failed and names the
-  machines it left out.
+**More options** keeps the rollout to one part, and the button then says which:
+
 - **Infrastructure only** (`apply`): stage 2. Nothing runs inside the guests.
-- **Software only** (`configure`): stage 3 on the running guests. The VMs stay as they are.
-- **Dry run on guests** (`check`): stage 3 in check mode, changes nothing.
-- **Drift check** (`drift`): stage 4, changes nothing (see [section 8](#8-drift-adopt-revert-fix)).
+- **Software only** (`configure`): stage 3 on the running guests. The VMs stay as they are. A physical host has only this
+  part, so there **Roll out** does it and there are no more options.
+
+**Check without changing** starts nothing that changes a machine. You pick what is compared:
+
+| Compared | What it does | Where the result is |
+|---|---|---|
+| **Software on the machines** (`check`) | Stage 3 in check mode, on the machine you picked or on all that run: what would the modules change? Proxmox is not compared. | On the page of the run |
+| **Proxmox and software, all machines** (`drift`) | The [drift check](#8-drift-adopt-revert-fix), stage 4: compares Proxmox with the spec, and the software of the machines where that is ticked on their page. Always all machines, so an account limited to some does not have it. | On the page Drift |
+
+The stages that light up are those of the part you used last.
 
 The page itself is the plan: it is read-only until you click the run button. While Proxmox is
 not reachable or the plan has an error, the run button of the actions that touch Proxmox
-(deploy, apply) is disabled and the page says why; **Software only** still works. The run's own
+(deploy, apply) is disabled and the page says why; **Software only** and the checks still work. The run's own
 page shows the same stage line and lights each stage as the run gets there. **Check drift** is also a
 button on the page Drift. The API behind the page is `GET /api/rollout[?vm=NAME]`.
 
@@ -1102,7 +1115,7 @@ image onto the storage and node of the spec, with the **same VM ID and name**; n
 keep their MAC address where the spec fixes one (otherwise Proxmox generates a new one, so a DHCP
 lease may change). (4) The SSH host key Proxer remembered for the machine
 (`.proxer/ssh/known_hosts/<name>-<vmid>`) and its last known address are forgotten, so the
-rebuilt guest is accepted. (5) With **Full rollout** (`deploy`) the modules then run on the new
+rebuilt guest is accepted. (5) With **Roll out** (`deploy`) the modules then run on the new
 guest as on any new machine; after **Infrastructure only** (`apply`) run **Software only**.
 Without the tick the VM is left as it is and the run ends as failed ("not replaced"), so a
 deploy never configures the old guest with the new spec.
@@ -1167,7 +1180,7 @@ wait already it cannot start; the message then names the run in progress and lin
 
 Open it, change something, and click **Save & commit**. Then click **Review rollout**, which appears
 as soon as there is something to roll out: the
-rollout page shows the effect, and **Full rollout** (or **Infrastructure only**) carries it out.
+rollout page shows the effect, and **Roll out** carries it out.
 
 Three fields behave differently once the VM exists on Proxmox, and the editor says so next to
 each:
@@ -1284,8 +1297,8 @@ account may not see are left out. When you remove a machine or a module, the que
 1. In the editor, click **Remove**. This only removes the file from the spec, and the VM keeps
    running on Proxmox. It is no longer on the Machines page.
 2. Proxer takes you to the **Rollout** page and says that the VM still exists. Stage 2 now shows
-   `destroy <name>`. Pick **Infrastructure
-   only** or **Full rollout**, tick **Allow destroying…** and run it. Proxer stops the VM and deletes it including its disks.
+   `destroy <name>`. Tick **Allow destroying…** and click **Roll out**
+   (or keep it to **Infrastructure only** under **More options**). Proxer stops the VM and deletes it including its disks.
 
 To keep the VM but stop managing it, remove the `proxer` tag in Proxmox before step 2.
 
@@ -2169,14 +2182,14 @@ A drift check compares two things:
   a real check (plain commands without `creates`/`unless`/`onlyif`, and restarts) are left out.
 
 It runs every 15 minutes (change it under Activity > Checks) and on **Check drift**. Results appear in
-the page **Activity > Drift** and as a badge on each machine, which leads to its differences (`#/drift/<name>`).
+the page **Machines > Drift** and as a badge on each machine, which leads to its differences (`#/drift/<name>`).
 
 For each item you can:
 
 | Button | Effect |
 |---|---|
 | **Adopt** | Copies the value that Proxmox has into the spec, and commits it. This works for cores, memory, disk size, bridge, VLAN, tags, description, start on boot, running state, user and IP configuration, and for a pending replace: adopting image, storage or node sets the spec back to what the VM has, so it is kept. SSH keys cannot be adopted. Proxer adopts **the value you saw**: it reads Proxmox again, and if the value changed since the drift check (or no longer differs), nothing is written and the message says what Proxmox has now. Run **Check drift** again and decide anew. |
-| **Revert…** | Opens the Rollout page for this VM. It shows everything an apply would change on it (the drifted value and any spec change you saved but did not roll out yet); **Infrastructure only** then puts Proxmox back to the spec. Nothing is applied before you start it there. |
+| **Revert…** | Opens the Rollout page for this VM. It shows everything an apply would change on it (the drifted value and any spec change you saved but did not roll out yet); **Infrastructure only** (under **More options**) then puts Proxmox back to the spec. Nothing is applied before you start it there. |
 | **Fix** | Runs configure for this VM (all its modules), so that the guest goes back to what the modules describe. |
 
 Rows that are not a single setting have no Revert: a VM that is on Proxmox but no longer in the
@@ -2415,7 +2428,7 @@ running on a full disk.
 
 ### History
 
-**History** shows the last 30 git commits of the workspace: every save, every adopt, the VM IDs
+**Activity > History** shows, under **Changes**, the last 30 git commits of the workspace: every save, every adopt, the VM IDs
 written after a create, and a commit after each run. The author is `user-<name>` for a change
 made by a logged-in user, `token-<name>` for one made with an API token, and `Proxer` for what
 Proxer does itself (start, schedules).
@@ -2444,7 +2457,7 @@ the same in the `X-Proxer-Commit` header of a save's answer (the short hash, `un
 
 ### Audit log
 
-**Activity > Audit log** (admins only) says who changed or started what, newest first. Each line names the person or
+**Activity > History**, switched to **Audit log** at the top (`#/audit`, admins only), says who changed or started what, newest first. Each line names the person or
 API token, the way it came (web UI, API, MCP, command line, trigger token, schedule), what was done and to what.
 A change in the workspace links to its commit, a run to its page. Filter by person and by area, or search; the search
 covers the whole log.
@@ -2463,7 +2476,7 @@ A request that saved a part and then met an error is **failed**. A run whose end
 among the saved runs is **unknown**.
 
 Not recorded: what only reads or previews, a request that was wrong and changed nothing, files changed by hand
-in the workspace (History shows them) and each secret a run reads (the
+in the workspace (**Changes** shows them) and each secret a run reads (the
 secret store has its own trail). The log holds names, never values. A failed login for an account that does not exist is
 listed as **unknown account**, without what was typed.
 

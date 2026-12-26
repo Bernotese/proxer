@@ -11,15 +11,20 @@ import { useRole } from '../me'
 import type { Change, Job, JobAction, JobEvent, Rollout, RolloutStage } from '../types'
 import { ago, when } from './jobUtils'
 import { replaceConfirms, replaceLines } from './replaceConfirm'
-import { skipHints, startLabel } from './rolloutHints'
+import { driftReach, rollLabel, skipHints } from './rolloutHints'
 
-/** What each action does, in the words the page uses. Stages come from the API (`actions`). */
-const MODES: { action: JobAction; title: string; verb: string; text: string }[] = [
-  { action: 'deploy', title: 'Full rollout', verb: 'Deploy', text: 'Deploy = apply, then configure: create and change the VMs and containers on Proxmox, then install and configure the software on them.' },
-  { action: 'apply', title: 'Infrastructure only', verb: 'Apply', text: 'Apply the plan: create, change or remove VMs and containers on Proxmox. Nothing runs inside the guests.' },
-  { action: 'configure', title: 'Software only', verb: 'Configure', text: 'Run the modules on the running guests and the connected hosts. The machines on Proxmox stay as they are.' },
-  { action: 'check', title: 'Dry run on guests', verb: 'Check', text: 'Log in to the guests and report what the modules would change. Changes nothing.' },
-  { action: 'drift', title: 'Drift check', verb: 'Check drift', text: 'Compare Proxmox and every guest with the spec and list what differs. Changes nothing.' },
+/** The ways to roll out; the first is the usual one. Stages come from the API (`actions`). */
+const ROLLS: { action: JobAction; title: string; text: string }[] = [
+  { action: 'deploy', title: 'Everything', text: 'Creates and changes the machines on Proxmox, then installs and configures the software on them.' },
+  { action: 'apply', title: 'Infrastructure only', text: 'Creates, changes or removes machines on Proxmox. Nothing runs inside them.' },
+  { action: 'configure', title: 'Software only', text: 'Installs and configures the software on the running machines. Nothing changes on Proxmox.' },
+]
+/** What can be compared without changing anything. They differ in what is compared, for which machines, and where the result is. */
+const checksFor = (vm: string | undefined, machines: number | null): { action: JobAction; title: string; text: string }[] => [
+  { action: 'check', title: `Software on ${vm ?? 'the machines'}`,
+    text: `Logs in to ${vm ?? 'the running machines'} and says what the modules would change. Proxmox is not compared. The result is on the page of the run.` },
+  { action: 'drift', title: `Proxmox and software, ${driftReach(machines)}`,
+    text: 'The drift check: compares every machine on Proxmox with the spec, and the software of those where that is ticked on their page. The result is on the page Drift.' },
 ]
 
 const STAGES: { id: RolloutStage; n: number; title: string; sub: string; icon: string }[] = [
@@ -123,10 +128,13 @@ export default function RolloutPage({ vm }: { vm?: string }) {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [fresh, setFresh] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [picked, setMode] = useState<JobAction>('deploy')
+  const [pickedRoll, setRoll] = useState<JobAction>('deploy')
+  const [pickedCheck, setCheck] = useState<JobAction>('check')
+  // which of the two buttons the lit stages are about: the one whose part of the card was used last
+  const [side, setSide] = useState<'roll' | 'check'>('roll')
   const [allowDestroy, setAllowDestroy] = useState(false)
   const [allowReplace, setAllowReplace] = useState(false)
-  const [starting, setStarting] = useState(false)
+  const [starting, setStarting] = useState<JobAction | null>(null)
   // Locks the start in the same tick: `starting` only reaches the button with the next render.
   const launching = useRef(false)
   const startError = useRef<HTMLDivElement>(null)
@@ -138,7 +146,7 @@ export default function RolloutPage({ vm }: { vm?: string }) {
   // What the start handler trusts: set and cleared in the same tick as the read, not one render later.
   const freshPlan = useRef(false)
   // How many machines the inventory has (VMs and physical hosts). The rollout of one machine does not say,
-  // so the two lists are asked; null while either is not here, and the drift button then names no number.
+  // so the two lists are asked; null while either is not here, and the drift check then names no number.
   const [inventory, setInventory] = useState<string[] | null>(null)
   const machines = inventory && inventory.length
   const reads = useRef(0)
@@ -152,7 +160,7 @@ export default function RolloutPage({ vm }: { vm?: string }) {
     setInventory(null)
     Promise.all([api.vms(), api.hosts()])
       .then(([v, h]) => { if (read === reads.current) setInventory([...v.map((x) => x.vm.name), ...h.hosts.map((x) => x.host.name)]) })
-      .catch(() => { /* no number on the button and no other machine to pick */ })
+      .catch(() => { /* no number at the drift check and no other machine to pick */ })
     api.rollout(vm).then((d) => {
       if (read !== reads.current) return
       setData(d); setLoadedAt(Date.now() / 1000); setFresh(true); freshPlan.current = true
@@ -165,17 +173,21 @@ export default function RolloutPage({ vm }: { vm?: string }) {
 
   // A physical host has no Proxmox part: only the modules and the drift check run for it.
   const physical = !!vm && data?.guests.vms.find((g) => g.vm === vm)?.kind === 'host'
+  const rolls = physical ? ROLLS.filter((x) => x.action === 'configure') : ROLLS
+  const roll = rolls.find((x) => x.action === pickedRoll) ?? rolls[0]
   // A drift check is about every machine: not for somebody who is limited to some.
-  const modes = MODES.filter((x) => !(physical && ['deploy', 'apply'].includes(x.action)) && !(limited && x.action === 'drift'))
-  const mode = modes.some((x) => x.action === picked) ? picked : 'configure'
+  const checks = checksFor(vm, machines).filter((x) => !(limited && x.action === 'drift'))
+  const check = checks.find((x) => x.action === pickedCheck) ?? checks[0]
+  const shown = side === 'check' ? check.action : roll.action
   const views = useMemo(() => {
     if (!data) return {}
     const all = stageViews(data)
     return physical ? { ...all, proxmox: { tone: 'none' as const, headline: 'not used', detail: 'physical host, SSH only' } } : all
   }, [data, physical])
-  const active = data?.actions[mode] ?? []
+  const active = data?.actions[shown] ?? []
   const changes = data?.proxmox.changes ?? []
-  const touchesPve = active.includes('proxmox')
+  // the approvals, the lock and the hints are about the rollout, whichever stages are lit
+  const touchesPve = !!data?.actions[roll.action]?.includes('proxmox')
   const names = (kind: string) => [...new Set(changes.filter((c) => c.kind === kind).map((c) => (c.vmid ? `${c.vm} (#${c.vmid})` : c.vm)))]
   const destroys = touchesPve ? names('destroy') : []
   const replaces = touchesPve ? names('replace') : []
@@ -184,20 +196,18 @@ export default function RolloutPage({ vm }: { vm?: string }) {
   const planErrors = touchesPve ? names('error') : []
   // a run that touches Proxmox cannot succeed while Proxmox is unreachable or the plan has errors
   const blocked = !touchesPve ? null
-    : !fresh ? (loading ? 'The plan is being read again. Apply and deploy are locked until it is here.'
-      : 'This plan could not be read again and may be out of date. Apply and deploy are locked until a retry succeeds.')
+    : !fresh ? (loading ? 'The plan is being read again. A rollout to Proxmox is locked until it is here.'
+      : 'This plan could not be read again and may be out of date. A rollout to Proxmox is locked until a retry succeeds.')
     : data?.proxmox.error ? `Proxmox is not reachable: ${data.proxmox.error}`
-      : planErrors.length ? `The plan has ${planErrors.length === 1 ? 'an error' : 'errors'} for ${planErrors.join(', ')}. Fix ${planErrors.length === 1 ? 'it' : 'them'} first (see stage 2 below), or run “Software only”.`
+      : planErrors.length ? `The plan has ${planErrors.length === 1 ? 'an error' : 'errors'} for ${planErrors.join(', ')}. Fix ${planErrors.length === 1 ? 'it' : 'them'} first (see stage 2 below), or take “Software only” under More options.`
         : null
-  const m = MODES.find((x) => x.action === mode)!
-  const label = startLabel(mode, m.verb, vm, machines)
-  const hints = skipHints(mode, destroys, replaces, { destroy: allowDestroy, replace: allowReplace })
+  const label = rollLabel(vm, roll === rolls[0] ? null : roll.title)
+  const hints = skipHints(roll.action, destroys, replaces, { destroy: allowDestroy, replace: allowReplace })
 
-  const start = async () => {
+  const rollOut = async () => {
     // Never change Proxmox from a plan that is being read again or whose refresh failed.
     if (launching.current || (touchesPve && !freshPlan.current)) return
-    setError(null)
-    const options: Record<string, unknown> = mode === 'drift' ? { guests: true } : {}
+    const options: Record<string, unknown> = {}
     if (touchesPve && allowReplace && hasReplace) {
       // the tick alone is easy to set in passing: say once more what is lost, machine by machine
       const lines = replaceLines(changes)
@@ -209,14 +219,20 @@ export default function RolloutPage({ vm }: { vm?: string }) {
       // exactly the replacements on screen: the run plans again and stops when its plan replaces anything else
       if (allowReplace && hasReplace) options.replace_vms = replaceConfirms(changes)
     }
+    await launch(roll.action, vm ?? null, options)
+  }
+  const launch = async (action: JobAction, target: string | null, options: Record<string, unknown>) => {
+    if (launching.current) return
+    setError(null)
     // every question is answered: from here to the answer of the API there is one start, and the button says so
     launching.current = true
-    setStarting(true)
+    setStarting(action)
     try {
-      const job = await api.startJob(mode, mode === 'drift' ? null : vm ?? null, options)
+      const job = await api.startJob(action, target, options)
       go(`/jobs/${job.id}`)  // the button stays locked until the run's page replaces this one
-    } catch (e) { setError((e as Error).message); launching.current = false; setStarting(false) }
+    } catch (e) { setError((e as Error).message); launching.current = false; setStarting(null) }
   }
+  const compare = () => (check.action === 'drift' ? launch('drift', null, { guests: true }) : launch(check.action, vm ?? null, {}))
   const scroll = (s: RolloutStage) => document.getElementById(`ro-${s}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 
   return (
@@ -225,7 +241,7 @@ export default function RolloutPage({ vm }: { vm?: string }) {
         <div>
           {vm && <div className="muted small"><a href="#/machines">Machines</a> / <a href={machineHref(vm, physical ? 'host' : 'vm')}>{vm}</a> / rollout</div>}
           <h1>Rollout{vm ? `: ${vm}` : ''}</h1>
-          <p className="muted">How a change gets from the spec in git onto Proxmox and into the guests. Pick what to run; the lit stages are the ones it touches.</p>
+          <p className="muted">How a change gets from the spec in git onto Proxmox and into the guests. The lit stages are the ones a run touches.</p>
         </div>
         <div className="row gap wrap">
           <select className="ro-pick" aria-label="Rollout of" value={vm ?? ''} onChange={(e) => go(e.target.value ? `/rollout/${encodeURIComponent(e.target.value)}` : '/rollout')}>
@@ -257,46 +273,70 @@ export default function RolloutPage({ vm }: { vm?: string }) {
         <div className="stack">
           <Card className="ro-card">
             <StageFlow views={views} active={active} onPick={scroll} />
-            <div className="ro-modes" role="radiogroup" aria-label="What to run">
-              {modes.map((x) => (
-                <label key={x.action} className={`ro-mode${mode === x.action ? ' sel' : ''}`}>
-                  <input type="radio" name="ro-mode" checked={mode === x.action} onChange={() => setMode(x.action)} />
-                  <span className="ro-mode-title">{x.title} <code className="small">{x.action}</code></span>
-                  <span className="muted small">{x.text}</span>
-                  <span className="ro-mode-stages">
-                    {STAGES.filter((s) => s.id !== 'spec').map((s) => (
-                      <span key={s.id} className={`ro-pip${data.actions[x.action]?.includes(s.id) ? ' on' : ''}`} title={s.title}>{s.n}</span>
-                    ))}
-                  </span>
-                </label>
-              ))}
-            </div>
-            <div className="ro-go">
+            <div className="ro-go" onFocus={() => setSide('roll')}>
               <div className="stack-tight">
                 {mayDelete && hasDestroy && <label className="check"><input type="checkbox" checked={allowDestroy} disabled={!fresh} onChange={(e) => setAllowDestroy(e.target.checked)} /> <span>Allow destroying <strong className="mono">{destroys.join(', ')}</strong>: no longer in the spec, the machine and its disks are deleted</span></label>}
                 {mayDelete && hasReplace && <label className="check"><input type="checkbox" checked={allowReplace} disabled={!fresh} onChange={(e) => setAllowReplace(e.target.checked)} /> <span>Allow replacing <strong className="mono">{replaces.join(', ')}</strong>: the image, storage or node changed, so the machine is destroyed and built again. All data on its disks is lost</span></label>}
                 {blocked && <span className="ro-why" role="alert">{blocked}</span>}
                 {!blocked && hints.map((h) => <span key={h} className="muted small ro-hint">{h}</span>)}
-                {!blocked && hints.length === 0 && <span className="muted small">{m.text}</span>}
+                {!blocked && hints.length === 0 && <span className="muted small">{roll.text}</span>}
               </div>
               {canWrite
-                // aria-disabled while starting, not disabled: a disabled button drops the keyboard focus
-                ? <button className={starting ? 'primary starting' : 'primary'} disabled={!starting && !!blocked} aria-disabled={starting || undefined} title={blocked ?? undefined} onClick={start}>
-                    <span className="swap-label" data-other={starting ? label : STARTING}><span><Icon name="play" /> {starting ? STARTING : label}</span></span>
-                  </button>
+                ? <StartButton primary label={label} starting={starting === roll.action} disabled={!!blocked || !!starting} why={blocked} onClick={rollOut} />
                 : <ReadOnlyNote role={role} what={limited && !vm ? 'open the rollout of one of your machines to run it' : 'you can read the plan but not run it'} />}
             </div>
+            {rolls.length > 1 && (
+              <details className="advanced ro-more" onFocus={() => setSide('roll')}>
+                <summary>More options</summary>
+                <Choice label="What to roll out" name="ro-roll" options={rolls} disabled={!!starting} value={roll.action} onPick={(x) => { setRoll(x); setSide('roll') }} />
+              </details>
+            )}
+            {canWrite && (
+              <div className="ro-go ro-check" onFocus={() => setSide('check')}>
+                {checks.length > 1
+                  ? <Choice label="What to compare" name="ro-check" options={checks} disabled={!!starting} value={check.action} onPick={(x) => { setCheck(x); setSide('check') }} />
+                  : <span><strong>{check.title}</strong> <code className="muted small">{check.action}</code><span className="muted small ro-opt-text">{check.text}</span></span>}
+                <StartButton label="Check without changing" starting={starting === check.action} disabled={!!starting} onClick={compare} />
+              </div>
+            )}
             <span className="sr-only" role="status">{starting ? 'Starting the run…' : ''}</span>
             {error && <div ref={startError} className="ro-error"><ErrorBox error={error} /></div>}
           </Card>
 
           {!limited && <SpecStage r={data} on />}
           {!physical && <ProxmoxStage r={data} on={active.includes('proxmox')} />}
-          <GuestStage r={data} on={active.includes('guests')} check={mode === 'check'} />
+          <GuestStage r={data} on={active.includes('guests')} check={shown === 'check'} />
           <VerifyStage r={data} on={active.includes('verify')} />
         </div>
       )}
     </>
+  )
+}
+
+/** One of several, each with a sentence. The name of the action is there for those who know it from the CLI or a job. */
+function Choice({ label, name, options, value, disabled, onPick }: {
+  label: string; name: string; options: { action: JobAction; title: string; text: string }[]; value: JobAction; disabled: boolean; onPick: (a: JobAction) => void
+}) {
+  return (
+    <div className="ro-opts" role="radiogroup" aria-label={label}>
+      {options.map((x) => (
+        <label key={x.action} className="check ro-opt">
+          <input type="radio" name={name} checked={value === x.action} disabled={disabled} onChange={() => onPick(x.action)} />
+          <span><strong>{x.title}</strong> <code className="muted small">{x.action}</code><span className="muted small ro-opt-text">{x.text}</span></span>
+        </label>
+      ))}
+    </div>
+  )
+}
+
+/** aria-disabled while starting, not disabled: a disabled button drops the keyboard focus. */
+function StartButton({ label, starting, disabled, primary, why, onClick }: {
+  label: string; starting: boolean; disabled: boolean; primary?: boolean; why?: string | null; onClick: () => void
+}) {
+  return (
+    <button className={[primary && 'primary', starting && 'starting'].filter(Boolean).join(' ') || undefined} disabled={!starting && disabled} aria-disabled={starting || undefined} title={why ?? undefined} onClick={onClick}>
+      <span className="swap-label" data-other={starting ? label : STARTING}><span><Icon name={primary ? 'play' : 'eye'} /> {starting ? STARTING : label}</span></span>
+    </button>
   )
 }
 

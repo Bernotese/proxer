@@ -13,7 +13,9 @@ vi.mock('../api', () => ({
     vms: () => vms(), hosts: () => hosts(),
   },
 }))
-vi.mock('../me', () => ({ useRole: () => ({ me: null, canWrite: true, can: () => true, limited: false, admin: true, role: 'admin' }) }))
+const role = { me: null, canWrite: true, can: (() => true) as (machine?: unknown) => boolean, limited: false, admin: true, role: 'admin' }
+const ADMIN = { ...role }
+vi.mock('../me', () => ({ useRole: () => role }))
 
 const { default: RolloutPage } = await import('./Rollout')
 
@@ -33,11 +35,14 @@ let host: HTMLElement
 const render = (vm?: string) => act(async () => root.render(<RolloutPage vm={vm} />))
 const button = (text: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.trim().startsWith(text))
 const ticks = () => [...host.querySelectorAll<HTMLInputElement>('input[type=checkbox]')]
+const radio = (action: string) => [...host.querySelectorAll<HTMLInputElement>('input[type=radio]')].find((r) => r.closest('label')!.querySelector('code')!.textContent === action)
+const lit = () => [...host.querySelectorAll('.ro-node.on .ro-title')].map((e) => e.textContent!.trim())
 const click = (el: Element | undefined) => act(async () => { (el as HTMLElement).click() })
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   window.history.replaceState(null, '', '#/rollout')
+  Object.assign(role, ADMIN)
   rollout.mockReset(); startJob.mockReset(); vms.mockReset(); hosts.mockReset()
   vms.mockResolvedValue(['web01', 'web02', 'db01'].map((name) => ({ vm: { name } }))); hosts.mockResolvedValue({ hosts: [{ host: { name: 'nas01' } }] })
   startJob.mockResolvedValue({ id: 'j1' })
@@ -62,7 +67,7 @@ describe('what does not fit', () => {
     await render()
     const rows = [...host.querySelectorAll('.fit-warnings li')].map((x) => x.textContent)
     expect(rows).toEqual(['web01 Disk: it needs 61 GB more on local-lvm, 60 GB are free', 'db01 Memory: whether the machine fits is unknown'])
-    expect(button('Deploy')!.disabled).toBe(false)
+    expect(button('Roll out')!.disabled).toBe(false)
   })
 })
 
@@ -93,15 +98,15 @@ describe('approvals of a plan that is read again', () => {
     await render()
     for (const t of ticks()) await click(t)
     expect(ticks().map((t) => t.checked)).toEqual([true, true])
-    expect(button('Deploy')!.disabled).toBe(false)
+    expect(button('Roll out')!.disabled).toBe(false)
 
     // the refresh hangs: the approvals are gone before any answer
     let fail!: (e: Error) => void
     rollout.mockReturnValueOnce(new Promise((_, reject) => { fail = reject }))
     await click(button('Refresh'))
     expect(ticks().map((t) => [t.checked, t.disabled])).toEqual([[false, true], [false, true]])
-    expect(button('Deploy')!.disabled).toBe(true)
-    await click(button('Deploy'))
+    expect(button('Roll out')!.disabled).toBe(true)
+    await click(button('Roll out'))
     expect(startJob).not.toHaveBeenCalled()
 
     // then it fails: the old plan stays readable, with its time and a retry, but starts nothing
@@ -109,8 +114,8 @@ describe('approvals of a plan that is read again', () => {
     expect(host.textContent).toContain('Could not read the rollout again: gateway timeout')
     expect(host.textContent).toContain('Showing the last state, read just now')
     expect(host.textContent).toContain('old01')
-    expect(button('Deploy')!.disabled).toBe(true)
-    await click(button('Deploy'))
+    expect(button('Roll out')!.disabled).toBe(true)
+    await click(button('Roll out'))
     expect(startJob).not.toHaveBeenCalled()
 
     // a retry that succeeds unlocks it, with nothing approved until it is ticked again
@@ -118,7 +123,7 @@ describe('approvals of a plan that is read again', () => {
     await click(button('Retry'))
     expect(button('Retry')).toBeUndefined()
     expect(ticks().map((t) => [t.checked, t.disabled])).toEqual([[false, false]])
-    await click(button('Deploy'))
+    await click(button('Roll out'))
     expect(startJob).toHaveBeenCalledExactlyOnceWith('deploy', null, { allow_destroy: false, allow_replace: false, destroy_vmids: [101] })
   })
 
@@ -127,9 +132,9 @@ describe('approvals of a plan that is read again', () => {
     await render()
     rollout.mockRejectedValueOnce(new Error('offline'))
     await click(button('Refresh'))
-    await click(host.querySelectorAll('input[type=radio]')[2])
-    expect(button('Configure')!.disabled).toBe(false)
-    await click(button('Configure'))
+    await click(radio('configure'))
+    expect(button('Roll out: software only')!.disabled).toBe(false)
+    await click(button('Roll out: software only'))
     expect(startJob).toHaveBeenCalledExactlyOnceWith('configure', null, {})
   })
 
@@ -139,13 +144,12 @@ describe('approvals of a plan that is read again', () => {
     expect(host.textContent).toContain('offline')
     rollout.mockResolvedValueOnce(plan([]))
     await click(button('Retry'))
-    expect(button('Deploy')!.disabled).toBe(false)
+    expect(button('Roll out')!.disabled).toBe(false)
   })
 })
 
 describe('what the start button says about unticked changes', () => {
   const hints = () => [...host.querySelectorAll('.ro-hint')].map((e) => e.textContent ?? '')
-  const pick = (n: number) => click(host.querySelectorAll('input[type=radio]')[n])
 
   it('explains destroy and replace on their own, per action, and follows the ticks', async () => {
     rollout.mockResolvedValueOnce(plan([change('old01', 'destroy', 101), change('web01', 'replace', 102)]))
@@ -154,7 +158,7 @@ describe('what the start button says about unticked changes', () => {
     expect(hints()[0]).toContain('old01 (#101) is left as it is')
     expect(hints()[1]).toContain('web01 (#102) is not replaced and the run fails')
     expect(hints()[1]).toContain('no software is installed or configured')
-    await pick(1) // apply
+    await click(radio('apply'))
     expect(hints()[1]).toContain('the spec is not applied for it')
     await click(ticks()[0])
     expect(hints()).toHaveLength(1)
@@ -164,59 +168,121 @@ describe('what the start button says about unticked changes', () => {
   it('says nothing about replacements for software only', async () => {
     rollout.mockResolvedValueOnce(plan([change('web01', 'replace', 102)]))
     await render()
-    await pick(2) // configure
+    await click(radio('configure'))
     expect(hints()).toEqual([])
     expect(host.querySelector('.ro-go')!.textContent).not.toMatch(/replac|tick/i)
   })
 })
 
-describe('the reach of the drift check', () => {
-  const pickDrift = () => click(host.querySelectorAll('input[type=radio]')[host.querySelectorAll('input[type=radio]').length - 1])
-  const one = (name: string, kind: 'vm' | 'host'): Rollout => {
-    const r = plan([])
-    r.target = name
-    r.spec.vms = 1
-    r.guests.vms = [{ vm: name, vmid: null, kind, exists: true, new: false, started: true, runs: true, reason: '', modules: [], warnings: [], drift: 0 }]
-    return r
-  }
+const one = (name: string, kind: 'vm' | 'host'): Rollout => {
+  const r = plan([])
+  r.target = name
+  r.spec.vms = 1
+  r.guests.vms = [{ vm: name, vmid: null, kind, exists: true, new: false, started: true, runs: true, reason: '', modules: [], warnings: [], drift: 0 }]
+  return r
+}
+const radios = (of: string) => [...host.querySelectorAll(`[role=radiogroup][aria-label="${of}"] label`)].map((l) => l.querySelector('strong')!.textContent)
 
-  it('names every machine on the button of one VM, and sends no target', async () => {
+describe('rolling out', () => {
+  it('has one main button for everything, with the other two behind "More options"', async () => {
     rollout.mockResolvedValueOnce(one('web01', 'vm'))
     await render('web01')
-    expect(button('Deploy')!.textContent).toContain('Deploy web01')
-    await pickDrift()
-    const confirm = vi.fn(() => true)
-    vi.stubGlobal('confirm', confirm)
-    expect(button('Check drift')!.textContent!.trim()).toBe('Check drift on all 4 machines')
-    await click(button('Check drift'))
-    expect(startJob).toHaveBeenCalledExactlyOnceWith('drift', null, { guests: true })
-    expect(confirm).not.toHaveBeenCalled()
+    expect([...host.querySelectorAll('.ro-card button.primary')].map((b) => b.textContent!.trim())).toEqual(['Roll out web01'])
+    expect(lit()).toEqual(['Spec', 'Proxmox', 'Guests'])
+    const more = host.querySelector<HTMLDetailsElement>('details.ro-more')!
+    expect(more.open).toBe(false)
+    expect([...more.querySelectorAll('strong')].map((e) => e.textContent)).toEqual(['Everything', 'Infrastructure only', 'Software only'])
+    await click(button('Roll out web01'))
+    expect(startJob).toHaveBeenCalledExactlyOnceWith('deploy', 'web01', expect.objectContaining({ allow_destroy: false, allow_replace: false }))
   })
 
-  it('does the same for a physical host', async () => {
+  it('names on the button what it is kept to, and lights the stages of it', async () => {
+    rollout.mockResolvedValueOnce(one('web01', 'vm'))
+    await render('web01')
+    await click(radio('apply'))
+    expect(lit()).toEqual(['Spec', 'Proxmox'])
+    await click(button('Roll out web01: infrastructure only'))
+    expect(startJob).toHaveBeenCalledExactlyOnceWith('apply', 'web01', expect.objectContaining({ allow_destroy: false }))
+  })
+
+  it('is the software for a physical host, with nothing else to pick', async () => {
     rollout.mockResolvedValueOnce(one('nas01', 'host'))
     await render('nas01')
-    await pickDrift()
-    expect(button('Check drift')!.textContent!.trim()).toBe('Check drift on all 4 machines')
-    await click(button('Check drift'))
+    expect(host.querySelector('details.ro-more')).toBeNull()
+    expect(lit()).toEqual(['Spec', 'Guests'])
+    await click(button('Roll out nas01'))
+    expect(startJob).toHaveBeenCalledExactlyOnceWith('configure', 'nas01', {})
+  })
+})
+
+describe('checking without changing', () => {
+  it('compares the software of the machine that is picked', async () => {
+    rollout.mockResolvedValueOnce(one('web01', 'vm'))
+    await render('web01')
+    expect(radios('What to compare')).toEqual(['Software on web01', 'Proxmox and software, all 4 machines'])
+    await click(button('Check without changing'))
+    expect(startJob).toHaveBeenCalledExactlyOnceWith('check', 'web01', {})
+  })
+
+  it.each([['web01', 'vm'], ['nas01', 'host']] as const)('checks Proxmox and software for every machine, also from the page of %s', async (name, kind) => {
+    rollout.mockResolvedValueOnce(one(name, kind))
+    await render(name)
+    await click(radio('drift'))
+    expect(lit()).toEqual(['Spec', 'Verify'])
+    await click(button('Check without changing'))
     expect(startJob).toHaveBeenCalledExactlyOnceWith('drift', null, { guests: true })
   })
 
   it('gives no number when the inventory could not be read', async () => {
     hosts.mockRejectedValue(new Error('offline'))
-    rollout.mockResolvedValueOnce(one('web01', 'vm'))
-    await render('web01')
-    await pickDrift()
-    expect(button('Check drift')!.textContent!.trim()).toBe('Check drift on all machines')
-  })
-
-  it('keeps the plain label on the fleet page', async () => {
     rollout.mockResolvedValueOnce(plan([]))
     await render()
-    await pickDrift()
-    expect(button('Check drift')!.textContent!.trim()).toBe('Check drift')
-    await click(button('Check drift'))
+    expect(radios('What to compare')).toEqual(['Software on the machines', 'Proxmox and software, all machines'])
+  })
+
+  it('needs neither a fresh plan nor an approval, and leaves the rollout as it was', async () => {
+    rollout.mockResolvedValueOnce(plan([change('old01', 'destroy', 101)]))
+    await render()
+    rollout.mockRejectedValueOnce(new Error('offline'))
+    await click(button('Refresh'))
+    await click(radio('drift'))
+    expect(button('Roll out')!.disabled).toBe(true)
+    expect(ticks()).toHaveLength(1)
+    await click(button('Check without changing'))
     expect(startJob).toHaveBeenCalledExactlyOnceWith('drift', null, { guests: true })
+  })
+
+  it('locks both buttons and the choices while one of them starts', async () => {
+    rollout.mockResolvedValueOnce(plan([]))
+    await render()
+    startJob.mockReturnValueOnce(new Promise(() => {}))
+    await click(button('Check without changing'))
+    expect(button('Starting')!.className).toBe('starting')
+    expect(button('Roll out')!.disabled).toBe(true)
+    expect(radio('apply')!.disabled).toBe(true)
+    await click(button('Roll out'))
+    expect(startJob).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('what an account may do', () => {
+  it('offers no check of every machine to an account that is limited to some', async () => {
+    Object.assign(role, { limited: true, canWrite: false, admin: false, can: (m: unknown) => m === 'web01' })
+    rollout.mockResolvedValueOnce(one('web01', 'vm'))
+    await render('web01')
+    expect(radio('drift')).toBeUndefined()
+    expect(host.querySelector('.ro-check')!.textContent).toContain('Software on web01')
+    await click(button('Check without changing'))
+    expect(startJob).toHaveBeenCalledExactlyOnceWith('check', 'web01', {})
+  })
+
+  it('shows the plan and no button to somebody who only reads', async () => {
+    Object.assign(role, { canWrite: false, admin: false, role: 'viewer', can: () => false })
+    rollout.mockResolvedValueOnce(plan([]))
+    await render()
+    expect(button('Roll out')).toBeUndefined()
+    expect(button('Check without changing')).toBeUndefined()
+    expect(host.textContent).toContain('you can read the plan but not run it')
   })
 })
 
@@ -242,13 +308,13 @@ describe('starting the run', () => {
     rollout.mockResolvedValueOnce(plan([]))
     await render()
     const call = pending()
-    const b = button('Deploy')!
+    const b = button('Roll out')!
     b.focus()
     // twice in the same tick, before React rendered anything
     await act(async () => { b.click(); b.click() })
     expect(b.textContent!.trim()).toBe('Starting…')
     // the other label keeps its place in the width of the button
-    expect(b.querySelector('.swap-label')!.getAttribute('data-other')).toBe('Deploy')
+    expect(b.querySelector('.swap-label')!.getAttribute('data-other')).toBe('Roll out')
     expect(b.getAttribute('aria-disabled')).toBe('true')
     expect(host.querySelector('.sr-only[role=status]')!.textContent).toBe('Starting the run…')
     expect(document.activeElement).toBe(b)
@@ -269,16 +335,16 @@ describe('starting the run', () => {
     await render()
     await click(ticks()[1])
     const call = pending()
-    await click(button('Deploy'))
+    await click(button('Roll out'))
     expect(ticks().map((t) => t.checked)).toEqual([false, true])
     await act(async () => call.reject(new Error('Another job is still running: apply. [run abc123]')))
     expect(host.querySelector('.ro-error [role=alert]')!.textContent).toContain('Another job is still running')
     expect(host.querySelector('.ro-error a')!.getAttribute('href')).toBe('#/jobs/abc123')
     expect(ticks().map((t) => t.checked)).toEqual([false, true])
     expect(button('Starting')).toBeUndefined()
-    expect(button('Deploy')!.getAttribute('aria-disabled')).toBeNull()
+    expect(button('Roll out')!.getAttribute('aria-disabled')).toBeNull()
 
-    await click(button('Deploy'))
+    await click(button('Roll out'))
     expect(host.querySelector('.ro-error')).toBeNull()
     expect(startJob).toHaveBeenCalledTimes(2)
     expect(startJob.mock.calls[1]).toEqual(startJob.mock.calls[0])
@@ -292,13 +358,13 @@ describe('starting the run', () => {
     rollout.mockResolvedValueOnce(plan([change('web01', 'replace', 102)]))
     await render()
     await click(ticks()[0])
-    await click(button('Deploy'))
+    await click(button('Roll out'))
     expect(startJob).not.toHaveBeenCalled()
-    expect(button('Deploy')!.getAttribute('aria-disabled')).toBeNull()
+    expect(button('Roll out')!.getAttribute('aria-disabled')).toBeNull()
     answer = true
     pending()
-    await click(button('Deploy'))
-    expect(seen).toEqual(['Deploy', 'Deploy'])
+    await click(button('Roll out'))
+    expect(seen).toEqual(['Roll out', 'Roll out'])
     expect(button('Starting')).toBeDefined()
   })
 })
