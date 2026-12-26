@@ -235,6 +235,8 @@ describe('without a backup server', () => {
     await show()
     expect(button('Back up all now')).toBeUndefined()  // no storage fits both
     expect(text()).toContain('Only pve can use one')
+    expect(text()).toContain('Another storage?')  // one Proxmox hides can be asked for here too
+    expect(button('Show the command')).toBeDefined()
     await pick('web02', 'Back up now')
     expect(ran).toEqual([['vm-backup', 'web02', { storage: 'two' }]])
   })
