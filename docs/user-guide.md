@@ -1064,7 +1064,8 @@ button on the page Drift. The API behind the page is `GET /api/rollout[?vm=NAME]
 #### Does it fit?
 
 Before a run fails in Proxmox, stage 2 of the Rollout page and the card **Your machine** / **This machine** in the
-editor say what does not fit. These are warnings: they lock no button and stop no run.
+editor say what does not fit. These are warnings: they lock no button and stop no run. What holds for several
+machines, like the memory of their node, is said once on the Rollout page, with the names of all of them.
 
 | Warning | When |
 |---|---|

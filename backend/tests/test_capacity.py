@@ -187,6 +187,10 @@ def test_the_rollout_shows_them_and_runs_anyway(env):  # noqa: F811
     assert [(w["vm"], w["kind"]) for w in out["warnings"]] == [("a01", "disk"), ("b01", "cores"), ("b01", "disk")]
     assert out["warnings"][0]["text"] == ("the machines of this plan together need 70 GB more on local-lvm on pve, "
                                           "35 GB of it this one; 60 GB are free")
+    # what a list of many machines says once, instead of once per machine
+    assert [w["together"] for w in out["warnings"]] == [
+        "the machines of this plan together need 70 GB more on local-lvm on pve; 60 GB are free", None,
+        "the machines of this plan together need 70 GB more on local-lvm on pve; 60 GB are free"]
     assert out["summary"] == {"create": 2}
     # alone each of them has room
     assert env.get("/api/rollout?vm=a01").json()["proxmox"]["warnings"] == []
@@ -216,6 +220,7 @@ def test_a_limited_account_reads_no_sum_of_all_machines(env):  # noqa: F811
     (w,) = env.main.capacity.check(env.main.engine.plan(), lambda n: n == "web01", lambda n: n == "web01")
     assert w["text"] == ("the machines that run on pve would have more memory together than there is; the node has "
                          "32 GB")
+    assert w["together"] == w["text"]
 
 
 # --- found in the review -----------------------------------------------------------------------------------
