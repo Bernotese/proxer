@@ -146,7 +146,7 @@ export default function VmEditor({ name }: { name?: string }) {
   const [image, storage, node, vmid, imported] = [vm?.image, vm?.disk.storage, vm?.node, vm?.vmid, vm?.imported]
   const disksKey = JSON.stringify([vm?.type, vm?.disks ?? [], vm?.container ?? null, vm?.disk.size_gb])
   // an address that is still being typed is no question yet
-  const sizeKey = JSON.stringify([vm?.name, vm?.cores, vm?.memory_mb, vm?.started, vm?.networks.map((n) => (n.mode === 'static' && CIDR.test(n.address ?? '') ? n.address : null))])
+  const sizeKey = JSON.stringify([vm?.name, vm?.appliance, vm?.cores, vm?.memory_mb, vm?.started, vm?.networks.map((n) => (n.mode === 'static' && CIDR.test((n.address ?? '').trim()) ? n.address : null))])
   const planNow = !!name || NAME_OK.test(vm?.name ?? '')
   const planKey = JSON.stringify([image, storage, node, vmid, imported, disksKey, sizeKey, step === 'review' ? vm : null, impactTick])
   const impactState = checked?.key !== planKey ? 'checking' : checked.ok ? 'known' : 'unknown'
@@ -571,8 +571,9 @@ export default function VmEditor({ name }: { name?: string }) {
               <dd>{appliance ? 'none, it is an appliance' : vm.modules.length ? vm.modules.map(moduleName).join(', ') : 'none of its own'}{baselineOn ? ' + baseline' : ''}</dd>
               <dt>State</dt><dd>{vm.started ? 'running' : 'stopped'}{vm.on_boot ? ', starts with the host' : ''}</dd>
             </dl>
-            {planNow && (impactState === 'unknown' ? isNew && <p className="muted small">Proxmox did not answer: whether the machine fits is unknown.</p>
-              : <FitWarnings warnings={impact?.warnings} />)}
+            {planNow && (impactState === 'unknown' ? isNew && <p className="muted small" role="status">Proxmox did not answer: whether the machine fits is unknown.</p>
+              : impactState === 'known' ? <FitWarnings warnings={impact?.warnings} />
+                : !!impact?.warnings?.length && <p className="muted small" role="status">Checking whether it fits…</p>)}
             {!review && (
               <button className="blueprint-btn" aria-pressed={blueprint} onClick={() => setBlueprint((b) => !b)}>
                 <Icon name="code" />{blueprint ? 'Hide blueprint' : 'Show blueprint'} <kbd>B</kbd>

@@ -1041,7 +1041,7 @@ editor say what does not fit. These are warnings: they lock no button and stop n
 
 | Warning | When |
 |---|---|
-| **Memory** | The machines that run on the node, with this one, have more memory than the node. Stopped machines do not count; machines of the spec that are not rolled out yet do. |
+| **Memory** | The machines that run on the node, with this one, have more memory than the node. Stopped machines do not count. A machine that is not part of the plan counts with what it has now, or with its spec when it is yet to be created. |
 | **Disk** | A machine needs more on a storage than is free there; an existing disk counts with what it grows by. On the Rollout page also when only all machines of the plan together need more. |
 | **Cores** | A machine has more cores than the node. Proxmox does not start such a VM. |
 | **Address** | A new static address belongs to another machine, host, Proxmox guest or node, or something answers on it. |

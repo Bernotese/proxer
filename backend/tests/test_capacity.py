@@ -157,7 +157,8 @@ def test_missing_data_is_unknown_not_fine(env, monkeypatch):  # noqa: F811
     found = preview(env, vm())
     assert "whether the machine fits is unknown" in texts(found, "memory", unknown=True)[0]
     assert "whether the 10 GB more fit is unknown" in texts(found, "disk", unknown=True)[0]
-    assert len(found) == 2
+    assert "whether 2 are too many is unknown" in texts(found, "cores", unknown=True)[0]
+    assert len(found) == 3
 
 
 def test_a_storage_nobody_knows(env):  # noqa: F811
@@ -175,7 +176,7 @@ def test_a_failing_question_does_not_break_the_plan(env, monkeypatch):  # noqa: 
     monkeypatch.setattr(env.main.engine, "client", down)
     monkeypatch.setattr(env.main.ipam, "client", down)
     found = env.main.capacity.check(p)
-    assert {w["kind"] for w in found} == {"memory", "disk", "address"} and all(w["unknown"] for w in found)
+    assert {w["kind"] for w in found} == {"memory", "cores", "disk", "address"} and all(w["unknown"] for w in found)
 
 
 # --- where they show ------------------------------------------------------------------------------------------
@@ -207,3 +208,81 @@ def test_a_limited_account_reads_no_foreign_names(env, known):  # noqa: F811
     p.vms[1].vm.networks[0].address = "10.0.0.40/24"
     (w,) = env.main.capacity.check(p, lambda n: n == "web01", lambda n: known or n == "web01")
     assert w["text"] == f"10.0.0.40 belongs to {'db01' if known else 'another machine'}"
+
+
+def test_a_limited_account_reads_no_sum_of_all_machines(env):  # noqa: F811
+    save(env, **vm("db01", memory_mb=30 * GB))
+    save(env, **vm(memory_mb=4 * GB))
+    (w,) = env.main.capacity.check(env.main.engine.plan(), lambda n: n == "web01", lambda n: n == "web01")
+    assert w["text"] == ("the machines that run on pve would have more memory together than there is; the node has "
+                         "32 GB")
+
+
+# --- found in the review -----------------------------------------------------------------------------------
+def test_one_missing_figure_does_not_hide_the_other(env, monkeypatch):  # noqa: F811
+    row = env.pve.route
+
+    def route(method, path, data, params):
+        out = row(method, path, data, params)
+        if path == "/cluster/resources":
+            out = [{k: v for k, v in r.items() if r.get("type") != "node" or k != "maxcpu"} for r in out]
+        return out
+    monkeypatch.setattr(env.pve, "route", route)
+    found = preview(env, vm(memory_mb=64 * GB))
+    assert texts(found, "memory") and texts(found, "cores", unknown=True)
+
+
+def test_a_clone_is_as_large_as_its_template(env, monkeypatch):  # noqa: F811
+    row = env.pve._row
+    monkeypatch.setattr(env.pve, "_row", lambda v: {**row(v), "maxdisk": 70 << 30})
+    assert "70 GB more" in texts(preview(env, vm(disk={"size_gb": 10})), "disk")[0]
+
+
+@pytest.mark.parametrize("shared", [0, 1])
+def test_a_move_to_another_node_frees_only_shared_storage(env, shared):  # noqa: F811
+    from proxer.capacity import _Machine
+    from proxer.engine.vms import Change, VMPlan
+
+    spec = env.main.VM(**vm(disk={"size_gb": 50}, node="pve2"))
+    config = {"scsi0": "ceph:vm-100-disk-0,size=40G", "boot": "order=scsi0"}
+    vp = VMPlan(spec, 100, "pve", True, [Change("web01", "replace")], config=config)
+    spec.disk.storage = "ceph"
+    grows = _Machine(vp, env.main.store.load_settings()).growth(env.main.store.load_settings(), 0,
+                                                                {"ceph"} if shared else set())
+    assert grows == {"ceph": 10 if shared else 50}
+
+
+def test_a_machine_found_by_its_name_is_not_a_stranger(env):  # noqa: F811
+    env.pve.add_vm(300, "web01", tags="proxer", status="running")
+    env.pve.agent_ips[300] = ["10.0.0.30"]
+    assert texts(preview(env, vm(networks=static("10.0.0.30/24"))), "address") == []
+
+
+def test_only_private_addresses_are_asked(env, quiet_network):  # noqa: F811
+    quiet_network.update(IPv4Address(ip) for ip in ("8.8.8.8", "127.0.0.1"))
+    for ip in ("8.8.8.8", "127.0.0.1"):
+        assert texts(preview(env, vm(networks=static(f"{ip}/24"))), "address") == []
+
+
+def test_unreadable_live_addresses_are_unknown(env, monkeypatch):  # noqa: F811
+    from proxer.proxmox import StatusReport
+
+    monkeypatch.setattr(env.main.status, "report", lambda *a, **kw: StatusReport(configured=True, ok=False, checked=0))
+    assert texts(preview(env, vm(networks=static("10.0.0.60/24"))), "address", unknown=True)
+
+
+def test_a_broken_check_leaves_the_plan(env):  # noqa: F811
+    save(env, **vm("huge", memory_mb=10 ** 320))
+    out = env.post("/api/plan/preview", json=vm()).json()
+    assert out["changes"][0]["kind"] == "create"
+    assert out["warnings"][0]["unknown"] and "the check failed" in out["warnings"][0]["text"]
+
+
+def test_a_change_of_another_machine_that_is_not_rolled_out_frees_nothing(env):  # noqa: F811
+    save(env, **vm("db01", memory_mb=24 * GB))
+    assert run(env, "apply")["status"] == "succeeded"
+    save(env, **vm("db01", memory_mb=24 * GB, started=False))
+    save(env, **vm(memory_mb=16 * GB))
+    found = env.get("/api/rollout?vm=web01").json()["proxmox"]["warnings"]
+    assert "40 GB of memory together" in texts(found, "memory")[0]
+    assert env.get("/api/rollout").json()["proxmox"]["warnings"] == []  # here db01 stops with it
