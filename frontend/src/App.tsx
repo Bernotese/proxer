@@ -1,6 +1,6 @@
 import { Fragment, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError, sessionRestored, UNAUTHORIZED } from './api'
-import { areaPath, navFor } from './nav'
+import { areaPath, navFor, searchPages } from './nav'
 import { go, useRouting } from './router'
 import { dialogOpen, isTyping, searchKey } from './shortcuts'
 import { usePageFade } from './motion'
@@ -133,8 +133,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
-  const pages = useMemo<PaletteItem[]>(() => [nav.home, ...nav.areas, nav.settings].flatMap((a) => a.pages.map((p) => (
-    { label: p.label, hint: a.pages.length > 1 ? a.label : 'Page', icon: p.icon, path: `/${p.path}`, also: p.path === '' ? 'dashboard start' : undefined }))), [nav])
+  const pages = useMemo<PaletteItem[]>(() => searchPages(nav, !!me?.admin), [nav, me])
   const tokenSet = info ? (info.token_present ?? info.secrets_present) : true
   const connTone = !tokenSet ? 'warn' : !conn ? 'none' : conn.ok ? 'ok' : conn.configured ? 'bad' : 'warn'
   const connNode = Object.values(conn?.vms ?? {}).find((v) => v.node)?.node ?? node
@@ -185,9 +184,9 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     case 'variables': page = <P.Variables key={route[1] ?? ''} view={route[1]} />; break
     case 'updates': page = <P.Updates />; break
     case 'secrets': page = <P.Secrets selected={route.slice(1).join('/') || undefined} />; break
-    case 'history': page = <P.History open={route[1]} />; break
+    case 'history': page = <P.History side="changes" open={route[1]} />; break
     case 'deletions': page = <P.Deletions />; break
-    case 'audit': page = <P.Audit />; break
+    case 'audit': page = <P.History side="audit" />; break
     case 'logs': page = <P.Logs />; break
     case 'users': page = <P.Users section={route[1]} />; break
     case 'settings': page = me?.machines ? account : <P.SettingsPage section={route[1]} />; break
