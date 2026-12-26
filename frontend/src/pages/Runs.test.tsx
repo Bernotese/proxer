@@ -42,6 +42,8 @@ describe('the list of runs', () => {
     const j = run('x1', { job_def: 'nightly', action: 'pipeline', status: 'failed' })
     expect(['nightly ada', 'X1', 'nightly bob'].map((q) => matchesRun(j, 'all', q))).toEqual([true, true, false])
     expect([matchesRun(j, 'failed', ''), matchesRun(j, 'going', ''), matchesRun(run('y', { status: 'queued' }), 'going', '')]).toEqual([true, false, true])
+    const w = run('z', { status: 'queued', waiting: true })
+    expect([matchesRun(w, 'going', ''), matchesRun(w, 'waiting', ''), matchesRun(j, 'waiting', '')]).toEqual([false, true, false])
   })
 
   it('shows runs of jobs and by hand together, and those of the state in the address', async () => {
@@ -56,6 +58,8 @@ describe('the list of runs', () => {
     expect([...box.querySelectorAll('.run-list a')].map((a) => a.getAttribute('href'))).toEqual(['#/jobs/b'])
     await show(<Runs state="going" />)
     expect(box.textContent).toContain('Nothing is running right now.')
+    await show(<Runs state="waiting" />)
+    expect(box.textContent).toContain('No run is waiting.')
   })
 
   it('shows a run that waits with what it waits for, and takes it back', async () => {
@@ -64,6 +68,7 @@ describe('the list of runs', () => {
     calls.jobs = async () => (said.length ? [run('w', { status: 'cancelled', never_started: true })] : [waits, run('a', { status: 'running', finished: null })])
     calls.cancelJob = async (...a) => { said.push(a); return { ok: true } }
     await show(<Runs />)
+    expect([button('Running'), button('Waiting')].map((b) => b!.textContent)).toEqual(['Running 1', 'Waiting 1'])
     const row = box.querySelector('.run-list li')!
     expect(row.textContent).toContain('waits for nightly (one of the two goes alone)')
     expect(row.querySelector('.run-state')!.textContent).toBe('waiting')

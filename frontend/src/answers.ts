@@ -26,13 +26,21 @@ const written = new Set<() => void>()
 /** Calls `f` after every write, until the returned function is called. */
 export function onWrite(f: () => void) { written.add(f); return () => { written.delete(f) } }
 
+const heard = new Map<string, Set<(data: unknown) => void>>()
+/** Calls `f` with every answer of GET `url` that is kept, whoever asked, until the returned function is called. */
+export function onAnswer<T>(url: string, f: (data: T) => void) {
+  const all = heard.get(url) ?? new Set()
+  heard.set(url, all.add(f as (data: unknown) => void))
+  return () => { all.delete(f as (data: unknown) => void) }
+}
+
 /** Changes with every write: an answer asked for before one is not kept. */
 export const age = () => writes
 
 export function keep<T>(url: string, text: string, before: number): T {
   const old = last.get(url)
   const data = (old?.text === text ? old.data : JSON.parse(text)) as T
-  if (before === writes) last.set(url, { text, data, at: Date.now() })
+  if (before === writes) { last.set(url, { text, data, at: Date.now() }); heard.get(url)?.forEach((f) => f(data)) }
   return data
 }
 
