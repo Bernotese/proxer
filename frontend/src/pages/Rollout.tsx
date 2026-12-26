@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api } from '../api'
+import FitWarnings from '../components/FitWarnings'
 import { Icon } from '../components/icons'
 import { show } from '../components/PlanTable'
 import { Badge, Card, ErrorBox, Led, ReadOnlyNote, type Tone } from '../components/ui'
@@ -341,6 +342,7 @@ function ProxmoxStage({ r, on }: { r: Rollout; on: boolean }) {
       <p className="muted small">Read live from Proxmox right now{p.checked ? ` (${when(p.checked)})` : ''}. Only VMs tagged <code>proxer</code> and containers tagged <code>proxer-ct</code> as well are touched; disks only grow.</p>
       {p.error && <div className="error small">{p.error}</div>}
       {!p.error && groups.length === 0 && <p className="muted">Everything on Proxmox already matches the spec.</p>}
+      <FitWarnings warnings={p.warnings} named />
       <div className="ro-vms">
         {groups.map(([name, cs]) => {
           const main = cs.find((c) => ['create', 'destroy', 'replace', 'error', 'unmanaged'].includes(c.kind))

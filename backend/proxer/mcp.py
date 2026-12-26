@@ -91,6 +91,7 @@ class Tool:
 
 S = {"type": "string"}
 OBJ = {"type": "object"}
+QUEUE = {"type": "boolean", "description": "while another run is in progress: wait for it instead of HTTP 409"}
 B = {"type": "boolean"}
 INT = {"type": "integer"}
 CREATE = {"type": "boolean", "description": "true: refuse (409) when one with this name or id exists, instead of "
@@ -287,7 +288,8 @@ TOOLS: list[Tool] = [
          "POST", lambda a: f"/api/hosts/{_q(a['name'])}/check", {"name": S}, ["name"], sample="/api/hosts/x/check",
          read_only=False),
     Tool("rollout_preview", "What a deploy would do, stage by stage, without changing anything: spec commits since "
-                            "the last rollout, Proxmox changes (create/update/resize/replace/destroy), the modules "
+                            "the last rollout, Proxmox changes (create/update/resize/replace/destroy) and "
+                            "`warnings` about what does not fit (memory, cores, disk, a taken address), the modules "
                             "each guest would run, and the last drift check. Optional vm limits it to one machine.",
          "GET", lambda a: "/api/rollout", {"vm": S}, query=lambda a: {"vm": a["vm"]} if a.get("vm") else {},
          sample="/api/rollout"),
@@ -586,7 +588,8 @@ TOOLS: list[Tool] = [
                       "the run stops before it changes anything when its own plan replaces something else. "
                       "Only here: the steps of a job definition refuse both. list_actions has the option "
                       "schema of every action. Returns the run at once; follow it with get_job(id, wait=50). "
-                      "HTTP 409 = another run is in progress (the answer names it).",
+                      "HTTP 409 = another run is in progress (the answer names it); with queue = true the run "
+                      "waits for it instead.",
          "POST", lambda a: "/api/jobs",
          {"action": {"type": "string", "enum": ["plan", "apply", "configure", "check", "deploy", "destroy", "drift",
                                                 "image-build", "power", "updates", "upgrade", "dns-check",
@@ -599,34 +602,39 @@ TOOLS: list[Tool] = [
           "target": {"type": "string", "description": "VM name (image id; connection id for dns-*, proxy-*, "
                                                       "nas-* and pbs-*; "
                                                       "certificate id); omit for all"},
-          "options": OBJ}, ["action"],
-         body=lambda a: {"action": a["action"], "target": a.get("target"), "options": a.get("options") or {}},
+          "options": OBJ, "queue": QUEUE}, ["action"],
+         body=lambda a: {"action": a["action"], "target": a.get("target"), "options": a.get("options") or {},
+                         "queue": bool(a.get("queue"))},
          sample="/api/jobs", read_only=False, destructive=True),
     Tool("list_jobs", "The most recent runs (newest first).", "GET", lambda a: "/api/jobs",
          {"limit": {"type": "integer", "minimum": 1, "maximum": 200}}, post=_recent, sample="/api/jobs"),
     Tool("get_job", "One run: status (queued, running, succeeded, failed, cancelled), stages, structured results "
                     "and the last log lines. wait = seconds to wait for the run to end before answering (at most "
-                    f"{MAX_WAIT}); call it again while the status is queued or running.", "GET",
+                    f"{MAX_WAIT}); call it again while the status is queued or running. waiting = it is in the queue, "
+                    "at `position`, behind the run in `waits_for`.", "GET",
          lambda a: f"/api/jobs/{_q(a['id'])}",
          {"id": S, "tail": {"type": "integer", "minimum": 1, "maximum": 5000, "description": "log lines, default 200"},
           "wait": {"type": "integer", "minimum": 0, "maximum": MAX_WAIT}},
          ["id"], post=_job_tail, sample="/api/jobs/x"),
     Tool("rerun_job", "Start the same run again: same action, target and options, or the job definition as it is now "
                       "with the same params. Not for vm-restore.", "POST",
-         lambda a: f"/api/jobs/{_q(a['id'])}/rerun", {"id": S}, ["id"],
-         body=lambda a: {}, sample="/api/jobs/x/rerun", read_only=False, destructive=True),
+         lambda a: f"/api/jobs/{_q(a['id'])}/rerun", {"id": S, "queue": QUEUE}, ["id"],
+         body=lambda a: {"queue": bool(a.get("queue"))}, sample="/api/jobs/x/rerun", read_only=False, destructive=True),
     Tool("list_actions", "The actions start_job and the steps of a job definition can run: what each does, what "
                          "`target` names and the JSON Schema of its options. action limits it to one.",
          "GET", lambda a: "", {"action": {"type": "string", "enum": list(ACTIONS)}}, sample="/api/jobs",
          local=_actions),
-    Tool("cancel_job", "Ask a running job to stop after its current step.", "POST",
-         lambda a: f"/api/jobs/{_q(a['id'])}/cancel", {"id": S}, ["id"], body=lambda a: {},
-         sample="/api/jobs/x/cancel", read_only=False),
+    Tool("cancel_job", "Ask a running job to stop after its current step. A run that waits in the queue never "
+                       "starts.", "POST",
+         lambda a: f"/api/jobs/{_q(a['id'])}/cancel", {"id": S, "waiting": {
+             "type": "boolean", "description": "only take it out of the queue; HTTP 409 when it has started"}},
+         ["id"], body=lambda a: {"waiting": bool(a.get("waiting"))}, sample="/api/jobs/x/cancel", read_only=False),
     Tool("list_job_defs", "Job definitions (pipelines of stages and steps) with their last runs.", "GET",
          lambda a: "/api/job-defs", sample="/api/job-defs"),
     Tool("run_job_def", "Run a job definition (pipeline) now, with optional params.", "POST",
-         lambda a: f"/api/job-defs/{_q(a['id'])}/run", {"id": S, "params": OBJ}, ["id"],
-         body=lambda a: {"params": a.get("params") or {}}, sample="/api/job-defs/x/run", read_only=False),
+         lambda a: f"/api/job-defs/{_q(a['id'])}/run", {"id": S, "params": OBJ, "queue": QUEUE}, ["id"],
+         body=lambda a: {"params": a.get("params") or {}, "queue": bool(a.get("queue"))},
+         sample="/api/job-defs/x/run", read_only=False),
     # --- integrations ------------------------------------------------------------------------
     Tool("list_integrations", "Connections to external applications (DNS servers: Pi-hole, AdGuard Home, Technitium, "
                               "UniFi, Cloudflare; Nginx Proxy Manager; TrueNAS) with capabilities, last status "
@@ -940,8 +948,9 @@ TOOLS: list[Tool] = [
                        "module steps.", "POST", lambda a: "/api/preview", {"vm": _obj("a VM spec")}, ["vm"],
          body=lambda a: a["vm"], sample="/api/preview"),
     Tool("plan_vm", "The Proxmox plan for one VM spec as given (unsaved): changes, `replace` (the ones that destroy "
-                    "and rebuild it, with the disks that are lost) and `unmanaged`. Call it before save_vm on an "
-                    "existing VM.", "POST", lambda a: "/api/plan/preview", {"vm": _obj("a VM spec")}, ["vm"],
+                    "and rebuild it, with the disks that are lost), `unmanaged` and `warnings` (what does not "
+                    "fit: memory, cores, disk, a taken address). Call it before save_vm.",
+         "POST", lambda a: "/api/plan/preview", {"vm": _obj("a VM spec")}, ["vm"],
          body=lambda a: a["vm"], sample="/api/plan/preview"),
     Tool("get_vm_status", "Live state of one VM from Proxmox: power, usage, addresses.", "GET",
          lambda a: f"/api/vms/{_q(a['name'])}/status", {"name": S}, ["name"], sample="/api/vms/x/status"),

@@ -13,7 +13,7 @@ drift = 4. The UI draws this as one diagram so it is clear which button does wha
 """
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from datetime import datetime
 from typing import Any
 
@@ -69,9 +69,10 @@ def _run_ref(run: tuple[Any, float] | None) -> dict | None:
 
 
 def rollout_preview(engine: Any, store: Any, jobs: list[Any], target: str | None = None,
-                    only: Collection[str] | None = None) -> dict:
+                    only: Collection[str] | None = None, fits: Callable[..., list[dict]] | None = None) -> dict:
     """Everything the rollout page shows. ``target`` limits it to one VM; ``only``: the machines the caller
-    may see (access.py). Then the commits are left out: they say what happened to every machine."""
+    may see (access.py). Then the commits are left out: they say what happened to every machine. ``fits``: what
+    of the plan does not fit on Proxmox (capacity.py), asked with the plan and ``shown``."""
     def shown(name: str | None) -> bool:
         return (target is None or name == target) and (only is None or name in only)
 
@@ -89,7 +90,7 @@ def rollout_preview(engine: Any, store: Any, jobs: list[Any], target: str | None
             "broken": {**store.broken_vms(), **store.broken_hosts()} if target is None and only is None else {}}
 
     # 2. proxmox: the live plan
-    proxmox: dict[str, Any] = {"checked": None, "summary": {}, "changes": [], "error": None}
+    proxmox: dict[str, Any] = {"checked": None, "summary": {}, "changes": [], "warnings": [], "error": None}
     vm_plans: dict[str, Any] = {}
     try:
         p = engine.plan()
@@ -98,7 +99,7 @@ def rollout_preview(engine: Any, store: Any, jobs: list[Any], target: str | None
         for c in changes:
             summary[c.kind] = summary.get(c.kind, 0) + 1
         proxmox = {"checked": p.checked, "summary": summary, "changes": [c.to_dict() for c in changes],
-                   "error": None}
+                   "warnings": fits(p, shown) if fits else [], "error": None}
         vm_plans = {vp.vm.name: vp for vp in p.vms}
     except ProxmoxError as e:
         proxmox["error"] = str(e)

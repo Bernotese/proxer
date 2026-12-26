@@ -321,6 +321,8 @@ export type Change = {
   /** replace only, unless the check is off: the newest backup of the VM on Proxmox's backup storages */
   backup?: ReplaceBackup | null
 }
+/** What of a plan does not fit on Proxmox (proxer/capacity.py). `unknown`: Proxmox does not say whether it does. It stops nothing. */
+export type FitWarning = { vm: string; kind: 'memory' | 'disk' | 'cores' | 'address'; unknown: boolean; text: string }
 // GET /api/rollout (proxer/rollout.py): a deploy stage by stage
 export type RolloutStage = 'spec' | 'proxmox' | 'guests' | 'verify'
 export type RunRef = { id: string; action: string; target: string | null; finished: number; actor: string | null }
@@ -348,12 +350,12 @@ export type Rollout = {
   target: string | null
   actions: Record<string, RolloutStage[]>
   spec: { head: Commit | null; since_last_rollout: Commit[]; last_rollout: RunRef | null; vms: number; broken: Record<string, string> }
-  proxmox: { checked: number | null; summary: Record<string, number>; changes: Change[]; error: string | null }
+  proxmox: { checked: number | null; summary: Record<string, number>; changes: Change[]; warnings?: FitWarning[]; error: string | null }
   guests: { vms: RolloutGuest[]; last_configure: RunRef | null }
   verify: { checked: number | null; ok: boolean | null; infra: number; guest: number; error?: string | null }
 }
 // POST /api/plan/preview: the Proxmox plan of one VM as edited (unsaved)
-export type PlanPreview = { exists: boolean; vmid: number | null; changes: Change[]; replace: Change[]; unmanaged: boolean }
+export type PlanPreview = { exists: boolean; vmid: number | null; changes: Change[]; replace: Change[]; unmanaged: boolean; warnings?: FitWarning[] }
 // GET /api/import/vms, POST /api/import/vms/preview (engine/importer.py)
 export type ImportCandidate = {
   vmid: number; name: string; node: string | null; type: 'qemu' | 'lxc'; status: string | null; tags: string[]
@@ -553,6 +555,12 @@ export type Job = {
   commit?: string | null
   /** The machines it works on; null: not (only) about machines it names. */
   machines?: string[] | null
+  /** In the queue, not started yet: at `position` (1 = next), behind the run `waits_for` (null when this account may not see that one). */
+  waiting?: boolean
+  /** It ended while it waited: taken back, or Proxer stopped. */
+  never_started?: boolean
+  position?: number | null
+  waits_for?: { id: string; action: JobAction | 'pipeline'; target: string | null } | null
 }
 export type JobEvent = { type: string; kind?: string; t: number; [k: string]: unknown }
 export type PipelineStepState = {
@@ -587,7 +595,7 @@ export type JobDef = {
 }
 export type JobDefOut = {
   job: JobDef; runs: Job[]; next: number | null; token: { created: number; last_used: number | null } | null
-  secrets_set: string[]; running: boolean; schedules?: { cron: string; error: string | null; next: number[] }[]
+  secrets_set: string[]; running: boolean; waiting?: boolean; schedules?: { cron: string; error: string | null; next: number[] }[]
 }
 export type HostPreview = { hosts: string[]; unknown: string[]; not_started: string[]; not_connected: string[] }
 export type Info = {
@@ -995,7 +1003,7 @@ export type AppSpec = {
 export type AppOut = {
   app: AppSpec; name: string; running: string | null; url: string; problem: string; modules: string[]; shared: string[]; update: string | null
   backed_up?: boolean; secrets_set: string[]; own_images?: string[]; status: 'ok' | 'failed' | 'unknown' | 'none'; checks: (ServiceCheck & { machine: string })[]
-  last_run: { id: string; action: JobAction; status: JobStatus; created: number } | null
+  last_run: { id: string; action: JobAction; status: JobStatus; created: number; waiting?: boolean } | null
 }
 export type AppsReport = { apps: AppOut[]; broken: Record<string, string> }
 /** GET /api/app-sets: one version of a set in the workspace. */
