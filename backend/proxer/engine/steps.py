@@ -56,6 +56,8 @@ class Step:
     required: ClassVar[tuple[str, ...]] = ()
     # Steps without a real check (plain commands, restarts) are not reported as drift.
     unguarded: bool = field(default=False, init=False)
+    # A check that asks with a script from the module: the outcome (ok, fail) that means the step will change something.
+    changes_on: str = field(default="", init=False)
 
     def __post_init__(self) -> None:  # subclasses set `unguarded` here
         pass
@@ -65,6 +67,11 @@ class Step:
 
     def check(self, conn: Connection) -> str | None:
         raise NotImplementedError
+
+    def more(self) -> list[str]:
+        """What ``check`` may ask after its first question, as far as it does not depend on the answer: these
+        questions can go to the guest together (bundle.py)."""
+        return []
 
     def fix(self, conn: Connection) -> str:
         raise NotImplementedError
@@ -288,6 +295,13 @@ class Line(Step):
     kind = "line"
     required = ("path", "line")
 
+    def _others(self) -> str:
+        path, line = q(self.p("path")), q(self.p("line"))
+        return f"grep -E -- {q(self.p('regexp'))} {path} | grep -vxF -- {line}"
+
+    def more(self) -> list[str]:
+        return [self._others()] if self.p("regexp") and self.p("state", "present") != "absent" else []
+
     def check(self, conn: Connection) -> str | None:
         path, line, rx = q(self.p("path")), q(self.p("line")), self.p("regexp")
         if self.p("state", "present") == "absent":
@@ -298,7 +312,7 @@ class Line(Step):
         if not r.ok:
             return f"line missing in {self.p('path')}: {self.p('line')}"
         if rx:
-            r = conn.run(f"grep -E -- {q(rx)} {path} | grep -vxF -- {line}")
+            r = conn.run(self._others())
             if r.ok and r.out.strip():
                 return f"other lines match {rx} in {self.p('path')}"
         return None
@@ -343,6 +357,12 @@ class Service(Step):
     def __post_init__(self) -> None:
         self.unguarded = self.p("state") in ("restarted", "reloaded")
 
+    def _enabled(self) -> str:
+        return f"systemctl is-enabled --quiet {q(self.p('name'))}"
+
+    def more(self) -> list[str]:
+        return [self._enabled()] if self.p("enabled") is not None else []
+
     def check(self, conn: Connection) -> str | None:
         n = q(self.p("name"))
         state, enabled = self.p("state", "started"), self.p("enabled")
@@ -355,7 +375,7 @@ class Service(Step):
         if state == "stopped" and active:
             issues.append("running")
         if enabled is not None:
-            is_enabled = conn.run(f"systemctl is-enabled --quiet {n}").ok
+            is_enabled = conn.run(self._enabled()).ok
             if bool(enabled) != is_enabled:
                 issues.append("not enabled" if enabled else "enabled")
         return f"{self.p('name')}: {', '.join(issues)}" if issues else None
@@ -418,6 +438,8 @@ class Command(Step):
 
     def __post_init__(self) -> None:
         self.unguarded = not any(self.p(k) for k in ("creates", "unless", "onlyif"))
+        if not self.p("creates"):
+            self.changes_on = "fail" if self.p("unless") else "ok" if self.p("onlyif") else ""
 
     def _prefix(self) -> str:
         env = "".join(f"export {k}={q(v)}\n" for k, v in (self.p("env") or {}).items())
