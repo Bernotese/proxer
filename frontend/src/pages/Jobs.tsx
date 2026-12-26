@@ -6,6 +6,7 @@ import UsageCard from '../components/UsageCard'
 import PlanTable from '../components/PlanTable'
 import { go } from '../router'
 import { useRole } from '../me'
+import { loadOpenChanges } from '../openChanges'
 import type { Change, JobDefOut, JobEvent, JobFull, PipelineState } from '../types'
 import JobEditor from './JobEditor'
 import { RunStages } from './Rollout'
@@ -340,6 +341,8 @@ function RunView({ id }: { id: string }) {
     const t = window.setInterval(() => setNow((x) => x + 1), 1000)
     return () => { stop = true; es.close(); window.clearInterval(t); window.clearTimeout(timer) }
   }, [id])
+  // A short run can begin and end between two looks at the list of runs: the bar on top would still name what it rolled out.
+  useEffect(() => { if (ended) loadOpenChanges() }, [ended])
 
   const sections = useMemo(() => events.filter((e) => e.type === 'section') as unknown as Section[], [events])
   const running = status === 'running' || status === 'queued'
