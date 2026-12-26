@@ -5,8 +5,11 @@ import type { JobFull } from '../types'
 
 const job = vi.fn<(id: string) => Promise<JobFull>>()
 const cancelJob = vi.fn<(id: string, waiting?: boolean) => Promise<{ ok: boolean }>>()
+const jobs = vi.fn(async () => [])
+const vms = vi.fn(async () => [{ vm: { name: 'box', type: 'container' } }, { vm: { name: 'web', type: 'vm' } }])
+const hosts = vi.fn(async () => ({ hosts: [{ host: { name: 'pi' } }] }))
 const openChanges = vi.fn(async () => ({ count: 0, machines: [] }))
-vi.mock('../api', () => ({ api: { openChanges: () => openChanges(), job: (id: string) => job(id), cancelJob: (id: string, waiting?: boolean) => cancelJob(id, waiting) } }))
+vi.mock('../api', () => ({ api: { jobs: () => jobs(), vms: () => vms(), hosts: () => hosts(), openChanges: () => openChanges(), job: (id: string) => job(id), cancelJob: (id: string, waiting?: boolean) => cancelJob(id, waiting) } }))
 
 const { default: Jobs } = await import('./Jobs')
 
@@ -32,6 +35,7 @@ beforeEach(() => {
   vi.stubGlobal('EventSource', Stream)
   vi.useFakeTimers()
   job.mockReset()
+  jobs.mockClear()
   openChanges.mockClear()
   host = document.createElement('div')
   document.body.append(host)
@@ -63,6 +67,7 @@ describe('the state of a run that was just started', () => {
     expect(host.querySelector('.run-running')).not.toBeNull()
     await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
     expect(job).toHaveBeenCalledTimes(2)  // from here on the stream tells
+    expect(jobs).toHaveBeenCalledTimes(2)  // for the side bar: queued, then running
 
     expect(openChanges).not.toHaveBeenCalled()
     // an answer that is older than the end of the run does not bring "running" back
@@ -97,5 +102,15 @@ describe('the state of a run that was just started', () => {
     expect(pill()).toBe('cancelled')
     expect(host.textContent).toContain('not started')
     expect(line()).toBeUndefined()
+  })
+
+  it('names the kind of a machine, not the event it comes from', async () => {
+    const events = [['vm', 'box', 'unchanged'], ['host', 'web', 'unreachable'], ['host', 'pi', 'unreachable'], ['vm', 'gone', 'failed']].map(([type, vm, status]) => ({ type, vm, status, t: 1 }))
+    job.mockResolvedValue({ ...run('failed'), events } as unknown as JobFull)
+    await act(async () => root.render(<Jobs route={['j1']} />))
+    // the stream sends the events
+    await act(async () => { for (const e of events) Stream.last.dispatchEvent(new MessageEvent('ev', { data: JSON.stringify(e) })) })
+    expect([...host.querySelectorAll('.task-row')].map((r) => r.textContent!.trim())).toEqual([
+      'unchangedbox · container', 'unreachableweb · VM', 'unreachablepi · host', 'failedgone · machine'])
   })
 })

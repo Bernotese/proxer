@@ -5,7 +5,7 @@ import { go, useRouting } from './router'
 import { dialogOpen, isTyping, searchKey } from './shortcuts'
 import { usePageFade } from './motion'
 import { useTheme } from './theme'
-import type { AuthStatus, Info, Job, Me, StatusReport } from './types'
+import type { AuthStatus, Info, Me, StatusReport } from './types'
 import { MeContext } from './me'
 import { Icon } from './components/icons'
 import { Led, Modal, PageSkeleton } from './components/ui'
@@ -17,13 +17,13 @@ import SessionExpired from './components/SessionExpired'
 import { PendingCommitBar } from './components/SaveNote'
 import OpenChangesBar from './components/OpenChangesBar'
 import { useOpenChangesWatch } from './openChanges'
+import { useActiveRuns } from './runs'
 import Setup from './components/Setup'
 
 const POLL_MS = 15000
 /** What the side bar shows about the system: can Proxer reach Proxmox, and which runs are going. */
 function useSystemStatus() {
   const [conn, setConn] = useState<StatusReport | null>(null)
-  const [runs, setRuns] = useState<Job[]>([])
   useEffect(() => {
     let stop = false
     let timer: number | undefined
@@ -31,14 +31,13 @@ function useSystemStatus() {
       if (!document.hidden) {
         api.status().then((r) => { if (!stop) setConn(r) })
           .catch((e) => { if (!stop) setConn({ configured: true, ok: false, error: (e as Error).message, checked: Date.now() / 1000, vms: {} }) })
-        api.jobs().then((j) => { if (!stop) setRuns(j.filter((x) => x.status === 'running' || x.status === 'queued')) }).catch(() => {})
       }
       timer = window.setTimeout(tick, POLL_MS)
     }
     tick()
     return () => { stop = true; window.clearTimeout(timer) }
   }, [])
-  return { conn, runs }
+  return { conn, runs: useActiveRuns() }
 }
 
 export default function App() {

@@ -343,6 +343,8 @@ function RunView({ id }: { id: string }) {
   }, [id])
   // A short run can begin and end between two looks at the list of runs: the bar on top would still name what it rolled out.
   useEffect(() => { if (ended) loadOpenChanges() }, [ended])
+  // the side bar says the same as this page: it takes the answer (src/runs.ts)
+  useEffect(() => { if (status) api.jobs().catch(() => {}) }, [status])
 
   const sections = useMemo(() => events.filter((e) => e.type === 'section') as unknown as Section[], [events])
   const running = status === 'running' || status === 'queued'
@@ -477,8 +479,23 @@ export function StagedUpdate({ state }: { state: StagedState }) {
   )
 }
 
+/** What each machine is. The events `vm` and `host` are named after where they come from, not after the kind of the machine. */
+function useMachineKinds(wanted: boolean) {
+  const [kinds, setKinds] = useState<Record<string, string>>({})
+  useEffect(() => {
+    if (!wanted) return
+    let gone = false
+    const add = (more: [string, string][]) => { if (!gone) setKinds((k) => ({ ...k, ...Object.fromEntries(more) })) }
+    api.vms().then((l) => add(l.map(({ vm }) => [vm.name, vm.type === 'container' ? 'container' : 'VM']))).catch(() => {})
+    api.hosts().then((l) => add(l.hosts.map(({ host }) => [host.name, 'host']))).catch(() => {})
+    return () => { gone = true }
+  }, [wanted])
+  return kinds
+}
+
 /** Structured results of an ad-hoc run: plan, VM changes, module steps, drift. */
 function AdhocResults({ events }: { events: JobEvent[] }) {
+  const kinds = useMachineKinds(events.some((e) => e.type === 'vm' || e.type === 'host'))
   const plan = [...events].reverse().find((e) => e.type === 'plan') as (JobEvent & { changes: Change[] }) | undefined
   const tasks = events.filter((e) => e.type === 'task' && e.status !== 'ok')
   const okCount = events.filter((e) => e.type === 'task' && e.status === 'ok').length
@@ -496,7 +513,7 @@ function AdhocResults({ events }: { events: JobEvent[] }) {
               <span className={`status-${e.status}`}>{String(e.status ?? '')}</span>
               <span>
                 {e.type === 'image' ? <>image <code>{String(e.image)}</code> · {String(e.step)}{e.vmid ? ` · VM ${e.vmid}` : ''}</>
-                  : <><code>{String(e.vm)}</code> · {e.type === 'change' ? String(e.kind ?? '') : String(e.type)} {e.spec_field ? String(e.spec_field) : ''} {e.note ? <span className="muted">{String(e.note)}</span> : null} {e.error ? <span className="bad-text">{String(e.error)}</span> : null}</>}
+                  : <><code>{String(e.vm)}</code> · {e.type === 'change' ? String(e.kind ?? '') : kinds[String(e.vm)] ?? 'machine'} {e.spec_field ? String(e.spec_field) : ''} {e.note ? <span className="muted">{String(e.note)}</span> : null} {e.error ? <span className="bad-text">{String(e.error)}</span> : null}</>}
               </span>
             </div>
           ))}

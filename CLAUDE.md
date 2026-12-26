@@ -171,6 +171,7 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/jobActions.json    The actions of a job step in groups, one line each; src/jobTemplates.json: the templates of "New job"
                          (backend/tests/test_job_templates.py saves each through the API). A new action = a line in the first
   src/openChanges.ts     The changes that are not rolled out, one answer for the whole app; components/OpenChangesBar.tsx
+  src/runs.ts            useActiveRuns(): the runs in the side bar, from every answer of the list of runs whoever asked
   src/login.ts           useLoginForm(): state of the login page and of the "session expired" dialog
   src/me.ts              Who is logged in; useRole() gives canWrite / admin / can(machine, right) for hiding
                          write actions

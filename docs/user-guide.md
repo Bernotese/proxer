@@ -2336,8 +2336,8 @@ stages:
 ### The Runs page
 
 **Activity > Runs** lists every run by day, newest first, whatever started it: a job, a schedule, a button on another
-page or the API. Narrow it to what is running or what failed (`#/runs/going`, `#/runs/failed`), or search for an action,
-a machine, a job or a person. Click a run to open it.
+page or the API. Narrow it to what is running, what waits for its turn or what failed (`#/runs/going`, `#/runs/waiting`,
+`#/runs/failed`), or search for an action, a machine, a job or a person. Click a run to open it.
 
 ### The Jobs page
 

@@ -13,7 +13,7 @@ import { isGoing, matchesRun, RUN_FILTERS, runsByDay, type RunFilter } from './r
 
 const POLL_MS = 3000
 const PAGE = 50
-const WORD: Record<RunFilter, string> = { all: 'All', going: 'Running', failed: 'Failed' }
+const WORD: Record<RunFilter, string> = { all: 'All', going: 'Running', waiting: 'Waiting', failed: 'Failed' }
 
 /** Every run, newest first, whatever started it. The state in the address (#/runs/failed) narrows the list, so other pages can link to it. */
 export default function Runs({ state }: { state?: string }) {
@@ -57,7 +57,7 @@ export default function Runs({ state }: { state?: string }) {
         </div>
       )}
       {runs?.length === 0 && <Card><Empty title="No runs yet">A run starts from the rollout page, a job, a schedule or a button such as “Check drift”.</Empty></Card>}
-      {all.length > 0 && found.length === 0 && <p className="muted" role="status">{filter === 'going' && !q ? 'Nothing is running right now.' : 'No run matches.'}</p>}
+      {all.length > 0 && found.length === 0 && <p className="muted" role="status">{filter === 'going' && !q ? 'Nothing is running right now.' : filter === 'waiting' && !q ? 'No run is waiting.' : 'No run matches.'}</p>}
       {runsByDay(found.slice(0, max)).map(([day, list]) => (
         <section key={day} className="run-day" aria-label={day}>
           <h2>{day}</h2>
