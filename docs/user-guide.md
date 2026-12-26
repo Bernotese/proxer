@@ -299,7 +299,8 @@ many there are. The page changes nothing itself; every part opens the page behin
   <img src="screenshots/dashboard-light.png" alt="The overview: what needs you, the machines with their services and backups, where there is room, and the day">
 </picture>
 
-- **What needs you**, the worst first: Proxmox unreachable or without a token, machines that are not as specified,
+- **What needs you**, the worst first: Proxmox unreachable or without a token, [deletions that wait for your
+  approval](#deletions-that-need-your-approval), machines that are not as specified,
   failed runs of the last 24 hours, hardware whose last connection check failed, services that do not answer, security
   updates, pending reboots, disks that are almost full, certificates that failed or expire, missing or damaged backups, schedules that cannot run,
   drift, and workspace files that do not load. A failed run is gone from here once a later run of the same job on the
@@ -565,6 +566,7 @@ only their names. For a self-signed certificate paste its CA under **TLS certifi
 | Schedule missed | A scheduled job waited more than 30 minutes for another run, or could not start. The same schedule is reported at most every 12 hours; a drift check that had to wait is not reported |
 | Git mirror failed | The first background push to the [git remote](#git-remote) that fails, until one works again |
 | Login locked | An address was locked out after five failed logins; at most one message in 15 minutes |
+| Deletion waits for approval | An API token asked to delete something and [a person has to decide](#deletions-that-need-your-approval). Sent once per request |
 | Service does not answer | A [service check](#service-checks-does-it-really-answer) that was good fails, or its machine cannot be reached any more; one more message when it answers again |
 | Disk almost full | A [space check](#space-check-warn-before-a-disk-is-full) found a machine or a storage of Proxmox over the limit. Told once, until there is space again |
 | New drift | A drift check found something the check before did not have. The same drift is not repeated; drift that was gone and comes back is new. VMs and physical hosts count alike; a machine that cannot be reached is not drift |
@@ -749,8 +751,12 @@ it is stopped. The text beside it says how much the node has free right now, wit
 account that sees only some machines does not get the bar.
 
 The **three dots** at the end of a row hold what you can do with it: edit, review the rollout (while it has open
-changes), check or apply its software, start, reboot or shut down, and for hardware check the connection. An entry with
-"…" asks first.
+changes), check or apply its software, start, reboot or shut down, and for hardware check the connection. For a VM or
+container there is also **Duplicate…**, and for every machine [**Rename…**](#rename-a-machine). An entry with "…" asks first.
+
+**Open in Proxmox** and **Console** lead to the page and the console of the machine in the web interface of Proxmox, in
+a new tab. The page of the machine has the same links under *On Proxmox*. They use the address of the
+[Proxmox connection](#proxmox-connection), so your browser has to reach it, and Proxmox asks for its own login.
 
 #### Find machines
 
@@ -789,7 +795,7 @@ An existing machine shows the same four areas as tabs, in any order.
 | Field | Note |
 |---|---|
 | Type | **Virtual machine** or **Container (LXC)**, see [Containers](#containers-lxc). Fixed once the machine is saved. |
-| Name | Lowercase letters, digits and dashes, must start with a letter, at most 63 characters. It becomes the file name and the VM name. It cannot be renamed later. |
+| Name | Lowercase letters, digits and dashes, must start with a letter, at most 63 characters. It becomes the file name and the VM name. To change it later, see [Rename a machine](#rename-a-machine). |
 | Description | Shown as the VM's notes in Proxmox |
 | Image | An image id, or a static template key. A new VM starts with the default image; without one, with the first image that is built, or the first image defined. A container takes a system template instead ([Containers](#containers-lxc)). Changing it on an existing VM **replaces the VM**: it is destroyed and built again and all data on its disks is lost. That only happens in a run with the "Allow replacing" tick (see [Change a machine](#change-a-machine)). |
 | Node | Empty means `default_node`. Changing it on an existing VM replaces the VM in the same way. |
@@ -823,6 +829,26 @@ default keys from Settings. Proxer's own key is always added.
 **Save & commit** writes `vms/<name>.yaml` and commits it. Nothing changes on Proxmox yet.
 The editor asks before you leave it with unsaved changes (so do the job editor, the module
 editor and Settings); the save button shows a dot while there are any.
+
+### Duplicate a machine
+
+**Duplicate…** in the menu of a machine, or **Duplicate** on its page, opens the editor for a new machine with the same
+settings: size, disks, image, network cards, tags and modules. Nothing is saved before you save it. The page lists
+what the copy does not take over:
+
+- **Name, VM ID and MAC address** are new. The name counts on (`web01` → `web02`); change it as you like.
+- **A fixed address** is never copied. In a known [subnet](#subnets-and-addresses) the card gets the next free address,
+  otherwise you type one. Further DNS names are left out as well.
+- **Data and apps** stay on the original. The copy starts with empty disks, and an [app](#apps-finished-applications)
+  is not set up twice.
+- **Secret inputs** stored for the original are not copied: enter them for the copy. Where a module input refers to a
+  secret of the store, the copy names the same one. That gives it no access by itself: the page names these secrets, and
+  saving approves them for the copy only as far as your own rights go
+  (see [approvals](#secrets-the-secret-store)).
+- **Jobs** that go by tag, or run on every machine, reach the copy too. Jobs that name the original do not. The page
+  lists both.
+
+Physical hosts cannot be duplicated.
 
 ### Disks and partitions
 
@@ -1087,6 +1113,24 @@ apply (plan line `update image`, nothing else changes); until then their image c
 and never causes a replace. A storage only causes a replace when the machine names one: with
 the Storage field empty the disk stays where it is, whatever the default storage is now.
 
+### Several machines at once
+
+Tick the boxes in front of the machines, or **Select all**. A bar then offers:
+
+| Button | What it does |
+|---|---|
+| **Start…**, **Shut down…** | A power action on each, one after the other. |
+| **Check for updates…** | Reads the pending updates. Installs nothing. |
+| **Apply software…** | Runs the modules of each machine. |
+| **Tags…** | Adds and removes tags on all of them, in one commit. |
+
+Each one asks first. It names the machines it will work on, and those it leaves out with the reason: a stopped machine
+cannot be shut down, a physical host cannot be started. All of them are one run. A machine that fails does not hold
+back the others, but the run then counts as failed.
+
+Only machines in sight count: when a filter hides a ticked one, the action leaves it alone. An account that is
+[limited to some machines](#machine-groups) can tick those it may start runs on, and cannot change tags.
+
 ### Power and modules from the list
 
 The menu of a machine's row (three dots) has **Shut down…** and **Reboot…**, or **Start**, and two entries for its software:
@@ -1132,6 +1176,32 @@ each:
 |---|---|
 | VM ID | Locked. Another ID would create a second VM on the next apply and leave the old one behind as an orphan. |
 | Image, Storage, Node | **Replace the VM**: it is destroyed and built again from the image (see [the plan table](#rollout-plan-apply-configure-deploy)). The editor warns in red as soon as the edited values mean a replace, asks before saving, and keeps the warning while the replace is pending. Nothing happens to the VM until an apply or deploy runs with the "Allow replacing" tick; back up its data first. To keep the VM, set the value back or **Adopt** it from the drift list. |
+
+### Rename a machine
+
+**Rename…** in the menu of a machine or on its page gives a VM, a container or a physical host another name. It happens
+in two steps:
+
+1. **In Proxer, one commit:** the file of the machine, the jobs, apps, connections, certificates and the baseline that
+   name it, its secrets with their approvals, the machine groups, and what Proxer remembers of it (drift, updates,
+   service checks, backups). Its older runs keep the old
+   name in their title; started again, they work on the renamed machine.
+2. **The run `vm-rename`:** the VM or container gets the new name on Proxmox, and the DNS records made from the name
+   move along. When a record that Proxer does not own has the new name already, the run fails and the old record stays,
+   so the machine can still be reached by its old name.
+
+If something cuts the rename off, nothing has to be repaired: start the same rename again, or restart Proxer, and it
+goes on where it stopped. Until then Proxer changes nothing else and starts no run, so that no new machine can take one
+of the two names. When only the run failed, start it again from its page.
+
+What to expect:
+
+- The **host name inside** a VM or container changes when it restarts. A physical host keeps its own host name.
+- **Programs that go by the host name** see a new machine: `restic-backup` starts a new series of backups, and a
+  monitoring system may list the machine twice. Backups by Proxmox go by the VM ID and are not affected.
+- **Free text is left alone**, such as an address typed into a module input or a URL in a job. When the old name
+  still stands in one, the dialog lists the places.
+- A rename has to wait until no run is going, and is only for accounts that reach every machine.
 
 ### Import VMs that already exist on Proxmox
 
@@ -2134,7 +2204,8 @@ lists all runs under `/api/jobs` and the definitions under `/api/job-defs`.
 - **Stages** run in order. The **steps** of a stage run one after the other.
 - Each step is one **action** on a **host scope**: `configure`, `check`, `deploy`, `apply`, `plan`,
   `drift`, `service-check`, `space-check` ([how full are the disks](#space-check-warn-before-a-disk-is-full)), `updates`, `upgrade`, `power`, `image-build`, `backup` (Proxer's own files), `vm-backup` (the machines),
-  `vm-restore` ([puts one back to a backup](#restore-a-machine); never in a job),
+  `vm-restore` ([puts one back to a backup](#restore-a-machine); never in a job), `vm-rename` ([brings a new name to
+  Proxmox and DNS](#rename-a-machine); never in a job),
   `restore-test` ([tests their backups](#restore-test-does-the-backup-really-work)),
   `dns-check`, `dns-apply`, `dns-record` (one record), `dns-machines` (records for machines), `proxy-check`, `proxy-apply`, `proxy-host` (one proxy host),
   `nas-check`, `nas-apply`, `nas-share` (one folder on a NAS), `pbs-check` or `pbs-apply` (these
@@ -2384,6 +2455,7 @@ covers the whole log.
 
 Recorded are:
 
+- a [deletion a token asked for](#deletions-that-need-your-approval) (**waits**), who approved or rejected it, and the deletion itself;
 - everything that is saved, removed, taken over or approved, also what is not in git: users, API tokens, machine
   groups, the login provider, secrets (created, changed, revealed);
 - every run and how it ended. A run on a schedule that only looks (drift, update and service checks, a plan) is
@@ -2566,7 +2638,7 @@ In the secret store every scope is further limited by the environments' access r
 
 ```bash
 proxer token create dashboard --scope read
-proxer token create ci --scope write --expires-days 90
+proxer token create ci --scope write --expires-days 90 --deletes alone   # nobody watches it
 proxer token create vault-reader --scope secrets
 ```
 
@@ -2576,6 +2648,57 @@ last used. Revoke a token there, or with `proxer token revoke NAME`. Changing th
 revoke all tokens at once (the CLI's own token `cli` is kept).
 
 Logging out ends the session on the server too: a copied session cookie stops working.
+
+### Deletions that need your approval
+
+A token can have the property **Deletions need approval**. It then creates and changes on its own, but what deletes is
+kept until a person approves it. That is meant for AI agents.
+
+**Where you decide:** **Activity > Deletions** (`#/deletions`). A waiting request is also shown under *What needs you* on the
+overview, and a [notification channel](#notifications) can tell you (*Deletion waits for approval*). The page
+shows what goes, which disks or data are lost, which token asked and when the request ends.
+
+- **Approve and delete** sends exactly the stored request, once, with the rights of its token.
+- **Reject** drops it. Without an answer it ends after 24 hours.
+- Before it runs, Proxer looks again. If it would delete something else by now, for example because the machine has
+  another disk, nothing happens and the request is dropped.
+- While another run is in progress, the request keeps waiting; approve it again later. An approved run never goes into the
+  queue: the runs before it could change what it deletes.
+- You can decide what you could delete yourself: admins and operators, and for a secret whoever may write in its
+  environment. Who may not list that environment does not see the request. Accounts limited to
+  [machine groups](#machine-groups) cannot decide, and no token can.
+
+**What counts as deleting**
+
+| Area | Needs approval |
+|---|---|
+| Runs | `destroy`, `vm-restore`, `module-remove`, `app-remove`, `pbs-apply` (retention); `apply` and `deploy` with `allow_destroy` or `allow_replace`; `dns-apply`, `proxy-apply` and `nas-apply`, unless `delete` is `false` |
+| Workspace | Removing a machine, host, module, image, app, app set, job, subnet, certificate or connection, releasing an address, and replacing your own changes with the hub's version |
+| Secret store and keys | Deleting a secret or an environment, withdrawing an approval, forgetting a host key |
+| Jobs | Starting (or repeating) a job with such a step. Saving one that starts by itself: with a schedule, a trigger token, or after a certificate renewal. Removing a step that declares a DNS record, proxy host or share, giving it another name or domain, and other retention rules for a backup server |
+
+Creating, changing, deploying, updating and power on or off do not ask.
+
+**Which tokens ask**
+
+- **New tokens do**, unless you switch it off: the box in the form, or `--deletes alone`. `read` tokens delete nothing, so
+  they have it off.
+- **Tokens from before this version do not**, so no script stops working after an update. Switch it on per token
+  under **Settings > Users > API tokens**, or with `proxer token set NAME --deletes ask`.
+- People who are logged in, schedules, trigger tokens and the CLI in the container are not asked.
+
+Such a token cannot change accounts, tokens, machine groups or the login provider, even with the scope `admin`: it could give
+itself a token without the property.
+
+**For scripts:** the answer is `202` with `status: waiting_for_approval`, an `id` and the `page`. Nothing has been deleted then.
+`GET /api/deletions/{id}` has the decision: `waiting`, `running`, `done` (with the `run` it started), `failed`, `rejected`,
+`expired` or `changed`. An apply that has nothing to delete answers `409`: send it with `delete: false`, or without
+`allow_destroy` and `allow_replace`. At most 20 requests of a token wait at a time.
+
+**What it does not catch.** Proxer looks at its own actions, not at what a script does. A module or a `command` step can delete
+with shell commands of its own. An entry that a token drops from a machine, app or connection it saves can make a later
+apply by a schedule remove the DNS record, proxy host or share that belonged to it. Limit such a token to some machines
+if that is too much, and keep [backups](#21-backups-of-the-machines).
 
 ### MCP server for AI agents
 
@@ -2592,13 +2715,13 @@ claude mcp add --transport http proxer https://192.168.1.20:8443/api/mcp \
 Any other client takes the same two values: the URL, and the header `Authorization: Bearer pxr_…`.
 A complete setup with Hermes Agent, its permissions and how to look for errors with it: [hermes.md](hermes.md).
 
-**What an agent can do.** Everything the UI can, except managing accounts: the 186 tools cover every
+**What an agent can do.** Everything the UI can, except managing accounts: the 191 tools cover every
 route of the API that is not on the short list below.
 
 | Area | Tools |
 |---|---|
 | Orientation | `guide`, `whoami`, `proxer_info`, `doctor`, `proxmox_check`, `get_proxmox_connection`, `proxer_update_check`, `get_schema`, `list_actions` |
-| Machines | `get_what_runs`, `get_needs`, `list_vms`, `get_vm`, `status`, `get_vm_status`, `save_vm`, `preview_vm`, `plan_vm`, `delete_vm`, `open_changes`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `list_nodes`, `list_container_templates` |
+| Machines | `get_what_runs`, `get_needs`, `list_vms`, `get_vm`, `status`, `get_vm_status`, `save_vm`, `preview_vm`, `plan_vm`, `copy_vm`, `rename_machine`, `tag_machines`, `delete_vm`, `open_changes`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `list_nodes`, `list_container_templates` |
 | Physical hosts | `list_hosts`, `get_host`, `save_host`, `preview_host`, `delete_host`, `get_host_bootstrap`, `check_host`, `forget_host_key`, `get_host_analysis`, `analyze_host`, `import_host_apps` |
 | Subnets and addresses | `list_subnets`, `get_subnet`, `save_subnet`, `delete_subnet`, `next_free_address`, `reserve_address`, `release_address`, `scan_subnet` |
 | Import of Proxmox VMs | `import_candidates`, `import_preview`, `import_vms`, `manage_imported_vm` |
@@ -2607,6 +2730,7 @@ route of the API that is not on the short list below.
 | Hub | `hub_list`, `hub_refresh`, `hub_updates`, `hub_preview`, `hub_install`, `hub_update`, `hub_remove`, `hub_install_set`, `hub_app_set_preview`, `hub_install_app_set`, `hub_image_preview`, `hub_add_image`, `hub_update_image` |
 | Images | `list_images`, `image_catalog`, `preview_image`, `save_image`, `delete_image` |
 | Runs | `start_job`, `get_job`, `list_jobs`, `cancel_job`, `rerun_job` |
+| Deletions that wait for a person | `list_deletions`, `get_deletion` |
 | Job definitions and schedules | `list_job_defs`, `get_job_def`, `save_job_def`, `change_job_step`, `delete_job_def`, `run_job_def`, `preview_hosts`, `list_schedules`, `cron_preview` |
 | Updates and services | `get_updates`, `get_vm_updates`, `preview_image_update`, `save_image_update`, `get_vulnerabilities`, `get_service_checks`, `get_space` |
 | Connections | `list_integrations`, `list_integration_types`, `get_integration`, `save_integration`, `delete_integration`, `test_integration`, `add_dns_record`, `add_dns_machines`, `move_dns_to_job`, `adopt_dns_record`, `get_proxy`, `get_proxy_options`, `add_proxy_host`, `move_proxy_to_job`, `adopt_proxy_host`, `list_proxy_import`, `preview_proxy_import`, `import_proxy_hosts`, `get_nas`, `get_nas_overview`, `adopt_nas_item`, `list_nas_shares`, `share_nas_folder`, `add_nas_folder`, `move_nas_to_job`, `list_nas_updates` |
@@ -2637,11 +2761,14 @@ route of the API that is not on the short list below.
 allowed: a `read` token only sees and can only use the reading tools, a `write` token also the ones that
 change the spec and start runs, a `secrets` token only the secret-store tools (within the environments it
 was granted), and every change is a git commit with the token's name as author. Machine groups limit a
-token to some machines here as everywhere. The tools of the last row need an `admin` token. Give each
+token to some machines here as everywhere. If the token's [deletions need
+approval](#deletions-that-need-your-approval), a call that deletes answers that it waits, and `get_deletion` has the decision.
+The tools of the last row need an `admin` token. Give each
 agent its own token so you can revoke it alone.
 
 **What has no tool, on purpose** (`guide('limits')` gives an agent the same list):
 
+- Approving or rejecting a deletion.
 - Accounts and access: users, API tokens, machine groups, the OpenID Connect login, who may reach a
   secret environment, and a job's trigger token. An agent with an admin token could otherwise give itself
   more rights. These stay with a person, in the UI or the CLI.
@@ -2655,6 +2782,9 @@ agent its own token so you can revoke it alone.
 | `GET /api/vms`, `GET /api/vms/{name}` | Spec, stored secret names, address, drift count |
 | `PUT /api/vms/{name}` | Create or change a VM (validated, committed) |
 | `DELETE /api/vms/{name}` | Remove a VM from the spec |
+| `GET /api/vms/{name}/copy` | A draft for another machine like this one, with notes on what it leaves out. Saves nothing |
+| `POST /api/machines/{name}/rename` | Another name, everywhere: `{"name": "shop"}`. Starts the run `vm-rename`; `"run": false` does not |
+| `POST /api/machines/tags` | Tags of several machines in one commit: `{"machines": ["web01", "web02"], "add": ["prod"], "remove": []}` |
 | `POST /api/preview` | What a VM spec would mean (YAML, Proxmox settings, module steps) |
 | `GET /api/plan` | Current plan |
 | `GET /api/open-changes` | What is saved but not rolled out yet, per machine |
@@ -2697,6 +2827,8 @@ and for a [staged update](#staged-updates) `pilot` (a machine name) and `health_
 and `destroy` (needs a target, or `options.all: true` for every VM in the spec). Options for
 `apply` and `deploy` are `allow_destroy`, `destroy_vmids`, `allow_replace` and `replace_vms`. These
 are the options of ad-hoc runs; in the steps of a job definition they are refused.
+`configure`, `check`, `power` and `updates` also take several machines: no target, and
+`options.machines: ["web01", "web02"]` (a step of a job has its host scope for this).
 The other actions a job step can have ([section 9](#9-jobs-pipelines-runs-and-history)), such as
 `vm-backup`, `restore-test`, `certificate` or `dns-apply`, can be started the same way, except `backup`
 (a job step or `proxer backup`).
@@ -3898,6 +4030,32 @@ every few seconds:
 the address with port 8007, an account with its realm (`proxer@pbs`) with the role *DatastoreAdmin* on the datastore
 and *Audit* on `/system`, and its password as a secret (or an API token, user name `proxer@pbs!name`). Paste its
 certificate as the CA, or its name must match a real one. The page Backups then shows the remaining steps.
+
+### Without a backup server
+
+A backup server is the better way, but not required. Proxmox can write backups to any of its storages that may hold them:
+a folder on a disk, an NFS or an SMB share. While no backup server is connected, the page Backups has the card
+**Without a backup server** for this.
+
+1. **Allow backups on a storage.** In Proxmox under **Datacenter > Storage**, edit a storage of the type Directory, NFS
+   or SMB/CIFS and add **Backup** to its content. Best take one that is not on the disk the machines are on.
+2. **Give Proxer the right.** Proxmox hides a storage from Proxer that it may not use, so enter the ID of the storage on the
+   card. It shows a command: run it once as root on the Proxmox host. It creates the role `ProxerBackup` and gives it to
+   Proxer for the machines in its pool and this one storage. When no pool is set under **Settings**, it covers every
+   machine on Proxmox, and the card says so.
+3. **Back up all now**, or **Back up now** in the menu of a machine. With several storages you choose one on the card. In a
+   cluster a machine can only go to a storage that its node has.
+4. **On a schedule:** create a job with the step **Machine backup** and enter the storage there (option `storage`).
+
+What is different from a backup server:
+
+- Every backup is a whole archive, so it needs a multiple of the space.
+- Nothing verifies the backups. The [restore test](#restore-test-does-the-backup-really-work) works here too.
+- **Nothing thins them out.** Proxer never deletes a backup, and a full storage makes the next one fail. Do it in Proxmox, for
+  example with `pvesm prune-backups <storage> --keep-last 7` as a cron job of root on the host. This covers every
+  backup on the storage, also those of machines Proxer does not manage.
+- [App updates](#apps-finished-applications) and updates of container images still ask for a connected backup server
+  for the backup they start with.
 
 ### What a backup covers
 

@@ -53,7 +53,7 @@ hub.lock.yaml         what was installed from the hub: version, source, checksum
 AGENTS.md             guide for people and AIs; rewritten on every start
 .proxer/              runtime, git-ignored: jobs/ (runs), drift.json, updates.json, vulns.json, space.json, service-checks/,
                       outputs.json (addresses), rolled-out.json (what of the spec is rolled out),
-                      restores/ (a restore that is under way),
+                      restores/ (a restore that is under way), rename.json (a rename that is under way),
                       schedules.json (trigger state), job-tokens.json
                       (hashes of the jobs' trigger tokens), vault.enc (secret store),
                       vault-audit.jsonl, audit.jsonl (audit log),
@@ -63,7 +63,8 @@ AGENTS.md             guide for people and AIs; rewritten on every start
                       attempt, result, error, expiry, pending deploy job), subnet-scans.json
                       (addresses that answered the last scan), hub/ (cached indexes), restore-tests/ (reports),
                       apps.json (published addresses), survey.json, analysis.json, git-sync.json, notify.json,
-                      own-backup.json (how the last copy on the NAS went)
+                      own-backup.json (how the last copy on the NAS went), deletions.json (deletions that wait
+                      for a person, and the last 100 decided ones; the stored request is encrypted)
 ```
 
 Next to the workspace, `/var/lib/proxer/acme/{production,staging,server-<host>-<hash>}/{config,work,logs}`
@@ -466,7 +467,27 @@ container drops everything on `restore0` that Proxer did not ask for.
 A `tls.ca` that holds only the server's own certificate (CA:FALSE) is pinned: exactly this certificate is accepted,
 whatever name it carries. Proxer's token needs `VM.Backup` on its pool and `Datastore.AllocateSpace` and `Datastore.Audit`
 on the one storage. The installer does not grant them; `host_command()` builds the command for root, without a secret in
-it. `POST /api/backups/setup` only writes the workspace, through the same functions as the single routes.
+it. Without a backup server, `vm-backup` takes the option `storage` (any storage with the content "backup"), and
+`grant_command()` is the same command without the backup server. `POST /api/backups/setup` only writes the workspace, through the same functions as the single routes.
+
+### Rename
+
+```
+ POST /api/machines/web01/rename {name: shop}   (rename.py; only while no run is going or waiting, under the store's lock)
+   check      name free, valid, the spec loads
+   journal    .proxer/rename.json {old, new, ...}
+   roll on    state files → secrets and approvals → files of the workspace → ONE commit → machine groups → old runs
+              each step sees for itself whether it is done; the journal goes last, after the run was started
+ run vm-rename (target = new name, options.old)
+   Proxmox    config name / hostname, cloud-init drive again   → DNS: records of the old name out, of the new one in
+```
+
+A machine's name is a key in files that cannot change in one atomic step. So nothing is rolled back: a rename that was
+cut off goes on when it is sent again or when Proxer starts, before anything else reads the workspace. Until it is
+finished, `Renamer.blocked()` refuses every other change (409) and every run. A run remembers what its machines are named
+now (`Job.renamed`), so starting it again means the same machine. An approval of a job
+step is bound to the step's content; `rename.py` carries it over only when the name was the only change. Texts in which
+the name may mean something else are not touched but reported as `mentions`.
 
 ### Certificates
 
@@ -623,6 +644,9 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/import/vms` | VMs on Proxmox (no templates): `managed_by` (in the spec, matched by VM ID) or `importable`. Write scope |
 | POST | `/api/import/vms/preview` | For `vmids` (optional `names` per VM ID): the spec that would be written, `unmapped` (what a spec cannot hold or what is missing) and `conflicts` (name or VM ID taken, invalid name, MAC or address clash). Read-only towards the workspace and Proxmox |
 | POST | `/api/import/vms` | With `confirm: true`: write `vms/<name>.yaml` (`imported: true`, the VM ID) in one commit; 409 and nothing written when any VM has a conflict. Changes nothing on Proxmox |
+| GET | `/api/vms/{name}/copy` | A draft for a copy (`machines_api.py`): `vm` without VM ID, MAC, fixed addresses and DNS names, a card in a known subnet with `subnet`; `notes` on secrets, jobs and apps. Saves nothing. Not for limited accounts |
+| POST | `/api/machines/{name}/rename` `{name, run}` | Another name for a VM, container or host (see [Rename](#rename)). `files`, `mentions` (free text with the old name) and the `run`. 409 while a run is going. Not for limited accounts |
+| POST | `/api/machines/tags` `{machines, add, remove}` | Tags of several machines in one commit, all or none. Not for limited accounts |
 | POST | `/api/vms/{name}/manage` | Hand an imported VM over: add the `proxer` tag on Proxmox (`{vmid, confirm: true}`; the VM ID must match the spec). Admins only |
 | GET | `/api/updates`, `/api/vms/{name}/updates` | Last update check per VM (apt, reboot, docker stacks and images); `newer` of a container: higher versions than its fixed tag |
 | POST | `/api/image-updates/preview`, `/api/image-updates` | `{machine, container, tag}`: write a newer version (one of `newer`) to where the workspace has the image. Answer: `place` (app, machine or job, `changes`, `also` = other machines of the job), `run` to start next, `backup` (that run backs up first), `back_up` (the machines it changes that can be backed up). With `place` of the preview the save is refused when it would be another one by now. 409 with the reason when Proxer does not manage it |
@@ -640,7 +664,9 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/status`, `/api/vms/{name}/status`, `/api/nodes` | Live status, node usage, storages, bridges |
 | GET | `/api/container-templates` | System templates for containers, read live (`?node=`): `id` (a container's `image`), version, `downloaded` |
 | GET | `/api/doctor`, `/api/proxmox/check` | Readiness checks |
-| GET/POST/DELETE | `/api/tokens`, `/api/tokens/{name}` | API tokens with `scope` (read, write, admin, secrets) and `expires_days` (admin role or admin token) |
+| GET/POST/PUT/DELETE | `/api/tokens`, `/api/tokens/{name}` | API tokens with `scope` (read, write, admin, secrets), `expires_days` and `approve_deletes` (PUT changes only this one) (admin role or admin token) |
+| GET | `/api/deletions`, `/api/deletions/{id}` | What tokens with `approve_deletes` asked to delete: `title`, `lines`, `notes`, `status`, `run`, `can_decide`. A token sees its own requests |
+| POST | `/api/deletions/{id}/approve`, `/reject` | Decide (a login with the rights for it, never a token) |
 | GET, POST | `/api/secrets` | Vault entries as metadata (`?prefix=`, `?kind=`); create one (`value`/`fields`, or `generate: true` with `length`, `charset`) |
 | GET, PUT, DELETE | `/api/secrets/{name}` | One entry's metadata; create or change it (no `value` = metadata only); delete it |
 | POST | `/api/secrets/{name}/reveal` | Value and fields (read access to the entry's environment; audited) |
@@ -654,7 +680,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/secret-envs/subjects` | Users, roles and tokens an environment can grant access to |
 | GET, POST | `/api/users` | Logins and roles (admin) |
 | PUT, DELETE | `/api/users/{name}` | Role, display name, disabled, new password; delete (admin) |
-| GET | `/api/auth/me` | Who the request is: user and role, or token and scope, and the machines it is limited to (`machines`, null = every machine) |
+| GET | `/api/auth/me` | Who the request is: user and role, or token and scope, and the machines it is limited to (`machines`, null = every machine); `approve_deletes` of a token |
 | GET | `/api/what-runs` | Per machine: `apps`, `modules`, `dns`, `proxy`, `nas`, `jobs`, each entry with `by` (the job, app, connection, machine or baseline it is written in; apps and jobs have their own `id` instead); `elsewhere` for what leads to no machine. From the workspace alone. `?machine=` = this one only |
 | GET | `/api/needs` | What each function needs (`needs.py`): `state` (ready, partly, missing, unused, unknown), `needs` with their state and where to set them up, `without`, `notes`, `doc`. From the workspace and one look at Proxmox, kept for 15 seconds (`?fresh=true` asks again); other applications are not asked |
 | GET | `/api/usage/{kind}/{id}` | What refers to a `machine`, `module` or `job` (`used_by`) and what it refers to (`uses`): `{kind, id, how, missing}`. Worked out on every call; hidden machines, jobs and connections are left out, secrets appear by name only |
@@ -713,14 +739,14 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/restore-tests[?machine=]` | Restore tests, newest first; `network`: what is missing before one can run, with the `command` for the Proxmox host |
 | GET | `/api/restore-tests/{id}` | One report with steps, checks, notes and `markdown` |
 | POST | `/api/restore-tests/{id}/look` `{what, name, lines}`, `.../notes` `{text}`, `.../finish` | A kept copy: ask one of a fixed list of read-only questions; add a note; delete it now |
-| GET, POST | `/api/backups/setup` | The guided setup: each step with `state` and `action`; POST writes everything for a new backup server into the workspace (409 when a name is taken) and starts nothing |
+| GET, POST | `/api/backups/setup` | The guided setup: each step with `state` and `action`, and without a backup connection `storage_commands` (what lets Proxer write to a plain storage; `?storage=` asks for one Proxer cannot see); POST writes everything for a new backup server into the workspace (409 when a name is taken) and starts nothing |
 | GET, POST | `/api/apps`, `/api/apps/{id}`, `/api/apps/preview` | Apps with status, problem, update and last run; save a new one (`{app, install_modules, take_over}`); what it would set up. PUT changes, DELETE only forgets ([app-sets.md](app-sets.md)). Limited accounts: those on their machines |
 | GET, POST | `/api/survey` | What the last look at the machines found (Docker, database servers, storage); POST looks now, at a physical host only when it is named |
 | POST | `/api/apps/offers` `{set, version, machine, name}` | What of it an app of this set can use, the suggestion first; with a DNS `name` also what the connections have for it |
 | GET, PUT, DELETE | `/api/app-sets`, `/api/app-sets/{id}`; POST `/api/app-sets/check` | The app sets of the workspace, one folder per version |
 | POST | `/api/app-sets/running`, `/api/app-sets/draft` | What runs in Docker on a machine; a set made from it or from a compose file, saved nowhere and without its passwords |
 | GET, POST | `/api/app-sets/{id}/share`, `.../archive`, `.../submit` | What others would get, the archive for another Proxer, the pull request to the hub (admins) |
-| POST | `/api/jobs` `{action, target, options, queue}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `service-check`, `space-check` (options `max_used`, `storages`), `module-remove` (target = machine, `options.module`), `app-install` (`options.backup`), `app-remove` (target = app id), `image-build`, `power`, `updates`, `upgrade`, `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply`, `nas-check`, `nas-apply`, `pbs-check`, `pbs-apply` (target = connection id), `vm-backup` (target = machine or none = every one, `options.storage`, `options.mode`), `vm-restore` (target = machine; `options.backup`, `options.allow_overwrite`), `certificate` (target = certificate id or none = every enabled one, `options.force`). 409 with the running `job` when another run is in progress |
+| POST | `/api/jobs` `{action, target, options, queue}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `service-check`, `space-check` (options `max_used`, `storages`), `module-remove` (target = machine, `options.module`), `app-install` (`options.backup`), `app-remove` (target = app id), `image-build`, `power`, `updates`, `upgrade`, `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply`, `nas-check`, `nas-apply`, `pbs-check`, `pbs-apply` (target = connection id), `vm-backup` (target = machine or none = every one, `options.storage`, `options.mode`), `vm-restore` (target = machine; `options.backup`, `options.allow_overwrite`), `certificate` (target = certificate id or none = every enabled one, `options.force`). 409 with the running `job` when another run is in progress. `configure`, `check`, `power` and `updates` take several machines as `options.machines` instead of a target; `vm-rename` (target = the new name, `options.old`) is started by the rename |
 | GET | `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/stream` | Runs, one run with log, events and pipeline state, live SSE. A waiting run has `position` and `waits_for` |
 | POST | `/api/jobs/{id}/cancel`, `/api/jobs/{id}/rerun` | Cooperative cancel, or take a waiting run out of the queue (`{waiting}`: only that); run again (`{queue}`) |
 | GET/PUT/DELETE | `/api/job-defs`, `/api/job-defs/{id}` | Job definitions with last runs, next run, token state |
@@ -788,6 +814,15 @@ not touch the admin-only routes (see *Rules* above), `admin` tokens may do every
 Swagger UI loads from a CDN). Writes with a foreign `Origin` header are refused
 (CSRF), and five failed logins lock that client out for 15 minutes or until the owner's password is set anew. `PROXER_AUTH=off` hands
 login to a reverse proxy.
+
+**Deletions that need approval** (`deletions.py`, `deletions_api.py`): a token with `approve_deletes` is stopped in the login
+guard, after scope and machine group and before the route, so REST and MCP behave alike. `Judge` says whether the request
+deletes and describes it; the answer is 202 and the request is stored with its body encrypted by the key of the secret store.
+An approval looks again, compares the fingerprint of what would go, and sends the stored request once in-process under the token's
+identity, so its scope and groups of that moment apply. Every writing route is in one table (`DELETES`,
+`MAY_DELETE`, `KEEPS`, `ACCOUNTS`) and every action in `RUN_DELETES`, `RUN_MAY_DELETE` or `RUN_KEEPS`; a test checks that none
+is missing, and a route in no table is refused. When nobody can say what would be deleted (Proxmox does not answer), the call
+fails with 503 and nothing is stored. A restart during an approved request marks it failed; it is never sent again.
 
 ## Next milestones
 

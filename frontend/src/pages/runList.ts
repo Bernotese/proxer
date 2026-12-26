@@ -9,7 +9,8 @@ export const isGoing = (j: Job) => j.status === 'running' || j.status === 'queue
 /** Every word of the search has to be somewhere: in the title, the job, who or what started it, or the id. */
 export function matchesRun(j: Job, filter: RunFilter, q: string): boolean {
   if (filter === 'going' ? !isGoing(j) : filter === 'failed' && j.status !== 'failed') return false
-  const hay = [runTitle(j), j.action, j.job_def, j.source, j.actor, stateWord(j), j.id].filter(Boolean).join(' ').toLowerCase()
+  const machines = Array.isArray(j.options?.machines) ? j.options.machines : []  // the title only counts many
+  const hay = [runTitle(j), ...machines, j.action, j.job_def, j.source, j.actor, stateWord(j), j.id].filter(Boolean).join(' ').toLowerCase()
   return q.toLowerCase().split(/\s+/).every((w) => hay.includes(w))
 }
 

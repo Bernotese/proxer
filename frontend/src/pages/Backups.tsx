@@ -44,6 +44,7 @@ export default function Backups() {
   const [asked, setAsked] = useState(0)
   const [tests, setTests] = useState(() => seen<RestoreTestList>('/api/restore-tests'))
   const [restoring, setRestoring] = useState<{ machine: BackupMachine; backup?: string } | null>(null)
+  const [chosen, setChosen] = useState('')
   const [testing, setTesting] = useState<string | true | null>(null)
 
   const load = useCallback((fresh = false) => {
@@ -61,15 +62,24 @@ export default function Backups() {
     return () => window.clearInterval(t)
   }, [unfinished, load])
 
-  const run = async (action: JobAction, target?: string | null) => {
+  const run = async (action: JobAction, target?: string | null, options?: Record<string, unknown>) => {
     setError(null)
-    try { const job = await api.startJob(action, target); go(`/jobs/${job.id}`) } catch (e) { setError((e as Error).message) }
+    try { const job = await (options ? api.startJob(action, target, options) : api.startJob(action, target)); go(`/jobs/${job.id}`) } catch (e) { setError((e as Error).message) }
   }
   const runJob = async (id: string) => {
     setError(null)
     try { const job = await api.runJobDef(id); go(`/jobs/${job.id}`) } catch (e) { setError((e as Error).message) }
   }
   const connected = !!data?.connections.length
+  // without a backup server a backup has to say where it goes
+  const plain = connected || limited || !data ? [] : usableStorages(data)
+  const nodes = new Set((data?.machines ?? []).flatMap((m) => (m.vmid && m.node ? [m.node] : [])))
+  const forAll = (s: PlainStorage) => [...nodes].every((n) => s.nodes.includes(n))
+  const place = plain.find((s) => s.name === chosen) ?? plain.find(forAll) ?? plain[0]
+  // Proxmox writes a backup on the node the machine runs on, and not every node has every storage
+  const placeFor = (m: BackupMachine) => [place, ...plain].find((s) => s && (!m.node || s.nodes.includes(m.node)))?.name
+  const backUp = (m: BackupMachine) => run('vm-backup', m.name, connected || limited ? undefined : { storage: placeFor(m) })
+  const backUpAll = () => run('vm-backup', null, connected || !place ? undefined : { storage: place.name })
   const machines = [...(data?.machines ?? [])].sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || a.name.localeCompare(b.name))
   const plans = plansOf(machines)
   const count = (s: BackupState) => machines.filter((m) => m.state === s).length
@@ -87,11 +97,11 @@ export default function Backups() {
       <header className="page-head">
         <div>
           <h1>Backups</h1>
-          <p>Backups of whole machines, made by Proxmox and kept on a Proxmox Backup Server. The backup server stores equal blocks once, so many backups need little space, and thins out old ones itself.</p>
+          <p>Backups of whole machines, made by Proxmox and best kept on a Proxmox Backup Server. The backup server stores equal blocks once, so many backups need little space, and thins out old ones itself. A plain storage works too.</p>
         </div>
         <div className="row gap">
           <button disabled={loading} onClick={() => { setLoading(true); setAsked((n) => n + 1); void load(true) }}>{loading ? 'Reading…' : 'Refresh'}</button>
-          {canWrite && connected && !unfinished && <button className="primary" title="Back up every machine now, one after the other" onClick={() => run('vm-backup')}><Icon name="play" />Back up all now</button>}
+          {canWrite && connected && !unfinished && <button className="primary" title="Back up every machine now, one after the other" onClick={backUpAll}><Icon name="play" />Back up all now</button>}
         </div>
       </header>
       <ErrorBox error={error} />
@@ -107,6 +117,9 @@ export default function Backups() {
               </Empty>
             </Card>
           ))}
+        {data && !data.error && setup && !connected && !form && (
+          <PlainStorages storages={plain} place={place} all={!!place && forAll(place)} commands={setup.storage_commands ?? {}} onPlace={setChosen} onRun={canWrite && machines.some((m) => m.vmid) ? backUpAll : undefined} />
+        )}
         {setup?.setups.filter((s) => !s.done).map((s) => <Guide key={s.id} guide={s} canWrite={canWrite} onRun={run} onJob={runJob} />)}
         {data && machines.length > 0 && (
           <Card title="Machines" actions={<span className="muted small">{bad ? `${bad} without a good backup` : count('ok') ? 'all backed up' : ''}</span>}>
@@ -118,7 +131,7 @@ export default function Backups() {
                     <MachineRow key={m.name} m={m} open={open === m.name} onToggle={() => setOpen(open === m.name ? null : m.name)}
                       test={lastTest(m.name)} onTest={testable.includes(m.name) ? () => setTesting(m.name) : undefined}
                       onRestore={can(m.name) && can(m.name, 'delete') && !m.server && m.backups.some((b) => b.verified !== 'failed') ? (backup) => setRestoring({ machine: m, backup }) : undefined}
-                      onRun={can(m.name) && !m.server && m.vmid && data.storages.length + data.connections.length + (limited ? 1 : 0) > 0 ? () => run('vm-backup', m.name) : undefined} />
+                      onRun={can(m.name) && !m.server && m.vmid && (connected || limited || placeFor(m)) ? () => backUp(m) : undefined} />
                   ))}
                 </tbody>
               </table>
@@ -154,6 +167,77 @@ export default function Backups() {
           </Card>
         )}
       </div>
+    </>
+  )
+}
+
+type PlainStorage = { name: string; nodes: string[] }
+/** The storages of Proxmox a backup can go to right now, each with the nodes that can use it. */
+function usableStorages(data: BackupOverview): PlainStorage[] {
+  const out = new Map<string, string[]>()
+  for (const s of data.storages) if (s.enabled && s.active && !s.error) out.set(s.storage, [...(out.get(s.storage) ?? []), ...(s.nodes ?? [s.node])])
+  return [...out].map(([name, nodes]) => ({ name, nodes }))
+}
+
+/** The way without a backup server: Proxmox writes whole archives to one of its storages. */
+function PlainStorages({ storages, place, all, commands, onPlace, onRun }: {
+  storages: PlainStorage[]; place?: PlainStorage; all: boolean; commands: Record<string, string>; onPlace: (s: string) => void; onRun?: () => void
+}) {
+  const command = place && commands[place.name]
+  return (
+    <Card title="Without a backup server" actions={onRun && place && all && <button title={`Back up every machine to ${place.name} now, one after the other`} onClick={onRun}><Icon name="play" />Back up all now</button>}>
+      <div className="stack">
+        <p>Proxmox can also write backups to one of its own storages, such as a folder on a disk or an NFS share. Every backup is then a whole archive: it needs more space than on a backup server, nothing verifies it, and app updates still wait for a backup server.</p>
+        {place ? <>
+          {storages.length > 1
+            ? <Field label="Storage" hint="Where “Back up all now” and “Back up now” on this page write to"><select value={place.name} onChange={(e) => onPlace(e.target.value)}>{storages.map((s) => <option key={s.name}>{s.name}</option>)}</select></Field>
+            : <p>The storage <strong>{place.name}</strong> may hold backups. The backups started on this page go there.</p>}
+          {!all && <p className="warn small"><Icon name="alert" size={13} /><span>Only {place.nodes.join(', ')} can use {place.name}, and some machines run on other nodes. They cannot be backed up there, so this page offers no backup of all machines at once.</span></p>}
+          {command && <details><summary>Proxmox refuses the backup?</summary><GrantCommand storage={place.name} command={command} /></details>}
+          <ul className="plain-list">
+            <li><strong>On a schedule:</strong> <a href="#/jobs/new">create a job</a> with the step “Machine backup”, <strong>{place.name}</strong> as its storage in Proxmox, and a time.</li>
+            <li><strong>Old backups:</strong> Proxer deletes none, and a full storage stops the next backup. Thin them out in Proxmox, for example with <code>pvesm prune-backups {place.name} --keep-last 7</code> as a cron job of root on the Proxmox host. It covers every backup on this storage, also those of machines Proxer does not manage.</li>
+          </ul>
+        </> : <NoStorage />}
+      </div>
+    </Card>
+  )
+}
+
+function GrantCommand({ storage, command }: { storage: string; command: string }) {
+  return (
+    <div className="stack tight">
+      <p className="muted small">Proxer needs the right to make backups and to write to {storage}. Run this once as root on the Proxmox host.
+        {command.includes(' /vms ') ? <> <strong>It covers every machine on Proxmox</strong>, because no pool is set under Settings. With a pool it would cover only the machines in it.</> : ' It covers the machines in Proxer’s pool and this one storage.'}</p>
+      <pre className="code">{command}</pre>
+    </div>
+  )
+}
+
+/** Proxmox shows Proxer only storages it has a right on: one that is there may still be missing here. */
+function NoStorage() {
+  const [name, setName] = useState('')
+  const [found, setFound] = useState<{ storage: string; command: string } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const ask = async () => {
+    setError(null)
+    try { setFound({ storage: name, command: await api.storageCommand(name) }) } catch (e) { setError((e as Error).message) }
+  }
+  return (
+    <>
+      <p>Proxer sees no storage that may hold backups.</p>
+      <ol className="plain-list">
+        <li>In Proxmox, open Datacenter, Storage, choose a storage of the type Directory, NFS or SMB/CIFS, and add <strong>Backup</strong> to its content.</li>
+        <li>Give Proxer the right to use it. Enter its ID to get the command.
+          <form className="row gap center wrap" onSubmit={(e) => { e.preventDefault(); void ask() }}>
+            <input className="mono" aria-label="ID of the storage in Proxmox" placeholder="nas-backup" value={name} onChange={(e) => setName(e.target.value.trim())} />
+            <button type="submit" disabled={!name}>Show the command</button>
+          </form>
+          <ErrorBox error={error} />
+          {found && <GrantCommand {...found} />}
+        </li>
+        <li>Press Refresh above.</li>
+      </ol>
     </>
   )
 }

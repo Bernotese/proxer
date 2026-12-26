@@ -23,7 +23,7 @@ tools at `POST /api/mcp` (with an API token): the tool `guide` explains the work
 | `subnets/<id>.yaml` | Networks and the address ranges Proxer assigns from, see below; `/api/schema/subnet` | yes (or `PUT /api/subnets/<id>`) |
 | `apps/<id>.yaml` | Apps: an app set on a machine (`set`, `version`, `machine`, `values`), see below; `/api/schema/app` | yes (or `POST/PUT /api/apps`) |
 | `sets/<id>/<version>/` | App sets: `set.yaml` and its files; `/api/schema/app-set`. From the hub: `POST /api/hub/app-sets/<id>/install` | yes (or `PUT /api/app-sets/<id>`; give a changed set a higher version) |
-| `.proxer/` | Runtime (git-ignored): `integrations.json` (DNS records, proxy hosts and NAS items Proxer owns per connection, uploaded certificates, last checks), `certificates.json` (last attempt and expiry per certificate), runs (`jobs/`), drift report, how the last copy of Proxer's own backup went (`own-backup.json`), update status (`updates.json`), vulnerability scan (`vulns.json`), service checks and their results (`service-checks/`), addresses, the encrypted secret store (`vault.enc`) and its audit log, the general audit log (`audit.jsonl`), SSH known hosts | **no** |
+| `.proxer/` | Runtime (git-ignored): `integrations.json` (DNS records, proxy hosts and NAS items Proxer owns per connection, uploaded certificates, last checks), `certificates.json` (last attempt and expiry per certificate), runs (`jobs/`), drift report, how the last copy of Proxer's own backup went (`own-backup.json`), update status (`updates.json`), vulnerability scan (`vulns.json`), service checks and their results (`service-checks/`), addresses, the encrypted secret store (`vault.enc`) and its audit log, the general audit log (`audit.jsonl`), deletions that wait for approval (`deletions.json`), SSH known hosts | **no** |
 
 ## Notification channels (`proxer.yaml`, `notifications`)
 
@@ -428,7 +428,8 @@ Runs: `pbs-check` (changes nothing), `pbs-apply` (sets this on the server), `vm-
 options `storage`, `mode`: snapshot|suspend|stop). For a new backup server use the guided setup instead of writing the
 files: `GET /api/backups/setup` lists the steps, `POST /api/backups/setup` with `{machine: {name, address, gateway}, nas +
 dataset | nfs, schedule, keep}` writes everything, then run the job `backup-setup`. One step is a command a person runs as
-root on the Proxmox host. `GET /api/backups` says which machine has no good backup. Proxer never removes a backup.
+root on the Proxmox host. Without a backup server, `vm-backup` needs the option `storage`: a storage of Proxmox with the
+content "backup" (`storages` in `GET /api/backups`); app updates still need the server. `GET /api/backups` says which machine has no good backup. Proxer never removes a backup.
 
 `vm-restore` overwrites a machine with one of its backups: target = machine, options `backup` (a `volid` of `GET /api/backups`)
 and `allow_overwrite: true` are required; `save: false` goes without a backup of the current state, `storage` puts the disks
@@ -556,6 +557,11 @@ module `ssl` with the inputs `certificate: ${secret:certs/web}`,
   appear in any list, and calls about them answer 403. Name, VM ID, network, login and tags of a machine,
   new machines and everything shared (modules, baseline, images, job definitions) then need an account that
   reaches every machine. If you get such a 403, tell your human; do not try another token.
+- **Deletions may need a person's approval** (`approve_deletes` in `GET /api/auth/me`). A call that deletes then answers
+  202 with `status: waiting_for_approval`, an `id` and the page: nothing was deleted yet. Tell your human what waits and why,
+  and read the decision with `GET /api/deletions/<id>`. Do not send it again and do not look for another way to delete it.
+  To create and change only, give `delete: false` to `dns-apply`, `proxy-apply` and `nas-apply` and leave out
+  `allow_destroy` and `allow_replace`: then nothing waits.
 - **Ownership is the `proxer` tag.** Proxer only changes, powers or destroys VMs tagged `proxer`.
   A `vms/*.yaml` that does not load blocks every destroy until it is fixed: validate YAML before
   committing. Two files with the same `vmid` or the same `name` are an error for both and block every
@@ -622,7 +628,10 @@ curl -s -H "$H" -X POST $P/api/hub/modules/docker/install    # into modules/dock
 curl -s -H "$H" -H "$J" -X POST $P/api/hub/modules/docker/update -d '{"mode":"keep"}'   # mode only for a module changed here: keep | replace
 curl -s -H "$H" $P/api/what-runs                               # per machine: apps, modules, DNS records, proxy hosts, NAS folders, jobs; `by` = the file each is written in (apps and jobs: their `id`); ?machine=<name> for one
 curl -s -H "$H" $P/api/needs                                   # what each function needs (backups, app updates, DNS, ...) and what is missing
-curl -s -H "$H" $P/api/usage/machine/web01                   # what refers to it and what it refers to (also module/, job/): look before you remove or rename
+curl -s -H "$H" $P/api/usage/machine/web01                   # what refers to it and what it refers to (also module/, job/): look before you remove
+curl -s -H "$H" $P/api/vms/web01/copy                        # draft for a machine like this one, and what it leaves out; saves nothing
+curl -s -H "$H" -H "$J" -X POST $P/api/machines/web01/rename -d '{"name":"shop"}'   # never rename a file by hand: secrets, jobs and notes go by the name
+curl -s -H "$H" -H "$J" -X POST $P/api/machines/tags -d '{"machines":["web01","web02"],"add":["prod"]}'
 curl -s -H "$H" $P/api/variables                             # every input value per VM and where it comes from
 curl -s -H "$H" -H "$J" -X POST $P/api/drift/adopt -d '{"vm":"web01","field":"memory","expected":4096}'   # expected = the item's `current`; 409 if Proxmox changed
 curl -s -H "$H" -H "$J" -X POST $P/api/jobs -d '{"action":"image-build","target":"ubuntu-24.04"}'
@@ -659,7 +668,8 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET /api/secret-approvals`, `POST /api/secret-approvals/{approve,revoke}` | which module may use which secret where: state of every use; decide about one (`{place, module, secret, version}`) |
 | `GET/POST /api/secret-envs`, `PUT/DELETE /api/secret-envs/{id}` | secret environments (writing: admin) |
 | `GET/POST /api/users`, `PUT/DELETE /api/users/{name}` | logins and roles (admin) |
-| `GET /api/auth/me` | who this token is and its scope |
+| `GET /api/auth/me` | who this token is, its scope, and whether its deletions need approval |
+| `GET /api/deletions`, `GET /api/deletions/{id}` | what this token asked to delete and what a person decided |
 | `GET /api/schedules` | every cron trigger (jobs, image rebuilds, drift) with next/last run; read-only, a schedule is a `triggers.schedules` entry of a job (there is no `schedules.yaml` any more: Proxer moves an old one into `jobs/` on start and removes it) |
 | `GET/PUT/DELETE /api/job-defs/{id}`, `POST /api/job-defs/{id}/run` | job definitions and runs (`{"params": {...}}`) |
 | `POST /api/job-defs/{id}/step` | change or remove one step like `dns-record` or `proxy-host`: `{step, options}`, `step` as it is now, `options: null` removes it |
@@ -677,7 +687,7 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET/POST /api/apps`, `GET/PUT/DELETE /api/apps/{id}`, `POST /api/apps/preview`, `GET /api/app-sets`, `GET/PUT/DELETE /api/app-sets/{id}`, `POST /api/app-sets/check`, `/api/app-sets/draft` (a set from a compose file or a running app) | apps and app sets |
 | `GET /api/backups`, `GET /api/backups/servers/{id}`, `GET/POST /api/backups/setup` | backups per machine with a state; a backup server read now; the guided setup |
 | `GET /api/restore-tests`, `GET /api/restore-tests/{id}`, `POST .../look`, `.../notes`, `.../finish` | restore tests with their reports; a kept copy: look (read-only), note, delete |
-| `POST /api/jobs {action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `space-check` (how full are disks and storages; options `max_used` percent, `storages`), `service-check` (ask the service checks of a machine, empty = all), `module-remove` (target machine, `options.module` = id or `<id>@<instance>`: runs the module's `remove` steps, then takes it out of the spec), `app-install` (option `backup`: an update of the app backs up its machines first, false = without), `app-remove` (target = app id), `image-build`, `power` (`options.action`: start, stop, shutdown, reboot, reset), `updates` (option `vulns`), `upgrade` (target VM or `options.all`; options `apt`, `packages`, `docker`, `stacks`, `prune`, `reboot`, and `pilot` + `health_timeout` for a staged update), `dns-check`, `dns-apply` (target connection id or empty; option `delete`), `proxy-check`, `proxy-apply` (the same for proxy connections), `nas-check`, `nas-apply` (the same for NAS connections), `pbs-check`, `pbs-apply` (the same for backup connections, no option), `vm-backup` (target machine or empty = every one; options `storage`, `mode`), `restore-test` (target machine; options see Backup connection), `certificate` (target certificate id, empty = every due one; option `force`); `apply`/`deploy` options: `allow_destroy` + `destroy_vmids`, `allow_replace` |
+| `POST /api/jobs {action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `space-check` (how full are disks and storages; options `max_used` percent, `storages`), `service-check` (ask the service checks of a machine, empty = all), `module-remove` (target machine, `options.module` = id or `<id>@<instance>`: runs the module's `remove` steps, then takes it out of the spec), `app-install` (option `backup`: an update of the app backs up its machines first, false = without), `app-remove` (target = app id), `image-build`, `power` (`options.action`: start, stop, shutdown, reboot, reset), `updates` (option `vulns`), `upgrade` (target VM or `options.all`; options `apt`, `packages`, `docker`, `stacks`, `prune`, `reboot`, and `pilot` + `health_timeout` for a staged update), `dns-check`, `dns-apply` (target connection id or empty; option `delete`), `proxy-check`, `proxy-apply` (the same for proxy connections), `nas-check`, `nas-apply` (the same for NAS connections), `pbs-check`, `pbs-apply` (the same for backup connections, no option), `vm-backup` (target machine or empty = every one; options `storage`, `mode`), `restore-test` (target machine; options see Backup connection), `certificate` (target certificate id, empty = every due one; option `force`); `apply`/`deploy` options: `allow_destroy` + `destroy_vmids`, `allow_replace`; `configure`, `check`, `power` and `updates` take `options.machines` (a list) instead of a target |
 | `GET /api/jobs`, `GET /api/jobs/{id}`, `GET /api/jobs/{id}/stream`, `POST /api/jobs/{id}/cancel\|rerun` | runs (SSE stream; `pipeline` = stage/step/host status) |
 | `GET /api/files`, `GET /api/history` | workspace files, git log |
 | `GET /api/history/{hash}` | one commit: its files with a bounded diff (credentials masked) and the runs that started from it |

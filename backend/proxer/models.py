@@ -1101,11 +1101,34 @@ class DriftOpts(_Opts):
     guests: StrictBool = True
 
 
-class PowerOpts(_Opts):
+class _Several(_Opts):
+    machines: list[StrictStr] | None = Field(None, min_length=1, max_length=500, description=(
+        "Several machines, instead of a target. Not in the steps of a job: there the host scope picks them."))
+
+    @field_validator("machines")
+    @classmethod
+    def _machines(cls, v: list[str] | None) -> list[str] | None:
+        return list(dict.fromkeys(_match(NAME_RE, "machine name", n) or "" for n in v)) if v is not None else None
+
+
+class ConfigureOpts(_Several):
+    pass
+
+
+class RenameOpts(_Opts):
+    old: StrictStr = Field(max_length=63)  # the name it had: its DNS record goes
+
+    @field_validator("old")
+    @classmethod
+    def _old(cls, v: str) -> str:
+        return _match(NAME_RE, "machine name", v) or ""
+
+
+class PowerOpts(_Several):
     action: Literal["start", "stop", "shutdown", "reboot", "reset"] = "start"
 
 
-class UpdatesOpts(_Opts):
+class UpdatesOpts(_Several):
     vulns: StrictBool = True  # also scan for known vulnerabilities (OSV.dev)
 
 
@@ -1401,7 +1424,8 @@ OPTION_MODELS: dict[str, type[_Opts]] = {"restore-test": RestoreTestOpts,
                                          "certificate": CertificateOpts,
                                          "apply": ApplyOpts, "deploy": ApplyOpts, "destroy": DestroyOpts,
                                          "drift": DriftOpts, "power": PowerOpts, "upgrade": UpgradeOpts,
-                                         "updates": UpdatesOpts,
+                                         "updates": UpdatesOpts, "configure": ConfigureOpts, "check": ConfigureOpts,
+                                         "vm-rename": RenameOpts,
                                          "module-remove": ModuleRemoveOpts, "app-install": AppInstallOpts}
 
 
@@ -1522,6 +1546,8 @@ class PipelineStep(BaseModel):
                              "disk; remove the option and confirm the replacement on the Rollout page")
         if self.action == "restore-test" and {"hold_min", "backup"} & set(self.options):
             raise ValueError("options: hold_min and backup are for a restore test started by hand")
+        if self.action in ("power", "updates", "configure", "check") and "machines" in self.options:
+            raise ValueError("options.machines: the host scope picks the machines of a step")
         if self.action == "upgrade" and "all" in self.options:
             raise ValueError("options.all: the host scope picks the machines of a step")
         if self.target and self.action not in ("image-build", "certificate", *INTEGRATION_ACTIONS):
@@ -1928,6 +1954,8 @@ NOTIFY_EVENTS: dict[str, EventInfo] = {
     "schedule_missed": EventInfo("Schedule missed", "A scheduled job that waited too long for another run, or could "
                                  "not start"),
     "git_failed": EventInfo("Git mirror failed", "The first push that fails, until one works again"),
+    "deletion_waiting": EventInfo("Deletion waits for approval", "An API token wants to delete something and may not "
+                                  "do it alone"),
     "login_locked": EventInfo("Login locked", "Too many failed logins from one address"),
     "service": EventInfo("Service does not answer", "A service check of a module fails or its machine is not "
                          "reachable, and when it answers again"),

@@ -900,7 +900,8 @@ def test_cli(api, monkeypatch, capsys):
     from proxer import cli
 
     c = api
-    monkeypatch.setenv("PROXER_TOKEN", c.post("/api/tokens", json={"name": "cli", "scope": "write"}).json()["token"])
+    monkeypatch.setenv("PROXER_TOKEN", c.post("/api/tokens", json={
+        "name": "cli", "scope": "write", "approve_deletes": False}).json()["token"])
     monkeypatch.setattr(cli, "_http_client", lambda url, token: TestClient(
         c.main.app, headers={"Authorization": f"Bearer {token}"}))
     assert cli.main(["hub", "list"]) == 0

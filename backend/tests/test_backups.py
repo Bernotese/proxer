@@ -253,6 +253,21 @@ def test_no_certificate_on_the_machine(c):
     assert j["status"] == "failed" and "was the module proxmox-backup-server applied there?" in text(j)
 
 
+def test_a_plain_storage_needs_no_backup_server(env):  # noqa: F811
+    """Without a connection the setup says for every storage of Proxmox that may hold backups what Proxer needs."""
+    env.pve.storages.append({"storage": "nas-dir", "content": "backup,iso", "type": "nfs", "shared": 1, "active": 1})
+    cmds = env.get("/api/backups/setup").json()["storage_commands"]
+    assert list(cmds) == ["nas-dir"]
+    lines = cmds["nas-dir"].splitlines()
+    assert "VM.Backup" in lines[0] and "pvesm" not in cmds["nas-dir"]
+    assert any(x.startswith("pveum acl modify /storage/nas-dir --tokens") for x in lines)
+    # Proxmox hides a storage from Proxer that it may not use: its command is there for the asking
+    more = env.get("/api/backups/setup?storage=hidden").json()["storage_commands"]
+    assert "/storage/hidden " in more["hidden"] and "nas-dir" in more
+    assert env.get("/api/backups/setup", params={"storage": "x; reboot"}).status_code == 422
+    assert env.get("/api/backups?fresh=true").json()["storages"][0]["nodes"] == ["pve"]
+
+
 def test_host_command():
     integ = Integration(**conn())
     cmd = host_command(integ, PbsConfig(), "proxer@pve!proxer=TOP-SECRET", "proxer")
@@ -490,7 +505,7 @@ def steps(c):
 
 def test_setup_from_the_form_to_the_first_backup(ready):
     c = ready
-    assert c.get("/api/backups/setup").json() == {"setups": [], "nas": [], "place": {
+    assert c.get("/api/backups/setup").json() == {"setups": [], "nas": [], "storage_commands": {}, "place": {
         "node": "pve", "storage": "local-lvm", "bridge": "vmbr0", "image": "debian-13", "image_ready": True}}
     r = c.post("/api/backups/setup", json=SETUP)
     assert r.status_code == 201, r.text

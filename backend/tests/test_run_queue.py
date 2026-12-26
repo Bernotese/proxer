@@ -374,3 +374,21 @@ def test_many_starts_at_once_never_run_together(env, monkeypatch):  # noqa: F811
         t.join()
     until(lambda: all(j.status in DONE for j in out))
     assert most == 1 and {j.status for j in out} == {"succeeded"} and len({j.id for j in out}) == 12
+
+
+def test_a_waiting_run_on_several_machines_looks_again(held):
+    """Its machines are the ones it names, and one that is gone by then stops it."""
+    c = held
+    for i, name in enumerate(("web01", "db01")):
+        assert c.put(f"/api/vms/{name}", json={"name": name, "image": "debian-13", "networks": [
+            {"mode": "static", "address": f"10.0.0.{70 + i}/24"}]}).status_code == 200
+    start(c, "plan")
+    a = start(c, "check", machines=["web01"])
+    b = start(c, "check", machines=["web01", "db01"])
+    assert a["waiting"] and a["machines"] == ["web01"] and b["id"] != a["id"]
+    assert c.delete("/api/vms/db01").status_code == 200
+    c.go.set()
+    until(lambda: not c.main.runner.waiting() and not c.main.runner.busy())
+    assert job(c, a["id"])["status"] == "succeeded" and job(c, a["id"])["machines"] == ["web01"]
+    assert job(c, b["id"])["status"] == "failed" and "no machine named db01" in "\n".join(job(c, b["id"])["log"])
+    assert c.order == ["plan", "web01"]

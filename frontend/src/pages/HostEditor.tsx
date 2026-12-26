@@ -4,6 +4,7 @@ import { Card, CodeBlock, ErrorBox, Field, FormArea, ListInput, ReadOnlyNote } f
 import { useRole } from '../me'
 import { savedLabel, useLastSave } from '../saveState'
 import { SaveNote } from '../components/SaveNote'
+import RenameMachine from '../components/RenameMachine'
 import ServiceChecks from '../components/ServiceChecks'
 import UsageCard from '../components/UsageCard'
 import { usageQuestion } from '../usage'
@@ -31,7 +32,8 @@ export default function HostEditor({ name }: { name?: string }) {
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const lastSave = useLastSave()
-  const { can, limited, role } = useRole()
+  const [renaming, setRenaming] = useState(false)
+  const { can, canWrite: canRename, limited, role } = useRole()
   const canWrite = can(name)
   const dirty = !!host && JSON.stringify(host) !== clean
   const leave = useDirtyGuard(dirty && canWrite)
@@ -87,6 +89,7 @@ export default function HostEditor({ name }: { name?: string }) {
           <h1>{isNew ? 'New host' : name}</h1>
         </div>
         <div className="row gap wrap">
+          {name && canRename && <button disabled={dirty} title={dirty ? 'Save or drop your changes first' : 'Another name, everywhere at once'} onClick={() => setRenaming(true)}>Rename…</button>}
           {can(name, 'delete') && !isNew && <button className="danger" title="Remove the host from the inventory. The machine itself is not touched." onClick={remove}>Remove</button>}
           {canWrite
             ? <button className={isNew || dirty ? 'primary' : undefined} disabled={saving || !host.name || !host.address} onClick={save}>{saving ? 'Saving…' : dirty ? 'Save & commit •' : saved ? savedLabel(lastSave?.pending) : 'Save & commit'}</button>
@@ -95,6 +98,7 @@ export default function HostEditor({ name }: { name?: string }) {
         </div>
       </header>
       <ErrorBox error={error} />
+      {renaming && name && <RenameMachine name={name} kind="host" onClose={() => setRenaming(false)} />}
       {limited && canWrite && <p className="muted small">You can change the description and the software. Address, login, DNS names and tags stay with somebody who has access to every machine.</p>}
       {moved && <div className="warn" role="status">Another address, port or user counts as another machine: after saving, runs leave {name} alone until a new connection check has worked.</div>}
       {out?.module_warnings.map((w) => <div key={w} className="warn small">{w}</div>)}
@@ -110,7 +114,7 @@ export default function HostEditor({ name }: { name?: string }) {
             <FormArea readOnly={!canWrite}>
               {tab === 'general' && (
                 <div className="form">
-                  <Field label="Name" hint={isNew ? 'The name in Proxer, shared with the VMs: every machine needs its own. Cannot be changed later. The machine keeps its own host name.' : 'Renaming is not supported yet.'}>
+                  <Field label="Name" hint={isNew ? 'The name in Proxer, shared with the VMs: every machine needs its own. The machine keeps its own host name.' : canRename ? 'To change it, use “Rename…” above.' : undefined}>
                     <input value={host.name} disabled={!isNew} placeholder="pi-kitchen" onChange={(e) => set({ name: e.target.value.toLowerCase() })} />
                   </Field>
                   <Field label="Description"><input value={host.description} onChange={(e) => set({ description: e.target.value })} /></Field>
