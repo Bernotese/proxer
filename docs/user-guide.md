@@ -2703,7 +2703,8 @@ Creating, changing, deploying, updating and power on or off do not ask.
 Such a token cannot change accounts, tokens, machine groups or the login provider, even with the scope `admin`: it could give
 itself a token without the property.
 
-**For scripts:** the answer is `202` with `status: waiting_for_approval`, an `id` and the `page`. Nothing has been deleted then.
+**For scripts:** the answer is `202` with `status: waiting_for_approval`, an `id` and the `page`: a link when
+**Settings > Engine > Public URL** is set, otherwise just *Activity > Deletions*. Nothing has been deleted then.
 `GET /api/deletions/{id}` has the decision: `waiting`, `running`, `done` (with the `run` it started), `failed`, `rejected`,
 `expired` or `changed`. An apply that has nothing to delete answers `409`: send it with `delete: false`, or without
 `allow_destroy` and `allow_replace`. At most 20 requests of a token wait at a time.
