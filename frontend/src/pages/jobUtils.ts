@@ -6,7 +6,7 @@ import type { DnsRecordOpts, HostScope, Job, JobDef, JobEvent, PipelineState, Pi
 export type RunTone = 'ok' | 'bad' | 'busy' | 'warn' | 'off' | 'none'
 export const tone = (s?: string): RunTone =>
   s === 'succeeded' ? 'ok' : s === 'failed' ? 'bad' : s === 'running' || s === 'queued' ? 'busy'
-    : s === 'skipped' ? 'warn' : s === 'cancelled' ? 'off' : 'none'
+    : s === 'skipped' ? 'warn' : s === 'cancelled' || s === 'waiting' ? 'off' : 'none'
 export const when = (t?: number | null) => (t ? new Date(t * 1000).toLocaleString() : '—')
 export const ago = (t?: number | null) => {
   if (!t) return '—'
@@ -21,7 +21,12 @@ export const duration = (a?: number | null, b?: number | null) => {
   const s = Math.max(0, Math.round((b ?? Date.now() / 1000) - a))
   return s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`
 }
-export const runTitle = (j: Job) =>
+/** The word for a run's state: one in the queue is `waiting`, not started yet. */
+export const stateWord = (j: Job) => (j.waiting ? 'waiting' : j.status)
+/** It waits, or ended while it waited: there is no start and no duration to show. */
+export const neverStarted = (j: Job) => !!j.waiting || !!j.never_started
+export const waitText = (j: Job) => `waits for ${j.waits_for ? runTitle(j.waits_for) : 'another run'}`
+export const runTitle = (j: Pick<Job, 'action' | 'target'> & { job_def?: string | null }) =>
   j.action === 'pipeline' ? (j.job_def ?? j.target ?? 'pipeline') : `${j.action}${j.target ? ` ${j.target}` : ''}`
 
 // --- cron ------------------------------------------------------------------------------------------

@@ -216,8 +216,12 @@ start_job(action, target, options) starts a run and returns it at once. list_act
 what `target` means and the JSON Schema of its options. Options are strict: unknown keys and "false" as a
 string are refused.
 
-One run at a time. While another run is in progress start_job answers HTTP 409 and names it: wait for that run
-with get_job(its id, wait=50), or ask the user; cancel_job only when the user wants it stopped.
+One run at a time. While another run is in progress start_job answers HTTP 409 and names it. Either call it again
+with queue=true (also rerun_job and run_job_def): the run then waits for its turn, `position` and `waits_for` say where
+it is, and get_job(id, wait=50) follows it. It plans when it starts, not when it was queued. HTTP 409 with queue=true
+means that 20 runs wait already. Or wait for the other run with get_job(its id, wait=50) and decide then; that is
+better when your next step depends on what it finds. cancel_job only when the user wants a run stopped, or (with
+waiting=true) to take back one of yours that still waits.
 
 Follow a run
 get_job(id, wait=50) waits up to 50 seconds for the end and returns status, stages, `results` (structured:

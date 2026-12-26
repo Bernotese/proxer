@@ -11,8 +11,8 @@ import JobEditor from './JobEditor'
 import { RunStages } from './Rollout'
 import { PipelineGraph, RunStrip, StatusPill } from './JobParts'
 import {
-  applyEvent, ago, curlFor, describeCron, duration, graphFromDef, graphFromState, runTitle, stagedUpdates, tone, when, type Sel,
-  type StagedState,
+  applyEvent, ago, curlFor, describeCron, duration, graphFromDef, graphFromState, neverStarted, runTitle, stagedUpdates, stateWord, tone, when,
+  type Sel, type StagedState,
 } from './jobUtils'
 
 /** #/jobs, #/jobs/new, #/jobs/def/<id>, #/jobs/def/<id>/edit, #/jobs/<run id> */
@@ -98,7 +98,7 @@ function JobsHome() {
                     <div className="row gap center">
                       <strong>{o.job.name || o.job.id}</strong>
                       {!o.job.enabled && <Badge>disabled</Badge>}
-                      {o.running && <Badge tone="busy">running</Badge>}
+                      {o.running ? <Badge tone="busy">running</Badge> : o.waiting && <Badge tone="off">waiting</Badge>}
                     </div>
                     <div className="muted small">
                       <code>{o.job.id}</code> · {o.job.stages.length} stage(s), {o.job.stages.reduce((n, s) => n + s.steps.length, 0)} step(s)
@@ -109,13 +109,13 @@ function JobsHome() {
                   <div className="jobdef-runs">
                     <RunStrip runs={o.runs} />
                     <div className="muted small">
-                      {last ? <>last: <span className={`status-${last.status}`}>{last.status}</span> {ago(last.created)}</> : 'never ran'}
+                      {last ? <>last: <span className={`status-${stateWord(last)}`}>{stateWord(last)}</span> {ago(last.created)}</> : 'never ran'}
                       {o.next && <> · next {when(o.next)}</>}
                     </div>
                   </div>
                   {/* a limited account is only shown the jobs that stay on its machines */}
                   {writes && <div className="row gap">
-                    <button disabled={busy} title={busy ? 'Another run is in progress' : 'Start a run of this job now'} onClick={() => runNow(o.job.id, Object.keys(o.job.params).length > 0)}><Icon name="play" />Run</button>
+                    <button title={busy ? 'Another run is in progress: this one waits for it' : 'Start a run of this job now'} onClick={() => runNow(o.job.id, Object.keys(o.job.params).length > 0)}><Icon name="play" />Run</button>
                     {canWrite && <button onClick={() => go(`/jobs/def/${o.job.id}/edit`)}>Edit</button>}
                   </div>}
                 </div>
@@ -196,7 +196,7 @@ function JobDetail({ id }: { id: string }) {
             ? <><span className="muted small">Delete this job? Its runs stay.{names && ' The DNS records and proxy hosts it describes go away with the next DNS or proxy apply.'}</span><button onClick={() => setConfirmDelete(false)}>Keep</button><button className="danger" onClick={remove}>Delete</button></>
             : <button onClick={() => setConfirmDelete(true)}>Delete</button>)}
           {canWrite && <button onClick={() => go(`/jobs/def/${id}/edit`)}>Edit</button>}
-          <button className="primary" disabled={out.running} title={out.running ? 'A run of this job is in progress' : 'Start a run of this job now'} onClick={run}><Icon name="play" />Run</button>
+          <button className="primary" title={out.running ? 'A run of this job is in progress: another one waits for it' : 'Start a run of this job now'} onClick={run}><Icon name="play" />Run</button>
         </div>}
       </header>
       <ErrorBox error={err ?? error} />
@@ -252,12 +252,12 @@ function JobDetail({ id }: { id: string }) {
               <tbody>
                 {out.runs.map((r) => (
                   <tr key={r.id} className="click" onClick={() => go(`/jobs/${r.id}`)}>
-                    <td><StatusPill status={r.status} /></td>
+                    <td><StatusPill status={stateWord(r)} /></td>
                     <td><a href={`#/jobs/${r.id}`}><code>{r.id}</code></a>{r.rerun_of && <span className="muted small"> rerun</span>}</td>
                     <td><span className="run-strip">{r.stages.map((s, i) => <span key={i} className={`run-dot rt-${tone(s.status)}`} title={`${s.name}: ${s.status}`} />)}</span></td>
                     <td className="small">{r.source}{r.actor && r.actor !== 'user' && r.actor !== r.source ? ` · ${r.actor}` : ''}</td>
                     <td className="small">{when(r.started ?? r.created)}</td>
-                    <td className="small">{duration(r.started ?? r.created, r.finished)}</td>
+                    <td className="small">{neverStarted(r) ? '—' : duration(r.started ?? r.created, r.finished)}</td>
                     <td className="fold-end">{canOn(r.machines) && r.action !== 'vm-restore' && r.status !== 'running' && r.status !== 'queued' && <button className="small" onClick={(e) => { e.stopPropagation(); rerun(r.id) }}>↻ Rerun</button>}</td>
                   </tr>
                 ))}
@@ -293,14 +293,22 @@ function RunView({ id }: { id: string }) {
     let stop = false
     let timer: number | undefined
     let done = false
-    // The stream has no message for "queued → running", so a queued run is asked again until it runs.
+    let queued = false
+    // The stream has no message for "queued → running", so a queued run is asked again until it runs. It may wait
+    // long: a question that fails is asked again too.
     const meta = () => api.job(id).then((j) => {
       if (stop) return
       setJob(j)
+      if (queued) setError(null)
       if (done) return
       setStatus(j.status)
-      if (j.status === 'queued') timer = window.setTimeout(meta, 1000)
-    }).catch((e) => { if (!stop) setError(e.message) })
+      queued = j.status === 'queued'
+      if (queued) timer = window.setTimeout(meta, 1000)
+    }).catch((e) => {
+      if (stop) return
+      setError(e.message)
+      if (queued && !done) timer = window.setTimeout(meta, 5000)
+    })
     const replace = (j: JobFull) => { setJob(j); setLines(j.log); setEvents(j.events); setPipeline(j.pipeline); setStatus(j.status); setEnded(j.status !== 'running' && j.status !== 'queued') }
     // After a stream hiccup: poll the whole run until it ends (each answer replaces the state, so
     // nothing is shown twice), with a growing pause; never just freeze (review B-16).
@@ -335,7 +343,8 @@ function RunView({ id }: { id: string }) {
 
   const sections = useMemo(() => events.filter((e) => e.type === 'section') as unknown as Section[], [events])
   const running = status === 'running' || status === 'queued'
-  const cancel = async () => { try { await api.cancelJob(id) } catch (e) { setError((e as Error).message) } }
+  const waiting = status === 'queued' && !!job?.waiting
+  const cancel = async () => { try { await api.cancelJob(id, waiting) } catch (e) { setError((e as Error).message) } }
   const rerun = async () => { try { const r = await api.rerunJob(id); go(`/jobs/${r.id}`) } catch (e) { setError((e as Error).message) } }
   const title = job ? (job.job_def ? pipeline?.name || job.job_def : runTitle(job)) : `Run ${id}`
 
@@ -346,10 +355,10 @@ function RunView({ id }: { id: string }) {
           <div className="muted small">
             <a href="#/runs">Runs</a> / {job?.job_def && <><a href={`#/jobs/def/${job.job_def}`}>{job.job_def}</a> / </>}run <code>{id}</code>
           </div>
-          <h1>{title} {status && <StatusPill status={status} />} {conn !== 'live' && <Badge tone={conn === 'lost' ? 'bad' : 'busy'}>{conn === 'lost' ? 'connection lost, retrying…' : 'reconnected (polling)'}</Badge>}</h1>
+          <h1>{title} {status && <StatusPill status={waiting ? 'waiting' : status} />} {conn !== 'live' && <Badge tone={conn === 'lost' ? 'bad' : 'busy'}>{conn === 'lost' ? 'connection lost, retrying…' : 'reconnected (polling)'}</Badge>}</h1>
           {job && (
             <p className="muted small">
-              {job.source}{job.actor ? ` · ${job.actor}` : ''} · started {when(job.started ?? job.created)} · {duration(job.started ?? job.created, running ? null : job.finished)}
+              {job.source}{job.actor ? ` · ${job.actor}` : ''} · {waiting || neverStarted(job) ? <>asked for {when(job.created)}, not started</> : <>started {when(job.started ?? job.created)} · {duration(job.started ?? job.created, running ? null : job.finished)}</>}
               {job.commit && <> · from commit <a href={`#/history/${job.commit}`} title="The workspace commit this run started from"><code>{job.commit.slice(0, 7)}</code></a></>}
               {job.rerun_of && <> · rerun of <a href={`#/jobs/${job.rerun_of}`}><code>{job.rerun_of}</code></a></>}
               {Object.keys(job.params ?? {}).length > 0 && <> · params <code>{JSON.stringify(job.params)}</code></>}
@@ -357,23 +366,29 @@ function RunView({ id }: { id: string }) {
           )}
         </div>
         {job && canOn(job.machines) && status && <div className="row gap">
-          {running && <button disabled={job?.cancel_requested} onClick={cancel}>■ Cancel</button>}
+          {running && <button disabled={job?.cancel_requested} title={waiting ? 'It has not started: take it out of the queue' : undefined} onClick={cancel}>{waiting ? 'Take back' : '■ Cancel'}</button>}
           {!running && job.action !== 'vm-restore' && <button title="Start a new run with the same action, target and options" onClick={rerun}>↻ Rerun</button>}
         </div>}
       </header>
       <ErrorBox error={error} />
+      {waiting && job && (
+        <p className="status-line" role="status"><Led tone="off" /><span>
+          Waits for {job.waits_for ? <a href={`#/jobs/${job.waits_for.id}`}>{runTitle(job.waits_for)}</a> : 'another run'}
+          {(job.position ?? 1) > 1 ? `, number ${job.position} in the queue` : ', it is the next one'}. It starts by itself{job.job_def ? ', with the steps the job had when it was started' : ' and works with what is saved then'}.
+        </span></p>
+      )}
       <div className="stack">
         {pipeline && (
           <Card title="Pipeline" actions={sel ? <button className="link small" onClick={() => setSel(null)}>show all</button> : <span className="muted small">click a step or a host to see its log</span>}>
             <PipelineGraph stages={graphFromState(pipeline)} sel={sel} onSelect={setSel} />
           </Card>
         )}
-        {!pipeline && job && status && <RunStages job={job} status={status} events={events} />}
+        {!pipeline && job && status && !waiting && <RunStages job={job} status={status} events={events} />}
         {!pipeline && job && <AdhocResults events={events} />}
         {stagedUpdates(events).map((st, i) => <StagedUpdate key={i} state={st} />)}
-        <Card title="Log" actions={<input className="log-filter" placeholder="filter lines…" value={filter} onChange={(e) => setFilter(e.target.value)} />}>
+        {!waiting && <Card title="Log" actions={<input className="log-filter" placeholder="filter lines…" value={filter} onChange={(e) => setFilter(e.target.value)} />}>
           <LogView lines={lines} sections={sections} pipeline={pipeline} sel={sel} filter={filter} follow={!ended} />
-        </Card>
+        </Card>}
       </div>
     </>
   )

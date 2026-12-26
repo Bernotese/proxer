@@ -572,7 +572,9 @@ module `ssl` with the inputs `certificate: ${secret:certs/web}`,
   the plan's `replace` changes as they are): the run stops before it changes anything when its own plan
   replaces another VM, or one of these for another reason or with other disks. Without the list a
   replace needs one target machine.
-  `POST /api/plan/preview` with a VM body tells you before saving (`replace: [...]`). To keep the
+  `POST /api/plan/preview` with a VM body tells you before saving (`replace: [...]`). Its
+  `warnings` (also in `GET /api/rollout` under `proxmox`) say what does not fit: memory, cores, disk, a taken address;
+  `unknown: true` = Proxmox does not say. They stop nothing: tell the user before you go on. To keep the
   VM, set the value back or adopt it. The image a VM was built from is the tag
   `proxer-from-<image id>` on Proxmox; do not remove or edit it.
 - **Existing Proxmox VMs are imported, not hand-written:** `GET /api/import/vms`, then
@@ -682,5 +684,7 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET /api/audit` | who changed or started what, newest first (admin token; filters `actor`, `area`, `via`, `q`) |
 | `GET /api/history/pending` | changes that are saved but not committed yet (git failed); a save answers with the header `X-Proxer-Commit`: the commit's short hash, `unchanged` or `pending` |
 
-Only one run is in progress at a time; a second `POST /api/jobs` (or job run) answers 409 until the first
-finishes. The 409 body names the run in the way: `{"detail": "another job is still running", "job": {"id", "action", "target"}}`.
+Only one run is in progress at a time; a second `POST /api/jobs` (or job run, or rerun) answers 409 until the first
+finishes. With `"queue": true` in the body it waits for its turn instead (status `queued`, `waiting: true`, `position`,
+`waits_for`); `POST /api/jobs/{id}/cancel` takes it out of the queue. A full queue (20 runs)
+still answers 409: try again later. The 409 body names the run in the way: `{"detail": "another job is still running", "job": {"id", "action", "target"}}`.

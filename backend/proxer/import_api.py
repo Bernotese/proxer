@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from . import auditlog
 from .engine import EngineError, importer
 from .engine.service import Engine
+from .engine.vms import Plan
 from .engine.vms import plan as plan_vms
 from .models import VM
 from .proxmox import ProxmoxError
@@ -38,9 +39,10 @@ class ManageIn(BaseModel):
 
 def register(app: FastAPI, *, store: Store, engine: Engine, proxer_key: Callable[[], str | None],
              commit: Callable[[Request, str], AbstractContextManager[Change]], actor: Callable[[Request], str],
-             clear_status: Callable[[], None], may_preview: Callable[[Request, VM], None]) -> None:
+             clear_status: Callable[[], None], may_preview: Callable[[Request, VM], None],
+             warnings: Callable[[Request, Plan], list[dict]]) -> None:
     """``may_preview``: refuses the plan of a machine the request may not see (access.py) and gives cards
-    that name a subnet their address (ipam.py)."""
+    that name a subnet their address (ipam.py). ``warnings``: whether what a plan makes fits (capacity.py)."""
 
     def _taken() -> set[str]:
         return {p.stem for d in (store.vms_dir, store.hosts_dir) for p in d.glob("*.yaml")}
@@ -131,7 +133,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, proxer_key: Callable
     @app.post("/api/plan/preview")
     def plan_preview(vm: VM, request: Request) -> dict:
         """The Proxmox plan for one VM as given (unsaved): ``changes`` like GET /api/plan, ``replace`` = the
-        ones that destroy and rebuild it, ``unmanaged`` = imported and not handed over. Read-only."""
+        ones that destroy and rebuild it, ``unmanaged`` = imported and not handed over, ``warnings`` = what
+        does not fit (memory, cores, disk, address; they stop nothing). Read-only."""
         may_preview(request, vm)
         s = store.load_settings()
         if vm.uses_default_image:  # as a save would write it into the spec
@@ -148,7 +151,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, proxer_key: Callable
         changes = [ch.to_dict() for vp in p.vms for ch in vp.changes]
         return {"exists": bool(p.vms and p.vms[0].exists), "vmid": p.vms[0].vmid if p.vms else None,
                 "changes": changes, "replace": [ch for ch in changes if ch["kind"] == "replace"],
-                "unmanaged": any(ch["kind"] == "unmanaged" for ch in changes)}
+                "unmanaged": any(ch["kind"] == "unmanaged" for ch in changes),
+                "warnings": warnings(request, p)}
 
 
 def _conflict(message: str, entries: list[dict]):

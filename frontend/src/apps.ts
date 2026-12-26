@@ -11,6 +11,7 @@ export type AppState = { tone: Tone | 'none'; text: string; detail?: string }
 /** How an app is, in the words of the UI. What is happening right now comes first, then what keeps it from working. */
 export function appState(a: AppOut): AppState {
   const run = a.last_run
+  if (run?.waiting) return { tone: 'off', text: run.action === 'app-remove' ? 'removal waits for another run' : 'installation waits for another run' }
   if (run && (run.status === 'running' || run.status === 'queued')) return { tone: 'busy', text: run.action === 'app-remove' ? 'being removed' : 'being installed' }
   if (a.problem) return { tone: 'bad', text: 'does not work out', detail: a.problem }
   if (run?.status === 'failed' && run.action === 'app-remove') return { tone: 'bad', text: 'removal failed' }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import NeedsModule from '../components/NeedsModule'
 import { api } from '../api'
 import { Card, CodeBlock, ErrorBox, Field, FormArea, ListInput, ReadOnlyNote } from '../components/ui'
+import FitWarnings from '../components/FitWarnings'
 import PlanTable, { show } from '../components/PlanTable'
 import { Icon } from '../components/icons'
 import RunButtons from '../components/RunButtons'
@@ -23,6 +24,8 @@ import { VolumesEditor } from '../components/VolumesEditor'
 import { describeDisk, describeVolume } from '../diskLayout'
 import { emptyVM, MAX_NICS, type Baseline, type ContainerTemplates, type ImageOut, type Module, type ModuleSelection, type Network, type NodesInfo, type PlanPreview, type Settings, type VM } from '../types'
 import { emptyContainer, gb, isContainer, NAME_OK, isAppliance, nounOf, sizeOf, sizesFor, STEPS, stepsFor, withImage, type Step } from './machineSteps'
+
+const CIDR = /^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$/
 
 export default function VmEditor({ name }: { name?: string }) {
   const isNew = !name
@@ -133,7 +136,7 @@ export default function VmEditor({ name }: { name?: string }) {
     }, 300)
   }, [vm])
 
-  // The fields that can mean a replace and the data disks (a disk added or grown is a change on Proxmox) ask Proxmox
+  // The fields that can mean a replace and those that may not fit on the node (size, disks, addresses) ask Proxmox
   // again, debounced; so do a save, a hand-over and "Check again". The review step shows the whole plan, so there every
   // edit asks. Each question gets a number: only the answer to the latest one counts, and until it is there the review
   // step shows no plan instead of the one of an older draft. A failed question leaves the effect unknown, not harmless.
@@ -141,9 +144,11 @@ export default function VmEditor({ name }: { name?: string }) {
   const impactSeq = useRef(0)
   const [checked, setChecked] = useState<{ key: string; ok: boolean } | null>(null)  // the question last answered
   const [image, storage, node, vmid, imported] = [vm?.image, vm?.disk.storage, vm?.node, vm?.vmid, vm?.imported]
-  const disksKey = JSON.stringify([vm?.type, vm?.disks ?? [], vm?.container ?? null])
-  const planNow = !!name || (step === 'review' && NAME_OK.test(vm?.name ?? ''))
-  const planKey = JSON.stringify([image, storage, node, vmid, imported, disksKey, step === 'review' ? vm : null, impactTick])
+  const disksKey = JSON.stringify([vm?.type, vm?.disks ?? [], vm?.container ?? null, vm?.disk.size_gb])
+  // an address that is still being typed is no question yet
+  const sizeKey = JSON.stringify([vm?.name, vm?.appliance, vm?.cores, vm?.memory_mb, vm?.started, vm?.networks.map((n) => (n.mode === 'static' && CIDR.test((n.address ?? '').trim()) ? n.address : null))])
+  const planNow = !!name || NAME_OK.test(vm?.name ?? '')
+  const planKey = JSON.stringify([image, storage, node, vmid, imported, disksKey, sizeKey, step === 'review' ? vm : null, impactTick])
   const impactState = checked?.key !== planKey ? 'checking' : checked.ok ? 'known' : 'unknown'
   useEffect(() => {
     if (!planNow || !vm) return
@@ -283,7 +288,7 @@ export default function VmEditor({ name }: { name?: string }) {
       <ErrorBox error={error} />
       {warnings.map((w) => <div key={w} className="warn small" style={{ marginBottom: 14 }}>{w}</div>)}
       {limited && canWrite && <p className="muted small">You can change the size, the disks, the image and the software. Name, VM ID, network, login and tags stay with somebody who has access to every machine.</p>}
-      {planNow && impactState === 'unknown' && (
+      {planNow && (!isNew || review) && impactState === 'unknown' && (
         <div className="warn stack-tight" role="alert" style={{ marginBottom: 14 }}>
           <span>
             <strong>Effect unknown.</strong> Proxer could not read the plan for this machine from Proxmox, so it cannot say whether
@@ -566,6 +571,9 @@ export default function VmEditor({ name }: { name?: string }) {
               <dd>{appliance ? 'none, it is an appliance' : vm.modules.length ? vm.modules.map(moduleName).join(', ') : 'none of its own'}{baselineOn ? ' + baseline' : ''}</dd>
               <dt>State</dt><dd>{vm.started ? 'running' : 'stopped'}{vm.on_boot ? ', starts with the host' : ''}</dd>
             </dl>
+            {planNow && (impactState === 'unknown' ? isNew && <p className="muted small" role="status">Proxmox did not answer: whether the machine fits is unknown.</p>
+              : impactState === 'known' ? <FitWarnings warnings={impact?.warnings} />
+                : !!impact?.warnings?.length && <p className="muted small" role="status">Checking whether it fits…</p>)}
             {!review && (
               <button className="blueprint-btn" aria-pressed={blueprint} onClick={() => setBlueprint((b) => !b)}>
                 <Icon name="code" />{blueprint ? 'Hide blueprint' : 'Show blueprint'} <kbd>B</kbd>
