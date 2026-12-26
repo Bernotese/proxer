@@ -112,3 +112,16 @@ def test_only_for_accounts_that_see_everything(env):  # noqa: F811
     except AccessDenied:
         return
     raise AssertionError("open to a limited account")
+
+
+def test_a_check_that_saw_only_a_part_is_not_up_to_date(env):  # noqa: F811
+    c, store = env, env.main.store
+    c.put("/api/vms/web01", json=WEB)
+    now, clean = time.time(), {"packages": 0}
+    for update, scan, state in (({}, {}, "ok"), ({"apt_error": "no network"}, {}, "warn"),
+                                ({"docker_error": "not running"}, {}, "warn"), ({}, {"error": "failed"}, "warn")):
+        store._save_json("updates.json", {"web01": {"checked": now, "summary": clean, **update}})
+        store._save_json("vulns.json", {"web01": {"checked": now, **scan}})
+        got = rows(c)["updates"]["result"]
+        assert got["state"] == state
+        assert got["text"] == ("Everything is up to date" if state == "ok" else "1 machine not fully checked")

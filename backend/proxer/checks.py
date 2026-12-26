@@ -127,14 +127,18 @@ class Checks:
         return d["checked"], _result("warn", ", ".join(text)) if text else _result("ok", "No drift")
 
     def _updates(self) -> tuple[float | None, dict | None]:
-        reps = [r for n, r in self.store.load_updates().items() if n in self.machines]
-        vulns = [r.get("summary") or {} for n, r in self.store.load_vulns().items() if n in self.machines]
+        reports = {n: r for n, r in self.store.load_updates().items() if n in self.machines}
+        reps = [*reports.values()]
+        scans = {n: r for n, r in self.store.load_vulns().items() if n in self.machines}
+        vulns = [r.get("summary") or {} for r in scans.values()]
         when = _newest(r.get("checked") for r in reps)
         if not when:
             return None, None
         sums = [r.get("summary") or {} for r in reps if not r.get("error")]
         waiting = [s.get("packages", 0) + s.get("images_outdated", 0) + s.get("images_newer", 0) for s in sums]
-        failed = sum(1 for r in reps if r.get("error"))
+        # not checked at all, or only in part: neither may read "up to date"
+        failed = {n for n, r in reports.items() if r.get("error") or r.get("apt_error") or r.get("docker_error")} | \
+            {n for n, r in scans.items() if r.get("error")}
         severe = sum(v.get("critical", 0) + v.get("high", 0) for v in vulns)
         text = []
         if sum(waiting):
@@ -143,7 +147,7 @@ class Checks:
             text.append(_n(total, "known vulnerability", "known vulnerabilities")
                         + (f" ({severe} high or critical)" if severe else ""))
         if failed:
-            text.append(f"{_n(failed, 'machine')} not checked")
+            text.append(f"{_n(len(failed), 'machine')} not fully checked")
         return when, _result("warn", ", ".join(text)) if text else _result("ok", "Everything is up to date")
 
     def _services(self) -> tuple[float | None, dict | None]:

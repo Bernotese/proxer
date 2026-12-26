@@ -73,7 +73,7 @@ export default function Checks() {
                 </td>
                 <td className="fold-wide"><HowOften c={c} admin={admin} canWrite={canWrite} busy={busy !== null} change={(work) => change(c, work)} /></td>
                 <td className="fold-mid small"><LastResult c={c} /></td>
-                <td className="small">{c.channels.length > 0 ? c.channels.join(', ') : <span className={c.on ? 'warn-text' : 'muted'}>nobody</span>}</td>
+                <td className="small"><span className="fold-word muted">told: </span>{c.channels.length > 0 ? c.channels.join(', ') : <span className={c.on ? 'warn-text' : 'muted'}>nobody</span>}</td>
               </tr>
             ))}
           </tbody>
