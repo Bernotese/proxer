@@ -215,6 +215,7 @@ the workspace holds at that moment, so existing jobs keep running.
 | `updates.py` | Pending updates over SSH (apt simulation, reboot-required, docker images vs. registry digests) and the upgrade (apt or single packages, compose stacks, reboot). |
 | `imageversions.py` | Newer versions of images with a fixed tag: compares tags of the same shape, reads them from the registry (anonymous, HTTPS, kept 6 hours), rewrites only the tag in a compose file, its `.env` or an image input. |
 | `freesteps.py` | Job steps for what no other action does: `command` (over SSH), `http` and `wait` (sent by Proxer). Params become environment variables, or are encoded in a URL and escaped in a JSON body; the address of a host is looked up and checked once (no loopback, no link-local) and that one is asked. |
+| `bundle.py` | The checks of a module in few SSH calls: sends the questions of the following steps along with the first one, each in a bash of its own, and forgets the answers as soon as a step changes something. A missing answer is asked for by itself. |
 | `parallel.py` | Several machines at once for what only reads: the thread pool, and the buffer that keeps each machine's log in one piece. |
 | `vulns.py` | Vulnerability scan: package inventory of the guest and of running images, OSV.dev matching (querybatch + cached advisories), dpkg version compare, CVSS v3 score, fix state. |
 | `dns.py` | DNS records on connections: wanted records from the spec, diff with ownership, apply, take over (see Integrations). |

@@ -147,6 +147,12 @@ Each step is a mapping with exactly one step type plus optional common keys:
 
 Always give a `command` a guard. That keeps runs idempotent and drift reports meaningful.
 
+The checks of a module go to the guest together, in one SSH call where possible, each in a bash of its own. So a guard
+(`unless`, `onlyif`) must only look and never change anything: in a check run it is asked even when a step before it
+would change something. When modules are applied, a guard is asked after the steps before it are done, as you would
+expect, and after every change the following checks are asked again. A check that takes longer than a minute is stopped
+and then asked once more by itself.
+
 ### Templates and values
 
 Every string in a step is a Jinja2 template. Undefined names are errors (typos do not pass
