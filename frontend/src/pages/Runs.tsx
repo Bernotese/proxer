@@ -42,7 +42,7 @@ export default function Runs({ state }: { state?: string }) {
       <header className="page-head">
         <div>
           <h1>Runs</h1>
-          <p>What Proxer did, newest first: started by hand, by a job, on a schedule or over the API. One run goes at a time, the next ones wait for it.</p>
+          <p>What Proxer did, newest first: started by hand, by a job, on a schedule or over the API. Runs that cannot get in each other’s way go at the same time, any other waits for its turn.</p>
         </div>
       </header>
       <ErrorBox error={error} />
