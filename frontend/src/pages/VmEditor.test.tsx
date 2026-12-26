@@ -286,13 +286,35 @@ describe('the plan of the machine as edited', () => {
     expect(planPreview).toHaveBeenCalledTimes(2)
     expect(planPreview.mock.calls[1][0].disks).toHaveLength(1)
 
-    await click(button('Large'))  // more cores and memory: a change on Proxmox the review step has to show
-    await settle()
-    expect(planPreview).toHaveBeenCalledTimes(2)
-    await click(tab('Review'))
+    await click(button('Large'))  // more cores and memory: does it still fit?
     await settle()
     expect(planPreview).toHaveBeenCalledTimes(3)
     expect(planPreview.mock.calls[2][0].cores).toBeGreaterThan(2)
+    await click(tab('Review'))
+    await settle()
+    expect(planPreview).toHaveBeenCalledTimes(4)
+  })
+
+  it('says beside the form what does not fit, for a new machine as soon as it has a name', async () => {
+    const text = 'it gets 512 GB of memory, the node pve has 32 GB'
+    const planPreview = vi.fn(async (): Promise<PlanPreview> => ({ ...NO_CHANGE, exists: false, warnings: [{ vm: 'new01', kind: 'memory', unknown: false, text }] }))
+    calls.planPreview = planPreview
+    await render()
+    await settle()
+    expect(planPreview).not.toHaveBeenCalled()
+    await type(field('Name'), 'new01')
+    await settle()
+    const side = box.querySelector('.wizard-side')!
+    expect(side.textContent).toContain(`Memory: ${text}`)
+    expect(button('Next').disabled).toBe(false)  // a warning, not a refusal
+
+    // no answer is not "it fits", and no alarm about a replace either: nothing exists yet
+    planPreview.mockImplementation(async () => { throw new Error('502') })
+    await click(button('Large'))
+    await settle()
+    expect(side.textContent).not.toContain(text)
+    expect(side.textContent).toContain('whether the machine fits is unknown')
+    expect(box.textContent).not.toContain('Effect unknown')
   })
 })
 

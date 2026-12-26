@@ -321,6 +321,8 @@ p.warn, div.warn {
   background: color-mix(in srgb, var(--led-warn) 12%, var(--panel)); border: 1px solid color-mix(in srgb, var(--led-warn) 40%, transparent);
   padding: 10px 16px; border-radius: var(--r-2);
 }
+.fit-warnings { margin: 12px 0; font-size: var(--fs-sm); }
+.fit-warnings ul { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 4px; } .fit-warnings li { overflow-wrap: anywhere; }
 .pending-commit { margin-bottom: 16px; }
 /* saved, not rolled out: on top of every page */
 .open-changes {

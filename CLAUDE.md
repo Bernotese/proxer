@@ -43,6 +43,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/image_api.py    Routes for newer image versions (/api/image-updates): where the workspace has the image, save it
   proxer/hosts_api.py    Routes of the physical hosts (/api/hosts): inventory, bootstrap package, check, import
   proxer/rollout.py      Rollout preview by stage (spec, Proxmox, guests, verify) for GET /api/rollout
+  proxer/capacity.py     What of a plan does not fit on Proxmox (memory, cores, disk, a taken address): warnings for
+                         /api/plan/preview and /api/rollout, they stop nothing
   proxer/openchanges.py  What is saved but not rolled out (GET /api/open-changes, the bar on every page): the note
                          .proxer/rolled-out.json, kept by runs, plans and guest checks
   proxer/servicechecks.py  Results and 24 h history of the modules' service checks, and the thread that asks them again

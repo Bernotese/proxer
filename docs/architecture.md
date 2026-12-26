@@ -604,7 +604,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | POST | `/api/preview` | Spec YAML, desired Proxmox settings and module steps for an unsaved VM |
 | GET | `/api/plan` | What an apply would change right now |
 | GET | `/api/drift`, POST `/api/drift/adopt` | Last drift report; adopt one field into the spec. The body carries `expected` (the value on Proxmox the user saw); Proxmox is read again and a different value answers 409 with `current` |
-| POST | `/api/plan/preview` | The Proxmox plan of one unsaved VM spec: `changes`, `replace` (would destroy and rebuild it), `unmanaged`. Read-only; the editor's replace warning |
+| POST | `/api/plan/preview` | The Proxmox plan of one unsaved VM spec: `changes`, `replace` (would destroy and rebuild it), `unmanaged`, `warnings` (what does not fit, `capacity.py`). Read-only; the editor's replace warning and the notes in its summary |
 | GET | `/api/import/vms` | VMs on Proxmox (no templates): `managed_by` (in the spec, matched by VM ID) or `importable`. Write scope |
 | POST | `/api/import/vms/preview` | For `vmids` (optional `names` per VM ID): the spec that would be written, `unmapped` (what a spec cannot hold or what is missing) and `conflicts` (name or VM ID taken, invalid name, MAC or address clash). Read-only towards the workspace and Proxmox |
 | POST | `/api/import/vms` | With `confirm: true`: write `vms/<name>.yaml` (`imported: true`, the VM ID) in one commit; 409 and nothing written when any VM has a conflict. Changes nothing on Proxmox |
@@ -663,7 +663,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/logs[?level=&after=&limit=&q=]` | The service log (admins): last 2000 lines in memory, redacted (`proxer/logs.py`); level from `log_level` in `proxer.yaml` or `PROXER_LOG_LEVEL` |
 | GET | `/api/audit[?limit=&before=&actor=&area=&via=&q=]` | The audit log (admins, `proxer/auditlog.py`): who changed or started what, newest first; `more`, `actors`. The outermost middleware records each request that changes something, `JobRunner` each run with its result. A new writing route needs a line in `auditlog.ACTIONS`, or in `NOT_RECORDED` with the reason (a test checks it) |
 | GET | `/api/open-changes` | What is saved but not rolled out yet, per machine (`proxer/openchanges.py`): the spec against the note of the last rollout in `.proxer/rolled-out.json`, which runs, plans and guest checks keep. Asks no machine |
-| GET | `/api/rollout[?vm=]` | Rollout preview by stage: spec commits since the last rollout, Proxmox plan, modules per guest, last drift check, and which stages each action runs |
+| GET | `/api/rollout[?vm=]` | Rollout preview by stage: spec commits since the last rollout, Proxmox plan with `warnings` (what does not fit), modules per guest, last drift check, and which stages each action runs |
 | GET | `/api/space` | Disks of the machines and storages of Proxmox at the last space check: size, used, free, percent, limit, `low`; `jobs` with a `space-check` step |
 | GET | `/api/service-checks[?history=true]` | Service checks per machine: last result, reason, answer time, since when, modules whose checks start with the next configure run (`waiting`); with `history` the last 24 hours |
 | GET | `/api/vulns[?severity=&fixable=]` | Last vulnerability scan per VM (`engine/vulns.py`: dpkg/apk inventory over SSH, host and container images, matched against OSV.dev, fix state from the apt candidates and registry digests) |
