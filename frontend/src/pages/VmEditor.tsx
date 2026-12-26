@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import NeedsModule from '../components/NeedsModule'
 import { api } from '../api'
-import { Card, CodeBlock, ErrorBox, Field, FormArea, ListInput, ReadOnlyNote } from '../components/ui'
+import { Card, CodeBlock, ErrorBox, Field, FormArea, Led, ListInput, ReadOnlyNote, type Tone } from '../components/ui'
 import FitWarnings from '../components/FitWarnings'
 import PlanTable, { show } from '../components/PlanTable'
 import { Icon } from '../components/icons'
@@ -12,6 +12,7 @@ import { moduleKey, moduleLabel } from '../modules'
 import { go, setFlash, useDirtyGuard } from '../router'
 import { dialogOpen } from '../shortcuts'
 import { useRole } from '../me'
+import { machineText, useOpenChanges } from '../openChanges'
 import { savedLabel, useLastSave } from '../saveState'
 import { SaveNote } from '../components/SaveNote'
 import UsageCard from '../components/UsageCard'
@@ -546,11 +547,12 @@ export default function VmEditor({ name, from }: { name?: string; from?: string 
 
           {review && (
             <div className="form">
+              {!isNew && !dirty ? <SavedState name={vm.name} state={impactState} impact={impact} /> : <>
               <div>
                 <h2>What happens on Proxmox</h2>
                 <p className="muted small review-note">
                   {isNew ? 'Saving writes the spec file and commits it. Nothing changes on Proxmox until you roll out.'
-                    : dirty ? 'The plan for the machine as edited here. Save first; the rollout works from the saved spec.' : 'The plan for the saved spec. Roll out to apply it.'}
+                    : 'The plan for the machine as edited here, with what is saved and not rolled out yet. Save first: the rollout works from the saved spec.'}
                 </p>
                 {nameError && isNew ? <p className="warn-text">{nameError}</p>
                   : impactState === 'unknown' ? <p className="warn-text">The plan could not be read from Proxmox: what happens there is unknown. {checkAgain}</p>
@@ -566,6 +568,7 @@ export default function VmEditor({ name, from }: { name?: string; from?: string 
                   {!appliance && !baselineOn && vm.modules.length === 0 && <span className="muted">No modules: the machine is created and left as the {source} made it.</span>}
                 </p>
               </div>
+              </>}
               {blueprintCard}
             </div>
           )}
@@ -621,6 +624,35 @@ export default function VmEditor({ name, from }: { name?: string; from?: string 
         </aside>
       </div>
     </>
+  )
+}
+
+/**
+ * The preview of a machine nobody is editing: one line on whether something is left to roll out. The plan itself is on
+ * the Rollout page. When only this machine has open changes the bar on top of the page names them, so they are not
+ * repeated here. `impact` tells what the open changes do not know: a machine that is not handed over, and drift.
+ */
+function SavedState({ name, state, impact }: { name: string; state: 'checking' | 'known' | 'unknown'; impact: PlanPreview | null }) {
+  const open = useOpenChanges()
+  const mine = open?.machines.find((m) => m.name === name)
+  const alone = !!mine && open!.machines.length === 1
+  const known = state === 'known' ? impact : null
+  const broken = known?.changes.find((c) => c.kind === 'error')
+  const [tone, text]: [Tone | 'none', string] =
+    known?.unmanaged ? ['none', 'Proxer only reads this machine, so nothing is rolled out to it.']
+      : broken ? ['bad', `The plan has an error: ${broken.note || 'see the Rollout page'}`]
+      : mine ? ['busy', alone ? 'Saved, not rolled out yet. The bar at the top says what is open.' : `Saved, not rolled out yet: ${machineText(mine)}.`]
+        : state === 'checking' ? ['none', 'Checking whether something is left to roll out…']
+          : !open || state === 'unknown' ? ['none', 'Whether something is left to roll out is not known.']
+            : known?.changes.length ? ['drift', 'What is saved was rolled out, but Proxmox differs from it now.']
+              : ['ok', 'Nothing is left to roll out.']
+  // the bar has the same button
+  const way = !known?.unmanaged && (broken || !alone) && (mine || state !== 'checking')
+  return (
+    <div className="saved-state">
+      <p role="status"><Led tone={tone} /><span>{text}</span></p>
+      {way && <button onClick={() => go(`/rollout/${encodeURIComponent(name)}`)}>Open the rollout</button>}
+    </div>
   )
 }
 
