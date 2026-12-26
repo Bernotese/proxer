@@ -508,7 +508,8 @@ consent once the user gave you the task. Show the preview first when they asked 
 
 Deletions may need a person's approval in Proxer (whoami: approve_deletes = true)
 - A call that deletes then answers `status: waiting_for_approval` with an id and the page. Nothing was deleted yet.
-  Tell the user what waits, why, and where to approve it. get_deletion(id, wait=50) has the decision; when it is done,
+  Tell the user what waits, why, and where to approve it (`page`: a link, or the way to it in the web UI).
+  get_deletion(id, wait=50) has the decision; when it is done,
   follow the `run` it started with get_job, or without one check that the entry is gone. failed: it may have happened in
   part, so look first. Do not send it again, and do not look for another way to delete it.
 - It holds for the delete_*, release_* and forget_* tools, hub_remove, revoke_secret_approval, a replace of your own

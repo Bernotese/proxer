@@ -99,9 +99,12 @@ first that `whoami` says `approve_deletes: true`; without it nothing would ask a
 "Deleting is my decision" with:
 
 ```markdown
-- Deleting is my decision, and Proxer asks me. Tell me what goes and which data is lost, make the call, and give me the link.
-  Then wait with get_deletion. If I reject it, leave it.
+- Deleting is my decision, and Proxer asks me. Tell me what goes and which data is lost, make the call, and tell me
+  where to approve it (`page`). Then wait with get_deletion. If I reject it, leave it.
 ```
+
+Set **Settings > Engine > Public URL** to the address you open Proxer with, for example `https://192.168.1.20:8443`. The agent
+and the messages can then give you a link to the page; without it the agent only says *Activity > Deletions*.
 
 Turn on *Deletion waits for approval* in a [notification channel](user-guide.md#notifications) to hear of it on your phone.
 
@@ -388,13 +391,17 @@ That is `run_job_def` with `{"id": "diagnose", "params": {"machine": "web01", "u
 
 ## What was tested
 
-With Hermes Agent 1.1.1 and Proxer 0.20.0, in throw-away containers: the connection with the copied certificate, both
-tokens, and the job `diagnose` on a Debian 13 machine. A scripted stand-in for the model
-showed (with stricter rules than today's) that blocked calls, unanswered questions and the missing terminal really stop a call, and that an approved run
-starts. `reports` was only created and connected.
+With Hermes Agent 1.1.1, a scripted stand-in for the model and a simulated Proxmox:
 
-Today's rules went through the rule check of Hermes 1.1.1, its own code, with every tool, every action and the options
-above. They have not been tried in a running Hermes yet.
+- **The rules of step 4 in a running Hermes:** creating a VM and deploying it run without a question. Destroying a machine and
+  `delete_vm` ask in the chat, with the tool and its input, and *Allow once* carries out exactly that call. Where nobody can
+  answer (`hermes chat -q`) they are blocked. `reveal_secret` is refused, and there is no terminal.
+- **[Let Proxer ask](#let-proxer-ask-from-the-version-after-0200)**, with the `ask` lines removed: creating and deploying run,
+  destroying and `delete_vm` wait in Proxer, and the token cannot approve them itself. Approving starts the run, rejecting changes nothing,
+  and a request is dropped when the machine got another disk in the meantime.
+- **Every other tool and option** went through the rule check of Hermes, its own code.
+- **With Proxer 0.20.0, in throw-away containers:** the connection with the copied certificate, both tokens, and the job
+  `diagnose` on a Debian 13 machine. `reports` was only created and connected.
 
 **Not** tested: the whole way with a real model, on a real Proxmox host, the web app, the `docker` lines of the job inside a run, and the
 scheduled report. How well an agent works
