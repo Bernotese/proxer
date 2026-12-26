@@ -194,6 +194,7 @@ function PlainStorages({ storages, place, all, commands, onPlace, onRun }: {
             : <p>The storage <strong>{place.name}</strong> may hold backups. The backups started on this page go there.</p>}
           {!all && <p className="warn small"><Icon name="alert" size={13} /><span>Only {place.nodes.join(', ')} can use {place.name}, and some machines run on other nodes. They cannot be backed up there, so this page offers no backup of all machines at once.</span></p>}
           {command && <details><summary>Proxmox refuses the backup?</summary><GrantCommand storage={place.name} command={command} /></details>}
+          <details><summary>Another storage?</summary><StorageSteps /></details>
           <ul className="plain-list">
             <li><strong>On a schedule:</strong> <a href="#/jobs/new">create a job</a> with the step “Machine backup”, <strong>{place.name}</strong> as its storage in Proxmox, and a time.</li>
             <li><strong>Old backups:</strong> Proxer deletes none, and a full storage stops the next backup. Thin them out in Proxmox, for example with <code>pvesm prune-backups {place.name} --keep-last 7</code> as a cron job of root on the Proxmox host. It covers every backup on this storage, also those of machines Proxer does not manage.</li>
@@ -216,6 +217,15 @@ function GrantCommand({ storage, command }: { storage: string; command: string }
 
 /** Proxmox shows Proxer only storages it has a right on: one that is there may still be missing here. */
 function NoStorage() {
+  return (
+    <>
+      <p>Proxer sees no storage that may hold backups.</p>
+      <StorageSteps />
+    </>
+  )
+}
+
+function StorageSteps() {
   const [name, setName] = useState('')
   const [found, setFound] = useState<{ storage: string; command: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -224,21 +234,18 @@ function NoStorage() {
     try { setFound({ storage: name, command: await api.storageCommand(name) }) } catch (e) { setError((e as Error).message) }
   }
   return (
-    <>
-      <p>Proxer sees no storage that may hold backups.</p>
-      <ol className="plain-list">
-        <li>In Proxmox, open Datacenter, Storage, choose a storage of the type Directory, NFS or SMB/CIFS, and add <strong>Backup</strong> to its content.</li>
-        <li>Give Proxer the right to use it. Enter its ID to get the command.
-          <form className="row gap center wrap" onSubmit={(e) => { e.preventDefault(); void ask() }}>
-            <input className="mono" aria-label="ID of the storage in Proxmox" placeholder="nas-backup" value={name} onChange={(e) => setName(e.target.value.trim())} />
-            <button type="submit" disabled={!name}>Show the command</button>
-          </form>
-          <ErrorBox error={error} />
-          {found && <GrantCommand {...found} />}
-        </li>
-        <li>Press Refresh above.</li>
-      </ol>
-    </>
+    <ol className="plain-list">
+      <li>In Proxmox, open Datacenter, Storage, choose a storage of the type Directory, NFS or SMB/CIFS, and add <strong>Backup</strong> to its content.</li>
+      <li>Give Proxer the right to use it. Enter its ID to get the command.
+        <form className="row gap center wrap" onSubmit={(e) => { e.preventDefault(); void ask() }}>
+          <input className="mono" aria-label="ID of the storage in Proxmox" placeholder="nas-backup" value={name} onChange={(e) => setName(e.target.value.trim())} />
+          <button type="submit" disabled={!name}>Show the command</button>
+        </form>
+        <ErrorBox error={error} />
+        {found && <GrantCommand {...found} />}
+      </li>
+      <li>Press Refresh above.</li>
+    </ol>
   )
 }
 

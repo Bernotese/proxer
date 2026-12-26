@@ -310,6 +310,23 @@ def test_backup_of_every_machine(fleet):
     assert states(c) == {"pbs": "none", "web01": "ok", "new01": "none"}
 
 
+def test_a_backup_on_a_plain_storage_is_packed(fleet):
+    c = fleet
+    c.pve.storages.append({"storage": "nas-dir", "content": "backup", "type": "nfs", "shared": 1, "active": 1})
+    assert run(c, "vm-backup", "web01", storage="nas-dir")["status"] == "succeeded"
+    assert c.pve.data_for("POST", "/vzdump")[-1]["compress"] == "zstd"
+
+
+def test_a_storage_without_the_right_names_the_command(fleet, monkeypatch):
+    """Proxmox refuses this before there is a task, unlike the missing right on the machine."""
+    c = fleet
+    monkeypatch.setattr(c.pve, "_vzdump", lambda _: httpx.Response(403, json={
+        "data": None, "message": "Permission check failed (/storage/secret, Datastore.AllocateSpace)\n"}))
+    j = run(c, "vm-backup", "web01", storage="secret")
+    assert j["status"] == "failed"
+    assert "no right to write to secret" in text(j) and "command of the setup" in text(j)
+
+
 def test_a_failed_backup_does_not_stop_the_others(fleet):
     c = fleet
     add_vm(c, "web02", 13, 102)
