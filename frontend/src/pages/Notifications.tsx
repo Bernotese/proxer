@@ -8,7 +8,7 @@ import { useRole } from '../me'
 import { useSettingsDraft } from '../settingsDraft'
 import type { JobDef, Settings } from '../types'
 
-/** What Proxer reports by itself: the channels, and the checks that look for something to report. */
+/** Where Proxer reports by itself: the channels, and from which severity on a vulnerability is told. */
 export default function Notifications() {
   const draft = useSettingsDraft()
   const { limited } = useRole()
@@ -20,24 +20,16 @@ export default function Notifications() {
   return (
     <>
       <header className="page-head">
-        <div><h1>Notifications</h1><p>Where Proxer reports problems and news by itself. Messages hold names, a status and a link, never log output. Saving makes a commit.</p></div>
+        <div><h1>Notifications</h1><p>Where Proxer reports problems and news by itself. Messages hold names, a status and a link, never log output. What it checks by itself is under <a href="#/checks">Checks</a>. Saving makes a commit.</p></div>
         <SettingsSave draft={draft} />
       </header>
       <ErrorBox error={error} />
       <GoodToKnow ids={['notifications']} />
       {s && <div className="stack">
         <NotificationsCard channels={s.notifications} hooks={hooks.map((h) => h.name)} jobs={limited ? null : jobs /* a limited account does not see every job */} publicUrl={s.public_url} admin={admin} onHook={loadHooks} onChange={(notifications) => set({ notifications })} />
-        <Card id="s-alerts" title="Checks and alerts">
+        <Card id="s-alerts" title="New vulnerabilities">
           <FormArea readOnly={!admin}><div className="form">
-            <p className="muted small">Proxer can check every running machine for pending updates and known vulnerabilities by itself. Channels with the event <strong>New vulnerabilities</strong> are told what a check found that the last one did not have.</p>
-            <div className="row gap">
-              <Field label="Check updates and vulnerabilities" hint="Runs as an updates job; shown under Schedules">
-                <select value={s.updates_interval_hours} onChange={(e) => set({ updates_interval_hours: Number(e.target.value) })}>
-                  {[...new Set([0, 1, 6, 12, 24, 48, 168, s.updates_interval_hours])].sort((a, b) => a - b).map((h) =>
-                    <option key={h} value={h}>{h === 0 ? 'only by hand or in a job' : h === 24 ? 'every day' : h === 168 ? 'every week' : `every ${h} h`}</option>)}
-                </select>
-              </Field>
-            </div>
+            <p className="muted small">Channels with the event <strong>New vulnerabilities</strong> are told what a check found that the last one did not have. How often Proxer checks is set under <a href="#/checks">Checks</a>.</p>
             <div className="row gap">
               <Field label="Tell from severity">
                 <select value={s.alerts.min_severity} onChange={(e) => set({ alerts: { ...s.alerts, min_severity: e.target.value as Settings['alerts']['min_severity'] } })}>

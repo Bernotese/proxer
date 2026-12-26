@@ -65,6 +65,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/needs.py        What each function needs and what is missing (GET /api/needs, the page Requirements, "Good to know" on
                          the pages): texts in FEATURES, one `needs_<id>` per function; a new function that rests on another part =
                          an entry there and a row in the user guide (a test compares them)
+  proxer/checks.py       The checks that repeat (GET /api/checks, the page Checks): switch, last result, who is told. A new check
+                         = an entry in CHECKS and a method for its result
   proxer/updatecheck.py  Read-only check before an update of Proxer itself (GET /api/update); it starts nothing
   proxer/integrations/   Connections to external applications: registry + Provider/DnsProvider/TxtProvider
                          (__init__.py, dns.py), ProxyProvider (proxy.py), NasProvider (nas.py), the shared HTTP client
@@ -169,8 +171,8 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/login.ts           useLoginForm(): state of the login page and of the "session expired" dialog
   src/me.ts              Who is logged in; useRole() gives canWrite / admin / can(machine, right) for hiding
                          write actions
-  src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), Requirements, VmList (`#/machines`: VMs, containers and hosts), WhatRuns, VmEditor, HostEditor (+ Host*), Rollout,
-                         Images, Updates + Vulns, Jobs + JobEditor, ImportVms, Apps (`#/apps`: list and the page of an app) + AppForm (add and change; the helpers and the chain are in src/apps.ts), the network area (Subnets = Addresses, Dns, Proxy, Certificates; ConnectionPage), Storage (Proxmox storages, NAS) + Backups + RestoreTests, Runs, Drift, Schedules, Modules + ModuleEditor + Hub, Secrets,
+  src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), Requirements, VmList (`#/machines`: VMs, containers and hosts), WhatRuns, VmEditor, HostEditor (+ Host*), Rollout, Checks + Schedules,
+                         Images, Updates + Vulns, Jobs + JobEditor, ImportVms, Apps (`#/apps`: list and the page of an app) + AppForm (add and change; the helpers and the chain are in src/apps.ts), the network area (Subnets = Addresses, Dns, Proxy, Certificates; ConnectionPage), Storage (Proxmox storages, NAS) + Backups + RestoreTests, Runs, Drift, Modules + ModuleEditor + Hub, Secrets,
                          Integrations (= Connections) + IntegrationEditor, Variables, CodeBrowser,
                          History, Audit, Logs, Users, Account, Settings + Notifications (one file, settingsDraft.ts), Login
   src/components/        Shared UI (ui.tsx, icons.tsx, ModuleInputs, PlanTable, RunButtons, LiveStatus,

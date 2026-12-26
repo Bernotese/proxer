@@ -390,7 +390,7 @@ class Checker:
             told.update(state="ok", detail="Discord")
         return [need(bool(every or jobs), "A check on a schedule",
                      f"every {every} hours" if every else ", ".join(j.name or j.id for j in jobs),
-                     "#/notifications", optional=True, action="Switch it on"), told], bool(self.machines)
+                     "#/checks", optional=True, action="Switch it on"), told], bool(self.machines)
 
     def needs_image_updates(self) -> tuple[list, bool]:
         found = self.store.load_updates()
@@ -451,7 +451,7 @@ class Checker:
                       "Proxmox did not say" if self.live.storages is None else ", ".join(there), "#/backups",
                       action="Set up backups")
         return [source, net,
-                need(bool(plan), "A job that tests on a schedule", ", ".join(j.name or j.id for j in plan), "#/backups",
+                need(bool(plan), "A job that tests on a schedule", ", ".join(j.name or j.id for j in plan), "#/checks",
                      optional=True, action="Switch it on")], bool(self.with_step("restore-test"))
 
     def needs_own_backup(self) -> tuple[list, bool]:
@@ -475,7 +475,7 @@ class Checker:
     def needs_space(self) -> tuple[list, bool]:
         jobs = self.scheduled("space-check")
         return [need(bool(jobs), "A job that checks on a schedule", ", ".join(j.name or j.id for j in jobs),
-                     "#/storage", action="Open Storage"),
+                     "#/checks", action="Switch it on"),
                 self.told("space_low", "run_failed", jobs=jobs, what="when a disk is almost full")], False
 
     def needs_notifications(self) -> tuple[list, bool]:
@@ -488,7 +488,7 @@ class Checker:
     def needs_drift(self) -> tuple[list, bool]:
         every, jobs = self.settings.drift_interval_min, self.scheduled("drift")
         return [need(bool(every or jobs), "A check on a schedule", f"every {every} minutes" if every else
-                     ", ".join(j.name or j.id for j in jobs), "#/settings/engine", action="Switch it on"),
+                     ", ".join(j.name or j.id for j in jobs), "#/checks", action="Switch it on"),
                 self.told("drift", what="about new drift")], False
 
     def needs_service_checks(self) -> tuple[list, bool]:
@@ -497,7 +497,7 @@ class Checker:
         watched = sum(any((m := mods.get(base_id(i))) and m.checks for i, _, _ in self.store.selections(vm, baseline))
                       for vm in self.machines)
         return [need(bool(every), "A check every few minutes", f"every {every} minutes" if every else "switched off",
-                     "#/settings/engine", action="Switch it on"),
+                     "#/checks", action="Switch it on"),
                 need(bool(watched), "Software with service checks", f"on {watched} of {len(self.machines)} machines"
                      if watched else "", "#/modules", optional=True, action="Open Modules"),
                 self.told("service", what="when a service does not answer")], bool(watched)

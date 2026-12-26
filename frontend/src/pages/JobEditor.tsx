@@ -50,6 +50,8 @@ export default function JobEditor({ id }: { id?: string }) {
   const [clean, setClean] = useState(() => JSON.stringify(jd))
   const [template, setTemplate] = useState<JobTemplate | null>(null)
   const [known, setKnown] = useState<Known>({})
+  // a template is fitted to the machines, connections and jobs: it can be picked once they were read, or could not be
+  const [ready, setReady] = useState(false)
   const { canWrite, role } = useRole()
   const dirty = !!jd && JSON.stringify(jd) !== clean
   const leave = useDirtyGuard(dirty && canWrite)
@@ -57,13 +59,14 @@ export default function JobEditor({ id }: { id?: string }) {
   useEffect(() => {
     if (id) api.jobDef(id).then((o) => { setJd(o.job); setClean(JSON.stringify(o.job)); setSecretsSet(o.secrets_set); setToken(o.token) }).catch((e) => setError(e.message))
     const learn = (k: Known) => setKnown((was) => ({ ...was, ...k }))
-    api.machines().then((machines) => { setVms(machines); learn({ machines }) }).catch(() => {})
+    const machines = api.machines().then((machines) => { setVms(machines); learn({ machines }) }).catch(() => {})
     api.modules().then(setMods).catch(() => {})
     api.images().then((r) => setImages(r.images)).catch(() => {})
-    api.integrations().then((r) => { setConnections(r.integrations); learn({ connections: r.integrations }) }).catch(() => {})
+    const integrations = api.integrations().then((r) => { setConnections(r.integrations); learn({ connections: r.integrations }) }).catch(() => {})
     if (id) return
     // what a template is fitted to
-    api.jobDefs().then((r) => learn({ jobs: r.jobs })).catch(() => {})
+    const jobs = api.jobDefs().then((r) => learn({ jobs: r.jobs })).catch(() => {})
+    void Promise.all([machines, integrations, jobs]).then(() => setReady(true))
     api.settings().then((settings) => learn({ settings })).catch(() => {})
     api.certificates().then((r) => learn({ certificates: r.certificates })).catch(() => {})
   }, [id])
@@ -105,7 +108,7 @@ export default function JobEditor({ id }: { id?: string }) {
       <ErrorBox error={error} />
       <FormArea readOnly={!canWrite}>
       <div className="stack">
-        {!id && canWrite && <TemplateCard picked={template} onPick={start} />}
+        {!id && canWrite && <TemplateCard picked={template} ready={ready} onPick={start} />}
         {template && <OpenPoints template={template} jd={jd} known={known} onChange={setJd} />}
         <Card title="Job">
           <div className="row gap">
@@ -160,11 +163,11 @@ export default function JobEditor({ id }: { id?: string }) {
 }
 
 // --- templates ----------------------------------------------------------------------------------------
-function TemplateCard({ picked, onPick }: { picked: JobTemplate | null; onPick: (t: JobTemplate | null) => void }) {
+function TemplateCard({ picked, ready, onPick }: { picked: JobTemplate | null; ready: boolean; onPick: (t: JobTemplate | null) => void }) {
   const options = [{ t: null, title: 'Empty job', text: 'One step, the rest is up to you.' }, ...JOB_TEMPLATES.map((t) => ({ t, title: t.title, text: t.text }))]
   return (
     <Card title="Start from">
-      <fieldset className="choices job-templates">
+      <fieldset className="choices job-templates" disabled={!ready}>
         <legend className="muted">A template fills in the job below. Everything in it can be changed, and nothing is saved yet.</legend>
         {options.map((o) => (
           <label key={o.title} className={picked === o.t ? 'choice picked' : 'choice'}>
@@ -209,6 +212,9 @@ function StepEditor({ params, step, index, count, vms, mods, images, connections
   const o = step.options
   const lockedId = useId()
   const pilots = useId()
+  // as the backend has it (UpgradeOptions.from_dict): only these packages means no containers, unless asked for
+  const some = (v: unknown) => Array.isArray(v) && v.length > 0
+  const targeted = some(o.packages) && !some(o.stacks)
   const connection = CONNECTION[step.action]
   const fitting = (a: JobDefAction) => connections.filter((i) => CONNECTION[a] && i.capabilities.includes(CONNECTION[a].capability))
   const declares = DECLARES.includes(step.action)
@@ -343,7 +349,7 @@ function StepEditor({ params, step, index, count, vms, mods, images, connections
         <div className="stack tight">
           <div className="row gap wrap">
             {(['apt', 'docker', 'prune', 'reboot'] as const).map((k) => (
-              <label key={k} className="check"><input type="checkbox" checked={o[k] === undefined ? k !== 'reboot' : !!o[k]} onChange={(e) => opt(k, e.target.checked)} /> {k === 'reboot' ? 'reboot if required' : k === 'prune' ? 'prune old images' : k}</label>
+              <label key={k} className="check"><input type="checkbox" checked={o[k] === undefined ? k !== 'reboot' && !(k === 'docker' && targeted) : !!o[k]} onChange={(e) => opt(k, e.target.checked)} /> {k === 'reboot' ? 'reboot if required' : k === 'prune' ? 'prune old images' : k}</label>
             ))}
           </div>
           <div className="row gap wrap">

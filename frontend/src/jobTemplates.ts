@@ -39,7 +39,8 @@ export function jobFrom(t: JobTemplate, known: Known = {}): JobDef {
   for (let n = 2; taken(id); n++) id = `${t.job.id}-${n}`
   const there = (a: JobDefAction) => {
     const c = CONNECTION[a]
-    return !c || !known.connections || known.connections.some((i) => i.enabled && i.capabilities.includes(c.capability))
+    // not known counts as not there: a step for every proxy must not slip in unseen
+    return !c || !!known.connections?.some((i) => i.enabled && i.capabilities.includes(c.capability))
   }
   return {
     id, name: t.job.name, description: t.job.description, enabled: true,
@@ -77,6 +78,9 @@ export function openPoints(t: JobTemplate, jd: JobDef, known: Known): OpenPoint[
     }
   }
   if (known.machines?.length === 0) out.push({ text: 'There is no machine yet, so there is nothing to do.', href: '#/machines', action: 'Open Machines' })
+  else if (known.machines && steps.some((s) => s.action === 'vm-backup') && !known.machines.some((m) => m.on_proxmox)) {
+    out.push({ text: 'No machine is on Proxmox yet. Until one is, the job succeeds without a backup and without a test.', href: '#/rollout', action: 'Open Rollout' })
+  }
   if (known.certificates && steps.some((s) => s.action === 'certificate') && !known.certificates.some((c) => c.enabled)) {
     out.push({ text: 'There is no certificate yet that renews automatically.', href: '#/certificates', action: 'Open Certificates' })
   }
@@ -85,11 +89,11 @@ export function openPoints(t: JobTemplate, jd: JobDef, known: Known): OpenPoint[
     if (n) out.push({ text: `Step “${s.name}” fails until this is there: ${n.text}${n.detail && ` (${n.detail})`}.${s.action === 'vm-backup' ? ' Or name a storage of Proxmox in the step.' : ''}`, href: n.href, action: n.action })
   }
   const hours = t.main === 'updates' ? known.settings?.updates_interval_hours : 0
-  if (hours) out.push({ text: `Proxer already looks for updates every ${hours} hours by itself. One of the two is enough.`, href: '#/notifications', action: 'Open Notifications' })
+  if (hours) out.push({ text: `Proxer already looks for updates every ${hours} hours by itself. One of the two is enough.`, href: '#/checks', action: 'Open Checks' })
   const same = known.jobs?.find((j) => j.job.enabled && j.job.triggers.schedules.length > 0 && j.job.stages.some((s) => s.steps.some((x) => x.action === t.main)))
   if (same) out.push({ text: `The job ${same.job.name || same.job.id} already has the step ${actionInfo(t.main)?.label} on a schedule.`, href: `#/jobs/def/${same.job.id}`, action: 'Open the job' })
-  // a message of the job itself says how the run ended, not which updates there are
-  const own = t.main !== 'updates' && jd.notify.channels.length > 0
+  // a message of the job itself says how the run ended, not which updates there are; one for a success says nothing about a failure
+  const own = t.main !== 'updates' && jd.notify.channels.some((c) => c.on.includes('failure') || c.on.includes('always'))
   if (known.settings && !own && !known.settings.notifications.some((c) => c.events.some((e) => t.told_by.includes(e)))) {
     out.push(known.settings.notifications.length === 0
       ? { text: 'Nobody gets a message yet: there is no notification channel.', href: '#/notifications', action: 'Add a channel' }

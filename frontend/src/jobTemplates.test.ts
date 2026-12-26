@@ -27,6 +27,7 @@ it('rolls a certificate out where it is used', () => {
   const steps = (known: Known) => jobFrom(template('certificate'), known).stages[1].steps
   expect(steps({ machines, connections: [proxy()] }).map((s) => s.action)).toEqual(['configure', 'proxy-apply'])
   expect(steps({ machines, connections: [proxy(false)] }).map((s) => s.action)).toEqual(['configure'])
+  expect(steps({ machines }).map((s) => s.action)).toEqual(['configure'])  // the connections could not be read
   expect(steps({ machines })[0].hosts).toEqual({ all: false, names: ['web01', 'web02'], tags: [], exclude: [] })
   const nobody: Known = { machines: [machine('db01')], certificates: [] }
   const points = openPoints(template('certificate'), jobFrom(template('certificate'), nobody), nobody)
@@ -53,6 +54,7 @@ it('says who hears of it', () => {
   const known = { settings: settings(['updates']) }, job = jobFrom(template('space-check'))
   expect(texts('space-check', known, job)).toEqual([expect.stringContaining('Pick one below')])
   expect(texts('space-check', known, { ...job, notify: { channels: [{ channel: 'phone', on: ['failure'] }] } })).toEqual([])
+  expect(texts('space-check', known, { ...job, notify: { channels: [{ channel: 'phone', on: ['success'] }] } })).toHaveLength(1)
 })
 
 it('names what a step needs, and a job that does the same', () => {
@@ -64,5 +66,7 @@ it('names what a step needs, and a job that does the same', () => {
   expect(texts('vm-backup', { features }, job)).toEqual([expect.stringContaining('The test network')])
   const jobs = [{ job: { ...job, name: 'Back up all machines' } } as JobDefOut]
   expect(texts('vm-backup', { jobs })).toEqual(['The job Back up all machines already has the step Machine backup on a schedule.'])
+  expect(texts('vm-backup', { machines: [machine('web01')] })).toEqual([expect.stringContaining('succeeds without a backup')])
+  expect(texts('vm-backup', { machines: [{ ...machine('web01'), on_proxmox: true }] })).toEqual([])
   expect(texts('vm-backup', { machines: [] })).toEqual([expect.stringContaining('no machine yet')])
 })

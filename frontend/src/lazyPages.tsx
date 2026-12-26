@@ -34,6 +34,7 @@ const files = {
   IntegrationEditor: () => import('./pages/IntegrationEditor'),
   Modules: () => import('./pages/Modules'),
   ModuleEditor: () => import('./pages/ModuleEditor'),
+  Checks: () => import('./pages/Checks'),
   Schedules: () => import('./pages/Schedules'),
   Updates: () => import('./pages/Updates'),
   Secrets: () => import('./pages/Secrets'),
@@ -100,6 +101,7 @@ export const Integrations = page(files.Integrations, (m) => m.default)
 export const IntegrationEditor = page(files.IntegrationEditor, (m) => m.default)
 export const Modules = page(files.Modules, (m) => m.default)
 export const ModuleEditor = page(files.ModuleEditor, (m) => m.default)
+export const Checks = page(files.Checks, (m) => m.default)
 export const Schedules = page(files.Schedules, (m) => m.default)
 export const Updates = page(files.Updates, (m) => m.default)
 export const Secrets = page(files.Secrets, (m) => m.default)

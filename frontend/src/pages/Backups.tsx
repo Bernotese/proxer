@@ -150,7 +150,7 @@ export default function Backups() {
           </Card>
         )}
         {tests && (tests.tests.length > 0 || machines.some((m) => m.count > 0)) && (
-          <RestoreTestsCard data={tests} canWrite={canWrite} limited={limited} onTest={testable.length ? () => setTesting(true) : undefined} />
+          <RestoreTestsCard data={tests} limited={limited} onTest={testable.length ? () => setTesting(true) : undefined} />
         )}
         {restoring && <RestoreDialog {...restoring} onClose={() => setRestoring(null)} />}
         {testing && <TestDialog machines={testable} machine={testing === true ? undefined : testing} onClose={() => setTesting(null)} />}

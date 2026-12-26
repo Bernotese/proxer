@@ -32,6 +32,7 @@ beforeEach(async () => {
     machines: async () => [{ name: 'web01', kind: 'vm', address: '10.0.0.5', tags: [] }],
     integrations: async () => ({ integrations: [{ id: 'nas', name: 'NAS', label: 'TrueNAS', capabilities: ['nas'] }, { id: 'pbs', name: 'PBS', label: 'PBS', capabilities: ['backup'] },
       { id: 'lab', name: 'Lab', label: 'Pi-hole', capabilities: ['dns'], config: { zone: 'lab.example' } }, { id: 'npm', name: 'NPM', label: 'NPM', capabilities: ['proxy'] }] }),
+    jobDefs: async () => ({ jobs: [], broken: {} }),
     nas: async () => ({ id: 'nas', nfs: [], report: null }),
     saveJobDef: async (j: unknown) => { saved.push(j as JobDef); return { job: j } },
   })
@@ -68,6 +69,19 @@ it('starts from a template, which can be changed, and goes back to an empty job'
   expect(saved[0].stages[1].steps[0].options).toMatchObject({ pilot: 'web01', health_timeout: 120, prune: true })
   await tick('Empty job')
   expect(label('ID').querySelector('input')!.value).toBe('')
+})
+
+it('offers the templates once it knows what to fit them to', async () => {
+  let answer = (_answer: unknown) => {}
+  calls.machines = () => new Promise((r) => { answer = r })
+  await act(async () => { root.render(<JobEditor key="again" />) })
+  const templates = () => document.querySelector<HTMLFieldSetElement>('.job-templates')!
+  expect(templates().disabled).toBe(true)
+  await act(async () => { answer([{ name: 'web01', kind: 'vm', address: null, tags: [], modules: ['ssl'] }]) })
+  expect(templates().disabled).toBe(false)
+  await tick('Renew certificates')
+  await act(async () => { button('Save & commit').click() })
+  expect(saved[0].stages[1].steps[0].hosts.names).toEqual(['web01'])
 })
 
 it('never writes over a job that has the same id', async () => {
