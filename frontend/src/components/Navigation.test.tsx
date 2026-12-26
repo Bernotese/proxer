@@ -20,7 +20,7 @@ describe('navigation', () => {
   it('has one place for every page', () => {
     const { home, areas, settings } = navFor({ admin: true, limited: false })
     const paths = [home, ...areas, settings].flatMap((a) => a.pages.map((p) => p.path))
-    expect([...paths].sort()).toEqual(['', 'account', 'apps', 'audit', 'backups', 'certificates', 'code', 'deletions', 'dns', 'drift', 'history', 'images', 'integrations', 'jobs', 'logs', 'machines',
+    expect([...paths].sort()).toEqual(['', 'account', 'apps', 'audit', 'backups', 'certificates', 'checks', 'code', 'deletions', 'dns', 'drift', 'history', 'images', 'integrations', 'jobs', 'logs', 'machines',
       'modules', 'notifications', 'proxy', 'requirements', 'rollout', 'runs', 'schedules', 'secrets', 'settings', 'storage', 'subnets', 'updates', 'users', 'variables', 'what-runs'])
   })
 

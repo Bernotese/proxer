@@ -6,61 +6,23 @@ import { HostPicker } from '../components/HostPicker'
 import { InputField } from '../components/ModuleInputs'
 import { FolderFields } from '../components/NasFolder'
 import { ProxyHostFields } from '../components/ProxyHostFields'
-import { Badge, Card, ErrorBox, Field, FormArea, ReadOnlyNote } from '../components/ui'
+import { Badge, Card, ErrorBox, Field, FormArea, Led, ReadOnlyNote } from '../components/ui'
+import { ACTION_GROUPS, CONNECTION, actionInfo, newStep } from '../jobActions'
+import { JOB_TEMPLATES, jobFrom, openPoints, type JobTemplate, type Known } from '../jobTemplates'
 import { AddCopy, inputOf, isStored, moduleKey, moduleLabel, pickable } from '../modules'
 import { go, useDirtyGuard } from '../router'
 import { useRole } from '../me'
+import { useNeeds } from '../needs'
 import type { CommandOpts, DnsMachinesOpts, DnsRecordOpts, HttpOpts, ImageOut, IntegrationOut, JobDef, JobDefAction, MachineRef, Module, NasFolder, NotifyChannel, NotifyOn, PbsKeep, PipelineStep, ProxyHostOpts, Stage, WaitOpts } from '../types'
 import { KeepFields } from './Backups'
 import { PipelineGraph } from './JobParts'
 import { KEEP_DEFAULT, copy, curlFor, describeCron, graphFromDef, when } from './jobUtils'
 
-const ACTIONS: { id: JobDefAction; label: string; help: string }[] = [
-  { id: 'configure', label: 'Configure', help: 'Run modules on the guests (check, then fix)' },
-  { id: 'check', label: 'Check', help: 'Modules in check mode: report drift, change nothing' },
-  { id: 'deploy', label: 'Deploy', help: 'Apply on Proxmox, then configure the guests' },
-  { id: 'apply', label: 'Apply', help: 'Create and change the VMs on Proxmox' },
-  { id: 'plan', label: 'Plan', help: 'What an apply would change (read-only)' },
-  { id: 'drift', label: 'Drift check', help: 'Compare Proxmox and the guests with the spec' },
-  { id: 'service-check', label: 'Service check', help: 'Do the services answer? Asks the service checks of the modules (read-only)' },
-  { id: 'space-check', label: 'Space check', help: 'How full are the disks of the machines and the storages of Proxmox? Fails when one is over the limit (read-only)' },
-  { id: 'updates', label: 'Update check', help: 'Pending apt packages and container images' },
-  { id: 'upgrade', label: 'Upgrade', help: 'Install updates (apt, compose stacks), reboot if wanted' },
-  { id: 'power', label: 'Power', help: 'Start, stop, shut down or reboot the machines' },
-  { id: 'image-build', label: 'Image build', help: 'Build a new template version of an image' },
-  { id: 'dns-record', label: 'DNS record', help: 'One name on a DNS server that points to a machine, an address or another name' },
-  { id: 'dns-machines', label: 'DNS records of machines', help: 'A name on a DNS server for every machine you pick, pointing at its address' },
-  { id: 'dns-check', label: 'DNS check', help: 'DNS connections: which records are missing, different or in conflict (read-only)' },
-  { id: 'dns-apply', label: 'DNS apply', help: 'DNS connections: create and update the records, remove Proxer’s own that are no longer wanted' },
-  { id: 'proxy-host', label: 'Proxy host', help: 'A name on the reverse proxy that leads to a machine or an address, with its certificate' },
-  { id: 'proxy-check', label: 'Proxy check', help: 'Proxy connections (Nginx Proxy Manager): which proxy hosts are missing, different or in conflict, which certificates are to renew (read-only)' },
-  { id: 'proxy-apply', label: 'Proxy apply', help: 'Proxy connections: create and update the proxy hosts, upload renewed certificates from the secret store, remove Proxer’s own hosts that are no longer wanted' },
-  { id: 'nas-share', label: 'NAS share', help: 'One folder on the NAS: creates its dataset and shares it over NFS or SMB. Data is never deleted' },
-  { id: 'nas-check', label: 'NAS check', help: 'NAS connections (TrueNAS): which datasets, volumes and shares are missing, different or in conflict (read-only)' },
-  { id: 'nas-apply', label: 'NAS apply', help: 'NAS connections: create and update datasets, volumes and shares, remove Proxer’s own shares that are no longer wanted. Data is never deleted' },
-  { id: 'vm-backup', label: 'Machine backup', help: 'Back up the machines with Proxmox, one after the other (Backups page). The backup server itself is left out' },
-  { id: 'restore-test', label: 'Restore test', help: 'Restore the newest backup of the machines as isolated copies, check them and delete them (Backups page)' },
-  { id: 'pbs-check', label: 'Backup server check', help: 'Backup connections (Proxmox Backup Server): do retention and verification match the connection (read-only)' },
-  { id: 'pbs-apply', label: 'Backup server apply', help: 'Backup server: set how many backups stay, garbage collection and verification. No backup is removed by this step itself' },
-  { id: 'certificate', label: 'Certificate', help: 'Issue or renew a Let’s Encrypt certificate (Certificates page)' },
-  { id: 'command', label: 'Own commands', help: 'Run your own commands on the machines, for what no other action does' },
-  { id: 'http', label: 'Call a URL', help: 'Send one request, for example to a webhook, and check the answer' },
-  { id: 'wait', label: 'Wait for a service', help: 'Go on when a port accepts connections or a URL answers' },
-  { id: 'backup', label: 'Proxer’s own backup', help: 'Back up the workspace and Proxer’s own configuration, not the machines' },
-]
-const EXTRA = { dns: ['record', 'machines'], proxy: ['host'], nas: ['share'], pbs: [] as string[] }
 /** Steps that say what is wanted: they are about one connection, which has to be picked. */
 const DECLARES: JobDefAction[] = ['dns-record', 'dns-machines', 'proxy-host', 'nas-share']
-/** Actions on connections: the capability a connection needs for them, and its word in the UI. */
-const CONNECTION: Partial<Record<JobDefAction, { capability: string; word: string }>> = Object.fromEntries(
-  ([['dns', 'dns', 'DNS'], ['proxy', 'proxy', 'proxy'], ['nas', 'nas', 'NAS'], ['pbs', 'backup', 'backup']] as const).flatMap(([prefix, capability, word]) => ['check', 'apply', ...EXTRA[prefix]].map((a) => [`${prefix}-${a}`, { capability, word }])),
-)
 const SCOPED: JobDefAction[] = ['configure', 'check', 'deploy', 'apply', 'updates', 'upgrade', 'power', 'service-check', 'space-check', 'vm-backup', 'restore-test', 'command']
 const MODULES: JobDefAction[] = ['configure', 'check', 'deploy']
 
-const newStep = (n = 1): PipelineStep => ({
-  name: `step ${n}`, action: 'configure', hosts: { all: true, names: [], tags: [], exclude: [] }, modules: null, target: null, options: {}, continue_on_error: false,
-})
 const emptyJob = (): JobDef => ({
   id: '', name: '', description: '', enabled: true, stages: [{ name: 'configure', steps: [newStep()] }],
   triggers: { schedules: [], api: false }, notify: { channels: [] }, params: {},
@@ -86,26 +48,44 @@ export default function JobEditor({ id }: { id?: string }) {
   const [saving, setSaving] = useState(false)
   // the job as loaded (or the empty one): anything else is an unsaved change
   const [clean, setClean] = useState(() => JSON.stringify(jd))
+  const [template, setTemplate] = useState<JobTemplate | null>(null)
+  const [known, setKnown] = useState<Known>({})
+  // a template is fitted to the machines, connections and jobs: it can be picked once they were read, or could not be
+  const [ready, setReady] = useState(false)
   const { canWrite, role } = useRole()
   const dirty = !!jd && JSON.stringify(jd) !== clean
   const leave = useDirtyGuard(dirty && canWrite)
 
   useEffect(() => {
     if (id) api.jobDef(id).then((o) => { setJd(o.job); setClean(JSON.stringify(o.job)); setSecretsSet(o.secrets_set); setToken(o.token) }).catch((e) => setError(e.message))
-    api.machines().then(setVms).catch(() => {})
+    const learn = (k: Known) => setKnown((was) => ({ ...was, ...k }))
+    const machines = api.machines().then((machines) => { setVms(machines); learn({ machines }) }).catch(() => {})
     api.modules().then(setMods).catch(() => {})
     api.images().then((r) => setImages(r.images)).catch(() => {})
-    api.integrations().then((r) => setConnections(r.integrations)).catch(() => {})
+    const integrations = api.integrations().then((r) => { setConnections(r.integrations); learn({ connections: r.integrations }) }).catch(() => {})
+    if (id) return
+    // what a template is fitted to
+    const jobs = api.jobDefs().then((r) => learn({ jobs: r.jobs })).catch(() => {})
+    void Promise.all([machines, integrations, jobs]).then(() => setReady(true))
+    api.settings().then((settings) => learn({ settings })).catch(() => {})
+    api.certificates().then((r) => learn({ certificates: r.certificates })).catch(() => {})
   }, [id])
 
   if (!jd) return <ErrorBox error={error} />
+  const blocked = !!template && openPoints(template, jd, known).some((p) => p.must)
   const set = (patch: Partial<JobDef>) => setJd({ ...jd, ...patch })
   const setStage = (i: number, s: Stage) => set({ stages: jd.stages.map((x, j) => (j === i ? s : x)) })
+
+  const start = (t: JobTemplate | null) => {
+    if (dirty && !window.confirm('Start again from this? What you changed in this job is lost.')) return
+    const next = t ? jobFrom(t, known) : emptyJob()
+    setTemplate(t); setJd(next); setClean(JSON.stringify(next)); setError(null)
+  }
 
   const save = async () => {
     setSaving(true); setError(null)
     try {
-      const o = await api.saveJobDef({ ...jd, name: jd.name || jd.id })
+      const o = await api.saveJobDef({ ...jd, name: jd.name || jd.id }, !id)
       leave(); go(`/jobs/def/${o.job.id}`)
     } catch (e) { setError((e as Error).message) } finally { setSaving(false) }
   }
@@ -121,13 +101,15 @@ export default function JobEditor({ id }: { id?: string }) {
         <div className="row gap">
           <button onClick={() => go(id ? `/jobs/def/${id}` : '/jobs')}>{canWrite ? 'Cancel' : 'Back'}</button>
           {canWrite
-            ? <button className="primary" disabled={saving || !jd.id} onClick={save}>{saving ? 'Saving…' : dirty ? 'Save & commit •' : 'Save & commit'}</button>
+            ? <button className="primary" disabled={saving || !jd.id || blocked} onClick={save}>{saving ? 'Saving…' : dirty ? 'Save & commit •' : 'Save & commit'}</button>
             : <ReadOnlyNote role={role} />}
         </div>
       </header>
       <ErrorBox error={error} />
       <FormArea readOnly={!canWrite}>
       <div className="stack">
+        {!id && canWrite && <TemplateCard picked={template} ready={ready} onPick={start} />}
+        {template && <OpenPoints template={template} jd={jd} known={known} onChange={setJd} />}
         <Card title="Job">
           <div className="row gap">
             <Field label="ID" hint={id ? 'The file name; cannot change' : 'lowercase letters, digits, dots and dashes'}>
@@ -180,6 +162,45 @@ export default function JobEditor({ id }: { id?: string }) {
   )
 }
 
+// --- templates ----------------------------------------------------------------------------------------
+function TemplateCard({ picked, ready, onPick }: { picked: JobTemplate | null; ready: boolean; onPick: (t: JobTemplate | null) => void }) {
+  const options = [{ t: null, title: 'Empty job', text: 'One step, the rest is up to you.' }, ...JOB_TEMPLATES.map((t) => ({ t, title: t.title, text: t.text }))]
+  return (
+    <Card title="Start from">
+      <fieldset className="choices job-templates" disabled={!ready}>
+        <legend className="muted">A template fills in the job below. Everything in it can be changed, and nothing is saved yet.</legend>
+        {options.map((o) => (
+          <label key={o.title} className={picked === o.t ? 'choice picked' : 'choice'}>
+            <input type="radio" name="job-template" checked={picked === o.t} onChange={() => onPick(o.t)} />
+            <span><span>{o.title}</span><span className="choice-note">{o.text}</span></span>
+          </label>
+        ))}
+      </fieldset>
+    </Card>
+  )
+}
+
+/** What the job of a template still needs. */
+function OpenPoints({ template, jd, known, onChange }: { template: JobTemplate; jd: JobDef; known: Known; onChange: (jd: JobDef) => void }) {
+  const { features } = useNeeds()
+  const points = openPoints(template, jd, { ...known, features })
+  if (points.length === 0) return null
+  return (
+    <Card title="Still open">
+      <ul className="need-list">
+        {points.map((p) => (
+          <li key={p.text}>
+            <Led tone={p.must ? 'warn' : 'off'} label={p.must ? 'before saving' : 'good to know'} />
+            <span>{p.text}</span>
+            {p.href && <a className="need-go text-link" href={p.href}>{p.action}</a>}
+            {p.instead && <button type="button" className="link small need-go" onClick={() => onChange(p.instead!.job)}>{p.instead.label}</button>}
+          </li>
+        ))}
+      </ul>
+    </Card>
+  )
+}
+
 // --- one step ----------------------------------------------------------------------------------------
 function StepEditor({ params, step, index, count, vms, mods, images, connections, secretsSet, onChange, onMove, onRemove }: {
   params: string[]
@@ -190,7 +211,10 @@ function StepEditor({ params, step, index, count, vms, mods, images, connections
   const opt = (k: string, v: unknown) => set({ options: { ...step.options, [k]: v } })
   const o = step.options
   const lockedId = useId()
-  const help = ACTIONS.find((a) => a.id === step.action)?.help
+  const pilots = useId()
+  // as the backend has it (UpgradeOptions.from_dict): only these packages means no containers, unless asked for
+  const some = (v: unknown) => Array.isArray(v) && v.length > 0
+  const targeted = some(o.packages) && !some(o.stacks)
   const connection = CONNECTION[step.action]
   const fitting = (a: JobDefAction) => connections.filter((i) => CONNECTION[a] && i.capabilities.includes(CONNECTION[a].capability))
   const declares = DECLARES.includes(step.action)
@@ -219,12 +243,14 @@ function StepEditor({ params, step, index, count, vms, mods, images, connections
       </div>
       <div className="row gap">
         <Field label="Name"><input value={step.name} onChange={(e) => set({ name: e.target.value })} /></Field>
-        <Field label="Action" hint={help}>
+        <Field label="Action" hint={actionInfo(step.action)?.more}>
           <select value={step.action} onChange={(e) => {
             const a = e.target.value as JobDefAction
             set({ action: a, modules: MODULES.includes(a) ? step.modules : null, options: {}, target: targetFor(a) })
           }}>
-            {ACTIONS.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+            {ACTION_GROUPS.map((g) => (
+              <optgroup key={g.group} label={g.group}>{g.actions.map((a) => <option key={a.id} value={a.id}>{a.label}: {a.line}</option>)}</optgroup>
+            ))}
           </select>
         </Field>
       </div>
@@ -323,18 +349,19 @@ function StepEditor({ params, step, index, count, vms, mods, images, connections
         <div className="stack tight">
           <div className="row gap wrap">
             {(['apt', 'docker', 'prune', 'reboot'] as const).map((k) => (
-              <label key={k} className="check"><input type="checkbox" checked={o[k] === undefined ? k === 'apt' || k === 'docker' : !!o[k]} onChange={(e) => opt(k, e.target.checked)} /> {k === 'reboot' ? 'reboot if required' : k === 'prune' ? 'prune old images' : k}</label>
+              <label key={k} className="check"><input type="checkbox" checked={o[k] === undefined ? k !== 'reboot' && !(k === 'docker' && targeted) : !!o[k]} onChange={(e) => opt(k, e.target.checked)} /> {k === 'reboot' ? 'reboot if required' : k === 'prune' ? 'prune old images' : k}</label>
             ))}
           </div>
           <div className="row gap wrap">
             <Field label="Pilot machine" hint="Staged update: this machine first, the others one by one once it is healthy. The first machine that fails stops the step. Empty = no staging, no health check.">
-              <input className="mono" value={typeof o.pilot === 'string' ? o.pilot : ''} placeholder="none" onChange={(e) => {
+              <input className="mono" list={pilots} value={typeof o.pilot === 'string' ? o.pilot : ''} placeholder={o.pilot === '' ? 'name a machine' : 'none'} onChange={(e) => {
                 const rest = { ...o }
                 delete rest.pilot
                 delete rest.health_timeout
                 const v = e.target.value.trim()
                 set({ options: v ? { ...o, pilot: v } : rest })
               }} />
+              <datalist id={pilots}>{vms.map((v) => <option key={v.name} value={v.name} />)}</datalist>
             </Field>
             {!!o.pilot && (
               <Field label="Health check (seconds)" hint="How long a machine may take until its services are up again (10 to 1800)">

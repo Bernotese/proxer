@@ -63,25 +63,24 @@ function StorageRow({ s }: { s: ProxmoxStorage }) {
   )
 }
 
-const WATCH_JOB = 'disk-space'
 const SHOWN = 8 // disks before "Show all"; full ones are always shown
 
-/** The disks inside the machines, as the last space check read them, and the job that warns when one runs full. */
+/** The disks inside the machines, as the last space check read them. */
 export function MachineDisks() {
   const { canWrite } = useRole()
   const [report, setReport] = useState(() => seen<SpaceReport>('/api/space'))
   const [error, setError] = useState<string | null>(null)
   const [all, setAll] = useState(false)
-  const [busy, setBusy] = useState<'ask' | 'watch' | null>(null)
+  const [busy, setBusy] = useState(false)
   const load = useCallback(() => api.space().then(setReport), [])
   useEffect(() => { load().catch((e) => setError((e as Error).message)) }, [load])
-  const during = async (what: 'ask' | 'watch', work: () => Promise<unknown>) => {
-    setBusy(what); setError(null)
+  const during = async (work: () => Promise<unknown>) => {
+    setBusy(true); setError(null)
     try { await work() } catch (e) { setError((e as Error).message) }
     try { await load() } catch (e) { setError((e as Error).message) }
-    setBusy(null)
+    setBusy(false)
   }
-  const ask = () => during('ask', async () => {
+  const ask = () => during(async () => {
     let job = await api.startJob('space-check')
     while (job.status === 'queued' || job.status === 'running') {
       await new Promise((r) => setTimeout(r, 1000))
@@ -93,11 +92,6 @@ export function MachineDisks() {
     if (job.status === 'cancelled') throw new Error(`The check was cancelled. [run ${job.id}]`)
     if (found && ![...found.machines, ...(found.storages ? [found.storages] : [])].some((m) => m.error || m.disks.some((d) => d.low))) throw new Error(`The check failed. [run ${job.id}]`)
   })
-  const watch = () => during('watch', () => api.saveJobDef({
-    id: WATCH_JOB, name: 'Disk space', description: 'Warns when a machine or a storage of Proxmox runs out of space.', enabled: true,
-    stages: [{ name: 'check', steps: [{ name: 'space', action: 'space-check', hosts: { all: true, names: [], tags: [], exclude: [] }, modules: null, target: null, options: { max_used: 85 }, continue_on_error: false }] }],
-    triggers: { schedules: ['0 * * * *'], api: false }, notify: { discord: null, channels: [] }, params: {},
-  }, true))
   if (!report) return error ? <Card title="Disks of the machines"><ErrorBox error={error} /></Card> : null
   const { machines, jobs } = report
   const watching = jobs.filter((j) => j.enabled && j.schedules.length > 0)
@@ -107,19 +101,14 @@ export function MachineDisks() {
   const shown = all ? rows : rows.slice(0, Math.max(SHOWN, rows.filter((r) => !r.d || r.d.low).length))
   return (
     <Card title="Disks of the machines" className="store-card" actions={<>
-      {canWrite && <button disabled={!!busy} onClick={ask}>{busy === 'ask' ? 'Checking…' : 'Check now'}</button>}
+      {canWrite && <button disabled={busy} onClick={ask}>{busy ? 'Checking…' : 'Check now'}</button>}
     </>}>
       <ErrorBox error={error} />
       {watching.length > 0
-        ? <p className="muted small">Watched by {watching.map((j, i) => <span key={j.id}>{i > 0 && ', '}<a href={`#/jobs/def/${j.id}`}>{j.name}</a> ({j.schedules.map(describeCron).join(', ')})</span>)}. Who hears of it is set under <a href="#/settings">Settings › Notifications</a>.</p>
+        ? <p className="muted small">Watched by {watching.map((j, i) => <span key={j.id}>{i > 0 && ', '}<a href={`#/jobs/def/${j.id}`}>{j.name}</a> ({j.schedules.map(describeCron).join(', ')})</span>)}. <a href="#/checks">Checks</a> switches it off and says who is told.</p>
         : jobs.length > 0
           ? <p className="muted small">The job <a href={`#/jobs/def/${jobs[0].id}`}>{jobs[0].name}</a> checks this, but it has no schedule or is switched off.</p>
-          : canWrite && (
-            <div className="row gap center between wrap">
-              <p className="muted small">Nobody is warned yet when a disk runs full. This creates the job <code>{WATCH_JOB}</code>, which checks every machine and storage each hour and warns from 85%.</p>
-              <button className="primary" disabled={!!busy} onClick={watch}>{busy === 'watch' ? 'Creating…' : 'Warn me'}</button>
-            </div>
-          )}
+          : <p className="muted small">Nobody is warned yet when a disk runs full. Switch it on under <a href="#/checks">Checks</a>.</p>}
       {rows.length === 0 ? <p className="muted">Not checked yet.</p> : (
         <ul className="store-list">
           {shown.map(({ m, d }) => d ? (

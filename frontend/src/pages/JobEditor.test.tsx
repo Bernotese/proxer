@@ -32,6 +32,7 @@ beforeEach(async () => {
     machines: async () => [{ name: 'web01', kind: 'vm', address: '10.0.0.5', tags: [] }],
     integrations: async () => ({ integrations: [{ id: 'nas', name: 'NAS', label: 'TrueNAS', capabilities: ['nas'] }, { id: 'pbs', name: 'PBS', label: 'PBS', capabilities: ['backup'] },
       { id: 'lab', name: 'Lab', label: 'Pi-hole', capabilities: ['dns'], config: { zone: 'lab.example' } }, { id: 'npm', name: 'NPM', label: 'NPM', capabilities: ['proxy'] }] }),
+    jobDefs: async () => ({ jobs: [], broken: {} }),
     nas: async () => ({ id: 'nas', nfs: [], report: null }),
     saveJobDef: async (j: unknown) => { saved.push(j as JobDef); return { job: j } },
   })
@@ -41,6 +42,54 @@ beforeEach(async () => {
   await enter(label('ID').querySelector('input')!, 'files')
 })
 afterEach(async () => { await act(async () => root.unmount()); box.remove(); vi.unstubAllGlobals() })
+
+const button = (t: string) => [...document.querySelectorAll('button')].find((b) => b.textContent!.startsWith(t))!
+
+it('offers the actions in groups, each with a line', () => {
+  const select = label('Action').querySelector('select')!
+  expect([...select.querySelectorAll('optgroup')].map((g) => g.label)).toEqual(['Machines', 'Software', 'Updates', 'Network', 'Storage and backups', 'Own steps'])
+  expect(select.selectedOptions[0].textContent).toBe('Configure: Run modules on the guests (check, then fix)')
+})
+
+it('starts from a template, which can be changed, and goes back to an empty job', async () => {
+  const ask = vi.fn(() => false)
+  vi.stubGlobal('confirm', ask)
+  await tick('Weekly upgrade')  // the id typed above would be lost
+  expect(ask).toHaveBeenCalledTimes(1)
+  expect(label('ID').querySelector('input')!.value).toBe('files')
+  ask.mockReturnValue(true)
+  await tick('Weekly upgrade')
+  expect(label('ID').querySelector('input')!.value).toBe('weekly-upgrade')
+  expect(text()).toContain('name the pilot machine')
+  expect(button('Save & commit').disabled).toBe(true)
+  await enter(label('Pilot machine').querySelector('input')!, 'web01')
+  expect(text()).not.toContain('name the pilot machine')
+  await act(async () => { button('Save & commit').click() })
+  expect(saved[0]).toMatchObject({ id: 'weekly-upgrade', triggers: { schedules: ['0 6 * * 0'] } })
+  expect(saved[0].stages[1].steps[0].options).toMatchObject({ pilot: 'web01', health_timeout: 120, prune: true })
+  await tick('Empty job')
+  expect(label('ID').querySelector('input')!.value).toBe('')
+})
+
+it('offers the templates once it knows what to fit them to', async () => {
+  let answer = (_answer: unknown) => {}
+  calls.machines = () => new Promise((r) => { answer = r })
+  await act(async () => { root.render(<JobEditor key="again" />) })
+  const templates = () => document.querySelector<HTMLFieldSetElement>('.job-templates')!
+  expect(templates().disabled).toBe(true)
+  await act(async () => { answer([{ name: 'web01', kind: 'vm', address: null, tags: [], modules: ['ssl'] }]) })
+  expect(templates().disabled).toBe(false)
+  await tick('Renew certificates')
+  await act(async () => { button('Save & commit').click() })
+  expect(saved[0].stages[1].steps[0].hosts.names).toEqual(['web01'])
+})
+
+it('never writes over a job that has the same id', async () => {
+  const save = vi.fn(async (j: unknown) => ({ job: j }))
+  calls.saveJobDef = save
+  await act(async () => { button('Save & commit').click() })
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ id: 'files' }), true)
+})
 
 it('describes a folder on the NAS and its shares in the step', async () => {
   await enter(label('Action').querySelector('select')!, 'nas-share')

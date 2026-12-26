@@ -1108,6 +1108,10 @@ TOOLS: list[Tool] = [
          lambda a: "/api/job-defs/preview-hosts",
          {"all": B, "names": _names("machine names"), "tags": _names("tags"), "exclude": _names("machine names")},
          body=_pick("all", "names", "tags", "exclude"), sample="/api/job-defs/preview-hosts"),
+    Tool("list_checks", "What Proxer checks again and again (drift, updates and vulnerabilities, service checks, disk "
+                        "space, certificates, backups, restore tests): on or off, how often, last run, what it found, "
+                        "which channels are told. `setting` is changed with save_settings (0 = off), `jobs` with "
+                        "save_job_def.", "GET", lambda a: "/api/checks", sample="/api/checks"),
     Tool("list_schedules", "Every cron trigger (job definitions, image rebuilds, the drift interval) with its next "
                            "and last run. A schedule is changed where it lives: the job, the image, the settings.",
          "GET", lambda a: "/api/schedules", sample="/api/schedules"),

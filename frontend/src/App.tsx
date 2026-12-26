@@ -176,6 +176,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
       break
     case 'runs': page = <P.Runs state={route[1]} />; break
     case 'drift': page = <P.DriftPage only={route[1]} />; break
+    case 'checks': page = <P.Checks />; break
     case 'schedules': page = <P.Schedules />; break
     case 'certificates': page = <P.Certificates key={route[1] ?? ''} route={route.slice(1)} />; break
     case 'dns': page = <P.Dns only={route[1]} />; break

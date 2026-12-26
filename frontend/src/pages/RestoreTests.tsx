@@ -10,7 +10,6 @@ import type { JobDef, JobDefOut, RestoreLook, RestoreTest, RestoreTestBrief, Res
 import { ago, describeCron, duration, when } from './jobUtils'
 
 const POLL_MS = 5000
-const JOB_ID = 'restore-test'
 const HOLD = [0, 15, 30, 60]
 
 const RESULT: Record<NonNullable<RestoreTestBrief['result']>, { tone: Tone; word: string; help: string }> = {
@@ -56,55 +55,28 @@ function Network({ problem, command }: { problem: string; command: string | null
   )
 }
 
-const newJob = (): JobDef => ({
-  id: JOB_ID, name: 'Restore test', description: 'Restores the newest backup of two machines as isolated copies, checks them and deletes them.', enabled: true,
-  stages: [{ name: 'Test', steps: [{ name: 'Two machines', action: 'restore-test', hosts: { all: true, names: [], tags: [], exclude: [] }, modules: null, target: null, options: { count: 2 }, continue_on_error: false }] }],
-  triggers: { schedules: ['0 4 * * 0'], api: false }, notify: { discord: null, channels: [] }, params: {},
-})
 const tests = (j: JobDef) => j.stages.some((s) => s.steps.some((x) => x.action === 'restore-test'))
 
-/** Off until somebody switches it on: a job of its own, which can be changed like every other one. */
-function Schedule({ canWrite }: { canWrite: boolean }) {
+/** Whether tests run by themselves. Switched on and off on the page Checks. */
+function Schedule() {
   const [jobs, setJobs] = useState<JobDefOut[] | null>(null)
-  const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const load = useCallback(() => api.jobDefs().then((r) => setJobs(r.jobs)).catch((e) => setError((e as Error).message)), [])
-  useEffect(() => { void load() }, [load])
+  useEffect(() => { api.jobDefs().then((r) => setJobs(r.jobs)).catch((e) => setError((e as Error).message)) }, [])
   if (!jobs) return error ? <ErrorBox error={error} /> : null
-  const mine = jobs.map((j) => j.job).filter((j) => tests(j) && j.triggers.schedules.length > 0)
-  const active = mine.filter((j) => j.enabled)
-  // a job with the id of the switch that somebody turned into something else is not touched
-  const taken = jobs.some((j) => j.job.id === JOB_ID && !mine.includes(j.job))
-  const toggle = async (on: boolean) => {
-    setBusy(true); setError(null)
-    try {
-      const change = on ? (mine.length ? [mine.find((j) => j.id === JOB_ID) ?? mine[0]] : [newJob()]) : active
-      for (const j of change) await api.saveJobDef({ ...j, enabled: on })
-      await load()
-    } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
-  }
-  const shown = active.length ? active : mine
-  return (
-    <div className="stack tight">
-      <label className="check"><input type="checkbox" checked={active.length > 0} disabled={!canWrite || busy || (taken && !mine.length)} onChange={(e) => void toggle(e.target.checked)} /> Test backups on a schedule</label>
-      <p className="muted small">
-        {shown.length > 0 ? shown.map((j, i) => <span key={j.id}>{i > 0 && ', '}<a href={`#/jobs/def/${encodeURIComponent(j.id)}`}>{j.name || j.id}</a> {j.triggers.schedules.map(describeCron).join(', ')}</span>)
-          : taken ? <>The job <a href={`#/jobs/def/${JOB_ID}`}>{JOB_ID}</a> has no restore test on a schedule. Add one there.</>
-            : 'Two machines every Sunday at 04:00, those that have waited longest for a test. You can change the job afterwards.'}
-      </p>
-      <ErrorBox error={error} />
-    </div>
-  )
+  const active = jobs.map((j) => j.job).filter((j) => j.enabled && tests(j) && j.triggers.schedules.length > 0)
+  return active.length > 0
+    ? <p className="muted small">Tests run by themselves: {active.map((j, i) => <span key={j.id}>{i > 0 && ', '}<a href={`#/jobs/def/${encodeURIComponent(j.id)}`}>{j.name || j.id}</a> {j.triggers.schedules.map(describeCron).join(', ')}</span>)}. Switched off under <a href="#/checks">Checks</a>.</p>
+    : <p className="muted small">No backup is tested by itself yet. Switch it on under <a href="#/checks">Checks</a>.</p>
 }
 
-export function RestoreTestsCard({ data, canWrite, limited, onTest }: { data: RestoreTestList; canWrite: boolean; limited: boolean; onTest?: () => void }) {
+export function RestoreTestsCard({ data, limited, onTest }: { data: RestoreTestList; limited: boolean; onTest?: () => void }) {
   const [all, setAll] = useState(false)
   const rows = all ? data.tests : data.tests.slice(0, 6)
   return (
     <Card title="Restore tests" actions={onTest && !data.network && <button type="button" onClick={onTest}>Test a backup…</button>}>
       <p className="muted small">A test restores the newest backup as a copy without a network, starts it, checks it, writes a report and deletes the copy. The machine itself keeps running.</p>
       {data.network && <Network problem={data.network} command={data.command} />}
-      {!limited && <Schedule canWrite={canWrite} />}
+      {!limited && <Schedule />}
       {rows.length > 0 && (
         <table className="table fold">
           <thead><tr><th>Machine</th><th>Result</th><th>Tested</th><th>Backup of</th><th>Ready after</th></tr></thead>

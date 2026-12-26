@@ -1,0 +1,81 @@
+[
+  {
+    "title": "Nightly update check",
+    "text": "Looks for pending packages, newer container images and known vulnerabilities on every machine. Installs nothing.",
+    "main": "updates",
+    "told_by": ["updates"],
+    "job": {
+      "id": "update-check",
+      "name": "Nightly update check",
+      "description": "Looks for updates and known vulnerabilities on every machine. Installs nothing.",
+      "stages": [{"name": "Check", "steps": [{"name": "All machines", "action": "updates"}]}],
+      "triggers": {"schedules": ["0 5 * * *"]}
+    }
+  },
+  {
+    "title": "Weekly upgrade with a pilot machine",
+    "text": "Installs updates every Sunday: one machine first, the others one by one once it is healthy. A disk that is almost full stops it before.",
+    "main": "upgrade",
+    "told_by": ["run_failed"],
+    "job": {
+      "id": "weekly-upgrade",
+      "name": "Weekly upgrade",
+      "description": "Checks the disks, updates the pilot machine and then the others one by one. The first machine that fails stops it.",
+      "stages": [
+        {"name": "Check", "steps": [{"name": "Disk space", "action": "space-check", "options": {"max_used": 85, "storages": false}}]},
+        {"name": "Upgrade", "steps": [{"name": "Pilot, then the others", "action": "upgrade",
+          "options": {"apt": true, "docker": true, "prune": true, "reboot": false, "pilot": "", "health_timeout": 120}}]}
+      ],
+      "triggers": {"schedules": ["0 6 * * 0"]}
+    }
+  },
+  {
+    "title": "Backup of all machines with a restore test",
+    "text": "Backs up every machine each night, then restores one backup as an isolated copy to see that it works: the machine that has waited longest.",
+    "main": "vm-backup",
+    "told_by": ["backup_failed", "run_failed"],
+    "job": {
+      "id": "nightly-backup",
+      "name": "Nightly backup",
+      "description": "Backs up every machine, then tests the backup of the one that has waited longest for a test.",
+      "stages": [
+        {"name": "Backup", "steps": [{"name": "All machines", "action": "vm-backup"}]},
+        {"name": "Test", "steps": [{"name": "One machine", "action": "restore-test", "options": {"count": 1}}]}
+      ],
+      "triggers": {"schedules": ["0 1 * * *"]}
+    }
+  },
+  {
+    "title": "Renew certificates and roll them out",
+    "text": "Renews the certificates that are due, then brings them to the machines that use them and to the reverse proxy.",
+    "main": "certificate",
+    "told_by": ["certificate_failed", "run_failed"],
+    "machines_with": "ssl",
+    "job": {
+      "id": "renew-certificates",
+      "name": "Renew certificates",
+      "description": "Renews the certificates that are due and rolls them out. The machines get all modules of their spec, not only the certificate.",
+      "stages": [
+        {"name": "Renew", "steps": [{"name": "Certificates that are due", "action": "certificate"}]},
+        {"name": "Roll out", "steps": [
+          {"name": "Machines with a certificate", "action": "configure", "hosts": {"all": false}},
+          {"name": "Reverse proxy", "action": "proxy-apply"}
+        ]}
+      ],
+      "triggers": {"schedules": ["15 3 * * *"]}
+    }
+  },
+  {
+    "title": "Disk space",
+    "text": "Looks every hour how full the disks of the machines and the storages of Proxmox are, and fails from 85%.",
+    "main": "space-check",
+    "told_by": ["space_low", "run_failed"],
+    "job": {
+      "id": "disk-space",
+      "name": "Disk space",
+      "description": "Warns when a machine or a storage of Proxmox runs out of space.",
+      "stages": [{"name": "check", "steps": [{"name": "space", "action": "space-check", "options": {"max_used": 85}}]}],
+      "triggers": {"schedules": ["0 * * * *"]}
+    }
+  }
+]
