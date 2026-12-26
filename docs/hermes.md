@@ -148,6 +148,8 @@ approvals:
     "mcp__proxer__save_*": ask
     "mcp__proxer__delete_*": ask
     "mcp__proxer__change_*": ask
+    "mcp__proxer__rename_*": ask
+    "mcp__proxer__tag_*": ask
     "mcp__proxer__create_*": ask
     "mcp__proxer__add_dns_*": ask
     "mcp__proxer__add_proxy_*": ask

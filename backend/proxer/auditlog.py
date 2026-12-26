@@ -61,6 +61,8 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "POST /api/vms": ("machine", "Added machine"),
     "PUT /api/vms/{name}": ("machine", "Saved machine"),
     "DELETE /api/vms/{name}": ("machine", "Removed machine from the spec:"),
+    "POST /api/machines/{name}/rename": ("machine", "Renamed machine"),
+    "POST /api/machines/tags": ("machine", "Changed the tags of"),
     "POST /api/vms/{name}/manage": ("machine", "Took over machine"),
     "POST /api/import/vms": ("machine", "Imported machines from Proxmox:"),
     "POST /api/drift/adopt": ("machine", "Adopted the value of Proxmox for"),
@@ -333,6 +335,8 @@ class AuditLog:
         given = [k for k in ("allow_destroy", "allow_replace", "force", "all") if job.options.get(k) is True]
         if job.action == "power" and job.options.get("action"):
             given.insert(0, str(job.options["action"]))
+        if len(several := job.options.get("machines") or []) > 0:
+            given.append(", ".join(several))
         if job.options.get("module"):
             given.insert(0, f"module {job.options['module']}")
         if job.action == "vm-restore":  # overwrites the machine: from which backup

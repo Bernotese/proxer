@@ -142,7 +142,8 @@ ACTIONS: dict[str, tuple[str, str]] = {  # action -> (what target names, what it
     "destroy": ("a VM (required unless options.all)", "Destroy the VM on Proxmox. Its spec file stays."),
     "drift": ("-", "Compare spec and reality (Proxmox; guests of machines with guest_drift). Result: get_drift."),
     "image-build": ("an image id, or none for every image", "Download the cloud image, build the template."),
-    "power": ("a VM (required)", "Start, stop, shut down, reboot or reset the VM."),
+    "power": ("a VM, or none with options.machines", "Start, stop, shut down, reboot or reset the VM. machines = "
+              "several by name; one that fails does not stop the others."),
     "updates": ("a machine, or none for all", "Check pending apt and Docker updates and scan for known "
                 "vulnerabilities. Installs nothing. Result: get_updates, get_vulnerabilities."),
     "upgrade": ("a machine, or none with options.all", "Install updates (apt, Docker images, compose stacks)."),
@@ -166,6 +167,8 @@ ACTIONS: dict[str, tuple[str, str]] = {  # action -> (what target names, what it
                   "when it runs on a machine of the workspace. Removes no backup itself."),
     "vm-backup": ("a VM, or none for every one", "Back it up with Proxmox (vzdump) to the backup storage. The machine "
                   "of the backup server is left out. Result: list_backups."),
+    "vm-rename": ("a machine by its new name (required)", "Bring a new name to Proxmox and the DNS servers. "
+                  "rename_machine starts it; start it again when it failed. old = the name it had."),
     "vm-restore": ("a machine (required)", "Overwrite the machine with one of its backups: shut it down, back up the "
                    "current state (save), restore in place, start, ask its services. Ask the user first: what was "
                    "written since that backup is gone from the machine. backup = a volid of list_backups."),
@@ -270,6 +273,23 @@ TOOLS: list[Tool] = [
     Tool("delete_vm", "Remove a VM or container from the spec. It keeps running on Proxmox until an apply with "
                       "allow_destroy removes it.", "DELETE", lambda a: f"/api/vms/{_q(a['name'])}",
          {"name": S}, ["name"], sample="/api/vms/x", read_only=False, destructive=True),
+    Tool("copy_vm", "A draft for another machine like this one, for save_vm with create=true: a free name, without VM "
+                    "ID, MAC addresses, fixed addresses and further DNS names. notes says what is not copied (apps, "
+                    "stored secrets) and which jobs would run on the copy. Saves nothing.",
+         "GET", lambda a: f"/api/vms/{_q(a['name'])}/copy", {"name": S}, ["name"], sample="/api/vms/x/copy"),
+    Tool("rename_machine", "Give a VM, container or physical host another name: its file, all jobs, apps, connections "
+                           "and groups that name it, its secrets and approvals, in one commit; then a run (`run` in "
+                           "the answer) renames it on Proxmox and moves its DNS record. mentions = free texts that "
+                           "still have the old name. Refused while a run is going. Ask the user first.",
+         "POST", lambda a: f"/api/machines/{_q(a['name'])}/rename", {"name": S, "new_name": S}, ["name", "new_name"],
+         body=lambda a: {"name": a["new_name"]}, sample="/api/machines/x/rename", read_only=False, destructive=True),
+    Tool("tag_machines", "Add and remove tags on several machines at once (one commit). Tags decide which jobs reach a "
+                         "machine: look at the jobs' host scopes before.",
+         "POST", lambda a: "/api/machines/tags",
+         {"machines": {"type": "array", "items": S}, "add": {"type": "array", "items": S},
+          "remove": {"type": "array", "items": S}}, ["machines"],
+         body=lambda a: {k: a[k] for k in ("machines", "add", "remove") if k in a}, sample="/api/machines/tags",
+         read_only=False),
     Tool("list_container_templates", "The system templates of Proxmox a container can be made from (its image).",
          "GET", lambda a: "/api/container-templates", sample="/api/container-templates"),
     Tool("list_hosts", "Physical hosts (machines Proxmox does not know, reached over SSH) with their modules, the "
@@ -560,6 +580,8 @@ TOOLS: list[Tool] = [
                       "options.pilot = a machine name stages it: that machine first, a health check of at most "
                       "options.health_timeout seconds, then the others one by one, stopping at the first failure), "
                       "image-build (target = image id), power (options.action = start|stop|shutdown|reboot|reset), "
+                      "(power, updates, configure and check take options.machines = [names] instead of a target for "
+                      "several machines in one run) "
                       "destroy, dns-check (DNS records of the connections: what is missing, different or in "
                       "conflict; read-only) and dns-apply (create and update them; target = connection id), "
                       "proxy-check and proxy-apply (proxy hosts and certificates of a proxy connection, the same "
@@ -591,8 +613,8 @@ TOOLS: list[Tool] = [
          {"action": {"type": "string", "enum": ["plan", "apply", "configure", "check", "deploy", "destroy", "drift",
                                                 "image-build", "power", "updates", "upgrade", "dns-check",
                                                 "dns-apply", "proxy-check", "proxy-apply", "nas-check",
-                                                "nas-apply", "pbs-check", "pbs-apply", "vm-backup", "vm-restore",
-                                                "restore-test",
+                                                "nas-apply", "pbs-check", "pbs-apply", "vm-backup", "vm-rename",
+                                                "vm-restore", "restore-test",
                                                 "certificate", "service-check", "space-check",
                                                 "module-remove", "app-install",
                                                 "app-remove"]},

@@ -91,6 +91,11 @@ class RestoreTests:
             self.save(rep)
             return rep
 
+    def rename(self, old: str, new: str) -> None:
+        with self._lock:
+            for rep in [r for r in self.all() if r["machine"] == old]:
+                self.save({**rep, "machine": new})
+
     def prune(self) -> None:
         seen: dict[str, int] = {}
         for r in self.all():

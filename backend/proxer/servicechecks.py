@@ -83,6 +83,11 @@ class ServiceChecks:
         with self._lock:
             self._path(name).unlink(missing_ok=True)
 
+    def rename(self, old: str, new: str) -> None:
+        with self._lock:
+            if self._path(old).exists():
+                self._path(old).replace(self._path(new))
+
     def drop(self, name: str, module: str) -> None:
         """A module of the machine is gone, and so are its checks (those a job set up for it stay)."""
         with self._lock:

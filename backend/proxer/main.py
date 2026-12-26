@@ -98,6 +98,7 @@ from .integrations import IntegrationError
 from .ipam import Ipam, IpamError
 from .ipam_api import register as register_ipam
 from .jobs import DONE, Action, Job, JobBusy, JobRunner
+from .machines_api import register as register_machines
 from .mcp import McpServer, asgi_call
 from .mcp import _error as mcp_error
 from .models import (
@@ -321,6 +322,14 @@ def _apply_log_level() -> None:
         log.warning("cannot read the log level from the settings: %s", type(e).__name__)
 
 
+def _resume_rename() -> None:
+    """Finish a rename that was cut off, before anything reads the workspace or can run."""
+    try:
+        renamer.resume()
+    except Exception:  # noqa: BLE001 - Proxer must start; the same rename sent again goes on with it
+        log.exception("the interrupted rename of a machine is not finished: send the same rename again")
+
+
 def _resume_restores() -> None:
     """Finish the restores Proxmox went on with while Proxer was stopped, before anything else can run."""
     for note in restore.interrupted(store.state_dir):
@@ -349,9 +358,10 @@ async def lifespan(_: FastAPI):
                     "reverse proxy that does the login.")
     if not auth.configured and not AUTH_DISABLED:
         log.warning("no admin password set yet: run `proxer passwd`")
+    runner.load()
+    _resume_rename()
     store.commit("proxer: update workspace")
     _pin_endpoint()
-    runner.load()
     for kind, broken in (("vms", store.broken_vms()), ("hosts", store.broken_hosts()),
                          ("images", store.broken_images()),
                          ("jobs", store.broken_jobdefs()), ("integrations", store.broken_integrations()),
@@ -1633,6 +1643,8 @@ put_host = register_hosts(
     forget=lambda name: access.forget(machine=name))
 
 
+renamer = register_machines(app, store=store, engine=engine, runner=runner, access=access, commit=_commit,
+                            actor=_actor)
 register_oidc(app, oidc=oidc, auth=auth, set_session=_set_session, actor=_actor, audit=vault.audit,
               off=AUTH_DISABLED)
 register_access(app, access=access, actor=_actor, audit=lambda *a, **kw: vault.audit(*a, **kw),

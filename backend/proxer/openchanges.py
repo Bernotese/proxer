@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 from collections.abc import Callable, Collection, Iterable
 from pathlib import Path
@@ -27,7 +28,7 @@ from .engine.modules import Module, ModuleMap, RunResult
 from .engine.vms import Plan, VMPlan, desired_state, nic_index, spec_field
 from .grants import names_in_inputs, version_of
 from .models import VM, Host, Machine, Settings
-from .store import BASELINE_SECRETS, Store, input_secret_name
+from .store import BASELINE_SECRETS, INPUTS_PREFIX, Store, input_secret_name
 
 log = logging.getLogger(__name__)
 FILE = "rolled-out.json"
@@ -126,6 +127,29 @@ class OpenChanges:
 
     def destroyed(self, name: str) -> None:
         self._edit(lambda d: d.__setitem__(name, {"exists": False, "guest": {}}))
+
+    def renamed(self, old: str, new: str | None) -> None:
+        """The note goes with the machine (None: away), and so do the names of its secret inputs in every note."""
+        def change(d: dict[str, dict]) -> None:
+            if old in d:
+                e = d.pop(old)
+                if new:
+                    d[new] = e
+            if new:
+                notes = re.sub(rf"(?<![A-Za-z0-9_./-]){INPUTS_PREFIX}{re.escape(old)}/", f"{INPUTS_PREFIX}{new}/",
+                               json.dumps(d))
+                d.clear()
+                d.update(json.loads(notes))
+        self._edit(change)
+
+    def name_applied(self, name: str, s: Settings) -> None:
+        """Proxmox has the machine's name now; whatever else is open stays open."""
+        vm = self.store.try_vm(name)
+
+        def change(d: dict[str, dict]) -> None:
+            if vm and "infra" in d.get(name, {}):
+                d[name]["infra"]["name"] = infra_of(vm, s, self.proxer_key())["name"]
+        self._edit(change)
 
     def orphan_gone(self, name: str, vmid: int) -> None:
         """The VM of a machine that had left the spec is destroyed. A new machine may have the name by now."""

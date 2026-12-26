@@ -135,13 +135,16 @@ def changed_fields(old: Machine, new: Machine) -> list[str]:
 # --- runs --------------------------------------------------------------------------------------
 def run_machines(action: str, target: str | None, jobdef: JobDef | None = None,
                  machines: Callable[[], list[Machine]] = list,
-                 app_machines: Callable[[str], list[str] | None] = lambda _: None) -> list[str] | None:
+                 app_machines: Callable[[str], list[str] | None] = lambda _: None,
+                 options: dict[str, Any] | None = None) -> list[str] | None:
     """The machines a run works on. None: it is not (only) about machines it names, such as a run on
     everything, a drift check, an image build or a job with such a step."""
     if action in APP_ACTIONS:  # the target is an app
         return app_machines(target or "")
     if jobdef is None:
-        return [target] if target and action in MACHINE_ACTIONS else None
+        if action not in MACHINE_ACTIONS:
+            return None
+        return [target] if target else (options or {}).get("machines")  # several, named one by one
     from .pipelines import SCOPED, _structure
 
     out: list[str] = []
@@ -263,6 +266,20 @@ class Access:
             if not limited:
                 for g in data["groups"].values():
                     g["access"] = [a for a in g["access"] if a["subject"] != subject]
+            self._save(data)
+
+    def rename(self, old: str, new: str) -> None:
+        """A machine with another name stays in its groups."""
+        with self._lock:
+            try:
+                data = self._load()
+            except ValueError as e:
+                log.warning("%s cannot be read (%s): %s stays in it", self.path, e, old)
+                return
+            if not any(old in g["machines"] for g in data["groups"].values()):
+                return
+            for g in data["groups"].values():
+                g["machines"] = sorted({new if m == old else m for m in g["machines"]})
             self._save(data)
 
     def forget(self, subject: str | None = None, machine: str | None = None) -> None:

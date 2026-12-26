@@ -128,6 +128,13 @@ class VMPlan:
     config: dict = field(default_factory=dict)  # raw Proxmox config of an existing VM
     status: str | None = None
 
+    @property
+    def new_cloudinit(self) -> bool:
+        """Whether the changes give the guest other cloud-init data. Its name is the host name in them."""
+        fields = {c.field for c in self.changes if c.kind == "update"}
+        drive = any("cloudinit" in str(v) for k, v in self.config.items() if DISK_KEYS.match(k))
+        return not self.vm.is_container and (any(is_cloudinit(f) for f in fields) or "name" in fields and drive)
+
 
 @dataclass
 class Plan:
@@ -660,7 +667,7 @@ def diff(vm: VM, vmid: int, want: dict, have: dict) -> list[Change]:
             out.append(Change(vm.name, "start" if desired else "stop", key, current, desired, vmid=vmid))
             continue
         reboot = key in ct.REBOOT_FIELDS if vm.is_container else \
-            key in REBOOT_FIELDS or key.startswith("ipconfig")
+            key in REBOOT_FIELDS or key.startswith("ipconfig") or key == "name" and not vm.imported
         note = "takes effect after a reboot" if reboot and running else ""
         out.append(Change(vm.name, "update", key, current, desired, vmid=vmid, note=note))
     # Cards Proxmox has but the spec no longer lists: removed (a change, never a replace).
@@ -987,7 +994,7 @@ class VMApplier:
             # Proxmox changes the config of a VM in a task (POST), that of a container at once (PUT only).
             write = self.c.put if vm.is_container else self.c.post
             self.c.wait_task(vp.node, write(f"{base}/config", **data), timeout=self.opts.task_timeout)
-            if not vm.is_container and any(is_cloudinit(c.field) for c in vp.changes):
+            if vp.new_cloudinit:
                 try:
                     self.c.put(f"{base}/cloudinit")
                 except ProxmoxError as e:

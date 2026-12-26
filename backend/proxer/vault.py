@@ -38,7 +38,7 @@ import secrets
 import string
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -594,6 +594,24 @@ class Vault:
             entries[new] = dict(entries.pop(old), name=new, updated_by=source)
         self.audit("rename", new, source, old=old)
         return True
+
+    def rename_prefix(self, old: str, new: str, grants: Callable[[dict[str, Any]], None],
+                      source: str = "user") -> int:
+        """Move every entry below ``old`` to ``new`` and let ``grants`` change the approvals, in one write. Entries
+        that are there already under the new name stay (a move that was cut off is finished)."""
+        moved = []
+        with self._edit_state() as state:
+            entries = state["entries"]
+            for name in [n for n in entries if n.startswith(old)]:
+                target = new + name[len(old):]
+                entry = entries.pop(name)
+                entries.setdefault(target, dict(entry, name=target, updated_by=source))
+                moved.append((name, target))
+            if isinstance(state.get("grants"), dict):
+                grants(state["grants"])
+        for name, target in moved:
+            self.audit("rename", target, source, old=name)
+        return len(moved)
 
     def delete_prefix(self, prefix: str, source: str = "user") -> int:
         with self._edit() as entries:

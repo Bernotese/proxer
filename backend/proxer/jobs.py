@@ -9,10 +9,12 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import os
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -29,7 +31,7 @@ log = logging.getLogger(__name__)
 Action = Literal["plan", "apply", "configure", "check", "deploy", "destroy", "drift", "image-build", "power",
                  "updates", "upgrade", "dns-check", "dns-apply", "proxy-check", "proxy-apply", "nas-check", "nas-apply",
                  "pbs-check", "pbs-apply", "vm-backup", "vm-restore", "restore-test", "certificate", "service-check",
-                 "space-check",
+                 "space-check", "vm-rename",
                  "module-remove", "app-install", "app-remove"]
 Status = Literal["queued", "running", "succeeded", "failed", "cancelled"]
 DONE = ("succeeded", "failed", "cancelled")
@@ -296,6 +298,27 @@ class JobRunner:
     def busy(self) -> bool:
         return any(j.status in ("queued", "running") for j in self.all())
 
+    @contextmanager
+    def quiet(self) -> Iterator[None]:
+        """No run is going and none starts inside the block; JobBusy when one is (or waits). Take the store's lock
+        first when both are needed."""
+        with self._lock:
+            if active := next((j for j in self.jobs.values() if j.status not in DONE), None):
+                raise JobBusy(active)
+            yield
+
+    def renamed(self, old: str, new: str) -> None:
+        """The runs of a machine stay with it: who may see them goes by its name. Their targets and logs keep the
+        name it had."""
+        with self._lock:
+            for job in [j for j in self.jobs.values() if old in (j.machines or [])]:
+                job.machines = [new if m == old else m for m in job.machines or []]
+                path = self.jobs_dir / f"{job.id}.json"
+                at = _mtime(path)
+                self._save(job)
+                if at and path.exists():
+                    os.utime(path, (at, at))  # the oldest runs go first, by this time
+
     def runs_of(self, job_id: str) -> list[Job]:
         return sorted((j for j in self.all() if j.job_def == job_id), key=lambda j: -j.created)
 
@@ -307,9 +330,15 @@ class JobRunner:
             if action == "pbs-apply" and options:
                 raise ValueError("options: the rules of a backup server are set in a step of a job or in the "
                                  "connection, not for one run")
-        machines = run_machines(action, target, jobdef, self.engine.store.list_machines, self._app_machines)
+        machines = run_machines(action, target, jobdef, self.engine.store.list_machines, self._app_machines, options)
         limit = self.access(actor)
         check_run(limit, action, options or {}, machines)  # AccessDenied before anything is touched
+        if several := (options or {}).get("machines"):
+            if target:
+                raise ValueError("options.machines: name one machine as the target, or several here, not both")
+            known = {m.name for m in self.engine.store.list_machines()}
+            if gone := [n for n in several if n not in known]:
+                raise ValueError(f"no machine named {', '.join(gone)} in the spec")
         with self._lock:
             if self.busy():
                 raise JobBusy(next((j for j in self.jobs.values() if j.status in ("queued", "running")), None))
@@ -356,7 +385,7 @@ class JobRunner:
         except Exception as err:  # noqa: BLE001 - only a link; never a reason not to run
             log.debug("job %s: the workspace commit is unknown: %s", job.id, type(err).__name__)
         o = job.options
-        names = [job.target] if job.target else None
+        names = [job.target] if job.target else o.get("machines")  # several machines named: only those
         physical = bool(job.target) and job.action != "pipeline" and e.store.try_host(job.target) is not None
         try:
             ok = True
@@ -404,9 +433,9 @@ class JobRunner:
                     raise JobFailed("image-build needs a target image")
                 e.build_image(job, job.target)
             elif job.action == "power":
-                if not job.target:
-                    raise JobFailed("power needs a target VM")
-                e.power(job, job.target, str(o.get("action", "start")))
+                if not names:
+                    raise JobFailed("power needs a target VM, or options.machines")
+                ok = e.power_all(job, names, str(o.get("action", "start")))
             elif job.action == "updates":
                 reps = e.updates_check(job, names, vulns=o.get("vulns", True) is not False)
                 ok = not any(rep.get("error") for rep in reps)
@@ -437,6 +466,10 @@ class JobRunner:
                 ok = e.pbs(job, names, apply=job.action == "pbs-apply")
             elif job.action == "vm-backup":
                 ok = e.vm_backup(job, names, o)
+            elif job.action == "vm-rename":
+                if not job.target:
+                    raise JobFailed("vm-rename needs a target machine")
+                ok = e.renamed(job, job.target, str(o.get("old") or ""))
             elif job.action == "vm-restore":
                 if not job.target:
                     raise JobFailed("vm-restore needs a target machine")

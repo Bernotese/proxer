@@ -43,11 +43,11 @@ from .updates import (
 )
 from .vms import (
     ApplyOptions,
+    Change,
     Plan,
     VMApplier,
     VMPlan,
     api_of,
-    is_cloudinit,
     is_managed,
     needed_tags,
     nic_mac,
@@ -222,8 +222,7 @@ class Engine:
                 failed.extend(applier.failed)
             self.open.applied(applier.done, s)
             for vp in p.vms:
-                if vp.exists and not vp.vm.is_container and vp.vm.name not in applier.failed and any(
-                        ch.kind == "update" and is_cloudinit(ch.field) for ch in vp.changes):
+                if vp.exists and vp.new_cloudinit and vp.vm.name not in applier.failed:
                     self.expect_new_host_key(vp.vm.name, vp.vmid)
             if applier.destroyed:  # VMs removed from the spec: forget their address and host key too
                 with self.store.lock:
@@ -311,6 +310,78 @@ class Engine:
             return ok
         finally:
             c.close()
+
+    def renamed(self, r: Reporter, name: str, old: str) -> bool:
+        """Bring the new name of a machine to Proxmox and to the DNS servers (rename.py changed the workspace
+        before). Nothing else that is open gets rolled out. Can be repeated; an apply and a dns-apply do the same."""
+        vm = self.store.get_machine(name)
+        if vm is None:
+            raise EngineError(f"no machine named {name} in the spec")
+        ok = isinstance(vm, Host) or self._name_on_proxmox(r, name)
+        return self._names_in_dns(r, vm, old) and ok
+
+    def _name_on_proxmox(self, r: Reporter, name: str) -> bool:
+        c = self.client()
+        try:
+            s, p = self.store.load_settings(), self.plan(c)
+            vp = next((x for x in p.vms if x.vm.name == name), None)
+            if vp is None or not vp.exists and not any(ch.kind == "error" for ch in vp.changes):
+                r.log(f"– {name}: not on Proxmox yet, nothing to rename there")
+                return True
+            # Only what stands in the way of the name; whatever else is open stays open.
+            vp.changes = [ch for ch in vp.changes if ch.kind in ("unmanaged", "error") and ch.field is None]
+            if not vp.changes and (now := vp.actual.get("name")) != name:
+                vp.changes = [Change(name, "update", "name", now, name, vmid=vp.vmid,
+                                     note="the guest takes its new host name after a reboot")]
+            if not vp.changes:
+                r.log(f"✔ {name}: has its name on Proxmox")
+                return True
+            applier = VMApplier(c, s, self.proxer_key(), r, lambda *_: None, lambda *_: None,
+                                ApplyOptions(wait_for_ip=False))
+            ok = applier.run(Plan(vms=[vp]))
+            if applier.done and vp.new_cloudinit:
+                self.expect_new_host_key(name, vp.vmid)
+            if applier.done:
+                self.open.name_applied(name, s)
+            return ok
+        finally:
+            self.status.clear()
+            c.close()
+
+    def _names_in_dns(self, r: Reporter, vm: Machine, old: str) -> bool:
+        from ..integrations import IntegrationError
+        from .dns import DnsRunner, names_after_rename
+
+        ok = True
+        dns = DnsRunner(self.store, self.address, _actor(r))
+        for integ in dns.targets(None):
+            try:
+                names = names_after_rename(self.store, integ, vm, old)
+            except IntegrationError as e:
+                r.log(f"✘ {integ.id}: {e}")
+                ok = False
+                continue
+            if names:
+                report = dns.one(r, integ, apply=True, only=names)
+                ok = ok and not report["error"] and not report["failed"]
+        return ok
+
+    def power_all(self, r: Reporter, names: list[str], action: str) -> bool:
+        """One after the other; a machine that does not do it is no reason to leave out the others."""
+        if len(names) == 1:
+            self.power(r, names[0], action)
+            return True
+        failed = []
+        for name in names:
+            if cancelled(r):
+                r.log("! cancelled: the remaining machines are left as they are")
+                break
+            try:
+                self.power(r, name, action)
+            except (EngineError, ProxmoxError) as e:
+                r.log(f"✘ {e}" if name in str(e) else f"✘ {name}: {e}")
+                failed.append(name)
+        return not failed
 
     def power(self, r: Reporter, name: str, action: str) -> None:
         if self.store.try_host(name):

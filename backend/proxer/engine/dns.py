@@ -157,6 +157,19 @@ def rule_names(store: Any, cfg: DnsConfig, rule: MachineRecords) -> dict[str, st
     return {n: m for m in resolve_hosts(rule.hosts, list(vms.values())) for n in vm_names(vms[m], cfg, rule.pattern)}
 
 
+def names_after_rename(store: Any, integ: Integration, vm: Machine, old: str) -> set[str]:
+    """The names a connection's rules make from the name of this machine, now and when it was named ``old``."""
+    from ..pipelines import resolve_hosts
+
+    cfg = parse_config(provider_class(integ), integ.config)
+    if not isinstance(cfg, DnsConfig):
+        return set()
+    rules = ([cfg.machines] if cfg.machines.enabled else []) + [rule for _, rule in job_dns(store, integ.id).rules]
+    machines = store.list_machines()
+    return {vm_names(m, cfg, rule.pattern)[0] for rule in rules if vm.name in resolve_hosts(rule.hosts, machines)
+            for m in ([vm, vm.model_copy(update={"name": old})] if old else [vm])}
+
+
 def other_place(app: App, names: dict[str, str]) -> bool:
     """Whether one of these names of machines is the app's, and would point somewhere else than the app does."""
     a = app.address

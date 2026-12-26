@@ -124,6 +124,13 @@ class SpaceState:
             if data["machines"].pop(name, None) is not None:
                 self._save(data)
 
+    def rename(self, old: str, new: str) -> None:
+        with self._lock:
+            data = self.load()
+            if old in data["machines"]:
+                data["machines"][new] = data["machines"].pop(old)
+                self._save(data)
+
     def record(self, machine: str | None, disks: list[dict[str, Any]], error: str | None,
                limit: int = SPACE_LIMIT) -> dict[str, Any]:
         """Keep what a check found (``machine`` None: the storages) and return it, with ``new`` on every problem the
