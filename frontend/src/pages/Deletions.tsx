@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { seen } from '../answers'
 import { api } from '../api'
 import { Icon } from '../components/icons'
@@ -23,7 +23,11 @@ export default function Deletions() {
   const [rows, setRows] = useState<Deletion[] | null>(() => seen<Deletion[]>('/api/deletions'))
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
-  const load = useCallback(() => api.deletions().then((r) => { setRows(r); return null }, (e: Error) => e.message), [])
+  const asked = useRef(0) // an answer that was overtaken by a decision or a newer one is not shown
+  const load = useCallback(() => {
+    const mine = ++asked.current
+    return api.deletions().then((r) => { if (mine === asked.current) setRows(r); return null }, (e: Error) => e.message)
+  }, [])
   useEffect(() => {
     load().then(setError)
     const t = window.setInterval(() => { if (!document.hidden) load() }, POLL_MS)
@@ -31,7 +35,7 @@ export default function Deletions() {
   }, [load])
 
   const decide = async (what: 'approve' | 'reject', d: Deletion) => {
-    setBusy(d.id); setError(null)
+    setBusy(d.id); setError(null); asked.current++
     let failed: string | null = null
     try {
       const r = await api.decideDeletion(what, d.id)

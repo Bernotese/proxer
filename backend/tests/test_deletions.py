@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from test_access import group
 from test_api import env, run  # noqa: F401 - env is a pytest fixture
+from test_backups import SETUP, pbs, ready  # noqa: F401
 from test_name_jobs import both, dns, job_with, put, rec  # noqa: F401
 from test_security import _login
 
@@ -252,6 +253,34 @@ def test_only_a_person_with_the_right_decides(built):
         assert olga.post(f"/api/deletions/{i}/approve").json()["status"] == "done"
 
 
+def test_who_decides_about_a_secret(env):  # noqa: F811
+    """Whoever could delete it: the role does not count, the access to its environment does."""
+    c = env
+    api = client(c, "keeper", "secrets")
+    c.put("/api/secret-envs/default", json={"name": "General", "access": [
+        {"subject": "token:keeper", "level": "write"}, {"subject": "user:vera", "level": "write"},
+        {"subject": "user:lisa", "level": "list"}]})
+    for name, role in (("vera", "viewer"), ("lisa", "operator"), ("olga", "operator")):
+        c.post("/api/users", json={"name": name, "password": "long-password", "role": role})
+    c.post("/api/secrets", json={"name": "db", "value": "synthetic-1", "env": "default"})
+    i = waits(api.delete("/api/secrets/db"))
+    with _login(c, "olga", "long-password") as olga:
+        assert olga.get("/api/deletions").json() == []
+        assert olga.get(f"/api/deletions/{i}").status_code == 404
+        assert olga.post(f"/api/deletions/{i}/approve").status_code == 404
+    with _login(c, "lisa", "long-password") as lisa:
+        assert lisa.get(f"/api/deletions/{i}").json()["can_decide"] is False
+        assert lisa.post(f"/api/deletions/{i}/reject").status_code == 403
+    # another value within the same second is another secret
+    c.put("/api/secrets/db", json={"value": "synthetic-2"})
+    with _login(c, "vera", "long-password") as vera:
+        assert vera.post(f"/api/deletions/{i}/approve").json()["status"] == "changed"
+        assert c.get("/api/secrets/db").status_code == 200
+        i = waits(api.delete("/api/secrets/db"))
+        assert vera.post(f"/api/deletions/{i}/approve").json()["status"] == "done"
+    assert c.get("/api/secrets/db").status_code == 404
+
+
 def test_a_token_cannot_free_itself(env):  # noqa: F811
     boss = client(env, "boss", "admin")
     for method, path, body in (
@@ -268,6 +297,41 @@ def test_a_revoked_token_takes_its_requests_along(built):
     c.delete("/api/tokens/agent")
     client(c)  # another one with its name
     assert approve(c, i)["status"] == "changed" and c.get("/api/vms/web01").status_code == 200
+
+
+def test_a_new_token_of_the_same_name_is_another_one(built, monkeypatch):
+    c, api = built, client(built)
+    i = waits(api.delete("/api/vms/web01"))
+    c.delete("/api/tokens/agent")
+    again = client(c)
+    assert again.get("/api/deletions").json() == []
+    assert waits(again.delete("/api/vms/web01")) != i
+    real = deletions.send
+
+    async def swapped(app, d, body, by):  # revoked and made again after the last look
+        return await real(app, {**d, "token_created": 1.0}, body, by)
+    monkeypatch.setattr("proxer.deletions_api.send", swapped)
+    j = waits(again.delete("/api/vms/web01"))
+    assert approve(c, j)["status"] == "failed" and c.get("/api/vms/web01").status_code == 200
+
+
+def test_a_lookup_puts_no_old_setting_back(tmp_path, monkeypatch):
+    """The command line changes a token while the service is writing down when it was used."""
+    from proxer.auth import TokenStore
+    service, cli = TokenStore(tmp_path / "t.json"), TokenStore(tmp_path / "t.json")
+    tok = service.create("agent")
+    used = service._used
+    monkeypatch.setattr(service, "_used", lambda *a: (cli.set_approve_deletes("agent", True), used(*a)))
+    assert service.lookup(tok) and cli.get("agent")["approve_deletes"] and cli.get("agent")["last_used"]
+
+
+def test_a_new_disk_of_a_forgotten_machine_counts(built):
+    c, api = built, client(built)
+    c.delete("/api/vms/web01")
+    i = waits(start(api, "apply", allow_destroy=True))
+    assert any("Disks: scsi0" in x for x in c.get(f"/api/deletions/{i}").json()["lines"])
+    c.pve.vms[100]["config"]["scsi11"] = "local-lvm:vm-100-disk-9,size=50G"
+    assert approve(c, i)["status"] == "changed" and 100 in c.pve.vms
 
 
 def test_a_limited_token_learns_nothing_about_other_machines(built):
@@ -325,6 +389,40 @@ def test_a_job_that_removes(both):  # noqa: F811
     done = approve(c, i)
     assert ended(c, done["run"])["status"] == "succeeded"
     assert {r["name"] for r in c.cf.records} == {"a.example.com"}
+
+
+def test_another_name_in_a_step_is_asked_about(both):  # noqa: F811
+    """The record or host of the old name is not wanted any more; other values for the same name are a change."""
+    c, api = both, client(both)
+    put(c, dns())
+    jd = job_with(c, rec("a", "10.0.0.1"))["job"]
+    step = jd["stages"][0]["steps"][0]
+    assert api.post("/api/job-defs/names/step", json={
+        "step": step, "options": {"name": "a", "value": "10.0.0.9"}}).status_code == 200
+    step["options"] = {"name": "a", "value": "10.0.0.9"}
+    i = waits(api.post("/api/job-defs/names/step", json={"step": step, "options": {"name": "c", "value": "10.0.0.9"}}))
+    assert any("DNS record a" in x for x in c.get(f"/api/deletions/{i}").json()["lines"])
+    other = json.loads(json.dumps(jd))
+    other["stages"][0]["steps"][0]["options"] = {"name": "c", "value": "10.0.0.9"}
+    waits(api.put("/api/job-defs/names", json=other))
+    more = json.loads(json.dumps(jd))
+    more["stages"][0]["steps"].append({**step, "name": "new", "options": {"name": "c", "value": "10.0.0.1"}})
+    assert api.put("/api/job-defs/names", json=more).status_code == 200  # one more takes nothing away
+
+
+def test_other_retention_in_a_job_is_asked_about(ready):  # noqa: F811
+    """Even without a schedule of its own: any other pbs-apply takes the rules over."""
+    c, api = ready, client(ready)
+    assert c.post("/api/backups/setup", json=SETUP).status_code == 201
+    assert c.delete("/api/job-defs/backup-setup").status_code == 200  # its rules are in the connection now
+    keep = c.main.store.get_integration("pbs").config["keep"]
+
+    def rules(**k):
+        return {"id": "rules", "stages": [{"name": "s", "steps": [
+            {"name": "rules", "action": "pbs-apply", "target": "pbs", "options": {"keep": k}}]}]}
+    i = waits(api.put("/api/job-defs/rules", json=rules(daily=1)))
+    assert any(x.startswith("New rules: 1 daily") for x in c.get(f"/api/deletions/{i}").json()["lines"])
+    assert api.put("/api/job-defs/rules", json=rules(**keep)).status_code == 200
 
 
 def test_loose_values_do_not_slip_through(env):  # noqa: F811

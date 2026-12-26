@@ -451,6 +451,8 @@ def _scope_allows(scope: str, method: str, path: str, token: bool = True) -> boo
         return False
     if path.startswith(SECRET_PATHS) or path in ("/api/auth/password", "/api/auth/me", "/api/auth/logout"):
         return True
+    if path.startswith("/api/deletions/") and not token:
+        return True  # it asks for the right to do what waits (deletions_api.py)
     if path.startswith("/api/import"):  # shows VMs that are not in the spec: not for read-only accounts
         return scope == "write"
     if path.startswith("/api/integrations/") and "/proxy/" in path:  # they log in at the proxy and read it
@@ -735,7 +737,8 @@ async def _guard(request: Request, call_next):
 def _as_token(request: Request, sent: Approved) -> JSONResponse | None:
     """A deletion somebody approved (deletions.py): it runs with the rights its token has now."""
     token = tokens.get(sent.token)
-    if token is None or (request.method, request.scope["path"]) != (sent.method, sent.path) \
+    if token is None or token["created"] != sent.token_created \
+            or (request.method, request.scope["path"]) != (sent.method, sent.path) \
             or not _scope_allows(token["scope"], sent.method, sent.path):
         return JSONResponse({"detail": f"the token '{sent.token}' may not do this any more"}, status_code=403)
     st = request.state
@@ -3380,7 +3383,9 @@ deletions = Deletions(store.state_dir / DELETIONS_FILE, vault)
 _hold_deletion = register_deletions(
     app, deletions=deletions, judge=Judge(store, engine, vault, lambda i: runner.jobs.get(i), trigger_tokens.info),
     tokens=tokens, notifier=notifier, store=store, actor=_actor, machines=_machines,
-    allows=lambda scope, method, path: _scope_allows(scope, method, path, token=False), check=_check_deletion)
+    allows=lambda scope, method, path: _scope_allows(scope, method, path, token=False), check=_check_deletion,
+    secrets=lambda request, env, level: allows(
+        _env_levels(request).get(env, "write" if request.state.scope == "admin" else "none"), level))
 
 
 def _commit_author(request: Request) -> str | None:

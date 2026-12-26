@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import type { ApiToken, TokenScope } from '../types'
 import { Icon } from './icons'
@@ -13,7 +13,8 @@ export function TokensCard({ onChanged }: { onChanged: () => void }) {
   const [asks, setAsks] = useState(true)
   const [created, setCreated] = useState<{ name: string; token: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const load = () => api.tokens().then(setTokens).catch((e) => setError(e.message))
+  const asked = useRef(0) // an older answer must not put an old setting back
+  const load = () => { const mine = ++asked.current; return api.tokens().then((t) => { if (mine === asked.current) setTokens(t) }).catch((e) => setError(e.message)) }
   useEffect(() => { load() }, [])
   const create = async () => {
     setError(null)

@@ -26,6 +26,8 @@ role is set at every login from the provider's groups, and it only works while t
 from __future__ import annotations
 
 import base64
+import contextlib
+import fcntl
 import hashlib
 import hmac
 import json
@@ -36,7 +38,7 @@ import secrets
 import threading
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from .statefile import load_json, set_aside
@@ -515,6 +517,19 @@ class TokenStore:
         self.path = path
         self._lock = threading.RLock()
 
+    @contextlib.contextmanager
+    def _changing(self) -> Iterator[None]:
+        """From reading the file to writing it: the service and the command line both do that, and what one of them
+        read before the other wrote must not be put back. The lock is on the folder, so there is no file to own."""
+        with self._lock:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(self.path.parent, os.O_RDONLY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                yield
+            finally:
+                os.close(fd)
+
     def _load(self) -> dict[str, dict]:
         return load_json(self.path, {})  # a corrupt file is moved aside, never overwritten
 
@@ -530,7 +545,7 @@ class TokenStore:
             raise ValueError(f"scope: one of {', '.join(self.SCOPES)}")
         if expires_days is not None and not 0 < expires_days <= 3650:
             raise ValueError("expires_days: between 1 and 3650 (or empty for no expiry)")
-        with self._lock:
+        with self._changing():
             data = self._load()
             if name in data:
                 raise ValueError(f"a token named '{name}' already exists")
@@ -554,7 +569,7 @@ class TokenStore:
         return None if t is None or (t["expires"] and float(t["expires"]) < time.time()) else t
 
     def set_approve_deletes(self, name: str, on: bool) -> bool:
-        with self._lock:
+        with self._changing():
             data = self._load()
             if name not in data:
                 return False
@@ -563,7 +578,7 @@ class TokenStore:
         return True
 
     def revoke(self, name: str) -> bool:
-        with self._lock:
+        with self._changing():
             data = self._load()
             if data.pop(name, None) is None:
                 return False
@@ -571,7 +586,7 @@ class TokenStore:
         return True
 
     def revoke_all(self, keep: set[str] | None = None) -> int:
-        with self._lock:
+        with self._changing():
             data = self._load()
             kept = {k: v for k, v in data.items() if keep and k in keep}
             self._save(kept)
@@ -582,20 +597,24 @@ class TokenStore:
         if not token or not token.startswith(self.PREFIX):
             return None
         digest = hashlib.sha256(token.encode()).hexdigest()
-        with self._lock:
-            data = self._load()
-            for name, v in data.items():
-                if hmac.compare_digest(v.get("sha256", ""), digest):
-                    if v.get("expires") and float(v["expires"]) < time.time():
-                        return None
-                    if not v.get("last_used") or time.time() - v["last_used"] > 60:
-                        v["last_used"] = time.time()
-                        try:
-                            self._save(data)
-                        except OSError:
-                            pass
-                    return name, v.get("scope") or "write"
+        for name, v in self._load().items():
+            if hmac.compare_digest(v.get("sha256", ""), digest):
+                if v.get("expires") and float(v["expires"]) < time.time():
+                    return None
+                if not v.get("last_used") or time.time() - v["last_used"] > 60:
+                    self._used(name, digest)
+                return name, v.get("scope") or "write"
         return None
+
+    def _used(self, name: str, digest: str) -> None:
+        try:
+            with self._changing():
+                data = self._load()
+                if name in data and data[name].get("sha256") == digest:
+                    data[name]["last_used"] = time.time()
+                    self._save(data)
+        except OSError:
+            pass  # only the time of the last use is missing then
 
     def check(self, token: str | None) -> str | None:
         """The token's name if it is valid."""

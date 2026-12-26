@@ -34,7 +34,7 @@ from pydantic import ValidationError
 from .auditlog import NOT_RECORDED, find
 from .auth import _write_private
 from .engine import EngineError, NullReporter
-from .models import DECLARING, JobDef, check_options
+from .models import JobDef, PipelineStep, check_options
 from .proxmox import ProxmoxError
 from .statefile import load_json
 from .vault import VaultError
@@ -164,10 +164,12 @@ class Deletion:
     lines: list[str] = field(default_factory=list)
     files: list[str] = field(default_factory=list)  # what it is about; changed by then = another decision
     notes: list[str] = field(default_factory=list)  # good to know; they may change until the approval
+    exact: list[Any] = field(default_factory=list)  # which version of it, more exact than the lines say it
+    env: str | None = None  # the secret environment it is in: only who may list that sees the request
 
     def mark(self, root: Path) -> str:
         seen = {f: _digest(root / f) for f in sorted(set(self.files))}
-        return hashlib.sha256(json.dumps([self.title, self.lines, seen]).encode()).hexdigest()
+        return hashlib.sha256(json.dumps([self.title, self.lines, seen, self.exact]).encode()).hexdigest()
 
 
 def _digest(p: Path) -> str:
@@ -224,6 +226,9 @@ class Judge:
             if meta is None:
                 return None
             out.lines.append(f"Last changed {_time(meta.get('updated'))}")
+            out.exact, out.env = [meta.get("version"), meta.get("updated")], meta["env"]
+        elif route == "DELETE /api/secret-envs/{env_id}":
+            out.env = parts[0]
         elif route == "DELETE /api/app-sets/{set_id}":
             out.title += f" {query.get('version', '')}"
         elif route.endswith("/token"):
@@ -231,9 +236,12 @@ class Judge:
             if info is None:
                 return None
             out.lines.append(f"Created {_time(info['created'])}")
+            out.exact = [info["created"]]
         elif route == "POST /api/secret-approvals/revoke" and isinstance(body, dict):
             out.title = f"Withdraw the approval of the secret {body.get('secret')}"
             out.lines.insert(0, f"Module {body.get('module')} in {body.get('place')}")
+            meta = self.vault.meta(str(body.get("secret")))
+            out.env = meta["env"] if meta else ""
         return out
 
     # --- runs -------------------------------------------------------------------------------------
@@ -304,9 +312,17 @@ class Judge:
                                    f"Lost disks: {'; '.join(c.loses or []) or 'unknown'}")
         if options.get("allow_destroy"):
             listed = options.get("destroy_vmids")
-            out += [f"{c.vm}: {'container' if c.machine == 'container' else 'VM'} {c.vmid} on {c.current} is destroyed "
-                    "with its disks: it is not in the spec any more" for c in plan.orphans
-                    if (target is None or c.vm == target) and (not isinstance(listed, list) or c.vmid in listed)]
+            try:
+                client = self.engine.client()
+                for c in plan.orphans:
+                    if (target and c.vm != target) or (isinstance(listed, list) and c.vmid not in listed):
+                        continue
+                    ct = c.machine == "container"
+                    config = client.get(f"/nodes/{c.current}/{'lxc' if ct else 'qemu'}/{c.vmid}/config") or {}
+                    out.append(f"{c.vm}: {'container' if ct else 'VM'} {c.vmid} on {c.current} is destroyed: it is not "
+                               f"in the spec any more. Disks: {'; '.join(lost_disks(config)) or 'unknown'}")
+            except (ProxmoxError, EngineError, OSError, ValueError) as e:
+                raise LookFailed(f"Proxmox cannot be asked: {e}") from e
         return out, list(dict.fromkeys(notes))
 
     def _unwanted(self, action: str, target: str | None) -> list[str]:
@@ -428,32 +444,49 @@ class Judge:
             out.lines.append(f"It then removes things without asking, started by {', '.join(self._alone(new))}:")
             out.lines += [f"  step {st.name} ({st.action} on {st.target or 'every connection'})"
                           for st in removing_steps(new)]
-        if old:
-            def declared(jd: JobDef) -> list[Any]:
-                return [st for stage in jd.stages for st in stage.steps if st.action in DECLARING]
-
-            had, has = (Counter(st.action for st in declared(jd)) for jd in (old, new))
-            if had - has:
-                kept = [(st.action, st.target, st.options) for st in declared(new)]
-                out.lines.append("These steps go. What they declare is not wanted any more, so the next apply "
-                                 "removes it:")
-                out.lines += [f"  {st.name} ({st.action})" for st in declared(old)
-                              if (st.action, st.target, st.options) not in kept]
+        out.lines += self._other_retention(new)
+        if old and (gone := _undeclared(old, new)):
+            out.lines += ["Not declared any more, so the next apply removes it:", *(f"  {x}" for x in gone)]
         return out if out.lines else None
 
+    def _other_retention(self, new: JobDef) -> list[str]:
+        """Rules in a job reach the backup server with any ``pbs-apply``, whichever job or schedule starts it."""
+        from .engine.backups import pbs_config, rules_of
+        from .engine.declared import targets
+
+        out: list[str] = []
+        for conn in targets(new, "pbs-apply"):
+            rules, integ = rules_of(new, conn), self.store.get_integration(conn)
+            if not rules or integ is None or (now := pbs_config(integ, self.store)) is None:
+                continue
+            keep = type(now).model_validate({**now.model_dump(), **rules}).keep
+            if keep != now.keep:
+                out += [f"The backup server {conn} then deletes backups beyond other numbers.",
+                        f"Until now: {_keep(now.keep)}", f"New rules: {_keep(keep)}"]
+        return out
+
     def _change_step(self, parts: tuple[str, ...], _: Mapping[str, str], body: dict) -> Deletion | None:
-        step = body.get("step") if isinstance(body.get("step"), dict) else {}
-        what = f"{step.get('name')} ({step.get('action')})"
+        from .engine.declared import change_step
+
+        old, options = self._job(parts[0]), body.get("options")
+        try:
+            step = PipelineStep.model_validate(body.get("step"))
+            new = change_step(old, step, options) if old else None
+            new = JobDef.model_validate(new.model_dump()) if new else None
+        except (ValidationError, KeyError, TypeError, ValueError):
+            return None  # the route says 409 or 422
+        if old is None:
+            return None
         files = [f"jobs/{parts[0]}.yaml"]
-        if body.get("options") is None:
-            return Deletion(f"Remove the step {what} from the job {parts[0]}",
-                            ["What it declares is not wanted any more, so the next apply removes it."], files)
-        if step.get("action") == "pbs-apply":
-            keep = body["options"].get("keep") if isinstance(body["options"], dict) else None
-            return Deletion(f"Change the retention in the job {parts[0]}",
-                            ["Backups beyond these numbers are deleted by the backup server.",
-                             f"New rules: {json.dumps(keep, sort_keys=True)}"], files)
-        return None
+        if options is None:
+            return Deletion(f"Remove the step {step.name} ({step.action}) from the job {parts[0]}",
+                            [_WHEN_GONE.get(step.action, "What it declares is not wanted any more, so the next apply "
+                                                         "removes it.")], files)
+        lines = self._other_retention(new) if new else []
+        if new and (gone := _undeclared(old, new)):
+            lines += ["Not declared any more, so the next apply removes it:", *(f"  {x}" for x in gone)]
+        return Deletion(f"Change the step {step.name} ({step.action}) of the job {parts[0]}", lines, files) \
+            if lines else None
 
     def _job_token(self, parts: tuple[str, ...], _: Mapping[str, str], __: dict) -> Deletion | None:
         jd = self._job(parts[0])
@@ -503,6 +536,37 @@ class Judge:
                         [f"Changes made here are dropped. {_GIT}"], [folder.format(*parts)] if folder else [])
 
 
+# A step of these actions takes nothing with it (main._keep_what_jobs_set).
+_WHEN_GONE = {"nas-share": "The folder and its shares stay on the NAS, but Proxer does not look after them any more.",
+              "pbs-apply": "The rules stay as they are, in the connection."}
+
+
+def _undeclared(old: JobDef, new: JobDef) -> list[str]:
+    """What the steps of ``old`` keep on a connection and those of ``new`` do not: other values for the same name are a
+    change, another name is not."""
+    def names(jd: JobDef) -> Counter[str]:
+        out: Counter[str] = Counter()
+        for st in (st for stage in jd.stages for st in stage.steps):
+            o = st.options
+            if st.action == "dns-record":
+                out[f"{st.target}: DNS record {str(o.get('name')).lower()}"] += 1
+            elif st.action == "dns-machines":
+                said = {k: v for k, v in sorted(o.items()) if k != "ttl" and v is not None}
+                out[f"{st.target}: DNS records of machines ({json.dumps([said, st.hosts.model_dump()])})"] += 1
+            elif st.action == "proxy-host":
+                for d in o.get("domains") or []:
+                    out[f"{st.target}: proxy host {str(d).lower()}"] += 1
+            elif st.action == "nas-share":
+                out[f"{st.target}: a folder. {_WHEN_GONE['nas-share']}"] += 1
+        return out
+
+    return sorted(names(old) - names(new))
+
+
+def _keep(keep: Any) -> str:
+    return ", ".join(f"{n} {k}" for k, n in keep.model_dump().items() if n) or "everything"
+
+
 def _time(t: Any) -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t or 0))
 
@@ -541,6 +605,7 @@ class Approved:
     path: str
     by: str
     via: str
+    token_created: float
 
 
 approved: ContextVar[Approved | None] = ContextVar("proxer_approved_deletion", default=None)
@@ -550,6 +615,10 @@ def public(d: dict[str, Any]) -> dict[str, Any]:
     """A request as the API shows it: never its body, which may hold a secret."""
     return {k: d.get(k) for k in ("id", "status", "title", "lines", "notes", "token", "created", "expires", "decided",
                                   "decided_by", "run", "error")} | {"request": f"{d['method']} {d['path']}"}
+
+
+def _of(d: Mapping[str, Any], token: Mapping[str, Any]) -> bool:
+    return (d["token"], d["token_created"]) == (token["name"], token["created"])
 
 
 class Deletions:
@@ -583,10 +652,11 @@ class Deletions:
                     d.pop("body", None)
                 self._save(rows)
 
-    def list(self, token: str | None = None) -> list[dict[str, Any]]:
+    def list(self, token: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
+        """``token``: only what this one asked for, not one of the same name that was revoked before."""
         with self._lock:
             rows = self._load()
-        return [d for d in reversed(rows) if token is None or d["token"] == token]
+        return [d for d in reversed(rows) if token is None or _of(d, token)]
 
     def get(self, deletion_id: str) -> dict[str, Any] | None:
         return next((d for d in self.list() if d["id"] == deletion_id), None)
@@ -600,7 +670,7 @@ class Deletions:
         sealed = {"method": method, "path": path, "query": query, "token": token["name"], "mark": mark}
         with self._lock:
             rows = self._load()
-            mine = [d for d in rows if d["status"] == "waiting" and d["token"] == token["name"]]
+            mine = [d for d in rows if d["status"] == "waiting" and _of(d, token)]
             for d in mine:
                 try:
                     if all(d[k] == v for k, v in sealed.items()) and self.vault.unseal(d["body"]) == body:
@@ -614,7 +684,8 @@ class Deletions:
             d = {**sealed, "id": uuid.uuid4().hex[:12], "status": "waiting", "title": what.title,
                  "lines": what.lines[:MAX_LINES] + ([f"and {cut} more"] if cut > 0 else []),
                  "notes": what.notes[:MAX_LINES],
-                 "token_created": token["created"], "content_type": content_type, "body": self.vault.seal(body),
+                 "token_created": token["created"], "env": what.env,
+                 "content_type": content_type, "body": self.vault.seal(body),
                  "via": via, "created": now, "expires": now + WAIT_HOURS * 3600}
             rows.append(d)
             self._save(rows)
@@ -639,7 +710,7 @@ class Deletions:
 async def send(app: Any, d: dict[str, Any], body: bytes, by: str) -> tuple[int, Any]:
     """The kept request, into ``app`` itself through the whole middleware, as its token."""
     transport = httpx.ASGITransport(app=app)
-    reset = approved.set(Approved(d["token"], d["method"], d["path"], by, d["via"]))
+    reset = approved.set(Approved(d["token"], d["method"], d["path"], by, d["via"], d["token_created"]))
     try:
         async with httpx.AsyncClient(transport=transport, base_url="http://proxer.internal") as c:
             url = quote(d["path"], safe="/") + (f"?{d['query']}" if d["query"] else "")

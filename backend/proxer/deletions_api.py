@@ -24,9 +24,11 @@ PAGE = "deletions"
 
 def register(app: FastAPI, *, deletions: Deletions, judge: Judge, tokens: Any, notifier: Notifier, store: Any,
              actor: Callable[[Request], str], machines: Callable[[Request], Machines],
-             allows: Callable[[str, str, str], bool], check: Callable[[Request, str, str, bytes], None],
+             allows: Callable[[str, str, str], bool], secrets: Callable[[Request, str, str], bool],
+             check: Callable[[Request, str, str, bytes], None],
              ) -> Callable[[Request], Awaitable[JSONResponse | None]]:
     """``allows(scope, method, path)``: whether a logged-in account of this scope may send a request;
+    ``secrets(request, env, level)``: what it may do in this secret environment;
     ``check(request, method, path, body)``: the rights of the token that its route would ask for, before anything is
     read for it. Returns what the guard asks for every request of a token."""
 
@@ -90,13 +92,19 @@ def register(app: FastAPI, *, deletions: Deletions, judge: Judge, tokens: Any, n
 
     # --- the page -----------------------------------------------------------------------------------
     def visible(request: Request) -> list[dict[str, Any]]:
-        if token := request.state.token:
-            return deletions.list(token)
-        return deletions.list() if machines(request) is None else []
+        if name := request.state.token:
+            token = tokens.get(name)
+            return deletions.list(token) if token else []
+        if machines(request) is not None:
+            return []
+        return [d for d in deletions.list() if d.get("env") is None or secrets(request, d["env"], "list")]
 
     def may(request: Request, d: dict[str, Any]) -> bool:
-        return request.state.token is None and machines(request) is None and request.state.scope in ("write", "admin") \
-            and allows(request.state.scope, d["method"], d["path"])
+        """Only who could send the request without anybody's approval decides about it."""
+        level = "read" if d["path"].startswith("/api/secret-approvals") else "write"
+        return request.state.token is None and machines(request) is None \
+            and allows(request.state.scope, d["method"], d["path"]) \
+            and (d.get("env") is None or secrets(request, d["env"], level))
 
     def shown(request: Request, d: dict[str, Any]) -> dict[str, Any]:
         return {**public(d), "can_decide": d["status"] == "waiting" and may(request, d)}
@@ -112,7 +120,7 @@ def register(app: FastAPI, *, deletions: Deletions, judge: Judge, tokens: Any, n
             raise HTTPException(403, "only a person who is logged in decides about a deletion")
         d = the(deletion_id, request)
         if not may(request, d):
-            raise HTTPException(403, "your role does not allow this deletion, so you cannot approve or reject it")
+            raise HTTPException(403, "you may not delete this yourself, so you cannot approve or reject it")
         auditlog.note(d["title"], f"asked for by the token {d['token']}")
         return d
 

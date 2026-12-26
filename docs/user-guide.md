@@ -2570,8 +2570,9 @@ shows what goes, which disks or data are lost, which token asked and when the re
   another disk, nothing happens and the request is dropped.
 - While another run is in progress, the request keeps waiting; approve it again later. An approved run never goes into the
   queue: the runs before it could change what it deletes.
-- Admins and operators can decide, each only what their role could delete themselves. Viewers and accounts limited to
-  [machine groups](#machine-groups) cannot, and no token can.
+- You can decide what you could delete yourself: admins and operators, and for a secret whoever may write in its
+  environment. Who may not list that environment does not see the request. Accounts limited to
+  [machine groups](#machine-groups) cannot decide, and no token can.
 
 **What counts as deleting**
 
@@ -2580,7 +2581,7 @@ shows what goes, which disks or data are lost, which token asked and when the re
 | Runs | `destroy`, `vm-restore`, `module-remove`, `app-remove`, `pbs-apply` (retention); `apply` and `deploy` with `allow_destroy` or `allow_replace`; `dns-apply`, `proxy-apply` and `nas-apply`, unless `delete` is `false` |
 | Workspace | Removing a machine, host, module, image, app, app set, job, subnet, certificate or connection, releasing an address, and replacing your own changes with the hub's version |
 | Secret store and keys | Deleting a secret or an environment, withdrawing an approval, forgetting a host key |
-| Jobs | Starting (or repeating) a job with such a step. Saving one that starts by itself: with a schedule, a trigger token, or after a certificate renewal. Removing a step that declares a DNS record, proxy host or share |
+| Jobs | Starting (or repeating) a job with such a step. Saving one that starts by itself: with a schedule, a trigger token, or after a certificate renewal. Removing a step that declares a DNS record, proxy host or share, giving it another name or domain, and other retention rules for a backup server |
 
 Creating, changing, deploying, updating and power on or off do not ask.
 
