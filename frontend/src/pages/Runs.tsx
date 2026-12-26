@@ -4,10 +4,11 @@ import { api } from '../api'
 import { Card, Empty, ErrorBox } from '../components/ui'
 import { Icon } from '../components/icons'
 import { IconTile, runLook } from '../components/looks'
+import { useRole } from '../me'
 import { go } from '../router'
 import type { Job } from '../types'
 import { StatusPill } from './JobParts'
-import { duration, runTitle } from './jobUtils'
+import { duration, neverStarted, runTitle, stateWord, waitText } from './jobUtils'
 import { isGoing, matchesRun, RUN_FILTERS, runsByDay, type RunFilter } from './runList'
 
 const POLL_MS = 3000
@@ -28,6 +29,10 @@ export default function Runs({ state }: { state?: string }) {
     const t = window.setInterval(load, POLL_MS)
     return () => { gone = true; window.clearInterval(t) }
   }, [])
+  const takeBack = async (id: string) => {
+    setError(null)
+    try { await api.cancelJob(id); setRuns(await api.jobs()) } catch (e) { setError((e as Error).message) }
+  }
   const filter: RunFilter = RUN_FILTERS.find((f) => f === state) ?? 'all'
   const all = runs ?? []
   const found = all.filter((j) => matchesRun(j, filter, q))
@@ -36,7 +41,7 @@ export default function Runs({ state }: { state?: string }) {
       <header className="page-head">
         <div>
           <h1>Runs</h1>
-          <p>What Proxer did, newest first: started by hand, by a job, on a schedule or over the API. One run goes at a time.</p>
+          <p>What Proxer did, newest first: started by hand, by a job, on a schedule or over the API. One run goes at a time, the next ones wait for it.</p>
         </div>
       </header>
       <ErrorBox error={error} />
@@ -55,7 +60,7 @@ export default function Runs({ state }: { state?: string }) {
       {runsByDay(found.slice(0, max)).map(([day, list]) => (
         <section key={day} className="run-day" aria-label={day}>
           <h2>{day}</h2>
-          <ul className="run-list">{list.map((j) => <RunRow key={j.id} j={j} />)}</ul>
+          <ul className="run-list">{list.map((j) => <RunRow key={j.id} j={j} onTakeBack={takeBack} />)}</ul>
         </section>
       ))}
       {found.length > max && <button onClick={() => setMax(max + PAGE)}><Icon name="down" />Show older runs ({found.length - max})</button>}
@@ -63,17 +68,19 @@ export default function Runs({ state }: { state?: string }) {
   )
 }
 
-function RunRow({ j }: { j: Job }) {
+function RunRow({ j, onTakeBack }: { j: Job; onTakeBack: (id: string) => void }) {
+  const { canOn } = useRole()
   const start = new Date((j.started ?? j.created) * 1000)
   return (
     <li>
       <a href={`#/jobs/${j.id}`}>
         <span className="run-time" title={start.toLocaleString()}>{start.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
         <IconTile look={runLook(j.action)} size={14} />
-        <span className="run-what"><strong>{runTitle(j)}</strong><span className="muted small">{j.source}{j.actor && j.actor !== 'user' && j.actor !== j.source ? `, ${j.actor}` : ''}</span></span>
-        <span className="run-state"><StatusPill status={j.status} /></span>
-        <span className="run-took">{j.status === 'queued' ? '' : duration(j.started ?? j.created, isGoing(j) ? null : j.finished)}</span>
+        <span className="run-what"><strong>{runTitle(j)}</strong><span className="muted small">{j.source}{j.actor && j.actor !== 'user' && j.actor !== j.source ? `, ${j.actor}` : ''}{j.waiting ? `, ${waitText(j)}` : ''}</span></span>
+        <span className="run-state"><StatusPill status={stateWord(j)} /></span>
+        <span className="run-took">{j.status === 'queued' || neverStarted(j) ? '' : duration(j.started ?? j.created, isGoing(j) ? null : j.finished)}</span>
       </a>
+      {j.waiting && canOn(j.machines) && <button className="small" title="It has not started: take it out of the queue" onClick={() => onTakeBack(j.id)}>Take back<span className="sr-only"> {runTitle(j)}</span></button>}
     </li>
   )
 }

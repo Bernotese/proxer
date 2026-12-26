@@ -1,4 +1,5 @@
-"""Background jobs: one engine run at a time, with a live log and structured events for the UI.
+"""Background jobs: one engine run at a time, with a live log and structured events for the UI. A run that is
+started meanwhile is refused (``JobBusy``) or, when the caller asks for it, waits in a queue.
 
 A job is either an ad-hoc action (``POST /api/jobs``: plan, deploy, configure, ...) or a run of a
 job definition (``action = "pipeline"``, ``job_def`` = its id, see pipelines.py). Finished jobs are
@@ -17,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from .access import Machines, check_run, run_machines
+from .access import AccessDenied, Machines, check_run, run_machines
 from .engine import EngineError
 from .engine.service import Engine
 from .engine.vms import ApplyOptions, confirmed_values
@@ -37,6 +38,7 @@ KEEP_JOBS = 200
 # Of the runs a schedule started that succeeded, this many per schedule (same action, target and job) are kept: a
 # check every 15 minutes is 96 runs a day and must not push the last rollout out of the list.
 KEEP_ROUTINE = 10
+MAX_WAITING = 20  # runs in the queue; one more is refused like any run that does not want to wait
 
 
 @dataclass
@@ -58,6 +60,7 @@ class Job:
     rerun_of: str | None = None
     started: float | None = None
     commit: str | None = None  # the workspace commit (full hash) the run started from
+    waiting: bool = False  # queued behind other runs, not started yet
     cancel_requested: bool = False
     stopped_early: bool = False  # the engine saw the cancel request and skipped work because of it
     # The machines the run works on, fixed when it starts; None: not (only) about machines it names (see
@@ -129,7 +132,8 @@ class Job:
                   options=data.get("options") or {}, source=data.get("source", "ui"), status=data["status"],
                   created=data["created"], finished=data.get("finished"), job_def=data.get("job_def"),
                   actor=data.get("actor"), params=data.get("params") or {}, rerun_of=data.get("rerun_of"),
-                  started=data.get("started"), pipeline=data.get("pipeline"), commit=data.get("commit"))
+                  started=data.get("started"), pipeline=data.get("pipeline"), commit=data.get("commit"),
+                  waiting=bool(data.get("waiting")))
         # saved before runs knew their machines: an ad-hoc run names its one, a pipeline counts as unknown
         job.machines = data["machines"] if "machines" in data else run_machines(job.action, job.target)
         job.lines = list(data.get("log") or [])
@@ -142,7 +146,7 @@ class Job:
                 "source": self.source, "status": self.status, "created": self.created,
                 "finished": self.finished, "lines": len(self.lines), "job_def": self.job_def,
                 "actor": self.actor, "params": self.params, "rerun_of": self.rerun_of, "started": self.started,
-                "commit": self.commit, "machines": self.machines,
+                "commit": self.commit, "machines": self.machines, "waiting": self.waiting,
                 "cancel_requested": self.cancel_requested, "stages": stages}
 
 
@@ -151,7 +155,7 @@ class JobFailed(Exception):
 
 
 class JobBusy(RuntimeError):
-    """A job cannot start because another one is queued or running; ``job`` is that one."""
+    """A job cannot start because another one is running or waiting; ``job`` is that one."""
 
     def __init__(self, job: Job | None = None):
         super().__init__("another job is still running")
@@ -224,7 +228,9 @@ def load_env_file(path: Path) -> dict[str, str]:
 class JobRunner:
     def __init__(self, root: Path, engine: Engine, after: Any = None,
                  notify: Callable[[Job, JobDef | None, str], None] | None = None):
-        self.idle: Callable[[], None] | None = None  # called when a run has ended and the runner is free again
+        # Called when a run has ended and the runner is free again, before the next waiting run starts: what it
+        # starts goes first.
+        self.idle: Callable[[], None] | None = None
         self.root = root
         self.engine = engine
         self.after = after or (lambda job: None)  # called after every job (commit, cache clear)
@@ -236,6 +242,8 @@ class JobRunner:
         self.on_ended: Callable[[Job, str], None] = lambda job, status: None
         self.interrupted: list[Job] = []  # runs that load() marked failed
         self.jobs: dict[str, Job] = {}
+        self._queue: list[tuple[Job, JobDef | None]] = []  # the runs that wait, first in, first out
+        self._turn: int | None = None  # the thread that calls `idle`: for it, the waiting runs do not count
         self._lock = threading.RLock()
 
     @property
@@ -255,7 +263,9 @@ class JobRunner:
             if job.status in ("queued", "running"):
                 job.status = "failed"
                 job.finished = job.finished or p.stat().st_mtime
-                job.lines.append("✘ interrupted: Proxer stopped while this job was running")
+                job.lines.append("✘ interrupted: Proxer stopped while this run was waiting, it had not started"
+                                 if job.waiting else "✘ interrupted: Proxer stopped while this job was running")
+                job.waiting = False
                 log.warning("job %s (%s %s) was interrupted by a restart: marked failed", job.id, job.action,
                             job.target or "-")
                 self._save(job)
@@ -293,15 +303,53 @@ class JobRunner:
         with self._lock:
             return list(self.jobs.values())
 
+    def _going(self) -> Job | None:
+        """The run that has the runner (it is running, or its thread is about to start)."""
+        with self._lock:
+            return next((j for j in self.jobs.values() if j.status in ("queued", "running") and not j.waiting), None)
+
     def busy(self) -> bool:
-        return any(j.status in ("queued", "running") for j in self.all())
+        """Whether a run that does not queue is refused now: one is going, or others were here before it."""
+        with self._lock:
+            return self._going() is not None or bool(self._queue) and self._turn != threading.get_ident()
+
+    def waiting(self) -> list[Job]:
+        """The runs in the queue, the next one first."""
+        with self._lock:
+            return [job for job, _ in self._queue]
+
+    def place(self, job: Job) -> tuple[int, Job | None] | None:
+        """Where a waiting run is in the queue (1 = next) and the run right in front of it; None: it does not wait."""
+        if not job.waiting:
+            return None
+        with self._lock:
+            line = self.waiting()
+            if job not in line:  # it started just now
+                return None
+            n = line.index(job)
+            return n + 1, line[n - 1] if n else self._going()
+
+    def _same_waiting(self, action: str, target: str | None, options: dict, params: dict, job_def: str | None,
+                      limit: set[str] | None) -> Job | None:
+        """A waiting run that does the same: a second press of the button is not a second run. A different run on
+        the same target in between counts: start, shut down, start again are three runs."""
+        for j in reversed(self.waiting()):
+            if (j.action, j.target, j.options, j.params, j.job_def, j.limited_to) == \
+                    (action, target, options, params, job_def, limit):
+                return j
+            if target and j.target == target:
+                return None
+        return None
 
     def runs_of(self, job_id: str) -> list[Job]:
         return sorted((j for j in self.all() if j.job_def == job_id), key=lambda j: -j.created)
 
     def submit(self, action: Action | str, target: str | None = None, options: dict | None = None,
                source: str = "ui", wait: bool = False, actor: str | None = None,
-               jobdef: JobDef | None = None, params: dict | None = None, rerun_of: str | None = None) -> Job:
+               jobdef: JobDef | None = None, params: dict | None = None, rerun_of: str | None = None,
+               queue: bool = False) -> Job:
+        """Start a run. ``queue``: when another one is going, wait for it instead of raising JobBusy; the answer
+        may then be a run that waits already and does the same."""
         if action != "pipeline":
             options = check_options(action, options)  # ValueError for loose or unknown options
             if action == "pbs-apply" and options:
@@ -310,13 +358,30 @@ class JobRunner:
         machines = run_machines(action, target, jobdef, self.engine.store.list_machines, self._app_machines)
         limit = self.access(actor)
         check_run(limit, action, options or {}, machines)  # AccessDenied before anything is touched
+        reach = None if limit is None else set(machines or [])
         with self._lock:
-            if self.busy():
-                raise JobBusy(next((j for j in self.jobs.values() if j.status in ("queued", "running")), None))
+            waits = self.busy()
+            if waits:
+                same = self._same_waiting(action, target, options or {}, params or {}, jobdef.id if jobdef else None,
+                                          reach) if queue else None
+                if same is not None:
+                    return same
+                if not queue or len(self._queue) >= MAX_WAITING:
+                    raise JobBusy(self._going() or next(iter(self.waiting()), None))
             job = Job(id=uuid.uuid4().hex[:12], action=action, target=target, options=options or {}, source=source,
                       actor=actor, job_def=jobdef.id if jobdef else None, params=params or {}, rerun_of=rerun_of,
-                      machines=machines, limited_to=None if limit is None else set(machines or []))
+                      machines=machines, limited_to=reach, waiting=waits)
             self.jobs[job.id] = job
+            if waits:  # saved and recorded under the lock: it may start as soon as the lock is free
+                self._queue.append((job, jobdef))
+                self._save(job)
+                self.on_started(job)
+                log.info("job %s waits: %s %s (source %s, by %s)", job.id, action, target or "-", source, actor or "-")
+        if waits:
+            if wait:
+                with job.cond:
+                    job.cond.wait_for(lambda: job.status in DONE)
+            return job
         self._save(job)
         self.on_started(job)
         log.info("job %s started: %s %s (source %s, by %s)", job.id, action, target or "-", source, actor or "-")
@@ -331,22 +396,56 @@ class JobRunner:
         return app.machines if app else None
 
     def submit_pipeline(self, jd: JobDef, source: str = "ui", actor: str | None = None,
-                        params: dict | None = None, wait: bool = False, rerun_of: str | None = None) -> Job:
+                        params: dict | None = None, wait: bool = False, rerun_of: str | None = None,
+                        queue: bool = False) -> Job:
         """Start a run of a job definition. ``params`` must already be resolved (pipelines.resolve_params)."""
         return self.submit("pipeline", jd.id, {}, source=source, wait=wait, actor=actor, jobdef=jd,
-                           params=params, rerun_of=rerun_of)
+                           params=params, rerun_of=rerun_of, queue=queue)
 
     def cancel(self, job_id: str) -> bool:
-        """Cooperative: the run stops at the next machine or step boundary."""
+        """Cooperative: the run stops at the next machine or step boundary. One that waits never starts."""
         job = self.jobs.get(job_id)
         if not job or job.status not in ("queued", "running"):
             return False
+        with self._lock:
+            if job.waiting:
+                self._queue = [(j, jd) for j, jd in self._queue if j is not job]
+                job.waiting, job.cancel_requested, job.finished = False, True, time.time()
+                job.log("■ cancelled while it was waiting: it had not started")
+                self.on_ended(job, "cancelled")
+                job.status = "cancelled"
+                self._save(job)
+                log.info("job %s cancelled while it was waiting", job_id)
+                with job.cond:
+                    job.cond.notify_all()
+                return True
         job.cancel_requested = True
         log.info("job %s: cancel requested", job_id)
         job.log("! cancel requested: stopping after the current machine")
         return True
 
-    def _run(self, job: Job, jobdef: JobDef | None = None) -> None:
+    def _start_next(self) -> None:
+        """The runner is free: the first run of the queue starts."""
+        with self._lock:
+            if self._going() is not None or not self._queue:
+                return
+            job, jobdef = self._queue.pop(0)
+            job.waiting = False
+            self._save(job)
+        log.info("job %s started after waiting %.0fs: %s %s", job.id, time.time() - job.created, job.action,
+                 job.target or "-")
+        threading.Thread(target=self._run, args=(job, jobdef, True), daemon=True).start()
+
+    def _check_again(self, job: Job, jobdef: JobDef | None) -> None:
+        """What may have changed while a run waited: the rights of the account, and whether its job still exists."""
+        try:
+            check_run(self.access(job.actor), job.action, job.options, job.machines)
+        except AccessDenied as err:
+            raise JobFailed(f"not started: {err}") from err
+        if jobdef is not None and self.engine.store.get_jobdef(jobdef.id) is None:
+            raise JobFailed(f"not started: the job '{jobdef.id}' was deleted while this run waited")
+
+    def _run(self, job: Job, jobdef: JobDef | None = None, waited: bool = False) -> None:
         job.status = "running"
         job.started = time.time()
         final: Status = "failed"
@@ -360,6 +459,8 @@ class JobRunner:
         physical = bool(job.target) and job.action != "pipeline" and e.store.try_host(job.target) is not None
         try:
             ok = True
+            if waited:
+                self._check_again(job, jobdef)
             if physical and job.action in ("apply", "destroy"):
                 raise JobFailed(f"{job.target} is a physical host: there is nothing to {job.action} on Proxmox")
             if physical and job.action == "deploy":  # no Proxmox part: only the modules
@@ -492,7 +593,11 @@ class JobRunner:
             with job.cond:
                 job.cond.notify_all()
             if self.idle is not None:
+                self._turn = threading.get_ident()
                 try:
                     self.idle()
                 except Exception:  # noqa: BLE001 - a follow-up that does not start never touches this run
                     log.exception("job %s: follow-up after the run failed", job.id)
+                finally:
+                    self._turn = None
+            self._start_next()

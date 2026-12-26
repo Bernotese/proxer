@@ -57,6 +57,24 @@ describe('the list of runs', () => {
     await show(<Runs state="going" />)
     expect(box.textContent).toContain('Nothing is running right now.')
   })
+
+  it('shows a run that waits with what it waits for, and takes it back', async () => {
+    const waits = run('w', { status: 'queued', finished: null, waiting: true, position: 1, waits_for: { id: 'a', action: 'pipeline', target: 'nightly' } })
+    const said: unknown[] = []
+    calls.jobs = async () => (said.length ? [run('w', { status: 'cancelled' })] : [waits, run('a', { status: 'running', finished: null })])
+    calls.cancelJob = async (id) => { said.push(id); return { ok: true } }
+    await show(<Runs />)
+    const row = box.querySelector('.run-list li')!
+    expect(row.textContent).toContain('waits for nightly')
+    expect(row.querySelector('.run-state')!.textContent).toBe('waiting')
+    expect(row.querySelector('.run-took')!.textContent).toBe('')
+    expect([...box.querySelectorAll('.run-list button')].length).toBe(1)
+    await click('Take back')
+    expect(said).toEqual(['w'])
+    expect(box.querySelector('.run-list button')).toBeNull()
+    await show(<Runs />, { scope: 'read' })
+    expect(button('Take back')).toBeUndefined()
+  })
 })
 
 describe('drift', () => {

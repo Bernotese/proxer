@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { JobFull } from '../types'
 
 const job = vi.fn<(id: string) => Promise<JobFull>>()
-vi.mock('../api', () => ({ api: { job: (id: string) => job(id) } }))
+const cancelJob = vi.fn<(id: string) => Promise<{ ok: boolean }>>()
+vi.mock('../api', () => ({ api: { job: (id: string) => job(id), cancelJob: (id: string) => cancelJob(id) } }))
 
 const { default: Jobs } = await import('./Jobs')
 
@@ -65,5 +66,32 @@ describe('the state of a run that was just started', () => {
     await act(async () => { Stream.last.dispatchEvent(new MessageEvent('done', { data: 'succeeded' })) })
     expect(pill()).toBe('succeeded')
     expect(button('Rerun')).toBeDefined()
+  })
+
+  it('says what a waiting run waits for, asks again after a failed question, and takes the run back', async () => {
+    const waits = (position: number, over = {}) => ({ ...run('queued'), waiting: true, position, waits_for: { id: 'a1', action: 'deploy', target: 'web01' }, ...over }) as JobFull
+    job.mockResolvedValueOnce(waits(2)).mockRejectedValueOnce(new Error('no network')).mockResolvedValue(waits(1, { waits_for: null }))
+    await act(async () => root.render(<Jobs route={['j1']} />))
+    const line = () => host.querySelector('[role="status"]')?.textContent
+    expect(pill()).toBe('waiting')
+    expect(line()).toContain('Waits for deploy web01, number 2 in the queue')
+    expect(host.querySelector('[role="status"] a')!.getAttribute('href')).toBe('#/jobs/a1')
+    expect(host.textContent).toContain('not started')
+    expect(button('Cancel')).toBeUndefined()
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(host.textContent).toContain('no network')
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    expect(host.textContent).not.toContain('no network')
+    expect(line()).toContain('Waits for another run, it is the next one')  // one this account may not see
+
+    cancelJob.mockResolvedValue({ ok: true })
+    await act(async () => button('Take back')!.click())
+    expect(cancelJob).toHaveBeenCalledExactlyOnceWith('j1')
+    job.mockResolvedValue({ ...run('cancelled'), finished: 9 })
+    await act(async () => { Stream.last.dispatchEvent(new MessageEvent('done', { data: 'cancelled' })) })
+    expect(pill()).toBe('cancelled')
+    expect(host.textContent).toContain('not started')
+    expect(line()).toBeUndefined()
   })
 })

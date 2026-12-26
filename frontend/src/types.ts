@@ -552,6 +552,10 @@ export type Job = {
   commit?: string | null
   /** The machines it works on; null: not (only) about machines it names. */
   machines?: string[] | null
+  /** In the queue, not started yet: at `position` (1 = next), behind the run `waits_for` (null when this account may not see that one). */
+  waiting?: boolean
+  position?: number | null
+  waits_for?: { id: string; action: JobAction | 'pipeline'; target: string | null } | null
 }
 export type JobEvent = { type: string; kind?: string; t: number; [k: string]: unknown }
 export type PipelineStepState = {
