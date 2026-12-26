@@ -59,6 +59,12 @@ it('opens the rollout of everything for several machines, and for one that left 
   expect(window.location.hash).toBe('#/rollout')
 })
 
+it('stays on the page of the machine it is about, where the preview leaves the changes to it', async () => {
+  setOpenChanges(of(cores))
+  await render(['vms', 'web-01'])
+  expect(box.querySelector('li')!.textContent).toBe('web-01 cores 2 → 4')
+})
+
 it('offers a viewer the review only', async () => {
   setOpenChanges(of(cores))
   await render(['machines'], viewer)
