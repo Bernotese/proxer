@@ -50,8 +50,10 @@ GB = 1 << 30
 OWNERS = ("machine", "host", "proxmox", "node")
 
 
-def warning(vm: str, kind: str, text: str, unknown: bool = False) -> dict[str, Any]:
-    return {"vm": vm, "kind": kind, "unknown": unknown, "text": text}
+def warning(vm: str, kind: str, text: str, unknown: bool = False, together: str | None = None) -> dict[str, Any]:
+    """``together``: the same without what is only about this machine, when it holds for several of them. A list of
+    many machines says it once."""
+    return {"vm": vm, "kind": kind, "unknown": unknown, "text": text, "together": together}
 
 
 def _has(size: float) -> str:
@@ -184,19 +186,22 @@ class Capacity:
             cores = vm.cores != m.here.get("cores")
             memory, cpus = int(node.get("maxmem") or 0), int(node.get("maxcpu") or 0)
             if (more or starts) and not memory:
-                out.append(warning(vm.name, "memory", f"Proxmox does not say how much memory the node {m.node} has: "
-                                                      f"whether the machine fits is unknown", True))
+                said = f"Proxmox does not say how much memory the node {m.node} has: whether "
+                out.append(warning(vm.name, "memory", said + "the machine fits is unknown", True,
+                                   said + "it is enough is unknown"))
             elif more and need > memory:
                 out.append(warning(vm.name, "memory", f"it gets {_needs(need)} of memory, the node {m.node} has "
                                                       f"{_has(memory)}"))
             elif vm.started and (more or starts) and total[m.node] > memory:
-                have = f"{_needs(total[m.node])} of memory together, {_needs(need)} of it this one" if everything \
+                have = f"{_needs(total[m.node])} of memory together" if everything \
                     else "more memory together than there is"
-                out.append(warning(vm.name, "memory", f"the machines that run on {m.node} would have {have}; the node "
-                                                      f"has {_has(memory)}"))
+                own = f", {_needs(need)} of it this one" if everything else ""
+                said, there = f"the machines that run on {m.node} would have {have}", f"; the node has {_has(memory)}"
+                out.append(warning(vm.name, "memory", said + own + there, together=said + there))
             if cores and not cpus:
-                out.append(warning(vm.name, "cores", f"Proxmox does not say how many cores the node {m.node} has: "
-                                                     f"whether {vm.cores} are too many is unknown", True))
+                said = f"Proxmox does not say how many cores the node {m.node} has: whether "
+                out.append(warning(vm.name, "cores", said + f"{vm.cores} are too many is unknown", True,
+                                   said + "they are enough is unknown"))
             elif cores and vm.cores > cpus:
                 out.append(warning(vm.name, "cores", f"it gets {vm.cores} cores, the node {m.node} has {cpus}"
                                    + ("" if vm.is_container else ": Proxmox does not start such a VM")))
@@ -224,15 +229,18 @@ class Capacity:
                 size = int(row.get("maxdisk") or 0)
                 where = f"{storage} on {node}" if node else storage
                 if not size or row.get("status") != "available":
-                    out.append(warning(m.vm.name, "disk", f"Proxmox does not say how much is free on {where}: whether "
-                                                          f"the {gb} GB more fit is unknown", True))
+                    said = f"Proxmox does not say how much is free on {where}: whether "
+                    out.append(warning(m.vm.name, "disk", said + f"the {gb} GB more fit is unknown", True,
+                                       said + f"{together} GB more fit is unknown"))
                     continue
                 free = max(0, size - int(row.get("disk") or 0))
                 if gb * GB > free:
                     out.append(warning(m.vm.name, "disk", f"it needs {gb} GB more on {where}, {_has(free)} are free"))
                 elif together * GB > free:
-                    out.append(warning(m.vm.name, "disk", f"the machines of this plan together need {together} GB more "
-                                                          f"on {where}, {gb} GB of it this one; {_has(free)} are free"))
+                    said = f"the machines of this plan together need {together} GB more on {where}"
+                    there = f"; {_has(free)} are free"
+                    out.append(warning(m.vm.name, "disk", said + f", {gb} GB of it this one" + there,
+                                       together=said + there))
         return out
 
     # --- addresses ----------------------------------------------------------------------------------------

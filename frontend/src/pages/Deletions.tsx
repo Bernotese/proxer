@@ -77,21 +77,19 @@ export default function Deletions() {
         ))}
         {decided.length > 0 && (
           <Card title="Decided">
-            <div className="table-wrap">
-              <table className="table fold">
-                <thead><tr><th>What</th><th>Token</th><th>Result</th><th>When</th></tr></thead>
-                <tbody>
-                  {decided.map((d) => (
-                    <tr key={d.id}>
-                      <td><strong title={d.lines.join('\n')}>{d.title}</strong>{d.error && <div className="muted small">{d.error}</div>}</td>
-                      <td><span className="fold-word muted">asked for by </span>{d.token}</td>
-                      <td><Badge tone={STATE[d.status].tone}>{STATE[d.status].text}</Badge>{d.decided_by && <span className="muted small"> by {who(d.decided_by)}</span>}{d.run && <> <a href={`#/jobs/${d.run}`}>Open run</a></>}</td>
-                      <td className="small muted">{when(d.decided ?? d.created)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <table className="table fold">
+              <thead><tr><th>What</th><th>Token</th><th>Result</th><th>When</th></tr></thead>
+              <tbody>
+                {decided.map((d) => (
+                  <tr key={d.id}>
+                    <td><strong title={d.lines.join('\n')}>{d.title}</strong>{d.error && <div className="muted small">{d.error}</div>}</td>
+                    <td><span className="fold-word muted">asked for by </span>{d.token}</td>
+                    <td><Badge tone={STATE[d.status].tone}>{STATE[d.status].text}</Badge>{d.decided_by && <span className="muted small"> by {who(d.decided_by)}</span>}{d.run && <> <a href={`#/jobs/${d.run}`}>Open run</a></>}</td>
+                    <td className="small muted">{when(d.decided ?? d.created)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </Card>
         )}
       </div>

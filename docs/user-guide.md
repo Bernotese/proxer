@@ -1064,7 +1064,8 @@ button on the page Drift. The API behind the page is `GET /api/rollout[?vm=NAME]
 #### Does it fit?
 
 Before a run fails in Proxmox, stage 2 of the Rollout page and the card **Your machine** / **This machine** in the
-editor say what does not fit. These are warnings: they lock no button and stop no run.
+editor say what does not fit. These are warnings: they lock no button and stop no run. What holds for several
+machines, like the memory of their node, is said once on the Rollout page, with the names of all of them.
 
 | Warning | When |
 |---|---|
@@ -2710,7 +2711,8 @@ Creating, changing, deploying, updating and power on or off do not ask.
 Such a token cannot change accounts, tokens, machine groups or the login provider, even with the scope `admin`: it could give
 itself a token without the property.
 
-**For scripts:** the answer is `202` with `status: waiting_for_approval`, an `id` and the `page`. Nothing has been deleted then.
+**For scripts:** the answer is `202` with `status: waiting_for_approval`, an `id` and the `page`: a link when
+**Settings > Engine > Public URL** is set, otherwise just *Activity > Deletions*. Nothing has been deleted then.
 `GET /api/deletions/{id}` has the decision: `waiting`, `running`, `done` (with the `run` it started), `failed`, `rejected`,
 `expired` or `changed`. An apply that has nothing to delete answers `409`: send it with `delete: false`, or without
 `allow_destroy` and `allow_replace`. At most 20 requests of a token wait at a time.
