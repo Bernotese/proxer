@@ -780,14 +780,18 @@ the filter is too narrow; an empty inventory shows "Create the first machine" in
 ### Create a machine
 
 **+ New machine** leads through four steps: **Basics** (name, image, size), **Network & access**,
-**Modules** and **Review & roll out**. **Next** (or `Ctrl+Enter`) goes on, a step you have been to
+**Modules** and **Preview**. **Next** (or `Ctrl+Enter`) goes on, a step you have been to
 can be opened again from the row of steps. The card **Your machine** on the right sums up what you
 have chosen. **Show blueprint** there (key `B`) opens the live preview of what saving would mean:
 the YAML file, the Proxmox settings, and the module steps in run order. The last step shows the
 blueprint together with the plan: what a rollout would do on Proxmox. **Save & commit** (or
 `Ctrl+Enter`) writes the file, **Save & review rollout** also opens the Rollout page for the machine.
 
-An existing machine shows the same four areas as tabs, in any order.
+An existing machine shows the same four areas as tabs, in any order. There **Preview** shows the plan only while you have
+edits that are not saved: what they would do on Proxmox, together with what is saved and not rolled out yet. Once the
+machine is saved it is one line, whether something is left to roll out, with the way to the
+[Rollout page](#rollout-plan-apply-configure-deploy), which has the plan. When only this machine has open changes, the
+[bar at the top](#changes-not-rolled-out) already names them.
 
 **Basics**
 

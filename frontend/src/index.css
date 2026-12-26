@@ -1282,6 +1282,9 @@ button.primary kbd { background: none; border-color: color-mix(in srgb, currentC
 .blueprint-btn { margin-top: 18px; width: 100%; }
 .form-section { margin-top: 8px; padding-top: 20px; border-top: 1px solid var(--rule); }
 .review-note { margin: 4px 0 12px; }
+/* the preview tab of a saved machine: one line and the way to the rollout */
+.saved-state { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; }
+.saved-state p { display: flex; align-items: baseline; gap: 8px; margin: 0; min-width: 0; }
 .review-mods { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; }
 input[aria-invalid='true'] { border-color: var(--led-crit); }
 

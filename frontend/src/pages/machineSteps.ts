@@ -2,7 +2,7 @@ import type { ContainerOptions, Image, Settings, VM } from '../types'
 
 /** The four areas of a machine: the steps of a new one, free tabs of an existing one. */
 export type Step = 'basics' | 'network' | 'modules' | 'review'
-export const STEPS: [Step, string][] = [['basics', 'Basics'], ['network', 'Network & access'], ['modules', 'Modules'], ['review', 'Review & roll out']]
+export const STEPS: [Step, string][] = [['basics', 'Basics'], ['network', 'Network & access'], ['modules', 'Modules'], ['review', 'Preview']]
 
 /** Whether nothing inside the machine is configured. Its image decides; without one (imported, unknown) the machine says so. */
 export const isAppliance = (vm: VM, images: Image[]) =>
