@@ -1,6 +1,7 @@
 """The checks of a module in few SSH calls: the same results as one by one, and how many calls it takes."""
 from __future__ import annotations
 
+import base64
 import getpass
 import grp
 import os
@@ -204,6 +205,35 @@ def test_the_first_guard_that_wants_a_change_ends_the_call(tmp_path):
                                                     ("onlyif", "true"), ("unless", "true")]))
     run(tmp_path, steps, check_only=False)
     assert seen.read_text().split() == ["0", "1", "2", "3", "4"]  # each once, and in order
+
+
+def test_the_same_guard_twice_gets_two_answers(tmp_path):
+    """A guard is asked for the step it belongs to: what it looks at may change by itself."""
+    guard = "echo x >> ROOT/n; test $(wc -l < ROOT/n) -lt 2"
+    steps = "".join(f'  - command: {{cmd: "true", unless: "{guard}"}}\n' for _ in range(2))
+    assert [r["status"] for r in run(tmp_path, steps)[0]] == ["ok", "drift"]
+    (tmp_path / "root/n").unlink()
+    assert [r["status"] for r in run(tmp_path, steps, check_only=False)[0]] == ["ok", "changed"]
+
+
+def test_a_repeated_guard_with_the_other_meaning_ends_the_call(tmp_path):
+    steps = """
+  - command: {cmd: "false", unless: "true"}
+  - command: {cmd: "touch ROOT/up", onlyif: "true"}
+  - command: {cmd: "false", unless: "echo asked >> ROOT/seen; test -e ROOT/up"}
+"""
+    results, _, _ = run(tmp_path, steps, check_only=False)
+    assert [r["status"] for r in results] == ["ok", "changed", "ok"]
+    assert (tmp_path / "root/seen").read_text() == "asked\n"  # not before the service was there
+
+
+def test_an_answer_needs_its_exit_code():
+    def line(text: bytes) -> str:
+        return f"mark 0 {base64.b64encode(text).decode()} - .\n"
+
+    assert unpack(line(b"\n0"), "mark") == {0: Result(0, "", "")}
+    for bad in (b"0", b"\n", b"\n-1", b"\n256", b"\nx"):
+        assert unpack(line(bad), "mark") == {}
 
 
 @pytest.mark.parametrize("broken", [

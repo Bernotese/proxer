@@ -28,6 +28,7 @@ import re
 import time
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
+from itertools import islice
 from pathlib import Path
 from typing import Any, Literal
 
@@ -1226,7 +1227,8 @@ def _run_module(conn: Connection, vm: dict, mod: Module, inputs: dict, facts: di
     name = vm.get("name", conn.host)
     steps = mod.remove if remove else mod.steps
     now: Step | None = None  # the step that is being checked
-    rest: list[Any] = []  # the items of its loop that follow
+    items: list[Any] = [None]  # of its loop
+    item_at = 0  # and which of them it is
     at = len(steps)  # its place in the module; a handler has none
 
     def built(raw: dict, env: Environment, item: Any) -> Step | None:
@@ -1253,8 +1255,9 @@ def _run_module(conn: Connection, vm: dict, mod: Module, inputs: dict, facts: di
                 yield None
                 continue
             try:
-                items = rest if i == at else items_of(raw, guess) if raw.get("loop") is not None else [None]
-                for item in items:
+                todo = islice(items, item_at + 1, None) if i == at else \
+                    items_of(raw, guess) if raw.get("loop") is not None else [None]
+                for item in todo:
                     try:
                         if step := built(raw, guess, item):
                             yield step
@@ -1306,7 +1309,7 @@ def _run_module(conn: Connection, vm: dict, mod: Module, inputs: dict, facts: di
 
     for at, raw in enumerate(steps):  # noqa: B007 - ahead() looks at it
         label = describe_step(raw)
-        rest = []
+        items, item_at = [None], 0
         if raw.get("loop") is not None:
             try:
                 items = items_of(raw, env)
@@ -1315,8 +1318,7 @@ def _run_module(conn: Connection, vm: dict, mod: Module, inputs: dict, facts: di
                 report.log(f"✘ {name} · {mod.id}: stopped after a failed step")
                 return
             ok = True
-            for n, it in enumerate(items, 1):
-                rest = items[n:]
+            for item_at, it in enumerate(items):  # noqa: B007 - ahead() looks at it
                 if not (ok := one(raw, f"{label} ({_item_label(it)})", it)):
                     break
         else:
@@ -1324,7 +1326,7 @@ def _run_module(conn: Connection, vm: dict, mod: Module, inputs: dict, facts: di
         if not ok:
             report.log(f"✘ {name} · {mod.id}: stopped after a failed step")
             return
-    at, rest = len(steps), []
+    at = len(steps)
     for h in notified:
         one(mod.handlers[h], f"handler {h}")
 

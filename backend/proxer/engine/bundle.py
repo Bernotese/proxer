@@ -10,6 +10,7 @@ What keeps the result the same as with single calls:
 * An answer counts only until something is changed on the guest (``changed``). After that it is asked again.
 * In a run that changes things, a guard somebody wrote (``unless``, ``onlyif``) is asked only when every step before it
   is known to be fine: it may rely on them, or wait for a service they set up.
+* The answer to such a guard is for one step. Another step with the same one asks again.
 * An answer that is missing (cut off, too slow, no answer at all) is asked for by itself, as before.
 """
 from __future__ import annotations
@@ -58,10 +59,11 @@ class _Known:
 
     def __init__(self, host: str, answers: dict[str, Result]):
         self.host, self.answers = host, answers
-        self.missing = ""
+        self.missing = self.last = ""
         self.used = False
 
     def run(self, script: str, timeout: float = 900) -> Result:
+        self.last = script
         if script not in self.answers:
             self.missing = script
             raise _Unknown
@@ -86,7 +88,9 @@ def unpack(out: str, mark: str) -> dict[int, Result]:
         try:
             text = base64.b64decode(parts[2], validate=True)
             err = b"" if parts[3] == "-" else base64.b64decode(parts[3], validate=True)
-            body, _, rc = text.rpartition(b"\n")
+            body, end, rc = text.rpartition(b"\n")
+            if not end or not rc.isdigit() or int(rc) > 255:
+                continue
             found[int(parts[1])] = Result(int(rc), body.decode(errors="replace"), err.decode(errors="replace"))
         except (binascii.Error, ValueError):
             continue
@@ -101,6 +105,7 @@ class Bundle:
         self.conn, self.host = conn, conn.host
         self.ahead, self.check_only = ahead, check_only
         self.answers: dict[str, Result] = {}
+        self.once: set[str] = set()  # answers of guards: each is for one step
         self.single: set[str] = set()  # too slow to be asked with others
         self.off = False
         self.room = MAX_SCRIPTS
@@ -114,7 +119,9 @@ class Bundle:
     def run(self, script: str, timeout: float = 900) -> Result:
         if script not in self.answers and script not in self.single and not self.off:
             self._ask(script)
-        return self.answers[script] if script in self.answers else self.conn.run(script, timeout)
+        if script not in self.answers:
+            return self.conn.run(script, timeout)
+        return self.answers.pop(script) if script in self.once else self.answers[script]
 
     def _ask(self, script: str) -> None:
         room, self.room = self.room, min(self.room * 4, MAX_SCRIPTS)
@@ -138,19 +145,24 @@ class Bundle:
         """``script`` and what can be asked with it, in order, with the outcome that makes the rest useless."""
         wanted: dict[str, str] = {}
         size = 0
+        guards: set[str] = set()
         sure = True  # every step so far is fine, or the call ends where one is not
         for n, step in enumerate(self.ahead()):
             if step is None:
                 sure = False
                 continue
-            known = _Known(self.host, self.answers)
+            known, diff, open_ = _Known(self.host, self.answers), None, False
             try:
                 diff = step.check(known)
             except _Unknown:
-                pass
+                open_ = True
             except Exception:  # noqa: BLE001 - the step will fail when it is its turn, and nothing follows
                 break
-            else:
+            if step.changes_on:
+                if known.last in guards:
+                    break  # the same guard once more ("is it up now?"): the second step gets an answer of its own
+                guards.add(known.last)
+            if not open_:
                 if diff is not None and not self.check_only:
                     break  # it will be changed: what comes after it is asked then
                 continue
@@ -165,6 +177,8 @@ class Bundle:
                 if wanted and (size > MAX_BYTES or len(wanted) >= room):
                     return wanted
                 wanted[s] = stop
+                if step.changes_on:
+                    self.once.add(s)
             if known.used and not self.check_only:
                 break  # it differs, this only asks how: it will be changed
         return wanted if script in wanted else {}
