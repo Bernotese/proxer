@@ -169,7 +169,7 @@ class Deletion:
 
     def mark(self, root: Path) -> str:
         seen = {f: _digest(root / f) for f in sorted(set(self.files))}
-        return hashlib.sha256(json.dumps([self.title, self.lines, seen, self.exact]).encode()).hexdigest()
+        return hashlib.sha256(json.dumps([self.title, self.lines, seen, self.exact, self.env]).encode()).hexdigest()
 
 
 def _digest(p: Path) -> str:

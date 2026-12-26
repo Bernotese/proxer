@@ -281,6 +281,17 @@ def test_who_decides_about_a_secret(env):  # noqa: F811
     assert c.get("/api/secrets/db").status_code == 404
 
 
+def test_a_secret_that_moved_is_decided_again(env):  # noqa: F811
+    """Who may decide depends on its environment, so another one makes the request stale."""
+    c = env
+    api = client(c, "boss", "admin")
+    c.post("/api/secret-envs", json={"id": "ci", "name": "CI"})
+    c.post("/api/secrets", json={"name": "db", "value": "synthetic-1", "env": "default"})
+    i = waits(api.post("/api/secret-approvals/revoke", json={"place": "_baseline", "module": "x", "secret": "db"}))
+    assert c.put("/api/secrets/db", json={"env": "ci"}).status_code == 200
+    assert approve(c, i)["status"] == "changed"
+
+
 def test_a_token_cannot_free_itself(env):  # noqa: F811
     boss = client(env, "boss", "admin")
     for method, path, body in (
