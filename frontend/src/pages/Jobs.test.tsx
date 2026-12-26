@@ -5,7 +5,8 @@ import type { JobFull } from '../types'
 
 const job = vi.fn<(id: string) => Promise<JobFull>>()
 const cancelJob = vi.fn<(id: string, waiting?: boolean) => Promise<{ ok: boolean }>>()
-vi.mock('../api', () => ({ api: { job: (id: string) => job(id), cancelJob: (id: string, waiting?: boolean) => cancelJob(id, waiting) } }))
+const openChanges = vi.fn(async () => ({ count: 0, machines: [] }))
+vi.mock('../api', () => ({ api: { openChanges: () => openChanges(), job: (id: string) => job(id), cancelJob: (id: string, waiting?: boolean) => cancelJob(id, waiting) } }))
 
 const { default: Jobs } = await import('./Jobs')
 
@@ -31,6 +32,7 @@ beforeEach(() => {
   vi.stubGlobal('EventSource', Stream)
   vi.useFakeTimers()
   job.mockReset()
+  openChanges.mockClear()
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -62,10 +64,12 @@ describe('the state of a run that was just started', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
     expect(job).toHaveBeenCalledTimes(2)  // from here on the stream tells
 
+    expect(openChanges).not.toHaveBeenCalled()
     // an answer that is older than the end of the run does not bring "running" back
     await act(async () => { Stream.last.dispatchEvent(new MessageEvent('done', { data: 'succeeded' })) })
     expect(pill()).toBe('succeeded')
     expect(button('Rerun')).toBeDefined()
+    expect(openChanges).toHaveBeenCalledTimes(1)  // what it rolled out leaves the bar at once
   })
 
   it('says what a waiting run waits for, asks again after a failed question, and takes the run back', async () => {
