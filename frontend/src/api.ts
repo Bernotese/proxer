@@ -6,7 +6,7 @@ import { noteSave } from './saveState'
 import type { AuditArea, AuditPage, ChannelStatus, CommitDetail, NotifyChannel, NotifyEventInfo, PendingCommit, UpdateStatus,
   ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, ContainerTemplates, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job, LogLevel, Logs,
   ImportCandidate, ImportEntry, PlanPreview, JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
-  ModuleDetail, ModuleSpec, NodesInfo, Rollout, VulnReport, ScheduleRow, ServiceReport, SpaceReport, NeedsReport, WhatRuns, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMDraft, VMOut, RenameResult,
+  ModuleDetail, ModuleSpec, NodesInfo, Rollout, VulnReport, CheckRow, ScheduleRow, ServiceReport, SpaceReport, NeedsReport, WhatRuns, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMDraft, VMOut, RenameResult,
   SecretAudit, SecretIn, SecretKind, SecretMeta, SecretValue,
   Certificate, CertificateOut, NextAddress, Subnet, SubnetList, SubnetOut, EnvIn, EnvSubjects, Me, SecretEnv, User, UserRole,
   Integration, IntegrationDetail, IntegrationOut, IntegrationTest, IntegrationType,
@@ -379,6 +379,7 @@ export const api = {
   images: () => req<{ error: string | null; images: ImageOut[] }>('GET', '/api/images'),
   saveImage: (img: Image) => req<Image>('PUT', `/api/images/${encodeURIComponent(img.id)}`, img),
   deleteImage: (id: string) => req<{ ok: boolean; note?: string }>('DELETE', `/api/images/${encodeURIComponent(id)}`),
+  checks: () => req<{ checks: CheckRow[] }>('GET', '/api/checks'),
   schedules: () => req<ScheduleRow[]>('GET', '/api/schedules'),
   tokens: () => req<ApiToken[]>('GET', '/api/tokens'),
   createToken: (name: string, scope: TokenScope, expires_days: number | null, approve_deletes: boolean) =>

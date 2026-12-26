@@ -8,7 +8,7 @@ import { useRole } from '../me'
 import type { ScheduleRow } from '../types'
 import { describeCron, when } from './jobUtils'
 
-/** Every cron trigger in one place: job schedules, image rebuilds and the drift check. Edited where they live. */
+/** When runs start by themselves: jobs, image rebuilds and the built-in checks. Edited where they live, checks on the page Checks. */
 export default function Schedules() {
   const [rows, setRows] = useState(() => seen<ScheduleRow[]>('/api/schedules') ?? [])
   const [error, setError] = useState<string | null>(null)
@@ -23,15 +23,14 @@ export default function Schedules() {
   const where = (r: ScheduleRow) =>
     r.job_def ? <a href={`#/jobs/def/${r.job_def}`}>{r.name || r.job_def}</a>
       : r.action === 'image-build' ? <a href="#/images">{r.name || r.target}</a>
-        : r.action === 'certificate' ? <a href="#/certificates">{r.name || r.id}</a>
-        : <a href={r.action === 'drift' ? '#/settings/engine' : '#/notifications'}>{r.name || r.id}</a>
+        : <a href="#/checks">{r.name || r.id}</a>
 
   return (
     <>
       <header className="page-head">
         <div>
           <h1>Schedules</h1>
-          <p className="muted">All cron triggers, next run first. Job schedules are edited in the job, image rebuilds on the Images page, the renewal of certificates under Certificates, the drift check in the Settings, the check for updates under Notifications.</p>
+          <p className="muted">When runs start by themselves, next run first. This is the timetable: a job's schedule is edited in the job, an image rebuild on the Images page, and what Proxer checks by itself under <a href="#/checks">Checks</a>.</p>
         </div>
         {canWrite && <button className="primary" onClick={() => go('/jobs/new')}><Icon name="plus" />New job</button>}
       </header>

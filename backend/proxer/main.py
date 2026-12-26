@@ -44,6 +44,7 @@ from .backup import lock_workspace
 from .backups_api import register as register_backups
 from .capacity import Capacity
 from .certificates_api import register as register_certificates
+from .checks import Checks
 from .config import (
     AUTH_DISABLED,
     BACKUP_PASSPHRASE_FILE,
@@ -1828,6 +1829,17 @@ def delete_image(image_id: str, request: Request) -> dict:
 
 
 # --- schedules ------------------------------------------------------------------------
+@app.get("/api/checks")
+def get_checks() -> dict:
+    """What Proxer checks again and again: drift, updates and vulnerabilities, service checks, disk space,
+    certificates, backups and restore tests. Per check: ``on``, where that is set (``setting``: key in the settings
+    with its value, 0 = off; ``jobs``: the jobs with a step for it (one of ``actions``), ``also`` = what else such a
+    job does; ``automatic``: nothing to switch), ``next``, ``last`` ({at, run, status}), ``result`` of the last one
+    ({state: ok, warn or bad, text}, null = none yet) and ``channels``: the notification channels that hear of a
+    finding. Asks nobody."""
+    return {"checks": Checks(store, engine, scheduler.overview(), runner.all()).report()}
+
+
 @app.get("/api/schedules")
 def get_schedules() -> list[dict]:
     """Every cron trigger (job definitions, image rebuilds, the drift interval) with its next and last

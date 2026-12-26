@@ -447,6 +447,15 @@ export type HubUpdateResult = { id: string; version: string; state: HubState; in
 
 export type ScheduleAction = 'image-build' | 'drift' | 'configure' | 'apply' | 'backup' | 'updates' | 'upgrade' | 'certificate'
 /** A cron trigger (GET /api/schedules): of a job definition (action 'pipeline'), an image or the drift check. */
+/** One check that repeats (GET /api/checks). */
+export type CheckRow = {
+  id: string; title: string; text: string; href: string; on: boolean; automatic: boolean
+  setting: { key: string; value: number; unit: 'minutes' | 'hours'; max: number } | null  // in the settings; 0 = off
+  jobs: { id: string; name: string; enabled: boolean; schedules: string[]; also: string[] }[]
+  actions: string[]  // a job with one of these steps does the check
+  next: number | null; last: { at: number | null; run: string | null; status: string | null } | null
+  result: { state: 'ok' | 'warn' | 'bad'; text: string } | null; events: string[]; channels: string[]
+}
 export type ScheduleRow = {
   id: string; cron: string; action: ScheduleAction | 'pipeline'; target?: string | null; enabled: boolean
   options?: Record<string, unknown>; job_def: string | null; name: string

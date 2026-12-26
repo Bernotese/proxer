@@ -67,14 +67,14 @@ describe('Settings: the hub sources', () => {
 describe('Notifications', () => {
   it('saves its own part of the settings on top of what is stored', async () => {
     await act(async () => root.render(<Notifications />))
-    const every = Array.from(document.querySelectorAll('select')).find((x) => x.textContent?.includes('every week'))!
+    const level = Array.from(document.querySelectorAll('select')).find((x) => x.textContent?.includes('critical only'))!
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(every, '24')
-      every.dispatchEvent(new Event('change', { bubbles: true }))
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(level, 'low')
+      level.dispatchEvent(new Event('change', { bubbles: true }))
     })
     saved.elsewhere = { default_node: 'pve-07' }
     await act(async () => { Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.includes('Save & commit'))!.click() })
-    expect(saved.bodies[0]).toMatchObject({ updates_interval_hours: 24, default_node: 'pve-07' })
+    expect(saved.bodies[0]).toMatchObject({ alerts: { min_severity: 'low' }, default_node: 'pve-07' })
   })
 })
 

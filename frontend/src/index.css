@@ -273,6 +273,7 @@ select.narrow { width: 100px; flex: none; }
    cells, with the menu at the top right. Long names and addresses in it carry .token */
 .token { overflow-wrap: anywhere; }
 .table.fold td { vertical-align: top; }
+.table.fold td .status-line { margin: 0; }
 .table.fold td.fold-menu, .table.fold td.fold-end { text-align: right; white-space: nowrap; }
 .table.fold td.fold-menu { width: 60px; padding-top: 4px; padding-bottom: 4px; white-space: normal; }
 .table.fold td.fold-wide { min-width: 190px; } .table.fold td.fold-mid { min-width: 130px; }

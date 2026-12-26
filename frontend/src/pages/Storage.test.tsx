@@ -74,18 +74,18 @@ describe('storage', () => {
     { name: 'web', checked: Date.now() / 1000, read: Date.now() / 1000, error: null, disks: [
       { name: '/', type: 'ext4', size: 10 * 2 ** 30, used: 9 * 2 ** 30, free: 2 ** 30, percent: 90, limit: 85, low: true }] }], ...over })
 
-  it('shows the disks of the machines, and creates the job that warns', async () => {
-    let now = space()
-    calls.space = async () => now
-    calls.saveJobDef = vi.fn(async () => { now = space({ jobs: [{ id: 'disk-space', name: 'Disk space', enabled: true, schedules: ['0 * * * *'] }] }); return {} })
+  it('shows the disks of the machines, and leads to the check that warns', async () => {
+    calls.space = async () => space()
     await show()
     const rows = [...box.querySelectorAll('.store-list')][1].querySelectorAll('li')
     expect(rows[0].textContent).toMatch(/web.*\/.*free/)
     expect(rows[0].querySelector('.led-warn')).not.toBeNull()
     expect(rows[1].textContent).toMatch(/db.*not reachable over SSH/)
-    await act(async () => { button('Warn me')!.click() })
-    expect(calls.saveJobDef).toHaveBeenCalledWith(expect.objectContaining({ id: 'disk-space', triggers: { schedules: ['0 * * * *'], api: false } }), true)
-    expect(button('Warn me')).toBeUndefined()
+    expect(box.querySelector('a[href="#/checks"]')).not.toBeNull()
+    calls.space = async () => space({ jobs: [{ id: 'disk-space', name: 'Disk space', enabled: true, schedules: ['0 * * * *'] }] })
+    await act(async () => root.unmount())
+    root = createRoot(box)
+    await show()
     expect(box.textContent).toContain('Watched by Disk space (every hour at :00)')
   })
 
