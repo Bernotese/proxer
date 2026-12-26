@@ -376,8 +376,8 @@ That is `run_job_def` with `{"id": "diagnose", "params": {"machine": "web01", "u
   about changes alone, so this is your way back.
 - **Emergency stop.** `pct exec <CTID> -- proxer token revoke homelab` ends the access at once. A run that has started
   goes on: cancel it under **Activity > Runs**. Then look for jobs with a schedule that the agent saved.
-- **What it did.** **Activity > Audit log**, search for `token:homelab`. Every change of the workspace is also a git commit
-  under the token's name, in **Activity > History**.
+- **What it did.** **Activity > History**, switched to **Audit log**, search for `token:homelab`. Every change of the workspace is also a git commit
+  under the token's name, on the same page under **Changes**.
 
 | Message | Meaning |
 |---|---|

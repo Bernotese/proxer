@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { skipHints, startLabel } from './rolloutHints'
+import { driftReach, rollLabel, skipHints } from './rolloutHints'
 
 const none = { destroy: false, replace: false }
 
@@ -49,19 +49,16 @@ describe('skipHints', () => {
   })
 })
 
-describe('startLabel', () => {
-  it('names the machine for what runs on one machine', () => {
-    expect(startLabel('deploy', 'Deploy', 'web01', 4)).toBe('Deploy web01')
-    expect(startLabel('configure', 'Configure', 'nas01', null)).toBe('Configure nas01')
+describe('the labels', () => {
+  it('name the machine, and what a rollout is kept to', () => {
+    expect(rollLabel()).toBe('Roll out')
+    expect(rollLabel('web01')).toBe('Roll out web01')
+    expect(rollLabel('web01', 'Software only')).toBe('Roll out web01: software only')
+    expect(rollLabel(undefined, 'Infrastructure only')).toBe('Roll out: infrastructure only')
   })
-  it('names the whole inventory for a drift check started from one machine', () => {
-    expect(startLabel('drift', 'Check drift', 'web01', 12)).toBe('Check drift on all 12 machines')
-    expect(startLabel('drift', 'Check drift', 'web01', null)).toBe('Check drift on all machines')
-    expect(startLabel('drift', 'Check drift', 'web01')).toBe('Check drift on all machines')
-    expect(startLabel('drift', 'Check drift', 'web01', 1)).toBe('Check drift on all machines')
-  })
-  it('keeps the verb on the fleet page', () => {
-    expect(startLabel('drift', 'Check drift', undefined, 12)).toBe('Check drift')
-    expect(startLabel('apply', 'Apply')).toBe('Apply')
+  it('name the whole inventory for a drift check', () => {
+    expect(driftReach(12)).toBe('all 12 machines')
+    expect(driftReach(null)).toBe('all machines')
+    expect(driftReach(1)).toBe('all machines')
   })
 })

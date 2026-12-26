@@ -20,6 +20,8 @@ const AREAS: NavArea[] = [
   { id: 'apps', label: 'Apps', icon: 'grid', pages: [page('apps', 'Apps', 'grid')] },
   { id: 'machines', label: 'Machines', icon: 'machines', pages: [
     page('machines', 'Machines', 'machines'),
+    page('rollout', 'Rollout', 'play'),
+    page('drift', 'Drift', 'eye'),
     page('what-runs', 'What runs where', 'map'),
     page('updates', 'Updates', 'updates'),
     page('images', 'Images', 'image'),
@@ -40,10 +42,7 @@ const AREAS: NavArea[] = [
     page('checks', 'Checks', 'check'),
     page('schedules', 'Schedules', 'clock'),
     page('deletions', 'Deletions', 'trash'),
-    page('rollout', 'Rollout', 'play'),
-    page('drift', 'Drift', 'eye'),
     page('history', 'History', 'history'),
-    page('audit', 'Audit log', 'list'),
   ] },
   { id: 'blocks', label: 'Building blocks', icon: 'modules', pages: [
     page('modules', 'Modules', 'modules'),
@@ -62,7 +61,7 @@ const SETTINGS: NavArea = { id: 'settings', label: 'Settings', icon: 'settings',
 ] }
 
 /** Pages only admins can use. */
-const ADMIN_PAGES = new Set(['users', 'logs', 'audit'])
+const ADMIN_PAGES = new Set(['users', 'logs'])
 /** Pages about every machine at once: closed to somebody who is limited to some (access.py). */
 const WHOLE_PAGES = new Set(['deletions', 'variables', 'checks', 'schedules', 'code', 'history', 'integrations', 'certificates', 'subnets', 'dns', 'proxy', 'storage', 'settings', 'notifications'])
 
@@ -75,8 +74,19 @@ export function navFor({ admin, limited }: NavAccess): { home: NavArea; areas: N
 /** Where an area's entry leads: its first page. */
 export const areaPath = (a: NavArea) => a.pages[0].path
 
-/** The page of the navigation a route belongs to: the machine editor, the hosts and the import belong to Machines. */
-export const pageOf = (route: string[]) => (['vms', 'hosts', 'import'].includes(route[0]) ? 'machines' : route[0] ?? '')
+/** Addresses without a line of their own, and the page they belong to. The audit log is a side of the page History. */
+const PART_OF: Record<string, string> = { vms: 'machines', hosts: 'machines', import: 'machines', audit: 'history' }
+/** The page of the navigation a route belongs to. */
+export const pageOf = (route: string[]) => PART_OF[route[0]] ?? route[0] ?? ''
+
+/** The pages as entries of the search (Ctrl K). The audit log is found by its name too, by those who may read it. */
+export function searchPages({ home, areas, settings }: ReturnType<typeof navFor>, admin: boolean) {
+  const all = [home, ...areas, settings].flatMap((a) => a.pages.map((p) => (
+    { label: p.label, hint: a.pages.length > 1 ? a.label : 'Page', icon: p.icon, path: `/${p.path}`, also: p.path === '' ? 'dashboard start' : undefined })))
+  const at = all.findIndex((p) => p.path === '/history')
+  if (admin && at >= 0) all.splice(at + 1, 0, { label: 'Audit log', hint: all[at].hint, icon: 'list', path: '/audit', also: undefined })
+  return all
+}
 
 /** Pages whose sub-pages stand alone, with their own way back: there the tabs of the area make room. */
 const WITH_DETAILS = new Set(['hosts', 'jobs', 'modules', 'integrations'])

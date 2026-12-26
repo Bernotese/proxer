@@ -173,7 +173,7 @@ FEATURES: dict[str, Feature] = {
          "A message is sent once. When the channel is down it is not repeated."),
         "notifications"),
     "drift": Feature(
-        "Drift checks", "Activity", "Finds differences between the workspace and Proxmox.", "#/drift",
+        "Drift checks", "Machines", "Finds differences between the workspace and Proxmox.", "#/drift",
         "Changes made by hand are found only when you start a check yourself.",
         ("The software on a machine is only compared when that is ticked on the page of the machine.",
          "A check changes nothing. You decide whether to adopt, revert or fix."),

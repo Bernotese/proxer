@@ -1085,19 +1085,14 @@ tr.muted-row td { color: var(--muted); }
 .ro-title { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: var(--fs-lg); }
 .ro-head { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-weight: 600; }
 select.ro-pick { width: auto; max-width: 240px; }
-.ro-modes { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-top: 14px; }
-.ro-mode { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--r-3); background: var(--panel); cursor: pointer; position: relative; }
-.ro-mode:hover { border-color: var(--rule-strong); }
-.ro-mode.sel { border-color: var(--accent-ink); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-ink); }
-.ro-mode input { position: absolute; opacity: 0; pointer-events: none; }
-.ro-mode:focus-within { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
-.ro-mode-title { font-weight: 600; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
-.ro-mode-stages { display: flex; gap: 4px; margin-top: auto; padding-top: 4px; }
-.ro-pip { width: 18px; height: 18px; border-radius: 50%; display: inline-grid; place-items: center; font-size: var(--fs-xs); font-weight: 700;
-  border: 1px dashed var(--rule-strong); color: var(--muted); }
-.ro-pip.on { border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); }
+.ro-more { margin-top: 12px; }
+.ro-opts { display: flex; flex-direction: column; gap: 10px; }
+.ro-opt { align-items: flex-start; }
+.ro-opt input { margin-top: 3px; }
+.ro-opt-text { display: block; margin-top: 2px; max-width: 84ch; }
 .ro-go { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--rule); }
 .ro-go .primary { font-size: var(--fs-lg); padding-inline: 18px; }
+.ro-go > button { flex: none; }
 .stack-tight { display: flex; flex-direction: column; gap: 4px; }
 .ro-stage.dim > :not(.card-head) { color: var(--muted); }
 .ro-commits { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
@@ -1122,12 +1117,11 @@ select.ro-pick { width: auto; max-width: 240px; }
 .ro-mods li::before { content: counter(mod); font-weight: 700; color: var(--muted); font-size: var(--fs-xs); }
 .ro-mods li.bad { border-color: var(--led-crit); }
 @media (max-width: 1200px) {
-  .ro-modes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ro-flow { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 28px; }
   .ro-node:nth-child(3) .ro-link { visibility: hidden; }
 }
 @media (max-width: 640px) {
-  .ro-flow, .ro-modes { grid-template-columns: 1fr; gap: 8px; }
+  .ro-flow { grid-template-columns: 1fr; gap: 8px; }
   .ro-link { display: none; }
   .ro-go { flex-direction: column; align-items: stretch; }
 }

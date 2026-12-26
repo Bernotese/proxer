@@ -25,12 +25,10 @@ export function skipHints(action: JobAction, destroys: string[], replaces: strin
 }
 
 /**
- * The label of the start button. A drift check always compares the whole inventory, also when the page
- * shows one machine, so there the button names that reach instead of the machine. `machines` is the
- * number of machines in the inventory, or null while it is not known: then the label gives no number.
+ * The label of the button that rolls out: the machine it is about, and what it is kept to when that was chosen.
+ * `kept` is null for the usual rollout, the only one a physical host has included.
  */
-export function startLabel(action: JobAction, verb: string, vm?: string, machines?: number | null): string {
-  if (!vm) return verb
-  if (action !== 'drift') return `${verb} ${vm}`
-  return machines != null && machines > 1 ? `Check drift on all ${machines} machines` : 'Check drift on all machines'
-}
+export const rollLabel = (vm?: string, kept?: string | null) => `Roll out${vm ? ` ${vm}` : ''}${kept ? `: ${kept.toLowerCase()}` : ''}`
+
+/** How far a drift check goes: always every machine, also on the page of one. No number while the inventory is not known. */
+export const driftReach = (machines: number | null) => (machines != null && machines > 1 ? `all ${machines} machines` : 'all machines')
