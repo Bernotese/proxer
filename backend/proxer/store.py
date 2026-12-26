@@ -1345,20 +1345,21 @@ class Store:
                 notify = {k: v for k, v in data["notify"].items() if k not in ("discord", "channels")}
                 data["notify"] = {**notify, "channels": [{"channel": k, "on": v} for k, v in rows.items()]}
                 changed.append((f, data))
-            if channels != s.notifications or "alerts" not in left:
+            ids = [f.stem for f, _ in changed]
+            alert_moved = bool(alert) and "alerts" not in left
+            if channels != s.notifications or alert_moved:
                 raw["notifications"] = [c.model_dump(mode="json", exclude_none=True) for c in channels]
                 _write_yaml(p, raw)  # first: a job must never name a channel that is not there
             for f, data in changed:
                 _write_yaml(f, data)
-            ids = [f.stem for f, _ in changed]
             if left:
                 log.warning("Discord webhook of %s not moved into a channel: there are %d already. It is still used, "
                             "but a later version will not read it", ", ".join(left), MAX_CHANNELS)
-            if changed or "alerts" not in left:
+            if changed or alert_moved:
                 self.commit("proxer: Discord webhooks as notification channels"
                             + (f" ({', '.join(ids)})" if ids else ""))
                 log.info("Discord webhooks moved into notification channels: %s",
-                         ", ".join([*(["new vulnerabilities"] if alert and "alerts" not in left else []), *ids]))
+                         ", ".join([*(["new vulnerabilities"] if alert_moved else []), *ids]))
         return ids
 
     def same_webhook(self, a: str, b: str) -> bool:

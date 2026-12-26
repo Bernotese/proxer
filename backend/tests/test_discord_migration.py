@@ -142,6 +142,11 @@ def test_no_room_for_another_channel(store, caplog):
     assert store.get_jobdef("a").notify.discord and store.load_settings().alerts.discord_webhook_secret
     assert "alerts, a not moved" in caplog.text
     assert store.migrate_discord() == [] and len(commits(store)) == log + 1
+    # without an alert, a job that has to wait changes nothing either
+    settings(store, alerts={"min_severity": "high"})
+    text = (store.root / "proxer.yaml").read_text()
+    assert store.migrate_discord() == [] and (store.root / "proxer.yaml").read_text() == text
+    assert len(commits(store)) == log + 1
 
 
 # --- what is sent: before the migration and after it, each message once -------------------------------
