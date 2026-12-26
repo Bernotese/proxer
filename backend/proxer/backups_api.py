@@ -319,7 +319,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, machines: Callable[[
                 names = [str(x.get("key")) for x in items if x.get("kind") == "dataset"]
                 nas.append({"id": i.id, "name": i.name or i.id, "pools": sorted({n.split("/")[0] for n in names})})
         return {"setups": [guide(i, c, actor(request)) for i, c in connections(store)], "nas": nas,
-                "storage_commands": plain, "place": {"node": s.default_node, "storage": s.default_storage, "bridge": s.default_bridge,
+                "storage_commands": plain,
+                "place": {"node": s.default_node, "storage": s.default_storage, "bridge": s.default_bridge,
                           "image": IMAGE, "image_ready": has_image()}}
 
     @app.post("/api/backups/setup", status_code=201)

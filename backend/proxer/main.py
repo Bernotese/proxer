@@ -2568,7 +2568,9 @@ def start_job(body: JobIn, request: Request) -> dict:
     Proxmox; options max_used = percent, storages; the answers are in GET /api/space),
     module-remove (take a module off a machine: run its `remove` steps, then drop it from the spec; target =
     machine, options.module = its id, or <id>@<instance> for one of several copies), app-install and app-remove
-    (set an app up on its machine, or take it off again; target = app id).
+    (set an app up on its machine, or take it off again; target = app id), vm-rename (bring the name of a renamed
+    machine to Proxmox and the DNS servers; target = the new name, options.old; the rename itself starts it).
+    configure, check, power and updates take several machines as options.machines = [names] instead of a target.
     apply options: allow_destroy (+ destroy_vmids), allow_replace (+ replace_vms: the replacements of the
     reviewed plan; without the list a replace needs a target machine)."""
     auditlog.note(f"{body.action} {body.target or ''}".strip())

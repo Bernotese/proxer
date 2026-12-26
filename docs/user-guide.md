@@ -749,8 +749,12 @@ it is stopped. The text beside it says how much the node has free right now, wit
 account that sees only some machines does not get the bar.
 
 The **three dots** at the end of a row hold what you can do with it: edit, review the rollout (while it has open
-changes), check or apply its software, start, reboot or shut down, and for hardware check the connection. An entry with
-"…" asks first.
+changes), check or apply its software, start, reboot or shut down, and for hardware check the connection. For a VM or
+container there is also **Duplicate…**, and for every machine [**Rename…**](#rename-a-machine). An entry with "…" asks first.
+
+**Open in Proxmox** and **Console** lead to the page and the console of the machine in the web interface of Proxmox, in
+a new tab. The page of the machine has the same links under *On Proxmox*. They use the address of the
+[Proxmox connection](#proxmox-connection), so your browser has to reach it, and Proxmox asks for its own login.
 
 #### Find machines
 
@@ -789,7 +793,7 @@ An existing machine shows the same four areas as tabs, in any order.
 | Field | Note |
 |---|---|
 | Type | **Virtual machine** or **Container (LXC)**, see [Containers](#containers-lxc). Fixed once the machine is saved. |
-| Name | Lowercase letters, digits and dashes, must start with a letter, at most 63 characters. It becomes the file name and the VM name. It cannot be renamed later. |
+| Name | Lowercase letters, digits and dashes, must start with a letter, at most 63 characters. It becomes the file name and the VM name. To change it later, see [Rename a machine](#rename-a-machine). |
 | Description | Shown as the VM's notes in Proxmox |
 | Image | An image id, or a static template key. A new VM starts with the default image; without one, with the first image that is built, or the first image defined. A container takes a system template instead ([Containers](#containers-lxc)). Changing it on an existing VM **replaces the VM**: it is destroyed and built again and all data on its disks is lost. That only happens in a run with the "Allow replacing" tick (see [Change a machine](#change-a-machine)). |
 | Node | Empty means `default_node`. Changing it on an existing VM replaces the VM in the same way. |
@@ -823,6 +827,26 @@ default keys from Settings. Proxer's own key is always added.
 **Save & commit** writes `vms/<name>.yaml` and commits it. Nothing changes on Proxmox yet.
 The editor asks before you leave it with unsaved changes (so do the job editor, the module
 editor and Settings); the save button shows a dot while there are any.
+
+### Duplicate a machine
+
+**Duplicate…** in the menu of a machine, or **Duplicate** on its page, opens the editor for a new machine with the same
+settings: size, disks, image, network cards, tags and modules. Nothing is saved before you save it. The page lists
+what the copy does not take over:
+
+- **Name, VM ID and MAC address** are new. The name counts on (`web01` → `web02`); change it as you like.
+- **A fixed address** is never copied. In a known [subnet](#subnets-and-addresses) the card gets the next free address,
+  otherwise you type one. Further DNS names are left out as well.
+- **Data and apps** stay on the original. The copy starts with empty disks, and an [app](#apps-finished-applications)
+  is not set up twice.
+- **Secret inputs** stored for the original are not copied: enter them for the copy. Where a module input refers to a
+  secret of the store, the copy names the same one. That gives it no access by itself: the page names these secrets, and
+  saving approves them for the copy only as far as your own rights go
+  (see [approvals](#secrets-the-secret-store)).
+- **Jobs** that go by tag, or run on every machine, reach the copy too. Jobs that name the original do not. The page
+  lists both.
+
+Physical hosts cannot be duplicated.
 
 ### Disks and partitions
 
@@ -1070,6 +1094,24 @@ apply (plan line `update image`, nothing else changes); until then their image c
 and never causes a replace. A storage only causes a replace when the machine names one: with
 the Storage field empty the disk stays where it is, whatever the default storage is now.
 
+### Several machines at once
+
+Tick the boxes in front of the machines, or **Select all**. A bar then offers:
+
+| Button | What it does |
+|---|---|
+| **Start…**, **Shut down…** | A power action on each, one after the other. |
+| **Check for updates…** | Reads the pending updates. Installs nothing. |
+| **Apply software…** | Runs the modules of each machine. |
+| **Tags…** | Adds and removes tags on all of them, in one commit. |
+
+Each one asks first. It names the machines it will work on, and those it leaves out with the reason: a stopped machine
+cannot be shut down, a physical host cannot be started. All of them are one run. A machine that fails does not hold
+back the others, but the run then counts as failed.
+
+Only machines in sight count: when a filter hides a ticked one, the action leaves it alone. An account that is
+[limited to some machines](#machine-groups) can tick those it may start runs on, and cannot change tags.
+
 ### Power and modules from the list
 
 The menu of a machine's row (three dots) has **Shut down…** and **Reboot…**, or **Start**, and two entries for its software:
@@ -1114,6 +1156,29 @@ each:
 |---|---|
 | VM ID | Locked. Another ID would create a second VM on the next apply and leave the old one behind as an orphan. |
 | Image, Storage, Node | **Replace the VM**: it is destroyed and built again from the image (see [the plan table](#rollout-plan-apply-configure-deploy)). The editor warns in red as soon as the edited values mean a replace, asks before saving, and keeps the warning while the replace is pending. Nothing happens to the VM until an apply or deploy runs with the "Allow replacing" tick; back up its data first. To keep the VM, set the value back or **Adopt** it from the drift list. |
+
+### Rename a machine
+
+**Rename…** in the menu of a machine or on its page gives a VM, a container or a physical host another name. It happens
+in two steps:
+
+1. **In Proxer, one commit:** the file of the machine, the jobs, apps, connections, certificates and the baseline that
+   name it, its secrets with their approvals, the machine groups, and what Proxer remembers of it (drift, updates,
+   service checks, backups). Its older runs keep the old name.
+2. **The run `vm-rename`:** the VM or container gets the new name on Proxmox, and the DNS records made from the name
+   move along. Records that Proxer does not own stay as they are.
+
+If something cuts the rename off, nothing has to be repaired: start the same rename again, or restart Proxer, and it
+goes on where it stopped. When only the run failed, start it again from its page.
+
+What to expect:
+
+- The **host name inside** a VM or container changes when it restarts. A physical host keeps its own host name.
+- **Programs that go by the host name** see a new machine: `restic-backup` starts a new series of backups, and a
+  monitoring system may list the machine twice. Backups by Proxmox go by the VM ID and are not affected.
+- **Free text is left alone**, such as an address typed into a module input or a URL in a job. When the old name
+  still stands in one, the dialog lists the places.
+- A rename has to wait until no run is going, and is only for accounts that reach every machine.
 
 ### Import VMs that already exist on Proxmox
 
@@ -2116,7 +2181,8 @@ lists all runs under `/api/jobs` and the definitions under `/api/job-defs`.
 - **Stages** run in order. The **steps** of a stage run one after the other.
 - Each step is one **action** on a **host scope**: `configure`, `check`, `deploy`, `apply`, `plan`,
   `drift`, `service-check`, `space-check` ([how full are the disks](#space-check-warn-before-a-disk-is-full)), `updates`, `upgrade`, `power`, `image-build`, `backup` (Proxer's own files), `vm-backup` (the machines),
-  `vm-restore` ([puts one back to a backup](#restore-a-machine); never in a job),
+  `vm-restore` ([puts one back to a backup](#restore-a-machine); never in a job), `vm-rename` ([brings a new name to
+  Proxmox and DNS](#rename-a-machine); never in a job),
   `restore-test` ([tests their backups](#restore-test-does-the-backup-really-work)),
   `dns-check`, `dns-apply`, `dns-record` (one record), `dns-machines` (records for machines), `proxy-check`, `proxy-apply`, `proxy-host` (one proxy host),
   `nas-check`, `nas-apply`, `nas-share` (one folder on a NAS), `pbs-check` or `pbs-apply` (these
@@ -2540,13 +2606,13 @@ claude mcp add --transport http proxer https://192.168.1.20:8443/api/mcp \
 Any other client takes the same two values: the URL, and the header `Authorization: Bearer pxr_…`.
 A complete setup with Hermes Agent, its permissions and how to look for errors with it: [hermes.md](hermes.md).
 
-**What an agent can do.** Everything the UI can, except managing accounts: the 186 tools cover every
+**What an agent can do.** Everything the UI can, except managing accounts: the 189 tools cover every
 route of the API that is not on the short list below.
 
 | Area | Tools |
 |---|---|
 | Orientation | `guide`, `whoami`, `proxer_info`, `doctor`, `proxmox_check`, `get_proxmox_connection`, `proxer_update_check`, `get_schema`, `list_actions` |
-| Machines | `get_what_runs`, `get_needs`, `list_vms`, `get_vm`, `status`, `get_vm_status`, `save_vm`, `preview_vm`, `plan_vm`, `delete_vm`, `open_changes`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `list_nodes`, `list_container_templates` |
+| Machines | `get_what_runs`, `get_needs`, `list_vms`, `get_vm`, `status`, `get_vm_status`, `save_vm`, `preview_vm`, `plan_vm`, `copy_vm`, `rename_machine`, `tag_machines`, `delete_vm`, `open_changes`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `list_nodes`, `list_container_templates` |
 | Physical hosts | `list_hosts`, `get_host`, `save_host`, `preview_host`, `delete_host`, `get_host_bootstrap`, `check_host`, `forget_host_key`, `get_host_analysis`, `analyze_host`, `import_host_apps` |
 | Subnets and addresses | `list_subnets`, `get_subnet`, `save_subnet`, `delete_subnet`, `next_free_address`, `reserve_address`, `release_address`, `scan_subnet` |
 | Import of Proxmox VMs | `import_candidates`, `import_preview`, `import_vms`, `manage_imported_vm` |
@@ -2603,6 +2669,9 @@ agent its own token so you can revoke it alone.
 | `GET /api/vms`, `GET /api/vms/{name}` | Spec, stored secret names, address, drift count |
 | `PUT /api/vms/{name}` | Create or change a VM (validated, committed) |
 | `DELETE /api/vms/{name}` | Remove a VM from the spec |
+| `GET /api/vms/{name}/copy` | A draft for another machine like this one, with notes on what it leaves out. Saves nothing |
+| `POST /api/machines/{name}/rename` | Another name, everywhere: `{"name": "shop"}`. Starts the run `vm-rename`; `"run": false` does not |
+| `POST /api/machines/tags` | Tags of several machines in one commit: `{"machines": ["web01", "web02"], "add": ["prod"], "remove": []}` |
 | `POST /api/preview` | What a VM spec would mean (YAML, Proxmox settings, module steps) |
 | `GET /api/plan` | Current plan |
 | `GET /api/open-changes` | What is saved but not rolled out yet, per machine |
@@ -2645,6 +2714,8 @@ and for a [staged update](#staged-updates) `pilot` (a machine name) and `health_
 and `destroy` (needs a target, or `options.all: true` for every VM in the spec). Options for
 `apply` and `deploy` are `allow_destroy`, `destroy_vmids`, `allow_replace` and `replace_vms`. These
 are the options of ad-hoc runs; in the steps of a job definition they are refused.
+`configure`, `check`, `power` and `updates` also take several machines: no target, and
+`options.machines: ["web01", "web02"]` (a step of a job has its host scope for this).
 The other actions a job step can have ([section 9](#9-jobs-pipelines-runs-and-history)), such as
 `vm-backup`, `restore-test`, `certificate` or `dns-apply`, can be started the same way, except `backup`
 (a job step or `proxer backup`).
@@ -3846,6 +3917,29 @@ every few seconds:
 the address with port 8007, an account with its realm (`proxer@pbs`) with the role *DatastoreAdmin* on the datastore
 and *Audit* on `/system`, and its password as a secret (or an API token, user name `proxer@pbs!name`). Paste its
 certificate as the CA, or its name must match a real one. The page Backups then shows the remaining steps.
+
+### Without a backup server
+
+A backup server is the better way, but not required. Proxmox can write backups to any of its storages that may hold them:
+a folder on a disk, an NFS or an SMB share. While no backup server is connected, the page Backups has the card
+**Without a backup server** for this.
+
+1. **Allow backups on a storage.** In Proxmox under **Datacenter > Storage**, edit a storage of the type Directory, NFS
+   or SMB/CIFS and add **Backup** to its content. Best take one that is not on the disk the machines are on.
+2. **Give Proxer the right.** The card shows a command for the storage. Run it once as root on the Proxmox host. It
+   creates the role `ProxerBackup` and gives it to Proxer for its own machines and this one storage.
+3. **Back up all now**, or **Back up now** in the menu of a machine. With several storages you choose one on the card.
+4. **On a schedule:** create a job with the step **Machine backup** and enter the storage there (option `storage`).
+
+What is different from a backup server:
+
+- Every backup is a whole archive, so it needs a multiple of the space.
+- Nothing verifies the backups. The [restore test](#restore-test-does-the-backup-really-work) works here too.
+- **Nothing thins them out.** Proxer never deletes a backup, and a full storage makes the next one fail. Do it in Proxmox, for
+  example with `pvesm prune-backups <storage> --keep-last 7` as a cron job of root on the host. This covers every
+  backup on the storage, also those of machines Proxer does not manage.
+- [App updates](#apps-finished-applications) and updates of container images still ask for a connected backup server
+  for the backup they start with.
 
 ### What a backup covers
 

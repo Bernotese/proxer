@@ -253,7 +253,7 @@ def test_no_certificate_on_the_machine(c):
     assert j["status"] == "failed" and "was the module proxmox-backup-server applied there?" in text(j)
 
 
-def test_a_plain_storage_needs_no_backup_server(env):
+def test_a_plain_storage_needs_no_backup_server(env):  # noqa: F811
     """Without a connection the setup says for every storage of Proxmox that may hold backups what Proxer needs."""
     env.pve.storages.append({"storage": "nas-dir", "content": "backup,iso", "type": "nfs", "shared": 1, "active": 1})
     cmds = env.get("/api/backups/setup").json()["storage_commands"]

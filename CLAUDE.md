@@ -41,6 +41,9 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/certificates_api.py  Routes of the certificate definitions (/api/certificates)
   proxer/import_api.py   Routes of the Proxmox import (/api/import/..., /api/vms/{name}/manage, /api/plan/preview)
   proxer/image_api.py    Routes for newer image versions (/api/image-updates): where the workspace has the image, save it
+  proxer/machines_api.py  Routes for machines as a whole: rename, the draft for a copy, tags of several (/api/machines/...)
+  proxer/rename.py       Another name for a machine, everywhere Proxer knows it by the old one; journal .proxer/rename.json, only ever
+                         rolled forward. A new state file or field that holds a machine's name = a line there
   proxer/hosts_api.py    Routes of the physical hosts (/api/hosts): inventory, bootstrap package, check, import
   proxer/rollout.py      Rollout preview by stage (spec, Proxmox, guests, verify) for GET /api/rollout
   proxer/openchanges.py  What is saved but not rolled out (GET /api/open-changes, the bar on every page): the note

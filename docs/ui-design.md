@@ -173,6 +173,9 @@ everything.
 - **Actions of a row** are in a `<RowMenu>` (three dots) once there are more than two. Each entry has an icon and a
   label; a note below it says what a run does, so no tooltip is needed. An entry that asks first ends with "…". Entries
   that do not apply are left out, not greyed.
+- **Several rows at once**: a box in front of the row, "Select all" in the toolbar, and a `.bulk-bar` that is only there
+  while something is ticked (`MachineBulk.tsx`). An action counts only rows in sight, asks first, and names what it leaves
+  out and why. Each action is one run or one commit, never a loop of requests.
 - Machines, containers and hardware share **one list** (`VmList.tsx`). What a row shows comes from `MachineItem`
   (`machineItems.ts`); a new kind of machine is a function that makes one.
 - The bar of a node (`.mem-bar`) shows parts of a whole by width: tinted = running, grey = stopped. The names in it are
