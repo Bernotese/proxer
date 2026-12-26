@@ -108,7 +108,13 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     try { await onLogout() } catch (e) { setLogoutError((e as Error).message) } finally { setLoggingOut(false) }
   }
   useEffect(() => { api.info().then(setInfo).catch(() => setInfo(null)) }, [])
-  useEffect(() => { api.me().then(setMe).catch(() => setMe(null)) }, [])
+  // the admin pages rest on the answer, so a failed question is asked again
+  useEffect(() => {
+    let timer: number | undefined, stop = false
+    const ask = () => { api.me().then((m) => { if (!stop) setMe(m) }).catch(() => { if (!stop) timer = window.setTimeout(ask, 5000) }) }
+    ask()
+    return () => { stop = true; window.clearTimeout(timer) }
+  }, [])
   useEffect(() => { api.settings().then((s) => setNode(s.default_node ?? '')).catch(() => {}) }, [])
   const nav = useMemo(() => navFor({ admin: !!me?.admin, limited: !!me?.machines }), [me])
   // keyboard: Ctrl/Cmd+K and "/" search, D the overview, digits jump to the areas, "," settings, T theme, ? the overview

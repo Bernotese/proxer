@@ -220,8 +220,20 @@ describe('checking without changing', () => {
     rollout.mockResolvedValueOnce(one('web01', 'vm'))
     await render('web01')
     expect(radios('What to compare')).toEqual(['Software on web01', 'Proxmox and software, all 4 machines'])
+    // the click alone lights its stages, also in a browser that gives a clicked button no focus
+    expect(lit()).toEqual(['Spec', 'Proxmox', 'Guests'])
     await click(button('Check without changing'))
+    expect(lit()).toEqual(['Spec', 'Guests'])
     expect(startJob).toHaveBeenCalledExactlyOnceWith('check', 'web01', {})
+  })
+
+  it('lights the stages of the rollout again when that is started after a check', async () => {
+    rollout.mockResolvedValueOnce(one('web01', 'vm'))
+    await render('web01')
+    await click(radio('drift'))
+    expect(lit()).toEqual(['Spec', 'Verify'])
+    await click(button('Roll out web01'))
+    expect(lit()).toEqual(['Spec', 'Proxmox', 'Guests'])
   })
 
   it.each([['web01', 'vm'], ['nas01', 'host']] as const)('checks Proxmox and software for every machine, also from the page of %s', async (name, kind) => {

@@ -207,6 +207,7 @@ export default function RolloutPage({ vm }: { vm?: string }) {
   const rollOut = async () => {
     // Never change Proxmox from a plan that is being read again or whose refresh failed.
     if (launching.current || (touchesPve && !freshPlan.current)) return
+    setSide('roll')
     const options: Record<string, unknown> = {}
     if (touchesPve && allowReplace && hasReplace) {
       // the tick alone is easy to set in passing: say once more what is lost, machine by machine
@@ -232,7 +233,10 @@ export default function RolloutPage({ vm }: { vm?: string }) {
       go(`/jobs/${job.id}`)  // the button stays locked until the run's page replaces this one
     } catch (e) { setError((e as Error).message); launching.current = false; setStarting(null) }
   }
-  const compare = () => (check.action === 'drift' ? launch('drift', null, { guests: true }) : launch(check.action, vm ?? null, {}))
+  const compare = () => {
+    setSide('check')  // not every browser gives a clicked button the focus
+    return check.action === 'drift' ? launch('drift', null, { guests: true }) : launch(check.action, vm ?? null, {})
+  }
   const scroll = (s: RolloutStage) => document.getElementById(`ro-${s}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 
   return (
