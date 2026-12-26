@@ -299,7 +299,8 @@ many there are. The page changes nothing itself; every part opens the page behin
   <img src="screenshots/dashboard-light.png" alt="The overview: what needs you, the machines with their services and backups, where there is room, and the day">
 </picture>
 
-- **What needs you**, the worst first: Proxmox unreachable or without a token, machines that are not as specified,
+- **What needs you**, the worst first: Proxmox unreachable or without a token, [deletions that wait for your
+  approval](#deletions-that-need-your-approval), machines that are not as specified,
   failed runs of the last 24 hours, hardware whose last connection check failed, services that do not answer, security
   updates, pending reboots, disks that are almost full, certificates that failed or expire, missing or damaged backups, schedules that cannot run,
   drift, and workspace files that do not load. A failed run is gone from here once a later run of the same job on the
@@ -565,6 +566,7 @@ only their names. For a self-signed certificate paste its CA under **TLS certifi
 | Schedule missed | A scheduled job waited more than 30 minutes for another run, or could not start. The same schedule is reported at most every 12 hours; a drift check that had to wait is not reported |
 | Git mirror failed | The first background push to the [git remote](#git-remote) that fails, until one works again |
 | Login locked | An address was locked out after five failed logins; at most one message in 15 minutes |
+| Deletion waits for approval | An API token asked to delete something and [a person has to decide](#deletions-that-need-your-approval). Sent once per request |
 | Service does not answer | A [service check](#service-checks-does-it-really-answer) that was good fails, or its machine cannot be reached any more; one more message when it answers again |
 | Disk almost full | A [space check](#space-check-warn-before-a-disk-is-full) found a machine or a storage of Proxmox over the limit. Told once, until there is space again |
 | New drift | A drift check found something the check before did not have. The same drift is not repeated; drift that was gone and comes back is new. VMs and physical hosts count alike; a machine that cannot be reached is not drift |
@@ -2359,6 +2361,7 @@ covers the whole log.
 
 Recorded are:
 
+- a [deletion a token asked for](#deletions-that-need-your-approval) (**waits**), who approved or rejected it, and the deletion itself;
 - everything that is saved, removed, taken over or approved, also what is not in git: users, API tokens, machine
   groups, the login provider, secrets (created, changed, revealed);
 - every run and how it ended. A run on a schedule that only looks (drift, update and service checks, a plan) is
@@ -2541,7 +2544,7 @@ In the secret store every scope is further limited by the environments' access r
 
 ```bash
 proxer token create dashboard --scope read
-proxer token create ci --scope write --expires-days 90
+proxer token create ci --scope write --expires-days 90 --deletes alone   # nobody watches it
 proxer token create vault-reader --scope secrets
 ```
 
@@ -2551,6 +2554,57 @@ last used. Revoke a token there, or with `proxer token revoke NAME`. Changing th
 revoke all tokens at once (the CLI's own token `cli` is kept).
 
 Logging out ends the session on the server too: a copied session cookie stops working.
+
+### Deletions that need your approval
+
+A token can have the property **Deletions need approval**. It then creates and changes on its own, but what deletes is
+kept until a person approves it. That is meant for AI agents.
+
+**Where you decide:** **Activity > Deletions** (`#/deletions`). A waiting request is also shown under *What needs you* on the
+overview, and a [notification channel](#notifications) can tell you (*Deletion waits for approval*). The page
+shows what goes, which disks or data are lost, which token asked and when the request ends.
+
+- **Approve and delete** sends exactly the stored request, once, with the rights of its token.
+- **Reject** drops it. Without an answer it ends after 24 hours.
+- Before it runs, Proxer looks again. If it would delete something else by now, for example because the machine has
+  another disk, nothing happens and the request is dropped.
+- While another run is in progress, the request keeps waiting; approve it again later. An approved run never goes into the
+  queue: the runs before it could change what it deletes.
+- You can decide what you could delete yourself: admins and operators, and for a secret whoever may write in its
+  environment. Who may not list that environment does not see the request. Accounts limited to
+  [machine groups](#machine-groups) cannot decide, and no token can.
+
+**What counts as deleting**
+
+| Area | Needs approval |
+|---|---|
+| Runs | `destroy`, `vm-restore`, `module-remove`, `app-remove`, `pbs-apply` (retention); `apply` and `deploy` with `allow_destroy` or `allow_replace`; `dns-apply`, `proxy-apply` and `nas-apply`, unless `delete` is `false` |
+| Workspace | Removing a machine, host, module, image, app, app set, job, subnet, certificate or connection, releasing an address, and replacing your own changes with the hub's version |
+| Secret store and keys | Deleting a secret or an environment, withdrawing an approval, forgetting a host key |
+| Jobs | Starting (or repeating) a job with such a step. Saving one that starts by itself: with a schedule, a trigger token, or after a certificate renewal. Removing a step that declares a DNS record, proxy host or share, giving it another name or domain, and other retention rules for a backup server |
+
+Creating, changing, deploying, updating and power on or off do not ask.
+
+**Which tokens ask**
+
+- **New tokens do**, unless you switch it off: the box in the form, or `--deletes alone`. `read` tokens delete nothing, so
+  they have it off.
+- **Tokens from before this version do not**, so no script stops working after an update. Switch it on per token
+  under **Settings > Users > API tokens**, or with `proxer token set NAME --deletes ask`.
+- People who are logged in, schedules, trigger tokens and the CLI in the container are not asked.
+
+Such a token cannot change accounts, tokens, machine groups or the login provider, even with the scope `admin`: it could give
+itself a token without the property.
+
+**For scripts:** the answer is `202` with `status: waiting_for_approval`, an `id` and the `page`. Nothing has been deleted then.
+`GET /api/deletions/{id}` has the decision: `waiting`, `running`, `done` (with the `run` it started), `failed`, `rejected`,
+`expired` or `changed`. An apply that has nothing to delete answers `409`: send it with `delete: false`, or without
+`allow_destroy` and `allow_replace`. At most 20 requests of a token wait at a time.
+
+**What it does not catch.** Proxer looks at its own actions, not at what a script does. A module or a `command` step can delete
+with shell commands of its own. An entry that a token drops from a machine, app or connection it saves can make a later
+apply by a schedule remove the DNS record, proxy host or share that belonged to it. Limit such a token to some machines
+if that is too much, and keep [backups](#21-backups-of-the-machines).
 
 ### MCP server for AI agents
 
@@ -2567,7 +2621,7 @@ claude mcp add --transport http proxer https://192.168.1.20:8443/api/mcp \
 Any other client takes the same two values: the URL, and the header `Authorization: Bearer pxr_…`.
 A complete setup with Hermes Agent, its permissions and how to look for errors with it: [hermes.md](hermes.md).
 
-**What an agent can do.** Everything the UI can, except managing accounts: the 186 tools cover every
+**What an agent can do.** Everything the UI can, except managing accounts: the 188 tools cover every
 route of the API that is not on the short list below.
 
 | Area | Tools |
@@ -2582,6 +2636,7 @@ route of the API that is not on the short list below.
 | Hub | `hub_list`, `hub_refresh`, `hub_updates`, `hub_preview`, `hub_install`, `hub_update`, `hub_remove`, `hub_install_set`, `hub_app_set_preview`, `hub_install_app_set`, `hub_image_preview`, `hub_add_image`, `hub_update_image` |
 | Images | `list_images`, `image_catalog`, `preview_image`, `save_image`, `delete_image` |
 | Runs | `start_job`, `get_job`, `list_jobs`, `cancel_job`, `rerun_job` |
+| Deletions that wait for a person | `list_deletions`, `get_deletion` |
 | Job definitions and schedules | `list_job_defs`, `get_job_def`, `save_job_def`, `change_job_step`, `delete_job_def`, `run_job_def`, `preview_hosts`, `list_schedules`, `cron_preview` |
 | Updates and services | `get_updates`, `get_vm_updates`, `preview_image_update`, `save_image_update`, `get_vulnerabilities`, `get_service_checks`, `get_space` |
 | Connections | `list_integrations`, `list_integration_types`, `get_integration`, `save_integration`, `delete_integration`, `test_integration`, `add_dns_record`, `add_dns_machines`, `move_dns_to_job`, `adopt_dns_record`, `get_proxy`, `get_proxy_options`, `add_proxy_host`, `move_proxy_to_job`, `adopt_proxy_host`, `list_proxy_import`, `preview_proxy_import`, `import_proxy_hosts`, `get_nas`, `get_nas_overview`, `adopt_nas_item`, `list_nas_shares`, `share_nas_folder`, `add_nas_folder`, `move_nas_to_job`, `list_nas_updates` |
@@ -2612,11 +2667,14 @@ route of the API that is not on the short list below.
 allowed: a `read` token only sees and can only use the reading tools, a `write` token also the ones that
 change the spec and start runs, a `secrets` token only the secret-store tools (within the environments it
 was granted), and every change is a git commit with the token's name as author. Machine groups limit a
-token to some machines here as everywhere. The tools of the last row need an `admin` token. Give each
+token to some machines here as everywhere. If the token's [deletions need
+approval](#deletions-that-need-your-approval), a call that deletes answers that it waits, and `get_deletion` has the decision.
+The tools of the last row need an `admin` token. Give each
 agent its own token so you can revoke it alone.
 
 **What has no tool, on purpose** (`guide('limits')` gives an agent the same list):
 
+- Approving or rejecting a deletion.
 - Accounts and access: users, API tokens, machine groups, the OpenID Connect login, who may reach a
   secret environment, and a job's trigger token. An agent with an admin token could otherwise give itself
   more rights. These stay with a person, in the UI or the CLI.

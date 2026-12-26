@@ -23,7 +23,7 @@ tools at `POST /api/mcp` (with an API token): the tool `guide` explains the work
 | `subnets/<id>.yaml` | Networks and the address ranges Proxer assigns from, see below; `/api/schema/subnet` | yes (or `PUT /api/subnets/<id>`) |
 | `apps/<id>.yaml` | Apps: an app set on a machine (`set`, `version`, `machine`, `values`), see below; `/api/schema/app` | yes (or `POST/PUT /api/apps`) |
 | `sets/<id>/<version>/` | App sets: `set.yaml` and its files; `/api/schema/app-set`. From the hub: `POST /api/hub/app-sets/<id>/install` | yes (or `PUT /api/app-sets/<id>`; give a changed set a higher version) |
-| `.proxer/` | Runtime (git-ignored): `integrations.json` (DNS records, proxy hosts and NAS items Proxer owns per connection, uploaded certificates, last checks), `certificates.json` (last attempt and expiry per certificate), runs (`jobs/`), drift report, how the last copy of Proxer's own backup went (`own-backup.json`), update status (`updates.json`), vulnerability scan (`vulns.json`), service checks and their results (`service-checks/`), addresses, the encrypted secret store (`vault.enc`) and its audit log, the general audit log (`audit.jsonl`), SSH known hosts | **no** |
+| `.proxer/` | Runtime (git-ignored): `integrations.json` (DNS records, proxy hosts and NAS items Proxer owns per connection, uploaded certificates, last checks), `certificates.json` (last attempt and expiry per certificate), runs (`jobs/`), drift report, how the last copy of Proxer's own backup went (`own-backup.json`), update status (`updates.json`), vulnerability scan (`vulns.json`), service checks and their results (`service-checks/`), addresses, the encrypted secret store (`vault.enc`) and its audit log, the general audit log (`audit.jsonl`), deletions that wait for approval (`deletions.json`), SSH known hosts | **no** |
 
 ## Notification channels (`proxer.yaml`, `notifications`)
 
@@ -556,6 +556,11 @@ module `ssl` with the inputs `certificate: ${secret:certs/web}`,
   appear in any list, and calls about them answer 403. Name, VM ID, network, login and tags of a machine,
   new machines and everything shared (modules, baseline, images, job definitions) then need an account that
   reaches every machine. If you get such a 403, tell your human; do not try another token.
+- **Deletions may need a person's approval** (`approve_deletes` in `GET /api/auth/me`). A call that deletes then answers
+  202 with `status: waiting_for_approval`, an `id` and the page: nothing was deleted yet. Tell your human what waits and why,
+  and read the decision with `GET /api/deletions/<id>`. Do not send it again and do not look for another way to delete it.
+  To create and change only, give `delete: false` to `dns-apply`, `proxy-apply` and `nas-apply` and leave out
+  `allow_destroy` and `allow_replace`: then nothing waits.
 - **Ownership is the `proxer` tag.** Proxer only changes, powers or destroys VMs tagged `proxer`.
   A `vms/*.yaml` that does not load blocks every destroy until it is fixed: validate YAML before
   committing. Two files with the same `vmid` or the same `name` are an error for both and block every
@@ -659,7 +664,8 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET /api/secret-approvals`, `POST /api/secret-approvals/{approve,revoke}` | which module may use which secret where: state of every use; decide about one (`{place, module, secret, version}`) |
 | `GET/POST /api/secret-envs`, `PUT/DELETE /api/secret-envs/{id}` | secret environments (writing: admin) |
 | `GET/POST /api/users`, `PUT/DELETE /api/users/{name}` | logins and roles (admin) |
-| `GET /api/auth/me` | who this token is and its scope |
+| `GET /api/auth/me` | who this token is, its scope, and whether its deletions need approval |
+| `GET /api/deletions`, `GET /api/deletions/{id}` | what this token asked to delete and what a person decided |
 | `GET /api/schedules` | every cron trigger (jobs, image rebuilds, drift) with next/last run; read-only, a schedule is a `triggers.schedules` entry of a job (there is no `schedules.yaml` any more: Proxer moves an old one into `jobs/` on start and removes it) |
 | `GET/PUT/DELETE /api/job-defs/{id}`, `POST /api/job-defs/{id}/run` | job definitions and runs (`{"params": {...}}`) |
 | `POST /api/job-defs/{id}/step` | change or remove one step like `dns-record` or `proxy-host`: `{step, options}`, `step` as it is now, `options: null` removes it |

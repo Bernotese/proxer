@@ -1928,6 +1928,8 @@ NOTIFY_EVENTS: dict[str, EventInfo] = {
     "schedule_missed": EventInfo("Schedule missed", "A scheduled job that waited too long for another run, or could "
                                  "not start"),
     "git_failed": EventInfo("Git mirror failed", "The first push that fails, until one works again"),
+    "deletion_waiting": EventInfo("Deletion waits for approval", "An API token wants to delete something and may not "
+                                  "do it alone"),
     "login_locked": EventInfo("Login locked", "Too many failed logins from one address"),
     "service": EventInfo("Service does not answer", "A service check of a module fails or its machine is not "
                          "reachable, and when it answers again"),

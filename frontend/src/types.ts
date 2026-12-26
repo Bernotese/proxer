@@ -297,7 +297,7 @@ export type AuditVia = 'ui' | 'api' | 'mcp' | 'cli' | 'hook' | 'schedule' | 'sys
 /** One line of the audit log: `what` and `target` together are a sentence. `actor`: user:<name>, token:<name>, scheduler, hook, cli, unknown */
 export interface AuditEntry {
   id: string; t: number; actor: string; via: AuditVia; area: AuditArea; what: string; target: string
-  outcome: 'ok' | 'refused' | 'failed' | 'running' | 'cancelled' | 'unknown'
+  outcome: 'ok' | 'refused' | 'failed' | 'running' | 'cancelled' | 'waiting' | 'unknown'
   detail?: string; client?: string; run?: string; commits?: string[]
   /** all of them, when the target only says how many */
   names?: string[]
@@ -504,6 +504,8 @@ export type VulnReport = {
 export type TokenScope = 'read' | 'write' | 'admin' | 'secrets'
 export type ApiToken = {
   name: string; created: number; last_used: number | null; scope: TokenScope; expires: number | null
+  /** what it deletes waits for a person (GET /api/deletions) */
+  approve_deletes: boolean
   envs: { env: string; name: string; level: EnvLevel }[]
 }
 export type Connection = { pinned_endpoint: string | null; tls: 'ca' | 'system' | 'off'; ca_file: string | null }
@@ -603,6 +605,13 @@ export type Info = {
   ssh_public_key: string | null
 }
 export type Check = { id: string; label: string; ok: boolean; detail: string; hint: string; warn_only: boolean }
+
+/** What a token wants to delete (GET /api/deletions). `changed`: it would have deleted something else by the time it was approved. */
+export type Deletion = {
+  id: string; status: 'waiting' | 'running' | 'done' | 'failed' | 'rejected' | 'expired' | 'changed'
+  title: string; lines: string[]; notes: string[]; request: string; token: string; created: number; expires: number
+  decided: number | null; decided_by: string | null; run: string | null; error: string | null; can_decide: boolean
+}
 
 export type AuthStatus = { auth_enabled: boolean; configured: boolean; logged_in: boolean; min_password: number; max_password: number
   /** the login provider's name, null without one; the user of this session */

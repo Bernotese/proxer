@@ -62,6 +62,7 @@ MAX_VALUE = 256 * 1024
 MIN_PASSWORD = 6
 AUDIT_MAX_BYTES = 4 * 1024 * 1024
 _AAD = b"proxer-vault-v1"
+_SEALED = b"proxer-sealed"
 _FORMAT = "proxer-vault"
 
 
@@ -299,6 +300,19 @@ class Vault:
             state = self._load_state()
             yield state
             self._save(state)
+
+    # --- something of Proxer's own that may hold a secret and is kept outside the store -----------------
+    def seal(self, data: bytes) -> str:
+        nonce = os.urandom(12)
+        return base64.b64encode(nonce + AESGCM(self._key(create=True)).encrypt(nonce, data, _SEALED)).decode()
+
+    def unseal(self, text: str) -> bytes:
+        """Raises VaultError for something this key did not seal."""
+        try:
+            raw = base64.b64decode(text, validate=True)
+            return AESGCM(self._key()).decrypt(raw[:12], raw[12:], _SEALED)
+        except (ValueError, InvalidTag):
+            raise VaultError("cannot decrypt: another key or damaged") from None
 
     # --- approvals (grants.py owns what is in them) -----------------------------------------------
     def grants(self) -> dict[str, Any] | None:

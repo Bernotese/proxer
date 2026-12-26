@@ -60,6 +60,12 @@ def main(argv: list[str] | None = None) -> int:
                     help="read: only GET; write: everything but tokens and settings (default); admin: all; "
                          "secrets: only the secret store, in the environments that grant the token access")
     tc.add_argument("--expires-days", type=float, help="the token stops working after this many days")
+    tc.add_argument("--deletes", choices=["ask", "alone"],
+                    help="ask: what it deletes waits for a person's approval in the web UI (default, except for read); "
+                         "alone: it deletes at once, for scripts that nobody watches")
+    te = tks.add_parser("set", help="change whether the deletions of a token need a person's approval")
+    te.add_argument("name")
+    te.add_argument("--deletes", choices=["ask", "alone"], required=True)
     tks.add_parser("list", help="list tokens")
     tks.add_parser("revoke", help="revoke a token").add_argument("name")
     tr = sub.add_parser("trust", help="bind the Proxmox API token to an endpoint and pin its certificate")
@@ -172,7 +178,10 @@ def main(argv: list[str] | None = None) -> int:
         return _hub(args)
     if args.cmd == "token":
         rc = _token(args.token_cmd, getattr(args, "name", None), getattr(args, "scope", "write"),
-                    getattr(args, "expires_days", None))
+                    getattr(args, "expires_days", None), getattr(args, "deletes", None))
+        if args.token_cmd == "set":
+            return _recorded(rc, "account", "Changed API token", args.name, "its deletions need approval"
+                             if args.deletes == "ask" else "it deletes without approval")
         if args.token_cmd == "create":
             return _recorded(rc, "account", "Created API token", args.name, f"scope {args.scope}")
         return _recorded(rc, "account", "Revoked API token", args.name) if args.token_cmd == "revoke" else rc
@@ -383,19 +392,30 @@ def _chown_like(path, ref) -> None:
         pass
 
 
-def _token(cmd: str, name: str | None, scope: str = "write", expires_days: float | None = None) -> int:
+def _token(cmd: str, name: str | None, scope: str = "write", expires_days: float | None = None,
+           deletes: str | None = None) -> int:
     from .auth import TokenStore
     from .config import TOKENS_FILE
 
     store = TokenStore(TOKENS_FILE)
     if cmd == "create":
         try:
-            token = store.create(name or "", scope, expires_days)
+            asks = deletes == "ask" or (deletes is None and scope != "read")
+            token = store.create(name or "", scope, expires_days, asks)
         except (ValueError, OSError) as e:
             print(e, file=sys.stderr)
             return 1
         print(token)
         print(f"Use it as 'Authorization: Bearer {token[:8]}…'. It is not shown again.", file=sys.stderr)
+        if asks:
+            print("What it deletes waits for a person's approval in the web UI. A script that nobody watches: "
+                  f"proxer token set {name} --deletes alone", file=sys.stderr)
+        return 0
+    if cmd == "set":
+        if not store.set_approve_deletes(name or "", deletes == "ask"):
+            print(f"No token named {name}.", file=sys.stderr)
+            return 1
+        print(f"{name}: " + ("deletions wait for a person's approval." if deletes == "ask" else "deletes at once."))
         return 0
     if cmd == "list":
         import time
@@ -403,7 +423,8 @@ def _token(cmd: str, name: str | None, scope: str = "write", expires_days: float
         for t in store.list():
             used = time.strftime("%Y-%m-%d %H:%M", time.localtime(t["last_used"])) if t["last_used"] else "never"
             exp = time.strftime("%Y-%m-%d", time.localtime(t["expires"])) if t.get("expires") else "never"
-            print(f"{t['name']:<24} {t['scope']:<6} expires {exp:<10} last used {used}")
+            asks = "  deletions need approval" if t["approve_deletes"] else ""
+            print(f"{t['name']:<24} {t['scope']:<6} expires {exp:<10} last used {used}{asks}")
         return 0
     if store.revoke(name or ""):
         print(f"Revoked {name}.")
