@@ -198,6 +198,18 @@ def test_another_run_in_the_way_keeps_it_waiting(built, monkeypatch):
     assert approve(c, i)["status"] == "done"
 
 
+def test_an_approved_run_does_not_queue(built, monkeypatch):
+    """Behind other runs it could meet another machine than the one that was shown."""
+    c = built
+    i = waits(client(c).post("/api/jobs", json={"action": "destroy", "target": "web01", "options": {}, "queue": True}))
+    with monkeypatch.context() as m:
+        m.setattr(c.main.runner, "busy", lambda: True)
+        assert c.post(f"/api/deletions/{i}/approve").status_code == 409
+    assert c.main.runner.waiting() == [] and 100 in c.pve.vms
+    assert c.get(f"/api/deletions/{i}").json()["status"] == "waiting"
+    assert ended(c, approve(c, i)["run"])["status"] == "succeeded"
+
+
 def test_proxmox_away_means_no_question(built, monkeypatch):
     from proxer.proxmox import ProxmoxError
     c, api = built, client(built)

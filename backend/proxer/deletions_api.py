@@ -2,6 +2,7 @@
 of the page Deletions (/api/deletions). Only somebody who is logged in decides, never a token and never over MCP."""
 from __future__ import annotations
 
+import json
 import logging
 import time
 from collections.abc import Awaitable, Callable
@@ -175,8 +176,9 @@ def register(app: FastAPI, *, deletions: Deletions, judge: Judge, tokens: Any, n
         if now is None or now.mark(store.root) != d["mark"]:
             auditlog.note(outcome="failed")
             return end(status="changed", error="it would delete something else now than what was shown")
+        starts = d["path"].startswith("/api/jobs") or d["path"].endswith("/run")
         try:
-            code, answer = await send(app, d, body, who)
+            code, answer = await send(app, d, _no_queue(body) if starts else body, who)
         except Exception as e:  # noqa: BLE001 - whatever it was, the request was sent and is not sent again
             log.exception("deletion %s: the approved request broke: %s", deletion_id, type(e).__name__)
             code, answer = 500, None
@@ -186,11 +188,19 @@ def register(app: FastAPI, *, deletions: Deletions, judge: Judge, tokens: Any, n
         if code >= 400:
             auditlog.note(outcome="failed")
             return end(status="failed", error=str(detail or f"HTTP {code}")[:500])
-        starts = d["path"].startswith("/api/jobs") or d["path"].endswith("/run")
         run = answer.get("id") if starts and isinstance(answer, dict) else None
         return end(status="done", run=run if isinstance(run, str) else None)
 
     return hold
+
+
+def _no_queue(body: bytes) -> bytes:
+    """An approved run starts now or not at all: behind other runs it could meet other things than were shown."""
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return body
+    return json.dumps({**data, "queue": False}).encode() if isinstance(data, dict) and "queue" in data else body
 
 
 def _query(text: str) -> Any:

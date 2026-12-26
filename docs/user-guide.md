@@ -2568,7 +2568,8 @@ shows what goes, which disks or data are lost, which token asked and when the re
 - **Reject** drops it. Without an answer it ends after 24 hours.
 - Before it runs, Proxer looks again. If it would delete something else by now, for example because the machine has
   another disk, nothing happens and the request is dropped.
-- While another run is in progress, the request keeps waiting; approve it again later.
+- While another run is in progress, the request keeps waiting; approve it again later. An approved run never goes into the
+  queue: the runs before it could change what it deletes.
 - Admins and operators can decide, each only what their role could delete themselves. Viewers and accounts limited to
   [machine groups](#machine-groups) cannot, and no token can.
 
