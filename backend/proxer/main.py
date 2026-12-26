@@ -2616,7 +2616,9 @@ def list_jobs(request: Request) -> list[dict]:
 
 @app.get("/api/jobs/{job_id}")
 def get_job(job_id: str, request: Request) -> dict:
-    return _run_out(request, _run(request, job_id), full=True)
+    out = _run_out(request, _run(request, job_id), full=True)
+    _run(request, job_id)  # again: a run that starts just now may work on other machines than it was asked for
+    return out
 
 
 def _sse_data(line: str) -> str:
