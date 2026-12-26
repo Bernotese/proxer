@@ -244,34 +244,6 @@ def test_sending_does_not_hold_up_the_run(env):  # noqa: F811
     assert c.main.notifier.flush()
 
 
-def test_not_twice_to_the_jobs_own_webhook(env):  # noqa: F811
-    c = env
-    sent = []
-
-    def discord(req):
-        sent.append(json.loads(req.content)["embeds"][0]["title"])
-        return httpx.Response(204)
-
-    c.main.DISCORD_TRANSPORT = httpx.MockTransport(discord)
-    for name in ("discord/ops", "discord/same"):
-        c.post("/api/discord/webhooks", json={"name": name, "url": HOOK})
-    c.post("/api/discord/webhooks", json={"name": "discord/other", "url": HOOK + "2"})
-    c.put("/api/vms/ghost", json={"name": "ghost", "modules": [{"id": "timezone"}]})
-    save(c, {"type": "discord", "name": "same", "secret": "discord/same"},
-         {"type": "discord", "name": "other", "secret": "discord/other"})
-
-    def runs(**notify):
-        sent.clear()
-        c.put("/api/job-defs/nightly", json=jobdef(stages=FAILING, notify={"discord": {
-            "webhook_secret": "discord/ops", **notify}}))
-        start(c)
-        c.main.notifier.flush()
-        return sorted(sent)
-
-    assert runs(on=["failure"]) == ["Nightly: failed", "Run failed: Nightly"]  # its own, and the other channel
-    assert runs(on=["success"]) == ["Run failed: Nightly", "Run failed: Nightly"]  # the job itself says nothing
-
-
 def test_run_events():
     job = Job(id="a", action="pipeline", target="x")
     job.event("pipeline", job="x", name="X", stages=[{"name": "s", "steps": [
@@ -420,12 +392,12 @@ def test_new_findings_and_the_existing_alert(env):  # noqa: F811
     save(c, NTFY, {"type": "discord", "name": "ops", "secret": "discord/ops"},
          alerts={"discord_webhook_secret": "discord/ops", "min_severity": "high"})
     f = {"id": "CVE-1", "cve": "CVE-1", "package": "openssl", "severity": "critical", "fix": "fixable"}
-    note = c.main.on_new_findings({"web01": [f]})
+    note = c.main.notifier.new_findings({"web01": [f]})
     c.main.notifier.flush()
-    assert note == "✔ Discord notified about new findings · … new findings, notifying phone"
+    assert note == "… new findings, notifying (Discord of alerts), phone"
     assert len(sent) == 1 and got[0][2]["title"] == "1 new known vulnerability on 1 machine"
     assert "web01: 1 critical" in got[0][2]["message"]
-    assert c.main.on_new_findings({"web01": [{**f, "severity": "low"}]}) is None
+    assert c.main.notifier.new_findings({"web01": [{**f, "severity": "low"}]}) is None
 
 
 # --- physical hosts are machines too ------------------------------------------------------------------

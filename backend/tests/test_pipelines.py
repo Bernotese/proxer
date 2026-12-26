@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from test_api import env  # noqa: F401 - pytest fixture
 
 from proxer.models import VM, HostScope, JobDef
-from proxer.notify import NotifyError, check_webhook, discord_payload, should_notify
+from proxer.notify import NotifyError, check_webhook, should_notify
 from proxer.pipelines import HookLimiter, TriggerTokens, resolve_hosts, resolve_params, substitute
 
 HOOK = "https://discord.com/api/webhooks/123/abcdef"
@@ -392,26 +392,6 @@ def test_webhook_url_check():
     assert should_notify(["always"], "succeeded") and should_notify(["success"], "succeeded")
 
 
-def test_discord_payload():
-    from proxer.jobs import Job
-
-    jd = JobDef(**jobdef(description="nightly config"))
-    job = Job(id="abc123", action="pipeline", source="hook", actor="hook", created=100.0, started=100.0,
-              finished=165.0)
-    job.event("pipeline", job="nightly", name="Nightly", stages=[
-        {"name": "configure", "steps": [{"name": "web", "action": "configure", "hosts": ["web01", "web02"]}]}])
-    job.event("step_host", stage=0, step=0, host="web02", status="failed")
-    job.event("step", stage=0, step=0, status="failed")
-    p = discord_payload(job, jd, "failed", "https://proxer.lab", "<@&1234567>")
-    e = p["embeds"][0]
-    assert e["title"] == "Nightly: failed" and e["url"] == "https://proxer.lab/#/jobs/abc123"
-    fields = {f["name"]: f["value"] for f in e["fields"]}
-    assert fields["Duration"] == "1m 5s" and fields["Failed steps"] == "configure › web"
-    assert fields["Failed hosts"] == "web02" and fields["Trigger"] == "hook (hook)"
-    assert p["content"] == "<@&1234567>" and p["allowed_mentions"] == {"roles": ["1234567"]}
-    assert "url" not in discord_payload(job, jd, "failed", None, None)["embeds"][0]
-
-
 def test_discord_notification_on_run_end(env):  # noqa: F811
     c = env
     vms(c)
@@ -419,7 +399,7 @@ def test_discord_notification_on_run_end(env):  # noqa: F811
 
     def handler(request):
         sent.append(json.loads(request.content))
-        return httpx.Response(500 if sent and sent[-1]["embeds"][0]["title"].startswith("boom") else 204)
+        return httpx.Response(500 if sent and sent[-1]["embeds"][0]["title"].endswith("boom") else 204)
 
     c.main.DISCORD_TRANSPORT = httpx.MockTransport(handler)
     s = c.get("/api/settings").json()
@@ -440,23 +420,25 @@ def test_discord_notification_on_run_end(env):  # noqa: F811
                      notify={"discord": {"webhook_secret": "discord/ops", "on": ["failure"]}})
     assert c.put("/api/job-defs/nightly", json=failing).status_code == 200
     j = start(c)
+    assert c.main.notifier.flush()
     assert j["status"] == "failed" and len(sent) == 1
     e = sent[0]["embeds"][0]
-    assert e["title"] == "Nightly: failed" and e["url"] == f"https://proxer.lab/#/jobs/{j['id']}"
-    assert "✔ Discord notified" in j["log"]
+    assert e["title"] == "Run failed: Nightly" and e["url"] == f"https://proxer.lab/#/jobs/{j['id']}"
+    assert "… notifying (Discord of nightly)" in j["log"]
     saved = (c.ws / ".proxer" / "jobs" / f"{j['id']}.json").read_text()
     assert HOOK not in saved and "abcdef" not in saved
 
     ok = jobdef(notify={"discord": {"webhook_secret": "discord/ops", "on": ["failure"]}})
     c.put("/api/job-defs/nightly", json=ok)
-    assert start(c)["status"] == "succeeded" and len(sent) == 1  # success, on: failure -> nothing
+    assert start(c)["status"] == "succeeded" and c.main.notifier.flush() and len(sent) == 1  # not on success
 
-    # Discord fails: logged without the URL, the run's status stays
+    # Discord fails: kept without the URL, the run's status stays
     boom = jobdef(name="boom", notify={"discord": {"webhook_secret": "discord/ops", "on": ["always"]}})
     c.put("/api/job-defs/nightly", json=boom)
     j = start(c)
-    assert j["status"] == "succeeded" and len(sent) == 2
-    assert "! Discord notification failed: Discord answered HTTP 500" in j["log"]
+    assert j["status"] == "succeeded" and c.main.notifier.flush() and len(sent) == 2
+    last = c.main.notifier.last["(Discord of nightly)"]
+    assert not last["ok"] and last["error"] == "Discord answered HTTP 500"
     assert HOOK not in json.dumps(j)
 
     # unreachable: the error names no URL either
@@ -465,12 +447,13 @@ def test_discord_notification_on_run_end(env):  # noqa: F811
 
     c.main.DISCORD_TRANSPORT = httpx.MockTransport(down)
     j = start(c)
-    assert j["status"] == "succeeded" and "cannot reach Discord (ConnectError)" in "\n".join(j["log"])
+    assert j["status"] == "succeeded" and c.main.notifier.flush()
+    assert c.main.notifier.last["(Discord of nightly)"]["error"] == "cannot reach Discord (ConnectError)"
     assert HOOK not in json.dumps(j)
 
     c.main.DISCORD_TRANSPORT = httpx.MockTransport(handler)
     assert c.post("/api/discord/test", json={"webhook_secret": "discord/ops"}).status_code == 200
-    assert sent[-1]["embeds"][0]["title"] == "Proxer test notification: succeeded"
+    assert sent[-1]["embeds"][0]["title"] == "Proxer test notification"
     assert c.post("/api/discord/test", json={"webhook_secret": "discord/none"}).status_code == 404
 
 

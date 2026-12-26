@@ -1,10 +1,8 @@
-"""Discord messages: at the end of a pipeline run, and for new vulnerability findings. The global channels
-(Discord, ntfy, e-mail) are in notifications.py.
+"""Discord: which addresses are webhooks, sending to one, and what the channels (notifications.py) share.
 
 The webhook URL is a credential (anyone with it can post), so it lives in the secret store and is
-never logged or returned by the API. Only Discord's own webhook URLs are accepted, so a job file
-cannot make Proxer send requests to internal services (SSRF). A failed notification is logged on the
-run and never changes its status.
+never logged or returned by the API. Only Discord's own webhook URLs are accepted, so nothing in the
+workspace can make Proxer send requests to internal services through it (SSRF).
 """
 from __future__ import annotations
 
@@ -15,12 +13,9 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from .models import JobDef
-
 DISCORD_HOSTS = {"discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com"}
 TIMEOUT = 10.0
 MAX_WAIT = 30.0  # seconds a message waits for Discord's rate limit
-COLORS = {"succeeded": 0x2EA043, "failed": 0xD1242F, "cancelled": 0x8C959F}
 
 
 class NotifyError(Exception):
@@ -54,34 +49,6 @@ def _duration(sec: float | None) -> str:
         else f"{sec}s"
 
 
-def discord_payload(job: Any, jd: JobDef, status: str, public_url: str | None, mention: str | None) -> dict:
-    from .pipelines import describe_run
-
-    info = describe_run(job)
-    start = job.started or job.created
-    fields = [
-        {"name": "Status", "value": status, "inline": True},
-        {"name": "Duration", "value": _duration((job.finished or time.time()) - start), "inline": True},
-        {"name": "Trigger", "value": job.source + (f" ({job.actor})" if job.actor else ""), "inline": True},
-    ]
-    if info["failed_steps"]:
-        fields.append({"name": "Failed steps", "value": "\n".join(info["failed_steps"])[:1000], "inline": False})
-    if info["failed_hosts"]:
-        fields.append({"name": "Failed hosts", "value": ", ".join(info["failed_hosts"])[:1000], "inline": False})
-    embed: dict[str, Any] = {
-        "title": f"{jd.name or jd.id}: {status}"[:250],
-        "color": COLORS.get(status, 0x8C959F),
-        "fields": fields,
-        "footer": {"text": f"Proxer · run {job.id}"},
-        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(job.finished or time.time())),
-    }
-    if jd.description:
-        embed["description"] = jd.description[:500]
-    if public_url:
-        embed["url"] = f"{public_url.rstrip('/')}/#/jobs/{job.id}"
-    return _message(embed, mention)
-
-
 def _message(embed: dict[str, Any], mention: str | None) -> dict:
     body: dict[str, Any] = {"username": "Proxer", "embeds": [embed], "allowed_mentions": {"parse": []}}
     if mention:
@@ -96,7 +63,6 @@ def _message(embed: dict[str, Any], mention: str | None) -> dict:
 
 
 SEV_ORDER = ("critical", "high", "medium", "low", "negligible", "unknown")
-SEV_COLORS = {"critical": 0xD1242F, "high": 0xD1242F, "medium": 0xBF8700, "low": 0x8C959F}
 
 
 def findings_summary(fresh: dict[str, list[dict]], min_severity: str) -> tuple[str, list[dict], str] | None:
@@ -124,27 +90,6 @@ def findings_summary(fresh: dict[str, list[dict]], min_severity: str) -> tuple[s
     title = (f"{total} new known vulnerabilit{'y' if total == 1 else 'ies'} on {len(fields)} "
              f"machine{'' if len(fields) == 1 else 's'}")
     return title, fields, SEV_ORDER[worst]
-
-
-def new_findings_payload(fresh: dict[str, list[dict]], min_severity: str, public_url: str | None,
-                         mention: str | None) -> dict | None:
-    """One message for an update check: per machine, the findings that the last scan did not have."""
-    found = findings_summary(fresh, min_severity)
-    if found is None:
-        return None
-    title, fields, worst = found
-    embed: dict[str, Any] = {
-        "title": title[:250],
-        "description": f"Found by the update check ({min_severity} and worse). Not in the last scan of these "
-                       "machines.",
-        "color": SEV_COLORS.get(worst, 0x8C959F),
-        "fields": fields,
-        "footer": {"text": "Proxer · vulnerability scan (OSV.dev)"},
-        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-    }
-    if public_url:
-        embed["url"] = f"{public_url.rstrip('/')}/#/updates"
-    return _message(embed, mention)
 
 
 def _retry_after(r: httpx.Response) -> float | None:

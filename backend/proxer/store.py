@@ -46,11 +46,13 @@ from .models import (
     INSTANCE_RE,
     LEGACY_BASELINE_MODULES,
     LEGACY_DEFAULT_IMAGE,
+    MAX_CHANNELS,
     NAME_RE,
     VM,
     App,
     Baseline,
     Certificate,
+    DiscordChannel,
     Disk,
     DiskLayout,
     Host,
@@ -166,6 +168,7 @@ class Store:
         self.migrate_hub(fresh)
         self.migrate_secrets()
         self.migrate_secret_names()
+        self.migrate_discord()
         if self.vault.path.exists() or self.vault.key_file.exists():  # no secret store yet: the server makes it first
             self.grants.load()  # the first start with approvals: what the workspace holds is approved
 
@@ -1270,6 +1273,106 @@ class Store:
                 log.warning("allow_replace removed from the job(s) %s: a job never replaces VMs, confirm a "
                             "replacement on the Rollout page", ", ".join(changed))
         return changed
+
+    def migrate_discord(self) -> list[str]:
+        """Up to 0.20 a job could carry a Discord webhook of its own (``notify.discord``) and the settings one for
+        new vulnerabilities (``alerts.discord_webhook_secret``). Each becomes a Discord channel in
+        ``notifications``: a job then names its channel in ``notify.channels`` (with the results it had), the one for
+        vulnerabilities subscribes to ``vulns``. A webhook with the same mention gets one channel, an existing one
+        when there is one. Runs on every start, because the old fields can still be written by hand or by an old
+        client; until then they are read as they are (notifications.py). Returns the changed job ids."""
+        p = self.root / "proxer.yaml"
+        with self.lock:
+            jobs: list[tuple[Path, dict, JobDef]] = []
+            for f in sorted(self.jobs_dir.glob("*.yaml")):
+                try:
+                    data = yamlcache.load(f.read_text())
+                    if data["notify"]["discord"]:
+                        jobs.append((f, data, self._read_jobdef(f)))
+                except (yaml.YAMLError, ValidationError, KeyError, TypeError, AttributeError, ValueError, OSError):
+                    continue  # a broken file stays as it is (see broken_jobdefs())
+            try:
+                raw = yamlcache.load(p.read_text()) or {}
+                s = Settings(**raw)
+            except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError) as e:
+                log.warning("proxer.yaml does not load, Discord webhooks not moved into channels: %s",
+                            str(e).splitlines()[0][:200])
+                return []
+            alert = s.alerts.discord_webhook_secret
+            if not jobs and not alert:
+                return []
+            channels = list(s.notifications)
+
+            def channel(secret: str, mention: str | None) -> DiscordChannel | None:
+                for ch in channels:
+                    if isinstance(ch, DiscordChannel) and ch.mention == mention \
+                            and self.same_webhook(ch.secret, secret):
+                        return ch
+                if len(channels) >= MAX_CHANNELS:
+                    return None
+                base = re.sub(r"[^A-Za-z0-9._-]+", "-", secret).strip("._-")[:32].rstrip("._-") or "discord"
+                name, n, taken = base, 2, {c.name.lower() for c in channels}
+                while name.lower() in taken:
+                    name, n = f"{base}-{n}", n + 1
+                channels.append(ch := DiscordChannel(type="discord", name=name, events=[], secret=secret,
+                                                     mention=mention))
+                return ch
+
+            left = []
+            if alert:
+                if ch := channel(alert, s.alerts.mention):
+                    # The alert went out instead of the message of every other channel on the same webhook.
+                    for other in channels:
+                        if other is ch:
+                            other.events = [*dict.fromkeys([*other.events, "vulns"])]
+                        elif isinstance(other, DiscordChannel) and self.same_webhook(other.secret, alert):
+                            other.events = [e for e in other.events if e != "vulns"]
+                    raw["alerts"] = {k: v for k, v in raw["alerts"].items()
+                                     if k not in ("discord_webhook_secret", "mention")}
+                else:
+                    left.append("alerts")
+            changed = []
+            for f, data, jd in jobs:
+                own = jd.notify.discord
+                named = {c.channel: list(c.on) for c in jd.notify.channels}
+                ch = channel(own.webhook_secret, own.mention) if own else None
+                if own is None or ch is None or (ch.name not in named and len(named) >= MAX_CHANNELS):
+                    left.append(jd.id)
+                    continue
+                on = [*dict.fromkeys([*own.on, *named.pop(ch.name, [])])]
+                # first: with two channels on one webhook the first one named gets the message
+                rows = {ch.name: ["always"] if "always" in on else on, **named}
+                notify = {k: v for k, v in data["notify"].items() if k not in ("discord", "channels")}
+                data["notify"] = {**notify, "channels": [{"channel": k, "on": v} for k, v in rows.items()]}
+                changed.append((f, data))
+            if channels != s.notifications or "alerts" not in left:
+                raw["notifications"] = [c.model_dump(mode="json", exclude_none=True) for c in channels]
+                _write_yaml(p, raw)  # first: a job must never name a channel that is not there
+            for f, data in changed:
+                _write_yaml(f, data)
+            ids = [f.stem for f, _ in changed]
+            if left:
+                log.warning("Discord webhook of %s not moved into a channel: there are %d already. It is still used, "
+                            "but a later version will not read it", ", ".join(left), MAX_CHANNELS)
+            if changed or "alerts" not in left:
+                self.commit("proxer: Discord webhooks as notification channels"
+                            + (f" ({', '.join(ids)})" if ids else ""))
+                log.info("Discord webhooks moved into notification channels: %s",
+                         ", ".join([*(["new vulnerabilities"] if alert and "alerts" not in left else []), *ids]))
+        return ids
+
+    def same_webhook(self, a: str, b: str) -> bool:
+        """Whether two secret-store entries hold the same webhook. The value is compared, never returned."""
+        if a == b:
+            return True
+        if not self.vault.path.exists() or not self.vault.key_file.exists():
+            return False
+        try:
+            url = self.vault.get(a)
+            return bool(url) and url == self.vault.get(b)
+        except VaultError as e:
+            log.debug("webhooks not compared: %s", type(e).__name__)
+            return False
 
     def migrate_default_image(self) -> list[str]:
         """Up to 0.7 a machine without ``image`` got ubuntu-24.04; since 0.8 it gets settings.default_image.

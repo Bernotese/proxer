@@ -261,8 +261,6 @@ export const api = {
   cronPreview: (cron: string) => req<{ error: string | null; next: number[] }>('POST', '/api/cron/preview', { cron }),
   webhooks: () => req<{ name: string; description: string }[]>('GET', '/api/discord/webhooks'),
   saveWebhook: (name: string, url: string) => req<{ ok: boolean; name: string }>('POST', '/api/discord/webhooks', { name, url }),
-  testWebhook: (webhook_secret: string, mention?: string | null) =>
-    req<{ ok: boolean }>('POST', '/api/discord/test', { webhook_secret, mention: mention || null }),
   openChanges: () => req<OpenChanges>('GET', '/api/open-changes'),
   rollout: (vm?: string) => req<Rollout>('GET', `/api/rollout${vm ? `?vm=${encodeURIComponent(vm)}` : ''}`),
   serviceChecks: (history = false) => req<ServiceReport>('GET', `/api/service-checks${history ? '?history=true' : ''}`),

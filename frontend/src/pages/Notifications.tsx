@@ -4,9 +4,8 @@ import GoodToKnow from '../components/GoodToKnow'
 import { NotificationsCard } from '../components/NotificationsCard'
 import { SettingsSave } from '../components/SettingsSave'
 import { Card, ErrorBox, Field, FormArea } from '../components/ui'
-import { WebhookPicker } from '../components/WebhookPicker'
 import { useSettingsDraft } from '../settingsDraft'
-import type { Settings } from '../types'
+import type { JobDef, Settings } from '../types'
 
 /** What Proxer reports by itself: the channels, and the checks that look for something to report. */
 export default function Notifications() {
@@ -14,7 +13,8 @@ export default function Notifications() {
   const { s, set, admin, error } = draft
   const [hooks, setHooks] = useState<{ name: string; description: string }[]>([])
   const loadHooks = () => api.webhooks().then(setHooks).catch(() => {})
-  useEffect(() => { loadHooks() }, [])
+  const [jobs, setJobs] = useState<JobDef[] | null>(null)
+  useEffect(() => { loadHooks(); api.jobDefs().then((r) => setJobs(r.jobs.map((j) => j.job))).catch(() => {}) }, [])
   return (
     <>
       <header className="page-head">
@@ -24,10 +24,10 @@ export default function Notifications() {
       <ErrorBox error={error} />
       <GoodToKnow ids={['notifications']} />
       {s && <div className="stack">
-        <NotificationsCard channels={s.notifications} hooks={hooks.map((h) => h.name)} publicUrl={s.public_url} admin={admin} onHook={loadHooks} onChange={(notifications) => set({ notifications })} />
+        <NotificationsCard channels={s.notifications} hooks={hooks.map((h) => h.name)} jobs={jobs} publicUrl={s.public_url} admin={admin} onHook={loadHooks} onChange={(notifications) => set({ notifications })} />
         <Card id="s-alerts" title="Checks and alerts">
           <FormArea readOnly={!admin}><div className="form">
-            <p className="muted small">Proxer can check every running machine for pending updates and known vulnerabilities by itself, and tell you on Discord when a check finds something the last one did not.</p>
+            <p className="muted small">Proxer can check every running machine for pending updates and known vulnerabilities by itself. Channels with the event <strong>New vulnerabilities</strong> are told what a check found that the last one did not have.</p>
             <div className="row gap">
               <Field label="Check updates and vulnerabilities" hint="Runs as an updates job; shown under Schedules">
                 <select value={s.updates_interval_hours} onChange={(e) => set({ updates_interval_hours: Number(e.target.value) })}>
@@ -36,10 +36,8 @@ export default function Notifications() {
                 </select>
               </Field>
             </div>
-            <WebhookPicker kind="discord" label="Discord webhook for new findings" empty="no alerts" hint="Only for this. A channel above can report new findings too." suggest="alerts"
-              value={s.alerts.discord_webhook_secret ?? ''} hooks={hooks.map((h) => h.name)} onStored={loadHooks} onChange={(name) => set({ alerts: { ...s.alerts, discord_webhook_secret: name || null } })} />
             <div className="row gap">
-              <Field label="Alert from severity">
+              <Field label="Tell from severity">
                 <select value={s.alerts.min_severity} onChange={(e) => set({ alerts: { ...s.alerts, min_severity: e.target.value as Settings['alerts']['min_severity'] } })}>
                   <option value="critical">critical only</option>
                   <option value="high">high and critical</option>
@@ -47,8 +45,8 @@ export default function Notifications() {
                   <option value="low">low and worse</option>
                 </select>
               </Field>
-              <Field label="Mention" hint="@here, @everyone, <@user id> or <@&role id>"><input value={s.alerts.mention ?? ''} placeholder="nobody" onChange={(e) => set({ alerts: { ...s.alerts, mention: e.target.value || null } })} /></Field>
             </div>
+            {s.alerts.discord_webhook_secret && <p className="warn-text small">New vulnerabilities also go to the Discord webhook <code>{s.alerts.discord_webhook_secret}</code>, set in the old way (<code>alerts.discord_webhook_secret</code>). It becomes a channel at the next start of Proxer. <button type="button" className="small" onClick={() => set({ alerts: { min_severity: s.alerts.min_severity } })}>Remove it</button></p>}
           </div></FormArea>
         </Card>
       </div>}

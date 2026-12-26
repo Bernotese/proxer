@@ -111,6 +111,7 @@ from .models import (
     App,
     Baseline,
     Certificate,
+    DiscordChannel,
     Host,
     HostScope,
     Image,
@@ -124,16 +125,12 @@ from .models import (
 )
 from .nas_api import register as register_nas
 from .needs import Needs
-from .notifications import Notifier, channel_secrets
+from .notifications import Message, Notifier, channel_secrets
 from .notifications_api import check_channels, check_removed
 from .notifications_api import register as register_notifications
 from .notify import (
     NotifyError,
     check_webhook,
-    discord_payload,
-    new_findings_payload,
-    send_discord,
-    should_notify,
 )
 from .oidc import Oidc
 from .oidc_api import register as register_oidc
@@ -224,60 +221,8 @@ def after_job(job) -> None:
     store.commit(f"proxer: after {job.action}" + (f" {job.target}" if job.target else ""))
 
 
-def notify_job(job: Job, jd: JobDef | None, final: str) -> None:
-    """The end of a run: the global channels (queued), then the job's own Discord message per
-    ``notify.discord.on``. Never logs the webhook URL."""
-    notifier.run_ended(job, jd, final)
-    if jd is None:
-        return
-    d = jd.notify.discord
-    if not d or not should_notify(d.on, final):
-        return
-    url = vault.get(d.webhook_secret, actor=f"job:{jd.id}")
-    if not url:
-        job.log(f"! Discord: no secret named '{d.webhook_secret}' in the secret store")
-        log.warning("job %s: Discord not notified, no secret named %r in the secret store", job.id, d.webhook_secret)
-        return
-    try:
-        send_discord(url, discord_payload(job, jd, final, store.load_settings().public_url, d.mention),
-                     transport=DISCORD_TRANSPORT)
-        job.log("✔ Discord notified")
-    except NotifyError as e:
-        job.log(f"! Discord notification failed: {e}")
-        log.warning("job %s: Discord notification failed: %s", job.id, e)
-
-
-def alert_new_findings(fresh: dict[str, list[dict]]) -> str | None:
-    """Discord message for findings an update check saw for the first time (settings ``alerts``).
-    Returns a line for the run's log. Never logs the webhook URL."""
-    s = store.load_settings()
-    a = s.alerts
-    if not a.discord_webhook_secret:
-        return None
-    payload = new_findings_payload(fresh, a.min_severity, s.public_url, a.mention)
-    if payload is None:
-        return None
-    url = vault.get(a.discord_webhook_secret, actor="alerts")
-    if not url:
-        log.warning("alert not sent: no secret named %r in the secret store", a.discord_webhook_secret)
-        return f"! alert not sent: no secret named '{a.discord_webhook_secret}' in the secret store"
-    try:
-        send_discord(url, payload, transport=DISCORD_TRANSPORT)
-    except NotifyError as e:
-        log.warning("alert on new findings failed: %s", e)
-        return f"! alert on new findings failed: {e}"
-    log.info("alert sent: new findings on %s", ", ".join(sorted(fresh)))
-    return "✔ Discord notified about new findings"
-
-
-def on_new_findings(fresh: dict[str, list[dict]]) -> str | None:
-    notes = [alert_new_findings(fresh), notifier.new_findings(fresh)]
-    return " · ".join(n for n in notes if n) or None
-
-
-engine.on_new_findings = on_new_findings
 DISCORD_TRANSPORT = None  # tests put an httpx.MockTransport here
-runner = JobRunner(WORKSPACE, engine, after=after_job, notify=notify_job)
+runner = JobRunner(WORKSPACE, engine, after=after_job, notify=lambda *run: notifier.run_ended(*run))
 runner.access = access.machines
 runner.on_started, runner.on_ended = audit.run_started, audit.run_ended
 scheduler = Scheduler(store, runner)
@@ -285,6 +230,7 @@ hub = Hub(store)
 notifier = Notifier(store, vault, runs=runner.all, discord_transport=lambda: DISCORD_TRANSPORT)
 engine.on_drift = notifier.drift_checked
 engine.on_updates = notifier.updates_checked
+engine.on_new_findings = notifier.new_findings
 engine.on_services = notifier.services_changed
 monitor = ServiceMonitor(store, engine, runner)
 monitor.on_changes = notifier.services_changed
@@ -1235,6 +1181,7 @@ def put_settings(s: Settings, request: Request) -> Settings:
         raise HTTPException(422, str(e)) from e
     hook = s.alerts.discord_webhook_secret
     if hook and hook != cur.alerts.discord_webhook_secret:
+        log.warning("settings: alerts.discord_webhook_secret is deprecated, add a Discord channel with the event vulns")
         m = _need(request, hook, "read")
         if m["kind"] != "url":
             raise HTTPException(422, f"alerts: the secret '{hook}' is not a webhook (kind url)")
@@ -2762,6 +2709,8 @@ def _save_jobdef(jd: JobDef, request: Request) -> None:
             out.setdefault(d.notify.discord.webhook_secret, {"generate": False, "env": None})
         return out
 
+    if jd.notify.discord:
+        log.warning("job %s: notify.discord is deprecated, name a channel in notify.channels", job_id)
     _check_secret_rights(request, names(jd), names(was) if was else None)
     _job_certificate_rights(request, jd, was)
     sels = [m for st in jd.stages for step in st.steps for m in step.modules or []]
@@ -3224,17 +3173,13 @@ def test_webhook(body: NotifyTestIn, request: Request) -> dict:
     if not valid_name(body.webhook_secret) or not vault.exists(body.webhook_secret):
         raise HTTPException(404, f"no secret named '{body.webhook_secret}'")
     _need(request, body.webhook_secret, "read")  # sending it somewhere is a use of the value
-    url = vault.get(body.webhook_secret, actor=_actor(request))
-    if not url:
-        raise HTTPException(404, f"no secret named '{body.webhook_secret}'")
-    now = time.time()
-    fake = Job(id="test", action="pipeline", source="ui", actor="user", status="succeeded", created=now,
-               started=now, finished=now)
-    jd = JobDef(id="test", name="Proxer test notification", stages=[{"name": "test", "steps": [
-        {"name": "test", "action": "plan"}]}])
     try:
-        send_discord(url, discord_payload(fake, jd, "succeeded", store.load_settings().public_url, body.mention),
-                     transport=DISCORD_TRANSPORT)
+        ch = DiscordChannel(type="discord", name="test", secret=body.webhook_secret, mention=body.mention)
+    except ValidationError as e:
+        raise HTTPException(422, e.errors()[0]["msg"]) from e
+    try:
+        notifier.send(ch, Message("Proxer test notification", ["The webhook works."], "settings", "info", "test"),
+                      actor=_actor(request))
     except NotifyError as e:
         raise HTTPException(502, str(e)) from e
     return {"ok": True}

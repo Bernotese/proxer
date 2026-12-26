@@ -1,7 +1,7 @@
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { NotifyChannel } from '../types'
+import type { JobDef, NotifyChannel } from '../types'
 import { NotificationsCard } from './NotificationsCard'
 import { freeName } from './WebhookPicker'
 
@@ -59,4 +59,15 @@ describe('NotificationsCard', () => {
     expect(freeName('discord', 'My Ops!', [])).toBe('discord/my-ops')
     expect(freeName('discord', '…', ['discord/webhook'])).toBe('discord/webhook-2')
   })
+})
+
+it('says which jobs a channel without events is for, and when there is none', async () => {
+  const ch = (name: string, events: string[]): NotifyChannel => ({ type: 'discord', name, events, secret: 'discord/ops', mention: null })
+  const job = { id: 'nightly', name: 'Nightly', notify: { channels: [{ channel: 'jobs', on: ['failure'] }, { channel: 'both', on: ['failure'] }] } } as unknown as JobDef
+  await act(async () => root.render(<NotificationsCard channels={[ch('jobs', []), ch('both', ['run_failed']), ch('left', [])]} jobs={[job]} hooks={[]} admin onChange={() => {}} onHook={() => {}} />))
+  const rows = [...document.querySelectorAll('.channel-row')].map((r) => r.textContent)
+  expect(rows[0]).toContain('nothing but the job Nightly')
+  expect(rows[1]).toContain('1 event + the job Nightly')
+  expect(rows[2]).toContain('no events')
+  expect(rows[2]).toContain('nothing is sent there')
 })
