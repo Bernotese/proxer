@@ -571,7 +571,7 @@ only their names. For a self-signed certificate paste its CA under **TLS certifi
 | Service does not answer | A [service check](#service-checks-does-it-really-answer) that was good fails, or its machine cannot be reached any more; one more message when it answers again |
 | Disk almost full | A [space check](#space-check-warn-before-a-disk-is-full) found a machine or a storage of Proxmox over the limit. Told once, until there is space again |
 | New drift | A drift check found something the check before did not have. The same drift is not repeated; drift that was gone and comes back is new. VMs and physical hosts count alike; a machine that cannot be reached is not drift |
-| New vulnerabilities | An update check found something new, from the severity set under *Checks and alerts* |
+| New vulnerabilities | An update check found something new, from the severity set on this page under *Checks and alerts* |
 | New updates * | An update check found packages or container images the check before did not have |
 | Machine created, replaced or deleted * | A run did that on Proxmox, whatever the run ended with |
 | Certificate issued or renewed * | It worked |
@@ -580,8 +580,8 @@ only their names. For a self-signed certificate paste its CA under **TLS certifi
 Events with * are news, not problems, and are off in a new channel. A channel without any event gets
 only the runs of [jobs that name it](#notifications-of-a-job).
 
-One run sends at most one such message per channel, and none to a Discord channel that already gets
-the job's own message or the alert of *Checks and alerts*. A message has names, status, counts and (with
+One run sends at most one such message per channel. When two Discord channels hold the same webhook and a job
+names one of them, only that one gets the message. A message has names, status, counts and (with
 a **Public URL**) a link, never log output. Sending happens in the background and is tried once: a
 failure shows up on the channel and in the system log, and never changes a run.
 
@@ -1444,11 +1444,11 @@ other findings; `summary.kernel` in the API is the number of kernel findings.
 
 **Automatic checks and alerts.** *Settings › Notifications › Checks and alerts* sets how often Proxer runs the
 update and vulnerability check by itself (`updates_interval_hours`, off by default; it shows up
-under Schedules) and a Discord webhook from the secret store (`alerts`). After a check, one
-message lists per machine the findings at the chosen severity or worse that the last scan of that
+under Schedules) and from which severity on new findings are told (`alerts.min_severity`). After a check, one
+message to every [channel](#notifications) with the event **New vulnerabilities** lists per machine the findings at the chosen severity or worse that the last scan of that
 machine did not have (`new` in the report); kernel advisories without a fix are left out of the
 message. The first scan of a machine reports everything it
-finds. A failed message is noted in the run and never fails the check.
+finds. A message that cannot be sent never fails the check.
 
 On the Updates page, **Known vulnerabilities** shows the totals by severity (click one to
 filter), **Proposed updates** lists, per machine and like a dependency bot, each update that closes
@@ -1981,8 +1981,8 @@ module under another id.
 for example one step *Configure* on the tag `web` with the module list `ssl` (inputs as above), and
 select it as *After a renewal, run the job*. When a run issued or renewed the certificate, that job
 starts as soon as the run has ended (and no other run is in the way; it is not lost across a
-restart). Its run shows success or failure per machine like every job, and its Discord
-notification tells you when a machine did not get the new certificate. The job does not start when
+restart). Its run shows success or failure per machine like every job, and a
+[notification](#notifications-of-a-job) tells you when a machine did not get the new certificate. The job does not start when
 nothing changed or the renewal failed. Without a deploy job the machines get the new files with
 their next configure run.
 
@@ -2303,7 +2303,7 @@ a machine, a job or a person. Click a run to open it.
 ### The Jobs page
 
 - **Job definitions:** one row per job with its last 10 runs as coloured bars (newest right),
-  the next scheduled run, its triggers (schedule, API, Discord) and a **Run** button.
+  the next scheduled run, its triggers (schedule, API), the channels it names and a **Run** button.
 - **Job detail** (click a job): the pipeline as stage columns, the triggers with the next three
   times, the curl command for the webhook, and the history of runs (status, trigger, who,
   duration) with **Rerun**.
@@ -2373,16 +2373,26 @@ The *Notifications* card of a job adds messages about this job alone:
   `failure` (also a cancelled run), `success` or `always`. A channel that is told about the run
   anyway gets one message, not two. A channel that a job names cannot be removed or renamed
   until the job lets go of it.
-- Or tick *A Discord webhook just for this job*, for a Discord channel nothing else uses.
 
-For the second, pick a webhook from the secret store or add one (**+ New webhook**: the URL from
-Discord's channel settings → Integrations → Webhooks), choose when (`failure`, `success`, `always`) and an
-optional mention (`@here`, `<@&role id>`). **Send test notification** posts a test message.
+The card also says which channels hear of the runs of every job anyway, through their events. For a Discord
+channel that is only about this job, add a channel on the Notifications page, untick all its events, and name it
+here. Whoever names a channel without events in a job needs read access to its secret. The mention (`@here`, `<@&role id>`) belongs to the channel.
 
 The message has the job name, status, duration, trigger, the failed steps and machines and, if
-**Public URL** is set in Settings, a link to the run. Only `https://discord.com/api/webhooks/…`
-(and `discordapp.com`) URLs are accepted; the URL never appears in logs or API answers. If Discord
-cannot be reached, the run's log says so and its status does not change.
+**Public URL** is set in Settings, a link to the run. If it cannot be sent, the channel shows it and the run's
+status does not change.
+
+**Coming from 0.20 or older.** A job could have a Discord webhook of its own (`notify.discord`), and *Checks and
+alerts* one for new vulnerabilities (`alerts.discord_webhook_secret`). The first start of 0.21 makes channels of
+them, in one commit: with the same webhook, the same mention, and told about the same things as before. Jobs with
+the same secret and mention share a channel, and a channel you already have for that secret is used. Two secrets that
+hold the same URL stay two channels; if both are told about the same thing, untick it on one of them. The old
+fields are deprecated: 0.21 still reads them when a file or an API request brings them back, and turns them into
+channels at its next start; the version after it ignores them.
+
+There can be 20 channels. If all are taken and none fits, the old field stays, still works, and the system log names
+it at every start. Then remove a channel you do not need, restart Proxer, and look on the Notifications page whether
+the new channel is there **before** you update to the version after 0.21.
 
 ### Space check: warn before a disk is full
 
@@ -3246,7 +3256,7 @@ Proxer is built for a trusted home network. Know these points:
   scope; admins have access everywhere. Every reveal is written to the audit trail.
 - **A reference needs the author's own read access.** A run reads secrets with the job's rights, so
   the check happens when a spec is saved: whoever saves a machine, the baseline, a job or a module
-  may only add a reference (`${secret:...}`, `vault:<name>`, `secret('name')`, the Discord webhook)
+  may only add a reference (`${secret:...}`, `vault:<name>`, `secret('name')`, a Discord webhook)
   to a secret they could read themselves, and `|generate` only where they could write. References
   that were already in the saved spec stay, so an operator can still edit a machine an admin gave a
   secret to. `secret(...)` with a computed name can only be saved by an admin, and a secret

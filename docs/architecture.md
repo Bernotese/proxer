@@ -270,8 +270,8 @@ event (stage, step, host, line index) whenever the log switches to another box, 
 the graph and show one box's log. Events from the engine inside a step carry `ctx: {stage, step,
 host}`. It also holds the host-scope resolution, the per-job trigger tokens
 (`.proxer/job-tokens.json`, SHA-256 only) and the rate limiter of `POST /api/hooks/jobs/{id}`.
-`notify.py` posts a Discord embed at the end of a run (webhook URL from the vault, Discord hosts
-only, 10 s timeout, no redirects, URL never logged).
+`notify.py` sends to a Discord webhook (URL from the vault, Discord hosts only, 10 s timeout, no
+redirects, URL never logged).
 
 `notifications.py` holds the global channels (`notifications` in `proxer.yaml`: Discord, ntfy over
 its JSON API, SMTP, a webhook that takes JSON) and decides who hears about what. `JobRunner` calls it at the end of every run
@@ -280,8 +280,10 @@ findings. One worker thread sends with 10 s timeouts, so a run only queues its m
 retry, the result goes to the system log and to `GET /api/notifications/status`. Messages are built
 from names, statuses and counts, never from log lines. New drift is what is not in `drift_known`
 (`.proxer/notify.json`); items a check could not compare (Proxmox or a machine not reachable, a
-cancelled run) stay known. A Discord channel is skipped when the job's own notification, or
-`alerts`, already posts to the same webhook.
+cancelled run) stay known. A Discord channel is skipped when a channel the job names already posts to the
+same webhook. `notify.discord` of a job and `alerts.discord_webhook_secret` are deprecated:
+`Store.migrate_discord()` makes channels of them at every start, until then the notifier treats each as a
+channel without a name in the settings.
 
 The events are listed once, in `models.NOTIFY_EVENTS` (label, hint, on in a new channel or not); the
 model, the JSON Schema and the UI follow from it. To add one: an entry there, and
@@ -575,7 +577,8 @@ result go to the notification event `service`. The checks are kept per source: t
 - **Infrastructure:** a plan without applying. Each difference is an item with spec value and
   Proxmox value. Default every 15 minutes (`drift_interval_min`).
   The update and vulnerability check can run on its own interval too (`updates_interval_hours`), and
-  `alerts` sends one Discord message per check for findings the last scan did not have.
+  channels with the event `vulns` get one message per check for findings the last scan did not have, from
+  `alerts.min_severity` on.
 - **Guests:** modules in check mode over SSH for VMs with `guest_drift: true`. Commands without
   a guard (`creates`/`unless`/`onlyif`) and restarts are not counted as drift.
 - Each infrastructure item can be **reverted** (an apply puts the spec value back; the UI sends

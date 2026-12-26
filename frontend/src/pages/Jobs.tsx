@@ -230,8 +230,8 @@ function JobDetail({ id }: { id: string }) {
                 <h3 className="muted">Notifications</h3>
                 {j.notify.channels.map((c) => <p key={c.channel} className="small"><Icon name="bell" /> Channel <strong>{c.channel}</strong> on {c.on.join(', ')}</p>)}
                 {j.notify.discord
-                  ? <p className="small"><Icon name="bell" /> Discord (<code>{j.notify.discord.webhook_secret}</code>) on {j.notify.discord.on.join(', ')}{j.notify.discord.mention ? `, mentions ${j.notify.discord.mention}` : ''}</p>
-                  : j.notify.channels.length === 0 && <p className="muted small">None of its own; failures go to the channels in Settings that ask for them.</p>}
+                  && <p className="small"><Icon name="bell" /> Discord (<code>{j.notify.discord.webhook_secret}</code>) on {j.notify.discord.on.join(', ')}{j.notify.discord.mention ? `, mentions ${j.notify.discord.mention}` : ''}</p>}
+                {!j.notify.discord && j.notify.channels.length === 0 && <p className="muted small">None of its own; failures go to the <a href="#/notifications">channels</a> that ask for them.</p>}
               </div>
             </div>
           </Card>
