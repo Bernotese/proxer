@@ -1034,6 +1034,23 @@ not reachable or the plan has an error, the run button of the actions that touch
 page shows the same stage line and lights each stage as the run gets there. **Check drift** is also a
 button on the page Drift. The API behind the page is `GET /api/rollout[?vm=NAME]`.
 
+#### Does it fit?
+
+Before a run fails in Proxmox, stage 2 of the Rollout page and the card **Your machine** / **This machine** in the
+editor say what does not fit. These are warnings: they lock no button and stop no run.
+
+| Warning | When |
+|---|---|
+| **Memory** | The machines that run on the node, with this one, have more memory than the node. Stopped machines do not count. A machine that is not part of the plan counts with what it has now, or with its spec when it is yet to be created. |
+| **Disk** | A machine needs more on a storage than is free there; an existing disk counts with what it grows by. On the Rollout page also when only all machines of the plan together need more. |
+| **Cores** | A machine has more cores than the node. Proxmox does not start such a VM. |
+| **Address** | A new static address belongs to another machine, host, Proxmox guest or node, or something answers on it. |
+
+Only what a plan changes is checked, so a machine that runs as it is gives no warning on a full node. When Proxmox does
+not say how large a node or a storage is, the warning says that it is **unknown** whether the machine fits. Two limits:
+guests outside Proxer's pool are invisible to its token and missing in the memory of the node, and on a thin storage a
+disk that is larger than the free space can still be created; it is a problem once it fills up.
+
 What an apply does for a **new** VM: it clones the newest template of the image (a full clone) to
 the target storage, sets CPU, memory, tags, `onboot`, the network, the cloud-init user and the SSH
 keys, grows the disk, starts the VM, waits up to 5 minutes for the guest agent to report an
@@ -2615,7 +2632,7 @@ agent its own token so you can revoke it alone.
 | `GET /api/secrets`, `POST /api/secrets` | Secret store: metadata of every entry; create one (`{"name": "db/main", "kind": "password", "generate": true}`) |
 | `POST /api/secrets/{name}/reveal` | The value (needs read access to the entry's environment; every reveal is audited) |
 | `GET /api/drift`, `POST /api/drift/adopt` | Drift report; adopt one field: `{"vm": …, "field": …, "expected": <the item's current>}`. 409 with `current` when Proxmox has another value by now |
-| `POST /api/plan/preview` | The Proxmox plan for one VM spec as given (unsaved): `changes`, `replace`, `unmanaged` |
+| `POST /api/plan/preview` | The Proxmox plan for one VM spec as given (unsaved): `changes`, `replace`, `unmanaged`, `warnings` ([what does not fit](#does-it-fit)) |
 | `GET /api/import/vms`, `POST /api/import/vms/preview`, `POST /api/import/vms` | Import existing Proxmox VMs: list, preview (`{"vmids": [101], "names": {"101": "web"}}`), write the spec files (`"confirm": true`). Needs write access. Nothing on Proxmox changes |
 | `POST /api/vms/{name}/manage` | Hand an imported VM over: adds the `proxer` tag on Proxmox (`{"vmid": 101, "confirm": true}`); admins only |
 | `GET /api/updates`, `GET /api/vms/{name}/updates` | Last update check (apt packages, reboot, docker stacks and images) |

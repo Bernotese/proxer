@@ -42,6 +42,7 @@ from .auth import (
 )
 from .backup import lock_workspace
 from .backups_api import register as register_backups
+from .capacity import Capacity
 from .certificates_api import register as register_certificates
 from .config import (
     AUTH_DISABLED,
@@ -201,6 +202,7 @@ auth.sso_issuer = oidc.issuer
 engine = Engine(store, status, SSH_KEY, proxer_public_key)
 needs = Needs(engine, BACKUP_PASSPHRASE_FILE)
 ipam = Ipam(store, lambda: status.client(store.load_settings()), engine.known_vmids)
+capacity = Capacity(store, engine, ipam)
 # The workspace's mirror in a private git repository: pushed in the background after every commit.
 gitsync = GitSync(WORKSPACE, GIT_SYNC_DIR, WORKSPACE / ".proxer" / "git-sync.json",
                   lambda: store.load_settings().git_remote)
@@ -1531,7 +1533,8 @@ def get_rollout(request: Request, vm: str | None = None) -> dict:
         if not store.try_machine(vm):
             raise HTTPException(404, "VM not found")
     return rollout_preview(engine, store, [j for j in runner.all() if _shows_run(request, j)], vm,
-                           only=_machines(request))
+                           only=_machines(request),
+                           fits=lambda p, shown: capacity.check(p, shown, _sees(request)))
 
 
 @app.get("/api/open-changes")
@@ -1617,7 +1620,8 @@ def _may_preview(request: Request, vm: VM) -> None:
 
 
 register_import(app, store=store, engine=engine, proxer_key=proxer_public_key, commit=_commit, actor=_actor,
-                clear_status=status.clear, may_preview=_may_preview)
+                clear_status=status.clear, may_preview=_may_preview,
+                warnings=lambda request, p: capacity.check(p, names=_sees(request)))
 
 
 def _validate_host(request: Request, host: Host, old: Host | None) -> None:

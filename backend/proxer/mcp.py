@@ -287,7 +287,8 @@ TOOLS: list[Tool] = [
          "POST", lambda a: f"/api/hosts/{_q(a['name'])}/check", {"name": S}, ["name"], sample="/api/hosts/x/check",
          read_only=False),
     Tool("rollout_preview", "What a deploy would do, stage by stage, without changing anything: spec commits since "
-                            "the last rollout, Proxmox changes (create/update/resize/replace/destroy), the modules "
+                            "the last rollout, Proxmox changes (create/update/resize/replace/destroy) and "
+                            "`warnings` about what does not fit (memory, cores, disk, a taken address), the modules "
                             "each guest would run, and the last drift check. Optional vm limits it to one machine.",
          "GET", lambda a: "/api/rollout", {"vm": S}, query=lambda a: {"vm": a["vm"]} if a.get("vm") else {},
          sample="/api/rollout"),
@@ -940,8 +941,9 @@ TOOLS: list[Tool] = [
                        "module steps.", "POST", lambda a: "/api/preview", {"vm": _obj("a VM spec")}, ["vm"],
          body=lambda a: a["vm"], sample="/api/preview"),
     Tool("plan_vm", "The Proxmox plan for one VM spec as given (unsaved): changes, `replace` (the ones that destroy "
-                    "and rebuild it, with the disks that are lost) and `unmanaged`. Call it before save_vm on an "
-                    "existing VM.", "POST", lambda a: "/api/plan/preview", {"vm": _obj("a VM spec")}, ["vm"],
+                    "and rebuild it, with the disks that are lost), `unmanaged` and `warnings` (what does not "
+                    "fit: memory, cores, disk, a taken address). Call it before save_vm.",
+         "POST", lambda a: "/api/plan/preview", {"vm": _obj("a VM spec")}, ["vm"],
          body=lambda a: a["vm"], sample="/api/plan/preview"),
     Tool("get_vm_status", "Live state of one VM from Proxmox: power, usage, addresses.", "GET",
          lambda a: f"/api/vms/{_q(a['name'])}/status", {"name": S}, ["name"], sample="/api/vms/x/status"),

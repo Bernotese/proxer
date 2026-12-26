@@ -320,6 +320,8 @@ export type Change = {
   /** replace only, unless the check is off: the newest backup of the VM on Proxmox's backup storages */
   backup?: ReplaceBackup | null
 }
+/** What of a plan does not fit on Proxmox (proxer/capacity.py). `unknown`: Proxmox does not say whether it does. It stops nothing. */
+export type FitWarning = { vm: string; kind: 'memory' | 'disk' | 'cores' | 'address'; unknown: boolean; text: string }
 // GET /api/rollout (proxer/rollout.py): a deploy stage by stage
 export type RolloutStage = 'spec' | 'proxmox' | 'guests' | 'verify'
 export type RunRef = { id: string; action: string; target: string | null; finished: number; actor: string | null }
@@ -347,12 +349,12 @@ export type Rollout = {
   target: string | null
   actions: Record<string, RolloutStage[]>
   spec: { head: Commit | null; since_last_rollout: Commit[]; last_rollout: RunRef | null; vms: number; broken: Record<string, string> }
-  proxmox: { checked: number | null; summary: Record<string, number>; changes: Change[]; error: string | null }
+  proxmox: { checked: number | null; summary: Record<string, number>; changes: Change[]; warnings?: FitWarning[]; error: string | null }
   guests: { vms: RolloutGuest[]; last_configure: RunRef | null }
   verify: { checked: number | null; ok: boolean | null; infra: number; guest: number; error?: string | null }
 }
 // POST /api/plan/preview: the Proxmox plan of one VM as edited (unsaved)
-export type PlanPreview = { exists: boolean; vmid: number | null; changes: Change[]; replace: Change[]; unmanaged: boolean }
+export type PlanPreview = { exists: boolean; vmid: number | null; changes: Change[]; replace: Change[]; unmanaged: boolean; warnings?: FitWarning[] }
 // GET /api/import/vms, POST /api/import/vms/preview (engine/importer.py)
 export type ImportCandidate = {
   vmid: number; name: string; node: string | null; type: 'qemu' | 'lxc'; status: string | null; tags: string[]

@@ -572,7 +572,9 @@ module `ssl` with the inputs `certificate: ${secret:certs/web}`,
   the plan's `replace` changes as they are): the run stops before it changes anything when its own plan
   replaces another VM, or one of these for another reason or with other disks. Without the list a
   replace needs one target machine.
-  `POST /api/plan/preview` with a VM body tells you before saving (`replace: [...]`). To keep the
+  `POST /api/plan/preview` with a VM body tells you before saving (`replace: [...]`). Its
+  `warnings` (also in `GET /api/rollout` under `proxmox`) say what does not fit: memory, cores, disk, a taken address;
+  `unknown: true` = Proxmox does not say. They stop nothing: tell the user before you go on. To keep the
   VM, set the value back or adopt it. The image a VM was built from is the tag
   `proxer-from-<image id>` on Proxmox; do not remove or edit it.
 - **Existing Proxmox VMs are imported, not hand-written:** `GET /api/import/vms`, then
