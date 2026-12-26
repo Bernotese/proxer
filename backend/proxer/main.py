@@ -1831,11 +1831,12 @@ def delete_image(image_id: str, request: Request) -> dict:
 # --- schedules ------------------------------------------------------------------------
 @app.get("/api/checks")
 def get_checks() -> dict:
-    """What Proxer checks again and again: drift, updates and vulnerabilities, service checks, disk space, certificates,
-    backups and restore tests. Per check: ``on``, where that is set (``setting``: key in the settings with its value,
-    0 = off; ``jobs``: the jobs with a step for it (one of ``actions``), ``also`` = what else such a job does;
-    ``automatic``: nothing to switch), ``next``, ``last`` ({at, run, status}), ``result`` of the last one ({state: ok, warn or bad, text}, null =
-    none yet) and ``channels``: the notification channels that hear of a finding. Asks nobody."""
+    """What Proxer checks again and again: drift, updates and vulnerabilities, service checks, disk space,
+    certificates, backups and restore tests. Per check: ``on``, where that is set (``setting``: key in the settings
+    with its value, 0 = off; ``jobs``: the jobs with a step for it (one of ``actions``), ``also`` = what else such a
+    job does; ``automatic``: nothing to switch), ``next``, ``last`` ({at, run, status}), ``result`` of the last one
+    ({state: ok, warn or bad, text}, null = none yet) and ``channels``: the notification channels that hear of a
+    finding. Asks nobody."""
     return {"checks": Checks(store, engine, scheduler.overview(), runner.all()).report()}
 
 
