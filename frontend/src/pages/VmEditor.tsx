@@ -6,6 +6,7 @@ import FitWarnings from '../components/FitWarnings'
 import PlanTable, { show } from '../components/PlanTable'
 import { Icon } from '../components/icons'
 import RunButtons from '../components/RunButtons'
+import RenameMachine from '../components/RenameMachine'
 import ModuleSelector from './ModuleSelector'
 import { moduleKey, moduleLabel } from '../modules'
 import { go, setFlash, useDirtyGuard } from '../router'
@@ -27,9 +28,28 @@ import { emptyContainer, gb, isContainer, NAME_OK, isAppliance, nounOf, sizeOf, 
 
 const CIDR = /^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$/
 
-export default function VmEditor({ name }: { name?: string }) {
+/** The draft of a copy. A card in a known subnet gets the next free address there; without one the field stays open. */
+async function copyOf(from: string): Promise<{ vm: VM; notes: string[] }> {
+  const { vm, notes } = await api.copyVm(from)
+  const networks: Network[] = []
+  for (const { subnet, ...card } of vm.networks) {
+    if (subnet) {
+      try {
+        const r = await api.nextAddress(subnet, networks.flatMap((n) => (n.address ? [n.address.split('/')[0]] : [])))
+        card.address = r.addresses[0]
+      } catch (e) { notes.push(`No free address found in the subnet ${subnet}: ${(e as Error).message}`) }
+    }
+    networks.push(card)
+  }
+  return { vm: { ...emptyVM(), ...vm, networks }, notes }
+}
+
+/** `from`: a new machine that starts as a copy of this one. */
+export default function VmEditor({ name, from }: { name?: string; from?: string }) {
   const isNew = !name
-  const [vm, setVm] = useState<VM | null>(isNew ? emptyVM() : null)
+  const [vm, setVm] = useState<VM | null>(isNew && !from ? emptyVM() : null)
+  const [notes, setNotes] = useState<string[]>([])  // what the copy leaves out
+  const [renaming, setRenaming] = useState(false)
   const [address, setAddress] = useState<string | null>(null)
   const [secretsSet, setSecretsSet] = useState<string[]>([])
   const [warnings, setWarnings] = useState<string[]>([])  // about its modules, as it was saved
@@ -62,7 +82,7 @@ export default function VmEditor({ name }: { name?: string }) {
   const [impact, setImpact] = useState<PlanPreview | null>(null)
   const [impactTick, setImpactTick] = useState(0)
   const live = useLiveStatus(name)
-  const { can, limited, admin, role } = useRole()
+  const { can, canWrite: allMachines, limited, admin, role } = useRole()
   const canWrite = can(name)
   const leave = useDirtyGuard(dirty && canWrite)
 
@@ -76,27 +96,39 @@ export default function VmEditor({ name }: { name?: string }) {
     const loaded = api.settings().then((st) => {
       setSettings(st)
       // a new machine starts with the SSH user, the default image and the default disk layout from Settings
-      if (!name) setVm((v) => (v ? {
+      if (!name && !from) setVm((v) => (v ? {
         ...v, user: v.user === 'proxer' ? st.ssh_user || v.user : v.user, image: v.image || st.default_image,
         disk: { ...v.disk, size_gb: st.default_layout?.root_gb ?? v.disk.size_gb }, disks: structuredClone(st.default_layout?.disks ?? []),
       } : v))
       return st
     }).catch(fail)
     api.modules().then(setCatalog).catch((e) => setError(e.message))
-    api.images().then(async (r) => {
+    const listed = api.images().then(async (r) => {
       setImages(r.images)
       const st = await loaded
       // without a default image a new machine starts with one that exists: the first built one, else the first one
-      if (!name && st) setVm((v) => {
+      if (!name && !from && st) setVm((v) => {
         if (!v) return v
         const id = v.image || ((r.images.find((i) => i.versions.length > 0) ?? r.images[0])?.id ?? '')
         return r.images.find((i) => i.id === id)?.appliance ? withImage(v, id, r.images, st, true) : { ...v, image: id }
       })
-    }).catch(() => {})
+      return r.images
+    }).catch(() => [])
+    if (from) Promise.all([copyOf(from), loaded, listed]).then(async ([c, st, all]) => {
+      setNotes(c.notes)
+      if (c.vm.image || !st) return setVm(c.vm)
+      // a machine that was imported has no image or template to hand on
+      if (isContainer(c.vm)) {
+        const image = await api.containerTemplates(c.vm.node).then((t) => t.default).catch(() => '')
+        return setVm({ ...c.vm, image: image || 'debian-13-standard' })
+      }
+      const image = st.default_image || ((all.find((i) => i.versions.length > 0) ?? all[0])?.id ?? '')
+      setVm(withImage(c.vm, image, all, st, false))  // false: it keeps the size of the original
+    }).catch(fail)
     api.nodes().then(setNodes).catch(() => {})
     api.baseline().then((r) => setBaseline(r.baseline)).catch(() => {})
     if (name) api.vm(name).then((r) => { setVm(r.vm); setAddress(r.address); keepSizes(r.vm); setSecretsSet(r.secrets_set); setWarnings(r.module_warnings ?? []) }).catch(fail)
-  }, [name])
+  }, [name, from])
 
   // the images may arrive after the step was opened, and an appliance has no modules
   const step: Step = picked === 'modules' && vm && isAppliance(vm, images) ? 'network' : picked
@@ -271,12 +303,14 @@ export default function VmEditor({ name }: { name?: string }) {
         <div>
           <a className="muted small" href="#/machines">← Machines</a>
           <div className="title-row">
-            <h1>{isNew ? 'New machine' : vm.name}</h1>
+            <h1>{!isNew ? vm.name : from ? `Copy of ${from}` : 'New machine'}</h1>
             {isNew && <span className="page-facts">Step {at + 1} of {steps.length}: {steps[at][1]}</span>}
           </div>
         </div>
         <div className="row gap wrap">
           {!isNew && <RunButtons target={vm.name} />}
+          {!isNew && allMachines && <button title="A new machine with the same settings, without its data" onClick={() => go(`/vms/new/${encodeURIComponent(vm.name)}`)}>Duplicate</button>}
+          {!isNew && allMachines && <button disabled={dirty} title={dirty ? 'Save or drop your changes first' : 'Another name, everywhere at once'} onClick={() => setRenaming(true)}>Rename…</button>}
           {can(name, 'delete') && !isNew && <button className="danger" title="Remove the machine from the spec. It stays on Proxmox until it is destroyed from the rollout page." onClick={remove}>Remove</button>}
           {isNew && <button onClick={() => go('/machines')}>Cancel</button>}
           {!canWrite ? <ReadOnlyNote role={role} />
@@ -286,6 +320,8 @@ export default function VmEditor({ name }: { name?: string }) {
       </header>
       <EditorKeys onForward={forward} onBlueprint={review ? undefined : () => setBlueprint((b) => !b)} />
       <ErrorBox error={error} />
+      {renaming && <RenameMachine name={vm.name} kind={ct ? 'container' : 'vm'} onClose={() => setRenaming(false)} />}
+      {notes.length > 0 && <div className="stack-gap"><Card title="Before you save the copy"><ul className="plain-list">{notes.map((n) => <li key={n}>{n}</li>)}</ul></Card></div>}
       {warnings.map((w) => <div key={w} className="warn small" style={{ marginBottom: 14 }}>{w}</div>)}
       {limited && canWrite && <p className="muted small">You can change the size, the disks, the image and the software. Name, VM ID, network, login and tags stay with somebody who has access to every machine.</p>}
       {planNow && (!isNew || review) && impactState === 'unknown' && (
@@ -320,7 +356,7 @@ export default function VmEditor({ name }: { name?: string }) {
           )}
         </div>
       )}
-      {!isNew && <div className="stack-gap"><Card className={live ? undefined : 'live-wait'}><LivePanel vm={vm} report={live} address={address}
+      {!isNew && <div className="stack-gap"><Card className={live ? undefined : 'live-wait'}><LivePanel vm={vm} report={live} address={address} proxmox={settings.proxmox_endpoint}
         web={vm.imported ? null : images.find((i) => i.id === vm.image)?.web} /></Card></div>}
       {name && <div className="stack-gap"><ServiceChecks name={name} /></div>}
 
@@ -362,7 +398,7 @@ export default function VmEditor({ name }: { name?: string }) {
                     : 'Has its own kernel and is fully separated from the host. Cannot be changed later.'}</span>
                 </div>
               )}
-              <Field label="Name" hint={isNew ? nameError && vm.name ? nameError : 'Hostname and file name. Cannot be changed later.' : 'Renaming is not supported yet.'}>
+              <Field label="Name" hint={isNew ? nameError && vm.name ? nameError : 'Hostname and file name.' : allMachines ? 'To change it, use “Rename…” above.' : undefined}>
                 <input value={vm.name} disabled={!isNew} placeholder="web01" autoFocus={isNew} aria-invalid={isNew && !!vm.name && !!nameError}
                   onChange={(e) => set({ name: e.target.value.toLowerCase() })} />
               </Field>

@@ -75,6 +75,7 @@ _OPEN_PATHS: list[tuple[str, re.Pattern[str]]] = [(m, re.compile(f"^/api/{p}$"))
     ("(PUT|DELETE)", f"apps/{_NAME}"),
     ("GET", "(vms|hosts|status|plan|rollout|open-changes|drift|updates|vulns|service-checks|backups|space)"),
     ("GET", "(what-runs|needs)"),
+    ("GET", f"deletions(/{_NAME})?"),
     ("POST", "(preview|plan/preview|images/preview|cron/preview|drift/adopt)"),
     ("GET", f"jobs(/{_NAME}(/stream)?)?"),
     ("POST", f"jobs(/{_NAME}/(cancel|rerun))?"),
@@ -135,13 +136,16 @@ def changed_fields(old: Machine, new: Machine) -> list[str]:
 # --- runs --------------------------------------------------------------------------------------
 def run_machines(action: str, target: str | None, jobdef: JobDef | None = None,
                  machines: Callable[[], list[Machine]] = list,
-                 app_machines: Callable[[str], list[str] | None] = lambda _: None) -> list[str] | None:
+                 app_machines: Callable[[str], list[str] | None] = lambda _: None,
+                 options: dict[str, Any] | None = None) -> list[str] | None:
     """The machines a run works on. None: it is not (only) about machines it names, such as a run on
     everything, a drift check, an image build or a job with such a step."""
     if action in APP_ACTIONS:  # the target is an app
         return app_machines(target or "")
     if jobdef is None:
-        return [target] if target and action in MACHINE_ACTIONS else None
+        if action not in MACHINE_ACTIONS:
+            return None
+        return [target] if target else (options or {}).get("machines")  # several, named one by one
     from .pipelines import SCOPED, _structure
 
     out: list[str] = []
@@ -190,6 +194,11 @@ class Access:
                 or not isinstance(data.get("groups"), dict):
             raise ValueError("not a list of machine groups")
         return data
+
+    def check(self) -> None:
+        """Raises ValueError when the groups cannot be read."""
+        with self._lock:
+            self._load()
 
     def _save(self, data: dict[str, Any]) -> None:
         _write_private(self.path, json.dumps(data, indent=2))
@@ -263,6 +272,16 @@ class Access:
             if not limited:
                 for g in data["groups"].values():
                     g["access"] = [a for a in g["access"] if a["subject"] != subject]
+            self._save(data)
+
+    def rename(self, old: str, new: str) -> None:
+        """A machine with another name stays in its groups."""
+        with self._lock:
+            data = self._load()  # raises: the rename is not finished while a group has the old name
+            if not any(old in g["machines"] for g in data["groups"].values()):
+                return
+            for g in data["groups"].values():
+                g["machines"] = sorted({new if m == old else m for m in g["machines"]})
             self._save(data)
 
     def forget(self, subject: str | None = None, machine: str | None = None) -> None:

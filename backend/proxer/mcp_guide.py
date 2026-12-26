@@ -81,6 +81,15 @@ Only software changed: start_job('configure', name) is enough. start_job('check'
 read-only and reports what would change.
 
 Power: start_job('power', name, {action: start|stop|shutdown|reboot|reset}).
+Several machines in one run: leave the target out and give options.machines = [names]; works for power, updates,
+configure and check. Tags of several: tag_machines.
+
+Another machine like this one: copy_vm(name) returns a draft and notes. Go through the notes with the user, change
+the draft, then as for a new VM from step 3.
+
+Another name: rename_machine(name, new_name) changes the workspace in one commit and starts the run that brings it to
+Proxmox and DNS; follow that run with get_job. Go through `mentions` afterwards: those texts still have the old name.
+The guest takes its new host name after a reboot. If the run failed, start_job('vm-rename', new name, {old: old name}).
 
 Remove a VM
 delete_vm(name) only removes the file; the VM keeps running. The plan then shows `destroy`. It is destroyed by
@@ -496,6 +505,18 @@ The engine enforces these; a tool that would break one answers with an error.
 
 Creating a machine, changing its software and starting check, plan, drift or updates runs need no further
 consent once the user gave you the task. Show the preview first when they asked to see it.
+
+Deletions may need a person's approval in Proxer (whoami: approve_deletes = true)
+- A call that deletes then answers `status: waiting_for_approval` with an id and the page. Nothing was deleted yet.
+  Tell the user what waits, why, and where to approve it. get_deletion(id, wait=50) has the decision; when it is done,
+  follow the `run` it started with get_job, or without one check that the entry is gone. failed: it may have happened in
+  part, so look first. Do not send it again, and do not look for another way to delete it.
+- It holds for the delete_*, release_* and forget_* tools, hub_remove, revoke_secret_approval, a replace of your own
+  changes from the hub, and these runs: destroy, vm-restore, module-remove, app-remove, pbs-apply, apply and deploy with
+  allow_destroy or allow_replace, and dns-apply, proxy-apply and nas-apply unless options.delete = false.
+  Also for a job with such steps: running it, and saving it with a schedule.
+- To create or change only, leave these options out and give delete = false: then nothing waits.
+- status changed: things were different by the time it was approved. Read again, then ask again if it still makes sense.
 
 Ask the user before
 - anything that destroys or replaces a VM, or stops one that serves something (power stop/shutdown/reset),

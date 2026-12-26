@@ -14,6 +14,7 @@ import json
 import logging
 import re
 import socket
+import threading
 import time
 from collections.abc import Callable, Iterable
 from typing import Any, NamedTuple
@@ -148,9 +149,15 @@ class Registry:
         self.transport = transport
         self.addresses = addresses or (_addresses if transport is None else None)
         self._cache: dict[tuple[str, str], tuple[float, list[str]]] = {}
+        self._locks: dict[tuple[str, str], threading.Lock] = {}
 
     def tags(self, ref: Ref, stop: Callable[[], bool] = lambda: False) -> list[str]:
+        """Machines that are checked at once often run the same images: one asks, the others take its answer."""
         key = (ref.registry, ref.repo)
+        with self._locks.setdefault(key, threading.Lock()):
+            return self._tags(key, ref, stop)
+
+    def _tags(self, key: tuple[str, str], ref: Ref, stop: Callable[[], bool]) -> list[str]:
         if (hit := self._cache.get(key)) and time.time() - hit[0] < CACHE_FOR:
             return hit[1]
         try:

@@ -306,7 +306,7 @@ def test_tokens(env):
     assert c.post("/api/tokens", json={"name": "x"}, headers=h).status_code == 403
     assert c.put("/api/settings", json={}, headers=h).status_code == 403
     assert c.get("/api/settings", headers=h).status_code == 200
-    admin = c.post("/api/tokens", json={"name": "admin", "scope": "admin"},
+    admin = c.post("/api/tokens", json={"name": "admin", "scope": "admin", "approve_deletes": False},
                    cookies={"proxer_session": c.session}).json()["token"]
     ha = {"Authorization": f"Bearer {admin}"}
     assert [t["name"] for t in c.get("/api/tokens", headers=ha).json()] == ["admin", "ai-agent"]

@@ -25,6 +25,7 @@ const files = {
   Settings: () => import('./pages/Settings'),
   Backups: () => import('./pages/Backups'),
   RestoreTests: () => import('./pages/RestoreTests'),
+  Deletions: () => import('./pages/Deletions'),
   Drift: () => import('./pages/Drift'),
   Runs: () => import('./pages/Runs'),
   Storage: () => import('./pages/Storage'),
@@ -90,6 +91,7 @@ export const Logs = page(files.Logs, (m) => m.default)
 export const SettingsPage = page(files.Settings, (m) => m.default)
 export const Backups = page(files.Backups, (m) => m.default)
 export const RestoreReport = page(files.RestoreTests, (m) => m.RestoreReport)
+export const Deletions = page(files.Deletions, (m) => m.default)
 export const DriftPage = page(files.Drift, (m) => m.default)
 export const Runs = page(files.Runs, (m) => m.default)
 export const Storage = page(files.Storage, (m) => m.default)

@@ -26,8 +26,12 @@ export const stateWord = (j: Job) => (j.waiting ? 'waiting' : j.status)
 /** It waits, or ended while it waited: there is no start and no duration to show. */
 export const neverStarted = (j: Job) => !!j.waiting || !!j.never_started
 export const waitText = (j: Job) => `waits for ${j.waits_for ? runTitle(j.waits_for) : 'another run'}`
-export const runTitle = (j: Pick<Job, 'action' | 'target'> & { job_def?: string | null }) =>
-  j.action === 'pipeline' ? (j.job_def ?? j.target ?? 'pipeline') : `${j.action}${j.target ? ` ${j.target}` : ''}`
+export const runTitle = (j: Pick<Job, 'action' | 'target'> & { job_def?: string | null; options?: Record<string, unknown> }) => {
+  if (j.action === 'pipeline') return j.job_def ?? j.target ?? 'pipeline'
+  const several = Array.isArray(j.options?.machines) ? j.options.machines.map(String) : []
+  const on = j.target ?? (several.length > 3 ? `${several.length} machines` : several.join(', '))
+  return `${j.action}${on ? ` ${on}` : ''}`
+}
 
 // --- cron ------------------------------------------------------------------------------------------
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']

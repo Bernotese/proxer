@@ -223,6 +223,8 @@ export type Settings = {
   drift_interval_min: number
   /** how often the service checks of the modules are asked; 0 = only in runs */
   service_check_interval_min: number
+  /** on how many machines a run that only reads works at once, 1 to 16; 1 = one after the other */
+  parallel_machines: number
   /** before a replace: look for the VM's newest backup. warn = say it, block = no replace without a current one */
   replace_backup: 'off' | 'warn' | 'block'
   replace_backup_max_age_hours: number
@@ -298,7 +300,7 @@ export type AuditVia = 'ui' | 'api' | 'mcp' | 'cli' | 'hook' | 'schedule' | 'sys
 /** One line of the audit log: `what` and `target` together are a sentence. `actor`: user:<name>, token:<name>, scheduler, hook, cli, unknown */
 export interface AuditEntry {
   id: string; t: number; actor: string; via: AuditVia; area: AuditArea; what: string; target: string
-  outcome: 'ok' | 'refused' | 'failed' | 'running' | 'cancelled' | 'unknown'
+  outcome: 'ok' | 'refused' | 'failed' | 'running' | 'cancelled' | 'waiting' | 'unknown'
   detail?: string; client?: string; run?: string; commits?: string[]
   /** all of them, when the target only says how many */
   names?: string[]
@@ -505,6 +507,8 @@ export type VulnReport = {
 export type TokenScope = 'read' | 'write' | 'admin' | 'secrets'
 export type ApiToken = {
   name: string; created: number; last_used: number | null; scope: TokenScope; expires: number | null
+  /** what it deletes waits for a person (GET /api/deletions) */
+  approve_deletes: boolean
   envs: { env: string; name: string; level: EnvLevel }[]
 }
 export type Connection = { pinned_endpoint: string | null; tls: 'ca' | 'system' | 'off'; ca_file: string | null }
@@ -544,7 +548,7 @@ export type NodesInfo = { ok: boolean; error?: string; nodes?: Record<string, un
 export type JobAction = 'plan' | 'apply' | 'configure' | 'check' | 'deploy' | 'destroy' | 'drift' | 'image-build' | 'power'
   | 'updates' | 'upgrade' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply'
   | 'pbs-check' | 'pbs-apply' | 'vm-backup' | 'vm-restore' | 'restore-test' | 'certificate' | 'service-check' | 'space-check' | 'module-remove'
-  | 'app-install' | 'app-remove'
+  | 'app-install' | 'app-remove' | 'vm-rename'
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 export type Job = {
   id: string; action: JobAction | 'pipeline'; target: string | null; options: Record<string, unknown>; source: string
@@ -606,6 +610,13 @@ export type Info = {
 }
 export type Check = { id: string; label: string; ok: boolean; detail: string; hint: string; warn_only: boolean }
 
+/** What a token wants to delete (GET /api/deletions). `changed`: it would have deleted something else by the time it was approved. */
+export type Deletion = {
+  id: string; status: 'waiting' | 'running' | 'done' | 'failed' | 'rejected' | 'expired' | 'changed'
+  title: string; lines: string[]; notes: string[]; request: string; token: string; created: number; expires: number
+  decided: number | null; decided_by: string | null; run: string | null; error: string | null; can_decide: boolean
+}
+
 export type AuthStatus = { auth_enabled: boolean; configured: boolean; logged_in: boolean; min_password: number; max_password: number
   /** the login provider's name, null without one; the user of this session */
   sso?: string | null; user?: string | null }
@@ -638,6 +649,11 @@ export const emptyVM = (): VM => ({
   disk: { size_gb: 32 }, disks: [], networks: [{ mode: 'dhcp' }], user: 'proxer', ssh_port: 22, ssh_keys: [], tags: [],
   started: true, on_boot: true, guest_drift: false, baseline: true, imported: false, modules: [],
 })
+
+/** The draft of a copy (GET /api/vms/{name}/copy): a card with `subnet` still has to get its address there. */
+export type VMDraft = Omit<VM, 'networks'> & { networks: (Network & { subnet?: string })[] }
+/** `files`: what changed; `mentions`: where a free text still has the old name, as "file: field". */
+export type RenameResult = { files: string[]; mentions: string[]; run: Job | null }
 
 export const emptyHost = (): Host => ({
   name: '', description: '', address: '', ssh_port: 22, user: 'proxer', tags: [], enabled: true,
@@ -901,10 +917,12 @@ export type PbsReport = { checked: number; mode: 'check' | 'apply'; ok: boolean;
 export type BackupState = 'ok' | 'overdue' | 'failed' | 'missing' | 'unknown' | 'none'
 export type MachineBackup = { vmid: number; time: number; storage: string; volid: string; size: number | null; verified: 'ok' | 'failed' | null; protected: boolean; notes: string | null }
 export type BackupMachine = {
-  name: string; vmid: number | null; state: BackupState; server: boolean; last: MachineBackup | null; count: number
+  name: string; vmid: number | null; node?: string | null; state: BackupState; server: boolean; last: MachineBackup | null; count: number
   backups: MachineBackup[]; jobs: { id: string; name: string; schedules: string[] }[]
 }
-export type BackupStorage = { storage: string; node: string; type: string; enabled: boolean; active: boolean; total: number | null; used: number | null; error: string | null }
+export type BackupStorage = { storage: string; node: string; type: string; enabled: boolean; active: boolean; total: number | null; used: number | null; error: string | null
+  /** the nodes that can use it right now */
+  nodes?: string[] }
 /** GET /api/backups */
 export type BackupOverview = {
   checked: number; error: string | null; warn_hours: number; machines: BackupMachine[]; storages: BackupStorage[]
@@ -944,6 +962,8 @@ export type BackupSetup = {
   setups: BackupGuide[]; nas: { id: string; name: string; pools: string[] }[]
   /** Where a new machine goes when nothing else is said, and whether its image is built. */
   place: { node: string; storage: string; bridge: string; image: string; image_ready: boolean }
+  /** Without a backup server: per storage of Proxmox that may hold backups, what lets Proxer write them there. */
+  storage_commands?: Record<string, string>
 }
 export type BackupSetupIn = {
   machine: { name: string; address: string; gateway: string | null; bridge?: string | null; vlan?: number | null; node?: string | null; storage?: string | null }

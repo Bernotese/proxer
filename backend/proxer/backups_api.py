@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -27,6 +28,7 @@ from .engine.backups import (
     backup_storages,
     connections,
     covering_jobs,
+    grant_command,
     host_command,
     overview,
     pbs_config,
@@ -57,6 +59,7 @@ MODULE = "proxmox-backup-server"
 IMAGE = "debian-13"  # Proxmox Backup Server 4 is made for this one
 SETUP_JOB, BACKUP_JOB = "backup-setup", "backup-machines"
 ADMIN_USER = "proxer@pbs"
+STORAGE_RE = re.compile(r"[A-Za-z][A-Za-z0-9._-]*")
 
 
 class SetupMachine(BaseModel):
@@ -301,18 +304,29 @@ def register(app: FastAPI, *, store: Store, engine: Engine, machines: Callable[[
                 "done": all(s["state"] == "done" for s in steps)}
 
     @app.get("/api/backups/setup")
-    def get_setup(request: Request) -> dict:
+    def get_setup(request: Request, storage: str | None = None) -> dict:
         """The setup of each backup connection, step by step, checked now: ``state`` done, todo, waiting (for an earlier
         step) or error, ``where`` it happens, a note and what to do about it (``action``: a run or a job to start, a
         command for the Proxmox host, or a link). ``nas``: the NAS connections a new setup can use, with their pools.
-        ``place``: where a new machine goes when the request does not say, and whether its image is built."""
+        ``place``: where a new machine goes when the request does not say, and whether its image is built.
+        ``storage_commands``: without a backup connection, for each storage of Proxmox that may hold backups what lets
+        Proxer write them there (``vm-backup`` with the option ``storage``). Proxmox does not show Proxer a storage it
+        has no right on: name it as ``storage`` to get its command."""
+        if storage and not STORAGE_RE.fullmatch(storage):
+            raise HTTPException(422, "storage: the ID of a storage in Proxmox")
         s, nas = store.load_settings(), []
+        plain = {} if connections(store) else {
+            x["storage"]: grant_command(x["storage"], token(), s.proxmox_pool)
+            for x in cached(f"overview:{store.head()}", lambda: overview(engine, lambda _: True))["storages"]}
+        if storage and not connections(store):
+            plain[storage] = grant_command(storage, token(), s.proxmox_pool)
         for i in store.list_integrations():
             if i.enabled and i.type == "truenas":
                 items = (store.integration_state(i.id).get("nas") or {}).get("items") or []
                 names = [str(x.get("key")) for x in items if x.get("kind") == "dataset"]
                 nas.append({"id": i.id, "name": i.name or i.id, "pools": sorted({n.split("/")[0] for n in names})})
         return {"setups": [guide(i, c, actor(request)) for i, c in connections(store)], "nas": nas,
+                "storage_commands": plain,
                 "place": {"node": s.default_node, "storage": s.default_storage, "bridge": s.default_bridge,
                           "image": IMAGE, "image_ready": has_image()}}
 

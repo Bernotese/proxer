@@ -13,7 +13,8 @@ def call(c, h, tool, **args):
 
 
 def token(c, name, scope):
-    return {"Authorization": f"Bearer {c.post('/api/tokens', json={'name': name, 'scope': scope}).json()['token']}"}
+    r = c.post("/api/tokens", json={"name": name, "scope": scope, "approve_deletes": False})
+    return {"Authorization": f"Bearer {r.json()['token']}"}
 
 
 def test_mcp_handshake_and_tools(env):  # noqa: F811
@@ -159,7 +160,7 @@ def test_mcp_guide_actions_and_resources(env):  # noqa: F811
     assert "POST /api/tokens" in limits and "cannot give itself rights" in limits
     acts = call(c, h, "list_actions", action="upgrade")["structuredContent"]["actions"]
     assert [a["action"] for a in acts] == ["upgrade"] and "pilot" in acts[0]["options"]["properties"]
-    assert len(call(c, h, "list_actions")["structuredContent"]["actions"]) == 28
+    assert len(call(c, h, "list_actions")["structuredContent"]["actions"]) == 29
     init = rpc(c, h, "initialize", {"protocolVersion": "2025-06-18"})["result"]
     assert "resources" in init["capabilities"] and "guide()" in init["instructions"]
     uris = [r["uri"] for r in rpc(c, h, "resources/list")["result"]["resources"]]

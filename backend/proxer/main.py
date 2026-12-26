@@ -21,7 +21,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.requests import ClientDisconnect
 
 from . import __version__, auditlog, logs
-from .access import Access, AccessDenied, Machines, changed_fields, check_request, need, run_machines
+from .access import Access, AccessDenied, Machines, changed_fields, check_request, check_run, need, run_machines
 from .access_api import register as register_access
 from .apps_api import AppIn
 from .apps_api import register as register_apps
@@ -60,6 +60,9 @@ from .config import (
     WORKSPACE,
     proxer_public_key,
 )
+from .deletions import FILE_NAME as DELETIONS_FILE
+from .deletions import Approved, Deletions, Judge, approved
+from .deletions_api import register as register_deletions
 from .dns_api import register as register_dns
 from .doctor import run_checks
 from .engine import EngineError, containers, restore
@@ -99,6 +102,7 @@ from .integrations import IntegrationError
 from .ipam import Ipam, IpamError
 from .ipam_api import register as register_ipam
 from .jobs import DONE, Action, Job, JobBusy, JobRunner
+from .machines_api import register as register_machines
 from .mcp import McpServer, asgi_call
 from .mcp import _error as mcp_error
 from .models import (
@@ -276,6 +280,14 @@ def _apply_log_level() -> None:
         log.warning("cannot read the log level from the settings: %s", type(e).__name__)
 
 
+def _resume_rename() -> None:
+    """Finish a rename that was cut off, before anything reads the workspace or can run."""
+    try:
+        renamer.resume()
+    except Exception:  # noqa: BLE001 - Proxer must start: until it is finished it only reads (renamer.blocked)
+        log.exception("the interrupted rename of a machine is not finished: %s", renamer.blocked())
+
+
 def _resume_restores() -> None:
     """Finish the restores Proxmox went on with while Proxer was stopped, before anything else can run."""
     for note in restore.interrupted(store.state_dir):
@@ -304,9 +316,11 @@ async def lifespan(_: FastAPI):
                     "reverse proxy that does the login.")
     if not auth.configured and not AUTH_DISABLED:
         log.warning("no admin password set yet: run `proxer passwd`")
-    store.commit("proxer: update workspace")
-    _pin_endpoint()
     runner.load()
+    _resume_rename()
+    if not renamer.blocked():  # half of a rename is no state to keep
+        store.commit("proxer: update workspace")
+    _pin_endpoint()
     for kind, broken in (("vms", store.broken_vms()), ("hosts", store.broken_hosts()),
                          ("images", store.broken_images()),
                          ("jobs", store.broken_jobdefs()), ("integrations", store.broken_integrations()),
@@ -322,6 +336,7 @@ async def lifespan(_: FastAPI):
     for job in runner.interrupted:  # failed while nobody was there to say so
         notifier.run_ended(job, None, "failed")
     audit.close_open(runner.jobs)
+    deletions.start()
     log.info("ready: %d VMs, %d hosts, %d images, %d job definitions, %d saved runs", len(store.list_vms()),
              len(store.list_hosts()),
              len(store.list_images()), len(store.list_jobdefs()), len(runner.jobs))
@@ -378,7 +393,7 @@ def _admin_only(method: str, path: str) -> bool:
 # The secret store decides itself, per environment, who may list, read or write (see vault.access_level).
 SECRET_PATHS = ("/api/secrets", "/api/secret-envs", "/api/secret-approvals")
 # A token with scope "secrets" (AI agents, CI) reaches only these.
-SECRETS_SCOPE_PATHS = (*SECRET_PATHS, "/api/auth/me")
+SECRETS_SCOPE_PATHS = (*SECRET_PATHS, "/api/auth/me", "/api/deletions")
 # The MCP server: every scope may talk to it; each tool call is checked again as the REST call it is.
 MCP_PATH = "/api/mcp"
 
@@ -393,6 +408,8 @@ def _scope_allows(scope: str, method: str, path: str, token: bool = True) -> boo
         return False
     if path.startswith(SECRET_PATHS) or path in ("/api/auth/password", "/api/auth/me", "/api/auth/logout"):
         return True
+    if path.startswith("/api/deletions/") and not token:
+        return True  # it asks for the right to do what waits (deletions_api.py)
     if path.startswith("/api/import"):  # shows VMs that are not in the spec: not for read-only accounts
         return scope == "write"
     if path.startswith("/api/integrations/") and "/proxy/" in path:  # they log in at the proxy and read it
@@ -501,7 +518,9 @@ async def require_login(request: Request, call_next):
 async def log_requests(request: Request, call_next):
     """The audit log's line for the request, around everything else that answers it (see auditlog.py)."""
     outer = auditlog.origin.get()
-    if outer is not None and outer.via == "mcp":  # a tool call: the request of the MCP server's client
+    if (sent := approved.get()) is not None:
+        o = auditlog.Origin(sent.via, outer.client if outer else None, approved=f"approved by {sent.by}")
+    elif outer is not None and outer.via == "mcp":  # a tool call: the request of the MCP server's client
         o = auditlog.Origin("mcp", outer.client)
     else:
         via = "hook" if request.url.path.startswith(HOOKS) else "api" if _bearer(request) is not None else "ui"
@@ -628,14 +647,22 @@ app.add_middleware(Compress, minimum_size=1000, compresslevel=5)
 app.add_middleware(BodyLimit)  # added last = outermost: it also covers what the login guard refuses
 
 
+RENAME_PATH = re.compile(r"/api/machines/[^/]+/rename")
+
+
 async def _guard(request: Request, call_next):
     path = request.url.path
     request.state.actor = None
     request.state.scope = "admin"
     request.state.user, request.state.role, request.state.token = OWNER, "admin", None
     request.state.machines = None
+    if request.method not in ("GET", "HEAD", "OPTIONS") and path.startswith("/api/") and path != "/api/mcp" \
+            and not path.startswith("/api/auth/") and not RENAME_PATH.fullmatch(path) and (why := renamer.blocked()):
+        return JSONResponse({"detail": why}, status_code=409)
     if path.startswith(HOOKS):
         return await call_next(request)  # the endpoint checks the job's trigger token itself
+    if path.startswith("/api/") and (sent := approved.get()) is not None:
+        return _as_token(request, sent) or await call_next(request)
     if path.startswith("/api/"):
         bearer = _bearer(request)
         if bearer is not None:
@@ -650,7 +677,7 @@ async def _guard(request: Request, call_next):
             request.state.scope = scope
             request.state.user, request.state.role, request.state.token = None, None, name
             # no cookie involved, so no CSRF check needed
-            return _limit(request) or await call_next(request)
+            return _limit(request) or await _hold_deletion(request) or await call_next(request)
         if not _same_origin(request):
             return JSONResponse({"detail": "cross-origin request refused"}, status_code=403)
         if not AUTH_DISABLED and path not in PUBLIC_API:
@@ -668,6 +695,19 @@ async def _guard(request: Request, call_next):
             if (refused := _limit(request)) is not None:
                 return refused
     return await call_next(request)
+
+
+def _as_token(request: Request, sent: Approved) -> JSONResponse | None:
+    """A deletion somebody approved (deletions.py): it runs with the rights its token has now."""
+    token = tokens.get(sent.token)
+    if token is None or token["created"] != sent.token_created \
+            or (request.method, request.scope["path"]) != (sent.method, sent.path) \
+            or not _scope_allows(token["scope"], sent.method, sent.path):
+        return JSONResponse({"detail": f"the token '{sent.token}' may not do this any more"}, status_code=403)
+    st = request.state
+    st.actor, st.scope = f"token:{sent.token}", token["scope"]
+    st.user, st.role, st.token = None, None, sent.token
+    return _limit(request)
 
 
 def _limit(request: Request) -> JSONResponse | None:
@@ -729,7 +769,7 @@ def auth_me(request: Request) -> dict:
     machines = None if limited is None else {k: sorted(v) for k, v in sorted(limited.items())}
     if getattr(st, "token", None):
         return {"kind": "token", "name": st.token, "role": None, "scope": st.scope, "admin": st.scope == "admin",
-                "machines": machines}
+                "machines": machines, "approve_deletes": bool((tokens.get(st.token) or {}).get("approve_deletes"))}
     u = auth.user(st.user or OWNER) or {}
     return {"kind": "user", "name": st.user or OWNER, "role": st.role or "admin", "scope": st.scope,
             "admin": (st.role or "admin") == "admin", "display_name": u.get("display_name", ""),
@@ -1615,6 +1655,9 @@ put_host = register_hosts(
     forget=lambda name: access.forget(machine=name))
 
 
+renamer = register_machines(app, store=store, engine=engine, runner=runner, access=access, commit=_commit,
+                            actor=_actor)
+runner.blocked = renamer.blocked
 register_oidc(app, oidc=oidc, auth=auth, set_session=_set_session, actor=_actor, audit=vault.audit,
               off=AUTH_DISABLED)
 register_access(app, access=access, actor=_actor, audit=lambda *a, **kw: vault.audit(*a, **kw),
@@ -1873,8 +1916,14 @@ def doctor() -> list[dict]:
 # --- API tokens ---------------------------------------------------------------------
 class TokenIn(BaseModel):
     name: str = Field(min_length=1, max_length=64)
-    scope: str = "write"  # read | write | admin
+    scope: str = "write"  # read | write | admin | secrets
     expires_days: float | None = Field(None, gt=0, le=3650)
+    # What deletes waits until somebody who is logged in approves it. Left out: yes, unless the token only reads.
+    approve_deletes: bool | None = None
+
+
+class TokenChange(BaseModel):
+    approve_deletes: bool
 
 
 @app.get("/api/tokens")
@@ -1890,12 +1939,23 @@ def list_tokens() -> list[dict]:
 
 @app.post("/api/tokens")
 def create_token(body: TokenIn) -> dict:
-    auditlog.note(body.name, f"scope {body.scope}")
+    asks = body.scope != "read" if body.approve_deletes is None else body.approve_deletes
+    alone = "" if asks or body.scope == "read" else ", deletes without approval"
+    auditlog.note(body.name, f"scope {body.scope}{alone}")
     try:
-        return {"name": body.name, "scope": body.scope,
-                "token": tokens.create(body.name, body.scope, body.expires_days)}
+        return {"name": body.name, "scope": body.scope, "approve_deletes": asks,
+                "token": tokens.create(body.name, body.scope, body.expires_days, asks)}
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+
+
+@app.put("/api/tokens/{name}")
+def change_token(name: str, body: TokenChange) -> dict:
+    """Whether what this token deletes waits for a person's approval. What waits already keeps waiting."""
+    auditlog.note(name, "its deletions need approval" if body.approve_deletes else "it deletes without approval")
+    if not tokens.set_approve_deletes(name, body.approve_deletes):
+        raise HTTPException(404, "token not found")
+    return {"ok": True, "approve_deletes": body.approve_deletes}
 
 
 @app.delete("/api/tokens/{name}")
@@ -2539,7 +2599,9 @@ def start_job(body: JobIn, request: Request) -> dict:
     Proxmox; options max_used = percent, storages; the answers are in GET /api/space),
     module-remove (take a module off a machine: run its `remove` steps, then drop it from the spec; target =
     machine, options.module = its id, or <id>@<instance> for one of several copies), app-install and app-remove
-    (set an app up on its machine, or take it off again; target = app id).
+    (set an app up on its machine, or take it off again; target = app id), vm-rename (bring the name of a renamed
+    machine to Proxmox and the DNS servers; target = the new name, options.old; the rename itself starts it).
+    configure, check, power and updates take several machines as options.machines = [names] instead of a target.
     apply options: allow_destroy (+ destroy_vmids), allow_replace (+ replace_vms: the replacements of the
     reviewed plan; without the list a replace needs a target machine).
     One run goes at a time. While another one is going the answer is 409, or with ``queue: true`` the run waits:
@@ -2647,7 +2709,8 @@ def rerun_job(job_id: str, request: Request, body: RerunIn | None = None) -> dic
         elif old.action == "vm-restore":
             raise ValueError("a restore overwrites the machine: start it again from the page Backups")
         else:
-            job = runner.submit(old.action, old.target, old.options, source="rerun", actor=_actor(request),
+            target, options = old.again()  # a machine that was renamed since is still meant
+            job = runner.submit(old.action, target, options, source="rerun", actor=_actor(request),
                                 rerun_of=old.id, queue=queue)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
@@ -3250,6 +3313,48 @@ register_notifications(app, notifier=notifier, need=_need)
 
 
 register_audit(app, audit=audit)
+
+
+def _check_deletion(request: Request, method: str, path: str, raw: bytes) -> None:
+    """What the route would say about the rights of a token, before a deletion is looked at for it: a machine or a
+    secret it may not see must not be described in the answer."""
+    route, parts = auditlog.find(method, path)
+    if route == "DELETE /api/secrets/{name:path}":
+        _need(request, parts[0], "write")
+    limit = _machines(request)
+    if limit is None:
+        return
+
+    def run(action: str, target: str | None, options: dict, jd: JobDef | None = None) -> None:
+        check_run(limit, action, options, run_machines(action, target, jd, store.list_machines, runner._app_machines))
+
+    if route == "POST /api/jobs":
+        try:
+            body = JobIn.model_validate_json(raw)
+        except ValidationError:
+            return  # its route says 422
+        run(body.action, body.target, body.options)
+    elif route == "POST /api/job-defs/{job_id}/run":
+        run("pipeline", parts[0], {}, _get_jobdef(parts[0], request))
+    elif route == "POST /api/jobs/{job_id}/rerun":
+        old = _run(request, parts[0])
+        jd = _get_jobdef(old.job_def, request) if old.job_def else None
+        target, options = old.again()
+        run(old.action, target, options, jd)
+    elif route == "DELETE /api/apps/{app_id}":
+        names = runner._app_machines(parts[0])
+        if not names or any(n not in limit for n in names):
+            raise HTTPException(404, "app not found")
+        need(limit, names, "run")
+
+
+deletions = Deletions(store.state_dir / DELETIONS_FILE, vault)
+_hold_deletion = register_deletions(
+    app, deletions=deletions, judge=Judge(store, engine, vault, lambda i: runner.jobs.get(i), trigger_tokens.info),
+    tokens=tokens, notifier=notifier, store=store, actor=_actor, machines=_machines,
+    allows=lambda scope, method, path: _scope_allows(scope, method, path, token=False), check=_check_deletion,
+    secrets=lambda request, env, level: allows(
+        _env_levels(request).get(env, "write" if request.state.scope == "admin" else "none"), level))
 
 
 def _commit_author(request: Request) -> str | None:

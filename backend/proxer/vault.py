@@ -38,7 +38,7 @@ import secrets
 import string
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +62,7 @@ MAX_VALUE = 256 * 1024
 MIN_PASSWORD = 6
 AUDIT_MAX_BYTES = 4 * 1024 * 1024
 _AAD = b"proxer-vault-v1"
+_SEALED = b"proxer-sealed"
 _FORMAT = "proxer-vault"
 
 
@@ -299,6 +300,19 @@ class Vault:
             state = self._load_state()
             yield state
             self._save(state)
+
+    # --- something of Proxer's own that may hold a secret and is kept outside the store -----------------
+    def seal(self, data: bytes) -> str:
+        nonce = os.urandom(12)
+        return base64.b64encode(nonce + AESGCM(self._key(create=True)).encrypt(nonce, data, _SEALED)).decode()
+
+    def unseal(self, text: str) -> bytes:
+        """Raises VaultError for something this key did not seal."""
+        try:
+            raw = base64.b64decode(text, validate=True)
+            return AESGCM(self._key()).decrypt(raw[:12], raw[12:], _SEALED)
+        except (ValueError, InvalidTag):
+            raise VaultError("cannot decrypt: another key or damaged") from None
 
     # --- approvals (grants.py owns what is in them) -----------------------------------------------
     def grants(self) -> dict[str, Any] | None:
@@ -594,6 +608,24 @@ class Vault:
             entries[new] = dict(entries.pop(old), name=new, updated_by=source)
         self.audit("rename", new, source, old=old)
         return True
+
+    def rename_prefix(self, old: str, new: str, grants: Callable[[dict[str, Any]], None],
+                      source: str = "user") -> int:
+        """Move every entry below ``old`` to ``new`` and let ``grants`` change the approvals, in one write. Entries
+        that are there already under the new name stay (a move that was cut off is finished)."""
+        moved = []
+        with self._edit_state() as state:
+            entries = state["entries"]
+            for name in [n for n in entries if n.startswith(old)]:
+                target = new + name[len(old):]
+                entry = entries.pop(name)
+                entries.setdefault(target, dict(entry, name=target, updated_by=source))
+                moved.append((name, target))
+            if isinstance(state.get("grants"), dict):
+                grants(state["grants"])
+        for name, target in moved:
+            self.audit("rename", target, source, old=name)
+        return len(moved)
 
     def delete_prefix(self, prefix: str, source: str = "user") -> int:
         with self._edit() as entries:

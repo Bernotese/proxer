@@ -148,7 +148,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
   const at = me?.machines && route[0] === 'settings' ? ['account'] : route
   let page
   switch (route[0]) {
-    case 'vms': page = <P.VmEditor key={route[1]} name={route[1] === 'new' ? undefined : route[1]} />; break
+    case 'vms': page = <P.VmEditor key={route[1] === 'new' ? `new/${route[2] ?? ''}` : route[1]} name={route[1] === 'new' ? undefined : route[1]} from={route[1] === 'new' ? route[2] : undefined} />; break
     case 'hosts':
       page = route[1] ? <P.HostEditor key={route[1]} name={route[1] === 'new' ? undefined : route[1]} /> : <P.VmList key="hosts" kind="host" />
       break
@@ -185,6 +185,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     case 'updates': page = <P.Updates />; break
     case 'secrets': page = <P.Secrets selected={route.slice(1).join('/') || undefined} />; break
     case 'history': page = <P.History open={route[1]} />; break
+    case 'deletions': page = <P.Deletions />; break
     case 'audit': page = <P.Audit />; break
     case 'logs': page = <P.Logs />; break
     case 'users': page = <P.Users section={route[1]} />; break

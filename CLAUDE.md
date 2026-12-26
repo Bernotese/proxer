@@ -41,6 +41,9 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/certificates_api.py  Routes of the certificate definitions (/api/certificates)
   proxer/import_api.py   Routes of the Proxmox import (/api/import/..., /api/vms/{name}/manage, /api/plan/preview)
   proxer/image_api.py    Routes for newer image versions (/api/image-updates): where the workspace has the image, save it
+  proxer/machines_api.py  Routes for machines as a whole: rename, the draft for a copy, tags of several (/api/machines/...)
+  proxer/rename.py       Another name for a machine, everywhere Proxer knows it by the old one; journal .proxer/rename.json, only ever
+                         rolled forward. A new state file or field that holds a machine's name = a line there
   proxer/hosts_api.py    Routes of the physical hosts (/api/hosts): inventory, bootstrap package, check, import
   proxer/rollout.py      Rollout preview by stage (spec, Proxmox, guests, verify) for GET /api/rollout
   proxer/capacity.py     What of a plan does not fit on Proxmox (memory, cores, disk, a taken address): warnings for
@@ -85,6 +88,9 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/mcp.py          MCP server (POST /api/mcp): each tool is one in-process REST call. A new route needs a
                          tool there or an entry in NOT_TOOLS with the reason (a test checks it); mcp_guide.py:
                          the workflow texts of the `guide` tool, update them with a new feature
+  proxer/deletions.py    Deletions of a token with `approve_deletes` wait for a person: what deletes, in tables. A new writing
+                         route or action needs an entry there (a test checks it); deletions_api.py: its routes
+                         (/api/deletions) and the hook in the login guard
   proxer/access.py       Machine groups: which account or token reaches which machines (request gate, run gate);
                          a new route is closed to limited accounts until it is listed there; access_api.py: its routes
   proxer/oidc.py         Login through an OpenID Connect provider (optional); oidc_api.py: its routes
@@ -136,6 +142,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
     dnscheck.py          Minimal DNS client: is a TXT record on the zone's authoritative name servers
     space.py             Space check: disks of the machines (df) and storages of Proxmox, the last result
     servicechecks.py     Service checks of a module (http, tcp, service, command): lint, script, asking
+    parallel.py          Several machines at once (`each`), only for what reads; `Settings.parallel_machines`
     ssh.py               OpenSSH client wrapper, one shared connection per guest (LocalConnection for tests)
     cron.py              Cron parser; service.py: the Engine object used by API, jobs and scheduler
   tests/                 pytest; fakepve.py = in-memory Proxmox VE 9 API via httpx.MockTransport;

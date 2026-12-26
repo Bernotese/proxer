@@ -5,6 +5,7 @@ import logging
 import re
 import subprocess
 import tempfile
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -26,6 +27,7 @@ from .appsets import APP_SECRETS, AppSetError, Derived, with_requires
 from .containers import ensure_login
 from .images import ImageBuilder
 from .modules import RunResult, base_id, run_modules, vm_context, with_checks
+from .parallel import each
 from .publish import Publisher
 from .servicechecks import ask_all, normalize
 from .ssh import Connection, SSHConnection
@@ -43,11 +45,11 @@ from .updates import (
 )
 from .vms import (
     ApplyOptions,
+    Change,
     Plan,
     VMApplier,
     VMPlan,
     api_of,
-    is_cloudinit,
     is_managed,
     needed_tags,
     nic_mac,
@@ -96,8 +98,14 @@ class Engine:
         self.on_services: Callable[[list[dict]], None] | None = None
         self.certbot = None  # tests put a fake runner here (engine/certs.py: Runner)
         self.health_sleep: Callable[[float], None] = time.sleep  # the pause of a staged update's health check
+        # The callbacks above read and write state of their own, and machines can be checked side by side
+        self._telling = threading.Lock()
 
     # --- plumbing -------------------------------------------------------------
+    def at_once(self) -> int:
+        """On how many machines a run that only reads works at the same time (engine/parallel.py)."""
+        return self.store.load_settings().parallel_machines
+
     def client(self, timeout: float = 60) -> ProxmoxClient:
         return self.status.client(self.store.load_settings(), timeout=timeout)
 
@@ -229,8 +237,7 @@ class Engine:
                 failed.extend(applier.failed)
             self.open.applied(applier.done, s)
             for vp in p.vms:
-                if vp.exists and not vp.vm.is_container and vp.vm.name not in applier.failed and any(
-                        ch.kind == "update" and is_cloudinit(ch.field) for ch in vp.changes):
+                if vp.exists and vp.new_cloudinit and vp.vm.name not in applier.failed:
                     self.expect_new_host_key(vp.vm.name, vp.vmid)
             if applier.destroyed:  # VMs removed from the spec: forget their address and host key too
                 with self.store.lock:
@@ -319,6 +326,81 @@ class Engine:
         finally:
             c.close()
 
+    def renamed(self, r: Reporter, name: str, old: str) -> bool:
+        """Bring the new name of a machine to Proxmox and to the DNS servers (rename.py changed the workspace
+        before). Nothing else that is open gets rolled out. Can be repeated; an apply and a dns-apply do the same."""
+        vm = self.store.get_machine(name)
+        if vm is None:
+            raise EngineError(f"no machine named {name} in the spec")
+        ok = isinstance(vm, Host) or self._name_on_proxmox(r, name)
+        return self._names_in_dns(r, vm, old) and ok
+
+    def _name_on_proxmox(self, r: Reporter, name: str) -> bool:
+        c = self.client()
+        try:
+            s, p = self.store.load_settings(), self.plan(c)
+            vp = next((x for x in p.vms if x.vm.name == name), None)
+            if vp is None or not vp.exists and not any(ch.kind == "error" for ch in vp.changes):
+                r.log(f"– {name}: not on Proxmox yet, nothing to rename there")
+                return True
+            # Only what stands in the way of the name; whatever else is open stays open.
+            vp.changes = [ch for ch in vp.changes if ch.kind in ("unmanaged", "error") and ch.field is None]
+            # A run before this one may have changed the name and failed at the cloud-init drive: do it once more.
+            if not vp.changes and ((now := vp.actual.get("name")) != name or self.open.drive_due(name)):
+                vp.changes = [Change(name, "update", "name", now, name, vmid=vp.vmid,
+                                     note="the guest takes its new host name after a reboot")]
+            if not vp.changes:
+                r.log(f"✔ {name}: has its name on Proxmox")
+                return True
+            applier = VMApplier(c, s, self.proxer_key(), r, lambda *_: None, lambda *_: None,
+                                ApplyOptions(wait_for_ip=False))
+            ok = applier.run(Plan(vms=[vp]))
+            if applier.done and vp.new_cloudinit:
+                self.expect_new_host_key(name, vp.vmid)
+            if applier.done:
+                self.open.name_applied(name, s)
+            elif vp.new_cloudinit:
+                self.open.drive_failed(name)
+            return ok
+        finally:
+            self.status.clear()
+            c.close()
+
+    def _names_in_dns(self, r: Reporter, vm: Machine, old: str) -> bool:
+        from ..integrations import IntegrationError
+        from .dns import DnsRunner, names_after_rename
+
+        ok = True
+        dns = DnsRunner(self.store, self.address, _actor(r))
+        for integ in dns.targets(None):
+            try:
+                names = names_after_rename(self.store, integ, vm, old)
+            except IntegrationError as e:
+                r.log(f"✘ {integ.id}: {e}")
+                ok = False
+                continue
+            if names:
+                report = dns.one(r, integ, apply=True, only=names, whole=True)
+                ok = ok and not report["error"] and not report["failed"]
+        return ok
+
+    def power_all(self, r: Reporter, names: list[str], action: str) -> bool:
+        """One after the other; a machine that does not do it is no reason to leave out the others."""
+        if len(names) == 1:
+            self.power(r, names[0], action)
+            return True
+        failed = []
+        for name in names:
+            if cancelled(r):
+                r.log("! cancelled: the remaining machines are left as they are")
+                break
+            try:
+                self.power(r, name, action)
+            except (EngineError, ProxmoxError) as e:
+                r.log(f"✘ {e}" if name in str(e) else f"✘ {name}: {e}")
+                failed.append(name)
+        return not failed
+
     def power(self, r: Reporter, name: str, action: str) -> None:
         if self.store.try_host(name):
             raise EngineError(f"{name} is a physical host: Proxer has no power control over it")
@@ -378,82 +460,81 @@ class Engine:
         # the files the approvals are checked against are the ones that run
         copies = tempfile.TemporaryDirectory(prefix="proxer-run-")
         mods = freeze(self.store.modules(), ids, Path(copies.name))
-        results = []
         c = self._client_or_none()
+
+        def one(r: Reporter, vm: Machine) -> RunResult | None:
+            if note := self.hands_off(vm, c):
+                r.log(f"– {vm.name}: skipped, {note}")
+                r.event("host", vm=vm.name, status="skipped", note=note)
+                return None
+            host = self.address(vm, c)
+            if not host:
+                r.log(f"✘ {vm.name}: no address yet (static IP, or a running guest agent, is needed)")
+                return RunResult(vm=vm.name, error="no address")
+            conn = self.guest(vm, host, r, change=not check_only)
+            waiting: set[str] = set()  # modules of apps whose update is for app-install
+            new_apps: list[tuple[App, Derived]] = []
+            if modules is None:
+                chosen = self.store.selections(vm, baseline)
+                for problem in self.store.app_problems(vm.name):
+                    r.log(f"! {vm.name}: {problem}")
+                if only is None and not check_only:
+                    waiting, new_apps = self._app_updates(r, vm)
+                sels = [(i, inp) for i, inp, _ in chosen if (only is None or i in only) and i not in waiting]
+                places = {i: BASELINE_SECRETS if origin == "baseline" else
+                          APP_SECRETS + origin[4:] if origin.startswith("app:") else vm.name
+                          for i, _, origin in chosen}
+                run_secrets = {i: s for i, s in self.store.run_secrets(vm, baseline).items()
+                               if only is None or i in only}
+            else:  # a job's own list: only the job's stored secrets, per module
+                sels = [(m.key, dict(m.inputs)) for m in modules]
+                run_secrets = {m.key: dict((secrets or {}).get(m.key) or {}) for m in modules}
+                places = {m.key: place or "" for m in modules}
+            stored = {i: [input_secret_name(places[i], i, k) for k in keys
+                          if i in mods and k in mods[i].inputs] for i, keys in run_secrets.items()}
+            try:
+                assigned = [i for i, _, _ in self.store.selections(vm, baseline)]
+                ctx = vm_context(vm, host, self._pve_config(c, vm), assigned=assigned)
+                was = self.open.guest_of(vm, mods, baseline) if modules is None and not remove else {}
+                was = {k: m for k, m in was.items() if (only is None or k in only) and k not in waiting}
+                asked = with_checks(mods, self._app_checks(vm, addresses)) if modules is None else mods
+                res = run_modules(conn, ctx, sels, asked,
+                                  run_secrets, r, check_only=check_only, vault=self.store.vault,
+                                  actor=_actor(r), check=self.store.grants.checker(places, mods),
+                                  stored=stored, sleep=self.health_sleep, remove=remove,
+                                  stop=stop)
+            except Exception as e:  # noqa: BLE001 - one machine must not end the run for the others
+                # run_modules raises a masked StepError for anything unexpected; other types stay unnamed
+                msg = str(e) if isinstance(e, StepError) else f"unexpected {type(e).__name__}"
+                log.warning("configure %s: %s", vm.name, msg)
+                r.log(f"✘ {vm.name}: {msg}")
+                r.event("host", vm=vm.name, status="failed", error=msg)
+                return RunResult(vm=vm.name, error=msg)
+            if not check_only and not remove and not res.error:
+                source = "" if modules is None else "job:" + (place or "").removeprefix(JOB_SECRETS)
+                self._services_applied(vm, source, res, [i for i in assigned if i not in only] if only
+                                       else sorted(waiting))
+                if not res.failed and not cancelled(r):
+                    for app, found in new_apps:
+                        self.store.save_app_running(app.id, appupdate.record(app, found))
+            if not check_only and res.counts().get("changed"):
+                self._images_now(vm, conn)
+            if was:
+                self.open.configured(vm.name, was, self.open.guest_of(vm, mods, baseline), res, check_only)
+            counts = ", ".join(f"{n} {k}" for k, n in sorted(res.counts().items())) or "nothing to do"
+            if not res.error:
+                r.log(f"{'✘' if res.failed else '✔'} {vm.name}: {counts}")
+            return res
+
         try:
-            for vm in vms:
-                if cancelled(r):
-                    r.log("! cancelled: the remaining machines are skipped")
-                    break
-                if note := self.hands_off(vm, c):
-                    r.log(f"– {vm.name}: skipped, {note}")
-                    r.event("host", vm=vm.name, status="skipped", note=note)
-                    continue
-                host = self.address(vm, c)
-                if not host:
-                    r.log(f"✘ {vm.name}: no address yet (static IP, or a running guest agent, is needed)")
-                    results.append(RunResult(vm=vm.name, error="no address"))
-                    continue
-                conn = self.guest(vm, host, r, change=not check_only)
-                waiting: set[str] = set()  # modules of apps whose update is for app-install
-                new_apps: list[tuple[App, Derived]] = []
-                if modules is None:
-                    chosen = self.store.selections(vm, baseline)
-                    for problem in self.store.app_problems(vm.name):
-                        r.log(f"! {vm.name}: {problem}")
-                    if only is None and not check_only:
-                        waiting, new_apps = self._app_updates(r, vm)
-                    sels = [(i, inp) for i, inp, _ in chosen if (only is None or i in only) and i not in waiting]
-                    places = {i: BASELINE_SECRETS if origin == "baseline" else
-                              APP_SECRETS + origin[4:] if origin.startswith("app:") else vm.name
-                              for i, _, origin in chosen}
-                    run_secrets = {i: s for i, s in self.store.run_secrets(vm, baseline).items()
-                                   if only is None or i in only}
-                else:  # a job's own list: only the job's stored secrets, per module
-                    sels = [(m.key, dict(m.inputs)) for m in modules]
-                    run_secrets = {m.key: dict((secrets or {}).get(m.key) or {}) for m in modules}
-                    places = {m.key: place or "" for m in modules}
-                stored = {i: [input_secret_name(places[i], i, k) for k in keys
-                              if i in mods and k in mods[i].inputs] for i, keys in run_secrets.items()}
-                try:
-                    assigned = [i for i, _, _ in self.store.selections(vm, baseline)]
-                    ctx = vm_context(vm, host, self._pve_config(c, vm), assigned=assigned)
-                    was = self.open.guest_of(vm, mods, baseline) if modules is None and not remove else {}
-                    was = {k: m for k, m in was.items() if (only is None or k in only) and k not in waiting}
-                    asked = with_checks(mods, self._app_checks(vm, addresses)) if modules is None else mods
-                    res = run_modules(conn, ctx, sels, asked,
-                                      run_secrets, r, check_only=check_only, vault=self.store.vault,
-                                      actor=_actor(r), check=self.store.grants.checker(places, mods),
-                                      stored=stored, sleep=self.health_sleep, remove=remove,
-                                      stop=stop)
-                except Exception as e:  # noqa: BLE001 - one machine must not end the run for the others
-                    # run_modules raises a masked StepError for anything unexpected; other types stay unnamed
-                    msg = str(e) if isinstance(e, StepError) else f"unexpected {type(e).__name__}"
-                    log.warning("configure %s: %s", vm.name, msg)
-                    r.log(f"✘ {vm.name}: {msg}")
-                    r.event("host", vm=vm.name, status="failed", error=msg)
-                    results.append(RunResult(vm=vm.name, error=msg))
-                    continue
-                if not check_only and not remove and not res.error:
-                    source = "" if modules is None else "job:" + (place or "").removeprefix(JOB_SECRETS)
-                    self._services_applied(vm, source, res, [i for i in assigned if i not in only] if only
-                                           else sorted(waiting))
-                    if not res.failed and not cancelled(r):
-                        for app, found in new_apps:
-                            self.store.save_app_running(app.id, appupdate.record(app, found))
-                if not check_only and res.counts().get("changed"):
-                    self._images_now(vm, conn)
-                if was:
-                    self.open.configured(vm.name, was, self.open.guest_of(vm, mods, baseline), res, check_only)
-                counts = ", ".join(f"{n} {k}" for k, n in sorted(res.counts().items())) or "nothing to do"
-                if not res.error:
-                    r.log(f"{'✘' if res.failed else '✔'} {vm.name}: {counts}")
-                results.append(res)
+            # Only a run that looks and changes nothing takes several machines at once.
+            done = each(r, vms, self.at_once() if check_only else 1, one, name=lambda vm: vm.name)
+            done.check()
+            return [res for res in done.results if res is not None]
         finally:
             copies.cleanup()
             if c:
                 c.close()
-        return results
 
     def remove_module(self, r: Reporter, name: str, key: str, actor: str | None = None) -> bool:
         """Take a module off a machine: run its `remove` steps there, then drop it from the spec with its stored
@@ -753,7 +834,8 @@ class Engine:
     def _services_changed(self, changes: list[dict]) -> None:
         if changes and self.on_services:
             try:
-                self.on_services(changes)
+                with self._telling:
+                    self.on_services(changes)
             except Exception as e:  # noqa: BLE001 - a notification never fails a check
                 log.warning("notification about services failed: %s", type(e).__name__)
 
@@ -804,18 +886,18 @@ class Engine:
             [m.name for m in self.store.list_machines() if self.service_state.load(m.name)["modules"]]
         if not targets:
             r.log("No machine has service checks yet: they are set up when a run applies modules that have some")
-        ok = True
-        for name in targets:
-            if cancelled(r):
-                r.log("! cancelled: the remaining machines are skipped")
-                break
+
+        def one(r: Reporter, name: str) -> bool:
             changes = self.ask_services(r, name)
             if changes is None:
-                continue
+                return True
             self._services_changed(changes)
             view = self.service_state.view(name)
-            ok = ok and not view["error"] and all(x["status"] == "ok" for x in view["checks"])
-        return ok
+            return not view["error"] and all(x["status"] == "ok" for x in view["checks"])
+
+        done = each(r, targets, self.at_once(), one)
+        done.check()
+        return all(done.results)
 
     # --- space ------------------------------------------------------------------------
     def space(self, r: Reporter, names: list[str] | None = None, opts: dict[str, Any] | None = None) -> bool:
@@ -825,29 +907,32 @@ class Engine:
         machines = {m.name: m for m in self.store.list_machines()}
         if names is not None and (unknown := sorted(set(names) - machines.keys())):
             raise EngineError(f"no machine named {', '.join(unknown)} in the spec")
-        ok = True
         c = self._client_or_none()
+
+        def one(r: Reporter, name: str) -> bool:
+            vm = machines[name]
+            left_alone, down = self._not_now(vm, c)
+            if left_alone:
+                r.log(f"– {name}: skipped, {left_alone}")
+                r.event("host", vm=name, status="skipped", note=left_alone)
+                return True
+            disks: list[dict] = []
+            host = None if down else self.address(vm, c)
+            if not host:
+                down = down or "no address yet (static IP, or a running guest agent, is needed)"
+            else:
+                disks, down = space.ask(self.connect(vm, str(host)))
+            return self._space_found(r, name, disks, down, opts)
+
         try:
-            for name in names if names is not None else machines:
-                if cancelled(r):
-                    r.log("! cancelled: the remaining machines are skipped")
-                    return False
-                vm = machines[name]
-                left_alone, down = self._not_now(vm, c)
-                if left_alone:
-                    r.log(f"– {name}: skipped, {left_alone}")
-                    r.event("host", vm=name, status="skipped", note=left_alone)
-                    continue
-                disks: list[dict] = []
-                host = None if down else self.address(vm, c)
-                if not host:
-                    down = down or "no address yet (static IP, or a running guest agent, is needed)"
-                else:
-                    disks, down = space.ask(self.connect(vm, str(host)))
-                ok = self._space_found(r, name, disks, down, opts) and ok
+            done = each(r, names if names is not None else list(machines), self.at_once(), one)
         finally:
             if c:
                 c.close()
+        done.check()
+        if done.left:
+            return False
+        ok = all(done.results)
         if names is None and opts.get("storages") is not False:
             ok = self.space_storages(r, opts) and ok
         return ok
@@ -1065,24 +1150,27 @@ class Engine:
                 c.close()
         if not targets:
             r.log("No running machine to check")
-        out = []
-        fresh: dict[str, list[dict]] = {}
-        for vm, host in targets:
-            if cancelled(r):
-                r.log("! cancelled: the remaining machines are skipped")
-                break
+
+        def one(r: Reporter, target: tuple[Machine, str]) -> tuple[dict, list[dict]]:
+            """(the report, the vulnerabilities the last scan did not have)"""
+            vm, host = target
+            new: list[dict] = []
             r.log(f"… {vm.name}: checking updates on {host}")
             conn = self.connect(vm, host)
             data = self._record(r, self._collect(r, conn, vm.name))
             if vulns and not data.get("error"):
                 rep = self._vulns(r, conn, vm, data)
                 ids = set(rep.get("new") or []) if not rep.get("error_at") else set()
-                if ids:
-                    fresh[vm.name] = [f for f in rep.get("findings") or [] if finding_key(f) in ids]
-            out.append(data)
+                new = [f for f in rep.get("findings") or [] if finding_key(f) in ids]
+            return data, new
+
+        done = each(r, targets, self.at_once(), one, name=lambda t: t[0].name)
+        out = [data for data, _ in done.results]
+        fresh = {data["vm"]: new for data, new in done.results if new}
         if fresh and self.on_new_findings:
             try:
-                note = self.on_new_findings(fresh)
+                with self._telling:
+                    note = self.on_new_findings(fresh)
                 if note:
                     r.log(note)
             except Exception as e:  # noqa: BLE001 - a notification never fails the check
@@ -1090,11 +1178,13 @@ class Engine:
                 r.log(f"! alert on new findings failed: {type(e).__name__}")
         if self.on_updates:
             try:
-                note = self.on_updates(out)
+                with self._telling:
+                    note = self.on_updates(out)
                 if note:
                     r.log(note)
             except Exception as e:  # noqa: BLE001 - a notification never fails the check
                 log.warning("notification about updates failed: %s", type(e).__name__)
+        done.check()  # not earlier: what the others found is saved, so the next check does not call it new any more
         return out
 
     def update(self, r: Reporter, names: list[str] | None, options: dict,
