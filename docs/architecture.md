@@ -214,6 +214,7 @@ the workspace holds at that moment, so existing jobs keep running.
 | `updates.py` | Pending updates over SSH (apt simulation, reboot-required, docker images vs. registry digests) and the upgrade (apt or single packages, compose stacks, reboot). |
 | `imageversions.py` | Newer versions of images with a fixed tag: compares tags of the same shape, reads them from the registry (anonymous, HTTPS, kept 6 hours), rewrites only the tag in a compose file, its `.env` or an image input. |
 | `freesteps.py` | Job steps for what no other action does: `command` (over SSH), `http` and `wait` (sent by Proxer). Params become environment variables, or are encoded in a URL and escaped in a JSON body; the address of a host is looked up and checked once (no loopback, no link-local) and that one is asked. |
+| `parallel.py` | Several machines at once for what only reads: the thread pool, and the buffer that keeps each machine's log in one piece. |
 | `vulns.py` | Vulnerability scan: package inventory of the guest and of running images, OSV.dev matching (querybatch + cached advisories), dpkg version compare, CVSS v3 score, fix state. |
 | `dns.py` | DNS records on connections: wanted records from the spec, diff with ownership, apply, take over (see Integrations). |
 | `proxy.py` | Proxy hosts on a proxy connection (Nginx Proxy Manager): wanted hosts, diff with ownership, certificates from the secret store, apply, take over, import (see Integrations). |
@@ -249,6 +250,17 @@ a line that says they had not started. The scheduler, the certificates' deploy j
 queue. When a run ends, `JobRunner.idle` has its turn before the next waiting run: the deploy job of a changed
 certificate goes first, and so does a schedule that was due before the first waiting run was started. Without that the
 queue would leave the scheduler no gap.
+
+Inside a run, what only reads takes several machines at once (`engine/parallel.py`, `parallel_machines` in proxer.yaml,
+default 4): the loops of `Engine.updates_check`, `space`, `services` and `configure(check_only=True)` (so `drift` too)
+and the per-machine steps `check`, `updates`, `space-check` and `service-check` of a job. Each machine has a thread and
+talks to a `Buffer` instead of the run; the run's own thread writes the buffer to the log in one block when the machine
+is done, with the events at the time they happened. Only `step_host: running` is said at once. Results keep the order
+of the machines. A machine that raises does not stop the others, its error is raised at the end. What the threads
+share is locked: the state files, the vault, the notes of `openchanges.py`, the callbacks for notifications
+(`Engine._telling`), one question per repository to a registry, six per moment to OSV.dev. A new check that is to run
+this way must not write anything the machines share without such a lock. Everything that changes something passes a
+limit of 1.
 
 `pipelines.py` runs a job definition. A job definition can never destroy or replace VMs: the
 options `allow_destroy`, `destroy_vmids` and `allow_replace` are refused in job steps, and the runner

@@ -2163,6 +2163,9 @@ class Settings(BaseModel):
     drift_interval_min: int = Field(15, ge=0)  # 0 = off
     # Ask the service checks of the modules on every machine again every N minutes. 0 = only in runs.
     service_check_interval_min: int = Field(5, ge=0, le=1440)
+    # On how many machines a run that only reads (check, drift, updates, service and space check) works at the same
+    # time. 1 = one after the other. Runs that change something always take one machine after the other.
+    parallel_machines: int = Field(4, ge=1, le=16)
     # Before a VM is replaced (destroyed and built again) Proxer looks for its newest backup on the backup
     # storages of Proxmox. "warn": plan and run say what was found; "block": without a backup that is at
     # most replace_backup_max_age_hours old the VM is not replaced (also when the storages cannot be

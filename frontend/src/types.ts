@@ -223,6 +223,8 @@ export type Settings = {
   drift_interval_min: number
   /** how often the service checks of the modules are asked; 0 = only in runs */
   service_check_interval_min: number
+  /** on how many machines a run that only reads works at once, 1 to 16; 1 = one after the other */
+  parallel_machines: number
   /** before a replace: look for the VM's newest backup. warn = say it, block = no replace without a current one */
   replace_backup: 'off' | 'warn' | 'block'
   replace_backup_max_age_hours: number

@@ -24,6 +24,7 @@ from typing import Any
 
 from .access import run_machines
 from .engine import EngineError, cancelled, freesteps
+from .engine.parallel import each
 from .engine.service import Engine
 from .engine.vms import ApplyOptions
 from .models import (
@@ -50,6 +51,7 @@ PER_HOST = {"configure", "check", "updates", "upgrade", "power", "service-check"
 ON_PROXMOX = {"power", "vm-backup", "restore-test"}  # not about the guest: one that is off is not left out
 # Actions whose host scope matters at all (apply/deploy limit the plan to these machines).
 SCOPED = PER_HOST | {"apply", "deploy"}
+READS = {"check", "updates", "service-check", "space-check"}  # several machines at once (Settings.parallel_machines)
 MAX_PARAM_LEN = 1000
 
 
@@ -405,15 +407,11 @@ def _per_host(rep: StepReporter, engine: Engine, a: str, hosts: list[str], opts:
             if h not in hosts:
                 rep.job.event("step_host", stage=rep.stage, step=rep.step, host=h, status="skipped",
                               note="not its turn" if count else "nothing to restore")
-    ok = True
-    for h in hosts:
-        if cancelled(rep):
-            rep.log("! cancelled: the remaining machines are skipped")
-            for rest in hosts[hosts.index(h):]:
-                rep.job.event("step_host", stage=rep.stage, step=rep.step, host=rest, status="cancelled")
-            return False
-        rep.at(h)
-        rep.job.event("step_host", stage=rep.stage, step=rep.step, host=h, status="running")
+
+    def host_event(h: str, status: str) -> None:
+        rep.job.event("step_host", stage=rep.stage, step=rep.step, host=h, status=status)
+
+    def one(rep: Any, h: str) -> str:
         status = "succeeded"
         try:
             if a in ("configure", "check", "deploy"):
@@ -452,9 +450,14 @@ def _per_host(rep: StepReporter, engine: Engine, a: str, hosts: list[str], opts:
         except (EngineError, ProxmoxError) as e:
             rep.log(f"✘ {h}: {e}")
             status = "failed"
-        rep.job.event("step_host", stage=rep.stage, step=rep.step, host=h, status=status)
-        ok = ok and status != "failed"
-    return ok
+        return status
+
+    # what only reads takes several machines at once; ``begin`` comes from the machine's own thread
+    done, left = each(rep, hosts, engine.at_once() if a in READS else 1, one, begin=lambda h: host_event(h, "running"),
+                      block=rep.at, end=host_event)
+    for h in left:
+        host_event(h, "cancelled")
+    return not left and "failed" not in done
 
 
 def _staged_upgrade(rep: StepReporter, engine: Engine, hosts: list[str], opts: dict) -> bool:

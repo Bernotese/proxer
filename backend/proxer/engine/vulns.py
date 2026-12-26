@@ -28,6 +28,7 @@ import logging
 import math
 import re
 import shlex
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -275,6 +276,10 @@ def slim(v: dict, eco: str | None = None) -> dict:
 
 # --- OSV client -------------------------------------------------------------------------------------
 class Osv:
+    # For all scans together: several machines can be scanned at once, and OSV.dev is one service. An advisory is
+    # also large (megabytes) while it is parsed.
+    _asking = threading.BoundedSemaphore(6)
+
     def __init__(self, cache_dir: Path, transport: httpx.BaseTransport | None = None, timeout: float = 30):
         self.cache = cache_dir
         for old in cache_dir.glob("*.json") if cache_dir.is_dir() else []:
@@ -317,22 +322,33 @@ class Osv:
         """The advisory, reduced to what the scan needs for ``eco`` (cached per advisory and ecosystem)."""
         safe = re.sub(r"[^A-Za-z0-9._-]", "_", f"{vid}@{eco or 'all'}")
         p = self.cache / f"{safe}.v3.json"
+        if (kept := self._cached(p)) is not None:
+            return kept
+        with self._asking:
+            if (kept := self._cached(p)) is not None:  # another machine has it as well and was faster
+                return kept
+            r = self.client.get(f"/vulns/{vid}")
+            if r.status_code == 404:
+                return None
+            r.raise_for_status()
+            data = slim(r.json(), eco)
+            try:
+                self.cache.mkdir(parents=True, exist_ok=True)
+                tmp = p.with_name(f".{p.name}.{threading.get_ident()}.tmp")
+                tmp.write_text(json.dumps(data))
+                tmp.replace(p)
+            except OSError as e:
+                log.warning("cannot write the OSV cache in %s: %s", self.cache, e)
+        return data
+
+    @staticmethod
+    def _cached(p: Path) -> dict | None:
         try:
             if p.exists() and time.time() - p.stat().st_mtime < CACHE_TTL:
                 return json.loads(p.read_text())
         except (OSError, ValueError) as e:
             log.debug("OSV cache entry %s not usable (%s): fetching it again", p.name, type(e).__name__)
-        r = self.client.get(f"/vulns/{vid}")
-        if r.status_code == 404:
-            return None
-        r.raise_for_status()
-        data = slim(r.json(), eco)
-        try:
-            self.cache.mkdir(parents=True, exist_ok=True)
-            p.write_text(json.dumps(data))
-        except OSError as e:
-            log.warning("cannot write the OSV cache in %s: %s", self.cache, e)
-        return data
+        return None
 
     def details(self, ids: set[str], eco: str | None = None, sources: set[str] | None = None) -> dict[str, dict]:
         """Advisories by id. ``sources``: keep only the ``affected`` entries of these source packages in
@@ -345,7 +361,7 @@ class Osv:
             return v
 
         order = sorted(ids)
-        with ThreadPoolExecutor(max_workers=6) as pool:  # only while parsed is an advisory large (megabytes)
+        with ThreadPoolExecutor(max_workers=6) as pool:
             got = dict(zip(order, pool.map(one, order), strict=True))
         return {k: v for k, v in got.items() if v}
 
