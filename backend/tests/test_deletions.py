@@ -465,7 +465,11 @@ def test_mcp_says_that_it_waits(built):
     out = call("start_job", action="destroy", target="web01")
     assert not out["isError"] and out["structuredContent"]["status"] == "waiting_for_approval"
     i = out["structuredContent"]["id"]
-    assert out["structuredContent"]["page"].endswith("#/deletions")
+    assert out["structuredContent"]["page"] == "Activity > Deletions"  # no address is set, so there is no link
+    s = c.get("/api/settings").json()
+    assert c.put("/api/settings", json={**s, "public_url": "https://proxer.lab:8443"}).status_code == 200
+    assert call("start_job", action="destroy", target="web01")["structuredContent"]["page"] == \
+        "https://proxer.lab:8443/#/deletions"
     assert call("get_deletion", id=i)["structuredContent"]["status"] == "waiting"
     assert "Destroy web01" in call("list_deletions")["content"][0]["text"]
     done = approve(c, i)

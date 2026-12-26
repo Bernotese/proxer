@@ -66,6 +66,27 @@ describe('what does not fit', () => {
   })
 })
 
+describe('what does not fit for several machines', () => {
+  const memory = (vm: string, own: number) => ({ vm, kind: 'memory' as const, unknown: false, text: `44 GB together, ${own} GB of it this one`, together: '44 GB together' })
+  const shown = async (warnings: Rollout['proxmox']['warnings']) => {
+    const r = plan([change('web01', 'create')])
+    r.proxmox.warnings = warnings
+    rollout.mockResolvedValueOnce(r)
+    await render()
+    return [host.querySelector('.fit-warnings > strong')!.textContent, ...[...host.querySelectorAll('.fit-warnings li')].map((x) => x.textContent)]
+  }
+  it('is said once, with the names of all of them', async () => {
+    expect(await shown([memory('db01', 2), { vm: 'db01', kind: 'cores', unknown: false, text: 'too many' }, memory('web01', 16)]))
+      .toEqual(['It does not fit', 'db01, web01 Memory: 44 GB together', 'db01 Cores: too many'])
+  })
+  it('keeps the share of a machine that is alone with it', async () => {
+    expect(await shown([memory('db01', 2)])).toEqual(['It does not fit', 'db01 Memory: 44 GB together, 2 GB of it this one'])
+  })
+  it('names a taken address as that', async () => {
+    expect((await shown([{ vm: 'db01', kind: 'address', unknown: false, text: '10.0.0.30 belongs to web01' }]))[0]).toBe('An address is taken')
+  })
+})
+
 describe('approvals of a plan that is read again', () => {
   it('drops the ticks at once and locks deploy until a new plan is here', async () => {
     rollout.mockResolvedValueOnce(plan([change('old01', 'destroy', 101), change('web01', 'replace', 102)]))
