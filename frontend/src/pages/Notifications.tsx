@@ -4,12 +4,14 @@ import GoodToKnow from '../components/GoodToKnow'
 import { NotificationsCard } from '../components/NotificationsCard'
 import { SettingsSave } from '../components/SettingsSave'
 import { Card, ErrorBox, Field, FormArea } from '../components/ui'
+import { useRole } from '../me'
 import { useSettingsDraft } from '../settingsDraft'
 import type { JobDef, Settings } from '../types'
 
 /** What Proxer reports by itself: the channels, and the checks that look for something to report. */
 export default function Notifications() {
   const draft = useSettingsDraft()
+  const { limited } = useRole()
   const { s, set, admin, error } = draft
   const [hooks, setHooks] = useState<{ name: string; description: string }[]>([])
   const loadHooks = () => api.webhooks().then(setHooks).catch(() => {})
@@ -24,7 +26,7 @@ export default function Notifications() {
       <ErrorBox error={error} />
       <GoodToKnow ids={['notifications']} />
       {s && <div className="stack">
-        <NotificationsCard channels={s.notifications} hooks={hooks.map((h) => h.name)} jobs={jobs} publicUrl={s.public_url} admin={admin} onHook={loadHooks} onChange={(notifications) => set({ notifications })} />
+        <NotificationsCard channels={s.notifications} hooks={hooks.map((h) => h.name)} jobs={limited ? null : jobs /* a limited account does not see every job */} publicUrl={s.public_url} admin={admin} onHook={loadHooks} onChange={(notifications) => set({ notifications })} />
         <Card id="s-alerts" title="Checks and alerts">
           <FormArea readOnly={!admin}><div className="form">
             <p className="muted small">Proxer can check every running machine for pending updates and known vulnerabilities by itself. Channels with the event <strong>New vulnerabilities</strong> are told what a check found that the last one did not have.</p>
