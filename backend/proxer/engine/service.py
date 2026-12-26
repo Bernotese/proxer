@@ -15,6 +15,7 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
+from .. import claims
 from ..grants import freeze
 from ..models import SPACE_LIMIT, VM, App, Certificate, Host, Machine, ModuleSelection, PipelineStep
 from ..openchanges import OpenChanges
@@ -464,6 +465,7 @@ class Engine:
         copies = tempfile.TemporaryDirectory(prefix="proxer-run-")
         mods = freeze(self.store.modules(), ids, Path(copies.name))
         c = self._client_or_none()
+        claim = None if check_only else getattr(getattr(r, "job", r), "claim", None)
 
         def one(r: Reporter, vm: Machine) -> RunResult | None:
             if note := self.hands_off(vm, c):
@@ -493,6 +495,10 @@ class Engine:
                 sels = [(m.key, dict(m.inputs)) for m in modules]
                 run_secrets = {m.key: dict((secrets or {}).get(m.key) or {}) for m in modules}
                 places = {m.key: place or "" for m in modules}
+            if why := claims.outside(claim, self.store, vm.name, sels):
+                r.log(f"✘ {vm.name}: {why}")
+                r.event("host", vm=vm.name, status="failed", error=why)
+                return RunResult(vm=vm.name, error=why)
             stored = {i: [input_secret_name(places[i], i, k) for k in keys
                           if i in mods and k in mods[i].inputs] for i, keys in run_secrets.items()}
             try:

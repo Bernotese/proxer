@@ -241,11 +241,14 @@ def fetch_template(client: ProxmoxClient, s: Settings, node: str, t: SystemTempl
     """The template with its file on a storage of the node; downloads and verifies it when it is not."""
     if t.volid:
         return t
+    waited = False
     if not _LOADING.acquire(blocking=False):
         r.log(f"… {t.id}: another run is downloading a container template, waiting for it")
         _LOADING.acquire()
-        t = next((x for x in system_templates(client, node) if x.file == t.file and x.volid), t)
+        waited = True
     try:
+        if waited:
+            t = next((x for x in system_templates(client, node) if x.file == t.file and x.volid), t)
         return t if t.volid else _load_template(client, s, node, t, r, http)
     finally:
         _LOADING.release()

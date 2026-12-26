@@ -259,6 +259,7 @@ def _runner_free() -> None:
 
 
 runner.idle = _runner_free
+runner.still_due = scheduler.still_due
 scheduler.idle_hooks.append(_certificate_deploys)
 scheduler.idle_hooks.append(runner.look_again)  # the limit in the settings may be higher by now
 scheduler.idle_hooks.append(lambda: hub.refresh_if_due())  # the hub indexes, every hub.refresh_hours
@@ -330,8 +331,8 @@ async def lifespan(_: FastAPI):
         for name, why in broken.items():  # the name already carries its folder (vms/x.yaml)
             log.warning("%s: %s does not load and is ignored: %s", kind, name, str(why)[:300])
     _resume_restores()
-    for job in runner.interrupted:
-        if job.never_started and job.source == "certificate":
+    for job in runner.all():  # by the run the certificate waits for, whoever started that first
+        if job.interrupted_in_queue:
             deploy_again(store, job)
     scheduler.start()
     monitor.start()
@@ -490,13 +491,13 @@ def _shows_run(request: Request, job: Job) -> bool:
 
 def _run_out(request: Request, job: Job, full: bool = False) -> dict:
     """A run as the API shows it. While it waits: its ``position`` in the queue (1 = first), ``waits_for``, the run it
-    waits for, and ``waits_why`` (both None when this account may not see that one)."""
+    waits for (None: only for room), and ``waits_why`` (both None when this account may not see that run)."""
     place = runner.place(job)
     front = place[1] if place else None
     return {**(job.to_json() if full else job.summary()), "position": place[0] if place else None,
             "waits_for": {"id": front.id, "action": front.action, "target": front.target}
             if front and _shows_run(request, front) else None,
-            "waits_why": place[2] if place and front and _shows_run(request, front) else None}
+            "waits_why": place[2] if place and (front is None or _shows_run(request, front)) else None}
 
 
 def _run(request: Request, job_id: str) -> Job:

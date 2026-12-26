@@ -571,7 +571,7 @@ export type Job = {
   commit?: string | null
   /** The machines it works on; null: not (only) about machines it names. */
   machines?: string[] | null
-  /** In the queue, not started yet: at `position` (1 = first), and waits for the run `waits_for`, `waits_why` says why (both null when this account may not see that one). */
+  /** In the queue, not started yet: at `position` (1 = first), and waits for the run `waits_for`, `waits_why` says why (both null when this account may not see that one; only `waits_for` null: it waits for a free slot). */
   waiting?: boolean
   /** It ended while it waited: taken back, or Proxer stopped. */
   never_started?: boolean

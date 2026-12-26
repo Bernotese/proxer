@@ -142,6 +142,11 @@ class Job:
         except (IndexError, KeyError, TypeError):
             pass
 
+    @property
+    def interrupted_in_queue(self) -> bool:
+        """Proxer stopped before it was its turn. Saved with the run: what is due again is found after any restart."""
+        return self.never_started and self.status == "failed"
+
     def to_json(self) -> dict:
         with self.cond:  # a snapshot: the job thread adds lines, events and pipeline keys meanwhile
             return {**self.summary(), **({"renamed": self.renamed} if self.renamed else {}),
@@ -254,6 +259,8 @@ class JobRunner:
                  notify: Callable[[Job, JobDef | None, str], None] | None = None):
         # Called when a run has ended, before the next waiting run starts: what it starts goes first.
         self.idle: Callable[[], None] | None = None
+        # Why a run a schedule started is not wanted any more, asked when it has waited (Scheduler.still_due).
+        self.still_due: Callable[[Job], str | None] = lambda job: None
         self.root = root
         self.engine = engine
         self.after = after or (lambda job: None)  # called after every job (commit, cache clear)
@@ -367,13 +374,13 @@ class JobRunner:
 
     def _ready(self, new: tuple[Job, JobDef | None] | None = None) -> list[tuple[Job, JobDef | None, Claim]]:
         """The waiting runs that may start now, with ``new`` at the end of the queue: there is room, and none is in
-        conflict with a run that is going or with an earlier one that still has to wait. In its turn (``idle``) a new
-        run does not look at the queue."""
+        conflict with a run that is going or with an earlier one that still has to wait. With one run at a time, what
+        is started in the turn of ``idle`` does not look at the queue."""
         limit, going = self.limit(), self._going()
         taken = [j.claim for j in going]
         ahead: list[Claim] = []
         out = []
-        mine = new is not None and self._turn == threading.get_ident()
+        mine = new is not None and limit == 1 and self._turn == threading.get_ident()
         for job, jobdef in [*([] if mine else self._queue), *([new] if new else [])]:
             claim = self._claim(job, jobdef, limit)
             if len(taken) < limit and not any(claims.conflict(claim, c) for c in (*taken, *ahead)):
@@ -386,7 +393,7 @@ class JobRunner:
     def _in_the_way(self, job: Job, jobdef: JobDef | None, ahead: list[tuple[Job, JobDef | None]]
                     ) -> tuple[Job | None, str | None]:
         """The run ``job`` waits for and why: the nearest one before it that it is in conflict with. Without a
-        conflict it waits for room."""
+        conflict it waits for room, not for a certain run."""
         limit, going = self.limit(), self._going()
         last = ahead[-1][0] if ahead else going[-1] if going else None
         if limit == 1:
@@ -403,7 +410,7 @@ class JobRunner:
                               *((j, j.claim) for j in reversed(going))]:
             if why := claims.conflict(claim, theirs):
                 return other, why
-        return last, f"at most {limit} runs go at the same time"
+        return None, f"at most {limit} runs go at the same time"
 
     def waiting(self) -> list[Job]:
         """The runs in the queue, the next one first."""
@@ -411,8 +418,8 @@ class JobRunner:
             return [job for job, _ in self._queue]
 
     def place(self, job: Job) -> tuple[int, Job | None, str | None] | None:
-        """Where a waiting run is in the queue (1 = first), the run it waits for and why (None: they go one after the
-        other anyway). None: it does not wait."""
+        """Where a waiting run is in the queue (1 = first), the run it waits for (None: just for room) and why (None:
+        they go one after the other anyway). None: it does not wait."""
         if not job.waiting:
             return None
         with self._lock:
@@ -498,8 +505,8 @@ class JobRunner:
                     return same
                 if not queue or len(self._queue) >= MAX_WAITING:
                     going = self._going()
-                    raise JobBusy(self._in_the_way(job, jobdef, self._queue)[0] if self.several else
-                                  going[0] if going else next(iter(self.waiting()), None))
+                    met = self._in_the_way(job, jobdef, self._queue)[0] if self.several else None
+                    raise JobBusy(met or (going[0] if going else next(iter(self.waiting()), None)))
             job.waiting, job.claim = waits, now or ALONE
             self.jobs[job.id] = job
             self._starts += not waits
@@ -602,6 +609,8 @@ class JobRunner:
         except ValueError as err:
             raise JobFailed(f"not started: {err}") from err
         job.machines, job.limited_to = machines, None if limit is None else set(machines or [])
+        if job.source == "schedule" and (why := self.still_due(job)):
+            raise JobFailed(f"not started: {why}")
         if jobdef is not None and self.engine.store.get_jobdef(jobdef.id) is None:
             raise JobFailed(f"not started: the job '{jobdef.id}' was deleted while this run waited")
 

@@ -1,6 +1,7 @@
 """Several runs at the same time (``parallel_runs``, proxer/claims.py): only those that cannot meet, and nobody is
 passed by a later run that is in the way."""
 import threading
+from dataclasses import fields
 from datetime import datetime
 from typing import get_args
 
@@ -10,11 +11,12 @@ from test_run_queue import job, no_schedules, post, start, until
 
 from proxer import claims
 from proxer.claims import ALONE, Claim, conflict, of_run
-from proxer.engine import EngineError, vms
+from proxer.engine import EngineError, containers, service, vms
+from proxer.engine.modules import RunResult
 from proxer.jobs import DONE, Action, Job, JobBusy, JobRunner
-from proxer.models import JobDef, PipelineStep
+from proxer.models import JobDef, ModuleSelection, PipelineStep
 from proxer.pipelines import run_pipeline
-from proxer.proxmox import ProxmoxClient
+from proxer.proxmox import ProxmoxClient, ProxmoxError
 
 NAMES = ["web01", "web02", "db01", "ns01"]
 
@@ -136,6 +138,57 @@ def test_a_machine_named_in_the_inputs_is_read(c, monkeypatch):
     assert conflict(claim(c, "upgrade", "db01"), two)
 
 
+def peer_module(c):
+    folder = c.main.store.modules_dir / "peer"
+    folder.mkdir(parents=True)
+    (folder / "module.yaml").write_text(
+        "id: peer\nname: Peer\nversion: 1.0.0\ndescription: x\ninputs:\n  peer: {type: string, default: db01}\n"
+        "  key: {type: secret, default: ns01}\nsteps:\n  - command: {cmd: 'true', creates: /}\n")
+
+
+def test_the_default_of_a_module_counts_like_a_value(c):
+    peer_module(c)
+    own = {"name": "c", "action": "configure", "hosts": {"names": ["web02"]}, "modules": [{"id": "peer"}]}
+    assert job_claim(c, own).reads == {"db01"}
+    own["modules"] = [{"id": "peer", "inputs": {"peer": "web01"}}]
+    assert job_claim(c, own).reads == {"web01"}
+    vm = c.main.store.get_vm("web01")
+    vm.modules = [ModuleSelection(id="peer")]
+    c.main.store.save_vm(vm)
+    assert claim(c, "configure", "web01").reads == {"db01"}
+    # a check asks the other machine too
+    assert claim(c, "service-check", "web01").reads == {"web01", "db01"}
+    assert conflict(claim(c, "service-check", "web01"), claim(c, "power", "db01"))
+
+
+def test_inputs_that_change_during_a_run_do_not_reach_a_machine_it_was_not_compared_with(c, monkeypatch):
+    peer_module(c)
+    vm = c.main.store.get_vm("web01")
+    vm.modules = [ModuleSelection(id="peer", inputs={"peer": "none"})]
+    c.main.store.save_vm(vm)
+    monkeypatch.setattr(service, "run_modules", lambda conn, ctx, sels, *a, **kw: RunResult(vm=ctx["name"]))
+    j = Job(id="r", action="configure", target="web01", claim=claim(c, "configure", "web01"))
+    assert not c.main.engine.configure(j, ["web01"])[0].error
+    vm.modules[0].inputs = {"peer": "db01"}
+    c.main.store.save_vm(vm)
+    assert "changed while this run was going" in c.main.engine.configure(j, ["web01"])[0].error
+    j.claim = ALONE
+    assert not c.main.engine.configure(j, ["web01"])[0].error
+
+
+def test_a_failed_lookup_gives_the_template_lock_back(monkeypatch):
+    def broken(*_):
+        raise ProxmoxError("no answer")
+
+    monkeypatch.setattr(containers, "system_templates", broken)
+    t = containers.SystemTemplate(**{f.name: "" for f in fields(containers.SystemTemplate)})
+    containers._LOADING.acquire()
+    threading.Timer(0.05, containers._LOADING.release).start()
+    with pytest.raises(ProxmoxError):
+        containers.fetch_template(None, None, "pve", t, Job(id="r", action="apply"))
+    assert not containers._LOADING.locked()
+
+
 def test_the_machines_of_an_app_belong_together(c, monkeypatch):
     from types import SimpleNamespace
     monkeypatch.setattr(c.main.store, "list_apps", lambda *_: [SimpleNamespace(machines=["web01", "db01"])])
@@ -240,9 +293,9 @@ def test_no_more_than_the_limit(held):
     c = held
     no_schedules(c, parallel_runs=2)
     start(c, "configure", "web01")
-    b = start(c, "configure", "web02")
+    start(c, "configure", "web02")
     d, e = start(c, "configure", "db01"), start(c, "configure", "ns01")
-    assert d["waiting"] and "at most 2 runs" in d["waits_why"] and d["waits_for"]["id"] == b["id"]
+    assert d["waiting"] and "at most 2 runs" in d["waits_why"] and d["waits_for"] is None  # any run that ends will do
     until(lambda: c.inside == {"web01", "web02"})
     c.go["web02"].set()
     until(lambda: "db01" in c.inside)
@@ -321,6 +374,43 @@ def test_a_schedule_queues_so_that_it_gets_its_turn(held):
     assert len(c.main.runner.waiting()) == 2  # due again meanwhile: still one run
 
 
+def test_a_schedule_that_is_switched_off_takes_its_waiting_run_along(held):
+    c = held
+    start(c, "configure", "web01")
+    nightly(c, hosts={"names": ["web01"]})
+    c.main.scheduler.run_due(datetime.now())
+    waiting, = c.main.runner.waiting()
+    assert c.main.scheduler.still_due(waiting) is None
+    jd = c.main.store.get_jobdef("nightly")
+    jd.triggers.schedules = []
+    c.main.store.save_jobdef(jd)
+    c.main.store.save_certificate_state({"x": {"deploy_job": waiting.id}})
+    assert c.main.scheduler.still_due(waiting) is None  # a certificate waits for it as well
+    c.main.store.save_certificate_state({})
+    c.go["web01"].set()
+    until(lambda: waiting.status in DONE)
+    assert waiting.status == "failed" and "removed or disabled" in waiting.lines[-1]
+
+
+def test_what_follows_from_a_run_does_not_pass_one_that_waits(held):
+    """The deploy job of a certificate, started when a run ends, is in the way of an earlier run that needs all."""
+    c = held
+    c.main.runner.idle = lambda: got or got.append(c.main.runner.submit("configure", "web02", queue=True))
+    got = []
+    start(c, "configure", "web01")
+    start(c, "configure", "db01")
+    everyone = start(c, "configure")
+    c.go["web01"].set()
+    until(lambda: got)
+    assert got[0].waiting
+    c.go["db01"].set()
+    until(lambda: "all" in c.inside)
+    assert got[0].waiting and job(c, everyone["id"])["status"] == "running"
+    c.go["all"].set()
+    c.go["web02"].set()
+    until(lambda: got[0].status in DONE)
+
+
 def test_a_restart_brings_back_what_a_schedule_and_a_certificate_had_waiting(held):
     from proxer.engine.certs import deploy_again
     from proxer.scheduler import Scheduler
@@ -332,8 +422,10 @@ def test_a_restart_brings_back_what_a_schedule_and_a_certificate_had_waiting(hel
     store = c.main.store
     fresh = JobRunner(c.main.runner.root, c.main.engine)
     fresh.load()
-    waited = next(j for j in fresh.interrupted if j.job_def == "nightly")
-    assert waited.never_started
+    fresh = JobRunner(c.main.runner.root, c.main.engine)
+    fresh.load()  # interrupted once more before anybody took it back
+    waited = next(j for j in fresh.jobs.values() if j.job_def == "nightly")
+    assert waited.interrupted_in_queue and waited not in fresh.interrupted
     started = []
     fresh.submit_pipeline = lambda jd, **kw: started.append(jd.id) or Job(id="new", action="pipeline")
     assert Scheduler(store, fresh).run_due(datetime.now()) == ["job:nightly:0"] and started == ["nightly"]
@@ -343,3 +435,16 @@ def test_a_restart_brings_back_what_a_schedule_and_a_certificate_had_waiting(hel
     deploy_again(store, waited)
     state = store.load_certificate_state()
     assert state["web"]["deploy_pending"] == "nightly" and not state["x"].get("deploy_pending")
+
+
+def test_a_plan_that_looked_too_early_does_not_lose_the_new_machine(c):
+    """Two rollouts: the plan of one reads web01 as missing, and notes that after the other has created it."""
+    from types import SimpleNamespace as Obj
+
+    note, s, web01 = c.main.engine.open, c.main.store.load_settings(), c.main.store.get_vm("web01")
+    early = Obj(vms=[Obj(vm=web01, exists=False, changes=[Obj(kind="create")])], broken=True, orphans=[])
+    note.created("web01", 104)
+    note.planned(early, s)
+    note.applied(early.vms, s)
+    entry = note._load()["web01"]
+    assert entry["vmid"] == 104 and "exists" not in entry

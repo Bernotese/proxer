@@ -2561,7 +2561,7 @@ schedules are edited where they belong:
 A due trigger that cannot start because another run is in the way waits in the queue like any other run; after a
 restart of Proxer it starts again when it was due less than 30 minutes ago. With one run at a time (*Runs at the same
 time* is `1`), or when the queue is full, it waits outside of it for up to 30 minutes and goes before the runs that were
-started after it was due; after that it is recorded as *missed*. A job that is disabled while it waits like this is not
+started after it was due; after that it is recorded as *missed*. A job that is disabled while it waits is not
 started.
 
 **From Proxer 0.3:** the entries of `schedules.yaml` are moved into job definitions on the first

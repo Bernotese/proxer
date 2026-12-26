@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
+from . import yamlcache
 from .models import Host, JobDef, Machine
 from .store import Store
 
@@ -103,7 +104,8 @@ def of_job(store: Store, jd: JobDef, params: dict[str, Any], machines: list[Mach
                 return ALONE  # the whole spec as it is when the step begins, with machines nobody knows yet
             if names == []:
                 continue  # it matches no machine and does nothing
-            text = json.dumps([step.options, [m.inputs for m in step.modules or []], params], default=str)
+            text = json.dumps([step.options, [_inputs(store, m.key, m.inputs) for m in step.modules or []], params],
+                              default=str)
             out |= _one(store, step.action, names, step.options, machines, text)
     return out
 
@@ -112,11 +114,12 @@ def _one(store: Store, action: str, names: Iterable[str] | None, options: dict[s
          text: str) -> Claim:
     known = {m.name: m for m in machines}
     if action in READS:
-        mine = frozenset(names) if names is not None and action in OF_MACHINES else None
+        mine = frozenset(names) if names is not None and action in OF_MACHINES and not store.broken_apps() else None
         # apt keeps one list of packages per machine, and only one process may load it
         holds = {f"updates:{n}" for n in (known if mine is None else mine)} if action == "updates" else \
             {"drift"} if action == "drift" else set()
-        return Claim(reads=mine, holds=frozenset(holds))
+        # a check may ask another machine too, and must not find it in the middle of a change
+        return Claim(reads=mine and mine | _near(store, mine, known, text), holds=frozenset(holds))
     if action not in WRITES or names is None or options.get("allow_destroy") or options.get("allow_replace"):
         return ALONE
     if store.broken_integrations() or store.broken_apps():
@@ -127,6 +130,25 @@ def _one(store: Store, action: str, names: Iterable[str] | None, options: dict[s
     # where a backup goes may be on a machine that another run restarts: it goes with what reads only
     kind = {"holds": frozenset({"change"})} if action == "vm-backup" else {"shares": frozenset({"change"})}
     return Claim(writes=mine, reads=_near(store, mine, known, text), **kind)
+
+
+def outside(claim: Claim | None, store: Store, name: str, selections: list[tuple[str, dict]]) -> str | None:
+    """Why a run with this claim may not set up these modules on the machine now: their inputs were changed after it
+    started, and they name a machine it was not compared with. Asked right before, with the inputs that are used."""
+    if claim is None or claim.alone or claim.reads is None:
+        return None
+    text = json.dumps([_inputs(store, key, inputs) for key, inputs in selections], default=str)
+    more = _near(store, frozenset({name}), {m.name: m for m in store.list_machines()}, text)
+    if more <= claim.reads | claim.writes:
+        return None
+    return "its modules, their inputs or its apps were changed while this run was going; start it again"
+
+
+def _inputs(store: Store, key: str, given: dict[str, Any]) -> dict[str, Any]:
+    """The inputs of a module as it gets them: what is not given has the module's default."""
+    file = store.modules_dir / key.split("@")[0] / "module.yaml"
+    specs = (yamlcache.load(file.read_text()) or {}).get("inputs") or {} if file.exists() else {}
+    return {**{k: s.get("default") for k, s in specs.items() if s.get("type") != "secret"}, **given}
 
 
 def _addresses(store: Store, m: Machine) -> set[str]:
@@ -156,7 +178,8 @@ def _near(store: Store, names: frozenset[str], known: dict[str, Machine], text: 
         if names & set(app.machines):
             out |= set(app.machines)
     baseline = store.load_baseline()
-    text += json.dumps([inputs for n in names for _, inputs, _ in store.selections(known[n], baseline)], default=str)
+    text += json.dumps([_inputs(store, key, inputs) for n in names if n in known
+                        for key, inputs, _ in store.selections(known[n], baseline)], default=str)
     text = text.lower()
     for m in known.values():
         if m.name not in names and any(re.search(rf"(?<![a-z0-9]){re.escape(a)}(?![a-z0-9])", text)

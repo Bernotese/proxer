@@ -191,6 +191,17 @@ class Scheduler:
                  for t in next_runs(sc.cron, now, 1)]
         return min(times) if times else None
 
+    def still_due(self, job: Any) -> str | None:
+        """Why a run that waited in the runner's queue is not started: its schedule was removed or switched off."""
+        for sc in all_schedules(self.store):
+            if sc.enabled and (sc.job_def == job.job_def if job.job_def else
+                               (sc.action, sc.target) == (job.action, job.target)):
+                return None
+        if any(isinstance(st, dict) and st.get("deploy_job") == job.id
+               for st in self.store.load_certificate_state().values()):
+            return None  # the deploy job of a certificate joined it
+        return "its schedule was removed or disabled while it waited"
+
     def run_ended(self) -> None:
         """A run has ended and others wait in the runner's queue: a trigger that was due before the first of them
         goes first. Without this the queue would leave no gap for a tick to find, and schedules would be missed."""
@@ -212,7 +223,7 @@ class Scheduler:
                     self.pending.setdefault(sid, float(st["due"]))
                 elif isinstance(st, dict) and st.get("status") == "started" and st.get("due"):
                     job = getattr(self.runner, "jobs", {}).get(st.get("job"))
-                    if job in getattr(self.runner, "interrupted", []) and job.never_started:  # it was in the queue
+                    if job is not None and job.interrupted_in_queue:
                         self.pending.setdefault(sid, float(st["due"]))
                         st["status"] = "pending"
         self._record_results(state)
