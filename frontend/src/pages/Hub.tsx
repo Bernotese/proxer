@@ -8,6 +8,7 @@ import { Icon, categoryLook } from '../components/icons'
 import { useRole } from '../me'
 import type { HubCatalog, HubFile, HubModule, HubPreview, HubSet, HubSource, MachineRef, Module, StepInfo, UsageRef } from '../types'
 import { usageHref, usageLabel } from '../usage'
+import { CatalogFilter } from '../components/CatalogFilter'
 import { ModIcon } from '../components/looks'
 import { EffectList, StepTimeline } from '../components/ModuleWork'
 
@@ -63,6 +64,9 @@ export function HubView({ onChanged }: { onChanged: () => void }) {
   const shown = list.filter((m) => test(m) && (!category || m.category === category)
     && (!q || `${m.name} ${m.id} ${m.description} ${m.category}`.toLowerCase().includes(q)))
   const groups = [...new Set(shown.map((m) => m.category))].sort()
+  // a state or a category is about single modules: the sets step aside
+  const whole = filter === 'all' && !category
+  const sets = hub.sets.filter((s) => !q || `${s.name} ${s.id} ${s.description} ${[...s.modules, ...s.images].join(' ')}`.toLowerCase().includes(q))
 
   return (
     <>
@@ -74,12 +78,15 @@ export function HubView({ onChanged }: { onChanged: () => void }) {
       </div>
       {note && <p className="status-line ok-text" role="status"><Led tone="ok" />{note}</p>}
 
-      <HubAppSets sets={hub.app_sets ?? []} query={query} onDone={done} />
-      {hub.sets.length > 0 && (
+      <CatalogFilter query={query} onQuery={setQuery} label="Search the hub" placeholder="Search the hub: name, description…"
+        show={filter} onShow={(f) => setFilter(f as HubFilter)} options={HUB_FILTERS.map(([f, label, fn]) => [f, label, list.filter(fn).length])}
+        category={category} onCategory={setCategory} categories={categories} />
+      {whole && <HubAppSets sets={hub.app_sets ?? []} query={query} onDone={done} />}
+      {whole && sets.length > 0 && (
         <section className="mod-group">
-          <h3 className="mod-group-head"><Icon name="layers" size={14} /> Module sets <span className="muted">{hub.sets.length}</span></h3>
+          <h3 className="mod-group-head"><Icon name="layers" size={14} /> Module sets <span className="muted">{sets.length}</span></h3>
           <div className="mod-grid compact">
-            {hub.sets.map((s) => {
+            {sets.map((s) => {
               const total = s.modules.length + s.images.length
               return (
                 <div key={s.id} className="mod-card compact hub-set">
@@ -105,26 +112,6 @@ export function HubView({ onChanged }: { onChanged: () => void }) {
           </div>
         </section>
       )}
-
-      <div className="toolbar mods-toolbar">
-        <input className="search" aria-label="Search the hub" placeholder="Search the hub: name, description…" value={query} onChange={(e) => setQuery(e.target.value)} />
-        <div className="chips">
-          {HUB_FILTERS.map(([f, label, fn]) => (
-            <button key={f} className={filter === f ? 'pill active' : 'pill'} aria-pressed={filter === f} onClick={() => setFilter(f)}>{label} <span className="muted">{list.filter(fn).length}</span></button>
-          ))}
-        </div>
-      </div>
-      <div className="chips cat-chips">
-        <button className={!category ? 'pill active' : 'pill'} aria-pressed={!category} onClick={() => setCategory('')}>Every category</button>
-        {categories.map((c) => {
-          const [icon, color] = categoryLook(c)
-          return (
-            <button key={c} className={category === c ? 'pill active' : 'pill'} aria-pressed={category === c} onClick={() => setCategory(category === c ? '' : c)}>
-              <span className={`dot c-${color}`} /> <Icon name={icon} size={13} /> {c} <span className="muted">{list.filter((m) => m.category === c).length}</span>
-            </button>
-          )
-        })}
-      </div>
 
       {!list.length && <Card><Empty title="The hub is empty">No hub index has modules. Check the sources under Settings, or upload an archive.</Empty></Card>}
       {list.length > 0 && !shown.length && <p className="muted">No module in the hub matches. <button className="link" onClick={() => { setQuery(''); setFilter('all'); setCategory('') }}>Reset the filters</button></p>}
@@ -162,16 +149,12 @@ function HubCard({ m, onOpen }: { m: HubModule; onOpen: () => void }) {
         {m.installed ? <><HubStateBadge state={m.installed.state} /><span title="Version in the workspace">{m.installed.version}</span></> : <Badge>not installed</Badge>}
         {m.update && <HubUpdateBadge version={m.update} />}
         {!m.compatible && <Badge tone="warn" title={`Needs Proxer ${m.min_proxer} or newer`}>needs Proxer {m.min_proxer}</Badge>}
+        {m.requires.map((r) => <span key={r} className="chip">needs {r}</span>)}
+        {m.conflicts.map((r) => <span key={r} className="chip conflict">not with {r}</span>)}
         <span className="grow" />
         {m.os.length > 0 && <span title="Systems">{m.os.join(', ')}</span>}
+        {action && <button className="small" onClick={onOpen}>{action}</button>}
       </div>
-      {(m.requires.length > 0 || m.conflicts.length > 0) && (
-        <div className="chips small">
-          {m.requires.map((r) => <span key={r} className="chip">needs {r}</span>)}
-          {m.conflicts.map((r) => <span key={r} className="chip conflict">not with {r}</span>)}
-        </div>
-      )}
-      {action && <button className="small hub-card-action" onClick={onOpen}>{action}</button>}
     </div>
   )
 }

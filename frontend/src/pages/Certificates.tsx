@@ -63,7 +63,7 @@ function List() {
       <header className="page-head">
         <div>
           <h1>Certificates</h1>
-          <p>Let's Encrypt certificates in <code>certificates/</code>. Certbot proves each name with a DNS record (DNS-01) through one of your <a href="#/integrations">DNS connections</a>; certificate, key and chain land in the <a href="#/secrets">secret store</a>, are renewed every night when due, and the <code>ssl</code> module puts them on machines.</p>
+          <p>Certificates from Let's Encrypt, proven through a <a href="#/integrations">DNS connection</a>, kept in the <a href="#/secrets">secret store</a> and renewed every night when due.</p>
         </div>
         {canWrite ? (
           <div className="row gap">

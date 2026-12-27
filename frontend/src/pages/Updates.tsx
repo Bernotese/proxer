@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from 'react'
 import { seen } from '../answers'
 import { api } from '../api'
 import GoodToKnow from '../components/GoodToKnow'
-import { Badge, Card, ErrorBox, Field, Modal } from '../components/ui'
+import { Badge, Card, ErrorBox, Led, Field, Modal } from '../components/ui'
 import { followJob } from '../followJob'
 import { useRole } from '../me'
 import { machineHref } from '../machines'
@@ -84,21 +84,30 @@ export default function Updates() {
   const pilots = vms.filter((v) => reports[v.name]?.summary && !reports[v.name].error).map((v) => v.name)
   const reachable = vms.filter((v) => !reports[v.name]?.skipped).map((v) => v.name)
   const sum = (f: (r: UpdateReport) => number) => all.reduce((n, r) => n + f(r), 0)
-  const tiles: [string, number | string, string][] = [
-    ['Machines checked', `${all.length} / ${vms.length}`, ''],
-    ['Packages pending', sum((r) => r.summary!.packages), sum((r) => r.summary!.packages) ? 'upd-tile-warn' : ''],
-    ['Security updates', sum((r) => r.summary!.security), sum((r) => r.summary!.security) ? 'upd-tile-bad' : ''],
-    ['Reboots needed', sum((r) => (r.summary!.reboot ? 1 : 0)), sum((r) => (r.summary!.reboot ? 1 : 0)) ? 'upd-tile-warn' : ''],
-    ['Container images outdated', sum((r) => r.summary!.images_outdated), sum((r) => r.summary!.images_outdated) ? 'upd-tile-warn' : ''],
-    ['Newer image versions', sum((r) => r.summary!.images_newer ?? 0), sum((r) => r.summary!.images_newer ?? 0) ? 'upd-tile-warn' : ''],
-  ]
+  const facts = ([
+    ['warn', sum((r) => r.summary!.packages), 'package', 'pending'],
+    ['bad', sum((r) => r.summary!.security), 'security update', ''],
+    ['warn', sum((r) => (r.summary!.reboot ? 1 : 0)), 'reboot', 'needed'],
+    ['warn', sum((r) => r.summary!.images_outdated), 'container image', 'outdated'],
+    ['warn', sum((r) => r.summary!.images_newer ?? 0), 'newer image version', ''],
+  ] as const).filter(([, n]) => n > 0)
+  // a check that could not read everything does not say that nothing is pending
+  const partly = all.filter((r) => r.apt_error || r.docker_error || r.summary!.images_unknown > 0).length
 
   return (
     <>
       <header className="page-head">
         <div>
-          <h1>Updates</h1>
-          <p className="muted">Newer versions of your modules and images in the hub, and pending apt packages, newer container images and known vulnerabilities on each running machine, read over SSH. Nothing is pulled or installed until you update.</p>
+          <div className="title-row">
+            <h1>Updates</h1>
+            {vms.length > 0 && <span className="page-facts">
+              <span className="fact"><strong>{all.length} of {vms.length}</strong> machines checked</span>
+              {facts.map(([tone, n, what, word]) => <span key={what} className="fact"><Led tone={tone} /><strong>{n}</strong> {plural(n, what).replace(/^\d+ /, '')}{word && ` ${word}`}</span>)}
+              {partly > 0 && <span className="fact" title="Something could not be read on these machines, such as the package list or the registry of an image. The rows below say what."><Led tone="warn" /><strong>{partly}</strong> checked only in part</span>}
+              {all.length > 0 && !facts.length && !partly && <span className="fact"><Led tone="ok" />nothing pending</span>}
+            </span>}
+          </div>
+          <p className="muted">What is newer in the hub, and what waits on each machine. Nothing is installed until you update.</p>
         </div>
         <div className="row gap center">
           {checking && <span className="muted small">Checking{checking.target ? ` ${checking.target}` : ''}… <a href={`#/jobs/${checking.job}`}>log</a>
@@ -109,16 +118,11 @@ export default function Updates() {
       </header>
       <ErrorBox error={error} />
       <GoodToKnow ids={['updates', 'image_updates']} warn after={reports} />
-      <div className="upd-tiles">
-        {tiles.map(([label, value, cls]) => (
-          <div key={label} className={`upd-tile ${cls}`}><span className="upd-tile-value">{value}</span><span className="muted small">{label}</span></div>
-        ))}
-      </div>
       {!limited && <HubUpdatesCard />}
       {!limited && <NasUpdatesCard />}
       <Card>
         {vms.length === 0 ? <p className="muted">No machines yet.</p> : (
-          <div className="table-wrap"><table className="table upd-table">
+          <table className="table fold upd-table">
             <thead><tr><th><span className="sr-only">Select or open</span></th><th>Machine</th><th>Packages</th><th>Containers</th><th>Reboot</th><th>Checked</th><th><span className="sr-only">Actions</span></th></tr></thead>
             <tbody>
               {vms.map((vm) => {
@@ -134,12 +138,12 @@ export default function Updates() {
                       {r?.error ? <td colSpan={3} className="bad-text small">{r.error}</td>
                         : !s ? <td colSpan={3} className="muted small">{r?.skipped ? `Skipped: ${r.skipped}` : 'Not checked yet'}</td>
                           : <>
-                              <td>
+                              <td><span className="fold-word muted small">Packages: </span>
                                 {s.packages === 0 ? <span className="ok-text small">up to date</span>
                                   : <span>{s.packages} {s.security > 0 && <span className="badge upd-security">{s.security} security</span>}</span>}
                                 {r.apt_error && <div className="bad-text small">{r.apt_error}</div>}
                               </td>
-                              <td>
+                              <td><span className="fold-word muted small">Containers: </span>
                                 {!r.docker ? <span className="muted small">no docker</span>
                                   : r.docker_error ? <span className="bad-text small">{r.docker_error}</span>
                                     : <span className="small">{(r.containers ?? []).length} running
@@ -147,9 +151,9 @@ export default function Updates() {
                                         {(s.images_newer ?? 0) > 0 && <> · <span className="badge upd-avail">{plural(s.images_newer!, 'newer version')}</span></>}
                                         {s.images_unknown > 0 && <span className="muted"> · {s.images_unknown} unknown</span>}</span>}
                               </td>
-                              <td>{s.reboot ? <span className="badge upd-reboot">required</span> : <span className="muted small">no</span>}</td>
+                              <td><span className="fold-word muted small">Reboot: </span>{s.reboot ? <span className="badge upd-reboot">required</span> : <span className="muted small">no</span>}</td>
                             </>}
-                      <td className="small muted">{when(r?.checked ?? r?.skipped_at)}</td>
+                      <td className="small muted"><span className="fold-word muted small">Checked: </span>{when(r?.checked ?? r?.skipped_at)}</td>
                       <td onClick={(e) => e.stopPropagation()}>
                         {can(vm.name) && <div className="vm-actions">
                           <button disabled={!!checking} title="Read pending updates from this machine (changes nothing on it)" onClick={() => check(vm.name)}>Check for updates</button>
@@ -162,7 +166,7 @@ export default function Updates() {
                 )
               })}
             </tbody>
-          </table></div>
+          </table>
         )}
       </Card>
       <div className="stack vul-wrap"><Vulnerabilities reports={vulns} busy={!!checking} onStarted={load} /></div>
@@ -232,14 +236,14 @@ function HubUpdatesCard() {
       {note && <p className="status-line ok-text" role="status">{note}</p>}
       {u && n === 0 && <p className="muted small">Every module and image from the hub is at its newest version.</p>}
       {u && n > 0 && (
-        <div className="table-wrap"><table className="table upd-table">
+        <table className="table fold upd-table">
           <thead><tr><th>From the hub</th><th>In the workspace</th><th>In the hub</th><th>State</th><th><span className="sr-only">Actions</span></th></tr></thead>
           <tbody>
             {u.modules.map((m) => (
               <tr key={`m-${m.id}`}>
                 <td><a href={`#/modules/${encodeURIComponent(m.id)}`}><strong>{m.name}</strong></a> <Badge>module</Badge></td>
-                <td className="mono small">{m.installed}</td>
-                <td className="mono small">{m.latest}</td>
+                <td className="small"><span className="fold-word muted small">In the workspace: </span><span className="mono">{m.installed}</span></td>
+                <td className="small"><span className="fold-word muted small">In the hub: </span><span className="mono">{m.latest}</span></td>
                 <td><HubStateBadge state={m.state} /></td>
                 <td><div className="vm-actions"><button onClick={() => setOpen(m.id)}>{canWrite ? 'Review & update…' : 'Show changes'}</button></div></td>
               </tr>
@@ -247,14 +251,14 @@ function HubUpdatesCard() {
             {u.images.map((i) => (
               <tr key={`i-${i.id}`}>
                 <td><a href="#/images"><strong>{i.name}</strong></a> <Badge>image</Badge></td>
-                <td className="mono small">{i.installed}</td>
-                <td className="mono small">{i.latest}</td>
+                <td className="small"><span className="fold-word muted small">In the workspace: </span><span className="mono">{i.installed}</span></td>
+                <td className="small"><span className="fold-word muted small">In the hub: </span><span className="mono">{i.latest}</span></td>
                 <td><HubStateBadge state={i.state} what="image" /></td>
                 <td><div className="vm-actions"><button onClick={() => setOpenImage(i.id)}>{canWrite ? 'Review & update…' : 'Show changes'}</button></div></td>
               </tr>
             ))}
           </tbody>
-        </table></div>
+        </table>
       )}
       {open && <HubModuleDialog id={open} version={u?.modules.find((m) => m.id === open)?.latest} onClose={() => setOpen(null)}
         onDone={(msg) => { setOpen(null); setNote(msg); load() }} />}

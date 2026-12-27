@@ -22,9 +22,9 @@ const ROLLS: { action: JobAction; title: string; text: string }[] = [
 /** What can be compared without changing anything. They differ in what is compared, for which machines, and where the result is. */
 const checksFor = (vm: string | undefined, machines: number | null): { action: JobAction; title: string; text: string }[] => [
   { action: 'check', title: `Software on ${vm ?? 'the machines'}`,
-    text: `Logs in to ${vm ?? 'the running machines'} and says what the modules would change. Proxmox is not compared. The result is on the page of the run.` },
+    text: 'Says what the modules would change. Proxmox is not compared.' },
   { action: 'drift', title: `Proxmox and software, ${driftReach(machines)}`,
-    text: 'The drift check: compares every machine on Proxmox with the spec, and the software of those where that is ticked on their page. The result is on the page Drift.' },
+    text: 'The drift check, with the software of the machines where that is ticked. The result is on the page Drift.' },
 ]
 
 const STAGES: { id: RolloutStage; n: number; title: string; sub: string; icon: string }[] = [
@@ -245,7 +245,7 @@ export default function RolloutPage({ vm }: { vm?: string }) {
         <div>
           {vm && <div className="muted small"><a href="#/machines">Machines</a> / <a href={machineHref(vm, physical ? 'host' : 'vm')}>{vm}</a> / rollout</div>}
           <h1>Rollout{vm ? `: ${vm}` : ''}</h1>
-          <p className="muted">How a change gets from the spec in git onto Proxmox and into the guests. The lit stages are the ones a run touches.</p>
+          <p className="muted">Brings what is saved onto Proxmox and into the machines. A run touches the lit stages.</p>
         </div>
         <div className="row gap wrap">
           <select className="ro-pick" aria-label="Rollout of" value={vm ?? ''} onChange={(e) => go(e.target.value ? `/rollout/${encodeURIComponent(e.target.value)}` : '/rollout')}>
@@ -357,10 +357,9 @@ function SpecStage({ r, on }: { r: Rollout; on: boolean }) {
   return (
     <StageCard id="spec" n={1} title="Spec: what you changed" on={on} actions={<a href="#/history" className="small">full history</a>}>
       <p className="muted small">
-        The spec in the workspace (git) is the desired state. Every save in the UI or the API is a commit.
         {s.last_rollout
-          ? <> Last rollout: <a href={`#/jobs/${s.last_rollout.id}`}>{s.last_rollout.action === 'pipeline' ? 'job run' : s.last_rollout.action}</a> {ago(s.last_rollout.finished)} ({when(s.last_rollout.finished)}).</>
-          : <> No successful apply, deploy or configure is among the runs Proxer keeps (the last 200), so every commit counts as new.</>}
+          ? <>Last rollout: <a href={`#/jobs/${s.last_rollout.id}`}>{s.last_rollout.action === 'pipeline' ? 'job run' : s.last_rollout.action}</a> {ago(s.last_rollout.finished)} ({when(s.last_rollout.finished)}).</>
+          : <>No successful apply, deploy or configure is among the runs Proxer keeps (the last 200), so every commit counts as new.</>}
       </p>
       {Object.entries(s.broken).map(([f, e]) => <div key={f} className="error small"><code>{f}</code>: {e}</div>)}
       {s.since_last_rollout.length === 0 ? <p className="muted">No new commits since the last rollout.</p> : (
@@ -383,7 +382,7 @@ function ProxmoxStage({ r, on }: { r: Rollout; on: boolean }) {
   }, [p.changes])
   return (
     <StageCard id="proxmox" n={2} title="Proxmox: infrastructure" on={on}>
-      <p className="muted small">Read live from Proxmox right now{p.checked ? ` (${when(p.checked)})` : ''}. Only VMs tagged <code>proxer</code> and containers tagged <code>proxer-ct</code> as well are touched; disks only grow.</p>
+      <p className="muted small">Read from Proxmox{p.checked ? ` ${when(p.checked)}` : ' just now'}. Only machines with Proxer's tag are touched, and disks only grow.</p>
       {p.error && <div className="error small">{p.error}</div>}
       {!p.error && groups.length === 0 && <p className="muted">Everything on Proxmox already matches the spec.</p>}
       <FitWarnings warnings={p.warnings} named />
@@ -427,8 +426,7 @@ function GuestStage({ r, on, check }: { r: Rollout; on: boolean; check: boolean 
   return (
     <StageCard id="guests" n={3} title="Guests: software" on={on}>
       <p className="muted small">
-        Proxer logs in over SSH and runs each machine's modules in this order (baseline first). Every step checks first and only
-        {check ? ' reports' : ' fixes'} what differs, so a second run changes nothing.
+        The modules of each machine, in this order. A run {check ? 'only reports' : 'changes only'} what differs.
         {g.last_configure && <> Last run: <a href={`#/jobs/${g.last_configure.id}`}>{g.last_configure.action}</a> {ago(g.last_configure.finished)}.</>}
       </p>
       {g.vms.length === 0 && <p className="muted">No machines in the spec.</p>}
@@ -466,7 +464,7 @@ function VerifyStage({ r, on }: { r: Rollout; on: boolean }) {
   const v = r.verify
   return (
     <StageCard id="verify" n={4} title="Verify: does reality match the spec?" on={on} actions={<a href="#/drift" className="small">see the drift</a>}>
-      <p className="muted small">A drift check reads Proxmox and runs every module in check mode. It changes nothing; differences show up on the machines page, where you can revert or adopt them.</p>
+      <p className="muted small">A drift check compares and changes nothing. You decide about each difference on the page Drift.</p>
       {v.checked == null ? <p className="muted">Never checked yet.</p> : (
         <p><Led tone={v.error ? 'bad' : v.ok ? 'ok' : 'drift'} /> {v.error ? v.error : v.ok ? 'Everything matched the spec' : `${v.infra} Proxmox and ${v.guest} guest difference(s)`} <span className="muted small">({when(v.checked)})</span></p>
       )}

@@ -46,7 +46,7 @@ export default function DriftPage({ only }: { only?: string }) {
       <header className="page-head">
         <div>
           <h1>Drift</h1>
-          <p>Differences between the spec and reality, for example because somebody changed a VM in Proxmox. Adopt writes what is there into the spec, revert and fix bring the machine back to the spec.</p>
+          <p>Where the machines differ from what is saved. Adopt writes it into the spec, revert and fix undo it on the machine.</p>
         </div>
         <RunButtons />
       </header>

@@ -257,3 +257,21 @@ describe('without a backup server', () => {
     expect(button('Back up all now')).toBeUndefined()
   })
 })
+
+describe('the way without a backup server', () => {
+  it('keeps its place and what was typed when a refresh finds the last good backup overdue', async () => {
+    let state: BackupMachine['state'] = 'ok'
+    const storages = [{ storage: 'nfs', node: 'pve', type: 'nfs', enabled: true, active: true, total: 1, used: 0, error: null }]
+    Object.assign(calls, {
+      backups: async () => overview([machine({ state })], { connections: [], storages }),
+      backupSetup: async () => ({ place, nas: [], setups: [], storage_commands: {} }),
+    })
+    await show()
+    const details = [...document.querySelectorAll('details')].find((d) => d.textContent!.startsWith('Another storage?'))!
+    const input = details.querySelector('input')!
+    state = 'overdue'
+    await click('Refresh')
+    expect(text()).toContain('1 without a good backup')
+    expect(input.isConnected).toBe(true)
+  })
+})

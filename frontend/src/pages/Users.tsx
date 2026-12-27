@@ -50,7 +50,7 @@ export default function Users({ section }: { section?: string }) {
       <header className="page-head">
         <div>
           <h1>Users</h1>
-          <p>Who can log in, and with which role. Access to secrets is granted per environment on the <a href="#/secrets">Secrets</a> page; scripts and AI agents use the API tokens below instead of a login.</p>
+          <p>Who can log in, and with which role. Access to secrets is set per environment under <a href="#/secrets">Secrets</a>.</p>
         </div>
         <button className="primary" onClick={() => setAdding(true)}><Icon name="plus" />Add user</button>
       </header>

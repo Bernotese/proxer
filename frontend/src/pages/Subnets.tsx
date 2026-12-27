@@ -38,7 +38,7 @@ function List() {
       <header className="page-head">
         <div>
           <h1>Addresses</h1>
-          <p>Your subnets, with the ranges Proxer assigns static addresses from and who uses which address. Each one is a file in <code>subnets/</code>.</p>
+          <p>Your subnets, who uses which address, and which ones Proxer may give out.</p>
         </div>
         {canWrite ? add : <ReadOnlyNote role={role} />}
       </header>

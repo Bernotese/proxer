@@ -40,9 +40,9 @@ export function HubAppSets({ sets, query, onDone }: { sets: HubAppSet[]; query: 
                 {!s.compatible && <Badge tone="warn">needs Proxer {s.min_proxer}</Badge>}
                 <span className="grow" />
                 <span>{plural(s.images.length, 'container')}</span>
+                {s.compatible && <button className="small" onClick={() => setOpen(s)}>{s.update ? `Look at ${s.update}` : newest ? 'Show' : 'Preview & install'}</button>}
+                {newest && <a className="btn-link small" href={`#/apps/new/${s.id}`}>Set up an app</a>}
               </div>
-              {s.compatible && <button className="small hub-card-action" onClick={() => setOpen(s)}>{s.update ? `Look at ${s.update}` : newest ? 'Show' : 'Preview & install'}</button>}
-              {newest && <a className="btn-link small hub-card-action" href={`#/apps/new/${s.id}`}>Set up an app</a>}
             </div>
           )
         })}

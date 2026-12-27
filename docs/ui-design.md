@@ -165,6 +165,11 @@ everything.
 - Content is centred, at most 1400px wide. Page header = title, a short line of facts beside it
   (`.title-row` + `.page-facts`), the actions on the right with the primary one outermost.
   A fact that filters the list below is a button `.fact.fact-switch` with `aria-pressed`; `.active` while it is set.
+- **The content comes first.** What stands above it is one line of facts, one sentence about the page (what it is for, not
+  how it works; that belongs in the user guide or in "Good to know") and one row to filter. No tiles with sums, no second row of
+  filters: a list of choices is a `<select>` with the number in each entry (`<CatalogFilter>`). A number that is zero,
+  and a card or a choice with nothing in it, is left out.
+- What is fine is folded with its number (`.card-fold`, "14 checks passed"), what needs somebody stays open.
 - Plan, apply, configure and deploy have no buttons of their own in page headers. The Rollout
   page shows the plan and starts the run. The way there is the bar with open changes (`OpenChangesBar`, on top of every
   page, only while something is not rolled out). "Review rollout" stands on a machine's page, only while that machine

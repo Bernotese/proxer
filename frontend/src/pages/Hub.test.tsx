@@ -33,6 +33,11 @@ const button = (label: string | RegExp) => Array.from(document.querySelectorAll<
   .find((b) => (typeof label === 'string' ? b.textContent?.trim() === label : label.test(b.textContent ?? '')))
 const click = (el: Element | undefined | null) => { if (!el) throw new Error('nothing to click'); return act(async () => { (el as HTMLElement).click() }) }
 const cards = () => Array.from(document.querySelectorAll('.hub-card strong')).map((x) => x.textContent)
+const choose = (label: string, value: string) => act(async () => {
+  const el = document.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!
+  el.value = value
+  el.dispatchEvent(new Event('change', { bubbles: true }))
+})
 const type = (el: HTMLInputElement, value: string) => act(async () => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, value)
   el.dispatchEvent(new Event('input', { bubbles: true }))
@@ -109,11 +114,11 @@ describe('hub view', () => {
     await type(document.querySelector<HTMLInputElement>('input.search')!, 'compose')
     expect(cards()).toEqual(['Docker', 'Compose app'].sort((a, b) => a.localeCompare(b)))
     await type(document.querySelector<HTMLInputElement>('input.search')!, '')
-    await click(button(/^\s*Web/))
+    await choose('Category', 'Web')
     expect(cards()).toEqual(['Caddy', 'Nginx'])
-    await click(button(/^Update available/))
+    await choose('Show', 'updates')
     expect(cards()).toEqual(['Nginx'])
-    await click(button(/^Every category/))
+    await choose('Category', '')
     expect(cards()).toEqual(['Docker', 'Nginx'])
     await type(document.querySelector<HTMLInputElement>('input.search')!, 'nothing-like-this')
     expect(text()).toContain('No module in the hub matches')
