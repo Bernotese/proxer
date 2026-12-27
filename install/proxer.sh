@@ -1478,7 +1478,7 @@ finish() {
   printf '   Shell:      pct enter %s\n' "$CTID"
   printf '   Update:     run this script again (it finds this container, saves a rollback point and updates),\n'
   printf '               or: pct exec %s -- proxer-update   (a fixed release: env PROXER_VERSION=X.Y.Z proxer-update)\n' "$CTID"
-  printf '   Workspace:  /var/lib/proxer/workspace (git repo: vms/, images/, modules/, schedules.yaml)\n'
+  printf '   Workspace:  /var/lib/proxer/workspace (git repo: vms/, images/, modules/, jobs/)\n'
   printf '   API token:  pct exec %s -- proxer token create my-laptop\n' "$CTID"
   echo
   pct exec "$CTID" -- /usr/local/bin/proxer doctor 2>/dev/null | sed 's/^/  /' || true
