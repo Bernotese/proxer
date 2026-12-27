@@ -633,7 +633,7 @@ button.commit-hash:hover { text-decoration: underline; }
 .settings-grid .card { scroll-margin-top: var(--sticky-top); }
 /* The save of a long form, in view wherever the page is scrolled to. Above the bottom bar on a phone. */
 .save-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 16px; margin-top: 16px; position: sticky; bottom: 12px; z-index: 15; background: var(--pop); border-radius: var(--r-box); box-shadow: var(--shadow-pop); }
-@media (max-width: 760px) { .save-bar { bottom: calc(76px + env(safe-area-inset-bottom)); } }
+@media (max-width: 900px) { .save-bar { bottom: calc(76px + env(safe-area-inset-bottom)); } }
 @media (max-width: 1120px) { .settings-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; } .settings-toc { position: static; flex-direction: row; flex-wrap: wrap; } }
 .git-remote-status { display: grid; gap: 6px; }
 .git-remote-status > div { display: grid; grid-template-columns: 130px 1fr; gap: 12px; align-items: baseline; }

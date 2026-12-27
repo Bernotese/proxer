@@ -24,7 +24,7 @@ export default function SettingsPage({ section }: { section?: string }) {
   const [check, setCheck] = useState<string | null>(null)
   const [conn, setConn] = useState<Connection | null>(null)
   const [images, setImages] = useState<ImageOut[] | null>(null)  // null: not loaded (yet)
-  const [pve, setPve] = useState<NodesInfo | null>(null)  // what Proxmox has, for the select lists; null: not known
+  const [pve, setPve] = useState<(NodesInfo & { of: string }) | null>(null)  // what Proxmox has, for the select lists, and of which node; null: not known
   useSection(section, !!s)
   const testConnection = async () => {
     setCheck('Checking…')
@@ -38,10 +38,16 @@ export default function SettingsPage({ section }: { section?: string }) {
     api.info().then(setInfo).catch(() => {})
     api.connection().then(setConn).catch(() => {})
     api.images().then((r) => setImages(r.images)).catch(() => setImages(null))
-    api.nodes().then((r) => setPve(r.ok ? r : null)).catch(() => setPve(null))
-  }, [])
+      }, [])
+  // the storages and bridges Proxmox lists are those of the saved default node: read again when that was saved
+  const savedNode = s && !('default_node' in changed) ? s.default_node : null
+  useEffect(() => {
+    if (savedNode === null) return
+    api.nodes().then((r) => setPve(r.ok ? { ...r, of: savedNode } : null)).catch(() => setPve(null))
+  }, [savedNode])
   if (!s) return <ErrorBox error={error} />
 
+  const otherNode = !!pve && pve.of !== s.default_node  // the lists describe another node than the one chosen
   const setTpl = (key: string, patch: Partial<Settings['templates'][string]>) =>
     set({ templates: { ...s.templates, [key]: { ...s.templates[key], ...patch } } })
 
@@ -84,9 +90,10 @@ export default function SettingsPage({ section }: { section?: string }) {
           <FormArea readOnly={!admin}><div className="form">
             <div className="row gap">
               <Field label="Node"><Known value={s.default_node} known={nodeNames(pve)} onChange={(default_node) => set({ default_node })} /></Field>
-              <Field label="Storage"><Known value={s.default_storage} known={diskStorages(pve)} onChange={(default_storage) => set({ default_storage })} /></Field>
-              <Field label="Bridge"><Known value={s.default_bridge} known={pve?.bridges ?? null} onChange={(default_bridge) => set({ default_bridge })} /></Field>
+              <Field label="Storage"><Known value={s.default_storage} known={otherNode ? null : diskStorages(pve)} onChange={(default_storage) => set({ default_storage })} /></Field>
+              <Field label="Bridge"><Known value={s.default_bridge} known={otherNode ? null : pve?.bridges ?? null} onChange={(default_bridge) => set({ default_bridge })} /></Field>
             </div>
+            {otherNode && <p className="muted small">Storage and bridge are typed by hand for now: the lists are those of {pve?.of}. After the save they are those of {s.default_node}.</p>}
             {!pve && <p className="muted small">Proxmox did not answer, so these are typed by hand; with a connection they are lists of what Proxmox has.</p>}
             <Field label="Default image" hint="A new machine starts with this image; a spec file or API request without an image uses it. Existing machines keep theirs.">
               <select value={s.default_image} onChange={(e) => set({ default_image: e.target.value })}>

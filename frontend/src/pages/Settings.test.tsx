@@ -114,6 +114,20 @@ describe('Settings: the form', () => {
     expect(saved.bodies).toHaveLength(0)
   })
 
+  it('takes storage and bridge as text while another node than the saved one is chosen', async () => {
+    pve.answer = NODES
+    await act(async () => root.render(<Settings />))
+    await act(async () => {
+      const node = select('Node')!
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(node, 'pve-02')
+      node.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(select('Storage')).toBeFalsy()  // the lists are those of pve
+    expect(document.body.textContent).toContain('the lists are those of pve')
+    await act(async () => { button('Discard')!.click() })
+    expect(select('Storage')).toBeTruthy()
+  })
+
   it('has the cards by what they are about, the installer\'s values folded', async () => {
     await act(async () => root.render(<Settings />))
     expect([...document.querySelectorAll('.settings-toc a')].map((a) => a.textContent)).toEqual([
