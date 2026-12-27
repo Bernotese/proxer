@@ -37,7 +37,7 @@ def test_every_check_names_real_settings_and_events():
 def test_a_new_workspace(env):  # noqa: F811
     got = rows(env)
     assert list(got) == list(CHECKS)
-    assert {k for k, r in got.items() if r["on"]} == {"drift", "services"}
+    assert {k for k, r in got.items() if r["on"]} == {"drift", "services", "proxer"}
     assert got["drift"]["setting"] == {"key": "drift_interval_min", "value": 15, "unit": "minutes", "max": 10080}
     assert got["drift"]["next"] > time.time() and got["updates"]["next"] is None
     assert got["certificates"]["automatic"] and got["certificates"]["setting"] is None
@@ -46,7 +46,7 @@ def test_a_new_workspace(env):  # noqa: F811
 
 def test_switches_stay_where_they_are(env):  # noqa: F811
     c = env
-    settings(c, drift_interval_min=0, updates_interval_hours=24, service_check_interval_min=0)
+    settings(c, drift_interval_min=0, updates_interval_hours=24, service_check_interval_min=0, release_check_hours=0)
     got = rows(c)
     assert {k for k, r in got.items() if r["on"]} == {"updates"} and got["updates"]["next"]
     job(c, "disk", "space-check")
@@ -70,7 +70,7 @@ def test_who_is_told(env):  # noqa: F811
     job(c, "disk", "space-check", notify={"channels": [{"channel": "jobs", "on": ["failure"]}]})
     got = {k: r["channels"] for k, r in rows(c).items()}
     assert got == {"drift": ["finds"], "updates": ["finds"], "services": [], "space": ["fails", "jobs"],
-                   "certificates": ["fails"], "backups": ["fails"], "restore-tests": ["fails"]}
+                   "certificates": ["fails"], "backups": ["fails"], "restore-tests": ["fails"], "proxer": []}
     # the job is off: it tells nobody
     job(c, "disk", "space-check", on=False, notify={"channels": [{"channel": "jobs", "on": ["failure"]}]})
     assert rows(c)["space"]["channels"] == ["fails"]

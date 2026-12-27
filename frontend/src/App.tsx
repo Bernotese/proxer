@@ -18,6 +18,7 @@ import { PendingCommitBar } from './components/SaveNote'
 import OpenChangesBar from './components/OpenChangesBar'
 import { useOpenChangesWatch } from './openChanges'
 import { useActiveRuns } from './runs'
+import { useNewRelease, useReleaseWatch } from './proxerUpdate'
 import Setup from './components/Setup'
 
 const POLL_MS = 15000
@@ -100,6 +101,8 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
   const pageBox = useRef<HTMLDivElement>(null)
   usePageFade(pageBox, route.slice(0, 2).join('/'))
   useOpenChangesWatch(runs.map((r) => r.id).join())
+  useReleaseWatch(!!me?.admin)
+  const release = useNewRelease()
   const [logoutError, setLogoutError] = useState<string | null>(null)
   const [loggingOut, setLoggingOut] = useState(false)
   const logout = async () => {
@@ -149,9 +152,10 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
 
   const account = <P.Account authEnabled={authEnabled} minPassword={minPassword} />
   // an account limited to some machines finds its own login where the others find the settings (access.py)
-  const at = me?.machines && route[0] === 'settings' ? ['account'] : route
+  const at = me?.machines && route[0] === 'settings' ? ['account']
+    : route[0] === 'settings' && route[1] === 'update' ? ['proxer-update'] : route  // its address before it was a page of its own
   let page
-  switch (route[0]) {
+  switch (at[0]) {
     case 'vms': page = <P.VmEditor key={route[1] === 'new' ? `new/${route[2] ?? ''}` : route[1]} name={route[1] === 'new' ? undefined : route[1]} from={route[1] === 'new' ? route[2] : undefined} />; break
     case 'hosts':
       page = route[1] ? <P.HostEditor key={route[1]} name={route[1] === 'new' ? undefined : route[1]} /> : <P.VmList key="hosts" kind="host" />
@@ -194,7 +198,8 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     case 'audit': page = <P.History side="audit" />; break
     case 'logs': page = <P.Logs />; break
     case 'users': page = <P.Users section={route[1]} />; break
-    case 'settings': page = me?.machines ? account : <P.SettingsPage section={route[1]} />; break
+    case 'settings': page = <P.SettingsPage section={route[1]} />; break
+    case 'proxer-update': page = <P.ProxerUpdate />; break
     case 'notifications': page = <P.Notifications />; break
     case 'account': page = account; break
     case 'machines': page = <P.VmList key="machines" />; break
@@ -211,6 +216,11 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
           {runs.length > 0 && (
             <a className="side-line" href={`#/jobs/${(going[0] ?? runs[0]).id}`} title="Open the run that is going">
               <Led tone={going.length ? 'busy' : 'off'} /><span>{going.length > 0 && `${going.length} ${going.length === 1 ? 'run' : 'runs'} going`}{waiting > 0 && `${going.length ? ', ' : ''}${waiting} waiting`}</span>
+            </a>
+          )}
+          {release && at[0] !== 'proxer-update' && (
+            <a className="side-line" href="#/proxer-update" title={`Proxer ${release} is available: what changes, and the update`}>
+              <Led tone="warn" /><span>Update<span className="side-more"> {release}</span></span>
             </a>
           )}
         </>

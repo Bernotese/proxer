@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { Card, ErrorBox, Field, FormArea, ListInput } from '../components/ui'
 import { DataDisksEditor } from '../components/DiskLayout'
-import { UpdateCard } from '../components/UpdateCard'
 import { LOGOS } from '../components/looks'
 import { GitRemoteCard } from '../components/GitRemoteCard'
 import { SettingsSave } from '../components/SettingsSave'
@@ -11,7 +10,7 @@ import type { Check, Connection, ImageOut, Info, Settings } from '../types'
 
 const SECTIONS = [
   ['ready', 'Ready to deploy?'], ['proxmox', 'Proxmox connection'], ['defaults', 'Defaults'], ['engine', 'Engine'], ['git', 'Git remote'],
-  ['templates', 'Static templates'], ['update', 'Proxer update'], ['logos', 'Logos'],
+  ['templates', 'Static templates'], ['logos', 'Logos'],
 ] as const
 
 /** How Proxer itself works. The channels, the accounts and the connections have pages of their own beside it. */
@@ -177,7 +176,6 @@ export default function SettingsPage({ section }: { section?: string }) {
           </div>
           </FormArea>
         </Card>
-        <UpdateCard />
         <LogosCard />
       </div>
       </div>

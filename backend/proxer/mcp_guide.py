@@ -274,7 +274,7 @@ UPDATES = """\
 5. start_job('updates') again to confirm.
 
 Proxer itself: proxer_update_check tells what an update would install and the commands root runs on the
-Proxmox host. The MCP server cannot start it. Hub modules and images: guide('software'), guide('images').
+Proxmox host. The MCP server cannot start it: an admin does, on the page Proxer update. Hub modules and images: guide('software'), guide('images').
 """
 
 IMPORT = """\

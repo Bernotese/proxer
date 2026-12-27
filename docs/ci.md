@@ -14,6 +14,7 @@ The checks are a GitHub Actions workflow, `.github/workflows/ci.yml`, on GitHub'
 | test | `backend:test` | `pytest` against a mocked Proxmox API and a local SSH stand-in, one worker per CPU (JUnit report as artifact `backend-test-report`) |
 | test | `frontend:test` | `vitest` on the UI's logic: session expiry and retry in `api.ts`, router, run and job helpers, formatting (JUnit report as artifact `frontend-test-report`) |
 | test | `install:test` | A complete fresh install from the checkout in a Debian 13 container with systemd (`.github/scripts/install-test.sh`): HTTPS on port 443, the redirect on port 80, the service runs as its own user and answers |
+| test | `update:test` | The update from the web UI in such a container (`.github/scripts/update-test.sh`), with signed test releases on a stand-in for github.com: refused requests, a power loss in the middle, an update that works, one that fails and is rolled back |
 | test | `modules:lint` | Loads every module of the test fixtures (`backend/tests/hub012/`) and fails on any error (unknown step type, missing parameter, missing template, unknown handler) |
 | build | `package` | Builds the UI into `backend/proxer/static` (step `frontend:build`), then the Python wheel with the UI and the hub snapshot inside it, and adds the other release files and the manifest `SHA256SUMS` with `.github/scripts/release-manifest.sh` (artifact `dist`) |
 | release | `release:upload` | On tags `vX.Y.Z`: checks the files against the manifest, signs the manifest with the release key (`SHA256SUMS.sig`), checks the signature against `install/release-signers`, and creates the GitHub release of the tag with all of it. Without the key it fails: there is no unsigned release |
@@ -30,6 +31,17 @@ The workflow runs for pull requests, for pushes to `main`, for tags `vX.Y.Z`, an
 - The tag **is** the release: the installer and `proxer-update` install the newest tag `vX.Y.Z`
   (or the one named with `PROXER_VERSION`), build the UI with `npm ci` and install the Python
   dependencies from that tag's `backend/requirements.lock`. Never move a tag once it is pushed.
+
+## Breaking changes in the release notes
+
+The page **Proxer update** reads the notes of a release and has the admin confirm its breaking changes. So a change that
+makes somebody do something after the update, or takes something away, must be named there:
+
+- Give its pull request the label **`breaking-change`**, and write the title so that it says what changes for the user.
+  `.github/release.yml` puts it into the section "Breaking changes" of the notes GitHub writes.
+- Notes written by hand need a section `## Breaking changes` with one list item per change. Without breaking changes leave
+  it out, or write "None".
+- Notes that cannot be read count as "not known", and the admin has to confirm that.
 
 ## Dependency lockfile
 

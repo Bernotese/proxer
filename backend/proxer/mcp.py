@@ -246,8 +246,9 @@ TOOLS: list[Tool] = [
          "GET", lambda a: "/api/auth/me", sample="/api/auth/me"),
     Tool("proxer_info", "Proxer version, workspace path and whether the Proxmox token and SSH key are set.",
          "GET", lambda a: "/api/info", sample="/api/info"),
-    Tool("proxer_update_check", "Before an update of Proxer itself (read-only, starts nothing): installed version, "
-         "what an update installs, releases in between, free disk space, rollback points, the commands root runs. "
+    Tool("proxer_update_check", "Before an update of Proxer itself (read-only; a person starts it in the web UI under "
+         "Settings > Proxer update): installed version, what an update installs, releases in between with their notes "
+         "and breaking changes (state unknown: not readable, never read it as none), free disk space, rollback points. "
          "lookup=true also asks the repository for its releases.",
          "GET", lambda a: "/api/update" + ("?lookup=true" if a.get("lookup") else ""),
          {"lookup": {"type": "boolean"}}, sample="/api/update"),
@@ -1208,6 +1209,8 @@ NOT_TOOLS: dict[str, str] = {
         "GET /api/auth/oidc/login", "GET /api/auth/oidc/callback")},
     **{r: "A deletion is approved or rejected by a person in the web UI, never by an agent" for r in (
         "POST /api/deletions/{deletion_id}/approve", "POST /api/deletions/{deletion_id}/reject")},
+    **{r: "An update of Proxer itself is started and watched by a person in the web UI; proxer_update_check says "
+          "whether there is one" for r in ("POST /api/update/start", "GET /api/update/run")},
     "GET /api/notifications/status": "Notification channels are tested by a person in the UI (Settings)",
     "POST /api/notifications/test": "Notification channels are tested by a person in the UI (Settings)",
     "GET /api/health": "The liveness probe; proxer_info and doctor say more",

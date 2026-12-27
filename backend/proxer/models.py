@@ -1971,6 +1971,7 @@ NOTIFY_EVENTS: dict[str, EventInfo] = {
     "drift": EventInfo("New drift", "Only what the last drift check did not have"),
     "vulns": EventInfo("New vulnerabilities", "What the last update check did not have, from the severity set on this "
                        "page"),
+    "proxer_release": EventInfo("New release of Proxer", "Once per version. Nothing is installed by itself"),
     "updates": EventInfo("New updates", "Packages and container images the last update check did not have", False),
     "machine_changed": EventInfo("Machine created, replaced or deleted", "On Proxmox, by a run", False),
     "certificate_issued": EventInfo("Certificate issued or renewed", "Successful issues and renewals", False),
@@ -2213,6 +2214,8 @@ class Settings(BaseModel):
     replace_backup_max_age_hours: int = Field(24, ge=1, le=8760)
     # Check every running machine for pending updates and known vulnerabilities every N hours. 0 = off.
     updates_interval_hours: int = Field(0, ge=0, le=720)
+    # Ask the repository for a newer release of Proxer itself every N hours. 0 = only when somebody asks.
+    release_check_hours: int = Field(24, ge=0, le=720)
     alerts: Alerts = Field(default_factory=Alerts)
     # Global notifications: channels and what each one is told about. Empty = nothing is sent.
     notifications: list[NotifyChannel] = Field(default_factory=list, max_length=MAX_CHANNELS)

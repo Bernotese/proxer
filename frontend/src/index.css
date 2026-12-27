@@ -140,6 +140,7 @@ code.break, .break { word-break: break-all; }
   .shell { display: block; }
   .phone-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px 0 18px; }
   .phone-tools { display: flex; align-items: center; min-width: 0; }
+  .phone-tools .side-more { display: none; }
   .phone-tools .side-line { min-height: 40px; padding: 0 8px; gap: 8px; }
   .content { padding: 14px 18px calc(100px + env(safe-area-inset-bottom)); }
   .bottom-bar { position: fixed; z-index: 30; left: 0; right: 0; bottom: 0; display: flex; justify-content: center; background: var(--panel); border-top: 1px solid var(--rule-strong); padding: 4px 6px calc(4px + env(safe-area-inset-bottom)); }
@@ -310,6 +311,13 @@ select.narrow { width: 100px; flex: none; }
 }
 .code.numbered .ln:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
 .code.log, pre.log { white-space: pre-wrap; min-height: 300px; }
+
+/* the notes of a release of Proxer */
+.card-head h2 > .led { margin-right: 6px; }
+.release + .release { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--rule); }
+.release h3 { margin: 0 0 6px; } .release h4 { margin: 12px 0 4px; font-size: var(--fs-sm); color: var(--muted); }
+.release p { margin: 4px 0; overflow-wrap: anywhere; }
+.release-notes { margin: 6px 0; padding-left: 20px; display: grid; gap: 4px; overflow-wrap: anywhere; }
 
 /* --- feedback ------------------------------------------------------------------------------- */
 .error {

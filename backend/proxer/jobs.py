@@ -191,6 +191,14 @@ class JobBusy(RuntimeError):
         self.job = job
 
 
+class JobHeld(JobBusy):
+    """No run may start for now although none is in the way: Proxer itself is being updated. Schedules try again."""
+
+    def __init__(self, why: str):
+        RuntimeError.__init__(self, why)
+        self.job = None
+
+
 def confirmed_replaces(items: list[dict]) -> dict[int, set[tuple] | None]:
     """options.replace_vms as ApplyOptions.replace. A VM listed twice keeps the stricter entry merged:
     every value set that was confirmed for it."""
@@ -274,6 +282,8 @@ class JobRunner:
         self.on_ended: Callable[[Job, str], None] = lambda job, status: None
         # Why no run may start now (a rename that is not finished), or None.
         self.blocked: Callable[[], str | None] = lambda: None
+        # Why no run may start for a few minutes (an update of Proxer), or None. Asked under the lock.
+        self.held: Callable[[], str | None] = lambda: None
         self.interrupted: list[Job] = []  # runs that load() marked failed
         self.jobs: dict[str, Job] = {}
         self._queue: list[tuple[Job, JobDef | None]] = []  # the runs that wait, first in, first out
@@ -448,6 +458,8 @@ class JobRunner:
         with self._lock:
             if active := next((j for j in self.jobs.values() if j.status not in DONE), None):
                 raise JobBusy(active)
+            if why := self.held():
+                raise JobHeld(why)
             yield
 
     def renamed(self, old: str, new: str) -> None:
@@ -493,6 +505,8 @@ class JobRunner:
             self._all_there(several)
         reach = None if limit is None else set(machines or [])
         with self._lock:
+            if why := self.held():
+                raise JobHeld(why)
             job = Job(id=uuid.uuid4().hex[:12], action=action, target=target, options=options or {}, source=source,
                       actor=actor, job_def=jobdef.id if jobdef else None, params=params or {}, rerun_of=rerun_of,
                       machines=machines, limited_to=reach)

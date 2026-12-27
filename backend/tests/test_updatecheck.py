@@ -1,4 +1,4 @@
-"""The check before an update of Proxer itself (proxer/updatecheck.py, GET /api/update): read-only."""
+"""The check before an update of Proxer itself (proxer/updatecheck.py, GET /api/update): it only reads."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import pytest
 from test_api import env  # noqa: F401 - pytest fixture
 from test_installer import _install_function
 
-from proxer.updatecheck import Paths, UpdateCheck, github_repo, parse_notes, read_rollback, repo_label
+from proxer.updatecheck import Paths, UpdateCheck, github_repo, read_rollback, repo_label
 
 REPO = "https://github.com/Bernotese/proxer.git"
 WRAPPER = """#!/usr/bin/env bash
@@ -89,7 +89,9 @@ def test_update_available(tmp_path: Path):
     assert s["target"]["version"] == "0.13.0" and s["target"]["state"] == "update"
     changes = s["changes"]
     assert changes["available"] and [r["version"] for r in changes["releases"]] == ["0.13.0", "0.12.1"]
-    assert changes["releases"][0]["notes"] == ["Disk layout: data disks", "License: Apache License 2.0"]
+    assert changes["releases"][0]["sections"] == [{"title": "What's Changed", "items": [
+        {"text": "Disk layout: data disks", "item": True}, {"text": "License: Apache License 2.0", "item": True}]}]
+    assert changes["breaking"]["state"] == "none" and changes["breaking"]["items"] == []
     assert changes["releases"][0]["url"] == "https://github.com/Bernotese/proxer/releases/tag/v0.13.0"
     assert changes["compare_url"] == "https://github.com/Bernotese/proxer/compare/v0.12.0...v0.13.0"
     assert [p["command"] for p in s["procedure"]["steps"]][1:] == ["proxer-update", "proxer-rollback"]
@@ -107,6 +109,22 @@ def test_the_answer_of_the_repository_is_kept_for_a_while(tmp_path: Path):
     i.clock = 700
     i.check.status(lookup=True)
     assert len(i.git_calls) == 2
+
+
+def test_the_last_answer_survives_a_restart(tmp_path: Path):
+    i = Install(tmp_path)
+    i.check.state = tmp_path / "ws" / "releases.json"
+    i.check.status(lookup=True)
+    again = UpdateCheck(paths=i.paths, installed="0.12.0", run_git=i.run_git, transport=httpx.MockTransport(i.http),
+                        state=i.check.state)
+    assert again.status()["target"]["version"] == "0.13.0" and len(i.git_calls) == 1
+    again.status(lookup=True)                              # but it is not taken as fresh
+    assert len(i.git_calls) == 2
+    # of another repository, or damaged: not used
+    (i.paths.src / ".git" / "config").write_text('[remote "origin"]\n\turl = https://github.com/x/y.git\n')
+    assert UpdateCheck(paths=i.paths, installed="0.12.0", state=i.check.state).status()["remote"]["checked"] is False
+    i.check.state.write_text("{")
+    assert UpdateCheck(paths=i.paths, installed="0.12.0", state=i.check.state).status()["remote"]["checked"] is False
 
 
 def test_already_current(tmp_path: Path):
@@ -137,8 +155,11 @@ def test_release_notes_missing(tmp_path: Path):
     s = i.check.status(lookup=True)
     assert s["target"]["state"] == "update"
     assert [r["version"] for r in s["changes"]["releases"]] == ["0.13.0", "0.12.1"]
-    assert all(r["notes"] == [] and not r["notes_available"] for r in s["changes"]["releases"])
+    assert all(r["sections"] == [] and not r["notes_available"] for r in s["changes"]["releases"])
     assert "api.github.com" in s["changes"]["reason"]
+    # notes that could not be read are never "no breaking changes"
+    assert s["changes"]["breaking"]["state"] == "unknown"
+    assert s["changes"]["breaking"]["unread"] == ["0.13.0", "0.12.1"]
 
     other = Install(tmp_path / "other", repo="https://oauth2:s3cret@git.example.org/team/proxer.git")
     s = other.check.status(lookup=True)
@@ -273,8 +294,6 @@ def test_helpers():
     assert github_repo("https://git.example.org/a/b.git") is None
     assert github_repo("https://github.com/a/b/../../c") is None
     assert github_repo("/srv/git/proxer") is None
-    assert parse_notes(NOTES) == ["Disk layout: data disks", "License: Apache License 2.0"]
-    assert parse_notes("") == []
 
 
 def test_api(env):  # noqa: F811

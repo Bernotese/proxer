@@ -246,6 +246,8 @@ export type Settings = {
   replace_backup_max_age_hours: number
   /** update and vulnerability check of every running machine every N hours; 0 = off */
   updates_interval_hours: number
+  /** look for a new release of Proxer every N hours; 0 = off */
+  release_check_hours: number
   alerts: Alerts
   /** global notification channels; empty = nothing is sent */
   notifications: NotifyChannel[]
@@ -1014,18 +1016,33 @@ export type CertificateStatus = {
 export type CertificateOut = Certificate & { secret_name: string; status: CertificateStatus }
 
 /** GET /api/update: the read-only check before an update of Proxer itself. */
-export type UpdateRelease = { version: string; name: string; published: string | null; url: string | null; notes: string[]; notes_available: boolean }
+export type UpdateRelease = {
+  version: string; name: string; published: string | null; url: string | null; notes_available: boolean
+  sections: { title: string; items: { text: string; item: boolean }[] }[]  // plain text, `item`: of a list; without the breaking changes
+  breaking: string[]
+}
+/** `unknown`: the notes of the releases in `unread` could not be read. `mark` names this list when the update is started. */
+export type UpdateBreaking = { state: 'none' | 'some' | 'unknown'; items: { version: string; text: string }[]; unread: string[]; mark: string }
 export type UpdateStatus = {
   installed: { version: string; commit: string | null }
   source: { kind: 'git' | 'local' | 'unknown'; repo: string | null }
   follows: { kind: 'latest' | 'release' | 'branch' | 'unknown'; value: string | null }
   remote: { checked: boolean; ok: boolean; at: string | null; error: string | null; latest: string | null; possible: boolean }
   target: { version: string | null; state: 'current' | 'update' | 'newer_installed' | 'branch' | 'local' | 'unknown'; detail: string }
-  changes: { available: boolean; releases: UpdateRelease[]; compare_url: string | null; reason: string }
+  changes: { available: boolean; releases: UpdateRelease[]; compare_url: string | null; reason: string; breaking: UpdateBreaking }
   disk: { available: boolean; volumes: { paths: string[]; uses: string[]; free: number; total: number; low: boolean }[]; needed: number; basis: string; reason: string }
   rollback: { available: boolean; points: { name: string; version: string; created: string; size: number | null }[]; reason: string }
   host: { available: boolean; reason: string }
   procedure: { steps: { where: string; command: string; what: string }[]; docs: string }
+  /** whether an admin can start it in the web UI now, and why not */
+  start: { possible: boolean; blockers: { id: string; text: string }[] }
+}
+/** GET /api/update/run (admins): how the update started in the web UI goes, or how the last one went. Times in seconds. */
+export type UpdateRun = {
+  state: 'idle' | 'requested' | 'running' | 'succeeded' | 'failed' | 'refused' | 'interrupted'
+  from: string | null; to: string | null; started: number | null; finished: number | null
+  step: string; error: string; rollback: 'none' | 'done' | 'failed'
+  installed: string; log: string
 }
 
 /** GET /api/open-changes: what is saved but not rolled out yet (proxer/openchanges.py). */
