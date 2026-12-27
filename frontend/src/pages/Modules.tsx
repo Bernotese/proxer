@@ -1,4 +1,5 @@
 import { ModIcon } from '../components/looks'
+import { CatalogFilter } from '../components/CatalogFilter'
 import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import { seen } from '../answers'
 import { api } from '../api'
@@ -43,6 +44,8 @@ const FILTERS: [Filter, string, (m: Module) => boolean][] = [
   ['issues', 'Needs attention', (m) => m.errors.length > 0 || m.drift_on.length > 0],
 ]
 
+const VIEWS: [View, string, string][] = [['catalog', 'grid', 'Catalog'], ['matrix', 'server', 'By machine'], ['map', 'map', 'Dependencies']]
+
 function Overview({ mods, error, reload, editBaseline, hub }: { mods: Module[] | null; error: string | null; reload: () => void; editBaseline?: boolean; hub?: boolean }) {
   const { canWrite, limited } = useRole()  // the hub is about every machine: closed to a limited account (access.py)
   const [query, setQuery] = useState('')
@@ -57,19 +60,32 @@ function Overview({ mods, error, reload, editBaseline, hub }: { mods: Module[] |
   const matches = (m: Module) => test(m) && (!category || m.category === category)
     && (!query || `${m.name} ${m.id} ${m.description} ${m.category} ${Object.keys(m.inputs).join(' ')}`.toLowerCase().includes(query.toLowerCase()))
   const shown = list.filter(matches)
-  const machines = new Set(list.flatMap((m) => m.used_by))
-  const own = list.filter((m) => hubOf(m).state === 'own').length
   const updates = list.filter((m) => hubOf(m).update).length
-  const invalid = list.filter((m) => m.errors.length).length
-  const drifting = list.filter((m) => m.drift_on.length).length
+  const facts: { f: Filter; tone: 'ok' | 'warn' | 'bad'; count: number; label: string }[] = [
+    { f: 'used', tone: 'ok', count: list.filter((m) => m.used_by.length).length, label: 'in use' },
+    { f: 'updates', tone: 'warn', count: updates, label: updates === 1 ? 'with an update' : 'with updates' },
+    { f: 'issues', tone: 'bad', count: list.filter((m) => m.errors.length > 0 || m.drift_on.length > 0).length, label: 'invalid or with drift' },
+  ]
   const groups = [...new Set(shown.map((m) => m.category))].sort()
 
   return (
     <>
       <header className="page-head">
         <div>
-          <h1>Modules</h1>
-          <p className="muted">Building blocks that configure software on your machines. Each step checks first and only changes what differs. Modules are installed from the hub into <code>modules/</code>, or written here.</p>
+          <div className="title-row">
+            <h1>Modules</h1>
+            {!hub && list.length > 0 && (
+              <span className="page-facts" role="group" aria-label="Filter modules by state">
+                {facts.filter((x) => x.count > 0 || filter === x.f).map((x) => (
+                  <button key={x.f} type="button" className={`fact fact-switch${filter === x.f ? ' active' : ''}`} aria-pressed={filter === x.f}
+                    title={filter === x.f ? 'Click to show all again.' : `Show only the modules ${x.label}`} onClick={() => setFilter(filter === x.f ? 'all' : x.f)}>
+                    <Led tone={x.tone} /><strong>{x.count}</strong> {x.label}
+                  </button>
+                ))}
+              </span>
+            )}
+          </div>
+          <p>What sets up software on your machines. A module changes only what differs.</p>
         </div>
         {canWrite && <button className="primary" onClick={() => go('/modules/new')}><Icon name="plus" /> New module</button>}
       </header>
@@ -80,10 +96,6 @@ function Overview({ mods, error, reload, editBaseline, hub }: { mods: Module[] |
           {updates > 0 && <span className="badge upd-avail" title={`${plural(updates, 'module')} in the workspace ${updates === 1 ? 'has' : 'have'} a newer version in the hub`}>{plural(updates, 'update')}</span>}</a>}
       </div>
       {hub && !limited ? <HubView onChanged={reload} /> : <>
-      {updates > 0 && (
-        <p className="status-line warn-text"><Led tone="warn" />{plural(updates, 'module')} {updates === 1 ? 'has' : 'have'} a newer version in the hub.{' '}
-          <button className="link" onClick={() => { setFilter('updates'); setView('catalog') }}>Show {updates === 1 ? 'it' : 'them'}</button> · <a href="#/updates">Review on the Updates page</a></p>
-      )}
       {mods && !list.length && (
         <Card>
           <Empty title="No modules yet" action={!limited && <button onClick={() => go('/modules/~hub')}><Icon name="cloud" /> Browse the hub</button>}>
@@ -92,39 +104,17 @@ function Overview({ mods, error, reload, editBaseline, hub }: { mods: Module[] |
         </Card>
       )}
 
-      <div className="tiles">
-        <Tile label="Modules" value={list.length} sub={`${list.length - own} from the hub · ${own} own`} icon="puzzle" onClick={() => setFilter('all')} />
-        <Tile label="In use" value={list.filter((m) => m.used_by.length).length} sub={`on ${machines.size} machine${machines.size === 1 ? '' : 's'}`} icon="server" onClick={() => setView('matrix')} />
-        <Tile label="Baseline" value={list.filter((m) => m.in_baseline).length} sub="modules every machine gets" icon="shield" onClick={() => setFilter('baseline')} />
-        <Tile label="Attention" value={invalid + drifting} sub={`${invalid} invalid · ${drifting} with drift`} icon="alert" tone={invalid + drifting ? 'warn' : undefined} onClick={() => setFilter('issues')} />
-      </div>
+      {mods && <BaselineCard mods={list} onSaved={reload} startEditing={editBaseline} />}
 
-      <BaselineCard mods={list} onSaved={reload} startEditing={editBaseline} />
-
-      <div className="toolbar mods-toolbar">
-        <input className="search" placeholder="Search name, description, input…" value={query} onChange={(e) => setQuery(e.target.value)} />
-        <div className="chips">
-          {FILTERS.map(([f, label, fn]) => (
-            <button key={f} className={filter === f ? 'pill active' : 'pill'} onClick={() => setFilter(f)}>{label} <span className="muted">{list.filter(fn).length}</span></button>
-          ))}
-        </div>
-        <div className="segmented">
-          <button className={view === 'catalog' ? 'active' : ''} onClick={() => setView('catalog')}><Icon name="grid" size={14} /> Catalog</button>
-          <button className={view === 'matrix' ? 'active' : ''} onClick={() => setView('matrix')}><Icon name="server" size={14} /> Machines × modules</button>
-          <button className={view === 'map' ? 'active' : ''} onClick={() => setView('map')}><Icon name="map" size={14} /> Dependencies</button>
-        </div>
-      </div>
-      <div className="chips cat-chips">
-        <button className={!category ? 'pill active' : 'pill'} onClick={() => setCategory('')}>Every category</button>
-        {categories.map((c) => {
-          const [icon, color] = categoryLook(c)
-          return (
-            <button key={c} className={category === c ? 'pill active' : 'pill'} onClick={() => setCategory(category === c ? '' : c)}>
-              <span className={`dot c-${color}`} /> <Icon name={icon} size={13} /> {c} <span className="muted">{list.filter((m) => m.category === c).length}</span>
-            </button>
-          )
-        })}
-      </div>
+      {list.length > 0 && (
+        <CatalogFilter query={query} onQuery={setQuery} label="Search the modules" placeholder="Search name, description, input…"
+          show={filter} onShow={(f) => setFilter(f as Filter)} options={FILTERS.map(([f, label, fn]) => [f, label, list.filter(fn).length])}
+          category={category} onCategory={setCategory} categories={categories}>
+          <div className="segmented" role="group" aria-label="View">
+            {VIEWS.map(([v, icon, label]) => <button key={v} className={view === v ? 'active' : ''} aria-pressed={view === v} onClick={() => setView(v)}><Icon name={icon} size={14} /> {label}</button>)}
+          </div>
+        </CatalogFilter>
+      )}
 
       {mods === null && <p className="muted">Loading…</p>}
       {mods && list.length > 0 && !shown.length && <p className="muted">No module matches. <button className="link" onClick={() => { setQuery(''); setFilter('all'); setCategory('') }}>Reset the filters</button></p>}
@@ -142,19 +132,6 @@ function Overview({ mods, error, reload, editBaseline, hub }: { mods: Module[] |
       {view === 'map' && shown.length > 0 && <Card><DependencyMap mods={every.filter(matches)} /></Card>}
       </>}
     </>
-  )
-}
-
-function Tile({ label, value, sub, icon, tone, onClick }: { label: string; value: number; sub: string; icon: string; tone?: 'warn'; onClick?: () => void }) {
-  return (
-    <button className={tone ? `tile tile-btn ${tone}` : 'tile tile-btn'} onClick={onClick}>
-      <div className="tile-icon"><Icon name={icon} size={18} /></div>
-      <div>
-        <div className="tile-value">{value}</div>
-        <div className="tile-label">{label}</div>
-        <div className="muted small">{sub}</div>
-      </div>
-    </button>
   )
 }
 
@@ -189,15 +166,11 @@ function ModuleCard({ m }: { m: Module }) {
       {does && <div className="mod-does" title={does}>{does}</div>}
       <div className="mod-meta">
         <SourceBadges m={m} />
+        {m.requires.map((r) => <span key={r} className="chip">needs {r}</span>)}
+        {m.conflicts.map((r) => <span key={r} className="chip conflict">not with {r}</span>)}
         <span className="grow" />
         {m.ports.length > 0 && <span title="Ports"><Icon name="plug" size={12} />{m.ports.map((p) => p.port).join(', ')}</span>}
       </div>
-      {(m.requires.length > 0 || m.conflicts.length > 0) && (
-        <div className="chips small">
-          {m.requires.map((r) => <span key={r} className="chip">needs {r}</span>)}
-          {m.conflicts.map((r) => <span key={r} className="chip conflict">not with {r}</span>)}
-        </div>
-      )}
     </a>
   )
 }
@@ -350,43 +323,30 @@ function BaselineCard({ mods, onSaved, startEditing }: { mods: Module[]; onSaved
   const [editing, setEditing] = useState(!!startEditing)
   const load = () => api.baseline().then((r) => { setB(r.baseline); setSecretsSet(r.secrets_set) }).catch(() => {})
   useEffect(() => { load() }, [])
-  if (!b) return null
+  if (!b || (!mods.length && !b.modules.length && !editing)) return null
   const byId = new Map(mods.map((m) => [m.id, m]))
   const ordered = [...b.modules].sort((x, y) => (byId.get(x.id)?.order ?? 50) - (byId.get(y.id)?.order ?? 50))
   return (
     <section className={b.enabled ? 'card baseline' : 'card baseline off'}>
-      <div className="baseline-head">
-        <div className="baseline-title">
-          <span className="mod-icon c-green" style={{ width: 36, height: 36 }}><Icon name="shield" size={20} /></span>
-          <div>
-            <h2>Baseline</h2>
-            <div className="muted small">{b.enabled ? 'Every machine gets these modules first, before its own.' : 'Off: machines only get their own modules.'}
-              {b.exclude.length > 0 && <> Not on: {b.exclude.join(', ')}.</>}</div>
-          </div>
-        </div>
-        <div className="row gap center">
-          <Badge tone={b.enabled ? 'ok' : 'neutral'}>{b.enabled ? 'on' : 'off'}</Badge>
-          {canWrite && <button onClick={() => setEditing(true)}><Icon name="edit" size={14} /> Edit baseline</button>}
-        </div>
-      </div>
-      <div className="flow">
-        {ordered.map((sel, i) => {
-          const m = byId.get(sel.id)
-          const set = Object.keys(sel.inputs).length
-          return (
-            <div key={moduleKey(sel)} className="flow-item">
-              {i > 0 && <span className="flow-arrow"><Icon name="arrow" size={16} /></span>}
-              <a className="flow-node" href={`#/modules/${encodeURIComponent(sel.id)}`}>
-                {m ? <ModIcon m={m} size={14} /> : <Icon name="alert" />}
-                <div>
-                  <strong>{moduleLabel(moduleKey(sel), m?.name)}</strong>
-                  <div className="muted small">{m ? `${m.step_info.length} steps` : 'unknown module'}{set ? ` · ${set} value${set === 1 ? '' : 's'} set` : ''}</div>
-                </div>
+      <div className="baseline-row">
+        <h2><Icon name="shield" size={16} /> Baseline</h2>
+        {!b.enabled && <Badge>off</Badge>}
+        <div className="flow grow">
+          {ordered.map((sel) => {
+            const m = byId.get(sel.id)
+            const set = Object.keys(sel.inputs).length
+            return (
+              <a key={moduleKey(sel)} className="chip" href={`#/modules/${encodeURIComponent(sel.id)}`} title={set ? `${plural(set, 'value')} set in the baseline` : undefined}>
+                {m ? <ModIcon m={m} size={12} /> : <Icon name="alert" size={12} />} {moduleLabel(moduleKey(sel), m?.name)}
               </a>
-            </div>
-          )
-        })}
-        {!ordered.length && <span className="muted small">No modules yet. Add the ones every machine should have, e.g. Timezone, APT packages, Unattended upgrades.</span>}
+            )
+          })}
+          <span className="muted small">{!b.enabled ? 'Machines get only their own modules.'
+            : ordered.length ? 'on every machine, in this order, before its own'
+              : 'No modules yet: those every machine should have, such as Timezone or Unattended upgrades.'}
+            {b.exclude.length > 0 && <> Not on: {b.exclude.join(', ')}.</>}</span>
+        </div>
+        {canWrite && <button className="small" onClick={() => setEditing(true)}><Icon name="edit" size={14} /> Edit baseline</button>}
       </div>
       {editing && <BaselineEditor initial={b} mods={mods} secretsSet={secretsSet} onClose={() => { setEditing(false); if (startEditing) window.history.replaceState(null, '', '#/modules') }}
         onSaved={(nb, ss) => { setB(nb); setSecretsSet(ss); setEditing(false); if (startEditing) window.history.replaceState(null, '', '#/modules'); onSaved() }} />}
@@ -643,25 +603,10 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
               <dt>Version</dt><dd>{hub.version ?? m.version}{hub.update && <> <HubUpdateBadge version={hub.update} /></>}</dd>
               <dt>Source</dt><dd>{sourceLabel(hub.source, sources)} <HubStateBadge state={hub.state} /></dd>
               <dt>Per machine</dt><dd>{m.instances ? <>several copies, told apart by <code>{m.instances}</code></> : 'one copy'}</dd>
-              <dt>Ports</dt><dd className="chips">{m.ports.length ? m.ports.map((p) => <span key={`${p.port}${p.proto}`} className="chip">{p.port}/{p.proto ?? 'tcp'}{p.label ? ` ${p.label}` : ''}</span>) : <span className="muted">none</span>}</dd>
+              {m.requires.length > 0 && <><dt>Needs</dt><dd className="chips">{m.requires.map((r) => <a key={r} className="chip" href={`#/modules/${r}`}>{r}</a>)}</dd></>}
+              {neededBy.length > 0 && <><dt>Needed by</dt><dd className="chips">{neededBy.map((r) => <a key={r.id} className="chip" href={`#/modules/${r.id}`}>{r.id}</a>)}</dd></>}
+              {m.conflicts.length > 0 && <><dt>Not with</dt><dd className="chips">{m.conflicts.map((c) => <a key={c} className="chip conflict" href={`#/modules/${c}`}>{c}</a>)}</dd></>}
             </dl>
-          </Card>
-
-          <Card title="Dependencies">
-            <div className="dep-mini">
-              <div className="dep-col">
-                <span className="muted small">Needs</span>
-                {m.requires.length ? m.requires.map((r) => <a key={r} className="chip" href={`#/modules/${r}`}>{r}</a>) : <span className="muted small">nothing</span>}
-              </div>
-              <Icon name="arrow" />
-              <div className="dep-col center-col"><ModIcon m={m} size={14} /><strong className="small">{m.id}</strong></div>
-              <Icon name="arrow" />
-              <div className="dep-col">
-                <span className="muted small">Needed by</span>
-                {neededBy.length ? neededBy.map((r) => <a key={r.id} className="chip" href={`#/modules/${r.id}`}>{r.id}</a>) : <span className="muted small">nothing</span>}
-              </div>
-            </div>
-            {m.conflicts.length > 0 && <p className="small">Not together with: {m.conflicts.map((c) => <a key={c} className="chip conflict" href={`#/modules/${c}`}>{c}</a>)}</p>}
           </Card>
 
           <Card title={`Used by (${m.used_by.length})`}>
@@ -676,7 +621,7 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
             </div>
             {m.in_baseline && <p className="muted small">In the baseline, so every machine that takes the baseline gets it (<a className="accent" href="#/modules/~baseline">edit baseline</a>).</p>}
           </Card>
-          <UsageCard kind="module" id={m.id} title="Other references" skip={['vm', 'host', 'module']} />
+          <UsageCard kind="module" id={m.id} title="Other references" quiet skip={['vm', 'host', 'module']} />
         </div>
       </div>
     </>

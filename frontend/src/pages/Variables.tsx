@@ -92,6 +92,12 @@ function flatten(d: VarsData): Row[] {
 
 const matches = (q: string, ...parts: unknown[]) => !q || parts.map(fmtValue).join(' ').toLowerCase().includes(q.toLowerCase())
 
+/** Where a value comes from. The last one that says something wins: default, baseline, machine. */
+const SOURCE_HELP: Record<VarSource, string> = {
+  default: "Not set anywhere: the module's default", baseline: 'Set in baseline.yaml', machine: "Set in the machine's file in vms/ or hosts/. Wins over the baseline",
+  app: 'Set by an app', unset: 'No value at all',
+}
+
 // --- page -------------------------------------------------------------------------------------
 export default function Variables({ view: initial }: { view?: string }) {
   const [data, setData] = useState<VarsData | null>(null)
@@ -126,19 +132,12 @@ export default function Variables({ view: initial }: { view?: string }) {
       <header className="page-head">
         <div>
           <h1>Variables</h1>
-          <p className="muted">Every value your modules get, and where it comes from: the module's default, the baseline, or the machine itself. Read-only: click through to change a value. Secrets only show whether they are set and which secret store entry holds them.</p>
+          <p className="muted">Every value your modules get and where it is set. Click through to change one.</p>
         </div>
       </header>
       <ErrorBox error={error} />
       {!data && !error && <p className="muted">Loading…</p>}
       {data && <>
-        <div className="var-legend muted small">
-          <span>Where a value comes from:</span>
-          <SourceTag source="default" /><span>not set anywhere, the module's default</span>
-          <SourceTag source="baseline" /><span>set in <code>baseline.yaml</code></span>
-          <SourceTag source="machine" /><span>set in the machine’s file in <code>vms/</code> or <code>hosts/</code> (wins)</span>
-        </div>
-
         <div className="toolbar var-toolbar">
           <div className="segmented">
             {([['machine', 'server', 'By machine'], ['module', 'puzzle', 'By module'], ['all', 'list', 'All values'], ['context', 'code', 'Settings & templates']] as const).map(([v, icon, label]) => (
@@ -148,8 +147,8 @@ export default function Variables({ view: initial }: { view?: string }) {
           {view !== 'context' && <>
             <input className="search" placeholder="Search key, value, machine…" value={query} onChange={(e) => setQuery(e.target.value)} />
             <div className="chips">
-              {SOURCES.map((s) => (
-                <button key={s} className={sources.has(s) ? 'pill active' : 'pill'} onClick={() => toggleSource(s)}>
+              {SOURCES.filter((s) => counts[s] > 0 || sources.has(s)).map((s) => (
+                <button key={s} title={SOURCE_HELP[s]} aria-pressed={sources.has(s)} className={sources.has(s) ? 'pill active' : 'pill'} onClick={() => toggleSource(s)}>
                   <span className={`dot src-dot-${s}`} /> {SOURCE_LABEL[s]} <span className="muted">{counts[s]}</span>
                 </button>
               ))}

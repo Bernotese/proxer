@@ -31,7 +31,7 @@ export default function CodeBrowser({ initial }: { initial: string }) {
       <header className="page-head">
         <div>
           <h1>Code</h1>
-          <p>The workspace git repository: VMs, images, modules and schedules as plain YAML. Edit by hand or with an AI; see AGENTS.md.</p>
+          <p>The workspace as files: a git repository of plain YAML, for you or an AI to edit.</p>
         </div>
       </header>
       <ErrorBox error={error} />

@@ -18,8 +18,8 @@ export default function HistoryPage({ side, open }: { side: 'changes' | 'audit';
         <div>
           <h1>History</h1>
           {!unknown && <p>{audit
-            ? 'Who changed or started what, newest first: in the web UI, over the API or MCP, on the command line or on a schedule. What a change looked like is in the commit it links to.'
-            : 'Every change made in the UI, through the API or by hand becomes a git commit in the workspace. Open a commit to see its files and what changed in them.'}</p>}
+            ? 'Who changed or started what, newest first.'
+            : 'Every change is a git commit in the workspace. Open one to see what changed.'}</p>}
         </div>
         {admin && (
           <div className="segmented" role="group" aria-label="What to show">

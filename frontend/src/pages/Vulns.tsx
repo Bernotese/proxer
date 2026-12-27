@@ -78,7 +78,7 @@ export default function Vulnerabilities({ reports, busy, onStarted }: { reports:
   if (list.length === 0) {
     return (
       <Card title="Known vulnerabilities">
-        <p className="muted">No scan yet. <strong>Check all now</strong> reads the installed packages and the images of running containers and matches them against OSV.dev (Debian, Ubuntu and Alpine security trackers).</p>
+        <p className="muted">No scan yet. <strong>Check all for updates</strong> reads the installed packages and the images of running containers and matches them against OSV.dev (Debian, Ubuntu and Alpine security trackers).</p>
       </Card>
     )
   }

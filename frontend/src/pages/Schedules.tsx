@@ -30,7 +30,7 @@ export default function Schedules() {
       <header className="page-head">
         <div>
           <h1>Schedules</h1>
-          <p className="muted">When runs start by themselves, next run first. This is the timetable: a job's schedule is edited in the job, an image rebuild on the Images page, and what Proxer checks by itself under <a href="#/checks">Checks</a>.</p>
+          <p className="muted">When runs start by themselves, next one first. Set in the <a href="#/jobs">job</a>, the <a href="#/images">image</a> or under <a href="#/checks">Checks</a>.</p>
         </div>
         {canWrite && <button className="primary" onClick={() => go('/jobs/new')}><Icon name="plus" />New job</button>}
       </header>

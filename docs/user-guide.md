@@ -589,7 +589,7 @@ failure shows up on the channel and in the system log, and never changes a run.
 This card runs the same checks as `proxer doctor`: SSH client and key, admin password, shared
 storage mounted and writable, API token present, Proxmox reachable, node, storage and bridge
 exist, the `proxer` storage has `snippets` and `import`, and at least one built image or static
-template exists. Each failed check shows a hint for fixing it. While there is no machine yet,
+template exists. What is missing is listed with a hint for fixing it, what passed is folded below. While there is no machine yet,
 the Machines page shows the failing checks too, with links to Settings and Images.
 
 ### Static templates
@@ -1330,8 +1330,8 @@ newer version in the hub: the version here, the version there and the state (hub
   the same first number, and the newest of all marked *(major)*. See
   [Take over a newer image version](#take-over-a-newer-image-version).
 
-The tiles at the top add up all machines: machines checked, packages pending, security updates,
-reboots needed, outdated container images and newer image versions. Click a row for the details. The rows of the
+Beside the title are the sums over all machines: how many were checked, and what is pending of packages, security updates,
+reboots, outdated container images and newer image versions. What is zero is left out. Click a row for the details. The rows of the
 Machines page show the same data as a small badge (`↑ 12 updates`, red when security updates are
 among them, and `reboot`).
 
@@ -1482,18 +1482,16 @@ workspace. The **Modules** page has two tabs: **In the workspace** (what you hav
 (what you can install, see [below](#the-hub-install-update-remove)); the Hub tab carries a badge
 with the number of updates. *In the workspace* gives an overview first:
 
-- **Tiles** with the number of modules, how many are in use and on how many machines, the
-  baseline, and modules that need attention (invalid, or with drift on a machine). A click on a
-  tile filters the list (or opens the matrix).
-- The **Baseline** card: the modules every machine gets (see below).
-- A search (name, description, input keys) and **filter chips**: *In use*, *Unused*, *Baseline*,
-  *Own*, *Modified*, *Update available*, *Needs attention*, and one chip per category.
+- Beside the title: how many modules are in use, have an update, or are invalid or drift on a machine. A click shows only those.
+- The **Baseline** line: the modules every machine gets, in their order (see below).
+- One row with the search (name, description, input keys), what to show (*In use*, *Unused*, *Baseline*,
+  *Own*, *Modified*, *Update available*, *Needs attention*, each with its number; what has none is left out) and the category.
 - Three views:
   - **Catalog**: compact cards grouped by category. Each card shows the icon, name and id, a
     one-line description, how many machines use it, where it comes from (**hub**, **modified** or **own
     module**), **update x.y.z** when the hub has a newer version, baseline, invalid or drift badges, its ports, and what it needs or
     conflicts with. One line says what it sets up: the software it installs, the services it runs, how many files it writes.
-  - **Machines × modules**: a row per machine, a column per module in use. **B** = the module
+  - **By machine**: a row per machine, a column per module in use. **B** = the module
     comes from the baseline, a dot = the machine lists it itself (blue when that replaces the
     baseline's values), the small number = values set (not defaults), an amber ring = drift,
     **!** = invalid or a required value is missing. Hover a cell for its values.
@@ -1546,8 +1544,8 @@ The hub is the public catalog Proxer installs modules, images and sets from
   modules into the baseline* there to give them to every machine; it is off unless you tick it.
   The message afterwards names the modules the baseline did not have yet. A set that is complete
   keeps a **Show** button, so its modules can still be put into the baseline later.
-- Search, the chips *Not installed*, *In the workspace*, *Update available* and one chip per
-  category narrow the list. A card shows the newest version, the version in the workspace with
+- The search, the choice *Not installed*, *In the workspace* or *Update available*, and the category
+  narrow the list. The sets are left out while a state or a category is chosen. A card shows the newest version, the version in the workspace with
   its label, and what the module needs. A module that needs a newer Proxer says so and cannot be
   installed.
 

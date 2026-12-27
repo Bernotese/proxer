@@ -38,5 +38,12 @@ export type SettingsDraft = ReturnType<typeof useSettingsDraft>
 
 /** Scrolls to the card `s-<section>` an address names (#/settings/engine), once the page has it. */
 export function useSection(section: string | undefined, ready = true) {
-  useEffect(() => { if (section && ready) document.getElementById(`s-${section}`)?.scrollIntoView?.({ block: 'start' }) }, [section, ready])
+  useEffect(() => { if (section && ready) openSection(section)?.scrollIntoView?.({ block: 'start' }) }, [section, ready])
+}
+
+/** The section to jump to, opened when it is folded. */
+export function openSection(id: string) {
+  const el = document.getElementById(`s-${id}`)
+  el?.querySelector<HTMLDetailsElement>(':scope > details.card-fold')?.setAttribute('open', '')
+  return el
 }

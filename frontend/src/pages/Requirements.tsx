@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { api } from '../api'
 import { FeatureFacts } from '../components/GoodToKnow'
 import { Card, ErrorBox, Led, PageSkeleton, type Tone } from '../components/ui'
@@ -32,7 +32,7 @@ export default function Requirements() {
       <header className="page-head">
         <div>
           <h1>Requirements</h1>
-          <p>What each function of Proxer needs, what is still missing, and what to know before you rely on it.{!limited && <> Whether Proxer itself is ready for the first machine is under <a href="#/settings/ready">Ready to deploy?</a></>}</p>
+          <p>What each function needs and what is still missing.{!limited && <> Proxer itself: <a href="#/settings/ready">Ready to deploy?</a></>}</p>
         </div>
         <button disabled={busy} onClick={again}>{busy ? 'Checking…' : 'Check again'}</button>
       </header>
@@ -41,8 +41,7 @@ export default function Requirements() {
         {GROUPS.map((g) => {
           const list = (features ?? []).filter((f) => f.state === g.state)
           return list.length > 0 && (
-            <Card key={g.state} title={g.title}>
-              <p className="muted small">{g.about}</p>
+            <Group key={g.state} title={g.title} count={list.length} about={g.about} closed={g.state === 'ready'}>
               {list.map((f) => (
                 <details key={f.id} className="need-row" open={g.state === 'missing' || undefined}>
                   <summary>
@@ -54,10 +53,16 @@ export default function Requirements() {
                   <p className="small"><a href={f.href}>Open the page</a></p>
                 </details>
               ))}
-            </Card>
+            </Group>
           )
         })}
       </div>
     </>
   )
+}
+
+/** What is ready needs no look: it stays closed, with its number. */
+function Group({ title, count, about, closed, children }: { title: string; count: number; about: string; closed: boolean; children: ReactNode }) {
+  if (!closed) return <Card title={title}><p className="muted small">{about}</p>{children}</Card>
+  return <section className="card"><details className="card-fold"><summary><h2>{title}</h2><span className="muted small">{count}</span></summary>{children}</details></section>
 }

@@ -54,7 +54,7 @@ export default function ImportVms() {
         <div>
           <a className="muted small" href="#/machines">← Machines</a>
           <h1>Import from Proxmox</h1>
-          <p className="muted">Take VMs and containers that already exist on Proxmox into the spec. The import writes one file per machine and links it by its ID; it changes nothing on Proxmox, and the machine keeps running as it is.</p>
+          <p className="muted">Takes machines that already exist on Proxmox into the workspace. Nothing changes on Proxmox.</p>
         </div>
         {!preview && <button onClick={load}><Icon name="loop" /> Refresh</button>}
       </header>

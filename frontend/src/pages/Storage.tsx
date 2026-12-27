@@ -17,7 +17,7 @@ export default function Storage({ only }: { only?: string }) {
   const data = useConnections('nas')
   return (
     <ConnectionPage title="Storage" path="storage" only={only} data={data} kind="nas"
-      intro="Where the disks of your machines are, and the datasets and shares on your NAS. A change on the NAS is saved first and reaches it with the next apply."
+      intro="The storages of Proxmox, the disks of your machines, and the NAS."
       empty={{ title: 'No NAS connected', text: 'Connect TrueNAS, and Proxer shows its state here and manages the datasets, volumes and shares your machines use.' }}
       help={{ check: 'Compare the datasets and shares on the NAS with what Proxer wants. Changes nothing.', apply: 'Create and update the datasets, volumes and shares; remove Proxer’s own shares that are no longer wanted (their files stay). Conflicts are left alone, data is never deleted.' }}
       before={only ? undefined : <><ProxmoxStorages /><MachineDisks /></>}>

@@ -57,7 +57,7 @@ export default function Checks() {
       <header className="page-head">
         <div>
           <h1>Checks</h1>
-          <p className="muted">What Proxer looks at by itself, again and again. A change here is saved at once, with a commit. When runs start is under <a href="#/schedules">Schedules</a>, who is told under <a href="#/notifications">Notifications</a>.</p>
+          <p className="muted">What Proxer looks at by itself, again and again. When runs start is under <a href="#/schedules">Schedules</a>, who is told under <a href="#/notifications">Notifications</a>.</p>
         </div>
       </header>
       <ErrorBox error={error ?? loading} />

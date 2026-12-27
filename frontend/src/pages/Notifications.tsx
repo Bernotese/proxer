@@ -20,7 +20,7 @@ export default function Notifications() {
   return (
     <>
       <header className="page-head">
-        <div><h1>Notifications</h1><p>Where Proxer reports problems and news by itself. Messages hold names, a status and a link, never log output. What it checks by itself is under <a href="#/checks">Checks</a>. Saving makes a commit.</p></div>
+        <div><h1>Notifications</h1><p>Where Proxer reports problems and news. What it looks at is under <a href="#/checks">Checks</a>.</p></div>
         <SettingsSave draft={draft} />
       </header>
       <ErrorBox error={error} />

@@ -99,6 +99,7 @@ export default function Secrets({ selected }: { selected?: string }) {
     for (const m of items ?? []) if (env === 'all' || m.env === env) c[m.kind] = (c[m.kind] ?? 0) + 1
     return c
   }, [items, env])
+  const creators = new Set((items ?? []).map((m) => creatorOf(m.created_by)))
   const expiring = (items ?? []).filter((m) => { const x = expiry(m); return x && x.tone !== 'ok' }).length
 
   const saved = (m: SecretMeta) => { setEditing(null); load(); go(`/secrets/${m.name}`) }
@@ -108,8 +109,7 @@ export default function Secrets({ selected }: { selected?: string }) {
       <header className="page-head">
         <div>
           <h1>Secrets</h1>
-          <p className="muted">Passwords, tokens, certificates and keys, encrypted in <code>.proxer/vault.enc</code> and grouped into environments with their own access rules.
-            Use one anywhere in a module input or pipeline as <code>{'${secret:name}'}</code>; with <code>{'${secret:name|generate}'}</code> a job creates it when it is missing.</p>
+          <p className="muted">Passwords, tokens, certificates and keys, stored encrypted. An environment says who may use them.</p>
         </div>
         <div className="row gap">
           {me?.admin && <button onClick={() => setEnvEditing('new')}><Icon name="plus" />Environment</button>}
@@ -152,19 +152,19 @@ export default function Secrets({ selected }: { selected?: string }) {
         <>
           <div className="toolbar">
             <input className="search" placeholder="Filter by name, description, tag" value={query} onChange={(e) => setQuery(e.target.value)} />
-            <div className="segmented">
+            {(Object.keys(counts).length > 1 || kind !== 'all') && <div className="segmented">
               <button className={kind === 'all' ? 'active' : ''} onClick={() => setKind('all')}>All</button>
               {KINDS.filter((k) => counts[k]).map((k) => (
                 <button key={k} className={kind === k ? 'active' : ''} onClick={() => setKind(k)}>{KIND_LABEL[k]} <span className="muted small">{counts[k]}</span></button>
               ))}
-            </div>
-            <div className="segmented">
+            </div>}
+            {(creators.size > 1 || creator !== 'all') && <div className="segmented">
               {(['all', 'user', 'job', 'token'] as Creator[]).map((c) => (
                 <button key={c} className={creator === c ? 'active' : ''} onClick={() => setCreator(c)}>
                   {{ all: 'Anyone', user: 'By people', job: 'By jobs', token: 'By tokens' }[c]}
                 </button>
               ))}
-            </div>
+            </div>}
           </div>
           <div className="vault-layout">
             <Card>
