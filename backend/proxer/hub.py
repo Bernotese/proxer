@@ -823,8 +823,8 @@ class Hub:
                 rank = 0 if words and hit["id"] == " ".join(words) else 1 if all(w in title for w in words) else 2
                 found.append((rank, SEARCH_KINDS.index(k), hit["id"], hit))
         categories = Counter(h["category"] for *_, h in found if h["category"])
-        if category:
-            found = [f for f in found if f[3]["category"].lower() == category.strip().lower()]
+        if wanted := (category or "").strip().lower():
+            found = [f for f in found if f[3]["category"].lower() == wanted]
         found.sort(key=lambda f: f[:3])
         return {"total": len(found), "offset": offset, "hits": [h for *_, h in found[offset:offset + limit]],
                 "kinds": dict(Counter(h["kind"] for *_, h in found)),

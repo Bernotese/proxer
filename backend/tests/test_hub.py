@@ -958,6 +958,8 @@ def test_search_filters(full):
     assert ids(full.search(kind="images")) == ["images/tiny"]
     assert ids(full.search("hello", kind="sets")) == []
     assert ids(full.search(category="test")) == ["modules/from-the-future", "modules/hello"]
+    assert ids(full.search(category=" Test ")) == ["modules/from-the-future", "modules/hello"]
+    assert full.search(category=" ")["total"] == 6  # nothing to filter by
     # the other categories stay in view, so the caller can go on from here
     assert [c["category"] for c in full.search(category="Web")["categories"]] == ["Documents", "Test", "Web"]
     assert full.search(category="Web")["kinds"] == {"modules": 1}
