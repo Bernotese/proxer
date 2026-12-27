@@ -1,7 +1,7 @@
 # CI/CD
 
 The checks are a GitHub Actions workflow, `.github/workflows/ci.yml`, on GitHub's hosted runners
-(`ubuntu-latest`) with Python 3.12 and Node 22.
+(`ubuntu-latest`) with Python 3.12 and Node 26.
 
 | Stage | Job | What it checks |
 |---|---|---|

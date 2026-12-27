@@ -21,7 +21,7 @@ concurrency:
 
 env:
   PYTHON_VERSION: "3.12"
-  NODE_VERSION: "22"
+  NODE_VERSION: "26"
   UV_VERSION: "0.14.0" # writes backend/requirements.lock (make lock)
   PIP_AUDIT_VERSION: "2.10.1"
 

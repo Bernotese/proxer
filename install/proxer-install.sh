@@ -34,7 +34,7 @@
 #                            (for a port below 1024, e.g. 443 and 80, the service gets
 #                            CAP_NET_BIND_SERVICE and nothing else)
 #                            (an existing install keeps its ports and TLS setting unless named here)
-#   PROXER_NODE_MAJOR        Node.js major used to build the UI (default: 22)
+#   PROXER_NODE_MAJOR        Node.js major used to build the UI (default: 26)
 #   PROXER_ROLLBACK_KEEP     how many rollback points to keep (default: 2)
 #   PROXER_SEED_ENDPOINT, PROXER_SEED_NODE, PROXER_SEED_STORAGE, PROXER_SEED_BRIDGE, PROXER_SEED_POOL
 #                            first-run settings written to proxer.yaml (only on a new workspace)
@@ -59,7 +59,7 @@ PROXER_TLS="${PROXER_TLS:-}"
 PROXER_ROLLBACK_KEEP="${PROXER_ROLLBACK_KEEP:-2}"
 # Internal: the source commit before this update, handed on when the fetched installer takes over.
 PREV_COMMIT="${PROXER_PREV_COMMIT:-}"
-PROXER_NODE_MAJOR="${PROXER_NODE_MAJOR:-22}"
+PROXER_NODE_MAJOR="${PROXER_NODE_MAJOR:-26}"
 
 APP_DIR=/opt/proxer
 SRC_DIR="$APP_DIR/src"
@@ -992,7 +992,7 @@ motd() {
   Check:    proxer doctor             Backup: proxer backup (daily timer, $DATA_DIR/backups)
   Version:  PROXER_VERSION=X.Y.Z proxer-update pins a release
   API:      proxer token create NAME  (then: curl -H "Authorization: Bearer pxr_..." .../api/vms)
-  Workspace (git: vms/, images/, modules/, schedules.yaml): $WORKSPACE
+  Workspace (git: vms/, images/, modules/, jobs/): $WORKSPACE
 
 EOF
 }
