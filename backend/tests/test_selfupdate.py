@@ -6,6 +6,8 @@ import importlib.util
 import json
 import os
 import re
+import signal
+import subprocess
 import time
 from datetime import datetime
 from pathlib import Path
@@ -43,10 +45,11 @@ class Box:
         self.venv = tmp / "venv"
         self.install_version("0.12.0")
         user = __import__("pwd").getpwuid(os.getuid()).pw_name
-        self.runs = True
+        self.runs, self.stopping = True, False
         for name, value in {"REQUEST_DIR": str(self.spots.requests), "STATE_DIR": self.spots.state,
                             "WRAPPER": self.i.paths.wrapper, "GIT_CONFIG": self.i.paths.src / ".git" / "config",
-                            "VENV": self.venv, "SERVICE_USER": user, "service_runs": lambda: self.runs}.items():
+                            "VENV": self.venv, "SERVICE_USER": user, "service_runs": lambda: self.runs,
+                            "shuts_down": lambda: self.stopping}.items():
             monkeypatch.setattr(self.root, name, value)
         self.seen = tmp / "seen"
 
@@ -216,6 +219,21 @@ def test_an_update_that_hangs_is_ended(box: Box, monkeypatch):
     assert box.root.main() == 1 and time.time() - t0 < 20
     st = box.status()
     assert "took longer" in st["error"] and st["rollback"] == "done"
+
+
+def test_the_container_shuts_down_in_the_middle(box: Box):
+    """The files are back and the service starts with the container: that is no failed rollback."""
+    box.wrapper("trap 'exit 143' TERM\ntrap 'echo \" ! going back to the rollback point x\"' EXIT\n"
+                "kill -TERM $PPID\nfor _ in $(seq 100); do sleep 0.1; done")
+    box.runs, box.stopping = False, True
+    before = signal.getsignal(signal.SIGTERM)
+    try:
+        box.request.write_text("0.13.0\n")
+        assert box.root.main() == 1
+    finally:
+        signal.signal(signal.SIGTERM, before)
+    st = box.status()
+    assert "container was shut down" in st["error"] and st["rollback"] == "done"
 
 
 def test_the_log_holds_no_secrets_and_ends_somewhere(box: Box, monkeypatch):
@@ -532,7 +550,6 @@ def test_installer_and_program_agree():
 @pytest.mark.parametrize("sig", ["TERM", "HUP", "INT"])
 def test_an_installer_that_is_ended_goes_back(tmp_path: Path, sig: str):
     """bash runs the EXIT trap with exit code 0 when a signal ends it: that is still a failure."""
-    import subprocess
     tool = tmp_path / "proxer-rollback"
     tool.write_text(f"#!/bin/bash\necho \"$@\" >'{tmp_path}/called'\n")
     tool.chmod(0o755)
@@ -542,3 +559,27 @@ def test_an_installer_that_is_ended_goes_back(tmp_path: Path, sig: str):
                                          f"kill -{sig} $$; sleep 5"], capture_output=True, text=True, timeout=30)
     assert done.returncode > 128, done
     assert (tmp_path / "called").read_text() == "--yes --no-backup p1\n"
+
+
+@pytest.mark.parametrize(("system", "starts"), [("stopping", False), ("running", True)])
+def test_a_rollback_while_the_container_shuts_down(tmp_path: Path, system: str, starts: bool):
+    """systemd starts nothing any more then: the files go back, and the service comes with the next start."""
+    text = (INSTALL / "proxer-rollback.sh").read_text().replace('\nmain "$@"', "")
+    for folder in ("/opt/proxer", "/etc/proxer", "/var/lib/proxer-rollback", "/var/lib/proxer"):
+        text = text.replace(f"={folder}\n", f"={tmp_path}{folder}\n")
+    text = text.replace(" -C /\n", f" -C '{tmp_path}/empty'\n")
+    # it deletes folders: only those of this test
+    assert not re.search(rf"^\w+=(?!{re.escape(str(tmp_path))})/|-C /$", text, re.M)
+    point = tmp_path / "var/lib/proxer-rollback/p1"
+    point.mkdir(parents=True)
+    (point / "meta").write_text("version=0.12.0\n")
+    (tmp_path / "empty").mkdir()
+    subprocess.run(["tar", "-czf", point / "files.tar.gz", "-C", tmp_path / "empty", "."], check=True)
+    (tmp_path / "r.sh").write_text(
+        text + f"\nsystemctl() {{ echo \"$*\" >>'{tmp_path}/calls'\n"
+        f"  [[ $1 != is-system-running ]] || echo {system}; }}\n"
+        "sleep() { :; }\nrestore p1\n")
+    done = subprocess.run(["bash", tmp_path / "r.sh"], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done
+    assert ("start proxer.service" in (tmp_path / "calls").read_text().splitlines()) is starts
+    assert ("starts with the container" in done.stdout) is not starts

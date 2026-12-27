@@ -141,6 +141,12 @@ def service_runs() -> bool:
     return subprocess.run(["systemctl", "is-active", "-q", "proxer.service"], check=False).returncode == 0
 
 
+def shuts_down() -> bool:
+    """The container stops: systemd starts no service any more, the next start of the container does."""
+    said = subprocess.run(["systemctl", "is-system-running"], check=False, capture_output=True, text=True).stdout
+    return said.strip() == "stopping"
+
+
 # --- state and log -------------------------------------------------------------------------------
 def started_ticks(pid: int) -> int:
     """When a process started, in ticks since boot: with the pid it names one process, not a later one."""
@@ -202,16 +208,28 @@ def run_update(version: str, state: State) -> tuple[int, dict]:
     following the latest release. Returns its exit code and what its output said."""
     env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root", "LC_ALL": "C.UTF-8",
            "PROXER_VERSION": version, "PROXER_TRACK": "latest", "PROXER_VERIFY": "require"}
-    seen = {"error": "", "rollback": "none", "timeout": False}
+    seen = {"error": "", "rollback": "none", "timeout": False, "stopped": False}
     log = state.open_log()  # before anything is changed; from here on no write may end this program
+    proc: subprocess.Popen | None = None
+
+    def end(sig: int) -> None:
+        if proc:
+            try:
+                os.killpg(proc.pid, sig)
+            except ProcessLookupError:
+                pass
+
+    def stopped(*_: object) -> None:
+        seen["stopped"] = True
+        end(signal.SIGTERM)
+
+    # the container shuts down: the installer rolls back or is ended with this service
+    signal.signal(signal.SIGTERM, stopped)
     proc = subprocess.Popen([str(WRAPPER)], env=env, cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, start_new_session=True)
 
-    def end(sig: int) -> None:
-        try:
-            os.killpg(proc.pid, sig)
-        except ProcessLookupError:
-            pass
+    if seen["stopped"]:  # in the moment before there was a process to end
+        end(signal.SIGTERM)
 
     def too_long() -> None:
         seen["timeout"] = True
@@ -221,8 +239,6 @@ def run_update(version: str, state: State) -> tuple[int, dict]:
     for t in timers:
         t.daemon = True
         t.start()
-    # the container shuts down: the installer rolls back or is ended with this service
-    signal.signal(signal.SIGTERM, lambda *_: end(signal.SIGTERM))
     written = 0
     with log as out:
         assert proc.stdout is not None
@@ -268,11 +284,13 @@ def outcome(before: str, version: str, code: int, seen: dict) -> dict:
         f"proxer-update ended with exit code {code}"
     if seen["timeout"]:
         error = f"the update took longer than {TIMEOUT // 60} minutes and was ended"
+    elif seen["stopped"] and code != 0:
+        error = "the update was stopped from outside, for example because the container was shut down"
     elif code == 0:
         error = f"the update went through, but Proxer {now or '(unknown)'} is installed" if now != version else \
             "the update went through, but proxer.service does not run"
     rollback = seen["rollback"]
-    if rollback == "done" and (now != before or not runs):
+    if rollback == "done" and (now != before or not (runs or shuts_down())):
         rollback = "failed"
     return {"state": "failed", "installed": now, "error": error, "rollback": rollback}
 

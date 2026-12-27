@@ -98,6 +98,11 @@ restore() {
   fi
 
   systemctl daemon-reload
+  # The container shuts down: systemd starts nothing any more. The files are back, the service comes with the next start.
+  if [[ "$(systemctl is-system-running 2>/dev/null || true)" == stopping ]]; then
+    msg_ok "Proxer $(meta "$name" version) is back and starts with the container (rollback point $name)"
+    return 0
+  fi
   systemctl start proxer.service
   [[ ! -f /etc/systemd/system/proxer-backup.timer ]] || systemctl start proxer-backup.timer 2>/dev/null || true
   # Running for a few seconds in a row: a service that crashes on start is restarted by systemd
