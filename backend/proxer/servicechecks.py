@@ -223,7 +223,7 @@ class ServiceMonitor:
         while not self._stop.wait(self.tick):
             try:
                 self.run_due()
-            except Exception as e:  # noqa: BLE001 - the monitor must keep going
+            except Exception as e:  # the monitor must keep going
                 log.warning("service checks failed: %s", type(e).__name__, exc_info=True)
 
     def worked_on(self, name: str) -> bool:
@@ -256,6 +256,6 @@ class ServiceMonitor:
         try:
             # Answers a run that started meanwhile may have disturbed are thrown away.
             return self.engine.ask_services(NullReporter(), name, keep=lambda: not self.worked_on(name)) or []
-        except Exception as e:  # noqa: BLE001 - one machine must not end the round for the others
+        except Exception as e:  # one machine must not end the round for the others
             log.warning("service checks of %s failed: %s", name, type(e).__name__, exc_info=True)
             return []

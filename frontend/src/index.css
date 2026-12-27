@@ -640,11 +640,7 @@ button.commit-hash:hover { text-decoration: underline; }
 .token-secret { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
 
 /* --- Updates page and update badges (pages/Updates.tsx) ------------------------------------ */
-.upd-tile { padding: 12px 16px; display: flex; flex-direction: column; gap: 2px; border-right: 1px solid var(--rule); position: relative; }
-.upd-tile:last-child { border-right: none; }
 .upd-tile-value { font-size: 26px; font-weight: 700; line-height: 1.1; }
-.upd-tile-warn .upd-tile-value { color: var(--warn-ink); }
-.upd-tile-bad .upd-tile-value { color: var(--crit-ink); }
 .upd-table td { vertical-align: top; }
 .upd-row { cursor: pointer; }
 .upd-caret { width: 18px; padding-right: 0; }

@@ -209,7 +209,7 @@ class Renamer:
             try:
                 job = self.runner.submit("vm-rename", j["new"], {"old": j["old"]}, source=str(j.get("source") or "ui"),
                                          actor=j.get("actor"))
-            except Exception as e:  # noqa: BLE001 - an apply and a dns-apply do the same
+            except Exception as e:  # an apply and a dns-apply do the same
                 log.warning("the run for the new name %s did not start: %s", j["new"], e)
                 if commit is not None:  # somebody is there to be told
                     self.journal.unlink(missing_ok=True)

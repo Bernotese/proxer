@@ -7,7 +7,6 @@ API: the REST API under ``/api2/json`` on port 8007, checked against 4.2:
                                                    API token: Authorization: PBSAPIToken=user@realm!name:secret
     GET  /version, /nodes/localhost/status, /access/permissions
     GET  /admin/datastore/<store>/status?verbose=true -> {total, used, avail, "gc-status": {...}}
-    GET  /admin/datastore/<store>/snapshots     -> [{"backup-type", "backup-id", "backup-time", size, verification}]
     GET  /admin/gc, /admin/prune, /admin/verify -> [{store, id, "last-run-state", "last-run-endtime", "next-run"}]
     GET, PUT /config/datastore/<store>          {"gc-schedule", "verify-new", delete: [...]}
     GET, POST, PUT /config/prune, /config/verify   [{id, store, schedule, "keep-daily", ...}]
@@ -214,10 +213,6 @@ class ProxmoxBackupServer(Provider):
 
     def node(self) -> dict:
         return self._req("GET", "/nodes/localhost/status", "reading the state of the server") or {}
-
-    def snapshots(self) -> list[dict]:
-        rows = self._req("GET", f"/admin/datastore/{self.store}/snapshots", "listing the backups")
-        return [r for r in rows or [] if isinstance(r, dict)]
 
     def runs(self) -> dict[str, dict | None]:
         """The last and next run of garbage collection, prune and verify jobs of the datastore."""

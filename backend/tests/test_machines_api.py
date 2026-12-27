@@ -328,7 +328,7 @@ def test_what_a_rename_refuses(shop):
     assert "restore" in rename(c, "web01", "shop01", 409)["detail"]
     (c.ws / ".proxer/restores/web01.json").unlink()
     with c.main.runner._lock:
-        c.main.runner.jobs["busy"] = busy = c.main.jobs_job = type(next(iter(c.main.runner.jobs.values())))(
+        c.main.runner.jobs["busy"] = busy = type(next(iter(c.main.runner.jobs.values())))(
             id="busy", action="plan", status="running")
     rename(c, "web01", "shop01", 409)
     busy.status = "succeeded"

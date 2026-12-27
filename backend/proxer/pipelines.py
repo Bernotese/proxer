@@ -241,7 +241,7 @@ def run_pipeline(job: Any, engine: Engine, jd: JobDef, params: dict[str, Any]) -
             except (EngineError, ProxmoxError, ValueError) as e:
                 job.log(f"✘ {step.name}: {e}")
                 step_ok = False
-            except Exception as e:  # noqa: BLE001 - one broken step must not hide the rest of the report
+            except Exception as e:  # one broken step must not hide the rest of the report
                 job.log(f"✘ {step.name}: internal error: {e!r}")
                 log.exception("job %s: internal error in step %s (%s)", getattr(job, "id", "-"), step.name,
                               step.action)

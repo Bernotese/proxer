@@ -287,7 +287,7 @@ class ReleaseWatch:
                 with self._changing() as data:
                     data.update(looked=self.now(), ok=status["remote"]["ok"])
                 self.tell(status)
-            except Exception:  # noqa: BLE001 - a background look must never take the service down
+            except Exception:  # a background look must never take the service down
                 log.exception("the look for a new release failed")
 
     def tell(self, status: dict[str, Any]) -> None:

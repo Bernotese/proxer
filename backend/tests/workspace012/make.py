@@ -19,11 +19,11 @@ import yaml
 
 sys.path.insert(0, ".")
 
-import proxer  # noqa: E402
-from proxer.engine.modules import BUILTIN_DIR, order_modules, plan_lines, resolve_inputs, vm_context  # noqa: E402
-from proxer.models import VM, Host, ModuleSelection  # noqa: E402
-from proxer.store import Store  # noqa: E402
-from proxer.vault import Vault  # noqa: E402
+import proxer
+from proxer.engine.modules import BUILTIN_DIR, order_modules, plan_lines, resolve_inputs, vm_context
+from proxer.models import VM, Host, ModuleSelection
+from proxer.store import Store
+from proxer.vault import Vault
 
 HERE = Path(__file__).parent
 

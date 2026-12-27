@@ -749,7 +749,7 @@ class JobRunner:
         except (JobFailed, EngineError, ProxmoxError) as err:
             final = "cancelled" if job.stopped_early else "failed"
             job.log(f"✘ {err}")
-        except Exception as err:  # noqa: BLE001 - surface anything to the UI log
+        except Exception as err:  # surface anything to the UI log
             final = "failed"
             job.log(f"✘ internal error: {err!r}")
             log.exception("job %s (%s %s): internal error", job.id, job.action, job.target or "-")
@@ -759,7 +759,7 @@ class JobRunner:
             job.finished = time.time()
             try:
                 self.after(job)
-            except Exception as err:  # noqa: BLE001 - the git commit is part of the result (review A-15)
+            except Exception as err:  # the git commit is part of the result (review A-15)
                 job.log(f"✘ saving the workspace (git commit) failed: {err!r}")
                 log.exception("job %s: saving the workspace (git commit) failed", job.id)
                 if final == "succeeded":
@@ -767,7 +767,7 @@ class JobRunner:
             if self.notify is not None:
                 try:
                     self.notify(job, jobdef, final)
-                except Exception as err:  # noqa: BLE001 - a notification never fails a run
+                except Exception as err:  # a notification never fails a run
                     job.log(f"! notification failed: {type(err).__name__}")
                     log.exception("job %s: notification failed", job.id)
             self.on_ended(job, final)
@@ -790,7 +790,7 @@ class JobRunner:
                 self._turn = threading.get_ident()
                 try:
                     self.idle()
-                except Exception:  # noqa: BLE001 - a follow-up that does not start never touches this run
+                except Exception:  # a follow-up that does not start never touches this run
                     log.exception("job %s: follow-up after the run failed", job.id)
                 finally:
                     self._turn = None

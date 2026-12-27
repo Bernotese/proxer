@@ -19,7 +19,7 @@ _lock = threading.Lock()
 def parse(text: str) -> Any:
     """``yaml.safe_load`` in C, nothing is kept."""
     try:
-        return yaml.load(text, Loader=_Fast)  # noqa: S506 - the safe loader, in C
+        return yaml.load(text, Loader=_Fast)  # the safe loader, in C
     except yaml.YAMLError:
         return yaml.safe_load(text)  # the same error with the line it is about, as people know it
 
@@ -32,7 +32,7 @@ def load(text: str) -> Any:
         if (hit := _kept.get(text)) is not None:
             _kept.move_to_end(text)
     if hit is not None:
-        return pickle.loads(hit)  # noqa: S301 - made below, never from outside
+        return pickle.loads(hit)  # made below, never from outside
     data = parse(text)
     try:
         packed = pickle.dumps(data, pickle.HIGHEST_PROTOCOL)

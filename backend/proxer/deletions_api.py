@@ -190,7 +190,7 @@ def register(app: FastAPI, *, deletions: Deletions, judge: Judge, tokens: Any, n
         starts = d["path"].startswith("/api/jobs") or d["path"].endswith("/run")
         try:
             code, answer = await send(app, d, _no_queue(body) if starts else body, who)
-        except Exception as e:  # noqa: BLE001 - whatever it was, the request was sent and is not sent again
+        except Exception as e:  # whatever it was, the request was sent and is not sent again
             log.exception("deletion %s: the approved request broke: %s", deletion_id, type(e).__name__)
             code, answer = 500, None
         detail = answer.get("detail") if isinstance(answer, dict) else None

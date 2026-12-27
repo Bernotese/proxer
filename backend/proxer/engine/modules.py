@@ -50,7 +50,6 @@ log = logging.getLogger(__name__)
 COPY_SEP = "@"  # compose-app@paperless: the copy "paperless" of the module compose-app on a machine
 MIN_SECRET = 6  # shortest secret input value (shorter ones could not be masked in logs)
 VAULT_REF = "vault:"  # a secret input given as vault:<name> takes its value from that vault entry
-log = logging.getLogger(__name__)
 VAULT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,127}$")
 MAX_PATTERN = 300
 # A quantified group whose body has an unbounded quantifier or an alternation: (a+)+, (a*)*, (a|aa)+, (.+){2,}
@@ -1316,7 +1315,7 @@ def _run_module(conn: Connection, vm: dict, mod: Module, inputs: dict, facts: di
         except StepError as e:
             _record(res, report, name, mod.id, label, "failed", str(e))
             return False
-        except Exception as e:  # noqa: BLE001 - an unexpected error fails this step, not the whole job
+        except Exception as e:  # an unexpected error fails this step, not the whole job
             log.debug("%s · %s: unexpected %s in a step", name, mod.id, type(e).__name__, exc_info=True)
             _record(res, report, name, mod.id, label, "failed", f"{type(e).__name__}: {e}")
             return False

@@ -42,7 +42,9 @@ line-length = 120
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP"]
+# BLE: an `except Exception` that does not log the exception says why (noqa with a reason).
+# RUF100: a noqa that suppresses nothing.
+select = ["E", "F", "W", "I", "B", "UP", "BLE", "RUF100"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -567,7 +567,7 @@ def _private(body: dict) -> bool:
         return False
 
 
-def _source(raw: dict, kind: str, body: dict, folder: Path | None) -> str | None:
+def _source(kind: str, body: dict, folder: Path | None) -> str | None:
     """The text of the template or file a step writes, as it is in the module (nothing filled in)."""
     from .modules import module_asset
 
@@ -612,7 +612,7 @@ class Explainer:
             if isinstance(raw, dict):
                 try:
                     self._prepare(raw)
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - the step stays without words
                     log.debug("module %s: a step could not be read (%s)", mod.id, type(e).__name__)
 
     def _prepare(self, raw: dict) -> None:
@@ -624,7 +624,7 @@ class Explainer:
         body = raw.get(kind) if kind in ("file", "template") else None
         dest = self.reader.text(body.get("dest") or "") if isinstance(body, dict) else ""
         if re.search(r"compose[^/]*\.ya?ml$", dest):
-            text = str(body.get("content") or _source(raw, kind, body, Path(mod.path) if mod.path else None) or "")
+            text = str(body.get("content") or _source(kind, body, Path(mod.path) if mod.path else None) or "")
             found = [self.reader.text(x) for x in dict.fromkeys(_IMAGE.findall(text))]
             self.images[dest.rpartition("/")[0]] = [_mark(f"every service in {self.reader.text(text)}")] \
                 if _pure(text) else found
@@ -648,7 +648,7 @@ class Explainer:
         take the other modules of a list with it."""
         try:
             return self._step(raw)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - see above
             log.debug("module %s: a step could not be explained (%s)", self.mod.id, type(e).__name__)
             when = "`" + " ".join(str(raw["when"]).split()).replace("`", "'") + "`" if "when" in raw else ""
             kind = self._kind(raw)
@@ -683,7 +683,7 @@ class Explainer:
             e["when"] = both(when, e["when"])
             if when:
                 e.pop("either", None)
-        source = _source(raw, kind, body, self.folder)
+        source = _source(kind, body, self.folder)
         reads = inputs_read([body, _expr(raw.get("when", "")), raw.get("loop"), source or ""], self.known)
         return {"text": told.text, "check": told.check, "when_text": when, "when_clear": clear,
                 "each": each, "effects": effects, "params": _params(kind, body), "source": source, "inputs": reads,
@@ -725,7 +725,7 @@ class Explainer:
         """The services a handler restarts or reloads."""
         try:
             return self._restarts(raw)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the handler is left out
             log.debug("module %s: a handler could not be read (%s)", self.mod.id, type(e).__name__)
             return []
 

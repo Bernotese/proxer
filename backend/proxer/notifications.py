@@ -421,7 +421,7 @@ class Notifier:
             raise
         except VaultError as e:
             raise NotifyError("the secret store cannot be read") from e
-        except Exception as e:  # noqa: BLE001 - the text of an unexpected error could hold anything
+        except Exception as e:  # the text of an unexpected error could hold anything
             raise NotifyError(f"internal error ({type(e).__name__})") from e
 
     def _secret(self, name: str, actor: str) -> str:
