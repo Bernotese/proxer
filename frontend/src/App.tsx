@@ -18,27 +18,34 @@ import { PendingCommitBar } from './components/SaveNote'
 import OpenChangesBar from './components/OpenChangesBar'
 import { useOpenChangesWatch } from './openChanges'
 import { useActiveRuns } from './runs'
+import { isAway } from './reconnect'
 import { useNewRelease, useReleaseWatch } from './proxerUpdate'
 import Setup from './components/Setup'
 
-const POLL_MS = 15000
+const POLL_MS = 15000, AWAY_POLL_MS = 3000
 /** What the side bar shows about the system: can Proxer reach Proxmox, and which runs are going. */
 function useSystemStatus() {
   const [conn, setConn] = useState<StatusReport | null>(null)
+  const [away, setAway] = useState(false)  // Proxer itself does not answer (a restart, an update): that says nothing about Proxmox
   useEffect(() => {
     let stop = false
     let timer: number | undefined
+    let lost = false
     const tick = () => {
       if (!document.hidden) {
-        api.status().then((r) => { if (!stop) setConn(r) })
-          .catch((e) => { if (!stop) setConn({ configured: true, ok: false, error: (e as Error).message, checked: Date.now() / 1000, vms: {} }) })
+        api.status().then((r) => { lost = false; if (!stop) { setConn(r); setAway(false) } }, (e) => {
+          lost = isAway(e)
+          if (stop) return
+          setAway(lost)
+          if (!lost) setConn({ configured: true, ok: false, error: (e as Error).message, checked: Date.now() / 1000, vms: {} })
+        })
       }
-      timer = window.setTimeout(tick, POLL_MS)
+      timer = window.setTimeout(tick, lost ? AWAY_POLL_MS : POLL_MS)
     }
     tick()
     return () => { stop = true; window.clearTimeout(timer) }
   }, [])
-  return { conn, runs: useActiveRuns() }
+  return { conn, away, runs: useActiveRuns() }
 }
 
 export default function App() {
@@ -95,7 +102,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
   const [palette, setPalette] = useState(false)
   const [help, setHelp] = useState(false)
   const [theme, toggleTheme] = useTheme()
-  const { conn, runs } = useSystemStatus()
+  const { conn, away, runs } = useSystemStatus()
   const going = runs.filter((r) => !r.waiting), waiting = runs.length - going.length
   useEffect(P.loadAll, [])
   const pageBox = useRef<HTMLDivElement>(null)
@@ -143,10 +150,11 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
   }, [])
   const pages = useMemo<PaletteItem[]>(() => searchPages(nav, !!me?.admin), [nav, me])
   const tokenSet = info ? (info.token_present ?? info.secrets_present) : true
-  const connTone = !tokenSet ? 'warn' : !conn ? 'none' : conn.ok ? 'ok' : conn.configured ? 'bad' : 'warn'
+  const connTone = away ? 'warn' : !tokenSet ? 'warn' : !conn ? 'none' : conn.ok ? 'ok' : conn.configured ? 'bad' : 'warn'
   const connNode = Object.values(conn?.vms ?? {}).find((v) => v.node)?.node ?? node
-  const connText = !tokenSet ? 'No Proxmox token' : !conn ? 'Connecting…' : conn.ok ? (connNode || 'Proxmox') : conn.configured ? 'Proxmox unreachable' : 'No Proxmox token'
-  const connTitle = !tokenSet && info ? `No Proxmox token yet. Add it to ${info.secrets_file}.`
+  const connText = away ? 'Proxer does not answer' : !tokenSet ? 'No Proxmox token' : !conn ? 'Connecting…' : conn.ok ? (connNode || 'Proxmox') : conn.configured ? 'Proxmox unreachable' : 'No Proxmox token'
+  const connTitle = away ? 'Proxer itself does not answer at the moment. The page asks again every few seconds.'
+    : !tokenSet && info ? `No Proxmox token yet. Add it to ${info.secrets_file}.`
     : conn?.ok ? `Connected to Proxmox${connNode ? `, node ${connNode}` : ''}` : conn?.error ?? connText
   const themeLabel = theme === 'dark' ? 'Switch to light (T)' : 'Switch to dark (T)'
 
