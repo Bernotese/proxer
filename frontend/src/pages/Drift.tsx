@@ -65,14 +65,14 @@ export default function DriftPage({ only }: { only?: string }) {
             ? <p className="muted">{!drift.checked ? 'Run “Check drift” to compare Proxmox and the guests with the spec.' : !drift.ok ? 'The last check did not finish, so there may be differences that are not listed.' : only ? `${only} matches its spec.` : 'Proxmox and the guests match the spec.'}</p>
             : (
             <table className="table fold">
-              <thead><tr><th>Machine</th><th>Where</th><th>What</th><th>Spec → actual</th><th><span className="sr-only">Actions</span></th></tr></thead>
+              <thead><tr><th>Machine</th><th>Where</th><th>What</th><th>Now → wanted</th><th><span className="sr-only">Actions</span></th></tr></thead>
               <tbody>
                 {items.map((it, i) => (
                   <tr key={i}>
                     <td className="token">{machines.some((m) => m.name === it.vm) ? <a href={hrefOf(machines, it.vm)}><strong>{it.vm}</strong></a> : <strong>{it.vm}</strong>}</td>
                     <td><Badge tone="drift">{it.level}</Badge> <span className="muted small">{it.kind}</span></td>
                     <td className="small">{it.level === 'guest' ? `${it.module} / ${it.step}` : it.spec_field ?? ''}<div className="muted small" style={{ whiteSpace: 'pre-wrap' }}>{it.note}</div></td>
-                    <td className="small mono token">{it.field ? <>{show(it.desired)} → <strong>{show(it.current)}</strong></> : ''}</td>
+                    <td className="small mono token">{it.field ? <><strong>{show(it.current)}</strong> → {show(it.desired)}</> : ''}</td>
                     <td className="fold-end">
                       <div className="vm-actions">
                         {can(it.vm) && it.level === 'infra' && it.field && <button title="Adopt: write what Proxmox has into the spec (one commit)" onClick={() => adopt(it.vm, it.field!, it.current)}>Adopt</button>}

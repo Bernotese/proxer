@@ -7,7 +7,9 @@
 export type NavPage = { path: string; label: string; icon: string }
 export type NavArea = { id: string; label: string; icon: string; pages: NavPage[] }
 /** What decides which pages an account sees. `limited`: it reaches only some machines (access.py). */
-export type NavAccess = { admin: boolean; limited: boolean }
+export type NavAccess = { admin: boolean; limited: boolean
+  /** false: nothing ever waited for an approval here, so the page Deletions gets no tab (the search still finds it) */
+  deletions?: boolean }
 
 const page = (path: string, label: string, icon: string): NavPage => ({ path, label, icon })
 
@@ -68,8 +70,9 @@ const ADMIN_PAGES = new Set(['users', 'logs', 'service'])
 const WHOLE_PAGES = new Set(['deletions', 'variables', 'checks', 'schedules', 'code', 'history', 'integrations', 'certificates', 'subnets', 'dns', 'proxy', 'storage', 'settings', 'notifications', 'proxer-update'])
 
 /** What this account sees: pages it cannot use are left out, and an area without a page as well. */
-export function navFor({ admin, limited }: NavAccess): { home: NavArea; areas: NavArea[]; settings: NavArea } {
-  const open = (a: NavArea): NavArea => ({ ...a, pages: a.pages.filter((p) => (admin || !ADMIN_PAGES.has(p.path)) && !(limited && WHOLE_PAGES.has(p.path))) })
+export function navFor({ admin, limited, deletions = true }: NavAccess): { home: NavArea; areas: NavArea[]; settings: NavArea } {
+  const open = (a: NavArea): NavArea => ({ ...a, pages: a.pages.filter((p) => (admin || !ADMIN_PAGES.has(p.path)) && !(limited && WHOLE_PAGES.has(p.path))
+    && (deletions || p.path !== 'deletions')) })
   return { home: HOME, areas: AREAS.map(open).filter((a) => a.pages.length > 0), settings: open(SETTINGS) }
 }
 

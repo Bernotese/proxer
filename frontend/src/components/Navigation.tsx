@@ -3,6 +3,7 @@ import { areaPath, isDetail, pageOf, type NavArea } from '../nav'
 import { Icon } from './icons'
 import { AREA_HUE } from './looks'
 import { useGlide } from '../motion'
+import { MOD } from '../shortcuts'
 
 type Nav = { home: NavArea; areas: NavArea[]; settings: NavArea }
 
@@ -61,8 +62,8 @@ export function SideNav({ nav, route, onSearch, status, foot }: { nav: Nav; rout
       </header>
       <aside ref={box} className={open ? 'side open' : 'side'} id="side" aria-label="Proxer">
         <a href="#/" className="brand" aria-label="Proxer, to the overview"><Mark />Proxer</a>
-        <button className="search-btn" onClick={() => { setOpen(false); onSearch() }} aria-label="Search and jump (Ctrl K)">
-          <Icon name="search" size={17} /><span className="grow">Search</span><kbd>Ctrl K</kbd>
+        <button className="search-btn" onClick={() => { setOpen(false); onSearch() }} aria-label={`Search and jump (${MOD} K)`}>
+          <Icon name="search" size={17} /><span className="grow">Search</span><kbd>{MOD} K</kbd>
         </button>
         <nav className="side-areas" aria-label="Main">
           {main.map((a, i) => <AreaLink key={a.id} area={a} route={route} hotkey={i ? String(i) : 'D'} />)}

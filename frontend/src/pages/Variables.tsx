@@ -73,8 +73,10 @@ const kindOf = (m: VarMachine) => (m.vm.some((f) => f.key === 'vm.kind' && f.val
 /** The editor of the machine these values belong to: a VM's or a physical host's page. */
 export const varMachineHref = (m: VarMachine) => machineHref(m.name, kindOf(m))
 
-const editLink = (scope: Scope, owner: VarMachine | null) =>
-  scope === 'machine' && owner ? varMachineHref(owner) : scope === 'baseline' ? '#/modules/~baseline' : '#/settings'
+/** Where a value is changed: the modules of its machine, the form of its app, the baseline. */
+const editLink = (scope: Scope, owner: VarMachine | null, origin?: VarModule['origin']) =>
+  origin?.startsWith('app:') ? `#/apps/${encodeURIComponent(origin.slice(4))}/edit`
+    : scope === 'machine' && owner ? `${varMachineHref(owner)}/modules` : scope === 'baseline' ? '#/modules/~baseline' : '#/settings'
 
 function flatten(d: VarsData): Row[] {
   const rows: Row[] = d.settings.map((s) => ({
@@ -83,7 +85,7 @@ function flatten(d: VarsData): Row[] {
   }))
   const add = (scope: Scope, owner: string, m: VarModule, machine: VarMachine | null = null) => m.inputs.forEach((i) => rows.push({
     scope, owner, module: m.module, moduleName: m.name, input: i, key: i.key, value: i.value, source: i.source,
-    expr: i.expr, help: i.help || i.label, edit: editLink(scope, machine),
+    expr: i.expr, help: i.help || i.label, edit: editLink(i.source === 'baseline' ? 'baseline' : scope, machine, i.source === 'app' ? m.origin : undefined),
   }))
   d.baseline.modules.forEach((m) => add('baseline', 'baseline.yaml', m))
   d.machines.forEach((vm) => vm.modules.forEach((m) => add('machine', vm.name, m, vm)))
@@ -132,7 +134,7 @@ export default function Variables({ view: initial }: { view?: string }) {
       <header className="page-head">
         <div>
           <h1>Variables</h1>
-          <p className="muted">Every value your modules get and where it is set. Click through to change one.</p>
+          <p className="muted">Read-only: every value your modules get and where it is set. “edit” opens the place that sets it.</p>
         </div>
       </header>
       <ErrorBox error={error} />
@@ -176,7 +178,7 @@ export default function Variables({ view: initial }: { view?: string }) {
 }
 
 // --- by machine -------------------------------------------------------------------------------
-function InputTable({ inputs, scope, owner }: { inputs: VarInput[]; scope: Scope; owner: VarMachine }) {
+function InputTable({ inputs, scope, owner, origin }: { inputs: VarInput[]; scope: Scope; owner: VarMachine; origin?: VarModule['origin'] }) {
   return (
     <table className="table fold var-table">
       <thead><tr><th>Input</th><th>Value</th><th>Source</th><th className="var-expr-col">Use in templates</th></tr></thead>
@@ -188,7 +190,7 @@ function InputTable({ inputs, scope, owner }: { inputs: VarInput[]; scope: Scope
               {i.secret && i.set && i.stored && <div className="muted small">in <code>{i.stored}</code>{i.vault_entry && <> · <a className="accent" href={`#/secrets/${i.vault_entry}`}>open</a></>}</div>}
               {!i.secret && i.source !== 'default' && i.default !== null && i.default !== '' && <div className="muted small">default <code>{fmtValue(i.default)}</code></div>}
             </td>
-            <td><SourceTag source={i.source} /> {i.source !== 'default' && i.source !== 'unset' && <a className="muted small" href={editLink(i.source === 'baseline' ? 'baseline' : scope, owner)}>edit</a>}</td>
+            <td><SourceTag source={i.source} /> {i.source !== 'default' && i.source !== 'unset' && <a className="muted small" href={editLink(i.source === 'baseline' ? 'baseline' : scope, owner, i.source === 'app' ? origin : undefined)}>{i.source === 'app' ? 'edit the app' : 'edit'}</a>}</td>
             <td className="var-expr-col"><code className="small">{i.expr}</code><CopyExpr expr={i.expr} /></td>
           </tr>
         ))}
@@ -209,7 +211,7 @@ function ModuleBlock({ m, inputs, scope, owner, note }: { m: VarModule; inputs: 
         <span className="muted small">{m.inputs.length} input{m.inputs.length === 1 ? '' : 's'}{inputs.length !== m.inputs.length ? `, ${inputs.length} shown` : ''}</span>
       </div>
       {m.errors.length > 0 && <div className="error inline small">{m.errors.join('; ')}</div>}
-      {inputs.length > 0 && <div className="var-scroll"><InputTable inputs={inputs} scope={scope} owner={owner} /></div>}
+      {inputs.length > 0 && <div className="var-scroll"><InputTable inputs={inputs} scope={scope} owner={owner} origin={m.origin} /></div>}
     </div>
   )
 }

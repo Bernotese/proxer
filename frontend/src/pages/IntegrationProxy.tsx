@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { plural } from '../hub'
 import { api, type ApiError } from '../api'
 import { Badge, Card, Empty, ErrorBox, Led, Modal, type Tone } from '../components/ui'
 import { Icon } from '../components/icons'
@@ -365,7 +366,7 @@ function ImportDialog({ conn, onClose, onDone }: { conn: Integration; onClose: (
                     <tr><th>Certificate</th><td className="small">{certLabel(e.host.certificate)}{e.host.certificate?.startsWith('npm:') && <span className="muted"> (referenced: its key stays on the proxy)</span>}</td></tr>
                     <tr><th>Switches</th><td className="small">{SWITCHES.filter(([k]) => e.host?.[k]).map(([, l]) => l).join(', ') || 'none'}{e.host.enabled ? '' : ' · disabled'}</td></tr>
                     <tr><th>Access list</th><td className="small">{e.host.access_list ?? 'publicly accessible'}</td></tr>
-                    {e.host.advanced_config && <tr><th>Advanced configuration</th><td className="small">{e.host.advanced_config.split('\n').length} line(s)</td></tr>}
+                    {e.host.advanced_config && <tr><th>Advanced configuration</th><td className="small">{plural(e.host.advanced_config.split('\n').length, 'line')}</td></tr>}
                   </tbody>
                 </table></div>
               )}

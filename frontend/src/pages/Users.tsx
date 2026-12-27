@@ -16,7 +16,7 @@ const ROLE_TEXT: Record<UserRole, string> = {
 }
 const when = (t: number | null) => (t ? new Date(t * 1000).toLocaleString() : 'never')
 
-export default function Users({ section }: { section?: string }) {
+export default function Users({ section, minPassword = 8 }: { section?: string; minPassword?: number }) {
   useSection(section)
   const [tokens, setTokens] = useState(0)  // bumped when a token comes or goes: the machine groups offer it
   const me = useMe()
@@ -112,13 +112,13 @@ export default function Users({ section }: { section?: string }) {
       <LoginProvider onChanged={load} />
       <MachineGroups key={`${tokens} ${users?.map((u) => `${u.name}:${u.role}`).join()}`} />
       </div>
-      {adding && <AddUser onClose={() => setAdding(false)} onDone={() => { setAdding(false); load() }} />}
-      {resetFor && <ResetPassword user={resetFor} onClose={() => setResetFor(null)} />}
+      {adding && <AddUser minPassword={minPassword} onClose={() => setAdding(false)} onDone={() => { setAdding(false); load() }} />}
+      {resetFor && <ResetPassword user={resetFor} minPassword={minPassword} onClose={() => setResetFor(null)} />}
     </>
   )
 }
 
-function AddUser({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+function AddUser({ minPassword, onClose, onDone }: { minPassword: number; onClose: () => void; onDone: () => void }) {
   const [name, setName] = useState('')
   const [display, setDisplay] = useState('')
   const [role, setRole] = useState<UserRole>('operator')
@@ -144,19 +144,19 @@ function AddUser({ onClose, onDone }: { onClose: () => void; onDone: () => void 
             {(['viewer', 'operator', 'admin'] as UserRole[]).map((r) => <button key={r} type="button" className={role === r ? 'active' : ''} onClick={() => setRole(r)}>{r}</button>)}
           </div>
         </Field>
-        <Field label="Initial password" hint="At least 8 characters. They can change it under Your account.">
+        <Field label="Initial password" hint={`At least ${minPassword} characters. They can change it under Your account.`}>
           <input type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} />
         </Field>
         <div className="row gap" style={{ justifyContent: 'flex-end' }}>
           <button onClick={onClose}>Cancel</button>
-          <button className="primary" disabled={!nameOk || pw.length < 8} onClick={save}>Create user</button>
+          <button className="primary" disabled={!nameOk || pw.length < minPassword} onClick={save}>Create user</button>
         </div>
       </div>
     </Modal>
   )
 }
 
-function ResetPassword({ user, onClose }: { user: User; onClose: () => void }) {
+function ResetPassword({ user, minPassword, onClose }: { user: User; minPassword: number; onClose: () => void }) {
   const [pw, setPw] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState(false)
@@ -169,13 +169,13 @@ function ResetPassword({ user, onClose }: { user: User; onClose: () => void }) {
       <div className="form">
         <ErrorBox error={error} />
         {done ? <p className="ok-text">Password set. {user.name} is logged out everywhere.</p> : (
-          <Field label="New password" hint="At least 8 characters.">
+          <Field label="New password" hint={`At least ${minPassword} characters.`}>
             <input type="password" autoComplete="new-password" autoFocus value={pw} onChange={(e) => setPw(e.target.value)} />
           </Field>
         )}
         <div className="row gap" style={{ justifyContent: 'flex-end' }}>
           <button onClick={onClose}>{done ? 'Close' : 'Cancel'}</button>
-          {!done && <button className="primary" disabled={pw.length < 8} onClick={save}>Set password</button>}
+          {!done && <button className="primary" disabled={pw.length < minPassword} onClick={save}>Set password</button>}
         </div>
       </div>
     </Modal>

@@ -224,7 +224,7 @@ function ModuleMatrix({ mods }: { mods: Module[] }) {
                   const kind = sel.origin === 'baseline' ? 'mx-baseline' : sel.overrides_baseline ? 'mx-replaces' : 'mx-vm'
                   const title = [`${m.name} on ${vm.name}${sels.length > 1 ? ` (${sels.length} copies)` : ''}`, sel.origin === 'baseline' ? 'from the baseline' : sel.overrides_baseline ? "machine's own, replaces the baseline" : "machine's own",
                     ...set.map((i) => `${i.key} = ${i.secret ? '(secret, set)' : fmtValue(i.value)} [${i.source}]`),
-                    ...(sel.drift ? [`${sel.drift} step(s) drifted`] : []), ...sel.errors].join('\n')
+                    ...(sel.drift ? [`${plural(sel.drift, 'step')} drifted`] : []), ...sel.errors].join('\n')
                   return (
                     <td key={m.id}>
                       <a className={`mx-cell ${kind}${sel.drift ? ' drift' : ''}${bad ? ' bad' : ''}`} title={title}
@@ -330,7 +330,7 @@ function BaselineCard({ mods, ready, onSaved, startEditing }: { mods: Module[]; 
   return (
     <section className={b.enabled ? 'card baseline' : 'card baseline off'}>
       <div className="baseline-row">
-        <h2><Icon name="shield" size={16} /> Baseline</h2>
+        <h2><Icon name="shield" size={16} /> Baseline <span className="muted small">modules for every machine</span></h2>
         {!b.enabled && <Badge>off</Badge>}
         <div className="flow grow">
           {ordered.map((sel) => {

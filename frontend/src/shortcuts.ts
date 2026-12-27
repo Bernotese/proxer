@@ -14,3 +14,6 @@ export function searchKey(e: KeyboardEvent): 'open' | 'blocked' | null {
   if (!wanted) return null
   return dialogOpen() ? 'blocked' : 'open'
 }
+
+/** The key that goes with K and Enter: the command key on a Mac, Ctrl everywhere else. */
+export const MOD = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform ?? '') ? '⌘' : 'Ctrl'

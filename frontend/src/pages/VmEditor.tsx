@@ -11,7 +11,7 @@ import ModuleSelector from './ModuleSelector'
 import { moduleKey, moduleLabel } from '../modules'
 import { addModuleDraft } from '../machines'
 import { go, replaceAddress, setFlash, useDirtyGuard } from '../router'
-import { dialogOpen } from '../shortcuts'
+import { dialogOpen, MOD } from '../shortcuts'
 import { useRole } from '../me'
 import { machineText, useOpenChanges } from '../openChanges'
 import { savedLabel, useLastSave } from '../saveState'
@@ -49,7 +49,7 @@ async function copyOf(from: string): Promise<{ vm: VM; notes: string[] }> {
 }
 
 /** `from`: a new machine that starts as a copy of this one. */
-export default function VmEditor({ name, from, addModule }: { name?: string; from?: string; addModule?: string }) {
+export default function VmEditor({ name, from, addModule, modulesFirst }: { name?: string; from?: string; addModule?: string; modulesFirst?: boolean }) {
   const isNew = !name
   const [vm, setVm] = useState<VM | null>(isNew && !from ? emptyVM() : null)
   const [notes, setNotes] = useState<string[]>([])  // what the copy leaves out
@@ -224,6 +224,10 @@ export default function VmEditor({ name, from, addModule }: { name?: string; fro
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- `effective` arrives with `vm`
   }, [vm, addModule, catalog, catalogRead])
 
+  // #/vms/<name>/modules (the page Variables links so): the editor opens on its modules
+  const loaded = !!vm, noModules = !!vm?.appliance
+  useEffect(() => { if (modulesFirst && loaded && !isNew && !noModules) setStep('modules') }, [modulesFirst, loaded, isNew, noModules])
+
   // Only the first load gets here: later answers replace `vm` and `settings`, nothing empties them again.
   if (!vm || !settings) return <EditorLoading name={name} error={error} failed={loadFailed} />
 
@@ -349,7 +353,7 @@ export default function VmEditor({ name, from, addModule }: { name?: string; fro
           {can(name, 'delete') && !isNew && <button className="danger" title="Remove the machine from the spec. It stays on Proxmox until it is destroyed from the rollout page." onClick={remove}>Remove</button>}
           {isNew && <button onClick={() => go('/machines')}>Cancel</button>}
           {!canWrite ? <ReadOnlyNote role={role} />
-            : !isNew && <button className="primary" disabled={saving} title="Ctrl+Enter" onClick={() => save()}>{saving ? 'Saving…' : saved ? savedLabel(lastSave?.pending) : dirty ? 'Save & commit •' : 'Save & commit'}</button>}
+            : !isNew && <button className="primary" disabled={saving} title={`${MOD}+Enter`} onClick={() => save()}>{saving ? 'Saving…' : saved ? savedLabel(lastSave?.pending) : dirty ? 'Save & commit •' : 'Save & commit'}</button>}
           {saved && !saving && <SaveNote />}
         </div>
       </header>
@@ -626,10 +630,10 @@ export default function VmEditor({ name, from, addModule }: { name?: string; fro
               {review ? (
                 <>
                   <button disabled={saving || !!nameError} title="Save and commit the spec. Nothing happens on Proxmox until a rollout" onClick={() => save()}>Save only</button>
-                  <button className="primary" disabled={saving || !!nameError} title="Save and commit the spec, then open the rollout page for this machine" onClick={() => save('rollout')}>{saving ? 'Saving…' : 'Save & review rollout'} <kbd>Ctrl ↵</kbd></button>
+                  <button className="primary" disabled={saving || !!nameError} title="Save and commit the spec, then open the rollout page for this machine" onClick={() => save('rollout')}>{saving ? 'Saving…' : 'Save & review rollout'} <kbd>{MOD} ↵</kbd></button>
                 </>
               ) : (
-                <button className="primary" disabled={!!nameError} title={nameError ?? undefined} onClick={next}>Next: {steps[at + 1][1]} <kbd>Ctrl ↵</kbd></button>
+                <button className="primary" disabled={!!nameError} title={nameError ?? undefined} onClick={next}>Next: {steps[at + 1][1]} <kbd>{MOD} ↵</kbd></button>
               )}
             </div>
           )}

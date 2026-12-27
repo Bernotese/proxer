@@ -24,6 +24,12 @@ describe('navigation', () => {
       'modules', 'notifications', 'proxer-update', 'proxy', 'requirements', 'rollout', 'runs', 'schedules', 'secrets', 'service', 'settings', 'storage', 'subnets', 'updates', 'users', 'variables', 'what-runs'])
   })
 
+  it('has no tab Deletions where nothing ever waited for an approval, and still finds the page', () => {
+    const quiet = navFor({ admin: true, limited: false, deletions: false })
+    expect(quiet.areas.flatMap((a) => a.pages.map((p) => p.path))).not.toContain('deletions')
+    expect(searchPages(navFor({ admin: true, limited: false }), true).map((p) => p.label)).toContain('Deletions')
+  })
+
   it('shows the pages of the open area as tabs and marks both', async () => {
     await show(['updates'])
     expect(tabs()).toEqual(['Machines', 'Rollout', 'Drift', 'What runs where', 'Updates', 'Images'])

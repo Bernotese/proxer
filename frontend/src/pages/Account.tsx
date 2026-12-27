@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { plural } from '../hub'
 import { api } from '../api'
 import { Card, ErrorBox, Field } from '../components/ui'
 import { useMe, useRole } from '../me'
@@ -33,7 +34,7 @@ function PasswordCard({ minPassword }: { minPassword: number }) {
     try {
       const r = await api.changePassword(current, next, revoke)
       setCurrent(''); setNext(''); setRepeat('')
-      setDone(`Changed. Your other sessions are now logged out${me?.owner ? ' (and, for the owner account, everyone else too)' : ''}.${revoke ? ` ${r.tokens_revoked ?? 0} API token(s) revoked; the CLI's own token is kept.` : ''}`)
+      setDone(`Changed. Your other sessions are now logged out${me?.owner ? ' (and, for the owner account, everyone else too)' : ''}.${revoke ? ` ${plural(r.tokens_revoked ?? 0, 'API token')} revoked; the CLI's own token is kept.` : ''}`)
     } catch (err) { setError((err as Error).message) }
   }
 

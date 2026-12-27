@@ -583,6 +583,13 @@ Folded, because the installer sets these and they rarely change.
 | Template VM IDs from / to | 9000–9999 | Range for image build VMs and templates |
 | Static templates | none | Existing cloud-init templates on Proxmox that machines can be cloned from |
 
+### Hub
+
+| Field | Default | Meaning |
+|---|---|---|
+| Indexes | the official hub | Where modules, images and sets are installed from (`hub.sources`): one address of an `index.json` per line, searched in this order. Empty = no hub |
+| Fetched again every (hours) | 24 | How often Proxer reads the indexes again (`hub.refresh_hours`). 0 = only when somebody presses **Refresh** on the hub page |
+
 ### Saving
 
 The page is long, so while something is unsaved a bar stays at the lower edge: **Save & commit**, **Discard**
@@ -1905,7 +1912,8 @@ values, for you, your team, AI agents and jobs.
 **Environments.** Every secret lives in one environment: a group with its own access rules, shown
 as cards at the top of the page (name, number of secrets, who has access, whether jobs may use it).
 Two exist from the start: *General* (`default`) and *Module inputs* (`modules`, secret module inputs
-Proxer stores for you). An admin creates more with **+ Environment**, for example *Admin only*
+Proxer stores for you). While these two are all there is, the page shows a line with **Show the environments**
+in place of the cards. An admin creates more with **+ Environment**, for example *Admin only*
 (jobs off, no grants) or *AI agents* (a `secrets` token with write access). Per environment:
 
 - **Jobs may use these secrets:** whether module inputs, pipelines and `|generate` may read and
@@ -1925,8 +1933,12 @@ modules) and copyable references.
   without revealing. Changing the environment of an entry moves it.
 - **Show** reveals the value for 30 seconds; **Copy** puts it on the clipboard. Revealing needs read
   access to the environment and is written to the audit log.
-- **Audit log** (a tab) lists every create, change, generate, read by a job, reveal, move and delete, and
+- **Access log** (a tab; the audit log of everything else is under *Activity > History*) lists every create, change, generate, read by a job, reveal, move and delete, and
   changes to environments and users: who and when, never values.
+
+**The short way.** Type the value into a secret field of a module on a machine: Proxer keeps it in the secret
+store (environment *Module inputs*) and never in git. The secret store itself is for a value that several places
+use, and for what jobs and tokens read.
 
 **Using secrets in machines and pipelines.** Any module input (of a machine, the baseline or a job
 step) and any job parameter can contain a reference; the key button next to an input inserts one:
@@ -2240,7 +2252,8 @@ where it comes from:
 Views:
 
 - **By machine**: every machine with its modules (baseline ones first) and the effective value
-  of each input, its source, a link to edit it, and the template expression with a copy button. With several
+  of each input, its source, a link to where it is set (**edit** opens the machine on its modules, **edit the
+  app** the form of the app a value comes from), and the template expression with a copy button. With several
   machines the blocks start closed and say how many values are set on the machine itself; a search or a
   filter shows only the machines where it finds something, opened.
 - **By module**: per module a table of inputs × (default, baseline, every machine).
@@ -2340,7 +2353,7 @@ lists all runs under `/api/jobs` and the definitions under `/api/job-defs`.
 
 ### Start from a template
 
-**New job** starts with an empty job or with a template. A template fills in the editor and saves nothing: change what you
+**New job** starts with an empty job or with a template. The **ID** (the file name) follows the **Name** until you type one of your own. A template fills in the editor and saves nothing: change what you
 like, then save it like any other job.
 
 | Template | Steps | Runs |
@@ -2831,7 +2844,8 @@ Logging out ends the session on the server too: a copied session cookie stops wo
 A token can have the property **Deletions need approval**. It then creates and changes on its own, but what deletes is
 kept until a person approves it. That is meant for AI agents.
 
-**Where you decide:** **Activity > Deletions** (`#/deletions`). A waiting request is also shown under *What needs you* on the
+**Where you decide:** **Activity > Deletions** (`#/deletions`). The tab is there from the first request on; before
+that the search and the link on the token card lead to the page. A waiting request is also shown under *What needs you* on the
 overview, and a [notification channel](#notifications) can tell you (*Deletion waits for approval*). The page
 shows what goes, which disks or data are lost, which token asked and when the request ends.
 

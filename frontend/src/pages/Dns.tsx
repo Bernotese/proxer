@@ -22,7 +22,7 @@ const STATUS: Record<DnsRowStatus, { tone: Tone | 'none'; word: string; help: st
   create: { tone: 'warn', word: 'missing', help: 'Not on the server yet. An apply creates it.' },
   update: { tone: 'drift', word: 'different', help: 'Proxer’s record has another value. An apply updates it.' },
   delete: { tone: 'warn', word: 'to remove', help: 'Proxer created it and nothing wants it any more. An apply removes it.' },
-  unchecked: { tone: 'none', word: 'not checked', help: 'Added or changed since the last check. Run Check.' },
+  unchecked: { tone: 'none', word: 'not checked', help: 'Saved since the last check, so not compared with the server yet. “Apply” puts it there; “Check” only compares.' },
   ok: { tone: 'ok', word: 'ok', help: 'On the server as wanted.' },
   foreign: { tone: 'off', word: 'foreign', help: 'Another record in the zone. Proxer never touches it.' },
 }

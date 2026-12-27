@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useReducer } from 'react'
+import { plural } from '../hub'
 import { api } from '../api'
 import { Badge, Card, Empty, ErrorBox, Led, Modal } from '../components/ui'
 import { Icon } from '../components/icons'
@@ -88,7 +89,7 @@ function JobsHome() {
         <Card title="Job definitions" actions={busy ? <Badge tone="busy">a run is in progress</Badge> : undefined}>
           {defs && defs.jobs.length === 0 && (
             <Empty title="No jobs yet" action={canWrite ? <button className="primary" onClick={() => go('/jobs/new')}><Icon name="plus" />New job</button> : undefined}>
-              A job is a pipeline: e.g. stage <em>configure</em> runs the modules on <code>#web</code>, then stage <em>verify</em> checks everything; nightly, with a Discord message when it fails.
+              A job is a list of steps that runs by hand, on a schedule or from outside: a nightly update check, a weekly upgrade, a backup with a restore test, the renewal of certificates, a look at the disks. “New job” starts with a template for each of these, or with an empty job.
             </Empty>
           )}
           <div className="jobdef-list">
@@ -480,7 +481,7 @@ function LogView({ lines, sections, pipeline, sel, filter, follow }: {
         const l = label(g.ctx)
         return (
           <details key={`${g.key}@${g.from}`} open={!!sel || !!q || l.status !== 'succeeded' || g.lines.length < 30} className="log-section">
-            <summary><Led tone={tone(l.status)} /> {l.text} <span className="muted small">{g.lines.length} line(s)</span></summary>
+            <summary><Led tone={tone(l.status)} /> {l.text} <span className="muted small">{plural(g.lines.length, 'line')}</span></summary>
             <pre className="code log-body">{g.lines.join('\n')}</pre>
           </details>
         )
