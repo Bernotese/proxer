@@ -392,7 +392,7 @@ function RunView({ id }: { id: string }) {
         </span></p>
       )}
       <div className="stack">
-        {status === 'failed' && <WhatFailed events={events} lines={lines} pipeline={pipeline} onOpen={(at) => { setSel(at); document.getElementById('run-log')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }} />}
+        {status === 'failed' && <WhatFailed events={events} lines={lines} pipeline={pipeline} onOpen={(at) => { setSel(at); setFilter(''); document.getElementById('run-log')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }} />}
         {pipeline && (
           <Card title="Pipeline" actions={sel ? <button className="link small" onClick={() => setSel(null)}>show all</button> : <span className="muted small">click a step or a host to see its log</span>}>
             <PipelineGraph stages={graphFromState(pipeline)} sel={sel} onSelect={setSel} />
@@ -424,7 +424,7 @@ function WhatFailed({ events, lines, pipeline, onOpen }: {
       {last && <p className="bad-text">{last}</p>}
       {rows.slice(0, MAX).map((f, i) => (
         <div key={i} className="task-row">
-          <span className="status-failed">failed</span>
+          <span className={f.allowed ? 'status-skipped' : 'status-failed'} title={f.allowed ? 'The step may fail: this did not stop the run' : undefined}>{f.allowed ? 'failed (allowed)' : 'failed'}</span>
           <span>
             {f.where && <><code>{f.where}</code> · </>}{f.what}
             {f.at && <> <button className="link small" title="Show this part of the log" onClick={() => onOpen(f.at!)}>log</button></>}

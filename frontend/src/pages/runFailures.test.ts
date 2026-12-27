@@ -46,10 +46,18 @@ describe('what failed in a run', () => {
       ev('step_host', { stage: 0, step: 1, host: 'web01', status: 'failed', note: 'the Proxmox part failed' }),
     ], pipeline)
     expect(rows).toEqual([
-      { where: 'db01', what: 'Back up: backup', why: 'no space left', at: { stage: 0, step: 0, host: 'db01' } },
-      { where: 'web01', what: 'Software only', why: 'the Proxmox part failed', at: { stage: 0, step: 1, host: 'web01' } },
+      { where: 'web01', what: 'Software only', why: 'the Proxmox part failed', at: { stage: 0, step: 1, host: null } },
       { where: '', what: 'Call the hook', why: '', at: { stage: 0, step: 2, host: null } },
+      // the step may fail: it did not stop the run, so it comes last and is marked
+      { where: 'db01', what: 'Back up: backup', why: 'no space left', at: { stage: 0, step: 0, host: 'db01' }, allowed: true },
     ])
+  })
+
+  it('reads a machine Proxmox refused from its change event, not one that was only skipped', () => {
+    expect(failures([
+      ev('change', { vm: 'web01', kind: 'update', spec_field: 'memory_mb', status: 'failed', note: 'the node has 8 GiB' }),
+      ev('change', { vm: 'db01', kind: 'update', spec_field: 'cores', status: 'skipped', note: 'not its turn' }),
+    ], null)).toEqual([{ where: 'web01', what: 'on Proxmox · update · memory_mb', why: 'the node has 8 GiB' }])
   })
 
   it('says the same failure once', () => {
