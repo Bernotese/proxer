@@ -11,7 +11,7 @@ import { catalog, composePreview, dockerPreview, emptyCatalog, INDEX_URL, nginxP
 
 const calls = vi.hoisted(() => ({
   hub: vi.fn(), hubRefresh: vi.fn(), hubModule: vi.fn(), hubInstall: vi.fn(), hubUpdate: vi.fn(), hubRemove: vi.fn(),
-  hubInstallSet: vi.fn(), hubAddImage: vi.fn(), hubUpload: vi.fn(), deleteModule: vi.fn(), modules: vi.fn(), images: vi.fn(), machines: vi.fn(), usage: vi.fn(),
+  hubInstallSet: vi.fn(), hubAddImage: vi.fn(), hubUpload: vi.fn(), deleteModule: vi.fn(), modules: vi.fn(), images: vi.fn(), machines: vi.fn(), usage: vi.fn(), vms: vi.fn(), hosts: vi.fn(),
 }))
 vi.mock('../api', () => {
   class ApiError extends Error {
@@ -158,6 +158,21 @@ describe('hub view', () => {
     expect(text()).toContain('Installed Compose app 1.0.0, and what it needs: docker.')
     expect(changed).toHaveBeenCalledTimes(1)
     expect(calls.hub).toHaveBeenCalledTimes(2)
+
+    // the next thing after an install: a machine to put the module on
+    calls.vms.mockResolvedValue([
+      { vm: { name: 'web01' }, modules_effective: [] }, { vm: { name: 'shop' }, modules_effective: [{ id: 'compose-app' }] },
+      { vm: { name: 'home', appliance: true }, modules_effective: [] }])
+    calls.hosts.mockResolvedValue({ hosts: [{ host: { name: 'pi' }, modules_effective: [] }] })
+    await click(button('Add to a machine…'))
+    const radios = () => Array.from(document.querySelectorAll<HTMLInputElement>('.modal input[type=radio]'))
+    expect(radios().map((r) => r.disabled)).toEqual([false, true, true, false])
+    expect(document.querySelector('.modal')!.textContent).toContain('runs it already')
+    expect(button('Open its modules')!.disabled).toBe(true)
+    await click(radios()[3])
+    await click(button('Open its modules'))
+    expect(window.location.hash).toBe('#/hosts/pi/add-module/compose-app')
+    expect(document.querySelector('.modal')).toBeNull()
   })
 
   it('installs a set and lists what is missing first', async () => {

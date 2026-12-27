@@ -14,6 +14,7 @@ import { machineHref } from '../machines'
 import { baseId, isStored, moduleKey, moduleLabel, pickable } from '../modules'
 import { go } from '../router'
 import { useRole } from '../me'
+import AddToMachine from '../components/AddToMachine'
 import type { Baseline, InputUse, Module, ModuleDetail, ModuleSelection, Variables } from '../types'
 import { HubModuleDialog, HubView, RemoveModuleDialog } from './Hub'
 import { CopyExpr, ModuleValuesTable, SourceTag, ValueView, fmtValue, moduleColumns, varMachineHref } from './Variables'
@@ -428,7 +429,7 @@ function BaselineEditor({ initial, mods, secretsSet, onClose, onSaved }: {
 
 // --- one module ---------------------------------------------------------------------------------
 function ModulePage({ id, all }: { id: string; all: Module[] }) {
-  const { canWrite, limited } = useRole()
+  const { canWrite, writes, limited } = useRole()
   const sources = useHubSources(limited)
   const [m, setM] = useState<ModuleDetail | null>(null)
   const [vars, setVars] = useState<Variables | null>(null)
@@ -436,6 +437,7 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
   const [file, setFile] = useState('module.yaml')
   const [removing, setRemoving] = useState(false)
   const [updating, setUpdating] = useState(false)
+  const [adding, setAdding] = useState(false)
   const [note, setNote] = useState<string | null>(null)
   const load = () => api.module(baseId(id)).then(setM).catch((e) => setError(e.message))
   useEffect(() => {
@@ -479,16 +481,19 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
           <button onClick={() => go(`/modules/new/${encodeURIComponent(m.id)}`)} title="A new module that starts as a copy of this one"><Icon name="copy" size={14} /> Duplicate</button>
           <button className="danger" onClick={() => setRemoving(true)}><Icon name="trash" size={14} /> Remove</button>
           {hub.update && <button onClick={() => setUpdating(true)} title="Shows what changes before anything is written"><Icon name="download" size={14} /> Update to {hub.update}…</button>}
-          <button className="primary" onClick={() => go(`/modules/${encodeURIComponent(m.id)}/edit`)}>
-            <Icon name="edit" size={14} /> Edit
+          <button onClick={() => go(`/modules/${encodeURIComponent(m.id)}/edit`)} title="Change the files of the module. One from the hub then counts as modified">
+            <Icon name="edit" size={14} /> Edit source
           </button>
           </>}
+          {/* one machine is enough for this: an account with some machines picks among its own */}
+          {writes && !m.helper_for?.length && <button className="primary" onClick={() => setAdding(true)}><Icon name="plus" size={14} /> Add to a machine…</button>}
         </div>
       </header>
       <ErrorBox error={error} />
       {note && <p className="status-line ok-text" role="status"><Led tone="ok" />{note}</p>}
       {hub.update && <p className="status-line warn-text"><Led tone="warn" />Version {hub.update} is in the hub; the workspace has {hub.version ?? m.version}.
         {canWrite ? <> <button className="link" onClick={() => setUpdating(true)}>See what changes</button></> : null}</p>}
+      {adding && <AddToMachine module={m} onClose={() => setAdding(false)} />}
       {removing && <RemoveModuleDialog m={m} onClose={() => setRemoving(false)} onRemoved={() => go('/modules')} />}
       {updating && <HubModuleDialog id={m.id} version={hub.update ?? undefined} sources={sources} onClose={() => setUpdating(false)}
         onDone={(msg) => { setUpdating(false); setNote(msg); load() }} />}
@@ -557,7 +562,9 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
 
           <section id="mod-values" className="card">
             <header className="card-head"><h2>Values on machines</h2><a className="muted small" href="#/variables/module">All variables</a></header>
-            {!m.used_by.length && <p className="muted small">No machine uses this module yet. Add it under Machines → a machine → Modules{m.in_baseline ? '' : ', or put it in the baseline'}.</p>}
+            {!m.used_by.length && <p className="muted small">No machine uses this module yet. {writes && !m.helper_for?.length
+              ? <><button className="link" onClick={() => setAdding(true)}>Add it to a machine</button>{m.in_baseline || !canWrite ? '' : <>, or put it in the <a href="#/modules/~baseline">baseline</a></>}.</>
+              : <>It is added under Machines → a machine → Modules.</>}</p>}
             {usage && inputs.length > 0 && <>
               <ModuleValuesTable meta={usage.meta} cols={usage.cols} />
               <div className="var-legend muted small"><SourceTag source="default" /><SourceTag source="baseline" /><SourceTag source="machine" /><span>Column headers lead to the machine or the baseline, where you change a value.</span></div>

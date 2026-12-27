@@ -1,7 +1,7 @@
 import { act, Suspense, use, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { go, hasUnsavedChanges, setFlash, setLeaveGuard, takeFlash, useDirtyGuard, useRoute, useRouting } from './router'
+import { go, hasUnsavedChanges, replaceAddress, setFlash, setLeaveGuard, takeFlash, useDirtyGuard, useRoute, useRouting } from './router'
 
 let root: Root
 let route: string[]
@@ -90,6 +90,16 @@ describe('unsaved changes', () => {
     expect(route).toEqual(['vms', 'web01'])
     expect(window.location.hash).toBe('#/vms/web01')
     expect(hasUnsavedChanges()).toBe(true)
+  })
+
+  it('puts back the address a page gave itself, not the one it was opened with', async () => {
+    await render(false)
+    await visit('/vms/web01/add-module/nginx')
+    replaceAddress('/vms/web01')
+    await render(true)
+    vi.stubGlobal('confirm', vi.fn(() => false))
+    await visit('/jobs')
+    expect(window.location.hash).toBe('#/vms/web01')
   })
 
   it('leaves when the user agrees', async () => {

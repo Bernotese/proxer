@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
-import { Card, CodeBlock, ErrorBox, Field, FormArea, ListInput, ReadOnlyNote } from '../components/ui'
+import { Card, CodeBlock, ErrorBox, Field, FormArea, ListInput, ReadOnlyNote, Led } from '../components/ui'
 import { useRole } from '../me'
 import { savedLabel, useLastSave } from '../saveState'
 import { SaveNote } from '../components/SaveNote'
@@ -8,7 +8,8 @@ import RenameMachine from '../components/RenameMachine'
 import ServiceChecks from '../components/ServiceChecks'
 import UsageCard from '../components/UsageCard'
 import { usageQuestion } from '../usage'
-import { go, setFlash, useDirtyGuard } from '../router'
+import { addModuleDraft } from '../machines'
+import { go, replaceAddress, setFlash, useDirtyGuard } from '../router'
 import { emptyHost, type Baseline, type Host, type HostOut, type HostSupport, type Module } from '../types'
 import HostAnalysis from './HostAnalysis'
 import HostConnectionPanel from './HostConnection'
@@ -17,12 +18,13 @@ import ModuleSelector from './ModuleSelector'
 const BASELINE_NOTE = 'Off by default on a host, unlike on a VM: the machine was set up before Proxer knew it, and the baseline (SSH settings, automatic updates and so on) would change that. Switch it on when you want that, and run a check first.'
 
 /** #/hosts/new and #/hosts/<name>: the spec of a physical host, its connection, and the applications found on it. */
-export default function HostEditor({ name }: { name?: string }) {
+export default function HostEditor({ name, addModule }: { name?: string; addModule?: string }) {
   const isNew = !name
   const [host, setHost] = useState<Host | null>(isNew ? emptyHost() : null)
   const [out, setOut] = useState<HostOut | null>(null)
   const [clean, setClean] = useState(() => JSON.stringify(host))
   const [catalog, setCatalog] = useState<Module[]>([])
+  const [catalogRead, setCatalogRead] = useState(false)  // an empty catalog is an answer too
   const [baseline, setBaseline] = useState<Baseline | null>(null)
   const [support, setSupport] = useState<HostSupport | null>(null)
   const [tab, setTab] = useState<'general' | 'modules'>('general')
@@ -40,7 +42,7 @@ export default function HostEditor({ name }: { name?: string }) {
 
   const take = (o: HostOut) => { setOut(o); setHost(o.host); setClean(JSON.stringify(o.host)) }
   useEffect(() => {
-    api.modules().then(setCatalog).catch((e) => setError(e.message))
+    api.modules().then((c) => { setCatalog(c); setCatalogRead(true) }).catch((e) => setError(e.message))
     api.baseline().then((r) => setBaseline(r.baseline)).catch(() => {})
     api.hosts().then((r) => setSupport(r.support)).catch(() => {})
     if (name) api.host(name).then(take).catch((e) => setError(e.message))
@@ -57,6 +59,26 @@ export default function HostEditor({ name }: { name?: string }) {
     return () => window.clearTimeout(timer.current)
   }, [host])
 
+  // Came from a module ("Add to a machine…"): its box is ticked in the draft and the modules are shown. Saving is the person's.
+  // `ticked`: the module this was done for, so another one asked for on the open page is ticked too. The note about a
+  // ticked module goes with the tick: unticked or saved, it has nothing to say any more.
+  const ticked = useRef<string | null>(null)
+  const [tickedNote, setTickedNote] = useState<{ text: string; module?: string } | null>(null)
+  useEffect(() => {
+    if (!addModule || ticked.current === addModule || !out || !host || isNew || !catalogRead) return
+    ticked.current = addModule
+    // the address is the machine's own again: a reload does not tick a second time
+    replaceAddress(`/hosts/${encodeURIComponent(out.host.name)}`)
+    const draft = addModuleDraft(addModule, catalog, host.modules, out.modules_effective ?? [])
+    if (draft.show) setTab('modules')
+    if (!draft.tick) { setTickedNote({ text: draft.note }); return }
+    setSaved(false)
+    setHost((h) => (h ? { ...h, modules: [...h.modules, { id: addModule, inputs: {} }] } : h))
+    const label = catalog.find((m) => m.id === addModule)?.name
+    setTickedNote({ text: `${label} is ticked below. Fill in its values, then save; “Roll out software” installs it.`, module: addModule })
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- the draft is read once per module asked for, not on every edit
+  }, [out, addModule, catalog, catalogRead])
+
   if (!host) return <><ErrorBox error={error} />{!error && <p className="muted">Loading…</p>}</>
 
   const set = (patch: Partial<Host>) => { setSaved(false); setHost((h) => (h ? { ...h, ...patch } : h)) }
@@ -64,7 +86,7 @@ export default function HostEditor({ name }: { name?: string }) {
     setSaving(true); setError(null)
     try {
       const o = isNew ? await api.createHost(host) : await api.saveHost(host)
-      take(o); setSaved(true)
+      take(o); setSaved(true); setTickedNote((n) => (n?.module ? null : n))
       if (isNew) { leave(); go(`/hosts/${o.host.name}`) }
     } catch (e) { setError((e as Error).message) } finally { setSaving(false) }
   }
@@ -98,6 +120,7 @@ export default function HostEditor({ name }: { name?: string }) {
         </div>
       </header>
       <ErrorBox error={error} />
+      {tickedNote && (!tickedNote.module || host.modules.some((m) => m.id === tickedNote.module)) && <p className="status-line" role="status"><Led tone="busy" />{tickedNote.text}</p>}
       {renaming && name && <RenameMachine name={name} kind="host" onClose={() => setRenaming(false)} />}
       {limited && canWrite && <p className="muted small">You can change the description and the software. Address, login, DNS names and tags stay with somebody who has access to every machine.</p>}
       {moved && <div className="warn" role="status">Another address, port or user counts as another machine: after saving, runs leave {name} alone until a new connection check has worked.</div>}

@@ -1,4 +1,5 @@
 import { act } from 'react'
+import { workspaceModule } from './hubFixtures'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { hasUnsavedChanges, setLeaveGuard } from '../router'
@@ -552,6 +553,80 @@ describe('the preview', () => {
     expect(line()).toBeUndefined()
     expect(box.querySelector('.form table')!.textContent).toContain('new01')
     expect(button('Save & review rollout')).toBeDefined()
+  })
+})
+
+describe('coming from a module ("Add to a machine…")', () => {
+  const open = async (addModule: string) => {
+    calls.modules = async () => [workspaceModule('nginx', 'Nginx', { state: 'hub', version: '1.0.0', source: null, update: null })]
+    await act(async () => root.render(<VmEditor name="web01" addModule={addModule} />)); await flush()
+  }
+  it('ticks the module in the draft, shows the modules and saves nothing by itself', async () => {
+    const saveVm = vi.fn(async (vm: VM) => out(vm))
+    calls.saveVm = saveVm as never
+    calls.planPreview = async () => NO_CHANGE
+    await open('nginx')
+    expect(tab('Modules').getAttribute('aria-selected')).toBe('true')
+    expect(box.textContent).toContain('Nginx is ticked below')
+    expect(hasUnsavedChanges()).toBe(true)
+    expect(saveVm).not.toHaveBeenCalled()
+    await click(button('Save & commit'))
+    await settle()
+    expect(saveVm.mock.calls[0][0].modules).toEqual([{ id: 'nginx', inputs: {} }])
+  })
+
+  it('changes nothing when the machine has the module, or is an appliance', async () => {
+    calls.vm = async () => out({ ...web01(), modules: [{ id: 'nginx', inputs: { port: 8080 } }] })
+    await open('nginx')
+    expect(box.textContent).toContain('Nginx is on this machine already.')
+    expect(hasUnsavedChanges()).toBe(false)
+    await act(async () => root.unmount())
+    root = createRoot(box)
+    calls.vm = async () => out({ ...web01(), appliance: true })
+    await open('nginx')
+    expect(box.textContent).toContain('is an appliance')
+    expect(hasUnsavedChanges()).toBe(false)
+  })
+
+  it('ticks nothing for a module the machine has from the baseline or an app, or for a helper of an app', async () => {
+    calls.vm = async () => ({ ...out(web01()), modules_effective: [{ id: 'nginx@shop', source: 'app:shop' as const }] })
+    await open('nginx')
+    expect(box.textContent).toContain('Nginx runs on this machine already, from an app')
+    expect(hasUnsavedChanges()).toBe(false)
+    await act(async () => root.unmount())
+    root = createRoot(box)
+    calls.vm = async () => out(web01())
+    calls.modules = async () => [{ ...workspaceModule('nginx', 'Nginx', { state: 'hub', version: '1.0.0', source: null, update: null }), helper_for: ['postgres'] }]
+    await act(async () => root.render(<VmEditor name="web01" addModule="nginx" />)); await flush()
+    expect(box.textContent).toContain('Nginx is added by Proxer with an app that needs it')
+    expect(hasUnsavedChanges()).toBe(false)
+  })
+
+  it('says so when the workspace has no module at all', async () => {
+    calls.modules = async () => []
+    await act(async () => root.render(<VmEditor name="web01" addModule="nginx" />)); await flush()
+    expect(box.textContent).toContain('There is no module “nginx” in the workspace')
+  })
+
+  it('drops the note with the tick and with the save, and ticks a second module asked for on the open page', async () => {
+    calls.saveVm = (async (vm: VM) => out(vm)) as never
+    calls.planPreview = async () => NO_CHANGE
+    calls.modules = async () => [workspaceModule('nginx', 'Nginx', { state: 'hub', version: '1.0.0', source: null, update: null }),
+      workspaceModule('docker', 'Docker', { state: 'hub', version: '1.0.0', source: null, update: null })]
+    await act(async () => root.render(<VmEditor name="web01" addModule="nginx" />)); await flush()
+    expect(box.textContent).toContain('Nginx is ticked below')
+    expect(window.location.hash).toBe('#/vms/web01')
+    await act(async () => root.render(<VmEditor name="web01" addModule="docker" />)); await flush()
+    expect(box.textContent).toContain('Docker is ticked below')
+    await click(button('Save & commit'))
+    await settle()
+    expect(box.textContent).not.toContain('is ticked below')
+  })
+
+  it('ticks nothing for a module the workspace does not have', async () => {
+    await open('gone')
+    expect(box.textContent).toContain('There is no module “gone” in the workspace')
+    expect(hasUnsavedChanges()).toBe(false)
   })
 })
 

@@ -19,6 +19,15 @@ const SLOW_MS = 80
  * The route, and `leaving`: another page was chosen and its file is still on its way. The old page stays until then,
  * so it must not take edits any more: they would be lost with it.
  */
+/** The address the router holds as the current one; put back when a person stays on a page with unsaved changes. */
+let current = ''
+
+/**
+ * Another address for the page that is open, without leaving it: no hashchange, the page keeps its state, and "stay"
+ * after the question about unsaved changes puts this one back.
+ */
+export const replaceAddress = (path: string) => { current = `#${path}`; window.history.replaceState(null, '', current) }
+
 export function useRouting(): { route: string[]; leaving: boolean } {
   const [at, setAt] = useState(() => ({ hash: window.location.hash, route: parse() }))
   const [pending, startMove] = useTransition()
@@ -32,7 +41,7 @@ export function useRouting(): { route: string[]; leaving: boolean } {
     return () => { window.clearTimeout(t); setSlow(false) }
   }, [pending])
   useEffect(() => {
-    let current = window.location.hash
+    current = window.location.hash
     const on = () => {
       if (window.location.hash === current) return
       if (leaveGuard && !window.confirm(leaveGuard)) {
