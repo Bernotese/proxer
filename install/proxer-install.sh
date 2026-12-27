@@ -59,7 +59,13 @@ PROXER_TLS="${PROXER_TLS:-}"
 PROXER_ROLLBACK_KEEP="${PROXER_ROLLBACK_KEEP:-2}"
 # Internal: the source commit before this update, handed on when the fetched installer takes over.
 PREV_COMMIT="${PROXER_PREV_COMMIT:-}"
-PROXER_NODE_MAJOR="${PROXER_NODE_MAJOR:-26}"
+# Only a choice of the caller is handed on (use_release_installer), never the default: the fetched installer knows
+# better what its UI needs. One from before 0.24 hands its default on, 22, and does not say that nobody chose it.
+if [[ -n "${PROXER_INSTALLER_REEXEC:-}" && -z "${PROXER_NODE_CHOSEN:-}" && "${PROXER_NODE_MAJOR:-}" == 22 ]]; then
+  unset PROXER_NODE_MAJOR
+fi
+PROXER_NODE_CHOSEN="${PROXER_NODE_MAJOR:+yes}"
+NODE_MAJOR="${PROXER_NODE_MAJOR:-26}"
 
 APP_DIR=/opt/proxer
 SRC_DIR="$APP_DIR/src"
@@ -408,7 +414,8 @@ use_release_installer() {
   msg_ok "Continuing with the installer of ${SRC_REF#refs/tags/}"
   export PROXER_INSTALLER_REEXEC=1 PROXER_REPO PROXER_VERSION PROXER_TRACK PROXER_PORT PROXER_HTTPS_PORT \
     PROXER_VERIFY PROXER_RELEASE_URL \
-    PROXER_TLS PROXER_NODE_MAJOR PROXER_BACKUP_ENCRYPT PROXER_HOST_INSTALL PROXER_ROLLBACK_KEEP
+    PROXER_TLS PROXER_NODE_CHOSEN PROXER_BACKUP_ENCRYPT PROXER_HOST_INSTALL PROXER_ROLLBACK_KEEP
+  [[ -z "$PROXER_NODE_CHOSEN" ]] || export PROXER_NODE_MAJOR
   export PROXER_PREV_COMMIT="$PREV_COMMIT"
   export PROXER_REF="${SRC_REF#refs/tags/}"
   exec bash "$theirs"
@@ -509,9 +516,9 @@ build_ui() {
   local a node_arch tarball tmp
   a="$(arch)"
   node_arch=$([[ "$a" == amd64 ]] && echo x64 || echo arm64)
-  msg_info "Building the web UI (Node.js $PROXER_NODE_MAJOR, temporary)"
+  msg_info "Building the web UI (Node.js $NODE_MAJOR, temporary)"
   tmp="$(mktemp -d)"
-  local base="https://nodejs.org/dist/latest-v${PROXER_NODE_MAJOR}.x"
+  local base="https://nodejs.org/dist/latest-v${NODE_MAJOR}.x"
   curl -fsSL -o "$tmp/SHASUMS256.txt" "$base/SHASUMS256.txt"
   tarball="$(awk -v s="linux-${node_arch}.tar.xz" '$2 ~ s"$" {print $2; exit}' "$tmp/SHASUMS256.txt")"
   [[ -n "$tarball" ]] || { msg_error "no Node.js tarball for linux-$node_arch"; exit 1; }
