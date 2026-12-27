@@ -286,7 +286,8 @@ def test_nobody_passes_an_earlier_run_that_is_in_the_way(held):
     c.go["all"].set()
     c.go["web02"].set()
     until(lambda: job(c, late["id"])["status"] in DONE)
-    assert c.order == ["web01", "db01", "all", "web02"]
+    assert set(c.order[:2]) == {"web01", "db01"}  # they go at the same time: either may be the first to begin
+    assert c.order[2:] == ["all", "web02"]
 
 
 def test_no_more_than_the_limit(held):
