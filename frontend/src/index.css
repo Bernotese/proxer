@@ -665,7 +665,7 @@ button.commit-hash:hover { text-decoration: underline; }
 @media (max-width: 1200px) { .upd-details { grid-template-columns: minmax(0, 1fr); } }
 .upd-card-row { display: flex; gap: 6px; flex-wrap: wrap; }
 .upd-sub code, .upd-sub .mono { white-space: nowrap; }
-@media (max-width: 720px) { .upd-sub td, .upd-sub th { padding-left: 4px; padding-right: 4px; } .upd-sub code, .upd-sub .mono { white-space: normal; overflow-wrap: anywhere; } }
+@media (max-width: 720px) { .upd-sub td, .upd-sub th { padding-left: 4px; padding-right: 4px; overflow-wrap: anywhere; } .upd-sub code, .upd-sub .mono { white-space: normal; overflow-wrap: anywhere; } }
 .upd-cts code, .upd-cts .mono { white-space: normal; overflow-wrap: anywhere; }
 .upd-cts td:first-child { width: 55%; }
 
