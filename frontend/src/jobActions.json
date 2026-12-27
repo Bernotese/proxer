@@ -1,14 +1,14 @@
 [
   {"group": "Machines", "actions": [
-    {"id": "plan", "label": "Plan", "line": "What an apply would change (read-only)"},
-    {"id": "apply", "label": "Apply", "line": "Create and change the VMs on Proxmox"},
-    {"id": "deploy", "label": "Deploy", "line": "Apply on Proxmox, then configure the guests"},
+    {"id": "deploy", "label": "Roll out", "line": "Everything: the machines on Proxmox, then their software", "more": "In the YAML of the job: deploy"},
+    {"id": "apply", "label": "Infrastructure only", "line": "Create and change the machines on Proxmox", "more": "Nothing runs inside the machines. In the YAML of the job: apply"},
+    {"id": "plan", "label": "Plan", "line": "What a rollout would change on Proxmox (read-only)"},
     {"id": "power", "label": "Power", "line": "Start, stop, shut down or reboot the machines"},
     {"id": "image-build", "label": "Image build", "line": "Build a new template version of an image"},
-    {"id": "drift", "label": "Drift check", "line": "Compare Proxmox and the guests with the spec (read-only)"}
+    {"id": "drift", "label": "Drift check", "line": "Compare Proxmox and the machines with the spec (read-only)"}
   ]},
   {"group": "Software", "actions": [
-    {"id": "configure", "label": "Configure", "line": "Run modules on the guests (check, then fix)"},
+    {"id": "configure", "label": "Software only", "line": "Run the modules on the machines (check, then fix)", "more": "Nothing changes on Proxmox. In the YAML of the job: configure"},
     {"id": "check", "label": "Check", "line": "What the modules would change (read-only)"},
     {"id": "service-check", "label": "Service check", "line": "Do the services of the modules answer? (read-only)"}
   ]},

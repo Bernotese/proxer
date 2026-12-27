@@ -78,7 +78,7 @@ export default function DriftPage({ only }: { only?: string }) {
                         {can(it.vm) && it.level === 'infra' && it.field && <button title="Adopt: write what Proxmox has into the spec (one commit)" onClick={() => adopt(it.vm, it.field!, it.current)}>Adopt</button>}
                         {it.level === 'infra' && !ORPHAN.includes(it.kind) && <button title="Revert: open the rollout page for this machine, review the plan, then apply the spec to Proxmox" onClick={() => go(`/rollout/${encodeURIComponent(it.vm)}`)}>Revert…</button>}
                         {it.level === 'infra' && ORPHAN.includes(it.kind) && <button title={it.kind === 'destroy' ? 'This VM is on Proxmox but no longer in the spec: destroy it from the rollout page, or add it to the spec again' : 'This VM is in the spec but not on Proxmox: see the plan on the rollout page'} onClick={() => go('/rollout')}>Open rollout</button>}
-                        {can(it.vm) && it.level === 'guest' && <button title={`Fix: apply software on ${it.vm} (runs all its modules, job configure)`} onClick={() => fix(it.vm)}>Fix</button>}
+                        {can(it.vm) && it.level === 'guest' && <button title={`Fix: roll out the software on ${it.vm} (runs all its modules)`} onClick={() => fix(it.vm)}>Fix</button>}
                       </div>
                     </td>
                   </tr>

@@ -110,7 +110,7 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
     const reachable = m.host ? m.host.connection.connected && m.state === 'up' : !!m.st?.found
     if (reachable && hasModules) {
       out.push({ label: 'Check software', icon: 'eye', note: 'Reports what the modules would change.', onPick: () => job('check', m.name) },
-        { label: 'Apply software', icon: 'wrench', note: 'Runs the modules and changes what differs.', onPick: () => job('configure', m.name) })
+        { label: 'Roll out software', icon: 'wrench', note: 'Runs the modules and changes what differs.', onPick: () => job('configure', m.name) })
     }
     if (m.host && !reachable) {
       out.push({ label: checking === m.name ? 'Checking…' : 'Check connection', icon: 'plug', note: 'Logs in once and reads the system’s facts.', disabled: checking !== null, onPick: () => checkHost(m.name) })
@@ -330,7 +330,7 @@ export function PowerDialog({ vm, action, onClose, onSpecChange }: { vm: VM; act
             <p className="warn small">
               <Icon name="alert" size={13} />
               <span>The spec says <code>started: {String(vm.started)}</code>, so the machine will show as “should be {vm.started ? 'running' : 'stopped'}”, count as drift,
-                and the next deploy or apply will {vm.started ? 'start it again' : 'stop it again'}.</span>
+                and the next “Roll out” or “Infrastructure only” will {vm.started ? 'start it again' : 'stop it again'}.</span>
             </p>
             <label className="check">
               <input type="checkbox" checked={alsoSpec} onChange={(e) => setAlsoSpec(e.target.checked)} />

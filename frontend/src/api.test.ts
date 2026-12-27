@@ -142,7 +142,7 @@ describe('API errors', () => {
     const job = { id: 'abc123', action: 'deploy', target: 'web01' }
     const err = await messageFor(json({ detail: 'busy', job }, 409))
     expect(err.job).toEqual(job)
-    expect(err.message).toContain('deploy web01')
+    expect(err.message).toContain('Another run is still going: Roll out web01.')
     expect(err.message).toContain('[run abc123]')
   })
 })

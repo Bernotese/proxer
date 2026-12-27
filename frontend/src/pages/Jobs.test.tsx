@@ -83,7 +83,7 @@ describe('the state of a run that was just started', () => {
     await act(async () => root.render(<Jobs route={['j1']} />))
     const line = () => host.querySelector('[role="status"]')?.textContent
     expect(pill()).toBe('waiting')
-    expect(line()).toContain('Waits for deploy web01 (both work on web01), number 2 in the queue')
+    expect(line()).toContain('Waits for Roll out web01 (both work on web01), number 2 in the queue')
     expect(host.querySelector('[role="status"] a')!.getAttribute('href')).toBe('#/jobs/a1')
     expect(host.textContent).toContain('not started')
     expect(button('Cancel')).toBeUndefined()

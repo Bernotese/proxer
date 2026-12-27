@@ -3,6 +3,7 @@ import type { AppOffers, AppOut, AppPreview, AppSetDetail, AppSetOut, AppSpec, A
 import type { DnsMachinesOpts, DnsRecordOpts, PipelineStep, ProxyHostOpts } from './types'
 import type { MachineAccess, MachineGroup, OidcConfig, OidcStatus, SecretApproval, Usage, UsageKind } from './types'
 import { noteSave } from './saveState'
+import { runTitle } from './runWords'
 import type { AuditArea, AuditPage, ChannelStatus, CommitDetail, NotifyChannel, NotifyEventInfo, PendingCommit, UpdateRun, UpdateStatus,
   ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, ContainerTemplates, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job, LogLevel, Logs,
   ImportCandidate, ImportEntry, PlanPreview, JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
@@ -126,7 +127,7 @@ async function send<T>(method: string, url: string, body?: unknown, blob = false
       if (role) msg = `Your role (${role}) may not do this. (${msg})`
     }
     // "[run <id>]" is turned into a link to that run by <ErrorBox> / <ErrorText>
-    if (job) msg = `Another job is still running: ${job.action}${job.target ? ` ${job.target}` : ''}. Wait for it or cancel it. [run ${job.id}]`
+    if (job) msg = `Another run is still going: ${runTitle(job)}. Wait for it or cancel it. [run ${job.id}]`
     const err = new ApiError(msg, res.status)
     err.job = job
     err.usedBy = usedBy

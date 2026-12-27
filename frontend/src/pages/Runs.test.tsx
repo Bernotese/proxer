@@ -41,6 +41,9 @@ describe('the list of runs', () => {
   it('finds a run by every word, wherever it is', () => {
     const j = run('x1', { job_def: 'nightly', action: 'pipeline', status: 'failed' })
     expect(['nightly ada', 'X1', 'nightly bob'].map((q) => matchesRun(j, 'all', q))).toEqual([true, true, false])
+    // by the words the list shows for who started it, and by the name the API has for it
+    const byHand = run('x2', { source: 'ui' })
+    expect(['by hand', 'ui', 'schedule'].map((q) => matchesRun(byHand, 'all', q))).toEqual([true, true, false])
     expect([matchesRun(j, 'failed', ''), matchesRun(j, 'going', ''), matchesRun(run('y', { status: 'queued' }), 'going', '')]).toEqual([true, false, true])
     const w = run('z', { status: 'queued', waiting: true })
     expect([matchesRun(w, 'going', ''), matchesRun(w, 'waiting', ''), matchesRun(j, 'waiting', '')]).toEqual([false, true, false])

@@ -25,7 +25,7 @@ export default function RunButtons({ target }: { target?: string }) {
     <div className="row gap">
       {!target && canWrite && <button title="Check drift on all machines: compare Proxmox and the guests with the spec. Changes nothing." onClick={drift}><Icon name="eye" />Check drift</button>}
       {due && <button aria-label={`Review rollout of ${target}`}
-        title={`Review rollout of ${target}: open the plan for Proxmox and the modules for the guests. Opening it changes nothing${canWrite ? '; apply, configure or deploy start from there' : ''}.`}
+        title={`Review rollout of ${target}: open the plan for Proxmox and the modules for the guests. Opening it changes nothing${canWrite ? '; a rollout starts from there' : ''}.`}
         onClick={() => go(`/rollout/${encodeURIComponent(target)}`)}>
         <Icon name="play" /> Review rollout
       </button>}

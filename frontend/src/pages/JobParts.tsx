@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react'
 import { Badge, Led } from '../components/ui'
 import type { Job } from '../types'
-import { duration, stateWord, tone, when, type GraphStage, type Sel } from './jobUtils'
+import { stepLabel } from '../runWords'
+import { duration, startedBy, stateWord, tone, when, type GraphStage, type Sel } from './jobUtils'
 
 /** A run state as lamp + word. */
 export function StatusPill({ status, children }: { status?: string; children?: ReactNode }) {
@@ -17,7 +18,7 @@ export function RunStrip({ runs, max = 10 }: { runs: Job[]; max?: number }) {
       {Array.from({ length: max - list.length }).map((_, i) => <span key={`e${i}`} className="run-dot slot" />)}
       {list.map((r) => (
         <a key={r.id} href={`#/jobs/${r.id}`} className={`run-dot rt-${tone(stateWord(r))}`}
-          title={`${stateWord(r)} · ${when(r.created)} · ${r.source}`} />
+          title={`${stateWord(r)} · ${when(r.created)} · ${startedBy(r)}`} />
       ))}
     </span>
   )
@@ -44,7 +45,7 @@ export function PipelineGraph({ stages, sel, onSelect }: { stages: GraphStage[];
                   <div className="pl-box-head">
                     {st.status && <Led tone={tone(st.status)} label={st.allowed_failure ? 'failed (allowed)' : st.status} />}
                     <span className="pl-box-name">{st.name}</span>
-                    <span className="chip">{st.action}</span>
+                    <span className="chip" title={st.action}>{stepLabel(st.action)}</span>
                   </div>
                   {st.detail && <div className="muted small pl-box-detail">{st.detail}</div>}
                   {(st.started || st.continue_on_error) && (

@@ -11,7 +11,7 @@ const ACTION: Record<BulkAction, { label: string; icon: string; text: string }> 
   start: { label: 'Start', icon: 'play', text: 'Proxmox starts these machines, one after the other.' },
   shutdown: { label: 'Shut down', icon: 'power', text: 'Each guest is asked to shut down cleanly, one after the other. Services on them stop.' },
   updates: { label: 'Check for updates', icon: 'updates', text: 'Proxer reads the pending updates of each machine. It installs nothing.' },
-  configure: { label: 'Apply software', icon: 'wrench', text: 'Runs all modules of each machine and changes what differs.' },
+  configure: { label: 'Roll out software', icon: 'wrench', text: 'Runs all modules of each machine and changes what differs.' },
 }
 
 const reachable = (m: MachineItem) => (m.host ? m.host.connection.connected && m.state === 'up' : m.st?.status === 'running')

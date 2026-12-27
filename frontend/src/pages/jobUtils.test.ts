@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HostScope, Job, JobEvent, PipelineState, PipelineStep } from '../types'
-import { ago, applyEvent, curlFor, describeCron, duration, graphFromState, runTitle, scopeText, stagedUpdates, stepDetail, tone } from './jobUtils'
+import { ago, applyEvent, curlFor, describeCron, duration, graphFromState, runTitle, scopeText, stagedUpdates, startedBy, stepDetail, tone } from './jobUtils'
 
 const scope = (s: Partial<HostScope> = {}): HostScope => ({ all: false, names: [], tags: [], exclude: [], ...s })
 
@@ -35,8 +35,25 @@ describe('times', () => {
 it('runTitle names the job definition, else the action and its target', () => {
   const run = (j: Partial<Job>) => runTitle(j as Job)
   expect(run({ action: 'pipeline', job_def: 'nightly', target: 'x' })).toBe('nightly')
-  expect(run({ action: 'deploy', target: 'web01' })).toBe('deploy web01')
-  expect(run({ action: 'drift', target: null })).toBe('drift')
+  expect(run({ action: 'deploy', target: 'web01' })).toBe('Roll out web01')
+  expect(run({ action: 'drift', target: null })).toBe('Drift check')
+})
+
+it('runTitle uses the words of the Rollout page, not the names of the engine', () => {
+  const run = (j: Partial<Job>) => runTitle(j as Job)
+  expect(run({ action: 'apply', target: 'web01' })).toBe('Roll out web01 (infrastructure only)')
+  expect(run({ action: 'configure', target: null, options: { machines: ['a', 'b'] } })).toBe('Roll out a, b (software only)')
+  expect(run({ action: 'check', target: 'web01' })).toBe('Check web01')
+  expect(run({ action: 'vm-backup', target: 'web01' })).toBe('Machine backup web01')
+  expect(run({ action: 'something-new' as Job['action'], target: 'x' })).toBe('something-new x')
+})
+
+it('startedBy says how a run was started and by whom, in words', () => {
+  expect(startedBy({ source: 'ui', actor: 'user:admin' })).toBe('by hand, admin')
+  expect(startedBy({ source: 'schedule', actor: null })).toBe('on schedule')
+  expect(startedBy({ source: 'api', actor: 'token:ci' }, ' · ')).toBe('over the API · token ci')
+  expect(startedBy({ source: 'hook', actor: 'hook' })).toBe('by webhook')
+  expect(startedBy({ source: 'later', actor: null })).toBe('later')
 })
 
 describe('describeCron', () => {

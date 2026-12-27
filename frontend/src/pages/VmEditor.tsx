@@ -221,8 +221,8 @@ export default function VmEditor({ name, from }: { name?: string; from?: string 
         const now = await api.planPreview(vm).catch(() => null)
         if (seq === impactSeq.current) { setImpact(now); setChecked({ key: planKey, ok: !!now }) }
         // No answer: nobody knows whether this save means a replace. That is said, and the person decides.
-        if (!now && !window.confirm(`Proxer could not ask Proxmox what this change does to ${vm.name}, so whether it replaces the ${noun} is unknown.\n\nThe save itself changes nothing on Proxmox. If the change does mean a replace, the next apply or deploy with “Allow replacing” destroys the ${noun} and builds it again from the ${source}: all data on its disks is lost. The rollout page shows the plan before anything is applied.\n\nSave without the check?`)) return
-        if (now?.replace.length && !window.confirm(`Saving this means ${vm.name} is replaced: ${replaceText(now.replace)}.\n\nThe save itself changes nothing on Proxmox. The next apply or deploy with “Allow replacing” destroys ${noun} ${now.vmid ?? ''} and builds it again from the ${source}: all data on its disks is lost. Without that tick, apply and deploy fail for this machine.\n\nSave anyway?`)) return
+        if (!now && !window.confirm(`Proxer could not ask Proxmox what this change does to ${vm.name}, so whether it replaces the ${noun} is unknown.\n\nThe save itself changes nothing on Proxmox. If the change does mean a replace, the next rollout with “Allow replacing” ticked destroys the ${noun} and builds it again from the ${source}: all data on its disks is lost. The rollout page shows the plan before anything is applied.\n\nSave without the check?`)) return
+        if (now?.replace.length && !window.confirm(`Saving this means ${vm.name} is replaced: ${replaceText(now.replace)}.\n\nThe save itself changes nothing on Proxmox. The next rollout with “Allow replacing” ticked destroys ${noun} ${now.vmid ?? ''} and builds it again from the ${source}: all data on its disks is lost. Without that tick, “Roll out” and “Infrastructure only” fail for this machine; “Software only” still runs.\n\nSave anyway?`)) return
       }
       const r = isNew ? await api.createVm(vm) : await api.saveVm(vm)
       keepSizes(r.vm); setSecretsSet(r.secrets_set); setImpactTick((n) => n + 1)
@@ -234,7 +234,7 @@ export default function VmEditor({ name, from }: { name?: string; from?: string 
     } catch (e) { setError((e as Error).message) } finally { busy.current = false; setSaving(false) }
   }
   const remove = async () => {
-    if (!name || !confirm(`Remove ${name} from the spec? The ${noun} stays on Proxmox until an apply with "allow destroy".${await usageQuestion('machine', name)}`)) return
+    if (!name || !confirm(`Remove ${name} from the spec? The ${noun} stays on Proxmox until a rollout with “Allow destroying” ticked.${await usageQuestion('machine', name)}`)) return
     try {
       const r = await api.deleteVm(name)
       // the VM is still on Proxmox: the rollout page shows it as "destroy" and is where it gets removed
@@ -243,7 +243,7 @@ export default function VmEditor({ name, from }: { name?: string; from?: string 
     } catch (e) { setError((e as Error).message) }
   }
   const manage = async () => {
-    if (!vm.vmid || !window.confirm(`Let Proxer manage ${noun} ${vm.vmid} (${vm.name})?\n\nThis adds the ${ct ? 'tags “proxer” and “proxer-ct”' : 'tag “proxer”'} to the ${noun} on Proxmox, nothing else. From then on apply and deploy change the ${noun} to match this spec (review the plan on the rollout page first), modules and updates can run on the guest, and the ${noun} can be stopped or destroyed from Proxer.\n\nTo take it back, remove the tag in Proxmox.`)) return
+    if (!vm.vmid || !window.confirm(`Let Proxer manage ${noun} ${vm.vmid} (${vm.name})?\n\nThis adds the ${ct ? 'tags “proxer” and “proxer-ct”' : 'tag “proxer”'} to the ${noun} on Proxmox, nothing else. From then on “Roll out” and “Infrastructure only” change the ${noun} to match this spec (review the plan on the rollout page first), modules and updates can run on the guest, and the ${noun} can be stopped or destroyed from Proxer.\n\nTo take it back, remove the tag in Proxmox.`)) return
     setError(null)
     try { await api.manageVm(vm.name, vm.vmid); setImpactTick((n) => n + 1) } catch (e) { setError((e as Error).message) }
   }
@@ -339,8 +339,8 @@ export default function VmEditor({ name, from }: { name?: string; from?: string 
           <Icon name="alert" />
           <span>
             <strong>{dirty ? `Saving this change means the ${noun} is replaced` : 'This machine is waiting to be replaced'}: {replaceText(replaces)}.</strong>{' '}
-            An existing {noun} cannot change its {replaces.map((c) => c.field).join(' or ')} in place. The next apply or deploy with “Allow replacing” destroys {noun} {impact?.vmid} and builds it again from the {source}, then the modules run again. <strong>All data on its disks is lost.</strong>{' '}
-            Without that tick, apply and deploy fail for this machine. To keep the {noun}, {dirty ? 'set the value back before saving' : 'set the value back, or adopt it from the drift list'}.
+            An existing {noun} cannot change its {replaces.map((c) => c.field).join(' or ')} in place. The next rollout with “Allow replacing” ticked destroys {noun} {impact?.vmid} and builds it again from the {source}, then the modules run again. <strong>All data on its disks is lost.</strong>{' '}
+            Without that tick, “Roll out” and “Infrastructure only” fail for this machine; “Software only” still runs. To keep the {noun}, {dirty ? 'set the value back before saving' : 'set the value back, or adopt it from the drift list'}.
           </span>
         </div>
       )}
@@ -349,9 +349,9 @@ export default function VmEditor({ name, from }: { name?: string; from?: string 
           <span><strong>Imported from Proxmox.</strong> Proxer did not build this {noun}: it has no {source}, and Proxer never replaces or rebuilds it.</span>
           {impact?.unmanaged && (
             <>
-              <span><strong>Not managed yet:</strong> the {noun} does not carry the tag <code>{ct ? 'proxer-ct' : 'proxer'}</code>, so Proxer only reads it. Apply, modules, updates and power actions leave it alone.</span>
+              <span><strong>Not managed yet:</strong> the {noun} does not carry the tag <code>{ct ? 'proxer-ct' : 'proxer'}</code>, so Proxer only reads it. Rollouts, modules, updates and power actions leave it alone.</span>
               {admin
-                ? <span><button onClick={manage} title="Adds Proxer’s tag on Proxmox. Nothing else changes until the next apply.">Let Proxer manage this {noun}…</button></span>
+                ? <span><button onClick={manage} title="Adds Proxer’s tag on Proxmox. Nothing else changes until the next rollout.">Let Proxer manage this {noun}…</button></span>
                 : <span className="muted small">Only an admin can hand the {noun} over to Proxer.</span>}
             </>
           )}
@@ -488,7 +488,7 @@ export default function VmEditor({ name, from }: { name?: string; from?: string 
                   <span className="field-label">Data disks</span>
                   <span className="field-hint">
                     Further disks next to the boot disk, with their partitions, file systems and mount points, e.g. one for /var/lib/docker or /var/log.
-                    Apply adds them on Proxmox, the module <a href="#/modules/disks">disks</a> (put it in the baseline or on the machine) sets them up on the guest.
+                    A rollout adds them on Proxmox, the module <a href="#/modules/disks">disks</a> (put it in the baseline or on the machine) sets them up on the guest.
                     {exists ? ' Nothing is ever formatted again or deleted: disks only grow, and a disk or partition you remove here stays where it is.' : ''}
                   </span>
                   <NeedsModule id="disks" onInstalled={() => api.modules().then(setCatalog).catch(() => {})}>Data disks are partitioned, formatted and mounted on the guest by the module disks.</NeedsModule>
@@ -801,7 +801,7 @@ function NetworkCards({ nets, bridges, defaultBridge, container, dhcpOnly, onCha
         <button disabled={nets.length >= MAX_NICS} onClick={() => onChange([...nets, { bridge: bridges.find((b) => b !== defaultBridge) ?? null, mode: dhcpOnly ? 'dhcp' : 'static' }])}>Add network card</button>
         <span className="muted small">{nets.length} of {MAX_NICS}. A router needs two: net0 to your network, net1 to an internal bridge (module Router).</span>
       </div>
-      {nets[0]?.mode === 'dhcp' && <p className="muted small">With DHCP on net0 the address is read from {container ? 'Proxmox once the container runs.' : 'the QEMU guest agent after deploy, so the template needs the agent installed.'}</p>}
+      {nets[0]?.mode === 'dhcp' && <p className="muted small">With DHCP on net0 the address is read from {container ? 'Proxmox once the container runs.' : 'the QEMU guest agent after the rollout, so the template needs the agent installed.'}</p>}
     </div>
   )
 }

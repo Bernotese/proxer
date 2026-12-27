@@ -9,7 +9,7 @@ import { openSection, useSection, useSettingsDraft } from '../settingsDraft'
 import type { Check, Connection, ImageOut, Info, Settings } from '../types'
 
 const SECTIONS = [
-  ['ready', 'Ready to deploy?'], ['proxmox', 'Proxmox connection'], ['defaults', 'Defaults'], ['engine', 'Engine'], ['git', 'Git remote'],
+  ['ready', 'Ready to roll out?'], ['proxmox', 'Proxmox connection'], ['defaults', 'Defaults'], ['engine', 'Engine'], ['git', 'Git remote'],
   ['templates', 'Static templates'], ['logos', 'Logos'],
 ] as const
 
@@ -196,12 +196,12 @@ function ReadinessCard() {
   const failed = checks?.filter((c) => !c.ok && !c.warn_only).length ?? 0
   const fine = checks?.filter((c) => c.ok) ?? []
   return (
-    <Card id="s-ready" title="Ready to deploy?" actions={<button onClick={load} disabled={busy}>{busy ? 'Checking…' : 'Check again'}</button>}>
+    <Card id="s-ready" title="Ready to roll out?" actions={<button onClick={load} disabled={busy}>{busy ? 'Checking…' : 'Check again'}</button>}>
       <ErrorBox error={error} />
       {checks && (
         <>
           <p className={failed ? 'bad-text small' : 'ok-text small'}>
-            {failed ? `${failed} check${failed > 1 ? 's' : ''} failed. Fix these before the first deploy.` : 'Everything needed for a deploy is in place.'}
+            {failed ? `${failed} check${failed > 1 ? 's' : ''} failed. Fix these before the first rollout.` : 'Everything needed for a rollout is in place.'}
           </p>
           <ul className="checks">
             {checks.filter((c) => !c.ok).map((c) => <CheckLine key={c.id} c={c} />)}

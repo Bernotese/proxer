@@ -67,7 +67,7 @@ export default function ServiceChecks({ name, only, title = 'Services' }: { name
         </div>
       )}
       {row && row.waiting.length > 0 && (
-        <p className="muted small">{row.waiting.join(', ')}: {row.waiting.length === 1 ? 'the module has' : 'these modules have'} service checks that start with the next <strong>Apply software</strong>.</p>
+        <p className="muted small">{row.waiting.join(', ')}: {row.waiting.length === 1 ? 'the module has' : 'these modules have'} service checks that start with the next <strong>Roll out software</strong>.</p>
       )}
     </Card>
   )

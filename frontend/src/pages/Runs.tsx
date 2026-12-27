@@ -8,7 +8,7 @@ import { useRole } from '../me'
 import { go } from '../router'
 import type { Job } from '../types'
 import { StatusPill } from './JobParts'
-import { duration, neverStarted, runTitle, stateWord, waitText } from './jobUtils'
+import { duration, neverStarted, runTitle, startedBy, stateWord, waitText } from './jobUtils'
 import { isGoing, matchesRun, RUN_FILTERS, runsByDay, type RunFilter } from './runList'
 
 const POLL_MS = 3000
@@ -77,7 +77,7 @@ function RunRow({ j, onTakeBack }: { j: Job; onTakeBack: (id: string) => void })
       <a href={`#/jobs/${j.id}`}>
         <span className="run-time" title={start.toLocaleString()}>{start.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
         <IconTile look={runLook(j.action)} size={14} />
-        <span className="run-what"><strong>{runTitle(j)}</strong><span className="muted small">{j.source}{j.actor && j.actor !== 'user' && j.actor !== j.source ? `, ${j.actor}` : ''}{j.waiting ? `, ${waitText(j)}` : ''}</span></span>
+        <span className="run-what"><strong>{runTitle(j)}</strong><span className="muted small">{startedBy(j)}{j.waiting ? `, ${waitText(j)}` : ''}</span></span>
         <span className="run-state"><StatusPill status={stateWord(j)} /></span>
         <span className="run-took">{j.status === 'queued' || neverStarted(j) ? '' : duration(j.started ?? j.created, isGoing(j) ? null : j.finished)}</span>
       </a>

@@ -161,4 +161,4 @@ make_template() {
 ensure_virt_customize
 for k in "${KEYS[@]}"; do make_template "$k"; done
 echo
-msg_ok "Done. In Proxer, Settings -> Templates should list these VM IDs; 'Ready to deploy?' checks them."
+msg_ok "Done. In Proxer, Settings -> Templates should list these VM IDs; 'Ready to roll out?' checks them."

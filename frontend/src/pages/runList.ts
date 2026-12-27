@@ -1,5 +1,5 @@
 import type { Job } from '../types'
-import { runTitle, stateWord } from './jobUtils'
+import { runTitle, startedBy, stateWord } from './jobUtils'
 
 export const RUN_FILTERS = ['all', 'going', 'waiting', 'failed'] as const
 export type RunFilter = (typeof RUN_FILTERS)[number]
@@ -11,7 +11,7 @@ export const isGoing = (j: Job) => j.status === 'running' || j.status === 'queue
 export function matchesRun(j: Job, filter: RunFilter, q: string): boolean {
   if (filter === 'going' ? !isGoing(j) || j.waiting : filter === 'waiting' ? !j.waiting : filter === 'failed' && j.status !== 'failed') return false
   const machines = Array.isArray(j.options?.machines) ? j.options.machines : []  // the title only counts many
-  const hay = [runTitle(j), ...machines, j.action, j.job_def, j.source, j.actor, stateWord(j), j.id].filter(Boolean).join(' ').toLowerCase()
+  const hay = [runTitle(j), ...machines, j.action, j.job_def, startedBy(j), j.source, j.actor, stateWord(j), j.id].filter(Boolean).join(' ').toLowerCase()
   return q.toLowerCase().split(/\s+/).every((w) => hay.includes(w))
 }
 

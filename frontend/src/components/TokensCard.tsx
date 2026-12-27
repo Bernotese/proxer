@@ -33,7 +33,7 @@ export function TokensCard({ onChanged }: { onChanged: () => void }) {
     <Card id="s-tokens" title="API tokens" actions={<a className="small" href="/api/docs" target="_blank" rel="noreferrer">API docs</a>}>
       <ErrorBox error={error} />
       <p className="muted small">For scripts, the CLI and AI agents: <code>Authorization: Bearer &lt;token&gt;</code>. Everything the UI does works through the API.
-        Scopes: <strong>read</strong> only looks, <strong>write</strong> can change and deploy but not touch tokens or settings, <strong>admin</strong> can do everything,{' '}
+        Scopes: <strong>read</strong> only looks, <strong>write</strong> can change and roll out but not touch tokens or settings, <strong>admin</strong> can do everything,{' '}
         <strong>secrets</strong> reaches only the secret store. Which secrets a token that is not admin may list, read or write is set per environment on the <a href="#/secrets">Secrets</a> page.</p>
       <p className="muted small">AI agents can also use Proxer as an <strong>MCP server</strong> at <code>{window.location.origin}/api/mcp</code> with the same token, e.g. <code>claude mcp add --transport http proxer {window.location.origin}/api/mcp --header &quot;Authorization: Bearer &lt;token&gt;&quot;</code>. The token's scope decides which tools it gets.</p>
       {created && (
