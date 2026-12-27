@@ -9,6 +9,8 @@
 # secrets and data) in /var/lib/proxer-rollback. When a later step fails, that state is put back
 # automatically; `proxer-rollback` does the same by hand after an update that went through.
 #
+# An update asked for in the web UI runs it too, through install/proxer-self-update.py.
+#
 # Settings (environment variables, all optional):
 #   PROXER_REPO              git URL of the Proxer source (default: the main repository on GitHub)
 #   PROXER_VERSION           release to install: "latest" (default: the newest tag vX.Y.Z) or a
@@ -99,6 +101,8 @@ trap 'msg_error "line $LINENO: \"$BASH_COMMAND\" failed (exit $?)"' ERR
 on_exit() {
   local code=$?
   trap - EXIT ERR
+  # Going back is not interrupted halfway: a signal is ignored from here on, by proxer-rollback as well.
+  trap '' HUP INT TERM
   [[ $code -ne 0 ]] || return 0
   if [[ -n "$ROLLBACK_POINT" ]]; then
     msg_warn "The update failed: going back to the rollback point $ROLLBACK_POINT"
@@ -113,6 +117,17 @@ on_exit() {
   exit "$code"
 }
 trap on_exit EXIT
+# Ended from outside (Ctrl+C, a closed terminal, a shutdown) is a failure too. Without these the EXIT trap
+# would see exit code 0 and leave a half-installed Proxer behind.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# One installer at a time: an update from the web UI and one in a terminal would replace each other's files.
+one_at_a_time() {
+  exec 9>/run/proxer-install.lock
+  flock -n 9 || { msg_error "An installation or update of Proxer is running already"; exit 1; }
+}
 
 # Run a command quietly; show its output only when it fails.
 quiet() {
@@ -450,7 +465,9 @@ create_rollback_point() {
   install -d -m 0700 "$ROLLBACK_DIR" "$dir"
   for p in "$VENV" "$CONF_DIR" "$DATA_DIR" /etc/systemd/system/proxer.service \
     /etc/systemd/system/proxer-backup.service /etc/systemd/system/proxer-backup.timer \
-    /usr/local/bin/proxer /usr/local/bin/proxer-update /etc/motd; do
+    /usr/local/bin/proxer /usr/local/bin/proxer-update /etc/motd \
+    /etc/systemd/system/proxer-self-update.path /etc/systemd/system/proxer-self-update.service \
+    /usr/local/lib/proxer-self-update.py; do
     [[ -e "$p" ]] && paths+=("${p#/}")
   done
   (
@@ -724,6 +741,10 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ReadWritePaths=$DATA_DIR $CONF_DIR -$STORAGE_MOUNT
+# /run/proxer: where the service asks for an update of Proxer (proxer-self-update.path). It is empty after
+# every start, so a request never outlives the service that made it.
+RuntimeDirectory=proxer
+RuntimeDirectoryMode=0750
 ProtectHome=yes
 ProtectControlGroups=yes
 ProtectKernelModules=yes
@@ -821,6 +842,53 @@ EOF
     msg_ok "Daily backups to $DATA_DIR/backups (proxer-backup.timer, 14 kept)"
     msg_warn "Backups are NOT encrypted. To encrypt them: proxer backup --set-passphrase"
   fi
+}
+
+# The update button of the web UI. The service gets no rights for it: it writes a version into a file, and
+# systemd starts a program of root's that checks the request and runs proxer-update. In a service of its own,
+# because proxer.service is stopped while it works.
+install_self_update() {
+  local tool="$SRC_DIR/install/proxer-self-update.py"
+  if [[ ! -f "$tool" || ! -d "$SRC_DIR/.git" ]]; then
+    # a source tarball has no releases to update to
+    systemctl disable -q --now proxer-self-update.path 2>/dev/null || true
+    rm -f /etc/systemd/system/proxer-self-update.path
+    return 0
+  fi
+  install -m 0755 -o root -g root "$tool" /usr/local/lib/proxer-self-update.py
+  cat >/etc/systemd/system/proxer-self-update.service <<'EOF'
+[Unit]
+Description=Update of Proxer asked for in the web UI
+# Several refused requests in a row must not end in "start-limit-hit": the path unit would stay off. The program
+# waits a second after each refusal instead.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/proxer-self-update.py
+# Whatever happened to the program: a request is never carried out twice.
+ExecStopPost=/bin/rm -rf /run/proxer/update-request
+# At a shutdown the program itself is told first, and has time to go back to the version before.
+KillMode=mixed
+TimeoutStopSec=5min
+UMask=0022
+EOF
+  cat >/etc/systemd/system/proxer-self-update.path <<'EOF'
+[Unit]
+Description=Waits for an update of Proxer asked for in the web UI
+
+[Path]
+PathExists=/run/proxer/update-request
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  chmod 0644 /etc/systemd/system/proxer-self-update.service /etc/systemd/system/proxer-self-update.path
+  systemctl daemon-reload
+  systemctl enable -q proxer-self-update.path
+  # Not "restart": this may be running because of that very unit.
+  systemctl start proxer-self-update.path 2>/dev/null ||
+    msg_warn "Updates from the web UI are not available (systemctl status proxer-self-update.path)"
 }
 
 # A copy that a restore test started may answer Proxer, and nothing more: it must not open a
@@ -930,6 +998,7 @@ EOF
 
 main() {
   [[ $(id -u) -eq 0 ]] || { msg_error "run as root"; exit 1; }
+  one_at_a_time
   [[ -e "$CONF_DIR/proxer.env" || -e "$WORKSPACE/proxer.yaml" ]] || FRESH=yes
   [[ "$PROXER_ROLLBACK_KEEP" =~ ^[1-9][0-9]*$ ]] || PROXER_ROLLBACK_KEEP=2
   keep_settings
@@ -948,6 +1017,7 @@ main() {
   wait_healthy
   setup_backup_passphrase
   install_backup_timer
+  install_self_update
   protect_restore_net
   check_storage_mount
   motd

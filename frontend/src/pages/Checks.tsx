@@ -10,6 +10,7 @@ import { ago, describeCron, when } from './jobUtils'
 const LOOK: Record<string, Look> = {
   drift: ['eye', 'purple'], updates: ['updates', 'teal'], services: ['activity', 'purple'], space: ['disc', 'purple'],
   certificates: ['shield', 'purple'], backups: ['disc', 'coral'], 'restore-tests': ['disc', 'coral'],
+  proxer: ['updates', 'teal'],
 }
 
 const newJob = (id: string, name: string, description: string, action: JobDefAction, options: Record<string, unknown>, cron: string): JobDef => ({

@@ -122,6 +122,7 @@ KEEPS = {
     "POST /api/restore-tests/{test_id}/finish",
     # these refuse every token themselves
     "PUT /api/own-config", "POST /api/own-config/certificate", "POST /api/own-config/restart",
+    "POST /api/update/start",
 }
 
 # The actions of a run. With `delete: false` or without allow_destroy and allow_replace the ones in RUN_MAY_DELETE

@@ -1,0 +1,8 @@
+# How GitHub writes the notes of a release (gh release create --generate-notes, docs/ci.md). The page "Proxer update"
+# shows them before an update: what is under "Breaking changes" has to be confirmed there.
+changelog:
+  categories:
+    - title: Breaking changes
+      labels: [breaking-change]
+    - title: Changes
+      labels: ["*"]

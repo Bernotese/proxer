@@ -1,14 +1,15 @@
 """Before an update of Proxer itself: what is installed, what an update would install, what changes,
 how much disk space is free and which rollback points exist (GET /api/update).
 
-Read-only on purpose. The update is run by root (``proxer.sh`` on the Proxmox host, ``proxer-update`` in the
-container); the web service runs as its own user and gets no way to start one. Everything here is read with
-that user's rights:
+It only reads. The update is run by root: ``proxer.sh`` on the Proxmox host, ``proxer-update`` in the container, or
+the root-owned service that a request from the web UI wakes (selfupdate.py). Everything here is read with the rights
+of the web service:
 
 - the installed version from the package, the commit from the source checkout;
 - what the install follows from the ``proxer-update`` wrapper the installer wrote (it is never executed);
 - the releases with one ``git ls-remote`` on the source's own remote and, for a repository on github.com,
-  the release notes from its public API. Only when asked (``lookup``), and cached for a few minutes;
+  the release notes from its public API (releasenotes.py reads them). Only when asked (``lookup``, and by the daily
+  check, see selfupdate.py), cached for a few minutes; the last answer is kept in ``state`` over a restart;
 - free disk space with statvfs;
 - the rollback points from the list the installer publishes (``rollback-points``): the points themselves
   hold the secrets and are readable by root only.
@@ -18,6 +19,8 @@ storage) is reported as not available, with the reason.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import os
 import re
@@ -33,6 +36,9 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from . import releasenotes
+from .statefile import load_json
+
 log = logging.getLogger(__name__)
 
 DOCS = "https://github.com/Bernotese/proxer/blob/main/docs/user-guide.md#14-updating-proxer"
@@ -42,9 +48,9 @@ GIT_TIMEOUT = 20
 # Rule of thumb for "enough space": the new program is built beside the running one (Python environment,
 # Node.js and the UI build, temporary) and a rollback point is saved.
 BUILD_BYTES = 1024 ** 3
+FORMAT = 1  # of the kept answer; another one is asked again
 VERSION = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
 FOLLOW = re.compile(r"then export (PROXER_VERSION|PROXER_REF)=(\S+); fi")
-NOTE = re.compile(r"^[*-]\s+(.*?)(?:\s+by @\S+)?(?:\s+in https?://\S+)?\s*$")
 
 
 @dataclass
@@ -178,16 +184,6 @@ def _run_git(args: list[str], cwd: Path) -> str:
     return done.stdout
 
 
-def parse_notes(body: str) -> list[str]:
-    """The list items of a release text, without "by @x in <pull request>"."""
-    notes = []
-    for line in (body or "").splitlines():
-        m = NOTE.match(line.strip())
-        if m and m[1] and not m[1].startswith("**Full Changelog"):
-            notes.append(m[1][:300])
-    return notes[:50]
-
-
 @dataclass
 class UpdateCheck:
     paths: Paths = field(default_factory=Paths)
@@ -195,6 +191,7 @@ class UpdateCheck:
     run_git: Callable[[list[str], Path], str] = _run_git
     transport: httpx.BaseTransport | None = None
     now: Callable[[], float] = time.monotonic
+    state: Path | None = None  # where the last answer of the repository is kept
     _cache: dict | None = None
     _cache_at: float = 0.0
     _lock: threading.Lock = field(default_factory=threading.Lock)
@@ -210,7 +207,7 @@ class UpdateCheck:
     def _releases(self, repo: str) -> dict[str, dict]:
         with httpx.Client(transport=self.transport, timeout=httpx.Timeout(10.0, connect=5.0),
                           follow_redirects=False) as client:
-            r = client.get(f"https://api.github.com/repos/{repo}/releases", params={"per_page": 50},
+            r = client.get(f"https://api.github.com/repos/{repo}/releases", params={"per_page": 100},
                            headers={"Accept": "application/vnd.github+json", "User-Agent": "proxer"})
         r.raise_for_status()
         out = {}
@@ -219,7 +216,7 @@ class UpdateCheck:
             if _key(version) and not rel.get("draft"):
                 out[version] = {"name": str(rel.get("name") or "")[:120], "published": rel.get("published_at"),
                                 "url": rel.get("html_url") if str(rel.get("html_url", "")).startswith("https://")
-                                else None, "notes": parse_notes(str(rel.get("body") or ""))}
+                                else None, **releasenotes.parse(str(rel.get("body") or ""))}
         return out
 
     def _lookup(self, source: dict) -> dict:
@@ -237,7 +234,9 @@ class UpdateCheck:
         repo = github_repo(source.get("repo") or "")
         if repo:
             try:
-                notes, reason = self._releases(repo), ""
+                mine = _key(self.installed) or (0, 0, 0)
+                notes = {v: n for v, n in self._releases(repo).items() if (_key(v) or mine) > mine}
+                reason = ""
             except (httpx.HTTPError, ValueError, TypeError, AttributeError) as e:
                 log.info("update check: the release notes could not be read (%s)", type(e).__name__)
                 reason = "The release notes could not be read from api.github.com (offline, or its rate limit)."
@@ -246,14 +245,39 @@ class UpdateCheck:
 
     def _remote(self, source: dict, lookup: bool) -> dict:
         with self._lock:
+            if self._cache is None:
+                self._cache, self._cache_at = self._kept(source), float("-inf")
             fresh = self._cache is not None and self.now() - self._cache_at < CACHE_SECONDS
             # An answer is kept; a failure is tried again with the next request that asks.
             if lookup and not (fresh and self._cache and self._cache["ok"]):
                 self._cache, self._cache_at = self._lookup(source), self.now()
+                self._keep(source, self._cache)
             if self._cache is not None:
                 return self._cache
         return {"checked": False, "ok": False, "at": None, "tags": [], "notes": None, "notes_reason": "",
                 "error": None}
+
+    def _kept(self, source: dict) -> dict | None:
+        """The last answer of this repository from before a restart: shown, but not taken as fresh."""
+        data = load_json(self.state, {}) if self.state else {}
+        remote = data.get("remote")
+        good = isinstance(remote, dict) and data.get("repo") == source["repo"] and data.get("format") == FORMAT
+        return remote if good else None
+
+    def _keep(self, source: dict, remote: dict) -> None:
+        if self.state is None:
+            return
+        try:
+            self.state.parent.mkdir(exist_ok=True)
+            tmp = self.state.with_name(f".{self.state.name}.tmp")
+            tmp.write_text(json.dumps({"format": FORMAT, "repo": source["repo"], "remote": remote}))
+            tmp.replace(self.state)
+        except OSError as e:
+            log.warning("update check: the answer could not be kept (%s)", type(e).__name__)
+
+    def can_look(self) -> bool:
+        """Whether there is a repository to ask."""
+        return read_source(self.paths)["kind"] == "git"
 
     # --- the answer ---------------------------------------------------------------------------
     def status(self, lookup: bool = False) -> dict:
@@ -329,7 +353,8 @@ class UpdateCheck:
 
     def _changes(self, source: dict, remote: dict, target: dict) -> dict:
         """The releases after the installed one, up to the one an update installs."""
-        none = {"available": False, "releases": [], "compare_url": None}
+        none = {"available": False, "releases": [], "compare_url": None, "breaking": {
+            "state": "unknown", "items": [], "unread": [], "mark": ""}}
         if source["kind"] != "git":
             return {**none, "reason": "No repository to compare with: see the changes in your source checkout."}
         if target["state"] == "branch":
@@ -341,12 +366,23 @@ class UpdateCheck:
             return {**none, "reason": "The versions cannot be compared."}
         between = [t for t in remote["tags"] if mine < (_key(t) or mine) <= upto]
         notes = remote["notes"] or {}
-        releases = [{"version": t, "name": "", "published": None, "url": None, "notes": [],
+        releases = [{"version": t, "name": "", "published": None, "url": None, "sections": [], "breaking": [],
                      "notes_available": t in notes, **notes.get(t, {})} for t in reversed(between)]
         repo = github_repo(source.get("repo") or "")
         compare = (f"https://github.com/{repo}/compare/v{self.installed}...v{target['version']}"
                    if repo and between else None)
-        return {"available": True, "releases": releases, "compare_url": compare, "reason": remote["notes_reason"]}
+        return {"available": True, "releases": releases, "compare_url": compare, "reason": remote["notes_reason"],
+                "breaking": self._breaking(releases)}
+
+    @staticmethod
+    def _breaking(releases: list[dict]) -> dict:
+        """The breaking changes of all releases in between. ``unknown``: some notes could not be read (``unread``),
+        whatever the others say. ``mark`` names this very list: who starts the update has seen it."""
+        items = [{"version": r["version"], "text": t} for r in releases for t in r["breaking"]]
+        unread = [r["version"] for r in releases if not r["notes_available"]]
+        mark = hashlib.sha256(json.dumps([[r["version"] for r in releases], items, unread]).encode()).hexdigest()[:16]
+        return {"state": "unknown" if unread else "some" if items else "none", "items": items, "unread": unread,
+                "mark": mark}
 
     def _procedure(self, source: dict) -> dict:
         if source["kind"] == "local":
