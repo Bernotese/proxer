@@ -454,12 +454,13 @@ The settings area has these pages:
 
 | Page | What is there |
 |---|---|
-| Settings | The readiness checks, the Proxmox connection, defaults of new machines, the engine, the git remote, static templates, the update of Proxer. `#/settings/engine` opens a section directly |
+| Settings | The readiness checks, the Proxmox connection, defaults of new machines, the engine, the git remote, static templates. `#/settings/engine` opens a section directly |
 | Proxer service (admins) | How the service in the container runs, the certificate of the web UI, and the button to restart Proxer: [below](#proxer-service) |
 | Connections | The other systems Proxer talks to: DNS servers, Nginx Proxy Manager, TrueNAS, Proxmox Backup Server |
 | Notifications | The channels, and the automatic check for updates and vulnerabilities with its alerts |
 | Users (admins) | Accounts, API tokens, the login provider, machine groups |
 | Your account | Your own password. An account limited to some machines finds only this page here |
+| Proxer update | A newer release, what changes with it, and the update ([section 14](#14-updating-proxer)) |
 | System log (admins) | What Proxer itself did |
 
 ### Proxer service
@@ -488,7 +489,7 @@ this certificate. Browsers remember that an address had a trusted certificate: a
 for the same name (HSTS). Open Proxer by its IP address then.
 
 **Restart Proxer.** The service stops in an orderly way and systemd starts it again. The page waits and says when Proxer is
-back, after about five seconds. Logins stay valid. The button is refused while runs are going or waiting, and where nothing would start
+back, after about five seconds. Logins stay valid. The button is refused while runs are going or waiting, while an [update](#update-in-the-web-ui) goes on, and where nothing would start
 Proxer again (a development server, a changed systemd unit); the page says why.
 
 ### Proxmox connection
@@ -601,6 +602,7 @@ only their names. For a self-signed certificate paste its CA under **TLS certifi
 | Disk almost full | A [space check](#space-check-warn-before-a-disk-is-full) found a machine or a storage of Proxmox over the limit. Told once, until there is space again |
 | New drift | A drift check found something the check before did not have. The same drift is not repeated; drift that was gone and comes back is new. VMs and physical hosts count alike; a machine that cannot be reached is not drift |
 | New vulnerabilities | An update check found something new, from the severity set on this page under *New vulnerabilities* |
+| New release of Proxer | The [daily check](#new-releases) found one. Told once per version |
 | New updates * | An update check found packages or container images the check before did not have |
 | Machine created, replaced or deleted * | A run did that on Proxmox, whatever the run ended with |
 | Certificate issued or renewed * | It worked |
@@ -2581,6 +2583,7 @@ last ran, what it found, and which notification channels are told. A change ther
 | Drift | The interval (`drift_interval_min`) | every 15 minutes |
 | Updates and vulnerabilities | The interval (`updates_interval_hours`) | off |
 | Service checks | The interval (`service_check_interval_min`) | every 5 minutes |
+| Proxer itself | The interval (`release_check_hours`): is there a [new release](#new-releases)? | every day |
 | Disk space | A job with the step *Space check*. **Switch on** creates `disk-space` | off |
 | Certificates | Nothing: it runs every night while there is a certificate that renews itself | automatic |
 | Backups | A job with the step *Backup*. The [setup](#21-backups-of-the-machines) creates it | off |
@@ -3222,11 +3225,44 @@ takes exactly that source and exactly the dependency versions recorded in it: th
 from `backend/requirements.lock` (every file is checked against its SHA-256 hash, wheels only) and
 the UI's packages from `frontend/package-lock.json` (`npm ci`).
 
+### New releases
+
+Proxer looks for a new release once a day. When there is one, admins see **Update X.Y.Z** at the foot of the side bar (on
+a phone in the line on top), and channels with the event *New release of Proxer* get one message per version. Nothing is
+installed by itself. The interval is under **Activity > [Checks](#10-checks-and-schedules)**; *off* stops the look. It asks
+the repository for its tags and, for one on github.com, for the release notes, and sends nothing about your installation.
+
+### Update in the web UI
+
+**Settings > Proxer update** shows the new version, its **breaking changes** first, and what changes in every release from
+yours to the newest. Every account that is not limited to some machines can read it; an admin starts the update with **Update now**:
+
+1. The dialog looks once more and names both versions. With breaking changes you tick that you have read them. When the
+   notes of a release could not be read, they are **not known**, which is not "none", and you confirm that instead.
+2. The page shows each step with the log. Proxer is offline for about a minute; the page waits and then loads the new
+   version by itself. You can close it, the update goes on without it.
+3. If the update fails, Proxer goes back to the version before by itself. The page says so, with the reason and the log.
+
+Your machines are not touched. Proxer saves a [rollback point](#run-the-update-in-a-terminal) first, but **no snapshot of the
+container**: only the Proxmox host can take one. Make it there first, or use the installer below, if you want one.
+
+It cannot start while a run is going or waiting, and no run starts until it is done; schedules that are due wait. The page says
+why when it is not possible at all:
+
+- The installation is pinned to a version, follows a branch or came from a local checkout. Such an installation is updated in a
+  terminal, because the button only knows "the newest release".
+- The repository is not a public one on github.com.
+- There is too little free disk space.
+- **The first time:** an update from 0.23 or older is made in a terminal once. It installs the part that runs the updates.
+
+The web service has no rights to update anything: it leaves a request with a version, and a program of root's checks it and
+runs the update. Only releases with a valid signature are installed this way. An API token cannot start it, an AI agent
+neither. If the page shows no progress for minutes, `journalctl -u proxer-self-update` in the container says what is
+going on.
+
 ### Check before you update
 
-**Settings → Proxer update** shows what an update would do, before the maintenance window. It only
-reads: the page cannot start an update, and the web service has no rights to do so (an update is
-run by root, with the commands below, which the page lists too).
+The same page shows what an update would do on this installation.
 
 | Line | What it shows | Where it comes from |
 |---|---|---|
@@ -3235,9 +3271,9 @@ run by root, with the commands below, which the page lists too).
 | Free disk space | free and total space of the container's file system, red when it is less than about 1 GiB plus the size of the last rollback point (a rule of thumb) | the file system |
 | Last rollback point | version, date and size | `/opt/proxer/rollback-points`, a list the installer writes with every rollback point from this release on (the points themselves are readable by root only) |
 | Container snapshot and host storage | always "not available" | they belong to the Proxmox host; `proxer.sh` reports them when it runs |
-| Changes | the releases after the installed one up to the one an update installs, with their notes | release notes from the public API of github.com, for a repository there |
+| What changes | the releases after the installed one up to the one an update installs, with their notes | release notes from the public API of github.com, for a repository there |
 
-Opening the page reads only local facts. **Check for updates** asks the repository for its
+Opening the page reads local facts and the last answer of the repository. **Check for updates** asks the repository for its
 releases (one `git ls-remote`, and the release notes for a repository on github.com); the answer
 is kept for ten minutes. What the page cannot read is marked "not available" with the reason,
 never guessed:
@@ -3253,9 +3289,9 @@ never guessed:
 The same answer is `GET /api/update` (`?lookup=true` asks the repository) and the MCP tool
 `proxer_update_check`.
 
-### Run the update
+### Run the update in a terminal
 
-The simplest way is to **run the installer again** on the Proxmox host, exactly as for the first
+This way also takes a snapshot of the container. The simplest is to **run the installer again** on the Proxmox host, exactly as for the first
 install:
 
 ```bash
@@ -3371,7 +3407,8 @@ Proxer is built for a trusted home network. Know these points:
   cannot run commands in guests. Anyone who controls the container still controls Proxer's VMs.
   Keep the container updated and keep shell access to yourself.
 - **The service is sandboxed by systemd** (read-only system, no capabilities, private `/tmp`);
-  it only writes `/var/lib/proxer`, `/etc/proxer` and the shared storage.
+  it only writes `/var/lib/proxer`, `/etc/proxer` and the shared storage. For an [update from the web UI](#update-in-the-web-ui)
+  it can ask root for one thing: a newer release with a valid signature.
 - **API tokens have scopes, users have roles.** Only an admin (role or token scope) can manage
   users and tokens, read the system log and change the settings. [Machine groups](#machine-groups)
   limit an account or a token to some machines. Nothing in the UI or the API can send the Proxmox token to another host.

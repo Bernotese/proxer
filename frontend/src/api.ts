@@ -4,7 +4,7 @@ import type { DnsMachinesOpts, DnsRecordOpts, PipelineStep, ProxyHostOpts } from
 import type { MachineAccess, MachineGroup, OidcConfig, OidcStatus, SecretApproval, Usage, UsageKind } from './types'
 import { noteSave } from './saveState'
 import { runTitle } from './runWords'
-import type { AuditArea, AuditPage, ChannelStatus, CommitDetail, NotifyChannel, NotifyEventInfo, PendingCommit, UpdateStatus,
+import type { AuditArea, AuditPage, ChannelStatus, CommitDetail, NotifyChannel, NotifyEventInfo, PendingCommit, UpdateRun, UpdateStatus,
   ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, ContainerTemplates, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job, LogLevel, Logs,
   ImportCandidate, ImportEntry, PlanPreview, JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
   ModuleDetail, ModuleSpec, NodesInfo, Rollout, VulnReport, CheckRow, ScheduleRow, ServiceReport, SpaceReport, NeedsReport, WhatRuns, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMDraft, VMOut, RenameResult,
@@ -251,6 +251,9 @@ export const api = {
   doctor: () => req<Check[]>('GET', '/api/doctor'),
   /** Read-only. lookup: also ask the repository for its releases (the server keeps the answer for ten minutes). */
   updateStatus: (lookup = false) => req<UpdateStatus>('GET', `/api/update${lookup ? '?lookup=true' : ''}`),
+  /** Starts the update of Proxer itself. `seen`: the mark of the breaking changes that were shown. */
+  startUpdate: (version: string, seen: string, accept_breaking: boolean) => req<UpdateRun>('POST', '/api/update/start', { version, seen, accept_breaking }),
+  updateRun: () => req<UpdateRun>('GET', '/api/update/run'),
   preview: (vm: VM) => req<Record<string, string>>('POST', '/api/preview', vm),
   files: () => req<string[]>('GET', '/api/files'),
   file: (path: string) => req<{ path: string; content: string }>('GET', `/api/files/content?path=${encodeURIComponent(path)}`),

@@ -653,6 +653,28 @@ machines of the run, or cannot be updated now, fails the run before any machine 
 `untouched`; `problems`, `reboot_due`). In a job step the machines also get their `step_host` status
 (`skipped` with a note for the ones left alone).
 
+### Proxer itself (`updatecheck.py`, `releasenotes.py`, `selfupdate.py`)
+
+The service cannot become root (no capabilities, no sudo, a read-only system), and the update from the web UI does not
+change that. It writes one file, `/run/proxer/update-request`, with a version. `proxer-self-update.path` sees it and starts a
+oneshot of root's, `proxer-self-update.py`, in a unit of its own, because the update stops `proxer.service`.
+
+- **The request is untrusted.** Root opens it without following links, takes only a plain file of the service's user, 32
+  bytes at most and ten minutes old at most, and only `X.Y.Z`: newer than what is installed, on an install that follows
+  the latest release of a repository on github.com. No option, path or address comes from the service.
+- **What it runs** is `proxer-update` with `PROXER_VERIFY=require`: a release whose signature is missing or wrong is
+  refused, also where a person at the terminal gets a warning. So the worst a broken-in service can do is to install a
+  newer genuine release.
+- **State** is in `/var/lib/proxer-update`, written by root only: `status.json` and the log without control characters and
+  secrets. It is outside of what a rollback puts back. A `running` whose process is gone reads as `interrupted`.
+- **A request is carried out once.** It is taken away before the update starts, `/run` is empty after a boot, and the
+  service takes back one that nobody answered for a minute.
+- **No run starts** from the request to the end of the update (`JobRunner.held`), and none may be going at its start.
+- **The page** keeps asking `GET /api/update/run` while the service is away and loads itself anew after a success.
+
+`ReleaseWatch` looks for a release every `release_check_hours` hours on the scheduler's tick, tells the channels with the
+event `proxer_release` once per version, and writes the end of an update into the audit log.
+
 ### Images
 
 The host installer creates the directory storage `proxer` (`/var/lib/proxer-storage`, content
@@ -666,8 +688,10 @@ template of that image; static templates in Settings (`templates:`) still work.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/info`, `/api/health` | Version, SSH public key |
-| GET | `/api/update` `?lookup=true` | Before an update of Proxer itself, read-only: installed version and source, what the install follows, the version an update installs, the releases in between, free disk space, rollback points, the commands root runs. `lookup` asks the repository (cached ten minutes). What cannot be read (host data, root-only rollback points) is `available: false` with a `reason`. There is no call that starts an update |
+| GET | `/api/info`, `/api/health` | Version, SSH public key; `instance` of `/api/health` changes with every start of the service |
+| GET | `/api/update` `?lookup=true` | Before an update of Proxer itself, read-only: installed version and source, what the install follows, the version an update installs, the releases in between, free disk space, rollback points, the commands root runs. `lookup` asks the repository (cached ten minutes). What cannot be read (host data, root-only rollback points) is `available: false` with a `reason`. `changes.breaking`: `none`, `some` or `unknown`, with a `mark` for this very list. `start`: whether an admin can start it here, and why not |
+| POST | `/api/update/start` | Admins in the web UI only, never a token: `{version, seen, accept_breaking}` (`seen`: the `mark`). Looks again, then asks root's program for the update. 409 while runs go or when this install cannot be updated from here |
+| GET | `/api/update/run` | Admins: how that update goes or went (`state`, `from`, `to`, `step`, `error`, `rollback`, `installed`, the end of its `log`) |
 | GET | `/api/auth/status` | Is the login on, is a password set, is this request logged in and as whom, the login provider's name (`sso`), minimum password length (public) |
 | GET | `/api/auth/oidc/login`, `/api/auth/oidc/callback` | Login through the provider: to it, and back from it (public, for the browser) |
 | GET, PUT, DELETE | `/api/oidc` | The login provider's configuration, without the client secret (admin) |

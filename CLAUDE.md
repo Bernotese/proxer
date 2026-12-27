@@ -70,6 +70,9 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/checks.py       The checks that repeat (GET /api/checks, the page Checks): switch, last result, who is told. A new check
                          = an entry in CHECKS and a method for its result
   proxer/updatecheck.py  Read-only check before an update of Proxer itself (GET /api/update); it starts nothing
+  proxer/releasenotes.py  The notes of a GitHub release as plain text, its breaking changes apart
+  proxer/selfupdate.py   The update from the web UI: whether it can start, the request to root's program, how it goes (/api/update/start,
+                         /run), and the daily look for a release. The page of the old version reads the answer of the new one: keep its names
   proxer/integrations/   Connections to external applications: registry + Provider/DnsProvider/TxtProvider
                          (__init__.py, dns.py), ProxyProvider (proxy.py), NasProvider (nas.py), the shared HTTP client
                          (http.py), the backup server (pbs.py), one file per provider (pihole, adguard, technitium, unifi, cloudflare, npm,
@@ -177,13 +180,15 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
                          (backend/tests/test_job_templates.py saves each through the API). A new action = a line in the first
   src/openChanges.ts     The changes that are not rolled out, one answer for the whole app; components/OpenChangesBar.tsx
   src/runs.ts            useActiveRuns(): the runs in the side bar, from every answer of the list of runs whoever asked
+  src/proxerUpdate.ts    The newer release of Proxer for the line in the side bar (admins)
+  src/reconnect.ts       For what restarts Proxer while its page is open: keep asking, notice the new process
   src/login.ts           useLoginForm(): state of the login page and of the "session expired" dialog
   src/me.ts              Who is logged in; useRole() gives canWrite / admin / can(machine, right) for hiding
                          write actions
   src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), Requirements, VmList (`#/machines`: VMs, containers and hosts), WhatRuns, VmEditor, HostEditor (+ Host*), Rollout, Checks + Schedules,
                          Images, Updates + Vulns, Jobs + JobEditor, ImportVms, Apps (`#/apps`: list and the page of an app) + AppForm (add and change; the helpers and the chain are in src/apps.ts), the network area (Subnets = Addresses, Dns, Proxy, Certificates; ConnectionPage), Storage (Proxmox storages, NAS) + Backups + RestoreTests, Runs, Drift, Modules + ModuleEditor + Hub, Secrets,
                          Integrations (= Connections) + IntegrationEditor, Variables, CodeBrowser,
-                         HistoryPage (the switch over History and Audit), Logs, Users, Account, Service (`#/service`: the service itself), Settings + Notifications (one file, settingsDraft.ts), Login
+                         HistoryPage (the switch over History and Audit), Logs, Users, Account, Service (`#/service`: the service itself), Settings + Notifications (one file, settingsDraft.ts), ProxerUpdate, Login
   src/components/        Shared UI (ui.tsx, icons.tsx, CatalogFilter, ModuleInputs, PlanTable, RunButtons, LiveStatus,
                          SecretRef, CommandPalette, SessionExpired; looks.tsx: the one map of things to icon, hue and logo;
                          ModuleWork.tsx: what a module does, and its steps)
@@ -193,6 +198,8 @@ install/                 Bash installers in the style of the Proxmox community s
                          The storage is mounted by an `lxc.mount.entry` line: a bind mount as `mpN` blocks snapshots
   proxer-install.sh      Runs inside the container: build UI, venv, proxer.service, SSH key, backup timer;
                          on an update it saves a rollback point first and puts it back when a step fails
+  proxer-self-update.py  Root's side of an update from the web UI, started by proxer-self-update.path: checks the service's
+                         request as untrusted input and runs `proxer-update`; standard library only
   proxer-rollback.sh     Installed as `proxer-rollback`: puts a rollback point back
   release-signers        Public keys that sign releases; both installers carry a copy (release-signers.sh sync)
   proxer-template.sh
@@ -234,6 +241,7 @@ shellcheck install/*.sh backend/proxer/engine/*.sh .github/scripts/*.sh   # inst
 .github/scripts/release-signers.sh sync   # after changing install/release-signers: copies into the installers
 .github/scripts/deps-audit.sh python   # known vulnerabilities in the lock files (needs pip-audit); also: npm
 .github/scripts/install-test.sh        # a complete fresh install in a Debian 13 container (docker, ~5 min)
+.github/scripts/update-test.sh         # the update from the web UI, with rollback, in such a container (docker, ~15 min)
 ```
 
 ## CI (`.github/workflows/ci.yml`, GitHub Actions)
@@ -243,7 +251,7 @@ shellcheck install/*.sh backend/proxer/engine/*.sh .github/scripts/*.sh   # inst
 `frontend:test` (Vitest, JUnit report) ·
 `install:lint` (shellcheck, `host-test.sh`, `release-test.sh`) · `deps:python` and `deps:npm` (known
 vulnerabilities in the lock files; nothing waits for them) · `install:test` (a fresh install in a Debian 13 container with systemd,
-HTTPS on port 443) · `modules:lint` (every module of the test fixtures loads without errors) · `package`
+HTTPS on port 443) · `update:test` (an update from the web UI there, and one that is rolled back) · `modules:lint` (every module of the test fixtures loads without errors) · `package`
 (UI build, then the wheel incl. UI and the hub snapshot, and the release manifest `SHA256SUMS`) · `release:upload` on
 tags `vX.Y.Z` (signs the manifest with the secret `RELEASE_SIGNING_KEY`, GitHub release; fails without a key).
 The workflow runs for pull requests, for pushes to `main`, for tags, and weekly on `main`. Run the local equivalents
@@ -253,6 +261,10 @@ Release: bump `__version__` in `backend/proxer/__init__.py` **and** `version` in
 `backend/pyproject.toml`, merge, then tag `vX.Y.Z` on `main`. The tag is what installs and
 `proxer-update` fetch (newest tag by default, `PROXER_VERSION` pins one), with the Python
 dependencies from `backend/requirements.lock` (hashes) and the UI's from `package-lock.json`.
+
+**Breaking changes:** a pull request after which somebody has to do something, or that takes something away, gets the
+label `breaking-change`; the generated release notes list it under "Breaking changes", and the page *Proxer update* has
+the admin confirm it. Release notes written by hand need that section too ([docs/ci.md](docs/ci.md)).
 
 ## Conventions
 

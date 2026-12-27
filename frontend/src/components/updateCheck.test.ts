@@ -9,11 +9,11 @@ const base: UpdateStatus = {
   follows: { kind: 'latest', value: null },
   remote: { checked: true, ok: true, at: '2026-12-20T12:00:00+00:00', error: null, latest: '0.13.0', possible: true },
   target: { version: '0.13.0', state: 'update', detail: 'Newer than the installed Proxer 0.12.0.' },
-  changes: { available: true, releases: [], compare_url: null, reason: '' },
+  changes: { available: true, releases: [], compare_url: null, reason: '', breaking: { state: 'none', items: [], unread: [], mark: '' } },
   disk: { available: true, volumes: [{ paths: ['/opt/proxer', '/var/lib/proxer'], uses: ['Program and build', 'Data and workspace'], free: 6 * GIB, total: 8 * GIB, low: false }], needed: GIB, basis: 'about 1 GiB for the build', reason: '' },
   rollback: { available: true, points: [{ name: '20261220-122006-v0.11.2', version: '0.11.2', created: '2026-12-20T12:20:06+01:00', size: 200 * 1024 ** 2 }, { name: '20261217-101500-v0.10.1', version: '0.10.1', created: '2026-12-17T10:15:00+01:00', size: null }], reason: '' },
   host: { available: false, reason: 'The snapshot of the container belongs to the Proxmox host.' },
-  procedure: { steps: [], docs: '' },
+  procedure: { steps: [], docs: '' }, start: { possible: true, blockers: [] },
 }
 const row = (s: UpdateStatus, id: string) => updateRows(s).find((r) => r.id === id)!
 

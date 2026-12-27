@@ -22,6 +22,7 @@ const files = {
   History: () => import('./pages/HistoryPage'),
   Logs: () => import('./pages/Logs'),
   Settings: () => import('./pages/Settings'),
+  ProxerUpdate: () => import('./pages/ProxerUpdate'),
   Service: () => import('./pages/Service'),
   Backups: () => import('./pages/Backups'),
   RestoreTests: () => import('./pages/RestoreTests'),
@@ -89,6 +90,7 @@ export const Jobs = page(files.Jobs, (m) => m.default)
 export const History = page(files.History, (m) => m.default)
 export const Logs = page(files.Logs, (m) => m.default)
 export const SettingsPage = page(files.Settings, (m) => m.default)
+export const ProxerUpdate = page(files.ProxerUpdate, (m) => m.default)
 export const Service = page(files.Service, (m) => m.default)
 export const Backups = page(files.Backups, (m) => m.default)
 export const RestoreReport = page(files.RestoreTests, (m) => m.RestoreReport)

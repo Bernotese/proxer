@@ -17,7 +17,7 @@ import yaml
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.requests import ClientDisconnect
 
@@ -155,6 +155,7 @@ from .restart import Restarter
 from .restore_api import register as register_restore
 from .rollout import rollout_preview
 from .scheduler import Scheduler, next_runs
+from .selfupdate import CannotUpdate, ReleaseWatch, SelfUpdate
 from .servicechecks import ServiceMonitor
 from .store import (
     BASELINE_SECRETS,
@@ -395,7 +396,7 @@ def _admin_only(method: str, path: str) -> bool:
     # .../manage puts a VM that Proxer did not build under its control (the `proxer` tag): from then on
     # it can be changed, stopped and destroyed through Proxer.
     return path.startswith(("/api/tokens", "/api/users", "/api/logs", "/api/audit", "/api/notifications",
-                            "/api/machine-groups", "/api/oidc", "/api/own-config")) or \
+                            "/api/machine-groups", "/api/oidc", "/api/own-config", "/api/update/")) or \
         (path.startswith("/api/vms/") and path.endswith("/manage") and path.count("/") == 4) or \
         (path == "/api/settings" and method not in SAFE_METHODS) or \
         (path.startswith("/api/git-remote") and method not in SAFE_METHODS) or \
@@ -1854,12 +1855,12 @@ def delete_image(image_id: str, request: Request) -> dict:
 @app.get("/api/checks")
 def get_checks() -> dict:
     """What Proxer checks again and again: drift, updates and vulnerabilities, service checks, disk space,
-    certificates, backups and restore tests. Per check: ``on``, where that is set (``setting``: key in the settings
-    with its value, 0 = off; ``jobs``: the jobs with a step for it (one of ``actions``), ``also`` = what else such a
-    job does; ``automatic``: nothing to switch), ``next``, ``last`` ({at, run, status}), ``result`` of the last one
-    ({state: ok, warn or bad, text}, null = none yet) and ``channels``: the notification channels that hear of a
-    finding. Asks nobody."""
-    return {"checks": Checks(store, engine, scheduler.overview(), runner.all()).report()}
+    certificates, backups, restore tests and new releases of Proxer. Per check: ``on``, where that is set
+    (``setting``: key in the settings with its value, 0 = off; ``jobs``: the jobs with a step for it (one of
+    ``actions``), ``also`` = what else such a job does; ``automatic``: nothing to switch), ``next``, ``last``
+    ({at, run, status}), ``result`` of the last one ({state: ok, warn or bad, text}, null = none yet) and
+    ``channels``: the notification channels that hear of a finding. Asks nobody."""
+    return {"checks": Checks(store, engine, scheduler.overview(), runner.all(), release_watch).report()}
 
 
 @app.get("/api/schedules")
@@ -3434,23 +3435,65 @@ register_restore(app, store=store, engine=engine, machines=_machines, actor=_act
 
 
 # --- before an update of Proxer itself (proxer/updatecheck.py) ----------------------------------
-update_check = UpdateCheck(paths=UpdatePaths(data=WORKSPACE), installed=__version__)
+update_check = UpdateCheck(paths=UpdatePaths(data=WORKSPACE), installed=__version__,
+                           state=WORKSPACE / ".proxer" / "releases.json")
+self_update = SelfUpdate(update_check, runner)
+release_watch = ReleaseWatch(self_update, store, emit=lambda *a: notifier.emit(*a), audit=audit)
+self_update.before = release_watch.ended
+scheduler.idle_hooks.append(release_watch.tick)
 
 
 @app.get("/api/update")
 def update_status(lookup: bool = False) -> dict:
     """What an update of Proxer itself would do, read-only: installed version and source, what the install
-    follows, the version an update installs, the releases in between, free disk space, the rollback points
-    and the commands that run the update (as root; this API cannot start one). ``lookup=true`` also asks the
-    repository for its releases (cached for ten minutes); without it only local facts are read. Data of the
-    Proxmox host is ``available: false`` with the reason."""
-    return update_check.status(lookup=lookup)
+    follows, the version an update installs, the releases in between with their notes, free disk space, the rollback
+    points and the commands that run the update in a terminal. ``changes.breaking``: the breaking changes of all these
+    releases (``state``: none, some, or unknown when notes could not be read). ``start``: whether an admin can start it
+    in the web UI now, and why not. ``lookup=true`` also asks the repository for its releases (cached for ten
+    minutes); without it the last answer is shown. Data of the Proxmox host is ``available: false`` with the reason."""
+    st = update_check.status(lookup=lookup)
+    blockers = self_update.blockers(st)
+    return {**st, "start": {"possible": not blockers, "blockers": blockers}}
+
+
+class UpdateStartIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: str = Field(max_length=20)
+    seen: str = Field(max_length=64)
+    accept_breaking: bool = False
+
+
+@app.post("/api/update/start")
+def start_update(body: UpdateStartIn, request: Request) -> dict:
+    """Start the update of Proxer itself (admins in the web UI only, no API token). ``version``: the one
+    GET /api/update names; ``seen``: its ``changes.breaking.mark``; ``accept_breaking``: needed unless there are
+    certainly none. Proxer saves a rollback point, is offline for about a minute and goes back by itself when the
+    update fails. Refused with 409 while runs are going, and when this install cannot be updated from here."""
+    if getattr(request.state, "token", None):
+        raise HTTPException(403, "an update of Proxer is started by a person in the web UI, not with an API token")
+    auditlog.note(f"{__version__} to {body.version}")
+    try:
+        self_update.request(body.version, body.seen, body.accept_breaking)
+    except CannotUpdate as e:
+        raise HTTPException(e.status, str(e)) from None
+    release_watch.asked(body.version, _actor(request))
+    return self_update.report()
+
+
+@app.get("/api/update/run")
+def update_run() -> dict:
+    """How the last update started in the web UI goes or went (admins only): ``state`` (idle, requested, running,
+    succeeded, failed, refused, interrupted), ``from``, ``to``, ``step``, ``error``, ``rollback`` (none, done, failed),
+    ``installed`` (the version that answers) and the end of its ``log``."""
+    return self_update.report()
 
 
 # --- the configuration of the service itself, its certificate and its restart (proxer/ownconfig.py) ---
 own_config = OwnConfig(CONFIG_DIR / OWN_CONFIG)
 restarter = Restarter(runner)  # its `holds`: what else a restart has to wait for
-runner.held = restarter.held
+restarter.holds.append(self_update.held)
+# no run, no update and no restart while an update or a restart is under way
+runner.held = lambda: self_update.held() or restarter.held()
 
 
 def _by_proxy(request: Request) -> bool:

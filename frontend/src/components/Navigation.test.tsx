@@ -21,7 +21,7 @@ describe('navigation', () => {
     const { home, areas, settings } = navFor({ admin: true, limited: false })
     const paths = [home, ...areas, settings].flatMap((a) => a.pages.map((p) => p.path))
     expect([...paths].sort()).toEqual(['', 'account', 'apps', 'backups', 'certificates', 'checks', 'code', 'deletions', 'dns', 'drift', 'history', 'images', 'integrations', 'jobs', 'logs', 'machines',
-      'modules', 'notifications', 'proxy', 'requirements', 'rollout', 'runs', 'schedules', 'secrets', 'service', 'settings', 'storage', 'subnets', 'updates', 'users', 'variables', 'what-runs'])
+      'modules', 'notifications', 'proxer-update', 'proxy', 'requirements', 'rollout', 'runs', 'schedules', 'secrets', 'service', 'settings', 'storage', 'subnets', 'updates', 'users', 'variables', 'what-runs'])
   })
 
   it('shows the pages of the open area as tabs and marks both', async () => {
@@ -69,7 +69,7 @@ describe('navigation', () => {
 
   it('leaves out what an account cannot use, and an area without a page', async () => {
     await show(['settings'], { admin: false, limited: false })
-    expect(tabs()).toEqual(['Settings', 'Connections', 'Notifications', 'Your account'])
+    expect(tabs()).toEqual(['Settings', 'Connections', 'Notifications', 'Your account', 'Proxer update'])
     await show(['modules'], { admin: false, limited: true })
     expect(side().map((a) => a.textContent)).toEqual(['Overview', 'Apps', 'Machines', 'Storage and backups', 'Activity', 'Building blocks', 'Settings'])
     expect(tabs()).toEqual(['Modules', 'Secrets'])

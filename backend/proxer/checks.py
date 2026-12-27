@@ -16,6 +16,7 @@ from .engine.service import Engine
 from .jobs import DONE
 from .models import Host, JobDef, Machine
 from .notifications import NOT_COMPARED
+from .selfupdate import ReleaseWatch
 from .store import Store
 
 
@@ -44,6 +45,8 @@ CHECKS: dict[str, Info] = {
                     ("backup_failed", "run_failed")),
     "restore-tests": Info("Restore tests", "Does a backup really work? Restores one as an isolated copy, checks it "
                           "and deletes it", "#/backups", ("restore-test",), ("restore_failed", "run_failed")),
+    "proxer": Info("Proxer itself", "Is there a newer release? It is never installed by itself", "#/proxer-update", (),
+                   ("proxer_release",), ("release_check_hours", "hours", 720)),
 }
 
 
@@ -61,7 +64,9 @@ def _newest(times: Iterable[float | None]) -> float | None:
 
 
 class Checks:
-    def __init__(self, store: Store, engine: Engine, schedules: list[dict], runs: list[Any]):
+    def __init__(self, store: Store, engine: Engine, schedules: list[dict], runs: list[Any],
+                 releases: ReleaseWatch | None = None):
+        self.releases = releases
         self.store, self.engine, self.schedules = store, engine, schedules
         self.settings = store.load_settings()
         self.jobs = store.list_jobdefs()
@@ -81,6 +86,7 @@ class Checks:
         checked, result = getattr(self, "_" + ident.replace("-", "_"))()
         run, status = next(((r, s) for r in self.runs if (s := self._status(r, info.actions))), (None, None))
         due = {j.id for j in timed}
+        own = self.releases.next() if ident == "proxer" and self.releases else None  # it is no run either
         nxt = [s["next"] for s in self.schedules
                if s["next"] and (s["job_def"] in due if s["job_def"] else s["id"] == ident)]
         ended = (run.finished or run.created) if run else 0
@@ -90,6 +96,7 @@ class Checks:
         if ident == "services" and every:  # each machine has its own time (ServiceMonitor.run_due)
             views = [self.engine.service_state.view(n) for n in self.machines]
             nxt += [max((v["checked"] or 0) + every * 60, time.time()) for v in views if v["checks"]]
+        nxt += [max(own, time.time())] if own is not None else []
         return {
             "id": ident, "title": info.title, "text": info.text, "href": info.href, "on": on, "automatic": automatic,
             "setting": {"key": info.setting[0], "value": every, "unit": info.setting[1], "max": info.setting[2]}
@@ -238,6 +245,9 @@ class Checks:
             if ends:
                 return when, _result("ok", f"{_n(len(ends), 'machine')} backed up")
         return None, None
+
+    def _proxer(self) -> tuple[float | None, dict | None]:
+        return self.releases.result() if self.releases else (None, None)
 
     def _restore_tests(self) -> tuple[float | None, dict | None]:
         last: dict[str, dict] = {}
