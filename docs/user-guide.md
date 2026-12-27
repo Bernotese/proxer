@@ -3234,7 +3234,7 @@ the repository for its tags and, for one on github.com, for the release notes, a
 ### Update in the web UI
 
 **Settings > Proxer update** shows the new version, its **breaking changes** first, and what changes in every release from
-yours to the newest. Whoever may log in can read it; an admin starts the update with **Update now**:
+yours to the newest. Every account that is not limited to some machines can read it; an admin starts the update with **Update now**:
 
 1. The dialog looks once more and names both versions. With breaking changes you tick that you have read them. When the
    notes of a release could not be read, they are **not known**, which is not "none", and you confirm that instead.

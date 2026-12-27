@@ -49,7 +49,7 @@ VERSION = re.compile(r"(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0
 FOLLOWS_LATEST = re.compile(r"then export PROXER_VERSION=latest; fi$", re.M)
 # As in backend/proxer/updatecheck.py: a repository whose releases can be checked, without credentials.
 ORIGIN = re.compile(r'^\[remote "origin"\][^\[]*?^\s*url\s*=\s*(\S+)', re.M | re.S)
-GITHUB = re.compile(r"https://(www\.)?github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?")
+GITHUB = re.compile(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?")
 # Lines of install/proxer-install.sh (backend/tests/test_selfupdate.py compares them).
 ROLLING_BACK = "going back to the rollback point"
 ROLLBACK_FAILED = "The rollback failed too"
@@ -171,11 +171,18 @@ class State:
         os.chmod(tmp, 0o644)
         os.replace(tmp, self.dir / "status.json")
 
+    def note(self, **values: object) -> None:
+        """Like save(), but a full disk is no reason to stop: the installer needs somebody who reads its output."""
+        try:
+            self.save(**values)
+        except OSError as e:
+            print(f"the state could not be written ({type(e).__name__})", flush=True)
+
     def open_log(self):
         """A new log for each update. The service may read it, other users of the container may not."""
         path = self.dir / "update.log"
         path.unlink(missing_ok=True)
-        f = open(path, "x", encoding="utf-8")  # noqa: SIM115 - the caller closes it
+        f = open(path, "xb", buffering=0)  # noqa: SIM115 - the caller closes it
         os.chown(path, 0 if os.geteuid() == 0 else -1, self.gid)
         os.chmod(path, 0o640)
         return f
@@ -196,6 +203,7 @@ def run_update(version: str, state: State) -> tuple[int, dict]:
     env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root", "LC_ALL": "C.UTF-8",
            "PROXER_VERSION": version, "PROXER_TRACK": "latest", "PROXER_VERIFY": "require"}
     seen = {"error": "", "rollback": "none", "timeout": False}
+    log = state.open_log()  # before anything is changed; from here on no write may end this program
     proc = subprocess.Popen([str(WRAPPER)], env=env, cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, start_new_session=True)
 
@@ -216,26 +224,30 @@ def run_update(version: str, state: State) -> tuple[int, dict]:
     # the container shuts down: the installer rolls back or is ended with this service
     signal.signal(signal.SIGTERM, lambda *_: end(signal.SIGTERM))
     written = 0
-    with state.open_log() as out:
+    with log as out:
         assert proc.stdout is not None
         # a chunk at a time: a line without an end does not fill the memory
         for raw in iter(lambda: proc.stdout.readline(64 * 1024), b""):
             line = clean(raw.decode("utf-8", "replace"))
             text = line.strip()
             if text[:1] in ("…", "✔") and text[1:].strip():
-                state.save(step=text[1:].strip())
+                state.note(step=text[1:].strip())
             if text[:1] == "✘" and not seen["error"]:
                 seen["error"] = text[1:].strip()
             if ROLLING_BACK in text:
                 seen["rollback"] = "done"
-                state.save(step="Going back to the version before")
+                state.note(step="Going back to the version before")
             if ROLLBACK_FAILED in text:
                 seen["rollback"] = "failed"
             if written < MAX_LOG:
-                written += out.write(line + "\n")
+                data = (line + "\n").encode()
+                written += len(data)
                 if written >= MAX_LOG:
-                    out.write("(the log ends here: it is too long)\n")
-                out.flush()
+                    data += b"(the log ends here: it is too long)\n"
+                try:
+                    out.write(data)
+                except OSError:  # a full disk: read on, or a broken pipe ends the installer while it rolls back
+                    pass
     code = proc.wait()
     for t in timers:
         t.cancel()
@@ -293,7 +305,12 @@ def main() -> int:
         drop_request(REQUEST_DIR)
     code, seen = run_update(version, state)
     result = outcome(before, version, code, seen)
-    state.save(finished=time.time(), step="", **result)
+    for _ in range(5):  # the rollback has just made room, or somebody does
+        try:
+            state.save(finished=time.time(), step="", **result)
+            break
+        except OSError:
+            time.sleep(REFUSAL_PAUSE)
     print(f"update {result['state']}" + (f": {result['error']}" if result["error"] else ""), flush=True)
     return 0 if result["state"] == "succeeded" else 1
 

@@ -3438,6 +3438,7 @@ update_check = UpdateCheck(paths=UpdatePaths(data=WORKSPACE), installed=__versio
                            state=WORKSPACE / ".proxer" / "releases.json")
 self_update = SelfUpdate(update_check, runner)
 release_watch = ReleaseWatch(self_update, store, emit=lambda *a: notifier.emit(*a), audit=audit)
+self_update.before = release_watch.ended
 scheduler.idle_hooks.append(release_watch.tick)
 
 

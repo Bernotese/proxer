@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -20,10 +21,12 @@ from pathlib import Path
 from typing import Any
 
 from .notifications import Message
-from .updatecheck import UpdateCheck, _key, _origin, github_repo, repo_label
+from .updatecheck import UpdateCheck, _key, _origin
 
 log = logging.getLogger(__name__)
 
+# As in install/proxer-self-update.py, which has the last word.
+GITHUB = re.compile(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?")
 ANSWER_SECONDS = 60  # systemd starts the program at once; after this the request is taken back
 LOG_TAIL = 64 * 1024
 RETRY_SECONDS = 3600  # after a look that failed
@@ -52,6 +55,7 @@ class SelfUpdate:
     runner: Any
     spots: Spots = field(default_factory=Spots)
     now: Callable[[], float] = time.time
+    before: Callable[[], None] = lambda: None  # right before a request: note how the update before ended
     _unanswered: dict[str, Any] | None = None
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -165,7 +169,7 @@ class SelfUpdate:
             no("unknown", "What this install follows could not be read from proxer-update.")
         else:
             url = _origin(self.check.paths.src) or ""
-            if not github_repo(url) or repo_label(url) != url.strip():
+            if not GITHUB.fullmatch(url):
                 no("repository", "The releases of this repository cannot be checked without a terminal, so an update "
                                  "runs only there.")
             if not self.helper():
@@ -208,6 +212,7 @@ class SelfUpdate:
                 raise CannotUpdate("Confirm the breaking changes first." if breaking["state"] == "some" else
                                    "Whether there are breaking changes is not known. Confirm that first.", 422)
             with self.runner.quiet():  # no run is going, and none starts from here on (held)
+                self.before()
                 self._unanswered = None
                 self._write(version)
             log.info("update of Proxer %s to %s requested", self.check.installed, version)
@@ -305,14 +310,14 @@ class ReleaseWatch:
 
     def ended(self) -> None:
         """The end of an update that was started here, once."""
-        asked = self._load().get("asked")
-        if not isinstance(asked, dict):
+        if not isinstance(self._load().get("asked"), dict):
             return
-        st = self.update.state()
-        if st["state"] not in ENDED or (st["finished"] or st["started"] or 0) < asked["at"] - 5:
-            return
-        with self._changing() as data:
-            data.pop("asked", None)
+        with self._changing() as data:  # read again: only what is noted here is taken away
+            asked, st = data.get("asked"), self.update.state()
+            if not isinstance(asked, dict) or st["state"] not in ENDED or \
+                    (st["finished"] or st["started"] or 0) < asked["at"] - 5:
+                return
+            del data["asked"]
         ok = st["state"] == "succeeded"
         self.audit.write("Updated Proxer" if ok else "The update of Proxer failed", "settings",
                          f"{st['from'] or self.update.check.installed} to {asked['to']}", actor=str(asked["by"]),

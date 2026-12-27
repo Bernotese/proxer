@@ -79,3 +79,16 @@ def test_some(body: str, found: list[str]):
 def test_nothing_is_cut_off_silently():
     got = parse("## Breaking changes\n" + "\n".join(f"- change {i}" for i in range(150)))
     assert len(got["breaking"]) == 101 and got["breaking"][-1] == NOT_READ
+    # neither a long text, nor one that stands where the page shows no more
+    got = parse("## Breaking changes\n- " + "word " * 1000 + "at last: do this")
+    assert len(got["breaking"][0]) == 2000 and got["breaking"][1] == NOT_READ
+    got = parse("## Changes\n" + "\n".join(f"- change {i}" for i in range(150)) + "\n- Breaking: the port")
+    assert len(got["sections"][0]["items"]) == 100 and got["breaking"] == ["Breaking: the port"]
+    got = parse("\n".join(f"## Part {i}\n- x" for i in range(40)) + "\n- Breaking: the port")
+    assert len(got["sections"]) == 30 and got["breaking"] == ["Breaking: the port"]
+
+
+def test_a_code_block_ends_with_its_own_mark():
+    got = parse("## Changes\n~~~\n```\n## Breaking changes\n~~~\n- x\n\n````\n```\n## Breaking changes\n````\n- y")
+    assert got["breaking"] == [] and len(got["sections"]) == 1
+    assert [i["text"] for i in got["sections"][0]["items"] if i["item"]] == ["x", "y"]

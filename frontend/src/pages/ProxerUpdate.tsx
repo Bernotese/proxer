@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { api } from '../api'
 import { Icon } from '../components/icons'
 import { headline, updateRows } from '../components/updateCheck'
 import { Card, ErrorBox, Led, Modal, PageSkeleton, ReadOnlyNote } from '../components/ui'
 import { useRole } from '../me'
 import { noteRelease } from '../proxerUpdate'
-import { keepAsking } from '../reconnect'
+import { isAway, keepAsking } from '../reconnect'
 import { reloadApp } from '../router'
 import type { UpdateBreaking, UpdateRelease, UpdateRun, UpdateStatus } from '../types'
 
@@ -28,7 +28,7 @@ export default function ProxerUpdate() {
     return s
   }, [])
   useEffect(() => { load(false).catch((e) => setError((e as Error).message)) }, [load])
-  useEffect(() => { if (admin) api.updateRun().then(setRun).catch((e) => setError((e as Error).message)) }, [admin])
+  useEffect(() => { if (admin) api.updateRun().then((r) => setRun((now) => now ?? r)).catch((e) => setError((e as Error).message)) }, [admin])
   const look = async () => {
     setBusy(true)
     try { await load(true) } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
@@ -138,14 +138,32 @@ function Release({ r }: { r: UpdateRelease }) {
       {r.sections.map((s, n) => (
         <div key={n}>
           {s.title && <h4>{s.title}</h4>}
-          {s.items.some((i) => !i.item) && s.items.filter((i) => !i.item).map((i, k) => <p key={k}>{i.text}</p>)}
-          {s.items.some((i) => i.item) && <ul className="release-notes">{s.items.filter((i) => i.item).map((i, k) => <li key={k}>{i.text}</li>)}</ul>}
+          {inOrder(s.items)}
         </div>
       ))}
       {r.sections.length === 0 && r.breaking.length === 0 && <p className="muted">{r.notes_available ? 'This release lists no changes.' : 'Release notes not available.'}</p>}
     </section>
   )
 }
+
+/** Paragraphs and lists as they were written. */
+function inOrder(items: UpdateRelease['sections'][number]['items']): ReactNode[] {
+  const out: ReactNode[] = []
+  for (let i = 0; i < items.length;) {
+    if (!items[i].item) { out.push(<p key={i}>{items[i].text}</p>); i++; continue }
+    const from = i
+    while (i < items.length && items[i].item) i++
+    out.push(<ul key={from} className="release-notes">{items.slice(from, i).map((x, n) => <li key={n}>{x.text}</li>)}</ul>)
+  }
+  return out
+}
+
+/** The answer to the start got lost: whether it started is asked, not guessed, and never started twice. */
+const askWhether = () => new Promise<UpdateRun | null>((resolve) => {
+  const end = (r: UpdateRun | null) => { stop(); window.clearTimeout(limit); resolve(r) }
+  const limit = window.setTimeout(() => end(null), 60_000)
+  const stop = keepAsking(api.updateRun, (r) => { if (r) end(r) }, () => end(null))
+})
 
 /** Asks once more, with what the repository says right now: a release may have come since the page was opened. */
 function Confirm({ onClose, load, onStarted }: { onClose: () => void; load: (lookup: boolean) => Promise<UpdateStatus>; onStarted: (r: UpdateRun) => void }) {
@@ -164,6 +182,10 @@ function Confirm({ onClose, load, onStarted }: { onClose: () => void; load: (loo
     if (!good || busy) return
     setBusy(true); setError(null)
     try { onStarted(await api.startUpdate(to, b!.mark, read)) } catch (e) {
+      if (isAway(e)) {
+        const r = await askWhether()
+        if (goes(r)) { onStarted(r!); return }
+      }
       setError((e as Error).message)
       setRead(false)
       try { setSt(await load(false)) } catch { /* the reason is on the screen */ }

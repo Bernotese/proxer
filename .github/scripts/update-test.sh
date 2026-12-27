@@ -144,6 +144,8 @@ follows() { in_ct sed -n 's/.*then export \(.*\); fi$/\1/p' /usr/local/bin/proxe
 settled() { # the state once nothing is going on any more
   local st="" s
   for _ in $(seq 1 900); do
+    # a request that is still there: the state is the one of the update before
+    in_ct test -e /run/proxer/update-request -o -L /run/proxer/update-request && { sleep 1; continue; }
     st="$(in_ct cat /var/lib/proxer-update/status.json 2>/dev/null || true)"
     s="$(jq -r .state <<<"$st" 2>/dev/null || true)"
     [[ -n "$s" && "$s" != running && "$(in_ct systemctl is-active proxer-self-update.service || true)" != activating ]] &&

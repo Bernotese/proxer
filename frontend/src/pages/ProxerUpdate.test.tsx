@@ -2,6 +2,7 @@
 import { act, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { ApiError } from '../api'
 import { MeContext } from '../me'
 import { useNewRelease, useReleaseWatch } from '../proxerUpdate'
 import type { Me, UpdateBreaking, UpdateRun, UpdateStatus } from '../types'
@@ -20,7 +21,7 @@ const status = (breaking = NONE, more: Partial<UpdateStatus> = {}): UpdateStatus
   remote: { checked: true, ok: true, at: '2026-12-27T10:00:00Z', error: null, latest: '0.24.0', possible: true },
   target: { version: '0.24.0', state: 'update', detail: '' },
   changes: { available: true, compare_url: null, reason: '', breaking, releases: [
-    { version: '0.24.0', name: '', published: null, url: null, notes_available: true, breaking: breaking.items.map((i) => i.text), sections: [{ title: 'New', items: [{ text: '<img src=x onerror=alert(1)> faster', item: true }] }] },
+    { version: '0.24.0', name: '', published: null, url: null, notes_available: true, breaking: breaking.items.map((i) => i.text), sections: [{ title: 'New', items: [{ text: 'Before:', item: false }, { text: '<img src=x onerror=alert(1)> faster', item: true }, { text: 'After:', item: false }] }] },
   ] },
   disk: { available: false, volumes: [], needed: 0, basis: '', reason: 'not read' }, rollback: { available: false, points: [], reason: 'not read' },
   host: { available: false, reason: '' }, procedure: { steps: [{ where: 'In the container', command: 'proxer-update', what: 'update' }], docs: '' },
@@ -53,6 +54,7 @@ it('shows what changes, the breaking changes first, and everything from outside 
   expect(box.textContent).toContain('The <b>old</b> API is gone')
   expect(box.textContent).toContain('<img src=x onerror=alert(1)> faster')
   expect(box.querySelector('img')).toBeNull()
+  expect([...box.querySelectorAll('.release div > *')].map((e) => e.tagName)).toEqual(['H4', 'P', 'UL', 'P'])  // as written
 })
 
 it('starts only after a look at the breaking changes, and names what was seen', async () => {
@@ -79,7 +81,7 @@ it('takes unread notes for unknown, not for none', async () => {
 })
 
 it('needs no tick without breaking changes, and asks for a new one when the server refuses', async () => {
-  api.startUpdate.mockRejectedValue(new Error('The release notes have changed meanwhile.'))
+  api.startUpdate.mockRejectedValue(new ApiError('The release notes have changed meanwhile.', 409))
   await show(<ProxerUpdate />)
   await click('Update now')
   api.updateStatus.mockResolvedValue(status(SOME))
@@ -87,6 +89,17 @@ it('needs no tick without breaking changes, and asks for a new one when the serv
   expect(api.startUpdate).toHaveBeenCalledWith('0.24.0', 'm0', false)
   expect(dialog()!.textContent).toContain('The release notes have changed meanwhile.')
   expect(button('Update to 0.24.0')!.disabled).toBe(true)
+})
+
+it('asks whether it started when the answer got lost, and starts nothing twice', async () => {
+  api.startUpdate.mockRejectedValue(new TypeError('Failed to fetch'))
+  await show(<ProxerUpdate />)
+  await click('Update now')
+  api.updateRun.mockResolvedValue(run('running'))
+  await click('Update to 0.24.0')
+  expect(api.startUpdate).toHaveBeenCalledTimes(1)
+  expect(dialog()).toBeNull()
+  expect(box.textContent).toContain('Updating 0.23.0 to 0.24.0')
 })
 
 it('waits while Proxer restarts and then loads the new page', async () => {

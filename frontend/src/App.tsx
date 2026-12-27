@@ -219,7 +219,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
               <Led tone={going.length ? 'busy' : 'off'} /><span>{going.length > 0 && `${going.length} ${going.length === 1 ? 'run' : 'runs'} going`}{waiting > 0 && `${going.length ? ', ' : ''}${waiting} waiting`}</span>
             </a>
           )}
-          {release && at[0] !== 'proxer-update' && (
+          {me?.admin && release && at[0] !== 'proxer-update' && (
             <a className="side-line" href="#/proxer-update" title={`Proxer ${release} is available: what changes, and the update`}>
               <Led tone="warn" /><span>Update<span className="side-more"> {release}</span></span>
             </a>

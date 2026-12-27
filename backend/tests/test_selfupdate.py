@@ -186,6 +186,28 @@ def test_exit_code_0_alone_is_no_success(box: Box):
     assert "does not run" in box.status()["error"]
 
 
+def test_a_full_disk_does_not_stop_the_way_back(box: Box, monkeypatch):
+    box.wrapper("echo ' … Installing'\nfor i in $(seq 1 3000); do echo \"line $i\"; done\n"
+                "echo ' ! going back to the rollback point x'\ntouch \"$0.back\"\nexit 1")
+    real, wrapper = box.root.State.save, box.root.WRAPPER
+
+    class Full:
+        def write(self, data): raise OSError(28, "No space left on device")
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+
+    def save(self, **values):
+        if values.get("state") is None:
+            raise OSError(28, "No space left on device")
+        real(self, **values)
+
+    monkeypatch.setattr(box.root.State, "open_log", lambda self: Full())
+    monkeypatch.setattr(box.root.State, "save", save)
+    box.request.write_text("0.13.0\n")
+    assert box.root.main() == 1
+    assert Path(f"{wrapper}.back").exists() and box.status()["rollback"] == "done"
+
+
 def test_an_update_that_hangs_is_ended(box: Box, monkeypatch):
     monkeypatch.setattr(box.root, "TIMEOUT", 0.5)
     box.wrapper("trap 'exit 143' TERM\ntrap 'echo \" ! going back to the rollback point x\"' EXIT\nsleep 60")
@@ -293,7 +315,9 @@ def test_blockers(tmp_path, monkeypatch):
     assert of("a", follow="PROXER_VERSION=0.12.0") == ["pinned"]
     assert of("b", follow="PROXER_REF=main") == ["branch"]
     assert of("c", git=False) == ["local"]
-    assert of("d", repo="https://user:tok@github.com/Bernotese/proxer.git") == ["repository"]
+    for i, repo in enumerate(("https://user:tok@github.com/Bernotese/proxer.git",  # what root refuses as well
+                              "http://github.com/Bernotese/proxer.git", "https://www.github.com/Bernotese/proxer")):
+        assert of(f"d{i}", repo=repo) == ["repository"]
     assert of("e", tags=("v0.12.0",)) == ["current"]
     assert of("f", offline=True) == ["target"]
     (tmp_path / "g").mkdir()
@@ -371,6 +395,20 @@ def test_the_look_for_a_release(env, box: Box):  # noqa: F811
     w.tick()
     w.tick()
     assert len(audit) == 1 and audit[0][0][0] == "Updated Proxer" and audit[0][1]["actor"] == "user:ada"
+
+
+def test_a_second_try_does_not_hide_how_the_first_ended(web):
+    entries = lambda: [e for e in web.main.audit.read(limit=50)["entries"]  # noqa: E731
+                       if e["what"] == "The update of Proxer failed"]
+    web.box.wrapper("echo ' ✘ no'\nexit 1")
+    assert start(web).status_code == 200
+    web.box.root.main()
+    assert entries() == []                                    # no tick of the scheduler yet
+    assert start(web).status_code == 200
+    assert len(entries()) == 1
+    web.box.root.main()
+    web.main.release_watch.ended()
+    assert len(entries()) == 2
 
 
 # --- the API ----------------------------------------------------------------------------------------------
