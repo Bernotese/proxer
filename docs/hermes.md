@@ -103,7 +103,7 @@ first that `whoami` says `approve_deletes: true`; without it nothing would ask a
   where to approve it (`page`). Then wait with get_deletion. If I reject it, leave it.
 ```
 
-Set **Settings > Engine > Public URL** to the address you open Proxer with, for example `https://192.168.1.20:8443`. The agent
+Set **Settings > This Proxer > Public URL** to the address you open Proxer with, for example `https://192.168.1.20:8443`. The agent
 and the messages can then give you a link to the page; without it the agent only says *Activity > Deletions*.
 
 Turn on *Deletion waits for approval* in a [notification channel](user-guide.md#notifications) to hear of it on your phone.

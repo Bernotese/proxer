@@ -483,7 +483,7 @@ class Checker:
         return [need(bool(rows), "A channel: Discord, ntfy, e-mail or a webhook", ", ".join(c.name for c in rows),
                      "#/notifications", action="Add a channel"),
                 need(bool(self.settings.public_url), "The public URL of Proxer, for links in the messages",
-                     self.settings.public_url or "", "#/settings/engine", optional=True, action="Set it")], False
+                     self.settings.public_url or "", "#/settings/proxer", optional=True, action="Set it")], False
 
     def needs_drift(self) -> tuple[list, bool]:
         every, jobs = self.settings.drift_interval_min, self.scheduled("drift")
