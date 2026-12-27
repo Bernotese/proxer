@@ -33,7 +33,8 @@ def test_api_requires_login(client):
     assert client.get("/api/jobs/x/stream").status_code == 401
     assert client.get("/api/status").status_code == 401
     assert client.get("/api/proxmox/check").status_code == 401
-    assert client.get("/api/health").json() == {"ok": True}
+    health = client.get("/api/health").json()
+    assert health["ok"] is True and health["instance"]  # no login needed
     st = client.get("/api/auth/status").json()
     assert st["configured"] and not st["logged_in"]
 

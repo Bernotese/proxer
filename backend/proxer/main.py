@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, asynccontextmanager, contextmanager
@@ -184,6 +185,7 @@ from .vault import (
 from .whatruns import WhatRuns
 
 log = logging.getLogger(__name__)
+INSTANCE = secrets.token_hex(8)  # of this process
 
 vault = Vault(WORKSPACE / ".proxer" / "vault.enc", VAULT_KEY_FILE)
 store = Store(WORKSPACE, vault=vault)
@@ -754,7 +756,8 @@ class PasswordIn(BaseModel):
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"ok": True}
+    """The liveness probe. ``instance`` is another one after every start: a page that waits for a restart sees it."""
+    return {"ok": True, "instance": INSTANCE}
 
 
 @app.get("/api/auth/status")
