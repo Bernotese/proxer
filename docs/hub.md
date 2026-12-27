@@ -317,7 +317,8 @@ agent. No parameter is needed.
 
 Every hit has the keys of the example, whatever its kind. `installed` and `update` are as in the catalog (an app set: its newest version in the
 workspace; a set of modules: `null`). `requires` are the modules a module needs, or the modules of an app set or a set.
-A set of modules also has `images` and `missing`, a helper module `helper_for`. An image has no category. The best hits
+A set of modules also has `images` and `missing`, and is `compatible` when all its modules are; a helper module has
+`helper_for`. An image has no category. The best hits
 come first: the id itself, then what has every word in its id or name, then the rest. `total` and `kinds` count every
 match, also those beyond `limit`. `categories` counts the matches before the `category` filter, so a call without `q`
 lists what the hub has. The web UI filters the catalog itself and does not use this route.

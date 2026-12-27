@@ -918,6 +918,7 @@ def test_search_without_anything_lists_the_hub_in_short(full):
     assert (by["tiny"]["latest"], by["tiny"]["category"], by["tiny"]["requires"]) == ("1.0.0", "", [])
     assert by["starter"]["requires"] == ["hello-web", "hello"] and by["starter"]["images"] == ["tiny"]
     assert by["starter"]["missing"] == ["hello-web", "hello", "tiny"] and by["starter"]["installed"] is None
+    assert by["starter"]["compatible"] is True
     assert (by["notes"]["category"], by["notes"]["latest"], by["notes"]["installed"]) == ("Documents", "1.0.0", None)
 
 
@@ -979,6 +980,25 @@ def test_search_filters(full):
         ("hello", "1.1.0"), ("hello-web", None)]
 
 
+def test_search_takes_what_an_index_of_ones_own_may_hold(full):
+    """A number as a name, blanks around a category, a set with a module this Proxer cannot run."""
+    full.fake.publish("hello", "1.0.0", name=123, description=None, category=" Web ")
+    full.fake.index["sets"]["later"] = {"name": "Later", "description": "For a newer Proxer.",
+                                        "modules": ["hello", "from-the-future"], "images": []}
+    full.fake.index["sets"]["gone"] = {"name": "Gone", "description": "Names a module nobody has.",
+                                       "modules": ["nowhere"], "images": []}
+    full.fake.write()
+    full.refresh()
+    found = full.search()
+    by = {h["id"]: h for h in found["hits"]}
+    assert (by["hello"]["name"], by["hello"]["description"], by["hello"]["category"]) == ("123", "", "Web")
+    assert ids(full.search("123")) == ["modules/hello"]
+    # a category the answer names can be asked for as it stands
+    assert {"category": "Web", "count": 2} in found["categories"]
+    assert ids(full.search(category="Web")) == ["modules/hello", "modules/hello-web"]
+    assert (by["later"]["compatible"], by["gone"]["compatible"], by["starter"]["compatible"]) == (False, False, True)
+
+
 def test_search_limit_and_offset(full):
     first, rest = full.search(limit=2), full.search(limit=2, offset=4)
     assert ids(first) == ["modules/from-the-future", "modules/hello"] and first["total"] == 6
@@ -996,10 +1016,11 @@ def test_api_search(api):
     r = c.get("/api/hub/search", params={"q": "Hello WEB", "kind": "modules", "installed": "false", "limit": 5})
     assert r.status_code == 200 and [h["id"] for h in r.json()["hits"]] == ["hello-web"]
     assert c.get("/api/hub/search", params={"category": "documents"}).json()["hits"][0]["id"] == "notes"
+    assert c.get("/api/hub/search", params={"category": "x" * 200}).json()["total"] == 0
     assert c.post("/api/hub/modules/hello/install").status_code == 200
     assert [h["id"] for h in c.get("/api/hub/search", params={"installed": "true"}).json()["hits"]] == ["hello"]
     for bad in ({"kind": "module"}, {"limit": 0}, {"limit": 101}, {"offset": -1}, {"installed": "maybe"},
-                {"q": "x" * 201}):
+                {"q": "x" * 201}, {"category": "x" * 201}):
         assert c.get("/api/hub/search", params=bad).status_code == 422, bad
     # reading: a read token is enough, no login is not; the search fetches nothing
     ro = token(c, "reader", "read")

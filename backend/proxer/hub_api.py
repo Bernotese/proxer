@@ -79,7 +79,7 @@ def register(app: FastAPI, *, hub: Hub, author: Callable[[Request], str | None],
     @app.get("/api/hub/search")
     def hub_search(q: str = Query("", max_length=200),
                    kind: Literal["modules", "images", "sets", "app_sets"] | None = None,
-                   category: str | None = Query(None, max_length=60), installed: bool | None = None,
+                   category: str | None = Query(None, max_length=200), installed: bool | None = None,
                    limit: int = Query(25, ge=1, le=100), offset: int = Query(0, ge=0)) -> dict:
         """The catalog narrowed down and in a short form, for a caller that cannot take all of it at once. ``q``: words
         that must all be in the id, name, description or category. ``categories`` counts what matches per category,

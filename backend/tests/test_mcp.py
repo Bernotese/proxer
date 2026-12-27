@@ -168,7 +168,10 @@ def test_mcp_guide_topics_are_announced_and_linked():
                  "module-remove", "min_proxer", "AGENTS.md", "tools/hub.py", "share_app_set", "submit_app_set",
                  "no tool that submits a module"):
         assert word in body, word
-    assert body.count("start_job('configure', name)") == 2  # the second run is what shows that nothing changes
+    assert body.count("start_job('configure', name)") == 3  # the second shows that nothing changes, the third
+    # that it comes back after a removal; and a change-over to the hub's copy loses no machine's inputs
+    assert body.index("hub_preview(id)") < body.index("get_usage('module', id)") < body.index("delete_module(id)") \
+        < body.index("hub_install(id)") < body.index("Put the entries back")
 
 
 def test_mcp_guide_actions_and_resources(env):  # noqa: F811

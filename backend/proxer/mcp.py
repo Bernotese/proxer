@@ -372,8 +372,9 @@ TOOLS: list[Tool] = [
                        "installed (true: in the workspace, false: not yet). A hit has id, kind, name, description, "
                        "category, latest, installed {version, state}, update, compatible and requires (a set: its "
                        "modules). categories counts the matches per category: without q it shows what the hub has. "
-                       "total above the number of hits: narrow down, or go on with offset. For one hit: hub_preview, "
-                       "hub_app_set_preview or hub_image_preview.",
+                       "total above the number of hits: narrow down, or go on with offset. For one hit: hub_preview "
+                       "(a module), hub_app_set_preview, hub_image_preview. A set of modules has no preview: look "
+                       "at the modules in its requires with hub_preview.",
          "GET", lambda a: "/api/hub/search",
          {"q": S, "kind": {"type": "string", "enum": ["modules", "images", "sets", "app_sets"]}, "category": S,
           "installed": B, "limit": {"type": "integer", "description": "hits per call, 1 to 100 (default 25)"},

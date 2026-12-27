@@ -503,18 +503,20 @@ def _is_installed(kind: str, item: dict) -> bool:
     return not item["missing"] if kind == "sets" else bool(item["installed"])
 
 
-def _search_hit(kind: str, item: dict) -> dict:
-    """One entry of the catalog as Hub.search returns it: the same keys for every kind."""
+def _search_hit(kind: str, item: dict, usable: dict[str, bool]) -> dict:
+    """One entry of the catalog as Hub.search returns it: the same keys for every kind. The texts are made text:
+    an index of somebody's own hub may hold a number as a name. ``usable``: module id -> this Proxer can run it."""
     here = item.get("installed")
     if isinstance(here, list):  # an app set: its versions in the workspace, the newest first
         here = here[0] if here else None
-    hit = {"id": item["id"], "kind": kind, "name": item.get("name") or item["id"],
-           "description": item.get("description") or "", "category": item.get("category") or "",
-           "latest": item.get("latest") or item.get("version") or "", "installed": here,
-           "update": item.get("update"), "compatible": item.get("compatible", True),
-           "requires": item.get("requires") if kind == "modules" else item.get("modules") or []}
-    if kind == "sets":
-        hit |= {"images": item.get("images") or [], "missing": item["missing"]}
+    hit = {"id": item["id"], "kind": kind, "name": str(item.get("name") or item["id"]),
+           "description": str(item.get("description") or ""), "category": str(item.get("category") or "").strip(),
+           "latest": str(item.get("latest") or item.get("version") or ""), "installed": here,
+           "update": item.get("update"), "compatible": bool(item.get("compatible", True)),
+           "requires": list((item.get("requires") if kind == "modules" else item.get("modules")) or [])}
+    if kind == "sets":  # as good as its modules: installing it stops at one this Proxer cannot run
+        hit |= {"images": item.get("images") or [], "missing": item["missing"],
+                "compatible": all(usable.get(m, False) for m in hit["requires"])}
     if item.get("helper_for"):
         hit["helper_for"] = item["helper_for"]
     return hit
@@ -812,10 +814,11 @@ class Hub:
         category filter, so the others stay in view)."""
         cat = self.catalog()
         words = q.lower().split()
+        usable = {m["id"]: bool(m["compatible"]) for m in cat["modules"]}
         found = []
         for k in SEARCH_KINDS if kind is None else (kind,):
             for item in cat[k]:
-                hit = _search_hit(k, item)
+                hit = _search_hit(k, item, usable)
                 text = " ".join((hit["id"], hit["name"], hit["description"], hit["category"])).lower()
                 if not all(w in text for w in words) or (installed is not None and installed != _is_installed(k, item)):
                     continue

@@ -629,8 +629,10 @@ A module
    - start_job('configure', name) once more: every step of the module is ok, none changed. A step that changes
      every time has no proper check or guard.
    - get_service_checks: the checks of the module are ok.
-   - With `remove` steps: ask the user, then start_job('module-remove', name, {module: id}). Afterwards the data it
-     made is still there, and one more configure with the module brings it back.
+   - With `remove` steps: note the module's {id, inputs} on the machine and ask the user, then
+     start_job('module-remove', name, {module: id}). It also takes the module out of the machine's spec. Afterwards
+     the data it made is still there. Put {id, inputs} back (get_vm, save_vm) and start_job('configure', name)
+     once more: everything comes back.
 3. What the hub asks on top of a module that works here:
    - version 1.0.0 (MAJOR.MINOR.PATCH) and min_proxer: the Proxer version you tried it with (proxer_info).
    - description: one sentence. category: one the hub has (hub_search without q lists them). label on every input.
@@ -646,8 +648,16 @@ A module
      (readme, validate, check, pytest, ruff). Say in the pull request what you tried on a real machine and what not.
    - You cannot: give the user the files of get_module(id) and say what step 3 still lacks.
    The pull request is public and the user's decision: show them what goes in before you open it.
-5. After the merge: hub_refresh, then hub_search(q) shows it. The module in this workspace stays `own` and does not
-   follow the hub. To change over: take it off the machines, delete_module(id) (ask the user), hub_install(id).
+5. After the merge: hub_refresh, then hub_search(q) shows it. The module in this workspace stays `own`: it keeps
+   working, but does not follow the hub. Changing over is the user's decision and takes these steps, in this order:
+   - hub_preview(id): `version` and `source` are what was merged, and `files` shows no difference to the module
+     here. Otherwise stop: the index is not fresh yet, or another hub source has a module of that id.
+   - get_usage('module', id): note {id, inputs} of every machine that has it. Take the entry out of each spec
+     with save_vm (or save_host, save_baseline). Do not run module-remove: the software stays on the machines.
+   - delete_module(id) (ask the user), then hub_install(id).
+   - Put the entries back as they were, then start_job('check', name) on each machine: nothing would change.
+   If hub_install fails, the old module is in the history (history, get_commit): save_module it again, put the
+   entries back, and tell the user.
 
 An app set
 1. Write and try it here: guide('apps'), "Write a set" (check_app_set, save_app_set), then preview_app, save_app,
