@@ -504,10 +504,10 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
             <h2>What it does on the machine</h2>
             <EffectList effects={m.effects ?? []} ports={m.ports} onStep={openStep} />
             {(m.effects ?? []).some((e) => e.kind === 'command' || e.kind === 'container') && <p className="muted small">Read from the steps. A command can change more than its name says; the step shows it in full.</p>}
-            {m.notes && <><h2>Notes</h2>{m.notes.split(/\n\s*\n/).map((para, i) => <p key={i} className="muted">{para}</p>)}</>}
+            {m.notes && <><h2>Notes</h2>{m.notes.split(/\n\s*\n/).map((para, i) => <p key={i} className="muted token">{para}</p>)}</>}
             {m.helper && <p className="muted">Databases for apps: when an app uses this server, Proxer creates a database and a user of its own for it. Removing the app keeps its data. Proxer does this with the module {all.some((x) => x.id === m.helper) ? <a className="accent" href={`#/modules/${m.helper}`}>{m.helper}</a> : m.helper}, which it adds by itself.</p>}
             {!!m.helper_for?.length && <p className="muted">The lists of modules leave it out, because nobody has to pick it. It belongs to {m.helper_for.map((id, i) => <Fragment key={id}>{i > 0 && ', '}{all.some((x) => x.id === id) ? <a className="accent" href={`#/modules/${id}`}>{id}</a> : id}</Fragment>)}.</p>}
-            {m.homepage && <p className="small"><Icon name="link" size={13} /> <a className="accent" href={m.homepage} target="_blank" rel="noreferrer">{m.homepage}</a></p>}
+            {m.homepage && <p className="small token"><Icon name="link" size={13} /> <a className="accent" href={m.homepage} target="_blank" rel="noreferrer">{m.homepage}</a></p>}
             <p className="muted small">{hub.state === 'hub' ? <>From the hub, unchanged. <em>Edit</em> changes your copy in the workspace; it then counts as modified, and an update asks which version to keep.</>
               : hub.state === 'modified' ? <>From the hub, changed in this workspace. An update asks whether to take the new version or keep yours.</>
                 : <>A module of your own: it lives only in <code>modules/{m.id}/</code> of this workspace.</>}</p>
